@@ -1,14 +1,15 @@
 import { expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import { createHyperframesApi } from "../src/server/hyperframes/api";
 import { createMcpServer } from "../src/server/mcp/server";
+import { LintReportSchema } from "../src/shared/lint";
 import { projectFixture } from "./project-fixture";
 
-test("project_lint reports HyperFrames findings without snippets, errors first", async () => {
+test("MCP and editor lint include root timeline warnings alongside HyperFrames findings", async () => {
   const project = await projectFixture();
   const editor = createHyperframesApi(project.store, project.review);
   project.app.route("/api", editor);
@@ -55,6 +56,92 @@ test("project_lint reports HyperFrames findings without snippets, errors first",
       }),
     );
     expect(JSON.stringify(lint)).not.toContain("snippet");
+
+    const alternate = "Alternate.HTM";
+    const authored = [
+      "<!doctype html><html><head>",
+      '<script src="assets/vendor/gsap.min.js"></script>',
+      "<script>window.custom = true;</script>",
+      "<style>.scenic { color: red; }</style>",
+      '<link rel="stylesheet" href="scene.css">',
+      '</head><body><main data-composition-id="main" data-width="1920" data-height="1080" data-fps="30" data-duration="8" data-no-timeline>',
+      '<div id="clip" data-start="0" data-duration="4" data-track-index="0"',
+      ' onclick="window.custom = false;"',
+      ' style="animation: fade-in 1s">Test</div>',
+      "</main></body></html>",
+    ].join("\n");
+    const nested = "compositions/detail.html";
+    await mkdir(join(created.path, "compositions"), { recursive: true });
+    await Promise.all([
+      writeFile(join(created.path, alternate), authored),
+      writeFile(join(created.path, nested), authored),
+    ]);
+
+    const rootWarnings = (report: unknown) =>
+      LintReportSchema.parse(report).findings.filter(({ code }) =>
+        code.startsWith("cutroom_root_timeline_"),
+      );
+    const full = await client.callTool({
+      name: "project_lint",
+      arguments: { projectId: created.id },
+    });
+    expect(full.isError, JSON.stringify(full)).not.toBe(true);
+    const fullReport = z
+      .object({
+        result: z.object({ warnings: z.number(), ...LintReportSchema.shape }),
+      })
+      .parse(full.structuredContent).result;
+    const warnings = rootWarnings(fullReport);
+    expect(fullReport.warnings).toBe(
+      fullReport.findings.filter(({ severity }) => severity === "warning")
+        .length,
+    );
+    expect(
+      warnings.map(({ code, file, line, fixHint, severity }) => ({
+        code,
+        file,
+        line,
+        actionable: !!fixHint,
+        severity,
+      })),
+    ).toEqual(
+      (
+        [
+          ["script", 3],
+          ["stylesheet", 4],
+          ["stylesheet", 5],
+          ["handler", 8],
+          ["inline_style", 9],
+        ] as const
+      ).map(([kind, line]) => ({
+        code: `cutroom_root_timeline_${kind}`,
+        file: alternate,
+        line,
+        actionable: true,
+        severity: "warning",
+      })),
+    );
+
+    const lintFromEditor = async (open: string) => {
+      const response = await project.app.request(
+        `/api/projects/${created.id}/lint?${new URLSearchParams({ composition: open })}`,
+      );
+      expect(response.ok).toBe(true);
+      return rootWarnings(await response.json());
+    };
+    expect(await lintFromEditor(alternate)).toEqual(warnings);
+    expect(await lintFromEditor("index.html")).toEqual(warnings);
+    expect(await lintFromEditor("index.html")).toEqual(warnings);
+    expect(await readFile(join(created.path, alternate), "utf8")).toBe(
+      authored,
+    );
+    expect(await readFile(join(created.path, nested), "utf8")).toBe(authored);
+
+    await writeFile(
+      join(created.path, alternate),
+      authored.replace("<script>window.custom = true;</script>", ""),
+    );
+    expect(await lintFromEditor("index.html")).toEqual(warnings.slice(1));
   } finally {
     await client.close();
     await server.close();

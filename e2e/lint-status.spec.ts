@@ -1,4 +1,4 @@
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test } from "./fixtures";
 import { ProjectSchema } from "../src/shared/project";
@@ -48,4 +48,49 @@ test("the status bar lists lint findings, jumps to a finding's clip, and recount
     ),
   );
   await expect(status).toHaveText("1 error");
+});
+
+test("an authored timeline still seeks while lint warns about root script and CSS", async ({
+  page,
+  request,
+}, testInfo) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Authored timeline" },
+      })
+    ).json(),
+  );
+  const index = join(project.path, "index.html");
+  const authored = [
+    '<!doctype html><html><head><script src="assets/vendor/gsap.min.js"></script>',
+    "<style>#title { color: rgb(40, 120, 200); font-size: 42px; }</style></head>",
+    '<body><main id="main" data-composition-id="main" data-width="320" data-height="240" data-fps="30" data-duration="4">',
+    '<div id="title" class="clip" data-start="0" data-duration="4" data-track-index="0">Legacy title</div></main>',
+    '<script>window.__timelines ??= {}; window.__timelines.main = gsap.timeline({paused:true}).fromTo("#title", { opacity: 0 }, { opacity: 1, duration: 2, ease: "none" }, 0);</script>',
+    "</body></html>",
+  ].join("\n");
+  await writeFile(index, authored);
+
+  await page.goto(`/#project/${project.id}`);
+  const status = page.locator(".status-bar .status-lint");
+  await expect(status).toContainText("2 warnings");
+  const title = page.frameLocator("iframe[data-live]").locator("#title");
+  await expect(title).toHaveCSS("color", "rgb(40, 120, 200)");
+  await expect(title).toHaveCSS("opacity", "0");
+  await page.getByRole("button", { name: /^Current time/ }).click();
+  const time = page.getByRole("textbox", { name: "Go to time" });
+  await time.pressSequentially("00000100");
+  await time.press("Enter");
+  await expect(title).toHaveCSS("opacity", "0.5");
+  await status.click();
+  const menu = page.getByRole("menu", { name: "Lint findings" });
+  await expect(
+    menu.getByRole("menuitem", { name: /Move custom JavaScript/ }),
+  ).toContainText("index.html:5");
+  await expect(
+    menu.getByRole("menuitem", { name: /Move custom stylesheets/ }),
+  ).toContainText("index.html:2");
+  await page.screenshot({ path: testInfo.outputPath("legacy-root-lint.png") });
+  expect(await readFile(index, "utf8")).toBe(authored);
 });
