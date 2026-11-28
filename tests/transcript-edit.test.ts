@@ -89,6 +89,38 @@ test("script edits preserve legacy cuts and check only the original playable sou
   }
 });
 
+test("a kept word that touches a fractional source end does not block a cut", async () => {
+  const fixture = await projectFixture();
+  const service = createTranscriptService(fixture.store);
+  try {
+    const project = await fixture.store.create({ name: "Touching words" });
+    await writeFile(
+      join(project.path, "index.html"),
+      '<html><body><main data-composition-id="main" data-duration="0.2"><audio id="speech" src="speech.wav" data-start="0" data-duration="0.2" data-media-start="0.1"></audio></main></body></html>',
+    );
+    await writeFile(join(project.path, "speech.wav"), "media");
+    const transcript = await service.importTranscript(project, {
+      sourceFile: "index.html",
+      mediaPath: "speech.wav",
+      elementId: "speech",
+      language: "en",
+      words: [
+        { id: "cut", text: "Cut", start: 0.1, end: 0.3 },
+        { id: "keep", text: "Keep", start: 0.3, end: 0.4 },
+      ],
+    });
+    const { value: edited } = await service.cutWords(project, transcript.id, {
+      wordIds: ["cut"],
+      action: "cut",
+    });
+    expect(edited.cutWordIds).toEqual(["cut"]);
+    expect(edited.duration).toBe(0);
+  } finally {
+    await service.dispose();
+    await fixture.close();
+  }
+});
+
 test("script cuts protect a kept word inside a gap the cut union merges", async () => {
   const fixture = await projectFixture();
   const service = createTranscriptService(fixture.store);

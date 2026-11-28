@@ -14,6 +14,7 @@ interface Range {
   start: number;
   end: number;
 }
+const sourceTimeTolerance = 0.000001;
 const round = (number: number) => Math.round(number * 1_000_000) / 1_000_000;
 
 function playableSource({
@@ -165,10 +166,11 @@ export function keptRanges(
   for (const cut of cutRanges(transcript.words, cutWordIds)) {
     const start = Math.max(sourceStart, Math.min(end, cut.start));
     const cutEnd = Math.max(start, Math.min(end, cut.end));
-    if (start > cursor + 0.000001) kept.push({ start: cursor, end: start });
+    if (start > cursor + sourceTimeTolerance)
+      kept.push({ start: cursor, end: start });
     cursor = Math.max(cursor, cutEnd);
   }
-  if (cursor < end - 0.000001) kept.push({ start: cursor, end });
+  if (cursor < end - sourceTimeTolerance) kept.push({ start: cursor, end });
   return kept;
 }
 
@@ -182,12 +184,13 @@ function subtractRanges(ranges: Range[], kept: Range[]): Range[] {
       const range = kept[index]!;
       if (range.end <= cursor) continue;
       if (range.start >= end) break;
-      if (range.start > cursor)
+      if (range.start > cursor + sourceTimeTolerance)
         removed.push({ start: cursor, end: range.start });
       cursor = range.end;
       if (cursor >= end) break;
     }
-    if (cursor < end) removed.push({ start: cursor, end });
+    if (cursor < end - sourceTimeTolerance)
+      removed.push({ start: cursor, end });
   }
   return removed;
 }
@@ -201,10 +204,15 @@ function firstOverlappingWord(
   let index = 0;
   for (const word of words) {
     if (!includes(word.id)) continue;
-    while (index < ranges.length && ranges[index]!.end <= word.start) index++;
+    while (
+      index < ranges.length &&
+      ranges[index]!.end <= word.start + sourceTimeTolerance
+    )
+      index++;
     const range = ranges[index];
     if (!range) return;
-    if (range.start < word.end) return word;
+    if (word.end - Math.max(range.start, word.start) > sourceTimeTolerance)
+      return word;
   }
 }
 
