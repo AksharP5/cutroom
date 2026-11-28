@@ -1,0 +1,253 @@
+import type { HyperframeLintFinding } from "@hyperframes/core/lint";
+import { transform, transformStyleAttribute } from "lightningcss";
+import { defaultTreeAdapter, parse } from "parse5";
+import type { DefaultTreeAdapterTypes } from "parse5";
+import { PROJECT_FONT_DIR } from "../../shared/fonts";
+import { isTimelinePath } from "../../shared/sourcePaths";
+import {
+  fontFamily,
+  styleDeclarations,
+} from "../../shared/timeline/elementStyle";
+import { emptyTimelineSettings } from "../../shared/timeline/schema";
+import { REGION_STYLE_ATTRIBUTE } from "../../shared/timeline/regionStyle";
+import { starterTimelineCss } from "../projects/store";
+import { parseComposition } from "../timeline/composition";
+import {
+  generatedTimelineStyles,
+  staticPaintProperties,
+} from "../timeline/joinSource";
+import { KEYFRAME_STYLE_ATTRIBUTE } from "../timeline/keyframes";
+import { TRANSITION_STYLE_ATTRIBUTE } from "../timeline/transitions";
+
+const compiledStyleMarkers = new Set([
+  "data-cutroom-titles",
+  TRANSITION_STYLE_ATTRIBUTE,
+  KEYFRAME_STYLE_ATTRIBUTE,
+  REGION_STYLE_ATTRIBUTE,
+  "data-cutroom-track-layer",
+  "data-cutroom-track-stacking",
+]);
+
+const inlineProperties = new Set([
+  ...staticPaintProperties,
+  ...Object.keys(styleDeclarations({})),
+  "font",
+  "white-space",
+]);
+
+const bootstrap = "assets/vendor/gsap.min.js";
+
+const minify = (css: string) =>
+  transform({
+    filename: "timeline.css",
+    code: Buffer.from(css),
+    minify: true,
+  }).code.toString();
+const starter = minify(starterTimelineCss);
+
+function isTimelineStylesheet(css: string, projectFonts: boolean): boolean {
+  try {
+    const normalized = minify(css);
+    if (!normalized || normalized === starter) return true;
+    if (!projectFonts) return false;
+    let fontsOnly = true;
+    transform({
+      filename: "timeline.css",
+      code: Buffer.from(css),
+      visitor: {
+        Rule(rule) {
+          if (rule.type !== "font-face") fontsOnly = false;
+        },
+        Url({ url }) {
+          if (!url.startsWith(`${PROJECT_FONT_DIR}/`)) fontsOnly = false;
+        },
+      },
+    });
+    return fontsOnly;
+  } catch {
+    return false;
+  }
+}
+
+function unsupportedInlineStyle(css: string): string | undefined {
+  let unsupported: string | undefined;
+  try {
+    transformStyleAttribute({
+      code: Buffer.from(css),
+      visitor: {
+        Declaration(declaration) {
+          const property =
+            declaration.property === "unparsed"
+              ? declaration.value.propertyId.property
+              : declaration.property === "custom"
+                ? declaration.value.name
+                : declaration.property;
+          if (!inlineProperties.has(property)) unsupported ??= property;
+        },
+      },
+    });
+    return unsupported;
+  } catch {
+    return "invalid CSS";
+  }
+}
+
+function* elements(
+  parent: DefaultTreeAdapterTypes.ParentNode,
+): Iterable<DefaultTreeAdapterTypes.Element> {
+  for (const node of parent.childNodes) {
+    if (!defaultTreeAdapter.isElementNode(node)) continue;
+    yield node;
+    if (node.tagName === "template" && "content" in node)
+      yield* elements(node.content);
+    else yield* elements(node);
+  }
+}
+
+/** Source-only advice for project-root timelines. Nested scene files use their own CSS and script. */
+export function lintRootTimeline(
+  html: string,
+  file: string,
+): HyperframeLintFinding[] {
+  if (!isTimelinePath(file)) return [];
+  const source = [
+    ...elements(
+      parse(html, {
+        sourceCodeLocationInfo: true,
+        scriptingEnabled: false,
+      }),
+    ),
+  ];
+  let generated: ReturnType<typeof generatedTimelineStyles> | undefined;
+  const managedStyles = () => {
+    if (generated) return generated;
+    try {
+      // Alternate timelines can use fonts declared in index.html. Here we only compare
+      // the generated CSS to the literals it would write for their title attributes.
+      const fonts = source.flatMap(({ attrs }) =>
+        attrs.flatMap(({ name, value }) =>
+          name === "data-title-font" && fontFamily.safeParse(value).success
+            ? [value]
+            : [],
+        ),
+      );
+      const parsed = parseComposition(html, emptyTimelineSettings(), {
+        fonts: new Set(fonts),
+      });
+      // Track visibility survives in source even when the sidecar settings are absent.
+      const hidden = new Set(
+        parsed.timeline.clips.flatMap(({ id, track }) =>
+          parsed.elements.get(id)?.attrs["data-cutroom-track-hidden"] !==
+          undefined
+            ? [track]
+            : [],
+        ),
+      );
+      return (generated = generatedTimelineStyles({
+        ...parsed,
+        timeline: {
+          ...parsed.timeline,
+          tracks: parsed.timeline.tracks.map((track) =>
+            hidden.has(track.index) ? { ...track, enabled: false } : track,
+          ),
+        },
+      }));
+    } catch {
+      // HyperFrames reports structural errors. Unreadable markup has no derived styles.
+      return (generated = new Set());
+    }
+  };
+
+  const findings: HyperframeLintFinding[] = [];
+  const inlineStyles = new Map<string, string | undefined>();
+  for (const { tagName, attrs, sourceCodeLocation: location } of source) {
+    if (!location) continue;
+    const values = Object.fromEntries(
+      attrs.map(({ name, value }) => [name, value]),
+    );
+    const warn = (
+      kind: "script" | "handler" | "stylesheet" | "inline_style",
+      message: string,
+      fixHint: string,
+      line = location.startLine,
+    ) =>
+      findings.push({
+        code: `cutroom_root_timeline_${kind}`,
+        severity: "warning",
+        file,
+        line,
+        elementId: values.id,
+        message,
+        fixHint,
+      });
+    const content =
+      tagName === "style" || tagName === "script"
+        ? html
+            .slice(
+              location.startTag?.endOffset,
+              location.endTag?.startOffset ?? location.endOffset,
+            )
+            .trim()
+        : "";
+    if (tagName === "script") {
+      // This conventional bootstrap slot is also used by the offline scene authoring recipe.
+      if (values.src?.replace(/^\.\//, "") !== bootstrap || content)
+        warn(
+          "script",
+          "Move custom JavaScript into a scene file.",
+          "Save the script with its markup under compositions/ and place the scene as a clip on this timeline.",
+        );
+    }
+    if (
+      (tagName === "link" &&
+        values.rel?.toLowerCase().split(/\s+/).includes("stylesheet")) ||
+      (tagName === "style" &&
+        content &&
+        !(
+          attrs.some(({ name }) => compiledStyleMarkers.has(name)) &&
+          managedStyles().has(
+            html
+              .slice(location.startOffset, location.endOffset)
+              .replaceAll("\r\n", "\n"),
+          )
+        ) &&
+        !isTimelineStylesheet(
+          content,
+          values["data-cutroom-fonts"] !== undefined,
+        ))
+    ) {
+      warn(
+        "stylesheet",
+        "Move custom stylesheets into a scene file.",
+        "Use the timeline inspector for clip styling, or put this stylesheet with the markup it styles under compositions/.",
+      );
+    }
+    for (const { name, value } of attrs) {
+      const line = location.attrs?.[name]?.startLine;
+      if (
+        /^on[a-z]/i.test(name) ||
+        (["href", "src", "action", "formaction"].includes(name) &&
+          /^javascript:/i.test(value.replace(/[\u0000-\u0020]/g, "")))
+      ) {
+        warn(
+          "handler",
+          `Move JavaScript in the ${name} attribute into a scene file.`,
+          "Put the element and its event handler in a scene under compositions/.",
+          line,
+        );
+      }
+      if (name !== "style") continue;
+      if (!inlineStyles.has(value))
+        inlineStyles.set(value, unsupportedInlineStyle(value));
+      const unsupported = inlineStyles.get(value);
+      if (unsupported)
+        warn(
+          "inline_style",
+          `Move custom inline CSS (${unsupported}) into a scene file.`,
+          "Use the timeline inspector for clip style and motion, or put the element and its CSS in a scene under compositions/.",
+          line,
+        );
+    }
+  }
+  return findings.sort((a, b) => (a.line ?? 0) - (b.line ?? 0));
+}

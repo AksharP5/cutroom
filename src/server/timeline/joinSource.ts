@@ -31,7 +31,7 @@ type SourceElement = ParsedComposition["root"];
 // Only declarations that do not use the pieces' identity, timing, or position in
 // the document can take part in a source join. Cutroom's generated sheets are
 // checked against their compiler output separately.
-const joinPaint = new Set([
+export const staticPaintProperties: ReadonlySet<string> = new Set([
   "box-sizing",
   "color",
   "background",
@@ -86,11 +86,11 @@ const joinPaint = new Set([
   "pointer-events",
 ]);
 
-/** Refuses stylesheet rules that may observe removing a sibling or changing a clip's attributes. */
-function joinStyles(parsed: ParsedComposition, elements: SourceElement[]) {
+/** Stylesheets that match Cutroom's current serializers for this timeline. */
+export function generatedTimelineStyles(parsed: ParsedComposition) {
   const { fps, clips } = parsed.timeline;
   const regions = regionStyle(parsed.timeline, compositionSize(parsed.root));
-  const managed = new Set([
+  return new Set([
     regions &&
       `<style ${REGION_STYLE_ATTRIBUTE}="1">\n${regions.css}\n</style>`,
     "<style data-cutroom-track-layer>@layer cutroom-tracks;</style>",
@@ -108,6 +108,11 @@ function joinStyles(parsed: ParsedComposition, elements: SourceElement[]) {
       fps,
     ),
   ]);
+}
+
+/** Refuses stylesheet rules that may observe removing a sibling or changing a clip's attributes. */
+function joinStyles(parsed: ParsedComposition, elements: SourceElement[]) {
+  const managed = generatedTimelineStyles(parsed);
   const ids = new Set<string>();
   let stable = true;
   for (const element of elements) {
@@ -158,7 +163,8 @@ function joinStyles(parsed: ParsedComposition, elements: SourceElement[]) {
             }
           },
           Declaration(declaration) {
-            if (!joinPaint.has(declaration.property)) stable = false;
+            if (!staticPaintProperties.has(declaration.property))
+              stable = false;
           },
           Url({ url }) {
             if (url.startsWith("#")) stable = false;
@@ -317,7 +323,8 @@ export function joinSourceCheck(
           code: Buffer.from(a.attrs.style ?? ""),
           visitor: {
             Declaration(declaration) {
-              if (!joinPaint.has(declaration.property)) stable = false;
+              if (!staticPaintProperties.has(declaration.property))
+                stable = false;
               if (declaration.property === "position")
                 absolute =
                   declaration.value.type === "absolute" ||

@@ -52,7 +52,7 @@ export function createLinter() {
       (worker ??= start()).postMessage({ ...request, id });
     });
   return {
-    // The worker runs these same functions; structured cloning keeps their results' shape.
+    // The worker adds Cutroom warnings and returns the HyperFrames result shape.
     project: (...args: Parameters<typeof lintProject>) =>
       run({ task: "project", args }) as ReturnType<typeof lintProject>,
     html: (...args: Parameters<typeof lintHyperframeHtml>) =>
