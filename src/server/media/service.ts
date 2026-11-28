@@ -75,6 +75,7 @@ type ProxyWork = {
 };
 type MediaJob = {
   kind: MediaKind;
+  shortFilmstrip: boolean;
   sequence: number;
   machine: ReturnType<typeof createJobMachine>;
   run: () => Promise<void>;
@@ -98,7 +99,6 @@ const priority = {
   scrub: 4,
   thumbnail: 4,
 } satisfies Record<MediaKind, number>;
-/** Whole-file passes share one worker, so peaks and visible frames always have the other. */
 /**
  * The preview waits on this proxy: a request waits for one of its pieces, or the preview asked
  * whether it is ready within its polling interval.
@@ -106,6 +106,8 @@ const priority = {
 const wanted = (job: MediaJob) =>
   !!job.work &&
   (job.work.waiting > 0 || performance.now() - job.work.polledAt < 3000);
+const SHARED_WORKERS = 2;
+const SHORT_FILMSTRIP_SECONDS = 30;
 const background = (kind: MediaKind) =>
   kind === "filmstrip" ||
   kind === "scrub" ||
@@ -241,16 +243,23 @@ export function createMediaService(
           ? b.sequence - a.sequence
           : a.sequence - b.sequence),
     );
-    while (!closing && running.size < 2 && queue.length) {
-      const busy = (kind: (kind: MediaKind) => boolean) =>
-        [...running.keys()].some((job) => kind(job.kind));
-      // A clip shows no picture until its editing proxy exists, so one proxy at a time may
-      // also take the worker the other whole-file passes leave free.
-      const index = queue.findIndex((job) =>
-        job.kind === "proxy"
-          ? !busy((kind) => kind === "proxy")
-          : job.foreground || !background(job.kind) || !busy(background),
-      );
+    while (!closing && running.size < SHARED_WORKERS + 1 && queue.length) {
+      const regular = [...running.keys()].filter((job) => !job.shortFilmstrip);
+      const shortRunning = regular.length < running.size;
+      const index = queue.findIndex((job) => {
+        // A short strip has its own slot. Even a running whole-file pass and a wanted
+        // proxy can't block it. Short jobs never take one of the shared slots.
+        if (job.shortFilmstrip) return !shortRunning;
+        if (regular.length >= SHARED_WORKERS) return false;
+        // One editing proxy can use the worker reserved by the ordinary background passes.
+        if (job.kind === "proxy")
+          return !regular.some((other) => other.kind === "proxy");
+        return (
+          job.foreground ||
+          !background(job.kind) ||
+          !regular.some((other) => background(other.kind))
+        );
+      });
       if (index === -1) break;
       const job = queue.splice(index, 1)[0]!;
       // A proxy that gave way to another keeps its progress.
@@ -639,8 +648,13 @@ export function createMediaService(
         "FFmpeg and ffprobe are required for timeline media previews.",
       );
     const machine = createJobMachine();
+    const videoDuration = info?.video?.duration ?? 0;
     const job: MediaJob = {
       kind,
+      shortFilmstrip:
+        kind === "filmstrip" &&
+        videoDuration > 0 &&
+        Math.max(videoDuration, info?.duration ?? 0) <= SHORT_FILMSTRIP_SECONDS,
       sequence: requestSequence,
       machine,
       ready: ramp ? Promise.withResolvers<boolean>() : undefined,
