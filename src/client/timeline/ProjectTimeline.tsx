@@ -511,6 +511,7 @@ export function ProjectTimeline({
       {
         locked: "Lock or unlock track",
         autoSelect: "Toggle auto-select",
+        syncLock: "Toggle sync lock",
         enabled: "Enable or disable track",
         muted: "Mute or unmute track",
         solo: "Solo or unsolo track",
@@ -594,6 +595,7 @@ export function ProjectTimeline({
     const armed = state.kind !== "idle" && state.track.index === track?.index;
     return [
       ...toggle("Lock", "locked"),
+      ...toggle("Sync lock", "syncLock"),
       ...toggle("Auto-select", "autoSelect"),
       ...(track?.kind === "video" ? toggle("Enable", "enabled") : []),
       ...(track?.kind === "audio"

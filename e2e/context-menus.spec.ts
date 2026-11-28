@@ -207,18 +207,20 @@ test("the track menu presses the header's switches and returns focus to the head
 }) => {
   const { read, before } = await open(page, request);
   const head = page.locator('.tl-head[data-row="0"]');
-  const lock = head.getByRole("button", { name: "Lock V1" });
+  const lock = head.getByRole("button", { name: "Lock V1", exact: true });
   const tracks = menu(page, "Track V1");
 
   await head.click({ button: "right", position: { x: 4, y: 4 } });
   await expect(
-    tracks.getByRole("menuitemcheckbox", { name: "Lock" }),
+    tracks.getByRole("menuitemcheckbox", { name: "Lock", exact: true }),
   ).toHaveAttribute("aria-checked", "false");
-  await tracks.getByRole("menuitemcheckbox", { name: "Lock" }).click();
+  await tracks
+    .getByRole("menuitemcheckbox", { name: "Lock", exact: true })
+    .click();
   await expect(lock).toHaveAttribute("aria-pressed", "true");
   await head.click({ button: "right", position: { x: 4, y: 4 } });
   await expect(
-    tracks.getByRole("menuitemcheckbox", { name: "Lock" }),
+    tracks.getByRole("menuitemcheckbox", { name: "Lock", exact: true }),
   ).toHaveAttribute("aria-checked", "true");
   await page.keyboard.press("Escape");
   await page.keyboard.press("Control+z");
@@ -229,7 +231,7 @@ test("the track menu presses the header's switches and returns focus to the head
   await lock.focus();
   await page.keyboard.press("Shift+F10");
   await expect(
-    tracks.getByRole("menuitemcheckbox", { name: "Lock" }),
+    tracks.getByRole("menuitemcheckbox", { name: "Lock", exact: true }),
   ).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(tracks).toBeHidden();

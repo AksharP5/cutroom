@@ -17,6 +17,7 @@ const timeline = normalizeTimeline({
       name: null,
       locked: false,
       autoSelect: true,
+      syncLock: true,
       enabled: true,
       muted: false,
       solo: false,

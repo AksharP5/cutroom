@@ -112,6 +112,7 @@ interface TrackTarget {
   empty: boolean;
   name: string | null;
   locked: boolean;
+  syncLock: boolean;
 }
 
 export interface Plan {
@@ -884,13 +885,14 @@ export function planResolveTimeline(input: PlanInput): Plan {
     empty: boolean,
   ) => {
     const source = tracks.find((entry) => entry.index === track);
-    if (empty || source?.name || source?.locked)
+    if (empty || source?.name || source?.locked || source?.syncLock === false)
       targetTracks.push({
         kind,
         index,
         empty,
         name: source?.name ?? null,
         locked: source?.locked ?? false,
+        syncLock: source?.syncLock ?? true,
       });
   };
   for (const [order, track] of videoTracks.entries()) {

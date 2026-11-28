@@ -6,7 +6,10 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { z } from "zod";
 import { parseAutomation } from "@hyperframes/core/audio-automation";
 import { volumePoints } from "../src/shared/timeline/mix";
-import { ProjectSummarySchema } from "../src/shared/project";
+import {
+  ProjectDocumentSchema,
+  ProjectSummarySchema,
+} from "../src/shared/project";
 import type { CommandInput } from "../src/shared/timeline/schema";
 import {
   ClipboardSchema,
@@ -18,6 +21,47 @@ import { createTimelineRoutes } from "../src/server/timeline/routes";
 import { readTrackMix } from "../src/server/timeline/mix";
 import { projectFixture } from "./project-fixture";
 import { addStarterClips } from "./starter-clips";
+
+test("existing track settings inherit sync lock once from auto-select", () => {
+  const { timelines } = ProjectDocumentSchema.parse({
+    schemaVersion: 2,
+    annotations: [],
+    transcripts: [],
+    timelines: {
+      "index.html": {
+        tracks: [
+          {
+            index: 0,
+            kind: "video",
+            name: null,
+            locked: false,
+            autoSelect: true,
+          },
+          {
+            index: 1,
+            kind: "audio",
+            name: null,
+            locked: false,
+            autoSelect: false,
+          },
+          {
+            index: 2,
+            kind: "audio",
+            name: null,
+            locked: false,
+            autoSelect: false,
+            syncLock: true,
+          },
+        ],
+        markers: [],
+        range: { in: null, out: null },
+      },
+    },
+  });
+  expect(
+    timelines["index.html"]?.tracks.map(({ syncLock }) => syncLock),
+  ).toEqual([true, false, true]);
+});
 
 const timelineFixture = async () => {
   const fixture = await projectFixture();
@@ -1459,7 +1503,7 @@ for (const [name, command, expectedPicture] of [
     ],
   ],
 ] satisfies [string, CommandInput, (string | number)[][]][]) {
-  test(`${name} preserves atomic refusal and uses the editor or agent track policy`, async () => {
+  test(`${name} uses the same sync lock rule in the editor and MCP`, async () => {
     const fixture = await timelineFixture();
     const { project } = fixture;
     const server = Bun.serve({
@@ -1489,7 +1533,7 @@ for (const [name, command, expectedPicture] of [
       );
       const before = await read();
       const files = await fixture.files();
-      const reason = `Command 1 (${command.type}): Lower third on V2 can't be cut here. Turn off auto-select on V2 to ripple without it.`;
+      const reason = `Command 1 (${command.type}): Lower third on V2 can't be cut here. Turn off sync lock on V2 to ripple without it.`;
       const response = await fixture.request(`${api}/commands`, "POST", {
         expectedRevision: before.revision,
         commands: [command],
@@ -1510,20 +1554,16 @@ for (const [name, command, expectedPicture] of [
             commands: [command],
           },
         });
-      const agentReason = reason.replace(
-        "Turn off auto-select on V2",
-        "Lock V2",
-      );
       const refused = await mcpEdit(before.revision);
       expect(refused.isError).toBe(true);
       expect(refused.content).toEqual([
-        { type: "text", text: expect.stringContaining(agentReason) },
+        { type: "text", text: expect.stringContaining(reason) },
       ]);
       expect(await read()).toEqual(before);
       expect(await fixture.files()).toEqual(files);
       const optOut = await fixture.request(`${api}/commands`, "POST", {
         expectedRevision: before.revision,
-        commands: [{ type: "setTrack", index: 1, autoSelect: false }],
+        commands: [{ type: "setTrack", index: 1, syncLock: false }],
       });
       expect(optOut.status).toBe(200);
       const optedOut = await read();
@@ -1538,24 +1578,15 @@ for (const [name, command, expectedPicture] of [
       expect(owner.status).toBe(200);
       const ownerEdit = TimelineViewSchema.parse(await owner.json());
       expect(
+        ownerEdit.timeline.tracks.find(({ index }) => index === 1),
+      ).toMatchObject({ autoSelect: true, syncLock: false });
+      expect(
         ownerEdit.timeline.clips.filter(({ track }) => track === 1),
       ).toEqual(before.timeline.clips.filter(({ track }) => track === 1));
       await fixture.request(`${api}/history/undo`, "POST", {});
       expect((await read()).timeline).toEqual(optedOut.timeline);
 
-      const stillRefused = await mcpEdit((await read()).revision);
-      expect(stillRefused.isError).toBe(true);
-      expect(stillRefused.content).toEqual([
-        { type: "text", text: expect.stringContaining(agentReason) },
-      ]);
-      expect((await read()).timeline).toEqual(optedOut.timeline);
-      const lock = await fixture.request(`${api}/commands`, "POST", {
-        expectedRevision: (await read()).revision,
-        commands: [{ type: "setTrack", index: 1, locked: true }],
-      });
-      expect(lock.status).toBe(200);
-      const locked = await read();
-      const edited = result.parse(await mcpEdit(locked.revision))
+      const edited = result.parse(await mcpEdit(optedOut.revision))
         .structuredContent.result;
       expect(edited.skippedClips ?? []).toEqual([]);
       expect(
@@ -1568,8 +1599,6 @@ for (const [name, command, expectedPicture] of [
       );
       expect((await read()).timeline).toEqual(edited.timeline);
       await stepMcp(client, project.id);
-      expect((await read()).timeline).toEqual(locked.timeline);
-      await fixture.request(`${api}/history/undo`, "POST", {});
       expect((await read()).timeline).toEqual(optedOut.timeline);
       await fixture.request(`${api}/history/undo`, "POST", {});
       expect((await read()).timeline).toEqual(before.timeline);

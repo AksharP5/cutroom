@@ -127,14 +127,19 @@ import_cutroom_timeline(resolve, json.loads(${quote(
       `import runpy; runpy.run_path(${quote(script)}, init_globals={"resolve": resolve})`,
       "If you move this export, keep its contents together and update the quoted script path. Linked originals must stay where they were.",
       `For a manual import, choose File > Import > Timeline and open ${oneLine(basename(fcpxml))}. If you moved the package, relink any offline clips to Media, Layers or Sound inside the new folder.`,
-      ...tracks.map(({ kind, index, empty, name, locked }) => {
+      ...tracks.flatMap(({ kind, index, empty, name, locked, syncLock }) => {
         const track = `${kind === "video" ? "V" : "A"}${index}`;
         const edits = [
           ...(empty ? ["insert an empty track"] : []),
           ...(name ? [`name it "${oneLine(name)}"`] : []),
           ...(locked ? ["lock it after applying the other edits"] : []),
         ];
-        return `For a manual import, on ${track}, ${edits.join(", then ")}.`;
+        return [
+          ...(edits.length
+            ? [`For a manual import, on ${track}, ${edits.join(", then ")}.`]
+            : []),
+          ...(!syncLock ? [`On ${track}, turn Sync Lock off.`] : []),
+        ];
       }),
       ...retimes.map(
         ({ kind, track, start, end, label, percent }) =>

@@ -82,7 +82,7 @@ for (const [width, height] of [
         deviceScaleFactor: dpr,
         permissions: ["microphone"],
       });
-      test("132 px headers show short codes and every toggle without overflow", async ({
+      test("152 px headers show short codes and every toggle without overflow", async ({
         page,
         request,
       }) => {
@@ -102,7 +102,7 @@ for (const [width, height] of [
         await page.goto(`/#project/${project.id}`);
         await expect(page.locator(".tl-head")).toHaveCount(8);
         expect((await page.locator(".tl-heads").boundingBox())!.width).toBe(
-          132,
+          152,
         );
         const picture = page.getByRole("group", {
           name: "V1: Interview picture",
@@ -123,8 +123,8 @@ for (const [width, height] of [
           "Dialogue and voiceover: turn off A1 for Insert and Overwrite",
         );
         await expect(page.locator(".tl-head-name:visible")).toHaveCount(0);
-        await expect(picture.locator("button:visible")).toHaveCount(4);
-        await expect(audio.locator("button:visible")).toHaveCount(7);
+        await expect(picture.locator("button:visible")).toHaveCount(5);
+        await expect(audio.locator("button:visible")).toHaveCount(8);
         for (const armed of [false, true]) {
           if (armed) {
             await page
@@ -317,47 +317,63 @@ test("track density uses the shared menu keyboard controls", async ({
   ).toHaveAttribute("aria-valuenow", "56");
 });
 
-test("Normal and Tall keep the 132 px name row, meter and separate controls", async ({
-  page,
-  request,
-}) => {
-  const project = await createProject(request, {
-    density: "normal",
-    heights: {},
-  });
-  await page.context().grantPermissions(["microphone"]);
-  await page.goto(`/#project/${project.id}`);
-  await page.getByRole("button", { name: "Arm A1", exact: true }).click();
-  const audio = page.getByRole("group", {
-    name: "A1: Dialogue and voiceover",
-    exact: true,
-  });
-  for (const density of ["Normal", "Tall", "Compact", "Normal"]) {
-    await page
-      .getByRole("combobox", { name: "Track density", exact: true })
-      .click();
-    await page.getByRole("option", { name: density, exact: true }).click();
-    expect((await page.locator(".tl-heads").boundingBox())!.width).toBe(132);
-    const name = audio.getByRole("textbox", { name: "Name A1", exact: true });
-    const meter = audio.locator(".tl-head-title > .tl-meters-compact");
-    if (density === "Compact") {
-      await expect(name).toBeHidden();
-      await expect(meter).toBeHidden();
-      continue;
+for (const [width, height] of [
+  [1440, 900],
+  [1720, 1050],
+] as const)
+  test(`Normal and Tall keep the 152 px name row and controls at ${width}x${height}`, async ({
+    page,
+    request,
+  }, info) => {
+    await page.setViewportSize({ width, height });
+    const project = await createProject(request, {
+      density: "normal",
+      heights: {},
+    });
+    await page.context().grantPermissions(["microphone"]);
+    await page.goto(`/#project/${project.id}`);
+    await page.getByRole("button", { name: "Arm A1", exact: true }).click();
+    const audio = page.getByRole("group", {
+      name: "A1: Dialogue and voiceover",
+      exact: true,
+    });
+    await audio.getByRole("button", { name: "Sync lock A1" }).click();
+    for (const density of ["Normal", "Tall", "Compact", "Normal"]) {
+      await page
+        .getByRole("combobox", { name: "Track density", exact: true })
+        .click();
+      await page.getByRole("option", { name: density, exact: true }).click();
+      expect((await page.locator(".tl-heads").boundingBox())!.width).toBe(152);
+      const sync = audio.getByRole("button", { name: "Sync lock A1" });
+      await expect(sync).toHaveAttribute("aria-pressed", "false");
+      const bounds = (await audio.boundingBox())!;
+      for (const control of await audio.locator("button:visible").all()) {
+        const box = (await control.boundingBox())!;
+        expect(box.x + box.width).toBeLessThanOrEqual(bounds.x + bounds.width);
+      }
+      await page.screenshot({
+        path: info.outputPath(`${density.toLowerCase()}.png`),
+      });
+      const name = audio.getByRole("textbox", { name: "Name A1", exact: true });
+      const meter = audio.locator(".tl-head-title > .tl-meters-compact");
+      if (density === "Compact") {
+        await expect(name).toBeHidden();
+        await expect(meter).toBeHidden();
+        continue;
+      }
+      await expect(name).toBeVisible();
+      await expect(name).toHaveValue("Dialogue and voiceover");
+      await expect(meter).toBeVisible();
+      const title = (await audio.locator(".tl-head-title").boundingBox())!;
+      const controls = (await audio.locator(".tl-head-buttons").boundingBox())!;
+      expect(controls.y).toBeGreaterThanOrEqual(title.y + title.height);
+      expect(
+        (await audio
+          .getByRole("button", { name: "Lock A1", exact: true })
+          .boundingBox())!.height,
+      ).toBe(20);
     }
-    await expect(name).toBeVisible();
-    await expect(name).toHaveValue("Dialogue and voiceover");
-    await expect(meter).toBeVisible();
-    const title = (await audio.locator(".tl-head-title").boundingBox())!;
-    const controls = (await audio.locator(".tl-head-buttons").boundingBox())!;
-    expect(controls.y).toBeGreaterThanOrEqual(title.y + title.height);
-    expect(
-      (await audio
-        .getByRole("button", { name: "Lock A1", exact: true })
-        .boundingBox())!.height,
-    ).toBe(20);
-  }
-});
+  });
 
 test("headers show state at rest, every switch on approach, and light a switch a menu toggled", async ({
   page,
@@ -384,7 +400,13 @@ test("headers show state at rest, every switch on approach, and light a switch a
   // At rest: lock and auto-select, never the switches still as a new track has them.
   for (const name of ["Lock V1", "Auto-select V1", "Lock A1", "Auto-select A1"])
     await expect.poll(() => opacity(name)).toBe("1");
-  for (const name of ["Enable V1", "Mute A1", "Solo A1", "Arm A1"])
+  for (const name of [
+    "Enable V1",
+    "Mute A1",
+    "Solo A1",
+    "Arm A1",
+    "Sync lock A1",
+  ])
     await expect.poll(() => opacity(name)).toBe("0");
 
   // Pointing at a header shows its whole row in place; focus inside it does too.
@@ -396,6 +418,7 @@ test("headers show state at rest, every switch on approach, and light a switch a
   await a1.hover({ position: { x: 60, y: 8 } });
   await expect.poll(() => opacity("Mute A1")).toBe("1");
   await expect.poll(() => opacity("Arm A1")).toBe("1");
+  await expect.poll(() => opacity("Sync lock A1")).toBe("1");
   expect(await button("Lock A1").boundingBox()).toEqual(lock);
   await away();
   await expect.poll(() => opacity("Mute A1")).toBe("0");

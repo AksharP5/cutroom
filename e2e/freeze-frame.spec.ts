@@ -182,7 +182,7 @@ test("freeze holds the selected source frame across linked picture and sound, an
       .map(({ id, start }) => [id, start]),
   ).toEqual([
     ["later", 120],
-    ["other", 72],
+    ["other", 120],
   ]);
 
   await seek(page, "00000200");

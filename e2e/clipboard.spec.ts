@@ -172,7 +172,7 @@ test("clipboard keys overwrite, lift and insert linked clips, each edit undoing 
   expect(await read()).toEqual(before);
 });
 
-test("clipboard names restricted clips and insert preserves the auto-select refusal", async ({
+test("Paste Insert explains how to leave a restricted clip out of the ripple", async ({
   page,
   request,
 }) => {
@@ -205,7 +205,36 @@ test("clipboard names restricted clips and insert preserves the auto-select refu
   await page.keyboard.press("Enter");
   await page.keyboard.press("Control+Shift+v");
   await expect(page.locator(".toast")).toContainText(
-    "Turn off auto-select on V2",
+    "Turn off sync lock on V2",
   );
   await expect(timeline.locator("[data-clip]")).toHaveCount(2);
+  const read = async () =>
+    TimelineViewSchema.parse(
+      await (
+        await request.get(`/api/cutroom/projects/${project.id}/timeline`)
+      ).json(),
+    ).timeline;
+  const lower = (await read()).clips.find(({ id }) => id === "lower");
+  expect(lower).toBeDefined();
+
+  const sync = timeline.getByRole("button", {
+    name: "Sync lock V2",
+    exact: true,
+  });
+  await sync.click();
+  await expect
+    .poll(async () => (await read()).tracks.find(({ index }) => index === 1))
+    .toMatchObject({ autoSelect: true, syncLock: false });
+  await page.keyboard.press("Control+Shift+v");
+  await expect.poll(async () => (await read()).clips.length).toBe(4);
+  expect((await read()).clips.find(({ id }) => id === "lower")).toEqual(lower);
+  expect(
+    (await read()).clips
+      .filter(({ track }) => track === 0)
+      .map(({ start, duration }) => [start, duration]),
+  ).toEqual([
+    [0, 30],
+    [30, 60],
+    [90, 30],
+  ]);
 });

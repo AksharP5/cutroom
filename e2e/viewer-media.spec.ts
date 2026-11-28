@@ -645,7 +645,7 @@ for (const route of ["in place", "by reload"] as const)
           data: {
             expectedRevision: view.revision,
             commands: [
-              { type: "setTrack", index: music.track, autoSelect: false },
+              { type: "setTrack", index: music.track, syncLock: false },
               { type: "trim", clipId: "still", edge: "end", to: 359 },
             ],
           },

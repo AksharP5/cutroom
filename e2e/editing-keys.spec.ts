@@ -196,6 +196,70 @@ test("I, O and Shift+X with nothing selected ripple delete the range in one undo
   expect((await read()).timeline.range).toEqual({ in: 60, out: 135 });
 });
 
+test("Sync lock follows a ripple independently of auto-select", async ({
+  page,
+  request,
+}) => {
+  const { agent, clips, read, seek } = await open(page, request, "Sync lock", {
+    extra: [
+      '<div id="broll" class="clip" data-start="6" data-duration="3" data-track-index="1">B-roll</div>',
+      '<audio id="music" src="music.wav" data-start="0" data-duration="9" data-track-index="2"></audio>',
+      '<audio id="downbeat" src="music.wav" data-start="9" data-duration="2" data-track-index="2"></audio>',
+    ],
+  });
+  await agent([
+    { type: "setTrack", index: 1, autoSelect: false },
+    { type: "setTrack", index: 2, autoSelect: false },
+  ]);
+  const audio = page.getByRole("group", { name: "A1: Audio 1", exact: true });
+  await audio.hover();
+  const sync = audio.getByRole("button", { name: "Sync lock A1", exact: true });
+  await expect(sync).toHaveAttribute("aria-pressed", "true");
+  await sync.click();
+  await expect
+    .poll(async () =>
+      (await read()).timeline.tracks.find(({ index }) => index === 2),
+    )
+    .toMatchObject({ autoSelect: false, syncLock: false });
+  const initial = await clips();
+  await seek("0200");
+  await page.keyboard.press("i");
+  await seek("0329");
+  await page.keyboard.press("o");
+  await expect
+    .poll(async () => (await read()).timeline.range)
+    .toEqual({ in: 60, out: 120 });
+  await page.keyboard.press("Shift+X");
+  await expect.poll(clips).toEqual(
+    expect.arrayContaining([
+      ["shot-3", 120, 90],
+      ["broll", 120, 90],
+      ["music", 0, 270],
+      ["downbeat", 270, 60],
+    ]),
+  );
+  await page.keyboard.press("Control+z");
+  await expect.poll(clips).toEqual(initial);
+
+  await audio.click({ button: "right" });
+  await page.getByRole("menuitemcheckbox", { name: "Sync lock" }).click();
+  await expect(sync).toHaveAttribute("aria-pressed", "true");
+  await expect
+    .poll(async () =>
+      (await read()).timeline.tracks.find(({ index }) => index === 2),
+    )
+    .toMatchObject({ autoSelect: false, syncLock: true });
+  await seek("0012");
+  await page.keyboard.press("q");
+  await expect.poll(clips).toEqual(
+    expect.arrayContaining([
+      ["shot-1", 0, 78],
+      ["music", 0, 258],
+      ["downbeat", 258, 60],
+    ]),
+  );
+});
+
 for (const [key, at] of [
   ["x", 90],
   ["Shift+X", 165],

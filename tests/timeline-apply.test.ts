@@ -81,6 +81,7 @@ const timeline = (clips: Clip[], tracks: Partial<Track>[] = []): Timeline =>
       name: null,
       locked: false,
       autoSelect: true,
+      syncLock: true,
       enabled: true,
       muted: false,
       solo: false,
@@ -156,7 +157,7 @@ for (const command of [
       ).toHaveLength(2);
     const optedOut = run(
       state,
-      { type: "setTrack", index: 1, autoSelect: false },
+      { type: "setTrack", index: 1, syncLock: false },
       command,
     );
     expect(optedOut.clips.find((clip) => clip.id === "lower")).toEqual(
@@ -336,12 +337,12 @@ for (const [name, command, expected] of [
       expect(() =>
         applyAll(state, [CommandSchema.parse(command)], { onSkip }),
       ).toThrow(
-        `Command 1 (${command.type}): ${label} on ${track} can't be cut here. Turn off auto-select on ${track} to ripple without it.`,
+        `Command 1 (${command.type}): ${label} on ${track} can't be cut here. Turn off sync lock on ${track} to ripple without it.`,
       );
       expect(state).toEqual(before);
       const result = run(
         state,
-        { type: "setTrack", index: 1, autoSelect: false },
+        { type: "setTrack", index: 1, syncLock: false },
         command,
       );
       expect(positions(result)).toEqual({
@@ -368,7 +369,7 @@ test("a ripple refuses a fully covered clip whose source cannot be removed", () 
   expect(() =>
     run(state, { type: "remove", clipIds: ["shot"], ripple: true }),
   ).toThrow(
-    "Lower third on V2 can't be cut here. Turn off auto-select on V2 to ripple without it.",
+    "Lower third on V2 can't be cut here. Turn off sync lock on V2 to ripple without it.",
   );
 });
 
@@ -390,7 +391,7 @@ const edit = timeline([
   clip("sting", 2, 60, 30, { kind: "audio" }),
 ]);
 
-test("lift leaves the gap and ripple delete closes it on auto-select tracks", () => {
+test("lift leaves the gap and ripple delete closes it on tracks with sync lock", () => {
   expect(positions(run(edit, { type: "remove", clipIds: ["b"] }))).toEqual({
     a: [0, 0, 30],
     c: [0, 60, 30],
@@ -407,7 +408,7 @@ test("lift leaves the gap and ripple delete closes it on auto-select tracks", ()
   expect(rippled.duration).toBe(270);
 });
 
-test("ripple edits skip locked and deselected tracks and locked clips refuse edits", () => {
+test("ripple edits skip locked tracks and tracks with sync lock off", () => {
   const locked = timeline(edit.clips, [{ index: 2, locked: true }]);
   expect(
     positions(run(locked, { type: "remove", clipIds: ["b"], ripple: true }))
@@ -416,7 +417,9 @@ test("ripple edits skip locked and deselected tracks and locked clips refuse edi
   expect(
     failure(() => run(locked, { type: "remove", clipIds: ["sting"] })),
   ).toBe("locked");
-  const deselected = timeline(edit.clips, [{ index: 2, autoSelect: false }]);
+  const deselected = timeline(edit.clips, [
+    { index: 2, autoSelect: false, syncLock: false },
+  ]);
   expect(
     positions(
       run(deselected, {
@@ -643,7 +646,7 @@ for (const [name, command, target] of [
     expect(positions(state).span).toEqual([1, 0, 90]);
   });
 
-  for (const protection of [{ locked: true }, { autoSelect: false }]) {
+  for (const protection of [{ locked: true }, { syncLock: false }]) {
     test(`${name} leaves ${Object.keys(protection)[0]} spanning clips alone and names linked blockers`, () => {
       const state = timeline(
         [
@@ -666,7 +669,6 @@ for (const [name, command, target] of [
       expect(() => run(linked, command)).toThrow("Clip bed");
       expect(failure(() => run(linked, command))).toBe("unsupported");
       // Selecting a clip cannot edit its locked partner either.
-      if (!protection.locked) return;
       const selectedLink = {
         ...state,
         clips: state.clips.map((item) =>
@@ -706,7 +708,7 @@ for (const [name, command, expected] of [
     { next: [0, 0, 30], "next-sound": [1, 0, 30] },
   ],
 ] satisfies [string, CommandInput, Record<string, number[]>][]) {
-  test(`${name} ripples explicitly edited auto-select-off tracks and their partners`, () => {
+  test(`${name} ripples an explicit target with sync lock off and its participating partner`, () => {
     const state = timeline(
       [
         clip("shot", 0, 0, 90, { link: "av" }),
@@ -716,9 +718,9 @@ for (const [name, command, expected] of [
         clip("excluded", 2, 0, 150),
       ],
       [
-        { index: 0, autoSelect: false },
+        { index: 0, autoSelect: false, syncLock: false },
         { index: 1, kind: "audio", autoSelect: false },
-        { index: 2, autoSelect: false },
+        { index: 2, autoSelect: false, syncLock: false },
       ],
     );
     expect(positions(run(state, command))).toEqual({
@@ -1083,7 +1085,7 @@ test("a linked group that cannot move together is refused by name", () => {
       clip("b-sound", 1, 50, 150, { kind: "audio", link: "lb" }),
       clip("outro", 1, 200, 30, { kind: "audio" }),
     ],
-    [{ index: 1, kind: "audio", autoSelect: false }],
+    [{ index: 1, kind: "audio", syncLock: false }],
   );
   const error = (() => {
     try {
@@ -1989,7 +1991,7 @@ test("paste overwrite clears each copied interval; insert opens the whole span o
   ]);
 });
 
-test("copy and paste refuse restricted clips by name, and insert keeps the existing auto-select hint", () => {
+test("copy and paste refuse restricted clips by name, and insert gives the sync lock hint", () => {
   const restricted = clip("lower", 1, 0, 180, {
     label: "Lower third",
     sourceRestrictions: { copy: "Styled by id." },
@@ -2014,9 +2016,9 @@ test("copy and paste refuse restricted clips by name, and insert keeps the exist
     newId: countingIds,
   };
   expect(() => applyAll(state, [command], options)).toThrow(
-    "Lower third on V2 can't be cut here. Turn off auto-select on V2",
+    "Lower third on V2 can't be cut here. Turn off sync lock on V2",
   );
-  const off = run(state, { type: "setTrack", index: 1, autoSelect: false });
+  const off = run(state, { type: "setTrack", index: 1, syncLock: false });
   expect(
     applyAll(off, [command], options).clips.find((clip) => clip.id === "lower"),
   ).toEqual(restricted);
@@ -2035,7 +2037,7 @@ test("paste insert refuses a linked partner on an excluded track and a locked de
       clip("picture", 0, 0, 180, { link: "pair" }),
       clip("sound", 1, 0, 180, { kind: "audio", link: "pair" }),
     ],
-    [{ index: 1, kind: "audio", autoSelect: false }],
+    [{ index: 1, kind: "audio", syncLock: false }],
   );
   const command = CommandSchema.parse({
     type: "paste",
@@ -2085,7 +2087,7 @@ const avTracks: Partial<Track>[] = [
   { index: 1, kind: "audio" },
 ];
 
-test("closeGap closes a gap on every auto-select track and keeps sound in sync", () => {
+test("closeGap closes a gap on every participating track and keeps sound in sync", () => {
   const state = timeline(
     [...talk("a", 0, 30, 0), ...talk("b", 60, 30, 2)],
     avTracks,
@@ -2153,7 +2155,7 @@ test("removeRange takes a range off the auto-select tracks, as In and Out with n
     "lower-third": [3, 0, 90],
   });
 
-  // Music with auto-select off stays whole, and agents cut it too, naming the track.
+  // Auto-select is off on Music, but it follows the ripple unless sync lock is off.
   const off = timeline(state.clips, [
     ...avTracks,
     { index: 2, kind: "audio", autoSelect: false, name: "Music" },
@@ -2165,13 +2167,22 @@ test("removeRange takes a range off the auto-select tracks, as In and Out with n
     to: 45,
     ripple: true,
   });
-  expect(positions(run(off, command)).music).toEqual([2, 0, 90]);
+  const editor = run(off, command);
+  expect(positions(editor)["music-2"]).toEqual([2, 30, 45]);
+  const isolated = run(off, { type: "setTrack", index: 2, syncLock: false });
+  expect(positions(run(isolated, command)).music).toEqual([2, 0, 90]);
+  const target = run(isolated, {
+    type: "setTrack",
+    index: 2,
+    autoSelect: true,
+  });
+  expect(positions(run(target, command))["music-2"]).toEqual([2, 30, 45]);
   const cuts: [number, string, number][] = [];
   const agent = applyAll(off, [command], {
     newId: countingIds,
     onRippleCut: (track, name, frames) => cuts.push([track, name, frames]),
   });
-  expect(positions(agent)["music-2"]).toEqual([2, 30, 45]);
+  expect(agent).toEqual(editor);
   expect(cuts).toEqual([[2, "Music", 15]]);
   expect(editLabel([command], state, "", "pending")).toBe(
     "Ripple delete 00:00:01:00 to 00:00:01:15",
@@ -2196,7 +2207,7 @@ test("removeRange takes a range off the auto-select tracks, as In and Out with n
     expect(() =>
       run(animated, { type: "removeRange", from: 30, to: 45, ripple }),
     ).toThrow(
-      `anim on V2 can't be cut here. Turn off auto-select on V2 to ${ripple ? "ripple" : "lift"} without it.`,
+      `anim on V2 can't be cut here. Turn off ${ripple ? "sync lock" : "auto-select"} on V2 to ${ripple ? "ripple" : "lift"} without it.`,
     );
 });
 
@@ -2313,12 +2324,12 @@ test("closeGap refuses what Resolve refuses: a clip in the gap, a locked track, 
     tracks,
   );
   expect(() => run(state, { type: "closeGap", track: 0, at: 45 })).toThrow(
-    "music.wav on A2 is in the gap. Turn off auto-select on A2 to close the gap without it.",
+    "music.wav on A2 is in the gap. Turn off sync lock on A2 to close the gap without it.",
   );
-  // Without auto-select, the music bed stays where it is.
+  // Without sync lock, the music bed stays where it is.
   const off = timeline(state.clips, [
     ...avTracks,
-    { index: 2, kind: "audio", autoSelect: false },
+    { index: 2, kind: "audio", syncLock: false },
   ]);
   expect(
     positions(run(off, { type: "closeGap", track: 0, at: 45 })).music,
@@ -2328,11 +2339,11 @@ test("closeGap refuses what Resolve refuses: a clip in the gap, a locked track, 
     state.clips.filter((item) => item !== music),
     [
       { index: 0, kind: "video" },
-      { index: 1, kind: "audio", autoSelect: false },
+      { index: 1, kind: "audio", syncLock: false },
     ],
   );
   expect(() => run(stranded, { type: "closeGap", track: 0, at: 45 })).toThrow(
-    "Linked clips of talk.mp4 on A1 do not ripple, so closing the gap would put them out of sync. Turn on auto-select on A1, or unlink them.",
+    "Linked clips of talk.mp4 on A1 do not ripple, so closing the gap would put them out of sync. Turn on sync lock on A1, or unlink them.",
   );
   const locked = timeline(state.clips, [
     { index: 0, kind: "video", locked: true },
@@ -2941,7 +2952,7 @@ test("Shift brackets trim every eligible clip and close gaps only in Trim mode",
       clip("disabled", 2, 0, 90),
       clip("title", 3, 100, 30, { kind: "element", mediaStart: null }),
     ],
-    [{ index: 2, autoSelect: false }],
+    [{ index: 2, autoSelect: false, syncLock: false }],
   );
   const keys = editKeys.editNudgeTrimStepTrimStart;
   const target = { frame: 30, selection: new Set(["disabled"]) };
@@ -2958,7 +2969,7 @@ test("Shift brackets trim every eligible clip and close gaps only in Trim mode",
   const isolated = run(state, {
     type: "setTrack",
     index: 3,
-    autoSelect: false,
+    syncLock: false,
   });
   expect(positions(run(isolated, ...ripple))).toEqual({
     low: [0, 0, 30],
@@ -2975,7 +2986,7 @@ test("Shift brackets trim every eligible clip and close gaps only in Trim mode",
   expect(() => run(linked, ...ripple)).toThrow("would move linked clips");
 });
 
-test("Shift+] ripples later and overlapping clips on other auto-select tracks like W", () => {
+test("Shift+] ripples later and overlapping clips on following tracks like W", () => {
   const state = timeline([
     clip("a", 0, 0, 60),
     clip("b", 0, 60, 60),
