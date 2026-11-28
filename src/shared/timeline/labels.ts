@@ -561,6 +561,10 @@ export function editLabel(
                 ? `${pending ? "Enable" : "Enabled"} track auto-select`
                 : `${pending ? "Disable" : "Disabled"} track auto-select`,
             );
+          if (command.syncLock !== undefined)
+            parts.push(
+              `${pending ? "Turn" : "Turned"} sync lock ${command.syncLock ? "on" : "off"}`,
+            );
           if (command.muted !== undefined)
             parts.push(
               command.muted
@@ -587,7 +591,7 @@ export function editLabel(
           return (
             (parts.join("; ") || fallback) +
             (named && command.volume === undefined && trackName(command.index)
-              ? ` ${trackName(command.index)}`
+              ? `${parts.length === 1 && command.syncLock !== undefined ? " on" : ""} ${trackName(command.index)}`
               : "")
           );
         }

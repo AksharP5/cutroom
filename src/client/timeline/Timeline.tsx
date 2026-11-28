@@ -38,6 +38,7 @@ import type {
 } from "react";
 import { flushSync } from "react-dom";
 import {
+  ArrowsLeftRight,
   CursorClick,
   Eye,
   EyeSlash,
@@ -155,7 +156,8 @@ export interface TimelineProps {
    */
   onToggleTrack(
     track: Track,
-    setting: "locked" | "autoSelect" | "enabled" | "muted" | "solo",
+    setting:
+      "locked" | "autoSelect" | "syncLock" | "enabled" | "muted" | "solo",
   ): void;
   onRenameTrack(track: Track, name: string): void;
   /** A track's gain was set from its header, as linear gain. */
@@ -564,6 +566,7 @@ const Ruler = memo(function Ruler({
 const TRACK_SWITCHES = [
   "locked",
   "autoSelect",
+  "syncLock",
   "enabled",
   "muted",
   "solo",
@@ -728,6 +731,16 @@ const TrackHeads = memo(function TrackHeads({
               size={13}
               weight={track.autoSelect ? "fill" : "regular"}
             />
+          </button>
+          <button
+            className={`tl-track-button optional${track.syncLock ? "" : " exception"}`}
+            data-flash={flashing(track, "syncLock")}
+            aria-label={`Sync lock ${id}`}
+            aria-pressed={track.syncLock}
+            title={track.syncLock ? "Turn sync lock off" : "Turn sync lock on"}
+            onClick={() => onToggleTrack(track, "syncLock")}
+          >
+            <ArrowsLeftRight size={13} />
           </button>
           {track.kind === "video" ? (
             <button

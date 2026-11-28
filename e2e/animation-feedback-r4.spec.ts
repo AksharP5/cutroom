@@ -139,7 +139,7 @@ for (const kind of [
           data: {
             expectedRevision: snapshot.revision,
             commands: [
-              { type: "setTrack", index: 1, autoSelect: false },
+              { type: "setTrack", index: 1, syncLock: false },
               {
                 type: "paste",
                 clipboardId: copied.id,
