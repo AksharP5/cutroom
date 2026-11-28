@@ -225,7 +225,7 @@ test("the new editor's timeline scrubs, selects clips, and zooms at the cursor",
   await expect(clip("rule")).not.toHaveClass(/selected/);
 
   // A locked track's clips cannot be selected, and locking drops them from the selection.
-  await timeline.getByRole("button", { name: "Lock V3" }).click();
+  await timeline.getByRole("button", { name: "Lock V3", exact: true }).click();
   await expect
     .poll(async () => (await tracks()).map((track) => track.locked))
     .toEqual([false, false, true]);
@@ -241,7 +241,7 @@ test("the new editor's timeline scrubs, selects clips, and zooms at the cursor",
     await route.fulfill({ response });
     answered++;
   });
-  const lock = timeline.getByRole("button", { name: "Lock V2" });
+  const lock = timeline.getByRole("button", { name: "Lock V2", exact: true });
   await lock.click();
   await lock.click();
   await expect.poll(() => answered).toBe(2);
@@ -254,7 +254,7 @@ test("the new editor's timeline scrubs, selects clips, and zooms at the cursor",
   await page.unroute("**/api/cutroom/projects/*/commands");
 
   // An empty A1 stands in until the timeline has audio. Locking it creates an audio track.
-  await timeline.getByRole("button", { name: "Lock A1" }).click();
+  await timeline.getByRole("button", { name: "Lock A1", exact: true }).click();
   await expect
     .poll(async () => (await tracks()).find((track) => track.index === 3))
     .toMatchObject({ kind: "audio", locked: true });
