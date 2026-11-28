@@ -19,6 +19,106 @@ const words = [
   { id: "five", text: "continue", start: 6, end: 7 },
 ];
 
+test("script edits preserve legacy cuts and check only the original playable source", async () => {
+  const fixture = await projectFixture();
+  const service = createTranscriptService(fixture.store);
+  try {
+    const project = await fixture.store.create({ name: "Legacy overlap" });
+    const index = join(project.path, "index.html");
+    const clip =
+      '<audio id="speech" class="clip" src="speech.wav" data-start="0" data-duration="3" data-media-start="2" data-playback-rate="2"></audio>';
+    const html = `<html><body><main data-composition-id="main" data-duration="3">${clip}</main></body></html>`;
+    await writeFile(index, html);
+    await writeFile(join(project.path, "speech.wav"), "media");
+    const transcript = await service.importTranscript(project, {
+      sourceFile: "index.html",
+      mediaPath: "speech.wav",
+      elementId: "speech",
+      language: "en",
+      words: [
+        { id: "outside", text: "Outside", start: 0.5, end: 1.75 },
+        { id: "legacy", text: "Legacy", start: 1.5, end: 4 },
+        { id: "covered", text: "Covered", start: 2.5, end: 3 },
+        { id: "nested", text: "Nested", start: 3.25, end: 3.75 },
+        { id: "safe", text: "Safe", start: 4, end: 5 },
+        { id: "touching", text: "Touching", start: 5, end: 6 },
+      ],
+    });
+    // Before overlap protection, cutting "Legacy" removed playable source [2, 4].
+    const anchor = `<template data-cutroom-anchor="${transcript.id}" data-cutroom-start="0" data-cutroom-track="0"></template>`;
+    const piece = clip
+      .replace(
+        'id="speech"',
+        `id="legacy-piece" data-cutroom-transcript="${transcript.id}"`,
+      )
+      .replace('data-duration="3"', 'data-duration="2"')
+      .replace('data-media-start="2"', 'data-media-start="4"');
+    const legacy = html
+      .replace('data-duration="3"', 'data-duration="2"')
+      .replace(clip, anchor + piece);
+    const document = await fixture.store.document(project);
+    document.transcripts[0]!.cutWordIds = ["legacy"];
+    await fixture.store.writeDocument(project, document);
+    await writeFile(index, legacy);
+
+    const edit = (action: "cut" | "restore", ...wordIds: string[]) =>
+      service.cutWords(project, transcript.id, { action, wordIds });
+    expect((await edit("cut", "legacy")).entry).toBeNull();
+    expect((await edit("restore", "covered")).entry).toBeNull();
+    expect(await readFile(index, "utf8")).toBe(legacy);
+
+    await edit("cut", "outside", "nested", "safe");
+    const { value: partial } = await edit("restore", "safe");
+    expect(partial.cutWordIds).toEqual(["legacy", "outside", "nested"]);
+    expect(
+      partial.words.find((word) => word.id === "touching")?.timelineStart,
+    ).toBe(0.5);
+    await expect(edit("restore", "legacy")).rejects.toThrow(
+      'Restoring "Legacy" would leave some of its audio cut.',
+    );
+    const { value: restored } = await edit("restore", "legacy", "nested");
+    expect(restored.cutWordIds).toEqual(["outside"]);
+    expect(restored.duration).toBe(3);
+    expect(
+      restored.words.find((word) => word.id === "covered")?.timelineStart,
+    ).toBe(0.25);
+    expect((await edit("restore", "outside")).value.cutWordIds).toEqual([]);
+  } finally {
+    await service.dispose();
+    await fixture.close();
+  }
+});
+
+test("script cuts protect a kept word inside a gap the cut union merges", async () => {
+  const fixture = await projectFixture();
+  const service = createTranscriptService(fixture.store);
+  try {
+    const project = await fixture.store.create({ name: "Merged script cuts" });
+    await writeFile(join(project.path, "index.html"), source);
+    await writeFile(join(project.path, "footage.mp4"), "media");
+    const transcript = await service.importTranscript(project, {
+      sourceFile: "index.html",
+      mediaPath: "footage.mp4",
+      elementId: "footage",
+      language: "en",
+      words: [
+        { id: "before", text: "Before", start: 3, end: 4 },
+        { id: "kept", text: "Kept", start: 4, end: 4.0005 },
+        { id: "after", text: "After", start: 4.0005, end: 5 },
+      ],
+    });
+    await expect(
+      service.cutWords(project, transcript.id, {
+        wordIds: ["before", "after"],
+        action: "cut",
+      }),
+    ).rejects.toThrow('Cut would remove audio from the kept word "Kept".');
+  } finally {
+    await service.dispose();
+    await fixture.close();
+  }
+});
+
 test("script cuts alter real media offsets, ripple one lane, restore, and share undo", async () => {
   const fixture = await projectFixture();
   try {

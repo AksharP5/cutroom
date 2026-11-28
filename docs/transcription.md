@@ -18,3 +18,5 @@ You can also import normalized JSON word timings:
 ```
 
 Times are seconds in the original media. IDs must be unique, words must be ordered, and each end must follow its start. The imported transcript must match the selected source element. A clip's existing transcript is retained to preserve its cut history.
+
+Word timings can overlap. If a cut would remove audio from a word you are keeping, Script and `transcript_edit` name that word and leave the edit unapplied. Select the overlapping words together to cut them. Restore them together if another cut still removes part of the word you want back.
