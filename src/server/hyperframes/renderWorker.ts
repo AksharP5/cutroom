@@ -9,7 +9,7 @@ import {
 } from "./renderIsolation.ts";
 import { adjustmentSources } from "./adjustmentCapture.ts";
 import { projectPath } from "../projects/path.ts";
-import { DirectPlanSchema } from "./directSchema.ts";
+import { DirectPlanSchema, foregroundSpans } from "./directSchema.ts";
 import type { VideoEncoder } from "./directExport.ts";
 import {
   ExportFormatSchema,
@@ -179,17 +179,19 @@ try {
   if (direct && "reason" in direct) fallback(direct.reason);
   let pieces = direct && "pieces" in direct ? direct.pieces : undefined;
   const layers = input.direct?.layers;
-  if (pieces && layers) {
-    for (const piece of pieces) {
-      if (piece.title === undefined) continue;
-      const html = layers.documents[piece.title];
-      if (!html)
-        throw new Error(`Missing transparent layer for "${piece.title}".`);
+  if (pieces && layers && input.direct) {
+    const titled = pieces.filter((piece) => piece.title !== undefined);
+    let next = 0;
+    for (const { title, start, end } of foregroundSpans(
+      input.direct.plan.segments,
+    )) {
+      const html = layers.documents[title];
+      if (!html) throw new Error(`Missing transparent layer for "${title}".`);
       try {
-        piece.foreground = await renderForeground({
+        const overlay = await renderForeground({
           html,
-          start: piece.start,
-          end: piece.end,
+          start,
+          end,
           projectDir: input.projectDir,
           entryFile: input.options.entryFile ?? "index.html",
           scratchDir: input.scratchDir,
@@ -199,10 +201,12 @@ try {
           progress: (event) =>
             send({ ...event, progress: 0, stage: `Title · ${event.stage}` }),
         });
+        while (titled[next] && titled[next]!.start < end)
+          titled[next++]!.foreground = overlay;
       } catch (error) {
         abort.signal.throwIfAborted();
         console.warn("Transparent title capture failed:", error);
-        fallback(`Could not capture "${piece.title}" on a transparent layer`);
+        fallback(`Could not capture "${title}" on a transparent layer`);
         pieces = undefined;
         break;
       }

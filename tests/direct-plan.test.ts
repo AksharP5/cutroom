@@ -12,7 +12,10 @@ import {
   parseComposition,
   patchComposition,
 } from "../src/server/timeline/composition";
-import { planDirectExport } from "../src/server/hyperframes/directPlan";
+import {
+  LIBRARY_SCRIPTS,
+  planDirectExport,
+} from "../src/server/hyperframes/directPlan";
 import { ProjectSchema } from "../src/shared/project";
 import { countingIds } from "./clip-ids";
 import { projectFixture } from "./project-fixture";
@@ -83,7 +86,7 @@ test("Cutroom's own cuts and b-roll export from the source, and a managed title 
       },
       { type: "setTrack", index: 1, volume: 0.5 },
     ]);
-    expect(planDirectExport(html, fps, null)).toEqual({
+    expect(planDirectExport(html, fps, null, LIBRARY_SCRIPTS)).toEqual({
       width: 1920,
       height: 1080,
       durationFrames: 120,
@@ -120,6 +123,7 @@ test("Cutroom's own cuts and b-roll export from the source, and a managed title 
         html.replace("</head>", `<style>${css}</style></head>`),
         fps,
         { start: 96, end: 110 },
+        LIBRARY_SCRIPTS,
       );
       expect(planned).toMatchObject({
         captures: [{ start: 96, end: 110, reason: expect.any(String) }],
@@ -128,10 +132,12 @@ test("Cutroom's own cuts and b-roll export from the source, and a managed title 
     const scene =
       '<div id="scene" data-composition-src="compositions/scene.html" data-start="0" data-duration="1" data-track-index="4"></div>';
     expect(
-      planDirectExport(html.replace("</main>", `${scene}</main>`), fps, {
-        start: 96,
-        end: 110,
-      }),
+      planDirectExport(
+        html.replace("</main>", `${scene}</main>`),
+        fps,
+        { start: 96, end: 110 },
+        LIBRARY_SCRIPTS,
+      ),
     ).toMatchObject({
       captures: [
         {

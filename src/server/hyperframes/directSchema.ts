@@ -81,3 +81,21 @@ export type DirectPlan = z.infer<typeof DirectPlanSchema>;
 export type CaptureSegment = z.infer<typeof CaptureSegmentSchema>;
 
 export type DirectPlanRefusal = { reason: string; captures?: CaptureSegment[] };
+
+/** Render one transparent span even when a title continues across a source cut. */
+export function foregroundSpans(segments: DirectPlan["segments"]) {
+  const spans: (DirectPlan["frames"] & { title: string })[] = [];
+  for (const segment of segments) {
+    if (segment.kind !== "source" || segment.title === undefined) continue;
+    const previous = spans.at(-1);
+    if (previous?.title === segment.title && previous.end === segment.start)
+      previous.end = segment.end;
+    else
+      spans.push({
+        start: segment.start,
+        end: segment.end,
+        title: segment.title,
+      });
+  }
+  return spans;
+}

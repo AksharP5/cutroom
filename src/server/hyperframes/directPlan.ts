@@ -426,6 +426,7 @@ export function planDirectExport(
   html: string,
   fps: Fps,
   range: Frames | null,
+  libraries?: ReadonlySet<string>,
 ): DirectPlan | DirectPlanRefusal {
   const document = parse(html);
   const page = elements(document).find((element) => element.tagName === "html");
@@ -555,13 +556,18 @@ export function planDirectExport(
       styles.push(css);
       continue;
     }
-    if (
-      element.tagName === "script" &&
-      LIBRARY_SCRIPTS.has(attribute(element, "src") ?? "") &&
-      element.childNodes.length === 0 &&
-      element.attrs.length === 1
-    )
-      continue;
+    if (element.tagName === "script") {
+      const src = attribute(element, "src");
+      if (
+        src &&
+        libraries?.has(src) &&
+        !element.childNodes.length &&
+        element.attrs.length === 1
+      )
+        continue;
+      if (src)
+        return { reason: `The timeline loads an authored script at "${src}"` };
+    }
     return { reason: `the head has a <${element.tagName}>` };
   }
 

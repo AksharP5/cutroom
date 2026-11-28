@@ -22,9 +22,12 @@ import { planCaptureBrowsers } from "./exportMemory";
 import { captureDocument, countCaptureMedia } from "./captureWorkload";
 import type { CaptureWorkload } from "./captureWorkload";
 import { frameTime } from "../../shared/timeline/time";
-import { planDirectExport } from "./directPlan";
+import { LIBRARY_SCRIPTS, planDirectExport } from "./directPlan";
+import { foregroundSpans } from "./directSchema";
 import type { DirectPlan, DirectPlanRefusal } from "./directSchema";
 import { foregroundDocument } from "./foregroundTitle";
+import { isPinnedGsap } from "./previewTimingPolicy";
+import { projectPath } from "../projects/path";
 import { useFreezeExportSources } from "./freezeSources";
 import { placeStills } from "./directStill";
 import {
@@ -195,7 +198,22 @@ async function directPlan(
     }));
   if (source === undefined) return undefined;
   const html = useFreezeExportSources(source);
-  const planned = planDirectExport(html, options.fps, output?.range ?? null);
+  const libraries = new Set<string>();
+  for (const library of LIBRARY_SCRIPTS) {
+    if (!html.includes(library)) continue;
+    const script =
+      sources?.[join(options.project.dir, library)] ??
+      (await projectPath({ path: options.project.dir }, library)
+        .then((file) => readFile(file, "utf8"))
+        .catch(() => undefined));
+    if (script && isPinnedGsap(script)) libraries.add(library);
+  }
+  const planned = planDirectExport(
+    html,
+    options.fps,
+    output?.range ?? null,
+    libraries,
+  );
   const plan =
     "reason" in planned
       ? planned
@@ -503,18 +521,7 @@ export function createRenderWorkers(configuration: {
         const entry = options.composition ?? "index.html";
         const entryPath = join(options.project.dir, entry);
         // One set of browsers captures every run the browser draws, sized to those frames.
-        const titleRuns =
-          direct?.plan.segments.flatMap((segment) =>
-            segment.kind === "source" && segment.title !== undefined
-              ? [
-                  {
-                    start: segment.start,
-                    end: segment.end,
-                    title: segment.title,
-                  },
-                ]
-              : [],
-          ) ?? [];
+        const titleRuns = direct ? foregroundSpans(direct.plan.segments) : [];
         const runs =
           direct?.plan.segments.filter(
             (segment) => segment.kind === "capture",

@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { createRenderWorkers } from "../src/server/hyperframes/jobs";
 import { browserExecutable } from "../src/server/hyperframes/render";
 import { probeNvenc } from "../src/server/hyperframes/nvenc";
@@ -330,7 +331,7 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
           ],
           broll: { src: "hd.mp4", start: 10, frames: 15, mediaStart: 3 },
           titles: [
-            { start: 28, frames: 6 },
+            { start: 28, frames: 17 },
             { start: 50, frames: 15 },
           ],
           ranges: [null, { start: 5, end: 60 }],
@@ -346,15 +347,27 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
           renderer: "direct",
         },
       ] as const;
+      const vendor = join(root, "assets", "vendor");
+      await mkdir(vendor, { recursive: true });
+      await copyFile(
+        fileURLToPath(import.meta.resolve("gsap/dist/gsap.min.js")),
+        join(vendor, "gsap.min.js"),
+      );
       let exported = 0;
       for (const testCase of cases) {
         const { fps, clips, ranges } = testCase;
+        const html = project(fps, [...clips], {
+          broll: "broll" in testCase ? testCase.broll : undefined,
+          titles: "titles" in testCase ? [...testCase.titles] : undefined,
+        });
         await writeFile(
           join(root, "index.html"),
-          project(fps, [...clips], {
-            broll: "broll" in testCase ? testCase.broll : undefined,
-            titles: "titles" in testCase ? [...testCase.titles] : undefined,
-          }),
+          testCase.renderer === "layered"
+            ? html.replace(
+                "</head>",
+                '<script src="assets/vendor/gsap.min.js"></script></head>',
+              )
+            : html,
         );
         for (const range of ranges) {
           const outputs = [];
@@ -406,6 +419,97 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
   },
   // Fifteen exports, five of them capturing up to 105 frames in Chromium.
   300_000,
+);
+
+test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
+  "MP4 preserves authored footage effects in the bundled GSAP slot",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "export-custom-script-"));
+    const scratchDir = `${root}-scratch`;
+    const workers = createRenderWorkers({ scratchDir });
+    const fps = { num: 30, den: 1 };
+    const filename = "export.mp4";
+    try {
+      await command([
+        "ffmpeg",
+        "-v",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        `color=white:size=${WIDTH}x${HEIGHT}:rate=30`,
+        "-frames:v",
+        "8",
+        "-c:v",
+        "libx264",
+        "-pix_fmt",
+        "yuv420p",
+        join(root, "picture.mp4"),
+      ]);
+      await command([
+        "ffmpeg",
+        "-v",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        "anullsrc",
+        "-t",
+        "1",
+        join(root, "bed.wav"),
+      ]);
+      await mkdir(join(root, "assets", "vendor"), { recursive: true });
+      await writeFile(
+        join(root, "assets", "vendor", "gsap.min.js"),
+        'document.addEventListener("DOMContentLoaded", () => { document.getElementById("v0").style.filter = "invert(1)"; });',
+      );
+      const html = project(
+        fps,
+        [{ src: "picture.mp4", start: 0, frames: 8, mediaStart: 0 }],
+        { titles: [{ start: 1, frames: 6 }] },
+      )
+        .replace(/<audio id="voice"[^>]*><\/audio>/, "")
+        .replace(
+          "</head>",
+          '<script src="assets/vendor/gsap.min.js"></script></head>',
+        );
+      await writeFile(join(root, "index.html"), html);
+      const state = workers.start(
+        {
+          project: { id: "script", dir: root },
+          outputPath: join(root, filename),
+          format: "mp4",
+          fps,
+          quality: "high",
+          jobId: filename,
+        },
+        { filename, directory: root, range: { start: 0, end: 8 } },
+      );
+      const deadline = Date.now() + 45_000;
+      while (state.status === "rendering" && Date.now() < deadline)
+        await Bun.sleep(50);
+      expect(state.error).toBeUndefined();
+      const decoded = await decode(state.outputPath);
+      const frameSize = WIDTH * HEIGHT * 3;
+      expect(decoded.length).toBe(frameSize * 8);
+      for (let frame = 0; frame < 8; frame++)
+        expect(decoded[frame * frameSize]!).toBeLessThan(16);
+      expect(state.renderer).toBe("capture");
+      expect(state.captureNotes).toEqual([
+        {
+          start: 0,
+          end: 8,
+          reason:
+            'The timeline loads an authored script at "assets/vendor/gsap.min.js"',
+        },
+      ]);
+    } finally {
+      await workers.cancelAll();
+      await rm(root, { recursive: true, force: true });
+      await rm(scratchDir, { recursive: true, force: true });
+    }
+  },
+  60_000,
 );
 
 test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
