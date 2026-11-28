@@ -20,7 +20,11 @@ import { unfinishedStatuses } from "../../shared/review";
 import { FpsSchema } from "../../shared/timeline/schema";
 import { clipName } from "../../shared/timeline/labels";
 import { api, frameTimecode } from "../api";
-import { noteNumbers, toReviewStatuses } from "../review";
+import {
+  noteNumbers,
+  readCurrentReviewFrame,
+  toReviewStatuses,
+} from "../review";
 import { useTimeline } from "../edit/timeline";
 import { useProjectReviewChanges } from "../edit/reviewChanges";
 import { Modal } from "./Modal";
@@ -130,6 +134,104 @@ function NoteThumbnail({ src, timecode }: { src?: string; timecode: string }) {
         />
       )}
     </>
+  );
+}
+
+type CurrentFrame =
+  | { status: "loading" }
+  | { status: "ready"; src: string }
+  | { status: "failed"; error: string };
+
+function ReviewFrames({
+  projectId,
+  item,
+  annotated,
+}: {
+  projectId: string;
+  item: ReviewItem;
+  annotated: string;
+}) {
+  const id = useId();
+  const request = useRef<AbortController>(null);
+  const [current, setCurrent] = useState<CurrentFrame | null>(null);
+  useEffect(() => () => request.current?.abort(), []);
+
+  function showCurrentFrame() {
+    request.current?.abort();
+    if (current?.status === "ready" || current?.status === "loading") {
+      setCurrent(null);
+      return;
+    }
+    const controller = new AbortController();
+    request.current = controller;
+    const { signal } = controller;
+    setCurrent({ status: "loading" });
+    void readCurrentReviewFrame(projectId, item, signal)
+      .then((image) => {
+        signal.throwIfAborted();
+        const src = URL.createObjectURL(image);
+        signal.addEventListener("abort", () => URL.revokeObjectURL(src), {
+          once: true,
+        });
+        setCurrent({ status: "ready", src });
+      })
+      .catch((error: unknown) => {
+        if (!signal.aborted)
+          setCurrent({
+            status: "failed",
+            error: error instanceof Error ? error.message : String(error),
+          });
+      });
+  }
+
+  return (
+    <div className="review-frame-grid">
+      <figure>
+        <figcaption>
+          Annotated frame
+          <button
+            className="secondary-button"
+            aria-controls={id}
+            aria-expanded={current !== null}
+            onClick={showCurrentFrame}
+          >
+            {current
+              ? {
+                  loading: "Cancel capture",
+                  ready: "Hide current frame",
+                  failed: "Try again",
+                }[current.status]
+              : "View current frame"}
+          </button>
+        </figcaption>
+        <img className="review-full-frame" src={annotated} alt={item.body} />
+      </figure>
+      <figure id={id} hidden={!current}>
+        <figcaption>Current timeline</figcaption>
+        {current?.status === "loading" && (
+          <p role="status">Capturing current frame…</p>
+        )}
+        {current?.status === "failed" && (
+          <p className="inline-error" role="alert">
+            {current.error}
+          </p>
+        )}
+        {current?.status === "ready" && (
+          <img
+            className="review-full-frame"
+            src={current.src}
+            alt="Current frame at the saved timestamp"
+            onError={() => {
+              request.current?.abort();
+              setCurrent({
+                status: "failed",
+                error: "The current frame could not be displayed.",
+              });
+            }}
+          />
+        )}
+      </figure>
+    </div>
   );
 }
 
@@ -533,7 +635,7 @@ export function ReviewPanel({
           </section>
         );
       })}
-      {details && (
+      {visible && details && (
         <Modal
           title={
             <>
@@ -546,13 +648,27 @@ export function ReviewPanel({
           onClose={() => setDetailsId(null)}
           wide={Boolean(details.framePath)}
         >
-          {details.framePath && (
-            <img
-              className="review-full-frame"
-              src={frameUrl(details.framePath)}
-              alt={details.body}
-            />
-          )}
+          {details.framePath &&
+            (details.review.status === "done" ||
+            details.review.status === "accepted" ? (
+              <ReviewFrames
+                key={JSON.stringify([
+                  details.id,
+                  details.compositionPath,
+                  details.time,
+                  details.framePath,
+                ])}
+                projectId={projectId}
+                item={details}
+                annotated={frameUrl(details.framePath)}
+              />
+            ) : (
+              <img
+                className="review-full-frame"
+                src={frameUrl(details.framePath)}
+                alt={details.body}
+              />
+            ))}
           <div className="review-full-note">
             <p>{details.body}</p>
             {details.instructions.length > 0 && (

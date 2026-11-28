@@ -2494,6 +2494,32 @@ option {
   width: 100%;
   background: var(--surface-ground);
 }
+.review-frame-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 20em), 1fr));
+  gap: var(--space-2);
+}
+.review-frame-grid figure {
+  min-width: 0;
+  margin: 0;
+}
+.review-frame-grid figcaption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-height: var(--size-panel-head);
+  padding: 0 var(--space-3);
+}
+.review-frame-grid p {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+}
+.review-frame-grid figcaption,
+.review-frame-grid [role="status"] {
+  color: var(--text-secondary);
+  font-size: var(--type-xs);
+}
 .review-full-note {
   margin: 0;
   padding: 12px 16px 16px;
