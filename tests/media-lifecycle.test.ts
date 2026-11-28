@@ -28,10 +28,11 @@ async function controlledFixture(
     workerPath,
     `
 import {appendFile} from "node:fs/promises";
-import {join} from "node:path";
+import {basename, join} from "node:path";
 const task = await Bun.stdin.json();
+const source = basename(task.source);
 if(task.kind === "probe") {
- await Bun.write(join(task.directory,"probe.json"), JSON.stringify(${JSON.stringify(mode)} === "no-stream" ? {} : {channels:1,video:{width:160,height:90,pixelAspect:1,fps:30,duration:12,codec:"h264",alpha:false,hdr:false}}));
+ await Bun.write(join(task.directory,"probe.json"), JSON.stringify(${JSON.stringify(mode)} === "no-stream" ? {} : {channels:1,video:{width:160,height:90,pixelAspect:1,fps:30,duration:source.startsWith("short-") ? 20 : 600,codec:"h264",alpha:false,hdr:false}}));
 } else {
  await appendFile(${JSON.stringify(log)}, JSON.stringify({kind:task.kind,source:task.source,time:task.time})+"\\n");
  if(${JSON.stringify(mode)} === "crash" && !await Bun.file(${JSON.stringify(marker)}).exists()) {
@@ -39,7 +40,7 @@ if(task.kind === "probe") {
   await Bun.write(${JSON.stringify(marker)},String(child.pid));
   process.exit(42);
  }
- if(${JSON.stringify(mode)} === "frames") {
+ if(${JSON.stringify(mode)} === "frames" && task.kind === "frame") {
   let cancelled=false;
   process.on("SIGTERM",()=>cancelled=true);
   while(!cancelled && !await Bun.file(${JSON.stringify(release)}+"-"+task.time).exists()) await Bun.sleep(5);
@@ -49,8 +50,14 @@ if(task.kind === "probe") {
   let cancelled=false;
   process.on("SIGTERM",()=>cancelled=true);
   await Bun.write(join(task.directory,"partial"),"partial");
-  while(!cancelled) await Bun.sleep(5);
-  console.log(JSON.stringify({type:"error",error:"cancelled"}));
+  while(!cancelled && !await Bun.file(${JSON.stringify(release)}+"-"+source).exists()) await Bun.sleep(5);
+  if(!cancelled && task.kind === "filmstrip") {
+   const sheet = {index:0,start:0,count:1,columns:1,rows:1};
+   await Bun.write(join(task.directory,"filmstrip.json"), JSON.stringify({
+    version:2,interval:2,tileWidth:160,tileHeight:90,count:1,sheets:[sheet],
+   }));
+  }
+  console.log(JSON.stringify(cancelled ? {type:"error",error:"cancelled"} : {type:"done"}));
   process.exit(0);
  }
  await Bun.write(join(task.directory,task.kind === "frame" ? "frame.jpg" : "peaks.bin"),"fixture");
@@ -127,6 +134,55 @@ test.skipIf(!Bun.which("ffmpeg"))(
       expect(events.some((event) => event.source.endsWith("two.mp4"))).toBe(
         false,
       );
+    } finally {
+      await f.close();
+    }
+  },
+);
+
+test.skipIf(!Bun.which("ffmpeg"))(
+  "one short filmstrip can run while both shared workers are occupied",
+  async () => {
+    const f = await controlledFixture("frames");
+    const strip = (path: string) =>
+      f.media.request(f.project, path, "filmstrip");
+    const frame = (time: number) =>
+      f.media.request(f.project, "frame.mp4", "frame", time);
+    try {
+      for (const name of ["short-one.mp4", "short-two.mp4"]) {
+        await writeFile(join(f.project.path, name), "source");
+        await until(
+          () => f.media.request(f.project, name, "probe"),
+          (result) => !!result.artifact,
+        );
+      }
+
+      expect((await strip("one.mp4")).state.status).toBe("running");
+      expect((await frame(1)).state.status).toBe("running");
+      expect((await strip("two.mp4")).state.status).toBe("queued");
+      expect((await strip("short-one.mp4")).state.status).toBe("running");
+      expect((await strip("short-two.mp4")).state.status).toBe("queued");
+      expect((await frame(2)).state.status).toBe("queued");
+
+      await writeFile(`${f.release}-1`, "release worker");
+      await until(
+        () => frame(2),
+        (result) => result.state.status === "running",
+      );
+
+      await writeFile(`${f.release}-one.mp4`, "release long strip");
+      await until(
+        () => strip("two.mp4"),
+        (result) => result.state.status === "running",
+      );
+      expect((await strip("short-two.mp4")).state.status).toBe("queued");
+
+      await writeFile(`${f.release}-short-one.mp4`, "release short strip");
+      await until(
+        () => strip("short-two.mp4"),
+        (result) => result.state.status === "running",
+      );
+      expect((await strip("short-one.mp4")).artifact).toBeDefined();
     } finally {
       await f.close();
     }
