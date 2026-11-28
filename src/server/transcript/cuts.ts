@@ -3,14 +3,27 @@ import {
   parseSourceDocument,
   splitElementInHtml,
 } from "@hyperframes/studio-server";
-import type { Transcript, TranscriptWord } from "../../shared/project";
+import type {
+  CutWords,
+  Transcript,
+  TranscriptWord,
+} from "../../shared/project";
 import { HttpError } from "../../shared/errors";
 
 interface Range {
   start: number;
   end: number;
 }
+const sourceTimeTolerance = 0.000001;
 const round = (number: number) => Math.round(number * 1_000_000) / 1_000_000;
+
+function playableSource({
+  mediaStart,
+  duration,
+  playbackRate,
+}: Transcript["original"]): Range {
+  return { start: mediaStart, end: mediaStart + duration * playbackRate };
+}
 
 export function mediaElement(
   document: Document,
@@ -147,18 +160,60 @@ export function keptRanges(
   transcript: Transcript,
   cutWordIds = transcript.cutWordIds,
 ): Range[] {
-  const original = transcript.original;
-  const end = original.mediaStart + original.duration * original.playbackRate;
-  let cursor = original.mediaStart;
+  const { start: sourceStart, end } = playableSource(transcript.original);
+  let cursor = sourceStart;
   const kept: Range[] = [];
   for (const cut of cutRanges(transcript.words, cutWordIds)) {
-    const start = Math.max(original.mediaStart, Math.min(end, cut.start));
+    const start = Math.max(sourceStart, Math.min(end, cut.start));
     const cutEnd = Math.max(start, Math.min(end, cut.end));
-    if (start > cursor + 0.000001) kept.push({ start: cursor, end: start });
+    if (start > cursor + sourceTimeTolerance)
+      kept.push({ start: cursor, end: start });
     cursor = Math.max(cursor, cutEnd);
   }
-  if (cursor < end - 0.000001) kept.push({ start: cursor, end });
+  if (cursor < end - sourceTimeTolerance) kept.push({ start: cursor, end });
   return kept;
+}
+
+/** Both inputs are ordered and disjoint. Keep only audio in the first set. */
+function subtractRanges(ranges: Range[], kept: Range[]): Range[] {
+  const removed: Range[] = [];
+  let index = 0;
+  for (const { start, end } of ranges) {
+    let cursor = start;
+    for (; index < kept.length; index++) {
+      const range = kept[index]!;
+      if (range.end <= cursor) continue;
+      if (range.start >= end) break;
+      if (range.start > cursor + sourceTimeTolerance)
+        removed.push({ start: cursor, end: range.start });
+      cursor = range.end;
+      if (cursor >= end) break;
+    }
+    if (cursor < end - sourceTimeTolerance)
+      removed.push({ start: cursor, end });
+  }
+  return removed;
+}
+
+function firstOverlappingWord(
+  words: TranscriptWord[],
+  ranges: Range[],
+  includes: (id: string) => boolean,
+): TranscriptWord | undefined {
+  // Imported words are ordered by start, even when their ends overlap.
+  let index = 0;
+  for (const word of words) {
+    if (!includes(word.id)) continue;
+    while (
+      index < ranges.length &&
+      ranges[index]!.end <= word.start + sourceTimeTolerance
+    )
+      index++;
+    const range = ranges[index];
+    if (!range) return;
+    if (word.end - Math.max(range.start, word.start) > sourceTimeTolerance)
+      return word;
+  }
 }
 
 export function transcriptView(transcript: Transcript, document?: Document) {
@@ -300,6 +355,7 @@ export function applyTranscriptCuts(
   source: string,
   transcript: Transcript,
   cutWordIds: string[],
+  action: CutWords["action"],
   /** Names a new piece from a base such as `talk-cut`; the piece ids keep `-cut-`. */
   newId: (base: string) => string,
 ): string {
@@ -435,6 +491,34 @@ export function applyTranscriptCuts(
       409,
       "This clip's timing changed outside Script. Undo that timing edit before changing its script cuts.",
     );
+  const sourceRange = playableSource(transcript.original);
+  const kept = keptRanges(transcript, cutWordIds);
+  const selected = new Set(cutWordIds);
+  if (action === "cut") {
+    // Previously cut audio can overlap a kept word in older projects.
+    const conflict = firstOverlappingWord(
+      transcript.words,
+      subtractRanges(priorRanges, kept),
+      (id) => !selected.has(id),
+    );
+    if (conflict)
+      throw new HttpError(
+        422,
+        `Cut would remove audio from the kept word "${conflict.text}". Select the overlapping words together.`,
+      );
+  } else if (selected.size) {
+    const previous = new Set(transcript.cutWordIds);
+    const conflict = firstOverlappingWord(
+      transcript.words,
+      subtractRanges([sourceRange], kept),
+      (id) => previous.has(id) && !selected.has(id),
+    );
+    if (conflict)
+      throw new HttpError(
+        422,
+        `Restoring "${conflict.text}" would leave some of its audio cut. Restore the overlapping words together.`,
+      );
+  }
   const track =
     group[0]?.getAttribute("data-track-index") ??
     anchor.getAttribute("data-cutroom-track") ??
@@ -442,7 +526,6 @@ export function applyTranscriptCuts(
     "0";
   anchor.setAttribute("data-cutroom-start", String(currentStart));
   anchor.setAttribute("data-cutroom-track", track);
-  const kept = keptRanges(transcript, cutWordIds);
   const newDuration = kept.reduce(
     (sum, range) =>
       sum + (range.end - range.start) / transcript.original.playbackRate,
@@ -504,16 +587,12 @@ export function applyTranscriptCuts(
   imported.removeAttribute("data-playback-start");
   anchor.parentNode.insertBefore(imported, anchor.nextSibling);
   let html = `${source.trimStart().toLowerCase().startsWith("<!doctype") ? "<!doctype html>\n" : ""}${document.documentElement.outerHTML}`;
-  const sourceEnd =
-    transcript.original.mediaStart +
-    transcript.original.duration * transcript.original.playbackRate;
   const boundaries = [
     ...new Set(kept.flatMap((range) => [range.start, range.end])),
   ]
     .filter(
       (time) =>
-        time > transcript.original.mediaStart + 0.001 &&
-        time < sourceEnd - 0.001,
+        time > sourceRange.start + 0.001 && time < sourceRange.end - 0.001,
     )
     .sort((a, b) => a - b);
   let rightId = transcript.elementId;

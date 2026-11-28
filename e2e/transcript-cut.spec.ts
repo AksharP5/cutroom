@@ -1,0 +1,174 @@
+import { execFileSync } from "node:child_process";
+import { readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { z } from "zod";
+import {
+  ProjectSchema,
+  TranscriptSchema,
+  TranscriptViewSchema,
+} from "../src/shared/project";
+import { expect, test } from "./fixtures";
+import { waitForPreview } from "./preview-ready";
+
+test("Script and MCP protect overlapping words and allow editing them together", async ({
+  page,
+  request,
+  baseURL,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Overlapping script words" },
+      })
+    ).json(),
+  );
+  const index = join(project.path, "index.html");
+  const media = join(project.path, "speech.webm");
+  execFileSync("ffmpeg", [
+    "-v",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "color=c=blue:s=320x180:r=30",
+    "-f",
+    "lavfi",
+    "-i",
+    "sine=frequency=440",
+    "-t",
+    "3",
+    "-c:v",
+    "libvpx",
+    "-pix_fmt",
+    "yuv420p",
+    "-c:a",
+    "libopus",
+    media,
+  ]);
+  await writeFile(
+    index,
+    '<!doctype html><html><body><main data-composition-id="main" data-width="320" data-height="180" data-fps="30" data-duration="3"><video id="speech" class="clip" src="speech.webm" data-start="0" data-duration="3" data-track-index="0"></video></main></body></html>',
+  );
+  const url = `/api/cutroom/projects/${project.id}`;
+  const transcript = TranscriptSchema.parse(
+    await (
+      await request.post(`${url}/transcripts/import`, {
+        data: {
+          mediaPath: "speech.webm",
+          elementId: "speech",
+          words: [
+            { id: "yes", text: "Yes", start: 0, end: 1.2 },
+            { id: "um", text: "um", start: 1, end: 1.8 },
+            { id: "go", text: "go", start: 1.7, end: 2.5 },
+            { id: "now", text: "now", start: 2.5, end: 3 },
+          ],
+        },
+      })
+    ).json(),
+  );
+
+  await page.goto(`/#project/${project.id}`);
+  await page.getByRole("button", { name: "Script", exact: true }).click();
+  const panel = page.getByRole("region", { name: "Script editor" });
+  const word = (name: string) =>
+    panel.getByRole("button", { name, exact: true });
+  const playhead = page.getByRole("button", {
+    name: "Current time. Click to type a time.",
+  });
+  const history = async () => (await request.get(`${url}/history`)).json();
+  const view = async () => (await request.get(`${url}/transcripts`)).json();
+  const cut = panel.getByRole("button", { name: "Cut", exact: true });
+  const restore = panel.getByRole("button", { name: "Restore", exact: true });
+  const stage = page.locator(".edit-stage");
+
+  await waitForPreview(page);
+  await word("um").click();
+  await expect(playhead).toHaveText("00:00:01:00");
+  const before = await readFile(index, "utf8");
+  const beforeMedia = await readFile(media);
+  const beforeHistory = await history();
+  const beforeView = await view();
+  const firstCut = page.waitForResponse(
+    (response) =>
+      response.url().includes(`/transcripts/${transcript.id}/cuts`) &&
+      response.request().method() === "POST",
+  );
+  await cut.click();
+  const refused = await firstCut;
+  const message =
+    'Cut would remove audio from the kept word "Yes". Select the overlapping words together.';
+  expect(refused.status()).toBe(422);
+  await expect(panel.getByRole("alert")).toContainText(message);
+
+  const client = new Client({ name: "script-cut-test", version: "1" });
+  try {
+    await client.connect(
+      new StreamableHTTPClientTransport(new URL("/mcp", baseURL), {
+        requestInit: { headers: { origin: baseURL! } },
+      }),
+    );
+    const result = await client.callTool({
+      name: "transcript_edit",
+      arguments: {
+        projectId: project.id,
+        transcriptId: transcript.id,
+        wordIds: ["um"],
+        action: "cut",
+      },
+    });
+    expect(result.isError).toBe(true);
+    expect(result.content).toEqual([
+      { type: "text", text: `Cutroom returned 422: ${await refused.text()}` },
+    ]);
+  } finally {
+    await client.close();
+  }
+
+  expect(await readFile(index, "utf8")).toBe(before);
+  expect(await history()).toEqual(beforeHistory);
+  expect(await view()).toEqual(beforeView);
+  await word("go").click();
+  await expect(playhead).toHaveText("00:00:01:21");
+  await word("Yes").click();
+  await expect(playhead).toHaveText("00:00:00:00");
+
+  await word("go").click({ modifiers: ["Shift"] });
+  await cut.click();
+  await expect(word("um")).toHaveClass(/word-cut/);
+  await expect(word("now")).not.toHaveClass(/word-cut/);
+  await word("now").click();
+  await expect(playhead).toHaveText("00:00:00:00");
+  const during = await readFile(index, "utf8");
+  expect(during).toContain('data-media-start="2.5"');
+  const cutHistory = await history();
+  await waitForPreview(page);
+  const cutPreview = await stage.getAttribute("data-preview-ready");
+
+  await word("Yes").click();
+  await restore.click();
+  await expect(panel.getByRole("alert")).toContainText(
+    'Restoring "Yes" would leave some of its audio cut.',
+  );
+  expect(await readFile(index, "utf8")).toBe(during);
+  expect(await history()).toEqual(cutHistory);
+
+  await word("go").click({ modifiers: ["Shift"] });
+  await restore.click();
+  await expect(word("um")).not.toHaveClass(/word-cut/);
+  await waitForPreview(page, { after: cutPreview });
+  await word("go").click();
+  await expect(playhead).toHaveText("00:00:01:21");
+  expect(await readFile(media)).toEqual(beforeMedia);
+
+  const views = z.object({ transcripts: z.array(TranscriptViewSchema) });
+  expect((await request.post(`${url}/history/undo`)).ok()).toBe(true);
+  expect(views.parse(await view()).transcripts[0]?.cutWordIds).toEqual([
+    "yes",
+    "um",
+    "go",
+  ]);
+  expect((await request.post(`${url}/history/redo`)).ok()).toBe(true);
+  expect(views.parse(await view()).transcripts[0]?.cutWordIds).toEqual([]);
+});

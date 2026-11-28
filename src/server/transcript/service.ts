@@ -331,6 +331,7 @@ export function createTranscriptService(
           source.content,
           transcript,
           nextIds,
+          input.action,
           (base) => {
             const id = randomClipId(base, null, used);
             used.add(id);
