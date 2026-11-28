@@ -34,10 +34,6 @@ Cutroom extends HyperFrames rate lanes with a signed clock offset so trims and s
 
 The pinned patches in `patches/` share mounted scene path resolution and nested mount identity between the public preview compiler and the Cutroom producer. The preview runtime adapter also makes fetched scenes use the compiler's template selection and default order.
 
-## Scarlet
-
-Scarlet's retained-word protection is the design reference for Script cut safety. Cutroom checks the source audio its edit would remove. [Scarlet's word-range editor](https://github.com/Forward-Future/scarlet/blob/7d49687d9689b94c6cff2707ac22a24253649ade/packages/mcp/src/dialogue-word-range.ts#L96-L110)
-
 ## GSAP
 
 GSAP 3.15.0 retains its [Standard No Charge License](https://gsap.com/community/standard-license/), including restrictions on competing visual animation builders. Cutroom's scope is local video composition and export. The licensor's FAQ permits AI-generated GSAP code and niche visual tools that do not directly compete with Webflow. Reassess that license before adding website-building capabilities or changing the product's scope. GSAP is not covered by Cutroom's MIT license. New projects copy the installed `dist/gsap.min.js` distribution, including its embedded copyright and license notice, into `assets/vendor/` for offline preview and export.
