@@ -322,8 +322,7 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
           renderer: "direct",
         },
         {
-          // B-roll over the first cut draws from its source; both titles' frames are captured by
-          // one set of browsers, with source frames between them.
+          // B-roll and footage under both titles draw from source. Chromium captures the titles.
           fps: { num: 30000, den: 1001 },
           clips: [
             { src: "ntsc.mp4", start: 0, frames: 40, mediaStart: 1.2 },
@@ -335,7 +334,7 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
             { start: 50, frames: 15 },
           ],
           ranges: [null, { start: 5, end: 60 }],
-          renderer: "mixed",
+          renderer: "layered",
         },
         {
           fps: { num: 24000, den: 1001 },
@@ -359,12 +358,10 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
         );
         for (const range of ranges) {
           const outputs = [];
-          // Captured parts are libx264, so a mixed export's source parts are too.
-          const gpuEncoder = testCase.renderer === "direct" ? nvenc : "libx264";
           for (const [workers, renderer, encoder] of [
             [capture, "capture", undefined],
             [direct, testCase.renderer, "libx264"],
-            [gpu, testCase.renderer, gpuEncoder],
+            [gpu, testCase.renderer, nvenc],
           ] as const) {
             const filename = `export-${exported++}.mp4`;
             const state = workers.start(
@@ -412,7 +409,7 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
 );
 
 test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
-  "zoom, blur, highlight, a graded dissolve and a title capture only their own frames",
+  "zoom, blur, highlight and a graded dissolve still capture the whole frame",
   async () => {
     const root = await mkdtemp(join(tmpdir(), "export-effects-"));
     const scratchDir = `${root}-scratch`;
@@ -515,11 +512,30 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
       const plan = planDirectExport(html, fps, range);
       if ("reason" in plan) throw new Error(plan.reason);
       expect(plan.segments.filter(({ kind }) => kind === "capture")).toEqual([
-        { kind: "capture", start: 20, end: 50 },
-        { kind: "capture", start: 55, end: 70 },
-        { kind: "capture", start: 80, end: 95 },
-        { kind: "capture", start: 108, end: 132 },
-        { kind: "capture", start: 170, end: 185 },
+        {
+          kind: "capture",
+          start: 20,
+          end: 50,
+          reason: 'Zoom on "zoom" affects underlying footage',
+        },
+        {
+          kind: "capture",
+          start: 55,
+          end: 70,
+          reason: 'Blur on "blur" reads underlying footage',
+        },
+        {
+          kind: "capture",
+          start: 80,
+          end: 95,
+          reason: 'Highlight on "highlight" affects underlying footage',
+        },
+        {
+          kind: "capture",
+          start: 108,
+          end: 132,
+          reason: 'The dissolve on "v1" needs the whole frame',
+        },
       ]);
       expect(
         planDirectExport(

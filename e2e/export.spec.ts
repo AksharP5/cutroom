@@ -6,9 +6,11 @@ import { promisify } from "node:util";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { expect, test } from "./fixtures";
+import { createPositionProject } from "./position-helpers";
 import type { APIRequestContext, Page } from "@playwright/test";
 import { z } from "zod";
 import { ProjectSchema, SourceSchema } from "../src/shared/project";
+import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import { ExportJobSchema, ResolveExportSchema } from "../src/shared/export";
 
 /** A one-second 320x240 composition with one picture clip, and the page's uncaught errors. */
@@ -748,4 +750,67 @@ test("Shift+8 then Enter starts Export instead of closing, including slow defaul
   await expect(button).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
+});
+
+test("MP4 export names the frames where a Blur adjustment needs the whole picture", async ({
+  page,
+  request,
+}) => {
+  const project = await createPositionProject(
+    request,
+    { name: "Blur export", width: 320, height: 240, duration: 1 },
+    '<!doctype html><html><head><style>html,body{margin:0;background:#111}</style></head><body><main id="main" data-composition-id="main" data-width="320" data-height="240" data-duration="1"><video id="picture" src="shot.mp4" muted data-start="0" data-duration="1" data-track-index="0" style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain"></video></main></body></html>',
+  );
+  const file = join(project.path, "shot.mp4");
+  await promisify(execFile)("ffmpeg", [
+    "-v",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "testsrc2=s=320x240:r=30:d=1",
+    "-c:v",
+    "libx264",
+    "-pix_fmt",
+    "yuv420p",
+    file,
+  ]);
+  const route = `/api/cutroom/projects/${project.id}`;
+  const view = TimelineViewSchema.parse(
+    await (await request.get(route + "/timeline")).json(),
+  );
+  const inserted = await request.post(route + "/commands", {
+    data: {
+      expectedRevision: view.revision,
+      commands: [
+        { type: "setTrack", index: 1, kind: "video" },
+        {
+          type: "insert",
+          at: 8,
+          track: 1,
+          clip: {
+            id: "blur",
+            kind: "adjustment",
+            duration: 12,
+            label: "Soft background",
+            region: {
+              effect: "blur",
+              blur: 12,
+              box: { x: 0.2, y: 0.2, width: 0.6, height: 0.6 },
+            },
+          },
+        },
+      ],
+    },
+  });
+  expect(inserted.ok(), await inserted.text()).toBe(true);
+  await page.goto(`/#project/${project.id}`);
+  await expect(page.locator('[data-clip="blur"]')).toBeVisible();
+  await page.getByRole("button", { name: "Export", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Export" });
+  await dialog.getByRole("button", { name: "Export MP4" }).click();
+  await expect(dialog).toContainText(
+    'Whole-frame capture at 00:00:00:08 to 00:00:00:19. Blur on "Soft background" reads underlying footage.',
+  );
+  await expect(dialog).toContainText("Export complete.", { timeout: 45_000 });
 });

@@ -1,0 +1,98 @@
+import { spawn } from "node:child_process";
+import { mkdir } from "node:fs/promises";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+import { fileURLToPath } from "node:url";
+import { z } from "zod";
+import { ExportStageSchema } from "../../shared/export.ts";
+import type { Fps } from "../../shared/timeline/schema.ts";
+
+const Event = z.discriminatedUnion("type", [
+  z.object({
+    type: z.literal("progress"),
+    stage: z.string(),
+    stageProgress: ExportStageSchema.optional(),
+  }),
+  z.object({ type: z.literal("error"), message: z.string() }),
+  z.object({ type: z.literal("complete") }),
+]);
+type Progress = Extract<z.infer<typeof Event>, { type: "progress" }>;
+
+/** The span renderer's capture hooks are process-local. Run the transparent
+ * Resolve-style span to completion before starting the delivery capture or encoders. */
+export async function renderForeground(input: {
+  html: string;
+  start: number;
+  end: number;
+  projectDir: string;
+  entryFile: string;
+  scratchDir: string;
+  fps: Fps;
+  browsers: number;
+  signal: AbortSignal;
+  progress: (event: Progress) => void;
+}) {
+  const { html, start, end, projectDir, entryFile, fps, signal, browsers } =
+    input;
+  const scratchDir = join(input.scratchDir, `title-${start}`);
+  signal.throwIfAborted();
+  await mkdir(scratchDir);
+  const outputPath = join(scratchDir, "layer.mov");
+  const child = spawn(
+    process.execPath,
+    [
+      ...process.execArgv,
+      fileURLToPath(new URL("./renderWorker.ts", import.meta.url)),
+    ],
+    {
+      stdio: ["pipe", "pipe", "inherit"],
+      signal,
+      env: {
+        ...process.env,
+        PRODUCER_MAX_WORKERS: String(browsers),
+        PRODUCER_MIN_PARALLEL_FRAMES: String(Number.MAX_SAFE_INTEGER),
+      },
+    },
+  );
+  let error: string | undefined;
+  const exited = new Promise<number | null>((resolve) => {
+    child.on("error", (cause) => {
+      error ??= cause.message;
+    });
+    child.once("close", resolve);
+  });
+  child.stdin.on("error", (cause) => {
+    error ??= cause.message;
+  });
+  child.stdin.end(
+    JSON.stringify({
+      projectDir,
+      outputPath,
+      options: { format: "mov", quality: "high", entryFile, fps },
+      sources: { [join(projectDir, entryFile)]: html },
+      range: { start, end },
+      scratchDir,
+      gpu: false,
+      scopedMedia: true,
+    }),
+  );
+  let complete = false;
+  let code: number | null;
+  try {
+    for await (const line of createInterface({ input: child.stdout })) {
+      if (!line.startsWith("CUTROOM_RENDER:")) continue;
+      const event = Event.parse(
+        JSON.parse(line.slice("CUTROOM_RENDER:".length)),
+      );
+      if (event.type === "progress") input.progress(event);
+      if (event.type === "error") error = event.message;
+      if (event.type === "complete") complete = true;
+    }
+  } finally {
+    code = await exited;
+  }
+  signal.throwIfAborted();
+  if (error || !complete || code !== 0)
+    throw new Error(error ?? "The transparent title render did not finish.");
+  return { path: outputPath, start };
+}

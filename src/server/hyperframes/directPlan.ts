@@ -16,7 +16,12 @@ import {
   REGION_STYLE_ATTRIBUTE,
   regionStyle,
 } from "../../shared/timeline/regionStyle.ts";
-import { parseComposition } from "../timeline/composition.ts";
+import {
+  parseComposition,
+  trackStackingStyle,
+} from "../timeline/composition.ts";
+import { titleStyle, TITLE_ATTRIBUTE } from "../timeline/titles.ts";
+import { foregroundId, staticPageStyle } from "./foregroundTitle.ts";
 import { readPosition } from "../timeline/position.ts";
 import { readClipStyle } from "../timeline/style.ts";
 import {
@@ -25,7 +30,12 @@ import {
 } from "../timeline/transitions.ts";
 import { isGradedAdjustment } from "./adjustmentCapture.ts";
 import { coversFrame, visibleRect } from "./directPlacement.ts";
-import type { DirectPlan, Placement, SourceSegment } from "./directSchema.ts";
+import type {
+  DirectPlan,
+  DirectPlanRefusal,
+  Placement,
+  SourceSegment,
+} from "./directSchema.ts";
 
 type Frames = DirectPlan["frames"];
 type Element = DefaultTreeAdapterTypes.Element;
@@ -375,8 +385,20 @@ function regionFrames(
     const { timeline } = parseComposition(html, emptyTimelineSettings());
     if (timeline.fps.num * fps.den !== fps.num * timeline.fps.den) return null;
     if (regionStyle(timeline, { width, height })?.css !== css) return null;
-    return timeline.clips.flatMap(({ enabled, start, duration, region }) =>
-      enabled && region ? [{ start, end: start + duration }] : [],
+    return timeline.clips.flatMap(
+      ({ id, label, enabled, start, duration, region }) =>
+        enabled && region
+          ? [
+              {
+                start,
+                end: start + duration,
+                reason:
+                  region.effect === "blur"
+                    ? `Blur on "${label ?? id}" reads underlying footage`
+                    : `${region.effect === "highlight" ? "Highlight" : "Zoom"} on "${label ?? id}" affects underlying footage`,
+              },
+            ]
+          : [],
     );
   } catch {
     return null;
@@ -404,7 +426,7 @@ export function planDirectExport(
   html: string,
   fps: Fps,
   range: Frames | null,
-): DirectPlan | Refusal {
+): DirectPlan | DirectPlanRefusal {
   const document = parse(html);
   const page = elements(document).find((element) => element.tagName === "html");
   const head =
@@ -462,7 +484,28 @@ export function planDirectExport(
   const styles: string[] = [];
   let transitions = false;
   let regions = false;
-  const effects: Frames[] = [];
+  const effects: (Frames & Refusal)[] = [];
+  const titleCandidates = new Set(
+    elements(root).filter(
+      (element) => attribute(element, TITLE_ATTRIBUTE) !== undefined,
+    ),
+  );
+  const titleSheet = titleCandidates.size ? titleStyle([]) : undefined;
+  const trackLayer =
+    "<style data-cutroom-track-layer>@layer cutroom-tracks;</style>";
+  const trackSheet =
+    titleSheet &&
+    trackStackingStyle(
+      attribute(root, "data-composition-id")!,
+      elements(root).flatMap((element) => {
+        const track = Number(attribute(element, "data-track-index"));
+        return element.tagName !== "audio" && Number.isInteger(track)
+          ? [track]
+          : [];
+      }),
+    );
+  let hasTitleSheet = false;
+  let foregroundRefusal: string | undefined;
   for (const element of elements(head)) {
     if (element.tagName === "meta" || element.tagName === "title") continue;
     if (element.tagName === "style") {
@@ -490,6 +533,25 @@ export function planDirectExport(
           }
         }
       }
+      if (titleSheet) {
+        const attrs = element.attrs
+          .map(({ name, value }) =>
+            value ? ` ${name}="${value}"` : ` ${name}`,
+          )
+          .join("");
+        const sheet = `<style${attrs}>${element.childNodes
+          .filter(defaultTreeAdapter.isTextNode)
+          .map(({ value }) => value)
+          .join("")}</style>`;
+        if (sheet === titleSheet) hasTitleSheet = true;
+        else if (
+          sheet !== trackLayer &&
+          sheet !== trackSheet &&
+          !staticPageStyle(css)
+        )
+          foregroundRefusal =
+            "authored CSS can change how the title and footage draw together";
+      }
       styles.push(css);
       continue;
     }
@@ -503,10 +565,11 @@ export function planDirectExport(
     return { reason: `the head has a <${element.tagName}>` };
   }
 
-  type Clip = { element: Element; start: number; end: number };
+  type Clip = { element: Element; start: number; end: number; title?: string };
   const visual: Clip[] = [];
   const adjustments: (Frames & { track: number; grade: Grade })[] = [];
   const pictures: Element[] = [];
+  const ids = new Set([attribute(root, "id")]);
   const stacking: Stacking = {
     trackZ: new Map(),
     authored: false,
@@ -514,6 +577,23 @@ export function planDirectExport(
   };
   let end = 0;
   for (const element of elements(root)) {
+    const id = attribute(element, "id");
+    if (titleSheet) {
+      if (id && ids.has(id))
+        foregroundRefusal = `"${id}" appears more than once`;
+      if (id) ids.add(id);
+      if (
+        attribute(element, "data-composition-src") !== undefined ||
+        attribute(element, "data-composition-id") !== undefined
+      )
+        foregroundRefusal = `the scene "${id ?? element.tagName}" can run its own script or styles`;
+    }
+    if (
+      element.tagName === "audio" &&
+      (attribute(element, "style") !== undefined ||
+        attribute(element, "controls") !== undefined)
+    )
+      foregroundRefusal = `"${id ?? "Audio"}" can draw on the timeline`;
     if (element.tagName === "hf-audio-group" && element.childNodes.length === 0)
       continue;
     if (attribute(element, "data-hidden") !== undefined) continue;
@@ -553,7 +633,11 @@ export function planDirectExport(
         ) ||
         element.attrs.some(({ name }) => !ADJUSTMENT_ATTRIBUTES.has(name))
       ) {
-        effects.push({ start: first, end: last });
+        effects.push({
+          start: first,
+          end: last,
+          reason: `Adjustment "${id ?? "unnamed"}" affects underlying footage`,
+        });
       } else if (grade.grade) {
         pictures.push(element);
         adjustments.push({
@@ -565,7 +649,14 @@ export function planDirectExport(
       }
       continue;
     }
-    visual.push({ element, start: first, end: last });
+    visual.push({
+      element,
+      start: first,
+      end: last,
+      title: titleCandidates.has(element)
+        ? foregroundId(element, fps)
+        : undefined,
+    });
     if (transitions) {
       for (const edge of ["in", "out"] as const) {
         const kind = attribute(element, `data-transition-${edge}`);
@@ -581,13 +672,14 @@ export function planDirectExport(
         // CSS starts the outgoing animation at the element's end minus its duration.
         // If the attribute is not on Cutroom's frame grid, let the browser draw this clip.
         const count = length === null ? null : frameAt(length);
+        const reason = `The ${kind} on "${id ?? "a clip"}" needs the whole frame`;
         if (count === null || count > last - first)
-          effects.push({ start: first, end: last });
+          effects.push({ start: first, end: last, reason });
         else if (count > 0)
           effects.push(
             edge === "in"
-              ? { start: first, end: first + count }
-              : { start: last - count, end: last },
+              ? { start: first, end: first + count, reason }
+              : { start: last - count, end: last, reason },
           );
       }
     }
@@ -626,14 +718,18 @@ export function planDirectExport(
     ...pictures.map((element) => ({ element, clip: true })),
   ];
   for (const css of styles) {
-    const refusal = checkStylesheet(
-      css,
-      protectedElements,
-      stacking,
-      PINNED,
-      regions || transitions,
-    );
-    if (refusal) return { reason: refusal };
+    try {
+      const refusal = checkStylesheet(
+        css,
+        protectedElements,
+        stacking,
+        PINNED,
+        regions || transitions,
+      );
+      if (refusal) return { reason: refusal };
+    } catch {
+      return { reason: "The timeline has a stylesheet Cutroom could not read" };
+    }
   }
 
   const colour = pageColour(stacking.backgrounds, { page, body });
@@ -667,43 +763,88 @@ export function planDirectExport(
     const activeAdjustments = adjustments.filter(
       (layer) => layer.start <= start && start < layer.end,
     );
+    const title = titleCandidates.size
+      ? showing.find(({ element }) => titleCandidates.has(element))
+      : undefined;
+    const underneath =
+      title && showing.length === 2
+        ? showing.find((clip) => clip !== title)
+        : undefined;
     const track = Number(top && attribute(top.element, "data-track-index"));
-    const drawn =
-      effects.some((span) => span.start <= start && start < span.end) ||
-      (activeAdjustments.length > 0 &&
-        (!Number.isInteger(track) || stacking.authored))
-        ? { reason: `frame ${start} draws a Cutroom effect` }
-        : !top
-          ? { reason: `frame ${start} shows no clip` }
-          : showing.length > 1 && stacking.authored
-            ? {
-                reason: `frame ${start} shows ${showing.length} clips in an authored order`,
-              }
-            : placedClip(
-                {
-                  ...top.element,
-                  attrs: top.element.attrs.filter(
-                    ({ name }) =>
-                      !(regions && name === REGION_ATTRIBUTE) &&
-                      !(transitions && TRANSITION_ATTRIBUTE.test(name)),
-                  ),
-                },
-                {
-                  width,
-                  height,
-                  beneath: showing.length === 1 ? colour : null,
-                },
-              );
+    const effect = effects.find(
+      (span) => span.start <= start && start < span.end,
+    );
+    const place = (clip: Clip) =>
+      placedClip(
+        {
+          ...clip.element,
+          attrs: clip.element.attrs.filter(
+            ({ name }) =>
+              !(regions && name === REGION_ATTRIBUTE) &&
+              !(transitions && TRANSITION_ATTRIBUTE.test(name)),
+          ),
+        },
+        { width, height, beneath: showing.length === 1 ? colour : null },
+      );
+    let picture = top;
+    let overlay: string | undefined;
+    let drawn: ReturnType<typeof place>;
+    if (effect) drawn = effect;
+    else if (
+      activeAdjustments.length > 0 &&
+      (!Number.isInteger(track) || stacking.authored)
+    )
+      drawn = { reason: "A colour adjustment has authored layer order" };
+    else if (!top) drawn = { reason: "No clip covers the frame" };
+    else if (showing.length > 1 && stacking.authored)
+      drawn = {
+        reason: `${showing.map(({ element }) => `"${attribute(element, "id") ?? element.tagName}"`).join(", ")} have authored layer order`,
+      };
+    else if (title) {
+      const label =
+        attribute(title.element, "data-timeline-label") ??
+        attribute(title.element, "id") ??
+        "Title";
+      const base =
+        underneath?.element.tagName === "video" ? place(underneath) : undefined;
+      const unsupported =
+        foregroundRefusal ??
+        (!hasTitleSheet || !title.title
+          ? "its title markup or stylesheet is customized"
+          : undefined) ??
+        (activeAdjustments.length
+          ? "a colour adjustment overlaps it"
+          : undefined) ??
+        (top !== title ||
+        !base ||
+        "reason" in base ||
+        base.placement ||
+        base.grade
+          ? "it does not sit over a single plain, full-frame video"
+          : undefined);
+      if (unsupported || !base || !underneath)
+        drawn = {
+          reason: `"${label}" needs the whole frame because ${unsupported}`,
+        };
+      else {
+        picture = underneath;
+        overlay = title.title;
+        drawn = base;
+      }
+    } else drawn = place(top);
     const previous = segments.at(-1);
-    if ("reason" in drawn || !top) {
-      reason ??= "reason" in drawn ? drawn.reason : undefined;
-      if (previous?.kind === "capture") previous.end = end;
-      else segments.push({ kind: "capture", start, end });
+    if ("reason" in drawn || !picture) {
+      const cause =
+        "reason" in drawn ? drawn.reason : "No clip covers the frame";
+      reason ??= cause;
+      if (previous?.kind === "capture" && previous.reason === cause)
+        previous.end = end;
+      else segments.push({ kind: "capture", start, end, reason: cause });
       continue;
     }
-    const src = attribute(top.element, "src")!;
+    const src = attribute(picture.element, "src")!;
     const mediaStart = seconds(
-      attribute(top.element, "data-media-start") ?? "0",
+      attribute(picture.element, "data-media-start") ?? "0",
     )!;
     // A fully covering top picture hides every lower grade. The eligible
     // source run represents the whole visible lower composite for the grades above it.
@@ -719,13 +860,17 @@ export function planDirectExport(
       end,
       src,
       mediaStart,
-      ...(top.start !== start && { clipStart: top.start }),
+      ...(picture.start !== start && { clipStart: picture.start }),
+      ...(overlay && { title: overlay }),
       ...drawn,
       ...(grades.length && { adjustments: grades }),
     });
   }
   if (!segments.some((segment) => segment.kind === "source"))
-    return { reason: reason ?? "no frame shows a plain video" };
+    return {
+      reason: reason ?? "No frame shows a plain video",
+      captures: segments.filter((segment) => segment.kind === "capture"),
+    };
   return { width, height, durationFrames, frames, segments };
 }
 

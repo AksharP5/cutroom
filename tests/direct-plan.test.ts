@@ -35,7 +35,7 @@ function edit(html: string, commands: CommandInput[]) {
   return patchComposition(parsed, timeline, origins);
 }
 
-test("Cutroom's own cuts and b-roll export from the source, and frames under a title use the browser", async () => {
+test("Cutroom's own cuts and b-roll export from the source, and a managed title is captured separately", async () => {
   const fixture = await projectFixture();
   try {
     const project = ProjectSchema.parse(
@@ -100,7 +100,45 @@ test("Cutroom's own cuts and b-roll export from the source, and frames under a t
           clipStart: 0,
         },
         { kind: "source", start: 60, end: 90, src: "b.mp4", mediaStart: 0.5 },
-        { kind: "capture", start: 90, end: 120 },
+        {
+          kind: "source",
+          start: 90,
+          end: 120,
+          src: "b.mp4",
+          mediaStart: 0.5,
+          clipStart: 60,
+          title: expect.any(String),
+        },
+      ],
+    });
+    for (const css of [
+      "[data-cutroom-title] { mix-blend-mode: difference }",
+      "[data-cutroom-title] { backdrop-filter: blur(8px) }",
+      ".stage:has([data-cutroom-title]) { z-index: 3 }",
+    ]) {
+      const planned = planDirectExport(
+        html.replace("</head>", `<style>${css}</style></head>`),
+        fps,
+        { start: 96, end: 110 },
+      );
+      expect(planned).toMatchObject({
+        captures: [{ start: 96, end: 110, reason: expect.any(String) }],
+      });
+    }
+    const scene =
+      '<div id="scene" data-composition-src="compositions/scene.html" data-start="0" data-duration="1" data-track-index="4"></div>';
+    expect(
+      planDirectExport(html.replace("</main>", `${scene}</main>`), fps, {
+        start: 96,
+        end: 110,
+      }),
+    ).toMatchObject({
+      captures: [
+        {
+          start: 96,
+          end: 110,
+          reason: expect.stringContaining('scene "scene"'),
+        },
       ],
     });
   } finally {
@@ -157,7 +195,7 @@ test("of two full-frame videos, the one painted last exports from its source", (
     sources(
       page({ head: "<style>.x{z-index:2}</style>", body: video() + second(0) }),
     ),
-  ).toBe("frame 0 shows 2 clips in an authored order");
+  ).toBe('"v", "w" have authored layer order');
 });
 
 test("every run under a title is captured, however many, and the frames between draw from the source", () => {

@@ -257,6 +257,13 @@ export const ExportStageSchema = z.object({
 });
 export type ExportStage = z.infer<typeof ExportStageSchema>;
 
+export const ExportCaptureNoteSchema = z.object({
+  start: z.int().nonnegative(),
+  end: z.int().nonnegative(),
+  reason: z.string(),
+});
+export type ExportCaptureNote = z.infer<typeof ExportCaptureNoteSchema>;
+
 export const ExportJobSchema = z.object({
   jobId: z.string(),
   projectId: z.string(),
@@ -265,6 +272,7 @@ export const ExportJobSchema = z.object({
   progress: z.number().min(0).max(100),
   stage: z.string(),
   stageProgress: ExportStageSchema.optional(),
+  captureNotes: z.array(ExportCaptureNoteSchema).optional(),
   estimate: z
     .object({ milliseconds: z.number(), stage: z.string() })
     .nullable(),

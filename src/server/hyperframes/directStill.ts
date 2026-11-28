@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { projectPath } from "../projects/path.ts";
 import { contentRect, coversFrame, visibleRect } from "./directPlacement.ts";
-import type { DirectPlan } from "./directSchema.ts";
+import type { DirectPlan, DirectPlanRefusal } from "./directSchema.ts";
 
 type Still = { width: number; height: number; translucent: boolean };
 
@@ -113,7 +113,7 @@ async function readStill(path: string): Promise<Still | string> {
 export async function placeStills(
   plan: DirectPlan,
   projectDir: string,
-): Promise<DirectPlan | { reason: string }> {
+): Promise<DirectPlan | DirectPlanRefusal> {
   const stills = new Map<string, Still | string>();
   const segments: DirectPlan["segments"] = [];
   const frame = { width: plan.width, height: plan.height };
@@ -174,14 +174,26 @@ export async function placeStills(
         `Capturing frames ${segment.start} to ${segment.end}: ${refusal}.`,
       );
     const drawn = refusal
-      ? { kind: "capture" as const, start: segment.start, end: segment.end }
+      ? {
+          kind: "capture" as const,
+          start: segment.start,
+          end: segment.end,
+          reason: refusal,
+        }
       : placed;
     const previous = segments.at(-1);
-    if (drawn.kind === "capture" && previous?.kind === "capture")
+    if (
+      drawn.kind === "capture" &&
+      previous?.kind === "capture" &&
+      previous.reason === drawn.reason
+    )
       previous.end = drawn.end;
     else segments.push({ ...drawn });
   }
   if (!segments.some((segment) => segment.kind === "source"))
-    return { reason: "no frame shows a clip FFmpeg can draw" };
+    return {
+      reason: "No frame shows a clip FFmpeg can draw",
+      captures: segments.filter((segment) => segment.kind === "capture"),
+    };
   return { ...plan, segments };
 }
