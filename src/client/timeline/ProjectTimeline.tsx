@@ -16,7 +16,7 @@ import {
 } from "../../shared/timeline/tracks";
 import { addTitleCommands } from "../edit/addTitle";
 import { addLayerCommands } from "../edit/regionCommands";
-import { addTransition, editKeys, trimmedPlayhead } from "../edit/keys";
+import { addTransition, editKeys, editedPlayhead } from "../edit/keys";
 import { useTextEdit } from "../edit/preview";
 import { showSource, useSource } from "../edit/source";
 import {
@@ -185,13 +185,14 @@ export function ProjectTimeline({
         };
         let parked: number | null = null;
         let saved = () => {};
+        let note = "";
         void editTimeline(
           projectId,
           label,
-          (current) => commands(current, target),
+          (current) => commands(current, target, (text) => (note = text)),
           undefined,
           (next, built) => {
-            const frame = trimmedPlayhead(next, built);
+            const frame = editedPlayhead(next, built);
             if (frame === null) return;
             saved = transport.follow(frame);
             // A trim at the end shortens the timeline, and the transport parks on its last frame.
@@ -201,6 +202,8 @@ export function ProjectTimeline({
           heldKey,
         ).then((accepted) => {
           saved();
+          if (accepted && note)
+            showToast(note, null, { tone: "info", transient: true });
           if (
             !accepted &&
             parked !== null &&
@@ -365,6 +368,7 @@ export function ProjectTimeline({
     editCopy: () => clipboard("copy"),
     editPasteAttributes: () => clipboard("attributes"),
     editCut: () => clipboard("cut"),
+    editRippleCut: () => clipboard("rippleCut"),
     editPaste: () => clipboard("overwrite"),
     editPasteInsert: () => clipboard("insert"),
     ...(Object.fromEntries(edits) as Partial<Record<Action, () => void>>),

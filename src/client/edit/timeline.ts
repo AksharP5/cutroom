@@ -45,6 +45,8 @@ import {
   outsideChanges,
   outsideMessage,
   overwriteFeedback,
+  EditHint,
+  rangeFeedback,
   rippleFeedback,
 } from "./feedback";
 import { editLabel } from "../../shared/timeline/labels";
@@ -390,10 +392,12 @@ function clearOutsideNotice() {
 }
 
 let refusedAt = 0;
+let hinted = "";
 
-function showRefusal() {
+function showRefusal(tone: "error" | "info" = "error") {
   refusedAt = performance.now();
-  showToast(lastToast);
+  hinted = tone === "info" ? lastToast : "";
+  showToast(lastToast, null, { tone });
 }
 
 /**
@@ -405,7 +409,7 @@ export function clearRefusal(event: Event) {
   if (
     toast &&
     toast === lastToast &&
-    toastTone === "error" &&
+    (toastTone === "error" || toast === hinted) &&
     refusedAt < event.timeStamp
   )
     showToast("");
@@ -633,6 +637,7 @@ function name(commands: Command[], timeline: Timeline, composition: string) {
       command.type !== "trim" &&
       command.type !== "trimPlayhead" &&
       command.type !== "remove" &&
+      command.type !== "removeRange" &&
       command.type !== "move"
     ) {
       current = apply(current, command);
@@ -680,6 +685,7 @@ function name(commands: Command[], timeline: Timeline, composition: string) {
 function needsServerProjection(commands: readonly Command[]) {
   return commands.some(
     (command) =>
+      command.type === "join" ||
       (command.type === "routeAudioGroup" &&
         command.group !== null &&
         typeof command.group !== "string") ||
@@ -1222,6 +1228,7 @@ export async function editTimeline(
               ? [command.clipId]
               : command.type === "setTransition" ||
                   command.type === "roll" ||
+                  command.type === "join" ||
                   command.type === "swap"
                 ? [command.from, command.to]
                 : command.type === "setTransitions"
@@ -1248,6 +1255,7 @@ export async function editTimeline(
     ) => {
       feedback =
         overwriteFeedback(before, after, commands) ||
+        rangeFeedback(before, after, commands) ||
         rippleFeedback(before, after, commands, clipboards);
     };
     updateFeedback(commands, view.timeline, timeline);
@@ -1409,7 +1417,7 @@ export async function editTimeline(
       view.timeline,
     );
     if (!draft?.invalidated || useWorkspace.getState().toast !== lastToast)
-      showRefusal();
+      showRefusal(error instanceof EditHint ? "info" : "error");
     return accepted;
   } finally {
     saved.resolve();
@@ -1512,16 +1520,19 @@ export function stepHistory(
           replay = await api(
             `${project(projectId)}/history/${step}`,
             HistoryReplaySchema,
-            request,
+            {
+              ...request,
+              headers: { [TAB_ORIGIN_HEADER]: tabOrigin },
+            },
           );
         } catch (error) {
           unshow();
-          if (
-            !(error instanceof ApiError) ||
-            error.status !== 409 ||
-            useTimeline.getState().projectId !== projectId
-          )
+          if (useTimeline.getState().projectId !== projectId) throw error;
+          if (!(error instanceof ApiError) || error.status !== 409) {
+            // The step may have landed and its file event may have been recognized as our own.
+            await refreshOpenTimeline(projectId);
             throw error;
+          }
           const refusal = HistoryConflictSchema.safeParse(error.body);
           const conflict = refusal.success ? refusal.data.conflict : undefined;
           const group = conflict?.undoTogether;
@@ -1709,7 +1720,7 @@ export const hasClipboard = (projectId: string) => clipboardIds.has(projectId);
 /** Clipboard keys serialize copy/cut/paste, including a paste pressed before copy has answered. */
 export function clipboardEdit(
   projectId: string,
-  action: "copy" | "cut" | "overwrite" | "insert" | "attributes",
+  action: "copy" | "cut" | "rippleCut" | "overwrite" | "insert" | "attributes",
   at: number,
 ) {
   const { selection, view } = useTimeline.getState();
@@ -1717,8 +1728,12 @@ export function clipboardEdit(
   const seen = view?.timeline;
   clipboardTask = clipboardTask
     .then(async () => {
-      if (action === "copy" || action === "cut") {
-        if (!clipIds.length || !seen) return;
+      if (action === "copy" || action === "cut" || action === "rippleCut") {
+        if (!seen) return;
+        if (!clipIds.length) {
+          if (action === "rippleCut") showToast("Select clips to ripple cut.");
+          return;
+        }
         const targets = copyClips(seen, clipIds);
         const copied = await enqueue(async () => {
           const view = await read(projectId);
@@ -1747,11 +1762,11 @@ export function clipboardEdit(
               : clipIds[0]!,
           fps: seen.fps,
         });
-        if (action === "cut")
+        if (action !== "copy")
           await editTimeline(
             projectId,
-            "Cut clips",
-            () => [{ type: "remove", clipIds, ripple: false }],
+            action === "cut" ? "Cut clips" : "Ripple cut clips",
+            () => [{ type: "remove", clipIds, ripple: action === "rippleCut" }],
             seen,
           );
         return;

@@ -1,8 +1,13 @@
 import { expect, test } from "bun:test";
 import { applyAll, normalizeTimeline } from "../src/shared/timeline/apply";
 import { CommandSchema } from "../src/shared/timeline/schema";
-import type { Clip, Timeline, Track } from "../src/shared/timeline/schema";
-import { editKeys, matchFrame, trimmedPlayhead } from "../src/client/edit/keys";
+import type {
+  Clip,
+  CommandInput,
+  Timeline,
+  Track,
+} from "../src/shared/timeline/schema";
+import { editKeys, matchFrame, editedPlayhead } from "../src/client/edit/keys";
 import { countingIds } from "./clip-ids";
 
 const clip = (
@@ -151,11 +156,11 @@ test("Q parks at the surviving start and W at the new end, including a later cli
     ["trimRippleEndToPlayhead", 150, 150],
   ] as const) {
     const commands = press(key, timeline, frame);
-    expect(trimmedPlayhead(apply(timeline, commands), commands)).toBe(expected);
+    expect(editedPlayhead(apply(timeline, commands), commands)).toBe(expected);
   }
-  expect(trimmedPlayhead(timeline, [])).toBeNull();
+  expect(editedPlayhead(timeline, [])).toBeNull();
   expect(
-    trimmedPlayhead(timeline, press("editBladeRazor", timeline, 60)),
+    editedPlayhead(timeline, press("editBladeRazor", timeline, 60)),
   ).toBeNull();
 });
 
@@ -195,6 +200,39 @@ test("X lifts and Shift+X ripple deletes the selection, and do nothing without o
   expect(press("editClipEnabled", lifted, 0, ["a", "b"])).toEqual([
     { type: "setClip", clipId: "a", enabled: false },
   ]);
+});
+
+test("With In and Out marked and nothing selected, X lifts and Shift+X ripple deletes the range", () => {
+  const timeline = { ...sequence(musicOff), range: { in: 30, out: 45 } };
+  for (const [key, ripple] of [
+    ["editBackspace", false],
+    ["editDelete", true],
+  ] as const) {
+    const commands = press(key, timeline, 45);
+    expect(commands).toEqual([
+      { type: "removeRange", from: 30, to: 45, ripple },
+      { type: "setRange", in: null, out: null },
+    ]);
+    const edited = apply(timeline, commands);
+    expect(edited.range).toEqual({ in: null, out: null });
+    expect(editedPlayhead(edited, commands)).toBe(30);
+  }
+  // Clips after the range close up; the music with auto-select off keeps its place and length.
+  const closed = apply(timeline, press("editDelete", timeline, 45));
+  expect(starts(closed)).toMatchObject({ b: 85, title: 185, music: 0 });
+  expect(closed.clips.find((item) => item.id === "music")?.duration).toBe(300);
+  // A selection, even of clips already gone, keeps the key on the selection.
+  expect(press("editDelete", timeline, 45, ["b"])).toEqual([
+    { type: "remove", clipIds: ["b"], ripple: true },
+  ]);
+  expect(press("editDelete", closed, 45, ["gone"])).toEqual([]);
+  // One mark alone says which one is missing, rather than doing nothing.
+  const onlyIn = { ...timeline, range: { in: 30, out: null } };
+  expect(() => press("editDelete", onlyIn, 45)).toThrow("Mark an Out point.");
+  const onlyOut = { ...timeline, range: { in: null, out: 45 } };
+  expect(() => press("editBackspace", onlyOut, 45)).toThrow(
+    "Mark an In point.",
+  );
 });
 
 test("Alt+D turns each selected clip on or off, and M adds one marker at the playhead", () => {
@@ -382,4 +420,57 @@ test("match frame finds the source frame under the playhead, preferring the sele
   expect(
     matchFrame(sequence(), { selection: new Set(), frame: 30 }),
   ).toBeNull();
+});
+
+test("Alt+\\ joins the cut at the playhead, a selected cut, or the cut between selected clips", () => {
+  const withSource = (plain: Timeline) => ({
+    ...plain,
+    clips: plain.clips.map((item) =>
+      item.link === "lk"
+        ? { ...item, src: "talk.mp4", sourceDuration: 10 }
+        : item.id === "music"
+          ? { ...item, src: "music.wav", sourceDuration: 10 }
+          : item,
+    ),
+  });
+  const timeline = withSource(sequence(musicOff));
+  const cut = apply(timeline, press("editBladeRazor", timeline, 40));
+  const join: CommandInput[] = [{ type: "join", from: "a", to: "a-2" }];
+  expect(press("editM2JoinClip", cut, 40)).toEqual(join);
+  // E cuts every auto-select track, and Alt+\ there joins them all back.
+  const withMusic = withSource(sequence());
+  const everything = apply(withMusic, press("editBladeRazor", withMusic, 40));
+  expect(press("editM2JoinClip", everything, 40)).toEqual([
+    { type: "join", from: "a", to: "a-2", skipUnsupportedSource: true },
+    { type: "join", from: "music", to: "music-2", skipUnsupportedSource: true },
+  ]);
+  // A track changed since the cut is left, and the note names it; the rest still join.
+  const quieter = apply(everything, [
+    { type: "setClip", clipId: "music-2", volume: 0.5 },
+  ]);
+  const notes: string[] = [];
+  expect(
+    editKeys.editM2JoinClip.commands(
+      quieter,
+      { selection: new Set(), frame: 40 },
+      (note) => notes.push(note),
+    ),
+  ).toEqual([{ type: "join", from: "a", to: "a-2" }]);
+  expect(notes).toEqual([
+    "Can't join these pieces of music.wav: the second does not pick up the source where the first ends, or a setting differs.",
+  ]);
+  expect(
+    editKeys.editM2JoinClip.commands(cut, {
+      selection: new Set(),
+      frame: 0,
+      editPoint: { from: "a", to: "a-2", mode: "roll" },
+    }),
+  ).toEqual(join);
+  expect(press("editM2JoinClip", cut, 0, ["a", "a-2"])).toEqual(join);
+  expect(apply(cut, join).clips).toEqual(timeline.clips);
+  // One piece selected names no cut, and the playhead off a cut finds none.
+  expect(() => press("editM2JoinClip", cut, 0, ["a-2"])).toThrow(
+    "Nothing to join.",
+  );
+  expect(() => press("editM2JoinClip", cut, 41)).toThrow("Nothing to join.");
 });

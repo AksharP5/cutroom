@@ -34,6 +34,25 @@ export function clipsAtEditPoint(timeline: Timeline, point: EditPoint) {
   return null;
 }
 
+/** The frames a selection covers: its clips, gap, or cut. Null when nothing is selected. */
+export function selectedSpan(
+  timeline: Timeline,
+  { ids, gap, editPoint }: Selection,
+): FrameRange | null {
+  if (gap) return { from: gap.from, to: gap.to };
+  if (editPoint) {
+    const sides = clipsAtEditPoint(timeline, editPoint);
+    const at = sides?.to?.start ?? (sides?.from && clipEnd(sides.from));
+    return at === undefined ? null : { from: at, to: at };
+  }
+  const clips = timeline.clips.filter((clip) => ids.has(clip.id));
+  if (!clips.length) return null;
+  return {
+    from: Math.min(...clips.map((clip) => clip.start)),
+    to: Math.max(...clips.map(clipEnd)),
+  };
+}
+
 /** Find the nearest edge on the enabled picture destination, or on the sound destination. */
 export function nearestEditPoint(
   timeline: Timeline,
@@ -128,6 +147,25 @@ export function gapSelection(
   return gap ? { ids: new Set(), anchor: null, gap: { track, ...gap } } : null;
 }
 export const emptySelection: Selection = { ids: new Set(), anchor: null };
+
+/**
+ * Where each gap starts on unlocked tracks with auto-select on, in order: the empty time before a
+ * track's first clip or between two clips, as a click on an empty lane selects it.
+ */
+export function gapStarts(timeline: Timeline) {
+  const starts = new Set<number>();
+  for (const track of timeline.tracks) {
+    if (!track.autoSelect || track.locked) continue;
+    let end = 0;
+    for (const clip of timeline.clips
+      .filter((clip) => clip.track === track.index)
+      .toSorted((a, b) => a.start - b.start)) {
+      if (clip.start > end) starts.add(end);
+      end = Math.max(end, clipEnd(clip));
+    }
+  }
+  return [...starts].toSorted((a, b) => a - b);
+}
 
 export interface ClickModifiers {
   /** Ctrl or Cmd: add or remove the clip. */

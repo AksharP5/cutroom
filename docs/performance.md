@@ -21,7 +21,7 @@ The composer result does not show a reliable improvement. Browser-driver typing 
 
 The editor bundle contains one CodeMirror View instance instead of eight. The editor JavaScript fell from 6,176,227 to 5,110,853 bytes, and from 1,848,339 to 1,501,964 bytes with gzip. It retains the pinned upstream editor version and source-editing functionality.
 
-The new editor's code panel loads CodeMirror only when it first opens: its editor chunk (4.7 KB) and the CodeMirror chunk it shares with the embedded editor (511 KB, 177 KB with gzip) are not preloaded with the editor. On November 16, 2026 the panel added 0.2 KB to the app's entry script and 9 KB (3 KB with gzip) to the editor's own chunk, and the embedded editor's chunk shrank by the CodeMirror it now shares. Opening a project to a ready preview took a median 838 ms with the panel against 840 ms without (20 headed runs each, alternating builds). The first open of the panel showed the source in about 390 ms, and selecting a clip showed its element in about 110 ms.
+The code panel loads CodeMirror only when it first opens: its editor chunk (48 KB, 16 KB with gzip) and the CodeMirror chunk (465 KB, 162 KB with gzip) are not preloaded with the editor. Until November 27, 2026 the embedded HyperFrames editor shared that CodeMirror chunk. On November 16, 2026 the panel added 0.2 KB to the app's entry script and 9 KB (3 KB with gzip) to the editor's own chunk, and the embedded editor's chunk shrank by the CodeMirror it now shares. Opening a project to a ready preview took a median 838 ms with the panel against 840 ms without (20 headed runs each, alternating builds). The first open of the panel showed the source in about 390 ms, and selecting a clip showed its element in about 110 ms.
 
 `bun run bench:transcripts` measures transcript listing separately. Reusing one parsed source per request reduced the 100-clip, 5,000-word workload from about 154 ms to 7 ms warm. The request still reads current source files; this does not rely on a cross-request cache.
 
@@ -38,7 +38,7 @@ flock /tmp/cutroom-e2e.lock node scripts/bench-vs-studio.ts --editor cutroom --s
 
 The benchmark reads the numbered pictures from Chromium's tab screencast. It reports the playback clock rate separately, measures how long a source picture holds at two points on the timeline, and times a ruler drag at comparable zoom. It also records the first correct pixels after ripple delete and undo near the beginning and later in the timeline and reads proportional browser memory after closing the screencast decoder tab. Screencast JPEG capture can miss swaps at 60 fps. Compare captured picture rates and holds under the same settings. When an edit's frame is missing from the screencast, the benchmark checks the parked PNG and reports its frame number separately. The timed sample stays missing.
 
-`e2e/scale-performance.spec.ts` runs in the performance gate with GPU playback on and off. It uses two 75-second source files and checks the playback clock against 60 fps, at most 16 loaded native media elements, the numbered pictures after an early and late ripple delete, undo, redo and a ruler scrub, and ten persisted W trims followed by ten undos and ten redos. The headless gate catches stalls and lost edits with wider timing budgets than the headed target. The playback clock is sampled inside the browser so browser-driver delay stays outside the interval. One 1.25-second window read anywhere from 43 to 72 fps on CI runners because clock corrections land at its edges, so the gate reads five 1.25-second windows in a row. The median rate must stay between 48 and 70 fps, and every window must stay above 36 fps, which a half-second stall would break.
+`e2e/scale-performance.spec.ts` runs in the performance gate with GPU playback on and off. It uses two 75-second source files and checks the playback clock against 60 fps, at most 16 loaded native media elements, the numbered pictures after an early and late ripple delete, undo, redo and a ruler scrub, and [ten persisted W trims followed by ten undos and ten redos](#edit-bursts-at-1000-clips). The headless gate catches stalls and lost edits with wider timing budgets than the headed target. The playback clock is sampled inside the browser so browser-driver delay stays outside the interval. One 1.25-second window read anywhere from 43 to 72 fps on CI runners because clock corrections land at its edges, so the gate reads five 1.25-second windows in a row. The median rate must stay between 48 and 70 fps, and every window must stay above 36 fps, which a half-second stall would break.
 
 With GPU playback on, the gate measures three ripples at each position and checks the original picture between samples. Each position has a 900 ms median budget. The pooled 80th percentile must stay below 1,300 ms, and any one ripple must show the new picture within 1,500 ms. The tighter 600 ms and 800 ms budgets failed on slow CI runners at 730 ms and 1,172 ms with no code change, so CI keeps margin and the paired local runs carry the finer comparison. Main measured 534 to 917 ms early and 389 to 1,071 ms late on CI before Fit stopped sliding clips that move less than 4 px (see Ripple near the start). Native playback uses one ripple at each position and an 8,000 ms cap.
 
@@ -389,7 +389,7 @@ The spec's budgets, measured on the owner's desktop (i5-14400F, RTX 5060). Matte
 
 The request includes reading the source and settings, checking media files for lengths, two parses (before the edit and to verify the written result), and the history write. These figures were taken on a shared machine (load average about 4). Parsing builds the HTML spec tree with parse5. Generating edits scans the opening tags once to find attribute offsets. The ownership check visits only the clip's subtree and the owned bytes that can reach its range, found by binary search on a running maximum of their ends (text fostered out of a table can span later tags, so the ends alone are not sorted); scanning every node per removal took 121 ms for the 1,000-clip lift.
 
-## New editor playback
+## Editor playback
 
 Playback must hold the display rate with no React work per frame. On November 10, 2026, headless Chromium played a 12-second, 30 fps composition with two 1080p H.264 clips, a title, and music in the new editor at 1720x1050. The page counted animation-frame intervals, React commits through the devtools hook, and DOM changes outside the timecode.
 
@@ -403,7 +403,7 @@ Playback must hold the display rate with no React work per frame. On November 10
 
 The commits and DOM changes are the transport buttons and shuttle readout changing state once per key press. The timecode is written directly, twice per composition frame.
 
-## New editor timeline
+## Editor timeline
 
 The timeline must stay at the display rate with 500 clips. On November 10, 2026, Chromium 1720x1050 (headless, hardware GL) opened the timeline benchmark's composition in the new editor: 240 linked picture and sound pieces cut from one 720p H.264 file plus 20 titles, ten minutes at 30 fps. Each gesture was driven at one input event per frame under a Chromium trace. A late frame is an animation-frame interval over 20 ms. The machine was shared (load average 3 to 11), and three runs are summarised.
 
@@ -622,9 +622,9 @@ The frame-time budgets above and in Trim preview, Position preview and Track hei
 
 ## Timeline reads
 
-Each change should read the timeline once. One edit writes several project files (the composition, `cutroom.json`, `.cutroom/review.json`, and their temporary copies), and the server announces each as a project file event. The editor used to read the timeline and history for every event, once more when the review notes it reloaded on those events changed, and once more after its own edit. It now gathers the events of one burst for 100 ms and answers them with one queued read. An edit's answer is already the view a read returns, so the edit itself reads only the history. Undo and redo answer without a view, so they still read once themselves and once for their file events.
+One edit can write several project files, including the composition, `cutroom.json`, `.cutroom/review.json`, and their temporary copies. The editor used to read the timeline and history for each project file event. It now gathers events for 100 ms and answers them with one queued read. Edit responses carry a timeline, and Undo and Redo responses carry the active timeline and history. After an Undo or Redo rewrites only the open composition, the initiating tab can skip the redundant read if the notification matches the exact file it wrote. Changes from other tabs and outside editors still queue a read. Preview invalidation uses its own file events.
 
-Measured on November 15, 2026 with Chromium 1720x1050 on a shared machine: five rounds of razor, undo, redo and an agent marker over HTTP, on the interview workload (29 clips) and on 300 one-second element clips. Reads are counted per action as `GET /timeline` / `GET /history`. Read time is the sum of those requests' time to first byte, median of five. Server CPU is the server process's user and system time over the same window, in 10 ms steps, and includes the edit itself and preview work.
+The original read coalescing was measured on November 15, 2026 with Chromium at 1720×1050 on a shared machine. Five rounds of razor, undo, redo and an agent marker over HTTP used the interview workload (29 clips) and 300 one-second element clips. Reads are counted per action as `GET /timeline` / `GET /history`. Read time is the sum of those requests' time to first byte, median of five. Server CPU is the server process's user and system time over the same window, in 10 ms steps, and includes the edit itself and preview work.
 
 | Action, 300 clips | Reads before | Reads after | Read time before | Read time after | Server CPU before | Server CPU after |
 | ----------------- | -----------: | ----------: | ---------------: | --------------: | ----------------: | ---------------: |
@@ -633,7 +633,7 @@ Measured on November 15, 2026 with Chromium 1720x1050 on a shared machine: five 
 | Redo              |    4-6 / 4-6 |       2 / 2 |            48 ms |           26 ms |            240 ms |           230 ms |
 | Agent edit        |        3 / 3 |       1 / 1 |            27 ms |            8 ms |            100 ms |            80 ms |
 
-The interview workload shows the same counts, with read time falling from 28 to 5 ms per edit and 16 to 5 ms per agent edit. An outside edit now shows about 70 ms later (median 153 to 225 ms from the request to the last read on the interview workload), the cost of waiting for the rest of its burst. The editor's own edits are unaffected: they show before the server answers. `e2e/timeline-reads.spec.ts` fails when an edit, an undo or an agent edit reads more than this.
+The interview workload showed the same counts. Read time fell from 28 to 5 ms per edit and 16 to 5 ms per agent edit. An outside edit showed about 70 ms later, from a median of 153 to 225 ms between the request and the last read, because the editor waited for the related events. The editor's own edits showed before the server answered. `e2e/timeline-reads.spec.ts` checks the current read counts, byte-exact Undo and Redo, and an outside edit arriving while the Undo response is in flight.
 
 Project file events for the notebook use a 100 ms quiet period and a 500 ms limit from the first unanswered event. A review ledger update keeps the existing note file when its bytes are unchanged.
 
@@ -669,7 +669,18 @@ Measured on November 27, 2026 on a shared machine, in process through the API ro
 
 ## Edit bursts at 1,000 clips
 
-An editor presses W or Undo several times a second, and each edit saves one after another. `e2e/scale-performance.spec.ts` presses ten W trims 120 ms apart, then ten Undos and ten Redos 100 ms apart, on the 1,000-clip fixture with GPU playback off and on, and times how long the last one takes to save after the last key. The performance job fails when that wait passes 2 s. On a loaded desktop it was 2.4 to 4.3 s for W and 3.9 to 5.5 s for Undo before each revision was parsed once.
+The scale workflow schedules ten Shift+Right then W pairs, ten Undo presses, and ten Redo presses. The test runner schedules each burst at 120 ms intervals. Chromium receives real keyboard events while earlier edits are still processing. The test rejects a run if the runner misses a whole input interval. Each burst must record ten keydowns and ten successful write responses. It checks the saved history, clip durations, playhead and exact numbered frame in the viewer. Undo and Redo must restore the composition byte for byte.
+
+Undo and Redo each allow at most five timeline GETs and five history GETs from the editing tab. The replay responses already carry both, and a burst can still cause some coalesced file-event reads. The test observes requests through the final picture and a 500 ms grace period for those events. It logs dispatch jitter, delay to the browser's keydown handler, and time from keydown to the last write response. Those timings describe input and save behavior. The numbered picture is a separate correctness check.
+
+In matched local Chromium 155 runs with GPU playback on and off, the build before #491 (`5a530bf5`) made five to seven requests per endpoint during each replay burst. Main (`dcfb5a20`) made zero to two. Earlier runs of the numbered fixture reached five requests after the duplicate-read fix, so the gate allows that variation.
+
+To run both playback modes against the production build, use a fresh local test directory.
+
+```sh
+bun run build
+CUTROOM_E2E_DIR=$(mktemp -d) bunx playwright test e2e/scale-performance.spec.ts -g '1,000 clips at 60 fps' --reporter=list --retries=0
+```
 
 ## Trim preview
 

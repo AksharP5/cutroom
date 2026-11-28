@@ -16,9 +16,9 @@ import {
 import { z } from "zod";
 import type { EditorContext } from "../../shared/editor";
 import type { ReviewItem } from "../../shared/review";
-import { clipEnd, frameTime } from "../../shared/timeline/apply";
+import { clipEnd, frameTime, toFrames } from "../../shared/timeline/apply";
 import type { Timeline } from "../../shared/timeline/schema";
-import { EditorToolsContext } from "../editor/EditorTools";
+import { EditorToolsContext } from "./editorTools";
 import {
   actionFor,
   blurPointerButton,
@@ -32,6 +32,7 @@ import {
 } from "../keymap";
 import type { Action } from "../keymap";
 import { ProjectTimeline } from "../timeline/ProjectTimeline";
+import { gapStarts, selectedSpan } from "../timeline/selection";
 import { subscribeProjectEvents } from "../api";
 import {
   NO_COMPOSITION_ROOT,
@@ -433,6 +434,18 @@ export function EditPage({
     showSource(false);
     transport.seek(frame);
   };
+  /** Gaps are the timeline's, so their keys show it even while a source is up. */
+  const gap = (
+    to: (starts: number[], frame: number) => number | undefined,
+    side: "before" | "after",
+  ) => {
+    const view = useTimeline.getState().view;
+    if (!view) return;
+    const frame = to(gapStarts(view.timeline), transport.use.getState().frame);
+    if (frame === undefined) return void notice(`No gap ${side} the playhead.`);
+    showSource(false);
+    transport.seek(frame);
+  };
   /** [ and ] step through the selected clips' keyframes, or every clip's when none is selected. */
   const keyframe = (
     to: (frames: number[], frame: number) => number | undefined,
@@ -494,6 +507,19 @@ export function EditPage({
     controlFastReverse: () =>
       player.dispatch({ type: "shuttle", dir: "reverse", fast: true }),
     controlStop: () => jog.press("stop"),
+    controlPlayAroundToPlayAroundCurrentSelection: () => {
+      const { frame, fps } = playing();
+      const view = useTimeline.getState().view;
+      const span = (!sourceShown &&
+        view &&
+        selectedSpan(view.timeline, useTimeline.getState().selection)) || {
+        from: frame,
+        to: frame,
+      };
+      // Resolve's default pre-roll and post-roll.
+      const roll = toFrames(2, fps);
+      player.playAround(span.from - roll, span.to + roll);
+    },
     controlStepReverse: () => player.step(-1),
     controlStepForward: () => player.step(1),
     controlLargeStepReverse: () => player.step(-second()),
@@ -522,6 +548,10 @@ export function EditPage({
         return void notice("No keyframe at the playhead on this clip.");
       void editTimeline(projectId, "Delete keyframe", () => commands);
     },
+    controlGapPrev: () =>
+      gap((starts, frame) => starts.findLast((at) => at < frame), "before"),
+    controlGapNext: () =>
+      gap((starts, frame) => starts.find((at) => at > frame), "after"),
     controlMarkersPrev: () =>
       marker(
         (frames, frame) => frames.findLast((at) => at < frame),
