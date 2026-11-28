@@ -391,7 +391,7 @@ const edit = timeline([
   clip("sting", 2, 60, 30, { kind: "audio" }),
 ]);
 
-test("lift leaves the gap and ripple delete closes it on auto-select tracks", () => {
+test("lift leaves the gap and ripple delete closes it on tracks with sync lock", () => {
   expect(positions(run(edit, { type: "remove", clipIds: ["b"] }))).toEqual({
     a: [0, 0, 30],
     c: [0, 60, 30],
@@ -408,7 +408,7 @@ test("lift leaves the gap and ripple delete closes it on auto-select tracks", ()
   expect(rippled.duration).toBe(270);
 });
 
-test("ripple edits skip locked and deselected tracks and locked clips refuse edits", () => {
+test("ripple edits skip locked tracks and tracks with sync lock off", () => {
   const locked = timeline(edit.clips, [{ index: 2, locked: true }]);
   expect(
     positions(run(locked, { type: "remove", clipIds: ["b"], ripple: true }))

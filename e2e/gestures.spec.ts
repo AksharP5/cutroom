@@ -754,7 +754,7 @@ test("media dragged from the Media panel lands on a track as one undo step", asy
   await page.keyboard.press("Control+z");
   await expect.poll(read).toEqual(placed);
 
-  // Ctrl+Shift explicitly inserts and opens the auto-select tracks.
+  // Ctrl+Shift inserts and opens tracks with Sync Lock on.
   await hold(() => at(90));
   await page.keyboard.down("Control");
   await page.keyboard.down("Shift");

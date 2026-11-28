@@ -1093,7 +1093,7 @@ test("recording and failed-save controls stay visible through recovery", async (
   expect(alignment.A1).toEqual({
     name: alignment.V1!.name,
     lock: alignment.V1!.lock,
-    buttons: 5,
+    buttons: 6,
   });
   expect(alignment.A1!.name).toBe(alignment.A1!.lock);
   await writeFile(

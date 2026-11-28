@@ -133,7 +133,7 @@ for (const [key, expectedPicture] of [
   ],
   ["Shift+x", [["later", 60, 360]]],
 ] satisfies [string, (string | number)[][]][]) {
-  test(`${key} shortens an id-animated title in place and honors its auto-select opt-out`, async ({
+  test(`${key} shortens an id-animated title in place and honors its Sync Lock opt-out`, async ({
     page,
     request,
   }, info) => {
@@ -212,15 +212,13 @@ for (const [key, expectedPicture] of [
     await page.keyboard.press("Enter");
     if (key === "Shift+x") await page.locator('[data-clip="shot"]').click();
     await page
-      .getByRole("button", { name: "Auto-select V2", exact: true })
+      .getByRole("button", { name: "Sync lock V2", exact: true })
       .click();
     await expect
-      .poll(
-        async () =>
-          (await read()).timeline.tracks.find((track) => track.index === 1)
-            ?.autoSelect,
+      .poll(async () =>
+        (await read()).timeline.tracks.find((track) => track.index === 1),
       )
-      .toBe(false);
+      .toMatchObject({ autoSelect: true, syncLock: false });
     const optedOut = await read();
     await page.keyboard.press(key);
     await expect
