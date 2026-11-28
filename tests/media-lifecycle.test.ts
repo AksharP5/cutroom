@@ -40,7 +40,7 @@ if(task.kind === "probe") {
   await Bun.write(${JSON.stringify(marker)},String(child.pid));
   process.exit(42);
  }
- if(${JSON.stringify(mode)} === "frames" && task.kind === "frame") {
+ if(${JSON.stringify(mode)} === "frames" && task.kind !== "filmstrip") {
   let cancelled=false;
   process.on("SIGTERM",()=>cancelled=true);
   while(!cancelled && !await Bun.file(${JSON.stringify(release)}+"-"+task.time).exists()) await Bun.sleep(5);
