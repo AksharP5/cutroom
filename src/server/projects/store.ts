@@ -146,13 +146,8 @@ type PageFormat = Pick<
   "name" | "width" | "height" | "fps" | "duration"
 >;
 
-/** A timeline page with the project's fonts and styles, holding `clips`: empty for a new timeline or project. */
-export function timelinePage(input: PageFormat, clips = ""): string {
-  return `<!doctype html>
-<html lang="en"><head><meta charset="UTF-8"><title>${escapeHtml(input.name)}</title>
-<script src="assets/vendor/gsap.min.js"></script>
-<style>
-${PROJECT_FONTS.map(
+/** The stylesheet a fresh timeline carries, including the bundled fonts. */
+export const starterTimelineCss = `${PROJECT_FONTS.map(
   (font) => `@font-face {
   font-family: "${font.family}";
   src: url("assets/fonts/${font.file}") format("woff2");
@@ -165,7 +160,15 @@ ${PROJECT_FONTS.map(
 html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; }
 body { color: #ededed; background: #111111; font-family: "Instrument Sans", system-ui, sans-serif; }
 .stage { position: relative; width: 100%; height: 100%; overflow: hidden; }
-</style></head>
+`;
+
+/** A timeline page with the project's fonts and styles, holding `clips`: empty for a new timeline or project. */
+export function timelinePage(input: PageFormat, clips = ""): string {
+  return `<!doctype html>
+<html lang="en"><head><meta charset="UTF-8"><title>${escapeHtml(input.name)}</title>
+<script src="assets/vendor/gsap.min.js"></script>
+<style>
+${starterTimelineCss}</style></head>
 <body><main id="main" data-composition-id="main" data-no-timeline data-width="${input.width}" data-height="${input.height}" data-fps="${fpsToFfmpegArg(input.fps)}" data-duration="${input.duration}" class="stage">
 ${clips}</main></body></html>\n`;
 }
