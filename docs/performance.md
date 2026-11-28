@@ -38,7 +38,7 @@ flock /tmp/cutroom-e2e.lock node scripts/bench-vs-studio.ts --editor cutroom --s
 
 The benchmark reads the numbered pictures from Chromium's tab screencast. It reports the playback clock rate separately, measures how long a source picture holds at two points on the timeline, and times a ruler drag at comparable zoom. It also records the first correct pixels after ripple delete and undo near the beginning and later in the timeline and reads proportional browser memory after closing the screencast decoder tab. Screencast JPEG capture can miss swaps at 60 fps. Compare captured picture rates and holds under the same settings. When an edit's frame is missing from the screencast, the benchmark checks the parked PNG and reports its frame number separately. The timed sample stays missing.
 
-`e2e/scale-performance.spec.ts` runs in the performance gate with GPU playback on and off. It uses two 75-second source files and checks the playback clock against 60 fps, at most 16 loaded native media elements, the numbered pictures after an early and late ripple delete, undo, redo and a ruler scrub, and ten persisted W trims followed by ten undos and ten redos. The headless gate catches stalls and lost edits with wider timing budgets than the headed target. The playback clock is sampled inside the browser so browser-driver delay stays outside the interval. One 1.25-second window read anywhere from 43 to 72 fps on CI runners because clock corrections land at its edges, so the gate reads five 1.25-second windows in a row. The median rate must stay between 48 and 70 fps, and every window must stay above 36 fps, which a half-second stall would break.
+`e2e/scale-performance.spec.ts` runs in the performance gate with GPU playback on and off. It uses two 75-second source files and checks the playback clock against 60 fps, at most 16 loaded native media elements, the numbered pictures after an early and late ripple delete, undo, redo and a ruler scrub, and [ten persisted W trims followed by ten undos and ten redos](#edit-bursts-at-1000-clips). The headless gate catches stalls and lost edits with wider timing budgets than the headed target. The playback clock is sampled inside the browser so browser-driver delay stays outside the interval. One 1.25-second window read anywhere from 43 to 72 fps on CI runners because clock corrections land at its edges, so the gate reads five 1.25-second windows in a row. The median rate must stay between 48 and 70 fps, and every window must stay above 36 fps, which a half-second stall would break.
 
 With GPU playback on, the gate measures three ripples at each position and checks the original picture between samples. Each position has a 900 ms median budget. The pooled 80th percentile must stay below 1,300 ms, and any one ripple must show the new picture within 1,500 ms. The tighter 600 ms and 800 ms budgets failed on slow CI runners at 730 ms and 1,172 ms with no code change, so CI keeps margin and the paired local runs carry the finer comparison. Main measured 534 to 917 ms early and 389 to 1,071 ms late on CI before Fit stopped sliding clips that move less than 4 px (see Ripple near the start). Native playback uses one ripple at each position and an 8,000 ms cap.
 
@@ -666,6 +666,21 @@ Measured on November 27, 2026 on a shared machine, in process through the API ro
 |   100 | W             |       41 ms |      28 ms |        39 ms |       17 ms |                 80 ms |                49 ms |
 | 1,000 | Ripple delete |      191 ms |     121 ms |       255 ms |       94 ms |                453 ms |               214 ms |
 | 1,000 | W             |      204 ms |     119 ms |       236 ms |       95 ms |                445 ms |               213 ms |
+
+## Edit bursts at 1,000 clips
+
+The scale workflow schedules ten Shift+Right then W pairs, ten Undo presses, and ten Redo presses. The test runner schedules each burst at 120 ms intervals. Chromium receives real keyboard events while earlier edits are still processing. The test rejects a run if the runner misses a whole input interval. Each burst must record ten keydowns and ten successful write responses. It checks the saved history, clip durations, playhead and exact numbered frame in the viewer. Undo and Redo must restore the composition byte for byte.
+
+Undo and Redo each allow at most five timeline GETs and five history GETs from the editing tab. The replay responses already carry both, and a burst can still cause some coalesced file-event reads. The test observes requests through the final picture and a 500 ms grace period for those events. It logs dispatch jitter, delay to the browser's keydown handler, and time from keydown to the last write response. Those timings describe input and save behavior. The numbered picture is a separate correctness check.
+
+In matched local Chromium 155 runs with GPU playback on and off, the build before #491 (`5a530bf5`) made five to seven requests per endpoint during each replay burst. Main (`dcfb5a20`) made zero to two. Earlier runs of the numbered fixture reached five requests after the duplicate-read fix, so the gate allows that variation.
+
+To run both playback modes against the production build, use a fresh local test directory.
+
+```sh
+bun run build
+CUTROOM_E2E_DIR=$(mktemp -d) bunx playwright test e2e/scale-performance.spec.ts -g '1,000 clips at 60 fps' --reporter=list --retries=0
+```
 
 ## Trim preview
 

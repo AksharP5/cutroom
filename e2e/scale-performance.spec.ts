@@ -1,8 +1,11 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 import { test, expect } from "./fixtures";
-import type { Page } from "@playwright/test";
+import type { CDPSession, Page, Request } from "@playwright/test";
 import { makeScaleProject } from "../scripts/scale-performance-project";
 import { scaleFps } from "../scripts/bench-vs-studio-project";
 import { ProjectSchema } from "../src/shared/project";
@@ -70,6 +73,76 @@ async function pictureReader(page: Page) {
       }
       return number >= 120 && number < 4500 ? number : null;
     }, png.toString("base64"));
+  };
+}
+
+const burstIntervalMs = 120;
+const burstKeys = {
+  w: [
+    {
+      key: "ArrowRight",
+      code: "ArrowRight",
+      windowsVirtualKeyCode: 39,
+      modifiers: 8,
+    },
+    { key: "w", code: "KeyW", windowsVirtualKeyCode: 87, modifiers: 0 },
+  ],
+  undo: [{ key: "z", code: "KeyZ", windowsVirtualKeyCode: 90, modifiers: 2 }],
+  redo: [{ key: "Z", code: "KeyZ", windowsVirtualKeyCode: 90, modifiers: 10 }],
+} as const;
+
+async function sendEditBurst(
+  page: Page,
+  cdp: CDPSession,
+  phase: keyof typeof burstKeys,
+  count: number,
+) {
+  const mark = `edit-burst-${phase}`;
+  await page.evaluate(
+    ({ mark, key }) => {
+      window.addEventListener(
+        "keydown",
+        (event) => {
+          if (event.isTrusted && event.key === key) performance.mark(mark);
+        },
+        { capture: true },
+      );
+    },
+    { mark, key: burstKeys[phase].at(-1)!.key },
+  );
+  const start = Date.now() + 100;
+  const sentAt = await Promise.all(
+    Array.from({ length: count }, async (_, index) => {
+      // Arm every deadline on the runner before Chromium receives the first key.
+      const due = start + index * burstIntervalMs;
+      await delay(Math.max(0, due - Date.now()));
+      const sent = Date.now();
+      await Promise.all(
+        burstKeys[phase].flatMap((key) => [
+          cdp.send("Input.dispatchKeyEvent", { ...key, type: "rawKeyDown" }),
+          cdp.send("Input.dispatchKeyEvent", { ...key, type: "keyUp" }),
+        ]),
+      );
+      return sent;
+    }),
+  );
+  const handledAt = await page.evaluate(
+    (mark) =>
+      performance
+        .getEntriesByName(mark, "mark")
+        .map(({ startTime }) => performance.timeOrigin + startTime),
+    mark,
+  );
+  expect(handledAt, `trusted ${phase} keydowns`).toHaveLength(count);
+  return {
+    handledAt,
+    dispatchSpanMs: sentAt.at(-1)! - sentAt[0]!,
+    maxDispatchLatenessMs: Math.max(
+      ...sentAt.map((at, index) => at - start - index * burstIntervalMs),
+    ),
+    maxKeydownDelayMs: Math.round(
+      Math.max(...handledAt.map((at, index) => at - sentAt[index]!)),
+    ),
   };
 }
 
@@ -220,34 +293,26 @@ for (const pipeline of [false, true]) {
         expect(p80, "pooled ripple p80, ms").toBeLessThan(1300);
       }
 
+      const api = `/api/cutroom/projects/${project.id}`;
       const historySize = async () => {
-        const response = await request.get(
-          `/api/cutroom/projects/${project.id}/history`,
-        );
-        const { entries } = (await response.json()) as {
-          entries: { undone: boolean; undoes?: string }[];
-        };
+        const response = await request.get(`${api}/history?limit=100`);
+        const { entries } = z
+          .object({
+            entries: z.array(
+              z.object({ undone: z.boolean(), undoes: z.string().optional() }),
+            ),
+          })
+          .parse(await response.json());
         return entries.filter((entry) => !entry.undone && !entry.undoes).length;
       };
-      await expect.poll(historySize).toBe(1);
       const baseline = 1;
       const trims = 10;
-      // A one-second step lands inside the next shot once W parks on the cut.
-      const trimStart = Date.now();
-      for (let index = 0; index < trims; index++) {
-        await page.keyboard.press("Shift+ArrowRight");
-        await page.keyboard.press("w");
-        await page.waitForTimeout(120);
-      }
-      const keysMs = Date.now() - trimStart;
-      await expect
-        .poll(historySize, { timeout: 16_000 })
-        .toBe(baseline + trims);
-      const savedMs = Date.now() - trimStart;
+      await expect.poll(historySize).toBe(baseline);
+      const index = join(directory, "index.html");
+      const before = await readFile(index);
+      let trimmedHtml = before;
       const trimmedDurations = async () => {
-        const response = await request.get(
-          `/api/cutroom/projects/${project.id}/timeline?clipEdits=false`,
-        );
+        const response = await request.get(`${api}/timeline?clipEdits=false`);
         const { clips } = TimelineViewSchema.parse(
           await response.json(),
         ).timeline;
@@ -256,33 +321,136 @@ for (const pipeline of [false, true]) {
           duration.get(`shot-${shot + 1 + index}`),
         );
       };
+      const originalDurations = await trimmedDurations();
+      const trimmed = [
+        offset + scaleFps,
+        ...Array<number>(trims - 1).fill(scaleFps),
+      ];
       const toolbar = page.getByRole("toolbar", { name: "Tools", exact: true });
       const undo = toolbar.getByRole("button", { name: "Undo", exact: true });
       const redo = toolbar.getByRole("button", { name: "Redo", exact: true });
       await expect(undo).toBeEnabled();
       await expect(redo).toBeDisabled();
-      const trimmed = [
-        offset + scaleFps,
-        ...Array<number>(trims - 1).fill(scaleFps),
-      ];
-      expect(await trimmedDurations()).toEqual(trimmed);
-      const historyMs: number[] = [];
-      for (const [key, expected] of [
-        ["Control+z", baseline],
-        ["Control+Shift+z", baseline + trims],
-      ] as const) {
-        const started = Date.now();
-        for (let index = 0; index < trims; index++) {
-          await page.keyboard.press(key);
-          await page.waitForTimeout(100);
-        }
-        await expect.poll(historySize, { timeout: 18_000 }).toBe(expected);
-        if (key === "Control+z") await expect(redo).toBeEnabled();
-        else await expect(redo).toBeDisabled();
-        await expect(undo).toBeEnabled();
-        historyMs.push(Date.now() - started);
+
+      // After each W, the next one-second step lands in the following shot.
+      const finalFrame = shots[shot]!.start + offset + trims * scaleFps;
+      const restoredFrame = finalFrame + shots[shot]!.end - shots[shot]!.start;
+      const restoredShot = shots.find(
+        ({ start, end }) => start <= restoredFrame && restoredFrame < end,
+      )!;
+      const restoredPicture =
+        restoredShot.source + restoredFrame - restoredShot.start;
+      const trimmedPicture = shots[shot + 1 + trims]!.source;
+      const cdp = await page.context().newCDPSession(page);
+      for (const phase of ["w", "undo", "redo"] as const) {
+        await test.step(`${trims} ${phase} presses, ${burstIntervalMs} ms apart`, async () => {
+          const endpoint = `${api}/${phase === "w" ? "commands" : `history/${phase}`}`;
+          const writes: Request[] = [];
+          const reads = { timeline: 0, history: 0 };
+          const readSent = (request: Request) => {
+            if (request.method() !== "GET") return;
+            const path = new URL(request.url()).pathname;
+            if (path === `${api}/timeline`) reads.timeline++;
+            if (path === `${api}/history`) reads.history++;
+          };
+          const writeFinished = (request: Request) => {
+            if (
+              request.method() === "POST" &&
+              new URL(request.url()).pathname === endpoint
+            )
+              writes.push(request);
+          };
+          page.on("request", readSent);
+          page.on("requestfinished", writeFinished);
+          try {
+            const { handledAt, ...input } = await sendEditBurst(
+              page,
+              cdp,
+              phase,
+              trims,
+            );
+            await expect
+              .poll(() => writes.length, {
+                message: `completed ${phase} requests`,
+                timeout: 18_000,
+              })
+              .toBe(trims);
+            const statuses = await Promise.all(
+              writes.map(async (write) => (await write.response())?.status()),
+            );
+            expect(statuses, `${phase} response statuses`).toEqual(
+              Array(trims).fill(200),
+            );
+            const lastResponse = Math.max(
+              ...writes.map((write) => {
+                const timing = write.timing();
+                return timing.startTime + timing.responseEnd;
+              }),
+            );
+            const isUndo = phase === "undo";
+            expect(await historySize()).toBe(baseline + (isUndo ? 0 : trims));
+            expect(await trimmedDurations()).toEqual(
+              isUndo ? originalDurations : trimmed,
+            );
+            const html = await readFile(index);
+            if (phase === "w") {
+              expect(html.equals(before)).toBe(false);
+              trimmedHtml = html;
+            } else {
+              expect(
+                html.equals(isUndo ? before : trimmedHtml),
+                `${phase} restored exact composition bytes`,
+              ).toBe(true);
+            }
+            await expect(undo).toBeEnabled();
+            if (isUndo) await expect(redo).toBeEnabled();
+            else await expect(redo).toBeDisabled();
+            await expect.poll(() => playhead(page)).toBe(finalFrame);
+            const expectedPicture = isUndo ? restoredPicture : trimmedPicture;
+            await expect.poll(picture).toBe(expectedPicture);
+            // The server and browser debounce file events before a follow-up read.
+            await delay(500);
+            console.log(
+              JSON.stringify({
+                pipeline,
+                phase,
+                ...input,
+                writes: writes.length,
+                firstKeyToLastResponseMs: Math.round(
+                  lastResponse - handledAt[0]!,
+                ),
+                lastKeyToLastResponseMs: Math.round(
+                  lastResponse - handledAt.at(-1)!,
+                ),
+                reads,
+                frame: finalFrame,
+                picture: expectedPicture,
+              }),
+            );
+            expect(
+              writes,
+              `one completed ${phase} request per key`,
+            ).toHaveLength(trims);
+            expect(
+              input.maxDispatchLatenessMs,
+              `runner missed a ${phase} input interval`,
+            ).toBeLessThan(burstIntervalMs);
+            if (phase !== "w") {
+              // A replay already returns the timeline and history. File events
+              // can still trigger a coalesced refresh during a burst.
+              for (const [path, count] of Object.entries(reads))
+                expect(
+                  count,
+                  `${phase} follow-up GET /${path}`,
+                ).toBeLessThanOrEqual(5);
+            }
+          } finally {
+            page.off("request", readSent);
+            page.off("requestfinished", writeFinished);
+          }
+        });
       }
-      expect(await trimmedDurations()).toEqual(trimmed);
+      await cdp.detach();
       const ruler = (await page.locator(".tl-ruler").boundingBox())!;
       const scroller = (await page.locator(".tl-scroll").boundingBox())!;
       const left = Math.max(ruler.x, scroller.x);
@@ -317,10 +485,6 @@ for (const pipeline of [false, true]) {
           loaded,
           playbackFramesPerSecond,
           playbackRates,
-          trimKeysMs: keysMs,
-          trimSavedMs: savedMs,
-          undoMs: historyMs[0],
-          redoMs: historyMs[1],
         }),
       );
     },
