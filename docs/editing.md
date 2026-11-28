@@ -232,6 +232,8 @@ Duck under voice, in an audio clip's menu, lowers that clip, such as a music bed
 
 Drawings and comments carry a composition path, frame time, selected element, normalized geometry, and note text. Frame captures are saved under `.cutroom/attachments/`; the note content remains in `cutroom.json` so undo restores it. Captured frames can be reopened from the notebook and are attached when new notes are sent to an agent. Clicking a note opens its composition before seeking to its frame.
 
+For a Done or Accepted note, open its annotated frame in Review and choose **View current frame**. The dialog compares the annotation with a fresh render of the note's composition at the saved timestamp. A ripple edit can put a different shot there. If the composition is missing or ends before that frame, you can still see the annotation.
+
 A stroke or a comment click opens the note and puts the cursor in its text, so typing never reaches the editor's shortcuts. Scrubbing with a note open moves the playhead without changing the note's start frame. Draw adds strokes to that open note at its original frame. Comment moves its pin and start frame to the new click, keeping its words and strokes. Set end uses the playhead as the note's last frame; setting or clearing it returns focus to the text. Esc discards the note and keeps the chosen tool armed.
 
 Ctrl+Z undoes typed words, with a new undo step after a pause of a second, before undoing strokes. Ctrl+Shift+Z restores them. Adding a note closes its popover immediately. Frame captures run in parallel in the background, while each project's notes post in the order they were added, so a slower drawing capture cannot swap its number with a later comment.

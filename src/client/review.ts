@@ -1,9 +1,10 @@
 import { z } from "zod";
-import { EDIT_HISTORY_HEADER } from "../shared/timeline/schema";
+import { EDIT_HISTORY_HEADER, TimelineSchema } from "../shared/timeline/schema";
+import { frameTime } from "../shared/timeline/time";
 import { AnnotationSchema } from "../shared/project";
 import type { EditorReviewDraft } from "../shared/editor";
 import type { ReviewItem, ReviewStatus } from "../shared/review";
-import { api, json } from "./api";
+import { ApiError, api, json } from "./api";
 import { strokePath } from "./edit/notes";
 import {
   queueNoteChange,
@@ -32,6 +33,49 @@ export function frameCaptureUrl(
     output: "source",
   });
   return `/api/projects/${encodeURIComponent(projectId)}/thumbnail/${encodeURIComponent(compositionPath)}?${params}`;
+}
+
+const compositionTiming = z.object({
+  timeline: TimelineSchema.pick({ fps: true, duration: true }),
+});
+
+/** Render the current composition at the saved timestamp without opening it in the editor. */
+export async function readCurrentReviewFrame(
+  projectId: string,
+  item: Pick<ReviewItem, "compositionPath" | "time">,
+  signal: AbortSignal,
+) {
+  const { timeline } = await api(
+    `/projects/${encodeURIComponent(projectId)}/timeline?composition=${encodeURIComponent(item.compositionPath)}`,
+    compositionTiming,
+    { signal, cache: "no-store" },
+  ).catch((error: unknown) => {
+    if (error instanceof ApiError && error.status === 404)
+      throw new Error(`${item.compositionPath} is missing.`);
+    throw error;
+  });
+  if (item.time >= frameTime(timeline.duration, timeline.fps))
+    throw new Error(
+      "The saved timestamp is beyond the end of the composition.",
+    );
+  return readReviewFrame(projectId, item, signal);
+}
+
+async function readReviewFrame(
+  projectId: string,
+  frame: Pick<EditorReviewDraft, "time" | "compositionPath">,
+  signal: AbortSignal,
+) {
+  const response = await fetch(frameCaptureUrl(projectId, frame), { signal });
+  if (response.ok) return response.blob();
+  const failure = z
+    .object({ error: z.string() })
+    .safeParse(await response.json().catch(() => null));
+  throw new Error(
+    failure.success
+      ? failure.data.error
+      : `Frame capture failed (${response.status}).`,
+  );
 }
 
 /** Post in commit order; frame rendering must never hold a note or the next save. */
@@ -102,18 +146,9 @@ async function captureReviewFrame(
   let captureError = "";
   let image: ImageBitmap | undefined;
   try {
-    const response = await fetch(frameCaptureUrl(projectId, draft), { signal });
-    if (!response.ok) {
-      const failure = z
-        .object({ error: z.string() })
-        .safeParse(await response.json());
-      throw new Error(
-        failure.success
-          ? failure.data.error
-          : `Frame capture failed (${response.status}).`,
-      );
-    }
-    image = await createImageBitmap(await response.blob());
+    image = await createImageBitmap(
+      await readReviewFrame(projectId, draft, signal),
+    );
     signal.throwIfAborted();
     const canvas = document.createElement("canvas");
     canvas.width = image.width;
