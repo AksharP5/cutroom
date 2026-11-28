@@ -9,7 +9,7 @@ import {
 } from "./renderIsolation.ts";
 import { adjustmentSources } from "./adjustmentCapture.ts";
 import { projectPath } from "../projects/path.ts";
-import { DirectPlanSchema } from "./directSchema.ts";
+import { DirectPlanSchema, foregroundSpans } from "./directSchema.ts";
 import type { VideoEncoder } from "./directExport.ts";
 import {
   ExportFormatSchema,
@@ -20,6 +20,7 @@ import type { RenderJob } from "@hyperframes/producer";
 import { FpsSchema } from "../../shared/timeline/schema.ts";
 import { sampleGridAudio } from "./audioClock.ts";
 import { ExportStageError } from "./renderFailure.ts";
+import { renderForeground } from "./renderForeground.ts";
 import { lockFrameCache } from "./renderCache.ts";
 
 const Input = z.object({
@@ -46,6 +47,12 @@ const Input = z.object({
       html: z.string(),
       /** The entry document with idle video sources detached. */
       captureSource: z.string().optional(),
+      layers: z
+        .object({
+          documents: z.record(z.string(), z.string()),
+          browsers: z.int().positive(),
+        })
+        .optional(),
       captureBrowsers: z.int().positive().optional(),
       /** Why frame capture would not fit in memory; a fallback fails with it instead of starting. */
       captureRefusal: z.string().optional(),
@@ -159,12 +166,52 @@ try {
       input.options.fps,
       abort.signal,
     ));
-  if (direct && "reason" in direct) {
-    if (input.direct?.captureRefusal)
+  const fallback = (reason: string) => {
+    if (!input.direct) return;
+    if (input.direct.captureRefusal)
       throw new Error(input.direct.captureRefusal);
-    console.warn(`Exporting with frame capture: ${direct.reason}.`);
+    console.warn(`Exporting with frame capture: ${reason}.`);
+    send({
+      type: "capture-fallback",
+      note: { ...input.direct.plan.frames, reason },
+    });
+  };
+  if (direct && "reason" in direct) fallback(direct.reason);
+  let pieces = direct && "pieces" in direct ? direct.pieces : undefined;
+  const layers = input.direct?.layers;
+  if (pieces && layers && input.direct) {
+    const titled = pieces.filter((piece) => piece.title !== undefined);
+    let next = 0;
+    for (const { title, start, end } of foregroundSpans(
+      input.direct.plan.segments,
+    )) {
+      const html = layers.documents[title];
+      if (!html) throw new Error(`Missing transparent layer for "${title}".`);
+      try {
+        const overlay = await renderForeground({
+          html,
+          start,
+          end,
+          projectDir: input.projectDir,
+          entryFile: input.options.entryFile ?? "index.html",
+          scratchDir: input.scratchDir,
+          fps: input.options.fps,
+          browsers: layers.browsers,
+          signal: abort.signal,
+          progress: (event) =>
+            send({ ...event, progress: 0, stage: `Title · ${event.stage}` }),
+        });
+        while (titled[next] && titled[next]!.start < end)
+          titled[next++]!.foreground = overlay;
+      } catch (error) {
+        abort.signal.throwIfAborted();
+        console.warn("Transparent title capture failed:", error);
+        fallback(`Could not capture "${title}" on a transparent layer`);
+        pieces = undefined;
+        break;
+      }
+    }
   }
-  const pieces = direct && "pieces" in direct ? direct.pieces : undefined;
   if (pieces && input.direct?.captureSource !== undefined)
     input.sources[entryPath] = input.direct.captureSource;
   const browsers = pieces && capture?.length && input.direct?.captureBrowsers;
@@ -310,7 +357,13 @@ try {
   send({
     type: "complete",
     audioLoweredDb,
-    renderer: !encoding ? "capture" : capture?.length ? "mixed" : "direct",
+    renderer: !encoding
+      ? "capture"
+      : capture?.length
+        ? "mixed"
+        : layers
+          ? "layered"
+          : "direct",
     // HyperFrames chooses frame capture's encoder.
     encoder: encoding ? (encoder ?? "libx264") : undefined,
   });

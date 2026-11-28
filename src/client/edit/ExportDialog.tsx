@@ -773,6 +773,17 @@ function ExportDialog({
                   ? "Export cancelled. Partial output removed."
                   : "You can close this dialog while the export continues."}
             </div>
+            {job.captureNotes?.map(({ start, end, reason }) => (
+              <p key={start} className="export-hint">
+                Whole-frame capture at{" "}
+                {end <= start
+                  ? "the entire timeline"
+                  : end === start + 1
+                    ? formatTimecode(start, job.fps)
+                    : `${formatTimecode(start, job.fps)} to ${formatTimecode(end - 1, job.fps)}`}
+                . {reason}.
+              </p>
+            ))}
             {job.notice && <p className="export-hint">{job.notice}</p>}
             {controlError && (
               <p className="export-error" role="alert">

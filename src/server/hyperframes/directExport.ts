@@ -74,6 +74,7 @@ type MediaInput = {
 type Piece = SourceSegment &
   MediaInput & {
     cube?: string;
+    foreground?: { path: string; start: number };
     adjustmentCubes?: string[];
   };
 /** An encoded run of frames, in the export's frame numbers. */
@@ -92,7 +93,10 @@ function partition(pieces: Piece[]) {
       if (
         frames === PART_FRAMES ||
         part.length === PART_INPUTS ||
-        (part.length && part.at(-1)!.end !== start)
+        (part.length &&
+          (part.at(-1)!.end !== start ||
+            piece.foreground ||
+            part.at(-1)!.foreground))
       ) {
         parts.push(part);
         part = [];
@@ -464,6 +468,7 @@ async function encodePartAttempt(
   const { fps, width, height, pieces } = input;
   const inputs = ["-loglevel", "info", "-copyts"];
   const chains: string[] = [];
+  const overlays: string[] = [];
   const checks = new Map<number, ReturnType<typeof ordinalDecode>>();
   const rate = `${fps.num}/${fps.den}`;
   for (const [index, piece] of pieces.entries()) {
@@ -575,6 +580,19 @@ async function encodePartAttempt(
           deliveryFormat,
         ]
       : [deliveryMatrix, ...format];
+    if (piece.foreground) {
+      const overlayInput = pieces.length + overlays.length;
+      overlays.push(piece.foreground.path);
+      const offset = piece.start - piece.foreground.start;
+      // Blend in matching BT.709 YUV so fully clear title pixels leave the
+      // normalized source samples alone. Keep alpha straight through ProRes.
+      chains.push(
+        `[${index}:${source.stream}]${[...layer, ...delivery, ...trim].join(",")}[base${index}]`,
+        `[${overlayInput}:v]trim=start_frame=${offset}:end_frame=${offset + frames},settb=1/${fps.num},setpts=N*${fps.den},${deliveryMatrix},format=yuva420p[title${index}]`,
+        `[base${index}][title${index}]overlay=shortest=1:format=yuv420:alpha=straight,${deliveryTags}[p${index}]`,
+      );
+      continue;
+    }
     chains.push(
       piece.placement
         ? placed(
@@ -593,6 +611,7 @@ async function encodePartAttempt(
         : `[${index}:${source.stream}]${[...layer, ...grade, ...delivery, deliveryTags, ...trim].join(",")}[p${index}]`,
     );
   }
+  for (const path of overlays) inputs.push("-i", path);
   const total = pieces.reduce((sum, piece) => sum + piece.end - piece.start, 0);
   // Each piece is tagged BT.709 limited-range 4:2:0, as the capture path writes.
   const graph = `${chains.join(";")};${pieces.map((_, index) => `[p${index}]`).join("")}concat=n=${pieces.length}:v=1:a=0[v]`;

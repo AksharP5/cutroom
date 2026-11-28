@@ -1958,6 +1958,7 @@ export function createHyperframesApi(
     stage: job.stage ?? "Preparing",
     stageProgress: job.stageProgress,
     estimate: job.estimate,
+    captureNotes: job.captureNotes,
     outputPath: job.outputPath,
     sizeBytes: job.sizeBytes ?? null,
     audioLoweredDb: job.audioLoweredDb,

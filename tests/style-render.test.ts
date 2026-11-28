@@ -171,7 +171,18 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
       expect(planDirectExport(source, { num: 30, den: 1 }, null)).toMatchObject(
         {
           segments: [
-            { kind: "capture", start: 0, end: 60 },
+            {
+              kind: "capture",
+              start: 0,
+              end: 30,
+              reason: expect.stringContaining("headline"),
+            },
+            {
+              kind: "capture",
+              start: 30,
+              end: 60,
+              reason: expect.stringContaining("badge"),
+            },
             { kind: "source", start: 60, end: 120, src: "wide.mp4" },
           ],
         },

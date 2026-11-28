@@ -349,6 +349,14 @@ test("the direct export draws a graded clip from its source with the grade; the 
   );
   expect(planDirectExport(grained, { num: 30, den: 1 }, null)).toEqual({
     reason: "shot has a grade Cutroom cannot bake",
+    captures: [
+      {
+        kind: "capture",
+        start: 0,
+        end: 300,
+        reason: "shot has a grade Cutroom cannot bake",
+      },
+    ],
   });
   expect(planPreviewPipeline(grained, { num: 30, den: 1 })).toEqual({
     reason: "no video clips passed the footage classifier",

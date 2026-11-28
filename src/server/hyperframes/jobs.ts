@@ -22,7 +22,12 @@ import { planCaptureBrowsers } from "./exportMemory";
 import { captureDocument, countCaptureMedia } from "./captureWorkload";
 import type { CaptureWorkload } from "./captureWorkload";
 import { frameTime } from "../../shared/timeline/time";
-import { planDirectExport } from "./directPlan";
+import { LIBRARY_SCRIPTS, planDirectExport } from "./directPlan";
+import { foregroundSpans } from "./directSchema";
+import type { DirectPlan, DirectPlanRefusal } from "./directSchema";
+import { foregroundDocument } from "./foregroundTitle";
+import { isPinnedGsap } from "./previewTimingPolicy";
+import { projectPath } from "../projects/path";
 import { useFreezeExportSources } from "./freezeSources";
 import { placeStills } from "./directStill";
 import {
@@ -33,8 +38,16 @@ import { pruneFrameCache } from "./renderCache";
 import { HttpError } from "../../shared/errors";
 import { isTimelinePath } from "../../shared/sourcePaths";
 import { createJobMachine } from "../../shared/jobs";
-import type { ExportFormat, ExportOptions } from "../../shared/export";
-import { ExportStageSchema, compositionExportName } from "../../shared/export";
+import type {
+  ExportCaptureNote,
+  ExportFormat,
+  ExportOptions,
+} from "../../shared/export";
+import {
+  ExportCaptureNoteSchema,
+  ExportStageSchema,
+  compositionExportName,
+} from "../../shared/export";
 import {
   estimateExportStage,
   sampleExportRate,
@@ -68,7 +81,8 @@ type RenderState = ReturnType<StudioApiAdapter["startRender"]> & {
   estimate: ReturnType<typeof estimateExportStage>;
   stageProgress?: z.infer<typeof ExportStageSchema>;
   /** How the frames were drawn: from the sources, by capturing the browser, or both. */
-  renderer?: "direct" | "mixed" | "capture";
+  renderer?: "direct" | "mixed" | "capture" | "layered";
+  captureNotes?: ExportCaptureNote[];
   /** The H.264 encoder: NVENC for an export drawn wholly from its sources on a working GPU. */
   encoder?: "libx264" | "h264_nvenc";
   sizeBytes?: number;
@@ -84,8 +98,12 @@ const WorkerEvent = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("complete"),
     audioLoweredDb: z.number().optional(),
-    renderer: z.enum(["direct", "mixed", "capture"]).optional(),
+    renderer: z.enum(["direct", "mixed", "capture", "layered"]).optional(),
     encoder: z.enum(["libx264", "h264_nvenc"]).optional(),
+  }),
+  z.object({
+    type: z.literal("capture-fallback"),
+    note: ExportCaptureNoteSchema,
   }),
   z.object({
     type: z.literal("error"),
@@ -144,7 +162,7 @@ async function directPlan(
   options: RenderOptions,
   sources: Record<string, string> | undefined,
   output: ExportRequest | undefined,
-) {
+): Promise<{ plan: DirectPlan; html: string } | DirectPlanRefusal | undefined> {
   const entry = options.composition ?? "index.html";
   const unsupported = (
     [
@@ -167,7 +185,7 @@ async function directPlan(
   ).find(([applies]) => applies)?.[1];
   if (unsupported) {
     console.info(`Exporting with frame capture: ${unsupported}.`);
-    return undefined;
+    return options.format === "mp4" ? { reason: unsupported } : undefined;
   }
   const path = join(options.project.dir, entry);
   // Without the file there is nothing to plan; frame capture reports the missing entry itself.
@@ -180,14 +198,29 @@ async function directPlan(
     }));
   if (source === undefined) return undefined;
   const html = useFreezeExportSources(source);
-  const planned = planDirectExport(html, options.fps, output?.range ?? null);
+  const libraries = new Set<string>();
+  for (const library of LIBRARY_SCRIPTS) {
+    if (!html.includes(library)) continue;
+    const script =
+      sources?.[join(options.project.dir, library)] ??
+      (await projectPath({ path: options.project.dir }, library)
+        .then((file) => readFile(file, "utf8"))
+        .catch(() => undefined));
+    if (script && isPinnedGsap(script)) libraries.add(library);
+  }
+  const planned = planDirectExport(
+    html,
+    options.fps,
+    output?.range ?? null,
+    libraries,
+  );
   const plan =
     "reason" in planned
       ? planned
       : await placeStills(planned, options.project.dir);
   if ("reason" in plan) {
     console.info(`Exporting with frame capture: ${plan.reason}.`);
-    return undefined;
+    return plan;
   }
   return { plan, html };
 }
@@ -477,9 +510,10 @@ export function createRenderWorkers(configuration: {
             },
           })) ?? null;
         if (isCancelling()) return;
-        const direct = useDirect
+        const planned = useDirect
           ? await directPlan(options, sources, output)
           : undefined;
+        const direct = planned && "plan" in planned ? planned : undefined;
         const nvenc =
           direct && configuration.gpu && output?.gpu !== false
             ? (gpu ??= configuration.gpu())
@@ -487,8 +521,11 @@ export function createRenderWorkers(configuration: {
         const entry = options.composition ?? "index.html";
         const entryPath = join(options.project.dir, entry);
         // One set of browsers captures every run the browser draws, sized to those frames.
+        const titleRuns = direct ? foregroundSpans(direct.plan.segments) : [];
         const runs =
-          direct?.plan.segments.filter(({ kind }) => kind === "capture") ?? [];
+          direct?.plan.segments.filter(
+            (segment) => segment.kind === "capture",
+          ) ?? [];
         const marked = output?.range ? [output.range] : undefined;
         const drawn = runs.length ? runs : marked;
         const source =
@@ -554,7 +591,10 @@ export function createRenderWorkers(configuration: {
         };
         const fallback = browserPlan(
           fallbackWorkload,
-          marked ?? (runs.length && direct ? [direct.plan.frames] : undefined),
+          marked ??
+            (direct && (runs.length || titleRuns.length)
+              ? [direct.plan.frames]
+              : undefined),
         );
         const plan =
           runs.length && direct
@@ -564,12 +604,63 @@ export function createRenderWorkers(configuration: {
                 direct.plan.width * direct.plan.height,
               )
             : fallback;
-        // An export drawn wholly from its sources needs no browser. If a source turns out to need
-        // one, the worker fails with this refusal rather than starting browsers that would not fit.
-        const browserFree = direct?.plan.segments.every(
-          (segment) => segment.kind === "source",
-        );
-        if (plan && "refusal" in plan && !browserFree)
+        const layerPlan =
+          direct && titleRuns.length
+            ? planCaptureBrowsers({
+                available,
+                mediaClips: 0,
+                frames: Math.max(
+                  ...titleRuns.map(({ start, end }) => end - start),
+                ),
+                outputPixels: direct.plan.width * direct.plan.height,
+                prores: true,
+              })
+            : undefined;
+        if (layerPlan && "refusal" in layerPlan)
+          throw new Error(layerPlan.refusal);
+        const layers =
+          direct &&
+          layerPlan &&
+          Object.fromEntries(
+            [...new Set(titleRuns.map(({ title }) => title))].map((title) => [
+              title,
+              foregroundDocument(
+                direct.html,
+                title,
+                direct.plan.durationFrames,
+                options.fps,
+              ),
+            ]),
+          );
+        if (runs.length)
+          state.captureNotes = runs.map(({ start, end, reason }) => ({
+            start,
+            end,
+            reason,
+          }));
+        else if (planned && "reason" in planned) {
+          if (planned.captures?.length)
+            state.captureNotes = planned.captures.map(
+              ({ start, end, reason }) => ({ start, end, reason }),
+            );
+          else {
+            const frames = output?.range ?? {
+              start: 0,
+              end: Math.ceil(
+                (frameTime(
+                  workload?.durationFrames ?? 0,
+                  workload?.fps ?? options.fps,
+                ) *
+                  options.fps.num) /
+                  options.fps.den,
+              ),
+            };
+            state.captureNotes = [{ ...frames, reason: planned.reason }];
+          }
+        }
+        // The title runs have their own budget and finish before whole-frame capture.
+        // Retain the full capture budget in case a source fails verification in the worker.
+        if (plan && "refusal" in plan && (!direct || runs.length))
           throw new Error(plan.refusal);
         for (const path of leftovers)
           await remove(path).then(
@@ -662,6 +753,11 @@ export function createRenderWorkers(configuration: {
             gpu: (await nvenc) ?? false,
             direct: direct && {
               ...direct,
+              layers: layers &&
+                layerPlan && {
+                  documents: layers,
+                  browsers: layerPlan.browsers,
+                },
               captureSource: runs.length ? captureSource : undefined,
               captureBrowsers:
                 runs.length && plan && "browsers" in plan
@@ -726,6 +822,8 @@ export function createRenderWorkers(configuration: {
                   event.message,
                 );
             }
+            if (event.type === "capture-fallback")
+              state.captureNotes = [event.note];
             if (event.type === "complete") {
               completed = true;
               state.audioLoweredDb = event.audioLoweredDb;

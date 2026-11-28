@@ -202,6 +202,14 @@ test("a video's fit keeps the direct export; other looks send it to the browser"
   ]);
   expect(planDirectExport(rounded, fps, null)).toEqual({
     reason: "shot is not placed in a box filling the frame",
+    captures: [
+      {
+        kind: "capture",
+        start: 0,
+        end: 300,
+        reason: "shot is not placed in a box filling the frame",
+      },
+    ],
   });
 });
 

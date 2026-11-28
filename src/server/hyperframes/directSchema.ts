@@ -1,5 +1,8 @@
 import { z } from "zod";
-import { ExportRangeSchema } from "../../shared/export.ts";
+import {
+  ExportCaptureNoteSchema,
+  ExportRangeSchema,
+} from "../../shared/export.ts";
 import { GradeSchema } from "../../shared/timeline/grade.ts";
 
 const frame = z.number().int().nonnegative();
@@ -28,7 +31,7 @@ const PlacementSchema = z.object({
     .regex(/^#[0-9a-f]{6}$/)
     .nullable(),
 });
-/** A run of frames whose picture is one clip, with nothing over it. */
+/** A run drawn from one source, optionally with a managed title over it. */
 const SourceSegmentSchema = z.object({
   kind: z.literal("source"),
   start: frame,
@@ -37,6 +40,7 @@ const SourceSegmentSchema = z.object({
   src: z.string().min(1),
   /** The authored in-point and its timeline anchor, even when a range starts later. */
   mediaStart: z.number().nonnegative(),
+  title: z.string().optional(),
   clipStart: frame.optional(),
   /** A still image's fit and pixel size, which the server reads from the file once planned. */
   still: z
@@ -54,10 +58,8 @@ const SourceSegmentSchema = z.object({
   adjustments: z.array(GradeSchema).optional(),
 });
 /** A run of frames the browser draws. */
-const CaptureSegmentSchema = z.object({
+const CaptureSegmentSchema = ExportCaptureNoteSchema.extend({
   kind: z.literal("capture"),
-  start: frame,
-  end: frame,
 });
 export const DirectPlanSchema = z.object({
   width: z.number().int().positive(),
@@ -75,3 +77,25 @@ export const DirectPlanSchema = z.object({
 export type SourceSegment = z.infer<typeof SourceSegmentSchema>;
 export type Placement = z.infer<typeof PlacementSchema>;
 export type DirectPlan = z.infer<typeof DirectPlanSchema>;
+
+export type CaptureSegment = z.infer<typeof CaptureSegmentSchema>;
+
+export type DirectPlanRefusal = { reason: string; captures?: CaptureSegment[] };
+
+/** Render one transparent span even when a title continues across a source cut. */
+export function foregroundSpans(segments: DirectPlan["segments"]) {
+  const spans: (DirectPlan["frames"] & { title: string })[] = [];
+  for (const segment of segments) {
+    if (segment.kind !== "source" || segment.title === undefined) continue;
+    const previous = spans.at(-1);
+    if (previous?.title === segment.title && previous.end === segment.start)
+      previous.end = segment.end;
+    else
+      spans.push({
+        start: segment.start,
+        end: segment.end,
+        title: segment.title,
+      });
+  }
+  return spans;
+}

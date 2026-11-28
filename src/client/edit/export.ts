@@ -42,6 +42,7 @@ export interface ExportJob {
   progress: number;
   stage: string;
   estimate: z.infer<typeof ExportJobSchema>["estimate"];
+  captureNotes?: z.infer<typeof ExportJobSchema>["captureNotes"];
   error: string;
   startedAt: number;
   finishedAt: number | null;

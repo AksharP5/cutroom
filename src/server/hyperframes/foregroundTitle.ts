@@ -1,0 +1,111 @@
+import { transform } from "lightningcss";
+import { defaultTreeAdapter, parse, serialize } from "parse5";
+import type { DefaultTreeAdapterTypes } from "parse5";
+import { layerHtml } from "../resolve/layers.ts";
+import { parseComposition } from "../timeline/composition.ts";
+import { readTitle, titleAttributes } from "../timeline/titles.ts";
+import { emptyTimelineSettings } from "../../shared/timeline/schema.ts";
+import type { Fps } from "../../shared/timeline/schema.ts";
+import { frameTime } from "../../shared/timeline/time.ts";
+
+type Element = DefaultTreeAdapterTypes.Element;
+export function foregroundId(element: Element, fps: Fps): string | undefined {
+  const attrs = Object.fromEntries(
+    element.attrs.map(({ name, value }) => [name, value]),
+  );
+  if (
+    element.tagName !== "div" ||
+    attrs.class !== "clip" ||
+    !attrs.id ||
+    !element.childNodes.every(defaultTreeAdapter.isTextNode) ||
+    !element.childNodes.some(
+      (node) => defaultTreeAdapter.isTextNode(node) && node.value.trim(),
+    )
+  )
+    return;
+  const read = readTitle(attrs, fps, new Set());
+  if (!read || "reason" in read) return;
+  const fields = new Set([
+    "id",
+    "class",
+    "data-start",
+    "data-duration",
+    "data-track-index",
+    "data-timeline-label",
+    "data-hf-id",
+  ]);
+  for (const [name, value] of titleAttributes(read.title, fps)) {
+    if ((attrs[name] ?? null) !== value) return;
+    fields.add(name);
+  }
+  if (element.attrs.every(({ name }) => fields.has(name))) return attrs.id;
+}
+
+/** Only the static page styles can survive removing the other clips. The caller
+ * also checks which declarations may affect the page and the source video. */
+export function staticPageStyle(css: string) {
+  let safe = true;
+  try {
+    transform({
+      filename: "timeline.css",
+      code: Buffer.from(css),
+      visitor: {
+        Rule(rule) {
+          if (rule.type === "font-face") return;
+          if (
+            rule.type !== "style" ||
+            rule.value.rules?.length ||
+            !rule.value.selectors.every(
+              ([selector, ...rest]) =>
+                !rest.length &&
+                (selector?.type === "universal" ||
+                  (selector?.type === "type" &&
+                    ["html", "body"].includes(selector.name)) ||
+                  (selector?.type === "class" && selector.name === "stage")),
+            )
+          )
+            safe = false;
+        },
+      },
+    });
+  } catch {
+    return false;
+  }
+  return safe;
+}
+
+export function foregroundDocument(
+  html: string,
+  id: string,
+  duration: number,
+  fps: Fps,
+) {
+  const document = parse(html);
+  const children = (node: DefaultTreeAdapterTypes.ParentNode) =>
+    node.childNodes.filter(defaultTreeAdapter.isElementNode);
+  const page = children(document).find(({ tagName }) => tagName === "html")!;
+  const head = children(page).find(({ tagName }) => tagName === "head")!;
+  const body = children(page).find(({ tagName }) => tagName === "body")!;
+  const root = children(body)[0]!;
+  // Resolve keeps its other clips in the DOM. Detach them before preparing the
+  // alpha render so the producer has no source footage to load or extract.
+  for (const element of children(root))
+    if (!element.attrs.some(({ name, value }) => name === "id" && value === id))
+      defaultTreeAdapter.detachNode(element);
+  for (const element of children(head))
+    if (element.tagName === "script") defaultTreeAdapter.detachNode(element);
+  root.attrs.find(({ name }) => name === "data-duration")!.value = String(
+    frameTime(duration, fps),
+  );
+  const parsed = parseComposition(serialize(document), emptyTimelineSettings());
+  const clip = parsed.timeline.clips.find((clip) => clip.id === id);
+  if (!clip?.title)
+    throw new Error(`Title "${id}" could not be isolated for capture.`);
+  return layerHtml(parsed, {
+    track: clip.track,
+    start: clip.start,
+    end: clip.start + clip.duration,
+    clips: [clip],
+    flatten: false,
+  });
+}
