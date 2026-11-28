@@ -506,7 +506,7 @@ input.tl-track-gain {
   gap: 2px;
   padding-left: var(--size-track-id);
 }
-/* Default states are bare glyphs; only the exceptions (locked, auto-select off) are filled. */
+/* Default states are bare glyphs; only the exceptions (locked, auto-select off, sync lock off) are filled. */
 .tl-track-button {
   position: relative;
   display: grid;

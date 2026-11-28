@@ -101,6 +101,7 @@ const track = (index: number, extra: Partial<Track> = {}): Track => ({
   name: null,
   locked: false,
   autoSelect: true,
+  syncLock: true,
   enabled: true,
   muted: false,
   solo: false,

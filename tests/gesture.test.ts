@@ -88,6 +88,7 @@ const sequence = (tracks: Partial<Track>[] = []): Timeline =>
       name: null,
       locked: false,
       autoSelect: true,
+      syncLock: true,
       enabled: true,
       muted: false,
       solo: false,

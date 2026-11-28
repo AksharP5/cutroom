@@ -67,6 +67,7 @@ const sequence = (tracks: Partial<Track>[] = []): Timeline =>
       name: null,
       locked: false,
       autoSelect: true,
+      syncLock: true,
       enabled: true,
       muted: false,
       solo: false,
@@ -84,7 +85,7 @@ const sequence = (tracks: Partial<Track>[] = []): Timeline =>
     markers: [],
     range: { in: null, out: null },
   });
-const musicOff = [{ index: 3, autoSelect: false }];
+const musicOff = [{ index: 3, autoSelect: false, syncLock: false }];
 
 const press = (
   key: keyof typeof editKeys,
@@ -102,7 +103,7 @@ const apply = (timeline: Timeline, commands: ReturnType<typeof press>) =>
 const starts = (timeline: Timeline) =>
   Object.fromEntries(timeline.clips.map((item) => [item.id, item.start]));
 
-test("Q and W ripple trim the first clip under the playhead, skipping tracks with auto-select off", () => {
+test("Q and W ripple trim the first clip under the playhead, following sync lock", () => {
   const timeline = sequence(musicOff);
   const q = press("trimRippleStartToPlayhead", timeline, 60);
   expect(q).toEqual([
@@ -119,7 +120,7 @@ test("Q and W ripple trim the first clip under the playhead, skipping tracks wit
   expect(press("trimRippleEndToPlayhead", timeline, 60)).toEqual([
     { type: "trim", clipId: "a", edge: "end", to: 60, ripple: true },
   ]);
-  // With auto-select on, the music bed under the cut loses the same 60 frames.
+  // With sync lock on, the music bed under the cut loses the same 60 frames.
   const all = sequence();
   const music = apply(
     all,

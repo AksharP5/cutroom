@@ -7,6 +7,7 @@ export const newTrack = (index: number, kind: Track["kind"]): Track => ({
   name: null,
   locked: false,
   autoSelect: true,
+  syncLock: true,
   enabled: true,
   muted: false,
   solo: false,

@@ -91,7 +91,7 @@ function autoSelectAt(timeline: Timeline, frame: number) {
 }
 
 /**
- * A ripple trim moves one edit point and keeps every auto-select track in sync, so Q and W trim one
+ * A ripple trim moves one edit point and keeps its following tracks in sync, so Q and W trim one
  * clip with its linked partners: the first clip under the playhead.
  */
 const trimToPlayhead =

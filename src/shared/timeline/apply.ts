@@ -625,6 +625,7 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
           edge: command.edge,
           at,
           edits,
+          targets: [target.track],
           fixed: ids,
           mint,
           copies,
@@ -696,6 +697,7 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
               edge,
               at: primaryAt,
               edits,
+              targets: named.map((clip) => clip.track),
               fixed: new Set(deltas.keys()),
               mint,
               copies,
@@ -771,7 +773,7 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
             `Clip ${outside.id} does not span frame ${at}.`,
           );
       } else {
-        const tracks = rippleTracks(timeline, []);
+        const tracks = rangeTracks(timeline, false);
         selected = clips.filter(
           (clip) => tracks.has(clip.track) && spans(clip),
         );
@@ -907,30 +909,27 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
         };
       const own = linked.map((clip) => clip.track);
       const report = rippleObserver(timeline, own, batch.onRippleCut);
-      const tracks = report ? rippleTracks(timeline, own, true) : new Set(own);
-      const cutting = report
-        ? withPartners(
-            clips,
-            clips.filter((clip) => tracks.has(clip.track) && spans(clip)),
-          ).filter(spans)
-        : targets;
-      if (report) {
-        for (const clip of cutting)
-          if (clip.sourceRestrictions?.copy)
-            refuseRippleCut(clip, timeline, true);
+      const tracks = rippleTracks(timeline, [video.track]);
+      const cutting = withPartners(
+        clips,
+        clips.filter((clip) => tracks.has(clip.track) && spans(clip)),
+      ).filter(spans);
+      for (const clip of cutting)
+        if (clip.sourceRestrictions?.copy) refuseRippleCut(clip, timeline);
+      if (report)
         for (const track of new Set(cutting.map((clip) => clip.track)))
           report(track, 0);
-      }
       const cut = splitClips(clips, cutting, at, fps, mint);
       const next = shiftAfter(cut, tracks, () => at, duration);
-      if (report) assertRippleSync(timeline, next, tracks, copies);
+      assertRippleSync(timeline, next, tracks, copies);
       return {
         ...timeline,
         clips: [...next, image],
       };
     }
     case "remove": {
-      const removing = withPartners(clips, command.clipIds.map(find));
+      const named = command.clipIds.map(find);
+      const removing = withPartners(clips, named);
       for (const clip of removing)
         if (clip.sourceRestrictions?.remove)
           throw new TimelineError(
@@ -942,12 +941,11 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
       if (!command.ripple) return { ...timeline, clips: remaining };
       const tracks = rippleTracks(
         timeline,
-        removing.map((clip) => clip.track),
-        !!batch.onRippleCut,
+        named.map((clip) => clip.track),
       );
       const report = rippleObserver(
         timeline,
-        command.clipIds.map((id) => find(id).track),
+        named.map((clip) => clip.track),
         batch.onRippleCut,
       );
       // Close the selected intervals once on every participating track. Working right to left
@@ -958,16 +956,7 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
       ).toReversed()) {
         // Linked partners leave with their targets; only other clips count as cuts.
         reportRemovedTime(clips, tracks, () => from, to - from, report, ids);
-        next = removeTime(
-          next,
-          tracks,
-          () => from,
-          to - from,
-          timeline,
-          mint,
-          undefined,
-          !!report,
-        );
+        next = removeTime(next, tracks, () => from, to - from, timeline, mint);
       }
       assertRippleSync(timeline, next, tracks, copies);
       return { ...timeline, clips: next };
@@ -979,7 +968,7 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
           "out_of_bounds",
           "The range must end after it starts.",
         );
-      const tracks = rangeTracks(timeline, command.ripple, !!batch.onRippleCut);
+      const tracks = rangeTracks(timeline, command.ripple);
       if (!command.ripple) {
         const targets = clips.filter(
           (clip) =>
@@ -1003,7 +992,7 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
               : clip.start >= from && clipEnd(clip) <= to
                 ? clip.sourceRestrictions?.remove
                 : undefined;
-          if (reason) refuseRippleCut(clip, timeline, false, "lift");
+          if (reason) refuseRippleCut(clip, timeline, "lift");
         }
         let next = clips;
         for (const track of tracks)
@@ -1023,8 +1012,6 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
         to - from,
         timeline,
         mint,
-        undefined,
-        !!report,
       );
       assertRippleSync(timeline, next, tracks, copies);
       return { ...timeline, clips: next };
@@ -1085,7 +1072,7 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
             : `Nothing follows frame ${command.at} on ${name}, so there is no gap to close.`,
         );
       }
-      const tracks = rippleTracks(timeline, [track.index], !!batch.onRippleCut);
+      const tracks = rippleTracks(timeline, [track.index]);
       // Resolve closes a gap only when the time is empty on every track it ripples.
       const blocking = clips.find(
         (clip) =>
@@ -1097,7 +1084,7 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
         const other = trackLabel(timeline, blocking.track);
         throw new TimelineError(
           "unsupported",
-          `${clipName(blocking)} on ${other} is in the gap. ${batch.onRippleCut ? "Lock" : "Turn off auto-select on"} ${other} to close the gap without it.`,
+          `${clipName(blocking)} on ${other} is in the gap. Turn off sync lock on ${other} to close the gap without it.`,
         );
       }
       const next = removeTime(
@@ -1123,7 +1110,7 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
         );
         throw new TimelineError(
           "unsupported",
-          `Linked clips of ${clipName(clip)} on ${other} do not ripple, so closing the gap would put them out of sync. Turn on auto-select on ${other}, or unlink them.`,
+          `Linked clips of ${clipName(clip)} on ${other} do not ripple, so closing the gap would put them out of sync. Turn on sync lock on ${other}, or unlink them.`,
         );
       }
       return { ...timeline, clips: next };
@@ -1237,15 +1224,14 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
         next = clearRange(next, track, at, end, fps, mint);
       if (mode === "insert") {
         const own = soundTrack === undefined ? [track] : [track, soundTrack];
-        const tracks = rippleTracks(timeline, own, !!batch.onRippleCut);
+        const tracks = rippleTracks(timeline, own);
         const spans = (clip: Clip) => clip.start < at && at < clipEnd(clip);
         const targets = withPartners(
           next,
           next.filter((clip) => tracks.has(clip.track) && spans(clip)),
         ).filter(spans);
         for (const clip of targets)
-          if (clip.sourceRestrictions?.copy)
-            refuseRippleCut(clip, timeline, !!batch.onRippleCut);
+          if (clip.sourceRestrictions?.copy) refuseRippleCut(clip, timeline);
         const report = rippleObserver(timeline, own, batch.onRippleCut);
         if (report)
           for (const track of new Set(targets.map((clip) => clip.track)))
@@ -1502,7 +1488,7 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
         return { ...timeline, tracks, clips: [...next, ...placed] };
       }
       const own = source.map((clip) => clip.track);
-      const tracks = rippleTracks(timeline, own, !!batch.onRippleCut);
+      const tracks = rippleTracks(timeline, own);
       const spans = (clip: Clip) =>
         clip.start < command.at && command.at < clipEnd(clip);
       const targets = withPartners(
@@ -1510,8 +1496,7 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
         next.filter((clip) => tracks.has(clip.track) && spans(clip)),
       ).filter(spans);
       for (const clip of targets)
-        if (clip.sourceRestrictions?.copy)
-          refuseRippleCut(clip, timeline, !!batch.onRippleCut);
+        if (clip.sourceRestrictions?.copy) refuseRippleCut(clip, timeline);
       const report = rippleObserver(timeline, own, batch.onRippleCut);
       if (report)
         for (const track of new Set(targets.map((clip) => clip.track)))
@@ -1865,7 +1850,7 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
       const edges = new Map(targets.map((clip) => [clip.track, clipEnd(clip)]));
       const editPoint = (track: number) => edges.get(track) ?? clipEnd(target);
       const own = [...edges.keys()];
-      const tracks = rippleTracks(timeline, own, !!batch.onRippleCut);
+      const tracks = rippleTracks(timeline, [target.track]);
       const report = rippleObserver(timeline, own, batch.onRippleCut);
       if (change < 0)
         reportRemovedTime(
@@ -1886,7 +1871,6 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
               timeline,
               mint,
               fixed,
-              !!report,
             )
           : insertTime(
               retimed,
@@ -2208,6 +2192,9 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
             ...(command.locked !== undefined && { locked: command.locked }),
             ...(command.autoSelect !== undefined && {
               autoSelect: command.autoSelect,
+            }),
+            ...(command.syncLock !== undefined && {
+              syncLock: command.syncLock,
             }),
             ...(command.enabled !== undefined && { enabled: command.enabled }),
             ...(command.muted !== undefined && { muted: command.muted }),
@@ -2939,38 +2926,22 @@ function skipAutoClips(
   return skipped;
 }
 
-/**
- * The tracks a range delete cuts, as Resolve's Delete with In and Out marked: unlocked tracks with
- * auto-select on. An agent's ripple cuts every unlocked track, to keep them in sync.
- */
-export function rangeTracks(
-  timeline: Timeline,
-  ripple: boolean,
-  agent = false,
-): Set<number> {
+/** A marked range targets the unlocked auto-select tracks. Ripples also move their followers. */
+export function rangeTracks(timeline: Timeline, ripple: boolean): Set<number> {
   const own = timeline.tracks
     .filter((track) => track.autoSelect && !track.locked)
     .map((track) => track.index);
-  return ripple ? rippleTracks(timeline, own, agent) : new Set(own);
+  return ripple ? rippleTracks(timeline, own) : new Set(own);
 }
 
-/** Owner edits follow auto-select. Agent ripples reach all unlocked tracks. */
-function rippleTracks(
-  timeline: Timeline,
-  own: number[],
-  allUnlocked = false,
-): Set<number> {
-  const locked = new Set(
-    timeline.tracks.filter((track) => track.locked).map((track) => track.index),
-  );
-  return new Set(
-    [
-      ...own,
-      ...timeline.tracks
-        .filter((track) => allUnlocked || track.autoSelect)
-        .map((track) => track.index),
-    ].filter((index) => !locked.has(index)),
-  );
+/** Sync lock admits following tracks. A locked track cannot be a target or a follower. */
+function rippleTracks(timeline: Timeline, own: number[]): Set<number> {
+  const tracks = new Set(own);
+  for (const { index, locked, syncLock } of timeline.tracks) {
+    if (locked) tracks.delete(index);
+    else if (syncLock) tracks.add(index);
+  }
+  return tracks;
 }
 
 type ReportCut = (track: number, framesRemoved: number) => void;
@@ -3315,14 +3286,13 @@ export function slideRange(timeline: Timeline, clips: Clip[]) {
 function refuseRippleCut(
   clip: Clip,
   timeline: Timeline,
-  allUnlocked = false,
   edit: "ripple" | "lift" = "ripple",
 ): never {
   const track = trackLabel(timeline, clip.track);
   const name = clip.label ?? clip.src?.split("/").at(-1) ?? clip.id;
   throw new TimelineError(
     "unsupported",
-    `${name} on ${track} can't be cut here. ${allUnlocked ? "Lock" : "Turn off auto-select on"} ${track} to ${edit} without it.`,
+    `${name} on ${track} can't be cut here. Turn off ${edit === "lift" ? "auto-select" : "sync lock"} on ${track} to ${edit} without it.`,
   );
 }
 
@@ -3339,6 +3309,7 @@ function rippleTrim(
     edge,
     at,
     edits,
+    targets,
     fixed,
     mint,
     copies,
@@ -3347,6 +3318,7 @@ function rippleTrim(
     edge: "start" | "end";
     at: number;
     edits: ReadonlyMap<number, RippleTrimEdit>;
+    targets: number[];
     fixed: ReadonlySet<string>;
     mint: Minting;
     copies: ReadonlyMap<string, string>;
@@ -3354,7 +3326,7 @@ function rippleTrim(
   },
 ): Clip[] {
   const own = [...edits.keys()];
-  const tracks = rippleTracks(timeline, own, !!onRippleCut);
+  const tracks = rippleTracks(timeline, targets);
   const report = rippleObserver(timeline, own, onRippleCut);
   const groups = new Map<number, Set<number>>();
   for (const [track, { change }] of edits) {
@@ -3379,7 +3351,7 @@ function rippleTrim(
     )
       throw new TimelineError(
         "unsupported",
-        "These trims remove different lengths. Turn off auto-select on the other tracks to ripple them independently.",
+        "These trims remove different lengths. Turn off sync lock on the other tracks to ripple them independently.",
       );
   }
   let next = clips;
@@ -3407,7 +3379,6 @@ function rippleTrim(
             timeline,
             mint,
             fixed,
-            !!report,
           )
         : insertTime(
             next,
@@ -3441,7 +3412,6 @@ function removeTime(
   timeline: Timeline,
   mint: Minting,
   fixed: ReadonlySet<string> = new Set(),
-  allUnlocked = false,
 ): Clip[] {
   const shortened = new Set<string>();
   for (const clip of clips) {
@@ -3470,7 +3440,7 @@ function removeTime(
       : clip.start >= start && clipEnd(clip) <= end
         ? clip.sourceRestrictions?.remove
         : undefined;
-    if (reason) refuseRippleCut(clip, timeline, allUnlocked);
+    if (reason) refuseRippleCut(clip, timeline);
   }
   const fixedClips = clips.filter((clip) => fixed.has(clip.id));
   let next = clips.filter((clip) => !fixed.has(clip.id));
@@ -3522,7 +3492,7 @@ function insertTime(
       at(clip.track) < clipEnd(clip) &&
       clip.sourceRestrictions?.copy
     )
-      refuseRippleCut(clip, timeline, !!report);
+      refuseRippleCut(clip, timeline);
   let next = clips;
   for (const track of tracks) {
     const targets = next.filter(
@@ -3561,9 +3531,12 @@ function assertRippleSync(
   if (!protectedTracks.size) return;
   const previous = new Map(before.clips.map((clip) => [clip.id, clip]));
   const current = new Map(clips.map((clip) => [clip.id, clip]));
+  const surviving = new Set<string>();
   const shifted = new Map<string, Clip[]>();
   for (const clip of clips) {
-    const old = previous.get(copies.get(clip.id) ?? clip.id);
+    const original = copies.get(clip.id) ?? clip.id;
+    surviving.add(original);
+    const old = previous.get(original);
     if (!old?.link || old.id === independentClipId) continue;
     const { fps } = before;
     if (old.mediaStart === null && clip.mediaStart === null) continue;
@@ -3580,6 +3553,10 @@ function assertRippleSync(
     partners.push(clip);
     shifted.set(old.link, partners);
   }
+  const removedLinks = new Set<string>();
+  for (const clip of before.clips)
+    if (clip.link && tracks.has(clip.track) && !surviving.has(clip.id))
+      removedLinks.add(clip.link);
   for (const clip of before.clips) {
     const track = protectedTracks.get(clip.track);
     if (!track) continue;
@@ -3594,15 +3571,16 @@ function assertRippleSync(
             mode === "independent trims" ||
             (partner.start < clipEnd(clip) && clipEnd(partner) > clip.start),
         );
-    if (!changed && !outOfSync) continue;
-    if (mode === "independent trims" && track.autoSelect && !track.locked)
+    if (!changed && !outOfSync && !(clip.link && removedLinks.has(clip.link)))
+      continue;
+    if (mode === "independent trims" && track.syncLock && !track.locked)
       throw new TimelineError(
         "unsupported",
         `Rippling these trims would move linked clips of ${clipName(clip)} by different amounts.`,
       );
     throw new TimelineError(
       track.locked && !clip.link ? "locked" : "unsupported",
-      `Clip ${clip.id} is on ${track.locked ? "a locked" : "an auto-select-off"} track, so the ripple cannot preserve sync.`,
+      `Clip ${clip.id} is on ${track.locked ? "a locked" : "a sync-lock-off"} track, so the ripple cannot preserve sync.`,
     );
   }
 }

@@ -541,6 +541,7 @@ export const TrackSchema = z.object({
   name: z.string().nullable(),
   locked: z.boolean(),
   autoSelect: z.boolean(),
+  syncLock: z.boolean(),
   enabled: z.boolean().default(true),
   muted: z.boolean().default(false),
   solo: z.boolean().default(false),
@@ -929,7 +930,7 @@ export const CommandSchema = z.discriminatedUnion("type", [
       ids: pieceIds,
     })
     .describe(
-      "Lift or ripple delete a time range on unlocked tracks with auto-select on, cutting the clips across its edges, as In and Out with nothing selected. Agent ripples cut and close the range on all unlocked tracks.",
+      "Lift or ripple delete a time range on unlocked auto-select tracks, cutting clips across its edges, as In and Out with nothing selected. Ripple delete also cuts and closes the range on unlocked tracks with sync lock on.",
     ),
   z
     .object({
@@ -1315,6 +1316,10 @@ export const CommandSchema = z.discriminatedUnion("type", [
       name: z.string().max(200).nullable().optional(),
       locked: z.boolean().optional(),
       autoSelect: z.boolean().optional(),
+      syncLock: z
+        .boolean()
+        .optional()
+        .describe("Whether this track follows ripple edits on other tracks"),
       kind: z.enum(["video", "audio"]).optional(),
       enabled: z.boolean().optional(),
       muted: z.boolean().optional(),
@@ -1329,7 +1334,7 @@ export const CommandSchema = z.discriminatedUnion("type", [
       ),
     })
     .describe(
-      "Create a track or change its name, lock, auto-select, enable, mute, solo or gain. Mute covers all sound on the track, including embedded video audio. Gain excludes clips with trackGainWarning. Solo selects audio tracks and affects preview and export.",
+      "Create a track or change its name, lock, auto-select, sync lock, enable, mute, solo or gain. Mute covers all sound on the track, including embedded video audio. Gain excludes clips with trackGainWarning. Solo selects audio tracks and affects preview and export.",
     ),
   z
     .object({
@@ -1589,7 +1594,11 @@ const seconds = z.number().nonnegative();
 
 /** Timeline state HTML cannot hold, stored per composition in `cutroom.json`. Times are seconds. */
 export const TimelineSettingsSchema = z.object({
-  tracks: z.array(TrackSchema),
+  tracks: z.array(
+    TrackSchema.extend({ syncLock: z.boolean().optional() }).transform(
+      (track) => ({ ...track, syncLock: track.syncLock ?? track.autoSelect }),
+    ),
+  ),
   markers: z.array(
     MarkerSchema.omit({ frame: true, duration: true }).extend({
       time: seconds,

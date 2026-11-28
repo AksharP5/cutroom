@@ -40,7 +40,7 @@ test.skipIf(!Bun.which("python3"))(
           newTrack(0, "video"),
           { ...newTrack(1, "video"), name: "Spare", locked: true },
           newTrack(2, "video"),
-          newTrack(3, "audio"),
+          { ...newTrack(3, "audio"), syncLock: false },
         ],
         clips: [],
         markers: [],
@@ -155,6 +155,15 @@ test.skipIf(!Bun.which("python3"))(
         plan,
       );
       expect(plan.notes.join("\n")).toContain('marker "Spare row\uFFFD"');
+      expect(plan.tracks).toContainEqual({
+        kind: "audio",
+        index: 1,
+        empty: false,
+        name: null,
+        locked: false,
+        syncLock: false,
+      });
+      expect(importer.instructions).toContain("On A1, turn Sync Lock off.");
       expect(importer.instructions.join("\n")).toContain(
         '"Camera left\uFFFD" on V3',
       );
