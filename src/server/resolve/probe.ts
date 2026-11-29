@@ -1,6 +1,6 @@
 import { findFfBinary } from "@hyperframes/parsers/ff-binaries";
 import { z } from "zod";
-import { sourcePictures } from "../media/pictureIndex";
+import { picturesOnGrid, sourcePictures } from "../media/pictureIndex";
 import { fraction } from "../../shared/timeline/piece";
 import type { PictureIndex } from "../../shared/timeline/piece";
 import { localMediaInputOptions } from "../media/input";
@@ -15,8 +15,10 @@ export interface MediaFacts {
     rate: Rate;
     width: number;
     height: number;
-    /** The pictures export selects from, which Resolve counts as its source frames. */
+    /** The source's constant-rate grid or the actual timestamps of variable-rate pictures. */
     pictures: PictureIndex;
+    /** Actual picture timestamps depart from the reported frame cadence. */
+    variableFrameRate?: boolean;
     /** Frames before the first one, from the file's timecode; Resolve numbers source frames from it. */
     timecode: number;
   } | null;
@@ -92,6 +94,14 @@ export async function probeMedia(
   const rate = parseRate(picture?.r_frame_rate);
   const indexed =
     picture && rate ? await sourcePictures(path, { projectDir }) : null;
+  // The preview prefers packet timestamps when the reported average rate differs. Resolve needs
+  // to know whether the pictures themselves follow the nominal grid, within the container's tick.
+  const variableFrameRate = Boolean(
+    indexed &&
+    rate &&
+    "ticks" in indexed.index &&
+    !picturesOnGrid(indexed.packets, indexed.tick, rate),
+  );
   // A file export cannot index still has its pictures, on the grid its rate reports.
   const pictures: PictureIndex | null =
     indexed?.index ??
@@ -117,6 +127,7 @@ export async function probeMedia(
             width: picture.width,
             height: picture.height,
             pictures,
+            variableFrameRate,
             timecode: (timecode && timecodeFrames(timecode, rate)) || 0,
           }
         : null,

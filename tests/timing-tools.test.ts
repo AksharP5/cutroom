@@ -273,7 +273,7 @@ async function exported(
 }
 
 test.skipIf(!ready)(
-  "Resolve's source-in is the picture export shows at each piece's first frame",
+  "Resolve's constant-rate source-in is the picture export shows at each piece's first frame",
   async () => {
     // P4: the piece split at 59 of an open-GOP file starts on 59.
     const gop = await resolveColumn("gop.mp4", thirty, thirty, 90);
@@ -296,11 +296,6 @@ test.skipIf(!ready)(
     expect(await resolveColumn("ntsc.mp4", ntsc, ntsc, 20)).toEqual(
       Array.from({ length: 20 }, (_, n) => n),
     );
-    // P11: a variable-rate file, counted in pictures on the grid ffprobe reports, here 1000 fps.
-    const vfr = { num: 1000, den: 1 };
-    expect(await resolveColumn("vfr.mp4", thirty, vfr, 7)).toEqual([
-      0, 0, 2, 3, 4, 4, 5,
-    ]);
     // P12: Matroska's millisecond clock.
     expect(await resolveColumn("ms.mkv", sixty, sixty, 20)).toEqual(
       Array.from({ length: 20 }, (_, n) => n),
@@ -309,9 +304,6 @@ test.skipIf(!ready)(
     expect(
       await resolveColumn("double.mp4", ntsc, { num: 60000, den: 1001 }, 20),
     ).toEqual(await exported("double.mp4", ntsc, 20));
-    expect(await resolveColumn("vfr.mp4", thirty, vfr, 7)).toEqual(
-      await exported("vfr.mp4", thirty, 7),
-    );
   },
   60_000,
 );

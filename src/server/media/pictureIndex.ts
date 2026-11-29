@@ -136,7 +136,11 @@ export function mediaClockOrigin(
   return { earliest, zero };
 }
 
-function onGrid(packets: Packet[], tick: ExactTime, rate: Fps) {
+export function picturesOnGrid(
+  packets: readonly Packet[],
+  tick: ExactTime,
+  rate: Fps,
+) {
   const first = packets[0]!.pts;
   // A millisecond Matroska clock rounds CFR starts. Keep the rational cadence
   // only when the timestamps fit it to within the container's tick.
@@ -213,7 +217,7 @@ async function readPictures(
     average &&
     Math.abs(nominal - average) / Math.max(nominal, average) > 0.1;
   const index: PictureIndex =
-    fps && !vfr && onGrid(presented, tick, fps)
+    fps && !vfr && picturesOnGrid(presented, tick, fps)
       ? {
           origin: add(ticks(first.pts, tick), packetOffset),
           rate: fps,
