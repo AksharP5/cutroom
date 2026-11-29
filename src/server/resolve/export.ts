@@ -483,7 +483,7 @@ async function writePackage(
       ...importer.instructions,
       ...(markers
         ? [
-            `If you import the FCPXML by hand, use Timeline > Import > Timeline Markers from EDL and choose ${oneLine(basename(markers))}. Use the console command above to keep marker notes and punctuation.`,
+            `After importing the FCPXML by hand, right-click the imported timeline in Resolve's Media Pool. Choose Timelines > Import > Timeline Markers from EDL and open ${oneLine(basename(markers))}. Use the console command above to keep marker notes and punctuation.`,
           ]
         : []),
       "",

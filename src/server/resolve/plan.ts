@@ -1425,7 +1425,7 @@ export function planResolveTimeline(input: PlanInput): Plan {
 }
 
 /**
- * Markers as the EDL Resolve reads with Timeline > Import > Timeline Markers from EDL. FCPXML
+ * Markers as the EDL Resolve reads from the timeline's Media Pool context menu. FCPXML
  * markers do not survive Resolve's import, so they travel beside the timeline.
  */
 export function markerList(name: string, markers: readonly Marker[], fps: Fps) {
