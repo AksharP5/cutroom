@@ -3,7 +3,6 @@ import {
   mkdir,
   open,
   readFile,
-  realpath,
   rename,
   rm,
   stat,
@@ -29,7 +28,7 @@ import type { PictureSourceWire } from "../../shared/timeline/pictureSource.ts";
 import {
   pictureIndexArtifact,
   pictureIndexKey,
-  pictureRevision,
+  readPictureRevision,
 } from "./cacheKeys.ts";
 import { localMediaInputOptions } from "./input.ts";
 
@@ -319,11 +318,6 @@ type PictureOptions = {
 };
 const sources = new Map<string, Promise<SourcePictures | null>>();
 
-async function mediaRevision(path: string) {
-  const info = await stat(path, { bigint: true });
-  return pictureRevision(path, info);
-}
-
 async function readCachedPictures(artifact: string) {
   try {
     const data: unknown = JSON.parse(await readFile(artifact, "utf8"));
@@ -413,8 +407,7 @@ export async function sourcePictures(
   options: PictureOptions = {},
 ) {
   const { signal, projectDir } = options;
-  const original = await realpath(path);
-  const revision = await mediaRevision(original);
+  const { original, revision } = await readPictureRevision(path);
   const key = pictureIndexKey(revision);
   const memoKey = `${projectDir ?? ""}\0${key}`;
   const cached = sources.get(memoKey);
@@ -431,7 +424,7 @@ export async function sourcePictures(
       ));
   const read = async () => {
     const data = await readPictures(signal, probe);
-    if ((await mediaRevision(original)) !== revision)
+    if ((await readPictureRevision(original)).revision !== revision)
       throw new Error("Source media changed while indexing its pictures.");
     return data;
   };

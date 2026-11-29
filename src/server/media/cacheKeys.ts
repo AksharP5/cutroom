@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type { BigIntStats } from "node:fs";
+import { realpath, stat } from "node:fs/promises";
 import { fileFingerprint } from "../../shared/media.ts";
 import { proxySamplesFile } from "./pieces.ts";
 import type { MediaKind } from "./protocol.ts";
@@ -61,6 +62,12 @@ export function pictureRevision(path: string, info: BigIntStats) {
   return [path, info.size, info.mtimeNs, info.ctimeNs, info.dev, info.ino].join(
     "\0",
   );
+}
+
+export async function readPictureRevision(path: string) {
+  const original = await realpath(path);
+  const info = await stat(original, { bigint: true });
+  return { original, revision: pictureRevision(original, info) };
 }
 
 export function pictureIndexKey(revision: string) {

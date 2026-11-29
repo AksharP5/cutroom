@@ -1,4 +1,4 @@
-import { mkdir } from "node:fs/promises";
+import { mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import {
   buildEncoderArgs,
@@ -18,11 +18,18 @@ import { projectPath } from "../projects/path.ts";
 import { bakeGrade, writeBakedGrade } from "../grade/luts.ts";
 import { PARALLEL_ENCODES } from "./exportMemory.ts";
 import { NVENC } from "./nvenc.ts";
+import {
+  restoreSourcePart,
+  saveSourcePart,
+  sourcePartCache,
+  validSourcePart,
+} from "./sourcePartCache.ts";
 import type { DirectPlan, Placement, SourceSegment } from "./directSchema.ts";
 import { contentRect, placeOnFrame, visibleRect } from "./directPlacement.ts";
 import type { Fps } from "../../shared/timeline/schema.ts";
 import type { ExportStage } from "../../shared/export.ts";
 import { frames, pictureAt, sourceAt } from "../../shared/timeline/piece.ts";
+import { readPictureRevision } from "../media/cacheKeys.ts";
 import { localMediaInputOptions } from "../media/input.ts";
 import { sourcePictures, type SourcePictures } from "../media/pictureIndex.ts";
 import {
@@ -68,6 +75,7 @@ type MediaInput = {
   video?: {
     metadata: VideoMetadata;
     source: SourcePictures;
+    revision?: string;
   };
 };
 /** A run with its file on disk and, when graded, the baked grade FFmpeg reads. */
@@ -127,9 +135,13 @@ export async function prepareDirectExport(
   workDir: string,
   fps: Fps,
   signal: AbortSignal,
+  cacheEnabled = false,
 ): Promise<{ pieces: Piece[] } | { reason: string }> {
   const segments = plan.segments.filter(
     (segment): segment is SourceSegment => segment.kind === "source",
+  );
+  const cacheSources = new Set(
+    cacheEnabled ? segments.filter(plainVideo).map(({ src }) => src) : [],
   );
   const sources = new Map<string, MediaInput>();
   for (const { src, still } of segments) {
@@ -144,7 +156,13 @@ export async function prepareDirectExport(
       sources.set(src, { path });
       continue;
     }
+    signal.throwIfAborted();
+    // Bind the cache to the file both probes read, before either can retain a result.
+    const before = cacheSources.has(src)
+      ? await readPictureRevision(path).catch(() => undefined)
+      : undefined;
     const metadata = await extractMediaMetadata(path);
+    signal.throwIfAborted();
     if (metadata.sampleAspectRatio && metadata.sampleAspectRatio !== 1)
       return { reason: `${src} has non-square pixels` };
     if (metadata.rotation) return { reason: `${src} is rotated` };
@@ -158,7 +176,13 @@ export async function prepareDirectExport(
       return { reason: `${src} needs HDR or alpha compositing` };
     const source = await sourcePictures(path, { projectDir, signal });
     if (!source) return { reason: `${src} has no presentation index` };
-    sources.set(src, { path, video: { metadata, source } });
+    const after =
+      before && (await readPictureRevision(path).catch(() => undefined));
+    const revision =
+      before && before.revision === after?.revision
+        ? before.revision
+        : undefined;
+    sources.set(src, { path, video: { metadata, source, revision } });
   }
   for (const segment of segments) {
     const video = sources.get(segment.src)?.video;
@@ -434,7 +458,22 @@ type EncodePart = {
   signal: AbortSignal;
   timeout: number;
   onFrames: (frames: number) => void;
+  cache?: NonNullable<Awaited<ReturnType<typeof sourcePartCache>>>;
 };
+
+function plainVideo(piece: SourceSegment) {
+  return (
+    piece.title === undefined &&
+    !piece.still &&
+    !piece.placement &&
+    !piece.grade &&
+    !piece.adjustments?.length
+  );
+}
+
+function cacheablePiece(piece: Piece) {
+  return !!piece.video?.revision && !piece.foreground && plainVideo(piece);
+}
 
 /** Encodes one part's pieces in a single FFmpeg process, retrying only the pieces that missed. */
 async function encodePart(input: EncodePart) {
@@ -621,6 +660,49 @@ async function encodePartAttempt(
     [...inputs, "-filter_complex", graph, "-map", "[v]"],
     input.outputPath,
   );
+  const cached =
+    input.cache &&
+    !retry.size &&
+    input.cache.path([
+      pieces.map(({ video, start, end, clipStart, mediaStart }) => [
+        video?.revision,
+        start,
+        end,
+        clipStart,
+        mediaStart,
+      ]),
+      args.slice(0, -1),
+    ]);
+  const fresh = async () => {
+    if (input.signal.aborted) return false;
+    const [runtimeMatches, revisions] = await Promise.all([
+      input.cache?.runtimeMatches(),
+      Promise.all(pieces.map(({ path }) => readPictureRevision(path))),
+    ]);
+    return (
+      runtimeMatches === true &&
+      !input.signal.aborted &&
+      pieces.every(
+        ({ video }, index) => video?.revision === revisions[index]?.revision,
+      )
+    );
+  };
+  const valid = (path: string) => validSourcePart(path, total, input.signal);
+  if (cached) {
+    const restored = await restoreSourcePart(
+      cached,
+      input.outputPath,
+      fresh,
+      valid,
+    ).catch(() => false);
+    input.signal.throwIfAborted();
+    if (restored) {
+      report(total);
+      return new Map<number, number>();
+    }
+    // Unlink rejected hits and partial copies before FFmpeg can overwrite the cached inode.
+    await rm(input.outputPath, { force: true });
+  }
   let reported = 0;
   const result = await runFfmpeg(args, {
     signal: input.signal,
@@ -647,7 +729,14 @@ async function encodePartAttempt(
     throw new Error(
       `Encoding from the source failed: ${result.stderr.slice(-2000)}`,
     );
-  if (!mismatches.size) report(total);
+  if (!mismatches.size) {
+    if (cached)
+      await saveSourcePart(input.outputPath, cached, fresh, valid).catch(
+        () => {},
+      );
+    input.signal.throwIfAborted();
+    report(total);
+  }
   return mismatches;
 }
 
@@ -664,6 +753,7 @@ type Encoding = {
   /** Encode with NVENC, which the server's probe found working. */
   gpu: boolean;
   engineConfig: EngineConfig;
+  partCache?: { dir: string; projectDir: string };
   signal: AbortSignal;
 };
 
@@ -690,6 +780,17 @@ export async function encodeSourceParts(
     // The first failure stops the other parts; every FFmpeg has exited once they settle.
     const failed = new AbortController();
     const signal = AbortSignal.any([input.signal, failed.signal]);
+    const cache =
+      encoder === "libx264" &&
+      input.partCache &&
+      parts.some(({ pieces }) => pieces.every(cacheablePiece))
+        ? await sourcePartCache(
+            input.partCache.dir,
+            input.partCache.projectDir,
+            signal,
+          ).catch(() => undefined)
+        : undefined;
+    input.signal.throwIfAborted();
     let next = 0;
     let encoded = 0;
     const results = await Promise.allSettled(
@@ -707,6 +808,8 @@ export async function encodeSourceParts(
               encoder: options,
               signal,
               timeout: input.engineConfig.ffmpegEncodeTimeout,
+              cache:
+                cache && part.pieces.every(cacheablePiece) ? cache : undefined,
               onFrames: (frames) => {
                 encoded += frames;
                 input.onFrames(frames);

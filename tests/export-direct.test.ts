@@ -1,5 +1,16 @@
 import { expect, test } from "bun:test";
-import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import {
+  copyFile,
+  mkdir,
+  mkdtemp,
+  readdir,
+  rename,
+  rm,
+  stat,
+  truncate,
+  utimes,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -203,6 +214,119 @@ async function expectParity(
   // Two AAC encodes of the same mix differ by about -40 dB; one sample of lag on the chirp costs far more.
   expect(10 * Math.log10(signal / noise)).toBeGreaterThan(30);
 }
+
+test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
+  "repeated direct exports restore verified source parts and miss when source or quality changes",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "export-source-cache-"));
+    const projectDir = join(root, "project");
+    const cache = join(root, "frames");
+    const scratchDir = join(root, "scratch");
+    const workers = createRenderWorkers({
+      scratchDir,
+      frameCache: { dir: cache, maxBytes: 1024 ** 2 },
+    });
+    const uncached = createRenderWorkers({
+      scratchDir: join(root, "uncached"),
+      frameCache: { dir: join(root, "disabled"), maxBytes: 0 },
+    });
+    const blockedCache = join(root, "blocked");
+    await writeFile(blockedCache, "This file blocks the cache directory.");
+    const unavailable = createRenderWorkers({
+      scratchDir: join(root, "unavailable"),
+      frameCache: { dir: blockedCache, maxBytes: 1024 ** 2 },
+    });
+    const fps = { num: 30, den: 1 };
+    const original = join(projectDir, "source.mp4");
+    const alternate = join(projectDir, "replacement.mp4");
+    const run = async (
+      filename: string,
+      quality: "standard" | "high" = "standard",
+      active = workers,
+    ) => {
+      const outputPath = join(root, filename);
+      const state = active.start(
+        {
+          project: { id: "direct", dir: projectDir },
+          outputPath,
+          format: "mp4",
+          fps,
+          quality,
+          jobId: filename,
+        },
+        { filename, directory: root, range: null },
+      );
+      const deadline = Date.now() + 15_000;
+      while (state.status === "rendering" && Date.now() < deadline)
+        await Bun.sleep(25);
+      expect(state.error).toBeUndefined();
+      expect(state.renderer).toBe("direct");
+      return outputPath;
+    };
+    const entries = async () =>
+      (await readdir(cache)).filter((name) =>
+        /^cutroom-source-v\d+-.*\.mp4$/.test(name),
+      );
+
+    try {
+      await mkdir(projectDir);
+      await source(original, "640x360", "30", BT709, true);
+      await writeFile(
+        join(projectDir, "index.html"),
+        project(fps, [
+          { src: "source.mp4", start: 0, frames: 15, mediaStart: 0.3 },
+        ]).replace(/^<audio id="bed".*$/m, ""),
+      );
+      const first = await run("first.mp4");
+      const [name] = await entries();
+      expect(name).toBeDefined();
+      const path = join(cache, name!);
+      const old = new Date(1_000);
+      await utimes(path, old, old);
+      const before = await stat(path);
+      const repeat = await run("repeat.mp4");
+      const after = await stat(path);
+      expect(after.ino).toBe(before.ino);
+      expect(after.mtimeMs).toBeGreaterThan(before.mtimeMs);
+      expect(await entries()).toEqual([name!]);
+      expect(await decode(repeat)).toEqual(await decode(first));
+      expect(await sound(repeat)).toEqual(await sound(first));
+
+      await truncate(path, Math.floor(after.size / 2));
+      const repaired = await run("repaired.mp4");
+      expect((await stat(path)).size).toBe(after.size);
+      expect(await decode(repaired)).toEqual(await decode(first));
+
+      const high = await run("high.mp4", "high");
+      expect(await entries()).toHaveLength(2);
+      expect(await decode(high)).not.toEqual(await decode(first));
+
+      const originalTime = await stat(original);
+      await source(alternate, "640x360", "30", `hue=h=180,${BT709}`, true);
+      await utimes(alternate, originalTime.atime, originalTime.mtime);
+      await rename(alternate, original);
+      const replacement = await run("replacement.mp4");
+      expect(await entries()).toHaveLength(3);
+      expect(await decode(replacement)).not.toEqual(await decode(first));
+
+      const independent = await run("uncached.mp4", "standard", uncached);
+      expect(await decode(independent)).toEqual(await decode(replacement));
+      expect(await sound(independent)).toEqual(await sound(replacement));
+      expect(await readdir(join(root, "disabled"))).toEqual([]);
+
+      const blocked = await run("blocked.mp4", "standard", unavailable);
+      expect(await decode(blocked)).toEqual(await decode(replacement));
+    } finally {
+      await Promise.all([
+        workers.cancelAll(),
+        uncached.cancelAll(),
+        unavailable.cancelAll(),
+      ]);
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+  35_000,
+);
 
 test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
   "direct upscale keeps source chroma detail until the delivery frame is sized",
