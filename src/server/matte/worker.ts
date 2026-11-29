@@ -1,4 +1,4 @@
-import { setPriority } from "node:os";
+import { getPriority, setPriority } from "node:os";
 import { rm } from "node:fs/promises";
 import { localMediaInputOptions } from "../media/input.ts";
 import { MatteTaskSchema } from "./protocol.ts";
@@ -127,7 +127,7 @@ async function run(task: MatteTask) {
   send({ type: "done", done, subject });
 }
 
-setPriority(NICE);
+if (getPriority() < NICE) setPriority(NICE);
 const task = MatteTaskSchema.parse(await new Response(Bun.stdin).json());
 await run(task).catch((error: unknown) => {
   send({
