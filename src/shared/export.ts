@@ -168,7 +168,7 @@ export const ResolveExportSchema = z.object({
     .string()
     .nullable()
     .describe(
-      "The marker list, for Timeline > Import > Timeline Markers from EDL; null without markers",
+      "The marker EDL for the imported timeline's Media Pool context menu in Resolve, or null without markers",
     ),
   summary: z.string(),
   importScript: z
