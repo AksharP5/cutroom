@@ -566,6 +566,9 @@ export function attachPipeline(
     proxy?.close();
   };
 
+  // A pointer move can leave a cold take before its exact frame arrives. Wake only the
+  // decoder wait. Canvas uploads share buffers and must still run one at a time.
+  let interruptTake: (() => void) | undefined;
   let drawing = false;
   let wanted = false;
   /** Draws the playhead's frame; a newer request while drawing replaces the one waiting. */
@@ -661,6 +664,15 @@ export function attachPipeline(
       stop(alternate.refusal);
       return;
     }
+    let interrupted = false;
+    const superseded =
+      alternate &&
+      new Promise<null>((resolve) => {
+        interruptTake = () => {
+          interrupted = true;
+          resolve(null);
+        };
+      });
     const moving = state.kind === "scrubbing" || state.kind === "shuttle";
     const playing = state.kind === "playing";
     const { fileChanges } = useWorkspace.getState();
@@ -733,6 +745,7 @@ export function attachPipeline(
       let original:
         (Awaited<ReturnType<typeof prepare>> & { cached: boolean }) | undefined;
       const requested = prepare().then((picture) => {
+        if (interrupted) throw new Error("The audition frame was superseded.");
         const { decoder, index } = picture;
         original = {
           ...picture,
@@ -757,6 +770,7 @@ export function attachPipeline(
       const standIn = async (): Promise<Picture> => {
         const needed = () =>
           !arrived &&
+          !interrupted &&
           auditionAtDraw.open === useVersions.getState().open &&
           auditionAtDraw.hovered === useVersions.getState().hovered;
         if (path && selected?.changed) {
@@ -805,7 +819,10 @@ export function attachPipeline(
     const paint = async (frames: Picture[], standIn: boolean) => {
       const target = compositor;
       const canPaint = () =>
-        plan === drawingPlan && !closing.signal.aborted && target.isAvailable();
+        !interrupted &&
+        plan === drawingPlan &&
+        !closing.signal.aborted &&
+        target.isAvailable();
       if (!canPaint()) return;
       const baked = await textures;
       const effects = adjustments ? await adjustments : undefined;
@@ -893,7 +910,7 @@ export function attachPipeline(
       void settle(pictures.map(({ standIn }) => standIn())).then(
         async (ready) => {
           try {
-            if (!arrived && (alternate || !wanted)) {
+            if (!arrived && !interrupted && (alternate || !wanted)) {
               provisional = paint(ready, true).catch(() => {});
               await provisional;
             }
@@ -908,10 +925,25 @@ export function attachPipeline(
       void matteFrames.then((all) => {
         for (const matte of all) if (matte && matte !== empty) matte.close();
       });
-    const frames = await exact.catch((error: unknown) => {
+    const frames = await (
+      superseded ? Promise.race([exact, superseded]) : exact
+    ).catch((error: unknown) => {
+      interruptTake = undefined;
       closeMattes();
       throw error;
     });
+    interruptTake = undefined;
+    if (!frames) {
+      if (provisional) await provisional;
+      closeMattes();
+      void exact.then(
+        (late) => {
+          for (const { frame } of late) frame.close();
+        },
+        () => {},
+      );
+      return;
+    }
     try {
       if (provisional) await provisional;
       if (hasStandIn && !alternate && wanted) return;
@@ -1057,8 +1089,10 @@ export function attachPipeline(
 
   const unsubscribe = [
     useVersions.subscribe((state, previous) => {
-      if (state.open !== previous.open || state.hovered !== previous.hovered)
+      if (state.open !== previous.open || state.hovered !== previous.hovered) {
+        interruptTake?.();
         queueMicrotask(() => void draw());
+      }
     }),
     usePreviewGrade.subscribe(() => void draw()),
     useMatteView.subscribe(() => void draw()),
