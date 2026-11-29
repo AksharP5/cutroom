@@ -58,6 +58,10 @@ const partial =
 const gif = /^hfgif-v\d+-[a-f0-9]{24}\.webm$/;
 const partialGif = /^hfgif-v\d+-[a-f0-9]{24}\.webm\.tmp-\d+-\d+$/;
 
+const sourcePart = /^cutroom-source-v\d+-[a-f0-9]{64}\.mp4$/;
+const partialSourcePart =
+  /^cutroom-source-v\d+-[a-f0-9]{64}\.mp4\.tmp-[a-f0-9-]{36}$/;
+
 async function fileInfo(path: string) {
   return lstat(path).catch((error: unknown) => {
     if (error instanceof Error && "code" in error && error.code === "ENOENT")
@@ -84,8 +88,17 @@ export async function pruneFrameCache(dir: string, maxBytes: number) {
   try {
     const entries: { path: string; bytes: number; lastUsed: number }[] = [];
     for (const entry of await readdir(dir, { withFileTypes: true })) {
-      if (!entry.isDirectory()) continue;
       const path = join(dir, entry.name);
+      if (entry.isFile()) {
+        if (partialSourcePart.test(entry.name)) {
+          await rm(path, { force: true });
+        } else if (sourcePart.test(entry.name)) {
+          const stat = await fileInfo(path);
+          if (stat)
+            entries.push({ path, bytes: stat.size, lastUsed: stat.mtimeMs });
+        }
+      }
+      if (!entry.isDirectory()) continue;
       if (partial.test(entry.name)) {
         await rm(path, { recursive: true, force: true });
       } else if (frames.test(entry.name)) {

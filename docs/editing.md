@@ -194,13 +194,13 @@ Zoom runs from the whole timeline to 32px per frame. The slider in the ruler's c
 
 ### Export storage
 
-Cutroom keeps reusable frames in `frames` and per-export working files in `scratch`, under the same cache directory:
+Cutroom keeps reusable frames and encoded video parts in `frames` and per-export working files in `scratch`, under the same cache directory:
 
 - Linux uses `$XDG_CACHE_HOME/cutroom` or `~/.cache/cutroom`.
 - macOS uses `~/Library/Caches/Cutroom`.
 - Windows uses `%LOCALAPPDATA%\Cutroom\Cache`.
 
-Cutroom removes working files after each export and clears abandoned working folders at startup. The reusable cache is limited to 2 GiB by default. Set `CUTROOM_EXPORT_CACHE_MB` before launching Cutroom to change the limit in MiB, or set it to `0` to discard all reusable frames after each export. Cutroom prunes at startup and after exports, so an export can temporarily use more space while it runs.
+Cutroom removes working files after each export and clears abandoned working folders at startup. The reusable cache is limited to 2 GiB by default. Set `CUTROOM_EXPORT_CACHE_MB` before launching Cutroom to change the limit in MiB, or set it to `0` to discard reusable export data after each export. Cutroom prunes at startup and after exports, so an export can temporarily use more space while it runs.
 
 The generic `hyperframes-extract-cache-<uid>` folder in OS temp belongs to HyperFrames Studio and the CLI as well. Cutroom leaves it in place. Older Cutroom versions also kept frames in `<data>/cache/frames`. You can delete that folder after closing any older instance.
 

@@ -79,11 +79,13 @@ try {
   for await (const chunk of process.stdin)
     body += typeof chunk === "string" ? chunk : chunk.toString("utf8");
   const input = Input.parse(JSON.parse(body));
+  let cacheDir: string | undefined;
   if (input.frameCacheDir) {
     try {
       const lock = lockFrameCache(input.frameCacheDir);
       if (lock) {
-        process.env.HYPERFRAMES_EXTRACT_CACHE_DIR = input.frameCacheDir;
+        cacheDir = input.frameCacheDir;
+        process.env.HYPERFRAMES_EXTRACT_CACHE_DIR = cacheDir;
         // Hold through process exit so a sweep cannot remove frames a browser still needs.
         process.once("exit", () => lock.close());
       }
@@ -165,6 +167,7 @@ try {
       join(input.scratchDir, "direct"),
       input.options.fps,
       abort.signal,
+      cacheDir !== undefined,
     ));
   const fallback = (reason: string) => {
     if (!input.direct) return;
@@ -265,6 +268,9 @@ try {
       maxBitrate: request.options.maxBitrate,
       bufferSize: request.options.bufferSize,
       gpu: input.gpu,
+      partCache: cacheDir
+        ? { dir: cacheDir, projectDir: input.projectDir }
+        : undefined,
       engineConfig,
       signal: abort.signal,
     };
