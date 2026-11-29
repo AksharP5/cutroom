@@ -14,7 +14,7 @@ import { piecePlaylist } from "./pieces";
 import { pictureSourceWire, sourcePictures } from "./pictureIndex";
 import type { SourcePictures } from "./pictureIndex";
 import { mediaFileDetails } from "../timeline/media";
-import { mediaKind } from "../../shared/media";
+import { isMediaItem, mediaKind } from "../../shared/media";
 
 const PathSchema = z.string().min(1).max(4096);
 const KeySchema = z.string().regex(/^[a-f0-9]{64}$/);
@@ -42,9 +42,14 @@ const sourceType = (path: string) => {
   return SOURCE_TYPES.get(extname(path).toLowerCase()) ?? null;
 };
 /** Both names must describe a visible video in this project, including through a link. */
-export async function projectVideo(project: Project, path: string) {
+export async function projectVideo(
+  project: Project,
+  path: string,
+  { libraryOnly = false } = {},
+) {
   const isVideo = (path: string) =>
     mediaKind(path)?.kind === "video" &&
+    (!libraryOnly || isMediaItem(path)) &&
     !path.split(/[\\/]/).some((part) => part.startsWith("."));
   if (!isVideo(path))
     throw new HttpError(404, "Choose a video in the project.");
@@ -65,23 +70,27 @@ export function createMediaRoutes(
   media: MediaService = createMediaService(),
 ) {
   const api = new Hono();
-  for (const kind of [
+  for (const route of [
     "probe",
     "peaks",
     "filmstrip",
     "frame",
+    "library-frame",
     "thumbnail",
     "scrub",
     "proxy",
     "pcm",
   ] as const)
-    api.get(`/projects/:id/media/${kind}`, async (c) => {
+    api.get(`/projects/:id/media/${route}`, async (c) => {
+      const kind = route === "library-frame" ? "frame" : route;
       c.header("cache-control", "no-store");
       const project = await store.get(c.req.param("id"));
       const requested = PathSchema.parse(c.req.query("path"));
       const path =
-        kind === "thumbnail"
-          ? await projectVideo(project, requested)
+        route === "thumbnail" || route === "library-frame"
+          ? await projectVideo(project, requested, {
+              libraryOnly: route === "library-frame",
+            })
           : requested;
       const query = c.req.query();
       const range =

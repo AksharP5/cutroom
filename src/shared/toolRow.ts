@@ -59,6 +59,7 @@ const fileTools = new Set([
   "write",
   "notebookedit",
   "files",
+  "media_view",
   "source_read",
   "source_write",
 ]);
@@ -116,6 +117,11 @@ const cutroomTools: Record<
     verb: ["Listed", "Listing", "List"],
     kind: "project",
     object: () => "media files",
+  },
+  media_view: {
+    verb: ["Viewed", "Viewing", "View"],
+    kind: "frame",
+    object: (target) => target ?? "source footage",
   },
   media_import: {
     verb: ["Imported", "Importing", "Import"],
