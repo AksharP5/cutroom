@@ -30,6 +30,7 @@ const reads = [
   "project_lint",
   "media_list",
   "media_files",
+  "media_view",
   "source_marks",
   "source_read",
   "transcripts_list",

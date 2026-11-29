@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
+import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { z } from "zod";
@@ -27,6 +29,7 @@ import {
   TranscriptImportSchema,
 } from "../../shared/project";
 import {
+  mediaSettings,
   MediaFileDetailsSchema,
   MediaImportSchema,
   MediaRemoveSchema,
@@ -500,6 +503,79 @@ export function createMcpServer(options: McpOptions = {}) {
           };
         },
       }),
+  );
+  registry.registerTool(
+    "media_view",
+    {
+      description: `View a video from the project's Media panel as ${mediaSettings.tileHeight}-pixel-high JPEGs, even before placing it on a timeline. Use the path from media_files. Pass time for one picture or times for up to eight, in source seconds. Each picture is followed by the requested time. The editor's frame preview samples on its reported frame-rate grid, so the result can differ from the exact picture at that time, especially on variable-frame-rate footage.`,
+      inputSchema: {
+        ...project,
+        path: z
+          .string()
+          .min(1)
+          .max(4096)
+          .describe("Project-relative video path from media_files"),
+        time: z.number().nonnegative().optional(),
+        times: z.array(z.number().nonnegative()).min(1).max(8).optional(),
+      },
+      annotations: readOnly,
+    },
+    async (
+      { projectId, path, time, times },
+      extra,
+    ): Promise<CallToolResult> => {
+      const wanted = time === undefined ? times : times ? undefined : [time];
+      if (!wanted)
+        return {
+          isError: true,
+          content: [{ type: "text", text: "Pass either time or times." }],
+        };
+      const timeout = AbortSignal.timeout(30_000);
+      const signal = AbortSignal.any([extra.signal, timeout]);
+      const content: CallToolResult["content"] = [];
+      try {
+        for (const seconds of wanted) {
+          const query = new URLSearchParams({ path, time: String(seconds) });
+          const url = `/api/cutroom/projects/${id(projectId)}/media/library-frame?${query}`;
+          let image = await requestLocal(url, { signal });
+          while (image.status === 202) {
+            await image.body?.cancel();
+            await delay(250, undefined, { signal });
+            image = await requestLocal(url, { signal });
+          }
+          if (!image.ok)
+            return {
+              isError: true,
+              content: [
+                {
+                  type: "text",
+                  text: `Could not view ${path} at ${seconds}s (HTTP ${image.status}): ${await image.text()}`,
+                },
+              ],
+            };
+          content.push(
+            {
+              type: "image",
+              data: Buffer.from(await image.arrayBuffer()).toString("base64"),
+              mimeType: "image/jpeg",
+            },
+            { type: "text", text: `Requested source time: ${seconds}s` },
+          );
+        }
+      } catch (error) {
+        if (extra.signal.aborted || !timeout.aborted) throw error;
+        return {
+          isError: true,
+          content: [
+            {
+              type: "text",
+              text: "Timed out waiting for source pictures. Try again.",
+            },
+          ],
+        };
+      }
+      return { content };
+    },
   );
   registry.registerTool(
     "source_marks",
