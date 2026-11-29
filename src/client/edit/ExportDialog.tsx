@@ -562,7 +562,7 @@ function ExportDialog({
             <div role="status" className="export-result">
               {(resolved.importScript ?? resolved.gradeScript)
                 ? "Ready for Resolve. Run the console command in Summary.txt in Resolve 21.1.2 or later."
-                : `Ready for Resolve. Import ${resolved.timeline.split(/[\\/]/).at(-1)} with File > Import > Timeline${resolved.markers ? ", then its markers with Timeline > Import > Timeline Markers from EDL" : ""}.`}
+                : `Ready for Resolve. Import ${resolved.timeline.split(/[\\/]/).at(-1)} with File > Import > Timeline.${resolved.markers ? " In the Media Pool, right-click the imported timeline and choose Timelines > Import > Timeline Markers from EDL." : ""}`}
             </div>
             {resolved.notes.map((note) => (
               <p key={note} className="export-hint">
