@@ -26,6 +26,7 @@ import {
 import { layerTracks } from "./layers";
 import type { LayerTrack } from "./layers";
 import {
+  isSound,
   label,
   planResolveTimeline,
   sourceClipWithSpeedAutomation,
@@ -162,18 +163,15 @@ async function copyMedia(folder: string, media: Map<string, ClipMedia>) {
 /** Sound Resolve on Linux can't decode: it plays these files silent. */
 const SILENT_ON_LINUX = new Set(["aac"]);
 
-/**
- * Gives Resolve stereo WAVs for mono sound and decodes AAC on Linux, where Resolve plays it silent.
- * The WAV keeps the original's timing, and pictures still link the original files.
- */
-async function prepareSound(
-  folder: string,
-  media: Map<string, ClipMedia>,
-  heard: ReadonlySet<string>,
+function soundCopies(
+  clips: readonly Clip[],
+  media: ReadonlyMap<string, ClipMedia>,
 ) {
   const files = new Map<string, NonNullable<MediaFacts["audio"]>>();
-  for (const [id, entry] of media) {
-    if (!heard.has(id) || entry.kind !== "file") continue;
+  for (const clip of clips) {
+    if (!clip.hasAudio || !clip.enabled) continue;
+    const entry = media.get(clip.id);
+    if (entry?.kind !== "file") continue;
     const { audio, path } = entry.facts;
     if (
       audio &&
@@ -182,6 +180,18 @@ async function prepareSound(
     )
       files.set(path, audio);
   }
+  return files;
+}
+
+/**
+ * Gives Resolve stereo WAVs for mono sound and decodes AAC on Linux, where Resolve plays it silent.
+ * The WAV keeps the original's timing, and pictures still link the original files.
+ */
+async function prepareSound(
+  folder: string,
+  media: Map<string, ClipMedia>,
+  files: ReadonlyMap<string, NonNullable<MediaFacts["audio"]>>,
+) {
   if (!files.size) return [];
   const ffmpeg = findFfBinary("ffmpeg", { configuredMustExist: true });
   if (!ffmpeg) throw new Error("FFmpeg is needed to read media.");
@@ -274,6 +284,38 @@ export async function exportResolve(
   const found = await clipMedia(source);
   options.signal?.throwIfAborted();
 
+  const { clips } = source.timeline;
+  const layers = options.render
+    ? layerTracks(
+        source.timeline,
+        // A clip whose background is removed renders as its cutout, which Resolve can't make.
+        new Set(
+          [...found.media.keys(), ...found.unreachable].filter(
+            (id) => !clips.find((clip) => clip.id === id)?.background,
+          ),
+        ),
+      )
+    : [];
+  const baked = new Set(
+    layers.flatMap((layer) => layer.clips.map(({ id }) => id)),
+  );
+  const sound = soundCopies(clips, found.media);
+  const variable = clips.find((clip) => {
+    if (baked.has(clip.id)) return false;
+    const media = found.media.get(clip.id);
+    if (media?.kind !== "file" || !media.facts.video?.variableFrameRate)
+      return false;
+    return (
+      clip.kind === "video" ||
+      (isSound(clip, media) && !sound.has(media.facts.path))
+    );
+  });
+  if (variable)
+    throw new HttpError(
+      422,
+      `Resolve timeline export cannot preserve the timing of "${oneLine(label(variable))}" because its source uses a variable frame rate. Export MP4 or MOV to keep Cutroom’s timing, or use a constant-frame-rate source for an editable Resolve timeline.`,
+    );
+
   if (requested === own) {
     directory = await projectStatePath(source.project, renders, true);
     await mkdir(directory, { recursive: true });
@@ -281,7 +323,15 @@ export async function exportResolve(
   const stem = safeName(source.name, "Cut");
   const folder = await claimFolder(directory, `${stem} Resolve`);
   try {
-    const result = await writePackage(source, options, stem, folder, found);
+    const result = await writePackage(
+      source,
+      options,
+      stem,
+      folder,
+      found,
+      layers,
+      sound,
+    );
     options.signal?.throwIfAborted();
     return result;
   } catch (error) {
@@ -324,17 +374,11 @@ async function writePackage(
   options: Parameters<typeof exportResolve>[1],
   stem: string,
   folder: string,
-  { media, offline, unreachable }: Awaited<ReturnType<typeof clipMedia>>,
+  { media, offline }: Awaited<ReturnType<typeof clipMedia>>,
+  layers: readonly LayerTrack[],
+  sound: ReadonlyMap<string, NonNullable<MediaFacts["audio"]>>,
 ): Promise<ResolveExport> {
-  const decoded = await prepareSound(
-    join(folder, "Sound"),
-    media,
-    new Set(
-      source.timeline.clips
-        .filter((clip) => clip.hasAudio && clip.enabled)
-        .map((clip) => clip.id),
-    ),
-  );
+  const decoded = await prepareSound(join(folder, "Sound"), media, sound);
   options.signal?.throwIfAborted();
   if (options.copyMedia) await copyMedia(join(folder, "Media"), media);
   options.signal?.throwIfAborted();
@@ -352,18 +396,6 @@ async function writePackage(
     ]),
   ].sort((a, b) => a - b);
   const trackName = (index: number) => `V${videoTracks.indexOf(index) + 1}`;
-  const layers = options.render
-    ? layerTracks(
-        source.timeline,
-        // A clip whose background is removed renders as its cutout, which Resolve can't make.
-        new Set(
-          [...media.keys(), ...unreachable].filter(
-            (id) =>
-              !source.timeline.clips.find((clip) => clip.id === id)?.background,
-          ),
-        ),
-      )
-    : [];
   const replaced = new Map<string, Clip>();
   const layerNotes: string[] = [];
   if (layers.length) await mkdir(join(folder, "Layers"));

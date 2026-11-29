@@ -257,6 +257,103 @@ test.skipIf(!Bun.which("ffprobe"))(
 );
 
 test.skipIf(!Bun.which("ffmpeg"))(
+  "Resolve refuses variable-rate native media before writing a package and keeps NTSC media editable",
+  async () => {
+    const f = await projectFixture();
+    f.app.route("/api", createHyperframesApi(f.store, f.review));
+    try {
+      const project = await f.store.create({
+        name: "Source cadence",
+        width: 320,
+        height: 240,
+        duration: 2,
+      });
+      const directory = join(f.directory, "deliveries");
+      await mkdir(directory);
+      await Promise.all([
+        run([
+          "ffmpeg",
+          ...["-v", "error", "-nostdin"],
+          ...["-f", "lavfi", "-i", "testsrc2=s=320x240:r=30:d=2"],
+          ...["-f", "lavfi", "-i", "aevalsrc=0.25|0.125:s=48000:d=2"],
+          ...[
+            "-vf",
+            "select='not(eq(mod(n,4),1))'",
+            "-fps_mode",
+            "passthrough",
+          ],
+          ...["-c:v", "libx264", "-preset", "ultrafast", "-c:a", "pcm_s16le"],
+          join(project.path, "variable.mov"),
+        ]),
+        clip(join(project.path, "ntsc.mp4"), "blue"),
+        run([
+          "ffmpeg",
+          ...["-v", "error", "-nostdin"],
+          ...["-f", "lavfi", "-i", "testsrc2=s=64x64:r=30000/1001:d=1"],
+          ...["-c:v", "libx264", "-preset", "ultrafast"],
+          ...["-video_track_timescale", "1000"],
+          "-bsf:v",
+          "setts=duration=if(eq(N\\,29)\\,20\\,DURATION)",
+          join(project.path, "rounded-ntsc.mov"),
+        ]),
+      ]);
+      const start = async (contents: string) => {
+        await writeFile(
+          join(project.path, "index.html"),
+          `<main data-composition-id="main" data-width="320" data-height="240" data-fps="30000/1001" data-duration="2">${contents}</main>`,
+        );
+        return f.app.request(`/api/projects/${project.id}/export`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            format: "resolve",
+            copyMedia: true,
+            directory,
+          }),
+        });
+      };
+      for (const kind of ["video", "audio"]) {
+        const result = await start(
+          `<${kind} id="source" data-label="Street interview" src="variable.mov" data-start="0" data-duration="1" data-media-start="0.27"></${kind}>`,
+        );
+        expect(result.status).toBe(422);
+        expect(await result.json()).toEqual({
+          error: expect.stringMatching(
+            /"Street interview".*variable frame rate.*Export MP4 or MOV/,
+          ),
+        });
+        expect(await readdir(directory)).toEqual([]);
+      }
+      const ntsc = await start(
+        `<video id="source" muted src="ntsc.mp4" data-start="0" data-duration="1" data-media-start="0.367033"></video>`,
+      );
+      const body: unknown = await ntsc.json();
+      expect(ntsc.ok, JSON.stringify(body)).toBe(true);
+      const result = ResolveExportSchema.parse(body);
+      const xml = await readFile(result.timeline, "utf8");
+      expect(xml).toContain('frameDuration="1001/30000s"');
+      expect(xml).toContain("Media/ntsc.mp4");
+      expect(xml).toContain('start="11011/30000s"');
+
+      // A long final packet changes the average rate, though the starts follow the rounded grid.
+      // At 66.734 ms the 67 ms picture is still in the future.
+      const rounded = await start(
+        `<video id="source" muted src="rounded-ntsc.mov" data-start="0" data-duration="0.5" data-media-start="0.066734"></video>`,
+      );
+      const roundedBody: unknown = await rounded.json();
+      expect(rounded.ok, JSON.stringify(roundedBody)).toBe(true);
+      const roundedXml = await readFile(
+        ResolveExportSchema.parse(roundedBody).timeline,
+        "utf8",
+      );
+      expect(roundedXml).toContain('start="1001/30000s"');
+    } finally {
+      await f.close();
+    }
+  },
+);
+
+test.skipIf(!Bun.which("ffmpeg"))(
   "a Resolve export writes one new folder that links only the project's own media",
   async () => {
     const f = await projectFixture();
