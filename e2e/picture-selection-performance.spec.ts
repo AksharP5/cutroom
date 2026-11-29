@@ -1,10 +1,12 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { timelineWorkload } from "../scripts/timeline-performance";
+import { filmstripSettle, watchFilmstrip } from "./filmstrip-performance";
 import { expect, test } from "./fixtures";
 import { positionField, waitFrames } from "./position-helpers";
+import { readTimeline, waitForTimelineBodies } from "./timeline-picks";
 
-// A trace snapshots the whole 500-clip page after every click and check, on the editor's main
+// A trace snapshots the page after every click and check, on the editor's main
 // thread. Those snapshots land inside the measured click, often between the outline's frame and
 // the task that stamps its paint.
 test.use({ trace: "off" });
@@ -27,6 +29,9 @@ test(
         'id="title-0" data-x="40" data-y="0" data-hf-edit-base-x="0" data-hf-edit-base-y="0"',
       ),
     );
+    const { clips } = await readTimeline(request, project.id);
+    expect(clips).toHaveLength(500);
+    await watchFilmstrip(page, false);
     // Test-only negative control. This runs inside the actual bridge hit path, in the iframe.
     const stall = Number(process.env.CUTROOM_PICTURE_HIT_STALL_MS ?? 0);
     if (stall > 0)
@@ -47,21 +52,12 @@ test(
       await expect(
         page.locator(".edit-stage[data-preview-ready]"),
       ).toBeVisible();
-      await expect(page.locator("[data-clip]")).toHaveCount(500);
-      // Match #63's real-media warm-up. Cold means the first picture hit, after sprites and
-      // waveforms are drawn, rather than measuring startup media decoding as input latency.
-      await expect
-        .poll(() =>
-          page.locator(".tl-bodies").evaluate((element) => {
-            const canvas = element as HTMLCanvasElement;
-            return canvas
-              .getContext("2d")!
-              .getImageData(0, 80, canvas.width, 80)
-              .data.some((value, index) => index % 4 === 3 && value > 0);
-          }),
-        )
-        .toBe(true);
-      await page.waitForTimeout(4500);
+      await waitForTimelineBodies(page);
+      // The first complete filmstrip can still be followed by background media decoding.
+      await Promise.all([
+        filmstripSettle(page, clips),
+        page.waitForTimeout(4500),
+      ]);
       const hits = await page
         .frameLocator("iframe[data-live]")
         .locator("#title-0")

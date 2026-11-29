@@ -4,6 +4,12 @@ import { timelineWorkload } from "../scripts/timeline-performance";
 import { waitForPreview } from "./preview-ready";
 import { filmstripSettle, watchFilmstrip } from "./filmstrip-performance";
 import {
+  readTimeline,
+  timelineClip,
+  timelinePick,
+  waitForTimelineBodies,
+} from "./timeline-picks";
+import {
   installWorkCounters,
   measureWork,
   settle,
@@ -159,30 +165,20 @@ test(
     test.setTimeout(180_000);
     const graded = process.env.CUTROOM_PERF_GRADED === "1";
     await installWorkCounters(page);
-    if (graded) await watchFilmstrip(page);
+    await watchFilmstrip(page, graded);
     const project = await timelineWorkload(request, 500, { graded });
+    const read = () => readTimeline(request, project.id);
+    const { clips } = await read();
+    expect(clips).toHaveLength(500);
+    const clip = clips.find(({ id }) => id === "talk-3");
+    if (!clip) throw new Error("Missing talk-3 in the timeline workload.");
+    const hasClip = async () =>
+      (await read()).clips.some(({ id }) => id === clip.id);
     await page.goto(`/#project/${project.id}`);
     await expect(page.locator(".edit-stage[data-preview-ready]")).toBeVisible();
-    await expect(page.locator("[data-clip]")).toHaveCount(500);
-    await expect
-      .poll(() =>
-        page.locator(".tl-bodies").evaluate((element) => {
-          const canvas = element as HTMLCanvasElement;
-          return canvas
-            .getContext("2d")!
-            .getImageData(0, 80, canvas.width, 80)
-            .data.some((value, index) => index % 4 === 3 && value > 0);
-        }),
-      )
-      .toBe(true);
-    if (graded)
-      console.log(
-        JSON.stringify({
-          count: 500,
-          filmstrip: await filmstripSettle(page),
-        }),
-      );
-    else await page.waitForTimeout(3000);
+    await waitForTimelineBodies(page);
+    const filmstrip = await filmstripSettle(page, clips);
+    if (graded) console.log(JSON.stringify({ count: 500, filmstrip }));
     const cdp = await page.context().newCDPSession(page);
     // Diagnostic: counts should not move under CPU throttling, while frame times do.
     const throttle = Number(process.env.CUTROOM_WORK_THROTTLE ?? 1);
@@ -252,9 +248,7 @@ test(
     });
     await fit();
 
-    const clip = page.locator('[data-clip="talk-3"]');
-    const box = (await clip.boundingBox())!;
-    const y = box.y + box.height / 2;
+    const { x: middle, y, right } = await timelinePick(page, clip);
     const pointerGesture = async (x: (step: number) => number, at = y) => {
       await page.mouse.move(x(0), at);
       await page.mouse.down();
@@ -266,19 +260,19 @@ test(
       await page.mouse.up();
       await frames(page, 4);
     };
-    const middle = box.x + box.width / 2;
     await measure("drag", () => pointerGesture((step) => middle + step * 2));
-    const end = box.x + box.width - 0.3;
+    const end = right - 0.3;
     await measure("trim", () => pointerGesture((step) => end - (step % 10)));
 
-    await clip.click({ force: true });
+    await page.mouse.click(middle, y);
+    await expect(page.locator('[data-clip-outline="talk-3"]')).toBeVisible();
     await page.waitForTimeout(300);
     await measure("ripple delete", () =>
       edit(() => page.keyboard.press("Delete")),
     );
-    await expect(clip).toHaveCount(0);
+    await expect.poll(hasClip).toBe(false);
     await measure("undo", () => edit(() => page.keyboard.press("Control+z")));
-    await expect(clip).toHaveCount(1);
+    await expect.poll(hasClip).toBe(true);
 
     const ruler = (await page.locator(".tl-ruler").boundingBox())!;
     await measure("scrub", async () => {
@@ -292,12 +286,13 @@ test(
       await frames(page, 4);
     });
     await page.waitForTimeout(500);
-    const placements = () =>
-      page
-        .locator("[data-clip]")
-        .evaluateAll((clips) =>
-          clips.map((clip) => (clip as HTMLElement).style.cssText),
-        );
+    const placements = async () =>
+      (await read()).clips.map(({ id, track, start, duration }) => [
+        id,
+        track,
+        start,
+        duration,
+      ]);
     const before = await placements();
     await measure("W", () => edit(() => page.keyboard.press("w")));
     expect(await placements(), "W trimmed a clip").not.toEqual(before);
@@ -334,14 +329,14 @@ test(
 
     // The Trim tool slips a clip by its body and slides it by its name strip.
     await page.keyboard.press("t");
-    const trimmed = (await clip.boundingBox())!;
-    const body = trimmed.y + trimmed.height - 4;
-    const centre = trimmed.x + trimmed.width / 2;
+    const trimmed = await timelineClip(request, project.id, clip.id);
+    const { x: centre, top, bottom } = await timelinePick(page, trimmed);
+    const body = bottom - 4;
     await measure("slip", () =>
       pointerGesture((step) => centre + (step % 10), body),
     );
     await measure("slide", () =>
-      pointerGesture((step) => centre + (step % 10), trimmed.y + 4),
+      pointerGesture((step) => centre + (step % 10), top + 4),
     );
     await page.mouse.click(centre, body);
     await page.waitForTimeout(300);

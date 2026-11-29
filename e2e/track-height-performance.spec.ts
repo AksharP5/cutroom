@@ -1,6 +1,7 @@
 import { writeFile } from "node:fs/promises";
 import { test, expect } from "./fixtures";
 import { timelineWorkload } from "../scripts/timeline-performance";
+import { readTimeline, waitForTimelineBodies } from "./timeline-picks";
 
 test(
   "400 clips resize tracks without per-clip writes",
@@ -8,9 +9,10 @@ test(
   async ({ page, request }, info) => {
     test.setTimeout(180_000);
     const project = await timelineWorkload(request, 400);
+    expect((await readTimeline(request, project.id)).clips).toHaveLength(400);
     await page.goto(`/#project/${project.id}`);
-    await expect(page.locator("[data-clip]")).toHaveCount(400);
     await expect(page.locator("iframe[data-live]")).toHaveCount(1);
+    await waitForTimelineBodies(page);
     await page.waitForTimeout(4500);
     const handle = page.getByRole("separator", { name: "Height V2" });
     const box = (await handle.boundingBox())!;

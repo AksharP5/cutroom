@@ -1,0 +1,83 @@
+import type { APIRequestContext, Page } from "@playwright/test";
+import { TimelineViewSchema } from "../src/shared/timeline/schema";
+import type { Clip } from "../src/shared/timeline/schema";
+
+export async function readTimeline(
+  request: APIRequestContext,
+  projectId: string,
+) {
+  const response = await request.get(
+    `/api/cutroom/projects/${projectId}/timeline`,
+  );
+  if (!response.ok()) throw new Error(await response.text());
+  return TimelineViewSchema.parse(await response.json()).timeline;
+}
+
+export async function timelineClip(
+  request: APIRequestContext,
+  projectId: string,
+  id: string,
+) {
+  const clip = (await readTimeline(request, projectId)).clips.find(
+    (item) => item.id === id,
+  );
+  if (!clip) throw new Error(`No timeline clip ${id}`);
+  return clip;
+}
+
+/** Reads screen coordinates from the displayed lane and time layer, even for canvas-only clips. */
+export function timelinePick(
+  page: Page,
+  clip: Pick<Clip, "track" | "start" | "duration">,
+  fraction = 0.5,
+) {
+  return page.locator(".tl-lanes").evaluate(
+    (lanes, { track, start, duration, fraction }) => {
+      const lane = lanes.querySelector(`.tl-lane[data-row="${track}"]`);
+      const scaled = lanes.querySelector(".tl-scaled");
+      const grid = lanes.closest<HTMLElement>(".tl-grid");
+      if (!lane || !scaled || !grid)
+        throw new Error(`No mounted timeline lane ${track}`);
+      const laneBounds = lane.getBoundingClientRect();
+      const layer = scaled.getBoundingClientRect();
+      const ppf =
+        layer.width /
+        Number(getComputedStyle(scaled).getPropertyValue("--span"));
+      const settled = Number(grid.style.getPropertyValue("--ppf"));
+      const width = Math.max(1, duration * settled - 1) * (ppf / settled);
+      const left = layer.left + start * ppf;
+      const top = laneBounds.top + 1;
+      const bottom = laneBounds.bottom - 2;
+      return {
+        x: left + fraction * width,
+        y: (top + bottom) / 2,
+        left,
+        right: left + width,
+        end: left + duration * ppf,
+        top,
+        bottom,
+        ppf,
+      };
+    },
+    { track: clip.track, start: clip.start, duration: clip.duration, fraction },
+  );
+}
+
+export async function waitForTimelineBodies(page: Page) {
+  await page.waitForFunction(
+    () => {
+      const canvas = document.querySelector<HTMLCanvasElement>(
+        ".tl-grid[data-refit=settled] .tl-bodies",
+      );
+      if (!canvas?.style.width || !document.querySelector(".tl-lane[data-row]"))
+        return false;
+      const width = Math.floor(canvas.width / 2);
+      const pixels = canvas
+        .getContext("2d")
+        ?.getImageData(0, 0, width, Math.min(160, canvas.height)).data;
+      return pixels?.some((value, index) => index % 4 === 3 && value > 0);
+    },
+    undefined,
+    { polling: 250 },
+  );
+}

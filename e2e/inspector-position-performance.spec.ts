@@ -3,6 +3,11 @@ import { join } from "node:path";
 import { timelineWorkload } from "../scripts/timeline-performance";
 import { expect, test } from "./fixtures";
 import { positionField, waitFrames } from "./position-helpers";
+import {
+  readTimeline,
+  timelinePick,
+  waitForTimelineBodies,
+} from "./timeline-picks";
 
 interface MeasuredWindow extends Window {
   positionPerf: {
@@ -105,6 +110,10 @@ test(
         'id="title-0" data-x="40" data-y="0" data-hf-edit-base-x="0" data-hf-edit-base-y="0"',
       ),
     );
+    const { clips } = await readTimeline(request, project.id);
+    expect(clips).toHaveLength(500);
+    const title = clips.find(({ id }) => id === "title-0");
+    if (!title) throw new Error("Missing title-0 in the timeline workload.");
     const results: {
       run: number;
       mode: "playback" | "scrub";
@@ -125,9 +134,10 @@ test(
       await expect(
         page.locator(".edit-stage[data-preview-ready]"),
       ).toBeVisible();
-      await expect(page.locator("[data-clip]")).toHaveCount(500);
+      await waitForTimelineBodies(page);
       if (selected) {
-        await page.locator('[data-clip="title-0"]').click();
+        const { x, y } = await timelinePick(page, title);
+        await page.mouse.click(x, y);
         await expect(positionField(page)).toHaveValue("40 px");
       }
       // Zoom both conditions equally so ruler drags can seek within the title's 4 seconds.
@@ -372,6 +382,7 @@ test(
   async ({ page, request }, info) => {
     test.setTimeout(120_000);
     const project = await timelineWorkload(request, 500);
+    expect((await readTimeline(request, project.id)).clips).toHaveLength(500);
     const runs = [];
     for (let run = 0; run < 3; run++) {
       await page.goto("about:blank");
@@ -379,7 +390,7 @@ test(
       await expect(
         page.locator(".edit-stage[data-preview-ready]"),
       ).toBeVisible();
-      await expect(page.locator("[data-clip]")).toHaveCount(500);
+      await waitForTimelineBodies(page);
       await page.waitForTimeout(4500);
       const boxes = await page
         .frameLocator("iframe[data-live]")

@@ -6,10 +6,11 @@ import { mediaSettings, peakLevels } from "../../shared/media";
 import type { Clip, Fps } from "../../shared/timeline/schema";
 import { clipEnd } from "../../shared/timeline/apply";
 import {
+  clipBox,
   clipNamed,
   clipRuns,
   clipsInRange,
-  RUN_MAX_WIDTH,
+  joinsClipBodies,
   filmTileOffsets,
   frameStep,
   peakLevel,
@@ -33,6 +34,35 @@ export interface BodyScene {
   mix: TrackMix;
   /** Clips whose file is gone. Their boxes say so, and nothing is drawn over them. */
   offline: ReadonlySet<string>;
+  /** Dense Fit clips whose backgrounds, as well as their media, are on the canvas. */
+  canvasClips: ReadonlySet<string>;
+}
+
+export interface CanvasClipBox {
+  clip: Clip;
+  row: Row;
+  left: number;
+  width: number;
+  top: number;
+  height: number;
+}
+
+function canvasClipBox(
+  clip: Clip,
+  row: Row,
+  ppf: number,
+  shift?: { x: number; y: number },
+): CanvasClipBox {
+  const { left, width } = clipBox(clip, ppf);
+  const x = left + (shift?.x ?? 0);
+  return {
+    clip,
+    row,
+    left: x,
+    width,
+    top: row.top + 1 + (shift?.y ?? 0),
+    height: row.height - 2,
+  };
 }
 export type Bodies = ReturnType<typeof createBodies>;
 /** A clip's way from where it was drawn to where it is, as its box takes it. */
@@ -88,6 +118,15 @@ export function createBodies(
     locked: Number(token("--track-locked-opacity")),
     seam: token("--clip-filmstrip-seam"),
     scrim: token("--clip-video-body"),
+    radius: parseFloat(token("--radius-clip")),
+    railColor: {
+      video: token("--clip-video"),
+      image: token("--clip-image"),
+      audio: token("--clip-audio"),
+      voiceover: token("--clip-vo"),
+      composition: token("--clip-comp"),
+      element: token("--clip-comp"),
+    } satisfies Record<Clip["kind"], string>,
     body: {
       video: token("--clip-video-body"),
       image: token("--clip-image-body"),
@@ -121,9 +160,12 @@ export function createBodies(
   /** Clips an edit moved, drawn from where they were towards where they are, with their boxes. */
   let slides: (Slide & { at: number })[] = [];
   let sliding = 0;
+  // A pick reads the same positions as the last presented canvas, including any edit slides.
+  let displaced: CanvasClipBox[] = [];
+  let displacedIds = new Set<string>();
 
   function slideFrame() {
-    const now = performance.now();
+    const now = Number(document.timeline.currentTime);
     slides = slides.filter((slide) => now - slide.at < slide.duration);
     paint();
     sliding = slides.length ? requestAnimationFrame(slideFrame) : 0;
@@ -206,7 +248,7 @@ export function createBodies(
     const originY = Math.round(top * dpr);
     const hair = Math.max(1, Math.round(dpr));
     wanted = [];
-    const now = performance.now();
+    const now = Number(document.timeline.currentTime);
     // Sum overlapping slides once per paint. A ripple can move every visible clip.
     const offsets = new Map<string, { x: number; y: number }>();
     for (const slide of slides) {
@@ -505,6 +547,9 @@ export function createBodies(
     }
 
     const frames = { from: left / ppf, to: right / ppf };
+    const backs = new Map<Clip["kind"], { body: Path2D; rail: Path2D }>();
+    displaced = [];
+    displacedIds = new Set();
     for (const row of rowsBetween(scene.rows, top, bottom)) {
       const track = scene.tracks.get(row.track.index);
       if (!track) continue;
@@ -529,16 +574,45 @@ export function createBodies(
       };
       /** The clip's box as the browser snaps it: a pixel short of the next clip. */
       const box = (clip: Clip) => {
-        const x0 = Math.round(clip.start * ppf * dpr) - originX;
+        const { left, width } = clipBox(clip, ppf);
+        const x0 = Math.round(left * dpr) - originX;
         return {
           x0,
-          x1: Math.max(
-            x0 + hair,
-            Math.round(((clip.start + clip.duration) * ppf - 1) * dpr) -
-              originX,
-          ),
+          x1: Math.max(x0 + hair, Math.round((left + width) * dpr) - originX),
         };
       };
+      const placedClips = clipsInRange(track, frames);
+      if (scene.canvasClips.size)
+        for (const clip of placedClips) {
+          if (!scene.canvasClips.has(clip.id)) continue;
+          const shift = offsets.get(clip.id);
+          const placed = canvasClipBox(clip, row, ppf, shift);
+          if (shift) {
+            displaced.push(placed);
+            displacedIds.add(clip.id);
+          }
+          const x = Math.round(placed.left * dpr) - originX;
+          const y = Math.round(placed.top * dpr) - originY;
+          const w = Math.max(
+            hair,
+            Math.round((placed.left + placed.width) * dpr) - originX - x,
+          );
+          const h =
+            Math.round((placed.top + placed.height) * dpr) - originY - y;
+          const radius = Math.min(tokens.radius * dpr, w / 2, h / 2);
+          const path = backs.get(clip.kind) ?? {
+            body: new Path2D(),
+            rail: new Path2D(),
+          };
+          backs.set(clip.kind, path);
+          path.body.roundRect(x, y, w, h, radius);
+          path.rail.roundRect(x, y, w, tokens.rail * dpr, [
+            radius,
+            radius,
+            0,
+            0,
+          ]);
+        }
       const pictures = (clip: Clip) =>
         row.track.kind === "video" &&
         (clip.kind === "video" || clip.kind === "image");
@@ -549,12 +623,10 @@ export function createBodies(
         const { src } = first;
         const pictured = pictures(first);
         if (
-          (run.end - run.start) * ppf >= RUN_MAX_WIDTH * run.clips.length ||
           run.end <= frames.from ||
           run.start >= frames.to ||
           src === null ||
-          scene.offline.has(first.id) ||
-          (!pictured && !first.hasAudio)
+          !joinsClipBodies(run, ppf, row.track.kind, scene.offline)
         )
           continue;
         const parts = run.clips.filter(
@@ -593,7 +665,7 @@ export function createBodies(
             );
         if (pictured) corners.push([boxes[0]!.x0, y1], [end - hair, y1]);
       }
-      for (const placed of clipsInRange(track, frames)) {
+      for (const placed of placedClips) {
         if (joined.has(placed) || scene.offline.has(placed.id)) continue;
         const image = placed.variableBindings?.image;
         const src =
@@ -642,10 +714,89 @@ export function createBodies(
       // The clips' rounded bottom corners, which square tiles and strips would cover.
       for (const [x, y] of corners) ctx.clearRect(x, y - hair, hair, hair);
     }
+    if (backs.size) {
+      // The CSS clip backs sit below the media, including the pixels behind rounded corners.
+      ctx.save();
+      ctx.globalAlpha = 1;
+      ctx.globalCompositeOperation = "destination-over";
+      for (const [kind, path] of backs) {
+        ctx.fillStyle = tokens.railColor[kind];
+        ctx.fill(path.rail);
+        ctx.fillStyle = tokens.body[kind];
+        ctx.fill(path.body);
+      }
+      ctx.restore();
+    }
     media.grades.endPaint();
   }
 
+  function pick({
+    clientX,
+    clientY,
+    left,
+    top,
+    scale,
+  }: {
+    clientX: number;
+    clientY: number;
+    left: number;
+    top: number;
+    scale: number;
+  }): CanvasClipBox | null {
+    if (!scene?.canvasClips.size || !view || !area || !(scale > 0)) return null;
+    const x = (clientX - left) / scale;
+    const y = clientY - top;
+    const pixel = 1 / scale;
+    if (
+      x < area.x.from - pixel ||
+      x >= area.x.to + pixel ||
+      y < area.y.from - 1 ||
+      y >= area.y.to + 1
+    )
+      return null;
+    const { ppf } = view;
+    function hitBox(box: CanvasClipBox) {
+      // Chromium resolves left and width in 1/64 CSS pixels before applying any transform.
+      // Hit testing then encloses the displayed box in viewport pixels, independently of DPR.
+      const origin = box.clip.start * ppf;
+      const x = Math.floor(origin * 64) / 64 + (box.left - origin);
+      const width = Math.floor(box.width * 64) / 64;
+      if (
+        clientX < Math.floor(left + x * scale) ||
+        clientX >= Math.ceil(left + (x + width) * scale) ||
+        clientY < Math.floor(top + box.top) ||
+        clientY >= Math.ceil(top + box.top + box.height)
+      )
+        return null;
+      return { ...box, left: x, width };
+    }
+    let found: CanvasClipBox | null = null;
+    for (const row of rowsBetween(scene.rows, y - 1, y + 1)) {
+      const track = scene.tracks.get(row.track.index);
+      if (!track) continue;
+      // Include a clip whose subpixel span is shorter than its one-pixel minimum box.
+      for (const clip of clipsInRange(track, {
+        from: (x - 1 - pixel) / ppf,
+        to: (x + pixel) / ppf,
+      })) {
+        if (!scene.canvasClips.has(clip.id) || displacedIds.has(clip.id))
+          continue;
+        found = hitBox(canvasClipBox(clip, row, ppf)) ?? found;
+      }
+    }
+    // A clip can slide across a different row. It still stacks in its timeline order.
+    for (const box of displaced)
+      if (
+        !found ||
+        box.row.top > found.row.top ||
+        (box.row === found.row && box.clip.start >= found.clip.start)
+      )
+        found = hitBox(box) ?? found;
+    return found;
+  }
+
   return {
+    pick,
     versions(next: Readonly<Record<string, string | null>>) {
       const { mediaChanged, lookChanged } = media.updateVersions(next);
       if (mediaChanged) {
@@ -660,8 +811,7 @@ export function createBodies(
      * Clips an edit moved slide from where they were drawn, `x` and `y` CSS pixels away, as their
      * boxes do. Slides that overlap add up, as the boxes' animations do.
      */
-    slide(moves: readonly Slide[]) {
-      const at = performance.now();
+    slide(moves: readonly Slide[], at: number) {
       slides.push(...moves.map((move) => ({ ...move, at })));
       cancelAnimationFrame(sliding);
       slideFrame();
