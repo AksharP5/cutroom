@@ -56,6 +56,8 @@ export function createViewport(
   let ppf = 0;
   let fit = 0;
   let fitted = true;
+  /** A ripple preserves the zoom last established by Fit even when the current fit changes. */
+  let fittedScale = 0;
   /** The next change of width keeps the zoom: the mixer opening or closing beside the lanes. */
   let holding = false;
   let gesturing = false;
@@ -89,6 +91,8 @@ export function createViewport(
 
   const lanesLeft = () => scroller.getBoundingClientRect().left + headWidth;
   const write = (next: number) => {
+    if (next === fit) fittedScale = next;
+    else if (next !== ppf) fittedScale = 0;
     ppf = next;
     grid.style.setProperty("--ppf", String(ppf));
   };
@@ -403,6 +407,12 @@ export function createViewport(
       }
       fitted = ppf === fit;
       onChange(true);
+    },
+    fittedScale: () => fittedScale,
+    /** The transformation of the time layer, before the browser snaps its contents. */
+    shownScale() {
+      const display = shown();
+      return { scale: display.ppf / ppf, shift: scroll - display.scroll };
     },
     state: (): ViewState => ({
       ppf,

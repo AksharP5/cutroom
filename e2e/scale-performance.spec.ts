@@ -5,6 +5,11 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 import { test, expect } from "./fixtures";
+import {
+  readTimeline,
+  timelinePick,
+  waitForTimelineBodies,
+} from "./timeline-picks";
 import type { CDPSession, Page, Request } from "@playwright/test";
 import { makeScaleProject } from "../scripts/scale-performance-project";
 import { scaleFps } from "../scripts/bench-vs-studio-project";
@@ -13,7 +18,7 @@ import { TimelineViewSchema } from "../src/shared/timeline/schema";
 
 const UndoProbeSchema = z.object({
   pressed: z.number().optional(),
-  shown: z.number().optional(),
+  committed: z.number().optional(),
 });
 
 function timecodeFrame(text: string) {
@@ -169,7 +174,9 @@ for (const pipeline of [false, true]) {
       }, pipeline);
       await page.goto(`/#project/${project.id}`);
       const stage = page.locator(".edit-stage");
-      await expect(page.locator("[data-clip]")).toHaveCount(1000);
+      await waitForTimelineBodies(page);
+      const model = await readTimeline(request, project.id);
+      expect(model.clips).toHaveLength(1000);
       if (pipeline) await expect(stage).toHaveAttribute("data-pipeline", "on");
       const at = shots[259]!.start + 12;
       await seek(page, at);
@@ -237,7 +244,13 @@ for (const pipeline of [false, true]) {
         const frame = shots[shot]!.start + offset;
         await seek(page, frame);
         await expect.poll(picture).toBe(shots[shot]!.source + offset);
-        await page.locator(`[data-clip="shot-${shot}"]`).click({ force: true });
+        const id = `shot-${shot}`;
+        const clip = model.clips.find((clip) => clip.id === id)!;
+        const { x, y } = await timelinePick(page, clip);
+        await page.mouse.click(x, y);
+        await expect(page.locator(`[data-clip-outline="${id}"]`)).toHaveCount(
+          1,
+        );
         const started = Date.now();
         await page.keyboard.press("Delete");
         await expect
@@ -587,7 +600,7 @@ test(
 );
 
 test(
-  "Undo right after an agent's edit shows at once at 1,000 clips",
+  "Undo right after an agent's edit updates the timeline before saving at 1,000 clips",
   { tag: "@performance" },
   async ({ page, request, baseURL }, info) => {
     test.setTimeout(180_000);
@@ -608,15 +621,22 @@ test(
     );
     try {
       await page.goto(`/#project/${project.id}`);
-      await expect(page.locator("[data-clip]")).toHaveCount(1000);
+      await waitForTimelineBodies(page);
+      const model = await readTimeline(request, project.id);
+      expect(model.clips).toHaveLength(1000);
       const shot = 300;
+      const clip = model.clips.find(({ id }) => id === `shot-${shot}`)!;
       const offset = 24;
       await seek(page, shots[shot]!.start + offset);
       const picture = await pictureReader(page);
       await expect.poll(picture).toBe(shots[shot]!.source + offset);
       const undoMs: number[] = [];
       for (const title of ["title-1", "title-2", "title-3"]) {
-        await page.locator(`[data-clip="shot-${shot}"]`).click({ force: true });
+        const { x, y } = await timelinePick(page, clip);
+        await page.mouse.click(x, y);
+        await expect(
+          page.locator(`[data-clip-outline="${clip.id}"]`),
+        ).toHaveCount(1);
         await page.keyboard.press("Delete");
         await expect.poll(picture).toBe(shots[shot + 1]!.source + offset);
         const saved = async () =>
@@ -649,13 +669,15 @@ test(
         await page.waitForTimeout(300);
         // Listen before pressing: an evaluate still in flight can miss the key.
         await page.evaluate((id) => {
-          const undo: { pressed?: number; shown?: number } = {};
+          const undo: { pressed?: number; committed?: number } = {};
           Object.assign(window, { undo });
           const press = () => (undo.pressed = performance.now());
           addEventListener("keydown", press, { capture: true, once: true });
           const frame = () => {
-            if (undo.pressed && document.querySelector(`[data-clip="${id}"]`))
-              undo.shown = performance.now();
+            const mounted = document.querySelector(
+              `[data-clip="${id}"], [data-clip-description="${id}"]`,
+            );
+            if (undo.pressed && mounted) undo.committed = performance.now();
             else requestAnimationFrame(frame);
           };
           requestAnimationFrame(frame);
@@ -675,31 +697,33 @@ test(
             await page.evaluate(() => Reflect.get(window, "undo")),
           );
         await expect
-          .poll(async () => (await seen()).shown, { timeout: 5000 })
+          .poll(async () => (await seen()).committed, { timeout: 5000 })
           .toBeDefined()
           .catch(async (error: unknown) => {
             const status = await page.getByRole("status").allTextContents();
             throw new Error(
-              `Undo after ${title} did not show shot-${shot} in 5 s. Page saw ${JSON.stringify(await seen())}, status ${JSON.stringify(status)}.`,
+              `Undo after ${title} did not commit shot-${shot} in 5 s. Page saw ${JSON.stringify(await seen())}, status ${JSON.stringify(status)}.`,
               { cause: error },
             );
           });
-        const { pressed, shown } = await seen();
-        undoMs.push(shown! - pressed!);
-        // The step shows from what the editor holds, before the engine answers.
+        const { pressed, committed } = await seen();
+        undoMs.push(committed! - pressed!);
+        // The timeline model commits before the engine answers.
+        // The numbered viewer pixels below separately check the restored picture.
         await expect.poll(async () => (await answers()).length).toBe(1);
         const [answered] = await answers();
-        expect(shown, `Undo after ${title} waited for the engine`).toBeLessThan(
-          answered,
-        );
+        expect(
+          committed,
+          `Undo after ${title} waited for the engine`,
+        ).toBeLessThan(answered);
         await expect.poll(picture).toBe(shots[shot]!.source + offset);
         await expect(
           page.locator(`[data-agent-change="${title}"]`).first(),
         ).toBeAttached();
       }
-      console.log(JSON.stringify({ undoAfterAgentMs: undoMs }));
+      console.log(JSON.stringify({ undoAfterAgentCommitMs: undoMs }));
       // Before the fix the press waited on the agent's lint and timeline reads: 650 to 850 ms.
-      // Each press above already showed before the engine answered; this bounds the repaint,
+      // Each press above already committed before the engine answered; this bounds that update,
       // which takes 40 to 100 ms on a quiet runner and up to 350 ms on a slow one.
       expect(undoMs.toSorted((a, b) => a - b)[1]!).toBeLessThan(400);
     } finally {

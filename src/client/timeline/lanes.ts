@@ -32,7 +32,7 @@ import type {
 import { formatTimecode, quietTimecode } from "../../shared/timeline/timecode";
 import { anchorsChanged, editAnchors } from "../edit/anchors";
 import { clearEditFrame, previewEditFrame } from "../edit/editFrame";
-import type { Bodies } from "./bodies";
+import type { Bodies, CanvasClipBox } from "./bodies";
 import {
   SNAP_PX,
   beginDrag,
@@ -58,6 +58,7 @@ import type {
 import {
   LENGTH_MIN_WIDTH,
   RUN_MAX_WIDTH,
+  clipBox,
   clipName,
   clipNamed,
   clipsByTrack,
@@ -89,6 +90,7 @@ export interface LaneGestureOptions {
   imageSources: ReadonlyMap<string, string>;
   /** Clips whose file is gone. */
   offline: ReadonlySet<string>;
+  canvasClips: ReadonlySet<string>;
   selection: Selection;
   linkedSelection: boolean;
   tool: Tool;
@@ -506,6 +508,7 @@ export function useLaneGestures(options: LaneGestureOptions) {
       imageSources: latest.current.imageSources,
       mix: trackMix(shown),
       offline: latest.current.offline,
+      canvasClips: latest.current.canvasClips,
     });
   }
 
@@ -562,47 +565,98 @@ export function useLaneGestures(options: LaneGestureOptions) {
     return offsets;
   }
 
-  function hitAt(event: PointerEvent): Hit | null {
+  function hitAt(
+    event: { target: EventTarget | null; clientX: number; clientY: number },
+    retrySeam = true,
+  ): (Hit & { canvasBox?: CanvasClipBox }) | null {
     if (!(event.target instanceof Element)) return null;
+    const { target, clientX, clientY } = event;
+    const { timeline, viewport, bodies, canvasClips, lanes } = latest.current;
     const boxes = "[data-clip], [data-clip-mix], [data-clip-speed]";
-    const element =
-      event.target.closest<HTMLElement>(boxes) ??
-      // A clip's box stops one pixel short of its span so a cut shows. That seam is still the
-      // clip's last frame, so a press on it grabs the clip's end like the pixel before it.
-      (event.target.matches(".tl-lane")
-        ? document
-            .elementFromPoint(event.clientX - 1, event.clientY)
-            ?.closest<HTMLElement>(boxes)
-        : null);
-    const clip = latest.current.timeline.clips.find(
-      (item) =>
-        item.id ===
-        (element?.dataset.clip ??
-          element?.dataset.clipMix ??
-          element?.dataset.clipSpeed),
-    );
-    if (!element || !clip) return null;
-    const box = element.getBoundingClientRect();
-    const handle = event.target.closest<HTMLElement>("[data-mix]");
-    const mix = handle?.dataset.mix;
-    const speed =
-      event.target.closest<HTMLElement>("[data-speed]")?.dataset.speed;
-    return {
-      clip,
-      x: event.clientX - box.left,
-      width: box.width,
-      strip: event.clientY - box.top < nameStrip(),
-      ...(mix === "gain" || mix === "fadeIn" || mix === "fadeOut"
-        ? { mix }
-        : mix === "point"
-          ? { mix: { point: Number(handle?.dataset.point) } }
-          : {}),
-      ...(speed === "line"
-        ? { speed }
-        : speed !== undefined
-          ? { speed: { point: Number(speed) } }
-          : {}),
+    const fromElement = (element: HTMLElement | null): Hit | null => {
+      const id =
+        element?.dataset.clip ??
+        element?.dataset.clipMix ??
+        element?.dataset.clipSpeed;
+      if (!element || !id) return null;
+      const clip = timeline.clips.find((item) => item.id === id);
+      if (!clip) return null;
+      const box = element.getBoundingClientRect();
+      const handle = target.closest<HTMLElement>("[data-mix]");
+      const mix = handle?.dataset.mix;
+      const speed = target.closest<HTMLElement>("[data-speed]")?.dataset.speed;
+      return {
+        clip,
+        x: clientX - box.left,
+        width: box.width,
+        strip: clientY - box.top < nameStrip(),
+        ...(mix === "gain" || mix === "fadeIn" || mix === "fadeOut"
+          ? { mix }
+          : mix === "point"
+            ? { mix: { point: Number(handle?.dataset.point) } }
+            : {}),
+        ...(speed === "line"
+          ? { speed }
+          : speed !== undefined
+            ? { speed: { point: Number(speed) } }
+            : {}),
+      };
     };
+
+    const plain = (element: HTMLElement | null) =>
+      element?.matches("[data-clip]:not([data-held])");
+    const element = target.closest<HTMLElement>(boxes);
+    const native = fromElement(element);
+    if (!plain(element) && !target.matches(".tl-lane, .tl-lanes"))
+      return native;
+    const transform = canvasClips.size && viewport.current?.shownScale();
+    const lane = transform && lanes.current?.getBoundingClientRect();
+    const pick = (
+      at: number,
+      element: HTMLElement | null,
+      native: Hit | null,
+    ) => {
+      // Controls take precedence. Ordinary boxes stack in row and start order, even if
+      // their one-pixel minimum or a slide puts them over one another.
+      if (!transform || !lane || (element && !plain(element))) return native;
+      const left = lane.left + transform.shift;
+      const top = lane.top;
+      const { scale } = transform;
+      const box = bodies.current?.pick({
+        clientX: at,
+        clientY,
+        left,
+        top,
+        scale,
+      });
+      if (!box) return native;
+      const row = native && rowOf(native.clip.track);
+      if (
+        native &&
+        (!row ||
+          !(
+            box.row.top > row.top ||
+            (box.row.track.index === row.track.index &&
+              box.clip.start > native.clip.start)
+          ))
+      )
+        return native;
+      return {
+        clip: box.clip,
+        x: clientX - (left + box.left * scale),
+        width: box.width * scale,
+        strip: clientY - (top + box.top) < nameStrip(),
+        canvasBox: box,
+      };
+    };
+    const direct = pick(clientX, element, native);
+    if (direct || !retrySeam) return direct;
+    // The box stops one pixel short of its slot. Pointer gestures also grab that seam.
+    const seam =
+      document
+        .elementFromPoint(clientX - 1, clientY)
+        ?.closest<HTMLElement>(boxes) ?? null;
+    return pick(clientX - 1, seam, fromElement(seam));
   }
 
   function drawMarquee() {
@@ -914,13 +968,14 @@ export function useLaneGestures(options: LaneGestureOptions) {
     // A refused move still asks the editor, which says why in the header.
     if (result && !result.valid) onEdit(result.label, result.commands, basis);
     if (lanes.current)
-      slideClips(lanes.current, offsets, (slides) =>
-        bodies.current?.slide(slides),
+      slideClips(lanes.current, offsets, (slides, at) =>
+        bodies.current?.slide(slides, at),
       );
   }
 
   /** Move the single overlay without changing layout or repainting the clip bodies. */
-  function hoverClip(clip: Clip | null) {
+  function hoverClip(clip: Clip | null, canvasBox?: CanvasClipBox) {
+    if (!clip) latest.current.lanes.current?.removeAttribute("title");
     const element = hoverBox.current;
     if (!element) return;
     const row = clip && rowOf(clip.track);
@@ -967,7 +1022,10 @@ export function useLaneGestures(options: LaneGestureOptions) {
     if (!clip || !row || !ppf) return;
     if (tag && bare)
       tag.style.transform = `translate(${clip.start * ppf}px, ${row.top}px)`;
-    const transform = `translate(${clip.start * ppf}px, ${row.top + 1}px) scale(${Math.max(1, clip.duration * ppf - 1)}, ${row.height - 2})`;
+    const { left, width } = canvasBox ?? clipBox(clip, ppf);
+    const top = canvasBox?.top ?? row.top + 1;
+    const height = canvasBox?.height ?? row.height - 2;
+    const transform = `translate(${left}px, ${top}px) scale(${width}, ${height})`;
     if (hoverTransform.current !== transform) {
       hoverTransform.current = transform;
       element.style.transform = transform;
@@ -978,7 +1036,12 @@ export function useLaneGestures(options: LaneGestureOptions) {
     const { tool, timeline, lanes, playhead } = latest.current;
     const root = lanes.current;
     const hit = hitAt(event);
-    hoverClip(hit?.clip ?? null);
+    hoverClip(hit?.clip ?? null, hit?.canvasBox);
+    const title = hit?.canvasBox ? (hit.clip.label ?? hit.clip.id) : "";
+    if (root && root.title !== title) {
+      if (title) root.title = title;
+      else root.removeAttribute("title");
+    }
     if (hit?.speed === "line" && event.target instanceof SVGElement) {
       const title = event.target.querySelector("title");
       const frame = Math.max(
@@ -1054,7 +1117,12 @@ export function useLaneGestures(options: LaneGestureOptions) {
       playhead,
       linkedSelection,
     } = latest.current;
-    const hit = hitAt(event);
+    // Capturing a press can freeze an eased zoom and mount different boxes under it.
+    const hit = hitAt({
+      clientX: event.clientX,
+      clientY: event.clientY,
+      target: document.elementFromPoint(event.clientX, event.clientY),
+    });
     const toggle = event.ctrlKey || event.metaKey;
     const onLine =
       tool === "pointer" &&
@@ -1559,6 +1627,7 @@ export function useLaneGestures(options: LaneGestureOptions) {
       hoverTag,
     },
     held,
+    hitAt,
     /** The view scrolled or zoomed: a drag under way is drawn again from where the pointer is. */
     refresh() {
       if (hovered.current)

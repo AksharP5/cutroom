@@ -59,6 +59,7 @@ import {
   LABEL_SPACING,
   LENGTH_MIN_WIDTH,
   MAX_PPF,
+  clipBox,
   clipName,
   clipNameZoom,
   clipNameZooms,
@@ -66,6 +67,7 @@ import {
   clipRuns,
   clipsByTrack,
   clipsInRange,
+  joinsClipBodies,
   majorTicks,
   mountedRange,
   rowsBetween,
@@ -195,6 +197,9 @@ const pinLabels = {
 
 /** A clip's gain line, speed points and keyframes show once it is this wide. */
 const MARKS_MIN_WIDTH = 28;
+/** Keep positioned boxes once a fitted clip has at least two CSS pixels of body. */
+const FIT_CANVAS_BODY_WIDTH = 2;
+const NO_CANVAS_CLIPS: ReadonlySet<string> = new Set();
 
 interface Mounted {
   frames: FrameRange;
@@ -203,6 +208,7 @@ interface Mounted {
   /** Marks use quarter-octave steps so they do not mount again on every wheel event. */
   marksPpf: number;
   namePpf: number;
+  fitPpf: number;
 }
 
 function readSizes(): {
@@ -1021,6 +1027,42 @@ export function Timeline({
     }
     return matches;
   }, [timeline.clips]);
+  const fitPpf = mounted?.fitPpf ?? 0;
+  const eligibleCanvasClips = useMemo(() => {
+    if (!fitPpf) return NO_CANVAS_CLIPS;
+    const ids = new Set<string>();
+    for (const row of layout.rows) {
+      const track = tracks.get(row.track.index);
+      if (!track || row.track.locked) continue;
+      for (const run of clipRuns(track.clips, fitPpf)) {
+        if (!joinsClipBodies(run, fitPpf, row.track.kind, offline)) continue;
+        for (const clip of run.clips) {
+          if (
+            clipBox(clip, fitPpf).width < FIT_CANVAS_BODY_WIDTH &&
+            clipVisible(clip, mix) &&
+            !clip.title &&
+            !clip.transitionIn &&
+            !clip.transitionOut &&
+            !clip.background &&
+            !hasRamp(clip) &&
+            !speedShown.has(clip.id) &&
+            !offline.has(clip.id)
+          )
+            ids.add(clip.id);
+        }
+      }
+    }
+    return ids.size ? ids : NO_CANVAS_CLIPS;
+  }, [fitPpf, layout.rows, tracks, offline, mix, speedShown]);
+  const canvasClips = useMemo(() => {
+    const keep = [...selection.ids].filter((id) => eligibleCanvasClips.has(id));
+    if (selection.anchor && eligibleCanvasClips.has(selection.anchor))
+      keep.push(selection.anchor);
+    if (!keep.length) return eligibleCanvasClips;
+    const ids = new Set(eligibleCanvasClips);
+    for (const id of keep) ids.delete(id);
+    return ids.size ? ids : NO_CANVAS_CLIPS;
+  }, [eligibleCanvasClips, selection.ids, selection.anchor]);
   const resize = useTrackResize({
     root: grid,
     tracks: shownTracks,
@@ -1038,6 +1080,7 @@ export function Timeline({
         imageSources,
         mix,
         offline,
+        canvasClips,
       });
     },
   });
@@ -1056,6 +1099,7 @@ export function Timeline({
     tracks,
     imageSources,
     offline,
+    canvasClips,
     selection,
     linkedSelection,
     tool,
@@ -1100,6 +1144,7 @@ export function Timeline({
       imageSources,
       mix,
       offline,
+      canvasClips,
     });
     // A newly available edge destination needs the held filmstrip redrawn.
     if (trackDrag) refreshDrag.current();
@@ -1112,6 +1157,7 @@ export function Timeline({
     imageSources,
     mix,
     offline,
+    canvasClips,
     trackDrag,
   ]);
 
@@ -1156,13 +1202,15 @@ export function Timeline({
               step: tickStep(state.ppf, state.fps),
               marksPpf: 2 ** (Math.ceil(Math.log2(state.ppf) * 4) / 4),
               namePpf: clipNameZoom(latestNameZooms.current, state.ppf),
+              fitPpf: created.fittedScale(),
             };
             return current &&
               current.frames === next.frames &&
               current.rows === next.rows &&
               current.step.major === next.step.major &&
               current.marksPpf === next.marksPpf &&
-              current.namePpf === next.namePpf
+              current.namePpf === next.namePpf &&
+              current.fitPpf === next.fitPpf
               ? current
               : next;
           });
@@ -1198,7 +1246,7 @@ export function Timeline({
     timeline.clips,
     layout.rows,
     () => viewport.current?.state(),
-    (slides) => bodies.current?.slide(slides),
+    (slides, at) => bodies.current?.slide(slides, at),
     gestures.held,
     sizes.slide,
   );
@@ -1545,25 +1593,26 @@ export function Timeline({
             {...gestures.handlers}
             onDoubleClick={(event) => {
               if (event.button !== 0) return;
-              // A press captures the pointer on the lanes, so the clip is found where it was.
-              const id = document
-                .elementFromPoint(event.clientX, event.clientY)
-                ?.closest<HTMLElement>("[data-clip]")?.dataset.clip;
-              const clip = timeline.clips.find((item) => item.id === id);
-              if (clip) onOpenClip?.(clip);
+              // A press captures the pointer on the lanes; pick what is still at the pointer.
+              const hit = gestures.hitAt(
+                {
+                  clientX: event.clientX,
+                  clientY: event.clientY,
+                  target: document.elementFromPoint(
+                    event.clientX,
+                    event.clientY,
+                  ),
+                },
+                false,
+              );
+              if (hit && !hit.mix && !hit.speed) onOpenClip?.(hit.clip);
             }}
             onContextMenu={(event) => {
-              const element =
-                event.target instanceof Element
-                  ? event.target.closest<HTMLElement>(
-                      "[data-clip], [data-clip-mix]",
-                    )
-                  : null;
-              const id = element?.dataset.clip ?? element?.dataset.clipMix;
+              if (event.button < 0) return;
               onClipMenu(
                 event,
                 event.currentTarget,
-                timeline.clips.find((clip) => clip.id === id) ?? null,
+                gestures.hitAt(event, false)?.clip ?? null,
               );
             }}
           >
@@ -1586,7 +1635,10 @@ export function Timeline({
                     style={{ top: row.top, height: row.height }}
                   >
                     {clips
-                      .filter((item) => item.row === row)
+                      .filter(
+                        ({ clip, row: placed }) =>
+                          placed === row && !canvasClips.has(clip.id),
+                      )
                       .map(({ clip }) => (
                         <ClipBody
                           key={clip.id}
@@ -1599,7 +1651,19 @@ export function Timeline({
                       ))}
                   </div>
                 ))}
-                <canvas className="tl-bodies" ref={canvas} />
+                <canvas className="tl-bodies" ref={canvas}>
+                  {/* The canvas fallback keeps each mounted clip's description in the accessibility tree. */}
+                  {canvasClips.size > 0 &&
+                    clips
+                      .filter(({ clip }) => canvasClips.has(clip.id))
+                      .map(({ clip }) => (
+                        <span
+                          key={clip.id}
+                          title={clip.label ?? clip.id}
+                          data-clip-description={clip.id}
+                        />
+                      ))}
+                </canvas>
                 <i
                   className="tl-hover"
                   ref={gestures.marks.hoverBox}

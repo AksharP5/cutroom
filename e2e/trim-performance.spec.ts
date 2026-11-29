@@ -2,6 +2,11 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { timelineWorkload } from "../scripts/timeline-performance";
 import { expect, test } from "./fixtures";
+import {
+  readTimeline,
+  timelinePick,
+  waitForTimelineBodies,
+} from "./timeline-picks";
 
 declare global {
   interface Window {
@@ -23,6 +28,10 @@ for (const gesture of ["roll", "slip", "slide"] as const)
     async ({ page, request }, info) => {
       test.setTimeout(180_000);
       const project = await timelineWorkload(request, 400);
+      const { clips } = await readTimeline(request, project.id);
+      expect(clips).toHaveLength(400);
+      const clip = clips.find(({ id }) => id === "talk-3");
+      if (!clip) throw new Error("Missing talk-3 in the timeline workload.");
       const runs = Number(process.env.CUTROOM_PERF_RUNS ?? 3);
       if (!Number.isInteger(runs) || runs < 1)
         throw new Error("CUTROOM_PERF_RUNS must be a positive integer.");
@@ -33,22 +42,17 @@ for (const gesture of ["roll", "slip", "slide"] as const)
         await expect(page.locator(".edit-stage")).toHaveAttribute(
           "data-preview-ready",
         );
-        await expect(page.locator("[data-clip]")).toHaveCount(400);
         await page
           .getByRole("button", { name: "Snapping", exact: true })
           .click();
         await page.keyboard.press("t");
-        await expect(page.locator(".tl-grid")).toHaveAttribute(
-          "data-refit",
-          "settled",
-        );
-        // All 400 clips stay mounted at Fit; a 5px roll spans most of these short clips. A slip
-        // takes the body under the name strip, and a slide the strip.
-        const box = (await page.locator('[data-clip="talk-3"]').boundingBox())!;
+        await waitForTimelineBodies(page);
+        // A slip starts in the body, a slide at the top, and a roll at the cut.
+        const { x, y, right, top, bottom } = await timelinePick(page, clip);
         const from = {
-          roll: { x: box.x + box.width - 0.3, y: box.y + box.height / 2 },
-          slip: { x: box.x + box.width / 2, y: box.y + box.height - 4 },
-          slide: { x: box.x + box.width / 2, y: box.y + 4 },
+          roll: { x: right - 0.3, y },
+          slip: { x, y: bottom - 4 },
+          slide: { x, y: top + 4 },
         }[gesture];
         const preview = page
           .frames()

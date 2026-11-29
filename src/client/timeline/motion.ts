@@ -19,10 +19,8 @@ interface SlideTiming {
 }
 interface ClipMotion {
   frame: number;
-  elements: Map<
-    HTMLElement,
-    { slides: (Offset & { timing: SlideTiming })[]; translate: string }
-  >;
+  slides: Map<string, (Offset & { timing: SlideTiming })[]>;
+  elements: Map<HTMLElement, { id: string; translate: string }>;
 }
 const moving = new WeakMap<HTMLElement, ClipMotion>();
 const slideTiming = new WeakMap<
@@ -54,7 +52,7 @@ const MIN_SLIDE = 4;
 export function slideClips(
   root: HTMLElement,
   offsets: ReadonlyMap<string, Offset>,
-  slideBodies: (slides: Slide[]) => void,
+  slideBodies: (slides: Slide[], at: number) => void,
 ) {
   const inlineTiming =
     root.style.getPropertyValue("--duration-edit") ||
@@ -69,67 +67,84 @@ export function slideClips(
       : [],
   );
   if (!slides.length) return;
-  const byId = new Map(slides.map((slide) => [slide.id, slide]));
   const at = Number(document.timeline.currentTime);
   const timing = { at, duration, ease };
   const motion: ClipMotion = moving.get(root) ?? {
     frame: 0,
+    slides: new Map(),
     elements: new Map(),
   };
   moving.set(root, motion);
   root.toggleAttribute("data-sliding", true);
+  for (const { id, x, y } of slides) {
+    const held = motion.slides.get(id) ?? [];
+    held.push({ x, y, timing });
+    motion.slides.set(id, held);
+  }
+  mountMotion(root, motion);
+  slideBodies(slides, at);
+}
+
+/** A selection or scroll can mount a box after its canvas body has started sliding. */
+function mountMotion(root: HTMLElement, motion: ClipMotion) {
   for (const element of root.querySelectorAll<HTMLElement>(
     "[data-clip], [data-clip-label], [data-clip-outline], [data-agent-change], [data-clip-mix]",
   )) {
     const { clip, clipLabel, clipOutline, agentChange, clipMix } =
       element.dataset;
-    const slide = byId.get(
-      clip ?? clipLabel ?? clipOutline ?? agentChange ?? clipMix ?? "",
-    );
-    if (!slide) continue;
-    const held = motion.elements.get(element) ?? {
-      slides: [],
-      translate: element.style.translate,
-    };
-    held.slides.push({ x: slide.x, y: slide.y, timing });
-    motion.elements.set(element, held);
+    const id = clip ?? clipLabel ?? clipOutline ?? agentChange ?? clipMix ?? "";
+    if (motion.slides.has(id) && !motion.elements.has(element))
+      motion.elements.set(element, { id, translate: element.style.translate });
   }
   cancelAnimationFrame(motion.frame);
-  const draw = (now: number) => {
-    const remaining = new Map<SlideTiming, number>();
-    for (const [element, held] of motion.elements) {
-      held.slides = held.slides.filter(
-        ({ timing }) => now - timing.at < timing.duration && root.isConnected,
-      );
-      if (!held.slides.length) {
-        element.style.translate = held.translate;
-        motion.elements.delete(element);
-        continue;
-      }
-      let x = 0;
-      let y = 0;
-      for (const slide of held.slides) {
-        let left = remaining.get(slide.timing);
-        if (left === undefined) {
-          const { at, duration, ease } = slide.timing;
-          left = 1 - ease(Math.min(1, (now - at) / duration));
-          remaining.set(slide.timing, left);
-        }
-        x += slide.x * left;
-        y += slide.y * left;
-      }
-      // A held trim scales its underlying transform. Match additive transform's order.
-      const scale = Number(element.style.getPropertyValue("--k")) || 1;
-      element.style.translate = `${x * scale}px ${y}px`;
+  drawMotion(root, motion, Number(document.timeline.currentTime));
+}
+
+function drawMotion(root: HTMLElement, motion: ClipMotion, now: number) {
+  const remaining = new Map<SlideTiming, number>();
+  const positions = new Map<string, Offset>();
+  for (const [id, moves] of motion.slides) {
+    const active = moves.filter(
+      ({ timing }) => now - timing.at < timing.duration && root.isConnected,
+    );
+    if (!active.length) {
+      motion.slides.delete(id);
+      continue;
     }
-    if (motion.elements.size) motion.frame = requestAnimationFrame(draw);
-    else {
-      root.removeAttribute("data-sliding");
-      moving.delete(root);
+    motion.slides.set(id, active);
+    let x = 0;
+    let y = 0;
+    for (const move of active) {
+      let left = remaining.get(move.timing);
+      if (left === undefined) {
+        const { at, duration, ease } = move.timing;
+        left = 1 - ease(Math.min(1, (now - at) / duration));
+        remaining.set(move.timing, left);
+      }
+      x += move.x * left;
+      y += move.y * left;
     }
-  };
-  draw(at);
-  slideBodies(slides);
+    positions.set(id, { x, y });
+  }
+  for (const [element, held] of motion.elements) {
+    const move = positions.get(held.id);
+    if (!move || !element.isConnected) {
+      element.style.translate = held.translate;
+      motion.elements.delete(element);
+      continue;
+    }
+    // A held trim scales its underlying transform. Match additive transform's order.
+    const scale = Number(element.style.getPropertyValue("--k")) || 1;
+    element.style.translate = `${move.x * scale}px ${move.y}px`;
+  }
+  if (motion.slides.size)
+    motion.frame = requestAnimationFrame((now) =>
+      drawMotion(root, motion, now),
+    );
+  else {
+    root.removeAttribute("data-sliding");
+    moving.delete(root);
+  }
 }
 
 /**
@@ -148,11 +163,16 @@ export function useClipMotion(
   clips: readonly Clip[],
   rows: readonly Row[],
   view: () => ViewState | undefined,
-  slideBodies: (slides: Slide[]) => void,
+  slideBodies: (slides: Slide[], at: number) => void,
   held: RefObject<ReadonlyMap<string, Offset> | null>,
   initialTiming: ReturnType<typeof readSlideTiming>,
 ) {
   const previous = useRef<ReadonlyMap<string, Clip>>(new Map());
+  useLayoutEffect(() => {
+    const root = lanes.current;
+    const motion = root && moving.get(root);
+    if (root && motion) mountMotion(root, motion);
+  });
   useLayoutEffect(() => {
     const root = lanes.current;
     if (!root) return;

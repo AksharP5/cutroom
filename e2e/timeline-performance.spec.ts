@@ -8,6 +8,11 @@ import {
   timelineWorkload,
 } from "../scripts/timeline-performance";
 import { filmstripSettle, watchFilmstrip } from "./filmstrip-performance";
+import {
+  readTimeline,
+  timelinePick,
+  waitForTimelineBodies,
+} from "./timeline-picks";
 
 for (const count of [400, 500] as const)
   test(
@@ -21,22 +26,18 @@ for (const count of [400, 500] as const)
       await page.emulateMedia({ reducedMotion: "no-preference" });
       await watchFilmstrip(page);
       const project = await timelineWorkload(request, count, { graded: true });
+      const { clips } = await readTimeline(request, project.id);
+      expect(clips).toHaveLength(count);
+      const clip = clips.find(({ id }) => id === "talk-3");
+      if (!clip) throw new Error("Missing talk-3 in the timeline workload.");
+      const hasClip = async () =>
+        (await readTimeline(request, project.id)).clips.some(
+          ({ id }) => id === clip.id,
+        );
       await page.goto(`/#project/${project.id}`);
       await expect(page.locator("iframe[data-live]")).toHaveCount(1);
-      await expect(page.locator("[data-clip]")).toHaveCount(count);
-      // Warm the actual canvas, including decoded sprites and waveform chunks.
-      await expect
-        .poll(() =>
-          page.locator(".tl-bodies").evaluate((element) => {
-            const canvas = element as HTMLCanvasElement;
-            return canvas
-              .getContext("2d")!
-              .getImageData(0, 80, canvas.width, 80)
-              .data.some((value, index) => index % 4 === 3 && value > 0);
-          }),
-        )
-        .toBe(true);
-      const filmstrip = await filmstripSettle(page);
+      await waitForTimelineBodies(page);
+      const filmstrip = await filmstripSettle(page, clips);
       console.log(JSON.stringify({ count, filmstrip }));
       const renderer = await page.evaluate(() => {
         const gl = document.createElement("canvas").getContext("webgl");
@@ -78,16 +79,20 @@ for (const count of [400, 500] as const)
         expect(wheel.inputs).toBe(16);
         results.push(wheel);
         await fit();
-        await page.locator('[data-clip="talk-3"]').click({ force: true });
+        const { x, y } = await timelinePick(page, clip);
+        await page.mouse.click(x, y);
+        await expect(
+          page.locator('[data-clip-outline="talk-3"]'),
+        ).toBeVisible();
         await page.waitForTimeout(300);
         results.push(await timelineFrames(page, "ripple"));
-        await expect(page.locator('[data-clip="talk-3"]')).toHaveCount(0);
+        await expect.poll(hasClip).toBe(false);
         results.push(await timelineFrames(page, "undo"));
-        await expect(page.locator('[data-clip="talk-3"]')).toHaveCount(1);
+        await expect.poll(hasClip).toBe(true);
         results.push(await timelineFrames(page, "redo"));
-        await expect(page.locator('[data-clip="talk-3"]')).toHaveCount(0);
+        await expect.poll(hasClip).toBe(false);
         await timelineFrames(page, "undo");
-        await expect(page.locator('[data-clip="talk-3"]')).toHaveCount(1);
+        await expect.poll(hasClip).toBe(true);
         await fit();
         for (let step = 0; step < 12; step++)
           await page.keyboard.press("Control+=");

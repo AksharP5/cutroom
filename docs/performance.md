@@ -582,6 +582,21 @@ Paired runs on November 22, 2026, headless Chromium on the GPU (`CUTROOM_E2E_GPU
 | Zoomed, shot 4   |        113 ms |           99 ms |       82 ms |         66 ms |
 | Zoomed, shot 400 |         97 ms |           96 ms |       61 ms |         62 ms |
 
+#### Dense clips at Fit
+
+At Fit, linked picture and sound in a joined run can be less than two body pixels wide after the one-pixel cut seam. The filmstrip canvas draws the plain bodies and rails for those clips. Selected clips and clips with their own controls or states still have positioned elements. This saves layout on the early ripple that moves most of the timeline. The same timeline positions drive the canvas, pointer hits, and the moving selection outline.
+
+On November 28, 2026, three alternating pairs of production builds ran on the same desktop in muted Chromium 155.0.8059.84 with GPU playback on at 1720 × 1050. The 1,000-clip scale fixture runs for 15 minutes at 60 fps. Each session clicked a clip in Fit, pressed Delete, then undid it. It ran three times near shot 8 and twice near shot 400. The table measures from the trusted key event to the first captured screen frame showing the expected numbered picture. The control was `94cb3b88`.
+
+| Edit         | Samples per build | Control p80 | Dense Fit p80 |
+| ------------ | ----------------: | ----------: | ------------: |
+| Early Delete |                 9 |    188.0 ms |      108.6 ms |
+| Early Undo   |                 9 |    297.2 ms |       88.4 ms |
+| Late Delete  |                 6 |     85.7 ms |       66.1 ms |
+| Late Undo    |                 6 |    100.8 ms |       53.3 ms |
+
+Every trial showed the expected picture and restored the source bytes on Undo. The first Delete in each fresh browser took 168.0–188.0 ms on the control and 108.5–139.5 ms with dense Fit. These are results for the numbered fixture on one desktop. In two matched 1,000-clip wheel sweeps, the first step out of Fit mounted the usual boxes and gave a longest frame gap of 49.9–50.0 ms, up from 16.8–33.3 ms. Both builds had a 16.7 ms median frame gap. The 500-clip work probe kept its baseline wheel counts. Run `bun run build && bunx playwright test e2e/timeline-fit.spec.ts` for filmstrip, selection, motion, and zoom coverage. Run `bun run test:perf` for the existing work and frame-time budgets.
+
 ## Work counts
 
 Frame-time budgets measure what users feel, but on shared CI runners they need repeated runs and still fail when a runner is slow (see Zoom and ripple edits). `e2e/timeline-work-performance.spec.ts` gates the same hot gestures on how much work they cause instead, which depends on the code and not on the runner. The idea comes from Powermove's structural timeline tests; no code was taken.

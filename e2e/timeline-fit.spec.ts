@@ -1,4 +1,10 @@
+import { keymap } from "../src/client/keymap";
 import { test, expect } from "./fixtures";
+import {
+  readTimeline,
+  timelinePick,
+  waitForTimelineBodies,
+} from "./timeline-picks";
 import {
   timelineFrames,
   timelineWorkload,
@@ -16,63 +22,193 @@ test(
     const name = (id: string) =>
       timeline.locator(`[data-clip-label="${id}"] .tl-name`);
     const run = timeline.locator("[data-run]");
-    await expect(timeline.locator("[data-clip]")).toHaveCount(1000);
+    await waitForTimelineBodies(page);
+    const model = await readTimeline(request, project.id);
+    expect(model.clips).toHaveLength(1000);
+    const shot = (id: string) => model.clips.find((clip) => clip.id === id)!;
+    const point = (id: string) => timelinePick(page, shot(id));
+    const outline = (id: string) =>
+      timeline.locator(`[data-clip-outline="${id}"]`);
+    await expect(clip("talk-4")).toHaveCount(0);
+    await expect(clip("title-0")).toHaveCount(1);
     await expect(run).toHaveCount(1);
     await expect(run).toHaveText("talk.mp4 490 clips");
     await expect(name("talk-4")).toHaveCount(0);
 
+    // The canvas fallback preserves the native clip description without a positioned box.
+    const accessibility = await page.context().newCDPSession(page);
+    const { root } = await accessibility.send("DOM.getDocument");
+    const { nodeId } = await accessibility.send("DOM.querySelector", {
+      nodeId: root.nodeId,
+      selector: '.tl-bodies [data-clip-description="talk-4"]',
+    });
+    const { nodes } = await accessibility.send(
+      "Accessibility.getPartialAXTree",
+      { nodeId },
+    );
+    expect(nodes[0]).toMatchObject({
+      ignored: false,
+      description: { value: "talk-4" },
+    });
+    await accessibility.detach();
+
+    const pixel = (x: number, y: number) =>
+      timeline.locator(".tl-bodies").evaluate(
+        (canvas, at) => {
+          if (!(canvas instanceof HTMLCanvasElement))
+            throw new Error("Missing timeline canvas");
+          const box = canvas.getBoundingClientRect();
+          const ctx = canvas.getContext("2d")!;
+          return [
+            ...ctx.getImageData(
+              Math.round((at.x - box.left) * devicePixelRatio),
+              Math.round((at.y - box.top) * devicePixelRatio),
+              1,
+              1,
+            ).data,
+          ];
+        },
+        { x, y },
+      );
+
     // A cut's picture and waveform continue across the pixel between their hit boxes.
+    const image = await point("talk-5");
+    const wave = await point("voice-5");
     await expect
-      .poll(() =>
-        timeline.locator(".tl-bodies").evaluate((element) => {
-          if (!(element instanceof HTMLCanvasElement)) return false;
-          const ctx = element.getContext("2d");
-          const canvas = element.getBoundingClientRect();
-          const pixel = (clipId: string, height: (box: DOMRect) => number) => {
-            const next = document
-              .querySelector(`[data-clip="${clipId}"]`)
-              ?.getBoundingClientRect();
-            if (!next || !ctx) return;
-            const x =
-              Math.round((next.left - canvas.left) * devicePixelRatio) - 1;
-            const y = Math.round(
-              (next.top - canvas.top + height(next)) * devicePixelRatio,
-            );
-            return ctx.getImageData(x, y, 1, 1).data;
-          };
-          const image = pixel("talk-5", () => 18);
-          const wave = pixel("voice-5", (box) => box.height / 2);
-          // The test picture's colour bars and the green peaks are brighter than the flat bodies.
-          return (
-            !!image &&
-            Math.max(image[0]!, image[1]!, image[2]!) > 70 &&
-            !!wave &&
-            wave[1]! > 100
-          );
-        }),
+      .poll(async () =>
+        Math.max(...(await pixel(image.left - 1, image.top + 18)).slice(0, 3)),
       )
-      .toBe(true);
+      .toBeGreaterThan(70);
+    await expect
+      .poll(async () => (await pixel(wave.left - 1, wave.y))[1]!)
+      .toBeGreaterThan(100);
 
     const pick = async (id: string) => {
-      const box = await clip(id).boundingBox();
-      if (!box) throw new Error(`Missing clip box for ${id}`);
-      const x = Math.round(box.x + box.width / 2);
-      await page.mouse.click(x, box.y + box.height / 2);
-      await expect(timeline.locator(`[data-clip-outline="${id}"]`)).toHaveCount(
-        1,
-      );
+      const { x, y } = await point(id);
+      await page.mouse.click(x, y);
+      await expect(outline(id)).toHaveCount(1);
     };
     await pick("talk-4");
-    await expect(timeline.locator('[data-clip-outline="voice-4"]')).toHaveCount(
-      1,
-    );
-
+    await expect(outline("voice-4")).toHaveCount(1);
     await page.getByRole("region", { name: "Viewer", exact: true }).click();
     const wheel = await timelineFrames(page, "wheel");
     expect(wheel.inputs).toBe(16);
     const maxGap = Math.max(...wheel.frames);
     console.log(JSON.stringify({ clips: 1000, wheelMax: maxGap }));
     expect(maxGap).toBeLessThan(250);
+
+    // Return to Fit for the input and drawing checks, away from the timed wheel run.
+    await timeline
+      .getByRole("slider", { name: "Zoom", exact: true })
+      .dblclick();
+    await waitForTimelineBodies(page);
+    await page.keyboard.press("Escape");
+
+    const railPoint = await point("talk-4");
+    const rail = await pixel(railPoint.x, railPoint.top + 1);
+    expect(rail[3]).toBe(255);
+    const lock = timeline.getByRole("button", { name: "Lock A1", exact: true });
+    await lock.click();
+    await expect(lock).toHaveAttribute("aria-pressed", "true");
+    await expect(clip("voice-4")).toHaveCount(1);
+    await expect
+      .poll(() => pixel(railPoint.x, railPoint.top + 1))
+      .toEqual(rail);
+    await lock.click();
+    await expect(lock).toHaveAttribute("aria-pressed", "false");
+
+    const pickAt = await point("talk-4");
+    const menu = page.getByRole("menu", { name: "Clip", exact: true });
+    await page.mouse.click(pickAt.x, pickAt.y, { button: "right" });
+    await expect(outline("talk-4")).toHaveCount(1);
+    await expect(outline("voice-4")).toHaveCount(1);
+    await expect(menu).toBeVisible();
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Shift+F10");
+    await expect(
+      menu.getByRole("menuitem", { name: keymap.editCut.label, exact: true }),
+    ).toBeFocused();
+    await page.keyboard.press("Escape");
+
+    // The box's leading pixel remains pickable even when its CSS left is fractional.
+    await page.keyboard.press("Escape");
+    const edge = await point("talk-7");
+    await page.mouse.click(Math.floor(edge.left), edge.y, { button: "right" });
+    await expect(menu).toBeVisible();
+    await expect(outline("talk-7")).toHaveCount(1);
+    await page.keyboard.press("Escape");
+
+    // A real gap in the upper lane keeps the menu on the empty timeline.
+    const destination = await point("title-0");
+    await page.mouse.click(destination.end + 12, destination.y, {
+      button: "right",
+    });
+    await expect(menu).toBeVisible();
+    await expect(outline("talk-7")).toHaveCount(0);
+    await page.keyboard.press("Escape");
+
+    await page.keyboard.press("Escape");
+    await page.mouse.move(pickAt.x, pickAt.y);
+    await page.mouse.down();
+    await page.mouse.move(pickAt.x + 18, destination.y, { steps: 6 });
+    await expect(clip("talk-4")).toHaveAttribute("data-held", "");
+    await page.keyboard.press("Escape");
+    await page.mouse.up();
+    await expect(clip("talk-4")).not.toHaveAttribute("data-held", "");
+    expect((await readTimeline(request, project.id)).clips).toEqual(
+      model.clips,
+    );
+    await pick("talk-4");
+    await expect(outline("voice-4")).toHaveCount(1);
+
+    // A large ripple slides canvas-owned followers. Picking a follower mounts a DOM box
+    // and outline at the drawn position, where the next press can still pick it.
+    const lanes = timeline.locator(".tl-lanes");
+    await lanes.evaluate((lane) => {
+      (lane as HTMLElement).style.setProperty("--duration-edit", "5000ms");
+    });
+    await pick("talk-4");
+    const rangeEnd = await point("talk-12");
+    await page.keyboard.down("Shift");
+    await page.mouse.click(rangeEnd.x, rangeEnd.y);
+    await page.keyboard.up("Shift");
+    await expect(outline("talk-12")).toHaveCount(1);
+    const follower = await point("talk-25");
+    await expect(clip("talk-25")).toHaveCount(0);
+    await page.keyboard.press("Delete");
+    await expect(lanes).toHaveAttribute("data-sliding", "");
+    await page.mouse.click(follower.x, follower.y);
+    await expect(outline("talk-25")).toHaveCount(1);
+    const moving = await lanes.evaluate((lane) => {
+      const body = lane
+        .querySelector('[data-clip="talk-25"]')!
+        .getBoundingClientRect();
+      const outline = lane
+        .querySelector('[data-clip-outline="talk-25"]')!
+        .getBoundingClientRect();
+      return {
+        left: body.left,
+        outlined: outline.left,
+        x: body.left + body.width / 2,
+        y: body.top + body.height / 2,
+      };
+    });
+    await page.mouse.click(moving.x, moving.y);
+    await expect(outline("talk-25")).toHaveCount(1);
+    const settledLeft = follower.left - (rangeEnd.end - pickAt.left);
+    expect(moving.left).toBeGreaterThan(settledLeft + 4);
+    expect(Math.abs(moving.outlined - moving.left)).toBeLessThan(1);
+    await expect(lanes).not.toHaveAttribute("data-sliding", "", {
+      timeout: 7000,
+    });
+    await lanes.evaluate((lane) => {
+      (lane as HTMLElement).style.removeProperty("--duration-edit");
+    });
+    await page.keyboard.press("Control+z");
+    await expect
+      .poll(async () => (await readTimeline(request, project.id)).clips)
+      .toEqual(model.clips);
+    await expect(lanes).not.toHaveAttribute("data-sliding", "");
 
     // Move the view through the exact name threshold, with the first cuts in view.
     const grid = timeline.locator(".tl-grid");

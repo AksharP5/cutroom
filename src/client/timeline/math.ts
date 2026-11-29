@@ -326,6 +326,14 @@ export function clipNameZoom(stops: readonly number[], ppf: number): number {
 export const clipNamed = (duration: number, ppf: number) =>
   ppf >= NAME_MIN_WIDTH / duration;
 
+/** Position of a clip's CSS box before device-pixel snapping or the viewport's zoom animation. */
+export function clipBox(clip: Pick<Clip, "start" | "duration">, ppf: number) {
+  return {
+    left: clip.start * ppf,
+    width: Math.max(1, clip.duration * ppf - 1),
+  };
+}
+
 export interface ClipRun {
   first: Clip;
   clips: readonly Clip[];
@@ -381,6 +389,22 @@ export function clipRuns(clips: readonly Clip[], ppf: number): ClipRun[] {
   }
   close();
   return runs;
+}
+
+/** Runs whose picture or waveform joins across their individual clip boxes. */
+export function joinsClipBodies(
+  run: ClipRun,
+  ppf: number,
+  kind: Track["kind"],
+  offline: ReadonlySet<string>,
+) {
+  const { first } = run;
+  return (
+    (run.end - run.start) * ppf < RUN_MAX_WIDTH * run.clips.length &&
+    !offline.has(first.id) &&
+    ((kind === "video" && (first.kind === "video" || first.kind === "image")) ||
+      first.hasAudio)
+  );
 }
 
 export interface TrackClips {
