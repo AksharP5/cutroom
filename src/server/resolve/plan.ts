@@ -739,7 +739,10 @@ function isPicture(
   );
 }
 
-function isSound(clip: Clip, media: ClipMedia | undefined): media is FileMedia {
+export function isSound(
+  clip: Clip,
+  media: ClipMedia | undefined,
+): media is FileMedia {
   return (
     isAudioKind(clip.kind) &&
     !clip.versionSilent &&
