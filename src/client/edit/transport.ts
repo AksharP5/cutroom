@@ -96,7 +96,7 @@ export type Playable = Pick<Timeline, "fps" | "duration" | "range">;
  * anything that follows the frame (playhead, timecode) subscribes with `use.subscribe` and writes
  * to the DOM directly.
  */
-export function createTransport() {
+export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
   const use = create(() => ({
     state: stopped as TransportState,
     frame: 0,
@@ -183,7 +183,7 @@ export function createTransport() {
       // engine's exclusive end, so the runtime stopping by itself there is the end.
       if (!runtime.playing() && frame >= end - 1) frame = end;
       // While the runtime catches up to its projected time, keep the last frame on screen.
-      frame = Math.max(previousFrame, frame);
+      if (holdForwardOnClockCorrection) frame = Math.max(previousFrame, frame);
     }
     const loops = get().loop || get().span !== null;
     // Loop repeats Play Around, as in Resolve; otherwise one pass returns the playhead.
@@ -354,5 +354,7 @@ export function createTransport() {
 export type Transport = ReturnType<typeof createTransport>;
 
 /** The timeline's playhead. */
-export const transport = createTransport();
+export const transport = createTransport({
+  holdForwardOnClockCorrection: true,
+});
 export const useTransport = transport.use;

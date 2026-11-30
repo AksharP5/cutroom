@@ -234,6 +234,45 @@ test("the jog counts only keys that are down: a menu's Play then K just stops", 
   expect(events.slice(2)).toEqual([stop, step(1)]);
 });
 
+test("the source playhead follows a corrected clock after an extrapolated frame", () => {
+  const globals = globalThis as Record<string, unknown>;
+  const saved = [globals.requestAnimationFrame, globals.cancelAnimationFrame];
+  let next: FrameRequestCallback | undefined;
+  globals.requestAnimationFrame = (callback: FrameRequestCallback) => {
+    next = callback;
+    return 1;
+  };
+  globals.cancelAnimationFrame = () => {};
+  const source = createTransport();
+  let seconds = 0;
+  try {
+    source.setTimeline({
+      fps: { num: 60, den: 1 },
+      duration: 300,
+      range: { in: null, out: null },
+    });
+    source.attach({
+      play() {},
+      pause() {},
+      seek: (at) => {
+        seconds = at;
+      },
+      time: () => seconds,
+      clock: () => null,
+      playing: () => true,
+      setMuted() {},
+    });
+    source.dispatch(forward);
+    for (const frame of [180, 3, 62]) {
+      seconds = frame / 60;
+      next?.(performance.now());
+      expect(source.use.getState().frame).toBe(frame);
+    }
+  } finally {
+    [globals.requestAnimationFrame, globals.cancelAnimationFrame] = saved;
+  }
+});
+
 test("forward playback holds its frame through a clock correction and wraps at the loop end", () => {
   const globals = globalThis as Record<string, unknown>;
   const saved = [globals.requestAnimationFrame, globals.cancelAnimationFrame];
@@ -247,7 +286,7 @@ test("forward playback holds its frame through a clock correction and wraps at t
   let seconds = 0;
   let playing = true;
   const seeks: number[] = [];
-  const transport = createTransport();
+  const transport = createTransport({ holdForwardOnClockCorrection: true });
   const tickAt = (frame: number) => {
     seconds = frame / 60;
     next?.(performance.now());
