@@ -3483,6 +3483,8 @@ function installPreviewBridge(
     const cancel = handoff ? cancelVideoFrame : video.cancelVideoFrameCallback;
     let after = performance.now();
     let source = hold.source;
+    let clipFrame = 0;
+    const clip = handoff ? win.__hf?.clipWindow?.(video) : null;
     const advance = () => {
       after = performance.now();
     };
@@ -3494,6 +3496,25 @@ function installPreviewBridge(
       video.addEventListener("seeking", advance);
       video.addEventListener("emptied", emptied);
     }
+    const finish = () => {
+      removeHold(video);
+      if (holds.size === 0) {
+        const version = pictureVersion;
+        void paint().then(() => {
+          if (version === pictureVersion && win.__player?.isPlaying())
+            frameStatus(null);
+        });
+      }
+    };
+    // An ended source can still supply the clip's tail, but will never present
+    // another frame. Retire its hold on the composition clock at the out-point.
+    const checkOutPoint = () => {
+      const player = win.__player;
+      if (player?.isPlaying() && clip && player.getTime() >= clip.end) finish();
+      else clipFrame = requestAnimationFrame(checkOutPoint);
+    };
+    if (clip && Number.isFinite(clip.end))
+      clipFrame = requestAnimationFrame(checkOutPoint);
     const presented: VideoFrameRequestCallback = (_now, frame) => {
       if (retired || holds.get(video) !== hold) return;
       if (!video.isConnected) {
@@ -3521,18 +3542,12 @@ function installPreviewBridge(
         cancelRelease(video);
         return;
       }
-      removeHold(video);
-      if (holds.size === 0) {
-        const version = pictureVersion;
-        void paint().then(() => {
-          if (version === pictureVersion && win.__player?.isPlaying())
-            frameStatus(null);
-        });
-      }
+      finish();
     };
     let callback = request.call(video, presented);
     hold.cancelPlayback = () => {
       cancel.call(video, callback);
+      cancelAnimationFrame(clipFrame);
       if (handoff) {
         video.removeEventListener("seeking", advance);
         video.removeEventListener("emptied", emptied);
