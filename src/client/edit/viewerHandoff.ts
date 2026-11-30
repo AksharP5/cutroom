@@ -25,6 +25,11 @@ export type Handoff = (
     }
   | { kind: "loading"; confirmed: Picture | null; candidate: Candidate }
   | {
+      kind: "waiting-for-range";
+      confirmed: Picture;
+      pending: { gen: number; lead: number };
+    }
+  | {
       kind: "promoting";
       confirmed: Picture | null;
       candidate: Candidate & Picture;
@@ -56,6 +61,7 @@ type Event =
   | { type: "loaded"; gen: number; deadline: number }
   | { type: "unloaded"; gen: number; deadline: number }
   | { type: "prepared"; picture: Picture }
+  | { type: "wait-for-range"; gen: number; lead: number }
   | { type: "painted"; gen: number }
   | {
       type: "failed";
@@ -173,6 +179,14 @@ function advance(
   const gen = event.type === "prepared" ? event.picture.gen : event.gen;
   if (gen !== state.candidate.gen) return state;
   switch (event.type) {
+    case "wait-for-range":
+      return state.kind === "loading" && state.confirmed
+        ? {
+            kind: "waiting-for-range",
+            confirmed: state.confirmed,
+            pending: { gen, lead: event.lead },
+          }
+        : state;
     case "prepared":
       if (state.kind !== "loading") return state;
       if (event.picture.startedForPlay)

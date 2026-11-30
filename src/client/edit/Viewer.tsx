@@ -712,10 +712,15 @@ export function Viewer({
     });
 
   useEffect(() => {
-    if (handoff.kind !== "failed") return;
-    reportEditorError("viewer", handoff.reason);
+    if (handoff.kind !== "failed" && handoff.kind !== "waiting-for-range")
+      return;
+    if (handoff.kind === "failed") reportEditorError("viewer", handoff.reason);
+    const retryGen =
+      handoff.kind === "waiting-for-range"
+        ? handoff.pending.gen
+        : handoff.retryOnStop;
     const requested = loadingRevision.current;
-    if (!requested || requested.gen !== handoff.retryOnStop) {
+    if (!requested || requested.gen !== retryGen) {
       transition({ type: "reported" });
       return;
     }
@@ -724,14 +729,21 @@ export function Viewer({
     const retry = ({
       state,
       held,
+      fps,
     }: ReturnType<typeof useTransport.getState>) => {
-      if (state.kind !== "stopped" || held) return;
       if (
+        held ||
         shownHandoff.current !== handoff ||
         requested.gen !== latest.current ||
         requested.revision !== shownRevision.current
       )
         return;
+      if (state.kind !== "stopped") {
+        if (handoff.kind !== "waiting-for-range" || state.kind !== "playing")
+          return;
+        const { first, end } = transport.playBounds();
+        if (frameTime(end - first - 1, fps) <= handoff.pending.lead) return;
+      }
       reload(requested.revision);
     };
     const unsubscribe = useTransport.subscribe(retry);
@@ -991,11 +1003,11 @@ export function Viewer({
           }
           const { fps, state, loop, span } = useTransport.getState();
           const { first, end } = transport.playBounds();
-          // Leave short ranges on the old preview until there is room to
-          // start a candidate without showing a frame outside the range.
-          if (frameTime(end - first, fps) <= startupLead) {
-            await nextFrame();
-            continue;
+          // Even the last frame is too close to the start for a running swap.
+          // Keep the revision pending without spending attempts on this range.
+          if (frameTime(end - first - 1, fps) <= startupLead) {
+            transition({ type: "wait-for-range", gen, lead: startupLead });
+            return;
           }
           const samePass = () => {
             const now = useTransport.getState();
@@ -1068,15 +1080,16 @@ export function Viewer({
                 await preview.startForHandoff(signal);
                 signal.throwIfAborted();
                 const beforeRangeEnd = () =>
+                  preview.player.playing() &&
                   preview.player.time() < frameTime(end, fps);
                 if (!samePass() || !beforeRangeEnd()) break;
-                // The native frame has reached the prepared time. If the outgoing
-                // player passed it during startup, try again with more lead.
+                // Both clocks run while the replacement confirms its first real
+                // frame. Compare to its running time, not the earlier paused seek.
                 const missedBy = () =>
                   Math.max(
                     outgoing.player.time(),
                     frameTime(useTransport.getState().frame, fps),
-                  ) - time;
+                  ) - preview.player.time();
                 if (missedBy() <= 0) {
                   silencing = true;
                   await outgoing.silenceForHandoff(signal);
@@ -1248,6 +1261,7 @@ export function Viewer({
         {((copies && copies.ready < copies.total) ||
           footagePending ||
           handoff.kind === "retrying" ||
+          handoff.kind === "waiting-for-range" ||
           candidate?.attempt) && (
           <div className="edit-preparing" role="status">
             {copies && copies.ready < copies.total
@@ -1256,7 +1270,9 @@ export function Viewer({
                 : `Preparing footage ${Math.floor(copies.progress * 100)}%`
               : footagePending
                 ? "Preparing footage"
-                : "Preparing preview"}
+                : handoff.kind === "waiting-for-range"
+                  ? "Preview updates when you stop or extend playback"
+                  : "Preparing preview"}
           </div>
         )}
         <div ref={editLabels} className="edit-edge-labels" hidden>
