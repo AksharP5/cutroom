@@ -105,6 +105,8 @@ export type MatteManifest = z.infer<typeof MatteManifestSchema>;
 
 /** What the `matte` project event and `GET .../mattes` carry: the project's jobs and mattes. */
 export const MatteStatusSchema = z.object({
+  /** Server observation order, shared by HTTP and events. Older servers omit it. */
+  observation: z.number().int().nonnegative().optional(),
   model: MatteModelStateSchema,
   jobs: z.array(MatteJobSchema),
   /** Current revisions for sources with a manifest entry or a job, even when their matte is stale. */

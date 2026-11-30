@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { readFile, stat, truncate, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import type { APIRequestContext, Page } from "@playwright/test";
+import type { APIRequestContext, Page, Request } from "@playwright/test";
 import { ExportJobSchema } from "../src/shared/export";
 import { MatteStatusSchema } from "../src/shared/matte";
 import { ProjectSchema } from "../src/shared/project";
@@ -329,9 +329,10 @@ test("removes a replacement take's background in the viewer and the MP4, and kee
 for (const holdMask of [false, true]) {
   test(
     holdMask
-      ? "a new take draws while the superseded mask response is held"
+      ? "a replacement cutout survives stale mask and sync responses"
       : "Remove shows the replacement picture while its matte is still running",
     async ({ page, request }, testInfo) => {
+      if (holdMask) test.setTimeout(90_000);
       const project = await projectWithSubject(request, { replacement: true });
       const source = join(project.path, "subject.mp4");
       const date = new Date("2026-01-05T00:00:00Z");
@@ -369,9 +370,32 @@ for (const holdMask of [false, true]) {
       const held = Promise.withResolvers<void>();
       const release = Promise.withResolvers<void>();
       const finished = Promise.withResolvers<void>();
+      const syncHeld = Promise.withResolvers<Request>();
+      const releaseSync = Promise.withResolvers<void>();
+      const syncPath = endpoint + "/sync";
       let aborted = false;
       let holding = false;
       if (holdMask) {
+        await page.route(
+          (url) => url.pathname === syncPath,
+          async (route) => {
+            const response = await route.fetch();
+            try {
+              const snapshot = MatteStatusSchema.parse(await response.json());
+              if (
+                snapshot.mattes.some(
+                  (matte) => matte.revision === original!.revision,
+                )
+              ) {
+                syncHeld.resolve(route.request());
+                await releaseSync.promise;
+              }
+              await route.fulfill({ response });
+            } finally {
+              await response.dispose();
+            }
+          },
+        );
         page.on("requestfailed", (request) => {
           if (originalMask(new URL(request.url())))
             aborted ||= request.failure()?.errorText === "net::ERR_ABORTED";
@@ -400,7 +424,7 @@ for (const holdMask of [false, true]) {
         await remove.click();
         await expect(remove).toBeChecked();
 
-        if (holdMask) await held.promise;
+        if (holdMask) await Promise.all([held.promise, syncHeld.promise]);
         else
           await expect
             .poll(async () => near((await viewerPixels(page))[1]!, lower))
@@ -471,8 +495,32 @@ for (const holdMask of [false, true]) {
           await expect(canvas).toHaveAttribute("data-frame", String(at + 7));
           await expect.poll(cutout).toBe(true);
           await screenshot("replacement-after-release");
+
+          const staleRequest = await syncHeld.promise;
+          const delivered = page.waitForEvent(
+            "requestfinished",
+            (request) => request === staleRequest,
+          );
+          releaseSync.resolve();
+          await delivered;
+          await expect(canvas).toHaveAttribute("data-frame", String(at + 7));
+          expect(await cutout()).toBe(true);
+          await seekFrame(page, at + 8);
+          await expect(canvas).toHaveAttribute("data-frame", String(at + 8));
+          await expect.poll(cutout, { timeout: 5_000 }).toBe(true);
+          await screenshot("replacement-after-stale-sync");
+          console.log("Replacement after stale sync and seek", {
+            frame: await canvas.getAttribute("data-frame"),
+            pixels: await viewerPixels(page),
+          });
+
+          await page.reload();
+          await waitForPreview(page, { timing: true });
+          await seekFrame(page, at + 8);
+          await expect.poll(cutout).toBe(true);
         }
       } finally {
+        releaseSync.resolve();
         release.resolve();
       }
     },

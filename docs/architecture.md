@@ -226,7 +226,7 @@ The weights and runtime are HyperFrames': `background-removal/models/u2net_human
 - `GET /api/cutroom/projects/:id/mattes` returns the model state and the project's jobs (`MatteStatusSchema` in `src/shared/matte.ts`).
 - `POST /api/cutroom/projects/:id/mattes` with `{src, from, to, retry?}` queues the missing frames between two source media times.
 - `DELETE /api/cutroom/projects/:id/mattes/:job` stops a job.
-- The project event stream sends the same status as a `matte` event, coalesced to at most four a second.
+- The project event stream sends the same status as a `matte` event, coalesced to at most four a second. HTTP and events share the server’s observation order, assigned before reading matte files. The editor applies only newer snapshots and reads status again when the stream reconnects.
 
 A clip with its background removed carries `data-cutroom-matte="shrink:1;soften:1"` (`setClip.background`). The open editor asks `POST /api/cutroom/projects/:id/mattes/sync` after each timeline change that leaves such a clip, and the server queues what each one plays plus a one-second handle on each side (`matteNeeds`). `clipMatte` in `src/shared/matte.ts` turns the jobs and mattes into each clip's state: ready, waiting, running with its progress, needs-model, failed, or no subject. The Inspector, the timeline's progress bars, the status bar, the viewer and export all read it.
 

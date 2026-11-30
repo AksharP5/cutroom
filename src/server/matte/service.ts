@@ -200,6 +200,7 @@ export function createMatteService(options: MatteServiceOptions = {}) {
   const listeners = new Map<string, Set<(status: MatteStatus) => void>>();
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
   const writes = new Map<string, Promise<unknown>>();
+  let lastObservation = 0;
   let model: MatteModelState | null = null;
   let download: AbortController | null = null;
   let running: Job | null = null;
@@ -230,6 +231,13 @@ export function createMatteService(options: MatteServiceOptions = {}) {
   };
 
   const status = async (project: MatteProject): Promise<MatteStatus> => {
+    // Order snapshots where progress is captured, before disk reads can reorder them.
+    // Use epoch microseconds so a normal server restart also advances the order.
+    const observation = Math.max(
+      lastObservation + 1,
+      Math.floor((performance.timeOrigin + performance.now()) * 1000),
+    );
+    lastObservation = observation;
     // Capture progress before reading the manifest: a finished job must have its entry.
     const mine = jobs
       .filter((job) => job.project.id === project.id)
@@ -270,6 +278,7 @@ export function createMatteService(options: MatteServiceOptions = {}) {
       ),
     );
     return {
+      observation,
       model: await modelState(),
       revisions: Object.fromEntries(revisions),
       jobs: mine.flatMap(({ revision, job }) => {
