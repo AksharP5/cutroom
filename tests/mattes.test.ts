@@ -6,7 +6,9 @@ import {
   symlink,
   mkdtemp,
   readFile,
+  rename,
   rm,
+  truncate,
   utimes,
   writeFile,
 } from "node:fs/promises";
@@ -14,6 +16,7 @@ import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { frameGrid } from "../src/server/media/frames";
 import { createMatteService } from "../src/server/matte/service";
 import type { MatteRequest, MatteService } from "../src/server/matte/service";
 import { mattedVideos, prepareMatteExport } from "../src/server/matte/export";
@@ -53,14 +56,19 @@ async function setup({ weights = true } = {}) {
   return { root, project, model, modelFile: stubWeights };
 }
 
-/** 30 fps H.264 whose even frames are red and odd frames black, with keyframes every 12. */
-async function alternating(path: string, colour = "if(mod(N\\,2)\\,0\\,255)") {
+/** H.264 whose even frames are red and odd frames black, with keyframes every 12. */
+async function alternating(
+  path: string,
+  colour = "if(mod(N\\,2)\\,0\\,255)",
+  rate = 30,
+  duration = 3,
+) {
   const child = Bun.spawn(
     [
       ...["ffmpeg", "-v", "error", "-y", "-f", "lavfi"],
       ...[
         "-i",
-        `color=black:s=64x64:r=30:d=3,format=rgb24,geq=r='${colour}':g=0:b=0`,
+        `color=black:s=64x64:r=${rate}:d=${duration},format=rgb24,geq=r='${colour}':g=0:b=0`,
       ],
       ...["-c:v", "libx264", "-pix_fmt", "yuv420p", "-g", "12", path],
     ],
@@ -231,7 +239,10 @@ test.skipIf(!tools)(
   async () => {
     const { project, model, modelFile } = await setup();
     const source = join(project.path, "empty.mp4");
+    const date = new Date("2026-01-05T00:00:00Z");
     await alternating(source, "0");
+    await truncate(source, 2 ** 20);
+    await utimes(source, date, date);
     const service = createMatteService({ model, segmenter, modelFile });
     cleanup.push(() => service.close());
     expect(
@@ -256,7 +267,10 @@ test.skipIf(!tools)(
     ).toMatchObject([{ status: "no-subject" }]);
 
     await alternating(source);
-    await utimes(source, new Date(), new Date(Date.now() + 5000));
+    await truncate(source, 2 ** 20);
+    await utimes(source, date, date);
+    expect((await service.status(project)).mattes).toEqual([]);
+    expect((await service.status(project)).jobs).toEqual([]);
     const remade = await requestSettled(service, project, {
       src: "empty.mp4",
       from: 0,
@@ -265,11 +279,107 @@ test.skipIf(!tools)(
     expect(remade.jobs).toMatchObject([
       { first: 0, frames: 30, status: "done" },
     ]);
+    const means = await matteFrames(join(project.path, remade.mattes[0]!.file));
+    expect(means).toHaveLength(30);
+    expect(means.every((mean, i) => (i % 2 ? mean < 10 : mean > 245))).toBe(
+      true,
+    );
     // The stale entry is gone; only the new source's matte is listed.
     expect((await manifest(project)).mattes).toMatchObject([{ subject: true }]);
   },
 );
 
+test.skipIf(!tools)(
+  "a legacy no-subject entry is remade even when the source has not changed",
+  async () => {
+    const { project, model, modelFile } = await setup();
+    const source = join(project.path, "subject.mp4");
+    await alternating(source, "255");
+    const { size, mtimeMs } = await Bun.file(source).stat();
+    await mkdir(join(project.path, "mattes"));
+    await writeFile(
+      join(project.path, "mattes/mattes.json"),
+      JSON.stringify({
+        version: 1,
+        mattes: [
+          {
+            src: "subject.mp4",
+            file: "",
+            size,
+            mtimeMs,
+            first: 0,
+            frames: 30,
+            start: 0,
+            rate: 30,
+            count: 90,
+            variable: false,
+            model: "u2net_human_seg",
+            subject: false,
+          },
+        ],
+      }),
+    );
+    const service = createMatteService({ model, segmenter, modelFile });
+    cleanup.push(() => service.close());
+    const parsed = await manifest(project);
+    expect(parsed.mattes).toHaveLength(1);
+    expect((await service.status(project)).mattes).toEqual([]);
+    const remade = await requestSettled(service, project, {
+      src: "subject.mp4",
+      from: 0,
+      to: 1,
+    });
+    expect(remade.mattes).toMatchObject([
+      { subject: true, revision: expect.any(String) },
+    ]);
+  },
+);
+
+test.skipIf(!tools)(
+  "replacing footage during segmentation discards the partial mask and probes the new frame grid",
+  async () => {
+    const { project, model, modelFile } = await setup();
+    const source = join(project.path, "talk.mp4");
+    const take = join(project.path, "second.mp4");
+    const date = new Date("2026-01-05T00:00:00Z");
+    await alternating(source, "255");
+    await alternating(take, undefined, 24, 1);
+    for (const path of [source, take]) {
+      await truncate(path, 2 ** 20);
+      await utimes(path, date, date);
+    }
+    process.env.STUB_SEGMENTER_DELAY_MS = "250";
+    cleanup.push(async () => delete process.env.STUB_SEGMENTER_DELAY_MS);
+    const service = createMatteService({ model, segmenter, modelFile });
+    cleanup.push(() => service.close());
+    const started = settled(
+      service,
+      project,
+      (status) => (status.jobs[0]?.done ?? 0) >= 3,
+    );
+    const request = { src: "talk.mp4", from: 0, to: 1 };
+    await service.request(project, request);
+    expect((await started).jobs[0]).toMatchObject({
+      status: "running",
+      rate: 30,
+    });
+    delete process.env.STUB_SEGMENTER_DELAY_MS;
+    await rename(take, source);
+    expect(await frameGrid(source)).toMatchObject({ rate: 24 });
+    const remade = await requestSettled(service, project, request);
+    expect(remade.jobs).toMatchObject([
+      { status: "done", rate: 24, done: 24, count: 24 },
+    ]);
+    expect(remade.mattes).toMatchObject([
+      { file: "mattes/talk 00-00-00 to 00-00-01.mp4", frames: 24 },
+    ]);
+    const means = await matteFrames(join(project.path, remade.mattes[0]!.file));
+    expect(means.map((mean) => mean > 128)).toEqual(
+      Array.from({ length: 24 }, (_, i) => i % 2 === 0),
+    );
+    expect(await readdir(join(project.path, "mattes"))).toHaveLength(2);
+  },
+);
 test.skipIf(!tools)(
   "jobs wait for the model until it is downloaded, and a short, oversized or altered download is never used",
   async () => {

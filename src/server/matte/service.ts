@@ -34,11 +34,7 @@ import { frameGrid } from "../media/frames.ts";
 import { localMediaInputOptions } from "../media/input.ts";
 import { z } from "zod";
 import { projectPath, resolveProjectPath } from "../projects/path.ts";
-import {
-  MATTE_MANIFEST,
-  matchesMatteSource,
-  readMatteManifest,
-} from "./manifest.ts";
+import { MATTE_MANIFEST, matteSource, readMatteManifest } from "./manifest.ts";
 import { MatteEventSchema } from "./protocol.ts";
 import type { MatteTask } from "./protocol.ts";
 import {
@@ -74,11 +70,9 @@ export interface MatteServiceOptions {
 }
 
 /** A source's frame grid: frame k at `start + k / rate`. */
-interface SourceFrames {
+interface SourceFrames extends ReturnType<typeof matteSource> {
   absolute: string;
   path: string;
-  size: number;
-  mtimeMs: number;
   still: boolean;
   start: number;
   rate: number;
@@ -188,7 +182,7 @@ async function probeVideo(absolute: string) {
 /**
  * Makes background mattes, one job at a time across every project, in the order asked. A matte
  * is the model's 8-bit mask of a source frame range, kept as an H.264 MP4 in the project's
- * `mattes` folder and listed in `mattes/mattes.json` with the source's size and modification time,
+ * `mattes` folder and listed in `mattes/mattes.json` with the source revision,
  * so replacing the source makes it stale. Jobs never touch the composition.
  */
 export function createMatteService(options: MatteServiceOptions = {}) {
@@ -230,46 +224,62 @@ export function createMatteService(options: MatteServiceOptions = {}) {
         };
   };
 
-  /** Mattes whose source is unchanged since they were made, so the viewer and export can use them. */
-  const freshMattes = async (project: MatteProject) => {
-    const { mattes } = await readManifest(project);
-    const sources = new Map(
-      await Promise.all(
-        [...new Set(mattes.map(({ src }) => src))].map(
-          async (src) =>
-            [
-              src,
-              await stat(join(project.path, src)).catch(() => null),
-            ] as const,
-        ),
-      ),
-    );
-    return mattes.filter((entry) => {
-      const info = sources.get(entry.src);
-      return !!info && matchesMatteSource(entry, info);
-    });
+  const currentRevision = async (project: MatteProject, src: string) => {
+    const absolute = await projectPath(project, src);
+    return matteSource(src, await stat(absolute, { bigint: true })).revision;
   };
 
-  const status = async (project: MatteProject): Promise<MatteStatus> => ({
-    model: await modelState(),
-    jobs: jobs
+  const status = async (project: MatteProject): Promise<MatteStatus> => {
+    // Capture progress before reading the manifest: a finished job must have its entry.
+    const mine = jobs
       .filter((job) => job.project.id === project.id)
       .map(
         ({
           project: _p,
-          source: _s,
+          source,
           composition: _c,
           startedAt,
           endedAt,
-          stop: _s2,
+          stop: _stop,
           ...job
         }) => ({
-          ...job,
-          elapsed: startedAt ? ((endedAt ?? Date.now()) - startedAt) / 1000 : 0,
+          revision: source.revision,
+          job: {
+            ...job,
+            elapsed: startedAt
+              ? ((endedAt ?? Date.now()) - startedAt) / 1000
+              : 0,
+          },
         }),
+      );
+    const { mattes } = await readManifest(project);
+    const paths = new Set([
+      ...mattes.map(({ src }) => src),
+      ...mine.map(({ job }) => job.src),
+    ]);
+    const revisions = new Map(
+      await Promise.all(
+        Array.from(
+          paths,
+          async (src) =>
+            [
+              src,
+              await currentRevision(project, src).catch(() => null),
+            ] as const,
+        ),
       ),
-    mattes: await freshMattes(project),
-  });
+    );
+    return {
+      model: await modelState(),
+      jobs: mine.flatMap(({ revision, job }) => {
+        const current = revisions.get(job.src);
+        return current === null || current === revision ? [job] : [];
+      }),
+      mattes: mattes.filter(
+        (entry) => entry.revision === revisions.get(entry.src),
+      ),
+    };
+  };
 
   const projects = new Map<string, MatteProject>();
   const flush = async (projectId: string) => {
@@ -318,13 +328,15 @@ export function createMatteService(options: MatteServiceOptions = {}) {
     if (kind !== "video" && kind !== "image")
       throw new HttpError(400, "Only video and image clips have a background.");
     const { absolute, path } = await resolveProjectPath(project, src);
-    const info = await stat(absolute);
+    const fingerprint = matteSource(
+      path,
+      await stat(absolute, { bigint: true }),
+    );
     if (kind === "image")
       return {
         absolute,
         path,
-        size: info.size,
-        mtimeMs: info.mtimeMs,
+        ...fingerprint,
         still: true,
         start: 0,
         rate: 1,
@@ -332,7 +344,7 @@ export function createMatteService(options: MatteServiceOptions = {}) {
         variable: false,
         count: 1,
       };
-    const version = `${path}:${info.size}:${info.mtimeMs}`;
+    const version = fingerprint.revision;
     let probed = probes.get(version);
     if (!probed) {
       probed = probeVideo(absolute);
@@ -343,8 +355,7 @@ export function createMatteService(options: MatteServiceOptions = {}) {
     return {
       absolute,
       path,
-      size: info.size,
-      mtimeMs: info.mtimeMs,
+      ...fingerprint,
       ...(await probed),
     };
   };
@@ -352,12 +363,12 @@ export function createMatteService(options: MatteServiceOptions = {}) {
   /** Probe results by source version, so edits never re-run ffprobe on an unchanged file. */
   const probes = new Map<string, ReturnType<typeof probeVideo>>();
 
-  /** Mattes made from this version of the source. */ /** Mattes made from this version of the source. */
+  /** Mattes made from this version of the source. */
   const fresh = (manifest: MatteManifest, source: SourceFrames) =>
     manifest.mattes.filter(
       (entry) =>
         entry.src === source.path &&
-        matchesMatteSource(entry, source) &&
+        entry.revision === source.revision &&
         entry.rate === source.rate &&
         entry.start === source.start,
     );
@@ -381,12 +392,13 @@ export function createMatteService(options: MatteServiceOptions = {}) {
   };
 
   const pump = async () => {
-    if (running || closed) return;
-    const next = jobs.find(
-      (job) => job.status === "waiting" || job.status === "needs-model",
-    );
-    if (!next) return;
+    const waiting = (job: Job) =>
+      job.status === "waiting" || job.status === "needs-model";
+    if (running || closed || !jobs.some(waiting)) return;
     const state = await modelState();
+    if (running || closed) return;
+    const next = jobs.find(waiting);
+    if (!next) return;
     if (state.status !== "ready") {
       for (const job of jobs)
         if (job.status === "waiting") {
@@ -395,7 +407,6 @@ export function createMatteService(options: MatteServiceOptions = {}) {
         }
       return;
     }
-    if (running) return;
     running = next;
     // Any failure, such as the project folder disappearing, ends as this job's error.
     void run(next)
@@ -412,6 +423,11 @@ export function createMatteService(options: MatteServiceOptions = {}) {
     const ffmpeg = findFfBinary("ffmpeg", { configuredMustExist: true });
     if (!ffmpeg) return fail(job, "FFmpeg is not installed.");
     const { source, project } = job;
+    if (source.revision !== (await currentRevision(project, source.path))) {
+      job.status = "stopped";
+      changed(project.id);
+      return;
+    }
     const from = source.start + job.first / source.rate;
     const to = source.start + (job.first + job.frames) / source.rate;
     const name = basename(source.path, extname(source.path));
@@ -421,6 +437,10 @@ export function createMatteService(options: MatteServiceOptions = {}) {
     // be a link; the finished matte is renamed to a free name.
     const output = join(folder, `.${randomUUID()}.part.mp4`);
     await (await open(output, "wx")).close();
+    if (closed || !jobs.includes(job)) {
+      await rm(output, { force: true });
+      return;
+    }
     const task: MatteTask = {
       ffmpeg,
       source: source.absolute,
@@ -489,6 +509,15 @@ export function createMatteService(options: MatteServiceOptions = {}) {
     clearTimeout(killer);
     job.endedAt = Date.now();
     job.stop = undefined;
+    if (
+      source.revision !==
+      (await currentRevision(project, source.path).catch(() => null))
+    ) {
+      await rm(output, { force: true });
+      job.status = "stopped";
+      changed(project.id);
+      return;
+    }
     if (outcome?.type === "done") {
       let file = "";
       if (outcome.done > 0 && outcome.subject) {
@@ -560,7 +589,7 @@ export function createMatteService(options: MatteServiceOptions = {}) {
     await updateManifest(project, (manifest) => {
       // Mattes of an older version of the source are stale.
       const stale = (entry: MatteEntry) =>
-        entry.src === source.path && !matchesMatteSource(entry, source);
+        entry.src === source.path && entry.revision !== source.revision;
       dropped.push(
         ...manifest.mattes
           .filter(stale)
@@ -573,6 +602,7 @@ export function createMatteService(options: MatteServiceOptions = {}) {
           {
             file: subject ? file : "",
             src: source.path,
+            revision: source.revision,
             size: source.size,
             mtimeMs: source.mtimeMs,
             first,
@@ -617,16 +647,13 @@ export function createMatteService(options: MatteServiceOptions = {}) {
           );
       const mine = (job: Job) =>
         job.project.id === project.id && job.src === source.path;
-      const current = (job: Job) =>
-        job.source.size === source.size &&
-        job.source.mtimeMs === source.mtimeMs;
+      const current = (job: Job) => job.source.revision === source.revision;
       // Results for an older version of the file, and failures being retried, are forgotten.
       for (const job of jobs.filter(mine))
-        if (
-          (!current(job) && job !== running) ||
-          (request.retry && job.status === "failed")
-        )
+        if (!current(job) || (request.retry && job.status === "failed")) {
+          job.stop?.();
           jobs.splice(jobs.indexOf(job), 1);
+        }
       const busy = jobs.filter(
         (job) =>
           mine(job) &&

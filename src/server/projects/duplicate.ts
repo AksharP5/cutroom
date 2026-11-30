@@ -24,11 +24,7 @@ import { pipeline } from "node:stream/promises";
 import { Hono } from "hono";
 import type { Context } from "hono";
 import { z } from "zod";
-import {
-  hasCode,
-  pinnedDirectory,
-  sourceIdentity,
-} from "../../local/mediaImport";
+import { hasCode, pinnedDirectory } from "../../local/mediaImport";
 import { HttpError } from "../../shared/errors";
 import { createJobMachine } from "../../shared/jobs";
 import { MEDIA_TRASH } from "../../shared/media";
@@ -36,7 +32,7 @@ import type { DuplicateJob, Project } from "../../shared/project";
 import { AGENT_HEADER, REVIEW_STATE_PATH } from "../../shared/review";
 import {
   MATTE_MANIFEST,
-  matchesMatteSource,
+  matteSource,
   readMatteManifest,
 } from "../matte/manifest";
 import {
@@ -226,18 +222,13 @@ async function rebaseMatteManifest(stage: string, entries: Entry[]) {
       entry.kind === "file" ? [[entry.path, entry] as const] : [],
     ),
   );
-  const times = new Map<string, number>();
+  const fingerprints = new Map<string, ReturnType<typeof matteSource>>();
   const mattes = [];
   for (const matte of list.mattes) {
     const source = files.get(matte.src);
     if (
       !source ||
-      !matchesMatteSource(matte, {
-        size: Number(source.info.size),
-        mtimeMs:
-          Number(source.info.mtimeNs / 1_000_000n) +
-          Number(source.info.mtimeNs % 1_000_000n) / 1_000_000,
-      }) ||
+      matte.revision !== matteSource(source.path, source.info).revision ||
       (matte.file && !files.has(matte.file))
     ) {
       // Left as it was: it stays stale for the copy's newer file, and the
@@ -245,12 +236,15 @@ async function rebaseMatteManifest(stage: string, entries: Entry[]) {
       mattes.push(matte);
       continue;
     }
-    let mtimeMs = times.get(matte.src);
-    if (mtimeMs === undefined) {
-      mtimeMs = (await lstat(join(stage, source.path))).mtimeMs;
-      times.set(matte.src, mtimeMs);
+    let fingerprint = fingerprints.get(matte.src);
+    if (!fingerprint) {
+      fingerprint = matteSource(
+        matte.src,
+        await lstat(join(stage, source.path), { bigint: true }),
+      );
+      fingerprints.set(matte.src, fingerprint);
     }
-    mattes.push({ ...matte, mtimeMs });
+    mattes.push({ ...matte, ...fingerprint });
   }
   const path = join(stage, MATTE_MANIFEST);
   const partial = `${path}.${randomUUID()}.part`;
@@ -407,7 +401,8 @@ async function openSource(root: string, entry: FileEntry) {
     if (
       !info.isFile() ||
       (!UNPINNED.has(entry.path) &&
-        sourceIdentity(info) !== sourceIdentity(entry.info))
+        mediaFingerprint(entry.path, info) !==
+          mediaFingerprint(entry.path, entry.info))
     )
       throw changed(entry);
   };

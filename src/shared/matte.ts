@@ -77,9 +77,11 @@ export const MatteEntrySchema = z.object({
     .regex(/^(mattes\/[^/\\]+\.mp4)?$/)
     .refine((file) => !file.includes(".."), "A matte stays in mattes/."),
   src: z.string(),
-  /** The source's size and modification time when the matte was made; any change makes it stale. */
+  /** The source's size and modification time when the matte was made. */
   size: z.number().int().nonnegative(),
   mtimeMs: z.number(),
+  /** Older manifests have no revision and their entries are remade on demand. */
+  revision: z.string().optional(),
   first: frame,
   frames: z.number().int().positive(),
   /** Source media time of frame 0 and frames per second: frame k is at `start + k / rate`. */

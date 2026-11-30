@@ -1,9 +1,10 @@
 import { execFile } from "node:child_process";
-import { writeFile } from "node:fs/promises";
+import { readFile, stat, truncate, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import type { APIRequestContext, Page } from "@playwright/test";
 import { ExportJobSchema } from "../src/shared/export";
+import { MatteStatusSchema } from "../src/shared/matte";
 import { ProjectSchema } from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import { test, expect } from "./fixtures";
@@ -144,7 +145,9 @@ async function exportedPixels(
   });
   expect(result.ok(), await result.text()).toBe(true);
   const { jobId } = await result.json();
-  await request.get("/api/render/" + jobId + "/progress");
+  await request.get("/api/render/" + jobId + "/progress", {
+    timeout: test.info().timeout,
+  });
   const job = ExportJobSchema.parse(
     await (await request.get("/api/render/" + jobId)).json(),
   );
@@ -168,11 +171,37 @@ async function exportedPixels(
 const near = (pixel: number[], colour: readonly number[], within = 8) =>
   pixel.every((value, channel) => Math.abs(value - colour[channel]!) <= within);
 
-test("removes a clip's background in the viewer and the MP4, and keeps it again", async ({
+test("removes a replacement take's background in the viewer and the MP4, and keeps it again", async ({
   page,
   request,
 }) => {
   const project = await projectWithSubject(request);
+  const path = join(project.path, "subject.mp4");
+  const take = await readFile(path);
+  const date = new Date("2026-01-05T00:00:00Z");
+  // The lower clip has no bright red pixels. Cache its empty mask at the subject's path.
+  await writeFile(path, await readFile(join(project.path, "lower.mp4")));
+  await truncate(path, 2 ** 20);
+  await utimes(path, date, date);
+  const { size, mtimeMs } = await stat(path);
+  const endpoint = `/api/cutroom/projects/${project.id}/mattes`;
+  const status = async () =>
+    MatteStatusSchema.parse(await (await request.get(endpoint)).json());
+  expect(
+    (
+      await request.post(endpoint, {
+        data: { src: "subject.mp4", from: 0, to: 4 },
+      })
+    ).ok(),
+  ).toBe(true);
+  await expect
+    .poll(async () => (await status()).mattes, { timeout: 30_000 })
+    .toMatchObject([{ frames: 120, subject: false }]);
+  await writeFile(path, take);
+  await truncate(path, 2 ** 20);
+  await utimes(path, date, date);
+  expect(await stat(path)).toMatchObject({ size, mtimeMs });
+  expect((await status()).mattes).toEqual([]);
   await page.goto("/#project/" + project.id);
   await waitForPreview(page, { timing: true });
   await seekFrame(page, at);
@@ -181,6 +210,9 @@ test("removes a clip's background in the viewer and the MP4, and keeps it again"
     .toBe(true);
   // The subject's own background covers V1.
   expect(near((await viewerPixels(page))[1]!, lower, 30)).toBe(false);
+  await page
+    .locator(".edit-picture")
+    .screenshot({ path: test.info().outputPath("before-remove.png") });
 
   await page.locator('.tl-clip[data-clip="subject"]').click();
   const background = page.getByRole("radiogroup", { name: "Background" });
@@ -210,6 +242,12 @@ test("removes a clip's background in the viewer and the MP4, and keeps it again"
   expect(near(viewer[0]!, subject)).toBe(true);
   expect(near(viewer[2]!, lower)).toBe(true);
 
+  expect((await status()).mattes).toMatchObject([
+    { frames: 120, subject: true },
+  ]);
+  await page
+    .locator(".edit-picture")
+    .screenshot({ path: test.info().outputPath("replacement.png") });
   const exported = await exportedPixels(request, project);
   const errors = viewer.flatMap((pixel, i) =>
     pixel.map((value, channel) => Math.abs(value - exported[i]![channel]!)),

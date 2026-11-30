@@ -17,7 +17,6 @@ import {
   rm,
   stat,
   symlink,
-  truncate,
   utimes,
   writeFile,
 } from "node:fs/promises";
@@ -26,6 +25,7 @@ import { basename, dirname, join } from "node:path";
 import { z } from "zod";
 import { createApp } from "../src/server/app";
 import { browserExecutable } from "../src/server/hyperframes/render";
+import { matteSource } from "../src/server/matte/manifest";
 import { copyName } from "../src/server/projects/duplicate";
 import { onCopyQueue } from "../src/server/projects/mediaImport";
 import { MatteStatusSchema } from "../src/shared/matte";
@@ -328,12 +328,11 @@ describe.each(disks)("on $base", ({ base, clones }) => {
       await writeFile(join(original.path, file), mask);
       const time = 1_700_000_000.123456;
       await utimes(path, time, time);
-      const { size, mtimeMs } = await stat(path);
+      const fingerprint = matteSource(src, await stat(path, { bigint: true }));
       const matte = {
         src,
         file,
-        size,
-        mtimeMs,
+        ...fingerprint,
         start: 0,
         rate: 30,
         count: 30,
@@ -345,7 +344,11 @@ describe.each(disks)("on $base", ({ base, clones }) => {
       const manifest = "mattes/mattes.json";
       const text = JSON.stringify({
         version: 1,
-        mattes: [matte, { ...matte, first: 15, mtimeMs: mtimeMs - 1000 }],
+        mattes: [
+          matte,
+          { ...matte, first: 15, revision: "earlier" },
+          { ...matte, revision: undefined },
+        ],
       });
       await writeFile(join(original.path, manifest), text);
       const ready = async (project: Project) =>
@@ -356,7 +359,13 @@ describe.each(disks)("on $base", ({ base, clones }) => {
 
       const copy = await copyOf(await duplicate(original));
       expect(await ready(copy)).toMatchObject([
-        { ...matte, mtimeMs: (await stat(join(copy.path, src))).mtimeMs },
+        {
+          ...matte,
+          ...matteSource(
+            src,
+            await stat(join(copy.path, src), { bigint: true }),
+          ),
+        },
       ]);
       expect(await readFile(join(copy.path, file))).toEqual(mask);
       expect(await readFile(join(original.path, manifest), "utf8")).toBe(text);
@@ -512,16 +521,21 @@ describe.each(disks)("on $base", ({ base, clones }) => {
     ).toBe(403);
   });
 
-  test("a large file that changes before it is copied fails the duplicate and leaves nothing behind", async () => {
+  test("a same-size, same-mtime rewrite before copying fails the duplicate and leaves nothing behind", async () => {
     const original = await runtime.projects.create({ name: "Changing" });
     await addStarterClips(original);
     const big = join(original.path, "assets/take.mov");
-    await writeFile(big, new Uint8Array(2 * 1024 * 1024));
+    const bytes = new Uint8Array(2 * 1024 * 1024);
+    const time = new Date("2026-01-05T00:00:00Z");
+    await writeFile(big, bytes);
+    await utimes(big, time, time);
     // Hold the copy queue so the change lands between the snapshot and the copy.
     const gate = Promise.withResolvers<void>();
     const held = onCopyQueue(() => gate.promise);
     const job = await begin(original);
-    await truncate(big, 1024 * 1024);
+    bytes[0] = 1;
+    await writeFile(big, bytes);
+    await utimes(big, time, time);
     gate.resolve();
     await held;
     const failed = await settle(job);

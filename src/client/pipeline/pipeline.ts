@@ -291,10 +291,8 @@ export function attachPipeline(
   });
   const source = sources.get;
   /** One decoder per matte file; mattes are small, so one lane serves playback and seeks. */
-  const mattes = sourceCache(async (file) =>
-    (
-      await openSource(mediaUrl(projectId, file), closing.signal)
-    ).createDecoder(),
+  const mattes = sourceCache(async (url) =>
+    (await openSource(url, closing.signal)).createDecoder(),
   );
   /**
    * The matte frame for a picture whose background is removed, once its whole range is made; the
@@ -326,7 +324,8 @@ export function attachPipeline(
     if (!entry) return null;
     if (!entry.subject) return Promise.resolve(null);
     const index = matteFrameAt(entry, layer.time) - entry.first;
-    return mattes.get(entry.file).then((decoder) => {
+    const url = mediaAssetUrl(projectId, "source", entry.file, entry.revision);
+    return mattes.get(url).then((decoder) => {
       const at = decoder.indexAt(
         decoder.firstTime + (index + 0.25) / entry.rate,
       );
