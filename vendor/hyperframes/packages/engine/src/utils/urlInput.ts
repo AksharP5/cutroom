@@ -1,3 +1,6 @@
+// Modified by Cutroom to restrict reads of staged inline audio to local media containers.
+import { INLINE_AUDIO_SUFFIX } from "./inlineAudio.js";
+import { isAbsolute } from "node:path";
 import { existsSync } from "node:fs";
 import { redactUrlQueryStrings } from "@hyperframes/core";
 
@@ -19,6 +22,14 @@ export function urlInputArgs(
     caBundles = CA_BUNDLES,
   }: { tool?: "ffmpeg" | "ffprobe"; caBundles?: readonly string[] } = {},
 ): string[] {
+  if (input.endsWith(INLINE_AUDIO_SUFFIX) && isAbsolute(input)) {
+    return [
+      "-protocol_whitelist",
+      "file",
+      "-format_whitelist",
+      "wav,mp3,ogg,mov,flac,aac,matroska,webm",
+    ];
+  }
   if (!/^https:\/\//i.test(input)) return [];
   const caFile = caBundles.find((path) => existsSync(path));
   if (!caFile) {

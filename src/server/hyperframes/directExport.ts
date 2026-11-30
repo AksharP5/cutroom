@@ -55,6 +55,7 @@ export type AudioStage = (input: {
 }) => Promise<{
   audioOutputPath: string;
   hasAudio: boolean;
+  audioError?: string;
   audioLoweredDb?: number;
   deliverySourcePath?: string;
 }>;
@@ -901,6 +902,9 @@ export async function exportDirect(
     throw new ExportStageError("encode", videoResult.reason);
   if (audioResult.status === "rejected")
     throw new ExportStageError("process_audio", audioResult.reason);
+
+  if (audioResult.value.audioError && !audioResult.value.hasAudio)
+    throw new ExportStageError("process_audio", audioResult.value.audioError);
 
   input.progress({
     progress: 96,

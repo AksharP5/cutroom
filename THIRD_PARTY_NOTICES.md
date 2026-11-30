@@ -8,6 +8,8 @@ Cutroom vendors six packages from [HyperFrames v0.9.26](https://github.com/heyge
 
 Cutroom trims the source workspace to its build dependencies and applies the changes listed in [patches](patches) to the compiled packages. See the [source and update notes](docs/hyperframes.md) for the affected source manifests and the build procedure.
 
+Cutroom modified the vendored HyperFrames audio mixer and FFmpeg input options to stage embedded audio in the mix's scratch directory. This covers both direct and browser-rendered exports. The related [upstream change](https://github.com/heygen-com/hyperframes/commit/c7b6c71f9c2bd1fffd8e514a079e19e0dc77fb23) stages sources during browser probing.
+
 Cutroom does not ship the `@hyperframes/studio` editor. Capture and rendering adapters build on the public Studio server and CLI implementations.
 
 Cutroom does not include code or assets extracted from the proprietary HyperFrames desktop application. HyperFrames and HeyGen names describe dependency provenance, not affiliation or endorsement.

@@ -1,3 +1,4 @@
+// Modified by Cutroom to read embedded audio from mix-owned scratch files.
 // fallow-ignore-file complexity code-duplication
 import { isSelfOrAncestorHidden, memberGroupKey, isMemberGroupHidden } from "./mediaHidden.js";
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, rmSync, writeFileSync } from "fs";
@@ -12,6 +13,7 @@ import {
   type AudioMetadata,
 } from "../utils/ffprobe.js";
 import { isNotMediaPayload } from "../utils/notMediaPayload.js";
+import { inlineAudioStager } from "../utils/inlineAudio.js";
 import { urlInputArgs } from "../utils/urlInput.js";
 import { clampAudioGain, clipGain } from "@hyperframes/core/audio-gain";
 import { clampFadesToDuration, readElementFades } from "@hyperframes/core/audio-fade";
@@ -1447,6 +1449,8 @@ export async function processCompositionAudio(
 
   if (!existsSync(workDir)) mkdirSync(workDir, { recursive: true });
 
+  const stageInline = inlineAudioStager(workDir);
+
   // Every element's work races under Promise.all, which rejects on the first
   // failure without waiting for its siblings. A fatal FX error therefore has to
   // be able to abort the in-flight ffmpeg runs before the finally-block removes
@@ -1485,7 +1489,23 @@ export async function processCompositionAudio(
           let srcPath = element.src;
           let readInPlace = false;
           let audioSidecarUrl: string | undefined;
-          if (!isHttpUrl(srcPath)) {
+          if (/^\s*data:/i.test(srcPath)) {
+            try {
+              srcPath = stageInline(srcPath);
+            } catch (error) {
+              failures.push({
+                stage: "source",
+                reason: "invalid_media",
+                owner: "user",
+                retryable: false,
+                elementId: element.id,
+                detail: boundedDetail(
+                  `Could not stage embedded audio for ${element.id}: ${error instanceof Error ? error.message : "invalid data URL"}`,
+                ),
+              });
+              return;
+            }
+          } else if (!isHttpUrl(srcPath)) {
             // Same browser-URL path semantics as videos.
             srcPath = resolveProjectRelativeSrc(element.src, baseDir, compiledDir);
             const remoteUrl = config?.urlByAbsentLocalPath?.get(srcPath);
