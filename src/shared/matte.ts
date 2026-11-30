@@ -107,6 +107,8 @@ export type MatteManifest = z.infer<typeof MatteManifestSchema>;
 export const MatteStatusSchema = z.object({
   model: MatteModelStateSchema,
   jobs: z.array(MatteJobSchema),
+  /** Current revisions for sources with a manifest entry or a job, even when their matte is stale. */
+  revisions: z.record(z.string(), z.string().nullable()),
   /** Every matte whose source is unchanged since it was made. */
   mattes: z.array(MatteEntrySchema),
 });

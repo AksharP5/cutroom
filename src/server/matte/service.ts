@@ -271,6 +271,7 @@ export function createMatteService(options: MatteServiceOptions = {}) {
     );
     return {
       model: await modelState(),
+      revisions: Object.fromEntries(revisions),
       jobs: mine.flatMap(({ revision, job }) => {
         const current = revisions.get(job.src);
         return current === null || current === revision ? [job] : [];

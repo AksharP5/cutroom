@@ -382,7 +382,7 @@ export class SourceDecoder {
     const waiters = this.#waiting.get(index) ?? new Set();
     waiters.add(wake);
     this.#waiting.set(index, waiters);
-    const landed = () => got !== null;
+    const landed = () => got;
     const send = async (until: number) => {
       while (this.#next < until) {
         const sample = samples[this.#next]!;
@@ -417,29 +417,37 @@ export class SourceDecoder {
         this.#next === gopEnd && gopEnd < samples.length ? gopEnd : -1,
       );
     };
-    if (sequential) {
-      // Playback: frame threading holds a few frames, so keep feeding until it lands, on into
-      // the next GOP, which starts with its own keyframe. Only the file's end needs a flush.
-      // A frame the preceding request already sent often arrives without more input.
-      // Feeding more for each of those frames builds a backlog and can force a flush.
-      if (this.#next > target)
-        await Promise.race([arrived, this.#drained(decoder)]);
-      while (!landed() && !this.#frames.has(index) && !this.#error) {
-        // Long past the frame without it: it was dropped, so decode it again from its keyframe.
-        if (this.#next >= samples.length || this.#next > target + PAST) {
-          await flush();
-          break;
+    try {
+      if (sequential) {
+        // Playback: frame threading holds a few frames, so keep feeding until it lands, on into
+        // the next GOP, which starts with its own keyframe. Only the file's end needs a flush.
+        // A frame the preceding request already sent often arrives without more input.
+        // Feeding more for each of those frames builds a backlog and can force a flush.
+        if (this.#next > target)
+          await Promise.race([arrived, this.#drained(decoder)]);
+        while (!landed() && !this.#frames.has(index) && !this.#error) {
+          // Long past the frame without it: it was dropped, so decode it again from its keyframe.
+          if (this.#next >= samples.length || this.#next > target + PAST) {
+            await flush();
+            break;
+          }
+          await send(
+            Math.min(samples.length, Math.max(this.#next, target) + 4),
+          );
+          await Promise.race([arrived, this.#drained(decoder)]);
         }
-        await send(Math.min(samples.length, Math.max(this.#next, target) + 4));
+      } else {
+        // A seek wants this one frame as soon as possible: send up to it and flush it out.
+        await send(target + 1);
         await Promise.race([arrived, this.#drained(decoder)]);
+        if (!landed() && !this.#frames.has(index)) await flush();
       }
-    } else {
-      // A seek wants this one frame as soon as possible: send up to it and flush it out.
-      await send(target + 1);
-      await Promise.race([arrived, this.#drained(decoder)]);
-      if (!landed() && !this.#frames.has(index)) await flush();
+    } catch (error) {
+      landed()?.close();
+      throw error;
+    } finally {
+      waiters.delete(wake);
     }
-    this.#waiting.get(index)?.delete(wake);
     if (got) return got;
     if (this.#error) throw this.#error;
     const frame = this.#touch(index);

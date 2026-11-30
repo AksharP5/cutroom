@@ -38,7 +38,8 @@ export async function stopMatte(projectId: string, job: string) {
     MatteStatusSchema,
     json("DELETE"),
   );
-  useMattes.setState({ status });
+  if (useMattes.getState().projectId === projectId)
+    useMattes.setState({ status });
 }
 
 /** Runs a failed range again. */
@@ -51,7 +52,8 @@ export async function retryMatte(
     MatteStatusSchema,
     json("POST", { ...request, retry: true }),
   );
-  useMattes.setState({ status });
+  if (useMattes.getState().projectId === projectId)
+    useMattes.setState({ status });
 }
 
 export const downloadMatteModel = () =>
@@ -72,7 +74,8 @@ export function watchMattes(projectId: string, signal: AbortSignal) {
     .catch(() => {});
   const stopEvents = subscribeProjectEvents(projectId, "matte", (event) => {
     const status = MatteStatusSchema.safeParse(JSON.parse(event.data));
-    if (status.success) useMattes.setState({ status: status.data });
+    if (status.success && useMattes.getState().projectId === projectId)
+      useMattes.setState({ status: status.data });
   });
   let timer: ReturnType<typeof setTimeout> | undefined;
   const stopTimeline = useTimeline.subscribe((state, previous) => {
@@ -92,7 +95,8 @@ export function watchMattes(projectId: string, signal: AbortSignal) {
     stopEvents();
     stopTimeline();
     clearTimeout(timer);
-    useMattes.setState({ projectId: null, status: null });
+    if (useMattes.getState().projectId === projectId)
+      useMattes.setState({ projectId: null, status: null });
   });
 }
 

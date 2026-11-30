@@ -115,7 +115,12 @@ test("a clip needs what it plays and a second each side, and is ready only once 
   const status = (
     mattes: MatteStatus["mattes"],
     jobs: MatteStatus["jobs"] = [],
-  ): MatteStatus => ({ model: { status: "ready" }, mattes, jobs });
+  ): MatteStatus => ({
+    model: { status: "ready" },
+    mattes,
+    jobs,
+    revisions: {},
+  });
   // The clip plays source frames 60 to 180.
   expect(clipMatte(status([entry(30, 100)]), "shot.mp4", 2, 6).state).toBe(
     "waiting",
@@ -184,6 +189,7 @@ test("a clip playing to its source's last frame is ready once that frame is made
   const status: MatteStatus = {
     model: { status: "ready" },
     jobs: [],
+    revisions: {},
     mattes: [
       {
         file: "mattes/shot.mp4",
