@@ -900,10 +900,16 @@ export function attachPipeline(
       }
       return held;
     };
-    const exact = settle(pictures.map(({ exact }) => exact)).finally(() => {
-      arrived = true;
-    });
     let provisional: Promise<void> | undefined;
+    const exact = settle(pictures.map(({ exact }) => exact))
+      .finally(() => {
+        arrived = true;
+      })
+      .catch(async (error: unknown) => {
+        // Keep the draw loop waiting while a provisional upload owns the compositor's buffers.
+        if (provisional) await provisional;
+        throw error;
+      });
     if (alternate?.decoder || alternate?.changed || (!moving && !playing)) {
       // Paint a scrub-proxy picture if it arrives first. A missing or late proxy can't delay
       // an exact frame, and either path closes the frames it owns.

@@ -724,7 +724,7 @@ export function createCompositor(canvas: HTMLCanvasElement) {
   return {
     /**
      * Draws the layers bottom first over the page colour, or over nothing when it is null, in a
-     * `width` x `height` composition. The frames stay open until it resolves.
+     * `width` x `height` composition. The frames stay open until the draw settles.
      */
     async draw(
       layers: readonly Layer[],
@@ -733,14 +733,18 @@ export function createCompositor(canvas: HTMLCanvasElement) {
       height: number,
       adjustments?: readonly Adjustment[],
     ) {
+      const pictures = layers.map((layer, slot) => copy(layer.frame, slot));
+      const mattes = layers.map((layer, slot) =>
+        layer.matte ? copyMatte(layer.matte.frame, slot) : null,
+      );
       const [copies, planes] = await Promise.all([
-        Promise.all(layers.map((layer, slot) => copy(layer.frame, slot))),
-        Promise.all(
-          layers.map((layer, slot) =>
-            layer.matte ? copyMatte(layer.matte.frame, slot) : null,
-          ),
-        ),
-      ]);
+        Promise.all(pictures),
+        Promise.all(mattes),
+      ]).catch(async (error: unknown) => {
+        // A failed copy cannot release frames or shared buffers held by sibling copies.
+        await Promise.allSettled([...pictures, ...mattes]);
+        throw error;
+      });
       if (!isAvailable()) return;
       // Sized after the copies, since resizing clears the picture still on screen.
       const backing = [size.width, size.height].map((side) =>

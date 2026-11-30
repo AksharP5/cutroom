@@ -526,6 +526,113 @@ test("GPU context loss during a frame upload leaves the native picture visible",
   await expect(stage).toHaveAttribute("data-pipeline", "off");
 });
 
+test("an exact-frame failure lets the proxy finish its upload before the next take draws", async ({
+  page,
+  request,
+}, testInfo) => {
+  const versions = JSON.stringify([
+    { name: "First", src: "first.mp4", sourceIn: 0 },
+    { name: "Alternate", src: "alternate.mp4", sourceIn: 30, sourceFps: 30 },
+  ]);
+  const created = await project(
+    request,
+    { num: 30, den: 1 },
+    () =>
+      `<video id="shot" src="first.mp4" muted data-start="0" data-duration="2" data-track-index="0" data-cutroom-versions='${versions}' data-cutroom-version-index="0" style="${fill}"></video>`,
+  );
+  await numbered(join(created.path, "first.mp4"), "30");
+  await copyFile(
+    join(created.path, "first.mp4"),
+    join(created.path, "alternate.mp4"),
+  );
+  const api = `/api/cutroom/projects/${created.id}/media`;
+  await expect
+    .poll(async () =>
+      (await request.get(`${api}/scrub?path=alternate.mp4`)).status(),
+    )
+    .toBe(200);
+  const failOriginal = Promise.withResolvers<void>();
+  await page.route("**/media/source?path=alternate.mp4", async (route) => {
+    await failOriginal.promise;
+    await route.fulfill({ status: 503, body: "unavailable" });
+  });
+  await page.route("**/media/proxy?path=alternate.mp4", (route) =>
+    route.fulfill({ status: 404, body: "unavailable" }),
+  );
+  await page.goto(`/#project/${created.id}`);
+  const stage = page.locator(".edit-stage");
+  await expect(stage).toHaveAttribute("data-pipeline", "on");
+  await typeFrame(page, 20, 30);
+  const exact = stage.locator('.edit-pipeline[data-standin="false"]');
+  await expect(exact).toHaveAttribute("data-frame", "20");
+  await page.locator(".tl-versions").click();
+  const rows = page.getByRole("menuitemradio");
+  await page.evaluate(() => {
+    const copy = VideoFrame.prototype.copyTo;
+    let held: AllowSharedBufferSource | undefined;
+    const pageState = document.documentElement.dataset;
+    VideoFrame.prototype.copyTo = async function (destination, options) {
+      const buffer = ArrayBuffer.isView(destination)
+        ? destination.buffer
+        : destination;
+      if (buffer === held) pageState.uploadOverlap = "yes";
+      const planes = await copy.call(this, destination, options);
+      if (!pageState.uploadHeld && this.timestamp >= 990000) {
+        held = buffer;
+        pageState.uploadHeld = "yes";
+        await new Promise<void>((done) =>
+          document.addEventListener("release-upload", () => done(), {
+            once: true,
+          }),
+        );
+        held = undefined;
+        VideoFrame.prototype.copyTo = copy;
+      }
+      return planes;
+    };
+  });
+  try {
+    await rows.nth(1).hover();
+    await expect(page.locator("html")).toHaveAttribute(
+      "data-upload-held",
+      "yes",
+    );
+    const failure = page.waitForResponse(
+      (response) =>
+        response.url().includes("/media/proxy?path=alternate.mp4") &&
+        response.status() === 404,
+    );
+    failOriginal.resolve();
+    await failure;
+    await rows.first().hover();
+    await page.keyboard.press("Escape");
+    // Let Chromium present the new hover while the first copy still owns its destination.
+    await page.evaluate(
+      () =>
+        new Promise<void>((done) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => done())),
+        ),
+    );
+  } finally {
+    failOriginal.resolve();
+    await page.evaluate(() =>
+      document.dispatchEvent(new Event("release-upload")),
+    );
+  }
+  expect(
+    await page.locator("html").getAttribute("data-upload-overlap"),
+  ).toBeNull();
+  await expect(stage).toHaveAttribute("data-pipeline", "on");
+  await expect(exact).toHaveAttribute("data-frame", "20");
+  const shot = await settledShot(page);
+  await writeFile(
+    testInfo.outputPath("saved-frame-20.png"),
+    Buffer.from(shot, "base64"),
+  );
+  const [picture] = await compare(page, [shot], [shot]);
+  expect(picture?.numbers[0]).toBe(20);
+});
+
 test("the footage pipeline places, crops, fades and dissolves clips as HyperFrames does, under a title", async ({
   browser,
   request,
