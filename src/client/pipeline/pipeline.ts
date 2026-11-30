@@ -326,13 +326,16 @@ export function attachPipeline(
     for (const lane of lanes) lane.close();
     proxy?.close();
   };
-  const discardFootage = (path: string) => {
-    lifetimes.get(path)?.abort();
-    lifetimes.delete(path);
+  const evictFootage = (path: string) => {
     pictureSources.remove(path);
     media.remove(path);
     scrubs.remove(path);
     void sources.remove(path)?.then(closeSource, () => {});
+  };
+  const discardFootage = (path: string) => {
+    lifetimes.get(path)?.abort();
+    lifetimes.delete(path);
+    evictFootage(path);
   };
 
   /** One decoder per matte file; mattes are small, so one lane serves playback and seeks. */
@@ -413,7 +416,7 @@ export function attachPipeline(
     );
     for (const { src } of audition.clip.versions ?? []) {
       const path = localMediaPath(composition, src);
-      if (path !== null && !used.has(path)) discardFootage(path);
+      if (path !== null && !used.has(path)) evictFootage(path);
     }
     audition = null;
   };
