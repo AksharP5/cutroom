@@ -243,7 +243,11 @@ function clipContent({ sourceRestrictions, ...clip }: Clip) {
 }
 
 /** Compare confirmed projections, never the optimistic preview or the playback clock. */
-export function outsideChanges(before: TimelineView, after: TimelineView) {
+export function outsideChanges(
+  before: TimelineView,
+  after: TimelineView,
+  clipsOnly = false,
+) {
   const known = new Set(before.clipEdits?.map((edit) => edit.id));
   const edits = after.clipEdits?.filter((edit) => !known.has(edit.id)) ?? [];
   const authors = new Map(
@@ -273,6 +277,7 @@ export function outsideChanges(before: TimelineView, after: TimelineView) {
   for (const id of changes.keys())
     if (authors.get(id)?.by === "human") changes.delete(id);
   const settingsChanged =
+    !clipsOnly &&
     authors.get(null)?.by !== "human" &&
     JSON.stringify({ ...before.timeline, clips: [] }) !==
       JSON.stringify({ ...after.timeline, clips: [] });

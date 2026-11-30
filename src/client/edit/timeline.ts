@@ -154,6 +154,7 @@ const HistoryReplaySchema = z.object({
   notesBefore: z.array(ReviewItemSchema).optional(),
   /** The timelines the step changed, by file or by their settings. */
   timelines: z.array(z.string()).optional(),
+  markersOnly: z.literal(true).optional(),
 });
 const UndoTogetherSchema = z.object({
   entryId: z.string(),
@@ -424,18 +425,35 @@ function invalidateHeldEdit(hold: HeldEdit | null) {
   showRefusal();
 }
 
-function noticeOutside(
+async function noticeOutside(
   projectId: string,
   before: TimelineView,
   after: TimelineView,
+  { signal, clipsOnly }: { signal?: AbortSignal; clipsOnly?: boolean } = {},
 ) {
-  const change = outsideChanges(before, after);
+  let change = outsideChanges(before, after, clipsOnly);
+  if (!change.timelineChanged) return;
+  const known = new Set(before.reviewEntries);
+  const entries = after.reviewEntries?.filter((entry) => !known.has(entry));
+  const details = entries?.length
+    ? await api(`${project(projectId)}/review/changes`, TimelineEditsSchema, {
+        ...json("POST", { composition: after.composition, entries }),
+        signal,
+      }).catch(() => null)
+    : null;
+  if (signal?.aborted || !isOpen(projectId, after.composition)) return;
+  if (details?.clipEdits)
+    change = outsideChanges(
+      before,
+      { ...after, clipEdits: details.clipEdits },
+      clipsOnly,
+    );
   if (!change.timelineChanged) return;
   if (!outsideStarted) outsideStarted = Date.now();
   for (const [id, kind] of change.changes) outsideClips.set(id, kind);
   outsideActors.add(change.actor);
   const added = new Map(
-    after.clipEdits
+    details?.clipEdits
       ?.filter(({ by }) => by === "agent")
       .map(({ historyId, agentName }) => [historyId, agentName]),
   );
@@ -857,26 +875,9 @@ async function read(
     const newer = history.entries.slice(head + 1);
     const replayOnly =
       head >= 0 && newer.length && newer.every(({ undoes }) => undoes);
-    if (!replayOnly) {
-      const before = confirmed.view;
-      const known = new Set(before.reviewEntries);
-      const entries = view.reviewEntries?.filter((entry) => !known.has(entry));
-      const details = entries?.length
-        ? await api(
-            `${project(projectId)}/review/changes`,
-            TimelineEditsSchema,
-            {
-              ...json("POST", { composition, entries }),
-              signal,
-            },
-          ).catch(() => null)
-        : null;
-      if (signal?.aborted || !isOpen(projectId, composition)) return view;
-      noticeOutside(projectId, before, {
-        ...view,
-        clipEdits: details?.clipEdits,
-      });
-    }
+    if (!replayOnly)
+      await noticeOutside(projectId, confirmed.view, view, { signal });
+    if (signal?.aborted || !isOpen(projectId, composition)) return view;
   }
   confirmed = { projectId, view };
   settle(projectId, view, history);
@@ -1642,11 +1643,30 @@ export function stepHistory(
         // A timeline renamed back or again stays open under its name now.
         const moved = renamedTimeline(entry.files);
         if (moved) timelineRenamed?.(projectId, moved.from, moved.to);
+        // A marker-only replay can return a newer clip without writing it.
+        if (
+          replay.markersOnly &&
+          view &&
+          history &&
+          standing?.composition === view.composition &&
+          isOpen(projectId, view.composition)
+        )
+          await noticeOutside(projectId, standing, view, { clipsOnly: true });
         if (view && history && isOpen(projectId, view.composition)) {
           answers.set(view.composition, view);
           confirmed = { projectId, view };
-          if (painted && standing)
-            rememberHistoryPicture(entry.id, view, standing);
+          if (painted && standing) {
+            const before = replay.markersOnly
+              ? {
+                  ...view,
+                  timeline: {
+                    ...view.timeline,
+                    markers: standing.timeline.markers,
+                  },
+                }
+              : standing;
+            rememberHistoryPicture(entry.id, view, before);
+          }
           settle(projectId, view, history);
         } else {
           await refreshOpenTimeline(projectId, undefined, false);
