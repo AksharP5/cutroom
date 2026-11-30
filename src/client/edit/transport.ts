@@ -96,7 +96,7 @@ export type Playable = Pick<Timeline, "fps" | "duration" | "range">;
  * anything that follows the frame (playhead, timecode) subscribes with `use.subscribe` and writes
  * to the DOM directly.
  */
-export function createTransport() {
+export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
   const use = create(() => ({
     state: stopped as TransportState,
     frame: 0,
@@ -169,25 +169,22 @@ export function createTransport() {
   }
 
   function advance(now: number) {
-    const { state, fps } = get();
+    const { state, fps, frame: previousFrame } = get();
     const speed = velocity(state);
     if (!speed) return;
     const { first, end } = bounds();
-    // At 1x the runtime plays its media and its clock leads; shuttles step frames on ours.
-    let frame =
-      state.kind === "playing" && player
-        ? frameAt(player.time(now))
-        : origin.frame +
-          Math.trunc((((now - origin.at) / 1000) * speed * fps.num) / fps.den);
-    // At 23.976 and 29.97 the runtime's end time floors to the last frame, one short of the
-    // engine's exclusive end, so the runtime stopping by itself there is the end.
-    if (
-      state.kind === "playing" &&
-      player &&
-      !player.playing() &&
-      frame >= end - 1
-    )
-      frame = end;
+    const runtime = state.kind === "playing" ? player : null;
+    let frame = runtime
+      ? frameAt(runtime.time(now))
+      : origin.frame +
+        Math.trunc((((now - origin.at) / 1000) * speed * fps.num) / fps.den);
+    if (runtime) {
+      // At 23.976 and 29.97 the runtime's end time floors to the last frame, one short of the
+      // engine's exclusive end, so the runtime stopping by itself there is the end.
+      if (!runtime.playing() && frame >= end - 1) frame = end;
+      // While the runtime catches up to its projected time, keep the last frame on screen.
+      if (holdForwardOnClockCorrection) frame = Math.max(previousFrame, frame);
+    }
     const loops = get().loop || get().span !== null;
     // Loop repeats Play Around, as in Resolve; otherwise one pass returns the playhead.
     if (frame >= end && around && !get().loop) return park(clamp(around.back));
@@ -197,7 +194,7 @@ export function createTransport() {
     } else if (frame < first) {
       if (loops) restart(end - 1);
       else return park(first);
-    } else if (frame !== get().frame) {
+    } else if (frame !== previousFrame) {
       set({ frame });
       if (state.kind !== "playing") show(frame);
     }
@@ -357,5 +354,7 @@ export function createTransport() {
 export type Transport = ReturnType<typeof createTransport>;
 
 /** The timeline's playhead. */
-export const transport = createTransport();
+export const transport = createTransport({
+  holdForwardOnClockCorrection: true,
+});
 export const useTransport = transport.use;
