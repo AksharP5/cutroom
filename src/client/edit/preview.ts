@@ -126,8 +126,14 @@ let pictureTarget: {
   audition(version: number, listed: boolean): void;
 } | null = null;
 /** The clips under a point of the shown picture, topmost first, in composition pixels. */
-export const hitPicture = (x: number, y: number) =>
-  pictureTarget?.hit(x, y) ?? Promise.resolve([]);
+export async function hitPicture(x: number, y: number) {
+  const target = pictureTarget;
+  if (!target) return [];
+  const hits = await target.hit(x, y);
+  // During handoff the previous document can still answer after a new one is shown.
+  if (pictureTarget !== target) throw new Error("The picture was replaced.");
+  return hits;
+}
 /** Every clip drawn on the shown picture, with its box in composition pixels. */
 export const shownClips = () => pictureTarget?.boxes() ?? Promise.resolve([]);
 /**

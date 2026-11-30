@@ -311,6 +311,238 @@ test("dragging on the picture moves Position live, commits one undo step, and Es
   await expect(x).toHaveValue("160 px");
 });
 
+/** Hold one genuine hit reply and identify it by the request the preview received. */
+async function holdPictureHit(page: Page) {
+  await page.addInitScript(() => {
+    if (window !== window.top) {
+      window.addEventListener("message", (event) => {
+        const { data } = event;
+        if (
+          event.source === window.parent &&
+          data?.source === "cutroom-viewer" &&
+          data.action === "hit"
+        )
+          window.parent.postMessage({ pickRequested: data.id }, "*");
+      });
+      return;
+    }
+    let armed = false;
+    let id: string | null = null;
+    let held: MessageEvent | null = null;
+    window.addEventListener("hold-pick", () => {
+      id = null;
+      armed = true;
+    });
+    window.addEventListener(
+      "message",
+      (event) => {
+        const live =
+          document.querySelector<HTMLIFrameElement>("iframe[data-live]");
+        if (!armed || event.source !== live?.contentWindow) return;
+        if (!id && typeof event.data?.pickRequested === "string") {
+          id = event.data.pickRequested;
+          document.documentElement.dataset.requestedPick = id ?? "";
+        }
+        if (
+          event.data?.source !== "cutroom-preview" ||
+          event.data.id !== id ||
+          !Array.isArray(event.data.hits)
+        )
+          return;
+        event.stopImmediatePropagation();
+        held = event;
+        document.documentElement.dataset.heldPick = id ?? "";
+      },
+      true,
+    );
+    window.addEventListener("release-pick", () => {
+      armed = false;
+      delete document.documentElement.dataset.heldPick;
+      if (!held) throw new Error("Expected a held hit reply");
+      const { data, source, origin } = held;
+      held = null;
+      window.dispatchEvent(
+        new MessageEvent("message", { data, source, origin }),
+      );
+    });
+  });
+  return async (
+    from: readonly [number, number],
+    to?: readonly [number, number],
+  ) => {
+    await page.mouse.move(...from);
+    // Finish the hover probe before arming so the next hit request belongs to the press.
+    await expect(
+      page.locator('.edit-select-hover[data-outlined="badge"]'),
+    ).toBeVisible();
+    await page.evaluate(() => window.dispatchEvent(new Event("hold-pick")));
+    await page.mouse.down();
+    if (to) await page.mouse.move(...to);
+    const root = page.locator("html");
+    await expect(root).toHaveAttribute("data-held-pick", /.+/);
+    const id = await root.getAttribute("data-requested-pick");
+    if (!id) throw new Error("Expected a hit request for the press");
+    await expect(root).toHaveAttribute("data-held-pick", id);
+    await page.mouse.up();
+    await expect(root).toHaveAttribute("data-held-pick", id);
+
+    return async () => {
+      await expect(root).toHaveAttribute("data-held-pick", id);
+      await page.evaluate(() =>
+        window.dispatchEvent(new Event("release-pick")),
+      );
+    };
+  };
+}
+
+async function pictureTimeline(request: APIRequestContext, projectId: string) {
+  const response = await request.get(
+    `/api/cutroom/projects/${projectId}/timeline`,
+  );
+  expect(response.ok()).toBe(true);
+  const { revision, timeline } = TimelineViewSchema.parse(
+    await response.json(),
+  );
+  const badge = timeline.clips.find(({ id }) => id === "badge");
+  if (!badge) throw new Error("Badge missing from timeline");
+  return { revision, x: badge.x, y: badge.y };
+}
+
+test("a quick drag released before the pick moves the pressed clip once", async ({
+  page,
+  request,
+}) => {
+  const hold = await holdPictureHit(page);
+  const { at, selected, project, commands, drawn } = await open(page, request);
+  const saved = () => pictureTimeline(request, project.id);
+  const original = await saved();
+  const release = await hold(at(240, 125), at(320, 165));
+  expect(await saved()).toEqual(original);
+  expect(commands).toHaveLength(0);
+  expect(await drawn("badge")).toMatchObject({ left: 200, top: 110 });
+
+  await release();
+  await expect(selected).toHaveText("Badge");
+  await expect.poll(saved).toMatchObject({ x: 80, y: 40 });
+  const moved = await saved();
+  expect(moved.revision).not.toBe(original.revision);
+  await expect
+    .poll(() => drawn("badge"))
+    .toMatchObject({ left: 280, top: 150 });
+  expect(commands).toHaveLength(1);
+
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect.poll(saved).toEqual(original);
+  await expect
+    .poll(() => drawn("badge"))
+    .toMatchObject({ left: 200, top: 110 });
+  await page.getByRole("button", { name: "Redo", exact: true }).click();
+  await expect.poll(saved).toEqual(moved);
+  await expect
+    .poll(() => drawn("badge"))
+    .toMatchObject({ left: 280, top: 150 });
+  expect(commands).toHaveLength(1);
+});
+
+test("a click still selects when the pick arrives after pointer-up", async ({
+  page,
+  request,
+}) => {
+  const hold = await holdPictureHit(page);
+  const { at, selected, commands } = await open(page, request);
+  const release = await hold(at(240, 125));
+  await expect(selected).toHaveCount(0);
+  await release();
+  await expect(selected).toHaveText("Badge");
+  expect(commands).toHaveLength(0);
+});
+
+test("Escape, a new press, and a new revision discard an unanswered picture drag", async ({
+  page,
+  request,
+}) => {
+  const hold = await holdPictureHit(page);
+  const { at, selected, project, commands, drawn } = await open(page, request);
+  const saved = () => pictureTimeline(request, project.id);
+  const original = await saved();
+
+  for (const cancel of ["Escape", "new press", "new revision"] as const) {
+    await test.step(cancel, async () => {
+      await page.locator('[data-clip="title"]').click();
+      await expect(selected).toHaveText("Title");
+      const release = await hold(at(240, 125), at(320, 165));
+      const before = await saved();
+      expect(before).toEqual(original);
+      if (cancel === "Escape") {
+        await page.keyboard.press("Escape");
+      } else if (cancel === "new press") {
+        await page.mouse.click(...at(80, 28));
+        await expect(selected).toHaveText("Lower");
+      } else {
+        const response = await request.post(
+          `/api/cutroom/projects/${project.id}/commands`,
+          {
+            data: {
+              expectedRevision: before.revision,
+              commands: [{ type: "setClip", clipId: "title", x: 100 }],
+            },
+          },
+        );
+        expect(response.ok()).toBe(true);
+        await expect(positionField(page)).toHaveValue("100 px");
+      }
+      const afterCancel = await saved();
+      if (cancel === "new revision")
+        expect(afterCancel.revision).not.toBe(before.revision);
+      await release();
+      await waitFrames(page, 3);
+      await expect(selected).toHaveText(
+        cancel === "new press" ? "Lower" : "Title",
+      );
+      expect(await saved()).toEqual(afterCancel);
+      expect(commands).toHaveLength(0);
+      expect(await drawn("badge")).toMatchObject({ left: 200, top: 110 });
+    });
+  }
+});
+
+test("a replacement preview discards a hit from the previous picture", async ({
+  page,
+  request,
+}) => {
+  const hold = await holdPictureHit(page);
+  const { at, selected, project, commands, drawn } = await open(
+    page,
+    request,
+    composition
+      .replace(
+        "<html>",
+        `<html data-composition-variables='[{"id":"title","type":"string","label":"Title","default":"Launch day"}]'>`,
+      )
+      .replace('id="title"', 'id="title" data-var-text="title"'),
+  );
+  const saved = () => pictureTimeline(request, project.id);
+  const original = await saved();
+  const release = await hold(at(240, 125), at(320, 165));
+  const response = await request.put(
+    `/api/cutroom/projects/${project.id}/variables/preview`,
+    {
+      data: { values: { title: "Replacement picture" } },
+    },
+  );
+  expect(response.ok(), await response.text()).toBe(true);
+  await expect(
+    page.frameLocator("iframe[data-live]").locator("#title"),
+  ).toHaveText("Replacement picture");
+  expect(await saved()).toEqual(original);
+  await release();
+  await waitFrames(page, 3);
+  await expect(selected).toHaveCount(0);
+  expect(await saved()).toEqual(original);
+  expect(commands).toHaveLength(0);
+  expect(await drawn("badge")).toMatchObject({ left: 200, top: 110 });
+});
+
 test("a resting pointer outlines the clip a press would take and shows the move cursor", async ({
   page,
   request,
