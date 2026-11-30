@@ -77,9 +77,11 @@ export const MatteEntrySchema = z.object({
     .regex(/^(mattes\/[^/\\]+\.mp4)?$/)
     .refine((file) => !file.includes(".."), "A matte stays in mattes/."),
   src: z.string(),
-  /** The source's size and modification time when the matte was made; any change makes it stale. */
+  /** The source's size and modification time when the matte was made. */
   size: z.number().int().nonnegative(),
   mtimeMs: z.number(),
+  /** Older manifests have no revision and their entries are remade on demand. */
+  revision: z.string().optional(),
   first: frame,
   frames: z.number().int().positive(),
   /** Source media time of frame 0 and frames per second: frame k is at `start + k / rate`. */
@@ -103,8 +105,12 @@ export type MatteManifest = z.infer<typeof MatteManifestSchema>;
 
 /** What the `matte` project event and `GET .../mattes` carry: the project's jobs and mattes. */
 export const MatteStatusSchema = z.object({
+  /** Server observation order, shared by HTTP and events. Older servers omit it. */
+  observation: z.number().int().nonnegative().optional(),
   model: MatteModelStateSchema,
   jobs: z.array(MatteJobSchema),
+  /** Current revisions for sources with a manifest entry or a job, even when their matte is stale. */
+  revisions: z.record(z.string(), z.string().nullable()),
   /** Every matte whose source is unchanged since it was made. */
   mattes: z.array(MatteEntrySchema),
 });

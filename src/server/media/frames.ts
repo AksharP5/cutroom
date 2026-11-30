@@ -6,7 +6,7 @@ import {
 import { findFfBinary } from "@hyperframes/parsers/ff-binaries";
 import { z } from "zod";
 import type { FrameGrid } from "../../shared/frames";
-import { fileFingerprint } from "../../shared/media";
+import { pictureRevision } from "./cacheKeys";
 import { localMediaInputOptions } from "./input";
 
 const RateSchema = z.object({
@@ -38,7 +38,7 @@ async function frameRate(ffprobe: string, path: string) {
   return Number.isFinite(rate) && rate > 0 ? rate : null;
 }
 
-/** Grids keyed by path, modification time and size, so each file version is probed once. */
+/** Grids keyed by source revision, so each file version is probed once. */
 const grids = new Map<
   string,
   { version: string; grid: Promise<FrameGrid | null> }
@@ -50,8 +50,8 @@ const grids = new Map<
  * rate, which export reads at the file's own times, and for files without video.
  */
 export async function frameGrid(path: string): Promise<FrameGrid | null> {
-  const info = await stat(path);
-  const version = fileFingerprint(path, info);
+  const info = await stat(path, { bigint: true });
+  const version = pictureRevision(path, info);
   const cached = grids.get(path);
   if (cached?.version === version) return cached.grid;
   const grid = (async () => {

@@ -20,38 +20,54 @@ const path = (projectId: string) =>
   `/projects/${encodeURIComponent(projectId)}/mattes`;
 const SYNC_MS = 300;
 
-/** Asks the server to queue whatever the open timeline's Remove clips lack. */
-export async function syncMattes(projectId: string) {
-  const composition = useTimeline.getState().composition;
-  const status = await api(
-    `${path(projectId)}/sync?composition=${encodeURIComponent(composition)}`,
-    MatteStatusSchema,
-    json("POST"),
-  );
-  if (useMattes.getState().projectId === projectId)
-    useMattes.setState({ status });
+let activeWatch: AbortSignal | null = null;
+
+function receiveStatus(
+  projectId: string,
+  watch: AbortSignal | null,
+  status: MatteStatus,
+) {
+  const current = useMattes.getState();
+  if (watch !== activeWatch || current.projectId !== projectId) return;
+  const previous = current.status?.observation;
+  if (previous !== undefined && (status.observation ?? -1) <= previous) return;
+  useMattes.setState({ status });
 }
 
-export async function stopMatte(projectId: string, job: string) {
-  const status = await api(
+async function readStatus(projectId: string, url: string, init?: RequestInit) {
+  const watch = activeWatch;
+  const status = await api(url, MatteStatusSchema, init);
+  receiveStatus(projectId, watch, status);
+}
+
+/** Asks the server to queue whatever the open timeline's Remove clips lack. */
+export function syncMattes(projectId: string) {
+  const composition = useTimeline.getState().composition;
+  return readStatus(
+    projectId,
+    `${path(projectId)}/sync?composition=${encodeURIComponent(composition)}`,
+    json("POST"),
+  );
+}
+
+export function stopMatte(projectId: string, job: string) {
+  return readStatus(
+    projectId,
     `${path(projectId)}/${encodeURIComponent(job)}`,
-    MatteStatusSchema,
     json("DELETE"),
   );
-  useMattes.setState({ status });
 }
 
 /** Runs a failed range again. */
-export async function retryMatte(
+export function retryMatte(
   projectId: string,
   request: { src: string; from: number; to: number },
 ) {
-  const status = await api(
+  return readStatus(
+    projectId,
     path(projectId),
-    MatteStatusSchema,
     json("POST", { ...request, retry: true }),
   );
-  useMattes.setState({ status });
 }
 
 export const downloadMatteModel = () =>
@@ -64,15 +80,15 @@ export const cancelMatteModel = () =>
  * background removed, asks for any frames it lacks.
  */
 export function watchMattes(projectId: string, signal: AbortSignal) {
+  activeWatch = signal;
   useMattes.setState({ projectId, status: null });
-  void api(path(projectId), MatteStatusSchema, { signal })
-    .then((status) => {
-      if (!signal.aborted) useMattes.setState({ status });
-    })
-    .catch(() => {});
+  const load = () =>
+    void readStatus(projectId, path(projectId), { signal }).catch(() => {});
+  load();
+  const stopReady = subscribeProjectEvents(projectId, "ready", load);
   const stopEvents = subscribeProjectEvents(projectId, "matte", (event) => {
     const status = MatteStatusSchema.safeParse(JSON.parse(event.data));
-    if (status.success) useMattes.setState({ status: status.data });
+    if (status.success) receiveStatus(projectId, signal, status.data);
   });
   let timer: ReturnType<typeof setTimeout> | undefined;
   const stopTimeline = useTimeline.subscribe((state, previous) => {
@@ -90,8 +106,11 @@ export function watchMattes(projectId: string, signal: AbortSignal) {
   });
   signal.addEventListener("abort", () => {
     stopEvents();
+    stopReady();
     stopTimeline();
     clearTimeout(timer);
+    if (activeWatch !== signal) return;
+    activeWatch = null;
     useMattes.setState({ projectId: null, status: null });
   });
 }

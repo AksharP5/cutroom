@@ -1,9 +1,10 @@
 import { execFile } from "node:child_process";
-import { writeFile } from "node:fs/promises";
+import { readFile, stat, truncate, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import type { APIRequestContext, Page } from "@playwright/test";
+import type { APIRequestContext, Page, Request } from "@playwright/test";
 import { ExportJobSchema } from "../src/shared/export";
+import { MatteStatusSchema } from "../src/shared/matte";
 import { ProjectSchema } from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import { test, expect } from "./fixtures";
@@ -23,6 +24,7 @@ const points = [
 const lower: [number, number, number] = [64, 160, 192];
 const subject: [number, number, number] = [230, 180, 60];
 const redSubject = [235, 70, 85] as const;
+const tealSubject = [155, 220, 210] as const;
 
 type SubjectEncoding = {
   height: number;
@@ -40,7 +42,14 @@ async function projectWithSubject(
   {
     behind = false,
     encoding,
-  }: { behind?: boolean; encoding?: SubjectEncoding } = {},
+    subjectRate = 30,
+    replacement = false,
+  }: {
+    behind?: boolean;
+    encoding?: SubjectEncoding;
+    subjectRate?: number;
+    replacement?: boolean;
+  } = {},
 ) {
   const project = ProjectSchema.parse(
     await (
@@ -71,19 +80,24 @@ async function projectWithSubject(
     ]);
   const subjectHeight = encoding?.height ?? height;
   const subjectWidth = (subjectHeight * 16) / 9;
-  const [red, green, blue] = encoding ? redSubject : subject;
   const disc = "lt(hypot(X-W/2\\,Y-H/2)\\,H*100/360)";
   const sourceTag = encoding?.tagged ? encoding.matrix : "unknown";
   const sourceFilter =
     encoding &&
     `scale=out_color_matrix=${encoding.matrix}:out_range=${encoding.range},format=yuv420p,setparams=colorspace=${sourceTag}:color_primaries=${sourceTag}:color_trc=${sourceTag}:range=${encoding.tagged ? encoding.range : "unknown"}`;
+  const encodeSubject = (
+    [red, green, blue]: readonly [number, number, number],
+    output: string,
+  ) =>
+    encode(
+      `color=black:s=${subjectWidth}x${subjectHeight}:r=${subjectRate}:d=4,format=rgb24,geq=r='if(${disc}\\,${red}\\,40+20*mod(floor(X/40)+floor(Y/40)\\,2))':g='if(${disc}\\,${green}\\,40)':b='if(${disc}\\,${blue}\\,70)'`,
+      output,
+      sourceFilter,
+    );
   await Promise.all([
     encode("color=0x40a0c0:s=640x360:r=30:d=4", "lower.mp4"),
-    encode(
-      `color=black:s=${subjectWidth}x${subjectHeight}:r=30:d=4,format=rgb24,geq=r='if(${disc}\\,${red}\\,40+20*mod(floor(X/40)+floor(Y/40)\\,2))':g='if(${disc}\\,${green}\\,40)':b='if(${disc}\\,${blue}\\,70)'`,
-      "subject.mp4",
-      sourceFilter,
-    ),
+    encodeSubject(encoding ? redSubject : subject, "subject.mp4"),
+    replacement && encodeSubject(tealSubject, "next.mp4"),
   ]);
   await writeFile(
     join(project.path, "index.html"),
@@ -144,7 +158,9 @@ async function exportedPixels(
   });
   expect(result.ok(), await result.text()).toBe(true);
   const { jobId } = await result.json();
-  await request.get("/api/render/" + jobId + "/progress");
+  await request.get("/api/render/" + jobId + "/progress", {
+    timeout: test.info().timeout,
+  });
   const job = ExportJobSchema.parse(
     await (await request.get("/api/render/" + jobId)).json(),
   );
@@ -168,19 +184,77 @@ async function exportedPixels(
 const near = (pixel: number[], colour: readonly number[], within = 8) =>
   pixel.every((value, channel) => Math.abs(value - colour[channel]!) <= within);
 
-test("removes a clip's background in the viewer and the MP4, and keeps it again", async ({
+test("removes a replacement take's background in the viewer and the MP4, and keeps it again", async ({
   page,
   request,
 }) => {
-  const project = await projectWithSubject(request);
+  const project = await projectWithSubject(request, { subjectRate: 24 });
+  const path = join(project.path, "subject.mp4");
+  const take = await readFile(path);
+  const date = new Date("2026-01-05T00:00:00Z");
+  // The lower clip has no bright red pixels. Cache its empty mask at the subject's path.
+  await writeFile(path, await readFile(join(project.path, "lower.mp4")));
+  await truncate(path, 2 ** 20);
+  await utimes(path, date, date);
+  const { size, mtimeMs } = await stat(path);
+  const endpoint = `/api/cutroom/projects/${project.id}/mattes`;
+  const status = async () =>
+    MatteStatusSchema.parse(await (await request.get(endpoint)).json());
+  expect(
+    (
+      await request.post(endpoint, {
+        data: { src: "subject.mp4", from: 0, to: 4 },
+      })
+    ).ok(),
+  ).toBe(true);
+  await expect
+    .poll(async () => (await status()).mattes, { timeout: 30_000 })
+    .toMatchObject([{ frames: 120, subject: false }]);
+  const subjectAsset = (kind: string) => (url: URL) =>
+    url.pathname.endsWith(`/media/${kind}`) &&
+    url.searchParams.get("path") === "subject.mp4";
+  // Leave the original picture index in flight while the original decoder draws the take.
+  let heldIndex = false;
+  const originalIndex = Promise.withResolvers<void>();
+  const releaseIndex = Promise.withResolvers<void>();
+  await page.route(subjectAsset("frames"), async (route) => {
+    if (heldIndex) {
+      await route.continue();
+      return;
+    }
+    heldIndex = true;
+    const response = await route.fetch();
+    originalIndex.resolve();
+    await releaseIndex.promise;
+    await route.fulfill({ response }).catch(() => {});
+  });
   await page.goto("/#project/" + project.id);
   await waitForPreview(page, { timing: true });
   await seekFrame(page, at);
+  await expect(page.locator(".edit-stage")).toHaveAttribute(
+    "data-pipeline",
+    "on",
+  );
   await expect
-    .poll(async () => near((await viewerPixels(page))[0]!, subject))
+    .poll(async () => near((await viewerPixels(page))[0]!, lower))
     .toBe(true);
-  // The subject's own background covers V1.
-  expect(near((await viewerPixels(page))[1]!, lower, 30)).toBe(false);
+
+  await originalIndex.promise;
+  await page
+    .locator(".edit-picture")
+    .screenshot({ path: test.info().outputPath("before-replacement.png") });
+
+  await writeFile(path, take);
+  await truncate(path, 2 ** 20);
+  await utimes(path, date, date);
+  expect(await stat(path)).toMatchObject({ size, mtimeMs });
+  expect((await status()).mattes).toEqual([]);
+  const refreshed = { frames: 0, source: 0 };
+  page.on("response", (response) => {
+    if (!response.ok()) return;
+    for (const kind of ["frames", "source"] as const)
+      if (subjectAsset(kind)(new URL(response.url()))) refreshed[kind]++;
+  });
 
   await page.locator('.tl-clip[data-clip="subject"]').click();
   const background = page.getByRole("radiogroup", { name: "Background" });
@@ -198,10 +272,28 @@ test("removes a clip's background in the viewer and the MP4, and keeps it again"
     page.locator('[data-matte-progress="subject"]').first(),
   ).toBeAttached();
 
-  // Once the whole matte is made the viewer shows V1 around the subject, at once.
+  try {
+    await expect.poll(() => refreshed.frames, { timeout: 30_000 }).toBe(1);
+    await expect.poll(() => refreshed.source).toBeGreaterThan(0);
+  } finally {
+    releaseIndex.resolve();
+  }
+  // Seek in the same editor after replacing both cached reads.
+  await seekFrame(page, at + 1);
   await expect
-    .poll(async () => near((await viewerPixels(page))[1]!, lower), {
-      timeout: 30_000,
+    .poll(
+      async () => {
+        const [inside, outside] = await viewerPixels(page);
+        return near(inside!, subject) && near(outside!, lower);
+      },
+      { timeout: 30_000 },
+    )
+    .toBe(true);
+  await seekFrame(page, at);
+  await expect
+    .poll(async () => {
+      const [inside, outside] = await viewerPixels(page);
+      return near(inside!, subject) && near(outside!, lower);
     })
     .toBe(true);
   await expect(page.locator(".matte-status")).toHaveCount(0);
@@ -210,6 +302,12 @@ test("removes a clip's background in the viewer and the MP4, and keeps it again"
   expect(near(viewer[0]!, subject)).toBe(true);
   expect(near(viewer[2]!, lower)).toBe(true);
 
+  expect((await status()).mattes).toMatchObject([
+    { frames: 96, rate: 24, subject: true },
+  ]);
+  await page
+    .locator(".edit-picture")
+    .screenshot({ path: test.info().outputPath("replacement.png") });
   const exported = await exportedPixels(request, project);
   const errors = viewer.flatMap((pixel, i) =>
     pixel.map((value, channel) => Math.abs(value - exported[i]![channel]!)),
@@ -220,12 +318,214 @@ test("removes a clip's background in the viewer and the MP4, and keeps it again"
     max: Math.max(...errors),
   });
   expect(Math.max(...errors)).toBeLessThanOrEqual(6);
+  expect(refreshed.frames).toBe(1);
 
   await background.getByRole("radio", { name: "Keep" }).click();
   await expect
     .poll(async () => near((await viewerPixels(page))[1]!, lower, 30))
     .toBe(false);
 });
+
+for (const holdMask of [false, true]) {
+  test(
+    holdMask
+      ? "a replacement cutout survives stale mask and sync responses"
+      : "Remove shows the replacement picture while its matte is still running",
+    async ({ page, request }, testInfo) => {
+      if (holdMask) test.setTimeout(90_000);
+      const project = await projectWithSubject(request, { replacement: true });
+      const source = join(project.path, "subject.mp4");
+      const date = new Date("2026-01-05T00:00:00Z");
+      const pad = async () => {
+        await truncate(source, 2 ** 20);
+        await utimes(source, date, date);
+      };
+      await pad();
+      const { size, mtimeMs } = await stat(source);
+      const endpoint = `/api/cutroom/projects/${project.id}/mattes`;
+      const status = async () =>
+        MatteStatusSchema.parse(await (await request.get(endpoint)).json());
+      const queue = async () => {
+        const response = await request.post(endpoint, {
+          data: { src: "subject.mp4", from: 0, to: 4 },
+        });
+        expect(response.ok(), await response.text()).toBe(true);
+      };
+      await queue();
+      await expect
+        .poll(async () => (await status()).mattes, {
+          timeout: 30_000,
+        })
+        .toMatchObject([{ frames: 120, subject: true }]);
+      const [original] = (await status()).mattes;
+      const canvas = page.locator(".edit-pipeline");
+      const screenshot = (name: string) =>
+        page.locator(".edit-picture").screenshot({
+          path: testInfo.outputPath(name + ".png"),
+        });
+      const originalMask = (url: URL) =>
+        url.pathname.endsWith("/media/source") &&
+        url.searchParams.get("path") === original!.file &&
+        url.searchParams.get("v") === original!.revision;
+      const held = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      const finished = Promise.withResolvers<void>();
+      const syncHeld = Promise.withResolvers<Request>();
+      const releaseSync = Promise.withResolvers<void>();
+      const syncPath = endpoint + "/sync";
+      let aborted = false;
+      let holding = false;
+      if (holdMask) {
+        await page.route(
+          (url) => url.pathname === syncPath,
+          async (route) => {
+            const response = await route.fetch();
+            try {
+              const snapshot = MatteStatusSchema.parse(await response.json());
+              if (
+                snapshot.mattes.some(
+                  (matte) => matte.revision === original!.revision,
+                )
+              ) {
+                syncHeld.resolve(route.request());
+                await releaseSync.promise;
+              }
+              await route.fulfill({ response });
+            } finally {
+              await response.dispose();
+            }
+          },
+        );
+        page.on("requestfailed", (request) => {
+          if (originalMask(new URL(request.url())))
+            aborted ||= request.failure()?.errorText === "net::ERR_ABORTED";
+        });
+        await page.route(originalMask, async (route) => {
+          const response = await route.fetch();
+          holding = true;
+          held.resolve();
+          try {
+            await release.promise;
+            await route.fulfill({ response }).catch(() => {});
+          } finally {
+            await response.dispose();
+            finished.resolve();
+          }
+        });
+      }
+
+      try {
+        await page.goto("/#project/" + project.id);
+        await waitForPreview(page, { timing: true });
+        await page.locator('.tl-clip[data-clip="subject"]').click();
+        const remove = page.getByRole("radio", { name: "Remove" });
+        await seekFrame(page, at);
+        await expect(canvas).toHaveAttribute("data-frame", String(at));
+        await remove.click();
+        await expect(remove).toBeChecked();
+
+        if (holdMask) await Promise.all([held.promise, syncHeld.promise]);
+        else
+          await expect
+            .poll(async () => near((await viewerPixels(page))[1]!, lower))
+            .toBe(true);
+        await screenshot("original");
+        await writeFile(source, await readFile(join(project.path, "next.mp4")));
+        await pad();
+        expect(await stat(source)).toMatchObject({ size, mtimeMs });
+        await queue();
+
+        if (!holdMask) {
+          await seekFrame(page, at + 4);
+          await expect
+            .poll(
+              async () => {
+                const [inside, outside] = await viewerPixels(page);
+                return (
+                  near(inside!, tealSubject, 14) &&
+                  near(outside!, [40, 40, 70], 24)
+                );
+              },
+              { timeout: 8_000 },
+            )
+            .toBe(true);
+          const pending = await status();
+          expect(pending.mattes).toEqual([]);
+          expect(pending.jobs).toMatchObject([
+            { status: "running", frames: 120 },
+          ]);
+          const fallbackPixels = await viewerPixels(page);
+          await screenshot("replacement-while-running");
+          console.log("Replacement before matte publication", {
+            frame: await canvas.getAttribute("data-frame"),
+            pixels: fallbackPixels,
+            done: pending.jobs[0]!.done,
+          });
+        }
+
+        await expect
+          .poll(async () => (await status()).mattes, { timeout: 30_000 })
+          .toMatchObject([{ frames: 120, subject: true }]);
+        expect((await status()).mattes[0]?.revision).not.toBe(
+          original!.revision,
+        );
+        await seekFrame(page, at + 6);
+        await expect(canvas).toHaveAttribute("data-frame", String(at + 6), {
+          timeout: 8_000,
+        });
+        const cutout = async () => {
+          const [inside, outside] = await viewerPixels(page);
+          return near(inside!, tealSubject, 14) && near(outside!, lower);
+        };
+        await expect.poll(cutout).toBe(true);
+        await screenshot(
+          holdMask ? "replacement-while-held" : "replacement-ready",
+        );
+        if (holdMask) {
+          expect(holding).toBe(true);
+          expect(aborted).toBe(true);
+          console.log("Replacement rendered with mask response still held", {
+            frame: await canvas.getAttribute("data-frame"),
+            pixels: await viewerPixels(page),
+            aborted,
+          });
+          release.resolve();
+          await finished.promise;
+          await seekFrame(page, at + 7);
+          await expect(canvas).toHaveAttribute("data-frame", String(at + 7));
+          await expect.poll(cutout).toBe(true);
+          await screenshot("replacement-after-release");
+
+          const staleRequest = await syncHeld.promise;
+          const delivered = page.waitForEvent(
+            "requestfinished",
+            (request) => request === staleRequest,
+          );
+          releaseSync.resolve();
+          await delivered;
+          await expect(canvas).toHaveAttribute("data-frame", String(at + 7));
+          expect(await cutout()).toBe(true);
+          await seekFrame(page, at + 8);
+          await expect(canvas).toHaveAttribute("data-frame", String(at + 8));
+          await expect.poll(cutout, { timeout: 5_000 }).toBe(true);
+          await screenshot("replacement-after-stale-sync");
+          console.log("Replacement after stale sync and seek", {
+            frame: await canvas.getAttribute("data-frame"),
+            pixels: await viewerPixels(page),
+          });
+
+          await page.reload();
+          await waitForPreview(page, { timing: true });
+          await seekFrame(page, at + 8);
+          await expect.poll(cutout).toBe(true);
+        }
+      } finally {
+        releaseSync.resolve();
+        release.resolve();
+      }
+    },
+  );
+}
 
 test("text behind a cutout: the title on V2 shows around the subject on V3, in the viewer and the MP4", async ({
   page,

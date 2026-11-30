@@ -1,7 +1,8 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { MATTES_FOLDER, MatteManifestSchema } from "../../shared/matte";
-import type { MatteEntry } from "../../shared/matte";
+import type { BigIntStats } from "node:fs";
+import { pictureRevision } from "../media/cacheKeys";
 
 export const MATTE_MANIFEST = `${MATTES_FOLDER}/mattes.json`;
 
@@ -15,7 +16,10 @@ export async function readMatteManifest(root: string) {
   }
 }
 
-export const matchesMatteSource = (
-  entry: MatteEntry,
-  source: { size: number; mtimeMs: number },
-) => entry.size === source.size && entry.mtimeMs === source.mtimeMs;
+/** Relative paths keep revisions valid when the project folder moves. */
+export const matteSource = (src: string, info: BigIntStats) => ({
+  size: Number(info.size),
+  mtimeMs:
+    Number(info.mtimeNs / 1_000_000n) + Number(info.mtimeNs % 1_000_000n) / 1e6,
+  revision: pictureRevision(src, info),
+});
