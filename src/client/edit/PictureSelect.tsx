@@ -5,6 +5,7 @@ import type { Clip, Timeline } from "../../shared/timeline/schema";
 import { SNAP_PX } from "../timeline/gesture";
 import { clickSelection, emptySelection } from "../timeline/selection";
 import { useWorkspace } from "../workspace";
+import { sameValue } from "./anchors";
 import { inspectorSubject } from "./inspector/fields";
 import {
   contains,
@@ -141,7 +142,11 @@ interface Scaling {
 }
 
 interface Press {
+  pointerId: number;
   timeline: Timeline;
+  composition: string;
+  revision: string;
+  stoppedFrame: number | null;
   /** Where it landed, in screen and composition pixels. */
   client: Offset;
   at: Offset;
@@ -150,6 +155,7 @@ interface Press {
   /** Null until the preview answers what lies under the press. */
   hits: PictureHit[] | null;
   latest: { client: Offset; axis: boolean; bypass: boolean };
+  /** Pointer-up can leave this press waiting for its hit reply. */
   released: boolean;
   drag:
     | (Move & {
@@ -255,7 +261,7 @@ export function PictureSelect({
   /** The move cursor says a drag from here moves a clip: the selected one, or the one outlined. */
   const aim = () => {
     const element = surface.current;
-    if (!element || press.current) return;
+    if (!element || (press.current && !press.current.released)) return;
     const shown = pictureBox.current();
     const { clip, locked } = latest.current;
     // The selected clip's box is already known; any other clip waits for the preview's answer.
@@ -468,17 +474,42 @@ export function PictureSelect({
 
   /** Runs on every pointer event and when the preview answers, whichever comes last. */
   const act = (current: Press) => {
-    if (!latest.current.active || !current.hits || current.idle) return;
-    const { view } = useTimeline.getState();
-    if (!view) return;
+    if (
+      press.current !== current ||
+      !latest.current.active ||
+      !current.hits ||
+      current.idle
+    )
+      return;
     const { frame, scale, clip } = latest.current;
     if (!current.drag) {
+      const { client } = current.latest;
+      const moved =
+        Math.hypot(client.x - current.client.x, client.y - current.client.y) >=
+        DRAG_PX;
+      if (!moved && !current.released) return;
+      const { view } = useTimeline.getState();
+      const transport = useTransport.getState();
+      // A refresh can recreate the timeline at the same revision. Pending edits can
+      // also change the shown timeline at that revision, so compare what it contains.
+      if (
+        view?.revision !== current.revision ||
+        view.composition !== current.composition ||
+        (current.stoppedFrame !== null &&
+          (transport.frame !== current.stoppedFrame ||
+            transport.state.kind !== "stopped")) ||
+        !sameValue(view.timeline, current.timeline)
+      ) {
+        end(true);
+        return;
+      }
       const hit = pickHit(
         pickable(view.timeline, current.hits),
         clip?.id ?? null,
         current.cycle,
       );
-      if (current.released) {
+      if (!moved) {
+        end(false);
         // A click that picks something else, or nothing, leaves the arrows with the playhead.
         // The picture takes them once the selected clip itself is grabbed.
         if (hit && hit.clipId === clip?.id && !current.toggle) grab();
@@ -486,17 +517,12 @@ export function PictureSelect({
         select(hit, current.toggle);
         return;
       }
-      const { client } = current.latest;
-      if (
-        Math.hypot(client.x - current.client.x, client.y - current.client.y) <
-        DRAG_PX
-      )
-        return;
       const target = current.timeline.clips.find(
         (item) => item.id === hit?.clipId,
       );
       if (!hit || !target) {
-        current.idle = true;
+        if (current.released) end(false);
+        else current.idle = true;
         surface.current?.blur();
         return;
       }
@@ -512,20 +538,21 @@ export function PictureSelect({
       };
       current.drag = drag;
       // Other clips join the snap lines when the preview answers; the drag never waits for them.
-      void shownClips().then(
-        (shown) => {
-          if (press.current?.drag !== drag) return;
-          drag.others = shown.flatMap(({ clipId, box }) =>
-            clipId === target.id ? [] : [box],
-          );
-          act(current);
-        },
-        // A preview replaced mid-drag keeps the frame's own lines.
-        () => {},
-      );
+      if (!current.released)
+        void shownClips().then(
+          (shown) => {
+            if (press.current?.drag !== drag) return;
+            drag.others = shown.flatMap(({ clipId, box }) =>
+              clipId === target.id ? [] : [box],
+            );
+            act(current);
+          },
+          // A preview replaced mid-drag keeps the frame's own lines.
+          () => {},
+        );
       grab();
       // Like a timeline drag, this one owns Esc while it lasts.
-      useWorkspace.setState({ gesture: true });
+      if (!current.released) useWorkspace.setState({ gesture: true });
     }
     const { drag, latest: pointer } = current;
     const snapping =
@@ -551,25 +578,21 @@ export function PictureSelect({
       y: dy ? Math.round(drag.from.y + dy) : drag.from.y,
     };
     show(drag);
-    showGuides(guides);
+    if (current.released) end(false);
+    else showGuides(guides);
   };
 
-  const end = (cancel: boolean) => {
+  const end = (cancel: boolean): void => {
     const current = press.current;
     press.current = null;
     if (!current) return;
     showGuides(null);
     if (!current.drag) {
-      if (cancel) current.idle = true;
-      else {
-        current.released = true;
-        act(current);
-      }
       // The press dropped the resting pointer's answer; a still pointer needs it for Alt.
       probe();
       return;
     }
-    useWorkspace.setState({ gesture: false });
+    if (!current.released) useWorkspace.setState({ gesture: false });
     if (cancel) restore(current.drag);
     else commit(current.drag);
   };
@@ -604,13 +627,14 @@ export function PictureSelect({
         }
         return;
       }
-      if (!current?.drag) return;
+      if (!current || current.idle) return;
       if (event.key === "Escape" && event.type === "keydown") {
         event.preventDefault();
         event.stopPropagation();
         end(true);
         return;
       }
+      if (!current.drag || current.released) return;
       current.latest.axis = event.shiftKey;
       current.latest.bypass = event.ctrlKey || event.metaKey;
       act(current);
@@ -622,6 +646,7 @@ export function PictureSelect({
     };
     // Timeline presses keep focus where it was. The arrows go back to the playhead anyway.
     const leave = (event: PointerEvent) => {
+      if (press.current?.released) end(true);
       const element = surface.current;
       if (
         element &&
@@ -677,8 +702,9 @@ export function PictureSelect({
       // Focus is given by hand: only a grab of the selected clip hands the arrows to the picture.
       onMouseDown={(event) => event.preventDefault()}
       onPointerDown={(event) => {
-        const timeline = useTimeline.getState().view?.timeline;
-        if (!active || !timeline || event.button !== 0 || press.current) return;
+        const view = useTimeline.getState().view;
+        if (!active || !view || event.button !== 0 || press.current) return;
+        const { timeline, revision } = view;
         const shown = pictureBox.current();
         // The handles show only on a grabbed, unlocked selection.
         if (
@@ -725,8 +751,14 @@ export function PictureSelect({
           y: (client.y - bounds.top) / scale.y,
         };
         event.currentTarget.setPointerCapture(event.pointerId);
+        const transport = useTransport.getState();
         const current: Press = {
+          pointerId: event.pointerId,
           timeline,
+          composition: view.composition,
+          revision,
+          stoppedFrame:
+            transport.state.kind === "stopped" ? transport.frame : null,
           client,
           at,
           cycle: event.altKey,
@@ -756,7 +788,8 @@ export function PictureSelect({
           },
           // A preview replaced mid-press cannot say what was under it; leave the selection alone.
           () => {
-            current.idle = true;
+            if (press.current !== current) return;
+            end(true);
             surface.current?.blur();
           },
         );
@@ -773,7 +806,8 @@ export function PictureSelect({
           return;
         }
         const current = press.current;
-        if (!current) {
+        if (current && current.pointerId !== event.pointerId) return;
+        if (!current || current.released) {
           if (!active) return;
           const bounds = event.currentTarget.getBoundingClientRect();
           const state = hover.current;
@@ -795,7 +829,7 @@ export function PictureSelect({
         act(current);
       }}
       onPointerLeave={(event) => {
-        if (press.current) return;
+        if (press.current && !press.current.released) return;
         hover.current.over = false;
         dropHover();
         event.currentTarget.style.cursor = "";
@@ -833,17 +867,32 @@ export function PictureSelect({
           () => {},
         );
       }}
-      onPointerUp={() => {
+      onPointerUp={(event) => {
         endScale(false);
-        end(false);
+        const current = press.current;
+        if (current?.pointerId !== event.pointerId || current.released) return;
+        if (current.drag || current.idle) end(false);
+        else {
+          // An unanswered pick must use the released gesture even if the keys change next.
+          current.latest = {
+            client: { x: event.clientX, y: event.clientY },
+            axis: event.shiftKey,
+            bypass: event.ctrlKey || event.metaKey,
+          };
+          current.released = true;
+          act(current);
+        }
       }}
-      onPointerCancel={() => {
+      onPointerCancel={(event) => {
         endScale(true);
-        end(true);
+        if (press.current?.pointerId === event.pointerId) end(true);
       }}
-      onLostPointerCapture={() => {
+      onLostPointerCapture={(event) => {
         endScale(true);
-        end(true);
+        // Pointer-up releases capture even while the hit request is still pending.
+        const current = press.current;
+        if (current?.pointerId === event.pointerId && !current.released)
+          end(true);
       }}
       onContextMenu={(event) => {
         const surface = event.currentTarget;
