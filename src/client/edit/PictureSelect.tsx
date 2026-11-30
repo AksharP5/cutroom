@@ -142,6 +142,7 @@ interface Scaling {
 }
 
 interface Press {
+  pointerId: number;
   timeline: Timeline;
   composition: string;
   revision: string;
@@ -752,6 +753,7 @@ export function PictureSelect({
         event.currentTarget.setPointerCapture(event.pointerId);
         const transport = useTransport.getState();
         const current: Press = {
+          pointerId: event.pointerId,
           timeline,
           composition: view.composition,
           revision,
@@ -804,6 +806,7 @@ export function PictureSelect({
           return;
         }
         const current = press.current;
+        if (current && current.pointerId !== event.pointerId) return;
         if (!current || current.released) {
           if (!active) return;
           const bounds = event.currentTarget.getBoundingClientRect();
@@ -867,7 +870,7 @@ export function PictureSelect({
       onPointerUp={(event) => {
         endScale(false);
         const current = press.current;
-        if (!current || current.released) return;
+        if (current?.pointerId !== event.pointerId || current.released) return;
         if (current.drag || current.idle) end(false);
         else {
           // An unanswered pick must use the released gesture even if the keys change next.
@@ -880,14 +883,16 @@ export function PictureSelect({
           act(current);
         }
       }}
-      onPointerCancel={() => {
+      onPointerCancel={(event) => {
         endScale(true);
-        end(true);
+        if (press.current?.pointerId === event.pointerId) end(true);
       }}
-      onLostPointerCapture={() => {
+      onLostPointerCapture={(event) => {
         endScale(true);
         // Pointer-up releases capture even while the hit request is still pending.
-        if (!press.current?.released) end(true);
+        const current = press.current;
+        if (current?.pointerId === event.pointerId && !current.released)
+          end(true);
       }}
       onContextMenu={(event) => {
         const surface = event.currentTarget;

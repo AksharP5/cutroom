@@ -479,6 +479,39 @@ test("a delayed picture drag uses the modifier held at pointer-up", async ({
   expect(commands).toHaveLength(1);
 });
 
+test.describe("mixed pointer input", () => {
+  test.use({ hasTouch: true });
+
+  test("another pointer cannot move or release a held picture press", async ({
+    page,
+    request,
+  }) => {
+    const { at, project, commands, drawn } = await open(page, request);
+    const saved = () => pictureTimeline(request, project.id);
+    const original = await saved();
+    await page.mouse.move(...at(240, 125));
+    await page.mouse.down();
+    try {
+      await page.touchscreen.tap(...at(320, 165));
+      await waitFrames(page, 8);
+      expect(commands).toHaveLength(0);
+      expect(await saved()).toEqual(original);
+      expect(await drawn("badge")).toMatchObject({ left: 200, top: 110 });
+
+      await page.keyboard.down("Control");
+      await page.mouse.move(...at(300, 155));
+      await expect
+        .poll(() => drawn("badge"))
+        .toMatchObject({ left: 260, top: 140 });
+    } finally {
+      await page.mouse.up();
+      await page.keyboard.up("Control");
+    }
+    await expect.poll(saved).toMatchObject({ x: 60, y: 30 });
+    expect(commands).toHaveLength(1);
+  });
+});
+
 test("Escape, a new press, and a new revision discard an unanswered picture drag", async ({
   page,
   request,
