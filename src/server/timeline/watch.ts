@@ -4,7 +4,7 @@ import { fileContentVersion } from "@hyperframes/studio-server";
 
 const recentWrites = new Map<
   string,
-  { origin: string; identity: string; version: string }
+  { origin: string; identity: string; version: string; confirmed: boolean }
 >();
 
 const identity = ({ dev, ino, ctimeNs, size }: BigIntStats) =>
@@ -30,7 +30,7 @@ export function rememberTimelineWrite(
   captureTimelineWrite(path, version, origin)?.();
 }
 
-/** Capture the file at publication. A history replay confirms it only after the response has a view. */
+/** A replay can identify its write at publication. Skipping a read also requires the response view. */
 export function captureTimelineWrite(
   path: string,
   version: () => string,
@@ -39,24 +39,33 @@ export function captureTimelineWrite(
   if (!origin) return;
   const fresh = fileIdentity(path);
   if (!fresh) return;
+  const written = {
+    origin,
+    version: version(),
+    identity: fresh,
+    confirmed: false,
+  };
+  recentWrites.delete(path);
+  recentWrites.set(path, written);
+  if (recentWrites.size > 256)
+    recentWrites.delete(recentWrites.keys().next().value!);
   return () => {
-    recentWrites.delete(path);
-    recentWrites.set(path, { origin, version: version(), identity: fresh });
-    if (recentWrites.size > 256)
-      recentWrites.delete(recentWrites.keys().next().value!);
+    written.confirmed = true;
   };
 }
 
-export async function isTimelineWriteEcho(path: string, origin: string) {
+export async function timelineWriteStatus(path: string, origin: string) {
   const written = recentWrites.get(path);
   if (written?.origin !== origin || fileIdentity(path) !== written.identity)
-    return false;
+    return null;
   const file = await Bun.file(path)
     .bytes()
     .catch(() => null);
-  return (
-    file !== null &&
-    fileIdentity(path) === written.identity &&
-    fileContentVersion(file) === written.version
-  );
+  if (
+    file === null ||
+    fileIdentity(path) !== written.identity ||
+    fileContentVersion(file) !== written.version
+  )
+    return null;
+  return written.confirmed ? "confirmed" : "unconfirmed";
 }

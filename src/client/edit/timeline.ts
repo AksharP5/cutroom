@@ -959,19 +959,38 @@ export const loadTimeline = (projectId: string, signal: AbortSignal) =>
 
 /** The first file event gives related events time to join the same read. */
 const REFRESH_QUIET_MS = 100;
-let refresh: { signal: AbortSignal; done: Promise<void> } | null = null;
+let refresh: {
+  signal: AbortSignal;
+  prioritize: () => void;
+  done: Promise<void>;
+} | null = null;
 
 /** Read after queued saves. Outside changes still show during an unsaved hold. */
-export function refreshTimeline(projectId: string, signal: AbortSignal) {
-  if (refresh?.signal === signal) return refresh.done;
+export function refreshTimeline(
+  projectId: string,
+  signal: AbortSignal,
+  changed?: string,
+) {
+  const affectsTimeline =
+    changed === useTimeline.getState().composition ||
+    changed === ROOT_COMPOSITION;
+  if (refresh?.signal === signal) {
+    if (affectsTimeline) refresh.prioritize();
+    return refresh.done;
+  }
+  const priority = Promise.withResolvers<void>();
+  if (affectsTimeline) priority.resolve();
   const next = {
     signal,
+    prioritize: priority.resolve,
     done: new Promise((resolve) => setTimeout(resolve, REFRESH_QUIET_MS)).then(
       async () => {
-        // History steps join the timeline queue one at a time, after the preceding note or
-        // replay. Let the presses already waiting share this read. Later presses cannot extend it.
+        // History steps join the timeline queue one at a time. Let the presses already
+        // waiting share this read, unless a change to the timeline source needs to be compared
+        // before a later replay response takes it as part of its baseline.
         const steps = pendingHistory.get(projectId);
-        if (steps && steps.size > 1) await Promise.allSettled(steps);
+        if (steps && steps.size > 1)
+          await Promise.race([Promise.allSettled(steps), priority.promise]);
         await serialize(async () => {
           if (refresh === next) refresh = null;
           await refreshOpenTimeline(projectId, signal);

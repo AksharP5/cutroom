@@ -36,7 +36,7 @@ import type { FileChange } from "./hyperframes/api";
 import type { MatteService } from "./matte/service";
 import type { createHyperframesApi } from "./hyperframes/api";
 import type { createVariableRoutes } from "./projects/variables";
-import { isTimelineWriteEcho } from "./timeline/watch";
+import { timelineWriteStatus } from "./timeline/watch";
 
 export function createWorkspaceRoutes(options: {
   projects: ProjectStore;
@@ -293,20 +293,20 @@ export function createWorkspaceRoutes(options: {
                   origin && isAtomicTempPath(path)
                     ? await resolveFile(path.slice(0, path.lastIndexOf(".hf")))
                     : file;
+                const write =
+                  origin && published?.info.isFile()
+                    ? await timelineWriteStatus(published.absolute, origin)
+                    : null;
                 await stream.writeSSE({
                   data: JSON.stringify({
                     changed: path,
                     version: file?.info.isFile()
                       ? fileFingerprint(path, file.info)
                       : null,
-                    ...(origin &&
-                      published?.info.isFile() &&
-                      (await isTimelineWriteEcho(
-                        published.absolute,
-                        origin,
-                      )) && {
-                        timelineSaveEcho: true,
-                      }),
+                    ...(write === "confirmed" && { timelineSaveEcho: true }),
+                    ...(write === "unconfirmed" && {
+                      timelineReplayWrite: true,
+                    }),
                   }),
                 });
               })().catch((error: unknown) => {

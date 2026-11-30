@@ -98,7 +98,9 @@ const previewChangeSchema = z.object({
   affectedCompositions: z.array(z.string()).nullable(),
 });
 const projectFileEventSchema = z.object({
+  changed: z.string(),
   timelineSaveEcho: z.literal(true).optional(),
+  timelineReplayWrite: z.literal(true).optional(),
 });
 
 const report = (error: unknown) => reportEditorError("timeline", error);
@@ -246,11 +248,15 @@ export function EditPage({
       projectId,
       "message",
       (event) => {
-        const changed = projectFileEventSchema.safeParse(
+        const file = projectFileEventSchema.safeParse(
           JSON.parse(event.data),
-        );
-        if (!changed.success || !changed.data.timelineSaveEcho)
-          void refreshTimeline(projectId, closing.signal);
+        ).data;
+        if (!file?.timelineSaveEcho)
+          void refreshTimeline(
+            projectId,
+            closing.signal,
+            file?.timelineReplayWrite ? undefined : file?.changed,
+          );
       },
     );
     // The preview server's own invalidation decides what reloads the picture: HTML, CSS, scripts, media.

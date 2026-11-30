@@ -576,6 +576,101 @@ test("author undo processes eleven presses in order while the first response is 
     .toBe(0);
 });
 
+test("queued marker undos report an outside title edit", async ({
+  page,
+  request,
+}) => {
+  const name = "Undo around a title edit";
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name, width: 640, height: 360, duration: 10 },
+      })
+    ).json(),
+  );
+  const api = `/api/cutroom/projects/${project.id}`;
+  const title = page.frameLocator("iframe[data-live]").locator("#headline");
+  await page.goto(`/#project/${project.id}`);
+  await expect(title).toHaveText(name);
+  for (const frame of [10, 30, 50]) {
+    await seekFrame(page, frame);
+    const saved = page.waitForResponse((response) =>
+      response.url().endsWith(`${api}/commands`),
+    );
+    await page.keyboard.press("m");
+    expect((await saved).ok()).toBe(true);
+  }
+  const markers = page.getByRole("button", { name: /^Marker Marker / });
+  await expect(markers).toHaveCount(3);
+  // Drain notifications from the marker saves before holding the first Undo.
+  await page.waitForTimeout(750);
+
+  const answered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const undoRoute = `**${api}/history/undo`;
+  await page.route(
+    undoRoute,
+    async (route) => {
+      const response = await route.fetch();
+      expect(response.ok()).toBe(true);
+      answered.resolve();
+      await release.promise;
+      await route.fulfill({ response });
+    },
+    { times: 1 },
+  );
+
+  const file = join(project.path, "index.html");
+  const outsideTitle = "Title changed on disk";
+  const cdp = await page.context().newCDPSession(page);
+  const outsideSeen = Promise.withResolvers<void>();
+  let outsideSize: number | undefined;
+  await cdp.send("Network.enable");
+  const fileEvent = z.object({
+    changed: z.literal("index.html"),
+    version: z.string(),
+    timelineSaveEcho: z.undefined().optional(),
+  });
+  cdp.on("Network.eventSourceMessageReceived", ({ eventName, data }) => {
+    if (eventName !== "message") return;
+    const event = fileEvent.safeParse(JSON.parse(data));
+    if (!event.success || outsideSize === undefined) return;
+    // The title rewrite changes the file size while the first response is held.
+    const version = z
+      .tuple([z.string(), z.number(), z.number()])
+      .parse(JSON.parse(event.data.version));
+    if (version[1] === outsideSize) outsideSeen.resolve();
+  });
+  try {
+    await page.keyboard.press("Control+z");
+    await answered.promise;
+    await page.keyboard.press("Control+z");
+    await page.keyboard.press("Control+z");
+    const html = await readFile(file, "utf8");
+    expect(html).toContain(`>${name}</div>`);
+    const outside = html.replace(`>${name}</div>`, `>${outsideTitle}</div>`);
+    outsideSize = Buffer.byteLength(outside);
+    await writeFile(file, outside);
+    await outsideSeen.promise;
+    // Let the watcher enqueue its read before delivering the held response.
+    await page.waitForTimeout(250);
+  } finally {
+    release.resolve();
+    await cdp.detach();
+  }
+  await expect(markers).toHaveCount(0);
+  await expect(title).toBeVisible();
+  await expect(title).toHaveText(outsideTitle);
+  await expect(
+    page.getByRole("status").filter({ hasText: "Outside edit" }),
+  ).toContainText("Outside edit updated 1 clip.");
+  expect(await readFile(file, "utf8")).toContain(`>${outsideTitle}</div>`);
+  const { timeline } = TimelineViewSchema.parse(
+    await (await request.get(`${api}/timeline`)).json(),
+  );
+  expect(timeline.markers).toHaveLength(0);
+});
+
 test("author undo refuses queued presses when another owner edit advances history", async ({
   page,
   request,
