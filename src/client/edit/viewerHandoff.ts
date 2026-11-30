@@ -5,6 +5,7 @@ export interface Picture {
   height: number;
   shown: number;
   adjustment?: boolean;
+  startedForPlay?: true;
 }
 
 interface Candidate {
@@ -24,6 +25,11 @@ export type Handoff = (
     }
   | { kind: "loading"; confirmed: Picture | null; candidate: Candidate }
   | {
+      kind: "waiting-for-range";
+      confirmed: Picture;
+      pending: { gen: number; lead: number };
+    }
+  | {
       kind: "promoting";
       confirmed: Picture | null;
       candidate: Candidate & Picture;
@@ -33,12 +39,16 @@ export type Handoff = (
       confirmed: Picture | null;
       retry: { gen: number; attempt: number; delay: number };
     }
-  | { kind: "failed"; confirmed: Picture | null; reason: unknown }
+  | {
+      kind: "failed";
+      confirmed: Picture | null;
+      reason: unknown;
+      retryOnStop?: number;
+    }
 ) & {
   /**
-   * A promoted candidate dropped while it still covered the picture. Removing that iframe in
-   * the same commit can composite a frame of bare composition background where it was. It
-   * stays mounted, hidden, until the parent has painted without it.
+   * A document leaving the screen stays mounted and hidden until the parent has painted
+   * without it. A playing swap can still send Pause before the old frame leaves.
    */
   retiring?: number;
 };
@@ -51,14 +61,21 @@ type Event =
   | { type: "loaded"; gen: number; deadline: number }
   | { type: "unloaded"; gen: number; deadline: number }
   | { type: "prepared"; picture: Picture }
+  | { type: "wait-for-range"; gen: number; lead: number }
   | { type: "painted"; gen: number }
-  | { type: "failed"; gen: number; reason: unknown; timedOut?: boolean }
+  | {
+      type: "failed";
+      gen: number;
+      reason: unknown;
+      timedOut?: boolean;
+      retryOnStop?: boolean;
+    }
   | { type: "cancelled"; gen: number }
   | { type: "updated"; gen: number; revision: number }
   | { type: "reported" }
   | { type: "retired"; gen: number };
 
-/** Only a confirmed visible paint can replace the picture we retain. Stale work has no effect. */
+/** Replaces the retained picture only after paint. Stale work has no effect. */
 export function transitionHandoff(state: Handoff, event: Event): Handoff {
   if (event.type === "retired") {
     if (state.retiring !== event.gen) return state;
@@ -75,7 +92,9 @@ export function transitionHandoff(state: Handoff, event: Event): Handoff {
       (next.kind === "loading" || next.kind === "promoting") &&
       next.candidate.gen === state.candidate.gen
     );
-  const retiring = dropped ? state.candidate.gen : state.retiring;
+  const retiring = dropped
+    ? state.candidate.gen
+    : (next.retiring ?? state.retiring);
   return retiring === undefined || next.retiring === retiring
     ? next
     : { ...next, retiring };
@@ -160,14 +179,27 @@ function advance(
   const gen = event.type === "prepared" ? event.picture.gen : event.gen;
   if (gen !== state.candidate.gen) return state;
   switch (event.type) {
-    case "prepared":
-      return state.kind === "loading"
+    case "wait-for-range":
+      return state.kind === "loading" && state.confirmed
         ? {
-            ...state,
-            kind: "promoting",
-            candidate: { ...state.candidate, ...event.picture },
+            kind: "waiting-for-range",
+            confirmed: state.confirmed,
+            pending: { gen, lead: event.lead },
           }
         : state;
+    case "prepared":
+      if (state.kind !== "loading") return state;
+      if (event.picture.startedForPlay)
+        return {
+          kind: "showing",
+          confirmed: event.picture,
+          retiring: state.confirmed?.gen,
+        };
+      return {
+        ...state,
+        kind: "promoting",
+        candidate: { ...state.candidate, ...event.picture },
+      };
     case "painted":
       return state.kind === "promoting"
         ? { kind: "showing", confirmed: state.candidate }
@@ -185,6 +217,9 @@ function advance(
         kind: "failed",
         confirmed: state.confirmed,
         reason: event.reason,
+        ...(event.retryOnStop && state.confirmed && state.confirmed.gen !== gen
+          ? { retryOnStop: gen }
+          : {}),
       };
     }
     case "cancelled":

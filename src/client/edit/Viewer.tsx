@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { flushSync } from "react-dom";
 import {
   PREVIEW_FRAME_TIMEOUT,
   TrackGainPreviewSchema,
@@ -146,6 +147,9 @@ export function Viewer({
   const [roomFor, setRoomFor] = useState<string | null>(null);
   const reserveNote = drawing && roomFor === draftId;
   const latest = useRef(0);
+  const starting = useRef<{ gen: number; attempt: AbortController } | null>(
+    null,
+  );
   const [rampReady, setRampReady] = useState<number | null>(null);
   const rampSwap = useRef<{ gen: number; previous: number } | null>(null);
   const nativeRampDocuments = useRef(new Set<number>());
@@ -299,6 +303,7 @@ export function Viewer({
     ramp?: { previous: number } | "native",
     attempt?: number,
   ) => {
+    starting.current?.attempt.abort();
     latest.current += 1;
     rampSwap.current =
       ramp && ramp !== "native"
@@ -533,8 +538,13 @@ export function Viewer({
   }, []);
   useLayoutEffect(() => {
     if (!change.revision) return;
-    if (candidate?.attempt && loadingRevision.current?.revision !== revision)
-      transition({ type: "cancelled", gen: candidate.gen });
+    if (loadingRevision.current?.revision !== revision) {
+      const pending = starting.current;
+      pending?.attempt.abort();
+      if (pending) transition({ type: "cancelled", gen: pending.gen });
+      else if (candidate?.attempt)
+        transition({ type: "cancelled", gen: candidate.gen });
+    }
     checking.current?.abort();
     refresh.current?.push(change);
   }, [change]);
@@ -590,11 +600,16 @@ export function Viewer({
 
   useLayoutEffect(() => {
     for (const [gen, connection] of connections.current) {
-      if (gen === handoff.confirmed?.gen || gen === candidate?.gen) continue;
+      if (
+        gen === handoff.confirmed?.gen ||
+        gen === candidate?.gen ||
+        gen === handoff.retiring
+      )
+        continue;
       connection.dispose();
       connections.current.delete(gen);
     }
-  }, [handoff.confirmed, candidate]);
+  }, [handoff.confirmed, candidate, handoff.retiring]);
 
   useLayoutEffect(() => {
     if (live) connections.current.get(live.gen)?.present();
@@ -627,14 +642,18 @@ export function Viewer({
     if (!candidate) return;
     const timer = window.setTimeout(
       () => {
-        transition({
-          type: "failed",
-          gen: candidate.gen,
-          timedOut: true,
-          reason: new Error(
-            "The preview did not finish loading or drawing in time.",
+        const startup = starting.current;
+        const waitingForPlay = startup?.gen === candidate.gen;
+        if (waitingForPlay) startup.attempt.abort();
+        failHandoff(
+          candidate.gen,
+          new Error(
+            waitingForPlay
+              ? "The replacement preview did not confirm playback in time."
+              : "The preview did not finish loading or drawing in time.",
           ),
-        });
+          !waitingForPlay,
+        );
       },
       Math.max(0, candidate.deadline - performance.now()),
     );
@@ -678,19 +697,58 @@ export function Viewer({
     return () => clearTimeout(timer);
   }, [handoff, revision, composition]);
 
-  const failHandoff = (gen: number, reason: unknown) =>
+  const failHandoff = (
+    gen: number,
+    reason: unknown,
+    timedOut = reason instanceof Error &&
+      reason.message === PREVIEW_FRAME_TIMEOUT,
+  ) =>
     transition({
       type: "failed",
       gen,
       reason,
-      timedOut:
-        reason instanceof Error && reason.message === PREVIEW_FRAME_TIMEOUT,
+      timedOut,
+      retryOnStop: useTransport.getState().state.kind === "playing",
     });
 
   useEffect(() => {
-    if (handoff.kind !== "failed") return;
-    reportEditorError("viewer", handoff.reason);
-    transition({ type: "reported" });
+    if (handoff.kind !== "failed" && handoff.kind !== "waiting-for-range")
+      return;
+    if (handoff.kind === "failed") reportEditorError("viewer", handoff.reason);
+    const retryGen =
+      handoff.kind === "waiting-for-range"
+        ? handoff.pending.gen
+        : handoff.retryOnStop;
+    const requested = loadingRevision.current;
+    if (!requested || requested.gen !== retryGen) {
+      transition({ type: "reported" });
+      return;
+    }
+    // The saved edit still needs a picture. A fresh parked preview does not need
+    // to start playback or catch the running owner's clock.
+    const retry = ({
+      state,
+      held,
+      fps,
+    }: ReturnType<typeof useTransport.getState>) => {
+      if (
+        held ||
+        shownHandoff.current !== handoff ||
+        requested.gen !== latest.current ||
+        requested.revision !== shownRevision.current
+      )
+        return;
+      if (state.kind !== "stopped") {
+        if (handoff.kind !== "waiting-for-range" || state.kind !== "playing")
+          return;
+        const { first, end } = transport.playBounds();
+        if (frameTime(end - first - 1, fps) <= handoff.pending.lead) return;
+      }
+      reload(requested.revision);
+    };
+    const unsubscribe = useTransport.subscribe(retry);
+    retry(useTransport.getState());
+    return unsubscribe;
   }, [handoff]);
 
   const reloading = !!candidate && candidate.gen === handoff.confirmed?.gen;
@@ -735,7 +793,7 @@ export function Viewer({
       },
     });
     if (attached.current !== preview) {
-      transport.attach(preview.player, picture.shown);
+      transport.attach(preview.player, picture.shown, picture.startedForPlay);
       attached.current = preview;
     }
     reportEditorError("viewer", null);
@@ -889,32 +947,208 @@ export function Viewer({
         }
         return true;
       };
+      const started = performance.now();
       if (!(await showLatest())) return;
+      let seekSeconds = (performance.now() - started) / 1000;
       await preview.activate();
       preview.signal.throwIfAborted();
       if (gen !== latest.current) return;
+      const prepare = (startedForPlay?: true) => {
+        const { width, height, adjustment } = preview.state;
+        transition({
+          type: "prepared",
+          picture: {
+            gen,
+            revision:
+              loadingRevision.current?.gen === gen
+                ? loadingRevision.current.revision
+                : (shownHandoff.current.confirmed?.revision ?? 0),
+            width,
+            height,
+            shown,
+            adjustment,
+            startedForPlay,
+          },
+        });
+      };
+      const outgoing = attached.current;
+      if (outgoing && outgoing !== preview && !outgoing.signal.aborted) {
+        // Start the candidate from a painted frame ahead of playback. The old
+        // document owns the picture, clock and audio until the candidate is running.
+        const currentDocument = () => {
+          const state = shownHandoff.current;
+          return (
+            state.kind === "loading" &&
+            state.candidate.gen === gen &&
+            performance.now() < state.candidate.deadline &&
+            gen === latest.current &&
+            // A parked reload can carry newer variable overrides than the visible
+            // preview. Let it paint before the queued source refresh checks timing.
+            (useTransport.getState().state.kind !== "playing" ||
+              loadingRevision.current?.revision === shownRevision.current) &&
+            !preview.signal.aborted
+          );
+        };
+        const warming = () =>
+          currentDocument() &&
+          !outgoing.signal.aborted &&
+          attached.current === outgoing;
+        const nextFrame = () =>
+          new Promise<void>((resolve) =>
+            requestAnimationFrame(() => resolve()),
+          );
+        let missedLead = 0;
+        let startupLead = 0.065;
+        while (warming() && useTransport.getState().state.kind === "playing") {
+          if (editPicture()) {
+            await nextFrame();
+            continue;
+          }
+          const { fps, state, loop, span } = useTransport.getState();
+          const { first, end } = transport.playBounds();
+          // Even the last frame is too close to the start for a running swap.
+          // Keep the revision pending without spending attempts on this range.
+          if (frameTime(end - first - 1, fps) <= startupLead) {
+            transition({ type: "wait-for-range", gen, lead: startupLead });
+            return;
+          }
+          const samePass = () => {
+            const now = useTransport.getState();
+            const bounds = transport.playBounds();
+            return (
+              warming() &&
+              now.state === state &&
+              now.fps === fps &&
+              now.loop === loop &&
+              now.span === span &&
+              bounds.first === first &&
+              bounds.end === end &&
+              !editPicture()
+            );
+          };
+          const { time: outgoingTime } = await outgoing.inspect();
+          if (!samePass()) continue;
+          const lead = Math.max(seekSeconds + startupLead + 0.065, missedLead);
+          const target = Math.min(
+            Math.ceil(((outgoingTime + lead) * fps.num) / fps.den),
+            end - 1,
+          );
+          const time = frameTime(target, fps);
+          if (time <= outgoingTime + startupLead) {
+            await nextFrame();
+            continue;
+          }
+          const seekingAt = performance.now();
+          shown = -1;
+          const painted = await preview.seekPainted(time);
+          seekSeconds = (performance.now() - seekingAt) / 1000;
+          if (!samePass() || painted === null) continue;
+          if (Math.abs(painted - time) > 0.0001)
+            throw new Error("The preview did not draw the handoff frame.");
+          shown = target;
+          while (samePass()) {
+            const askedAt = performance.now();
+            const { time: reported } = await outgoing.inspect();
+            if (!samePass()) break;
+            const ahead =
+              time -
+              Math.max(
+                reported,
+                outgoing.player.time(),
+                frameTime(useTransport.getState().frame, fps),
+              );
+            // Allow for startup and the outgoing clock round trip. Reseek if
+            // the old clock has too little time left before the prepared frame.
+            const earliest = startupLead + (performance.now() - askedAt) / 1000;
+            if (ahead < earliest) {
+              missedLead = lead + (earliest - ahead);
+              break;
+            }
+            if (ahead > lead + 0.05) break;
+            if (ahead <= earliest + 0.032) {
+              if (!canPromote(gen)) return;
+              const attempt = new AbortController();
+              const signal = AbortSignal.any([
+                attempt.signal,
+                outgoing.signal,
+                preview.signal,
+              ]);
+              starting.current = { gen, attempt };
+              const unsubscribe = useTransport.subscribe((next, previous) => {
+                if (!samePass() || next.frame < previous.frame) attempt.abort();
+              });
+              let silencing = false;
+              let committed = false;
+              try {
+                await preview.startForHandoff(signal);
+                signal.throwIfAborted();
+                const beforeRangeEnd = () =>
+                  preview.player.playing() &&
+                  preview.player.time() < frameTime(end, fps);
+                if (!samePass() || !beforeRangeEnd()) break;
+                // Both clocks run while the replacement confirms its first real
+                // frame. Compare to its running time, not the earlier paused seek.
+                const missedBy = () =>
+                  Math.max(
+                    outgoing.player.time(),
+                    frameTime(useTransport.getState().frame, fps),
+                  ) - preview.player.time();
+                if (missedBy() <= 0) {
+                  silencing = true;
+                  await outgoing.silenceForHandoff(signal);
+                  signal.throwIfAborted();
+                  if (!samePass() || !beforeRangeEnd()) break;
+                }
+                const late = missedBy();
+                if (late > 0) {
+                  startupLead += late + 0.016;
+                  if (startupLead > 0.25)
+                    throw new Error(
+                      "The replacement preview fell behind playback.",
+                    );
+                  break;
+                }
+                const playingTime = preview.player.time();
+                shown = Math.max(
+                  target,
+                  Math.floor((playingTime * fps.num) / fps.den),
+                );
+                flushSync(() => prepare(true));
+                committed = attached.current === preview;
+                return;
+              } catch (reason) {
+                if (!signal.aborted) throw reason;
+                break;
+              } finally {
+                unsubscribe();
+                if (starting.current?.attempt === attempt)
+                  starting.current = null;
+                if (!committed) {
+                  shown = -1;
+                  preview.player.pause();
+                  if (silencing) outgoing.restoreAudio();
+                }
+              }
+            }
+            await nextFrame();
+          }
+        }
+        if (!currentDocument()) {
+          if (
+            gen === latest.current &&
+            loadingRevision.current?.revision !== shownRevision.current
+          )
+            transition({ type: "cancelled", gen });
+          return;
+        }
+      }
       // Activation waits for a paint, and a parked playhead can be moved meanwhile.
       if (
         useTransport.getState().state.kind === "stopped" &&
         !(await showLatest())
       )
         return;
-      const { width, height, adjustment } = preview.state;
-      if (!canPromote(gen)) return;
-      transition({
-        type: "prepared",
-        picture: {
-          gen,
-          revision:
-            loadingRevision.current?.gen === gen
-              ? loadingRevision.current.revision
-              : (shownHandoff.current.confirmed?.revision ?? 0),
-          width,
-          height,
-          shown,
-          adjustment,
-        },
-      });
+      if (canPromote(gen)) prepare();
     } catch (reason) {
       if (preview.signal.aborted || gen !== latest.current) return;
       failHandoff(gen, reason);
@@ -1030,6 +1264,7 @@ export function Viewer({
         {((copies && copies.ready < copies.total) ||
           footagePending ||
           handoff.kind === "retrying" ||
+          handoff.kind === "waiting-for-range" ||
           candidate?.attempt) && (
           <div className="edit-preparing" role="status">
             {copies && copies.ready < copies.total
@@ -1038,7 +1273,9 @@ export function Viewer({
                 : `Preparing footage ${Math.floor(copies.progress * 100)}%`
               : footagePending
                 ? "Preparing footage"
-                : "Preparing preview"}
+                : handoff.kind === "waiting-for-range"
+                  ? "Preview updates when you stop or extend playback"
+                  : "Preparing preview"}
           </div>
         )}
         <div ref={editLabels} className="edit-edge-labels" hidden>

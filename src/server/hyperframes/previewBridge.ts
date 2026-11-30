@@ -1668,7 +1668,8 @@ function installPreviewBridge(
       canvas: HTMLCanvasElement;
       frame: VideoFrame;
       display: string;
-      callback?: number;
+      source?: string;
+      cancelPlayback?: () => void;
       timer?: number;
     }
   >();
@@ -2175,7 +2176,10 @@ function installPreviewBridge(
   };
   const holdStyle = document.createElement("style");
   holdStyle.textContent =
-    "video[data-cutroom-held] { visibility: hidden !important; }" +
+    // A hidden video can still report a new decoded frame while Chromium retains the
+    // old video layer. Mask it while playback submits the frame that will take over.
+    "video[data-cutroom-held]:has(+canvas[data-cutroom-playback-hold]) { mask-image: linear-gradient(transparent, transparent) !important; }" +
+    "video[data-cutroom-held]:not(:has(+canvas[data-cutroom-playback-hold])) { visibility: hidden !important; }" +
     "video[data-cutroom-held][data-cutroom-flow] { position: absolute !important; }" +
     // While a video seeks, the runtime shows a still copy and sets the video to display:none,
     // which cancels its transition animations. Its CSS adapter keeps their handles and its next
@@ -2186,11 +2190,11 @@ function installPreviewBridge(
   const cancelRelease = (video: HTMLVideoElement) => {
     const hold = holds.get(video);
     if (!hold) return;
-    if (hold.callback !== undefined)
-      video.cancelVideoFrameCallback(hold.callback);
+    hold.cancelPlayback?.();
     clearTimeout(hold.timer);
-    delete hold.callback;
+    delete hold.cancelPlayback;
     delete hold.timer;
+    hold.canvas.removeAttribute("data-cutroom-playback-hold");
   };
   const removeHold = (video: HTMLVideoElement) => {
     cancelRelease(video);
@@ -2350,6 +2354,10 @@ function installPreviewBridge(
         canvas,
         frame,
         display: canvas.style.display,
+        // A decoded editing proxy uses its own timestamps here, just like the callback.
+        // A separate scrub proxy or an exported still has no comparable timestamp.
+        source:
+          proxy || captureFromSource(video) ? undefined : video.currentSrc,
       });
       canvas.toggleAttribute("data-cutroom-proxy", proxy);
     } finally {
@@ -3465,12 +3473,108 @@ function installPreviewBridge(
       if (!captureFromSource(video)) removeHold(video);
     }
   };
+  const atSourceTail = (video: HTMLVideoElement) =>
+    !video.error &&
+    !video.loop &&
+    Number.isFinite(video.duration) &&
+    expectedMediaTime(video) === video.duration;
+  /** Confirm one playing picture without sending per-frame messages to the viewer. */
+  const waitForPlayback = async (
+    version: number,
+    startedAt: number,
+    time: number,
+    initialVideos: HTMLVideoElement[],
+  ) => {
+    const player = win.__player;
+    if (!player) throw new Error("The replacement preview has no player.");
+    const frames = new WeakMap<HTMLVideoElement, string>();
+    const callbacks = new Map<HTMLVideoElement, number>();
+    const requireHealthy = (video: HTMLVideoElement) => {
+      if (video.error)
+        throw new Error(
+          `The replacement preview could not play ${video.getAttribute("src")}.`,
+        );
+    };
+    const ready = (video: HTMLVideoElement) => {
+      requireHealthy(video);
+      if (video.readyState < 2 || video.seeking) return false;
+      const hold = holds.get(video);
+      if (hold && atSourceTail(video)) return true; // A finite source can show its last decoded picture through an authored tail.
+      if (!callbacks.has(video)) {
+        const watch: VideoFrameRequestCallback = (_now, frame) => {
+          if (
+            frame.presentationTime >= startedAt &&
+            !video.paused &&
+            !video.seeking &&
+            video.readyState >= 2
+          )
+            frames.set(video, video.currentSrc);
+          callbacks.set(video, requestVideoFrame.call(video, watch));
+        };
+        callbacks.set(video, requestVideoFrame.call(video, watch));
+      }
+      return !hold && !video.paused && frames.get(video) === video.currentSrc;
+    };
+    try {
+      let painted = false;
+      for (;;) {
+        if (retired || version !== pictureVersion)
+          throw new Error("The replacement playback was cancelled.");
+        if (performance.now() - startedAt > FRAME_TIMEOUT)
+          throw new Error(
+            "The replacement preview did not start playing in time.",
+          );
+        // Check the initial videos for errors even if the runtime hid them when they failed.
+        initialVideos.forEach(requireHealthy);
+        let showing =
+          player.isPlaying() && player.getTime() > time && !runtimeHold();
+        // Footage can enter or leave across the first few playing frames.
+        for (const video of visibleVideos(true))
+          showing = ready(video) && showing;
+        if (showing) {
+          if (painted) return;
+          painted = true;
+          await paint();
+        } else {
+          painted = false;
+          await new Promise<void>((resolve) =>
+            requestAnimationFrame(() => resolve()),
+          );
+        }
+      }
+    } finally {
+      for (const [video, callback] of callbacks)
+        cancelVideoFrame.call(video, callback);
+    }
+  };
   const releasePlaying = (video: HTMLVideoElement) => {
     const hold = holds.get(video);
-    if (!hold || hold.callback !== undefined) return;
-    hold.callback = video.requestVideoFrameCallback(() => {
-      delete hold.callback;
-      if (video.paused || !win.__player?.isPlaying()) return;
+    if (!hold || hold.cancelPlayback) return;
+    const handoff = hold.canvas.hasAttribute("data-cutroom-playback-hold");
+    const request = handoff
+      ? requestVideoFrame
+      : video.requestVideoFrameCallback;
+    const cancel = handoff ? cancelVideoFrame : video.cancelVideoFrameCallback;
+    let after = performance.now();
+    let source = hold.source;
+    let clipFrame = 0;
+    const clip = win.__hf?.clipWindow?.(video);
+    const tailSource =
+      clip && Number.isFinite(clip.end) && atSourceTail(video)
+        ? hold.source
+        : undefined;
+    const advance = () => {
+      after = performance.now();
+    };
+    const emptied = () => {
+      source = undefined;
+      advance();
+    };
+    if (handoff) {
+      video.addEventListener("seeking", advance);
+      video.addEventListener("emptied", emptied);
+    }
+    const finish = () => {
       removeHold(video);
       if (holds.size === 0) {
         const version = pictureVersion;
@@ -3479,9 +3583,60 @@ function installPreviewBridge(
             frameStatus(null);
         });
       }
-    });
+    };
+    // An ended source can still supply the clip's tail, but will never present
+    // another frame. Retire its hold on the composition clock at the out-point.
+    const checkOutPoint = () => {
+      const player = win.__player;
+      if (player?.isPlaying() && clip && player.getTime() >= clip.end) finish();
+      else clipFrame = requestAnimationFrame(checkOutPoint);
+    };
+    if (clip && Number.isFinite(clip.end))
+      clipFrame = requestAnimationFrame(checkOutPoint);
+    const presented: VideoFrameRequestCallback = (_now, frame) => {
+      if (retired || holds.get(video) !== hold) return;
+      if (!video.isConnected) {
+        removeHold(video);
+        return;
+      }
+      const playing = !video.paused && win.__player?.isPlaying();
+      if (handoff) {
+        const sameSource = source && source === video.currentSrc;
+        const floor = hold.frame.timestamp;
+        // A native source loop can cross its end on the first playing frame.
+        const wrapped = video.loop && nativeTime.get!.call(video) * 1e6 < floor;
+        const beforeHeldFrame = frame.mediaTime * 1e6 + 1 < floor;
+        if (
+          !playing ||
+          video.readyState < 2 ||
+          video.seeking ||
+          frame.presentationTime < after ||
+          (sameSource && beforeHeldFrame !== wrapped)
+        ) {
+          callback = request.call(video, presented);
+          return;
+        }
+      } else if (!playing) {
+        if (win.__player?.isPlaying())
+          callback = request.call(video, presented);
+        else cancelRelease(video);
+        return;
+      }
+      finish();
+    };
+    let callback = request.call(video, presented);
+    hold.cancelPlayback = () => {
+      cancel.call(video, callback);
+      cancelAnimationFrame(clipFrame);
+      if (handoff) {
+        video.removeEventListener("seeking", advance);
+        video.removeEventListener("emptied", emptied);
+      }
+    };
     // Keep observing the video after the timeout so a late frame can replace the hold.
     hold.timer = window.setTimeout(() => {
+      if (tailSource && tailSource === video.currentSrc && atSourceTail(video))
+        return;
       frameStatus("The preview did not supply a playback frame in time.");
     }, FRAME_TIMEOUT);
   };
@@ -3585,6 +3740,20 @@ function installPreviewBridge(
       media.load();
     }
   });
+  const mutePlayback = (muted: boolean) => {
+    // Acknowledge only after the runtime has muted both native and Web Audio.
+    win.dispatchEvent(
+      new MessageEvent("message", {
+        source: win,
+        data: {
+          source: "hf-parent",
+          type: "control",
+          action: "set-muted",
+          muted,
+        },
+      }),
+    );
+  };
   addEventListener("message", (event: MessageEvent<unknown>) => {
     if (
       retired ||
@@ -4594,7 +4763,16 @@ function installPreviewBridge(
           else win.__hf?.audioMeter?.stop();
           break;
         }
-        case "play":
+        case "play": {
+          const startup =
+            "handoff" in data && data.handoff === true
+              ? {
+                  time: win.__player?.getTime() ?? 0,
+                  at: performance.now(),
+                  videos: visibleVideos(true),
+                }
+              : null;
+          if (startup) mutePlayback(true);
           clearEditPicture();
           pictureVersion += 1;
           for (const video of holds.keys()) releasePlaying(video);
@@ -4609,7 +4787,15 @@ function installPreviewBridge(
           observePlaying();
           refreshBoxAnimations();
           if (metering && !animation) levels();
+          if (startup)
+            await waitForPlayback(
+              pictureVersion,
+              startup.at,
+              startup.time,
+              startup.videos,
+            );
           break;
+        }
         case "pause":
           win.__player?.pause();
           clearInterval(residency);
@@ -4630,6 +4816,9 @@ function installPreviewBridge(
             data.time < 0
           )
             return;
+          for (const [video, hold] of holds)
+            if (hold.canvas.hasAttribute("data-cutroom-playback-hold"))
+              cancelRelease(video);
           if ("edit" in data && Array.isArray(data.edit) && data.edit.length) {
             const edges: EditFrame[] = [];
             if (data.edit.length > 2) return;
@@ -4698,7 +4887,13 @@ function installPreviewBridge(
             const restored = refreshPicture();
             const version = pictureVersion;
             await restored;
-            if (version === pictureVersion) clearEditPicture();
+            if (version === pictureVersion) {
+              clearEditPicture();
+              // Prepare the native layer while the old document still owns the viewer.
+              if ("handoff" in data && data.handoff === true)
+                for (const hold of holds.values())
+                  hold.canvas.setAttribute("data-cutroom-playback-hold", "");
+            }
           }
           scheduleObservation();
           scheduleBox();
@@ -4706,15 +4901,7 @@ function installPreviewBridge(
           break;
         case "mute":
           if (!("muted" in data) || typeof data.muted !== "boolean") return;
-          win.postMessage(
-            {
-              source: "hf-parent",
-              type: "control",
-              action: "set-muted",
-              muted: data.muted,
-            },
-            "*",
-          );
+          mutePlayback(data.muted);
           break;
         case "check-ramp": {
           const deadline = AbortSignal.timeout(4000);
