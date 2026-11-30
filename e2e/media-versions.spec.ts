@@ -837,7 +837,8 @@ test("a GPU hover draws the take's source frame before the original index arrive
       "lavfi",
       "-i",
       `color=${source}:s=640x360:r=${rate}:d=4`,
-      ...(file === "alternate.mp4" ? ["-vf", bits.join(",")] : []),
+      "-vf",
+      bits.join(","),
       "-c:v",
       "libx264",
       "-threads",
@@ -890,38 +891,47 @@ test("a GPU hover draws the take's source frame before the original index arrive
     await expect.poll(() => originalRequested).toBe(true);
     await expect(canvas).toHaveAttribute("data-standin", "true");
     await expect(canvas).toHaveAttribute("data-frame", "30");
-    const png = await canvas.screenshot({
-      path: testInfo.outputPath("source-frame-24.png"),
-    });
-    const sourceFrame = await page.evaluate(async (base64) => {
-      const image = new Image();
-      image.src = `data:image/png;base64,${base64}`;
-      await image.decode();
-      const ctx = new OffscreenCanvas(8, 1).getContext("2d")!;
-      for (let bit = 0; bit < 8; bit++)
-        ctx.drawImage(
-          image,
-          Math.floor(((bit + 0.5) * image.width) / 8),
-          Math.floor(image.height / 2),
-          1,
-          1,
-          bit,
-          0,
-          1,
-          1,
-        );
-      const pixels = ctx.getImageData(0, 0, 8, 1).data;
-      let frame = 0;
-      for (let bit = 0; bit < 8; bit++)
-        if (pixels[bit * 4]! > 128) frame |= 1 << bit;
-      return frame;
-    }, png.toString("base64"));
-    expect(sourceFrame).toBe(24);
-    original.resolve();
+    const numberOnScreen = async (filename: string) => {
+      const png = await canvas.screenshot({
+        path: testInfo.outputPath(filename),
+      });
+      return page.evaluate(async (base64) => {
+        const image = new Image();
+        image.src = `data:image/png;base64,${base64}`;
+        await image.decode();
+        const ctx = new OffscreenCanvas(8, 1).getContext("2d")!;
+        for (let bit = 0; bit < 8; bit++)
+          ctx.drawImage(
+            image,
+            Math.floor(((bit + 0.5) * image.width) / 8),
+            Math.floor(image.height / 2),
+            1,
+            1,
+            bit,
+            0,
+            1,
+            1,
+          );
+        const pixels = ctx.getImageData(0, 0, 8, 1).data;
+        let frame = 0;
+        for (let bit = 0; bit < 8; bit++)
+          if (pixels[bit * 4 + 1]! > 128) frame |= 1 << bit;
+        return frame;
+      }, png.toString("base64"));
+    };
+    expect(await numberOnScreen("source-frame-24.png")).toBe(24);
+    // The original range is still held as the user moves back and closes the menu.
+    await rows.first().hover();
     await expect(canvas).toHaveAttribute("data-standin", "false");
     await page.keyboard.press("Escape");
     await expect(canvas).toHaveAttribute("data-frame", "50");
-    await expect.poll(() => stageColour(page, stage)).toBe("red");
+    expect(await numberOnScreen("saved-frame-20.png")).toBe(20);
+    const finished = page.waitForEvent("requestfinished", (request) =>
+      request.url().includes("/media/source?path=alternate.mp4"),
+    );
+    original.resolve();
+    await finished;
+    expect(await numberOnScreen("after-original-range.png")).toBe(20);
   } finally {
     original.resolve();
   }
