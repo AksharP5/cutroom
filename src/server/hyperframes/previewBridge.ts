@@ -3473,6 +3473,11 @@ function installPreviewBridge(
       if (!captureFromSource(video)) removeHold(video);
     }
   };
+  const atSourceTail = (video: HTMLVideoElement) =>
+    !video.error &&
+    !video.loop &&
+    Number.isFinite(video.duration) &&
+    expectedMediaTime(video) === video.duration;
   /** Confirm one playing picture without sending per-frame messages to the viewer. */
   const waitForPlayback = async (
     version: number,
@@ -3494,13 +3499,7 @@ function installPreviewBridge(
       requireHealthy(video);
       if (video.readyState < 2 || video.seeking) return false;
       const hold = holds.get(video);
-      if (
-        !video.loop &&
-        hold &&
-        Number.isFinite(video.duration) &&
-        expectedMediaTime(video) === video.duration
-      )
-        return true; // A finite source can show its last decoded picture through an authored tail.
+      if (hold && atSourceTail(video)) return true; // A finite source can show its last decoded picture through an authored tail.
       if (!callbacks.has(video)) {
         const watch: VideoFrameRequestCallback = (_now, frame) => {
           if (
@@ -3559,7 +3558,11 @@ function installPreviewBridge(
     let after = performance.now();
     let source = hold.source;
     let clipFrame = 0;
-    const clip = handoff ? win.__hf?.clipWindow?.(video) : null;
+    const clip = win.__hf?.clipWindow?.(video);
+    const tailSource =
+      clip && Number.isFinite(clip.end) && atSourceTail(video)
+        ? hold.source
+        : undefined;
     const advance = () => {
       after = performance.now();
     };
@@ -3614,7 +3617,9 @@ function installPreviewBridge(
           return;
         }
       } else if (!playing) {
-        cancelRelease(video);
+        if (win.__player?.isPlaying())
+          callback = request.call(video, presented);
+        else cancelRelease(video);
         return;
       }
       finish();
@@ -3630,6 +3635,8 @@ function installPreviewBridge(
     };
     // Keep observing the video after the timeout so a late frame can replace the hold.
     hold.timer = window.setTimeout(() => {
+      if (tailSource && tailSource === video.currentSrc && atSourceTail(video))
+        return;
       frameStatus("The preview did not supply a playback frame in time.");
     }, FRAME_TIMEOUT);
   };
