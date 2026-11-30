@@ -5,6 +5,7 @@ import type { Clip, Timeline } from "../../shared/timeline/schema";
 import { SNAP_PX } from "../timeline/gesture";
 import { clickSelection, emptySelection } from "../timeline/selection";
 import { useWorkspace } from "../workspace";
+import { sameValue } from "./anchors";
 import { inspectorSubject } from "./inspector/fields";
 import {
   contains,
@@ -142,6 +143,7 @@ interface Scaling {
 
 interface Press {
   timeline: Timeline;
+  composition: string;
   revision: string;
   stoppedFrame: number | null;
   /** Where it landed, in screen and composition pixels. */
@@ -480,23 +482,26 @@ export function PictureSelect({
       return;
     const { frame, scale, clip } = latest.current;
     if (!current.drag) {
-      const { view } = useTimeline.getState();
-      const transport = useTransport.getState();
-      if (
-        view?.timeline !== current.timeline ||
-        view.revision !== current.revision ||
-        (current.stoppedFrame !== null &&
-          (transport.frame !== current.stoppedFrame ||
-            transport.state.kind !== "stopped"))
-      ) {
-        end(true);
-        return;
-      }
       const { client } = current.latest;
       const moved =
         Math.hypot(client.x - current.client.x, client.y - current.client.y) >=
         DRAG_PX;
       if (!moved && !current.released) return;
+      const { view } = useTimeline.getState();
+      const transport = useTransport.getState();
+      // A refresh can recreate the timeline at the same revision. Pending edits can
+      // also change the shown timeline at that revision, so compare what it contains.
+      if (
+        view?.revision !== current.revision ||
+        view.composition !== current.composition ||
+        (current.stoppedFrame !== null &&
+          (transport.frame !== current.stoppedFrame ||
+            transport.state.kind !== "stopped")) ||
+        !sameValue(view.timeline, current.timeline)
+      ) {
+        end(true);
+        return;
+      }
       const hit = pickHit(
         pickable(view.timeline, current.hits),
         clip?.id ?? null,
@@ -748,6 +753,7 @@ export function PictureSelect({
         const transport = useTransport.getState();
         const current: Press = {
           timeline,
+          composition: view.composition,
           revision,
           stoppedFrame:
             transport.state.kind === "stopped" ? transport.frame : null,
@@ -858,12 +864,18 @@ export function PictureSelect({
           () => {},
         );
       }}
-      onPointerUp={() => {
+      onPointerUp={(event) => {
         endScale(false);
         const current = press.current;
         if (!current || current.released) return;
         if (current.drag || current.idle) end(false);
         else {
+          // An unanswered pick must use the released gesture even if the keys change next.
+          current.latest = {
+            client: { x: event.clientX, y: event.clientY },
+            axis: event.shiftKey,
+            bypass: event.ctrlKey || event.metaKey,
+          };
           current.released = true;
           act(current);
         }

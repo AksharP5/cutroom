@@ -369,6 +369,7 @@ async function holdPictureHit(page: Page) {
   return async (
     from: readonly [number, number],
     to?: readonly [number, number],
+    releaseModifier?: "Shift",
   ) => {
     await page.mouse.move(...from);
     // Finish the hover probe before arming so the next hit request belongs to the press.
@@ -383,7 +384,9 @@ async function holdPictureHit(page: Page) {
     const id = await root.getAttribute("data-requested-pick");
     if (!id) throw new Error("Expected a hit request for the press");
     await expect(root).toHaveAttribute("data-held-pick", id);
+    if (releaseModifier) await page.keyboard.down(releaseModifier);
     await page.mouse.up();
+    if (releaseModifier) await page.keyboard.up(releaseModifier);
     await expect(root).toHaveAttribute("data-held-pick", id);
 
     return async () => {
@@ -455,6 +458,25 @@ test("a click still selects when the pick arrives after pointer-up", async ({
   await release();
   await expect(selected).toHaveText("Badge");
   expect(commands).toHaveLength(0);
+});
+
+test("a delayed picture drag uses the modifier held at pointer-up", async ({
+  page,
+  request,
+}) => {
+  const hold = await holdPictureHit(page);
+  const { at, project, commands, drawn } = await open(page, request);
+  const saved = () => pictureTimeline(request, project.id);
+  const original = await saved();
+  const release = await hold(at(240, 125), at(320, 165), "Shift");
+  expect(await saved()).toEqual(original);
+
+  await release();
+  await expect.poll(saved).toMatchObject({ x: 80, y: original.y });
+  await expect
+    .poll(() => drawn("badge"))
+    .toMatchObject({ left: 280, top: 110 });
+  expect(commands).toHaveLength(1);
 });
 
 test("Escape, a new press, and a new revision discard an unanswered picture drag", async ({
