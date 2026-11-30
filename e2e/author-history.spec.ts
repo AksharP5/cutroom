@@ -496,6 +496,12 @@ test("author undo processes eleven presses in order while the first response is 
   const api = `/api/cutroom/projects/${project.id}`;
   const header = "x-cutroom-history-entry";
   const steps: string[] = [];
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Network.enable");
+  const changed = Promise.withResolvers<void>();
+  cdp.on("Network.eventSourceMessageReceived", ({ data }) => {
+    if (data.includes('"changed":"outside.txt"')) changed.resolve();
+  });
   await page.goto(`/#project/${project.id}`);
   await expect(page.locator(".edit-stage[data-preview-ready]")).toBeVisible();
   for (let index = 0; index < 11; index++) {
@@ -521,18 +527,46 @@ test("author undo processes eleven presses in order while the first response is 
     await release.promise;
     await route.continue();
   });
+  // Drain the marker saves' file events before observing the outside write.
+  await page.waitForTimeout(750);
+  const refreshes: number[] = [];
+  page.on("request", (sent) => {
+    if (
+      sent.method() === "GET" &&
+      new URL(sent.url()).pathname === api + "/timeline"
+    )
+      refreshes.push(received.length);
+  });
   try {
     await page.keyboard.press("Control+z");
     await firstSeen.promise;
     for (let index = 1; index < 11; index++) {
       await page.waitForTimeout(100);
       await page.keyboard.press("Control+z");
+      if (index === 2) {
+        await writeFile(join(project.path, "outside.txt"), "outside");
+        await changed.promise;
+        // Let the file event reach the editing tab's debounced read with three presses queued.
+        await page.waitForTimeout(250);
+      }
     }
   } finally {
     release.resolve();
   }
   await expect(markers).toHaveCount(0);
   expect(received).toEqual(steps);
+  expect(
+    refreshes[0],
+    "the outside update waited for the three accepted presses",
+  ).toBeGreaterThanOrEqual(3);
+  expect(
+    refreshes[0],
+    "later presses did not starve the outside update",
+  ).toBeLessThan(11);
+  await cdp.detach();
+  expect(await readFile(join(project.path, "outside.txt"), "utf8")).toBe(
+    "outside",
+  );
   await expect
     .poll(async () => {
       const response = await request.get(`${api}/timeline`);

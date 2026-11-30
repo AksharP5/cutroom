@@ -967,11 +967,16 @@ export function refreshTimeline(projectId: string, signal: AbortSignal) {
   const next = {
     signal,
     done: new Promise((resolve) => setTimeout(resolve, REFRESH_QUIET_MS)).then(
-      () =>
-        serialize(async () => {
+      async () => {
+        // History steps join the timeline queue one at a time, after the preceding note or
+        // replay. Let the presses already waiting share this read. Later presses cannot extend it.
+        const steps = pendingHistory.get(projectId);
+        if (steps && steps.size > 1) await Promise.allSettled(steps);
+        await serialize(async () => {
           if (refresh === next) refresh = null;
           await refreshOpenTimeline(projectId, signal);
-        }),
+        });
+      },
     ),
   };
   refresh = next;
