@@ -982,7 +982,10 @@ export function Viewer({
             state.candidate.gen === gen &&
             performance.now() < state.candidate.deadline &&
             gen === latest.current &&
-            loadingRevision.current?.revision === shownRevision.current &&
+            // A parked reload can carry newer variable overrides than the visible
+            // preview. Let it paint before the queued source refresh checks timing.
+            (useTransport.getState().state.kind !== "playing" ||
+              loadingRevision.current?.revision === shownRevision.current) &&
             !preview.signal.aborted
           );
         };
