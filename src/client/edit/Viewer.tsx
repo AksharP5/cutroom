@@ -645,16 +645,15 @@ export function Viewer({
         const startup = starting.current;
         const waitingForPlay = startup?.gen === candidate.gen;
         if (waitingForPlay) startup.attempt.abort();
-        transition({
-          type: "failed",
-          gen: candidate.gen,
-          timedOut: !waitingForPlay,
-          reason: new Error(
+        failHandoff(
+          candidate.gen,
+          new Error(
             waitingForPlay
               ? "The replacement preview did not confirm playback in time."
               : "The preview did not finish loading or drawing in time.",
           ),
-        });
+          !waitingForPlay,
+        );
       },
       Math.max(0, candidate.deadline - performance.now()),
     );
@@ -698,19 +697,46 @@ export function Viewer({
     return () => clearTimeout(timer);
   }, [handoff, revision, composition]);
 
-  const failHandoff = (gen: number, reason: unknown) =>
+  const failHandoff = (
+    gen: number,
+    reason: unknown,
+    timedOut = reason instanceof Error &&
+      reason.message === PREVIEW_FRAME_TIMEOUT,
+  ) =>
     transition({
       type: "failed",
       gen,
       reason,
-      timedOut:
-        reason instanceof Error && reason.message === PREVIEW_FRAME_TIMEOUT,
+      timedOut,
+      retryOnStop: useTransport.getState().state.kind === "playing",
     });
 
   useEffect(() => {
     if (handoff.kind !== "failed") return;
     reportEditorError("viewer", handoff.reason);
-    transition({ type: "reported" });
+    const requested = loadingRevision.current;
+    if (!requested || requested.gen !== handoff.retryOnStop) {
+      transition({ type: "reported" });
+      return;
+    }
+    // The saved edit still needs a picture. A fresh parked preview does not need
+    // to start playback or catch the running owner's clock.
+    const retry = ({
+      state,
+      held,
+    }: ReturnType<typeof useTransport.getState>) => {
+      if (state.kind !== "stopped" || held) return;
+      if (
+        shownHandoff.current !== handoff ||
+        requested.gen !== latest.current ||
+        requested.revision !== shownRevision.current
+      )
+        return;
+      reload(requested.revision);
+    };
+    const unsubscribe = useTransport.subscribe(retry);
+    retry(useTransport.getState());
+    return unsubscribe;
   }, [handoff]);
 
   const reloading = !!candidate && candidate.gen === handoff.confirmed?.gen;

@@ -203,5 +203,15 @@ for (const scenario of [
     const picture = await mediaTime();
     await expect.poll(mediaTime).toBeGreaterThan(picture + 0.4);
     await expect(timecode).not.toHaveText(time);
+
+    await page.getByRole("button", { name: "Stop", exact: true }).click();
+    const parked = await timecode.textContent();
+    await expect(live.contentFrame().locator("main")).toHaveCSS(
+      "background-color",
+      "rgb(0, 128, 0)",
+    );
+    await waitForPreview(page);
+    expect(await timecode.textContent()).toBe(parked);
+    await expect(video).toHaveJSProperty("paused", true);
   });
 }

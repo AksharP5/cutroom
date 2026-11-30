@@ -34,7 +34,12 @@ export type Handoff = (
       confirmed: Picture | null;
       retry: { gen: number; attempt: number; delay: number };
     }
-  | { kind: "failed"; confirmed: Picture | null; reason: unknown }
+  | {
+      kind: "failed";
+      confirmed: Picture | null;
+      reason: unknown;
+      retryOnStop?: number;
+    }
 ) & {
   /**
    * A document leaving the screen stays mounted and hidden until the parent has painted
@@ -52,7 +57,13 @@ type Event =
   | { type: "unloaded"; gen: number; deadline: number }
   | { type: "prepared"; picture: Picture }
   | { type: "painted"; gen: number }
-  | { type: "failed"; gen: number; reason: unknown; timedOut?: boolean }
+  | {
+      type: "failed";
+      gen: number;
+      reason: unknown;
+      timedOut?: boolean;
+      retryOnStop?: boolean;
+    }
   | { type: "cancelled"; gen: number }
   | { type: "updated"; gen: number; revision: number }
   | { type: "reported" }
@@ -192,6 +203,9 @@ function advance(
         kind: "failed",
         confirmed: state.confirmed,
         reason: event.reason,
+        ...(event.retryOnStop && state.confirmed && state.confirmed.gen !== gen
+          ? { retryOnStop: gen }
+          : {}),
       };
     }
     case "cancelled":
