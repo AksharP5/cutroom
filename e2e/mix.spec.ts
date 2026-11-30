@@ -1078,6 +1078,35 @@ const meterAgainstExport = async (
   times: number[],
 ) => meterAgainst(page, info, await exportTimeline(page, request, info), times);
 
+test("a delayed reverb dry ramp holds and interpolates in preview and export", async ({
+  page,
+  request,
+}, info) => {
+  test.setTimeout(120_000);
+  const chain = {
+    version: 1,
+    nodes: [{ id: "room", type: "reverb", params: { wet: 0 } }],
+  };
+  const lane = {
+    target: "fx.room.dry",
+    points: [
+      { t: 2, v: 0 },
+      { t: 6, v: 1 },
+    ],
+  };
+  await openTone(
+    page,
+    request,
+    "Reverb dry ramp",
+    `data-fx-chain='${JSON.stringify(chain)}' data-automation='${JSON.stringify({ version: 1, lanes: [lane] })}'`,
+  );
+  const levels = await meterAgainstExport(page, request, info, [1.5, 4, 7]);
+  const gains = levels.map(({ exportDb }) => 10 ** (exportDb[0]! / 20));
+  expect(gains[0]).toBeLessThan(0.001);
+  expect(gains[2]).toBeGreaterThan(0.4);
+  expect(gains[1]! / gains[2]!).toBeCloseTo(0.5, 1);
+});
+
 const lineAt = (page: Page, fraction: number) =>
   page
     .locator('[data-clip-mix="music"] path')
