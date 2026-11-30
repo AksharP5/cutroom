@@ -1,3 +1,4 @@
+// Modified by Cutroom to hold a delayed first point before a linear ramp.
 /**
  * Plays automation envelopes through native AudioParam scheduling.
  *
@@ -126,6 +127,15 @@ function planOps(
   // A value curve may not overlap another event, so the seed is dropped when a
   // curve already begins at that instant — the curve sets the value itself.
   const first = ops[0];
+  const start = lane.points[0]!;
+  if (first?.kind === "ramp" && start.t > timing.elapsed) {
+    // A native ramp starts at the previous event, so anchor it at the authored point.
+    ops.unshift({
+      kind: "set",
+      time: timing.scheduledAt + (start.t - timing.elapsed) / timing.rate,
+      value: start.v,
+    });
+  }
   if (!(first?.kind === "curve" && first.time <= timing.scheduledAt)) {
     ops.unshift({
       kind: "set",
