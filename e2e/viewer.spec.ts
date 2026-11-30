@@ -577,7 +577,7 @@ test("a seek made while an edited preview takes the screen is drawn by that prev
   await expect(stage).toHaveAttribute("data-handoff", "promoting");
 });
 
-test("playback keeps its sound and its place when a promoted preview is replaced or fails", async ({
+test("playback keeps its sound and its place when a pending preview is replaced or fails", async ({
   page,
   request,
 }) => {
@@ -696,31 +696,30 @@ test("playback keeps its sound and its place when a promoted preview is replaced
     .toBeGreaterThan(30);
   const before = (await heard()).length;
 
-  // Hold each next document's confirming paint, so it stays promoted but unconfirmed.
+  // Neither a superseded candidate nor one that times out takes the running picture.
   await page.addInitScript(() => {
     if (window === window.top) return;
-    let presented = false;
     window.addEventListener(
       "message",
       (event) => {
-        if (event.data?.source !== "cutroom-viewer") return;
-        if (event.data.action === "observe-position") presented = true;
-        if (presented && event.data.action === "paint")
+        if (
+          event.data?.source === "cutroom-viewer" &&
+          event.data.action === "paint"
+        )
           event.stopImmediatePropagation();
       },
       true,
     );
   });
+  const candidate = page.locator("iframe:not([data-live])").contentFrame();
   await writeFile(index, source("Held first"));
-  await expect(stage).toHaveAttribute("data-handoff", "promoting");
-  await expect(live.locator("#title")).toHaveText("Held first");
-  await page.waitForTimeout(500);
-  // A newer edit retires the promoted document, and its own promotion then times out.
+  await expect(candidate.locator("#title")).toHaveText("Held first");
+  await expect(live.locator("#title")).toHaveText("Before");
   await writeFile(index, source("Held second"));
-  await expect(live.locator("#title")).toHaveText("Held second");
-  await expect(stage).toHaveAttribute("data-handoff", "promoting");
+  await expect(candidate.locator("#title")).toHaveText("Held second");
+  await expect(live.locator("#title")).toHaveText("Before");
   await expect(stage).toHaveAttribute("data-handoff", "showing", {
-    timeout: 40_000,
+    timeout: 60_000,
   });
   await expect(live.locator("#title")).toHaveText("Before");
   await page.waitForTimeout(500);

@@ -877,6 +877,11 @@ export function connectPreview(
         z.object({ ready: z.boolean() }).parse(await response.json()).ready
       );
     },
+    /** A paused seek replies after the actual picture has painted. */
+    async seekPainted(time: number) {
+      const { state } = await request("seek", { time, handoff: true });
+      return footagePending || state.playing ? null : state.time;
+    },
     painted: async () => void (await request("paint")),
     get hasTimingHint() {
       return Boolean(timingRevision);

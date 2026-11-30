@@ -42,6 +42,21 @@ test("a superseded promotion cannot confirm or fail the newer candidate", () => 
   ).toBe(newer);
 });
 
+test("a playing handoff keeps the outgoing document mounted until retirement", () => {
+  const loading = transitionHandoff(showing, {
+    type: "navigate",
+    gen: 2,
+    deadline: 15_000,
+  });
+  const picture = { ...confirmed, gen: 2, paintedForPlay: true } as const;
+  const swapped = transitionHandoff(loading, { type: "prepared", picture });
+  expect(swapped).toEqual({ kind: "showing", confirmed: picture, retiring: 1 });
+  expect(transitionHandoff(swapped, { type: "retired", gen: 1 })).toEqual({
+    kind: "showing",
+    confirmed: picture,
+  });
+});
+
 test("promotion keeps the navigation deadline and failure reports only once without losing the picture", () => {
   const loading = transitionHandoff(showing, {
     type: "navigate",

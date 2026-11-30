@@ -1668,7 +1668,8 @@ function installPreviewBridge(
       canvas: HTMLCanvasElement;
       frame: VideoFrame;
       display: string;
-      callback?: number;
+      source?: string;
+      cancelPlayback?: () => void;
       timer?: number;
     }
   >();
@@ -2175,7 +2176,10 @@ function installPreviewBridge(
   };
   const holdStyle = document.createElement("style");
   holdStyle.textContent =
-    "video[data-cutroom-held] { visibility: hidden !important; }" +
+    // A hidden video can still report a new decoded frame while Chromium retains the
+    // old video layer. Mask it while playback submits the frame that will take over.
+    "video[data-cutroom-held]:has(+canvas[data-cutroom-playback-hold]) { mask-image: linear-gradient(transparent, transparent) !important; }" +
+    "video[data-cutroom-held]:not(:has(+canvas[data-cutroom-playback-hold])) { visibility: hidden !important; }" +
     "video[data-cutroom-held][data-cutroom-flow] { position: absolute !important; }" +
     // While a video seeks, the runtime shows a still copy and sets the video to display:none,
     // which cancels its transition animations. Its CSS adapter keeps their handles and its next
@@ -2186,11 +2190,11 @@ function installPreviewBridge(
   const cancelRelease = (video: HTMLVideoElement) => {
     const hold = holds.get(video);
     if (!hold) return;
-    if (hold.callback !== undefined)
-      video.cancelVideoFrameCallback(hold.callback);
+    hold.cancelPlayback?.();
     clearTimeout(hold.timer);
-    delete hold.callback;
+    delete hold.cancelPlayback;
     delete hold.timer;
+    hold.canvas.removeAttribute("data-cutroom-playback-hold");
   };
   const removeHold = (video: HTMLVideoElement) => {
     cancelRelease(video);
@@ -2350,6 +2354,10 @@ function installPreviewBridge(
         canvas,
         frame,
         display: canvas.style.display,
+        // A decoded editing proxy uses its own timestamps here, just like the callback.
+        // A separate scrub proxy or an exported still has no comparable timestamp.
+        source:
+          proxy || captureFromSource(video) ? undefined : video.currentSrc,
       });
       canvas.toggleAttribute("data-cutroom-proxy", proxy);
     } finally {
@@ -3467,10 +3475,52 @@ function installPreviewBridge(
   };
   const releasePlaying = (video: HTMLVideoElement) => {
     const hold = holds.get(video);
-    if (!hold || hold.callback !== undefined) return;
-    hold.callback = video.requestVideoFrameCallback(() => {
-      delete hold.callback;
-      if (video.paused || !win.__player?.isPlaying()) return;
+    if (!hold || hold.cancelPlayback) return;
+    const handoff = hold.canvas.hasAttribute("data-cutroom-playback-hold");
+    const request = handoff
+      ? requestVideoFrame
+      : video.requestVideoFrameCallback;
+    const cancel = handoff ? cancelVideoFrame : video.cancelVideoFrameCallback;
+    let after = performance.now();
+    let source = hold.source;
+    const advance = () => {
+      after = performance.now();
+    };
+    const emptied = () => {
+      source = undefined;
+      advance();
+    };
+    if (handoff) {
+      video.addEventListener("seeking", advance);
+      video.addEventListener("emptied", emptied);
+    }
+    const presented: VideoFrameRequestCallback = (_now, frame) => {
+      if (retired || holds.get(video) !== hold) return;
+      if (!video.isConnected) {
+        removeHold(video);
+        return;
+      }
+      const playing = !video.paused && win.__player?.isPlaying();
+      if (handoff) {
+        const sameSource = source && source === video.currentSrc;
+        const floor = hold.frame.timestamp;
+        // A native source loop can cross its end on the first playing frame.
+        const wrapped = video.loop && nativeTime.get!.call(video) * 1e6 < floor;
+        const beforeHeldFrame = frame.mediaTime * 1e6 + 1 < floor;
+        if (
+          !playing ||
+          video.readyState < 2 ||
+          video.seeking ||
+          frame.presentationTime < after ||
+          (sameSource && beforeHeldFrame !== wrapped)
+        ) {
+          callback = request.call(video, presented);
+          return;
+        }
+      } else if (!playing) {
+        cancelRelease(video);
+        return;
+      }
       removeHold(video);
       if (holds.size === 0) {
         const version = pictureVersion;
@@ -3479,7 +3529,15 @@ function installPreviewBridge(
             frameStatus(null);
         });
       }
-    });
+    };
+    let callback = request.call(video, presented);
+    hold.cancelPlayback = () => {
+      cancel.call(video, callback);
+      if (handoff) {
+        video.removeEventListener("seeking", advance);
+        video.removeEventListener("emptied", emptied);
+      }
+    };
     // Keep observing the video after the timeout so a late frame can replace the hold.
     hold.timer = window.setTimeout(() => {
       frameStatus("The preview did not supply a playback frame in time.");
@@ -4630,6 +4688,9 @@ function installPreviewBridge(
             data.time < 0
           )
             return;
+          for (const [video, hold] of holds)
+            if (hold.canvas.hasAttribute("data-cutroom-playback-hold"))
+              cancelRelease(video);
           if ("edit" in data && Array.isArray(data.edit) && data.edit.length) {
             const edges: EditFrame[] = [];
             if (data.edit.length > 2) return;
@@ -4698,7 +4759,13 @@ function installPreviewBridge(
             const restored = refreshPicture();
             const version = pictureVersion;
             await restored;
-            if (version === pictureVersion) clearEditPicture();
+            if (version === pictureVersion) {
+              clearEditPicture();
+              // Prepare the native layer while the old document still owns the viewer.
+              if ("handoff" in data && data.handoff === true)
+                for (const hold of holds.values())
+                  hold.canvas.setAttribute("data-cutroom-playback-hold", "");
+            }
           }
           scheduleObservation();
           scheduleBox();

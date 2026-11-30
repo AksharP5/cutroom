@@ -234,6 +234,7 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
   const transport = {
     use,
     clock: () => player?.clock() ?? null,
+    playBounds: bounds,
     /**
      * Where a shuttle's playhead is at page time `at`, in frames between whole ones; the frame
      * shown is this rounded toward the start. Null unless shuttling.
@@ -336,13 +337,16 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
      * Hands the playhead to a newly loaded player, which already shows frame `shown`. While
      * the playhead is held, a document from before the edit keeps that frame.
      */
-    attach(next: RuntimePlayer | null, shown?: number) {
+    attach(next: RuntimePlayer | null, shown?: number, paintedForPlay = false) {
       player?.pause();
       player = next;
       if (!next) return park(get().frame);
       next.setMuted(get().muted);
       const { state, frame, held } = get();
-      if (velocity(state) || (shown !== frame && !held)) restart(frame);
+      if (paintedForPlay && state.kind === "playing" && shown !== undefined) {
+        set({ frame: shown });
+        next.play();
+      } else if (velocity(state) || (shown !== frame && !held)) restart(frame);
       if (velocity(state)) {
         cancelAnimationFrame(tick);
         tick = requestAnimationFrame(advance);

@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { flushSync } from "react-dom";
 import {
   PREVIEW_FRAME_TIMEOUT,
   TrackGainPreviewSchema,
@@ -590,11 +591,16 @@ export function Viewer({
 
   useLayoutEffect(() => {
     for (const [gen, connection] of connections.current) {
-      if (gen === handoff.confirmed?.gen || gen === candidate?.gen) continue;
+      if (
+        gen === handoff.confirmed?.gen ||
+        gen === candidate?.gen ||
+        gen === handoff.retiring
+      )
+        continue;
       connection.dispose();
       connections.current.delete(gen);
     }
-  }, [handoff.confirmed, candidate]);
+  }, [handoff.confirmed, candidate, handoff.retiring]);
 
   useLayoutEffect(() => {
     if (live) connections.current.get(live.gen)?.present();
@@ -735,7 +741,7 @@ export function Viewer({
       },
     });
     if (attached.current !== preview) {
-      transport.attach(preview.player, picture.shown);
+      transport.attach(preview.player, picture.shown, picture.paintedForPlay);
       attached.current = preview;
     }
     reportEditorError("viewer", null);
@@ -889,32 +895,129 @@ export function Viewer({
         }
         return true;
       };
+      const started = performance.now();
       if (!(await showLatest())) return;
+      let seekSeconds = (performance.now() - started) / 1000;
       await preview.activate();
       preview.signal.throwIfAborted();
       if (gen !== latest.current) return;
+      const prepare = (paintedForPlay?: true) => {
+        const { width, height, adjustment } = preview.state;
+        transition({
+          type: "prepared",
+          picture: {
+            gen,
+            revision:
+              loadingRevision.current?.gen === gen
+                ? loadingRevision.current.revision
+                : (shownHandoff.current.confirmed?.revision ?? 0),
+            width,
+            height,
+            shown,
+            adjustment,
+            paintedForPlay,
+          },
+        });
+      };
+      const outgoing = attached.current;
+      if (outgoing && outgoing !== preview && !outgoing.signal.aborted) {
+        // A paused, painted frame can meet a moving playhead if it is prepared
+        // ahead. Keep the old player running until its clock reaches that frame.
+        const warming = () =>
+          gen === latest.current &&
+          !preview.signal.aborted &&
+          !outgoing.signal.aborted &&
+          attached.current === outgoing;
+        const nextFrame = () =>
+          new Promise<void>((resolve) =>
+            requestAnimationFrame(() => resolve()),
+          );
+        let missedLead = 0;
+        while (
+          warming() &&
+          useTransport.getState().state.kind === "playing" &&
+          !editPicture()
+        ) {
+          const { fps, state, loop, span } = useTransport.getState();
+          const { first, end } = transport.playBounds();
+          // A loop shorter than the swap window never has room to seek ahead.
+          // Its last frame is a valid takeover from anywhere inside that loop.
+          const shortLoop =
+            (loop || span !== null) &&
+            (end - first === 1 || frameTime(end - first, fps) <= 0.048);
+          const samePass = () => {
+            const now = useTransport.getState();
+            const bounds = transport.playBounds();
+            return (
+              warming() &&
+              now.state === state &&
+              now.fps === fps &&
+              now.loop === loop &&
+              now.span === span &&
+              bounds.first === first &&
+              bounds.end === end &&
+              !editPicture()
+            );
+          };
+          const { time: outgoingTime } = await outgoing.inspect();
+          if (!samePass()) continue;
+          const lead = Math.max(seekSeconds + 0.065, missedLead);
+          const target = shortLoop
+            ? end - 1
+            : Math.min(
+                Math.ceil(((outgoingTime + lead) * fps.num) / fps.den),
+                end - 1,
+              );
+          const time = frameTime(target, fps);
+          if (!shortLoop && time <= outgoingTime + 0.016) {
+            await nextFrame();
+            continue;
+          }
+          const seekingAt = performance.now();
+          shown = -1;
+          const painted = await preview.seekPainted(time);
+          seekSeconds = (performance.now() - seekingAt) / 1000;
+          if (!samePass() || painted === null) continue;
+          if (Math.abs(painted - time) > 0.0001)
+            throw new Error("The preview did not draw the handoff frame.");
+          shown = target;
+          while (samePass()) {
+            const askedAt = performance.now();
+            const { time: reported } = await outgoing.inspect();
+            if (!samePass()) break;
+            const ahead =
+              time -
+              Math.max(
+                reported,
+                outgoing.player.time(),
+                frameTime(useTransport.getState().frame, fps),
+              );
+            // Leave a refresh for the outgoing picture and account for the
+            // time spent receiving its clock. If we missed the window, reseek.
+            const earliest = 0.016 + (performance.now() - askedAt) / 1000;
+            if (!shortLoop && ahead < earliest) {
+              missedLead = lead + (earliest - ahead);
+              break;
+            }
+            if (!shortLoop && ahead > lead + 0.05) break;
+            if (shortLoop || ahead <= earliest + 0.032) {
+              if (!canPromote(gen)) return;
+              flushSync(() => prepare(true));
+              return;
+            }
+            await nextFrame();
+          }
+        }
+        preview.signal.throwIfAborted();
+        if (gen !== latest.current) return;
+      }
       // Activation waits for a paint, and a parked playhead can be moved meanwhile.
       if (
         useTransport.getState().state.kind === "stopped" &&
         !(await showLatest())
       )
         return;
-      const { width, height, adjustment } = preview.state;
-      if (!canPromote(gen)) return;
-      transition({
-        type: "prepared",
-        picture: {
-          gen,
-          revision:
-            loadingRevision.current?.gen === gen
-              ? loadingRevision.current.revision
-              : (shownHandoff.current.confirmed?.revision ?? 0),
-          width,
-          height,
-          shown,
-          adjustment,
-        },
-      });
+      if (canPromote(gen)) prepare();
     } catch (reason) {
       if (preview.signal.aborted || gen !== latest.current) return;
       failHandoff(gen, reason);

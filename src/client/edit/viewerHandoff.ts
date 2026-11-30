@@ -5,6 +5,7 @@ export interface Picture {
   height: number;
   shown: number;
   adjustment?: boolean;
+  paintedForPlay?: true;
 }
 
 interface Candidate {
@@ -36,9 +37,8 @@ export type Handoff = (
   | { kind: "failed"; confirmed: Picture | null; reason: unknown }
 ) & {
   /**
-   * A promoted candidate dropped while it still covered the picture. Removing that iframe in
-   * the same commit can composite a frame of bare composition background where it was. It
-   * stays mounted, hidden, until the parent has painted without it.
+   * A document leaving the screen stays mounted and hidden until the parent has painted
+   * without it. A playing swap can still send Pause before the old frame leaves.
    */
   retiring?: number;
 };
@@ -58,7 +58,7 @@ type Event =
   | { type: "reported" }
   | { type: "retired"; gen: number };
 
-/** Only a confirmed visible paint can replace the picture we retain. Stale work has no effect. */
+/** Replaces the retained picture only after paint. Stale work has no effect. */
 export function transitionHandoff(state: Handoff, event: Event): Handoff {
   if (event.type === "retired") {
     if (state.retiring !== event.gen) return state;
@@ -75,7 +75,9 @@ export function transitionHandoff(state: Handoff, event: Event): Handoff {
       (next.kind === "loading" || next.kind === "promoting") &&
       next.candidate.gen === state.candidate.gen
     );
-  const retiring = dropped ? state.candidate.gen : state.retiring;
+  const retiring = dropped
+    ? state.candidate.gen
+    : (next.retiring ?? state.retiring);
   return retiring === undefined || next.retiring === retiring
     ? next
     : { ...next, retiring };
@@ -161,13 +163,18 @@ function advance(
   if (gen !== state.candidate.gen) return state;
   switch (event.type) {
     case "prepared":
-      return state.kind === "loading"
-        ? {
-            ...state,
-            kind: "promoting",
-            candidate: { ...state.candidate, ...event.picture },
-          }
-        : state;
+      if (state.kind !== "loading") return state;
+      if (event.picture.paintedForPlay)
+        return {
+          kind: "showing",
+          confirmed: event.picture,
+          retiring: state.confirmed?.gen,
+        };
+      return {
+        ...state,
+        kind: "promoting",
+        candidate: { ...state.candidate, ...event.picture },
+      };
     case "painted":
       return state.kind === "promoting"
         ? { kind: "showing", confirmed: state.candidate }
