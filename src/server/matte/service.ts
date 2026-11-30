@@ -310,11 +310,28 @@ export function createMatteService(options: MatteServiceOptions = {}) {
     const write = (writes.get(project.id) ?? Promise.resolve())
       .catch(() => {})
       .then(async () => {
-        const next = change(await readManifest(project));
+        const previous = await readManifest(project);
+        const next = change(previous);
         const path = await projectPath(project, MATTE_MANIFEST, true);
         const partial = `${path}.${randomUUID()}.part`;
         await writeFile(partial, `${JSON.stringify(next, null, 2)}\n`);
         await rename(partial, path);
+        const kept = new Set(next.mattes.map(({ file }) => file));
+        const dropped = new Set(
+          previous.mattes
+            .map(({ file }) => file)
+            .filter((file) => file && !kept.has(file)),
+        );
+        if (dropped.size) {
+          const folder = await projectPath(project, MATTES_FOLDER).catch(
+            () => null,
+          );
+          if (folder)
+            for (const file of dropped)
+              await rm(join(folder, basename(file)), { force: true }).catch(
+                () => {},
+              );
+        }
       });
     writes.set(project.id, write);
     return write;
@@ -585,16 +602,10 @@ export function createMatteService(options: MatteServiceOptions = {}) {
     frames: number,
     subject: boolean,
   ) => {
-    const dropped: string[] = [];
     await updateManifest(project, (manifest) => {
       // Mattes of an older version of the source are stale.
       const stale = (entry: MatteEntry) =>
         entry.src === source.path && entry.revision !== source.revision;
-      dropped.push(
-        ...manifest.mattes
-          .filter(stale)
-          .flatMap(({ file }) => (file ? [file] : [])),
-      );
       return {
         ...manifest,
         mattes: [
@@ -617,11 +628,6 @@ export function createMatteService(options: MatteServiceOptions = {}) {
         ],
       };
     });
-    // A file no entry names any more is only disk space; the schema keeps it inside mattes/.
-    for (const stale of dropped)
-      await rm(await projectPath(project, stale, true), { force: true }).catch(
-        () => {},
-      );
   };
 
   const service = {

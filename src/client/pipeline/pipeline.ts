@@ -35,6 +35,7 @@ import type { PictureSource } from "../../shared/timeline/pictureSource";
 import { useWorkspace } from "../workspace";
 import { clipMatteState, useMatteView, useMattes } from "../edit/mattes";
 import { matteFrameAt } from "../../shared/matte";
+import type { MatteEntry } from "../../shared/matte";
 
 type Plan = Exclude<PipelinePlan, { reason: string }>;
 
@@ -173,7 +174,7 @@ export function attachPipeline(
     { signal: closing.signal },
   );
   let plan: Plan | null = null;
-  let sourceColours: Record<string, FootageColour> = {};
+  const sourceColours = new Map<string, FootageColour>();
   let sourceRefusals: Record<string, string> = {};
   const explained = new Set<string>();
   let stopped: string | null = null;
@@ -186,56 +187,78 @@ export function attachPipeline(
     aboveCanvas.hidden = true;
   };
 
+  // The range reader, index and proxies of a local file share one lifetime.
+  const paths = new Map<string, string>();
+  const pathOf = (src: string) => {
+    const known = paths.get(src);
+    if (known !== undefined) return known;
+    const path = localMediaPath("index.html", src);
+    if (path === null)
+      throw new Error("Choose footage from the project folder.");
+    paths.set(src, path);
+    return path;
+  };
+  const lifetimes = new Map<string, AbortController>();
+  const footageSignal = (path: string) => {
+    let lifetime = lifetimes.get(path);
+    if (!lifetime) {
+      lifetime = new AbortController();
+      lifetimes.set(path, lifetime);
+    }
+    return lifetime.signal;
+  };
+
   /** Files whose editing proxy is being made, each asked after again until it exists. */
-  const preparing = new Set<string>();
-  const proxyReady = async (url: string, path: string) => {
-    preparing.add(path);
+  const preparing = new Set<AbortSignal>();
+  const proxyReady = async (url: string, signal: AbortSignal) => {
+    preparing.add(signal);
     try {
       for (;;) {
         const response = await fetch(url, {
           headers: { range: "bytes=0-0" },
-          signal: closing.signal,
+          signal,
         });
         await response.body?.cancel();
         if (response.status !== 202) break;
         await new Promise((done) => setTimeout(done, 2000));
       }
+      signal.throwIfAborted();
       media.forgetFailures();
       sources.forgetFailures();
       void draw();
     } finally {
-      preparing.delete(path);
+      preparing.delete(signal);
     }
   };
   // A file the server cannot index shows its frames at their own times.
   const pictureSources = sourceCache((path) =>
     fetchPictureSource(
       mediaAssetUrl(projectId, "frames", path),
-      closing.signal,
+      footageSignal(path),
     ),
   );
-  const media = sourceCache(async (src) => {
-    const path = localMediaPath("index.html", src);
-    if (path === null)
-      throw new Error("Choose footage from the project folder.");
+  const media = sourceCache(async (path) => {
+    const signal = footageSignal(path);
     const pictures = pictureSources.get(path);
     // A file this browser cannot decode or read, such as HEVC, ProRes or Matroska, plays from
     // its editing proxy: the same frames at the same times. HyperFrames draws until it exists.
-    const opened = await openSource(mediaUrl(projectId, path), closing.signal, {
-      colour: sourceColours[src],
+    const opened = await openSource(mediaUrl(projectId, path), signal, {
+      colour: sourceColours.get(path),
     }).catch(async (error: unknown) => {
+      signal.throwIfAborted();
       const url = `/api/cutroom/projects/${encodeURIComponent(projectId)}/media/proxy?path=${encodeURIComponent(path)}`;
       const response = await fetch(url, {
         headers: { range: "bytes=0-0" },
-        signal: closing.signal,
+        signal,
       });
       await response.body?.cancel();
       if (response.status === 202) {
-        if (!preparing.has(path)) void proxyReady(url, path).catch(() => {});
+        if (!preparing.has(signal))
+          void proxyReady(url, signal).catch(() => {});
         throw new Error(`${path} is being prepared for editing`);
       }
       if (!response.ok) throw error;
-      return openSource(url, closing.signal);
+      return openSource(url, signal);
     });
     // A long recording's first scan takes seconds. Draw its frames at their own times until
     // the index comes.
@@ -243,18 +266,21 @@ export function attachPipeline(
       pictures,
       new Promise<undefined>((resolve) => setTimeout(resolve, 400)),
     ]);
-    return { ...opened, pictures: ready ?? null, indexed: pictures, path };
+    signal.throwIfAborted();
+    return { ...opened, pictures: ready ?? null, indexed: pictures };
   });
   const scrubs = sourceCache((path) =>
     openSource(
       `/api/cutroom/projects/${encodeURIComponent(projectId)}/media/scrub?path=${encodeURIComponent(path)}`,
-      closing.signal,
+      footageSignal(path),
       { scrubProxy: true },
     ),
   );
-  const sources = sourceCache(async (src): Promise<Source> => {
-    const { createDecoder, intrinsic, pictures, indexed, path } =
-      await media.get(src);
+  const sources = sourceCache(async (path): Promise<Source> => {
+    const signal = footageSignal(path);
+    const { createDecoder, intrinsic, pictures, indexed } =
+      await media.get(path);
+    signal.throwIfAborted();
     let askedAt = -Infinity;
     let asking: Promise<void> | null = null;
     const decoder = createDecoder();
@@ -267,14 +293,19 @@ export function attachPipeline(
       // A proxy still being made answers 202. Moving seeks use the source until it exists, and
       // a draw that wants it asks again, at most every two seconds.
       askProxy: () => {
-        if (found.proxy || asking || performance.now() - askedAt < 2000)
+        if (
+          signal.aborted ||
+          found.proxy ||
+          asking ||
+          performance.now() - askedAt < 2000
+        )
           return asking;
         askedAt = performance.now();
         scrubs.forgetFailures();
         asking = scrubs
           .get(path)
           .then(({ createDecoder }) => {
-            if (!closing.signal.aborted) found.proxy = createDecoder("scrub");
+            if (!signal.aborted) found.proxy = createDecoder("scrub");
           })
           .catch(() => {})
           .finally(() => (asking = null));
@@ -283,13 +314,27 @@ export function attachPipeline(
     };
     if (!pictures)
       void indexed.then((late) => {
-        if (!late || closing.signal.aborted) return;
+        if (!late || signal.aborted) return;
         found.pictures = late;
         void draw();
       });
     return found;
   });
-  const source = sources.get;
+  const source = (src: string) => sources.get(pathOf(src));
+
+  const closeSource = ({ lanes, proxy }: Source) => {
+    for (const lane of lanes) lane.close();
+    proxy?.close();
+  };
+  const discardFootage = (path: string) => {
+    lifetimes.get(path)?.abort();
+    lifetimes.delete(path);
+    pictureSources.remove(path);
+    media.remove(path);
+    scrubs.remove(path);
+    void sources.remove(path)?.then(closeSource, () => {});
+  };
+
   /** One decoder per matte file; mattes are small, so one lane serves playback and seeks. */
   const mattes = sourceCache(async (url) =>
     (await openSource(url, closing.signal)).createDecoder(),
@@ -303,7 +348,8 @@ export function attachPipeline(
     layer: Shown,
     playing: boolean,
   ): Promise<VideoFrame | null> | null => {
-    const status = useMattes.getState().status;
+    const { projectId: matteProject, status } = useMattes.getState();
+    if (matteProject !== projectId) return null;
     const state = clipMatteState(
       status,
       view.composition,
@@ -359,16 +405,15 @@ export function attachPipeline(
         () => {},
       );
     const view = useTimeline.getState().view;
-    const used = new Set(view?.timeline.clips.map(({ src }) => src));
+    const composition = view?.composition ?? "index.html";
+    const used = new Set(
+      view?.timeline.clips.map(({ src }) =>
+        src ? localMediaPath(composition, src) : null,
+      ),
+    );
     for (const { src } of audition.clip.versions ?? []) {
-      if (used.has(src)) continue;
-      const path = localMediaPath(view?.composition ?? "index.html", src);
-      if (path !== null) {
-        scrubs.remove(path);
-        pictureSources.remove(path);
-      }
-      media.remove(src);
-      void sources.remove(src)?.then(closeSource, () => {});
+      const path = localMediaPath(composition, src);
+      if (path !== null && !used.has(path)) discardFootage(path);
     }
     audition = null;
   };
@@ -426,7 +471,7 @@ export function attachPipeline(
         const path = localMediaPath(view.composition, version.src);
         if (path === null || paths.has(path)) continue;
         paths.add(path);
-        void media.get(version.src).catch(() => {});
+        void media.get(path).catch(() => {});
       }
     }
     const warming = audition;
@@ -472,8 +517,10 @@ export function attachPipeline(
         warming.takes.has(index)
       )
         continue;
+      const path = localMediaPath(view.composition, version.src);
+      if (path === null) continue;
       const prepared = media
-        .get(version.src)
+        .get(path)
         .then(({ createDecoder, intrinsic, pictures }) => ({
           decoder: createDecoder("audition"),
           intrinsic,
@@ -560,9 +607,26 @@ export function attachPipeline(
     }
   }
 
-  const closeSource = ({ lanes, proxy }: Source) => {
-    for (const lane of lanes) lane.close();
-    proxy?.close();
+  let footageGeneration = 0;
+  const matteRevisions = new Map<string, string>();
+  const refreshMatteFootage = (entries: MatteEntry[]) => {
+    for (const { src, revision } of entries) {
+      if (!revision || matteRevisions.get(src) === revision) continue;
+      matteRevisions.set(src, revision);
+      if (!lifetimes.has(src)) continue;
+      // Any matte revision first seen after opening the file may be for a replacement take.
+      // Retire both reads together so the new mask never paints over the old decoder's frames.
+      footageGeneration++;
+      if (
+        audition?.clip.versions?.some(
+          (version) => localMediaPath("index.html", version.src) === src,
+        )
+      ) {
+        interruptTake?.();
+        disposeAudition();
+      }
+      discardFootage(src);
+    }
   };
 
   // A pointer move can leave a cold take before its exact frame arrives. Wake only the
@@ -583,10 +647,15 @@ export function attachPipeline(
         wanted = false;
         const drawingPlan = plan;
         if (!drawingPlan) continue;
+        const generation = footageGeneration;
         try {
-          await drawFrame(drawingPlan);
+          await drawFrame(drawingPlan, generation);
         } catch (error) {
-          if (plan === drawingPlan && !closing.signal.aborted)
+          if (
+            plan === drawingPlan &&
+            generation === footageGeneration &&
+            !closing.signal.aborted
+          )
             stop(error instanceof Error ? error.message : String(error));
         }
       }
@@ -634,7 +703,11 @@ export function attachPipeline(
     };
   };
 
-  const drawFrame = async (drawingPlan: Plan) => {
+  const drawFrame = async (drawingPlan: Plan, generation: number) => {
+    const isCurrent = () =>
+      generation === footageGeneration &&
+      plan === drawingPlan &&
+      !closing.signal.aborted;
     const { view, selection } = useTimeline.getState();
     const { frame, state } = useTransport.getState();
     if (!view || !isTimelinePath(view.composition)) return;
@@ -770,6 +843,7 @@ export function attachPipeline(
         const needed = () =>
           !arrived &&
           !interrupted &&
+          isCurrent() &&
           auditionAtDraw.open === useVersions.getState().open &&
           auditionAtDraw.hovered === useVersions.getState().hovered;
         if (path && selected?.changed) {
@@ -792,7 +866,7 @@ export function attachPipeline(
           }
         }
         const { found, index, intrinsic, cached } = await requested;
-        if (path && selected && !cached) {
+        if (path && selected && !cached && needed()) {
           const proxy = await auditionStandIn(
             path,
             () => index,
@@ -818,10 +892,7 @@ export function attachPipeline(
     const paint = async (frames: Picture[], standIn: boolean) => {
       const target = compositor;
       const canPaint = () =>
-        !interrupted &&
-        plan === drawingPlan &&
-        !closing.signal.aborted &&
-        target.isAvailable();
+        !interrupted && isCurrent() && target.isAvailable();
       if (!canPaint()) return;
       const baked = await textures;
       const effects = adjustments ? await adjustments : undefined;
@@ -951,7 +1022,7 @@ export function attachPipeline(
       for (const { frame } of frames) frame.close();
       closeMattes();
     }
-    if (plan !== drawingPlan || closing.signal.aborted) return;
+    if (!isCurrent()) return;
     for (const { found, lane, index } of frames) {
       if (moving) continue;
       if (found) found.playing = lane;
@@ -1065,7 +1136,11 @@ export function attachPipeline(
       plan = null;
       return stop(next.reason);
     }
-    sourceColours = colours;
+    sourceColours.clear();
+    for (const [src, colour] of Object.entries(colours)) {
+      const path = localMediaPath(view.composition, src);
+      if (path !== null) sourceColours.set(path, colour);
+    }
     sourceRefusals = refusals;
     plan = next;
     const drawn = Object.keys(next.drawable);
@@ -1079,11 +1154,16 @@ export function attachPipeline(
     media.forgetFailures();
     sources.forgetFailures();
     // Read the index now: opening one mid-playback costs the clock a few frames.
-    for (const clip of view.timeline.clips)
-      if (clip.src && next.drawable[clip.id])
-        void media.get(clip.src).catch(() => {});
+    for (const clip of view.timeline.clips) {
+      if (!clip.src || !next.drawable[clip.id]) continue;
+      const path = localMediaPath(view.composition, clip.src);
+      if (path !== null) void media.get(path).catch(() => {});
+    }
     void draw();
   };
+  const initialMattes = useMattes.getState();
+  if (initialMattes.projectId === projectId)
+    refreshMatteFootage(initialMattes.status?.mattes ?? []);
   void refresh();
 
   const unsubscribe = [
@@ -1097,11 +1177,12 @@ export function attachPipeline(
     useMatteView.subscribe(() => void draw()),
     // A matte that becomes ready, or goes, changes the picture; progress alone does not.
     useMattes.subscribe((state, previous) => {
-      if (
-        JSON.stringify(state.status?.mattes) !==
-        JSON.stringify(previous.status?.mattes)
-      )
-        void draw();
+      if (state.projectId !== projectId) return;
+      const entries = state.status?.mattes;
+      if (JSON.stringify(entries) === JSON.stringify(previous.status?.mattes))
+        return;
+      refreshMatteFootage(entries ?? []);
+      void draw();
     }),
     useGradeBypass.subscribe(() => void draw()),
     useTransport.subscribe((state, previous) => {
@@ -1136,11 +1217,7 @@ export function attachPipeline(
       usePipeline.setState({ active: false });
       for (const decoder of mattes.values())
         void decoder.then((lane) => lane.close()).catch(() => {});
-      for (const found of sources.values())
-        void found.then(({ lanes, proxy }) => {
-          for (const lane of lanes) lane.close();
-          proxy?.close();
-        });
+      for (const path of lifetimes.keys()) discardFootage(path);
     },
   };
 }

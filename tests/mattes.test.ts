@@ -336,6 +336,52 @@ test.skipIf(!tools)(
 );
 
 test.skipIf(!tools)(
+  "regenerating a missing legacy matte keeps the reused filename",
+  async () => {
+    const { project, model, modelFile } = await setup();
+    const source = join(project.path, "subject.mp4");
+    await alternating(source, "255");
+    const { size, mtimeMs } = await Bun.file(source).stat();
+    const file = "mattes/subject 00-00-00 to 00-00-01.mp4";
+    await mkdir(join(project.path, "mattes"));
+    await writeFile(
+      join(project.path, "mattes/mattes.json"),
+      JSON.stringify({
+        version: 1,
+        mattes: [
+          {
+            src: "subject.mp4",
+            file,
+            size,
+            mtimeMs,
+            first: 0,
+            frames: 30,
+            start: 0,
+            rate: 30,
+            count: 90,
+            model: "u2net_human_seg",
+            subject: true,
+          },
+        ],
+      }),
+    );
+    const service = createMatteService({ model, segmenter, modelFile });
+    cleanup.push(() => service.close());
+    const remade = await requestSettled(service, project, {
+      src: "subject.mp4",
+      from: 0,
+      to: 1,
+    });
+    expect(remade.jobs).toMatchObject([{ status: "done" }]);
+    const [entry] = (await manifest(project)).mattes;
+    expect(entry).toMatchObject({ file, revision: expect.any(String) });
+    const means = await matteFrames(join(project.path, entry!.file));
+    expect(means).toHaveLength(30);
+    expect(Math.min(...means)).toBeGreaterThan(245);
+  },
+);
+
+test.skipIf(!tools)(
   "replacing footage during segmentation discards the partial mask and probes the new frame grid",
   async () => {
     const { project, model, modelFile } = await setup();

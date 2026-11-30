@@ -41,7 +41,12 @@ async function projectWithSubject(
   {
     behind = false,
     encoding,
-  }: { behind?: boolean; encoding?: SubjectEncoding } = {},
+    subjectRate = 30,
+  }: {
+    behind?: boolean;
+    encoding?: SubjectEncoding;
+    subjectRate?: number;
+  } = {},
 ) {
   const project = ProjectSchema.parse(
     await (
@@ -81,7 +86,7 @@ async function projectWithSubject(
   await Promise.all([
     encode("color=0x40a0c0:s=640x360:r=30:d=4", "lower.mp4"),
     encode(
-      `color=black:s=${subjectWidth}x${subjectHeight}:r=30:d=4,format=rgb24,geq=r='if(${disc}\\,${red}\\,40+20*mod(floor(X/40)+floor(Y/40)\\,2))':g='if(${disc}\\,${green}\\,40)':b='if(${disc}\\,${blue}\\,70)'`,
+      `color=black:s=${subjectWidth}x${subjectHeight}:r=${subjectRate}:d=4,format=rgb24,geq=r='if(${disc}\\,${red}\\,40+20*mod(floor(X/40)+floor(Y/40)\\,2))':g='if(${disc}\\,${green}\\,40)':b='if(${disc}\\,${blue}\\,70)'`,
       "subject.mp4",
       sourceFilter,
     ),
@@ -175,7 +180,7 @@ test("removes a replacement take's background in the viewer and the MP4, and kee
   page,
   request,
 }) => {
-  const project = await projectWithSubject(request);
+  const project = await projectWithSubject(request, { subjectRate: 24 });
   const path = join(project.path, "subject.mp4");
   const take = await readFile(path);
   const date = new Date("2026-01-05T00:00:00Z");
@@ -197,22 +202,51 @@ test("removes a replacement take's background in the viewer and the MP4, and kee
   await expect
     .poll(async () => (await status()).mattes, { timeout: 30_000 })
     .toMatchObject([{ frames: 120, subject: false }]);
+  const subjectAsset = (kind: string) => (url: URL) =>
+    url.pathname.endsWith(`/media/${kind}`) &&
+    url.searchParams.get("path") === "subject.mp4";
+  // Leave the original picture index in flight while the original decoder draws the take.
+  let heldIndex = false;
+  const originalIndex = Promise.withResolvers<void>();
+  const releaseIndex = Promise.withResolvers<void>();
+  await page.route(subjectAsset("frames"), async (route) => {
+    if (heldIndex) {
+      await route.continue();
+      return;
+    }
+    heldIndex = true;
+    const response = await route.fetch();
+    originalIndex.resolve();
+    await releaseIndex.promise;
+    await route.fulfill({ response }).catch(() => {});
+  });
+  await page.goto("/#project/" + project.id);
+  await waitForPreview(page, { timing: true });
+  await seekFrame(page, at);
+  await expect(page.locator(".edit-stage")).toHaveAttribute(
+    "data-pipeline",
+    "on",
+  );
+  await expect
+    .poll(async () => near((await viewerPixels(page))[0]!, lower))
+    .toBe(true);
+
+  await originalIndex.promise;
+  await page
+    .locator(".edit-picture")
+    .screenshot({ path: test.info().outputPath("before-replacement.png") });
+
   await writeFile(path, take);
   await truncate(path, 2 ** 20);
   await utimes(path, date, date);
   expect(await stat(path)).toMatchObject({ size, mtimeMs });
   expect((await status()).mattes).toEqual([]);
-  await page.goto("/#project/" + project.id);
-  await waitForPreview(page, { timing: true });
-  await seekFrame(page, at);
-  await expect
-    .poll(async () => near((await viewerPixels(page))[0]!, subject))
-    .toBe(true);
-  // The subject's own background covers V1.
-  expect(near((await viewerPixels(page))[1]!, lower, 30)).toBe(false);
-  await page
-    .locator(".edit-picture")
-    .screenshot({ path: test.info().outputPath("before-remove.png") });
+  const refreshed = { frames: 0, source: 0 };
+  page.on("response", (response) => {
+    if (!response.ok()) return;
+    for (const kind of ["frames", "source"] as const)
+      if (subjectAsset(kind)(new URL(response.url()))) refreshed[kind]++;
+  });
 
   await page.locator('.tl-clip[data-clip="subject"]').click();
   const background = page.getByRole("radiogroup", { name: "Background" });
@@ -230,10 +264,28 @@ test("removes a replacement take's background in the viewer and the MP4, and kee
     page.locator('[data-matte-progress="subject"]').first(),
   ).toBeAttached();
 
-  // Once the whole matte is made the viewer shows V1 around the subject, at once.
+  try {
+    await expect.poll(() => refreshed.frames, { timeout: 30_000 }).toBe(1);
+    await expect.poll(() => refreshed.source).toBeGreaterThan(0);
+  } finally {
+    releaseIndex.resolve();
+  }
+  // Seek in the same editor after replacing both cached reads.
+  await seekFrame(page, at + 1);
   await expect
-    .poll(async () => near((await viewerPixels(page))[1]!, lower), {
-      timeout: 30_000,
+    .poll(
+      async () => {
+        const [inside, outside] = await viewerPixels(page);
+        return near(inside!, subject) && near(outside!, lower);
+      },
+      { timeout: 30_000 },
+    )
+    .toBe(true);
+  await seekFrame(page, at);
+  await expect
+    .poll(async () => {
+      const [inside, outside] = await viewerPixels(page);
+      return near(inside!, subject) && near(outside!, lower);
     })
     .toBe(true);
   await expect(page.locator(".matte-status")).toHaveCount(0);
@@ -243,7 +295,7 @@ test("removes a replacement take's background in the viewer and the MP4, and kee
   expect(near(viewer[2]!, lower)).toBe(true);
 
   expect((await status()).mattes).toMatchObject([
-    { frames: 120, subject: true },
+    { frames: 96, rate: 24, subject: true },
   ]);
   await page
     .locator(".edit-picture")
@@ -258,6 +310,7 @@ test("removes a replacement take's background in the viewer and the MP4, and kee
     max: Math.max(...errors),
   });
   expect(Math.max(...errors)).toBeLessThanOrEqual(6);
+  expect(refreshed.frames).toBe(1);
 
   await background.getByRole("radio", { name: "Keep" }).click();
   await expect
