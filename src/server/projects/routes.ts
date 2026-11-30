@@ -55,7 +55,7 @@ import { ReviewFileError, addAnnotation } from "./review";
 import type { ReviewService } from "./review";
 import { readSource } from "./store";
 import {
-  changedTimelines,
+  timelineReplayEffects,
   createTimeline,
   duplicateTimeline,
   renameTimeline,
@@ -698,9 +698,9 @@ export function createProjectRoutes(
       for (const { path, after } of result.entry?.files ?? [])
         if (isTimelinePath(path) && after === null)
           await projectViews.forgetTimeline(project, path);
-      const timelines =
+      const effects =
         result.entry &&
-        (await changedTimelines(
+        (await timelineReplayEffects(
           await store.history(project),
           result.entry.files,
         ));
@@ -712,7 +712,7 @@ export function createProjectRoutes(
         });
       }
       if (!composition || !timelineSnapshot || !result.entry)
-        return c.json({ ...result, ...(timelines && { timelines }) });
+        return c.json({ ...result, ...effects });
       const view = await timelineSnapshot(project, composition).catch(
         (error: unknown) => {
           // The inverse already landed. A missing or unreadable composition is shown by the normal refresh.
@@ -724,7 +724,7 @@ export function createProjectRoutes(
       const activeView = view && !view.error ? view : null;
       const response = c.json({
         ...result,
-        ...(timelines && { timelines }),
+        ...effects,
         view: activeView,
         history: await historySummary(project, history.list(), actor.who),
       });

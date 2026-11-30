@@ -5,6 +5,7 @@ import type { z } from "zod";
 import { HttpError } from "../../shared/errors";
 import { sourceUrl } from "../../shared/media";
 import { isTimelinePath } from "../../shared/sourcePaths";
+import { emptyTimelineSettings } from "../../shared/timeline/schema";
 import {
   NEW_TIMELINE_SECONDS,
   PROJECT_DOCUMENT_PATH,
@@ -303,8 +304,9 @@ export async function createTimeline(
 /**
  * The timelines a history step changed, through their file or their settings in cutroom.json.
  * A timeline the step creates or removes is left out: it is that step's subject, not where it lands.
+ * Marker-only writes can carry clip changes in a replay snapshot without causing them.
  */
-export async function changedTimelines(
+export async function timelineReplayEffects(
   history: Pick<ProjectHistory, "readBlob">,
   files: readonly HistoryFileChange[],
 ) {
@@ -322,21 +324,45 @@ export async function changedTimelines(
       )
       .map(({ path }) => path),
   );
-  const settings = async (hash: string | null) =>
+  const document = async (hash: string | null) =>
     hash === null
-      ? {}
-      : (ProjectDocumentSchema.safeParse(
+      ? undefined
+      : ProjectDocumentSchema.safeParse(
           await history
             .readBlob(hash)
             .then((blob) => JSON.parse(blob.toString("utf8")) as unknown)
             .catch(() => null),
-        ).data?.timelines ?? {});
+        ).data;
+  let markersOnly = false;
   for (const { path, before, after } of files) {
     if (path !== PROJECT_DOCUMENT_PATH) continue;
-    const [was, now] = await Promise.all([settings(before), settings(after)]);
-    for (const key of new Set([...Object.keys(was), ...Object.keys(now)]))
-      if (!appeared.has(key) && !Bun.deepEquals(was[key], now[key]))
-        changed.add(key);
+    const [previous, next] = await Promise.all([
+      document(before),
+      document(after),
+    ]);
+    const { timelines: was = {}, ...previousFields } = previous ?? {};
+    const { timelines: now = {}, ...nextFields } = next ?? {};
+    let onlyMarkers =
+      files.length === 1 &&
+      previous !== undefined &&
+      next !== undefined &&
+      Bun.deepEquals(previousFields, nextFields);
+    let changedMarkers = false;
+    for (const key of new Set([...Object.keys(was), ...Object.keys(now)])) {
+      if (Bun.deepEquals(was[key], now[key])) continue;
+      if (!appeared.has(key)) changed.add(key);
+      if (!onlyMarkers) continue;
+      const { markers: oldMarkers, ...oldSettings } =
+        was[key] ?? emptyTimelineSettings();
+      const { markers: newMarkers, ...newSettings } =
+        now[key] ?? emptyTimelineSettings();
+      onlyMarkers = Bun.deepEquals(oldSettings, newSettings);
+      changedMarkers ||= !Bun.deepEquals(oldMarkers, newMarkers);
+    }
+    markersOnly = onlyMarkers && changedMarkers;
   }
-  return [...changed];
+  return {
+    timelines: [...changed],
+    ...(markersOnly && { markersOnly: true as const }),
+  };
 }
