@@ -38,13 +38,15 @@ async function run(args: string[], input?: Uint8Array) {
   return new Uint8Array(bytes);
 }
 
-/** One frame of an image or a video as RGB bytes, decoded from its colour tags. */
+/** Decode one frame to RGB with explicit chroma interpolation and rounding for video. */
 const pixels = (input: Uint8Array, frame?: number) =>
   run(
     [
       "ffmpeg",
       ...["-v", "error", "-i", "pipe:0", "-vf"],
-      `${frame === undefined ? "" : `select=eq(n\\,${frame}),`}format=rgb24`,
+      frame === undefined
+        ? "format=rgb24"
+        : `select=eq(n\\,${frame}),scale=flags=accurate_rnd+full_chroma_int,format=rgb24`,
       ...["-frames:v", "1", "-f", "rawvideo", "pipe:1"],
     ],
     input,
@@ -176,11 +178,13 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
         await call("timeline_edit", { expectedRevision: revision, commands });
       };
       const view = async () => {
-        const viewed = await call("timeline_view", { frames: [15] });
-        const [image] = viewed.content.flatMap((item) =>
-          item.type === "image" ? [item.data] : [],
+        // Use the same source capture as timeline_view, with a lossless image for the comparison.
+        const image = await fetch(
+          `${server.url.origin}/api/projects/${project.id}/thumbnail/index.html?t=0.5&format=png&output=source`,
         );
-        return pixels(Buffer.from(image!, "base64"));
+        expect(image.ok).toBe(true);
+        expect(image.headers.get("content-type")).toContain("image/png");
+        return pixels(new Uint8Array(await image.arrayBuffer()));
       };
       const ungraded = await view();
 
@@ -239,7 +243,6 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
       const video = await Bun.file(join(project.path, "graded.mp4")).bytes();
       // FFmpeg's LUT against the browser's shader, through two 4:2:0 encodes.
       const drawn = difference(graded, await pixels(video, 15));
-      // Measured: mean 1.4, max 12.
       expect(drawn.mean).toBeLessThan(2);
       expect(drawn.max).toBeLessThan(20);
 
@@ -258,7 +261,6 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
         },
       ]);
       const again = difference(graded, await view());
-      // Measured: mean 0.5, max 7, where an 8-bit 65-point LUT bends with the curves.
       expect(again.mean).toBeLessThan(1);
       expect(again.max).toBeLessThan(12);
     } finally {
