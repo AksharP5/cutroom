@@ -13,6 +13,7 @@ import {
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { createMatteService } from "../src/server/matte/service";
 import type { MatteRequest, MatteService } from "../src/server/matte/service";
 import { mattedVideos, prepareMatteExport } from "../src/server/matte/export";
@@ -98,6 +99,7 @@ function settled(
     });
   });
 }
+
 const busy = (job: MatteJob) => ["waiting", "running"].includes(job.status);
 const idle = (status: MatteStatus) => !status.jobs.some(busy);
 
@@ -124,6 +126,37 @@ const manifest = async (project: { path: string }) =>
       await readFile(join(project.path, "mattes/mattes.json"), "utf8"),
     ),
   );
+
+test.skipIf(!tools || !Bun.which("nice"))(
+  "a worker started at low priority can still make a matte",
+  async () => {
+    const { root, model } = await setup();
+    const source = join(root, "red.ppm");
+    const output = join(root, "matte.mp4");
+    await writeFile(source, "P3\n1 1\n255\n255 0 0\n");
+    const worker = fileURLToPath(
+      new URL("../src/server/matte/worker.ts", import.meta.url),
+    );
+    const child = Bun.spawn(["nice", "-n", "17", process.execPath, worker], {
+      stdin: new Blob([
+        JSON.stringify({
+          ffmpeg: "ffmpeg",
+          source,
+          output,
+          range: null,
+          model: { ...model, threads: 1 },
+          segmenter: segmenter.href,
+        }),
+      ]),
+      stdout: "ignore",
+      stderr: "pipe",
+    });
+    expect(await child.exited, await new Response(child.stderr).text()).toBe(0);
+    const frames = await matteFrames(output);
+    expect(frames).toHaveLength(1);
+    expect(frames[0]).toBeGreaterThan(240);
+  },
+);
 
 test.skipIf(!tools)(
   "a matte's frames line up with the source frames it was asked for, plus a handle",
