@@ -718,9 +718,12 @@ test("playback keeps its sound and its place when a pending preview is replaced 
   await writeFile(index, source("Held second"));
   await expect(candidate.locator("#title")).toHaveText("Held second");
   await expect(live.locator("#title")).toHaveText("Before");
-  await expect(stage).toHaveAttribute("data-handoff", "showing", {
-    timeout: 60_000,
-  });
+  await expect(
+    page
+      .getByRole("alert")
+      .filter({ hasText: /^The preview did not .* in time\.$/ }),
+  ).toBeVisible({ timeout: 60_000 });
+  await expect(page.locator("iframe")).toHaveCount(1);
   await expect(live.locator("#title")).toHaveText("Before");
   await page.waitForTimeout(500);
 
