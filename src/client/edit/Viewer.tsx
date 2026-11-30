@@ -147,6 +147,9 @@ export function Viewer({
   const [roomFor, setRoomFor] = useState<string | null>(null);
   const reserveNote = drawing && roomFor === draftId;
   const latest = useRef(0);
+  const starting = useRef<{ gen: number; attempt: AbortController } | null>(
+    null,
+  );
   const [rampReady, setRampReady] = useState<number | null>(null);
   const rampSwap = useRef<{ gen: number; previous: number } | null>(null);
   const nativeRampDocuments = useRef(new Set<number>());
@@ -300,6 +303,7 @@ export function Viewer({
     ramp?: { previous: number } | "native",
     attempt?: number,
   ) => {
+    starting.current?.attempt.abort();
     latest.current += 1;
     rampSwap.current =
       ramp && ramp !== "native"
@@ -534,8 +538,13 @@ export function Viewer({
   }, []);
   useLayoutEffect(() => {
     if (!change.revision) return;
-    if (candidate?.attempt && loadingRevision.current?.revision !== revision)
-      transition({ type: "cancelled", gen: candidate.gen });
+    if (loadingRevision.current?.revision !== revision) {
+      const pending = starting.current;
+      pending?.attempt.abort();
+      if (pending) transition({ type: "cancelled", gen: pending.gen });
+      else if (candidate?.attempt)
+        transition({ type: "cancelled", gen: candidate.gen });
+    }
     checking.current?.abort();
     refresh.current?.push(change);
   }, [change]);
@@ -633,12 +642,17 @@ export function Viewer({
     if (!candidate) return;
     const timer = window.setTimeout(
       () => {
+        const startup = starting.current;
+        const waitingForPlay = startup?.gen === candidate.gen;
+        if (waitingForPlay) startup.attempt.abort();
         transition({
           type: "failed",
           gen: candidate.gen,
-          timedOut: true,
+          timedOut: !waitingForPlay,
           reason: new Error(
-            "The preview did not finish loading or drawing in time.",
+            waitingForPlay
+              ? "The replacement preview did not confirm playback in time."
+              : "The preview did not finish loading or drawing in time.",
           ),
         });
       },
@@ -741,7 +755,7 @@ export function Viewer({
       },
     });
     if (attached.current !== preview) {
-      transport.attach(preview.player, picture.shown, picture.paintedForPlay);
+      transport.attach(preview.player, picture.shown, picture.startedForPlay);
       attached.current = preview;
     }
     reportEditorError("viewer", null);
@@ -901,7 +915,7 @@ export function Viewer({
       await preview.activate();
       preview.signal.throwIfAborted();
       if (gen !== latest.current) return;
-      const prepare = (paintedForPlay?: true) => {
+      const prepare = (startedForPlay?: true) => {
         const { width, height, adjustment } = preview.state;
         transition({
           type: "prepared",
@@ -915,17 +929,27 @@ export function Viewer({
             height,
             shown,
             adjustment,
-            paintedForPlay,
+            startedForPlay,
           },
         });
       };
       const outgoing = attached.current;
       if (outgoing && outgoing !== preview && !outgoing.signal.aborted) {
-        // A paused, painted frame can meet a moving playhead if it is prepared
-        // ahead. Keep the old player running until its clock reaches that frame.
+        // Start the candidate from a painted frame ahead of playback. The old
+        // document owns the picture, clock and audio until the candidate is running.
+        const currentDocument = () => {
+          const state = shownHandoff.current;
+          return (
+            state.kind === "loading" &&
+            state.candidate.gen === gen &&
+            performance.now() < state.candidate.deadline &&
+            gen === latest.current &&
+            loadingRevision.current?.revision === shownRevision.current &&
+            !preview.signal.aborted
+          );
+        };
         const warming = () =>
-          gen === latest.current &&
-          !preview.signal.aborted &&
+          currentDocument() &&
           !outgoing.signal.aborted &&
           attached.current === outgoing;
         const nextFrame = () =>
@@ -933,18 +957,20 @@ export function Viewer({
             requestAnimationFrame(() => resolve()),
           );
         let missedLead = 0;
-        while (
-          warming() &&
-          useTransport.getState().state.kind === "playing" &&
-          !editPicture()
-        ) {
+        let startupLead = 0.065;
+        while (warming() && useTransport.getState().state.kind === "playing") {
+          if (editPicture()) {
+            await nextFrame();
+            continue;
+          }
           const { fps, state, loop, span } = useTransport.getState();
           const { first, end } = transport.playBounds();
-          // A loop shorter than the swap window never has room to seek ahead.
-          // Its last frame is a valid takeover from anywhere inside that loop.
-          const shortLoop =
-            (loop || span !== null) &&
-            (end - first === 1 || frameTime(end - first, fps) <= 0.048);
+          // Leave short ranges on the old preview until there is room to
+          // start a candidate without showing a frame outside the range.
+          if (frameTime(end - first, fps) <= startupLead) {
+            await nextFrame();
+            continue;
+          }
           const samePass = () => {
             const now = useTransport.getState();
             const bounds = transport.playBounds();
@@ -961,15 +987,13 @@ export function Viewer({
           };
           const { time: outgoingTime } = await outgoing.inspect();
           if (!samePass()) continue;
-          const lead = Math.max(seekSeconds + 0.065, missedLead);
-          const target = shortLoop
-            ? end - 1
-            : Math.min(
-                Math.ceil(((outgoingTime + lead) * fps.num) / fps.den),
-                end - 1,
-              );
+          const lead = Math.max(seekSeconds + startupLead + 0.065, missedLead);
+          const target = Math.min(
+            Math.ceil(((outgoingTime + lead) * fps.num) / fps.den),
+            end - 1,
+          );
           const time = frameTime(target, fps);
-          if (!shortLoop && time <= outgoingTime + 0.016) {
+          if (time <= outgoingTime + startupLead) {
             await nextFrame();
             continue;
           }
@@ -992,24 +1016,89 @@ export function Viewer({
                 outgoing.player.time(),
                 frameTime(useTransport.getState().frame, fps),
               );
-            // Leave a refresh for the outgoing picture and account for the
-            // time spent receiving its clock. If we missed the window, reseek.
-            const earliest = 0.016 + (performance.now() - askedAt) / 1000;
-            if (!shortLoop && ahead < earliest) {
+            // Allow for startup and the outgoing clock round trip. Reseek if
+            // the old clock has too little time left before the prepared frame.
+            const earliest = startupLead + (performance.now() - askedAt) / 1000;
+            if (ahead < earliest) {
               missedLead = lead + (earliest - ahead);
               break;
             }
-            if (!shortLoop && ahead > lead + 0.05) break;
-            if (shortLoop || ahead <= earliest + 0.032) {
+            if (ahead > lead + 0.05) break;
+            if (ahead <= earliest + 0.032) {
               if (!canPromote(gen)) return;
-              flushSync(() => prepare(true));
-              return;
+              const attempt = new AbortController();
+              const signal = AbortSignal.any([
+                attempt.signal,
+                outgoing.signal,
+                preview.signal,
+              ]);
+              starting.current = { gen, attempt };
+              const unsubscribe = useTransport.subscribe((next, previous) => {
+                if (!samePass() || next.frame < previous.frame) attempt.abort();
+              });
+              let silencing = false;
+              let committed = false;
+              try {
+                await preview.startForHandoff(signal);
+                signal.throwIfAborted();
+                const beforeRangeEnd = () =>
+                  preview.player.time() < frameTime(end, fps);
+                if (!samePass() || !beforeRangeEnd()) break;
+                // The native frame has reached the prepared time. If the outgoing
+                // player passed it during startup, try again with more lead.
+                const missedBy = () =>
+                  Math.max(
+                    outgoing.player.time(),
+                    frameTime(useTransport.getState().frame, fps),
+                  ) - time;
+                if (missedBy() <= 0) {
+                  silencing = true;
+                  await outgoing.silenceForHandoff(signal);
+                  signal.throwIfAborted();
+                  if (!samePass() || !beforeRangeEnd()) break;
+                }
+                const late = missedBy();
+                if (late > 0) {
+                  startupLead += late + 0.016;
+                  if (startupLead > 0.25)
+                    throw new Error(
+                      "The replacement preview fell behind playback.",
+                    );
+                  break;
+                }
+                const playingTime = preview.player.time();
+                shown = Math.max(
+                  target,
+                  Math.floor((playingTime * fps.num) / fps.den),
+                );
+                flushSync(() => prepare(true));
+                committed = attached.current === preview;
+                return;
+              } catch (reason) {
+                if (!signal.aborted) throw reason;
+                break;
+              } finally {
+                unsubscribe();
+                if (starting.current?.attempt === attempt)
+                  starting.current = null;
+                if (!committed) {
+                  shown = -1;
+                  preview.player.pause();
+                  if (silencing) outgoing.restoreAudio();
+                }
+              }
             }
             await nextFrame();
           }
         }
-        preview.signal.throwIfAborted();
-        if (gen !== latest.current) return;
+        if (!currentDocument()) {
+          if (
+            gen === latest.current &&
+            loadingRevision.current?.revision !== shownRevision.current
+          )
+            transition({ type: "cancelled", gen });
+          return;
+        }
       }
       // Activation waits for a paint, and a parked playhead can be moved meanwhile.
       if (

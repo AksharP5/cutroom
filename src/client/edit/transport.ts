@@ -337,15 +337,14 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
      * Hands the playhead to a newly loaded player, which already shows frame `shown`. While
      * the playhead is held, a document from before the edit keeps that frame.
      */
-    attach(next: RuntimePlayer | null, shown?: number, paintedForPlay = false) {
+    attach(next: RuntimePlayer | null, shown?: number, startedForPlay = false) {
       player?.pause();
       player = next;
       if (!next) return park(get().frame);
       next.setMuted(get().muted);
       const { state, frame, held } = get();
-      if (paintedForPlay && state.kind === "playing" && shown !== undefined) {
-        set({ frame: shown });
-        next.play();
+      if (startedForPlay && state.kind === "playing" && shown !== undefined) {
+        set({ frame: Math.max(frame, shown) });
       } else if (velocity(state) || (shown !== frame && !held)) restart(frame);
       if (velocity(state)) {
         cancelAnimationFrame(tick);

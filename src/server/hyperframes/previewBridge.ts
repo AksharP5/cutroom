@@ -3473,6 +3473,81 @@ function installPreviewBridge(
       if (!captureFromSource(video)) removeHold(video);
     }
   };
+  /** Confirm one playing picture without sending per-frame messages to the viewer. */
+  const waitForPlayback = async (
+    version: number,
+    startedAt: number,
+    time: number,
+    initialVideos: HTMLVideoElement[],
+  ) => {
+    const player = win.__player;
+    if (!player) throw new Error("The replacement preview has no player.");
+    const frames = new WeakMap<HTMLVideoElement, string>();
+    const callbacks = new Map<HTMLVideoElement, number>();
+    const requireHealthy = (video: HTMLVideoElement) => {
+      if (video.error)
+        throw new Error(
+          `The replacement preview could not play ${video.getAttribute("src")}.`,
+        );
+    };
+    const ready = (video: HTMLVideoElement) => {
+      requireHealthy(video);
+      if (video.readyState < 2 || video.seeking) return false;
+      const hold = holds.get(video);
+      if (
+        !video.loop &&
+        hold &&
+        Number.isFinite(video.duration) &&
+        expectedMediaTime(video) === video.duration
+      )
+        return true; // A finite source can show its last decoded picture through an authored tail.
+      if (!callbacks.has(video)) {
+        const watch: VideoFrameRequestCallback = (_now, frame) => {
+          if (
+            frame.presentationTime >= startedAt &&
+            !video.paused &&
+            !video.seeking &&
+            video.readyState >= 2
+          )
+            frames.set(video, video.currentSrc);
+          callbacks.set(video, requestVideoFrame.call(video, watch));
+        };
+        callbacks.set(video, requestVideoFrame.call(video, watch));
+      }
+      return !hold && !video.paused && frames.get(video) === video.currentSrc;
+    };
+    try {
+      let painted = false;
+      for (;;) {
+        if (retired || version !== pictureVersion)
+          throw new Error("The replacement playback was cancelled.");
+        if (performance.now() - startedAt > FRAME_TIMEOUT)
+          throw new Error(
+            "The replacement preview did not start playing in time.",
+          );
+        // Check the initial videos for errors even if the runtime hid them when they failed.
+        initialVideos.forEach(requireHealthy);
+        let showing =
+          player.isPlaying() && player.getTime() > time && !runtimeHold();
+        // Footage can enter or leave across the first few playing frames.
+        for (const video of visibleVideos(true))
+          showing = ready(video) && showing;
+        if (showing) {
+          if (painted) return;
+          painted = true;
+          await paint();
+        } else {
+          painted = false;
+          await new Promise<void>((resolve) =>
+            requestAnimationFrame(() => resolve()),
+          );
+        }
+      }
+    } finally {
+      for (const [video, callback] of callbacks)
+        cancelVideoFrame.call(video, callback);
+    }
+  };
   const releasePlaying = (video: HTMLVideoElement) => {
     const hold = holds.get(video);
     if (!hold || hold.cancelPlayback) return;
@@ -3658,6 +3733,20 @@ function installPreviewBridge(
       media.load();
     }
   });
+  const mutePlayback = (muted: boolean) => {
+    // Acknowledge only after the runtime has muted both native and Web Audio.
+    win.dispatchEvent(
+      new MessageEvent("message", {
+        source: win,
+        data: {
+          source: "hf-parent",
+          type: "control",
+          action: "set-muted",
+          muted,
+        },
+      }),
+    );
+  };
   addEventListener("message", (event: MessageEvent<unknown>) => {
     if (
       retired ||
@@ -4667,7 +4756,16 @@ function installPreviewBridge(
           else win.__hf?.audioMeter?.stop();
           break;
         }
-        case "play":
+        case "play": {
+          const startup =
+            "handoff" in data && data.handoff === true
+              ? {
+                  time: win.__player?.getTime() ?? 0,
+                  at: performance.now(),
+                  videos: visibleVideos(true),
+                }
+              : null;
+          if (startup) mutePlayback(true);
           clearEditPicture();
           pictureVersion += 1;
           for (const video of holds.keys()) releasePlaying(video);
@@ -4682,7 +4780,15 @@ function installPreviewBridge(
           observePlaying();
           refreshBoxAnimations();
           if (metering && !animation) levels();
+          if (startup)
+            await waitForPlayback(
+              pictureVersion,
+              startup.at,
+              startup.time,
+              startup.videos,
+            );
           break;
+        }
         case "pause":
           win.__player?.pause();
           clearInterval(residency);
@@ -4788,15 +4894,7 @@ function installPreviewBridge(
           break;
         case "mute":
           if (!("muted" in data) || typeof data.muted !== "boolean") return;
-          win.postMessage(
-            {
-              source: "hf-parent",
-              type: "control",
-              action: "set-muted",
-              muted: data.muted,
-            },
-            "*",
-          );
+          mutePlayback(data.muted);
           break;
         case "check-ramp": {
           const deadline = AbortSignal.timeout(4000);

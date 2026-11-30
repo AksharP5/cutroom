@@ -360,6 +360,7 @@ export function connectPreview(
   let buffering = false;
   /** Runtime messages queued before this command must not undo the local playback intent. */
   let playbackRequest: string | null = null;
+  const abandonedStarts = new Set<string>();
   type Reply = z.infer<typeof PreviewReplySchema>;
   const pending = new Map<
     string,
@@ -485,6 +486,7 @@ export function connectPreview(
     const parsed = PreviewReplySchema.safeParse(event.data);
     if (!parsed.success) return;
     const reply = parsed.data;
+    if (reply.id && abandonedStarts.delete(reply.id)) return;
     timingRevision = reply.timingRevision;
     const transportReply =
       playbackRequest !== null && reply.id === playbackRequest;
@@ -580,6 +582,8 @@ export function connectPreview(
     },
     () => {},
   );
+  let muted = false;
+  let silenced = false;
   const player: RuntimePlayer = {
     play: () => {
       moving.clear();
@@ -635,8 +639,9 @@ export function connectPreview(
     },
     clock: () => clock,
     playing: () => state.playing,
-    setMuted: (muted) => {
-      send("mute", { muted });
+    setMuted: (value) => {
+      muted = value;
+      send("mute", { muted: muted || silenced });
     },
   };
   const position = (draft: PositionDraft) => {
@@ -881,6 +886,37 @@ export function connectPreview(
     async seekPainted(time: number) {
       const { state } = await request("seek", { time, handoff: true });
       return footagePending || state.playing ? null : state.time;
+    },
+    async startForHandoff(signal: AbortSignal) {
+      // Give only a replacement time to prove its first playing picture.
+      const timeout = AbortSignal.timeout(2_500);
+      const startup = AbortSignal.any([signal, timeout]);
+      let playId: string | undefined;
+      try {
+        await request("play", { handoff: true }, startup, (id) => {
+          playId = id;
+          playbackRequest = id;
+        });
+      } catch (reason) {
+        if (playId && startup.aborted) abandonedStarts.add(playId);
+        if (timeout.aborted && !signal.aborted)
+          throw new Error(
+            "The replacement preview did not confirm playback in time.",
+          );
+        throw reason;
+      }
+    },
+    async silenceForHandoff(signal: AbortSignal) {
+      silenced = true;
+      await request(
+        "mute",
+        { muted: true },
+        AbortSignal.any([signal, AbortSignal.timeout(500)]),
+      );
+    },
+    restoreAudio() {
+      silenced = false;
+      player.setMuted(muted);
     },
     painted: async () => void (await request("paint")),
     get hasTimingHint() {

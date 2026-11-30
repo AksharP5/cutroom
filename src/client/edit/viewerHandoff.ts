@@ -5,7 +5,7 @@ export interface Picture {
   height: number;
   shown: number;
   adjustment?: boolean;
-  paintedForPlay?: true;
+  startedForPlay?: true;
 }
 
 interface Candidate {
@@ -164,7 +164,7 @@ function advance(
   switch (event.type) {
     case "prepared":
       if (state.kind !== "loading") return state;
-      if (event.picture.paintedForPlay)
+      if (event.picture.startedForPlay)
         return {
           kind: "showing",
           confirmed: event.picture,
