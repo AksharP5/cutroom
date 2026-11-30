@@ -32,7 +32,10 @@ import {
   spyOn,
   setSystemTime,
 } from "bun:test";
-import { fileContentVersion } from "@hyperframes/studio-server";
+import {
+  applyFileMutations,
+  fileContentVersion,
+} from "@hyperframes/studio-server";
 import { recordFileWriteReceipt } from "@hyperframes/studio-server/history-host";
 import { hashOfVersion } from "../../src/server/history/fileVersion";
 import { HistoryBusyError } from "../../src/server/history/ownerLock";
@@ -2165,6 +2168,30 @@ describe("openProjectHistory", () => {
     });
     expect((await history.undo(second!.id, { who: you })).ok).toBe(true);
     expect(read("index.html")).toBe("X");
+  });
+
+  it("can undo a small edit while another save holds more bytes than the history budget", async () => {
+    const { history, write, read, projectDir } = await project(
+      { "index.html": "Original title" },
+      { budgetBytes: 64 },
+    );
+    const replaced = "previous scene ".repeat(20);
+    write("scene.html", replaced);
+    const scene = join(projectDir, "scene.html");
+    applyFileMutations(projectDir, [
+      { sourceFile: "scene.html", absPath: scene, after: "new scene" },
+    ]);
+    // A second writer moves the scene out of the project before history sees it.
+    renameSync(scene, join(tempDir("cutroom-moved-scene-"), "scene.html"));
+
+    write("index.html", "Edited title");
+    const edit = await history.claim(you, "Retitle", ["index.html"]);
+    expect(history.list().map((entry) => entry.id)).toEqual([edit!.id]);
+    expect((await history.undo(edit!.id, { who: you })).ok).toBe(true);
+    expect(read("index.html")).toBe("Original title");
+    expect(
+      await history.readBlob(hashOfVersion(fileContentVersion(replaced))!),
+    ).toEqual(Buffer.from(replaced));
   });
 
   it("lets the budget free the bytes a committed API write replaced", async () => {

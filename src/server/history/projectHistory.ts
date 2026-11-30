@@ -1222,14 +1222,17 @@ class Engine {
     return entry;
   }
 
-  /** Stored bytes beyond what the current files need: a project larger than the budget still keeps its history. */
+  *replacedHashes(): IterableIterator<string> {
+    for (const writes of this.overwritten.values()) yield* writes.values();
+  }
+
+  /** Current files and outstanding write receipts must keep their bytes even if every edit is folded. */
   historyBytes(): number {
-    let current = 0;
-    for (const hash of new Set(
-      [...this.tracked.values()].map((file) => file.hash),
-    ))
-      current += this.blobs.size(hash);
-    return this.blobs.bytes() - current;
+    const kept = new Set([...this.tracked.values()].map((file) => file.hash));
+    for (const hash of this.replacedHashes()) kept.add(hash);
+    let bytes = this.blobs.bytes();
+    for (const hash of kept) bytes -= this.blobs.size(hash);
+    return bytes;
   }
 
   async keepWithinBudget(): Promise<void> {
@@ -1240,9 +1243,7 @@ class Engine {
         new Set([
           ...referencedHashes(this.log, this.manifest()),
           ...this.pendingHashes(),
-          ...[...this.overwritten.values()].flatMap((byAfter) => [
-            ...byAfter.values(),
-          ]),
+          ...this.replacedHashes(),
         ]),
       );
       if (this.historyBytes() <= budget || !foldOldest(this.log)) break;
