@@ -728,6 +728,19 @@ Stop during such a gap used to settle on the last clock message, 18 to 23 frames
 
 The replacement and the playing preview share one renderer process, because Chromium groups sandboxed frames of one site together. With `--enable-features=IsolateSandboxedIframes:grouping/per-document`, the replacement gets its own process and even main's clock freezes only 84 to 185 ms on the GPU and 205 to 348 ms on four cores without one. That switch reaches the desktop app and the test browser but not Cutroom in another browser; it is not applied yet.
 
+## New titles at 1,000 clips
+
+Alt+Shift+T used to reload the preview, because the runtime found a title's fade only when a document loaded. At 1,000 clips that reload took two to three seconds after the server's 0.7-second timing snapshot. The title now goes into the open document, and the runtime finds its fade the way it does after a scene swap.
+
+Time from the key to the first changed pixels of the title's corner, read from screenshots in headless Chromium on the GPU, five titles per row on the scale fixture:
+
+| Clips | Before (main)  | After                        |
+| ----- | -------------- | ---------------------------- |
+| 100   | 1.38 to 1.59 s | 0.22 to 0.57 s (four titles) |
+| 1,000 | 3.56 to 4.56 s | 1.11 to 1.47 s               |
+
+A title that needs a new track still reloads, because the track's stylesheet changes, and so does the first title in a document with none, because the title stylesheet arrives with it. One of the five 100-clip titles did (1.57 s) and is left out above. At 1,000 clips most of the remaining second is the server's timing snapshot (0.5 to 0.7 s, contended by the edit's lint). `e2e/scale-performance.spec.ts` adds three titles at 1,000 clips, requires at least two of them drawn in the open document; main reloads for every title. A live update that misses its two-second deadline still reloads, which CI's runners can do for one title. Each title drawn in place must show within 6 s: CI took 3.0 to 4.1 s. `e2e/add-title.spec.ts` checks that a title added in place has the same opacity as a fresh load at eight frames through its fade.
+
 ## Trim preview
 
 The 400-clip roll check sends 540 pointer updates over 180 displayed frames per run, with all clips mounted at Fit. Each run must send more than ten seeks, send no more seeks than displayed frames, and keep at most one seek in flight. These assertions gate seek coalescing independently of runner speed.

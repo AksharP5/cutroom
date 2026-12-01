@@ -1031,3 +1031,71 @@ test(
     }
   },
 );
+
+test(
+  "Alt+Shift+T draws the title in the open preview at 1,000 clips",
+  { tag: "@performance" },
+  async ({ page, request }, info) => {
+    test.setTimeout(180_000);
+    const directory = info.outputPath("project");
+    const shots = await makeScaleProject(directory, 1000, {
+      cameraMedia: true,
+    });
+    const imported = await request.post("/api/cutroom/projects/import", {
+      data: { path: directory, name: "Titles at 1,000 clips" },
+    });
+    expect(imported.ok(), await imported.text()).toBe(true);
+    const project = ProjectSchema.parse(await imported.json());
+    await page.addInitScript(() => {
+      if (window === window.top)
+        localStorage.setItem("cutroom.footagePipeline", "true");
+    });
+    await page.goto(`/#project/${project.id}`);
+    await waitForTimelineBodies(page);
+    const picture = await pictureReader(page);
+    // The new title's words, lower left over the paused frame.
+    const viewer = (await page.locator(".edit-picture").boundingBox())!;
+    const corner = {
+      x: Math.ceil(viewer.x + viewer.width * 0.03),
+      y: Math.ceil(viewer.y + viewer.height * 0.76),
+      width: Math.floor(viewer.width * 0.3),
+      height: Math.floor(viewer.height * 0.18),
+    };
+    const live = page.locator(".edit-stage iframe[data-live]");
+    const titles: { ms: number; inPlace: boolean }[] = [];
+    for (const shot of [130, 250, 370]) {
+      const at = shots[shot]!.start + 20;
+      await seek(page, at);
+      await expect.poll(picture).toBe(shots[shot]!.source + 20);
+      const before = await page.screenshot({ clip: corner });
+      const document = await live.getAttribute("src");
+      const pressed = Date.now();
+      await page.keyboard.press("Alt+Shift+T");
+      await expect
+        .poll(
+          async () => !(await page.screenshot({ clip: corner })).equals(before),
+          { timeout: 15_000, intervals: [50] },
+        )
+        .toBe(true);
+      titles.push({
+        ms: Date.now() - pressed,
+        inPlace: (await live.getAttribute("src")) === document,
+      });
+      await page.keyboard.press("Escape");
+    }
+    console.log(JSON.stringify({ titles }));
+    // Main reloads the document for every title. A live update that misses its two-second
+    // deadline reloads too, which CI's runners can do; most titles must still go in place.
+    const inPlace = titles.filter((title) => title.inPlace);
+    expect(
+      inPlace.length,
+      "titles drawn in the open document",
+    ).toBeGreaterThanOrEqual(2);
+    // In place, a title took 1.1 to 1.6 s on a desktop and 3.0 to 4.1 s on CI, most of it
+    // the server's timing snapshot.
+    expect(
+      Math.max(...inPlace.map((title) => title.ms)),
+      "slowest title drawn in place, key to picture, ms",
+    ).toBeLessThan(6000);
+  },
+);
