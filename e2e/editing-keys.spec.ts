@@ -200,13 +200,18 @@ test("Sync lock follows a ripple independently of auto-select", async ({
   page,
   request,
 }) => {
-  const { agent, clips, read, seek } = await open(page, request, "Sync lock", {
-    extra: [
-      '<div id="broll" class="clip" data-start="6" data-duration="3" data-track-index="1">B-roll</div>',
-      '<audio id="music" src="music.wav" data-start="0" data-duration="9" data-track-index="2"></audio>',
-      '<audio id="downbeat" src="music.wav" data-start="9" data-duration="2" data-track-index="2"></audio>',
-    ],
-  });
+  const { agent, clips, read, seek, timeline } = await open(
+    page,
+    request,
+    "Sync lock",
+    {
+      extra: [
+        '<div id="broll" class="clip" data-start="6" data-duration="3" data-track-index="1">B-roll</div>',
+        '<audio id="music" src="music.wav" data-start="0" data-duration="9" data-track-index="2"></audio>',
+        '<audio id="downbeat" src="music.wav" data-start="9" data-duration="2" data-track-index="2"></audio>',
+      ],
+    },
+  );
   await agent([
     { type: "setTrack", index: 1, autoSelect: false },
     { type: "setTrack", index: 2, autoSelect: false },
@@ -229,6 +234,19 @@ test("Sync lock follows a ripple independently of auto-select", async ({
   await expect
     .poll(async () => (await read()).timeline.range)
     .toEqual({ in: 60, out: 120 });
+  // The wash covers the lanes Shift+X cuts: V1 and the sync-locked B-roll, not the music.
+  const washed = () =>
+    timeline
+      .locator(".tl-row:has(.tl-range-wash)")
+      .evaluateAll((rows) =>
+        rows.map((row) => Number(row.getAttribute("data-row"))).sort(),
+      );
+  await expect.poll(washed).toEqual([0, 1]);
+  // A selected clip takes the key instead, so its lanes are not marked for the range.
+  await timeline.locator('[data-clip="shot-1"]').click();
+  await expect.poll(washed).toEqual([]);
+  await page.keyboard.press("Escape");
+  await expect.poll(washed).toEqual([0, 1]);
   await page.keyboard.press("Shift+X");
   await expect.poll(clips).toEqual(
     expect.arrayContaining([
