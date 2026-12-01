@@ -35,7 +35,7 @@ export function ledgerChanges(edits: ClipEdits, clipIds?: ReadonlySet<string>) {
     // Saved command text can contain the same punctuation as the old summary format.
     const tail =
       factual && raw.startsWith(factual) ? raw.slice(factual.length) : raw;
-    const annotation = tail.match(/; (Agent label: [\s\S]+)$/);
+    const annotation = tail.match(/; Agent label: "([\s\S]*)"$/);
     const summary = annotation ? raw.slice(0, -annotation[0].length) : raw;
     // Older rows only have the bounded history label, which may end mid-batch.
     const labels = saved ?? summary.split("; ");
@@ -51,8 +51,12 @@ export function ledgerChanges(edits: ClipEdits, clipIds?: ReadonlySet<string>) {
       id: members[0]!.id,
       label: labels[0] ?? raw,
       more,
+      /** The agent's own words for the batch, which title its row. */
+      agentLabel: annotation?.[1] ?? null,
       details: saved
-        ? [...saved, annotation?.[1]].filter(Boolean).join("\n")
+        ? [...saved, annotation && `Agent label: "${annotation[1]}"`]
+            .filter(Boolean)
+            .join("\n")
         : raw,
       members,
     };
@@ -76,6 +80,7 @@ export function reviewRows(edits: ClipEdits) {
 export const InspectorChangeSchema = ClipEditSchema.extend({
   groupId: z.string(),
   more: z.string().nullable(),
+  agentLabel: z.string().nullable(),
   details: z.string(),
   revealClipId: z.string().optional(),
 });

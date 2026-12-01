@@ -502,6 +502,7 @@ test("the ledger keeps punctuation in a file name and only shows the actual agen
   expect(row).toMatchObject({
     label: summary,
     more: null,
+    agentLabel: "Use the slate",
     details: `${summary}\nAgent label: "Use the slate"`,
   });
 });

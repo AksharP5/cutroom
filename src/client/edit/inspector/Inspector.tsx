@@ -64,6 +64,7 @@ import {
   useClipFrame,
 } from "./Keyframes";
 import { useInspectorChanges } from "../reviewChanges";
+import { pendingEdit } from "../../../shared/timeline/reviewChanges";
 import { SelectionSummary } from "./SelectionSummary";
 import { ChangeList } from "./ChangeList";
 import { TimelineOverview } from "./TimelineOverview";
@@ -483,6 +484,23 @@ export function Inspector({
       open && !!timeline && selection.transition === undefined,
       changeClips,
     ) ?? [];
+  // Agent work waiting for review leads, so it is never below the fold; settled history trails.
+  // Like the rows, the section keeps its place while the pointer or a field is in the inspector.
+  const [reviewFirst, setReviewFirst] = useState(false);
+  const pending = changes.some(pendingEdit);
+  if (!holdChanges && pending !== reviewFirst) setReviewFirst(pending);
+  const changeList = timeline && (
+    <ChangeList
+      key={selection.anchor}
+      projectId={projectId}
+      timeline={timeline}
+      edits={changes}
+      clipIds={changeClips}
+      limit={3}
+      times={selection.ids.size > 1 && !subject}
+      hold={holdChanges}
+    />
+  );
   const track =
     timeline &&
     clip &&
@@ -541,6 +559,7 @@ export function Inspector({
             clips={timeline.clips.filter((clip) => selection.ids.has(clip.id))}
             fps={timeline.fps}
           />
+          {reviewFirst && changeList}
           {sound.length > 0 && (
             <details
               open={audioOpen}
@@ -592,15 +611,7 @@ export function Inspector({
               />
             </details>
           )}
-          <ChangeList
-            key={selection.anchor}
-            projectId={projectId}
-            timeline={timeline}
-            edits={changes}
-            clipIds={changeClips}
-            limit={3}
-            hold={holdChanges}
-          />
+          {!reviewFirst && changeList}
         </div>
       ) : selection.transition !== undefined && timeline ? (
         <TransitionSection
@@ -638,6 +649,7 @@ export function Inspector({
               </time>
             </span>
           </div>
+          {reviewFirst && changeList}
           {clip.region && !isAudioKind(clip.kind) && (
             <RegionSection
               projectId={projectId}
@@ -1077,16 +1089,7 @@ export function Inspector({
               </>
             )}
           </details>
-          <ChangeList
-            key={selection.anchor}
-            projectId={projectId}
-            timeline={timeline}
-            edits={changes}
-            clipIds={changeClips}
-            limit={3}
-            times={false}
-            hold={holdChanges}
-          />
+          {!reviewFirst && changeList}
         </div>
       )}
     </aside>
