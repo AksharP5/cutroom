@@ -488,7 +488,10 @@ export function connectPreview(
     const parsed = PreviewReplySchema.safeParse(event.data);
     if (!parsed.success) return;
     const reply = parsed.data;
-    if (reply.id && abandonedStarts.delete(reply.id)) return;
+    if (reply.id && abandonedStarts.delete(reply.id)) {
+      abandoned.delete(reply.id);
+      return;
+    }
     timingRevision = reply.timingRevision;
     const transportReply =
       playbackRequest !== null && reply.id === playbackRequest;
