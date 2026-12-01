@@ -40,7 +40,7 @@ The same file applies one version-checked loading transform to Apache-2.0 `@pupp
 
 Cutroom modified the vendored audio automation and speed ramp sources to extend rate lanes with a signed clock offset, so trims and splits keep the authored curve, and to give points named eases. They reuse HyperFrames' rate sampler and integration grid.
 
-The pinned patches in `patches/` share mounted scene path resolution and nested mount identity between the public preview compiler and the Cutroom producer.
+The vendored compiler source and the pinned producer patch in `patches/` share mounted scene path resolution and nested mount identity between the public preview compiler and the Cutroom producer.
 
 ## GSAP
 
