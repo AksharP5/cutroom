@@ -97,13 +97,22 @@ function Menu({ menu }: { menu: OpenMenu }) {
     if (!element) return;
     element.showPopover();
     const { offsetWidth: width, offsetHeight: height } = element;
-    element.style.left = `${Math.max(MARGIN, Math.min(menu.x, innerWidth - width - MARGIN))}px`;
-    element.style.top = `${
-      menu.y + height + MARGIN <= innerHeight
-        ? menu.y
-        : Math.max(MARGIN, menu.above - height)
-    }px`;
-    ((menu.keyboard && rows()[0]) || element).focus({ preventScroll: true });
+    const left = Math.max(
+      MARGIN,
+      Math.min(menu.x, innerWidth - width - MARGIN),
+    );
+    const below = menu.y + height + MARGIN <= innerHeight;
+    const top = below ? menu.y : Math.max(MARGIN, menu.above - height);
+    element.style.left = `${left}px`;
+    element.style.top = `${top}px`;
+    // It grows from the pointer, or from the edge that meets its anchor.
+    const clamp = (value: number, size: number) =>
+      Math.max(0, Math.min(value, size));
+    element.style.transformOrigin = `${clamp(menu.x - left, width)}px ${clamp((below ? menu.y : menu.above) - top, height)}px`;
+    ((menu.keyboard && rows()[0]) || element).focus({
+      preventScroll: true,
+      focusVisible: menu.keyboard,
+    });
   }, [menu]);
   useEffect(() => {
     const outside = (event: Event) => {
@@ -138,6 +147,7 @@ function Menu({ menu }: { menu: OpenMenu }) {
       aria-label={menu.label}
       popover="manual"
       tabIndex={-1}
+      data-instant={menu.keyboard || undefined}
       data-checks={checks || undefined}
       data-glyphs={glyphs || undefined}
       onContextMenu={(event) => event.preventDefault()}
@@ -184,7 +194,10 @@ function Menu({ menu }: { menu: OpenMenu }) {
             tabIndex={-1}
             // The row under the pointer is the focused row, so there is one highlight, not two.
             onPointerMove={(event) =>
-              event.currentTarget.focus({ preventScroll: true })
+              event.currentTarget.focus({
+                preventScroll: true,
+                focusVisible: false,
+              })
             }
             onClick={() => {
               close(true);

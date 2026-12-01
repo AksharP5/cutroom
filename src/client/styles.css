@@ -190,7 +190,8 @@ kbd,
   .tl-track-button,
   .tl-track-fx,
   .vo-input,
-  .vo-record
+  .vo-record,
+  .select-trigger
 ) {
   transition: transform var(--duration-press) var(--ease-out);
 
@@ -231,6 +232,16 @@ kbd,
   opacity: 1;
   color: var(--text-tertiary);
   cursor: default;
+}
+
+/* Tertiary text lifts to secondary on a hovered, pressed or current row, so it keeps its step above the backing. */
+:is(
+    .media-row:is(:hover, :focus),
+    .chat-list-row:is(:hover, :focus-within, [data-current]),
+    .file-row:is(:hover, .selected)
+  )
+  :is(.media-duration, .chat-list-meta, small) {
+  color: var(--text-secondary);
 }
 
 /* Controls */

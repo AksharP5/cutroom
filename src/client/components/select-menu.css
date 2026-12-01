@@ -35,6 +35,7 @@
   box-shadow: var(--shadow-float);
   color: var(--text-primary);
   font-size: var(--type-sm);
+  /* SelectMenu and the context menu move this to the trigger or the pointer they open from. */
   transform-origin: top left;
   transition:
     opacity var(--duration-panel-out) var(--ease-exit),
@@ -56,6 +57,10 @@
     opacity: 0;
     transform: scale(var(--modal-scale));
   }
+}
+/* A menu opened by a key is there on the next frame. */
+.select-menu[data-instant] {
+  transition: none;
 }
 .select-menu button {
   position: relative;
@@ -100,11 +105,6 @@
 .select-menu button[aria-selected="true"] {
   background: var(--surface-active);
 }
-@media (prefers-reduced-motion: reduce) {
-  .select-menu {
-    transition-duration: var(--duration-press);
-  }
-}
 
 /* The same surface and rows at the pointer, with a column of key hints. */
 .context-menu {
@@ -147,6 +147,9 @@
 }
 .context-menu button:focus:not(:disabled)::before {
   opacity: 1;
+}
+.context-menu button:is(:hover, :focus):not(:disabled) kbd {
+  color: var(--text-secondary);
 }
 .context-menu button:disabled::before {
   display: none;

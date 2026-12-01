@@ -57,9 +57,15 @@ export function SelectMenu<const Value extends string>({
     menu.current?.hidePopover();
     restoreMenuFocus(restore.current);
   };
-  const show = () => {
-    if (readOnly) return;
-    menu.current?.showPopover();
+  const show = (byKey: boolean) => {
+    const list = menu.current;
+    if (readOnly || !list || !trigger.current) return;
+    list.toggleAttribute("data-instant", byKey);
+    list.showPopover();
+    // The menu grows from the trigger's edge, wherever anchoring placed it.
+    const from = trigger.current.getBoundingClientRect();
+    const to = list.getBoundingClientRect();
+    list.style.transformOrigin = `${to.left < from.left ? "right" : "left"} ${to.top < from.top ? "bottom" : "top"}`;
     focus(
       Math.max(
         0,
@@ -94,15 +100,16 @@ export function SelectMenu<const Value extends string>({
           if (readOnly) return;
           if (menu.current?.matches(":popover-open")) close();
           else {
+            // Enter and Space click with no detail: the keyboard opened it.
             if (!event.detail) restore.current = trigger.current;
-            show();
+            show(!event.detail);
           }
         }}
         onKeyDown={(event) => {
           if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
           event.preventDefault();
           restore.current = trigger.current;
-          show();
+          show(true);
         }}
       >
         <span>{options.find((option) => option.value === value)?.label}</span>

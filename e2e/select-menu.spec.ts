@@ -31,6 +31,10 @@ test("the quality listbox opens from the keyboard, navigates, selects and return
   for (const key of ["Enter", "Space", "ArrowDown"]) {
     await trigger.press(key);
     await expect(trigger).toHaveAttribute("aria-expanded", "true");
+    // Opened by a key, the list is there at once instead of fading in.
+    expect(
+      await list.evaluate((element) => element.getAnimations().length),
+    ).toBe(0);
     await expect(
       list.getByRole("option", { name: "Standard", exact: true }),
     ).toBeFocused();

@@ -510,6 +510,30 @@ main{position:relative;width:640px;height:360px;overflow:hidden}
     ["shot", true],
     ["title", true],
   ]);
+
+  // Low on the timeline the menu opens upward, and it still grows from the pointer.
+  const lane = (await page
+    .locator('.tl-lanes [data-clip="shot"]')
+    .boundingBox())!;
+  const low = { x: lane.x + 20, y: lane.y + lane.height - 4 };
+  await page.mouse.click(low.x, low.y, { button: "right" });
+  const opened = page.getByRole("menu");
+  await expect(opened).toBeVisible();
+  const origin = await opened.evaluate(async (element) => {
+    await Promise.all(
+      element.getAnimations().map((animation) => animation.finished),
+    );
+    const { left, top, bottom } = element.getBoundingClientRect();
+    const [x = 0, y = 0] = getComputedStyle(element)
+      .transformOrigin.split(" ")
+      .map(parseFloat);
+    return { x: left + x, y: top + y, bottom };
+  });
+  expect(origin.bottom).toBeLessThanOrEqual(low.y + 1);
+  expect(origin.x).toBeCloseTo(low.x, 0);
+  expect(origin.y).toBeCloseTo(low.y, 0);
+  await page.keyboard.press("Escape");
+  await expect(opened).toBeHidden();
 });
 
 test("Ctrl+Alt+K lists every binding from the keymap, searchable, and closes with Escape", async ({
