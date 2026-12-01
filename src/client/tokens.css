@@ -90,10 +90,12 @@
   --on-selection-meta: #3d3d3d; /* durations on paper, 9.3 */
   --on-selection-quiet: #7a7a7a; /* quiet zeros on paper, 3.7 */
   --selection-hover: #a8a8a8; /* the clip a press on the picture would take */
+  --overlay-hover-paper: rgb(0 0 0 / 0.16); /* hover on a paper control, drawn on its ::before */
   /* In and Out are the human's marks, in the pencil yellow; selection stays paper. */
   --range-band: rgb(242 201 76 / 0.1); /* in/out band in the ruler and over a source wave */
   --range-line: rgb(242 201 76 / 0.45); /* 1px in/out lines through tracks */
-  --range-wash: rgb(242 201 76 / 0.06); /* the lanes Shift+X would cut, static */
+  --range-wash: rgb(242 201 76 / 0.1); /* lanes X lifts from, static; never above 0.1 */
+  --range-wash-follow: rgb(242 201 76 / 0.04); /* lanes only Shift+X closes, through sync lock */
   --transition-fill: rgb(237 237 237 / 0.1); /* a transition over its cut */
   --transition-fill-selected: rgb(237 237 237 / 0.24);
   --transition-line: rgb(237 237 237 / 0.75); /* its diagonal and ends, 3:1+ on any clip body */

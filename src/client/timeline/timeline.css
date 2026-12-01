@@ -261,7 +261,7 @@
   white-space: nowrap;
   pointer-events: none;
 }
-/* What Shift+X would take off this lane. */
+/* What X lifts from this lane; .follow is a lane only Shift+X closes, through sync lock. */
 .tl-range-wash {
   position: absolute;
   height: 100%;
@@ -270,6 +270,9 @@
   z-index: var(--z-clip-selected);
   background: var(--range-wash);
   pointer-events: none;
+}
+.tl-range-wash.follow {
+  background: var(--range-wash-follow);
 }
 .tl-range-line {
   position: absolute;
@@ -470,6 +473,9 @@
 .tl-head-id[aria-pressed="true"] {
   background: var(--selection);
   color: var(--on-selection);
+}
+.tl-head-id[aria-pressed="true"]::before {
+  background: var(--overlay-hover-paper);
 }
 .tl-head-name-field {
   border-radius: var(--radius-control);
