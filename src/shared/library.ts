@@ -47,6 +47,8 @@ export const LibraryItemSchema = z.object({
     .object({ width: z.number().int(), height: z.number().int() })
     .optional(),
   hasPoster: z.boolean(),
+  /** Seconds into the item where its graphic is fully on: its poster's frame. */
+  fullyOn: z.number().nonnegative().optional(),
   variables: z.array(
     z.object({ id: z.string(), type: z.string(), default: z.unknown() }),
   ),
@@ -143,6 +145,8 @@ export const LibraryAddedSchema = z.object({
   kept: z.array(z.string()),
   /** Every file the clip plays from, by its version as the project listing gives it. */
   versions: z.record(z.string(), z.string()),
+  /** The scene's text variables, such as a lower third's name: the editor opens on the first. */
+  textVariables: z.array(z.string()),
   historyId: z.string().optional(),
 });
 export type LibraryAdded = z.infer<typeof LibraryAddedSchema>;
