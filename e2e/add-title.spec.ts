@@ -4,6 +4,7 @@ import { ProjectSchema } from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import type { CommandInput } from "../src/shared/timeline/schema";
 import { seekFrame } from "./position-helpers";
+import { waitForPreview } from "./preview-ready";
 import { expect, test } from "./fixtures";
 
 const HistorySchema = z.object({
@@ -172,6 +173,54 @@ test("Alt+Shift+T adds a title above the destination in three track layouts, rea
   await undo();
   await expect.poll(titles).toHaveLength(0);
   expect(await videoTracks()).toEqual([0, 1, 2]);
+});
+
+test("A new title draws in the open preview, and its fade matches a fresh load", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(120_000);
+  const { titles } = await starter(page, request, "Title in place");
+  // A title later on adds the track. The next one shares it, so the track styles stay.
+  await seekFrame(page, 300);
+  await page.keyboard.press("Alt+Shift+T");
+  await expect.poll(titles).toHaveLength(1);
+  await page.keyboard.press("Escape");
+  await page.reload();
+  await waitForPreview(page, { timing: true });
+  await seekFrame(page, 60);
+  const live = page.locator("iframe[data-live]");
+  const document = await live.getAttribute("src");
+  await page.keyboard.press("Alt+Shift+T");
+  await expect.poll(titles).toHaveLength(2);
+  const added = (await titles()).find(({ start }) => start === 60)!;
+  expect(added.track).toBe(3);
+  const shown = page.frameLocator("iframe[data-live]").locator(`#${added.id}`);
+  await expect(shown).toHaveCSS("opacity", "1");
+  expect(await live.getAttribute("src"), "the document on screen").toBe(
+    document,
+  );
+  await page.keyboard.press("Escape");
+  // The default exit fades over frames 201 to 209.
+  const opacities = async () => {
+    const read: string[] = [];
+    for (const frame of [60, 120, 201, 203, 205, 207, 209, 210]) {
+      await seekFrame(page, frame);
+      await expect(page.locator("iframe[data-live]")).not.toHaveAttribute(
+        "data-seek-pending",
+      );
+      read.push(
+        await shown.evaluate((element) => getComputedStyle(element).opacity),
+      );
+    }
+    return read;
+  };
+  const inPlace = await opacities();
+  expect(await live.getAttribute("src")).toBe(document);
+  expect(new Set(inPlace).size, "distinct opacities").toBeGreaterThan(3);
+  await page.reload();
+  await waitForPreview(page, { timing: true });
+  expect(await opacities()).toEqual(inPlace);
 });
 
 test("Add title in the lane and track header menus does what the key does", async ({

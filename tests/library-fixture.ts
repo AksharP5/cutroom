@@ -31,7 +31,26 @@ export const fragmentHtml = `<!--
 const grainHtml = `<!doctype html><html><body><div id="root" data-composition-id="grain" data-duration="4" data-width="1920" data-height="1080"><div class="grain"></div>
 <script>window.__timelines = window.__timelines || {}; window.__timelines.grain = { pause() {}, seek() {}, duration: () => 4 };</script></div></body></html>`;
 
+/** A lower third that writes its words into the scene, as most of the registry's do. */
+export const plainHtml = `<!doctype html><html><body><div id="root" data-composition-id="lt-plain" data-duration="3" data-width="1920" data-height="1080"><div id="lt-name">Maya Chen</div><div id="lt-sw-fill">on screen</div></div></body></html>`;
+
 const items: Record<string, unknown> = {
+  "blocks/lt-plain": {
+    name: "lt-plain",
+    type: "hyperframes:block",
+    title: "lt-plain",
+    description: "A fixture block",
+    tags: [],
+    dimensions: { width: 1920, height: 1080 },
+    duration: 3,
+    files: [
+      {
+        path: "lt-plain.html",
+        target: "compositions/lt-plain.html",
+        type: "hyperframes:composition",
+      },
+    ],
+  },
   "blocks/lt-clean-bar": {
     name: "lt-clean-bar",
     type: "hyperframes:block",
@@ -336,6 +355,7 @@ const files: Record<string, string> = {
     "eased",
     '<script src="https://cdn.jsdelivr.net/npm/gsap@3.14.2/dist/gsap.min.js"></script><script src="https://cdn.jsdelivr.net/npm/gsap@3.14.2/dist/CustomEase.min.js"></script>',
   ),
+  [`${BASE}blocks/lt-plain/lt-plain.html`]: plainHtml,
   [`${BASE}blocks/redirected/redirected.html`]: page("redirected"),
   [`${BASE}blocks/oversize/oversize.html`]: page("oversize"),
 };

@@ -40,6 +40,11 @@ export const VariableIdSchema = z
   .regex(
     /^[A-Za-z_][A-Za-z0-9_-]{0,63}$/,
     "Variable ids start with a letter or underscore and use letters, digits, - and _ (64 at most).",
+  )
+  // Values are kept in plain objects keyed by id, where these names are the object's own.
+  .refine(
+    (id) => !Object.hasOwn(Object.prototype, id),
+    "That id is reserved. Choose another.",
   );
 
 /** Six or eight hex digits, as a colour picker writes them. No other CSS reaches the document. */

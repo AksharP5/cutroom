@@ -1,4 +1,5 @@
 // fallow-ignore-file code-duplication complexity
+// Modified by Cutroom to let its live preview rediscover adapter animations after adding clips.
 import { wallClearTimeout, wallSetTimeout } from "./wallClock";
 import { setPreviewRasterScale } from "./previewRasterHints";
 import { createFarSceneSkip } from "./farScenes";
@@ -5449,6 +5450,9 @@ export function initSandboxRuntimeModular(): void {
   });
   installRuntimeErrorDiagnostics();
   bindMediaMetadataListeners();
+  // Cutroom's preview adds animated clips to the running document. A scene swap finds its new
+  // scene's animations this way, but also rejoins playback, so call this only while paused.
+  window.__hfDiscoverAdapters = () => runAdapters("discover", state.currentTime);
   runAdapters("discover");
   const publishRenderReadyAfterTimelineBinding = () => {
     bindRootTimelineIfAvailable();
