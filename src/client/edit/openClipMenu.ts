@@ -4,6 +4,7 @@ import { openContextMenu } from "../components/ContextMenu";
 import { showToast, useWorkspace } from "../workspace";
 import { z } from "zod";
 import { CommandSchema } from "../../shared/timeline/schema";
+import { clipName } from "../../shared/timeline/labels";
 import { ApiError, api, json } from "../api";
 import { freezeAt } from "./keys";
 import { clipMenuItems } from "./clipMenu";
@@ -20,14 +21,16 @@ const PlanSchema = z.object({
 
 /**
  * Measures the audio a mix edit needs on the server, where the media is, then applies its
- * commands as one undo step, like any edit. A refusal says why in a toast.
+ * commands as one undo step, like any edit. `working` shows until then; a refusal says why.
  */
 async function applyPlan(
   projectId: string,
   composition: string,
   kind: "duck" | "loudness",
   request: object,
+  working: string,
 ) {
+  const dismiss = showToast(working, null, { tone: "info" });
   try {
     const plan = await api(
       `/projects/${encodeURIComponent(projectId)}/audio/${kind}?composition=${encodeURIComponent(composition)}`,
@@ -35,7 +38,9 @@ async function applyPlan(
       json("POST", request),
     );
     await editTimeline(projectId, plan.label, () => plan.commands);
+    dismiss();
   } catch (error) {
+    dismiss();
     if (!(error instanceof ApiError)) throw error;
     showToast(error.message);
   }
@@ -102,14 +107,24 @@ export function openClipMenu(
           freezeAt(clip, at),
         ]),
       onDuck: (bed, voices) =>
-        void applyPlan(projectId, view.composition, "duck", {
-          bed: bed.id,
-          ...(voices.length && { voices: voices.map((voice) => voice.id) }),
-        }),
+        void applyPlan(
+          projectId,
+          view.composition,
+          "duck",
+          {
+            bed: bed.id,
+            ...(voices.length && { voices: voices.map((voice) => voice.id) }),
+          },
+          `Ducking ${clipName(bed)}…`,
+        ),
       onNormalize: (clips) =>
-        void applyPlan(projectId, view.composition, "loudness", {
-          clipIds: clips.map((clip) => clip.id),
-        }),
+        void applyPlan(
+          projectId,
+          view.composition,
+          "loudness",
+          { clipIds: clips.map((clip) => clip.id) },
+          "Measuring loudness…",
+        ),
     }),
     anchor,
   );

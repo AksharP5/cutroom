@@ -1,4 +1,7 @@
 import { expect, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { parseAudioFxChain } from "@hyperframes/core/audio-fx";
 import { applyAll, canonicalTimeline } from "../src/shared/timeline/apply";
 import {
@@ -13,7 +16,12 @@ import {
   timelineContent,
 } from "../src/server/timeline/composition";
 import { compactFxNode, mixLoudnessFx } from "../src/shared/timeline/fx";
-import { duckPoints, normalizedGain } from "../src/server/timeline/audio";
+import {
+  DuckRequestSchema,
+  duckPlan,
+  duckPoints,
+  normalizedGain,
+} from "../src/server/timeline/audio";
 import { countingIds } from "./clip-ids";
 
 const mediaLengths = new Map([["voice.wav", 20]]);
@@ -218,6 +226,104 @@ test("a duck comes down over its attack before speech, holds through short pause
   );
   expect(lowered[0]).toEqual({ frame: 0, gain: 0.5 });
 });
+
+test.skipIf(!Bun.which("ffmpeg"))(
+  "a voice razored into pieces ducks the bed where the whole take does, across separate reads of its file",
+  async () => {
+    const directory = await mkdtemp(join(tmpdir(), "cutroom-duck-"));
+    try {
+      // Speech at 3-4 s and 40-41 s of a 45 s take; the clip plays it from 2 s, over a 41 s bed.
+      for (const [name, expression, seconds] of [
+        [
+          "voice.wav",
+          "0.1*sin(2*PI*440*t)*(between(t,3,4)+between(t,40,41))",
+          45,
+        ],
+        ["music.wav", "0.3*sin(2*PI*110*t)", 41],
+      ] as const)
+        expect(
+          Bun.spawnSync([
+            "ffmpeg",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            `aevalsrc='${expression}':d=${seconds}:s=48000`,
+            join(directory, name),
+          ]).exitCode,
+        ).toBe(0);
+      const html = `<!doctype html>\n<html><head></head>\n<body><main id="main" data-composition-id="main" data-duration="41" data-fps="30">
+<audio id="voice" src="voice.wav" data-start="0" data-duration="41" data-media-start="2" data-track-index="0"></audio>
+<audio id="music" src="music.wav" data-start="0" data-duration="41" data-track-index="1"></audio>
+</main></body></html>\n`;
+      const lengths = new Map([
+        ["voice.wav", 45],
+        ["music.wav", 41],
+      ]);
+      const whole = parseComposition(html, emptyTimelineSettings(), {
+        mediaLengths: lengths,
+      }).timeline;
+      const voiceAt = (timeline: typeof whole, at: number) =>
+        timeline.clips.filter(
+          (clip) =>
+            clip.track === 0 &&
+            clip.start <= at &&
+            at < clip.start + clip.duration,
+        );
+      const edits = (timeline: typeof whole, command: CommandInput) =>
+        applyAll(timeline, [CommandSchema.parse(command)], {
+          newId: countingIds,
+          mediaLengths: lengths,
+        });
+      // Razor the voice alone, then lift out source 6.5-38 s: two pieces share the first read of
+      // the file, and the last piece is more than 30 s of source later, so it gets its own.
+      const razored = [90, 135, 1080].reduce(
+        (timeline, at) =>
+          edits(timeline, {
+            type: "split",
+            at,
+            clipIds: voiceAt(timeline, at - 1).map((clip) => clip.id),
+          }),
+        whole,
+      );
+      const lifted = edits(razored, {
+        type: "remove",
+        clipIds: voiceAt(razored, 135).map((clip) => clip.id),
+      });
+      expect(
+        lifted.clips
+          .filter(({ src }) => src === "voice.wav")
+          .map(({ start, duration }) => [start, duration]),
+      ).toEqual([
+        [0, 90],
+        [90, 45],
+        [1080, 150],
+      ]);
+      const plan = (timeline: typeof whole) =>
+        duckPlan(
+          { path: directory },
+          "index.html",
+          timeline,
+          DuckRequestSchema.parse({ bed: "music", voices: undefined }),
+        );
+      const [before, after] = await Promise.all([plan(whole), plan(lifted)]);
+      expect(before.speech).toBe(2);
+      // Each piece is measured on its own, so its edges may move by a hair, never by a frame.
+      const points = ({ commands }: typeof before) =>
+        commands.flatMap((command) => command.automation.volume);
+      expect(points(after).map(({ gain }) => gain)).toEqual(
+        points(before).map(({ gain }) => gain),
+      );
+      for (const [index, { frame }] of points(after).entries())
+        expect(Math.abs(frame - points(before)[index]!.frame)).toBeLessThan(
+          0.5,
+        );
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+);
 
 test("loudness is gain: a clip measured 4 LU quiet gets +4 dB, held at +12 dB, and a mix's loudness gain adds to the one it measured through", () => {
   expect(normalizedGain(-20, 1, -16)).toBeCloseTo(10 ** (4 / 20), 6);

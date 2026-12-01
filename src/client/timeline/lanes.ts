@@ -1547,15 +1547,23 @@ export function useLaneGestures(options: LaneGestureOptions) {
     mark(box, drop.at ?? 0, row);
   }
 
-  // The preview moves clips under the pointer, and each one the drag crosses fires a leave on the
-  // lanes. Only a pointer outside them has left; a drag that ends anywhere ends the preview.
+  // The preview moves clips under the pointer, and each one the drag crosses fires a leave. The
+  // lanes and the new-track band above them are one drop area: only a pointer outside both has
+  // left, since Chromium sends no dragover to restore the preview until the pointer moves again.
+  // A drag that ends anywhere ends the preview.
   function onDragLeave(event: DragEvent<HTMLDivElement>) {
-    const box = event.currentTarget.getBoundingClientRect();
-    const inside =
-      event.clientX >= box.left &&
-      event.clientX < box.right &&
-      event.clientY >= box.top &&
-      event.clientY < box.bottom;
+    const lanes = latest.current.lanes.current;
+    const band = lanes?.closest(".tl-grid")?.querySelector(".tl-drop-above");
+    const inside = [lanes, band].some((area) => {
+      const box = area?.getBoundingClientRect();
+      return (
+        box &&
+        event.clientX >= box.left &&
+        event.clientX < box.right &&
+        event.clientY >= box.top &&
+        event.clientY < box.bottom
+      );
+    });
     if (!inside) clear();
   }
   useEffect(() => {
