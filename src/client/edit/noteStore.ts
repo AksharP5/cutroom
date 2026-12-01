@@ -63,13 +63,43 @@ export function queueNoteChange<T>(
 ) {
   const result = (changes.get(projectId) ?? Promise.resolve()).then(change);
   // A refused change must not block the next one in this project.
-  const settled = result.then(
-    () => {},
-    () => {},
+  const settled = result.then(ignore, ignore);
+  queued(projectId, settled, settled);
+  return result;
+}
+
+/**
+ * Starts a history step after earlier note saves have finished. Earlier steps only need to have
+ * joined the timeline queue, which keeps them in order, so a step joins it at its keypress and
+ * an edit pressed after it cannot overtake it. `start` joins that queue and returns its run.
+ */
+export function queueHistoryStep<T>(
+  projectId: string,
+  start: () => Promise<{ run: Promise<T> }>,
+) {
+  const joined = (stepGates.get(projectId) ?? Promise.resolve()).then(start);
+  const result = joined.then(({ run }) => run);
+  const settled = Promise.allSettled([changes.get(projectId), result]).then(
+    ignore,
   );
+  queued(projectId, settled, joined.then(ignore, ignore));
+  return result;
+}
+
+const stepGates = new Map<string, Promise<void>>();
+const ignore = () => {};
+
+function queued(
+  projectId: string,
+  settled: Promise<void>,
+  gate: Promise<void>,
+) {
   changes.set(projectId, settled);
+  stepGates.set(projectId, gate);
   void settled.then(() => {
     if (changes.get(projectId) === settled) changes.delete(projectId);
   });
-  return result;
+  void gate.then(() => {
+    if (stepGates.get(projectId) === gate) stepGates.delete(projectId);
+  });
 }
