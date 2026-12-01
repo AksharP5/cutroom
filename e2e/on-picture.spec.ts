@@ -884,8 +884,12 @@ test("arrow keys nudge the selected clip while the picture has focus", async ({
   await page.mouse.move(...at(100, 125));
   await page.mouse.down();
   await page.mouse.move(...at(104, 125), { steps: 2 });
+  // The drag starts once the preview says what is under the press; Esc before that only
+  // cancels the press.
+  await expect.poll(async () => (await drawn("title")).left).toBe(64);
   await page.keyboard.press("Escape");
   await page.mouse.up();
+  await expect.poll(async () => (await drawn("title")).left).toBe(60);
   await expect(handle).toBeVisible();
   await page.locator('[data-clip="title"]').click();
   await expect(handle).toBeHidden();
