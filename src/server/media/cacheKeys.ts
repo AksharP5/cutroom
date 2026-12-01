@@ -36,7 +36,7 @@ const recipe = {
   scrub: "media-v7",
   proxy: "media-v8",
   pieces: "media-v12",
-  ramp: "ramp-run-v2",
+  ramp: "ramp-run-v3",
   pcm: "pcm-v1",
 } satisfies Record<MediaKind, string>;
 
