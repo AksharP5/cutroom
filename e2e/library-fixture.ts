@@ -19,7 +19,7 @@ const bar = `<!doctype html>
 <body><div id="root" data-composition-id="lt-fixture" data-start="0" data-duration="2" data-width="640" data-height="360">
 <style>[data-composition-id="lt-fixture"] { position: relative; width: 640px; height: 360px; overflow: hidden; }
 .lt-card { position: absolute; left: 40px; top: 240px; width: 300px; height: 60px; background: #ffffff; }</style>
-<div class="lt-card"></div>
+<div class="lt-card"><div id="lt-name" class="lt-name">Maya Chen</div></div>
 <script>window.__timelines = window.__timelines || {}; const tl = gsap.timeline({ paused: true }); tl.from(".lt-card", { opacity: 0, duration: 0.2 }, 0); window.__timelines["lt-fixture"] = tl;</script>
 </div></body></html>
 `;

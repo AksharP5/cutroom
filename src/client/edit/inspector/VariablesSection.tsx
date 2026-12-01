@@ -23,7 +23,9 @@ import type {
 import { SelectMenu } from "../../components/SelectMenu";
 import { api, json, subscribeProjectEvents } from "../../api";
 import { showToast, useWorkspace } from "../../workspace";
+import { focusByKeyboard } from "../../keymap";
 import { useCode } from "../code/code";
+import { useTextEdit } from "../preview";
 import { editCompositionSource } from "../timeline";
 import { ImageVariableMenu } from "../ImageVariableMenu";
 import {
@@ -217,9 +219,21 @@ export function SceneVariablesSection({
     (variable): variable is EditableVariable =>
       isEditable(variable) && VariableIdSchema.safeParse(variable.id).success,
   );
+  const section = useRef<HTMLElement>(null);
+  const typeInto = useTextEdit((state) => state.clipId === clipId);
+  // A clip just placed from the Library opens on its first field, ready for its words.
+  useEffect(() => {
+    if (!typeInto || (!snapshot && !error)) return;
+    useTextEdit.setState({ clipId: null });
+    const field = section.current?.querySelector<HTMLInputElement>(
+      "input.inspector-variable-text:not(:disabled)",
+    );
+    if (field) focusByKeyboard(field);
+  }, [typeInto, snapshot, error]);
   if (!error && !fields?.length) return null;
   return (
     <section
+      ref={section}
       className="inspector-section inspector-variables"
       aria-label="Scene variables"
     >

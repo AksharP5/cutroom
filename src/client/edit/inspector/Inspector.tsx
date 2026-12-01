@@ -400,6 +400,9 @@ export function Inspector({
   const textEdit = useTextEdit((state) => state.clipId);
   useEffect(() => {
     if (!textEdit || !open) return;
+    // A scene's fields load from its file; its Scene variables section takes the request.
+    if (textEdit === clip?.id && clip.kind === "composition" && clip.src)
+      return;
     // The section opens first; its field exists on the next pass.
     if (textEdit === clip?.id && !textOpen) {
       setTextOpen(true);
@@ -415,7 +418,7 @@ export function Inspector({
     field.focus();
     // Typing replaces the words, so retitling is double-click, type, Enter.
     field.select();
-  }, [textEdit, open, clip?.id, textOpen]);
+  }, [textEdit, open, clip?.id, clip?.kind, clip?.src, textOpen]);
   // A ramp you can't see is the bug: Timing opens the first time a ramped clip is selected.
   const ramped = !!clip && hasRamp(clip);
   useEffect(() => {
@@ -661,6 +664,17 @@ export function Inspector({
               onToggle={setRegionOpen}
             />
           )}
+          {/* A scene's own words lead: they are what a placed graphic is for. */}
+          {clip.kind === "composition" && clip.src && (
+            <SceneVariablesSection
+              key={`${projectId}:${view!.composition}:${clip.id}:scene`}
+              projectId={projectId}
+              composition={view!.composition}
+              clipId={clip.id}
+              revision={view!.revision}
+              disabled={track?.track.locked ?? false}
+            />
+          )}
           {!isAudioKind(clip.kind) && !clip.adjustment && (
             <MotionSection
               key={`${projectId}:${view!.composition}:${clip.id}`}
@@ -725,16 +739,6 @@ export function Inspector({
               disabled={track?.track.locked ?? false}
               open={titleOpen}
               onToggle={setTitleOpen}
-            />
-          )}
-          {clip.kind === "composition" && clip.src && (
-            <SceneVariablesSection
-              key={`${projectId}:${view!.composition}:${clip.id}`}
-              projectId={projectId}
-              composition={view!.composition}
-              clipId={clip.id}
-              revision={view!.revision}
-              disabled={track?.track.locked ?? false}
             />
           )}
           {clip.kind === "image" && (
