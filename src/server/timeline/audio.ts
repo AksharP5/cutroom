@@ -10,6 +10,7 @@ import {
   audioDbToGain,
   audioGainToDb,
 } from "@hyperframes/core/audio-gain";
+import { extractAudioMetadata } from "@hyperframes/engine";
 import { z } from "zod";
 import type { Project } from "../../shared/project";
 import { HttpError } from "../../shared/errors";
@@ -31,7 +32,7 @@ import type {
   CommandInput,
   Timeline,
 } from "../../shared/timeline/schema";
-import { localMediaInputOptions } from "../media/input";
+import { exactAudioRead, localMediaInputOptions } from "../media/input";
 import { projectPath } from "../projects/path";
 
 /** Speech is found at this rate; a word needs no more to be told from a pause. */
@@ -101,6 +102,14 @@ async function sourceOf(
   return projectPath(project, path);
 }
 
+const probe = (path: string) =>
+  extractAudioMetadata(path).catch((error: unknown) => {
+    throw new HttpError(
+      422,
+      `FFmpeg could not read the audio: ${error instanceof Error ? error.message : error}`,
+    );
+  });
+
 /**
  * What a clip's sound reads of its file, in source seconds: from the source the mixer reads at
  * the clip's first output sample to the source at its last, through a ramp as well.
@@ -111,13 +120,6 @@ export function soundWindow(clip: Clip, fps: Timeline["fps"]) {
   const from = sourceSeconds(start);
   return { piece, from, seconds: sourceSeconds(end) - from };
 }
-
-const window = ({ from, seconds }: ReturnType<typeof soundWindow>) => [
-  "-ss",
-  String(from),
-  "-t",
-  String(seconds),
-];
 
 async function run(args: string[], output: "stdout" | "stderr") {
   const child = Bun.spawn([ffmpeg(), ...args], {
@@ -144,15 +146,18 @@ async function run(args: string[], output: "stdout" | "stderr") {
  * Paths and numbers are the only things FFmpeg is given.
  */
 async function decode(path: string, sound: ReturnType<typeof soundWindow>) {
+  const read = exactAudioRead(sound.from, sound.seconds, await probe(path));
   const { stdout } = await run(
     [
       "-v",
       "error",
-      ...window(sound),
       ...localMediaInputOptions,
+      ...read.input,
       "-i",
       path,
       "-vn",
+      "-af",
+      read.filter,
       "-ac",
       "1",
       "-ar",
@@ -171,17 +176,20 @@ export async function measureLoudness(
   path: string,
   part?: { clip: Clip; fps: Timeline["fps"] },
 ) {
+  const sound = part && soundWindow(part.clip, part.fps);
+  const read =
+    sound && exactAudioRead(sound.from, sound.seconds, await probe(path));
   const { stderr } = await run(
     [
       "-hide_banner",
       "-nostats",
-      ...(part ? window(soundWindow(part.clip, part.fps)) : []),
       ...localMediaInputOptions,
+      ...(read?.input ?? []),
       "-i",
       path,
       "-vn",
       "-af",
-      "ebur128=peak=true",
+      [read?.filter, "ebur128=peak=true"].filter(Boolean).join(","),
       "-f",
       "null",
       "-",

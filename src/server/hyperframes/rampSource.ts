@@ -5,7 +5,7 @@ import { decodableAudioStream } from "@hyperframes/parsers/media-streams";
 import { sourceTimeAt } from "@hyperframes/core";
 import type { RateSpec } from "@hyperframes/core";
 import { z } from "zod";
-import { localMediaInputOptions } from "../media/input.ts";
+import { exactAudioRead, localMediaInputOptions } from "../media/input.ts";
 import { prepareRampRun, prepareStretch, sliceRun } from "./rampAudio.ts";
 import type { RampRun, RunSlice } from "../../shared/timeline/rampRuns.ts";
 
@@ -50,8 +50,7 @@ async function localDecoder(
     (entry) => entry.codec_type === "audio",
   )[stream]?.channels;
   // Chrome presents these containers from timestamp zero. Other inputs start at
-  // their first stream. An input seek before a later stream starts can skip valid
-  // samples, so trim by timestamp in that case.
+  // their first stream.
   const times = probe.streams
     .filter(
       (entry) =>
@@ -66,24 +65,20 @@ async function localDecoder(
     ? Math.max(0, first)
     : 0;
   return async (outputPath: string, start: number, seconds: number) => {
-    const seek = start - offset;
-    const before = seek >= latest;
+    const read = exactAudioRead(start - offset, seconds, {
+      startSeconds: Math.max(0, first),
+      latestStreamLeadSeconds: latest,
+    });
     const time = (value: number) => String(Number(value.toFixed(6)));
     const filters = [
-      ...(!before
-        ? [
-            `atrim=start=${time(seek)}:end=${time(seek + seconds)}`,
-            `asetpts=PTS-${time(seek)}/TB`,
-            "aresample=async=1:first_pts=0",
-          ]
-        : []),
+      read.filter,
       "apad",
       ...(channels === 1 ? ["pan=stereo|FL=FL+FC|FR=FR+FC"] : []),
     ];
     const result = await runFfmpeg(
       [
         ...localMediaInputOptions,
-        ...(before ? ["-ss", time(seek), "-t", time(seconds)] : []),
+        ...read.input,
         "-i",
         source,
         "-map",
