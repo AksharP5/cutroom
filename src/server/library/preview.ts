@@ -7,7 +7,7 @@ import { z } from "zod";
 import { COMPONENT_SECONDS } from "../../shared/library";
 import { emptyTimelineSettings } from "../../shared/timeline/schema";
 import { previewPolicy } from "../hyperframes/isolation";
-import { previewRuntimeScript } from "../hyperframes/previewRuntime";
+import { getHyperframeRuntimeScript } from "@hyperframes/core/runtime-script";
 import { compositionScope, parseComposition } from "../timeline/composition";
 import { itemProjectFiles } from "./add";
 import type { Library, RegistryItem } from "./registry";
@@ -173,7 +173,7 @@ export function createLibraryPreviews(library: Library) {
     });
     if (path === "runtime.js") {
       headers.set("Content-Type", "application/javascript");
-      return new Response(previewRuntimeScript(), { headers });
+      return new Response(getHyperframeRuntimeScript(), { headers });
     }
     // <name>/<width>x<height>/ is the page; anything below it is one of the item's files.
     const match = /^([a-z0-9-]+)\/(\d+x\d+)\/(.*)$/.exec(path);

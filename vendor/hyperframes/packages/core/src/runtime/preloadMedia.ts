@@ -1,16 +1,13 @@
+// Modified by Cutroom to decide on a proxy when a clip is loaded, not when it is discovered.
 import { parseStrictFiniteTimingNumber, readMediaStart } from "./playbackRate";
 import { createRuntimeStartTimeResolver } from "./startResolver";
 import { readMediaRenderId } from "./renderFrameSibling";
 import { defersMedia } from "./timedClipHide";
 import { swallow } from "./diagnostics";
 import { isWebKit, mediaElementTime } from "./mediaClock";
+import { proxyBeforeLoad } from "./mediaProxy";
 
 const MEDIA_EDGE_SECONDS = 0.1;
-
-type PreloadableMedia = Pick<
-  HTMLMediaElement,
-  "id" | "tagName" | "getAttribute" | "preload" | "readyState" | "networkState" | "load"
->;
 
 export function isRenderFrameVideo(
   media: Pick<Element, "getAttribute" | "id" | "tagName">,
@@ -20,9 +17,11 @@ export function isRenderFrameVideo(
   return media.tagName === "VIDEO" && ids?.includes(readMediaRenderId(media) ?? "") === true;
 }
 
-export function preloadMedia(media: PreloadableMedia): void {
+export function preloadMedia(media: HTMLMediaElement): void {
   if (isRenderFrameVideo(media)) return;
   if (media.preload !== "auto") media.preload = "auto";
+  // The proxy check runs before load(), so a known-hostile asset never loads the original.
+  proxyBeforeLoad(media);
   // load() resets an in-flight video fetch, discarding its selected resource and buffered data.
   const videoAlreadyLoading = media.tagName === "VIDEO" && media.networkState === 2;
   if (media.readyState < 3 && !videoAlreadyLoading) media.load();

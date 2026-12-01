@@ -1,5 +1,8 @@
 // fallow-ignore-file code-duplication complexity
-// Modified by Cutroom to let its live preview rediscover adapter animations after adding clips.
+// Modified by Cutroom to let its live preview rediscover adapter animations after adding clips,
+// leave proxy decisions to the preload pass, keep media its footage pipeline parked, and read
+// page animations and the composition length once per pass instead of once per element, and play
+// a looping clip for its whole window. Its live mixer and media versions use the Web Audio graph.
 import { wallClearTimeout, wallSetTimeout } from "./wallClock";
 import { setPreviewRasterScale } from "./previewRasterHints";
 import { createFarSceneSkip } from "./farScenes";
@@ -119,7 +122,6 @@ import {
   handleErrorForProxy,
   handleMetadataForProxy,
   isRenderMode,
-  maybeProxyProactively,
   describeVideoSources,
   levelsWithLighterCopies,
   retryPreviewCopies,
@@ -509,18 +511,21 @@ const joinsWebAudio = (el: Element): el is HTMLMediaElement =>
   isAudioElement(el) ||
   (isVideoElement(el) &&
     isAudibleVideoElement(el) &&
-    audibleVideoNeedsWebAudio({
-      volume: Number.parseFloat(el.dataset.volume ?? ""),
-      fxChain: el.getAttribute("data-fx-chain"),
-      automation: el.getAttribute("data-automation"),
-      audioGroup: el.getAttribute("data-audio-group"),
-      masterChain: readMasterFxChain(el.ownerDocument),
-    }));
+    // Cutroom gates an auditioned version after its effects, so its video always joins.
+    (el.hasAttribute("data-cutroom-version-owner") ||
+      audibleVideoNeedsWebAudio({
+        volume: Number.parseFloat(el.dataset.volume ?? ""),
+        fxChain: el.getAttribute("data-fx-chain"),
+        automation: el.getAttribute("data-automation"),
+        audioGroup: el.getAttribute("data-audio-group"),
+        masterChain: readMasterFxChain(el.ownerDocument),
+      })));
 const WEB_AUDIO_MEDIA = "audio[data-start], video[data-start]";
 
 /** WebKit restarts a media element's audio 150 to 400 ms late; a decoded buffer on the context clock starts on time. */
 function decodesFirst(el: HTMLMediaElement, webAudio: WebAudioTransport): boolean {
   return (
+    !el.hasAttribute("data-cutroom-version-owner") &&
     isWebKit() &&
     isAudioElement(el) &&
     !el.loop &&
@@ -1373,6 +1378,9 @@ export function initSandboxRuntimeModular(): void {
   // capture with "Composition has zero duration".
   const resolveAdapterDurationFloorSeconds = (oneCycle = false): number | null => {
     let maxSeconds = 0;
+    // At rest the host polls for duration changes, and each element.getAnimations() can flush
+    // style across the composition. The adapters share one page-wide snapshot instead.
+    const pageAnimations = pageAnimationsForOnePass();
     for (const adapter of state.deterministicAdapters) {
       const getter = oneCycle
         ? adapter.getAnimationCycleEndSeconds
@@ -1380,7 +1388,7 @@ export function initSandboxRuntimeModular(): void {
       if (typeof getter !== "function") continue;
       let inferred: number | null = null;
       try {
-        inferred = getter();
+        inferred = getter(pageAnimations);
       } catch (err) {
         swallow("runtime.init.adapterDuration", err);
       }
@@ -2787,6 +2795,9 @@ export function initSandboxRuntimeModular(): void {
     const mediaEls = Array.from(document.querySelectorAll("video, audio")) as HTMLMediaElement[];
     const nearPlayheadPending: HTMLMediaElement[] = [];
     const bindMovers = passMovers();
+    // Resolving the length takes a page-wide getAnimations() snapshot. Once per element, a
+    // 1,000-clip timeline spent about 2 s here before its first frame.
+    let duration: number | undefined;
     for (const mediaEl of mediaEls) {
       if (metadataBoundMedia.has(mediaEl)) continue;
       metadataBoundMedia.add(mediaEl);
@@ -2816,12 +2827,6 @@ export function initSandboxRuntimeModular(): void {
       mediaEl.addEventListener("loadedmetadata", onMediaLoadedMetadataForPlayhead);
       mediaEl.addEventListener("error", onMediaErrorForProxy);
 
-      // Proactive proxy-fallback trigger: consult the codec map and swap
-      // BEFORE the eager load() below, so a known-hostile asset never even
-      // attempts to load (and error-flash) the original. No-op in render
-      // mode, for <audio>, or when the codec map is absent.
-      maybeProxyProactively(mediaEl);
-
       // Studio's preview loads a timed clip only near the playhead; the visibility pass decides.
       if (inPreloadWindow(mediaEl)) nearPlayheadPending.push(mediaEl);
       else preloadMedia(mediaEl);
@@ -2831,18 +2836,28 @@ export function initSandboxRuntimeModular(): void {
       // Runs only when the timeline is already captured; elements bound before
       // the timeline is ready are re-probed the first time bindMediaMetadataListeners
       // fires after the timeline has been captured (every 30 transport ticks).
-      probeAndCacheVolumeKeyframes(mediaEl, bindMovers);
+      probeAndCacheVolumeKeyframes(
+        mediaEl,
+        bindMovers,
+        volumeKeyframeCache.has(mediaEl)
+          ? undefined
+          : (duration ??= getSafeTimelineDurationSeconds(state.capturedTimeline, 0)),
+      );
     }
     if (nearPlayheadPending.length > 0)
       syncTimedElementVisibility(state.currentTime, nearPlayheadPending);
   };
 
-  const probeAndCacheVolumeKeyframes = (mediaEl: HTMLMediaElement, movers?: () => VolumeMovers) => {
+  const probeAndCacheVolumeKeyframes = (
+    mediaEl: HTMLMediaElement,
+    movers?: () => VolumeMovers,
+    duration?: number,
+  ) => {
     if (volumeKeyframeCache.has(mediaEl)) return;
     probeAndCacheElementVolume(
       mediaEl,
       state.capturedTimeline,
-      getSafeTimelineDurationSeconds(state.capturedTimeline, 0),
+      duration ?? getSafeTimelineDurationSeconds(state.capturedTimeline, 0),
       volumeKeyframeCache,
       {
         allowLiveTimelineSeek: !(window as Window & { __HF_RENDER_CAPTURE_MODE?: boolean })
@@ -3268,9 +3283,12 @@ export function initSandboxRuntimeModular(): void {
       if (el.preload !== "none") {
         el.preload = "none";
         // Frees a clip the window armed; on one the parser started, it would only restart the fetch.
+        // Cutroom releases every passed clip: a long timeline otherwise accumulates fully buffered
+        // sources. A clip its footage pipeline parked has already given its decoder back.
         if (decided)
-          withoutOwnTimingRecords(el, () =>
-            releaseMedia(el, !loadsAhead || window.__HF_RELEASE_PASSED_MEDIA === true),
+          withoutOwnTimingRecords(
+            el,
+            () => window.__cutroomParkedMedia?.has(el) || releaseMedia(el, true),
           );
       }
     } else if (!visible || decided === undefined) {
@@ -3598,9 +3616,11 @@ export function initSandboxRuntimeModular(): void {
           context.inheritedDuration > 0
             ? Math.max(0, context.inheritedStart + context.inheritedDuration - start)
             : null;
-        const sourceDuration = Number.isFinite(element.duration)
-          ? resolveNaturalMediaTimelineDuration(element, element.duration)
-          : null;
+        // A loop has no natural end: it plays for its whole data-duration, or until its scene ends.
+        const sourceDuration =
+          !element.loop && Number.isFinite(element.duration)
+            ? resolveNaturalMediaTimelineDuration(element, element.duration)
+            : null;
         // The element's own data-duration is an explicit clip-length trim
         // (the studio writes it when you drag the clip edge). It must bound
         // playback so a trimmed track stops at its edge instead of running on
@@ -3804,8 +3824,16 @@ export function initSandboxRuntimeModular(): void {
     });
   window.__hf.audioMeter = {
     start: () => webAudio.startMetering(),
-    stop: () => webAudio.stopMetering(),
+    stop: () => {
+      webAudio.stopMetering();
+      webAudio.releaseTrackInputTaps();
+    },
     read: () => webAudio.readLevels(),
+    // Cutroom's mixer hears a fader while it moves, before anything is saved.
+    fade: (groupId, gain) => webAudio.fadeFader(groupId, gain),
+    faders: (groupIds) => webAudio.faderGains(groupIds),
+    pre: () => webAudio.readTrackInputLevels(),
+    clearPre: () => webAudio.releaseTrackInputTaps(),
   };
 
   // Same predicate the media cache uses, so the paused side sees exactly the
@@ -3895,8 +3923,16 @@ export function initSandboxRuntimeModular(): void {
           clock.getSource() !== "audio" ||
           lastSyncedMediaTimeSeconds === null ||
           state.currentTime > lastSyncedMediaTimeSeconds,
-        getCompositionDuration: () =>
-          getSafeTimelineDurationSeconds(state.capturedTimeline, 0, timingRevision),
+        // The last-frame check can ask once per ended video, and each answer scans all timed media.
+        getCompositionDuration: (() => {
+          let duration: number | undefined;
+          return () =>
+            (duration ??= getSafeTimelineDurationSeconds(
+              state.capturedTimeline,
+              0,
+              timingRevision,
+            ));
+        })(),
         onElementVolume: (el, _effectiveVolume, authorVolume, clipGain, unfadedVolume) =>
           webAudio.setElementVolume(el, authorVolume, clipGain, unfadedVolume),
         isWebAudioOwned: (el) => webAudio.ownsElement(el),

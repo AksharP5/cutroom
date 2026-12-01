@@ -1,3 +1,5 @@
+// Modified by Cutroom to skip media its footage pipeline parked, regrade one clip at a time, redraw a
+// playing video once per frame, and read a captured video's opacity from the video.
 import { wallClearTimeout, wallSetTimeout } from "./wallClock";
 import { PREVIEW_SEEK_HOLD_ATTR } from "../studioPreviewMark";
 import {
@@ -259,7 +261,8 @@ export interface RuntimeColorGradingPreviewBatch {
 }
 
 export interface RuntimeColorGradingApi {
-  refresh: () => number;
+  /** With a target, regrades only that element: Cutroom's draft edits change one clip. */
+  refresh: (target?: Element) => number;
   redraw: () => number;
   redrawAnimated: () => number;
   waitForActiveLuts: () => Promise<number>;
@@ -2748,8 +2751,13 @@ function findRenderFrameImage(video: HTMLVideoElement): HTMLImageElement | null 
   return frame && isDrawableSource(frame) ? frame : null;
 }
 
+// A video Cutroom's footage pipeline parked keeps its attributes for seek, edit and fallback, but
+// the pipeline draws it. The runtime neither draws it nor keeps a pending grading entry for it.
 function isShownForColorGrading(element: ColorGradingMediaElement): boolean {
-  return isVisibleForColorGrading(element) || hasInjectedRenderFrame(element);
+  return (
+    !window.__cutroomParkedMedia?.has(element) &&
+    (isVisibleForColorGrading(element) || hasInjectedRenderFrame(element))
+  );
 }
 
 function hasInjectedRenderFrame(element: ColorGradingMediaElement): boolean {
@@ -3469,14 +3477,16 @@ function syncSourceAppearance(
   // the entire render because the !important blocks all animation effects on
   // the property (#3329). The restore–read–rehide is synchronous, so no
   // repaint occurs between the style writes.
-  const restoresOpacity = hiddenByColorGrading && !injectedFrameSource;
+  // Frame injection supplies the decoded pixels, but the video still owns opacity.
+  const restoresOpacity = hiddenByColorGrading;
   if (restoresOpacity) restoreAuthoredOpacity(entry);
   const computed = window.getComputedStyle(
     injectedFrameSource ? (source as HTMLImageElement) : entry.element,
   );
   // Grading never writes `visibility`, so the source's computed visibility
   // always tracks the clip window and has to be re-read every frame.
-  entry.sourceOpacityForCanvas = computed.opacity || "1";
+  entry.sourceOpacityForCanvas =
+    (injectedFrameSource ? window.getComputedStyle(entry.element) : computed).opacity || "1";
   if (restoresOpacity) entry.element.style.setProperty("opacity", "0", "important");
   entry.sourceVisibleForCanvas =
     (injectedFrameSource || sourceVisibility !== "hidden") && computed.visibility !== "hidden";
@@ -3817,7 +3827,16 @@ function installEntryListeners(entry: ColorGradingEntry): void {
   addListener(entry, entry.element, "loadedmetadata", redraw);
   addListener(entry, entry.element, "loadeddata", redrawOnPresentedFrame);
   addListener(entry, entry.element, "seeked", redrawOnPresentedFrame);
-  addListener(entry, entry.element, "timeupdate", redraw);
+  // Video frame callbacks already redraw a playing video. timeupdate would upload and shade the
+  // same picture again.
+  addListener(entry, entry.element, "timeupdate", () => {
+    if (
+      !isVideoElement(entry.element) ||
+      entry.element.paused ||
+      typeof entry.element.requestVideoFrameCallback !== "function"
+    )
+      redraw();
+  });
   addListener(entry, window, "resize", redraw);
   if (isVideoElement(entry.element)) {
     addListener(entry, entry.element, "play", () => scheduleVideoDraw(entry));
@@ -3919,6 +3938,8 @@ export function createColorGradingRuntime(pausedMediaLease?: {
   const hiddenAtRefresh = new Set<ColorGradingMediaElement>();
   const idleRenderers: ColorGradingRenderer[] = [];
   let observer: MutationObserver | null = null;
+  // Grade attributes refresh(target) drew, until the observer sees their mutations.
+  let drawnGrades: WeakMap<Node, string | null> | null = null;
   let previewRenderer: ColorGradingPreviewRenderer | null = null;
   let previewQueue = Promise.resolve();
   let destroyed = false;
@@ -3998,6 +4019,7 @@ export function createColorGradingRuntime(pausedMediaLease?: {
     source: EntrySource,
   ): boolean => {
     hiddenAtRefresh.delete(element);
+    if (window.__cutroomParkedMedia?.has(element)) return false;
     const existing = entries.get(element);
     if (existing) {
       existing.grading = grading;
@@ -4092,31 +4114,38 @@ export function createColorGradingRuntime(pausedMediaLease?: {
     trackedElements.delete(element);
   };
 
-  const refresh = (): number => {
+  const refresh = (target?: Element): number => {
     if (destroyed) return 0;
     const attributeElements = new Set<ColorGradingMediaElement>();
-    hiddenAtRefresh.clear();
-    const nodes = document.querySelectorAll(COLOR_GRADING_SOURCE_SELECTOR);
-    nodes.forEach((node) => {
-      if (!isColorGradingMediaElement(node)) return;
+    const syncGrade = (node: Element) => {
+      if (!isColorGradingMediaElement(node) || window.__cutroomParkedMedia?.has(node)) return;
       attributeElements.add(node);
       const grading = readColorGradingAttribute(node);
-      if (isRuntimeColorGradingActive(node, grading)) {
-        if (isShownForColorGrading(node)) {
-          upsert(node, grading, "attribute");
-        } else {
-          removeElement(node);
-          hiddenAtRefresh.add(node);
-        }
-      } else {
+      if (!isRuntimeColorGradingActive(node, grading)) {
         removeElement(node);
+        return;
       }
-    });
+      if (isShownForColorGrading(node)) {
+        upsert(node, grading, "attribute");
+        return;
+      }
+      removeElement(node);
+      hiddenAtRefresh.add(node);
+    };
+    // One clip's draft leaves the other clips' parsed grades and pending sources intact.
+    if (target) {
+      (drawnGrades ??= new WeakMap()).set(target, target.getAttribute(HF_COLOR_GRADING_ATTR));
+      syncGrade(target);
+      return trackedElements.size;
+    }
+    hiddenAtRefresh.clear();
+    document.querySelectorAll(COLOR_GRADING_SOURCE_SELECTOR).forEach(syncGrade);
     for (const element of trackedElements) {
       const entry = entries.get(element);
       if (!entry) continue;
       if (
         !element.isConnected ||
+        window.__cutroomParkedMedia?.has(element) ||
         (entry.source === "attribute" && !attributeElements.has(element))
       ) {
         removeElement(element);
@@ -4325,7 +4354,20 @@ export function createColorGradingRuntime(pausedMediaLease?: {
       (node) => Array.from(trackedElements).some((element) => node.contains(element)),
     );
     observer = new MutationObserver((records) => {
-      if (recordsTouchGrading(records)) refresh();
+      // Skip the drafts refresh(target) already drew in this delivery. A later authored change can
+      // restore the same value and must still redraw the clip.
+      const drawn = drawnGrades;
+      drawnGrades = null;
+      const remaining = drawn
+        ? records.filter(
+            (record) =>
+              record.type !== "attributes" ||
+              record.attributeName !== HF_COLOR_GRADING_ATTR ||
+              drawn.get(record.target) !==
+                (record.target as Element).getAttribute(HF_COLOR_GRADING_ATTR),
+          )
+        : records;
+      if (recordsTouchGrading(remaining)) refresh();
     });
     observer.observe(document.body, {
       childList: true,

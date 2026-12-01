@@ -1,3 +1,4 @@
+// Modified by Cutroom to give points named eases and rate lanes a clip-local offset.
 /**
  * Automation envelopes for audio tracks.
  *
@@ -59,9 +60,13 @@ export interface HfAutomationPoint {
    */
   viaX?: number;
   viaY?: number;
+  /** A named ease for the segment leaving this point. It wins over `curve` and `via`. */
+  ease?: HfAutomationEase;
 }
 
 export interface HfAutomationLane {
+  /** In a rate lane, clip-local zero on the original point curve. */
+  offset?: number;
   /** `volume`, or `fx.<nodeId>.<paramKey>`. */
   target: string;
   points: HfAutomationPoint[];
@@ -344,10 +349,11 @@ export function steadyViaPoint(
  */
 function shapeFields(
   p: HfAutomationPoint | undefined,
-): Pick<HfAutomationPoint, "curve" | "viaX" | "viaY"> {
+): Pick<HfAutomationPoint, "ease" | "curve" | "viaX" | "viaY"> {
   const curve = clampCurve(p?.curve);
   const via = clampVia(p?.viaX, p?.viaY);
   return {
+    ...(isAutomationEase(p?.ease) ? { ease: p.ease } : {}),
     ...(curve ? { curve } : {}),
     ...(via ? { viaX: via.x, viaY: via.y } : {}),
   };
@@ -392,6 +398,12 @@ function normalizePoints(
   return out.slice(0, MAX_AUTOMATION_POINTS);
 }
 
+/** A rate lane's clip-local offset, when it has a usable one. */
+function rateTiming(lane: { target: string; offset?: number }): Pick<HfAutomationLane, "offset"> {
+  if (lane.target !== RATE_TARGET) return {};
+  return Number.isFinite(lane.offset) && lane.offset ? { offset: lane.offset } : {};
+}
+
 /**
  * Structural normalisation, with no knowledge of the chain: sort and clean the
  * points of every lane and drop lanes that carry none. Range clamping and
@@ -408,7 +420,7 @@ export function normalizeAutomation(automation: HfAutomation): HfAutomation {
           ? RATE_RANGE
           : null;
     const points = normalizePoints(lane.points ?? [], range);
-    if (points.length > 0) lanes.push({ target: lane.target, points });
+    if (points.length > 0) lanes.push({ target: lane.target, points, ...rateTiming(lane) });
   }
   return { version: HF_AUDIO_AUTOMATION_VERSION, lanes };
 }
@@ -430,7 +442,7 @@ export function resolveAutomation(
     const range = resolveAutomationRange(lane.target, chain);
     if (!range) continue;
     const points = normalizePoints(lane.points, range);
-    if (points.length > 0) lanes.push({ target: lane.target, points });
+    if (points.length > 0) lanes.push({ target: lane.target, points, ...rateTiming(lane) });
   }
   return { version: HF_AUDIO_AUTOMATION_VERSION, lanes };
 }
@@ -463,14 +475,20 @@ export function parseAutomation(json: string): HfAutomation {
     if (typeof l !== "object" || l === null) {
       throw new AudioAutomationError(`Lane ${i} is not an object.`);
     }
-    const lane = l as { target?: unknown; points?: unknown };
+    const lane = l as { target?: unknown; points?: unknown; offset?: number };
     if (typeof lane.target !== "string" || !parseAutomationTarget(lane.target)) {
       throw new AudioAutomationError(`Lane ${i} has an unreadable target: ${String(lane.target)}`);
     }
     if (!Array.isArray(lane.points)) {
       throw new AudioAutomationError(`Lane ${i} is missing a \`points\` array.`);
     }
-    return { target: lane.target, points: lane.points as HfAutomationPoint[] };
+    if (lane.target === RATE_TARGET && lane.offset !== undefined && !Number.isFinite(lane.offset))
+      throw new AudioAutomationError(`Lane ${i} has an invalid rate offset.`);
+    return {
+      target: lane.target,
+      points: lane.points as HfAutomationPoint[],
+      ...rateTiming({ target: lane.target, offset: lane.offset }),
+    };
   });
   return normalizeAutomation({ version: HF_AUDIO_AUTOMATION_VERSION, lanes });
 }
@@ -481,14 +499,56 @@ export function serializeAutomation(automation: HfAutomation): string {
     version: HF_AUDIO_AUTOMATION_VERSION,
     lanes: automation.lanes.map((lane) => ({
       target: lane.target,
+      ...rateTiming(lane),
       points: lane.points.map((p) => ({
         t: p.t,
         v: p.v,
+        ...(p.ease ? { ease: p.ease } : {}),
         ...(p.curve ? { curve: p.curve } : {}),
         ...(p.viaX !== undefined && p.viaY !== undefined ? { viaX: p.viaX, viaY: p.viaY } : {}),
       })),
     })),
   });
+}
+
+/** Named eases a point can give its outgoing segment. They win over `curve` and `via`. */
+export const AUTOMATION_EASES = ["in", "out", "in-out", "hold"] as const;
+export type HfAutomationEase = (typeof AUTOMATION_EASES)[number];
+
+function isAutomationEase(value: unknown): value is HfAutomationEase {
+  return (AUTOMATION_EASES as readonly unknown[]).includes(value);
+}
+
+/**
+ * Progress through a segment leaving a point with a named ease: the CSS `ease-in`, `ease-out` and
+ * `ease-in-out` curves, solved as browsers solve `cubic-bezier`, or a hold that keeps the value
+ * until the next point.
+ */
+export function automationEaseProgress(x: number, ease: HfAutomationEase): number {
+  if (ease === "hold") return x >= 1 ? 1 : 0;
+  const [x1, y1, x2, y2] =
+    ease === "in" ? [0.42, 0, 1, 1] : ease === "out" ? [0, 0, 0.58, 1] : [0.42, 0, 0.58, 1];
+  const at = (a: number, b: number, s: number) =>
+    3 * a * s * (1 - s) ** 2 + 3 * b * s ** 2 * (1 - s) + s ** 3;
+  const slope = (a: number, b: number, s: number) =>
+    3 * a * (1 - s) ** 2 + 6 * (b - a) * s * (1 - s) + 3 * (1 - b) * s ** 2;
+  let s = x;
+  for (let step = 0; step < 8; step++) {
+    const error = at(x1, x2, s) - x;
+    if (Math.abs(error) < 1e-7) return at(y1, y2, s);
+    const d = slope(x1, x2, s);
+    if (Math.abs(d) < 1e-6) break;
+    s -= error / d;
+  }
+  let low = 0;
+  let high = 1;
+  s = x;
+  while (high - low > 1e-7) {
+    if (at(x1, x2, s) < x) low = s;
+    else high = s;
+    s = (low + high) / 2;
+  }
+  return at(y1, y2, s);
 }
 
 /**
@@ -589,8 +649,14 @@ function conicParam(a: number, b: number, c: number): number {
  */
 export function shapeProgress(
   x: number,
-  point: { curve?: number | undefined; viaX?: number | undefined; viaY?: number | undefined },
+  point: {
+    ease?: HfAutomationEase | undefined;
+    curve?: number | undefined;
+    viaX?: number | undefined;
+    viaY?: number | undefined;
+  },
 ): number {
+  if (point.ease) return automationEaseProgress(x, point.ease);
   const via = clampVia(point.viaX, point.viaY);
   if (via) return shapeVia(Math.min(1, Math.max(0, x)), via.x, via.y);
   return applyCurve(x, point.curve);
