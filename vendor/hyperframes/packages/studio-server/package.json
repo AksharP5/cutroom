@@ -1,5 +1,6 @@
 {
   "name": "@hyperframes/studio-server",
+  "x-cutroom-modified": "Cutroom adds the history-host export.",
   "version": "0.9.26",
   "repository": {
     "type": "git",
@@ -38,6 +39,12 @@
       "node": "./dist/helpers/hfIdPersist.js",
       "import": "./src/helpers/hfIdPersist.ts",
       "types": "./src/helpers/hfIdPersist.ts"
+    },
+    "./history-host": {
+      "bun": "./src/historyHost.ts",
+      "node": "./dist/history-host.js",
+      "import": "./src/historyHost.ts",
+      "types": "./src/historyHost.ts"
     },
     "./history": {
       "bun": "./src/history/index.ts",
@@ -131,6 +138,10 @@
       "./hf-ids": {
         "import": "./dist/helpers/hfIdPersist.js",
         "types": "./dist/helpers/hfIdPersist.d.ts"
+      },
+      "./history-host": {
+        "import": "./dist/history-host.js",
+        "types": "./dist/history-host.d.ts"
       },
       "./history": {
         "import": "./dist/history/index.js",
