@@ -20,6 +20,11 @@ const exec = promisify(execFile);
  * three, then blue. One four second clip of it is on V1 with its sound on A1.
  */
 async function open(page: Page, request: APIRequestContext) {
+  // The drag below was measured with a 337 px timeline: a synthetic drag whose step lands on the
+  // source's scrub track stops sending dragover, so its path is kept where it was.
+  await page.addInitScript(() =>
+    sessionStorage.setItem("cutroom.timelineHeight", "337"),
+  );
   const project = ProjectSchema.parse(
     await (
       await request.post("/api/cutroom/projects", {
