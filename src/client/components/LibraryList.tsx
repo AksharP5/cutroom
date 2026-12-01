@@ -175,6 +175,11 @@ const LibraryRow = memo(function LibraryRow({
             },
             "separator",
             {
+              label: "Place on top",
+              disabled: unplaceable,
+              run: () => void placeLibraryAtPlayhead(item, "top"),
+            },
+            {
               label: "Insert at playhead",
               disabled: unplaceable,
               run: () => void placeLibraryAtPlayhead(item, "insert"),

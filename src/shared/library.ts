@@ -99,7 +99,9 @@ export const LibraryAddSchema = z.object({
     .number()
     .int()
     .min(0)
-    .describe("Video track index, as timeline_read numbers them"),
+    .describe(
+      "Video track index, as timeline_read numbers them: the track to place above with mode top, or the one to place on with insert and overwrite",
+    ),
   at: z.number().int().min(0).describe("Start frame"),
   start: z
     .number()
@@ -110,7 +112,12 @@ export const LibraryAddSchema = z.object({
     .describe(
       "Frames into the item where the clip begins, for a part marked from its In point; the clip keeps its place and length",
     ),
-  mode: z.enum(["insert", "overwrite"]).default("overwrite"),
+  mode: z
+    .enum(["top", "insert", "overwrite"])
+    .default("top")
+    .describe(
+      "top, the default, puts the item over the picture: on the first free, unlocked video track above `track` for its whole length, or on a new track at the top, so it cuts nothing. insert and overwrite place it on `track` itself and cut what is there",
+    ),
   duration: z
     .number()
     .int()

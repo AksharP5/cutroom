@@ -11,11 +11,13 @@ import { clipEnd } from "../../shared/timeline/apply";
 import { TimelineError } from "../../shared/timeline/errors";
 import { isAudioKind } from "../../shared/timeline/schema";
 import type { CommandInput, Track } from "../../shared/timeline/schema";
-import { destinationTracks } from "../../shared/timeline/tracks";
+import {
+  destinationTracks,
+  higherPlacementTrack,
+} from "../../shared/timeline/tracks";
 import { dropPreview, placedMedia } from "../timeline/gesture";
 import type { MediaDrag } from "../timeline/mediaDrag";
 import { useViewSettings } from "../timeline/viewSettings";
-import { higherPlacementTrack } from "./placement";
 import { editTimeline, useTimeline } from "./timeline";
 import { transport, useTransport } from "./transport";
 import { showToast } from "../workspace";

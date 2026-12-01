@@ -10,6 +10,7 @@ import type { Project } from "../../shared/project";
 import { applyAll, randomClipId, toFrames } from "../../shared/timeline/apply";
 import { TimelineError } from "../../shared/timeline/errors";
 import { CommandSchema } from "../../shared/timeline/schema";
+import { higherPlacementTrack, newTrack } from "../../shared/timeline/tracks";
 import type { Timeline, TimelineView } from "../../shared/timeline/schema";
 import { checkVariableValues } from "../../shared/variables";
 import type { HistoryWho } from "../history/historyLog";
@@ -27,6 +28,9 @@ type TimelineRoutes = Pick<
   ReturnType<typeof createTimelineRoutes>,
   "editInWindow" | "timelineSnapshot"
 >;
+
+type LibraryAddInput = Required<Pick<LibraryAdd, "composition" | "mode">> &
+  Omit<LibraryAdd, "composition" | "mode">;
 
 const PROJECT_GSAP = `${PROJECT_VENDOR}/gsap.min.js`;
 
@@ -165,20 +169,15 @@ export async function itemProjectFiles(
 }
 
 /**
- * The commands that place the item: its track made first when it is new, then the clip. A part
- * marked from an In point is inserted at its marked length and slipped by `start`: the clip keeps
- * its place and length and plays the item from there, and nothing past the marked part is
- * overwritten.
+ * The commands that place the item: its tracks made first when they are new, then the clip. On
+ * top, the clip goes on the first track above `track` with its whole length free, so it cuts
+ * nothing. A part marked from an In point is inserted at its marked length and slipped by
+ * `start`: the clip keeps its place and length and plays the item from there, and nothing past
+ * the marked part is overwritten.
  */
 function placement(
   timeline: Timeline,
-  input: {
-    track: number;
-    at: number;
-    mode: "insert" | "overwrite";
-    duration?: number;
-    start?: number;
-  },
+  input: Pick<LibraryAddInput, "track" | "at" | "mode" | "duration" | "start">,
   item: RegistryItem,
   src: string,
   label: string,
@@ -198,14 +197,25 @@ function placement(
         new Set(timeline.clips.map((clip) => clip.id)),
       )
     : undefined;
+  const destination =
+    timeline.tracks.find(({ index }) => index === input.track) ??
+    newTrack(input.track, "video");
+  if (destination.kind !== "video")
+    throw new HttpError(422, `Place ${label} on or above a video track.`);
+  const { track, create } =
+    input.mode === "top"
+      ? higherPlacementTrack(timeline, destination, input.at, duration)
+      : {
+          track: destination,
+          create: timeline.tracks.includes(destination) ? [] : [destination],
+        };
   return z.array(CommandSchema).parse([
-    ...(timeline.tracks.some(({ index }) => index === input.track)
-      ? []
-      : [{ type: "setTrack", index: input.track, kind: "video" }]),
+    ...create.map(({ index, kind }) => ({ type: "setTrack", index, kind })),
     {
       type: "insert",
-      mode: input.mode,
-      track: input.track,
+      // The range on top is free, so nothing is cut or pushed along.
+      mode: input.mode === "top" ? "overwrite" : input.mode,
+      track: track.index,
       at: input.at,
       clip: {
         ...(id && { id }),
@@ -241,8 +251,7 @@ export async function addLibraryItem({
   library: Library;
   timeline: TimelineRoutes;
   project: Project;
-  input: Required<Pick<LibraryAdd, "composition" | "mode">> &
-    Omit<LibraryAdd, "composition" | "mode">;
+  input: LibraryAddInput;
   token: string | undefined;
   who: HistoryWho | undefined;
 }): Promise<LibraryAdded> {

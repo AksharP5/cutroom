@@ -215,8 +215,8 @@ export function placeSource(projectId: string, mode: SourcePlacement) {
   }
   if (media.library) {
     const { range, duration } = sourcePlayer.use.getState();
-    if (mode === "replace" || mode === "top") {
-      showToast("Insert or overwrite a library item.", null, {
+    if (mode === "replace") {
+      showToast("Place, insert or overwrite a library item.", null, {
         tone: "info",
         transient: true,
       });

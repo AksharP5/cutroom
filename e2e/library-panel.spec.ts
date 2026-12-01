@@ -153,6 +153,50 @@ test("the Library tab browses, filters and adds items as clips, and Undo takes t
   expect(errors).toEqual([]);
 });
 
+test("Place on top puts a lower third over the footage at the playhead without cutting it", async ({
+  page,
+  request,
+}, testInfo) => {
+  const { project, timeline } = await openProject(
+    page,
+    request,
+    "Library on top",
+  );
+  // The new project's starter picture sits on V1 under the playhead.
+  const before = (await timeline()).timeline;
+  expect(
+    before.clips.some((clip) => clip.track === 0 && clip.start === 0),
+  ).toBe(true);
+
+  await page.keyboard.press("Control+6");
+  const rows = libraryRows(page);
+  await rows.filter({ hasText: "Lower Third, Fixture" }).click({
+    button: "right",
+  });
+  // Placing on top is the first thing the menu offers.
+  await expect(page.getByRole("menuitem").nth(1)).toHaveText("Place on top");
+  await page.getByRole("menuitem", { name: "Place on top" }).click();
+  await expect
+    .poll(async () => (await timeline()).timeline.clips.length)
+    .toBe(before.clips.length + 1);
+  const after = (await timeline()).timeline;
+  const placed = after.clips.find((clip) =>
+    clip.src?.endsWith("lt-fixture.html"),
+  )!;
+  expect(placed).toMatchObject({ start: 0, duration: 60 });
+  expect(placed.track).toBeGreaterThan(0);
+  // Nothing that was there moved, shortened or split.
+  expect(after.clips.filter((clip) => clip.id !== placed.id)).toEqual(
+    before.clips,
+  );
+  await page.screenshot({ path: testInfo.outputPath("on-top.png") });
+
+  // One Undo takes it back, its new track too.
+  await page.locator(".tl-lanes").click({ position: { x: 5, y: 5 } });
+  await page.keyboard.press("Control+z");
+  await expect.poll(async () => (await timeline()).timeline).toEqual(before);
+});
+
 test("the Library shows its offline and unreachable states", async ({
   page,
   request,
