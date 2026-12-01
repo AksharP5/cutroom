@@ -1,3 +1,4 @@
+// Modified by Cutroom so the render host can map capture indices to composition frames.
 /**
  * Parallel Coordinator Service
  *
@@ -31,6 +32,7 @@ import { DEFAULT_CONFIG, type EngineConfig } from "../config.js";
 import { assertSwiftShader } from "../utils/assertSwiftShader.js";
 import { readWebGlVendorInfoFromCanvas } from "../utils/readWebGlVendorInfoFromCanvas.js";
 import { resolveHeadlessShellPath } from "./browserManager.js";
+import { renderHost } from "./renderHost.js";
 import { getCgroupCpuLimit, getSystemTotalMb } from "./systemMemory.js";
 import {
   CaptureFailure,
@@ -641,7 +643,8 @@ async function captureFrameRange(
     let prev: { idx: number; encodeResult: Promise<Buffer> } | null = null;
     for (let i = task.startFrame; i < task.endFrame; i += stride) {
       if (signal?.aborted) throw new Error("Parallel worker cancelled");
-      const time = (i * captureOptions.fps.den) / captureOptions.fps.num;
+      const time =
+        ((renderHost().capturedFrame?.(i) ?? i) * captureOptions.fps.den) / captureOptions.fps.num;
       if (dbg && i < task.startFrame + dbgWin) {
         console.error(`[par:w${task.workerId}] +${Date.now() - dbgT0}ms produce ${i} start`);
       }
@@ -689,7 +692,8 @@ async function captureFrameRange(
   }
   for (let i = task.startFrame; i < task.endFrame; i += stride) {
     if (signal?.aborted) throw new Error("Parallel worker cancelled");
-    const time = (i * captureOptions.fps.den) / captureOptions.fps.num;
+    const time =
+      ((renderHost().capturedFrame?.(i) ?? i) * captureOptions.fps.den) / captureOptions.fps.num;
     const fileFrameIdx = i - outputOffset;
 
     let landedFrame: LandedFrame | undefined;
