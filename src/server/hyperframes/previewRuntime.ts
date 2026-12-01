@@ -78,6 +78,12 @@ export function previewRuntimeScript() {
       'function Fl(e){if(Ll(e))return;e.preload!=="auto"&&(e.preload="auto");',
       'function Fl(e){if(Ll(e))return;e.preload!=="auto"&&(e.preload="auto");Vt.has(e)?zE(e):qE(e);',
     ],
+    // The bridge adds animated titles to the running document. A scene swap finds its new
+    // scene's animations by running every adapter's discovery again; the bridge does the same.
+    [
+      'oM(),As(),mt("discover");',
+      'oM(),As(),window.__hfDiscoverAdapters=()=>mt("discover",e.currentTime),mt("discover");',
+    ],
     // Cutroom's editing proxies are requested without a size box. The viewer's display
     // scale goes to the adjustment layer, so waiting for it would delay each fallback swap.
     ["d=nP().then(g=>pP(e,c,g))", "d=pP(e,c,null)"],

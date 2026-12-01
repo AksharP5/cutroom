@@ -31,7 +31,7 @@ The same transforms let `renderSpan` render MOV and WebM ranges with the produce
 
 The same file applies one version-checked loading transform to Apache-2.0 `@puppeteer/browsers` 3.2.2 in the render worker: browsers stay in the worker's process group instead of starting their own sessions, so stopping an export also stops its browsers. Dependency files remain unchanged.
 
-`src/server/hyperframes/previewRuntime.ts` adapts the served runtime in memory, with an exact source-match and version check for core 0.9.26. It refreshes a group's static gain when `data-volume` changes even when that group had no automation lane. This lets a live track fader update the existing Web Audio stage. Editing proxy swaps follow the runtime's existing preload window.
+`src/server/hyperframes/previewRuntime.ts` adapts the served runtime in memory, with an exact source-match and version check for core 0.9.26. It refreshes a group's static gain when `data-volume` changes even when that group had no automation lane. This lets a live track fader update the existing Web Audio stage. Editing proxy swaps follow the runtime's existing preload window. It also exposes the runtime's adapter discovery, which a scene swap runs, so the preview can add an animated title in place.
 
 Cutroom extends HyperFrames rate lanes with a signed clock offset so trims and splits keep the authored curve. The Bun core patch and the in-memory runtime adapter reuse HyperFrames' rate sampler and integration grid.
 

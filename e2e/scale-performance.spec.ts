@@ -902,3 +902,64 @@ test(
     }
   },
 );
+
+test(
+  "Alt+Shift+T draws the title in the open preview at 1,000 clips",
+  { tag: "@performance" },
+  async ({ page, request }, info) => {
+    test.setTimeout(180_000);
+    const directory = info.outputPath("project");
+    const shots = await makeScaleProject(directory, 1000, {
+      cameraMedia: true,
+    });
+    const imported = await request.post("/api/cutroom/projects/import", {
+      data: { path: directory, name: "Titles at 1,000 clips" },
+    });
+    expect(imported.ok(), await imported.text()).toBe(true);
+    const project = ProjectSchema.parse(await imported.json());
+    await page.addInitScript(() => {
+      if (window === window.top)
+        localStorage.setItem("cutroom.footagePipeline", "true");
+    });
+    await page.goto(`/#project/${project.id}`);
+    await waitForTimelineBodies(page);
+    const picture = await pictureReader(page);
+    // The new title's words, lower left over the paused frame.
+    const viewer = (await page.locator(".edit-picture").boundingBox())!;
+    const corner = {
+      x: Math.ceil(viewer.x + viewer.width * 0.03),
+      y: Math.ceil(viewer.y + viewer.height * 0.76),
+      width: Math.floor(viewer.width * 0.3),
+      height: Math.floor(viewer.height * 0.18),
+    };
+    const live = page.locator(".edit-stage iframe[data-live]");
+    const times: number[] = [];
+    for (const shot of [130, 250, 370]) {
+      const at = shots[shot]!.start + 20;
+      await seek(page, at);
+      await expect.poll(picture).toBe(shots[shot]!.source + 20);
+      const before = await page.screenshot({ clip: corner });
+      const document = await live.getAttribute("src");
+      const pressed = Date.now();
+      await page.keyboard.press("Alt+Shift+T");
+      await expect
+        .poll(
+          async () => !(await page.screenshot({ clip: corner })).equals(before),
+          { timeout: 10_000, intervals: [50] },
+        )
+        .toBe(true);
+      times.push(Date.now() - pressed);
+      expect(await live.getAttribute("src"), "the document on screen").toBe(
+        document,
+      );
+      await page.keyboard.press("Escape");
+    }
+    console.log(JSON.stringify({ titleKeyToPictureMs: times }));
+    // Reloading the document took 3 to 5 s here; drawn in place it takes 1.1 to 1.6 s,
+    // most of it the server's timing snapshot.
+    expect(
+      Math.max(...times),
+      "slowest title, key to picture, ms",
+    ).toBeLessThan(3000);
+  },
+);

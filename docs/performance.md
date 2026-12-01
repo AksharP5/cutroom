@@ -701,6 +701,19 @@ bun run build
 CUTROOM_E2E_DIR=$(mktemp -d) bunx playwright test e2e/scale-performance.spec.ts -g '1,000 clips at 60 fps' --reporter=list --retries=0
 ```
 
+## New titles at 1,000 clips
+
+Alt+Shift+T used to reload the preview, because the runtime found a title's fade only when a document loaded. At 1,000 clips that reload took two to three seconds after the server's 0.7-second timing snapshot. The title now goes into the open document, and the runtime finds its fade the way it does after a scene swap.
+
+Time from the key to the first changed pixels of the title's corner, read from screenshots in headless Chromium on the GPU, five titles per row on the scale fixture:
+
+| Clips | Before (main)  | After                        |
+| ----- | -------------- | ---------------------------- |
+| 100   | 1.38 to 1.59 s | 0.22 to 0.57 s (four titles) |
+| 1,000 | 3.56 to 4.56 s | 1.11 to 1.47 s               |
+
+A title that needs a new track still reloads, because the track's stylesheet changes. One of the five 100-clip titles did (1.57 s) and is left out above. At 1,000 clips most of the remaining second is the server's timing snapshot (0.5 to 0.7 s, contended by the edit's lint). `e2e/scale-performance.spec.ts` adds three titles at 1,000 clips, requires the same document on screen after each and every one drawn within 3 s; main fails on the first title's reload. `e2e/add-title.spec.ts` checks that a title added in place has the same opacity as a fresh load at eight frames through its fade.
+
 ## Trim preview
 
 The 400-clip roll check sends 540 pointer updates over 180 displayed frames per run, with all clips mounted at Fit. Each run must send more than ten seeks, send no more seeks than displayed frames, and keep at most one seek in flight. These assertions gate seek coalescing independently of runner speed.

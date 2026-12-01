@@ -127,6 +127,7 @@ interface PreviewWindow extends DiagnosticWindow {
   /** Replaced each time the runtime lays out the composition's clips again. */
   __clipManifest?: unknown;
   /** Without `videoFrames`, it settles everything except native video decodes. */
+  __hfDiscoverAdapters?: () => void;
   __hfWaitForSeekCompletion?: (options?: {
     videoFrames?: boolean;
   }) => Promise<void>;
@@ -4237,6 +4238,7 @@ function installPreviewBridge(
           // Added clips come from saved markup, parsed inertly. Animation and Position state
           // are initialized through a fresh document instead of this live insertion path.
           const added = new Map<string, Element>();
+          const animatedInserts = new Set<Element>();
           const inserts = change.insert.map(({ id, after, before }) => {
             const html = markup.get(id);
             const template = document.createElement("template");
@@ -4271,14 +4273,22 @@ function installPreviewBridge(
                 "A variable-bound source needs a fresh document.",
               );
             if (
-              [...element.attributes].some(
-                ({ name, value }) =>
-                  name.startsWith("data-transition-") ||
-                  ((name === "data-title-in" || name === "data-title-out") &&
-                    value !== "none"),
+              [...element.attributes].some(({ name }) =>
+                name.startsWith("data-transition-"),
               )
             )
               throw new Error("This clip needs animation discovery.");
+            const motion = ["data-title-in", "data-title-out"]
+              .map((name) => element.getAttribute(name))
+              .filter((value) => value !== null && value !== "none");
+            // The runtime's adapters find a new title's entrance and exit on request.
+            // Scaled titles keep the canonical reload: see the edit check below.
+            if (
+              motion.length &&
+              (!win.__hfDiscoverAdapters || motion.includes("scale"))
+            )
+              throw new Error("This clip needs animation discovery.");
+            if (motion.length) animatedInserts.add(element);
             added.set(id, element);
             return { id, element, parsed: parsed!, after, before };
           });
@@ -4325,7 +4335,7 @@ function installPreviewBridge(
                           Array.isArray(pair) ? String(pair[0]) : "",
                         )
                       : null,
-                  animated: false,
+                  animated: animatedInserts.has(element),
                 }
               : previous.get(id)!;
             records.set(id, expected);
@@ -4365,6 +4375,7 @@ function installPreviewBridge(
               // A title loaded with both directions None needs that fresh discovery.
               if (
                 !animatedTitles.has(id) &&
+                !animatedInserts.has(element) &&
                 values.some(
                   ([name, value]) =>
                     (name === "data-title-in" || name === "data-title-out") &&
@@ -4518,7 +4529,8 @@ function installPreviewBridge(
             // at most three times a second. Wait for it so its writes join this document
             // before it is drawn, rather than changing it after it is confirmed.
             const manifest = inserts.length ? win.__clipManifest : undefined;
-            const changedTitles = new Set<Element>();
+            // An added title's animations start now; they are recreated with the edited ones.
+            const changedTitles = new Set<Element>(animatedInserts);
             for (const { id, element, values, text } of writes) {
               for (const [name, value] of values)
                 if (write(element, name, value) && text)
@@ -4663,6 +4675,7 @@ function installPreviewBridge(
             // Let the runtime invalidate its descriptor cache before seeking.
             await Promise.resolve();
             if (inserts.length) await layoutPass(manifest);
+            if (animatedInserts.size) win.__hfDiscoverAdapters!();
             // The table of the timing just written; without one, the runtime's times stand.
             pictureTable = pictures.readPictureTable(
               "pictures" in data ? data.pictures : null,
@@ -4696,6 +4709,10 @@ function installPreviewBridge(
             )
               throw new Error("The preview clips are out of order.");
             confirmedStructure = expectedStructure;
+            for (const element of animatedInserts)
+              animatedTitles.add(
+                element.getAttribute("data-hf-cutroom-clip-id")!,
+              );
             liveClips = incoming.map((clip) => ({
               ...records.get(clip.id)!,
               ...clip,
