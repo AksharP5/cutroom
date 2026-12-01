@@ -237,12 +237,8 @@ async function slowAdd(page: Page) {
   return { sent: sent.promise, release: () => held.resolve() };
 }
 
-test("a slow add never takes the keyboard from the owner typing in the chat", async ({
-  page,
-  request,
-}) => {
-  const { timeline } = await openProject(page, request, "Library typing");
-  const clips = (await timeline()).timeline.clips.length;
+/** Starts a held Place on top from the Library row's menu. */
+async function placeOnTopSlowly(page: Page) {
   const add = await slowAdd(page);
   await page.keyboard.press("Control+6");
   await libraryRows(page)
@@ -250,6 +246,22 @@ test("a slow add never takes the keyboard from the owner typing in the chat", as
     .click({ button: "right" });
   await page.getByRole("menuitem", { name: "Place on top" }).click();
   await add.sent;
+  return add;
+}
+
+/** Waits until the page has the add's answer: the row is marked as used in the project. */
+const landed = (page: Page) =>
+  expect(
+    libraryRows(page).filter({ hasText: "Lower Third, Fixture" }),
+  ).toHaveAttribute("data-used", "true");
+
+test("a slow add never takes the keyboard from the owner typing in the chat", async ({
+  page,
+  request,
+}) => {
+  const { timeline } = await openProject(page, request, "Library typing");
+  const clips = (await timeline()).timeline.clips.length;
+  const add = await placeOnTopSlowly(page);
 
   const composer = page.getByRole("textbox", { name: "Message your agent" });
   await composer.click();
@@ -258,14 +270,15 @@ test("a slow add never takes the keyboard from the owner typing in the chat", as
   await expect
     .poll(async () => (await timeline()).timeline.clips.length)
     .toBe(clips + 1);
-  // The clip is selected, but the words keep going where the owner was typing.
-  await expect(page.locator(".tl-clip.selected")).toHaveCount(1);
+  await landed(page);
+  // The clip is only placed: the words keep going where the owner was typing.
+  await expect(page.locator(".tl-clip.selected")).toHaveCount(0);
   await page.keyboard.type(" shorter please");
   await expect(composer).toBeFocused();
   await expect(composer).toHaveText("make it shorter please");
-  const name = page.getByRole("textbox", { name: "Name", exact: true });
-  await expect(name).not.toBeFocused();
-  await expect(name).toHaveValue("Maya Chen");
+  await expect(
+    page.getByRole("textbox", { name: "Name", exact: true }),
+  ).toHaveCount(0);
 });
 
 test("a slow add that lands during playback leaves Space to stop it", async ({
@@ -279,13 +292,7 @@ test("a slow add that lands during playback leaves Space to stop it", async ({
     20,
   );
   const clips = (await timeline()).timeline.clips.length;
-  const add = await slowAdd(page);
-  await page.keyboard.press("Control+6");
-  await libraryRows(page)
-    .filter({ hasText: "Lower Third, Fixture" })
-    .click({ button: "right" });
-  await page.getByRole("menuitem", { name: "Place on top" }).click();
-  await add.sent;
+  const add = await placeOnTopSlowly(page);
 
   await page.locator(".tl-lanes").click({ position: { x: 5, y: 5 } });
   await page.keyboard.press("Space");
@@ -298,6 +305,7 @@ test("a slow add that lands during playback leaves Space to stop it", async ({
   await expect
     .poll(async () => (await timeline()).timeline.clips.length)
     .toBe(clips + 1);
+  await landed(page);
   const placed = (await timeline()).timeline.clips.find((clip) =>
     clip.src?.endsWith("lt-fixture.html"),
   )!;
@@ -312,7 +320,127 @@ test("a slow add that lands during playback leaves Space to stop it", async ({
   expect((await values.json()).values).toEqual({});
   await expect(
     page.getByRole("textbox", { name: "Name", exact: true }),
-  ).not.toBeFocused();
+  ).toHaveCount(0);
+});
+
+test("a slow add from the source viewer leaves the owner playing the source", async ({
+  page,
+  request,
+}) => {
+  const { project, timeline } = await openProject(
+    page,
+    request,
+    "Library source busy",
+  );
+  const clips = (await timeline()).timeline.clips.length;
+  const add = await slowAdd(page);
+  await page.keyboard.press("Control+6");
+  await libraryRows(page).filter({ hasText: "Lower Third, Fixture" }).click();
+  const source = page.getByRole("group", { name: "Source" });
+  await expect(source.locator(".edit-source-name")).toHaveText(
+    "Lower Third, Fixture",
+  );
+  await page.keyboard.press("Control+3");
+  await page.keyboard.press("F12");
+  await add.sent;
+  await page.keyboard.press("Space");
+  const sourcePlaying = page.getByRole("button", {
+    name: "Play forward",
+    exact: true,
+  });
+  await expect(sourcePlaying).toHaveAttribute("aria-pressed", "true");
+  add.release();
+  await expect
+    .poll(async () => (await timeline()).timeline.clips.length)
+    .toBe(clips + 1);
+  await landed(page);
+  const placed = (await timeline()).timeline.clips.find((clip) =>
+    clip.src?.endsWith("lt-fixture.html"),
+  )!;
+  // The source stays in view and playing; the owner's next Space stops it, and Enter types nothing.
+  await expect(source).toBeVisible();
+  await expect(sourcePlaying).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("Space");
+  await page.keyboard.press("Enter");
+  await expect(sourcePlaying).toHaveAttribute("aria-pressed", "false");
+  await expect(
+    page.getByRole("textbox", { name: "Name", exact: true }),
+  ).toHaveCount(0);
+  const values = await request.get(
+    `/api/cutroom/projects/${project.id}/variables/instance?composition=index.html&clipId=${placed.id}`,
+  );
+  expect((await values.json()).values).toEqual({});
+  // The timeline's playhead stayed where the clip was placed.
+  await page.keyboard.press("Control+4");
+  await expect(page.getByRole("button", { name: /^Current time/ })).toHaveText(
+    "00:00:00:00",
+  );
+});
+
+test("a slow add leaves the playhead with the owner stepping the timeline", async ({
+  page,
+  request,
+}) => {
+  const { timeline } = await openProject(page, request, "Library stepping");
+  const clips = (await timeline()).timeline.clips.length;
+  const add = await placeOnTopSlowly(page);
+  await page.locator(".tl-lanes").click({ position: { x: 5, y: 5 } });
+  for (let step = 0; step < 3; step++) await page.keyboard.press("ArrowRight");
+  const now = page.getByRole("button", { name: /^Current time/ });
+  await expect(now).toHaveText("00:00:00:03");
+  const selected = page.locator(".tl-clip.selected");
+  const owners = await selected.evaluateAll((clips) =>
+    clips.map((clip) => clip.getAttribute("data-clip")),
+  );
+  add.release();
+  await expect
+    .poll(async () => (await timeline()).timeline.clips.length)
+    .toBe(clips + 1);
+  await landed(page);
+  await expect(now).toHaveText("00:00:00:03");
+  await expect(
+    page.getByRole("textbox", { name: "Name", exact: true }),
+  ).toHaveCount(0);
+  // The selection is still what the owner's click made it.
+  expect(
+    await selected.evaluateAll((clips) =>
+      clips.map((clip) => clip.getAttribute("data-clip")),
+    ),
+  ).toEqual(owners);
+  // The next step still goes to the timeline.
+  await page.keyboard.press("ArrowRight");
+  await expect(now).toHaveText("00:00:00:04");
+});
+
+test("a slow add leaves the owner editing another clip in the inspector", async ({
+  page,
+  request,
+}) => {
+  const { timeline } = await openProject(page, request, "Library inspector");
+  const before = (await timeline()).timeline.clips;
+  const background = before.find(
+    (clip) => clip.track === 0 && clip.start === 0,
+  )!;
+  await page.locator(`.tl-lanes [data-clip="${background.id}"]`).click();
+  const add = await placeOnTopSlowly(page);
+  const x = page
+    .getByRole("complementary", { name: "Inspector" })
+    .getByRole("textbox", { name: "Position X", exact: true });
+  await x.click();
+  await page.keyboard.type("AB");
+  add.release();
+  await expect
+    .poll(async () => (await timeline()).timeline.clips.length)
+    .toBe(before.length + 1);
+  await landed(page);
+  // The inspector still shows the clip being edited, and the next key lands in its field.
+  await expect(page.locator(".tl-clip.selected")).toHaveAttribute(
+    "data-clip",
+    background.id,
+  );
+  await expect(x).toBeFocused();
+  await page.keyboard.type("C");
+  await expect(x).toHaveValue(/ABC/);
 });
 
 test("the Library shows its offline and unreachable states", async ({

@@ -80,9 +80,32 @@ export function libraryFrames(item: LibraryItem) {
 }
 
 /**
+ * Watches for the owner pressing a key or a pointer anywhere, from now until the returned
+ * function is called; it says whether they did.
+ */
+function watchOwner() {
+  let acted = false;
+  const act = () => {
+    acted = true;
+  };
+  window.addEventListener("keydown", act, true);
+  window.addEventListener("pointerdown", act, true);
+  return () => {
+    window.removeEventListener("keydown", act, true);
+    window.removeEventListener("pointerdown", act, true);
+    return acted;
+  };
+}
+
+/**
  * Copies the item into the project and places it, as the server's one undo step, in the queue
  * with the timeline's own edits. The new files join the editor's file list before the timeline is
- * read again, so the clip never shows as offline. Null when it was not placed.
+ * read again, so the clip never shows as offline.
+ *
+ * A first download takes seconds. If the owner pressed a key or a pointer meanwhile, the clip is
+ * only placed, leaving their focus, playhead and selection alone. Otherwise it is selected, and
+ * one with words opens on its first field with the playhead where the graphic is fully on, so the
+ * viewer shows the words as they are typed. Null when it was not placed.
  */
 export async function addFromLibrary(
   item: LibraryItem,
@@ -92,8 +115,7 @@ export async function addFromLibrary(
   if (!projectId || !view) return null;
   const title = libraryTitle(item.title);
   setAdding(item.name, true);
-  // A first download takes seconds, in which the owner may type elsewhere or start playback.
-  const focused = document.activeElement;
+  const acted = watchOwner();
   try {
     const { clipId, textVariables } = await editCompositionSource(
       projectId,
@@ -114,9 +136,6 @@ export async function addFromLibrary(
         return added;
       },
     );
-    useTimeline.setState({
-      selection: { ids: new Set([clipId]), anchor: clipId },
-    });
     useLibrary.setState(({ used }) => ({
       used: {
         projectId,
@@ -126,16 +145,11 @@ export async function addFromLibrary(
         ]),
       },
     }));
-    const undisturbed =
-      document.activeElement === focused ||
-      (!focused?.isConnected && document.activeElement === document.body);
-    const opened =
-      textVariables.length > 0 &&
-      undisturbed &&
-      useTransport.getState().state.kind === "stopped";
-    if (!opened) return { opened };
-    // What a placed graphic says is the next thing to change: it opens on its first field, ready
-    // for typing, with the playhead where the graphic is fully on so the viewer shows the words.
+    if (acted()) return "placed";
+    useTimeline.setState({
+      selection: { ids: new Set([clipId]), anchor: clipId },
+    });
+    if (!textVariables.length) return "selected";
     useWorkspace.setState({ inspector: true });
     useTextEdit.setState({ clipId });
     const { fps } = useTimeline.getState().view?.timeline ?? view.timeline;
@@ -146,7 +160,7 @@ export async function addFromLibrary(
         ? Math.floor(frames / 2)
         : toFrames(item.fullyOn, fps) - start;
     transport.follow(placement.at + Math.max(0, Math.min(frames - 1, on)))();
-    return { opened };
+    return "opened";
   } catch (error) {
     const raw = error instanceof Error ? error.message : String(error);
     const dismiss = showToast(
@@ -163,6 +177,7 @@ export async function addFromLibrary(
     );
     return null;
   } finally {
+    acted();
     setAdding(item.name, false);
   }
 }
@@ -170,8 +185,8 @@ export async function addFromLibrary(
 /**
  * Places the item at the playhead: on top, over the picture on the first free track above the
  * video destination, as F12 places footage, or inserted or overwritten on the destination itself,
- * as F9 and F10 do. The playhead then moves to its end, so the next placement follows it, unless
- * the item opened on its words, which leaves the playhead on them, or playback is running.
+ * as F9 and F10 do. A selected clip moves the playhead to its end, so the next placement follows
+ * it; one that opened on its words leaves the playhead on them.
  */
 export async function placeLibraryAtPlayhead(
   item: LibraryItem,
@@ -204,13 +219,8 @@ export async function placeLibraryAtPlayhead(
     ...(frames !== libraryFrames(item) && { duration: frames }),
     ...(start > 0 && { start }),
   });
-  // Playback started while it downloaded is the owner's: the clip is only selected.
-  if (
-    placed &&
-    !placed.opened &&
-    useTransport.getState().state.kind === "stopped"
-  )
-    transport.follow(at + frames)();
+  if (placed === "selected") transport.follow(at + frames)();
+  return placed;
 }
 
 /** The source viewer's entry for a library item: a scene at its own length, not a project file. */
