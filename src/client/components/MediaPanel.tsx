@@ -2,7 +2,12 @@ import { canAddVersion } from "../../shared/timeline/versions";
 import { ProjectFormatSchema } from "../../shared/projectFormat";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { DragEvent } from "react";
-import { MagnifyingGlass, Plus, Waveform } from "@phosphor-icons/react";
+import {
+  FolderOpen,
+  MagnifyingGlass,
+  Plus,
+  Waveform,
+} from "@phosphor-icons/react";
 import { z } from "zod";
 import {
   MEDIA_TRASH,
@@ -23,6 +28,7 @@ import {
 } from "../api";
 import { fetchMediaReady, mediaAssetUrl, useMediaProbe } from "../mediaAsset";
 import { useOfflineMedia } from "../edit/offlineMedia";
+import { usePreparation } from "../edit/preparation";
 import { newTimeline } from "../edit/compositions";
 import { placeAtPlayhead } from "../edit/placeMedia";
 import { addMediaVersion, versionMediaTarget } from "../edit/versions";
@@ -173,6 +179,12 @@ function MediaRow({
       : 0,
   );
   const [audioDuration, setAudioDuration] = useState<number | null>(null);
+  // How much of the file's editing copy is made, while it is being made. The row redraws only
+  // when its own whole percent changes.
+  const percent = usePreparation((state) => {
+    const made = state.progress.get(path);
+    return made === undefined ? null : Math.floor(made * 100);
+  });
   // Decoders start only for rows that have been on screen.
   const row = useRef<HTMLLIElement>(null);
   const [seen, setSeen] = useState(false);
@@ -189,6 +201,7 @@ function MediaRow({
   // The file left this name, by a rename or a move, before the list read it again: asking for
   // it now would only show a broken picture until the row goes.
   const gone = offline || changed === null;
+  const prepared = gone ? null : percent;
   useEffect(() => setAudioDuration(null), [changed]);
   const probe = useMediaProbe(
     seen && !gone && kind === "video"
@@ -349,14 +362,26 @@ function MediaRow({
       ) : (
         <span className="media-name">{fileName(path)}</span>
       )}
-      <span className="media-duration mono">
+      {prepared !== null && (
+        <span
+          className="media-prepared"
+          aria-hidden="true"
+          style={{ "--prepared": prepared / 100 }}
+        />
+      )}
+      <span
+        className="media-duration mono"
+        data-preparing={prepared !== null || undefined}
+      >
         {offline
           ? "Offline"
-          : kind === "image"
-            ? "Still"
-            : duration !== null && (
-                <TimecodeText timecode={frameTimecode(duration, fps)} />
-              )}
+          : prepared !== null
+            ? `${prepared}%`
+            : kind === "image"
+              ? "Still"
+              : duration !== null && (
+                  <TimecodeText timecode={frameTimecode(duration, fps)} />
+                )}
       </span>
     </li>
   );
@@ -924,13 +949,20 @@ export function MediaPanel({
             No matching media
           </div>
         ) : media?.length === 0 ? (
-          <div className="media-empty">
+          <div className="media-invite">
             {importing ? (
-              !desktop && <strong>Importing</strong>
+              !desktop && <span>Importing</span>
             ) : (
               <>
-                <strong>No media yet</strong>
-                <span>Drop files here or import from your computer.</span>
+                <span>Drop footage here.</span>
+                <button
+                  type="button"
+                  className="secondary-button"
+                  onClick={() => picker.current?.click()}
+                >
+                  <FolderOpen />
+                  Import
+                </button>
               </>
             )}
           </div>
