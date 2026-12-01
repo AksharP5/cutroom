@@ -158,6 +158,7 @@
   --wave-video: #7287bf; /* a video clip's own sound, same rule */
   --wave-vo: #c97690;
   --clip-filmstrip-seam: rgb(0 0 0 / 0.55);
+  --rail-pending: rgb(255 255 255 / 0.16); /* the part of a rail whose footage is not prepared yet */
 
   /* Meters: monochrome until clip */
   --meter-off: #262626;
@@ -267,6 +268,7 @@
   --width-left: 320px;
   --width-left-min: 300px;
   --width-left-max: 760px;
+  --work-panel-min: 280px; /* the Agent panel's tabs, a few transcript lines and its composer */
   --width-menu-max: 480px;
   --width-inspector: 300px;
   --width-inspector-min: 264px;
@@ -274,7 +276,11 @@
   --width-code: 480px; /* code panel: file tree and editor, left of the viewer */
   --width-code-min: 320px;
   --width-code-tree: 152px;
-  --timeline-height: 337px; /* the viewer is sized from it, so a taller ruler takes from the tracks */
+  /* 42% of the window and never under 337px, so a session's usual three picture and four sound
+     tracks fit; the viewer is sized from it, so a taller ruler takes from the tracks */
+  --timeline-height: max(337px, 42vh);
+  --timeline-height-min: 120px; /* the ruler and a few compact tracks */
+  --viewer-room-min: 200px; /* the tool row, the transport and a picture, above a dragged timeline */
 
   /* Radii */
   --radius-clip: 2px;

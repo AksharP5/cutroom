@@ -4,7 +4,6 @@ import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { APIRequestContext } from "@playwright/test";
-import { getHyperframeRuntimeScript } from "@hyperframes/core/runtime-script";
 import { z } from "zod";
 import { ProjectSchema } from "../src/shared/project";
 
@@ -234,9 +233,13 @@ test("a saved ramp tail plays its shifted curve in Cutroom and opens in stock Hy
       if (pathname === "/index.html")
         return route.fulfill({ contentType: "text/html", body: document });
       if (pathname === "/runtime.js")
+        // The published CLI carries the unmodified runtime; Cutroom's own build has its changes.
         return route.fulfill({
           contentType: "text/javascript",
-          body: getHyperframeRuntimeScript(),
+          path: new URL(
+            "dist/hyperframe.runtime.iife.js",
+            import.meta.resolve("hyperframes/package.json"),
+          ).pathname,
         });
       if (pathname === "/gsap.min.js")
         return route.fulfill({

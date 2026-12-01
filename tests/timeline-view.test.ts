@@ -321,7 +321,7 @@ test("video tracks stack upward from the divider and audio downward", () => {
   ]);
 });
 
-test("empty room below the tracks goes to audio tracks at the default height, up to tall", () => {
+test("default-height tracks fit the room: audio grows into empty room, and every track gives way when short", () => {
   const sizes = { video: 56, audio: 44, seam: 1, divider: 2 };
   const tracks = [
     track(0),
@@ -339,8 +339,12 @@ test("empty room below the tracks goes to audio tracks at the default height, up
   // 31 spare pixels are shared in whole pixels; the last one stays empty.
   expect(heights(180)).toEqual([56, 59, 59]);
   expect(heights(1000)).toEqual([56, 80, 80]);
-  // Too little room never shrinks a track.
-  expect(heights(100)).toEqual([56, 44, 44]);
+  // Nine pixels short, each track gives up three, so all of them show.
+  expect(heights(140)).toEqual([53, 41, 41]);
+  // No track gives up so much that its header loses its name.
+  expect(heights(100)).toEqual([40, 40, 40]);
+  // A track the user sized keeps its height when short of room too.
+  expect(heights(140, { 1: 50 })).toEqual([45, 50, 40]);
   // A track the user sized keeps its height; the others share the room.
   expect(heights(180, { 1: 50 })).toEqual([56, 50, 69]);
 });

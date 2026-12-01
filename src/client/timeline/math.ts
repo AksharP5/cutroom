@@ -62,6 +62,11 @@ export const MAX_PPF = 32;
 export const LABEL_SPACING = 96;
 /** A clip shows its duration once it is this wide. */
 export const LENGTH_MIN_WIDTH = 200;
+/**
+ * A clip whose footage is being prepared says how far from this width, below its duration's, so
+ * a cut's shorter clips show it.
+ */
+export const PREPARING_MIN_WIDTH = 140;
 /** A clip shows its own name once it is this wide. Narrower, it is picture and sound alone. */
 export const NAME_MIN_WIDTH = 48;
 /** A same-source run averaging below this width draws as one body. */
@@ -164,6 +169,9 @@ export function tickStep(ppf: number, fps: Fps): TickStep {
   return { major, minor: minor ?? null };
 }
 
+/** Below this a track header drops its name and meter to fit. */
+export const FULL_HEADER_HEIGHT = 40;
+
 export interface Row {
   track: Track;
   /** `V1`, `A2`: numbered away from the divider. */
@@ -185,7 +193,8 @@ export interface RowSizes {
   heights?: Readonly<Record<string, number>>;
   /**
    * Room for the tracks. When they leave some of it empty, audio tracks at the default height
-   * share it, each up to `audio` tall, in whole pixels.
+   * share it, each up to `audio` tall, in whole pixels. When they need more, every track at the
+   * default height gives up the same few pixels, never so many that its header loses its name.
    */
   fill?: { height: number; audio: number };
 }
@@ -220,6 +229,17 @@ export function trackRows(
       all.reduce((total, track) => total + height(track) + sizes.seam, 0) -
       sizes.divider
     : 0;
+  // Short of room, tracks at the default height each give up the same few pixels.
+  const give = (track: Track) =>
+    !sizes.fill || sizes.heights?.[track.index]
+      ? 0
+      : Math.max(0, height(track) - FULL_HEADER_HEIGHT);
+  const given = (shrink: number) =>
+    all.reduce((total, track) => total + Math.min(shrink, give(track)), 0);
+  let shrink = 0;
+  while (given(shrink) < -spare && given(shrink + 1) > given(shrink)) shrink++;
+  const fitted = (track: Track) =>
+    height(track) - Math.min(shrink, give(track));
   const grow =
     sizes.fill && spare > 0 && growing.length
       ? Math.max(
@@ -238,7 +258,7 @@ export function trackRows(
       track,
       id: `V${video.length - index}`,
       top,
-      height: sizes.heights?.[track.index] ?? sizes.video,
+      height: fitted(track),
     });
     top += rows.at(-1)!.height + sizes.seam;
   }
@@ -249,7 +269,7 @@ export function trackRows(
       track,
       id: `A${index + 1}`,
       top,
-      height: sizes.heights?.[track.index] ?? sizes.audio + grow,
+      height: sizes.heights?.[track.index] ?? fitted(track) + grow,
     });
     top += rows.at(-1)!.height + sizes.seam;
   }

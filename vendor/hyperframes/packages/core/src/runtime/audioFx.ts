@@ -1,3 +1,4 @@
+// Modified by Cutroom to refresh a static fader's gain when its data-volume changes.
 /**
  * Live audio FX in preview.
  *
@@ -250,13 +251,8 @@ export function attachElementFxChain(
       ? scheduleChainAutomation(automation, next, handle.nodes, at, handle.presets)
       : [];
     const volumeTargets = volume ? scheduleVolume(volume, automation, at) : [];
-    if (
-      volume &&
-      volumeTargets.length === 0 &&
-      automated.some((target) => target.param === volume.param)
-    ) {
-      restoreStaticVolume(volume, at);
-    }
+    // A static fader has no earlier automation to clear, but a live track fader still moves it.
+    if (volume && volumeTargets.length === 0) restoreStaticVolume(volume, at);
     automated = [...fxTargets, ...volumeTargets];
   };
 

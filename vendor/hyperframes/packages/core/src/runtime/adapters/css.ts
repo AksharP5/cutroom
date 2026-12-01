@@ -1,3 +1,4 @@
+// Modified by Cutroom to infer durations from one page-wide animation snapshot per pass.
 import type { RuntimeDeterministicAdapter } from "../types";
 import { swallow } from "../diagnostics";
 import { isHtmlElement } from "../domRealm";
@@ -27,10 +28,13 @@ export function createCssAdapter(params?: {
     }
   };
 
-  const readLiveAnimations = (pageAnimations?: () => Animation[]): Map<Element, Animation[]> => {
+  const readLiveAnimations = (
+    pageAnimations?: () => Animation[],
+    cssOnly = true,
+  ): Map<Element, Animation[]> => {
     const byElement = new Map<Element, Animation[]>();
     if (entries.length === 0) return byElement;
-    const canTellCss = typeof CSSAnimation !== "undefined";
+    const canTellCss = cssOnly && typeof CSSAnimation !== "undefined";
     for (const animation of safeGetAnimations(document, pageAnimations)) {
       if (canTellCss && !(animation instanceof CSSAnimation)) continue;
       const effect = animation.effect as KeyframeEffect | null;
@@ -172,12 +176,14 @@ export function createCssAdapter(params?: {
       }
       return end > 0 ? end : null;
     },
-    getInferredDurationSeconds: () => {
+    getInferredDurationSeconds: (pageAnimations) => {
+      // One page-wide snapshot, grouped by target, instead of a getAnimations() per element.
+      const live = readLiveAnimations(pageAnimations, false);
       let maxEndSeconds = 0;
       for (const entry of entries) {
         if (!entry.el.isConnected) continue;
         const start = resolveEntryStartSeconds(entry.el);
-        for (const animation of safeGetAnimations(entry.el)) {
+        for (const animation of live.get(entry.el) ?? []) {
           const result = inferAnimationEndSeconds(animation, start);
           // Unbounded (Infinity/NaN endTime) animations are skipped here —
           // they never contribute to maxEndSeconds. A finite animation

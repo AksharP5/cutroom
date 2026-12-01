@@ -3,7 +3,7 @@ import type { PointerEvent, RefObject } from "react";
 import { MAX_TRACK_HEIGHT, MIN_TRACK_HEIGHT } from "../../shared/timeline/view";
 import type { TimelineViewSettings } from "../../shared/timeline/view";
 import type { Track } from "../../shared/timeline/schema";
-import { trackRows } from "./math";
+import { FULL_HEADER_HEIGHT, trackRows } from "./math";
 import type { Row, RowLayout, RowSizes } from "./math";
 
 /** A height drag moves row containers, never the individual clips they hold. */
@@ -30,7 +30,10 @@ export function useTrackResize(options: {
         element.style.top = `${row.top}px`;
         element.style.height = `${row.height + (element.classList.contains("tl-row") ? 0 : latest.current.sizes.seam)}px`;
         if (element.classList.contains("tl-head")) {
-          element.toggleAttribute("data-compact", row.height < 40);
+          element.toggleAttribute(
+            "data-compact",
+            row.height < FULL_HEADER_HEIGHT,
+          );
           element
             .querySelector("[role=separator]")
             ?.setAttribute("aria-valuenow", String(row.height));

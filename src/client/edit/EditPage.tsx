@@ -1,8 +1,8 @@
 import { toggleSpeedLines } from "../timeline/ClipSpeed";
 import { isAudioKind } from "../../shared/timeline/schema";
 import { watchMattes } from "./mattes";
+import { watchPreparation } from "./preparation";
 import { useContext, useEffect, useRef, useState } from "react";
-import type { PointerEvent } from "react";
 import {
   ArrowClockwise,
   ArrowCounterClockwise,
@@ -77,6 +77,7 @@ import {
 } from "./source";
 import { SourceViewer } from "./SourceViewer";
 import { CompositionPath } from "./CompositionPath";
+import { Divider } from "../components/Divider";
 import { lastTimeline, newTimeline } from "./compositions";
 import { ToolButtons } from "./ToolButtons";
 import { createJog, jogKeyOf } from "./jog";
@@ -243,6 +244,7 @@ export function EditPage({
       return loadTimeline(projectId, closing.signal);
     });
     watchMattes(projectId, closing.signal);
+    watchPreparation(projectId, closing.signal);
     // Any project change can move the timeline or the undo history.
     const stopProject = subscribeProjectEvents(
       projectId,
@@ -671,18 +673,6 @@ export function EditPage({
   };
   useKeymap(handlers);
 
-  const resize = (event: PointerEvent<HTMLDivElement>) => {
-    const element = page.current;
-    if (!element || !event.currentTarget.hasPointerCapture(event.pointerId))
-      return;
-    const bounds = element.getBoundingClientRect();
-    const height = Math.max(
-      0,
-      Math.min(bounds.bottom - event.clientY - 2, bounds.height - 200),
-    );
-    element.style.setProperty("--edit-timeline-height", `${height}px`);
-  };
-
   return (
     <div ref={page} className="edit-page">
       <div
@@ -849,16 +839,36 @@ export function EditPage({
         />
       </section>
       <Inspector projectId={projectId} projectName={projectName} />
-      <div
+      <Divider
+        axis="y"
+        grows="back"
+        storageKey="cutroom.timelineHeight"
         className="edit-split"
-        role="separator"
-        aria-orientation="horizontal"
-        aria-label="Resize timeline"
-        title="Resize timeline"
-        onPointerDown={(event) =>
-          event.currentTarget.setPointerCapture(event.pointerId)
-        }
-        onPointerMove={resize}
+        label="Resize timeline"
+        pane={(editor) => {
+          const style = getComputedStyle(editor);
+          const token = (name: string) =>
+            parseFloat(style.getPropertyValue(name));
+          return {
+            observe: editor,
+            limits: () => ({
+              min: token("--timeline-height-min"),
+              max: Math.max(
+                token("--timeline-height-min"),
+                editor.clientHeight - token("--viewer-room-min"),
+              ),
+            }),
+            preferred: () => null,
+            measure: () => timelinePanel.current?.offsetHeight ?? 0,
+            apply: (size) =>
+              size === null
+                ? editor.style.removeProperty("--edit-timeline-height")
+                : editor.style.setProperty(
+                    "--edit-timeline-height",
+                    `${size}px`,
+                  ),
+          };
+        }}
       />
       <section
         ref={timelinePanel}

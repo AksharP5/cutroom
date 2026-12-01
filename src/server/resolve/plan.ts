@@ -752,17 +752,13 @@ export function isSound(
 }
 
 /**
- * The native Resolve speed command sets one constant rate per clip, so a picture or sound on a
- * speed ramp is refused. Read from the timeline alone, before any media is probed.
+ * A picture or sound on a speed ramp. The native Resolve speed command sets one constant rate per
+ * clip, so the export renders these as they play in Cutroom.
  */
-export const sourceClipWithSpeedAutomation = (clips: readonly Clip[]) =>
-  clips.find(
-    (clip) =>
-      clip.src !== null &&
-      (clip.kind === "video" ||
-        (isAudioKind(clip.kind) && !clip.versionSilent)) &&
-      parseRateLane(clip.automation) !== null,
-  );
+export const isSpeedRamped = (clip: Clip) =>
+  clip.src !== null &&
+  (clip.kind === "video" || (isAudioKind(clip.kind) && !clip.versionSilent)) &&
+  parseRateLane(clip.automation) !== null;
 
 /** Resolve a timeline as Cutroom shows it: an FCPXML document and its markers. */
 export function planResolveTimeline(input: PlanInput): Plan {

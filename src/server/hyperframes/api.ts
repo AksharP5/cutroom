@@ -58,7 +58,7 @@ import { streamSSE } from "hono/streaming";
 import { z } from "zod";
 import { bundleToSingleHtml } from "@hyperframes/core/compiler";
 import { injectDeterministicFontFaces } from "@hyperframes/core/fonts/embed";
-import { previewRuntimeScript } from "./previewRuntime";
+import { getHyperframeRuntimeScript } from "@hyperframes/core/runtime-script";
 import { AUDITION_PARAM, auditionDocument } from "./audition";
 import {
   rebaseCompiledImageVariables,
@@ -606,6 +606,8 @@ export function createHyperframesApi(
               if (typeof value === "string" && value)
                 images.set(variable.id, value);
             }
+            // Ramp runs the viewer already made are shared, and kept until the package is written.
+            const pins = media?.rampPins();
             return exportResolve(
               {
                 project,
@@ -620,6 +622,22 @@ export function createHyperframesApi(
                 copyMedia: input.copyMedia,
                 signal,
                 onAssemble: () => update("Writing Resolve package", 95),
+                rampRun: media
+                  ? async (path, run, frames) => {
+                      update("Preparing ramp audio", 5);
+                      const result = await media.rampRun(
+                        project,
+                        path,
+                        run,
+                        frames,
+                        pins,
+                        true,
+                      );
+                      return result.available || (await result.pending)
+                        ? media.rampRunFile(project, result.key)
+                        : null;
+                    }
+                  : undefined,
                 // Each layer is an ordinary MOV render job, so the editor shows its progress.
                 render: async (layer, output, index, total) => {
                   const stage = `Rendering layer ${index + 1} of ${total}`;
@@ -692,7 +710,7 @@ export function createHyperframesApi(
                   );
                 },
               },
-            );
+            ).finally(() => pins?.release());
           }),
       );
       if (c.req.query("background") === "1")
@@ -1833,7 +1851,7 @@ export function createHyperframesApi(
   });
 
   api.get("/runtime.js", (c) =>
-    c.body(previewRuntimeScript(), 200, {
+    c.body(getHyperframeRuntimeScript(), 200, {
       "content-type": "application/javascript",
       "cache-control": "public, max-age=3600",
     }),

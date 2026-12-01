@@ -1,4 +1,3 @@
-import { rampRuntime } from "./rampRuntime.ts";
 import { readFileSync } from "node:fs";
 import { mkdir, rename } from "node:fs/promises";
 import { registerHooks } from "node:module";
@@ -244,27 +243,12 @@ function replaceOnce(
   return source.replace(before, after);
 }
 
-/** Render-only changes to the pinned HyperFrames browser runtime. */
+/** Render-only additions to the HyperFrames browser runtime. */
 export function renderCaptureRuntime(source: string, adjustment = false) {
-  // Frame injection supplies the decoded pixels. The source still owns opacity.
-  const graded = replaceOnce(
-    rampRuntime(source),
-    'i=r&&!n;i&&oG(e);let a=window.getComputedStyle(n?t:e.element);e.sourceOpacityForCanvas=a.opacity||"1"',
-    'i=r;i&&oG(e);let a=window.getComputedStyle(n?t:e.element);e.sourceOpacityForCanvas=(n?window.getComputedStyle(e.element):a).opacity||"1"',
-    "the colour grading runtime",
-  );
-  // The last-frame check can ask for the duration once per ended video. Deriving
-  // it scans all timed media on each call, so share it within this sync pass.
-  const adapted = replaceOnce(
-    graded,
-    "getCompositionDuration:()=>Ke(e.capturedTimeline,0,u),",
-    "getCompositionDuration:(()=>{let duration;return()=>duration??=Ke(e.capturedTimeline,0,u)})(),",
-    "the media sync runtime",
-  );
   // Composite the graded canvas once. The image still supplies the decoded pixels
   // and can paint as a fallback until the grading canvas takes over.
   const hideGradedFrame = `video[${COLOR_GRADING_SOURCE_HIDDEN_ATTR}] + img.__render_frame__ { opacity: 0 !important; }`;
-  return `${adapted}
+  return `${source}
 ;{
   const style = document.createElement("style");
   style.textContent = ${JSON.stringify(hideGradedFrame)};

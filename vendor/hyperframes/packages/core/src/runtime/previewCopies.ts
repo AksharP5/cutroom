@@ -1,3 +1,4 @@
+// Modified by Cutroom to stop counting a copy its live preview no longer waits for.
 import { wallClearTimeout, wallSetTimeout } from "./wallClock";
 import { postRuntimeMessage } from "./bridge";
 
@@ -83,6 +84,10 @@ export function noteCopy(
   if (light && !reporting) return;
   copies.set(el, { state, progress, light });
   scheduleReport();
+}
+
+export function forgetCopy(el: HTMLMediaElement): void {
+  if (copies.delete(el)) scheduleReport();
 }
 
 export function failedCopyElements(): HTMLMediaElement[] {

@@ -40,7 +40,15 @@ describe("HyperFrames editor integration", () => {
     expect(await resolved.text()).toContain('"index.html"');
     const runtime = await api.request("/runtime.js");
     expect(runtime.headers.get("content-type")).toContain("javascript");
-    expect((await runtime.text()).length).toBeGreaterThan(10_000);
+    // Runtime changes belong in vendor/hyperframes. A find-and-replace on the minified build broke
+    // whenever a source edit renamed its names, so the build is served as it is.
+    const built = new URL(
+      "hyperframe.runtime.iife.js",
+      import.meta.resolve("@hyperframes/core"),
+    );
+    expect((await runtime.text()).trimEnd()).toBe(
+      (await Bun.file(built).text()).trimEnd(),
+    );
     const preview = await api.request(`/projects/${project.id}/preview`);
     expect(preview.status).toBe(200);
     // Opened by URL on Cutroom's own origin, composition scripts must not run.

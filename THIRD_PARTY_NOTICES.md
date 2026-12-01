@@ -11,6 +11,12 @@ Cutroom trims the source workspace to its build dependencies and applies the cha
 Cutroom modified the vendored HyperFrames audio mixer and FFmpeg input options to stage embedded audio in the mix's scratch directory. This covers both direct and browser-rendered exports. The related [upstream change](https://github.com/heygen-com/hyperframes/commit/c7b6c71f9c2bd1fffd8e514a079e19e0dc77fb23) stages sources during browser probing.
 Cutroom modified the vendored audio automation scheduler to hold the first point until its authored time before a linear ramp.
 Cutroom modified the vendored runtime's initialization to expose the adapter discovery a scene swap runs, so its live preview can add an animated title in place.
+Cutroom modified the vendored runtime's media preload and proxy handling so editing proxies follow the preload window, are requested without a size box, and skip media its footage pipeline parked. Passed clips always release their buffered media.
+Cutroom modified the vendored runtime's duration inference and media discovery to read page animations and the composition length once per pass, and to give a looping clip its whole window.
+Cutroom modified the vendored runtime's colour grading to skip parked media, regrade one clip per draft, redraw a playing video once per frame, and read a captured video's opacity from the video.
+Cutroom modified the vendored runtime's Web Audio transport and audio FX so its mixer moves faders live, meters clips entering a bus, auditions media versions after their effects, and refreshes a static fader's gain.
+Cutroom modified the vendored runtime's scene loader so fetched scenes use the compiler's template selection and variable default order.
+Cutroom modified the vendored engine's media probe and video frame extractor, and the producer's distributed plan reader, to time video reads from a file's earliest audio or video timestamp, never below zero, and to count each seek from FFmpeg's own start for the file, so every FFmpeg version reads the same pictures from Matroska and MPEG-TS.
 
 Cutroom does not ship the `@hyperframes/studio` editor. Capture and rendering adapters build on the public Studio server and CLI implementations.
 
@@ -32,11 +38,9 @@ The same transforms let `renderSpan` render MOV and WebM ranges with the produce
 
 The same file applies one version-checked loading transform to Apache-2.0 `@puppeteer/browsers` 3.2.2 in the render worker: browsers stay in the worker's process group instead of starting their own sessions, so stopping an export also stops its browsers. Dependency files remain unchanged.
 
-`src/server/hyperframes/previewRuntime.ts` adapts the served runtime in memory, with an exact source-match and version check for core 0.9.26. It refreshes a group's static gain when `data-volume` changes even when that group had no automation lane. This lets a live track fader update the existing Web Audio stage. Editing proxy swaps follow the runtime's existing preload window.
+Cutroom modified the vendored audio automation and speed ramp sources to extend rate lanes with a signed clock offset, so trims and splits keep the authored curve, and to give points named eases. They reuse HyperFrames' rate sampler and integration grid.
 
-Cutroom extends HyperFrames rate lanes with a signed clock offset so trims and splits keep the authored curve. The Bun core patch and the in-memory runtime adapter reuse HyperFrames' rate sampler and integration grid.
-
-The pinned patches in `patches/` share mounted scene path resolution and nested mount identity between the public preview compiler and the Cutroom producer. The preview runtime adapter also makes fetched scenes use the compiler's template selection and default order.
+The pinned patches in `patches/` share mounted scene path resolution and nested mount identity between the public preview compiler and the Cutroom producer.
 
 ## GSAP
 

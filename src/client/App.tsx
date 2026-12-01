@@ -51,7 +51,7 @@ import { saveReviewNote } from "./review";
 import { EditorToolsContext } from "./edit/editorTools";
 import { ScriptPanel } from "./components/ScriptPanel";
 import { StatusBar } from "./components/StatusBar";
-import { WorkspaceDivider } from "./components/WorkspaceDivider";
+import { MediaDivider, WorkspaceDivider } from "./components/WorkspaceDivider";
 import { clearToasts, showToast, useWorkspace } from "./workspace";
 import { focusPanel, keymap, useKeymap } from "./keymap";
 import { usePipeline } from "./pipeline/setting";
@@ -587,6 +587,7 @@ export function App() {
       ) : (
         <main className="workspace">
           <WorkspaceDivider />
+          <MediaDivider />
           <MediaPanel
             key={project.id}
             projectId={project.id}

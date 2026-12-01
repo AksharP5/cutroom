@@ -1,3 +1,5 @@
+// Modified by Cutroom to gate auditioned media versions after their effects, and to let its mixer
+// move faders live and meter what each track sends into a bus.
 import { wallClearTimeout, wallSetTimeout } from "./wallClock";
 import {
   attachElementFxChain,
@@ -280,6 +282,8 @@ export class WebAudioTransport {
   private _metering = false;
   private _masterTap: LevelTap | null = null;
   private _groupTaps = new Map<string, LevelTap>();
+  // Cutroom's taps on clips entering a bus, live while its mixer meters them.
+  private _trackInputTaps = new Map<ScheduledSource, LevelTap>();
   // Composition-time reference frame: at AudioContext time `_rateAnchorCtx`,
   // composition time was `_rateAnchorComp`, and time has been advancing at
   // `_rate` composition-seconds per wallclock-second since.
@@ -567,9 +571,18 @@ export class WebAudioTransport {
       // its fallback), so routing it at master would have left every grouped
       // track bypassing the bus whose whole premise is that a group is one
       // signal.
-      gainNode.connect(
-        this.resolveDestination(el, scheduledAt, compositionTime, safeRate) ?? this._masterGain,
-      );
+      const destination =
+        this.resolveDestination(el, scheduledAt, compositionTime, safeRate) ?? this._masterGain;
+      // Cutroom auditions media versions. Each take is gated after its effects and fades, so the
+      // outgoing take's effect tails fade too.
+      let auditionGain: GainNode | undefined;
+      if (el.hasAttribute("data-cutroom-version-owner") && window.__cutroomAuditionGains) {
+        auditionGain = this._ctx.createGain();
+        auditionGain.gain.value = Number(el.hasAttribute("data-cutroom-shown"));
+        gainNode.connect(auditionGain);
+        auditionGain.connect(destination);
+        window.__cutroomAuditionGains.set(el, auditionGain);
+      } else gainNode.connect(destination);
       const dipNode = this._ctx.createGain();
       sourceNode.connect(dipNode);
       const { fx, laneNode, clipGainNode, fades } = attachClipStages(
@@ -585,6 +598,7 @@ export class WebAudioTransport {
       this._rateAnchorCtx = scheduledAt;
       this._rateAnchorComp = compositionTime;
 
+      const unfollow = this.followElement(el, compositionStart, mediaStart, fx, fades);
       const scheduled: ScheduledSource = {
         fx,
         fades,
@@ -602,7 +616,13 @@ export class WebAudioTransport {
         priorVolume: el.volume,
         mediaPlaybackRate: readElementPlaybackRate(el),
         bounded: false,
-        unfollow: this.followElement(el, compositionStart, mediaStart, fx, fades),
+        unfollow: auditionGain
+          ? () => {
+              unfollow();
+              auditionGain.disconnect();
+              window.__cutroomAuditionGains?.delete(el);
+            }
+          : unfollow,
       };
       // Chrome applies HTMLMediaElement.volume before MediaElementAudioSource.
       // Keep that upstream stage at unity so the existing downstream gain is
@@ -823,6 +843,64 @@ export class WebAudioTransport {
       if (this._groups.get(id)?.isPresent()) groups[id] = tap.read();
     }
     return { master: this._masterTap?.read() ?? { l: 0, r: 0 }, groups };
+  }
+
+  /** Cutroom's mixer moves a fader before the edit is saved: a bus's, or Main's trim when null. */
+  fadeFader(groupId: string | null, gain: number): void {
+    const fader = groupId === null ? this._busOut : this._groups.get(groupId)?.fader;
+    if (fader && this._ctx) fader.gain.setTargetAtTime(gain, this._ctx.currentTime, 0.004);
+  }
+
+  /** Where automation holds each of these groups' faders now. */
+  faderGains(groupIds: string[]): Record<string, number> {
+    const gains: Record<string, number> = {};
+    for (const id of groupIds) {
+      const group = this._groups.get(id);
+      if (group) gains[id] = group.fader.gain.value;
+    }
+    return gains;
+  }
+
+  /**
+   * Peaks of clips entering a bus as they enter it, by their track, so a track whose clips all go to
+   * buses still shows what comes from it. Cutroom's own track buses are skipped.
+   */
+  readTrackInputLevels(): Record<string, StereoLevel> {
+    const levels: Record<string, StereoLevel> = {};
+    for (const source of this._activeSources) {
+      const groupId = source.el.getAttribute("data-audio-group");
+      const group = groupId ? source.el.ownerDocument.getElementById(groupId) : null;
+      const track = source.el.getAttribute("data-track-index");
+      if (
+        !group ||
+        group.tagName.toLowerCase() !== "hf-audio-group" ||
+        group.hasAttribute("data-cutroom-track") ||
+        track == null ||
+        !this._ctx
+      )
+        continue;
+      let tap = this._trackInputTaps.get(source);
+      if (!tap) {
+        tap = createLevelTap(this._ctx, source.gainNode);
+        this._trackInputTaps.set(source, tap);
+      }
+      const level = tap.read();
+      const known = levels[track];
+      levels[track] = known
+        ? { l: Math.max(known.l, level.l), r: Math.max(known.r, level.r) }
+        : level;
+    }
+    for (const [source, tap] of this._trackInputTaps) {
+      if (this._activeSources.includes(source)) continue;
+      tap.dispose();
+      this._trackInputTaps.delete(source);
+    }
+    return levels;
+  }
+
+  releaseTrackInputTaps(): void {
+    for (const tap of this._trackInputTaps.values()) tap.dispose();
+    this._trackInputTaps.clear();
   }
 
   private attachMasterTap(): void {

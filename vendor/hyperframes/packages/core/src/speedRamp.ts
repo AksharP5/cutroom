@@ -1,3 +1,5 @@
+// Modified by Cutroom to shift a rate lane by a clip-local offset, keeping its authored curve, and to
+// let a hold change speed on its next point.
 /** A ramp is a `rate` lane in `data-automation`; `sourceTimeAt` is the one rate-to-time mapping consumers share. */
 
 import { RATE_TARGET, sampleAutomationLane, type HfAutomationLane } from "./audioAutomation.js";
@@ -7,24 +9,16 @@ import { MAX_PLAYBACK_RATE, MIN_PLAYBACK_RATE } from "./playbackRateBounds.js";
 /** A constant multiplier, or a lane whose `v` is the multiplier over clip-local time. */
 export type RateSpec = number | HfAutomationLane;
 
-const SHIFT_RESAMPLES = 16;
-
 /**
  * The lane as seen from `dt` seconds into the clip: what a renderer sees after it trims the clip's start.
- * A shaped segment (`curve`, `viaX`) cut in the middle is resampled, since its shape belongs to its left point.
+ * Shifts the clip clock, so trims and splits keep the authored points and integration grid.
  */
+export function shiftRateLane(spec: number, dt: number): number;
+export function shiftRateLane(spec: HfAutomationLane, dt: number): HfAutomationLane;
+export function shiftRateLane(spec: RateSpec, dt: number): RateSpec;
 export function shiftRateLane(spec: RateSpec, dt: number): RateSpec {
   if (typeof spec === "number" || dt === 0) return spec;
-  const next = spec.points.findIndex((p) => p.t > dt);
-  const later = next < 0 ? [] : spec.points.slice(next).map((p) => ({ ...p, t: p.t - dt }));
-  const left = next > 0 ? spec.points[next - 1] : undefined;
-  const shaped = left !== undefined && (left.curve || left.viaX !== undefined);
-  const cut = shaped && next > 0 ? spec.points[next]!.t - dt : 0;
-  const samples = Array.from({ length: shaped ? SHIFT_RESAMPLES - 1 : 0 }, (_, k) => {
-    const t = ((k + 1) * cut) / SHIFT_RESAMPLES;
-    return { t, v: rateAt(spec, dt + t) };
-  });
-  return { ...spec, points: [{ t: 0, v: rateAt(spec, dt) }, ...samples, ...later] };
+  return { ...spec, offset: (spec.offset ?? 0) + dt };
 }
 
 const CELLS_PER_SEGMENT = 48;
@@ -37,7 +31,8 @@ interface RateTable {
   lastRate: number;
 }
 
-const tables = new WeakMap<HfAutomationLane, RateTable>();
+// Keyed by the points, which a shifted lane shares with its original.
+const tables = new WeakMap<HfAutomationLane["points"], RateTable>();
 
 function buildTable(lane: HfAutomationLane): RateTable {
   const pts = lane.points;
@@ -60,17 +55,21 @@ function buildTable(lane: HfAutomationLane): RateTable {
     const a = pts[i - 1]!.t;
     const b = pts[i]!.t;
     if (b <= 0) continue;
-    for (let k = 1; k <= CELLS_PER_SEGMENT; k += 1)
-      push(Math.max(a, 0) + ((b - a) * k) / CELLS_PER_SEGMENT);
+    for (let k = 1; k <= CELLS_PER_SEGMENT; k += 1) {
+      const t = Math.max(a, 0) + ((b - a) * k) / CELLS_PER_SEGMENT;
+      // A hold changes speed on its next point: close the cell just before it.
+      if (k === CELLS_PER_SEGMENT && pts[i - 1]!.ease === "hold") push(t - 1e-9);
+      push(t);
+    }
   }
   return { ts: Float64Array.from(ts), ss: Float64Array.from(ss), firstRate, lastRate };
 }
 
 function tableFor(lane: HfAutomationLane): RateTable {
-  let table = tables.get(lane);
+  let table = tables.get(lane.points);
   if (!table) {
     table = buildTable(lane);
-    tables.set(lane, table);
+    tables.set(lane.points, table);
   }
   return table;
 }
@@ -82,7 +81,7 @@ function usable(spec: RateSpec): spec is HfAutomationLane {
 /** Speed multiplier at clip-local time `t`. */
 export function rateAt(spec: RateSpec, t: number): number {
   if (typeof spec === "number") return spec;
-  return usable(spec) ? sampleAutomationLane(spec, t, "log") : 1;
+  return usable(spec) ? sampleAutomationLane(spec, t + (spec.offset ?? 0), "log") : 1;
 }
 
 /** Piecewise-linear lookup of `x` in the ascending `xs`, read off `ys`; caller keeps `x` inside `xs`. */
@@ -97,26 +96,34 @@ function interpolate(xs: Float64Array, ys: Float64Array, x: number): number {
   return ys[lo]! + ((ys[hi]! - ys[lo]!) * (x - xs[lo]!)) / (xs[hi]! - xs[lo]!);
 }
 
-/** Source seconds consumed by clip-local time `t` (the integral of the rate). */
-export function sourceTimeAt(spec: RateSpec, t: number): number {
-  if (typeof spec === "number") return t * spec;
-  if (!usable(spec)) return t;
-  const { ts, ss, firstRate, lastRate } = tableFor(spec);
+function integralAt({ ts, ss, firstRate, lastRate }: RateTable, t: number): number {
   const last = ts.length - 1;
   if (t <= 0) return t * firstRate;
   if (t >= ts[last]!) return ss[last]! + (t - ts[last]!) * lastRate;
   return interpolate(ts, ss, t);
 }
 
+/** Source seconds consumed by clip-local time `t` (the integral of the rate). */
+export function sourceTimeAt(spec: RateSpec, t: number): number {
+  if (typeof spec === "number") return t * spec;
+  if (!usable(spec)) return t;
+  const table = tableFor(spec);
+  const offset = spec.offset ?? 0;
+  return offset ? integralAt(table, offset + t) - integralAt(table, offset) : integralAt(table, t);
+}
+
 /** Inverse of `sourceTimeAt`: the clip-local time at which `source` seconds have been consumed. */
 export function timeAtSourceTime(spec: RateSpec, source: number): number {
   if (typeof spec === "number") return source / spec;
   if (!usable(spec)) return source;
-  const { ts, ss, firstRate, lastRate } = tableFor(spec);
+  const table = tableFor(spec);
+  const { ts, ss, firstRate, lastRate } = table;
   const last = ts.length - 1;
-  if (source <= 0) return source / firstRate;
-  if (source >= ss[last]!) return ts[last]! + (source - ss[last]!) / lastRate;
-  return interpolate(ss, ts, source);
+  const offset = spec.offset ?? 0;
+  const absolute = source + (offset ? integralAt(table, offset) : 0);
+  if (absolute <= 0) return absolute / firstRate - offset;
+  if (absolute >= ss[last]!) return ts[last]! + (absolute - ss[last]!) / lastRate - offset;
+  return interpolate(ss, ts, absolute) - offset;
 }
 
 /** The `rate` lane inside a `data-automation` attribute value, or null when absent or unreadable. */

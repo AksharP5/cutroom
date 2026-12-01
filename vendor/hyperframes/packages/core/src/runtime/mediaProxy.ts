@@ -1,3 +1,4 @@
+// Modified by Cutroom so its live preview makes editing proxies only for clips the preload pass loads.
 import { wallClearInterval, wallSetInterval, wallSetTimeout } from "./wallClock";
 import { postRuntimeMessage } from "./bridge";
 import { swallow } from "./diagnostics";
@@ -10,9 +11,10 @@ import {
 import { findInjectedRenderFrame } from "./renderFrameSibling";
 import type { RuntimeJson } from "./types";
 import { isVideoElement } from "./domRealm";
+import { capturePageIn } from "../studioPreviewMark";
 import { heldPosters, swappedElements } from "./proxySrc";
 import { restartPlaybackHealth } from "./playbackHealth";
-import { failedCopyElements, noteCopy, setCopyReportingLevel } from "./previewCopies";
+import { failedCopyElements, forgetCopy, noteCopy, setCopyReportingLevel } from "./previewCopies";
 import { waitForServedProxy } from "./proxyWait";
 import { registerSeekCompletion } from "./adapters/seek-dispatch";
 import {
@@ -90,10 +92,6 @@ const retryNext = new WeakSet<HTMLMediaElement>();
 // How large the host shows this document, in its CSS pixels per ours (player fit x page zoom).
 // A top-level page shows itself at 1; a framed one waits for its host to say.
 let displayScale: number | null = window.parent === window ? 1 : null;
-let displayScaleArrived: () => void = () => {};
-const displayScaleKnown = new Promise<void>((arrived) => (displayScaleArrived = arrived));
-// A host that never says (an older player) gets the source-size copy after this wait.
-const DISPLAY_SCALE_WAIT_MS = 1000;
 
 // Elements on a size-bounded copy: the source, the copy's URL and the box it was made for.
 type BoxedCopy = {
@@ -106,14 +104,6 @@ type BoxedCopy = {
 const boxedElements = new Map<HTMLMediaElement, BoxedCopy>();
 // The larger copy each element waits for; a newer ask replaces it and the older wait stops.
 const pendingUpgrades = new WeakMap<HTMLMediaElement, string>();
-
-function shownScale(): Promise<number | null> {
-  if (displayScale !== null) return Promise.resolve(displayScale);
-  return Promise.race([
-    displayScaleKnown.then(() => displayScale),
-    new Promise<null>((give) => wallSetTimeout(() => give(null), DISPLAY_SCALE_WAIT_MS)),
-  ]);
-}
 
 /** The video's box in device pixels, at least the stage so a later zoom or a clip still hidden fits. */
 function shownBox(el: HTMLMediaElement, scale: number): PreviewProxyBox | null {
@@ -132,7 +122,6 @@ function shownBox(el: HTMLMediaElement, scale: number): PreviewProxyBox | null {
 export function setProxyDisplayScale(scale: number): void {
   if (!(scale > 0) || !Number.isFinite(scale)) return;
   displayScale = scale;
-  displayScaleArrived();
   for (const el of boxedElements.keys()) keepSized(el, scale);
 }
 
@@ -150,6 +139,7 @@ function sourceFactsOf(el: HTMLMediaElement): PreviewSourceFacts | null {
 
 // fallow-ignore-next-line complexity
 function keepSized(el: HTMLMediaElement, scale: number): void {
+  if (!canProxy(el)) return;
   const copy = boxedElements.get(el);
   if (!copy) return;
   if (!el.isConnected || el.getAttribute("src") !== copy.href) {
@@ -199,7 +189,10 @@ function requestBox(el: HTMLMediaElement, copy: BoxedCopy, box: PreviewProxyBox 
   if (pendingUpgrades.get(el) === href) return;
   pendingUpgrades.set(el, href);
   const wanted = () =>
-    pendingUpgrades.get(el) === href && el.isConnected && el.getAttribute("src") === copy.href;
+    pendingUpgrades.get(el) === href &&
+    el.isConnected &&
+    canProxy(el) &&
+    el.getAttribute("src") === copy.href;
   noteCopy(el, "making", null, copy.light);
   void waitForServedProxy(
     href,
@@ -510,6 +503,8 @@ async function makeCopy(el: HTMLMediaElement, job: CopyJob, scale: number | null
     light ? undefined : () => showStill(el, originalSrc, variant, box),
   );
   if (!live()) {
+    // A clip the pipeline parks while its copy is made must stop counting toward "Preparing footage".
+    forgetCopy(el);
     dropStill(el);
     if (proxyRequested.get(el) === originalAttr) proxyRequested.delete(el);
     if (lightFacts && el.isConnected && el.getAttribute("src") === originalAttr) {
@@ -544,13 +539,24 @@ function copyVariant(entry: MediaCodecMapEntry | null): string {
   return entry.hasAlpha ? "vp8" : "h264";
 }
 
+/**
+ * A clip outside the preload window, or one Cutroom's footage pipeline parked and draws itself,
+ * gets no copy. A copy started at discovery would bypass the window even with preload="none".
+ */
+function canProxy(el: HTMLMediaElement): boolean {
+  return el.preload !== "none" && !window.__cutroomParkedMedia?.has(el);
+}
+
 export function swapToProxy(
   el: HTMLMediaElement,
   entry: MediaCodecMapEntry | null = null,
   trigger: ProxyTrigger = "reactive",
   lightFacts?: PreviewSourceFacts,
 ): void {
-  if (swappedElements.has(el)) return;
+  // A capture page reads one exact source picture at a time. Only the live preview needs an
+  // editing proxy of the full recording.
+  if (capturePageIn(document) && entry?.browserHostile) return;
+  if (!canProxy(el) || swappedElements.has(el)) return;
   if (proxyRequested.has(el) && proxyRequested.get(el) === el.getAttribute("src")) return;
   const originalSrc = currentSrcValue(el);
   const variant = copyVariant(entry);
@@ -567,10 +573,13 @@ export function swapToProxy(
   // A lighter copy waits for no level but its own; a copy the file cannot play without finishes at any level.
   const live = () =>
     el.isConnected &&
+    canProxy(el) &&
     el.getAttribute("src") === originalAttr &&
     (!lightFacts || previewQuality === level);
   const job: CopyJob = { originalSrc, originalAttr, variant, lightFacts, level, live };
-  const swap = shownScale().then((scale) => makeCopy(el, job, scale));
+  // Cutroom requests its editing proxies without a size box: the viewer's display scale goes to
+  // the adjustment layer, so waiting for it would only delay each fallback swap.
+  const swap = makeCopy(el, job, null);
   if (lightFacts) return;
   // A frame capture holds for the copy as it held for a loading video before, up to the same cap.
   registerSeekCompletion(
@@ -616,6 +625,12 @@ export function maybeProxyProactively(el: HTMLMediaElement): void {
   else if (previewQuality < 1) lightenIfHeavy(el, entry);
 }
 
+/** Decides on a copy as the preload pass loads a clip; a swapped clip keeps its copy's quality. */
+export function proxyBeforeLoad(el: HTMLMediaElement): void {
+  if (swappedElements.has(el)) applyPreviewQuality(el);
+  else maybeProxyProactively(el);
+}
+
 function lightenIfHeavy(el: HTMLMediaElement, entry: MediaCodecMapEntry | null): void {
   if (swappedElements.has(el) || proxyRequested.has(el)) return;
   const facts = sourceFactsOf(el);
@@ -623,7 +638,7 @@ function lightenIfHeavy(el: HTMLMediaElement, entry: MediaCodecMapEntry | null):
 }
 
 function applyPreviewQuality(el: HTMLMediaElement): void {
-  if (isRenderMode(el) || !isVideoElement(el)) return;
+  if (!canProxy(el) || isRenderMode(el) || !isVideoElement(el)) return;
   if (previewQuality === 1 && lightElements.has(el)) return restoreOriginal(el);
   if (boxedElements.has(el) && displayScale !== null) return keepSized(el, displayScale);
   if (previewQuality < 1) lightenIfHeavy(el, codecEntryOf(el));

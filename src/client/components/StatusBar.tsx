@@ -8,6 +8,7 @@ import { NO_COMPOSITION_ROOT, useWorkspace } from "../workspace";
 import { toReviewStatuses } from "../review";
 import { LintStatus } from "./LintStatus";
 import { MatteStatus } from "./MatteStatus";
+import { PreparationStatus } from "./PreparationStatus";
 
 /** Only what the app knows: values it cannot read yet are left out, never guessed. */
 export function StatusBar({
@@ -82,6 +83,7 @@ export function StatusBar({
         </button>
       )}
       <span className="status-space" />
+      <PreparationStatus />
       <MatteStatus projectId={project.id} />
       {composition && (
         <span className="mono">{Number(composition.fps.toFixed(3))} fps</span>
