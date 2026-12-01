@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { AUTOMATION_EASES } from "@hyperframes/core/audio-automation";
+import type { HfAutomationPoint } from "@hyperframes/core/audio-automation";
 import { MediaInfoSchema, mediaSettings } from "../../shared/media";
 import type { RampRun } from "../../shared/timeline/rampRuns";
 
@@ -19,11 +21,16 @@ export type MediaKind = z.infer<typeof MediaKindSchema>;
 export const RampRunSchema = z.object({
   points: z
     .array(
+      // Every field of a point shapes the curve. One left out here would reach the worker
+      // stripped, and the sound would follow another curve than the picture.
       z.object({
         t: z.number().finite(),
         v: z.number().finite(),
         curve: z.number().finite().optional(),
-      }),
+        viaX: z.number().finite().optional(),
+        viaY: z.number().finite().optional(),
+        ease: z.enum(AUTOMATION_EASES).optional(),
+      } satisfies Record<keyof HfAutomationPoint, z.ZodType>),
     )
     .min(1),
   zero: z.number().int(),
