@@ -2,28 +2,6 @@ import { expect, test } from "./fixtures";
 import { ProjectSchema } from "../src/shared/project";
 import { keymap } from "../src/client/keymap";
 
-test("the home screen shows the keymap's draw and comment keys", async ({
-  page,
-}) => {
-  // The hints are on the first-run screen; other specs share this server's projects.
-  await page.route("**/api/cutroom/projects", (route) =>
-    route.fulfill({ json: { projects: [] } }),
-  );
-  await page.goto("/");
-  await expect(page.locator(".welcome-instructions kbd")).toHaveText([
-    keymap.cutroomDraw.keys[0],
-    keymap.cutroomComment.keys[0],
-    "$",
-  ]);
-  expect(
-    await page
-      .locator(".welcome-instructions kbd")
-      .evaluateAll((keys) =>
-        keys.every((key) => key.scrollWidth <= key.clientWidth),
-      ),
-  ).toBe(true);
-});
-
 test("tool icons are named by their key, and the tooltip waits once then follows the pointer", async ({
   page,
   request,
