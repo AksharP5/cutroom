@@ -466,10 +466,10 @@
   font-stretch: var(--stretch-mono);
   text-align: center;
 }
-/* One track of each kind takes placed media. It reads as an armed tool does. */
+/* One track of each kind takes placed media: a paper chip, apart from the switches' boxes. */
 .tl-head-id[aria-pressed="true"] {
-  background: var(--surface-active);
-  color: var(--text-primary);
+  background: var(--selection);
+  color: var(--on-selection);
 }
 .tl-head-name-field {
   border-radius: var(--radius-control);
@@ -528,7 +528,12 @@ input.tl-track-gain {
   gap: 2px;
   padding-left: var(--size-track-id);
 }
-/* Default states are bare glyphs; only the exceptions (locked, auto-select off, sync lock off) are filled. */
+/*
+  Default states are bare glyphs. A box means the track no longer behaves as a new one does in a
+  way that costs you: locked, disabled, muted, solo, and sync lock off, which lets a ripple put the
+  track out of sync. Auto-select off only narrows what edit keys target, so it is a quiet, struck
+  glyph instead.
+*/
 .tl-track-button {
   position: relative;
   display: grid;
@@ -543,10 +548,21 @@ input.tl-track-gain {
   background: var(--surface-active);
   color: var(--text-primary);
 }
+/* The hover overlay holds ::before and the flash ::after, so the strike is a background. */
+.tl-track-button.struck {
+  background: linear-gradient(
+      to top right,
+      transparent calc(50% - var(--stroke-hair) / 2),
+      currentColor 0 calc(50% + var(--stroke-hair) / 2),
+      transparent 0
+    )
+    center / 70% 70% no-repeat;
+  color: var(--text-tertiary);
+}
 /*
   At rest a header shows its id, name, gain, lock and auto-select, and any switch that is not as a
-  new track has it: disabled, muted, solo, armed. The rest, and the microphone, fade in while the
-  header is pointed at or holds focus. Opacity only, so nothing moves.
+  new track has it: disabled, muted, solo, armed, sync lock off. The rest, and the microphone, fade
+  in while the header is pointed at or holds focus. Opacity only, so nothing moves.
 */
 @media (hover: hover) and (pointer: fine) {
   .tl-head :is(.tl-track-button.optional, .vo-arm, .vo-input) {
@@ -1702,6 +1718,10 @@ input.tl-track-gain {
   font: var(--weight-medium) var(--type-2xs) var(--font-mono);
   font-stretch: var(--stretch-mono);
   cursor: pointer;
+}
+/* Every effect bypassed leaves the sound as it was, so FX goes quiet. */
+.tl-track-fx.bypassed {
+  color: var(--text-tertiary);
 }
 /* Timeline: frames done, along the foot of the clip body. */
 .matte-progress {
