@@ -374,6 +374,8 @@ export function connectPreview(
     string,
     { resolve(reply: Reply): void; reject(error: Error): void; timer: number }
   >();
+  /** Requests given up on, whose late replies are expected and say nothing to the owner. */
+  const abandoned = new Set<string>();
   let copies: PreviewCopies = null;
   let footagePending = false;
   const publishPreparation = () => {
@@ -494,7 +496,10 @@ export function connectPreview(
     const parsed = PreviewReplySchema.safeParse(event.data);
     if (!parsed.success) return;
     const reply = parsed.data;
-    if (reply.id && abandonedStarts.delete(reply.id)) return;
+    if (reply.id && abandonedStarts.delete(reply.id)) {
+      abandoned.delete(reply.id);
+      return;
+    }
     timingRevision = reply.timingRevision;
     const transportReply =
       playbackRequest !== null && reply.id === playbackRequest;
@@ -513,6 +518,7 @@ export function connectPreview(
     const id = reply.id;
     const request = id ? pending.get(id) : undefined;
     if (!id || !request) {
+      if (id && abandoned.delete(id)) return;
       if (active && reply.error && !transportReply)
         reportEditorError("viewer", new Error(reply.error));
       return;
@@ -552,6 +558,7 @@ export function connectPreview(
       };
       const cancel = () => {
         finish();
+        abandoned.add(id);
         reject(signal.reason);
       };
       const timer = window.setTimeout(() => {
