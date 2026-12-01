@@ -649,6 +649,7 @@ const TrackHeads = memo(function TrackHeads({
       track.name ??
       `${track.kind === "video" ? "Video" : "Audio"} ${id.slice(1)}`;
     const destination = destinations[track.kind] === track.index;
+    const bypassed = track.fx.every((node) => !node.enabled);
     return (
       <div
         key={track.index}
@@ -702,8 +703,8 @@ const TrackHeads = memo(function TrackHeads({
           )}
           {track.fx.length > 0 && (
             <button
-              className={`tl-track-fx${track.fx.some((node) => node.enabled) ? "" : " bypassed"}`}
-              aria-label={`Effects on ${id}`}
+              className={`tl-track-fx${bypassed ? " bypassed" : ""}`}
+              aria-label={`Effects on ${id}${bypassed ? ", all bypassed" : ""}`}
               title={track.fx
                 .map(
                   (node) =>
@@ -1388,7 +1389,8 @@ export function Timeline({
   const rows = mounted
     ? rowsBetween(layout.rows, mounted.rows.from, mounted.rows.to)
     : [];
-  // The lanes Shift+X would cut from In to Out. A selection takes the key instead, as in keys.ts.
+  // In to Out on the lanes X lifts from, and fainter on those only Shift+X closes through sync
+  // lock. A selection takes the keys instead, as in keys.ts.
   const { in: markIn, out: markOut } = timeline.range;
   const wash =
     markIn !== null &&
@@ -1397,7 +1399,12 @@ export function Timeline({
     !selection.gap &&
     selection.transition === undefined &&
     !selection.editPoint
-      ? { tracks: rangeTracks(timeline, true), from: markIn, to: markOut }
+      ? {
+          lift: rangeTracks(timeline, false),
+          close: rangeTracks(timeline, true),
+          from: markIn,
+          to: markOut,
+        }
       : null;
   const headRows =
     ghost === undefined
@@ -1719,9 +1726,9 @@ export function Timeline({
                       data-row={row.track.index}
                       style={{ top: row.top, height: row.height }}
                     >
-                      {wash?.tracks.has(row.track.index) && (
+                      {wash?.close.has(row.track.index) && (
                         <i
-                          className="tl-range-wash"
+                          className={`tl-range-wash${wash.lift.has(row.track.index) ? "" : " follow"}`}
                           style={{
                             "--s": wash.from,
                             "--d": wash.to - wash.from,
