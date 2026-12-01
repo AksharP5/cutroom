@@ -1169,7 +1169,7 @@ test("a held picture drag refuses a concurrent edit to the same clip", async ({
   await loaded;
   await page.mouse.up();
   await expect(
-    page.getByRole("alert").filter({ hasText: "changed those clips first" }),
+    page.locator(".toast").filter({ hasText: "changed those clips first" }),
   ).toBeVisible();
   await expect(positionField(page)).toHaveValue("100 px");
   const after = TimelineViewSchema.parse(
