@@ -222,9 +222,10 @@ export function createProjectRoutes(
   api.get("/projects/:id/media/sources", async (c) => {
     const project = await store.get(c.req.param("id"));
     const query = c.req.query();
-    const { limit, offset } = parseInput(MediaSourcesPageSchema, {
+    const { limit, offset, composition } = parseInput(MediaSourcesPageSchema, {
       limit: query.limit === undefined ? undefined : Number(query.limit),
       offset: query.offset === undefined ? undefined : Number(query.offset),
+      composition: query.composition,
     });
     const sources = new Map<
       string,
@@ -234,7 +235,8 @@ export function createProjectRoutes(
         uses: number;
       }
     >();
-    for (const { mediaPath, kind } of await listMedia(project)) {
+    for (const { mediaPath, kind, sourceFile } of await listMedia(project)) {
+      if (composition !== undefined && sourceFile !== composition) continue;
       const source = sources.get(mediaPath);
       if (source) {
         source.uses++;

@@ -282,6 +282,8 @@ export const MediaListSchema = z.object({ media: z.array(MediaClipSchema) });
 export const MediaSourcesPageSchema = z.object({
   limit: z.number().int().min(1).max(100).default(25),
   offset: z.number().int().nonnegative().default(0),
+  /** Only the media this composition file places. Asking for a video's proxy starts making it. */
+  composition: z.string().min(1).optional(),
 });
 
 export const HistoryPageSchema = z.object({

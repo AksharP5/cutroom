@@ -3185,3 +3185,7 @@ option {
 .format-preview[data-error] {
   color: var(--danger);
 }
+.status-bar .status-preparing {
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}

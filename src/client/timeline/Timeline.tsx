@@ -9,6 +9,7 @@ import {
 import type { TimelineViewSettings } from "../../shared/timeline/view";
 import { useWorkspace } from "../workspace";
 import { offlineMediaPath } from "../edit/offlineMedia";
+import { clipVideoPath, usePreparation } from "../edit/preparation";
 import { previewImageSources, useVariables } from "../edit/variables";
 import { isAudioKind } from "../../shared/timeline/schema";
 import { SelectMenu } from "../components/SelectMenu";
@@ -59,6 +60,7 @@ import { rangeTracks } from "../../shared/timeline/apply";
 import {
   LABEL_SPACING,
   LENGTH_MIN_WIDTH,
+  PREPARING_MIN_WIDTH,
   MAX_PPF,
   clipBox,
   clipName,
@@ -247,6 +249,7 @@ const ClipBody = memo(function ClipBody({
   selected,
   offline,
   bare,
+  preparing,
 }: {
   clip: Clip;
   row: Row;
@@ -254,13 +257,22 @@ const ClipBody = memo(function ClipBody({
   offline: boolean;
   /** Too narrow for a name: no name strip, so the picture has the whole height. */
   bare: boolean;
+  /** Its footage is being prepared: the slot of the timeline's variables holding how far. */
+  preparing: number | undefined;
 }) {
   return (
     <div
-      className={`tl-clip ${clip.kind} on-${row.track.kind}${clip.title ? " titled" : ""}${bare ? " bare" : ""}${offline ? " offline" : ""}${row.track.locked ? " locked" : ""}${clip.enabled ? "" : " disabled"}${selected ? " selected" : ""}`}
+      className={`tl-clip ${clip.kind} on-${row.track.kind}${clip.title ? " titled" : ""}${bare ? " bare" : ""}${offline ? " offline" : ""}${row.track.locked ? " locked" : ""}${clip.enabled ? "" : " disabled"}${selected ? " selected" : ""}${preparing === undefined ? "" : " preparing"}`}
       data-clip={clip.id}
       title={clip.label ?? clip.id}
-      style={{ "--s": clip.start, "--d": clip.duration, top: 0 }}
+      style={{
+        "--s": clip.start,
+        "--d": clip.duration,
+        top: 0,
+        ...(preparing !== undefined && {
+          "--prepared": `var(--prepared-${preparing})`,
+        }),
+      }}
     />
   );
 });
@@ -293,6 +305,7 @@ const ClipLabel = memo(function ClipLabel({
   offline,
   synced,
   offset,
+  preparing,
 }: {
   clip: Clip;
   row: Row;
@@ -308,6 +321,8 @@ const ClipLabel = memo(function ClipLabel({
   synced: boolean;
   /** Frames this clip has drifted from its linked picture or sound, as Resolve's badge shows. */
   offset: number | undefined;
+  /** As on its body: where its duration goes, it says how far its footage is prepared. */
+  preparing: number | undefined;
 }) {
   const end = clip.start + clip.duration;
   const name = clipName(clip);
@@ -388,14 +403,24 @@ const ClipLabel = memo(function ClipLabel({
       {offline && (
         <span className="tl-text-line tl-offline">Media offline</span>
       )}
-      {timed && (
-        <TimecodeText
-          className="tl-length"
-          data-unscaled
-          style={{ "--f": tag ? clip.start : end }}
-          timecode={formatTimecode(clip.duration, fps)}
-        />
-      )}
+      {timed &&
+        (preparing === undefined ? (
+          <TimecodeText
+            className="tl-length"
+            data-unscaled
+            style={{ "--f": tag ? clip.start : end }}
+            timecode={formatTimecode(clip.duration, fps)}
+          />
+        ) : (
+          <span
+            className="tl-length tl-preparing"
+            data-unscaled
+            style={{
+              "--f": tag ? clip.start : end,
+              "--made": `var(--prepared-percent-${preparing})`,
+            }}
+          />
+        ))}
     </div>
   );
 });
@@ -404,9 +429,12 @@ const ClipLabel = memo(function ClipLabel({
 const RunLabel = memo(function RunLabel({
   run,
   row,
+  preparing,
 }: {
   run: ClipRun;
   row: Row;
+  /** As on a clip's label: its footage is being prepared, and the run says how far. */
+  preparing: number | undefined;
 }) {
   return (
     <div
@@ -421,6 +449,12 @@ const RunLabel = memo(function RunLabel({
       >
         {clipName(run.first)}{" "}
         <span className="tl-count">{run.clips.length} clips</span>
+        {preparing !== undefined && (
+          <span
+            className="tl-count tl-preparing"
+            style={{ "--made": `var(--prepared-percent-${preparing})` }}
+          />
+        )}
       </span>
     </div>
   );
@@ -972,6 +1006,40 @@ export function Timeline({
     [shownTracks, rowSizes],
   );
   const tracks = useMemo(() => clipsByTrack(timeline.clips), [timeline.clips]);
+  // Which videos are being prepared changes rarely, so clips render again only then. How far
+  // each has come changes every second and goes to the grid's variables, which clips read.
+  const preparingPaths = usePreparation((state) =>
+    [...state.progress.keys()].join("\n"),
+  );
+  const preparingSlots = useMemo(
+    () =>
+      new Map(
+        preparingPaths
+          ? preparingPaths.split("\n").map((path, slot) => [path, slot])
+          : [],
+      ),
+    [preparingPaths],
+  );
+  const preparingSlot = (clip: Clip) => {
+    if (!preparingSlots.size) return undefined;
+    const path = clipVideoPath(source.composition, clip);
+    return path === null ? undefined : preparingSlots.get(path);
+  };
+  useEffect(() => {
+    const show = ({ progress }: { progress: ReadonlyMap<string, number> }) => {
+      for (const [path, made] of progress) {
+        const slot = preparingSlots.get(path);
+        if (slot === undefined) continue;
+        grid.current?.style.setProperty(`--prepared-${slot}`, String(made));
+        grid.current?.style.setProperty(
+          `--prepared-percent-${slot}`,
+          String(Math.floor(made * 100)),
+        );
+      }
+    };
+    show(usePreparation.getState());
+    return usePreparation.subscribe(show);
+  }, [preparingSlots]);
   const nameZooms = useMemo(
     () => clipNameZooms(timeline.clips),
     [timeline.clips],
@@ -1674,6 +1742,7 @@ export function Timeline({
                           selected={selection.ids.has(clip.id)}
                           offline={offline.has(clip.id)}
                           bare={!clipNamed(clip.duration, zoom)}
+                          preparing={preparingSlot(clip)}
                         />
                       ))}
                   </div>
@@ -1871,7 +1940,12 @@ export function Timeline({
                             !namedByPicture(run),
                         )
                         .map((run) => (
-                          <RunLabel key={run.first.id} run={run} row={row} />
+                          <RunLabel
+                            key={run.first.id}
+                            run={run}
+                            row={row}
+                            preparing={preparingSlot(run.first)}
+                          />
                         ))}
                     {mounted &&
                       clips
@@ -1911,7 +1985,9 @@ export function Timeline({
                                 timed={
                                   tag ||
                                   clip.duration * mounted.marksPpf >=
-                                    LENGTH_MIN_WIDTH
+                                    (preparingSlot(clip) === undefined
+                                      ? LENGTH_MIN_WIDTH
+                                      : PREPARING_MIN_WIDTH)
                                 }
                                 tag={tag}
                                 hideName={!named && !tag}
@@ -1919,6 +1995,7 @@ export function Timeline({
                                 offline={offlineClip}
                                 synced={!!picture}
                                 offset={offset}
+                                preparing={preparingSlot(clip)}
                               />
                             )
                           );
