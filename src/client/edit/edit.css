@@ -830,6 +830,10 @@ input.edit-now {
   width: 100%;
   height: 100%;
 }
+/* A 1 px playhead vanishes over saturated footage; a dark outline keeps it findable. */
+.edit-source > .edit-scrub:has(.edit-source-strip) .edit-scrub-head {
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.55);
+}
 .edit-source > .edit-scrub:has(.edit-source-strip) .edit-scrub-range {
   /* Everything outside the marks dims; a shadow, so nothing redraws as they move. */
   box-shadow: 0 0 0 100vw var(--source-unmarked);
