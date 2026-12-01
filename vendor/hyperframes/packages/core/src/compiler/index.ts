@@ -1,3 +1,4 @@
+// Modified by Cutroom to export mount resolution and composition assembly planning.
 // Timing resolver — shared pure resolver for word-anchored elastic timing (WS-C).
 // Consumed by both preview (sdk) and render (timingCompiler) paths.
 export {
@@ -76,7 +77,7 @@ export {
   type CompositionStyle,
   type InlineScriptRun,
 } from "./scriptRuns";
-export { isJavaScriptType } from "./compositionAssembly";
+export { isJavaScriptType, planCompositionAssembly } from "./compositionAssembly";
 
 // Static guard
 export {
@@ -124,3 +125,4 @@ export {
 
 export { ensureExternalScriptTag } from "./externalScripts";
 export { emitMountedModuleScripts } from "./importMaps";
+export { resolveCompositionSrc, resolvePreviewCompositionSrc } from "./resolveCompositionSrc";

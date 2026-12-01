@@ -77,6 +77,8 @@
   --on-human: #141003; /* text on --human, 12.0 */
   --agent: #8fd0ea; /* 11.0 on panel, 10.1 on float */
   --on-agent: #071318; /* text on --agent, 11.1 */
+  --agent-band: rgb(143 208 234 / 0.15); /* --agent, under agent work in the ruler */
+  --agent-band-shown: rgb(143 208 234 / 0.4); /* the band as Show lands on it */
   --agent-hatch: repeating-linear-gradient(
     135deg,
     var(--agent) 0 1.5px,
