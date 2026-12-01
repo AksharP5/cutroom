@@ -433,7 +433,6 @@ export interface TrackClips {
   ends: readonly number[];
 }
 
-/** Each track's clips in start order, as the timeline projection already sorts them. */
 /** Sound clips linked to a video clip, which draw in their picture's colours as one object. */
 export function pictureSound(clips: readonly Clip[]) {
   const links = new Set(
@@ -448,6 +447,7 @@ export function pictureSound(clips: readonly Clip[]) {
   );
 }
 
+/** Each track's clips in start order, as the timeline projection already sorts them. */
 export function clipsByTrack(clips: readonly Clip[]): Map<number, TrackClips> {
   const tracks = new Map<number, { clips: Clip[]; ends: number[] }>();
   for (const clip of clips) {

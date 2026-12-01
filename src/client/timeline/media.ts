@@ -57,6 +57,8 @@ interface Cache<T> {
  * Every read answers at once from memory: undefined means not there yet, or never. A first read
  * starts the fetch, and `onLoad` runs when something new can be drawn.
  */
+const STEREO = 2;
+
 export function createTimelineMedia(
   projectId: string,
   composition: string,
@@ -220,7 +222,16 @@ export function createTimelineMedia(
     return Float32Array.from(pairs, (peak) => waveformPeak(peak / 32768));
   });
 
-  const probes = cache((url) => fetchMediaProbe(url, closing.signal));
+  // A source whose probe fails or names no channels draws centred, as stereo does.
+  const probes = cache((url) =>
+    fetchMediaProbe(url, closing.signal)
+      .catch((error: unknown) => {
+        if (!closing.signal.aborted)
+          console.warn(`Timeline media failed to load: ${url}`, error);
+        return null;
+      })
+      .then((probe) => probe?.channels ?? STEREO),
+  );
 
   const firstPeaks = new Map<string, string>();
 
@@ -304,15 +315,15 @@ export function createTimelineMedia(
       wanted = list.flatMap(({ src, time }) => frameUrl(src, time) ?? []);
       pump();
     },
+    /** How many channels a source's sound has, once its probe has answered. */
+    channels(src: string) {
+      const url = route("probe", src);
+      return url === null ? STEREO : probes.get(url);
+    },
     /**
      * Minimum and maximum pairs of one chunk of a waveform level, bucket `chunk * PEAK_CHUNK`
      * onward. With `fetch` false it only answers from memory.
      */
-    /** How many channels a source's sound has, once its probe has loaded. */
-    channels(src: string) {
-      const url = route("probe", src);
-      return url === null ? undefined : probes.get(url)?.channels;
-    },
     peaks(src: string, level: number, chunk: number, fetch: boolean) {
       const url = peakUrl(src, level, chunk);
       if (url === null) return undefined;
