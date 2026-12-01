@@ -825,8 +825,14 @@ input.edit-now {
   touch-action: none;
   background: var(--surface-ground);
 }
-.edit-split:active::before {
-  background: var(--overlay-press);
+.edit-split[data-dragging] {
+  z-index: var(--z-workspace-divider);
+  background: var(--selection);
+  will-change: translate;
+}
+.edit-split:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: calc(-1 * var(--focus-ring-width));
 }
 .edit-timeline {
   min-height: 0;

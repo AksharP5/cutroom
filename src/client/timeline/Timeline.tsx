@@ -960,9 +960,15 @@ export function Timeline({
       heights: viewSettings.heights,
       // Clip moves reveal the bands when the pointer reaches an edge.
       dropZones: draggingMedia || trackDrag,
-      // Compact asks for small tracks, so only the default density grows into empty room.
+      // Compact and Tall are the owner's pick, so only the default density fits the room.
       ...(viewSettings.density === "normal" && room > 0
-        ? { fill: { height: room, audio: sizes.tall.audio } }
+        ? {
+            fill: {
+              height: room,
+              audio: sizes.tall.audio,
+              min: sizes.compact,
+            },
+          }
         : {}),
     }),
     [sizes, viewSettings, draggingMedia, trackDrag, room],

@@ -181,9 +181,10 @@ export interface RowSizes {
   heights?: Readonly<Record<string, number>>;
   /**
    * Room for the tracks. When they leave some of it empty, audio tracks at the default height
-   * share it, each up to `audio` tall, in whole pixels.
+   * share it, each up to `audio` tall, in whole pixels. When they need more, every track at the
+   * default height gives up the same few pixels, down to `min`, so they all show at once.
    */
-  fill?: { height: number; audio: number };
+  fill?: { height: number; audio: number; min: number };
 }
 export interface RowLayout {
   rows: Row[];
@@ -216,6 +217,17 @@ export function trackRows(
       all.reduce((total, track) => total + height(track) + sizes.seam, 0) -
       sizes.divider
     : 0;
+  // Short of room, tracks at the default height each give up the same few pixels.
+  const give = (track: Track) =>
+    !sizes.fill || sizes.heights?.[track.index]
+      ? 0
+      : height(track) - sizes.fill.min;
+  const given = (shrink: number) =>
+    all.reduce((total, track) => total + Math.min(shrink, give(track)), 0);
+  let shrink = 0;
+  while (given(shrink) < -spare && given(shrink + 1) > given(shrink)) shrink++;
+  const fitted = (track: Track) =>
+    height(track) - Math.min(shrink, give(track));
   const grow =
     sizes.fill && spare > 0 && growing.length
       ? Math.max(
@@ -234,7 +246,7 @@ export function trackRows(
       track,
       id: `V${video.length - index}`,
       top,
-      height: sizes.heights?.[track.index] ?? sizes.video,
+      height: fitted(track),
     });
     top += rows.at(-1)!.height + sizes.seam;
   }
@@ -245,7 +257,7 @@ export function trackRows(
       track,
       id: `A${index + 1}`,
       top,
-      height: sizes.heights?.[track.index] ?? sizes.audio + grow,
+      height: sizes.heights?.[track.index] ?? fitted(track) + grow,
     });
     top += rows.at(-1)!.height + sizes.seam;
   }
