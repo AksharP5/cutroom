@@ -29,42 +29,44 @@ Measure WCAG contrast for each new foreground and background pair, including int
 
 ## Colour
 
-Cutroom is dark only by design. All seven surface tokens are neutral.
+Cutroom is dark only by design. The picture is the one light in the room, so every surface is neutral and the darkest plane is the one the picture sits in.
 
-| Surface                                  | Use                                                                                      |
-| ---------------------------------------- | ---------------------------------------------------------------------------------------- |
-| `--surface-ground`                       | App ground, panel seams, and the stage around the picture.                               |
-| `--surface-lane`, `--surface-lane-video` | Audio and video lanes, respectively. The audio tone also backs the read-only curve well. |
-| `--surface-panel`                        | Panels, header, and status bar.                                                          |
-| `--surface-raised`                       | Fields, composer, and dialog.                                                            |
-| `--surface-float`                        | Menus, popovers, and toasts.                                                             |
-| `--surface-active`                       | Static backing for armed tools and active segments.                                      |
+| Surface            | Use                                                                                       |
+| ------------------ | ----------------------------------------------------------------------------------------- |
+| `--surface-ground` | The well: the stage around the picture, the ruler, the lanes, and Home.                   |
+| `--surface-panel`  | Panels, bars, the inspector, and track heads.                                             |
+| `--surface-raised` | Fields, the composer, and the header notice.                                              |
+| `--surface-float`  | Menus, popovers, tooltips, toasts, and dialogs.                                           |
+| `--surface-active` | Static backing for armed tools and active segments.                                       |
+| `--surface-hud`    | Anything drawn over the picture. It is never blurred, because the picture may be playing. |
 
-Use `--line-subtle` for hairlines within a panel, `--line` for field borders and dividers, `--line-strong` for major ruler ticks, and `--line-lane` between timeline lanes.
+Lines are white at an alpha, so one token reads the same on every surface. Use `--line-lane` between timeline lanes, `--line-subtle` for hairlines in and between panels, `--line-field` for a field's edge at rest, `--line` for separators and the ring on a float, and `--line-strong` for a hovered edge. Floats and dialogs also take a 1px `--edge-catch` along their top, from `--shadow-float` and `--shadow-modal`, because a black shadow cannot lift them off a near-black page.
 Set a readable foreground directly. Never fade a row to make its contents secondary. The timeline dims locked lane content and desaturates and dims disabled clips to show that they are inactive.
 
-The contrast ratios below are the measurements recorded in `tokens.css`. Hover and press are measured over the panel.
+The contrast ratios below are measured from `tokens.css` by [tests/token-contrast.test.ts](../tests/token-contrast.test.ts), which fails a text pair under 4.5:1 and a mark under 3:1. Hover and press are measured over the panel.
 
-| Foreground         | Use                                | Panel | Raised | Float | Hover | Press |
-| ------------------ | ---------------------------------- | ----: | -----: | ----: | ----: | ----: |
-| `--text-primary`   | Labels, body, and current values   |  16.0 |   15.0 |  14.6 |  13.4 |  12.1 |
-| `--text-secondary` | Supporting text and quiet controls |   7.9 |    7.4 |   7.2 |   6.6 |   5.9 |
-| `--text-tertiary`  | Hints and low-priority metadata    |  6.10 |   5.72 |  5.55 |  5.14 |  4.54 |
-| `--text-quiet`     | Quiet timecode groups only         |   3.5 |        |       |       |       |
+| Foreground         | Use                                | Well | Panel | Raised | Float | Hover | Press |
+| ------------------ | ---------------------------------- | ---: | ----: | -----: | ----: | ----: | ----: |
+| `--text-primary`   | Labels, body, and current values   | 17.4 |  16.0 |   15.0 |  14.2 |  13.4 |  11.9 |
+| `--text-secondary` | Supporting text and quiet controls |  8.6 |   7.9 |    7.4 |   7.0 |   6.6 |   5.9 |
+| `--text-tertiary`  | Hints and low-priority metadata    |  5.9 |   5.4 |    5.1 |   4.8 |       |       |
+| `--text-quiet`     | Quiet timecode groups only         |  3.8 |   3.5 |    3.3 |       |       |       |
+| `--glyph`          | Idle icons, major ticks, unchecked |  4.1 |   3.8 |    3.6 |   3.4 |   3.2 |       |
 
-Reserve `--glyph-faint` for non-text marks such as idle diamonds, hollow accepted pins, and the mark in an empty project’s poster.
+Tertiary text becomes secondary on a hovered, pressed, or active backing, so it is never measured there.
+Reserve `--glyph-faint` for decoration that carries no meaning, such as minor ticks, grips, and the mark in an empty project’s poster.
 
-| Signal        | Meaning and use                                                                                                                                                                           |
-| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--human`     | Yellow marks human input, including notes, In and Out, the message rule, and the caret. Use `--on-human` for ink on yellow.                                                               |
-| `--agent`     | Blue marks active or unaccepted agent work, including the presence square and the span over pending agent edits in the ruler (`--agent-band` fills it). Use `--on-agent` for ink on blue. |
-| `--playhead`  | Red for the playhead and the meter's clipping indication.                                                                                                                                 |
-| `--danger`    | Red for errors and destructive actions, including missing media.                                                                                                                          |
-| `--selection` | Paper for selection, brackets, and armed tools. Use `--on-selection` and `--on-selection-meta` for text and metadata on paper.                                                            |
-| `--accepted`  | Neutral tertiary tone. Accepted notes use hollow pins and struck text, and accepted edits lose their blue span.                                                                           |
+| Signal        | Meaning and use                                                                                                                                                                                                      |
+| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--human`     | Yellow marks human input, including notes, In and Out, the message rule, and the caret. Use `--on-human` for ink on yellow.                                                                                          |
+| `--agent`     | Blue marks active or unaccepted agent work, including the presence square and the span over pending agent edits in the ruler (`--agent-band` fills it). Use `--on-agent` for ink on blue. Nothing on a lane is blue. |
+| `--playhead`  | Red for the playhead and the meter's clipping indication.                                                                                                                                                            |
+| `--danger`    | Red for errors and destructive actions, including missing media.                                                                                                                                                     |
+| `--selection` | Paper for selection, brackets, and armed tools. Use `--on-selection` and `--on-selection-meta` for text and metadata on paper.                                                                                       |
+| `--accepted`  | Neutral tertiary tone. Accepted notes use hollow pins and struck text, and accepted edits lose their blue span.                                                                                                      |
 
-Clip-kind colour belongs to timeline media. Video, image, composition, audio, and voiceover use the `--clip-*` rail, head, and body families.
-The 2px rail identifies the kind, the tinted head carries the name and duration, and the body stays flat. Waveforms use the quieter `--wave-*` tones.
+Clip-kind colour belongs to timeline media. Picture, stills, and the sound recorded with them are ink, so the footage is the only colour in them. Additions carry a hue: music and effects green, voiceover rose, titles and compositions violet.
+The 2px `--clip-*` rail identifies the kind, the `--clip-*-head` strip carries the name, and the `--clip-*-body` stays flat. Waveforms use the quieter `--wave-*` tones. The agent's blue stays out of every lane, and the contrast test keeps it at least 20 (CIEDE2000) from every lane and marker colour.
 Keep clip colours out of action, selection, and status cues.
 
 Marker flags and names use grey, green, violet, rose, or sand. Keep those colours for markers, and reserve the human yellow, agent blue, and error or playhead reds for their own signals.
@@ -105,7 +107,7 @@ Use the 4px spacing unit and its `--space-*` scale. Match shared row heights so 
 | Inspector row and field               | `--size-inspector-row` 26px, `--size-field` 22px                      |
 | Tool row, transport, and status       | `--size-tool-row` 32px, `--size-transport` 40px, `--size-status` 24px |
 
-Use `--radius-clip` 2px for clips, `--radius-control` 4px for controls and fields, `--radius-float` 6px for floating UI, and `--radius-modal` 8px for dialogs.
+Radii are about a quarter of the height: `--radius-clip` 2px for clips and thumbnails, `--radius-control` 6px for controls and fields, `--radius-chip` 8px for readouts over the picture, `--radius-float` 10px for floating UI, and `--radius-modal` 14px for dialogs. A part inside a control uses `--radius-inner` 4px so the corners stay concentric. The picture is square.
 Hairlines, selection outlines, and the playhead stem use 1px. Bracket ends, clip rails, agent and tab underlines, and the human message rule use 2px.
 Drawing on the picture uses `--stroke-pencil` 3px on `--stroke-pencil-casing` 7px so the mark reads over footage.
 
@@ -125,7 +127,7 @@ cuts. Each cut leaves a notch in the rail, and each clip can still be selected a
 
 ## Motion
 
-Motion confirms an action or shows a completed edit. Animate transform and opacity only. Use shorter exits than entrances.
+Motion confirms an action or shows a completed edit. Animate transform and opacity only. Use shorter exits than entrances. `--ease-exit` is the ease-out curve, so an exit starts moving at once.
 Selection, tool arming, and keyboard feedback are instant. A keyboard edit can still show what moved after it lands.
 Avoid spinners, pulses, shimmer, and skeleton sweeps. Agent presence uses a static mark and elapsed clock. A working review pin can use `--agent-hatch` in a small layer with no text on the hatch.
 
@@ -133,15 +135,15 @@ Avoid spinners, pulses, shimmer, and skeleton sweeps. Agent presence uses a stat
 | ----------------------------- | ----------------------------------------------------------------------------------------- | --------------------------------------------------------- |
 | Selection and arming          | `--duration-instant` 0ms                                                                  | None                                                      |
 | Hover and press               | `--duration-hover` 120ms, `--duration-press` 90ms                                         | `--ease-fade` for hover, `--ease-out` for press           |
-| Panel and menu entry and exit | `--duration-panel-in` 200ms, `--duration-panel-out` 120ms                                 | `--ease-out` in, `--ease-exit` out                        |
+| Panel and menu entry and exit | `--duration-panel-in` 140ms, `--duration-panel-out` 100ms                                 | `--ease-out` in, `--ease-exit` out                        |
 | Tab indicator                 | `--duration-indicator` 220ms                                                              | `--ease-out`                                              |
 | Edit landing and ripple       | `--duration-edit` 220ms                                                                   | `--ease-in-out` for things already on screen              |
 | Zoom and paging               | `--duration-zoom` 200ms, `--duration-page` 180ms                                          | `--ease-out`. Wheel and pinch zoom follow input directly. |
 | Short fades and note overlays | `--duration-fade` 160ms, `--duration-note-fade` 200ms                                     | `--ease-fade` for generic opacity changes                 |
-| Toast entry, exit, and hold   | `--duration-toast-in` 220ms, `--duration-toast-out` 140ms, `--duration-toast-hold` 4000ms | `--ease-out` in, `--ease-exit` out                        |
-| Dialog entry                  | `--duration-modal-in` 240ms                                                               | `--ease-out`                                              |
+| Toast entry, exit, and hold   | `--duration-toast-in` 180ms, `--duration-toast-out` 120ms, `--duration-toast-hold` 4000ms | `--ease-out` in, `--ease-exit` out                        |
+| Dialog entry                  | `--duration-modal-in` 200ms                                                               | `--ease-out`                                              |
 
-Under `prefers-reduced-motion`, the tokens remove entry offsets and scale changes, zero the edit, indicator, zoom, page, and strike durations, and shorten panel, toast, and dialog entrances to 100ms.
+Under `prefers-reduced-motion`, the tokens remove entry offsets and scale changes, zero the edit, indicator, zoom, page, and strike durations, and shorten panel, toast, and dialog entrances to 80ms.
 Follow that policy for new controls. Remove translation and scaling and keep any remaining fade short.
 
 ## Components

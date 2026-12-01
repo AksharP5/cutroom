@@ -2841,7 +2841,7 @@ option {
   overflow: auto;
   border: 0;
   border-radius: var(--radius-modal);
-  background: var(--surface-raised);
+  background: var(--surface-float);
   box-shadow: var(--shadow-modal);
   color: var(--text-primary);
   transition:
