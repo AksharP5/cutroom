@@ -494,11 +494,12 @@ test("Changes stays bounded and fields, sections, selection and the drawer behav
   expect(title).not.toMatch(/T\d{2}:\d{2}:\d{2}\.\d{3}Z/);
   expect(title).toMatch(/\d{1,2}:\d{2}/);
   await expect(pending.locator(".inspector-number")).toHaveText("1%");
-  const fieldBounds = await inspector
-    .getByRole("textbox", { name: "Duration", exact: true })
+  // Pending agent work leads the inspector, and the bounded list fits in view.
+  const changesBounds = await inspector
+    .locator(".inspector-history")
     .boundingBox();
   const panelBounds = await inspector.boundingBox();
-  expect(fieldBounds!.y + fieldBounds!.height).toBeLessThan(
+  expect(changesBounds!.y + changesBounds!.height).toBeLessThan(
     panelBounds!.y + panelBounds!.height,
   );
   await page.screenshot({ path: info.outputPath("bounded-1440.png") });

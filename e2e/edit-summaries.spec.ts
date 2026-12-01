@@ -94,3 +94,74 @@ test("Review and chat keep factual outcomes beside literal agent labels and coun
     await client.close();
   }
 });
+
+test("an agent's change row leads the inspector under its own label and keeps the agent's name once accepted", async ({
+  page,
+  request,
+  baseURL,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Agent change rows", duration: 4 },
+      })
+    ).json(),
+  );
+  await writeFile(
+    join(project.path, "index.html"),
+    '<main data-composition-id="main" data-fps="30" data-duration="4"><div id="card" class="clip" data-label="Card" data-start="0" data-duration="2">Title</div><div id="end" class="clip" data-label="End" data-start="2" data-duration="2">End</div></main>',
+  );
+  const base = `/api/cutroom/projects/${project.id}`;
+  const client = new Client({ name: "Checkpoint", version: "1" });
+  await client.connect(
+    new StreamableHTTPClientTransport(new URL("/mcp", baseURL), {
+      requestInit: { headers: { origin: baseURL! } },
+    }),
+  );
+  try {
+    const { revision } = TimelineViewSchema.parse(
+      await (await request.get(`${base}/timeline`)).json(),
+    );
+    const result = await client.callTool({
+      name: "timeline_edit",
+      arguments: {
+        projectId: project.id,
+        expectedRevision: revision,
+        label: "Tighten the open",
+        commands: [
+          { type: "trim", clipId: "card", edge: "end", to: 45 },
+          { type: "trim", clipId: "end", edge: "end", to: 105 },
+        ],
+      },
+    });
+    expect(result.isError).not.toBe(true);
+  } finally {
+    await client.close();
+  }
+  await page.goto(`/#project/${project.id}`);
+  await page.locator('[data-clip="card"]').click();
+  const inspector = page.getByRole("complementary", { name: "Inspector" });
+  const changes = inspector.locator(".inspector-history");
+  const row = changes.getByRole("listitem").first();
+  await expect(row.locator(".inspector-change-text")).toHaveText(
+    "Tighten the open",
+  );
+  await expect(row.locator(".inspector-change-detail")).toHaveText(
+    /^Checkpoint: Shortened Card/,
+  );
+  // Pending agent work is the first section, ahead of the clip's fields.
+  await expect(
+    inspector.locator(".inspector-content > .inspector-section").first(),
+  ).toHaveClass(/inspector-history/);
+  await row.getByRole("button", { name: "Accept", exact: true }).click();
+  await expect(row).not.toHaveAttribute("data-pending");
+  await expect(row.getByRole("button", { name: "Accept" })).toHaveCount(0);
+  await expect(row.locator(".inspector-change-detail")).toHaveText(
+    /^Checkpoint: Shortened Card/,
+  );
+  // Reviewed history goes back to the end once the pointer leaves the inspector.
+  await page.mouse.move(10, 10);
+  await expect(
+    inspector.locator(".inspector-content > .inspector-section").last(),
+  ).toHaveClass(/inspector-history/);
+});

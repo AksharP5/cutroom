@@ -296,6 +296,24 @@
   font-weight: var(--weight-medium);
   color: var(--text-primary);
 }
+/* An agent row is two lines: the agent's words, then its name and what it touched. */
+.clip-inspector .inspector-changes li[data-by="agent"] .inspector-change {
+  flex-wrap: wrap;
+  row-gap: 0;
+  padding-block: var(--space-1);
+}
+.inspector-change-detail {
+  flex-basis: 100%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-tertiary);
+  font-size: var(--type-xs);
+}
+.inspector-change-detail strong {
+  font-weight: inherit;
+}
 :is(.inspector-change, .inspector-markers button) time {
   flex: none;
   color: var(--text-tertiary);

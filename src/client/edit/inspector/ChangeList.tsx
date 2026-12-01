@@ -123,27 +123,35 @@ export function ChangeList({
           ]
             .filter(Boolean)
             .join("\n");
+          const summary = (
+            <>
+              <strong>{verb}</strong>{" "}
+              {rest
+                .join(" ")
+                .split(/(\d{2}:\d{2}:\d{2}:\d{2}|\d+(?:\.\d+)?%?)/g)
+                .map((part, index) =>
+                  index % 2 ? (
+                    <span className="inspector-number" key={index}>
+                      {part}
+                    </span>
+                  ) : (
+                    part
+                  ),
+                )}
+            </>
+          );
+          const said = edit.by === "agent" ? edit.agentLabel : null;
+          // Agent work is titled by what the agent said it was doing. Its second line keeps the
+          // agent's name and what it touched, so an accepted row still says whose it was.
           const text = (
             <>
               <span className="inspector-change-text">
-                <strong>{verb}</strong>{" "}
-                {rest
-                  .join(" ")
-                  .split(/(\d{2}:\d{2}:\d{2}:\d{2}|\d+(?:\.\d+)?%?)/g)
-                  .map((part, index) =>
-                    index % 2 ? (
-                      <span className="inspector-number" key={index}>
-                        {part}
-                      </span>
-                    ) : (
-                      part
-                    ),
-                  )}
+                {said ? <strong>{said}</strong> : summary}
               </span>
-              {edit.more && (
+              {!said && edit.more && (
                 <span className="inspector-change-more">{edit.more}</span>
               )}
-              {clip && times && (
+              {edit.by === "human" && clip && times && (
                 <time>
                   <TimecodeText
                     timecode={formatTimecode(
@@ -152,6 +160,18 @@ export function ChangeList({
                     )}
                   />
                 </time>
+              )}
+              {edit.by === "agent" && (
+                <span className="inspector-change-detail">
+                  {edit.agentName ?? "Agent"}
+                  {said && (
+                    <>
+                      {": "}
+                      {summary}
+                      {edit.more && ` ${edit.more}`}
+                    </>
+                  )}
+                </span>
               )}
             </>
           );
