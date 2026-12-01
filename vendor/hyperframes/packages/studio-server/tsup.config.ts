@@ -1,3 +1,4 @@
+// Modified by Cutroom to build the history-host entry.
 import { defineConfig } from "tsup";
 
 export default defineConfig({
@@ -18,6 +19,7 @@ export default defineConfig({
     "helpers/encoderOptions": "src/helpers/encoderOptions.ts",
     "helpers/mediaRange": "src/helpers/mediaRange.ts",
     "history/index": "src/history/index.ts",
+    "history-host": "src/historyHost.ts",
   },
   format: ["esm"],
   outDir: "dist",
