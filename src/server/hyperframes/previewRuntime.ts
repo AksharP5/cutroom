@@ -27,7 +27,7 @@ export function previewRuntimeScript() {
       "Cutroom's live audio adapters no longer match HyperFrames 0.9.26. Review the runtime adapter before upgrading.",
     );
   const mountDefaults =
-    "let o={...e.declaredVariableDefaults??(We(t)?ma(t):{}),...IS(e.host)};";
+    "let o={...e.declaredVariableDefaults??(We(t)?ma(t):{}),...DS(e.host)};";
   const fetchedTemplate =
     '(s?A.querySelector(`template#${CSS.escape(s)}-template`):null)??A.querySelector("template")';
   if (
@@ -42,8 +42,8 @@ export function previewRuntimeScript() {
     // flush style across the composition, even when the element is far from the playhead.
     // Take one animation snapshot for both adapters, then look up effects by their target.
     [
-      'dt=(u=!1)=>{let p=0;for(let h of e.deterministicAdapters){let b=u?h.getAnimationCycleEndSeconds:h.getInferredDurationSeconds;if(typeof b!="function")continue;let v=null;try{v=b()}',
-      'dt=(u=!1)=>{let p=0,animations=a3();for(let h of e.deterministicAdapters){let b=u?h.getAnimationCycleEndSeconds:h.getInferredDurationSeconds;if(typeof b!="function")continue;let v=null;try{v=b(animations)}',
+      'ft=(u=!1)=>{let p=0;for(let h of e.deterministicAdapters){let b=u?h.getAnimationCycleEndSeconds:h.getInferredDurationSeconds;if(typeof b!="function")continue;let v=null;try{v=b()}',
+      'ft=(u=!1)=>{let p=0,animations=a3();for(let h of e.deterministicAdapters){let b=u?h.getAnimationCycleEndSeconds:h.getInferredDurationSeconds;if(typeof b!="function")continue;let v=null;try{v=b(animations)}',
     ],
     [
       "getInferredDurationSeconds:()=>{let m=0;for(let g of t){if(!g.el.isConnected)continue;let x=i(g.el);for(let y of n(g.el)){let E=l(y,x);E.endSeconds!=null&&(m=Math.max(m,E.endSeconds))}}return m>0?m:null}",
@@ -188,8 +188,8 @@ export function previewRuntimeScript() {
   // Gate the takes after their effects and fades so the outgoing take's effect tails fade too.
   const auditionChanges = [
     [
-      "var Kh=e=>Br(e)||ve(e)&&kl(e)&&Dy(",
-      'var Kh=e=>Br(e)||ve(e)&&kl(e)&&(e.hasAttribute("data-cutroom-version-owner")||Dy(',
+      "var Kh=e=>Br(e)||ve(e)&&kl(e)&&Iy(",
+      'var Kh=e=>Br(e)||ve(e)&&kl(e)&&(e.hasAttribute("data-cutroom-version-owner")||Iy(',
     ],
     [
       "masterChain:lx(e.ownerDocument)}),pR=",
@@ -224,7 +224,7 @@ export function previewRuntimeScript() {
     .replace(fetchedTemplate, 'A.querySelector("template")')
     .replace(
       mountDefaults,
-      "let o={...e.declaredVariableDefaults,...(We(t)?ma(t):{}),...IS(e.host)};",
+      "let o={...e.declaredVariableDefaults,...(We(t)?ma(t):{}),...DS(e.host)};",
     )
     // A static group fader has no previous automation targets. Refresh its authored gain too.
     .replace(before, "a&&O.length===0&&QW(a,C)");
