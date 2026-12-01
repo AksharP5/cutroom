@@ -340,6 +340,72 @@ test("forward playback holds its frame through a clock correction and wraps at t
   }
 });
 
+test("K settles where the playing picture is, not on a clock message the gap left behind", () => {
+  const globals = globalThis as Record<string, unknown>;
+  const saved = [globals.requestAnimationFrame, globals.cancelAnimationFrame];
+  let next: FrameRequestCallback | undefined;
+  globals.requestAnimationFrame = (callback: FrameRequestCallback) => {
+    next = callback;
+    return 1;
+  };
+  globals.cancelAnimationFrame = () => {};
+  // Like the preview: a timestamp reads the clock on from its last message at 1x while playing;
+  // otherwise, as once paused, it is that message.
+  let message = { time: 0, at: 0 };
+  let playing = false;
+  const transport = createTransport({ holdForwardOnClockCorrection: true });
+  try {
+    transport.setTimeline({
+      fps: { num: 60, den: 1 },
+      duration: 600,
+      range: { in: null, out: null },
+    });
+    transport.attach({
+      play: () => {
+        playing = true;
+      },
+      pause: () => {
+        playing = false;
+      },
+      seek: (at) => {
+        message = { time: at, at: performance.now() };
+      },
+      time: (at) =>
+        at === undefined || !playing
+          ? message.time
+          : message.time + (at - message.at) / 1000,
+      clock: () => null,
+      playing: () => playing,
+      setMuted() {},
+    });
+    for (const event of [{ type: "toggle" }, { type: "stop" }] as const) {
+      transport.seek(0);
+      transport.dispatch({ type: "toggle" });
+      // The last message arrived 300 ms ago at frame 100: the picture has played on 18 frames.
+      message = { time: 100 / 60, at: performance.now() - 300 };
+      next?.(performance.now());
+      const shown = transport.use.getState().frame;
+      expect(shown).toBeGreaterThanOrEqual(118);
+      transport.dispatch(event);
+      expect(transport.use.getState()).toMatchObject({
+        state: { kind: "stopped" },
+      });
+      expect(transport.use.getState().frame).toBeGreaterThanOrEqual(shown);
+      expect(transport.use.getState().frame).toBeLessThan(shown + 3);
+    }
+    // A clock that reads behind the frame on screen never pulls the playhead back.
+    transport.seek(0);
+    transport.dispatch({ type: "toggle" });
+    message = { time: 200 / 60, at: performance.now() };
+    next?.(performance.now());
+    message = { time: 150 / 60, at: performance.now() };
+    transport.dispatch({ type: "stop" });
+    expect(transport.use.getState().frame).toBe(200);
+  } finally {
+    [globals.requestAnimationFrame, globals.cancelAnimationFrame] = saved;
+  }
+});
+
 test("/ plays from the pre-roll to the post-roll once and returns the playhead; K stops it there", () => {
   const globals = globalThis as Record<string, unknown>;
   const saved = [globals.requestAnimationFrame, globals.cancelAnimationFrame];

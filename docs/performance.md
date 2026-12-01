@@ -701,6 +701,33 @@ bun run build
 CUTROOM_E2E_DIR=$(mktemp -d) bunx playwright test e2e/scale-performance.spec.ts -g '1,000 clips at 60 fps' --reporter=list --retries=0
 ```
 
+## Agent edits during playback
+
+An agent's ripple during playback reloads the preview behind the playing one. At 1,000 clips the replacement spends about 250 ms parsing its 2,000 media elements and another 330 ms starting the runtime, in one task on the renderer the playing preview shares, so the playing preview could not post its clock. The playhead and GPU picture held their frame until it did. They now play on from the last clock message for up to a second; the clock lands where 1x predicts afterwards (about 20 frames after a 340 ms gap).
+
+Longest gap between timecode changes in the five seconds after the agent's reply, read on every animation frame in headless Chromium with the GPU, eight ripples per row:
+
+| Clips | Before (ms) | After (ms) | Playback without an edit (ms) |
+| ----- | ----------- | ---------- | ----------------------------- |
+| 100   | 60 to 101   | 42 to 80   | 47 to 73                      |
+| 1,000 | 218 to 268  | 65 to 133  | 100 to 117                    |
+
+Under heavier load the same freeze was 340 to 560 ms before. No sample showed a picture of the clip the agent removed.
+
+Without a GPU the replacement also competes with the playing preview and the editor for the CPU, which can freeze any one edit for several hundred milliseconds whatever the clock does. Three ripples per run, two runs each, longest gap per ripple:
+
+| Chromium           | Main (ms)  | Branch (ms)                     |
+| ------------------ | ---------- | ------------------------------- |
+| GPU                | 217 to 694 | 59 to 119                       |
+| Four cores, no GPU | 582 to 946 | 224 to 941, best of three ≤ 290 |
+| CI, no GPU         |            | 283 to 397                      |
+
+`e2e/scale-performance.spec.ts` ripples three clips four seconds ahead of the playhead at 1,000 clips. It requires the shortest of the three freezes under 450 ms, which main never met without a GPU, and none over 1.5 s.
+
+Stop during such a gap used to settle on the last clock message, 18 to 23 frames behind the picture when K came 300 ms into a gap. It now reads the clock at the press and settles on the frame on screen or the one after.
+
+The replacement and the playing preview share one renderer process, because Chromium groups sandboxed frames of one site together. With `--enable-features=IsolateSandboxedIframes:grouping/per-document`, the replacement gets its own process and even main's clock freezes only 84 to 185 ms on the GPU and 205 to 348 ms on four cores without one. That switch reaches the desktop app and the test browser but not Cutroom in another browser; it is not applied yet.
+
 ## New titles at 1,000 clips
 
 Alt+Shift+T used to reload the preview, because the runtime found a title's fade only when a document loaded. At 1,000 clips that reload took two to three seconds after the server's 0.7-second timing snapshot. The title now goes into the open document, and the runtime finds its fade the way it does after a scene swap.

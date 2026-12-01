@@ -10,6 +10,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bundleToSingleHtml } from "@hyperframes/core/compiler";
+import { timeAtSourceTime } from "@hyperframes/core/speed-ramp";
 import { collectRenderMedia } from "@hyperframes/producer";
 import { PREVIEW_BUNDLE_OPTIONS } from "@hyperframes/studio-server";
 import { parseHTML } from "linkedom";
@@ -45,7 +46,7 @@ import {
   prepareLocalRun,
   sliceLocalRun,
 } from "../src/server/hyperframes/rampSource";
-import { prepareStretch } from "../src/server/hyperframes/rampAudio";
+import { prepareStretch, wavHeader } from "../src/server/hyperframes/rampAudio";
 import { createRenderWorkers } from "../src/server/hyperframes/jobs";
 import { browserExecutable } from "../src/server/hyperframes/render";
 import { countingIds } from "./clip-ids";
@@ -834,6 +835,75 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
     }
   },
   240_000,
+);
+
+/** Two seconds of silence with a 5 ms burst every half second of source, from 0.25 s. */
+async function clicksWav(path: string) {
+  const count = 2 * 48_000;
+  const wav = Buffer.concat([wavHeader(count), Buffer.alloc(count * 4)]);
+  for (let click = 0.25; click < 2; click += 0.5)
+    for (let n = 0; n < 240; n++) {
+      const value = Math.round(
+        20_000 * Math.sin((2 * Math.PI * 2_000 * n) / 48_000),
+      );
+      const at = 44 + (Math.round(click * 48_000) + n) * 4;
+      wav.writeInt16LE(value, at);
+      wav.writeInt16LE(value, at + 2);
+    }
+  await writeFile(path, wav);
+}
+
+test.skipIf(!Bun.which("ffmpeg"))(
+  "an eased ramp's sound stays on its picture: each click plays within a frame of when the picture shows it",
+  async () => {
+    const dir = await mkdtemp(join(tmpdir(), "ramp-runs-eased-"));
+    const media = createMediaService();
+    try {
+      await clicksWav(join(dir, "clicks.wav"));
+      // 300% easing out to 50%: the eased curve takes less source than a straight one would.
+      const lane = {
+        target: "rate",
+        points: [
+          { t: 0, v: 3, ease: "out" as const },
+          { t: 1, v: 0.5 },
+        ],
+      };
+      const html = composition(
+        `<audio id="snd" src="clicks.wav" data-start="0" data-duration="3" data-track-index="0" data-automation='${JSON.stringify({ version: 1, lanes: [lane] })}'></audio>`,
+        60,
+      );
+      const { run, frames } = runsOf(html).get("snd")!;
+      expect(run.points).toEqual(lane.points);
+      // The service hands the run to its worker, as the viewer and export ask for it.
+      const asked = await media.rampRun(
+        project(dir),
+        "clicks.wav",
+        run,
+        frames,
+      );
+      expect(asked.available || (await asked.pending)).toBe(true);
+      const wav = await readFile(
+        await media.rampRunFile(project(dir), asked.key),
+      );
+      const heard: number[] = [];
+      for (let i = 1, quiet = Infinity; i < frames; i++, quiet++)
+        if (Math.abs(wav.readInt16LE(44 + i * 4)) > 4_000) {
+          if (quiet > 2_400) heard.push(i / 48_000);
+          quiet = 0;
+        }
+      // Where the picture shows each click's source time.
+      const shown = [0.25, 0.75, 1.25, 1.75].map((source) =>
+        timeAtSourceTime(lane, source),
+      );
+      expect(heard.length).toBe(shown.length);
+      for (const [index, time] of shown.entries())
+        expect(Math.abs(heard[index]! - time)).toBeLessThan(1 / 60);
+    } finally {
+      await media.dispose();
+      await rm(dir, { recursive: true, force: true });
+    }
+  },
+  60_000,
 );
 
 test.skipIf(!Bun.which("ffmpeg"))(
