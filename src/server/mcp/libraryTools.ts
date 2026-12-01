@@ -38,7 +38,7 @@ export function registerLibraryTools(
     "library_add",
     {
       description:
-        "Add a HyperFrames library item to a timeline as a scene clip, as one undo step: copies its files into the project (compositions/ and its assets; unchanged files already there are reused, an edited copy of its scene is kept and the new one goes in as name-2.html), records its license and source in cutroom.json, places the clip and sets its variables. Returns the clip id and the files added. Prefer this to copying registry HTML with source_write, so the license record and the undo step stay right.",
+        "Add a HyperFrames library item to a timeline as a scene clip, as one undo step: copies its files into the project (compositions/ and its assets; unchanged files already there are reused, an edited copy of its scene is kept and the new one goes in as name-2.html), records its license and source in cutroom.json, places the clip and sets its variables. By default (mode top) the clip goes over the picture, on the first free video track above `track` or a new one at the top, so a lower third or title never cuts the footage under it; pass insert or overwrite to put it on `track` itself. Returns the clip id and the files added. Prefer this to copying registry HTML with source_write, so the license record and the undo step stay right.",
       inputSchema: { projectId, ...LibraryAddSchema.shape },
       annotations: {
         readOnlyHint: false,
