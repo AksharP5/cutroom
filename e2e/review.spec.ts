@@ -348,7 +348,7 @@ test("typing a note after a stroke never drives the editor, and another note kee
   await untouched("look in to play");
 });
 
-test("owner queue order and withdrawal survive reload, and Accept clears the changed clip underline", async ({
+test("owner queue order and withdrawal survive reload, and Accept clears the agent span", async ({
   page,
   request,
 }) => {
@@ -404,7 +404,7 @@ test("owner queue order and withdrawal survive reload, and Accept clears the cha
     page
       .locator(".review-row")
       .filter({ has: page.locator(".review-row-body", { hasText: body }) });
-  await expect(page.locator('[data-agent-change="headline"]')).toBeVisible();
+  await expect(page.locator('[data-agent-span~="headline"]')).toBeVisible();
   await row("First note")
     .getByRole("button", { name: "Move note down" })
     .click();
@@ -426,5 +426,5 @@ test("owner queue order and withdrawal survive reload, and Accept clears the cha
   await row("First note")
     .getByRole("button", { name: "Accept", exact: true })
     .click();
-  await expect(page.locator("[data-agent-change]")).toHaveCount(0);
+  await expect(page.locator("[data-agent-span]")).toHaveCount(0);
 });

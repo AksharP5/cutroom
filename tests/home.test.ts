@@ -48,16 +48,16 @@ test("aspect is a small ratio when one exists and a decimal otherwise", () => {
   expect(aspectLabel(858, 2048)).toBe("1:2.39");
 });
 
-test("the poster is the frame a second in, or the middle of a shorter project", () => {
+test("the poster is the frame a third of the way in, past a cold open", () => {
   const project = { id: "a b", updatedAt: "2026-06-20T12:00:00.000Z" };
   const long = new URL(posterUrl(project, { duration: 90 }), "http://x");
   expect(long.pathname).toBe("/api/projects/a%20b/thumbnail/index.html");
-  expect(long.searchParams.get("t")).toBe("1.00");
+  expect(long.searchParams.get("t")).toBe("30.00");
   expect(
     new URL(posterUrl(project, { duration: 1 }), "http://x").searchParams.get(
       "t",
     ),
-  ).toBe("0.50");
+  ).toBe("0.33");
   // An edit changes the address, so an open home asks for the new frame.
   expect(posterUrl(project, { duration: 90 })).not.toBe(
     posterUrl(

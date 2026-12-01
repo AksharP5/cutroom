@@ -43,8 +43,8 @@ export function aspectLabel(width: number, height: number): string {
 }
 
 /**
- * The frame one second in, or halfway through a shorter project, from the server's cached frame
- * capture. `edited` only makes the browser ask again after an edit; the server keys its cache on
+ * The frame a third of the way in, past a cold open's black or title, from the server's cached
+ * frame capture. `edited` only makes the browser ask again after an edit; the server keys its cache on
  * the project's content.
  */
 export function posterUrl(
@@ -52,7 +52,7 @@ export function posterUrl(
   { duration }: Pick<ProjectSummary, "duration">,
 ): string {
   const params = new URLSearchParams({
-    t: Math.min(1, duration / 2).toFixed(2),
+    t: (duration / 3).toFixed(2),
     format: "jpeg",
     output: "source",
     edited: project.updatedAt,

@@ -835,7 +835,7 @@ test(
         });
         expect(edited.isError, JSON.stringify(edited.content)).not.toBe(true);
         await expect(
-          page.locator(`[data-agent-change="${title}"]`).first(),
+          page.locator(`[data-agent-span~="${title}"]`).first(),
         ).toBeAttached();
         await page.waitForTimeout(300);
         // Listen before pressing: an evaluate still in flight can miss the key.
@@ -889,7 +889,7 @@ test(
         ).toBeLessThan(answered);
         await expect.poll(picture).toBe(shots[shot]!.source + offset);
         await expect(
-          page.locator(`[data-agent-change="${title}"]`).first(),
+          page.locator(`[data-agent-span~="${title}"]`).first(),
         ).toBeAttached();
       }
       console.log(JSON.stringify({ undoAfterAgentCommitMs: undoMs }));

@@ -1,3 +1,5 @@
+// Modified by Cutroom to canonicalize mount sources, refuse circular mounts, and give hosts
+// introduced by inlining their own runtime composition ids.
 import { SVG_REFERENCE_ALIASES_ATTR, readSvgReferenceAliases } from "./svgSelectorAliases";
 import { readExternalScriptAttributes, type ExternalScriptAttributes } from "./externalScripts";
 import { parseImportMap, type ImportMap } from "./importMaps";
@@ -214,6 +216,8 @@ export interface InlineSubCompositionsOptions {
    * Return `null` when the file cannot be found.
    */
   resolveHtml: (srcPath: string) => string | null;
+  /** Canonicalize a mount's source before resolving its HTML and rebasing its assets. */
+  resolveSourcePath?: (srcPath: string, parentPath?: string) => string | null;
 
   /**
    * Parse an HTML string into a Document. The returned object must expose
@@ -387,6 +391,7 @@ export function inlineSubCompositions(
 ): InlineSubCompositionsResult {
   const {
     resolveHtml,
+    resolveSourcePath,
     parseHtml,
     hostIdentityMap,
     rewriteInlineStyles = false,
@@ -401,6 +406,7 @@ export function inlineSubCompositions(
     tagScenes = false,
     readProjectScript,
   } = options;
+  const lateInstances = new Map<string, number>();
 
   const rootStyles = [...document.querySelectorAll("style")];
   const styles: CompositionStyle[] = [];
@@ -440,8 +446,16 @@ export function inlineSubCompositions(
   }));
   for (let queueIndex = 0; queueIndex < queue.length; queueIndex += 1) {
     const { element: hostEl, ancestry, scene: parentScene } = queue[queueIndex]!;
-    const src = hostEl.getAttribute("data-composition-src");
-    if (!src) continue;
+    const authoredSrc = hostEl.getAttribute("data-composition-src");
+    if (!authoredSrc) continue;
+    const src = resolveSourcePath ? resolveSourcePath(authoredSrc, ancestry.at(-1)) : authoredSrc;
+    if (src === null || ancestry.includes(src)) {
+      onMissingComposition?.(
+        authoredSrc,
+        src === null ? undefined : "circular composition reference",
+      );
+      continue;
+    }
 
     const compHtml = resolveHtml(src);
     // Shared with lint + render pre-flight (@hyperframes/parsers'
@@ -477,8 +491,31 @@ export function inlineSubCompositions(
       compId = identity.authoredCompositionId || null;
       runtimeCompId = identity.runtimeCompositionId || compId || "";
     } else {
-      compId = hostEl.getAttribute("data-composition-id") || null;
+      compId =
+        (
+          hostEl.getAttribute("data-hf-original-composition-id") ||
+          hostEl.getAttribute("data-composition-id") ||
+          ""
+        ).trim() || null;
       runtimeCompId = compId || "";
+      if (compId && hostIdentityMap) {
+        // The bundler's initial map predates hosts introduced by inlining a parent.
+        let index = lateInstances.get(compId) ?? 0;
+        do {
+          runtimeCompId = `${compId}__hf${++index}`;
+        } while (
+          [...document.querySelectorAll("[data-composition-id]")].some(
+            (el) => el !== hostEl && el.getAttribute("data-composition-id") === runtimeCompId,
+          )
+        );
+        lateInstances.set(compId, index);
+        hostEl.setAttribute("data-hf-original-composition-id", compId);
+        hostEl.setAttribute("data-composition-id", runtimeCompId);
+        hostIdentityMap.set(hostEl, {
+          authoredCompositionId: compId,
+          runtimeCompositionId: runtimeCompId,
+        });
+      }
     }
 
     const { contentHtml, hasTemplate } = resolveSubCompositionContent(compHtml, compDoc);

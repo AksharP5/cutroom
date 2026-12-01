@@ -22,6 +22,7 @@ import {
   frameAt,
   frameStep,
   majorTicks,
+  agentSpans,
   mountedRange,
   pageTarget,
   peakLevel,
@@ -838,4 +839,22 @@ test("/ plays around the selected clips, gap or cut, and the playhead when nothi
     }),
   ).toEqual({ from: 90, to: 120 });
   expect(selectedSpan(state, emptySelection)).toBeNull();
+});
+
+test("agent spans follow runs of changed clips and skip untouched footage", () => {
+  const clips = [
+    clip("a", 0, 0, 30),
+    clip("b", 0, 30, 30),
+    clip("c", 0, 60, 30),
+    clip("d", 0, 90, 30),
+    clip("e", 0, 120, 30),
+    // Sound changed under the untouched picture at d joins the run that meets it.
+    clip("f", 1, 100, 20),
+    clip("g", 2, 200, 10),
+  ];
+  expect(agentSpans(clips, new Set(["e", "a", "b", "f", "g"]))).toEqual([
+    { from: 0, to: 60, clips: ["a", "b"] },
+    { from: 100, to: 150, clips: ["f", "e"] },
+    { from: 200, to: 210, clips: ["g"] },
+  ]);
 });
