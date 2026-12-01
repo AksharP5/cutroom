@@ -60,6 +60,7 @@ import { rangeTracks } from "../../shared/timeline/apply";
 import {
   LABEL_SPACING,
   LENGTH_MIN_WIDTH,
+  PREPARING_MIN_WIDTH,
   MAX_PPF,
   clipBox,
   clipName,
@@ -428,9 +429,12 @@ const ClipLabel = memo(function ClipLabel({
 const RunLabel = memo(function RunLabel({
   run,
   row,
+  preparing,
 }: {
   run: ClipRun;
   row: Row;
+  /** As on a clip's label: its footage is being prepared, and the run says how far. */
+  preparing: number | undefined;
 }) {
   return (
     <div
@@ -445,6 +449,12 @@ const RunLabel = memo(function RunLabel({
       >
         {clipName(run.first)}{" "}
         <span className="tl-count">{run.clips.length} clips</span>
+        {preparing !== undefined && (
+          <span
+            className="tl-count tl-preparing"
+            style={{ "--made": `var(--prepared-percent-${preparing})` }}
+          />
+        )}
       </span>
     </div>
   );
@@ -1930,7 +1940,12 @@ export function Timeline({
                             !namedByPicture(run),
                         )
                         .map((run) => (
-                          <RunLabel key={run.first.id} run={run} row={row} />
+                          <RunLabel
+                            key={run.first.id}
+                            run={run}
+                            row={row}
+                            preparing={preparingSlot(run.first)}
+                          />
                         ))}
                     {mounted &&
                       clips
@@ -1970,7 +1985,9 @@ export function Timeline({
                                 timed={
                                   tag ||
                                   clip.duration * mounted.marksPpf >=
-                                    LENGTH_MIN_WIDTH
+                                    (preparingSlot(clip) === undefined
+                                      ? LENGTH_MIN_WIDTH
+                                      : PREPARING_MIN_WIDTH)
                                 }
                                 tag={tag}
                                 hideName={!named && !tag}

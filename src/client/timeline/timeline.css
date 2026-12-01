@@ -707,6 +707,11 @@ input.tl-track-gain {
       var(--body) var(--size-clip-name)
     );
 }
+/* "Preparing 26%" shows on clips from 140 px, where a duration needs 200. */
+.tl-length.tl-preparing {
+  max-width: max(0px, (100% - 129px) * 9999);
+  animation-range: exit calc(100% - 130px) exit calc(100% - 90px);
+}
 .tl-preparing::after {
   counter-reset: made var(--made, 0);
   content: "Preparing " counter(made) "%";
