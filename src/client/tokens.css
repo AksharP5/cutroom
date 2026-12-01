@@ -273,7 +273,11 @@
   --width-code: 480px; /* code panel: file tree and editor, left of the viewer */
   --width-code-min: 320px;
   --width-code-tree: 152px;
-  --timeline-height: 337px; /* the viewer is sized from it, so a taller ruler takes from the tracks */
+  /* 42% of the window and never under 337px, so a session's usual three picture and four sound
+     tracks fit; the viewer is sized from it, so a taller ruler takes from the tracks */
+  --timeline-height: max(337px, 42vh);
+  --timeline-height-min: 120px; /* the ruler and a few compact tracks */
+  --viewer-room-min: 200px; /* the tool row, the transport and a picture, above a dragged timeline */
 
   /* Radii */
   --radius-clip: 2px;

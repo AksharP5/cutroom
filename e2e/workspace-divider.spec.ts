@@ -1,7 +1,7 @@
 import { ProjectSchema } from "../src/shared/project";
 import { expect, test } from "./fixtures";
 
-test("the left divider keeps room for the viewer and remembers this window's width", async ({
+test("the left divider keeps room for the viewer and remembers its width across launches", async ({
   page,
   request,
   context,
@@ -46,7 +46,7 @@ test("the left divider keeps room for the viewer and remembers this window's wid
   await newWindow.goto(`/#project/${project.id}`);
   await expect(
     newWindow.getByRole("separator", { name: "Resize left panel" }),
-  ).toHaveAttribute("aria-valuenow", "320");
+  ).toHaveAttribute("aria-valuenow", "683");
   await newWindow.close();
 
   await page.setViewportSize({ width: 1440, height: 1050 });
