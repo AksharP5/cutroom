@@ -196,7 +196,7 @@ test("a refused held roll restores the original playhead", async ({
   await page.route(`**${path}/commands`, (route) =>
     route.fulfill({
       status: 422,
-      json: { error: "The held roll was refused." },
+      json: { error: "The held roll was refused.", code: "unsupported" },
     }),
   );
   for (let n = 0; n < 4; n++) await page.keyboard.down("Period");

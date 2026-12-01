@@ -301,8 +301,10 @@ const removeSelection =
     // With nothing selected, Resolve takes In to Out off the auto-select tracks and clears the marks.
     const { in: from, out: to } = timeline.range;
     if (from === null && to === null) return [];
-    if (to === null) throw new Error("Mark an Out point.");
-    if (from === null) throw new Error("Mark an In point.");
+    if (to === null)
+      throw new TimelineError("unsupported", "Mark an Out point.");
+    if (from === null)
+      throw new TimelineError("unsupported", "Mark an In point.");
     return [
       { type: "removeRange", from, to, ripple },
       { type: "setRange", in: null, out: null },

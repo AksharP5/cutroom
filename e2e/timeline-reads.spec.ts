@@ -104,7 +104,7 @@ test("file events make one read and outside edits still show", async ({
     await respond.promise;
     await route.fulfill({
       status: 422,
-      json: { error: "The edit was refused." },
+      json: { error: "The edit was refused.", code: "unsupported" },
     });
   });
   try {
@@ -391,7 +391,7 @@ test("a refused held slip rolls back the whole gesture once", async ({
     refused++;
     await route.fulfill({
       status: 422,
-      json: { error: "The held slip was refused." },
+      json: { error: "The held slip was refused.", code: "unsupported" },
     });
   });
   await hold(6);

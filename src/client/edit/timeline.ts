@@ -10,6 +10,7 @@ import {
   randomClipId,
 } from "../../shared/timeline/apply";
 import type { ClipOrigin } from "../../shared/timeline/apply";
+import { isTimelineErrorCode } from "../../shared/timeline/errors";
 import {
   AnimationFeedbackSchema,
   EDIT_HISTORY_HEADER,
@@ -45,10 +46,11 @@ import {
   outsideChanges,
   outsideMessage,
   overwriteFeedback,
-  namedClipIds,
+  countRemovedClips,
   rangeFeedback,
-  rippleFeedback,
+  removedNotice,
 } from "./feedback";
+import type { RemovedClips } from "./feedback";
 import { editLabel, shownLabel } from "../../shared/timeline/labels";
 import { isMediaItem, inMediaTrash } from "../../shared/media";
 import { isTimelinePath } from "../../shared/sourcePaths";
@@ -302,6 +304,7 @@ interface HeldEdit {
     commands: readonly Command[],
     before: Timeline,
     after: Timeline,
+    removed: RemovedClips,
   ) => void;
   invalidated: boolean;
   start: () => void;
@@ -325,16 +328,18 @@ export function finishHeldEdit(physicalKey?: HeldKey) {
     edit.grouped = true;
     edit.label = editLabel(combined, before, edit.label);
     edit.anchors = editAnchors(before, after, edit.commands);
-    hold.updateFeedback(combined, before, after);
 
     let created = false;
+    const removed: RemovedClips = new Map();
     const projected = applyAll(before, combined, {
       clipboards,
       composition: edit.composition,
       onCreate: () => {
         created = true;
       },
+      onRippleCut: countRemovedClips(removed),
     });
+    hold.updateFeedback(combined, before, after, removed);
     // An overwrite or source boundary can give merged commands a different result.
     if (
       !created &&
@@ -372,6 +377,13 @@ function repeatedEdit(physicalKey: string, commands: Command[]) {
 /** The header toast this queue last showed, cleared by the next edit that lands. */
 let lastToast = "";
 let dismissRipple = () => {};
+/** What the saves of a burst cut beyond their targets, told once the burst lands. */
+let queuedNotice: {
+  removed: RemovedClips;
+  extras: string[];
+  /** Each history entry that made part of the notice, with the revision it saved. */
+  edits: Map<string, string | undefined>;
+} | null = null;
 let dismissOutside = () => {};
 let rippleRevision: string | null = null;
 let historyHead: string | undefined;
@@ -395,11 +407,20 @@ function clearOutsideNotice() {
 let refusedAt = 0;
 let refused = "";
 
-/** A refused key answers in one neutral sentence; red is for a failure. */
-function showRefusal(tone: "error" | "info" = "info") {
+/**
+ * A refused key answers in one neutral sentence that the next key clears. Anything else failed:
+ * it shows red and stays until something replaces it.
+ */
+function showRefusal(error?: unknown) {
+  const refusal =
+    error === undefined ||
+    error instanceof TimelineError ||
+    (error instanceof ApiError &&
+      error.status === 422 &&
+      isTimelineErrorCode(error.code));
   refusedAt = performance.now();
-  refused = lastToast;
-  showToast(lastToast, null, { tone });
+  refused = refusal ? lastToast : "";
+  showToast(lastToast, null, { tone: refusal ? "info" : "error" });
 }
 
 /**
@@ -533,6 +554,7 @@ export function openTimeline(
   historyPictures.clear();
   stepShown = null;
   pending = [];
+  queuedNotice = null;
   clearOutsideNotice();
   dismissRipple();
   dismissOutside();
@@ -636,7 +658,12 @@ export function editCompositionSource<T>(
  * Applies commands to the view the user sees, naming every piece they cut with an id no clip has
  * had, in the commands' own `ids` lists. Commands apply one at a time, so each is named by itself.
  */
-function name(commands: Command[], timeline: Timeline, composition: string) {
+function name(
+  commands: Command[],
+  timeline: Timeline,
+  composition: string,
+  onRippleCut?: ReturnType<typeof countRemovedClips>,
+) {
   let current = timeline;
   const creates = new Set<string>();
   const origins = new Map<string, ClipOrigin>();
@@ -653,7 +680,7 @@ function name(commands: Command[], timeline: Timeline, composition: string) {
       command.type !== "removeRange" &&
       command.type !== "move"
     ) {
-      current = apply(current, command);
+      current = apply(current, command, { onRippleCut });
       return command;
     }
     const ids: Record<string, string[]> = { ...command.ids };
@@ -664,6 +691,7 @@ function name(commands: Command[], timeline: Timeline, composition: string) {
     current = apply(current, command, {
       composition,
       clipboards,
+      onRippleCut,
       onCreate: (id, origin) => {
         creates.add(id);
         origins.set(id, origin);
@@ -1191,10 +1219,19 @@ export async function editTimeline(
   try {
     const from = basis ?? view.timeline;
     if (!sameRate(from.fps, view.timeline.fps))
-      throw new Error("The frame rate changed. Make the edit again.");
+      throw new TimelineError(
+        "unsupported",
+        "The frame rate changed. Make the edit again.",
+      );
     const input = z.array(CommandSchema).parse(build(from));
     if (!input.length) return false;
-    const named = name(input, from, view.composition);
+    let removed: RemovedClips = new Map();
+    const named = name(
+      input,
+      from,
+      view.composition,
+      from === view.timeline ? countRemovedClips(removed) : undefined,
+    );
     const { commands, creates } = named;
     const repetition =
       heldKey && basis === undefined && !creates.size
@@ -1226,13 +1263,17 @@ export async function editTimeline(
     }
     const anchors = editAnchors(from, named.timeline, commands);
     if (from !== view.timeline && anchorsChanged(anchors, view.timeline))
-      throw new Error("An agent changed those clips first.");
+      throw new TimelineError(
+        "unsupported",
+        "An agent changed those clips first.",
+      );
     const timeline =
       from === view.timeline
         ? named.timeline
         : applyAll(view.timeline, commands, {
             clipboards,
             composition: view.composition,
+            onRippleCut: countRemovedClips(removed),
           });
     edit = {
       projectId,
@@ -1240,7 +1281,22 @@ export async function editTimeline(
       label: editLabel(commands, from, label),
       commands,
       fps: from.fps,
-      uses: new Set(namedClipIds(commands)),
+      uses: new Set(
+        commands.flatMap((command) =>
+          "clipIds" in command
+            ? (command.clipIds ?? [])
+            : "clipId" in command && command.clipId !== undefined
+              ? [command.clipId]
+              : command.type === "setTransition" ||
+                  command.type === "roll" ||
+                  command.type === "join" ||
+                  command.type === "swap"
+                ? [command.from, command.to]
+                : command.type === "setTransitions"
+                  ? command.cuts.flatMap(({ from, to }) => [from, to])
+                  : [],
+        ),
+      ),
       creates,
       anchors,
       gesture: basis !== undefined,
@@ -1257,13 +1313,14 @@ export async function editTimeline(
       commands: readonly Command[],
       before: Timeline,
       after: Timeline,
+      clips: RemovedClips,
     ) => {
+      removed = clips;
       feedback =
         overwriteFeedback(before, after, commands) ||
-        rangeFeedback(before, after, commands) ||
-        rippleFeedback(before, after, commands);
+        rangeFeedback(before, after, commands);
     };
-    updateFeedback(commands, view.timeline, timeline);
+    updateFeedback(commands, view.timeline, timeline, removed);
     // Keep the shown view until a new group has its ID or a new file has been measured.
     pending.push(made);
     useTimeline.setState({
@@ -1278,7 +1335,8 @@ export async function editTimeline(
       // An edit that made a clip this one names was refused, and both were taken back.
       if (made.dropped) return;
       try {
-        if (draft?.invalidated) throw new Error(heldEditRefusal);
+        if (draft?.invalidated)
+          throw new TimelineError("unsupported", heldEditRefusal);
         const result = await send(made);
         revision = result?.revision;
         historyId = result?.historyId;
@@ -1365,52 +1423,79 @@ export async function editTimeline(
       save = enqueue(commit);
     }
     await save;
-    if (!made.dropped && useTimeline.getState().projectId === projectId) {
-      if (report) {
-        lastToast = report;
-        showToast(report, null, { tone: "info" });
-      } else if (
-        feedback &&
-        historyId &&
-        revision === confirmed?.view.revision &&
-        !pending.length &&
-        historyId === historyHead
-      ) {
-        rippleRevision = revision ?? null;
-        rippleHistory = historyId;
-        dismissRipple = showToast(
-          feedback,
-          {
+    if (made.dropped || useTimeline.getState().projectId !== projectId)
+      return accepted;
+    if (removed.size || feedback) {
+      queuedNotice ??= { removed: new Map(), extras: [], edits: new Map() };
+      for (const [track, { name, count }] of removed)
+        queuedNotice.removed.set(track, {
+          name,
+          count: (queuedNotice.removed.get(track)?.count ?? 0) + count,
+        });
+      if (feedback) queuedNotice.extras.push(feedback);
+      if (historyId) queuedNotice.edits.set(historyId, revision);
+    }
+    // A burst speaks once, when its last save lands.
+    if (pending.length && !report) return accepted;
+    const queued = queuedNotice;
+    queuedNotice = null;
+    const notice = [
+      report,
+      queued &&
+        confirmed &&
+        removedNotice(queued.removed, confirmed.view.timeline),
+      ...(queued?.extras ?? []),
+    ]
+      .filter(Boolean)
+      .join(" ");
+    if (!notice) {
+      if (
+        followed &&
+        lastToast === followed &&
+        useWorkspace.getState().toast === followed
+      )
+        showToast("");
+      return accepted;
+    }
+    if (report) lastToast = notice;
+    // Undo takes back only the top edit, so it is offered only when that edit made the notice.
+    const [only] = queued?.edits.size === 1 ? queued.edits : [];
+    const [id, at] = only ?? [];
+    const undoable =
+      id !== undefined &&
+      !pending.length &&
+      id === historyHead &&
+      at === confirmed?.view.revision;
+    rippleRevision = undoable ? (at ?? null) : null;
+    rippleHistory = undoable ? id : undefined;
+    dismissRipple = showToast(
+      notice,
+      undoable
+        ? {
             label: "Undo",
             run: () => {
               dismissRipple();
               if (
-                confirmed?.view.revision !== revision ||
-                historyHead !== historyId ||
+                confirmed?.view.revision !== at ||
+                historyHead !== id ||
                 pending.length
               )
                 return;
-              void stepHistory(projectId, "undo", historyId).catch(
-                (error: unknown) =>
-                  showToast(
-                    error instanceof Error ? error.message : String(error),
-                  ),
+              void stepHistory(projectId, "undo", id).catch((error: unknown) =>
+                showToast(
+                  error instanceof Error ? error.message : String(error),
+                ),
               );
             },
-          },
-          { tone: "info", transient: true },
-        );
-      } else if (
-        followed &&
-        lastToast === followed &&
-        useWorkspace.getState().toast === followed
-      ) {
-        showToast("");
-      }
-    }
+          }
+        : null,
+      { tone: "info", transient: !report },
+    );
     return accepted;
   } catch (error) {
     if (edit) pending = pending.filter((item) => item !== edit);
+    // The failure or refusal is what the header says now.
+    queuedNotice = null;
     if (useTimeline.getState().projectId !== projectId) return false;
     const shownView = shown(projectId);
     useTimeline.setState({
@@ -1422,12 +1507,7 @@ export async function editTimeline(
       view.timeline,
     );
     if (!draft?.invalidated || useWorkspace.getState().toast !== lastToast)
-      showRefusal(
-        (error instanceof ApiError && error.status >= 500) ||
-          error instanceof TypeError
-          ? "error"
-          : "info",
-      );
+      showRefusal(error);
     return accepted;
   } finally {
     saved.resolve();

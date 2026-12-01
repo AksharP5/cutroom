@@ -140,10 +140,12 @@ export type NewId = (
   from: string | null,
   taken: ReadonlySet<string>,
 ) => string;
+/** A ripple cut a track outside the command's target: time taken, and clips taken whole. */
 type RippleCutObserver = (
   track: number,
   name: string,
   framesRemoved: number,
+  clipsRemoved: number,
 ) => void;
 
 /** Ids are never reused within a batch, so every created clip has one unambiguous origin. */
@@ -999,9 +1001,23 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
           next = clearRange(next, track, from, to, fps, mint);
         return { ...timeline, clips: next };
       }
+      // A range delete is aimed at the picture: the lowest video track it cuts, with its linked
+      // sound. Every other track it cuts is reported.
+      const cut = clips.filter(
+        (clip) =>
+          tracks.has(clip.track) && clip.start < to && clipEnd(clip) > from,
+      );
+      const picture = Math.min(
+        ...cut.flatMap((clip) =>
+          trackAt(clip.track)?.kind === "video" ? [clip.track] : [],
+        ),
+      );
       const report = rippleObserver(
         timeline,
-        [...rangeTracks(timeline, false)],
+        withPartners(
+          clips,
+          cut.filter((clip) => clip.track === picture),
+        ).map((clip) => clip.track),
         batch.onRippleCut,
       );
       reportRemovedTime(clips, tracks, () => from, to - from, report);
@@ -2944,7 +2960,11 @@ function rippleTracks(timeline: Timeline, own: number[]): Set<number> {
   return tracks;
 }
 
-type ReportCut = (track: number, framesRemoved: number) => void;
+type ReportCut = (
+  track: number,
+  framesRemoved: number,
+  clipsRemoved?: number,
+) => void;
 
 function rippleObserver(
   timeline: Timeline,
@@ -2953,10 +2973,15 @@ function rippleObserver(
 ): ReportCut | undefined {
   if (!observe) return;
   const targets = new Set(own);
-  return (index, framesRemoved) => {
+  return (index, framesRemoved, clipsRemoved = 0) => {
     const track = timeline.tracks.find((track) => track.index === index);
     if (track && !track.locked && !targets.has(index))
-      observe(index, track.name || trackLabel(timeline, index), framesRemoved);
+      observe(
+        index,
+        track.name || trackLabel(timeline, index),
+        framesRemoved,
+        clipsRemoved,
+      );
   };
 }
 
@@ -2971,6 +2996,7 @@ function reportRemovedTime(
 ) {
   if (!report) return;
   const removed = new Map<number, [number, number][]>();
+  const whole = new Map<number, number>();
   for (const clip of clips) {
     if (!tracks.has(clip.track) || fixed?.has(clip.id)) continue;
     const start = from(clip.track);
@@ -2980,6 +3006,8 @@ function reportRemovedTime(
     const intervals = removed.get(clip.track);
     if (intervals) intervals.push([first, last]);
     else removed.set(clip.track, [[first, last]]);
+    if (first === clip.start && last === clipEnd(clip))
+      whole.set(clip.track, (whole.get(clip.track) ?? 0) + 1);
   }
   for (const [track, intervals] of removed)
     report(
@@ -2988,6 +3016,7 @@ function reportRemovedTime(
         (sum, [start, end]) => sum + end - start,
         0,
       ),
+      whole.get(track),
     );
 }
 

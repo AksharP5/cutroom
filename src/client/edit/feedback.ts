@@ -5,7 +5,6 @@ import type {
   TimelineView,
 } from "../../shared/timeline/schema";
 import { clipName } from "../../shared/timeline/labels";
-import { clipEnd, rangeTracks, trackLabel } from "../../shared/timeline/apply";
 
 /**
  * Names what an overwrite took. A clip replaced whole is always named. One that lost only part
@@ -54,56 +53,27 @@ export function overwriteFeedback(
 }
 
 /**
- * What a range delete cut besides the picture, so nothing is lost unseen: every other track it cut,
- * such as B-roll, a title or a music bed, and the transitions it removed or shortened. The picture
- * is the lowest video track it cut, with the sound linked to it; cutting only those is silent.
+ * The transitions a range delete removed or shortened, which can go unseen. Clips it took whole
+ * off other tracks are reported by `RemovedClips`.
  */
 export function rangeFeedback(
   before: Timeline,
   after: Timeline,
   commands: readonly Command[],
 ) {
-  const named = new Set<number>();
-  for (const command of commands) {
-    if (command.type !== "removeRange") continue;
-    const tracks = rangeTracks(before, command.ripple);
-    const cut = before.clips.filter(
-      (clip) =>
-        tracks.has(clip.track) &&
-        clip.start < command.to &&
-        clipEnd(clip) > command.from,
-    );
-    const video = new Set(
-      before.tracks
-        .filter((track) => track.kind === "video")
-        .map((track) => track.index),
-    );
-    const picture = Math.min(
-      ...cut.flatMap((clip) => (video.has(clip.track) ? [clip.track] : [])),
-    );
-    const links = new Set(
-      cut.flatMap((clip) =>
-        clip.track === picture && clip.link ? [clip.link] : [],
-      ),
-    );
-    for (const clip of cut)
-      if (clip.track !== picture && !(clip.link && links.has(clip.link)))
-        named.add(clip.track);
-  }
+  if (!commands.some((command) => command.type === "removeRange")) return "";
   const next = new Map(after.clips.map((clip) => [clip.id, clip]));
   let removed = 0;
   let shortened = 0;
-  if (commands.some((command) => command.type === "removeRange"))
-    for (const clip of before.clips) {
-      if (!clip.transitionIn) continue;
-      const left = next.get(clip.id)?.transitionIn;
-      if (!left) removed++;
-      else if (left.duration < clip.transitionIn.duration) shortened++;
-    }
+  for (const clip of before.clips) {
+    if (!clip.transitionIn) continue;
+    const left = next.get(clip.id)?.transitionIn;
+    if (!left) removed++;
+    else if (left.duration < clip.transitionIn.duration) shortened++;
+  }
   const transitions = (count: number) =>
     count === 1 ? "a transition" : `${count} transitions`;
   return [
-    alsoCut(before, named),
     removed && `Removed ${transitions(removed)}.`,
     shortened && `Shortened ${transitions(shortened)}.`,
   ]
@@ -111,75 +81,39 @@ export function rangeFeedback(
     .join(" ");
 }
 
-/** The clips a batch names: what the owner pointed the key at. */
-export function namedClipIds(commands: readonly Command[]) {
-  return commands.flatMap((command) =>
-    "clipIds" in command
-      ? (command.clipIds ?? [])
-      : "clipId" in command && command.clipId !== undefined
-        ? [command.clipId]
-        : command.type === "setTransition" ||
-            command.type === "roll" ||
-            command.type === "join" ||
-            command.type === "swap"
-          ? [command.from, command.to]
-          : command.type === "setTransitions"
-            ? command.cuts.flatMap(({ from, to }) => [from, to])
-            : [],
-  );
-}
-
 /**
- * What an edit cut on tracks it was not pointed at, such as Music under a ripple delete. Cutting
- * the named clips and their linked partners is what the key says, so it stays silent, however
- * far the followers move. A range delete answers through `rangeFeedback`.
+ * Whole clips a ripple took off tracks it was not aimed at, such as a title inside a range delete,
+ * as counts by track index. Only the engine's ripple reports fill it: clips that are split,
+ * shortened or moved on a sync-locked track are what the edit says, so they never count.
  */
-export function rippleFeedback(
-  before: Timeline,
-  after: Timeline,
-  commands: readonly Command[],
-) {
-  if (commands.some((command) => command.type === "removeRange")) return "";
-  const ids = new Set(namedClipIds(commands));
-  const links = new Set(
-    before.clips.flatMap((clip) =>
-      ids.has(clip.id) && clip.link ? [clip.link] : [],
-    ),
-  );
-  const aimed = new Set(
-    before.clips
-      .filter((clip) => ids.has(clip.id) || (clip.link && links.has(clip.link)))
-      .map((clip) => clip.track),
-  );
-  const length = (timeline: Timeline, track: number) =>
-    timeline.clips.reduce(
-      (sum, clip) => (clip.track === track ? sum + clip.duration : sum),
-      0,
-    );
-  return alsoCut(
-    before,
-    before.tracks
-      .filter(
-        ({ index }) =>
-          !aimed.has(index) && length(after, index) < length(before, index),
-      )
-      .map(({ index }) => index),
-  );
-}
+export type RemovedClips = Map<number, { name: string; count: number }>;
 
-/** Names cut tracks picture first, as the owner named them. */
-function alsoCut(timeline: Timeline, indexes: Iterable<number>) {
-  const named = new Set(indexes);
-  const tracks = timeline.tracks
-    .filter((track) => named.has(track.index))
-    .toSorted(
-      (a, b) =>
-        Number(a.kind !== "video") - Number(b.kind !== "video") ||
-        a.index - b.index,
-    )
-    .map((track) => track.name || trackLabel(timeline, track.index));
+/** The engine's `onRippleCut`, counting into `removed`. */
+export const countRemovedClips =
+  (removed: RemovedClips) =>
+  (track: number, name: string, _framesRemoved: number, clips: number) => {
+    if (clips)
+      removed.set(track, {
+        name,
+        count: (removed.get(track)?.count ?? 0) + clips,
+      });
+  };
+
+/** "Also removed 3 clips on V2, Music.", picture tracks first. */
+export function removedNotice(removed: RemovedClips, timeline: Timeline) {
+  const audio = (index: number) =>
+    Number(
+      timeline.tracks.find((track) => track.index === index)?.kind !== "video",
+    );
+  const tracks = [...removed]
+    .toSorted(([a], [b]) => audio(a) - audio(b) || a - b)
+    .map(([, { name }]) => name);
   if (!tracks.length) return "";
-  return `Also cut ${tracks.length > 1 ? `${tracks.slice(0, -1).join(", ")} and ${tracks.at(-1)}` : tracks[0]}.`;
+  const count = [...removed.values()].reduce(
+    (sum, { count }) => sum + count,
+    0,
+  );
+  return `Also removed ${count} clip${count === 1 ? "" : "s"} on ${tracks.join(", ")}.`;
 }
 
 function clipContent({ sourceRestrictions, ...clip }: Clip) {

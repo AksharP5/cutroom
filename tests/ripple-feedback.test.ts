@@ -12,9 +12,11 @@ import {
   outsideChanges,
   outsideMessage,
   overwriteFeedback,
+  countRemovedClips,
   rangeFeedback,
-  rippleFeedback,
+  removedNotice,
 } from "../src/client/edit/feedback";
+import type { RemovedClips } from "../src/client/edit/feedback";
 import { addStarterClips } from "./starter-clips";
 
 const parsed = (body: string) =>
@@ -28,22 +30,33 @@ const title =
   '<div id="title" data-start="2" data-duration="2" data-track-index="1">Another title</div>';
 const follower =
   '<div id="next" data-start="30" data-duration="10" data-track-index="0">Next</div>';
-const report = (body: string, input: CommandInput[]) => {
-  const before = parsed(body);
-  const commands = input.map((command) => CommandSchema.parse(command));
-  return rippleFeedback(before, applyAll(before, commands), commands);
+/** The notice the editor builds from the engine's ripple reports for one edit. */
+const notice = (
+  before: ReturnType<typeof parsed>,
+  input: CommandInput[],
+  options: Parameters<typeof applyAll>[2] = {},
+) => {
+  const removed: RemovedClips = new Map();
+  applyAll(
+    before,
+    input.map((command) => CommandSchema.parse(command)),
+    { ...options, onRippleCut: countRemovedClips(removed) },
+  );
+  return removedNotice(removed, before);
 };
+const report = (body: string, input: CommandInput[]) =>
+  notice(parsed(body), input);
 
-test("a ripple names only the other tracks it cut", () => {
+test("a ripple names only clips it took whole off other tracks", () => {
   // The title on V2 sits inside the removed time.
   expect(
     report(shot + title + follower, [
       { type: "trim", clipId: "shot", edge: "start", to: 827, ripple: true },
     ]),
-  ).toBe("Also cut V2.");
+  ).toBe("Also removed 1 clip on V2.");
   expect(
     report(shot + title, [{ type: "remove", clipIds: ["shot"], ripple: true }]),
-  ).toBe("Also cut V2.");
+  ).toBe("Also removed 1 clip on V2.");
   // Followers that only move were not cut.
   expect(
     report(shot + follower, [
@@ -52,23 +65,62 @@ test("a ripple names only the other tracks it cut", () => {
   ).toBe("");
 });
 
-test("a ripple delete of linked picture and dialogue stays silent until it cuts music", () => {
+test("a sync-locked music bed that is only shortened or split stays silent", () => {
   const talk =
     '<video id="talk" src="talk.mp4" data-link="lk" data-start="0" data-duration="2" data-track-index="0"></video>' +
     '<audio id="talk-sound" src="talk.mp4" data-link="lk" data-start="0" data-duration="2" data-track-index="1"></audio>' +
     '<video id="next" src="talk.mp4" data-start="2" data-duration="2" data-track-index="0"></video>';
   const music =
     '<audio id="music" src="music.wav" data-start="0" data-duration="4" data-track-index="2"></audio>';
+  const sting =
+    '<audio id="sting" src="sting.wav" data-start="0.5" data-duration="1" data-track-index="3"></audio>';
   const remove: CommandInput[] = [
     { type: "remove", clipIds: ["talk"], ripple: true },
   ];
   expect(report(talk, remove)).toBe("");
-  expect(report(talk + music, remove)).toBe("Also cut A2.");
+  expect(report(talk + music, remove)).toBe("");
+  // Ripple trims that cut the bed mid-clip stay silent too.
+  expect(
+    report(talk + music, [
+      { type: "trim", clipId: "talk", edge: "end", to: 30, ripple: true },
+    ]),
+  ).toBe("");
+  // A sound effect entirely inside the removed time is gone, so it is named.
+  expect(report(talk + music + sting, remove)).toBe(
+    "Also removed 1 clip on A3.",
+  );
+});
+
+test("an L-cut ripple that shortens the linked sound's tail is reported but silent", () => {
+  // The dialogue runs a second past its picture, under the next shot.
+  const lcut =
+    '<video id="talk" src="talk.mp4" data-link="lk" data-start="0" data-duration="2" data-track-index="0"></video>' +
+    '<audio id="talk-sound" src="talk.mp4" data-link="lk" data-start="0" data-duration="3" data-track-index="1"></audio>' +
+    '<video id="next" src="next.mp4" data-start="2" data-duration="2" data-track-index="0"></video>' +
+    '<audio id="music" src="music.wav" data-start="0" data-duration="4" data-track-index="2"></audio>';
+  const before = parsed(lcut);
+  const trim: CommandInput = {
+    type: "trim",
+    clipId: "talk",
+    edge: "end",
+    to: 45,
+    ripple: true,
+  };
+  const reports: unknown[] = [];
+  const after = applyAll(before, [CommandSchema.parse(trim)], {
+    onRippleCut: (...report) => reports.push(report),
+  });
+  expect(after.clips.find((clip) => clip.id === "talk-sound")?.duration).toBe(
+    75,
+  );
+  // The engine still reports the bed's lost half second; it took no clip whole.
+  expect(reports).toEqual([[2, "A2", 15, 0]]);
+  expect(notice(before, [trim])).toBe("");
 });
 
 test("ripple drops and Paste Insert open time without a notice", () => {
   const before = parsed(shot + title);
-  const clipboard = new Map([["copy", [before.clips[0]!]]]);
+  const clipboards = new Map([["copy", [before.clips[0]!]]]);
   for (const input of [
     {
       type: "insert",
@@ -78,11 +130,8 @@ test("ripple drops and Paste Insert open time without a notice", () => {
       clip: { kind: "image", src: "still.png", duration: 60 },
     },
     { type: "paste", clipboardId: "copy", at: 0, mode: "insert" },
-  ] satisfies CommandInput[]) {
-    const command = CommandSchema.parse(input);
-    const after = applyAll(before, [command], { clipboards: clipboard });
-    expect(rippleFeedback(before, after, [command])).toBe("");
-  }
+  ] satisfies CommandInput[])
+    expect(notice(before, [input], { clipboards })).toBe("");
 });
 
 test("outside edits ignore attribution-only refreshes and distinguish moves, title updates and removal", () => {
@@ -353,30 +402,27 @@ test("outside notices retain the caller name", () => {
   );
 });
 
-test("a range delete names every track it cut besides the picture and its sound", () => {
+test("a range delete names clips it took whole off tracks besides the picture and its sound", () => {
   const talk =
     '<video id="talk" src="talk.mp4" data-link="lk" data-start="0" data-duration="10" data-track-index="0"></video>' +
     '<audio id="talk-sound" src="talk.mp4" data-link="lk" data-start="0" data-duration="10" data-track-index="1"></audio>';
   const music =
     '<audio id="music" src="music.wav" data-start="0" data-duration="10" data-track-index="2"></audio>';
   const broll =
-    '<video id="broll" src="broll.mp4" data-link="b" data-start="0.5" data-duration="2" data-track-index="3"></video>' +
-    '<audio id="broll-sound" src="broll.mp4" data-link="b" data-start="0.5" data-duration="2" data-track-index="4"></audio>';
+    '<video id="broll" src="broll.mp4" data-link="b" data-start="1.1" data-duration="0.3" data-track-index="3"></video>' +
+    '<audio id="broll-sound" src="broll.mp4" data-link="b" data-start="1.1" data-duration="0.3" data-track-index="4"></audio>';
   const title =
-    '<div id="title" data-start="1" data-duration="1" data-track-index="5">Hello</div>';
-  const notice = (body: string, from = 30, to = 45) => {
-    const before = parsed(body);
-    const commands = [
-      CommandSchema.parse({ type: "removeRange", from, to, ripple: true }),
-    ];
-    return rangeFeedback(before, applyAll(before, commands), commands);
-  };
-  expect(notice(talk)).toBe("");
-  expect(notice(talk + music)).toBe("Also cut A2.");
-  // B-roll above the picture is cut with its sound, and both are named, as is a title.
-  expect(notice(talk + broll + title)).toBe("Also cut V2, V3 and A2.");
-  // With no picture under the range, the lowest video track cut is the picture.
-  expect(notice(broll + title, 30, 45)).toBe("Also cut V2.");
+    '<div id="title" data-start="1.1" data-duration="0.2" data-track-index="5">Hello</div>' +
+    '<div id="caption" data-start="1.2" data-duration="0.2" data-track-index="5">Hi</div>';
+  const range = (body: string, from = 30, to = 45) =>
+    notice(parsed(body), [{ type: "removeRange", from, to, ripple: true }]);
+  expect(range(talk)).toBe("");
+  // The bed under the range is only shortened.
+  expect(range(talk + music)).toBe("");
+  // B-roll and its sound, and two captions, all inside the range.
+  expect(range(talk + music + broll + title)).toBe(
+    "Also removed 4 clips on V2, V3, A3.",
+  );
 });
 
 test("a range delete says when it removed or shortened a transition", () => {
