@@ -1,7 +1,8 @@
 import { sourceTimeAt } from "@hyperframes/core/speed-ramp";
 import type { HfAutomationPoint } from "@hyperframes/core/audio-automation";
 import { AUDIO_SAMPLE_RATE, fraction, resolvePiece } from "./piece.ts";
-import type { placedMedia } from "./placedMedia.ts";
+import type { PlacedMedia } from "./piece.ts";
+import type { Fps } from "./schema.ts";
 
 /** A run starts on a block of 10 s, counted from the sample curve zero falls in. */
 export const RUN_BLOCK_SAMPLES = 480_000;
@@ -66,7 +67,8 @@ const floorDiv = (n: bigint, d: bigint) =>
   n / d - (n < 0n && n % d !== 0n ? 1n : 0n);
 
 /**
- * The run each sounding ramp piece of a document slices, by `placedMedia` key. Pieces of one
+ * The run each sounding ramp piece of a document slices, by `placedMedia` key, or of timeline
+ * clips placed with `clipPlacement`, by clip id. Pieces of one
  * file on one curve, with one `zero` and one curve zero, are a family; each piece's samples,
  * widened to whole blocks, join the family's other pieces that touch them, and the run starts
  * on the first of those blocks. It reaches as far as its last piece needs, not to a block. A
@@ -76,7 +78,14 @@ const floorDiv = (n: bigint, d: bigint) =>
 export function documentRampRuns({
   fps,
   placed,
-}: ReturnType<typeof placedMedia>) {
+}: {
+  fps: Fps;
+  placed: ReadonlyMap<
+    string,
+    | { kind: "text" | "image" }
+    | (PlacedMedia & { kind: "media"; silent?: boolean })
+  >;
+}) {
   const block = BigInt(RUN_BLOCK_SAMPLES);
   const rate = BigInt(AUDIO_SAMPLE_RATE);
   type Member = { key: string; start: bigint; end: bigint };

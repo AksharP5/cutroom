@@ -2275,8 +2275,14 @@ export function sourceVariables(html: string, scope: CompositionScope) {
   };
 }
 
-/** Re-applies sidecar mix state without changing authored timing, stacking, or clip ids. */
-export function applyTrackMix(parsed: ParsedComposition): string {
+/**
+ * Re-applies sidecar mix state without changing authored timing, stacking, or clip ids. `plain`
+ * names transition edges to draw without their fade, the clip's picture running on under them.
+ */
+export function applyTrackMix(
+  parsed: ParsedComposition,
+  plain: ReadonlyMap<string, readonly ("in" | "out")[]> = new Map(),
+): string {
   const { html, timeline } = parsed;
   const spans = new Map(
     scanHtmlOpeningTags(html).map((span) => [span.start, span]),
@@ -2361,6 +2367,8 @@ export function applyTrackMix(parsed: ParsedComposition): string {
   for (const clip of timeline.clips) {
     const element = parsed.elements.get(clip.id)!;
     const changes = clipChanges(clip, clip, element, timeline.fps, false, mix);
+    for (const edge of plain.get(clip.id) ?? [])
+      changes.push(...transitionAttributes(edge, null, false, timeline.fps));
     if ((clip.hasAudio || clip.versionSilent) && !clip.authoredAudioGroupId) {
       changes.push(["data-audio-group", memberships.get(clip.track)!]);
       if (!element.attrs["data-hf-id"] && identities.has(clip.id))

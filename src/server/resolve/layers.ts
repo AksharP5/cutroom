@@ -1,6 +1,8 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { isAudioKind } from "../../shared/timeline/schema";
 import type { Clip, Timeline } from "../../shared/timeline/schema";
+import { elementBounds } from "../../shared/timeline/clipTiming";
+import { sameTransition } from "../../shared/timeline/transition";
 import { trackMix } from "../../shared/timeline/tracks";
 import type { ParsedComposition } from "../timeline/composition";
 import { applyTrackMix } from "../timeline/composition";
@@ -20,7 +22,14 @@ export interface LayerTrack {
   clips: Clip[];
   /** The exported layer includes the picture from lower tracks where its effect needs it. */
   flatten: boolean;
+  /**
+   * Each clip's transitions into a clip Resolve opens itself. The render runs the clip's picture
+   * on, unfaded, under them, so Resolve draws the transition with those frames as handles.
+   */
+  handles: ReadonlyMap<string, readonly TransitionEdge[]>;
 }
+
+export type TransitionEdge = "in" | "out";
 
 /** A layer render takes about ten seconds to start, as long as capturing ten seconds of nothing. */
 const LAYER_GAP_SECONDS = 10;
@@ -56,6 +65,7 @@ export function layerTracks(
         end: clip.start + clip.duration,
         clips: [clip],
         flatten: true,
+        handles: new Map(),
       });
       continue;
     }
@@ -77,9 +87,46 @@ export function layerTracks(
         layer.end = Math.max(layer.end, end);
         continue;
       }
-      layer = { track, start: clip.start, end, clips: [clip], flatten: false };
+      layer = {
+        track,
+        start: clip.start,
+        end,
+        clips: [clip],
+        flatten: false,
+        handles: new Map(),
+      };
       layers.push(layer);
     }
+  }
+  for (const layer of layers) {
+    const handles = new Map<string, TransitionEdge[]>();
+    const opens = (clip: Clip, edge: TransitionEdge) => {
+      const transition = edge === "in" ? clip.transitionIn : clip.transitionOut;
+      const cut = edge === "in" ? clip.start : clip.start + clip.duration;
+      // A transition between two clips of one render is drawn into it.
+      return timeline.clips.some(
+        (other) =>
+          other.track === clip.track &&
+          !layer.clips.includes(other) &&
+          (edge === "in"
+            ? other.start + other.duration === cut &&
+              sameTransition(transition, other.transitionOut)
+            : other.start === cut &&
+              sameTransition(transition, other.transitionIn)),
+      );
+    };
+    for (const clip of layer.clips) {
+      const edges = (["in", "out"] as const).filter((edge) =>
+        opens(clip, edge),
+      );
+      if (!edges.length) continue;
+      handles.set(clip.id, edges);
+      const bounds = elementBounds(clip);
+      if (edges.includes("in"))
+        layer.start = Math.min(layer.start, bounds.start);
+      if (edges.includes("out")) layer.end = Math.max(layer.end, bounds.end);
+    }
+    layer.handles = handles;
   }
   return layers.sort((a, b) => a.track - b.track || a.start - b.start);
 }
@@ -110,20 +157,23 @@ export function layerHtml(parsed: ParsedComposition, layer: LayerTrack) {
   const clear = replacesPicture
     ? "<style>html{background-color:#000}</style>"
     : `<style>html,body${id ? `,[data-composition-id=${cssString(id)}]` : ""}{background:transparent!important}</style>`;
-  const html = applyTrackMix({
-    ...parsed,
-    timeline: {
-      ...timeline,
-      tracks: timeline.tracks.map((track) => ({
-        ...track,
-        muted: true,
-        solo: false,
-      })),
-      clips: timeline.clips.map((clip) =>
-        shows(clip) ? clip : { ...clip, enabled: false },
-      ),
+  const html = applyTrackMix(
+    {
+      ...parsed,
+      timeline: {
+        ...timeline,
+        tracks: timeline.tracks.map((track) => ({
+          ...track,
+          muted: true,
+          solo: false,
+        })),
+        clips: timeline.clips.map((clip) =>
+          shows(clip) ? clip : { ...clip, enabled: false },
+        ),
+      },
     },
-  });
+    layer.handles,
+  );
   return /<\/head>/i.test(html)
     ? html.replace(/<\/head>/i, () => `${clear}</head>`)
     : `${clear}${html}`;
