@@ -1,6 +1,6 @@
 {
   "name": "@hyperframes/core",
-  "x-cutroom-modified": "Cutroom removes test and font-generation development dependencies.",
+  "x-cutroom-modified": "Cutroom removes test and font-generation development dependencies and exports the colour grading bake.",
   "version": "0.9.26",
   "description": "",
   "repository": {
@@ -362,6 +362,12 @@
       "node": "./dist/colorGrading.js",
       "import": "./src/colorGrading.ts",
       "types": "./src/colorGrading.ts"
+    },
+    "./color-grading-bake": {
+      "bun": "./src/colorGradingBake.ts",
+      "node": "./dist/colorGradingBake.js",
+      "import": "./src/colorGradingBake.ts",
+      "types": "./src/colorGradingBake.ts"
     },
     "./color-luts": {
       "bun": "./src/colorLuts.ts",
@@ -862,6 +868,10 @@
       "./color-grading": {
         "import": "./dist/colorGrading.js",
         "types": "./dist/colorGrading.d.ts"
+      },
+      "./color-grading-bake": {
+        "import": "./dist/colorGradingBake.js",
+        "types": "./dist/colorGradingBake.d.ts"
       },
       "./color-luts": {
         "import": "./dist/colorLuts.js",
