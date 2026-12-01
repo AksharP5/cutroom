@@ -148,6 +148,78 @@ for (const dpr of [1, 2])
     });
   });
 
+test("a sound whose probe fails still draws its wave, centred", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Unprobed sound" },
+      })
+    ).json(),
+  );
+  await promisify(execFile)("ffmpeg", [
+    "-loglevel",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "sine=frequency=440:duration=4",
+    "-y",
+    join(project.path, "bed.wav"),
+  ]);
+  const { revision } = TimelineViewSchema.parse(
+    await (
+      await request.get(`/api/cutroom/projects/${project.id}/timeline`)
+    ).json(),
+  );
+  const inserted = await request.post(
+    `/api/cutroom/projects/${project.id}/commands`,
+    {
+      data: {
+        expectedRevision: revision,
+        commands: [
+          {
+            type: "insert",
+            track: 6,
+            at: 0,
+            clip: { id: "bed", kind: "audio", src: "bed.wav", duration: 120 },
+          },
+        ],
+      },
+    },
+  );
+  expect(inserted.ok(), await inserted.text()).toBe(true);
+  await page.route(/\/media\/probe\?/, (route) =>
+    route.fulfill({ status: 500 }),
+  );
+  await page.goto(`/#project/${project.id}`);
+  const bed = page.locator('[data-clip="bed"]');
+  await expect(bed).toBeVisible();
+  // With no channel count the wave is drawn as stereo: through the lane's middle.
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const canvas = document.querySelector<HTMLCanvasElement>(".tl-bodies");
+        const clip = document.querySelector('[data-clip="bed"]');
+        if (!canvas || !clip) return 0;
+        const box = canvas.getBoundingClientRect();
+        const at = clip.getBoundingClientRect();
+        const scale = canvas.width / box.width;
+        return canvas
+          .getContext("2d")!
+          .getImageData(
+            (at.left + 20 - box.left) * scale,
+            (at.top + at.height / 2 - box.top) * scale,
+            1,
+            1,
+          ).data[3];
+      }),
+    )
+    .toBe(255);
+});
+
 test("exact filmstrip frames follow the view: on a cold cache, after a scroll, after an edit, and after a resize", async ({
   page,
   request,

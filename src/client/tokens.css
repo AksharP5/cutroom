@@ -152,8 +152,9 @@
   --clip-name-backing: rgb(22 22 22 / 0.7); /* behind a name drawn over a waveform */
   --clip-head-text: var(--text-primary); /* 6.6 min (audio head) */
   --clip-head-meta: #d0d0d0; /* durations on heads, 5.0 min (audio head) */
-  /* Waves sit a step below the rails so footage stays the brightest thing. Each keeps 3:1 on its
-     body, also under the In/Out wash: audio 3.9 (3.4), video 3.5 (3.1), voiceover 3.6 (3.2). */
+  /* Music and voiceover waves sit a step below the rails so footage stays the brightest thing;
+     dialogue keeps its tone so it never reads quieter than the music bed. Each keeps 3:1 on its
+     body, also under the In/Out wash: audio 3.9 (3.3), video 4.0 (3.4), voiceover 3.6 (3.1). */
   --wave-audio: #679a5b; /* music and effects */
   --wave-video: #7287bf; /* a video's own sound, on the clip or linked on a sound track */
   --wave-vo: #b56a83;
