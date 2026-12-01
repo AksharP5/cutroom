@@ -147,7 +147,7 @@ test.skipIf(!Bun.which("ffmpeg"))(
 );
 
 test.skipIf(!Bun.which("ffprobe"))(
-  "Resolve names a clip with authored speed automation before writing an export",
+  "Resolve carries a speed-ramped sound as its stretched samples and keeps constant speeds native",
   async () => {
     const f = await projectFixture();
     f.app.route("/api", createHyperframesApi(f.store, f.review));
@@ -186,37 +186,36 @@ test.skipIf(!Bun.which("ffprobe"))(
         join(project.path, "index.html"),
         html("tone.wav", [rate]),
       );
-      const root = await start({ range: { start: 0, end: 30 } });
-      expect(root.status).toBe(422);
-      expect(await root.json()).toEqual({
-        error: expect.stringContaining('"Interview sound"'),
-      });
-      await expect(
-        stat(join(project.path, ".cutroom/renders")),
-      ).rejects.toMatchObject({
-        code: "ENOENT",
-      });
-      // The ramp is read from the timeline before any file is probed, even one that is missing.
-      await writeFile(
-        join(project.path, "index.html"),
-        html("missing.wav", [rate]),
+      const ramped = await start({});
+      const rampBody: unknown = await ramped.json();
+      expect(ramped.ok, JSON.stringify(rampBody)).toBe(true);
+      const rampExport = ResolveExportSchema.parse(rampBody);
+      // The ramp plays from its stretched sound at 100%, one second of it for the one-second cut.
+      const stretched = join(rampExport.outputPath, "Sound", "tone ramp.wav");
+      expect((await stat(stretched)).size).toBe(44 + 48_000 * 4);
+      const rampXml = await readFile(rampExport.timeline, "utf8");
+      expect(rampXml).toContain(encodeURI(stretched));
+      expect(rampXml).not.toContain("<timeMap>");
+      // The WAV holds the stretch alone, so the group's gain stays editable clip volume.
+      expect(rampXml).toContain('<adjust-volume amount="-6.0206dB"/>');
+      const rampSummary = await readFile(rampExport.summary, "utf8");
+      expect(rampSummary).toContain(
+        '- "Interview sound" at 00:00:02:00 plays its speed ramp from Sound/tone ramp.wav. To rebuild the ramp on the original, its speed points are 50% at 00:00:02:00, 200% at 00:00:03:00.',
       );
-      const missing = await start({ range: { start: 0, end: 30 } });
-      expect(missing.status).toBe(422);
-      expect(await missing.json()).toEqual({
-        error: expect.stringContaining('"Interview sound"'),
-      });
+      expect(rampSummary).not.toContain("Change Clip Speed");
+      expect(await readdir(join(rampExport.outputPath, "Sound"))).toEqual([
+        "tone ramp.wav",
+      ]);
 
       await writeFile(
         join(project.path, scene),
         `<template>${html("../tone.wav", [rate])}</template>`,
       );
       const nested = await start({ composition: scene, directory });
-      expect(nested.status).toBe(422);
-      expect(await nested.json()).toEqual({
-        error: expect.stringContaining('"Interview sound"'),
-      });
-      expect(await readdir(directory)).toEqual([]);
+      expect(nested.ok, await nested.clone().text()).toBe(true);
+      expect(await readdir(directory)).toEqual([
+        "Ramped interview interview Resolve",
+      ]);
       const invalid = await start({
         composition: scene,
         directory: join(directory, "missing"),
