@@ -222,14 +222,15 @@ export function placeSource(projectId: string, mode: SourcePlacement) {
       });
       return;
     }
-    // In to out, or all of it: the clip plays the item from its In mark.
+    // In to out, or all of it: the clip plays the item from its In mark. An owner who went on
+    // working in the source while it downloaded keeps it in view.
     const start = range.in ?? 0;
     void placeLibraryAtPlayhead(
       media.library,
       mode,
       (range.out ?? duration) - start,
       start,
-    ).then(() => showSource(false));
+    ).then((placed) => placed !== "placed" && showSource(false));
     return;
   }
   // A history or MCP move can finish before the debounced Media listing refreshes.

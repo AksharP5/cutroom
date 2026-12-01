@@ -1,10 +1,10 @@
+// Modified by Cutroom so audio pieces that only touch, to within a sample, are not reported as overlapping.
 export { shouldBlockRender } from "./shouldBlockRender.js";
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync } from "node:fs";
 import { projectIgnore } from "./projectIgnore.js";
 import { dirname, extname, join, relative, resolve } from "node:path";
 import { rewriteAssetPath } from "@hyperframes/parsers/asset-paths";
-import { spansOverlap } from "@hyperframes/parsers/time-spans";
 import {
   compositionOriginSeconds,
   cutToHostSlots,
@@ -896,6 +896,12 @@ function audioSpanOf(
   return { trackIndex: parseInt(trackStr, 10), ...kept, src: el.getAttribute("src") || "unknown" };
 }
 
+/**
+ * Times written to the microsecond can make a piece's start plus duration pass the next piece's
+ * start by a microsecond or two. An overlap shorter than one sample at 48 kHz layers no sound.
+ */
+const AUDIBLE_OVERLAP_SECONDS = 1 / 48_000;
+
 const formatSeconds = (t: number) => (Number.isFinite(t) ? String(Number(t.toFixed(2))) : "end");
 
 function lintDuplicateAudioTracks(projectDir: string, rootHtml: string): HyperframeLintFinding[] {
@@ -906,7 +912,7 @@ function lintDuplicateAudioTracks(projectDir: string, rootHtml: string): Hyperfr
       const a = tracks[i]!;
       const b = tracks[j]!;
       if (a.trackIndex !== b.trackIndex) continue;
-      if (spansOverlap(a.start, a.end, b.start, b.end)) {
+      if (Math.min(a.end, b.end) - Math.max(a.start, b.start) > AUDIBLE_OVERLAP_SECONDS) {
         findings.push({
           code: "duplicate_audio_track",
           severity: "warning",

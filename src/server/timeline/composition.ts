@@ -397,7 +397,10 @@ function elementText(element: SourceElement, preserveLines = false) {
  * it was read into, or as a GSAP text tween. Scripts that reach it another way are not detected,
  * and a text edit there changes the source the script then overwrites.
  */
-function scriptWritesText(scripts: readonly string[], id: string): boolean {
+export function scriptWritesText(
+  scripts: readonly string[],
+  id: string,
+): boolean {
   const escaped = id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const reference = `(?:#${escaped}(?![\\w-])|["'\`]${escaped}["'\`])`;
   const write =
