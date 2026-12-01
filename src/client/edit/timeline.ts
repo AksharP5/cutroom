@@ -1032,7 +1032,9 @@ export function refreshTimeline(
  * other edit left their clips alone, as with a marker after an agent's marker.
  */
 async function send(edit: Edit) {
-  const changed = new Error(
+  // Someone else's edit got there first: a refusal to try again, not a failure.
+  const changed = new TimelineError(
+    "unsupported",
     `An agent changed those clips first.${edit.gesture ? "" : " Press it again."}`,
   );
   for (const retry of [false, true]) {
@@ -1045,7 +1047,10 @@ async function send(edit: Edit) {
     // A cut at absolute frames only means the same cut while the clips it names are where the
     // user saw them; an agent may have moved them since, whether or not the revision is stale.
     if (!sameRate(edit.fps, base.timeline.fps))
-      throw new Error("The frame rate changed. Make the edit again.");
+      throw new TimelineError(
+        "unsupported",
+        "The frame rate changed. Make the edit again.",
+      );
     if (anchorsChanged(edit.anchors, base.timeline)) throw changed;
     try {
       let historyId: string | undefined;
@@ -1093,7 +1098,10 @@ async function send(edit: Edit) {
       if (!(error instanceof ApiError)) throw error;
       if (error.status === 409 && !retry) continue;
       if (error.status === 409)
-        throw new Error("An agent edited first. Press it again.");
+        throw new TimelineError(
+          "unsupported",
+          "An agent edited first. Press it again.",
+        );
       // After someone else's edit, the engine refusing commands that applied to the view the
       // user saw means the clips changed. Checks only the server makes, such as exact readback,
       // keep their own reason.
@@ -1182,6 +1190,76 @@ function humanReason(message: string, timeline: Timeline) {
     .replace(/\bframe (\d+)\b/g, (_, frame: string) =>
       formatTimecode(Number(frame), timeline.fps),
     );
+}
+
+/**
+ * Says what a burst's saves removed beyond their targets, once its last save lands, after any
+ * report of the save that ended it. A refusal or failure shown during the burst keeps its place
+ * and tone, and the notice follows it. Undo is offered only while the one edit that made the
+ * notice is still the top of history, and never beside a failure.
+ */
+function tellBurst(projectId: string, report = "", followed = "") {
+  const queued = queuedNotice;
+  queuedNotice = null;
+  const notice = [
+    report,
+    queued &&
+      confirmed &&
+      removedNotice(queued.removed, confirmed.view.timeline),
+    ...(queued?.extras ?? []),
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const { toast, toastTone } = useWorkspace.getState();
+  if (!notice) {
+    if (followed && lastToast === followed && toast === followed) showToast("");
+    return;
+  }
+  const failure = toastTone === "error" && toast !== refused;
+  const standing =
+    toast &&
+    toast === lastToast &&
+    toast !== followed &&
+    (toast === refused || failure);
+  const [only] = queued?.edits.size === 1 ? queued.edits : [];
+  const [id, at] = only ?? [];
+  const undoable =
+    !(standing && failure) &&
+    id !== undefined &&
+    !pending.length &&
+    id === historyHead &&
+    at === confirmed?.view.revision;
+  rippleRevision = undoable ? (at ?? null) : null;
+  rippleHistory = undoable ? id : undefined;
+  const message = standing ? `${toast} ${notice}` : notice;
+  if (standing) {
+    lastToast = message;
+    if (!failure) refused = message;
+  } else if (report) lastToast = message;
+  dismissRipple = showToast(
+    message,
+    undoable
+      ? {
+          label: "Undo",
+          run: () => {
+            dismissRipple();
+            if (
+              confirmed?.view.revision !== at ||
+              historyHead !== id ||
+              pending.length
+            )
+              return;
+            void stepHistory(projectId, "undo", id).catch((error: unknown) =>
+              showToast(error instanceof Error ? error.message : String(error)),
+            );
+          },
+        }
+      : null,
+    {
+      tone: standing && failure ? "error" : "info",
+      transient: !report && !standing,
+    },
+  );
 }
 
 /**
@@ -1437,65 +1515,10 @@ export async function editTimeline(
     }
     // A burst speaks once, when its last save lands.
     if (pending.length && !report) return accepted;
-    const queued = queuedNotice;
-    queuedNotice = null;
-    const notice = [
-      report,
-      queued &&
-        confirmed &&
-        removedNotice(queued.removed, confirmed.view.timeline),
-      ...(queued?.extras ?? []),
-    ]
-      .filter(Boolean)
-      .join(" ");
-    if (!notice) {
-      if (
-        followed &&
-        lastToast === followed &&
-        useWorkspace.getState().toast === followed
-      )
-        showToast("");
-      return accepted;
-    }
-    if (report) lastToast = notice;
-    // Undo takes back only the top edit, so it is offered only when that edit made the notice.
-    const [only] = queued?.edits.size === 1 ? queued.edits : [];
-    const [id, at] = only ?? [];
-    const undoable =
-      id !== undefined &&
-      !pending.length &&
-      id === historyHead &&
-      at === confirmed?.view.revision;
-    rippleRevision = undoable ? (at ?? null) : null;
-    rippleHistory = undoable ? id : undefined;
-    dismissRipple = showToast(
-      notice,
-      undoable
-        ? {
-            label: "Undo",
-            run: () => {
-              dismissRipple();
-              if (
-                confirmed?.view.revision !== at ||
-                historyHead !== id ||
-                pending.length
-              )
-                return;
-              void stepHistory(projectId, "undo", id).catch((error: unknown) =>
-                showToast(
-                  error instanceof Error ? error.message : String(error),
-                ),
-              );
-            },
-          }
-        : null,
-      { tone: "info", transient: !report },
-    );
+    tellBurst(projectId, report, followed);
     return accepted;
   } catch (error) {
     if (edit) pending = pending.filter((item) => item !== edit);
-    // The failure or refusal is what the header says now.
-    queuedNotice = null;
     if (useTimeline.getState().projectId !== projectId) return false;
     const shownView = shown(projectId);
     useTimeline.setState({
@@ -1508,6 +1531,7 @@ export async function editTimeline(
     );
     if (!draft?.invalidated || useWorkspace.getState().toast !== lastToast)
       showRefusal(error);
+    if (!pending.length) tellBurst(projectId);
     return accepted;
   } finally {
     saved.resolve();

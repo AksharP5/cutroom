@@ -414,15 +414,31 @@ test("a range delete names clips it took whole off tracks besides the picture an
   const title =
     '<div id="title" data-start="1.1" data-duration="0.2" data-track-index="5">Hello</div>' +
     '<div id="caption" data-start="1.2" data-duration="0.2" data-track-index="5">Hi</div>';
-  const range = (body: string, from = 30, to = 45) =>
-    notice(parsed(body), [{ type: "removeRange", from, to, ripple: true }]);
-  expect(range(talk)).toBe("");
-  // The bed under the range is only shortened.
-  expect(range(talk + music)).toBe("");
-  // B-roll and its sound, and two captions, all inside the range.
-  expect(range(talk + music + broll + title)).toBe(
-    "Also removed 4 clips on V2, V3, A3.",
-  );
+  for (const ripple of [true, false]) {
+    const range = (body: string) =>
+      notice(parsed(body), [{ type: "removeRange", from: 30, to: 45, ripple }]);
+    expect(range(talk)).toBe("");
+    // The bed under the range is only shortened.
+    expect(range(talk + music)).toBe("");
+    // B-roll and its sound, and two captions, all inside the range, lifted or rippled.
+    expect(range(talk + music + broll + title)).toBe(
+      "Also removed 4 clips on V2, V3, A3.",
+    );
+  }
+});
+
+test("a range that cuts no picture is aimed at the lowest track it cuts", () => {
+  const music =
+    '<audio id="music" src="music.wav" data-start="0" data-duration="10" data-track-index="0"></audio>';
+  const sting =
+    '<audio id="sting" src="sting.wav" data-start="1.1" data-duration="0.2" data-track-index="1"></audio>';
+  const range = (body: string) =>
+    notice(parsed(body), [
+      { type: "removeRange", from: 30, to: 45, ripple: true },
+    ]);
+  expect(range(music)).toBe("");
+  expect(range(sting)).toBe("");
+  expect(range(music + sting)).toBe("Also removed 1 clip on A2.");
 });
 
 test("a range delete says when it removed or shortened a transition", () => {

@@ -140,7 +140,7 @@ export type NewId = (
   from: string | null,
   taken: ReadonlySet<string>,
 ) => string;
-/** A ripple cut a track outside the command's target: time taken, and clips taken whole. */
+/** An edit cut a track outside the command's target: content taken, and clips taken whole. */
 type RippleCutObserver = (
   track: number,
   name: string,
@@ -971,12 +971,27 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
           "The range must end after it starts.",
         );
       const tracks = rangeTracks(timeline, command.ripple);
+      // A range edit is aimed at the picture: the lowest video track it cuts, with its linked
+      // sound, or the lowest track it cuts when it cuts no picture. Every other track it cuts is
+      // reported, whether the range is lifted or rippled.
+      const cut = clips.filter(
+        (clip) =>
+          tracks.has(clip.track) && clip.start < to && clipEnd(clip) > from,
+      );
+      const video = cut.filter((clip) => trackAt(clip.track)?.kind === "video");
+      const aimed = Math.min(
+        ...(video.length ? video : cut).map((clip) => clip.track),
+      );
+      const report = rippleObserver(
+        timeline,
+        withPartners(
+          clips,
+          cut.filter((clip) => clip.track === aimed),
+        ).map((clip) => clip.track),
+        batch.onRippleCut,
+      );
       if (!command.ripple) {
-        const targets = clips.filter(
-          (clip) =>
-            tracks.has(clip.track) && clip.start < to && clipEnd(clip) > from,
-        );
-        const protectedPartner = withPartners(clips, targets).find(
+        const protectedPartner = withPartners(clips, cut).find(
           (clip) => !tracks.has(clip.track),
         );
         if (protectedPartner) {
@@ -987,7 +1002,7 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
             `Can't lift the range while linked clip ${protectedPartner.id} is on ${locked ? "locked" : "auto-select-off"} track ${trackLabel(timeline, track)}.`,
           );
         }
-        for (const clip of targets) {
+        for (const clip of cut) {
           const reason =
             clip.start < from && clipEnd(clip) > to
               ? clip.sourceRestrictions?.copy
@@ -996,31 +1011,14 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
                 : undefined;
           if (reason) refuseRippleCut(clip, timeline, "lift");
         }
+      }
+      reportRemovedTime(clips, tracks, () => from, to - from, report);
+      if (!command.ripple) {
         let next = clips;
         for (const track of tracks)
           next = clearRange(next, track, from, to, fps, mint);
         return { ...timeline, clips: next };
       }
-      // A range delete is aimed at the picture: the lowest video track it cuts, with its linked
-      // sound. Every other track it cuts is reported.
-      const cut = clips.filter(
-        (clip) =>
-          tracks.has(clip.track) && clip.start < to && clipEnd(clip) > from,
-      );
-      const picture = Math.min(
-        ...cut.flatMap((clip) =>
-          trackAt(clip.track)?.kind === "video" ? [clip.track] : [],
-        ),
-      );
-      const report = rippleObserver(
-        timeline,
-        withPartners(
-          clips,
-          cut.filter((clip) => clip.track === picture),
-        ).map((clip) => clip.track),
-        batch.onRippleCut,
-      );
-      reportRemovedTime(clips, tracks, () => from, to - from, report);
       const next = removeTime(
         clips,
         tracks,

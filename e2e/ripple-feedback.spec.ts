@@ -140,6 +140,155 @@ test("a failed save stays red as an alert after the next key, while a refusal cl
   await expect(refusal).toHaveCount(0);
 });
 
+test("an agent's edit getting there first is a neutral refusal, not a failure", async ({
+  page,
+  request,
+}) => {
+  const { base, seek } = await open(page, request);
+  await page.route(`**${base}/commands`, (route) =>
+    route.fulfill({
+      status: 409,
+      json: { error: "The timeline changed.", code: "conflict" },
+    }),
+  );
+  await seek("0100");
+  await page.keyboard.press("q");
+  const refusal = page
+    .getByRole("status")
+    .filter({ hasText: "An agent edited first. Press it again." });
+  await expect(refusal).toBeVisible();
+  await page.unroute(`**${base}/commands`);
+  await page.keyboard.press("ArrowRight");
+  await expect(refusal).toHaveCount(0);
+});
+
+const burstTitles = [2, 5, 9]
+  .map(
+    (start, i) =>
+      `<div id="burst-${i}" class="clip" data-label="Burst ${i + 1}" data-start="${start}" data-duration="2" data-track-index="${i + 1}">Burst ${i + 1}</div>`,
+  )
+  .join("");
+
+/** Holds each save for its own time, then answers it with `answer`, or the server. */
+async function holdSaves(
+  page: Page,
+  base: string,
+  holds: number[],
+  answer?: (save: number) => object | undefined,
+) {
+  let saves = 0;
+  await page.route(`**${base}/commands`, async (route) => {
+    const save = saves++;
+    await new Promise((resolve) => setTimeout(resolve, holds[save] ?? 0));
+    const fulfilled = answer?.(save);
+    await (fulfilled ? route.fulfill(fulfilled) : route.continue());
+  });
+}
+
+test("a burst tells its removals once, merged, with Undo only for a single top edit", async ({
+  page,
+  request,
+}) => {
+  const { base, seek } = await open(page, request, burstTitles);
+  await holdSaves(page, base, [300, 1200]);
+  // Q at 7 s takes Burst 1 and 2; Q at 5 s then takes Burst 3, which moved to 2 s.
+  await seek("0700");
+  await page.keyboard.press("q");
+  await seek("0500");
+  await page.keyboard.press("q");
+  const merged = page
+    .getByRole("status")
+    .filter({ hasText: "Also removed 3 clips on V2, V3, V4." });
+  await expect(merged).toBeVisible();
+  await expect(
+    page.getByRole("status").filter({ hasText: "Also removed 2 clips" }),
+  ).toHaveCount(0);
+  // Undo takes back one edit, and two made this notice.
+  await expect(merged.getByRole("button", { name: "Undo" })).toHaveCount(0);
+});
+
+test("a removal followed in the same burst by another edit loses its Undo", async ({
+  page,
+  request,
+}) => {
+  const { base, seek, read } = await open(page, request, burstTitles);
+  await holdSaves(page, base, [300, 1200]);
+  await seek("0700");
+  await page.keyboard.press("q");
+  await page.keyboard.press("m");
+  const notice = page
+    .getByRole("status")
+    .filter({ hasText: "Also removed 2 clips on V2, V3." });
+  await expect(notice).toBeVisible();
+  expect((await read()).timeline.markers).toHaveLength(1);
+  await expect(notice.getByRole("button", { name: "Undo" })).toHaveCount(0);
+});
+
+test("a refusal during a burst keeps the removal notice and carries it", async ({
+  page,
+  request,
+}) => {
+  const { base, seek } = await open(page, request, burstTitles);
+  await holdSaves(page, base, [300, 4000]);
+  await seek("0700");
+  await page.keyboard.press("q");
+  await page.keyboard.press("m");
+  await page.waitForTimeout(1500);
+  await seek("0000");
+  await page.keyboard.press("w");
+  await expect(
+    page.getByRole("status").filter({
+      hasText:
+        "Nothing to trim at a clip's first frame. Step in, or ripple delete the clip. Also removed 2 clips on V2, V3.",
+    }),
+  ).toBeVisible({ timeout: 8000 });
+  await expect(page.locator(".toast")).toHaveAttribute("data-tone", "info");
+  await expect(
+    page.locator(".toast").getByRole("button", { name: "Undo" }),
+  ).toHaveCount(0);
+});
+
+test("a failed save during a burst says what the burst removed in its red alert", async ({
+  page,
+  request,
+}) => {
+  const { base, seek } = await open(page, request, burstTitles);
+  await holdSaves(page, base, [300, 1200], (save) =>
+    save === 1
+      ? { status: 500, json: { error: "The disk is full." } }
+      : undefined,
+  );
+  await seek("0700");
+  await page.keyboard.press("q");
+  await page.keyboard.press("m");
+  const failure = page.getByRole("alert").filter({
+    hasText: "The disk is full. Also removed 2 clips on V2, V3.",
+  });
+  await expect(failure).toBeVisible();
+  await expect(page.locator(".toast")).toHaveAttribute("data-tone", "error");
+  await expect(failure.getByRole("button", { name: "Undo" })).toHaveCount(0);
+  await page.unroute(`**${base}/commands`);
+  await page.keyboard.press("ArrowRight");
+  await expect(failure).toBeVisible();
+});
+
+test("a lift that clears whole clips on other tracks names them", async ({
+  page,
+  request,
+}) => {
+  const { seek } = await open(page, request, burstTitles);
+  await seek("0100");
+  await page.keyboard.press("i");
+  await seek("0800");
+  await page.keyboard.press("o");
+  await page.keyboard.press("x");
+  await expect(
+    page
+      .getByRole("status")
+      .filter({ hasText: "Also removed 2 clips on V2, V3." }),
+  ).toBeVisible();
+});
+
 test("an outside notice waits behind ripple Undo without resetting its hold", async ({
   page,
   request,
