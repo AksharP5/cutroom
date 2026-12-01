@@ -1,11 +1,140 @@
 import { spawnSync } from "node:child_process";
-import { writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { z } from "zod";
 import { ProjectSchema } from "../src/shared/project";
+import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import { expect, test } from "./fixtures";
+
+/** Whether a picture's centre is red or blue, from any image FFmpeg reads. */
+const centre = (image: Buffer, width: number, height: number) => {
+  const pixel = spawnSync(
+    "ffmpeg",
+    [
+      "-v",
+      "error",
+      "-i",
+      "pipe:0",
+      "-vf",
+      `crop=2:2:${width / 2}:${height / 2}`,
+      "-pix_fmt",
+      "rgb24",
+      "-f",
+      "rawvideo",
+      "pipe:1",
+    ],
+    { input: image },
+  );
+  expect(pixel.status, pixel.stderr?.toString() ?? pixel.error?.message).toBe(
+    0,
+  );
+  const [red, , blue] = pixel.stdout;
+  if (red! - blue! > 150) return "red";
+  if (blue! - red! > 150) return "blue";
+  return `red=${red}, blue=${blue}`;
+};
+
+test("timeline_view and Save Frame draw an HEVC clip placed through the app", async ({
+  request,
+  baseURL,
+}) => {
+  test.setTimeout(120_000);
+  const client = new Client({ name: "Placed take proof", version: "1" });
+  try {
+    await client.connect(
+      new StreamableHTTPClientTransport(new URL("/mcp", baseURL), {
+        requestInit: { headers: { origin: baseURL! } },
+      }),
+    );
+    // Made by the app with nothing hand-written, so the page is the one Cutroom writes.
+    const created = await client.callTool({
+      name: "project_create",
+      arguments: {
+        name: "Placed take",
+        width: 320,
+        height: 240,
+        fps: { num: 60, den: 1 },
+      },
+    });
+    expect(created.isError, JSON.stringify(created.content)).not.toBe(true);
+    const project = ProjectSchema.parse(
+      JSON.parse(
+        z.tuple([z.object({ text: z.string() })]).parse(created.content)[0]
+          .text,
+      ),
+    );
+    const projectApi = `/api/cutroom/projects/${project.id}`;
+    await mkdir(join(project.path, "assets"), { recursive: true });
+    // The owner's recording format: HEVC in Matroska with AAC, which Chromium cannot draw.
+    const video = spawnSync("ffmpeg", [
+      "-v",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      "color=red:s=320x240:r=60:d=4",
+      "-f",
+      "lavfi",
+      "-i",
+      "sine=frequency=220:sample_rate=48000:duration=4",
+      "-vf",
+      "drawbox=color=blue:t=fill:enable=gte(t\\,2)",
+      "-c:v",
+      "libx265",
+      "-preset",
+      "ultrafast",
+      "-x265-params",
+      "pools=2:log-level=error",
+      "-c:a",
+      "aac",
+      join(project.path, "assets", "take.mkv"),
+    ]);
+    expect(video.status, video.stderr?.toString() ?? video.error?.message).toBe(
+      0,
+    );
+    const placed = await request.post(projectApi + "/commands", {
+      data: {
+        expectedRevision: TimelineViewSchema.parse(
+          await (await request.get(projectApi + "/timeline")).json(),
+        ).revision,
+        commands: [
+          {
+            type: "insert",
+            track: 0,
+            at: 0,
+            clip: { kind: "video", src: "assets/take.mkv", duration: 240 },
+          },
+        ],
+      },
+    });
+    expect(placed.ok(), await placed.text()).toBe(true);
+    const reply = await client.callTool({
+      name: "timeline_view",
+      arguments: { projectId: project.id, frames: [30, 150] },
+    });
+    expect(reply.isError, JSON.stringify(reply.content)).not.toBe(true);
+    const [red, , blue] = z
+      .tuple([
+        z.object({ type: z.literal("image"), data: z.string() }),
+        z.unknown(),
+        z.object({ type: z.literal("image"), data: z.string() }),
+        z.unknown(),
+      ])
+      .parse(reply.content);
+    expect(centre(Buffer.from(red.data, "base64"), 320, 240)).toBe("red");
+    expect(centre(Buffer.from(blue.data, "base64"), 320, 240)).toBe("blue");
+    const still = await request.post(`/api/projects/${project.id}/still`, {
+      data: { frame: 150 },
+    });
+    expect(still.ok(), await still.text()).toBe(true);
+    const { path } = z.object({ path: z.string() }).parse(await still.json());
+    expect(centre(await readFile(path), 320, 240)).toBe("blue");
+  } finally {
+    await client.close();
+  }
+});
 
 test("timeline_view draws alternating far seeks in one long source", async ({
   request,
