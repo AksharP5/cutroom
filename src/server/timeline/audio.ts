@@ -121,6 +121,8 @@ export function soundWindow(clip: Clip, fps: Timeline["fps"]) {
   return { piece, from, seconds: sourceSeconds(end) - from };
 }
 
+type SourceWindow = { from: number; seconds: number };
+
 async function run(args: string[], output: "stdout" | "stderr") {
   const child = Bun.spawn([ffmpeg(), ...args], {
     stdout: output === "stdout" ? "pipe" : "ignore",
@@ -145,7 +147,7 @@ async function run(args: string[], output: "stdout" | "stderr") {
  * The source a clip's sound plays, mono at the analysis rate and at the source's own speed.
  * Paths and numbers are the only things FFmpeg is given.
  */
-async function decode(path: string, sound: ReturnType<typeof soundWindow>) {
+async function decode(path: string, sound: SourceWindow) {
   const read = exactAudioRead(sound.from, sound.seconds, await probe(path));
   const { stdout } = await run(
     [
@@ -169,6 +171,67 @@ async function decode(path: string, sound: ReturnType<typeof soundWindow>) {
     "stdout",
   );
   return new Float32Array(stdout);
+}
+
+/** Source seconds between two clips' sound that one read still spans: cheaper than another FFmpeg. */
+const SHARED_READ_GAP = 30;
+
+/**
+ * What each clip's sound plays, decoded once per stretch of its file. A dialogue track cut into
+ * hundreds of pieces is a few reads, not one FFmpeg per piece.
+ */
+async function decodeClips(
+  project: Pick<Project, "path">,
+  composition: string,
+  clips: Clip[],
+  fps: Timeline["fps"],
+) {
+  const pieces = await Promise.all(
+    clips.map(async (clip, index) => ({
+      index,
+      path: await sourceOf(project, composition, clip),
+      sound: soundWindow(clip, fps),
+    })),
+  );
+  const reads: {
+    path: string;
+    from: number;
+    to: number;
+    pieces: typeof pieces;
+  }[] = [];
+  for (const piece of pieces.toSorted(
+    (a, b) => a.path.localeCompare(b.path) || a.sound.from - b.sound.from,
+  )) {
+    const read = reads.at(-1);
+    const end = piece.sound.from + piece.sound.seconds;
+    if (
+      read?.path === piece.path &&
+      piece.sound.from - read.to <= SHARED_READ_GAP
+    ) {
+      read.to = Math.max(read.to, end);
+      read.pieces.push(piece);
+    } else
+      reads.push({
+        path: piece.path,
+        from: piece.sound.from,
+        to: end,
+        pieces: [piece],
+      });
+  }
+  const samples: Float32Array[] = [];
+  await Promise.all(
+    reads.map(async ({ path, from, to, pieces }) => {
+      const all = await decode(path, { from, seconds: to - from });
+      for (const { index, sound } of pieces) {
+        const start = Math.round((sound.from - from) * ANALYSIS_RATE);
+        samples[index] = all.subarray(
+          start,
+          start + Math.round(sound.seconds * ANALYSIS_RATE),
+        );
+      }
+    }),
+  );
+  return pieces.map(({ sound }, index) => ({ sound, samples: samples[index] }));
 }
 
 /** Integrated loudness and true peak of a file, or of the part of it a clip plays. */
@@ -407,31 +470,23 @@ export async function duckPlan(
   if (!voices.length)
     throw new HttpError(422, `No voice plays over ${clipName(bed)}.`);
   const { fps } = timeline;
-  const spans = (
-    await Promise.all(
-      voices.map(async (voice) => {
-        const sound = soundWindow(voice, fps);
-        const samples = await decode(
-          await sourceOf(project, composition, voice),
-          sound,
-        );
-        const { curve } = sound.piece;
-        const slowest =
-          typeof curve === "object"
-            ? Math.min(...curve.points.map(({ v }) => v))
-            : Number(curve);
-        // On the bed's clock: where the voice's source plays, back through its source map.
-        return speech(samples, slowest, (seconds) =>
-          secondsOf(
-            subtract(
-              positionAtSource(sound.piece, sound.from + seconds),
-              frames(bed.start, fps),
-            ),
-          ),
-        );
-      }),
-    )
-  ).flat();
+  const decoded = await decodeClips(project, composition, voices, fps);
+  const spans = decoded.flatMap(({ sound, samples }) => {
+    const { curve } = sound.piece;
+    const slowest =
+      typeof curve === "object"
+        ? Math.min(...curve.points.map(({ v }) => v))
+        : Number(curve);
+    // On the bed's clock: where the voice's source plays, back through its source map.
+    return speech(samples, slowest, (seconds) =>
+      secondsOf(
+        subtract(
+          positionAtSource(sound.piece, sound.from + seconds),
+          frames(bed.start, fps),
+        ),
+      ),
+    );
+  });
   const volume = duckPoints(bed, fps, spans, request);
   if (volume.length > MAX_AUTOMATION_POINTS)
     throw new HttpError(

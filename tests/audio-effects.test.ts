@@ -1,4 +1,7 @@
 import { expect, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { parseAudioFxChain } from "@hyperframes/core/audio-fx";
 import { applyAll, canonicalTimeline } from "../src/shared/timeline/apply";
 import {
@@ -13,7 +16,12 @@ import {
   timelineContent,
 } from "../src/server/timeline/composition";
 import { compactFxNode, mixLoudnessFx } from "../src/shared/timeline/fx";
-import { duckPoints, normalizedGain } from "../src/server/timeline/audio";
+import {
+  DuckRequestSchema,
+  duckPlan,
+  duckPoints,
+  normalizedGain,
+} from "../src/server/timeline/audio";
 import { countingIds } from "./clip-ids";
 
 const mediaLengths = new Map([["voice.wav", 20]]);
@@ -218,6 +226,90 @@ test("a duck comes down over its attack before speech, holds through short pause
   );
   expect(lowered[0]).toEqual({ frame: 0, gain: 0.5 });
 });
+
+test.skipIf(!Bun.which("ffmpeg"))(
+  "a voice razored into pieces ducks the bed where the whole take does",
+  async () => {
+    const directory = await mkdtemp(join(tmpdir(), "cutroom-duck-"));
+    try {
+      // Speech at 1-2 s and 5-6 s of a 7 s take, over a 7 s bed.
+      for (const [name, expression] of [
+        ["voice.wav", "0.1*sin(2*PI*440*t)*(between(t,1,2)+between(t,5,6))"],
+        ["music.wav", "0.3*sin(2*PI*110*t)"],
+      ])
+        expect(
+          Bun.spawnSync([
+            "ffmpeg",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            `aevalsrc='${expression}':d=7:s=48000`,
+            join(directory, name!),
+          ]).exitCode,
+        ).toBe(0);
+      const html = page(
+        `<audio id="voice" src="voice.wav" data-start="0" data-duration="7" data-track-index="0"></audio>
+<audio id="music" src="music.wav" data-start="0" data-duration="7" data-track-index="1"></audio>`,
+      );
+      const lengths = new Map([
+        ["voice.wav", 7],
+        ["music.wav", 7],
+      ]);
+      const whole = parseComposition(html, emptyTimelineSettings(), {
+        mediaLengths: lengths,
+      }).timeline;
+      // Razor the voice alone, leaving the bed whole.
+      const razored = [40, 75, 160].reduce(
+        (timeline, at) =>
+          applyAll(
+            timeline,
+            [
+              CommandSchema.parse({
+                type: "split",
+                at,
+                clipIds: timeline.clips
+                  .filter(
+                    (clip) =>
+                      clip.track === 0 &&
+                      clip.start < at &&
+                      at < clip.start + clip.duration,
+                  )
+                  .map((clip) => clip.id),
+              }),
+            ],
+            { newId: countingIds, mediaLengths: lengths },
+          ),
+        whole,
+      );
+      expect(
+        razored.clips.filter(({ src }) => src === "voice.wav"),
+      ).toHaveLength(4);
+      const plan = (timeline: typeof whole) =>
+        duckPlan(
+          { path: directory },
+          "index.html",
+          timeline,
+          DuckRequestSchema.parse({ bed: "music", voices: undefined }),
+        );
+      const [before, after] = await Promise.all([plan(whole), plan(razored)]);
+      expect(before.speech).toBe(2);
+      // Each piece is measured on its own, so its edges may move by a hair, never by a frame.
+      const points = ({ commands }: typeof before) =>
+        commands.flatMap((command) => command.automation.volume);
+      expect(points(after).map(({ gain }) => gain)).toEqual(
+        points(before).map(({ gain }) => gain),
+      );
+      for (const [index, { frame }] of points(after).entries())
+        expect(Math.abs(frame - points(before)[index]!.frame)).toBeLessThan(
+          0.5,
+        );
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+);
 
 test("loudness is gain: a clip measured 4 LU quiet gets +4 dB, held at +12 dB, and a mix's loudness gain adds to the one it measured through", () => {
   expect(normalizedGain(-20, 1, -16)).toBeCloseTo(10 ** (4 / 20), 6);
