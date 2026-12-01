@@ -204,13 +204,16 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
   function run(next: TransportState) {
     if (!get().duration) return;
     const previous = get().state;
-    cancelAnimationFrame(tick);
-    player?.pause();
     // The runtime's clock runs between frames at 1x; settle on the frame it reached, exactly.
+    // Read it before pausing: a paused player reports its last clock message, which can trail
+    // the picture by up to a second while a document loads behind the preview. Never settle
+    // behind the frame already on screen.
     const frame =
       previous.kind === "playing" && player
-        ? clamp(frameAt(player.time()))
+        ? clamp(Math.max(get().frame, frameAt(player.time(performance.now()))))
         : get().frame;
+    cancelAnimationFrame(tick);
+    player?.pause();
     set({ state: next, frame, held: false });
     const speed = velocity(next);
     if (!speed) {
