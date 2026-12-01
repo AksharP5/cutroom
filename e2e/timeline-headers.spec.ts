@@ -450,6 +450,20 @@ test("headers show state at rest, every switch on approach, and light a switch a
   await expect(button("Sync lock A1")).toHaveAttribute("aria-pressed", "false");
   await away();
   await expect.poll(() => boxed("Auto-select A1")).toBe(false);
+  await expect
+    .poll(() =>
+      button("Auto-select A1").evaluate(
+        (element) => getComputedStyle(element).backgroundImage,
+      ),
+    )
+    .toMatch(/^linear-gradient/);
+  await expect
+    .poll(() =>
+      button("Auto-select V1").evaluate(
+        (element) => getComputedStyle(element).backgroundImage,
+      ),
+    )
+    .toBe("none");
   await expect.poll(() => boxed("Mute A1")).toBe(true);
   await expect.poll(() => boxed("Sync lock A1")).toBe(true);
   await expect.poll(() => opacity("Sync lock A1")).toBe("1");
@@ -462,4 +476,61 @@ test("headers show state at rest, every switch on approach, and light a switch a
   await expect(button("Mute A1")).toHaveAttribute("data-flash");
   await expect(button("Mute A1")).not.toHaveAttribute("data-flash");
   await expect.poll(() => opacity("Mute A1")).toBe("0");
+
+  // FX goes grey when every effect is bypassed, and says so to a screen reader too.
+  const api = `/api/cutroom/projects/${project.id}`;
+  const fx = async (enabled: boolean) => {
+    const { revision } = TimelineViewSchema.parse(
+      await (await request.get(`${api}/timeline`)).json(),
+    );
+    const response = await request.post(`${api}/commands`, {
+      data: {
+        expectedRevision: revision,
+        commands: [
+          {
+            type: "setTrack",
+            index: 1,
+            fx: [{ type: "limiter", params: { limit: -18 }, enabled }],
+          },
+        ],
+      },
+    });
+    expect(response.ok()).toBe(true);
+  };
+  const color = (name: string) =>
+    button(name).evaluate((element) => getComputedStyle(element).color);
+  await fx(true);
+  await expect.poll(() => color("Effects on A1")).toBe("rgb(237, 237, 237)");
+  await fx(false);
+  await expect
+    .poll(() => color("Effects on A1, all bypassed"))
+    .toBe("rgb(147, 147, 147)");
+
+  // The destination is a paper chip, and the pointer still shows on it.
+  const chip = button("A1 destination");
+  await expect(chip).toHaveAttribute("aria-pressed", "true");
+  await expect
+    .poll(() =>
+      chip.evaluate((element) => {
+        const { backgroundColor, color } = getComputedStyle(element);
+        return { backgroundColor, color };
+      }),
+    )
+    .toEqual({
+      backgroundColor: "rgb(237, 237, 237)",
+      color: "rgb(17, 17, 17)",
+    });
+  const hover = () =>
+    chip.evaluate((element) => {
+      const { backgroundColor, opacity } = getComputedStyle(
+        element,
+        "::before",
+      );
+      return { backgroundColor, opacity };
+    });
+  await expect.poll(hover).toMatchObject({ opacity: "0" });
+  await chip.hover();
+  await expect
+    .poll(hover)
+    .toEqual({ backgroundColor: "rgba(0, 0, 0, 0.16)", opacity: "1" });
 });
