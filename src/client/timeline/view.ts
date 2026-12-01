@@ -45,7 +45,7 @@ export interface ViewPlacement {
  * property is not inherited (see timeline.css), so the write restyles a handful of elements.
  *
  * `onChange` runs after every zoom, scroll and resize. With `flush` it must mount what the new
- * view shows before returning, because an animated zoom measures those elements next.
+ * view shows before returning, so an animated zoom includes the newly mounted elements.
  */
 export function createViewport(
   scroller: HTMLElement,
@@ -82,11 +82,12 @@ export function createViewport(
 
   /** Whether a zoom is still easing, for anything that measures the settled timeline. */
   const zoomState = () => {
-    grid.dataset.refit = animations.some(
+    const state = animations.some(
       (animation) => animation.playState === "running",
     )
       ? "zooming"
       : "settled";
+    if (grid.dataset.refit !== state) grid.dataset.refit = state;
   };
 
   const lanesLeft = () => scroller.getBoundingClientRect().left + headWidth;
@@ -140,28 +141,31 @@ export function createViewport(
    */
   function ease(from: Placement, options: ReturnType<typeof motion>) {
     if (!options.duration) return;
-    const left = lanesLeft();
     const x = (frame: number, at: Placement) => frame * at.ppf - at.scroll;
     const to = { ppf, scroll };
-    const marks = [...grid.querySelectorAll<HTMLElement>("[data-unscaled]")];
-    const name = marks.find((mark) => mark.style.getPropertyValue("--e"));
-    // A clip name sticks this far inside the visible left edge until its clip's end pushes it out.
-    const inset = name
-      ? parseFloat(getComputedStyle(name).left) - headWidth
-      : 0;
-    const travel = marks.flatMap((element) => {
-      const rect = element.getBoundingClientRect();
-      // Names and durations of clips too narrow to show them have no box.
-      if (!rect.width) return [];
+    const travel = [
+      ...grid.querySelectorAll<HTMLElement>("[data-unscaled]"),
+    ].flatMap((element) => {
       const frame = Number(element.style.getPropertyValue("--f"));
       const end = element.style.getPropertyValue("--e");
-      if (!end) return [{ element, by: x(frame, from) - x(frame, to) }];
-      const start = x(frame, from) + inset;
-      const stuck = Math.min(
-        Math.max(start, inset),
-        Math.max(start, x(Number(end), from) - inset - rect.width),
-      );
-      return [{ element, by: stuck - (rect.left - left) }];
+      const before = x(frame, from);
+      const after = x(frame, to);
+      const by = before - after;
+      if (!end || (before >= 0 && after >= 0))
+        return by ? [{ element, offset: `${by}px` }] : [];
+
+      // The name sticks only within its clip. In translateX, 100% is the name's
+      // own width, so the browser can resolve both sticky offsets during layout.
+      const duration = Number(end) - frame;
+      const inset = "var(--clip-label-inset)";
+      const stick = (start: number, scale: number) =>
+        `clamp(0px, ${-start}px, ${duration * scale}px - 2 * ${inset} - 100%)`;
+      return [
+        {
+          element,
+          offset: `calc(${by}px + ${stick(before, from.ppf)} - ${stick(after, to.ppf)})`,
+        },
+      ];
     });
     setAnimations([
       ...[...grid.querySelectorAll(".tl-scaled")].map((layer) =>
@@ -175,9 +179,9 @@ export function createViewport(
           options,
         ),
       ),
-      ...travel.map(({ element, by }) =>
+      ...travel.map(({ element, offset }) =>
         element.animate(
-          { transform: [`translateX(${by}px)`, "translateX(0)"] },
+          { transform: [`translateX(${offset})`, "translateX(0)"] },
           options,
         ),
       ),
@@ -192,10 +196,10 @@ export function createViewport(
     if (next === ppf && (next !== fit || scroll === 0)) return;
     const from = animate ? shown() : null;
     const options = animate ? motion("--duration-zoom") : null;
+    const at = scroller.scrollLeft;
     stop();
     const frame = (exact + anchor) / ppf;
     const left = next === fit ? 0 : scrollForAnchor(frame, anchor, next);
-    const at = scroller.scrollLeft;
     write(next);
     // Setting even an unchanged scroll offset would lay out the new zoom synchronously.
     if (left === at) {
