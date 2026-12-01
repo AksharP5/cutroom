@@ -210,10 +210,11 @@ test("each Title control changes the picture and is one undo step", async ({
   ).toHaveValue("300 px");
   await expect(shown).toHaveAttribute("data-x", "300");
   const lowerLeft = (await shown.boundingBox())!;
+  // A preset change swaps the title for new markup in place, so a box read can catch the old,
+  // removed element and come back empty. The poll reads again until the new one has moved.
+  const shownY = async () => (await shown.boundingBox())?.y;
   await change(choose("Position", "Top"));
-  await expect
-    .poll(async () => (await shown.boundingBox())!.y)
-    .toBeLessThan(lowerLeft.y);
+  await expect.poll(shownY).toBeLessThan(lowerLeft.y);
   expect(await title()).toMatchObject({
     x: null,
     y: null,
@@ -223,9 +224,7 @@ test("each Title control changes the picture and is one undo step", async ({
   await expect
     .poll(title)
     .toMatchObject({ x: 300, y: -200, title: { position: "lower-left" } });
-  await expect
-    .poll(async () => (await shown.boundingBox())!.y)
-    .toBe(lowerLeft.y);
+  await expect.poll(shownY).toBe(lowerLeft.y);
 });
 
 test("a title Cutroom cannot read shows why in place of its controls", async ({
