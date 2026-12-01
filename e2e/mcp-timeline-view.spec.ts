@@ -36,7 +36,7 @@ const centre = (image: Buffer, width: number, height: number) => {
   return `red=${red}, blue=${blue}`;
 };
 
-test("timeline_view and Save Frame draw an HEVC clip placed through the app", async ({
+test("timeline_view and Save Frame draw HEVC and H.264 clips placed through the app", async ({
   request,
   baseURL,
 }) => {
@@ -94,6 +94,27 @@ test("timeline_view and Save Frame draw an HEVC clip placed through the app", as
     expect(video.status, video.stderr?.toString() ?? video.error?.message).toBe(
       0,
     );
+    // A long H.264 take with sparse keyframes, so a far seek outlasts the capture's own waits.
+    const long = spawnSync("ffmpeg", [
+      "-v",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      "color=red:s=1280x720:r=60:d=120",
+      "-vf",
+      "drawbox=color=blue:t=fill:enable=gte(t\\,60)",
+      "-c:v",
+      "libx264",
+      "-preset",
+      "ultrafast",
+      "-g",
+      "1200",
+      "-pix_fmt",
+      "yuv420p",
+      join(project.path, "assets", "long.mp4"),
+    ]);
+    expect(long.status, long.stderr?.toString() ?? long.error?.message).toBe(0);
     const placed = await request.post(projectApi + "/commands", {
       data: {
         expectedRevision: TimelineViewSchema.parse(
@@ -105,6 +126,12 @@ test("timeline_view and Save Frame draw an HEVC clip placed through the app", as
             track: 0,
             at: 0,
             clip: { kind: "video", src: "assets/take.mkv", duration: 240 },
+          },
+          {
+            type: "insert",
+            track: 0,
+            at: 240,
+            clip: { kind: "video", src: "assets/long.mp4", duration: 7200 },
           },
         ],
       },
@@ -131,6 +158,29 @@ test("timeline_view and Save Frame draw an HEVC clip placed through the app", as
     expect(still.ok(), await still.text()).toBe(true);
     const { path } = z.object({ path: z.string() }).parse(await still.json());
     expect(centre(await readFile(path), 320, 240)).toBe("blue");
+    // Separate calls, so each far seek starts from the previous call's picture.
+    for (const [frame, colour] of [
+      [240 + 7100, "blue"],
+      [240 + 1100, "red"],
+      [240 + 4700, "blue"],
+      [240 + 3500, "red"],
+    ] as const) {
+      const view = await client.callTool({
+        name: "timeline_view",
+        arguments: { projectId: project.id, frame },
+      });
+      expect(view.isError, JSON.stringify(view.content)).not.toBe(true);
+      const [image] = z
+        .tuple([
+          z.object({ type: z.literal("image"), data: z.string() }),
+          z.unknown(),
+        ])
+        .parse(view.content);
+      expect(
+        centre(Buffer.from(image.data, "base64"), 320, 240),
+        `frame ${frame}`,
+      ).toBe(colour);
+    }
   } finally {
     await client.close();
   }

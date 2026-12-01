@@ -232,6 +232,8 @@ function installPreviewBridge(
   /** Every placed video of this document, to select its resting picture as export does. */
   initialPictures: PictureTable | null,
   frameTimeoutMessage: string,
+  /** Whether this document was served for a frame capture rather than the viewer. */
+  capturePage: boolean,
 ) {
   const adjustment = createAdjustmentCapture?.();
   const adjustmentState = adjustment && { adjustment: true };
@@ -1676,17 +1678,6 @@ function installPreviewBridge(
   /** Videos a live update added, hidden until their first frame is held or they play. */
   const pendingVideos = new Set<HTMLVideoElement>();
   const FRAME_TIMEOUT = 8_000;
-  // HyperFrames marks a capture page in the head after this bridge, so it is read when used.
-  let capture: boolean | undefined;
-  const capturePage = () => {
-    if (capture !== undefined) return capture;
-    const marked =
-      document.querySelector(
-        'meta[name="hyperframes-studio-preview"][content="capture"]',
-      ) !== null;
-    if (document.readyState !== "loading") capture = marked;
-    return marked;
-  };
   /** How long a paused picture waits for a source's picture index before holding without it. */
   const PICTURES_WAIT_MS = 400;
   /** How long a moving playhead must rest before the sources decode its exact frame. */
@@ -2246,7 +2237,7 @@ function installPreviewBridge(
           // Capture's source index already proved this picture. The compositor's callback
           // can still report the previous frame when a headless page reuses a decoder.
           (decoded &&
-            !(capturePage() && picture) &&
+            !(capturePage && picture) &&
             !(
               presented !== undefined &&
               Math.abs(frame.timestamp - presented) <= 1
@@ -2488,7 +2479,7 @@ function installPreviewBridge(
     (!!(video.error || (video.readyState && !video.videoWidth)) &&
       browserHostile(video));
   const captureFromSource = (video: HTMLVideoElement) =>
-    capturePage() && browserHostile(video) && scrubPath(video) !== null;
+    capturePage && browserHostile(video) && scrubPath(video) !== null;
   const canCaptureVideo = (video: HTMLVideoElement) =>
     captureFromSource(video) || !awaitingProxy(video);
   document.addEventListener(
@@ -2605,7 +2596,7 @@ function installPreviewBridge(
             }
           })();
           const layout = waitForSeek(
-            capturePage() ? { videoFrames: false } : undefined,
+            capturePage ? { videoFrames: false } : undefined,
           );
           try {
             await Promise.race([
@@ -2637,14 +2628,14 @@ function installPreviewBridge(
             if (!current()) return;
             // Capture skips the runtime's frame waits, and the runtime shows its previous
             // picture in place of each video it is still seeking until that seek lands.
-            if (capturePage() && runtimeHold()) {
+            if (capturePage && runtimeHold()) {
               await new Promise<void>((resolve) =>
                 requestAnimationFrame(() => resolve()),
               );
               continue;
             }
             const showing = visibleVideos();
-            const originals = capturePage()
+            const originals = capturePage
               ? showing.filter(captureFromSource)
               : [];
             const videos = originals.length
@@ -3494,7 +3485,7 @@ function installPreviewBridge(
     );
     if (blank)
       throw new Error(
-        `The capture has no picture for ${blank.getAttribute("src")} at ${time.toFixed(3)} s.`,
+        `The capture has no picture for ${(scrubPath(blank) ?? blank.currentSrc) || "a video without a source"} at ${time.toFixed(3)} s.`,
       );
   };
   const atSourceTail = (video: HTMLVideoElement) =>
@@ -5104,6 +5095,7 @@ export function previewDocument(
   mixSignature?: string,
   rampPending = false,
   rampWindows: [src: string, seconds: number][] = [],
+  capture = false,
 ) {
   if (!html.includes("data-hf-cutroom-clip-id="))
     html = withPreviewClipIdentities(html);
@@ -5289,6 +5281,7 @@ export function previewDocument(
     rampWindows,
     pictures,
     PREVIEW_FRAME_TIMEOUT,
+    capture,
   ]).replaceAll("<", "\\u003c");
   const createAdjustment = hasAdjustment
     ? `() => (${adjustmentCapture.toString()})(${spanIndex.toString()})`
