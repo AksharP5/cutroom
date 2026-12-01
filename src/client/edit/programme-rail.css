@@ -6,20 +6,8 @@
   box-shadow: var(--picture-ring, 0 0 0 1px rgb(255 255 255 / 0.07));
 }
 
-.edit-viewer:fullscreen > .edit-scrub {
-  display: none;
-}
-
 .programme-rail-slot {
   position: absolute;
-  inset-inline: var(--space-3, 12px);
-  display: flex;
-  justify-content: center;
-  pointer-events: none;
-}
-
-.programme-rail-slot[data-room-for-note] {
-  justify-content: flex-start;
 }
 
 .programme-rail {
@@ -31,10 +19,6 @@
 
   position: relative;
   container-type: inline-size;
-  width: min(
-    100%,
-    max(var(--size-programme-min, 480px), var(--programme-picture-width))
-  );
   height: var(--size-programme-zone, 24px);
   overflow: clip;
   cursor: pointer;
@@ -91,7 +75,7 @@
 
 .programme-tick,
 .programme-window {
-  top: calc((100% - var(--programme-mark)) / 2);
+  top: round(calc((100% - var(--programme-mark)) / 2), 1px);
   left: 0;
   height: var(--programme-mark);
 }

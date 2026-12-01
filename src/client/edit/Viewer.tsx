@@ -1182,6 +1182,17 @@ export function Viewer({
     left: reserveNote ? 12 : Math.floor((stageSize.width - width) / 2),
     top: Math.floor((stageSize.height - height + 12) / 2),
   };
+  const railWidth = Math.min(
+    Math.max(0, Math.floor(stageSize.width) - 24),
+    Math.max(480, box.width),
+  );
+  const railLeft = Math.max(
+    12,
+    Math.min(
+      box.left - Math.floor((railWidth - box.width) / 2),
+      Math.floor(stageSize.width) - 12 - railWidth,
+    ),
+  );
   const armed = mode === "draw" || mode === "comment";
   const empty = useTimeline((state) => state.view?.timeline.clips.length === 0);
   // The next candidate mounts once a dropped one has left: never more than two documents.
@@ -1299,8 +1310,8 @@ export function Viewer({
       </div>
       <ProgrammeRail
         top={Math.min(box.top + box.height, stageSize.height)}
-        pictureWidth={box.width}
-        roomForNote={reserveNote}
+        left={railLeft}
+        width={railWidth}
       />
       {live && width > 0 && <ViewerGuides box={box} frame={live} />}
       {live && width > 0 && (

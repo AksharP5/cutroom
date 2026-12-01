@@ -104,6 +104,10 @@ import { selectedEditEdges } from "./selection";
 import type { Selection } from "./selection";
 import { readSlideTiming, useClipMotion } from "./motion";
 import { createViewport } from "./view";
+import {
+  programmeViewport,
+  publishProgrammeViewport,
+} from "./programmeViewport";
 import type { TimelineViewport, ViewPlacement } from "./view";
 import { formatTimecode, quietTimecode } from "../../shared/timeline/timecode";
 import { TimecodeText } from "../components/TimecodeText";
@@ -1346,8 +1350,13 @@ export function Timeline({
       scroller.current,
       grid.current,
       header.current,
-      (flush) => {
+      (flush, zooming = false) => {
         const state = created.state();
+        publishProgrammeViewport({
+          ...state.frames,
+          fitted: state.ppf === state.fit,
+          zooming,
+        });
         bodies.current?.view(state);
         // Scrolls call this too; only a new height renders.
         const height = Math.max(
@@ -1401,6 +1410,7 @@ export function Timeline({
     viewport.current = created;
     return () => {
       created.destroy();
+      programmeViewport.setState(null, true);
       viewport.current = null;
     };
   }, [sizes]);
