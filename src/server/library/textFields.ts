@@ -63,10 +63,11 @@ const label = (id: string) => {
 /**
  * Most registry lower thirds and titles write their words straight into the scene and declare no
  * variables, so a placed one had nothing to type a name into, and editing the shared scene would
- * rename every use. Each plain run of words with its own id, named as a field (`lt-name`, `lt-role`), becomes a string variable bound with
- * HyperFrames' `data-var-text`, defaulting to the words it shows, so every placement keeps its own
- * values and the picture is unchanged until one is set. Scenes that declare string variables
- * already set their words themselves and are left as they are, as are words a script writes.
+ * rename every use. Each plain run of words with its own id, named as a field (`lt-name`,
+ * `lt-role`), becomes a string variable bound with HyperFrames' `data-var-text`, defaulting to the
+ * words it shows, so every placement keeps its own values and the picture is unchanged until one
+ * is set. Scenes that declare string variables already set their words themselves and are left as
+ * they are, as are words a script writes.
  */
 export function bindSceneWords(html: string, path: string) {
   const scope = compositionScope(path);
@@ -108,7 +109,7 @@ export function bindSceneWords(html: string, path: string) {
       !name ||
       seen.get(id) !== 1 ||
       !VariableIdSchema.safeParse(id).success ||
-      // HyperFrames sets every variable as `--id` on the root, which must not shadow the scene's own.
+      // HyperFrames sets each variable as `--id` on the root; it must not shadow the scene's own.
       html.includes(`--${id}`) ||
       scriptWritesText(parsed.scripts, id)
     )

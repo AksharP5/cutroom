@@ -47,8 +47,11 @@ export const LIBRARY_POSTERS = fileURLToPath(
 );
 const parsedFrames = LibraryFramesSchema.parse(drawnFrames);
 /** Frames drawn from another release would describe items that may have changed. */
-const frames =
-  parsedFrames.release === LIBRARY_RELEASE.version ? parsedFrames.items : {};
+const frames = new Map(
+  parsedFrames.release === LIBRARY_RELEASE.version
+    ? Object.entries(parsedFrames.items)
+    : [],
+);
 const REGISTRY = (commit: string) =>
   `https://raw.githubusercontent.com/heygen-com/hyperframes/${commit}/registry/`;
 /** The registry repository's license, which an item without one of its own carries. */
@@ -540,7 +543,7 @@ export function createLibrary({
       /\.([a-z]+)(?:\?|$)/i.exec(new URL(href).pathname)?.[1]?.toLowerCase();
     const type = extension && POSTER_TYPES[extension];
     if (!href || !type)
-      return frames[entry.name]?.poster
+      return frames.get(entry.name)?.poster
         ? {
             path: join(LIBRARY_POSTERS, `${entry.name}.webp`),
             type: "image/webp",
@@ -564,8 +567,8 @@ export function createLibrary({
     tags: entry.tags,
     duration: entry.duration,
     dimensions: entry.dimensions,
-    hasPoster: !!entry.preview?.poster || !!frames[entry.name]?.poster,
-    ...(frames[entry.name] && { fullyOn: frames[entry.name]!.at }),
+    hasPoster: !!entry.preview?.poster || !!frames.get(entry.name)?.poster,
+    fullyOn: frames.get(entry.name)?.at,
     variables: entry.variables.map(({ id, type, default: value }) => ({
       id,
       type,
