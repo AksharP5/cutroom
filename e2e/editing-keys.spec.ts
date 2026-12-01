@@ -234,19 +234,42 @@ test("Sync lock follows a ripple independently of auto-select", async ({
   await expect
     .poll(async () => (await read()).timeline.range)
     .toEqual({ in: 60, out: 120 });
-  // The wash covers the lanes Shift+X cuts: V1 and the sync-locked B-roll, not the music.
+  // X lifts V1 alone, so it takes the full wash. Shift+X also closes the range on the B-roll,
+  // which follows through sync lock, so that lane takes the faint one. The music takes neither.
   const washed = () =>
     timeline
-      .locator(".tl-row:has(.tl-range-wash)")
-      .evaluateAll((rows) =>
-        rows.map((row) => Number(row.getAttribute("data-row"))).sort(),
+      .locator(".tl-range-wash")
+      .evaluateAll((washes) =>
+        Object.fromEntries(
+          washes.map((wash) => [
+            wash.closest(".tl-row")?.getAttribute("data-row"),
+            getComputedStyle(wash).backgroundColor,
+          ]),
+        ),
       );
-  await expect.poll(washed).toEqual([0, 1]);
-  // A selected clip takes the key instead, so its lanes are not marked for the range.
+  const levels = {
+    "0": "rgba(242, 201, 76, 0.1)",
+    "1": "rgba(242, 201, 76, 0.04)",
+  };
+  await expect.poll(washed).toEqual(levels);
+  // A selected clip takes the keys instead, so its lanes are not marked for the range.
   await timeline.locator('[data-clip="shot-1"]').click();
-  await expect.poll(washed).toEqual([]);
+  await expect.poll(washed).toEqual({});
   await page.keyboard.press("Escape");
-  await expect.poll(washed).toEqual([0, 1]);
+  await expect.poll(washed).toEqual(levels);
+  // X leaves a gap on V1 alone: only the music still spans the range.
+  await page.keyboard.press("x");
+  await expect
+    .poll(async () =>
+      (await read()).timeline.clips
+        .filter((clip) => clip.start < 120 && clip.start + clip.duration > 60)
+        .map((clip) => clip.id),
+    )
+    .toEqual(["music"]);
+  expect(await clips()).toEqual(expect.arrayContaining([["broll", 180, 90]]));
+  await page.keyboard.press("Control+z");
+  await expect.poll(clips).toEqual(initial);
+  await expect.poll(washed).toEqual(levels);
   await page.keyboard.press("Shift+X");
   await expect.poll(clips).toEqual(
     expect.arrayContaining([
