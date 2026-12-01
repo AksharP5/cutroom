@@ -343,6 +343,9 @@ export function registerRenderIsolation(
   const rampSource = JSON.stringify(
     new URL("./rampSource.ts", import.meta.url).href,
   );
+  const mediaInput = JSON.stringify(
+    new URL("../media/input.ts", import.meta.url).href,
+  );
   const capturePictures = JSON.stringify(
     new URL("./capturePictures.ts", import.meta.url).href,
   );
@@ -362,7 +365,7 @@ export function registerRenderIsolation(
     load(url, context, nextLoad) {
       const loaded = nextLoad(url, context);
       if (url.endsWith("/@hyperframes/engine/dist/services/audioMixer.js")) {
-        let source = `import { AUDIO_SAMPLE_RATE } from ${audioClock};\n${String(loaded.source)}`;
+        let source = `import { AUDIO_SAMPLE_RATE } from ${audioClock};\nimport { exactAudioRead } from ${mediaInput};\n${String(loaded.source)}`;
         source = replaceOnce(
           source,
           "    const normalizedPlaybackRate = normalizeRateSpec(playbackRate);",
@@ -435,26 +438,23 @@ export function registerRenderIsolation(
           source,
           "    const warmUp = fromSidecar ? Math.min(SIDECAR_WARM_UP_SECONDS, ffmpegStart) : 0;",
           `    const warmUp = fromSidecar ? Math.min(SIDECAR_WARM_UP_SECONDS, ffmpegStart) : 0;
-    // An AAC input seek alone can jump forward to the next packet. Decode
-    // with preroll and trim on timestamps normalized to the input's start.
-    const exactAac = inputSeek && !fromSidecar && !readsUrl && metadata?.audioCodec === "aac";
-    const aacSeek = exactAac ? Math.max(0, ffmpegStart - 8192 / metadata.sampleRate) : 0;
-    const aacTrim = exactAac
-        ? \`atrim=start=\${start}:end=\${formatFilterNumber(ffmpegStart + sourceDuration)},asetpts=PTS-STARTPTS\`
-        : null;`,
+    // Local reads start on the sample; see exactAudioRead.
+    const exactRead = fromSidecar || readsUrl
+        ? null
+        : exactAudioRead(ffmpegStart, sourceDuration, metadata?.latestStreamLeadSeconds ?? 0);`,
           url,
         );
         source = replaceOnce(
           source,
           "warmUp > 0 ? `atrim=start=${warmUp},asetpts=PTS-STARTPTS` : timestampTrim,",
-          "aacTrim ?? (warmUp > 0 ? `atrim=start=${warmUp},asetpts=PTS-STARTPTS` : timestampTrim),",
+          "exactRead?.filter ?? (warmUp > 0 ? `atrim=start=${warmUp},asetpts=PTS-STARTPTS` : timestampTrim),",
           url,
         );
         source = replaceOnce(
           source,
           "        ...(inputSeek\n            ? [",
-          `        ...(exactAac
-            ? ["-copyts", "-start_at_zero", ...(aacSeek > 0 ? ["-ss", formatFfmpegSeconds(aacSeek)] : [])]
+          `        ...(exactRead
+            ? exactRead.input
             : inputSeek
             ? [`,
           url,
@@ -462,7 +462,7 @@ export function registerRenderIsolation(
         source = replaceOnce(
           source,
           "    if (normalizedPlaybackRate !== 1 || options?.padToDuration)",
-          "    if (exactAac || normalizedPlaybackRate !== 1 || options?.padToDuration)",
+          "    if (exactRead || normalizedPlaybackRate !== 1 || options?.padToDuration)",
           url,
         );
         audioMixerLoaded = true;
