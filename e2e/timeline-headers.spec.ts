@@ -281,6 +281,11 @@ test("track density uses the shared menu keyboard controls", async ({
     name: "Track density options",
     exact: true,
   });
+  const height = page.getByRole("separator", {
+    name: "Height V1",
+    exact: true,
+  });
+  const normal = await height.getAttribute("aria-valuenow");
   await trigger.focus();
   for (const key of ["Enter", "Space", "ArrowDown", "ArrowUp"]) {
     await trigger.press(key);
@@ -312,9 +317,7 @@ test("track density uses the shared menu keyboard controls", async ({
   await page.keyboard.press("Enter");
   await expect(trigger).toHaveText("Normal");
   await expect(trigger).toBeFocused();
-  await expect(
-    page.getByRole("separator", { name: "Height V1", exact: true }),
-  ).toHaveAttribute("aria-valuenow", "56");
+  await expect(height).toHaveAttribute("aria-valuenow", normal!);
 });
 
 for (const [width, height] of [

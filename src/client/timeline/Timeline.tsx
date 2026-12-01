@@ -57,6 +57,7 @@ import type {
 import { clipVisible, trackMix } from "../../shared/timeline/tracks";
 import { rangeTracks } from "../../shared/timeline/apply";
 import {
+  FULL_HEADER_HEIGHT,
   LABEL_SPACING,
   LENGTH_MIN_WIDTH,
   MAX_PPF,
@@ -657,7 +658,7 @@ const TrackHeads = memo(function TrackHeads({
         role="group"
         aria-label={`${id}: ${name}`}
         data-row={track.index}
-        data-compact={height < 40 ? "" : undefined}
+        data-compact={height < FULL_HEADER_HEIGHT ? "" : undefined}
         style={{ top, height: height + 1 }}
       >
         <div className="tl-head-title">
@@ -960,9 +961,12 @@ export function Timeline({
       heights: viewSettings.heights,
       // Clip moves reveal the bands when the pointer reaches an edge.
       dropZones: draggingMedia || trackDrag,
-      // Compact asks for small tracks, so only the default density grows into empty room.
+      // Compact and Tall are the owner's pick, so only the default density fits the room.
       ...(viewSettings.density === "normal" && room > 0
-        ? { fill: { height: room, audio: sizes.tall.audio } }
+        ? {
+            // The last track's resize handle hangs a pixel below the room, which would scroll.
+            fill: { height: room - 1, audio: sizes.tall.audio },
+          }
         : {}),
     }),
     [sizes, viewSettings, draggingMedia, trackDrag, room],
