@@ -850,3 +850,62 @@ test("a press refused for an edit the page has not seen leaves the next press wo
     .poll(async () => (await read()).timeline)
     .toEqual(before.timeline);
 });
+
+test("Undo pressed while its razor saves takes that razor back at once", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Undo a saving razor", width: 640, height: 360 },
+      })
+    ).json(),
+  );
+  const api = `/api/cutroom/projects/${project.id}`;
+  const clips = async () =>
+    TimelineViewSchema.parse(
+      await (await request.get(`${api}/timeline`)).json(),
+    ).timeline.clips.length;
+  const before = await clips();
+  await page.goto(`/#project/${project.id}`);
+  await expect(page.locator(".edit-stage[data-preview-ready]")).toBeVisible();
+  const shownClips = page.locator(
+    ".tl-lanes [data-clip], .tl-lanes [data-clip-description]",
+  );
+  await expect(shownClips).toHaveCount(before);
+  await seekFrame(page, 60);
+  // At 1,000 clips a razor takes a few hundred milliseconds to save. Hold it longer than that.
+  const release = Promise.withResolvers<void>();
+  await page.route(`**${api}/commands`, async (route) => {
+    await release.promise;
+    await route.continue();
+  });
+  const razors: string[] = [];
+  const undos: unknown[] = [];
+  page.on("response", (response) => {
+    const path = new URL(response.url()).pathname;
+    if (path === `${api}/commands`)
+      razors.push(response.headers()["x-cutroom-history-entry"] ?? "refused");
+    if (path === `${api}/history/undo`)
+      undos.push(response.request().postDataJSON());
+  });
+  try {
+    await page.keyboard.press("e");
+    await expect(shownClips).toHaveCount(before + 3);
+    await page.keyboard.press("Control+z");
+    await expect(shownClips).toHaveCount(before);
+    // The next razor is made on the timeline without the first one.
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("e");
+    await expect(shownClips).toHaveCount(before + 3);
+  } finally {
+    release.resolve();
+  }
+  await expect.poll(() => razors.length).toBe(2);
+  await expect.poll(() => undos.length).toBe(1);
+  expect(razors).not.toContain("refused");
+  expect(undos[0]).toMatchObject({ expectedEntryId: razors[0] });
+  await expect.poll(clips).toBe(before + 3);
+  await expect(page.getByText("changed those clips first")).toHaveCount(0);
+});

@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import {
+  queueHistoryStep,
   queueNoteChange,
   trackNoteCapture,
   waitForNoteCaptures,
@@ -108,4 +109,55 @@ test("history waits for a pending note post and the next note waits for history"
     posted.resolve();
     undone.resolve();
   }
+});
+
+test("a history step waits for a pending note post and holds the next note", async () => {
+  const project = crypto.randomUUID();
+  const posted = Promise.withResolvers<void>();
+  const undone = Promise.withResolvers<void>();
+  const calls: string[] = [];
+  const save = queueNoteChange(project, async () => {
+    calls.push("save");
+    await posted.promise;
+  });
+  const undo = queueHistoryStep(project, async () => {
+    calls.push("undo");
+    return { run: undone.promise };
+  });
+  const next = queueNoteChange(project, async () => {
+    calls.push("next note");
+  });
+  try {
+    await Promise.resolve();
+    expect(calls).toEqual(["save"]);
+    posted.resolve();
+    await save;
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(calls).toEqual(["save", "undo"]);
+    undone.resolve();
+    await Promise.all([undo, next]);
+    expect(calls).toEqual(["save", "undo", "next note"]);
+  } finally {
+    posted.resolve();
+    undone.resolve();
+  }
+});
+
+test("a history step joins the timeline queue without waiting for the step before it", async () => {
+  const project = crypto.randomUUID();
+  const first = Promise.withResolvers<void>();
+  const joined: string[] = [];
+  const undo = queueHistoryStep(project, async () => {
+    joined.push("first");
+    return { run: first.promise };
+  });
+  const again = queueHistoryStep(project, async () => {
+    joined.push("second");
+    return { run: Promise.resolve() };
+  });
+  // An edit pressed now joins behind both, so it cannot run before the second Undo.
+  await new Promise((resolve) => setTimeout(resolve));
+  expect(joined).toEqual(["first", "second"]);
+  first.resolve();
+  await Promise.all([undo, again]);
 });

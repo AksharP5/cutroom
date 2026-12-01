@@ -10,7 +10,13 @@ import {
   timelinePick,
   waitForTimelineBodies,
 } from "./timeline-picks";
-import type { CDPSession, Page, Request } from "@playwright/test";
+import type {
+  CDPSession,
+  Page,
+  Request,
+  Response,
+  Route,
+} from "@playwright/test";
 import { makeScaleProject } from "../scripts/scale-performance-project";
 import { scaleFps } from "../scripts/bench-vs-studio-project";
 import { ProjectSchema } from "../src/shared/project";
@@ -94,6 +100,13 @@ const burstKeys = {
   ],
   undo: [{ key: "z", code: "KeyZ", windowsVirtualKeyCode: 90, modifiers: 2 }],
   redo: [{ key: "Z", code: "KeyZ", windowsVirtualKeyCode: 90, modifiers: 10 }],
+} as const;
+
+const razorKey = {
+  key: "e",
+  code: "KeyE",
+  windowsVirtualKeyCode: 69,
+  modifiers: 0,
 } as const;
 
 async function sendEditBurst(
@@ -181,6 +194,18 @@ for (const pipeline of [false, true]) {
       const at = shots[259]!.start + 12;
       await seek(page, at);
       const picture = await pictureReader(page);
+      /** The numbered source frame the saved timeline puts at the playhead. */
+      const savedPicture = async () => {
+        const frame = await playhead(page);
+        const { clips } = await readTimeline(request, project.id);
+        const video = clips.find(
+          (clip) =>
+            clip.kind === "video" &&
+            clip.start <= frame &&
+            frame < clip.start + clip.duration,
+        )!;
+        return Math.round(video.mediaStart! * scaleFps) + frame - video.start;
+      };
       await expect.poll(picture).toBe(shots[259]!.source + 12);
       await page.keyboard.press("Space");
       await expect.poll(() => playhead(page)).toBeGreaterThan(at + 8);
@@ -463,6 +488,74 @@ for (const pipeline of [false, true]) {
           }
         });
       }
+      await test.step("E then Ctrl+Z 250 ms later, 15 times", async () => {
+        const razors = 15;
+        await seek(page, shots[200]!.start + 10);
+        const html = await readFile(index);
+        const clips = (await readTimeline(request, project.id)).clips.length;
+        const statuses = { commands: [] as number[], undo: [] as number[] };
+        const answered = async (response: Response) => {
+          const path = new URL(response.url()).pathname;
+          if (response.request().method() !== "POST") return;
+          if (path === `${api}/commands`)
+            statuses.commands.push(response.status());
+          if (path === `${api}/history/undo`)
+            statuses.undo.push(response.status());
+        };
+        page.on("response", answered);
+        // On a real 1,000-clip project a razor took 400 to 1,400 ms to save. This fixture saves
+        // faster, so each razor is held to keep it saving through the Undo and the next razor.
+        const slowSave = async (route: Route) => {
+          await delay(700);
+          await route.continue();
+        };
+        await page.route(`**${api}/commands`, slowSave);
+        try {
+          // An owner who razors in the wrong place takes it back a quarter second later, while
+          // the razor is still saving, then moves on.
+          const press = (
+            key:
+              | (typeof burstKeys)[keyof typeof burstKeys][number]
+              | typeof razorKey,
+          ) =>
+            Promise.all([
+              cdp.send("Input.dispatchKeyEvent", {
+                ...key,
+                type: "rawKeyDown",
+              }),
+              cdp.send("Input.dispatchKeyEvent", { ...key, type: "keyUp" }),
+            ]);
+          for (let razor = 0; razor < razors; razor++) {
+            await press(burstKeys.w[0]);
+            await delay(150);
+            await press(razorKey);
+            await delay(250);
+            await press(burstKeys.undo[0]);
+            await delay(400);
+          }
+          await expect
+            .poll(() => statuses.undo.length, { timeout: 30_000 })
+            .toBe(razors);
+          expect(statuses.commands, "razor statuses").toEqual(
+            Array(razors).fill(200),
+          );
+          expect(statuses.undo, "undo statuses").toEqual(
+            Array(razors).fill(200),
+          );
+          expect((await readTimeline(request, project.id)).clips).toHaveLength(
+            clips,
+          );
+          expect(
+            (await readFile(index)).equals(html),
+            "every razor was taken back",
+          ).toBe(true);
+          await expect.poll(picture).toBe(await savedPicture());
+        } finally {
+          console.log(JSON.stringify({ pipeline, razorThenUndo: statuses }));
+          page.off("response", answered);
+          await page.unroute(`**${api}/commands`, slowSave);
+        }
+      });
       await cdp.detach();
       const ruler = (await page.locator(".tl-ruler").boundingBox())!;
       const scroller = (await page.locator(".tl-scroll").boundingBox())!;
@@ -476,22 +569,7 @@ for (const pipeline of [false, true]) {
       await page.mouse.down();
       await page.mouse.move(left + (right - left) * 0.73, y, { steps: 8 });
       await page.mouse.up();
-      const frame = await playhead(page);
-      const response = await request.get(
-        `/api/cutroom/projects/${project.id}/timeline?clipEdits=false`,
-      );
-      const { clips } = TimelineViewSchema.parse(
-        await response.json(),
-      ).timeline;
-      const video = clips.find(
-        (clip) =>
-          clip.kind === "video" &&
-          clip.start <= frame &&
-          frame < clip.start + clip.duration,
-      )!;
-      const number =
-        Math.round(video.mediaStart! * scaleFps) + frame - video.start;
-      await expect.poll(picture).toBe(number);
+      await expect.poll(picture).toBe(await savedPicture());
       console.log(
         JSON.stringify({
           pipeline,
