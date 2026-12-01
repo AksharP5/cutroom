@@ -701,6 +701,19 @@ bun run build
 CUTROOM_E2E_DIR=$(mktemp -d) bunx playwright test e2e/scale-performance.spec.ts -g '1,000 clips at 60 fps' --reporter=list --retries=0
 ```
 
+## Agent edits during playback
+
+An agent's ripple during playback reloads the preview behind the playing one. At 1,000 clips the replacement spends about 250 ms parsing its 2,000 media elements and another 330 ms starting the runtime, in one task on the renderer the playing preview shares, so the playing preview could not post its clock. The playhead and GPU picture held their frame until it did. They now play on from the last clock message for up to a second; the clock lands where 1x predicts afterwards (about 20 frames after a 340 ms gap).
+
+Longest gap between timecode changes in the five seconds after the agent's reply, read on every animation frame in headless Chromium with the GPU, eight ripples per row:
+
+| Clips | Before (ms) | After (ms) | Playback without an edit (ms) |
+| ----- | ----------- | ---------- | ----------------------------- |
+| 100   | 60 to 101   | 42 to 80   | 47 to 73                      |
+| 1,000 | 218 to 268  | 65 to 133  | 100 to 117                    |
+
+Under heavier load the same freeze was 340 to 560 ms before. No sample showed a picture of the clip the agent removed. `e2e/scale-performance.spec.ts` ripples three clips four seconds ahead of the playhead at 1,000 clips and allows at most one gap over 200 ms and none over a second; main measured 268 to 317 ms on each.
+
 ## Trim preview
 
 The 400-clip roll check sends 540 pointer updates over 180 displayed frames per run, with all clips mounted at Fit. Each run must send more than ten seeks, send no more seeks than displayed frames, and keep at most one seek in flight. These assertions gate seek coalescing independently of runner speed.

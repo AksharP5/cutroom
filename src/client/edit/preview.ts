@@ -307,6 +307,14 @@ export const useGradeBypass = create<{ bypass: boolean }>(() => ({
   bypass: false,
 }));
 
+/**
+ * How long the GPU picture keeps playing at 1x from the preview's last clock message. A document
+ * loading behind the preview, such as the replacement an edit during playback starts, shares its
+ * renderer and holds back its clock messages for half a second at 1,000 clips. Its sound plays on
+ * and its runtime keeps time, so the next message lands where 1x predicts.
+ */
+const CLOCK_GAP_MS = 1000;
+
 /** Owns one frame's message requests and cached clock. It never reads the composition's DOM. */
 export function connectPreview(
   frame: HTMLIFrameElement,
@@ -616,7 +624,7 @@ export function connectPreview(
         !state.playing ||
         buffering ||
         !usePipeline.getState().active ||
-        Math.abs(performance.timeOrigin + at - clock.at) >= 100
+        Math.abs(performance.timeOrigin + at - clock.at) >= CLOCK_GAP_MS
       ) {
         playbackAnchor = null;
         return state.time;
