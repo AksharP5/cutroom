@@ -46,7 +46,7 @@ const otherTracks = Array.from(
     `<div id="other-${i}" class="clip" data-label="Title ${i + 1}" data-start="${i + 2}" data-duration="2" data-track-index="${i + 1}">Title text ${i + 1}</div>`,
 ).join("");
 
-test("a multi-track Q reports removed time and deleted clips, and its Undo restores the edit", async ({
+test("a Q that cuts other tracks names them, and its Undo restores the edit", async ({
   page,
   request,
 }, info) => {
@@ -57,7 +57,7 @@ test("a multi-track Q reports removed time and deleted clips, and its Undo resto
   await page.keyboard.press("q");
   const notice = page
     .getByRole("status")
-    .filter({ hasText: "Removed 27:17 from 6 tracks. 5 clips deleted." });
+    .filter({ hasText: "Also cut V2, V3, V4, V5 and V6." });
   await expect(notice).toBeVisible();
   await page.screenshot({ path: info.outputPath("large-ripple.png") });
   await notice.getByRole("button", { name: "Undo", exact: true }).click();
@@ -75,7 +75,7 @@ test("later history removes the ripple Undo even when the timeline is unchanged"
   const { base, seek, read } = await open(page, request, otherTracks);
   await seek("2717");
   await page.keyboard.press("q");
-  const notice = page.getByRole("status").filter({ hasText: "Removed 27:17" });
+  const notice = page.getByRole("status").filter({ hasText: "Also cut V2" });
   await expect(notice).toBeVisible();
   const { revision } = await read();
   expect(
@@ -128,7 +128,7 @@ test("an outside notice waits behind ripple Undo without resetting its hold", as
   );
   const before = (await read()).timeline;
   await page.keyboard.press("q");
-  const ripple = page.getByRole("status").filter({ hasText: "Removed 27:17" });
+  const ripple = page.getByRole("status").filter({ hasText: "Also cut V2" });
   await expect(
     ripple.getByRole("button", { name: "Undo", exact: true }),
   ).toBeVisible();
@@ -164,7 +164,7 @@ test("a plain notice waits behind a toast with an action instead of replacing it
   await expect(seen).toBeVisible();
   await page.clock.fastForward(2500);
   await page.keyboard.press("q");
-  const undo = status("Removed 27:17").getByRole("button", {
+  const undo = status("Also cut V2").getByRole("button", {
     name: "Undo",
     exact: true,
   });

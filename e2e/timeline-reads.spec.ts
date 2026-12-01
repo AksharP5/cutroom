@@ -398,7 +398,7 @@ test("a refused held slip rolls back the whole gesture once", async ({
   await expect(undo).toBeEnabled();
   await release();
   await expect(
-    page.getByRole("alert", { name: "" }).filter({
+    page.getByRole("status", { name: "" }).filter({
       hasText: "The held slip was refused.",
     }),
   ).toHaveCount(1);
@@ -656,7 +656,7 @@ test("an outside edit to the held clip keeps its own source timing", async ({
   });
   expect(outside.ok()).toBe(true);
   await expect(page.getByTitle(/^Agent slip/)).toBeVisible();
-  const refused = page.getByRole("alert").filter({
+  const refused = page.getByRole("status").filter({
     hasText: "An agent changed those clips first.",
   });
   await expect(refused).toHaveCount(1);

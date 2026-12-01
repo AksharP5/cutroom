@@ -77,6 +77,13 @@ export function rippleCutSuffix(cuts: readonly RippleCut[] = []) {
     : "";
 }
 
+/** An agent's own words for its edit follow the factual summary in its history label. */
+export const agentLabelSuffix = (label: string) => `; Agent label: "${label}"`;
+
+/** A history label as people read it: the agent's own words when it gave them. */
+export const shownLabel = (label: string) =>
+  label.match(/; Agent label: "([\s\S]*)"$/)?.[1] ?? label;
+
 export const EDIT_LABEL_LIMIT = 120;
 
 const truncate = (text: string, length: number) =>

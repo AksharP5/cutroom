@@ -973,8 +973,9 @@ test("Q and W at a cut preserve the incoming clip and the rest of the film, incl
   await page.screenshot({ path: testInfo.outputPath("parked.png") });
   await page.keyboard.press("w");
   await page.screenshot({ path: testInfo.outputPath("after-w.png") });
-  await expect(page.locator(".toast")).toContainText(
-    "Nothing to trim: the playhead is at the start of shot-2. Move into the clip to trim its end, or ripple delete the clip.",
+  // A refused key is one neutral sentence; red is for failures.
+  await expect(page.locator('.toast[data-tone="info"] span')).toHaveText(
+    "Nothing to trim at a clip's first frame. Step in, or ripple delete the clip.",
   );
   expect(await clips()).toEqual(initial);
   // The next shortcut answers for itself, so the refusal does not linger over it.

@@ -10,7 +10,6 @@ import { takesTransition } from "../../shared/timeline/transition";
 import { resolveClip } from "../../shared/timeline/clipTiming";
 import { frameShowing, frames, sourceAt } from "../../shared/timeline/piece";
 import { TimelineError } from "../../shared/timeline/errors";
-import { EditHint } from "./feedback";
 import { activeVersion } from "../../shared/timeline/versions";
 import { hasRamp } from "../../shared/timeline/speed";
 import type {
@@ -102,7 +101,7 @@ const trimToPlayhead =
     if (clip && edge === "end" && target.frame === clip.start)
       throw new TimelineError(
         "out_of_bounds",
-        `Nothing to trim: the playhead is at the start of ${clip.id}. Move into the clip to trim its end, or ripple delete the clip.`,
+        "Nothing to trim at a clip's first frame. Step in, or ripple delete the clip.",
       );
     return clip
       ? [
@@ -302,8 +301,8 @@ const removeSelection =
     // With nothing selected, Resolve takes In to Out off the auto-select tracks and clears the marks.
     const { in: from, out: to } = timeline.range;
     if (from === null && to === null) return [];
-    if (to === null) throw new EditHint("Mark an Out point.");
-    if (from === null) throw new EditHint("Mark an In point.");
+    if (to === null) throw new Error("Mark an Out point.");
+    if (from === null) throw new Error("Mark an In point.");
     return [
       { type: "removeRange", from, to, ripple },
       { type: "setRange", in: null, out: null },

@@ -45,11 +45,11 @@ import {
   outsideChanges,
   outsideMessage,
   overwriteFeedback,
-  EditHint,
+  namedClipIds,
   rangeFeedback,
   rippleFeedback,
 } from "./feedback";
-import { editLabel } from "../../shared/timeline/labels";
+import { editLabel, shownLabel } from "../../shared/timeline/labels";
 import { isMediaItem, inMediaTrash } from "../../shared/media";
 import { isTimelinePath } from "../../shared/sourcePaths";
 import { ReviewItemSchema } from "../../shared/review";
@@ -393,11 +393,12 @@ function clearOutsideNotice() {
 }
 
 let refusedAt = 0;
-let hinted = "";
+let refused = "";
 
-function showRefusal(tone: "error" | "info" = "error") {
+/** A refused key answers in one neutral sentence; red is for a failure. */
+function showRefusal(tone: "error" | "info" = "info") {
   refusedAt = performance.now();
-  hinted = tone === "info" ? lastToast : "";
+  refused = lastToast;
   showToast(lastToast, null, { tone });
 }
 
@@ -406,14 +407,8 @@ function showRefusal(tone: "error" | "info" = "error") {
  * so it clears one shown before that event began, even when a control's own listener ran first.
  */
 export function clearRefusal(event: Event) {
-  const { toast, toastTone } = useWorkspace.getState();
-  if (
-    toast &&
-    toast === lastToast &&
-    (toastTone === "error" || toast === hinted) &&
-    refusedAt < event.timeStamp
-  )
-    showToast("");
+  const { toast } = useWorkspace.getState();
+  if (toast && toast === refused && refusedAt < event.timeStamp) showToast("");
 }
 
 const heldEditRefusal = "An agent changed those clips first.";
@@ -1245,22 +1240,7 @@ export async function editTimeline(
       label: editLabel(commands, from, label),
       commands,
       fps: from.fps,
-      uses: new Set(
-        commands.flatMap((command) =>
-          "clipIds" in command
-            ? (command.clipIds ?? [])
-            : "clipId" in command && command.clipId !== undefined
-              ? [command.clipId]
-              : command.type === "setTransition" ||
-                  command.type === "roll" ||
-                  command.type === "join" ||
-                  command.type === "swap"
-                ? [command.from, command.to]
-                : command.type === "setTransitions"
-                  ? command.cuts.flatMap(({ from, to }) => [from, to])
-                  : [],
-        ),
-      ),
+      uses: new Set(namedClipIds(commands)),
       creates,
       anchors,
       gesture: basis !== undefined,
@@ -1281,7 +1261,7 @@ export async function editTimeline(
       feedback =
         overwriteFeedback(before, after, commands) ||
         rangeFeedback(before, after, commands) ||
-        rippleFeedback(before, after, commands, clipboards);
+        rippleFeedback(before, after, commands);
     };
     updateFeedback(commands, view.timeline, timeline);
     // Keep the shown view until a new group has its ID or a new file has been measured.
@@ -1442,7 +1422,12 @@ export async function editTimeline(
       view.timeline,
     );
     if (!draft?.invalidated || useWorkspace.getState().toast !== lastToast)
-      showRefusal(error instanceof EditHint ? "info" : "error");
+      showRefusal(
+        (error instanceof ApiError && error.status >= 500) ||
+          error instanceof TypeError
+          ? "error"
+          : "info",
+      );
     return accepted;
   } finally {
     saved.resolve();
@@ -1575,9 +1560,10 @@ export function stepHistory(
               unobservedTimelineHistory = undefined;
             await refreshOpenTimeline(projectId, undefined, false);
           }
+          const edits = group?.withEntries.length === 1 ? "edit" : "edits";
           const dismiss = showToast(
             group && authors.length
-              ? `${error.message} This also takes back the ${group.withEntries.length === 1 ? "edit" : "edits"} by ${authors.join(", ")}.`
+              ? `${error.message} This also takes back ${authors.length === 1 && authors[0] === "You" ? `your ${edits}` : `the ${edits} by ${authors.join(", ")}`}.`
               : error.message,
             group
               ? {
@@ -1616,6 +1602,7 @@ export function stepHistory(
                 : step === "redo"
                   ? { label: "Show changes", run: showHistoryChanges }
                   : null,
+            { tone: "info" },
           );
           return;
         }
@@ -1707,6 +1694,7 @@ export function stepHistory(
           showToast(
             `Note ${noteNumbers(replay.notesBefore).get(first)} removed ·`,
             redo,
+            { tone: "info" },
           );
         } else if (step === "undo") {
           const standing = entry.files.find(
@@ -1732,7 +1720,7 @@ export function stepHistory(
           } else if (replay.kept) {
             const { count, authors } = replay.kept;
             showToast(
-              `${entry.label.replace(/^Undid: /, "Undid ")}. Kept ${count} later ${count === 1 ? "edit" : "edits"} by ${authors.join(", ")}.`,
+              `Undid ${shownLabel(entry.label.replace(/^Undid: /, ""))}. Kept ${count} later ${count === 1 ? "edit" : "edits"} by ${authors.join(", ")}.`,
               redo,
               { tone: "info" },
             );

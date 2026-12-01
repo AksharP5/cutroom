@@ -31,53 +31,42 @@ const follower =
 const report = (body: string, input: CommandInput[]) => {
   const before = parsed(body);
   const commands = input.map((command) => CommandSchema.parse(command));
-  return rippleFeedback(
-    before,
-    applyAll(before, commands),
-    commands,
-    new Map(),
-  );
+  return rippleFeedback(before, applyAll(before, commands), commands);
 };
 
-test("ripple reports use the edit interval even when an unrelated longer track determines duration", () => {
+test("a ripple names only the other tracks it cut", () => {
+  // The title on V2 sits inside the removed time.
   expect(
     report(shot + title + follower, [
       { type: "trim", clipId: "shot", edge: "start", to: 827, ripple: true },
     ]),
-  ).toBe("Removed 27:17 from 2 tracks. 1 clip deleted.");
+  ).toBe("Also cut V2.");
   expect(
-    report(shot + follower, [
-      { type: "trim", clipId: "shot", edge: "start", to: 30, ripple: true },
-    ]),
-  ).toBe("");
-  expect(
-    report(shot + title, [
-      { type: "trim", clipId: "shot", edge: "end", to: 30, ripple: true },
-    ]),
-  ).toBe("Removed 29:00 from 2 tracks. 1 clip deleted.");
-});
-
-test("ripple delete reports deletions, while lift stays silent", () => {
+    report(shot + title, [{ type: "remove", clipIds: ["shot"], ripple: true }]),
+  ).toBe("Also cut V2.");
+  // Followers that only move were not cut.
   expect(
     report(shot + follower, [
       { type: "remove", clipIds: ["shot"], ripple: true },
     ]),
-  ).toBe("Removed 30:00 from 1 track. 1 clip deleted.");
-  expect(
-    report(shot + follower, [
-      { type: "remove", clipIds: ["shot"], ripple: false },
-    ]),
   ).toBe("");
-  // Script targets can be removed even when the source cannot safely be copied.
-  expect(
-    report(
-      shot + follower + '<script>gsap.to("#shot", {opacity:0});</script>',
-      [{ type: "remove", clipIds: ["shot"], ripple: true }],
-    ),
-  ).toBe("Removed 30:00 from 1 track. 1 clip deleted.");
 });
 
-test("ripple drops and Paste Insert report time opened on other tracks", () => {
+test("a ripple delete of linked picture and dialogue stays silent until it cuts music", () => {
+  const talk =
+    '<video id="talk" src="talk.mp4" data-link="lk" data-start="0" data-duration="2" data-track-index="0"></video>' +
+    '<audio id="talk-sound" src="talk.mp4" data-link="lk" data-start="0" data-duration="2" data-track-index="1"></audio>' +
+    '<video id="next" src="talk.mp4" data-start="2" data-duration="2" data-track-index="0"></video>';
+  const music =
+    '<audio id="music" src="music.wav" data-start="0" data-duration="4" data-track-index="2"></audio>';
+  const remove: CommandInput[] = [
+    { type: "remove", clipIds: ["talk"], ripple: true },
+  ];
+  expect(report(talk, remove)).toBe("");
+  expect(report(talk + music, remove)).toBe("Also cut A2.");
+});
+
+test("ripple drops and Paste Insert open time without a notice", () => {
   const before = parsed(shot + title);
   const clipboard = new Map([["copy", [before.clips[0]!]]]);
   for (const input of [
@@ -92,28 +81,8 @@ test("ripple drops and Paste Insert report time opened on other tracks", () => {
   ] satisfies CommandInput[]) {
     const command = CommandSchema.parse(input);
     const after = applyAll(before, [command], { clipboards: clipboard });
-    expect(rippleFeedback(before, after, [command], clipboard)).toBe(
-      `Inserted ${input.type === "paste" ? "30" : "02"}:00 on 2 tracks.`,
-    );
+    expect(rippleFeedback(before, after, [command])).toBe("");
   }
-});
-
-test("ripple drops include a newly created destination track in the affected count", () => {
-  const before = parsed(shot + title);
-  const commands = [
-    { type: "setTrack", index: 2, kind: "video" },
-    {
-      type: "insert",
-      track: 2,
-      at: 0,
-      mode: "insert",
-      clip: { kind: "image", src: "still.png", duration: 60 },
-    },
-  ].map((command) => CommandSchema.parse(command));
-  const after = applyAll(before, commands);
-  expect(rippleFeedback(before, after, commands, new Map())).toBe(
-    "Inserted 02:00 on 3 tracks.",
-  );
 });
 
 test("outside edits ignore attribution-only refreshes and distinguish moves, title updates and removal", () => {
