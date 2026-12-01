@@ -56,11 +56,11 @@ Reserve `--glyph-faint` for non-text marks such as idle diamonds, hollow accepte
 
 | Signal        | Meaning and use                                                                                                                         |
 | ------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `--human`     | Yellow marks human input, including notes, the message rule, and the caret. Use `--on-human` for ink on yellow.                         |
+| `--human`     | Yellow marks human input, including notes, In and Out, the message rule, and the caret. Use `--on-human` for ink on yellow.             |
 | `--agent`     | Blue marks active or unaccepted agent work, including the presence square and changed-clip underline. Use `--on-agent` for ink on blue. |
 | `--playhead`  | Red for the playhead and the meter's clipping indication.                                                                               |
 | `--danger`    | Red for errors and destructive actions, including missing media.                                                                        |
-| `--selection` | Paper for selection, brackets, in/out, and armed tools. Use `--on-selection` and `--on-selection-meta` for text and metadata on paper.  |
+| `--selection` | Paper for selection, brackets, and armed tools. Use `--on-selection` and `--on-selection-meta` for text and metadata on paper.          |
 | `--accepted`  | Neutral tertiary tone. Accepted notes use hollow pins and struck text, and accepted edits lose the blue underline.                      |
 
 Clip-kind colour belongs to timeline media. Video, image, composition, audio, and voiceover use the `--clip-*` rail, head, and body families.

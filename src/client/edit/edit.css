@@ -694,7 +694,23 @@ input.edit-now {
   position: absolute;
   top: 0;
   bottom: 0;
-  background: var(--range-line);
+  background: var(--range-band);
+}
+.edit-scrub-range.in::before,
+.edit-scrub-range.out::after {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  width: 5px;
+  border: var(--stroke-bracket) solid var(--human);
+}
+.edit-scrub-range.in::before {
+  left: 0;
+  border-right: 0;
+}
+.edit-scrub-range.out::after {
+  right: 0;
+  border-left: 0;
 }
 .edit-scrub-head {
   position: absolute;
@@ -775,13 +791,6 @@ input.edit-now {
   height: min(100cqh, 160px);
   background: var(--surface-lane);
   color: var(--wave-audio);
-}
-/* Over a waveform the range is a light band between two lines, so the wave reads through it. */
-.edit-source-media .edit-scrub-range {
-  background: var(--range-band);
-  box-shadow:
-    inset var(--stroke-hair) 0 var(--range-line),
-    inset calc(-1 * var(--stroke-hair)) 0 var(--range-line);
 }
 .edit-source-wave {
   position: absolute;

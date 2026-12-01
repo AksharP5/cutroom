@@ -119,7 +119,7 @@ function Timecode({
   );
 }
 
-/** The marked range and the playhead across the width of a size container. */
+/** The marked range, bracketed at each mark, and the playhead across a size container's width. */
 export function ScrubMarks({ player }: { player: Transport }) {
   const playhead = useRef<HTMLSpanElement>(null);
   const { duration, range } = player.use(
@@ -134,7 +134,7 @@ export function ScrubMarks({ player }: { player: Transport }) {
     <>
       {(range.in !== null || range.out !== null) && (
         <span
-          className="edit-scrub-range"
+          className={`edit-scrub-range${range.in === null ? "" : " in"}${range.out === null ? "" : " out"}`}
           style={{
             left: share(range.in ?? 0),
             right: `calc(100% - ${share(range.out ?? duration)})`,
