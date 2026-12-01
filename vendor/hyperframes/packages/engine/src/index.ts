@@ -1,3 +1,4 @@
+// Modified by Cutroom to export the exact audio read and the render host.
 /**
  * @hyperframes/engine
  *
@@ -306,8 +307,10 @@ export {
 } from "./services/referenceResolver.js";
 
 export { createVideoFrameInjector } from "./services/videoFrameInjector.js";
+export { setRenderHost, type RenderHost } from "./services/renderHost.js";
 
 export {
+  exactAudioRead,
   MIXED_AUDIO_FILENAME,
   parseAudioElements,
   parseMasterFxChain,
@@ -318,6 +321,7 @@ export { audioFailureDiagnostics } from "./services/audioFailureDiagnostic.js";
 export { cloneCaptureWarning, cloneCaptureWarnings } from "./services/captureWarning.js";
 export type {
   AudioElement,
+  AudioRampRun,
   AudioFailureReason,
   AudioFailureStage,
   AudioProcessingFailure,
