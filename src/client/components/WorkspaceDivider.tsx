@@ -67,7 +67,12 @@ export function MediaDivider() {
         return {
           observe: workspace,
           limits() {
-            const min = token("--size-media-row") * 2 + 8;
+            // The search field above two whole rows and the list's padding.
+            const min =
+              token("--space-2") +
+              token("--size-row") +
+              token("--size-media-row") * 2 +
+              8;
             const work =
               workspace.querySelector<HTMLElement>(".work-panel")
                 ?.offsetHeight ?? 0;

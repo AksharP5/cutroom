@@ -545,10 +545,20 @@ option {
 .media-divider[data-dragging]::before {
   opacity: 1;
 }
+/* A focused seam shows its hairline at the focus ring's width, not a box around its hit area. */
 .media-divider:focus-visible,
 .workspace-divider:focus-visible {
-  outline: var(--focus-ring-width) solid var(--focus-ring-color);
-  outline-offset: calc(-1 * var(--focus-ring-width));
+  outline: none;
+}
+.media-divider:focus-visible::before {
+  inset: calc((100% - var(--focus-ring-width)) / 2) 0;
+  background: var(--focus-ring-color);
+  opacity: 1;
+}
+.workspace-divider:focus-visible::before {
+  inset: 0 calc((100% - var(--focus-ring-width)) / 2);
+  background: var(--focus-ring-color);
+  opacity: 1;
 }
 .media-panel,
 .work-panel {

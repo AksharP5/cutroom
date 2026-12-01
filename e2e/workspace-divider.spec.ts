@@ -57,7 +57,7 @@ test("the left divider keeps room for the viewer and remembers its width across 
   await expect(divider).toHaveAttribute("aria-valuenow", "320");
 });
 
-test("the media divider shows more files, keeps room for the agent, and remembers this window's height", async ({
+test("the media divider shows more files, keeps room for the agent, and remembers its height", async ({
   page,
   request,
 }) => {
@@ -89,6 +89,9 @@ test("the media divider shows more files, keeps room for the agent, and remember
   await page.mouse.up();
   expect((await work.boundingBox())!.height).toBeGreaterThanOrEqual(280);
 
+  // At its smallest, the search field and two whole rows still show.
+  await divider.press("Home");
+  await expect(divider).toHaveAttribute("aria-valuenow", "104");
   await divider.press("Enter");
   await expect(divider).toHaveAttribute("aria-valuenow", "248");
   await divider.press("ArrowDown");
