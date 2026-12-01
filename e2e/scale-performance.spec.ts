@@ -904,6 +904,135 @@ test(
 );
 
 test(
+  "An agent's ripple during playback keeps the playhead moving at 1,000 clips",
+  { tag: "@performance" },
+  async ({ page, request, baseURL }, info) => {
+    test.setTimeout(180_000);
+    const directory = info.outputPath("project");
+    const shots = await makeScaleProject(directory, 1000, {
+      cameraMedia: true,
+    });
+    const imported = await request.post("/api/cutroom/projects/import", {
+      data: { path: directory, name: "Agent edit during playback" },
+    });
+    expect(imported.ok(), await imported.text()).toBe(true);
+    const project = ProjectSchema.parse(await imported.json());
+    await page.addInitScript(() => {
+      if (window === window.top)
+        localStorage.setItem("cutroom.footagePipeline", "true");
+    });
+    const agent = new Client({ name: "Codex", version: "1" });
+    await agent.connect(
+      new StreamableHTTPClientTransport(new URL("/mcp", baseURL), {
+        requestInit: { headers: { origin: baseURL! } },
+      }),
+    );
+    try {
+      await page.goto(`/#project/${project.id}`);
+      await waitForTimelineBodies(page);
+      await expect(page.locator(".edit-stage")).toHaveAttribute(
+        "data-pipeline",
+        "on",
+      );
+      const picture = await pictureReader(page);
+      const freezes: number[] = [];
+      // Later shots first, so each ripple leaves the next shot in place.
+      for (const shot of [400, 300, 200]) {
+        const at = shots[shot]!.start + 10;
+        await seek(page, at);
+        await expect.poll(picture).toBe(shots[shot]!.source + 10);
+        await page.evaluate(() => {
+          const clock = document.querySelector("button.edit-now")!;
+          const samples: [number, string][] = [];
+          Object.assign(window, { clockSamples: samples });
+          const read = () => {
+            samples.push([performance.now(), clock.textContent!]);
+            requestAnimationFrame(read);
+          };
+          requestAnimationFrame(read);
+        });
+        await page.keyboard.press("Space");
+        await expect.poll(() => playhead(page)).toBeGreaterThan(at + 20);
+        // Ripple the agent's cut about four seconds ahead of the playhead.
+        const { timeline, revision } = TimelineViewSchema.parse(
+          await (
+            await request.get(`/api/cutroom/projects/${project.id}/timeline`)
+          ).json(),
+        );
+        const frame = await playhead(page);
+        const cut = timeline.clips
+          .filter(({ track }) => track === 0)
+          .find(({ start }) => start > frame + 4 * scaleFps)!;
+        const edited = await agent.callTool({
+          name: "timeline_edit",
+          arguments: {
+            projectId: project.id,
+            expectedRevision: revision,
+            commands: [
+              {
+                type: "removeRange",
+                from: cut.start,
+                to: cut.start + cut.duration,
+                ripple: true,
+              },
+            ],
+          },
+        });
+        expect(edited.isError, JSON.stringify(edited.content)).not.toBe(true);
+        const replied = await page.evaluate(() => performance.now());
+        // The replacement document loads within about two seconds of the reply.
+        const removed = Math.round(cut.mediaStart! * scaleFps);
+        const shown: number[] = [];
+        const until = Date.now() + 3500;
+        while (Date.now() < until) {
+          const number = await picture();
+          if (number !== null) shown.push(number);
+        }
+        await page.keyboard.press("k");
+        const samples = await page.evaluate(() => {
+          const samples = Reflect.get(window, "clockSamples") as [
+            number,
+            string,
+          ][];
+          const copy = samples.slice();
+          samples.length = 0;
+          return copy;
+        });
+        let freeze = 0;
+        let last = samples[0]!;
+        for (const sample of samples) {
+          if (sample[1] === last[1]) continue;
+          if (last[0] >= replied)
+            freeze = Math.max(freeze, sample[0] - last[0]);
+          last = sample;
+        }
+        freezes.push(Math.round(freeze));
+        expect(
+          shown.filter(
+            (number) => number >= removed && number < removed + cut.duration,
+          ),
+          "pictures of the clip the agent cut",
+        ).toEqual([]);
+      }
+      console.log(JSON.stringify({ agentEditPlaybackFreezesMs: freezes }));
+      // Without a GPU, the replacement document competes for the CPU and can freeze any one
+      // edit for several hundred ms whatever the clock does. Main froze every edit there, 580 to
+      // 950 ms on four cores. Carried through the load, the best of three stays under 300 ms
+      // (283 ms on CI), and on a GPU every edit does (60 to 120 ms, main 220 to 690 ms).
+      expect(
+        Math.min(...freezes),
+        "shortest playhead freeze of three agent edits, ms",
+      ).toBeLessThan(450);
+      expect(Math.max(...freezes), "longest playhead freeze, ms").toBeLessThan(
+        1500,
+      );
+    } finally {
+      await agent.close();
+    }
+  },
+);
+
+test(
   "Alt+Shift+T draws the title in the open preview at 1,000 clips",
   { tag: "@performance" },
   async ({ page, request }, info) => {
