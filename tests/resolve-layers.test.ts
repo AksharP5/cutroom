@@ -193,13 +193,22 @@ test.skipIf(!Bun.which("ffmpeg"))(
         "yuv420p",
         join(project.path, "shot.mp4"),
       ]);
+      // A title a minute after the others renders in a file of its own.
+      const timeline = applyAll(edit(), [
+        CommandSchema.parse({
+          type: "insert",
+          track: 1,
+          at: 1800,
+          clip: { id: "later", kind: "title", text: "Later", duration: 30 },
+        }),
+      ]);
       const rendered: { track: number; start: number; end: number }[] = [];
       const result = await exportResolve(
         {
           project,
           composition: "index.html",
           name: "Layers",
-          timeline: edit(),
+          timeline,
           size: { width: 320, height: 240 },
           images: new Map(),
         },
@@ -234,10 +243,11 @@ test.skipIf(!Bun.which("ffmpeg"))(
       );
       expect(rendered).toEqual([
         { track: 1, start: 30, end: 85 },
+        { track: 1, start: 1800, end: 1830 },
         { track: 3, start: 60, end: 75 },
       ]);
       expect((await readdir(join(result.outputPath, "Layers"))).sort()).toEqual(
-        ["V2.mov", "V4.mov"],
+        ["V2-2.mov", "V2.mov", "V4.mov"],
       );
       const fcpxml = await readFile(result.timeline, "utf8");
       // "Bye" starts 45 frames into V2's render, at frame 75 on lane 1.
@@ -248,8 +258,12 @@ test.skipIf(!Bun.which("ffmpeg"))(
         /<video ref="r\d+" lane="3" name="[^"]*" offset="[^"]+" start="0s" duration="1001\/2000s"/,
       );
       const summary = await readFile(result.summary, "utf8");
+      // One line per track, naming each of its files.
+      expect(
+        summary.match(/V2's titles, scenes and other clips/g),
+      ).toHaveLength(1);
       expect(summary).toContain(
-        "V2's titles, scenes and other clips Resolve can't open are rendered with transparency in Layers/V2.mov",
+        "V2's titles, scenes and other clips Resolve can't open are rendered with transparency in Layers: V2.mov and V2-2.mov, one clip each.",
       );
       expect(summary).not.toContain("not carried: Resolve can't open it");
 

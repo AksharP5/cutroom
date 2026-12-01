@@ -1,3 +1,4 @@
+// Modified by Cutroom to declare its live preview's adapter discovery hook.
 import type {
   RuntimeSeekOptions,
   RuntimeTimelineChildLike,
@@ -144,6 +145,8 @@ declare global {
      * freshly-injected `__render_frame__` images. See `forceDispatchSeekEvent`.
      */
     __hfReseekGpu?: (time: number) => void;
+    /** Run every adapter's discovery at the current time. Paused previews only. */
+    __hfDiscoverAdapters?: () => void;
     /**
      * Await GPU work registered synchronously by `hf-seek` listeners through
      * `event.detail.waitUntil(...)`; `videoFrames: false` skips the video-frame holds.
