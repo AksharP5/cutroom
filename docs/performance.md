@@ -712,7 +712,7 @@ Time from the key to the first changed pixels of the title's corner, read from s
 | 100   | 1.38 to 1.59 s | 0.22 to 0.57 s (four titles) |
 | 1,000 | 3.56 to 4.56 s | 1.11 to 1.47 s               |
 
-A title that needs a new track still reloads, because the track's stylesheet changes. One of the five 100-clip titles did (1.57 s) and is left out above. At 1,000 clips most of the remaining second is the server's timing snapshot (0.5 to 0.7 s, contended by the edit's lint). `e2e/scale-performance.spec.ts` adds three titles at 1,000 clips, requires the same document on screen after each and every one drawn within 3 s; main fails on the first title's reload. `e2e/add-title.spec.ts` checks that a title added in place has the same opacity as a fresh load at eight frames through its fade.
+A title that needs a new track still reloads, because the track's stylesheet changes, and so does the first title in a document with none, because the title stylesheet arrives with it. One of the five 100-clip titles did (1.57 s) and is left out above. At 1,000 clips most of the remaining second is the server's timing snapshot (0.5 to 0.7 s, contended by the edit's lint). `e2e/scale-performance.spec.ts` adds three titles at 1,000 clips, requires the same document on screen after each, which main's reload fails on the first title. It also requires each drawn within 6 s: CI's two-core runners took 3.0 to 4.1 s. `e2e/add-title.spec.ts` checks that a title added in place has the same opacity as a fresh load at eight frames through its fade.
 
 ## Trim preview
 

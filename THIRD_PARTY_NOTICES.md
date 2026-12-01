@@ -10,6 +10,7 @@ Cutroom trims the source workspace to its build dependencies and applies the cha
 
 Cutroom modified the vendored HyperFrames audio mixer and FFmpeg input options to stage embedded audio in the mix's scratch directory. This covers both direct and browser-rendered exports. The related [upstream change](https://github.com/heygen-com/hyperframes/commit/c7b6c71f9c2bd1fffd8e514a079e19e0dc77fb23) stages sources during browser probing.
 Cutroom modified the vendored audio automation scheduler to hold the first point until its authored time before a linear ramp.
+Cutroom modified the vendored runtime's initialization to expose the adapter discovery a scene swap runs, so its live preview can add an animated title in place.
 
 Cutroom does not ship the `@hyperframes/studio` editor. Capture and rendering adapters build on the public Studio server and CLI implementations.
 
@@ -31,7 +32,7 @@ The same transforms let `renderSpan` render MOV and WebM ranges with the produce
 
 The same file applies one version-checked loading transform to Apache-2.0 `@puppeteer/browsers` 3.2.2 in the render worker: browsers stay in the worker's process group instead of starting their own sessions, so stopping an export also stops its browsers. Dependency files remain unchanged.
 
-`src/server/hyperframes/previewRuntime.ts` adapts the served runtime in memory, with an exact source-match and version check for core 0.9.26. It refreshes a group's static gain when `data-volume` changes even when that group had no automation lane. This lets a live track fader update the existing Web Audio stage. Editing proxy swaps follow the runtime's existing preload window. It also exposes the runtime's adapter discovery, which a scene swap runs, so the preview can add an animated title in place.
+`src/server/hyperframes/previewRuntime.ts` adapts the served runtime in memory, with an exact source-match and version check for core 0.9.26. It refreshes a group's static gain when `data-volume` changes even when that group had no automation lane. This lets a live track fader update the existing Web Audio stage. Editing proxy swaps follow the runtime's existing preload window.
 
 Cutroom extends HyperFrames rate lanes with a signed clock offset so trims and splits keep the authored curve. The Bun core patch and the in-memory runtime adapter reuse HyperFrames' rate sampler and integration grid.
 

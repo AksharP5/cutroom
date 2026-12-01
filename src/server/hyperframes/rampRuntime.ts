@@ -12,8 +12,8 @@ export function rampRuntime(source: string): string {
     `...(${lane}.target===yl&&${lane}.offset?{offset:${lane}.offset}:{})`;
   const changes = [
     [
-      "Zb.get(e);return t||(t=Ik(e),Zb.set(e,t))",
-      "Zb.get(e.points);return t||(t=Ik(e),Zb.set(e.points,t))",
+      "Zb.get(e);return t||(t=Dk(e),Zb.set(e,t))",
+      "Zb.get(e.points);return t||(t=Dk(e),Zb.set(e.points,t))",
     ],
     [
       "return{target:a.target,points:a.points}});return Ck",

@@ -4675,7 +4675,13 @@ function installPreviewBridge(
             // Let the runtime invalidate its descriptor cache before seeking.
             await Promise.resolve();
             if (inserts.length) await layoutPass(manifest);
-            if (animatedInserts.size) win.__hfDiscoverAdapters!();
+            // Discovery outside a scene swap does not rejoin playback, so it would leave the
+            // CSS animations paused. Timing updates start paused; refuse one that is not.
+            if (animatedInserts.size) {
+              if (win.__player.isPlaying())
+                throw new Error("The preview timing update was superseded.");
+              win.__hfDiscoverAdapters!();
+            }
             // The table of the timing just written; without one, the runtime's times stand.
             pictureTable = pictures.readPictureTable(
               "pictures" in data ? data.pictures : null,
