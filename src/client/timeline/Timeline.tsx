@@ -55,6 +55,7 @@ import type {
   Track,
 } from "../../shared/timeline/schema";
 import { clipVisible, trackMix } from "../../shared/timeline/tracks";
+import { rangeTracks } from "../../shared/timeline/apply";
 import {
   LABEL_SPACING,
   LENGTH_MIN_WIDTH,
@@ -517,6 +518,14 @@ const Ruler = memo(function Ruler({
           className="tl-bracket out"
           data-unscaled
           style={{ "--f": range.out }}
+        />
+      )}
+      {range.in !== null && range.out !== null && (
+        <TimecodeText
+          className="tl-range-length"
+          data-unscaled
+          style={{ "--f": range.out }}
+          timecode={formatTimecode(range.out - range.in, fps)}
         />
       )}
       {markers
@@ -1379,6 +1388,17 @@ export function Timeline({
   const rows = mounted
     ? rowsBetween(layout.rows, mounted.rows.from, mounted.rows.to)
     : [];
+  // The lanes Shift+X would cut from In to Out. A selection takes the key instead, as in keys.ts.
+  const { in: markIn, out: markOut } = timeline.range;
+  const wash =
+    markIn !== null &&
+    markOut !== null &&
+    selection.ids.size === 0 &&
+    !selection.gap &&
+    selection.transition === undefined &&
+    !selection.editPoint
+      ? { tracks: rangeTracks(timeline, true), from: markIn, to: markOut }
+      : null;
   const headRows =
     ghost === undefined
       ? rows
@@ -1699,6 +1719,15 @@ export function Timeline({
                       data-row={row.track.index}
                       style={{ top: row.top, height: row.height }}
                     >
+                      {wash?.tracks.has(row.track.index) && (
+                        <i
+                          className="tl-range-wash"
+                          style={{
+                            "--s": wash.from,
+                            "--d": wash.to - wash.from,
+                          }}
+                        />
+                      )}
                       {rowClips
                         .filter(({ clip }) => agentChanges?.has(clip.id))
                         .map(({ clip, row }) => (

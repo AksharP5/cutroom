@@ -239,7 +239,7 @@
   left: calc(var(--f) * var(--ppf) * 1px);
   width: 5px;
   height: var(--size-range-bracket);
-  border: var(--stroke-bracket) solid var(--selection);
+  border: var(--stroke-bracket) solid var(--human);
   pointer-events: none;
 }
 .tl-bracket.in {
@@ -248,6 +248,28 @@
 .tl-bracket.out {
   margin-left: -5px;
   border-left: 0;
+}
+/* In to Out, beside the Out bracket and clear of a playhead parked on it, once both are marked. */
+.tl-range-length {
+  position: absolute;
+  top: var(--ruler-flag-top);
+  left: calc(var(--f) * var(--ppf) * 1px + var(--space-2));
+  color: var(--human);
+  font: var(--type-2xs) / 10px var(--font-mono);
+  font-stretch: var(--stretch-mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+}
+/* What Shift+X would take off this lane. */
+.tl-range-wash {
+  position: absolute;
+  height: 100%;
+  left: calc(var(--s) / var(--span) * 100%);
+  width: calc(var(--d) / var(--span) * 100%);
+  z-index: var(--z-clip-selected);
+  background: var(--range-wash);
+  pointer-events: none;
 }
 .tl-range-line {
   position: absolute;

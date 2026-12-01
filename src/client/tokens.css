@@ -85,13 +85,15 @@
   --accepted: var(--text-tertiary); /* accepted agent work turns neutral */
   --playhead: #ff4f3a; /* 5.7 on panel; playhead and meter clip only */
   --danger: #ff7a6b; /* 7.4 on panel, 6.9 on raised; errors */
-  --selection: #ededed; /* paper: selection outline, brackets, in/out, armed tool, a selected clip's name strip */
+  --selection: #ededed; /* paper: selection outline, brackets, armed tool, a selected clip's name strip */
   --on-selection: #111111; /* icons and text on paper, 16.0 */
   --on-selection-meta: #3d3d3d; /* durations on paper, 9.3 */
   --on-selection-quiet: #7a7a7a; /* quiet zeros on paper, 3.7 */
   --selection-hover: #a8a8a8; /* the clip a press on the picture would take */
-  --range-band: rgb(237 237 237 / 0.08); /* in/out band in the ruler */
-  --range-line: rgb(237 237 237 / 0.28); /* 1px in/out lines through tracks */
+  /* In and Out are the human's marks, in the pencil yellow; selection stays paper. */
+  --range-band: rgb(242 201 76 / 0.1); /* in/out band in the ruler and over a source wave */
+  --range-line: rgb(242 201 76 / 0.45); /* 1px in/out lines through tracks */
+  --range-wash: rgb(242 201 76 / 0.06); /* the lanes Shift+X would cut, static */
   --transition-fill: rgb(237 237 237 / 0.1); /* a transition over its cut */
   --transition-fill-selected: rgb(237 237 237 / 0.24);
   --transition-line: rgb(237 237 237 / 0.75); /* its diagonal and ends, 3:1+ on any clip body */
