@@ -1,6 +1,6 @@
 import { memo, useLayoutEffect, useRef } from "react";
 import { Play, SpeakerHigh, SpeakerSlash } from "@phosphor-icons/react";
-import { followTransportHud, HUD_HOLD_MS } from "./hud";
+import { followTransportHud } from "./hud";
 import type { Transport } from "./transport";
 import "./viewer-hud.css";
 
@@ -18,15 +18,11 @@ export const ViewerHud = memo(function ViewerHud({
     const number = value.current;
     const suffix = unit.current;
     if (!badge || !number || !suffix) return;
-    let expires: ReturnType<typeof setTimeout> | undefined;
-    const hide = () => {
-      if (!badge.hasAttribute("data-visible")) return;
-      delete badge.dataset.visible;
-      badge.setAttribute("aria-hidden", "true");
-    };
-    const unsubscribe = followTransportHud(player, (reading) => {
-      clearTimeout(expires);
-      if (!reading) return hide();
+    return followTransportHud(player, (reading) => {
+      if (!reading) {
+        delete badge.dataset.visible;
+        return;
+      }
 
       const slow = reading.kind === "shuttle" && reading.speed === 0.5;
       const { icon, text, symbol } =
@@ -48,21 +44,13 @@ export const ViewerHud = memo(function ViewerHud({
       );
       if (number.textContent !== text) number.textContent = text;
       if (suffix.textContent !== symbol) suffix.textContent = symbol;
-      if (!badge.hasAttribute("data-visible")) {
-        badge.dataset.visible = "";
-        badge.removeAttribute("aria-hidden");
-      }
-      if (!slow) expires = setTimeout(hide, HUD_HOLD_MS);
+      if (!badge.hasAttribute("data-visible")) badge.dataset.visible = "";
     });
-    return () => {
-      unsubscribe();
-      clearTimeout(expires);
-    };
   }, [player]);
 
   return (
-    <div ref={hud} className="viewer-hud" role="status" aria-hidden="true">
-      <span className="viewer-hud-glyph" aria-hidden="true">
+    <div ref={hud} className="viewer-hud" aria-hidden="true">
+      <span className="viewer-hud-glyph">
         <Play data-icon="shuttle" weight="fill" />
         <Play
           data-icon="shuttle"

@@ -27,8 +27,8 @@
   translate: -50% 0;
   scale: var(--viewer-hud-scale);
   transition:
-    opacity var(--viewer-hud-down) var(--ease-exit),
-    scale var(--viewer-hud-down) var(--ease-exit);
+    opacity var(--viewer-hud-down) var(--ease-out),
+    scale var(--viewer-hud-down) var(--ease-out);
 }
 
 .viewer-hud[data-visible] {

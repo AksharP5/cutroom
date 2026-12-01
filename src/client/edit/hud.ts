@@ -4,15 +4,32 @@ export type HudReading =
   | { kind: "shuttle"; speed: Speed; dir: Direction }
   | { kind: "volume"; muted: boolean };
 
-export const HUD_HOLD_MS = 900;
+const HUD_HOLD_MS = 900;
 
 export function followTransportHud(
   player: Transport,
   show: (reading: HudReading | null) => void,
 ): () => void {
-  return player.use.subscribe(({ state, muted }, previous) => {
+  let reading: HudReading | null = null;
+  let expires: ReturnType<typeof setTimeout> | undefined;
+
+  function display(next: HudReading | null) {
+    clearTimeout(expires);
+    reading = next;
+    show(next);
+    if (!next || (next.kind === "shuttle" && next.speed === 0.5)) return;
+
+    expires = setTimeout(() => {
+      const { state } = player.use.getState();
+      display(
+        next.kind === "volume" && state.kind === "shuttle" ? state : null,
+      );
+    }, HUD_HOLD_MS);
+  }
+
+  const unsubscribe = player.use.subscribe(({ state, muted }, previous) => {
     if (muted !== previous.muted) {
-      show({ kind: "volume", muted });
+      display({ kind: "volume", muted });
       return;
     }
     if (state === previous.state) return;
@@ -22,14 +39,19 @@ export function followTransportHud(
         previous.state.speed !== state.speed ||
         previous.state.dir !== state.dir
       )
-        show({ kind: "shuttle", speed: state.speed, dir: state.dir });
+        display(state);
       return;
     }
     // Half-speed feedback follows the chord. Ordinary shuttle feedback has its own timeout.
     if (
-      state.kind !== "stopped" ||
-      (previous.state.kind === "shuttle" && previous.state.speed === 0.5)
+      reading?.kind === "shuttle" &&
+      (state.kind !== "stopped" || reading.speed === 0.5)
     )
-      show(null);
+      display(null);
   });
+
+  return () => {
+    unsubscribe();
+    clearTimeout(expires);
+  };
 }

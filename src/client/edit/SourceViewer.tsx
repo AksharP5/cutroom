@@ -36,6 +36,7 @@ import { addClipVersion, versionMediaTarget } from "./versions";
 import { useTimeline } from "./timeline";
 import { ScrubMarks, ScrubTrack } from "./TransportBar";
 import { SourceStrip, drawFileWave } from "./SourceStrip";
+import { ViewerHud } from "./ViewerHud";
 import type { RuntimePlayer } from "./transport";
 
 const edits = [
@@ -411,6 +412,7 @@ function SourceMedia({
             <ScrubMarks player={sourcePlayer} />
           </>
         )}
+        <ViewerHud player={sourcePlayer} />
       </div>
       <span className="edit-source-chip" aria-hidden="true">
         {name}
@@ -580,6 +582,7 @@ function LibrarySource({ item }: { item: LibraryItem }) {
             style={{ width: size.width, height: size.height }}
           />
         )}
+        <ViewerHud player={sourcePlayer} />
       </div>
       <span className="edit-source-chip" aria-hidden="true">
         {title}
