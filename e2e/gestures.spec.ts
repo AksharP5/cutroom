@@ -873,7 +873,7 @@ for (const noticeTiming of [null, "before", "after"] as const) {
     // Force the coalescing and hold deadlines past. The refusal must keep its lifetime,
     // and the queued notice must get its own full hold when it finally becomes visible.
     await page.clock.fastForward(7000);
-    const refusal = page.getByRole("alert").filter({
+    const refusal = page.getByRole("status").filter({
       hasText: "Clip tone (1).wav is audio and V1 is a video track.",
     });
     await expect(refusal).toBeVisible();

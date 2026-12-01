@@ -28,6 +28,7 @@ import {
 } from "../../shared/project";
 import type { HistoryPageSchema, Project } from "../../shared/project";
 import { emptyTimelineSettings } from "../../shared/timeline/schema";
+import { shownLabel } from "../../shared/timeline/labels";
 import { protectedPath } from "../../shared/sourcePaths";
 import { reverseComposition } from "../timeline/composition";
 import { ownerWho } from "./historyActor";
@@ -1025,12 +1026,12 @@ export async function replayHistory(
             const latest = blockers.at(-1);
             throw new ReplayConflict(
               timedOut
-                ? `Can't ${direction} ${original.label} by itself. Too many related edits depend on it.`
+                ? `Can't ${direction} ${shownLabel(original.label)} by itself. Too many related edits depend on it.`
                 : isMediaOperation(original)
                   ? `Can't ${direction} ${original.label}. The project changed since. You can move the file from Media.`
                   : latest
-                    ? `Can't ${direction} ${original.label} by itself. ${actorName(latest.who, who)} made a related edit: ${latest.label}.`
-                    : `Can't ${direction} ${original.label}. Newer changes affect ${conflicts.join(", ")}.`,
+                    ? `Can't ${direction} ${shownLabel(original.label)} by itself. ${actorName(latest.who, who)} made a related edit: ${shownLabel(latest.label)}.`
+                    : `Can't ${direction} ${shownLabel(original.label)}. Newer changes affect ${conflicts.join(", ")}.`,
               {
                 files: conflicts,
                 newer: blockers.map(({ id }) => id),

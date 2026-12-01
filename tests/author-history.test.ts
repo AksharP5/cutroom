@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { z } from "zod";
 import { appendFile, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileContentVersion } from "@hyperframes/studio-server";
@@ -207,6 +208,57 @@ test("undo keeps a split when a later agent edit depends on the new piece", asyn
       conflict: { newer: [trim.headers.get("x-cutroom-history-entry")] },
     });
     expect(await read()).toEqual(before);
+  } finally {
+    await fixture.close();
+  }
+});
+
+test("a blocked undo of an agent's batch names it by the agent's label", async () => {
+  const fixture = await projectFixture();
+  fixture.app.route(
+    "/api/cutroom",
+    createTimelineRoutes(fixture.store, fixture.review),
+  );
+  const project = await fixture.store.create({ name: "Labeled cut" });
+  await addStarterClips(project);
+  const base = `/projects/${project.id}`;
+  const read = async () =>
+    TimelineViewSchema.parse(
+      await (await fixture.request(`${base}/timeline`)).json(),
+    );
+  try {
+    const split = await fixture.app.request(`/api/cutroom${base}/commands`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        [AGENT_HEADER]: externalHistoryCredential(),
+        [AGENT_NAME_HEADER]: "Codex",
+      },
+      body: JSON.stringify({
+        expectedRevision: (await read()).revision,
+        label: "Cut every pause",
+        commands: [{ type: "split", at: 90, clipIds: ["headline"] }],
+      }),
+    });
+    expect(split.status, await split.clone().text()).toBe(200);
+    const timeline = TimelineViewSchema.parse(await split.json());
+    const piece = timeline.timeline.clips.find(
+      ({ start, track }) => start === 90 && track === 1,
+    )!;
+    const edit = await fixture.request(`${base}/commands`, "POST", {
+      expectedRevision: timeline.revision,
+      commands: [{ type: "setClip", clipId: piece.id, text: "Keep this" }],
+    });
+    expect(edit.status, await edit.clone().text()).toBe(200);
+    const refused = await fixture.request(`${base}/history/undo`, "POST", {
+      entryId: split.headers.get("x-cutroom-history-entry"),
+    });
+    expect(refused.status).toBe(409);
+    const { error } = z
+      .object({ error: z.string() })
+      .parse(await refused.json());
+    expect(error).toStartWith("Can't undo Cut every pause by itself. You made");
+    expect(error).not.toContain("Agent label");
   } finally {
     await fixture.close();
   }

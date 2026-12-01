@@ -1,12 +1,18 @@
-export type TimelineErrorCode =
-  | "not_found"
-  | "locked"
-  | "overlap"
-  | "out_of_bounds"
-  | "nothing_to_split"
-  | "duplicate_id"
-  | "track_kind"
-  | "unsupported";
+export const timelineErrorCodes = [
+  "not_found",
+  "locked",
+  "overlap",
+  "out_of_bounds",
+  "nothing_to_split",
+  "duplicate_id",
+  "track_kind",
+  "unsupported",
+] as const;
+export type TimelineErrorCode = (typeof timelineErrorCodes)[number];
+
+/** A refusal's code: the edit was declined as asked, not broken. */
+export const isTimelineErrorCode = (code?: string): code is TimelineErrorCode =>
+  (timelineErrorCodes as readonly (string | undefined)[]).includes(code);
 
 // Plain fields rather than parameter properties: export's Node worker strips types only.
 export class TimelineError extends Error {
