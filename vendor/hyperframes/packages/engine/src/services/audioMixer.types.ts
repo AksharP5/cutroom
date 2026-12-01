@@ -1,4 +1,6 @@
+// Modified by Cutroom to place tracks on the sample grid and read ramp runs the host prepared.
 import type { RateSpec } from "@hyperframes/core";
+import type { HfAutomationPoint } from "@hyperframes/core/audio-automation";
 
 export interface AudioVolumeKeyframe {
   time: number;
@@ -37,6 +39,27 @@ export interface AudioElement {
   groupAutomation?: string;
   groupVolume?: number;
   type: "audio" | "video";
+  /** Exact placement on the 48 kHz mix clock: `start` and `end` as sample indices. */
+  samples?: { start: number; end: number };
+  /** The share of a host-prepared ramp run this element plays; see `setRampAudioReader`. */
+  rampRun?: AudioRampRun;
+}
+
+/**
+ * One continuous stretch of a ramp's sound, and the run samples `[from, to)` one element plays.
+ * `frames` is how far the run must reach; `file` is the run when the host already prepared it.
+ */
+export interface AudioRampRun {
+  run: {
+    points: HfAutomationPoint[];
+    zero: number;
+    phase: [numerator: string, denominator: string];
+    first: number;
+  };
+  from: number;
+  to: number;
+  frames: number;
+  file?: string;
 }
 
 export interface AudioTrack {
@@ -57,6 +80,8 @@ export interface AudioTrack {
    * the clip boundary, which is what every track without an FX chain wants.
    */
   tailSeconds?: number;
+  /** Exact placement on the 48 kHz mix clock, which trims and delays by sample. */
+  samples?: { start: number; end: number };
 }
 
 export type AudioFailureStage =

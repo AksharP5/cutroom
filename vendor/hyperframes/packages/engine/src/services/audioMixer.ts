@@ -1,4 +1,5 @@
-// Modified by Cutroom to read embedded audio from mix-owned scratch files.
+// Modified by Cutroom to read embedded audio from mix-owned scratch files, place tracks on the
+// sample grid, read local audio to the sample, and let the host stretch ramped sound.
 // fallow-ignore-file complexity code-duplication
 import { isSelfOrAncestorHidden, memberGroupKey, isMemberGroupHidden } from "./mediaHidden.js";
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, rmSync, writeFileSync } from "fs";
@@ -41,6 +42,7 @@ import type {
   MixResult,
 } from "./audioMixer.types.js";
 import { applyVolumeEnvelopeToWav } from "./audioVolumeEnvelope.js";
+import { renderHost } from "./renderHost.js";
 import {
   enabledAudioFxNodes,
   HF_AUDIO_FX_ATTR,
@@ -74,13 +76,14 @@ import {
 } from "@hyperframes/core";
 import { readMasterFxChain, resolveAudioGroups } from "@hyperframes/core/audio-groups";
 import { applyAudioFxChain, AudioFxRenderError } from "./audioFxRender.js";
-import type { AudioVolumeKeyframe } from "./audioMixer.types.js";
+import type { AudioRampRun, AudioVolumeKeyframe } from "./audioMixer.types.js";
 
 export type { AudioElement, MixResult } from "./audioMixer.types.js";
 
 /** An MP4-family container records AAC priming as an edit list; a raw .aac plays ~21 ms late.
  * The video mux, the distributed plan and the PNG-sequence sidecar all read this one name. */
 export const MIXED_AUDIO_FILENAME = "audio.m4a";
+const AUDIO_SAMPLE_RATE = 48_000;
 
 function clampVolume(volume: number): number {
   return clampAudioGain(volume);
@@ -360,15 +363,18 @@ export function buildFadeFilters(
 
 /** One track: trim, volume, afade, delay. Legacy and group mixes also pad each branch. */
 export function buildTrackInputFilter(
-  track: Pick<AudioTrack, "start" | "end" | "fadeIn" | "fadeOut" | "tailSeconds">,
+  track: Pick<AudioTrack, "start" | "end" | "fadeIn" | "fadeOut" | "tailSeconds" | "samples">,
   index: number,
   volumeFilter: string,
   totalDuration: number,
   padToDuration = true,
 ): string {
-  const delayMs = Math.round(track.start * 1000);
+  const delay = track.samples ? `${track.samples.start}S` : Math.round(track.start * 1000);
   const trimDuration = track.end - track.start + (track.tailSeconds ?? 0);
-  const filters = `[${index}:a]atrim=0:${formatFilterNumber(trimDuration)},${volumeFilter}${buildFadeFilters(track)},adelay=${delayMs}|${delayMs}`;
+  const trim = track.samples
+    ? `end_sample=${track.samples.end - track.samples.start + Math.round((track.tailSeconds ?? 0) * AUDIO_SAMPLE_RATE)}`
+    : `0:${formatFilterNumber(trimDuration)}`;
+  const filters = `[${index}:a]atrim=${trim},${volumeFilter}${buildFadeFilters(track)},adelay=${delay}|${delay}`;
   return `${filters}${padToDuration ? `,apad,asetpts=N/SR/TB,atrim=0:${formatFilterNumber(totalDuration)}` : ""}[a${index}]`;
 }
 
@@ -685,6 +691,40 @@ export function parseAudioElements(html: string): AudioElement[] {
 const FAIL_ON_READ_ERROR_INSTEAD_OF_ENDING_THERE = ["-xerror"];
 const SIDECAR_WARM_UP_SECONDS = 1;
 
+/** Source seconds decoded before a seek point, so a codec's first frames there come out whole. */
+const SEEK_PREROLL = 0.25;
+
+/**
+ * FFmpeg input options and a leading audio filter that read `seconds` of a local file's sound,
+ * to the sample, from `from` seconds after the file's start (`startSeconds`). An input seek alone
+ * can start AAC in MP4 up to a packet (1,024 samples, 21 ms at 48 kHz) late, so this decodes from
+ * a little earlier and trims on the file's own timestamps. The start comes from the caller's probe
+ * rather than `-start_at_zero`, which FFmpeg 7 and earlier place on the codec priming Matroska
+ * stores before zero, a packet early. A read that would seek before a later stream's first packet
+ * (`latestStreamLeadSeconds`) decodes from the start instead, since such a seek can skip samples;
+ * the trim pads with silence where the sound starts after `from`.
+ */
+export function exactAudioRead(
+  from: number,
+  seconds: number,
+  file: Pick<AudioMetadata, "startSeconds" | "latestStreamLeadSeconds">,
+) {
+  const time = (value: number) => String(Number(value.toFixed(6)));
+  const seek = from - SEEK_PREROLL;
+  const at = (file.startSeconds ?? 0) + from;
+  return {
+    input: [
+      "-copyts",
+      ...(seek > 0 && seek >= (file.latestStreamLeadSeconds ?? 0) ? ["-ss", time(seek)] : []),
+    ],
+    filter: [
+      `atrim=start=${time(at)}:end=${time(at + seconds)}`,
+      `asetpts=PTS-${time(at)}/TB`,
+      "aresample=async=1:first_pts=0",
+    ].join(","),
+  };
+}
+
 /** Decode `duration` s of audio from `mediaStart` in Chrome's media time. Until every stream has
  * started, an input seek snaps audio to the video's first keyframe, so read by timestamp instead. */
 async function extractAudioSegment(
@@ -697,12 +737,28 @@ async function extractAudioSegment(
   signal?: AbortSignal,
   config?: Partial<Pick<EngineConfig, "ffmpegProcessTimeout">>,
   audioSidecarUrl?: string,
-  options?: { loop?: boolean; padToDuration?: boolean },
+  options?: { loop?: boolean; padToDuration?: boolean; rampRun?: AudioRampRun },
 ): Promise<ExtractResult> {
   const ffmpegProcessTimeout = config?.ffmpegProcessTimeout ?? DEFAULT_CONFIG.ffmpegProcessTimeout;
   const outputDir = dirname(outputPath);
   if (!existsSync(outputDir)) mkdirSync(outputDir, { recursive: true });
   const normalizedPlaybackRate = normalizeRateSpec(playbackRate);
+  const ramped = options?.rampRun || (typeof normalizedPlaybackRate === "object" && !options?.loop);
+  const { readRampAudio } = renderHost();
+  if (readRampAudio && ramped && !isHttpUrl(srcPath)) {
+    const readStart = Date.now();
+    const read = await readRampAudio({
+      srcPath,
+      outputPath,
+      mediaStart,
+      duration,
+      playbackRate: normalizedPlaybackRate,
+      rampRun: options?.rampRun,
+      signal,
+      timeout: ffmpegProcessTimeout,
+    });
+    if (read) return { success: true, outputPath, durationMs: Date.now() - readStart };
+  }
   const sourceDuration = sourceTimeAt(normalizedPlaybackRate, duration);
   // A failed non-looping local probe keeps FFmpeg's channel conversion and input seek; a URL probe
   // is retried once, then fails: a blip must not change how the next, successful read is mixed.
@@ -784,12 +840,15 @@ async function extractAudioSegment(
     : `atrim=start=${start}:end=${formatFilterNumber(ffmpegStart + sourceDuration)},asetpts=PTS-${start}/TB,aresample=async=1:first_pts=0`;
   const fromSidecar = audioSidecarUrl !== undefined && inputSeek && normalizedPlaybackRate === 1;
   const warmUp = fromSidecar ? Math.min(SIDECAR_WARM_UP_SECONDS, ffmpegStart) : 0;
+  const exactRead =
+    fromSidecar || readsUrl ? null : exactAudioRead(ffmpegStart, sourceDuration, metadata ?? {});
   const outputArgs = preparedAudioOutputArgs(
     metadata,
     normalizedPlaybackRate,
     duration,
     [
-      warmUp > 0 ? `atrim=start=${warmUp},asetpts=PTS-STARTPTS` : timestampTrim,
+      exactRead?.filter ??
+        (warmUp > 0 ? `atrim=start=${warmUp},asetpts=PTS-STARTPTS` : timestampTrim),
       ...(options?.padToDuration ? ["apad"] : []),
     ]
       .filter(Boolean)
@@ -801,19 +860,21 @@ async function extractAudioSegment(
   const args = [
     ...(readsUrl ? FAIL_ON_READ_ERROR_INSTEAD_OF_ENDING_THERE : []),
     ...urlInputArgs(readFrom),
-    ...(inputSeek
-      ? [
-          "-ss",
-          formatFfmpegSeconds(ffmpegStart - warmUp),
-          "-t",
-          formatFfmpegSeconds(sourceDuration + warmUp),
-        ]
-      : []),
+    ...(exactRead
+      ? exactRead.input
+      : inputSeek
+        ? [
+            "-ss",
+            formatFfmpegSeconds(ffmpegStart - warmUp),
+            "-t",
+            formatFfmpegSeconds(sourceDuration + warmUp),
+          ]
+        : []),
     "-i",
     readFrom,
   ];
   args.push("-vn", "-acodec", "pcm_s16le", "-ar", "48000", ...outputArgs);
-  if (normalizedPlaybackRate !== 1 || options?.padToDuration)
+  if (exactRead || normalizedPlaybackRate !== 1 || options?.padToDuration)
     args.push("-t", formatFfmpegSeconds(duration));
   args.push("-y", outputPath);
 
@@ -1589,6 +1650,10 @@ export async function processCompositionAudio(
               (effectiveDuration > 0 ? effectiveDuration : metadata.durationSeconds);
           }
 
+          const { samples } = element;
+          const duration = samples
+            ? (samples.end - samples.start) / AUDIO_SAMPLE_RATE
+            : element.end - element.start;
           let audioSrcPath = srcPath;
           if (element.type === "video") {
             const extractedPath = join(workDir, `${element.id}-extracted.wav`);
@@ -1597,12 +1662,12 @@ export async function processCompositionAudio(
               extractedPath,
               "extract",
               element.mediaStart,
-              element.end - element.start,
+              duration,
               element.playbackRate,
               effectiveSignal,
               config,
               audioSidecarUrl,
-              { loop: element.loop },
+              { loop: element.loop, rampRun: element.rampRun },
             );
             if (!extractResult.success) {
               failures.push(
@@ -1627,12 +1692,12 @@ export async function processCompositionAudio(
               trimmedPath,
               "prepare",
               element.mediaStart,
-              element.end - element.start,
+              duration,
               element.playbackRate,
               effectiveSignal,
               config,
               undefined,
-              { loop: element.loop },
+              { loop: element.loop, rampRun: element.rampRun },
             );
             if (!prepResult.success) {
               failures.push(
@@ -1715,6 +1780,7 @@ export async function processCompositionAudio(
           const track: AudioTrack = {
             id: element.id,
             srcPath: audioSrcPath,
+            samples,
             start: element.start,
             end: element.end,
             mediaStart: element.mediaStart,

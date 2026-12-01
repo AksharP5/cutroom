@@ -13,7 +13,7 @@ const verify = registerRenderIsolation();
 const { collectRenderMedia } = await import("@hyperframes/producer");
 const { mixRangeAudio } =
   await import("../../src/server/hyperframes/rangeAudio.ts");
-verify();
+await verify();
 
 const fps = { num: Number(num), den: Number(den) };
 const totalFrames = Number(count);

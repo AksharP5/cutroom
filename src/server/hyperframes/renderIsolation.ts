@@ -257,7 +257,11 @@ ${adjustment ? "window.__cutroomAdjustmentCapture = (" + adjustmentCapture.toStr
 }`;
 }
 
-/** Version-checked host changes. No dependency files are modified. */
+/**
+ * Version-checked host changes. No dependency files are modified. Once the producer has loaded,
+ * await the returned check: it refuses an export whose hooks did not apply, and hands the engine
+ * Cutroom's part of the render.
+ */
 export function registerRenderIsolation(
   sources: Record<string, string> = {},
   range?: {
@@ -324,12 +328,6 @@ export function registerRenderIsolation(
   const frameCache = JSON.stringify(
     new URL("./frameCache.ts", import.meta.url).href,
   );
-  const rampSource = JSON.stringify(
-    new URL("./rampSource.ts", import.meta.url).href,
-  );
-  const mediaInput = JSON.stringify(
-    new URL("../media/input.ts", import.meta.url).href,
-  );
   const capturePictures = JSON.stringify(
     new URL("./capturePictures.ts", import.meta.url).href,
   );
@@ -341,117 +339,12 @@ export function registerRenderIsolation(
       ? range.scratchDir
       : undefined;
   let producerLoaded = false;
-  let audioMixerLoaded = false;
   let captureLoaded = false;
   let extractorLoaded = false;
   let coordinatorLoaded = !range?.range;
   registerHooks({
     load(url, context, nextLoad) {
       const loaded = nextLoad(url, context);
-      if (url.endsWith("/@hyperframes/engine/dist/services/audioMixer.js")) {
-        let source = `import { AUDIO_SAMPLE_RATE } from ${audioClock};\nimport { exactAudioRead } from ${mediaInput};\n${String(loaded.source)}`;
-        source = replaceOnce(
-          source,
-          "    const normalizedPlaybackRate = normalizeRateSpec(playbackRate);",
-          `    const normalizedPlaybackRate = normalizeRateSpec(playbackRate);
-    if (options?.rampRun && !isHttpUrl(srcPath)) {
-        const { sliceLocalRun } = await import(${rampSource});
-        const prepared = await sliceLocalRun(srcPath, outputPath, options.rampRun, signal, ffmpegProcessTimeout)
-            .catch((error) => {
-                if (signal?.aborted) throw error;
-                console.warn("Could not read the ramp audio run:", error);
-                return null;
-            });
-        if (prepared?.success) return prepared;
-    }
-    if (typeof normalizedPlaybackRate === "object" && !options?.rampRun && !options?.loop && !isHttpUrl(srcPath)) {
-        const { prepareLocalRamp } = await import(${rampSource});
-        const prepared = await prepareLocalRamp(srcPath, outputPath, mediaStart, duration, normalizedPlaybackRate, signal, ffmpegProcessTimeout)
-            .catch((error) => {
-                if (signal?.aborted) throw error;
-                return null;
-            });
-        if (prepared?.success) return prepared;
-    }`,
-          url,
-        );
-        source = replaceOnce(
-          source,
-          "            let audioSrcPath = srcPath;",
-          `            const { samples } = element;
-            const duration = samples ? (samples.end - samples.start) / AUDIO_SAMPLE_RATE : element.end - element.start;
-            let audioSrcPath = srcPath;`,
-          url,
-        );
-        for (const tail of ["audioSidecarUrl", "undefined"])
-          source = replaceOnce(
-            source,
-            `${tail}, { loop: element.loop });`,
-            `${tail}, { loop: element.loop, rampRun: element.rampRun });`,
-            url,
-          );
-        for (const stage of ['"extract"', '"prepare"'])
-          source = replaceOnce(
-            source,
-            `${stage}, element.mediaStart, element.end - element.start, element.playbackRate,`,
-            `${stage}, element.mediaStart, duration, element.playbackRate,`,
-            url,
-          );
-        source = replaceOnce(
-          source,
-          "                srcPath: audioSrcPath,",
-          "                srcPath: audioSrcPath,\n                samples,",
-          url,
-        );
-        source = replaceOnce(
-          source,
-          "    const delayMs = Math.round(track.start * 1000);",
-          "    const delay = track.samples ? `${track.samples.start}S` : Math.round(track.start * 1000);",
-          url,
-        );
-        source = replaceOnce(
-          source,
-          "    const filters = `[${index}:a]atrim=0:${formatFilterNumber(trimDuration)},${volumeFilter}${buildFadeFilters(track)},adelay=${delayMs}|${delayMs}`;",
-          `    const trim = track.samples
-        ? "end_sample=" + (track.samples.end - track.samples.start + Math.round((track.tailSeconds ?? 0) * AUDIO_SAMPLE_RATE))
-        : "0:" + formatFilterNumber(trimDuration);
-    const filters = \`[\${index}:a]atrim=\${trim},\${volumeFilter}\${buildFadeFilters(track)},adelay=\${delay}|\${delay}\`;`,
-          url,
-        );
-        source = replaceOnce(
-          source,
-          "    const warmUp = fromSidecar ? Math.min(SIDECAR_WARM_UP_SECONDS, ffmpegStart) : 0;",
-          `    const warmUp = fromSidecar ? Math.min(SIDECAR_WARM_UP_SECONDS, ffmpegStart) : 0;
-    // Local reads start on the sample; see exactAudioRead.
-    const exactRead = fromSidecar || readsUrl
-        ? null
-        : exactAudioRead(ffmpegStart, sourceDuration, metadata ?? {});`,
-          url,
-        );
-        source = replaceOnce(
-          source,
-          "warmUp > 0 ? `atrim=start=${warmUp},asetpts=PTS-STARTPTS` : timestampTrim,",
-          "exactRead?.filter ?? (warmUp > 0 ? `atrim=start=${warmUp},asetpts=PTS-STARTPTS` : timestampTrim),",
-          url,
-        );
-        source = replaceOnce(
-          source,
-          "        ...(inputSeek\n            ? [",
-          `        ...(exactRead
-            ? exactRead.input
-            : inputSeek
-            ? [`,
-          url,
-        );
-        source = replaceOnce(
-          source,
-          "    if (normalizedPlaybackRate !== 1 || options?.padToDuration)",
-          "    if (exactRead || normalizedPlaybackRate !== 1 || options?.padToDuration)",
-          url,
-        );
-        audioMixerLoaded = true;
-        return { ...loaded, source };
-      }
       // Standalone templates keep the parent shell's styles and scripts. Its
       // render canvas, like its duration, belongs to the selected scene.
       if (url.endsWith("/@hyperframes/core/dist/compiler/standaloneEntry.js"))
@@ -1076,10 +969,9 @@ export function registerRenderIsolation(
       return { ...loaded, source };
     },
   });
-  return () => {
+  return async () => {
     if (
       !producerLoaded ||
-      !audioMixerLoaded ||
       !captureLoaded ||
       !extractorLoaded ||
       !coordinatorLoaded
@@ -1087,5 +979,9 @@ export function registerRenderIsolation(
       throw new Error(
         "The HyperFrames render isolation hooks did not load. Export was refused.",
       );
+    // These import the engine, so they load only once the hooks are registered.
+    const { setRenderHost } = await import("@hyperframes/engine");
+    const { readRampAudio } = await import("./rampSource.ts");
+    setRenderHost({ readRampAudio });
   };
 }
