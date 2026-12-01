@@ -33,6 +33,7 @@ import { afterEditBurst, ROOT_COMPOSITION, useTimeline } from "./timeline";
 import { emptySelection } from "../timeline/selection";
 import type { SaveNote } from "./NoteLayer";
 import { transport, useTransport } from "./transport";
+import { preparedAt, usePreparation } from "./preparation";
 import {
   connectPreview,
   useGradeBypass,
@@ -106,6 +107,10 @@ export function Viewer({
   const pipelineEnabled = usePipeline((state) => state.enabled);
   const copies = usePreparing((state) => state.copies);
   const footagePending = usePreparing((state) => state.footagePending);
+  const preparation = usePreparation((state) => state.progress);
+  const footageMade = footagePending
+    ? preparedAt(preparation, transport.use.getState().frame)
+    : null;
   const pipelineActive = usePipeline((state) => state.active);
   const pipelineDrawn = usePipeline((state) => state.drawn);
   const pipelineNative = usePipeline((state) => state.native);
@@ -1272,7 +1277,9 @@ export function Viewer({
                 ? "Footage could not be prepared"
                 : `Preparing footage ${Math.floor(copies.progress * 100)}%`
               : footagePending
-                ? "Preparing footage"
+                ? footageMade === null
+                  ? "Preparing footage"
+                  : `Preparing footage ${Math.floor(footageMade * 100)}%`
                 : handoff.kind === "waiting-for-range"
                   ? "Preview updates when you stop or extend playback"
                   : "Preparing preview"}

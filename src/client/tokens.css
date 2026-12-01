@@ -155,6 +155,7 @@
   --wave-video: #7287bf; /* a video clip's own sound, same rule */
   --wave-vo: #c97690;
   --clip-filmstrip-seam: rgb(0 0 0 / 0.55);
+  --rail-pending: rgb(255 255 255 / 0.16); /* the part of a rail whose footage is not prepared yet */
 
   /* Meters: monochrome until clip */
   --meter-off: #262626;
