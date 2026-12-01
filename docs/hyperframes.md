@@ -15,4 +15,6 @@ The workspace manifests keep the published entry points, package metadata and ru
 
 Keep upstream license and copyright notices. Mark every upstream file Cutroom edits with a prominent change notice. For package manifests, use `x-cutroom-modified`.
 
+Change engine and producer behaviour in their vendored source too. When the change needs Cutroom code, such as its ramp audio, add a member to `RenderHost` in `vendor/hyperframes/packages/engine/src/services/renderHost.ts` and have the engine call it; vendored code never imports Cutroom. The render worker sets the host once the producer has loaded.
+
 Change the browser runtime in `vendor/hyperframes/packages/core/src`, never by editing its built text: the minifier renames hundreds of names after any source edit, so a string patch against the build breaks on the next change. Cutroom serves the built runtime unchanged, and the editor API test checks that.
