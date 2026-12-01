@@ -76,6 +76,7 @@ import {
   sliderToZoom,
   tickStep,
   timelineFrames,
+  trackName,
   trackRows,
   zoomToSlider,
 } from "./math";
@@ -148,6 +149,8 @@ export interface TimelineProps {
   agentChanges?: ReadonlySet<string>;
   /** An agent span was clicked: select its clips so Changes lists the work. */
   onOpenAgentSpan?(span: AgentSpan): void;
+  /** What the agent said of a span's work, for its tooltip. */
+  agentSpanLabel?(span: AgentSpan): Promise<string | null>;
   /** Frames to bring into view, as a new object per request. The playhead stays where it is. */
   reveal?: FrameRange | null;
   selection: Selection;
@@ -211,6 +214,10 @@ const pinLabels = {
 
 /** A clip's gain line, speed points and keyframes show once it is this wide. */
 const MARKS_MIN_WIDTH = 28;
+/** Narrower agent spans draw as a tick, since their bracket ends would meet. */
+const SPAN_TICK_WIDTH = 10;
+/** A press on a span that travels this far scrubs instead of opening it. */
+const SPAN_CLICK_SLOP = 3;
 /** Keep positioned boxes once a fitted clip has at least two CSS pixels of body. */
 const FIT_CANVAS_BODY_WIDTH = 2;
 const NO_CANVAS_CLIPS: ReadonlySet<string> = new Set();
@@ -447,12 +454,15 @@ const Ruler = memo(function Ruler({
   markers,
   pins,
   spans,
+  ppf,
+  reveal,
   range,
   labels,
   onSeek,
   onOpenPin,
   onOpenMarker,
   onOpenSpan,
+  describeSpan,
 }: {
   /** The element holding the timecode labels, which the view writes its scroll offset to. */
   labels: RefObject<HTMLDivElement | null>;
@@ -463,12 +473,62 @@ const Ruler = memo(function Ruler({
   markers: readonly Marker[];
   pins: readonly TimelinePin[];
   spans: readonly AgentSpan[];
+  /** Pixels per frame of the mounted marks, which decides how a span draws. */
+  ppf: number;
+  /** The span Show asked for, whose fill fades once. */
+  reveal: FrameRange | null;
   range: TimelineData["range"];
   onSeek(frame: number): void;
   onOpenPin(id: string): void;
   onOpenMarker?: TimelineProps["onOpenMarker"];
   onOpenSpan?(span: AgentSpan): void;
+  describeSpan(span: AgentSpan): Promise<string>;
 }) {
+  const [described, setDescribed] = useState<{
+    span: AgentSpan;
+    title: string;
+  }>();
+  // Each Show fades its span once, now or when the scroll mounts it.
+  const [flash, setFlash] = useState<FrameRange | null>(null);
+  const [revealed, setRevealed] = useState(reveal);
+  if (reveal !== revealed) {
+    setRevealed(reveal);
+    setFlash(reveal);
+  }
+  const inView = spans.filter(
+    (span) => span.to > frames.from && span.from < frames.to,
+  );
+  const wide = (span: AgentSpan) =>
+    (span.to - span.from) * ppf >= SPAN_TICK_WIDTH;
+  const spanButton = (span: AgentSpan, tick: boolean) => (
+    <button
+      key={span.from}
+      className={`tl-agent-span${tick ? " tick" : ""}${flash?.from === span.from ? " shown" : ""}`}
+      data-agent-span={span.clips.join(" ")}
+      data-unscaled={tick || undefined}
+      style={
+        tick
+          ? { "--f": (span.from + span.to) / 2 }
+          : { "--f": span.from, "--d": span.to - span.from }
+      }
+      title={
+        described?.span === span
+          ? described.title
+          : `${span.clips.length} clip${span.clips.length === 1 ? "" : "s"}`
+      }
+      onPointerEnter={() => {
+        if (described?.span !== span)
+          void describeSpan(span).then((title) =>
+            setDescribed({ span, title }),
+          );
+      }}
+      // The ruler takes a press and opens a span on a still click; this is Enter and Space.
+      onClick={(event) => {
+        if (event.detail === 0) onOpenSpan?.(span);
+      }}
+      onAnimationEnd={() => setFlash(null)}
+    />
+  );
   const ticks = majorTicks(frames, step.major);
   const minors = step.minor ? step.major / step.minor : 0;
   const shown = (frame: number) => frame >= frames.from && frame < frames.to;
@@ -490,18 +550,7 @@ const Ruler = memo(function Ruler({
               style={{ "--f": from, "--d": (range.out ?? end) - from }}
             />
           )}
-          {spans
-            .filter((span) => span.to > frames.from && span.from < frames.to)
-            .map((span) => (
-              <button
-                key={span.from}
-                className="tl-agent-span"
-                data-agent-span={span.clips.join(" ")}
-                style={{ "--f": span.from, "--d": span.to - span.from }}
-                title={`Agent edits awaiting review on ${span.clips.length} clip${span.clips.length === 1 ? "" : "s"}`}
-                onClick={() => onOpenSpan?.(span)}
-              />
-            ))}
+          {inView.filter(wide).map((span) => spanButton(span, false))}
           {ticks.map((frame) => (
             <span
               key={frame}
@@ -587,6 +636,9 @@ const Ruler = memo(function Ruler({
             {marker.name && <span>{marker.name}</span>}
           </button>
         ))}
+      {inView
+        .filter((span) => !wide(span))
+        .map((span) => spanButton(span, true))}
       {pins
         .filter((pin) => shown(pin.frame))
         .map((pin) => (
@@ -674,9 +726,7 @@ const TrackHeads = memo(function TrackHeads({
   const flashing = useSwitchFlash(rows);
   return rows.map((row) => {
     const { track, id, top, height } = row;
-    const name =
-      track.name ??
-      `${track.kind === "video" ? "Video" : "Audio"} ${id.slice(1)}`;
+    const name = trackName(row);
     const destination = destinations[track.kind] === track.index;
     const bypassed = track.fx.every((node) => !node.enabled);
     return (
@@ -888,6 +938,7 @@ export function Timeline({
   pins,
   agentChanges,
   onOpenAgentSpan,
+  agentSpanLabel,
   reveal,
   selection,
   linkedSelection = true,
@@ -974,6 +1025,10 @@ export function Timeline({
   const lanes = useRef<HTMLDivElement>(null);
   const viewport = useRef<TimelineViewport | null>(null);
   const scrubbing = useRef(false);
+  /** A press that began on an agent span, which opens it unless the pointer travels. */
+  const spanPress = useRef<{ span: AgentSpan; x: number; y: number } | null>(
+    null,
+  );
 
   const { fps } = timeline;
   const frames = timelineFrames(timeline);
@@ -1304,6 +1359,32 @@ export function Timeline({
   useLayoutEffect(() => {
     if (reveal) viewport.current?.reveal(reveal);
   }, [reveal]);
+  // The tooltip: what the agent said, then where, then how many clips.
+  const describeSpan = useCallback(
+    async (span: AgentSpan) => {
+      const ids = new Set(span.clips);
+      const onTracks = new Set(
+        timeline.clips
+          .filter(({ id }) => ids.has(id))
+          .map(({ track }) => track),
+      );
+      const label = await agentSpanLabel?.(span).catch((error: unknown) => {
+        console.warn("Could not read the agent's label for a span", error);
+        return null;
+      });
+      return [
+        label,
+        layout.rows
+          .filter(({ track }) => onTracks.has(track.index))
+          .map(trackName)
+          .join(", "),
+        `${span.clips.length} clip${span.clips.length === 1 ? "" : "s"}`,
+      ]
+        .filter(Boolean)
+        .join(". ");
+    },
+    [timeline.clips, layout.rows, agentSpanLabel],
+  );
 
   // Only mounted points on this or the previous frame get a DOM write.
   const markSpeedPlayhead = useCallback((frame: number) => {
@@ -1393,6 +1474,7 @@ export function Timeline({
     onScrub(Math.min(frames, frame));
   }
   function endScrub() {
+    spanPress.current = null;
     if (!scrubbing.current) return;
     scrubbing.current = false;
     onScrubEnd();
@@ -1550,17 +1632,37 @@ export function Timeline({
               if (
                 event.button !== 0 ||
                 !(event.target instanceof Element) ||
-                event.target.closest("button")
+                event.target.closest("button:not([data-agent-span])")
               )
                 return;
+              const pressed =
+                event.target.closest<HTMLElement>("[data-agent-span]")?.dataset
+                  .agentSpan;
+              const span = spans.find(
+                ({ clips }) => clips.join(" ") === pressed,
+              );
+              spanPress.current = span
+                ? { span, x: event.clientX, y: event.clientY }
+                : null;
               event.currentTarget.setPointerCapture(event.pointerId);
               scrubbing.current = true;
               scrub(event);
             }}
             onPointerMove={(event) => {
+              const press = spanPress.current;
+              if (
+                press &&
+                Math.hypot(event.clientX - press.x, event.clientY - press.y) >=
+                  SPAN_CLICK_SLOP
+              )
+                spanPress.current = null;
               if (scrubbing.current) scrub(event);
             }}
-            onPointerUp={endScrub}
+            onPointerUp={() => {
+              const press = spanPress.current;
+              endScrub();
+              if (press) onOpenAgentSpan?.(press.span);
+            }}
             onPointerCancel={endScrub}
           >
             {(draggingMedia || trackDrag) && (
@@ -1582,12 +1684,15 @@ export function Timeline({
                 markers={timeline.markers}
                 pins={pins}
                 spans={spans}
+                ppf={mounted.marksPpf}
+                reveal={reveal ?? null}
                 range={timeline.range}
                 labels={tickLabels}
                 onSeek={onSeek}
                 onOpenPin={onOpenPin}
                 onOpenMarker={onOpenMarker}
                 onOpenSpan={onOpenAgentSpan}
+                describeSpan={describeSpan}
               />
             )}
             <i className="tl-playhead-head" ref={playheadHead} data-unscaled />

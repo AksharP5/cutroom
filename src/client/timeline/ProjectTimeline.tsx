@@ -6,7 +6,7 @@ import type { MenuItem } from "../components/menu";
 import { openClipMenu } from "../edit/openClipMenu";
 import { useStore } from "zustand";
 import { audioGainToText } from "@hyperframes/core/audio-gain";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { ReviewItem, ReviewStatus } from "../../shared/review";
 import { toFrames } from "../../shared/timeline/apply";
 import {
@@ -19,6 +19,7 @@ import { addLayerCommands } from "../edit/regionCommands";
 import { addTransition, editKeys, editedPlayhead } from "../edit/keys";
 import { useTextEdit } from "../edit/preview";
 import { showSource, useSource } from "../edit/source";
+import { pendingBatchLabel } from "../edit/reviewChanges";
 import {
   clipboardEdit,
   editTimeline,
@@ -33,7 +34,7 @@ import { noteNumbers } from "../review";
 import type { Action } from "../keymap";
 import { showToast, useWorkspace } from "../workspace";
 import type { Tool } from "./gesture";
-import type { Row } from "./math";
+import type { AgentSpan, Row } from "./math";
 import { Timeline } from "./Timeline";
 import {
   openViewSettings,
@@ -120,6 +121,14 @@ export function ProjectTimeline({
   const reveal = useTimeline((state) => state.reveal);
   const agentChanges = view?.agentChanges;
   const changed = useMemo(() => new Set(agentChanges), [agentChanges]);
+  const composition = view?.composition;
+  const agentSpanLabel = useCallback(
+    ({ clips }: AgentSpan) =>
+      composition === undefined
+        ? Promise.resolve(null)
+        : pendingBatchLabel(projectId, composition, clips),
+    [projectId, composition],
+  );
   const [gainTrack, setGainTrack] = useState<Track | null>(null);
   /** The track whose effects are open, by index, so the dialog shows each edit as it lands. */
   const [fxTrack, setFxTrack] = useState<number | null>(null);
@@ -129,7 +138,6 @@ export function ProjectTimeline({
     anchor: { x: number; y: number };
   } | null>(null);
   const viewSettings = useViewSettings();
-  const composition = view?.composition;
   useEffect(() => {
     if (composition) return openViewSettings(projectId, composition);
   }, [projectId, composition]);
@@ -752,6 +760,7 @@ export function ProjectTimeline({
           setSelection({ ids: new Set(clips), anchor: clips[0] ?? null });
           useWorkspace.setState({ inspector: true });
         }}
+        agentSpanLabel={agentSpanLabel}
         reveal={reveal}
         selection={selection}
         onSelect={setSelection}

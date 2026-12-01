@@ -51,7 +51,7 @@ A timeline approval lists each command in plain words, such as "Move Call to act
 
 Source editing is limited to composition HTML, CSS, JavaScript, TypeScript, SVG, and JSON. Hidden paths, agent instructions, and native tooling configuration are protected for everyone, even after a one-time approval. Change those files outside Cutroom through your native editor's permissions.
 
-Clips changed through Cutroom's timeline, script, or HTML source tools are marked in the timeline ruler by a blue bracketed span, one for each unbroken run of changed clips. Accept a completed review note to clear the edits attributed to it. Use **Accept all agent changes** in Review to accept all pending agent edits in the project, including direct chat edits. Review notes keep their statuses. Returning a clip to its accepted bytes also clears its span. When several notes are claimed, the agent passes `noteId` on each edit.
+Clips changed through Cutroom's timeline, script, or HTML source tools are marked in the timeline ruler by a blue span, one for each unbroken run of changed clips. Accept a completed review note to clear the edits attributed to it. Use **Accept all agent changes** in Review to accept all pending agent edits in the project, including direct chat edits. Review notes keep their statuses. Returning a clip to its accepted bytes also clears its span. When several notes are claimed, the agent passes `noteId` on each edit.
 
 ## Review queue
 

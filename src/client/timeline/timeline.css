@@ -233,19 +233,39 @@
   width: calc(var(--d) / var(--span) * 100%);
   background: var(--range-band);
 }
-/* Agent work awaiting review over the frames it covers, in the pin band: a blue bracketed span. */
+/* Agent work awaiting review over the frames it covers, in the pin band: a blue band with bracket
+   ends, as the In/Out range reads. */
 .tl-agent-span {
+  --end: linear-gradient(var(--agent), var(--agent));
   position: absolute;
   top: var(--ruler-pin-top);
   left: calc(var(--f) / var(--span) * 100%);
   width: calc(var(--d) / var(--span) * 100%);
-  min-width: var(--size-pin-ruler);
   height: var(--size-pin-ruler);
-  border: var(--stroke-bracket) solid var(--agent);
-  border-bottom: 0;
+  background:
+    var(--end) left / var(--stroke-bracket) 100% no-repeat,
+    var(--end) right / var(--stroke-bracket) 100% no-repeat,
+    var(--end) left top / 5px var(--stroke-bracket) no-repeat,
+    var(--end) right top / 5px var(--stroke-bracket) no-repeat,
+    var(--agent-band);
   pointer-events: auto;
 }
-/* A taller target than the 6px band, short of the timecode labels. */
+/* Too narrow for bracket ends: a tick centred on its frames. */
+.tl-agent-span.tick {
+  left: calc(var(--f) * var(--ppf) * 1px - var(--size-pin-ruler) / 2);
+  width: var(--size-pin-ruler);
+  background: var(--end) center / var(--stroke-bracket) 100% no-repeat;
+}
+/* Show lands on the span: its fill fades once from bright to rest. */
+.tl-agent-span.shown {
+  animation: tl-agent-span-shown var(--duration-fade) var(--ease-fade);
+}
+@keyframes tl-agent-span-shown {
+  from {
+    background-color: var(--agent-band-shown);
+  }
+}
+/* A taller target than the 6px band, short of the timecode labels: 10px across a tick. */
 .tl-agent-span::after {
   content: "";
   position: absolute;

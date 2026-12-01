@@ -171,6 +171,10 @@ export interface Row {
   top: number;
   height: number;
 }
+/** A track's name on its head, or its kind and number until it has one. */
+export const trackName = ({ track, id }: Row) =>
+  track.name ?? `${track.kind === "video" ? "Video" : "Audio"} ${id.slice(1)}`;
+
 export interface RowSizes {
   video: number;
   audio: number;
@@ -413,7 +417,6 @@ export interface TrackClips {
   ends: readonly number[];
 }
 
-/** Each track's clips in start order, as the timeline projection already sorts them. */
 /** Frames on the ruler where agent work waits for review, and the clips it changed there. */
 export interface AgentSpan {
   from: number;
@@ -444,6 +447,7 @@ export function agentSpans(
   return spans;
 }
 
+/** Each track's clips in start order, as the timeline projection already sorts them. */
 export function clipsByTrack(clips: readonly Clip[]): Map<number, TrackClips> {
   const tracks = new Map<number, { clips: Clip[]; ends: number[] }>();
   for (const clip of clips) {
