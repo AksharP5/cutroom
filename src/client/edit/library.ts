@@ -6,7 +6,11 @@ import {
   LibraryCatalogSchema,
   libraryTitle,
 } from "../../shared/library";
-import type { LibraryCatalog, LibraryItem } from "../../shared/library";
+import type {
+  LibraryAdd,
+  LibraryCatalog,
+  LibraryItem,
+} from "../../shared/library";
 import { toFrames } from "../../shared/timeline/apply";
 import { destinationTracks } from "../../shared/timeline/tracks";
 import { ApiError, api, json } from "../api";
@@ -64,6 +68,8 @@ const setAdding = (name: string, adding: boolean) =>
     return { adding: next };
   });
 
+export type LibraryPlacement = NonNullable<LibraryAdd["mode"]>;
+
 /** How long an item runs once placed, in the open timeline's frames. */
 export function libraryFrames(item: LibraryItem) {
   const { fps } = useTimeline.getState().view?.timeline ?? {
@@ -79,13 +85,7 @@ export function libraryFrames(item: LibraryItem) {
  */
 export async function addFromLibrary(
   item: LibraryItem,
-  placement: {
-    track: number;
-    at: number;
-    mode: "insert" | "overwrite";
-    duration?: number;
-    start?: number;
-  },
+  placement: Pick<LibraryAdd, "track" | "at" | "mode" | "duration" | "start">,
 ) {
   const { projectId, view } = useTimeline.getState();
   if (!projectId || !view) return false;
@@ -138,12 +138,13 @@ export async function addFromLibrary(
 }
 
 /**
- * Places the item at the playhead on the video destination track, as F9 and F10 place footage.
- * The playhead then moves to its end, so the next placement follows it.
+ * Places the item at the playhead: on top, over the picture on the first free track above the
+ * video destination, as F12 places footage, or inserted or overwritten on the destination itself,
+ * as F9 and F10 do. The playhead then moves to its end, so the next placement follows it.
  */
 export async function placeLibraryAtPlayhead(
   item: LibraryItem,
-  mode: "insert" | "overwrite",
+  mode: LibraryPlacement,
   /** Frames to place, for a part marked in the source viewer; the item's own length otherwise. */
   frames = libraryFrames(item),
   /** Frames into the item where that part begins, at its In mark. */

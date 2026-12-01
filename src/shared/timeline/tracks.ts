@@ -106,3 +106,40 @@ export const mixSilences = (
 
 export const clipVisible = (clip: Clip, mix: TrackMix) =>
   clip.enabled && !mixHides(mix, clip);
+
+/**
+ * The first enabled, unlocked track above the destination with `at` to `at + duration` free, or
+ * a new track at the top when there is none. Placing there cuts nothing. `create` lists the
+ * tracks to make first: the new one, and the destination too when the timeline lacks it.
+ */
+export function higherPlacementTrack(
+  timeline: Pick<Timeline, "tracks" | "clips">,
+  destination: Track,
+  at: number,
+  duration: number,
+) {
+  const free = shownTracks(timeline.tracks).find(
+    (track) =>
+      track.kind === destination.kind &&
+      track.index > destination.index &&
+      track.enabled &&
+      !track.locked &&
+      !timeline.clips.some(
+        (clip) =>
+          clip.track === track.index &&
+          clip.start < at + duration &&
+          clip.start + clip.duration > at,
+      ),
+  );
+  if (free) return { track: free, create: [] };
+  const existing = timeline.tracks.some(
+    ({ index }) => index === destination.index,
+  )
+    ? []
+    : [destination];
+  const track = newTrack(
+    nextTrackIndex([...timeline.tracks, destination]),
+    destination.kind,
+  );
+  return { track, create: [...existing, track] };
+}

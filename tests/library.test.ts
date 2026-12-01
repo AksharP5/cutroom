@@ -146,6 +146,7 @@ test("adding a block copies its files, places one clip, records its license, and
         name: "lt-clean-bar",
         track: 1,
         at: 30,
+        mode: "overwrite",
         variables: { name: "Akshar" },
       }),
     );
@@ -212,6 +213,50 @@ test("adding a block copies its files, places one clip, records its license, and
     await ok(`/projects/${project.id}/history/redo`, "POST");
     expect((await timelineView()).timeline.clips).toHaveLength(1);
     expect(await read("assets/lt/bar.png")).toBe("PNG bytes");
+  } finally {
+    await fixture.close();
+  }
+});
+
+test("by default an item goes over the picture, on the first free track above, cutting nothing", async () => {
+  const { fixture, project, ok, read, timelineView } = await libraryFixture();
+  try {
+    // Footage on V1 for the whole 12 seconds, and a title on V2 for its first 2.
+    await writeFile(
+      join(project.path, "index.html"),
+      index.replace(
+        "</main>",
+        `<div id="talk" class="clip" data-start="0" data-duration="12" data-track-index="0">Talk</div><div id="card" class="clip" data-start="0" data-duration="2" data-track-index="1">Card</div></main>`,
+      ),
+    );
+    const before = await read("index.html");
+    const place = async (at: number) =>
+      LibraryAddedSchema.parse(
+        await ok(`/projects/${project.id}/library`, "POST", {
+          name: "lt-clean-bar",
+          track: 0,
+          at,
+        }),
+      ).clipId;
+    const clipOf = async (id: string) =>
+      (await timelineView()).timeline.clips.find((clip) => clip.id === id);
+
+    // V2 is busy at 1 second, so the item goes on a new V3 rather than onto the footage.
+    const high = await place(30);
+    expect(await clipOf(high)).toMatchObject({ track: 2, start: 30 });
+    // V2 is free from 4 seconds on, so the next one goes there.
+    const low = await place(120);
+    expect(await clipOf(low)).toMatchObject({ track: 1, start: 120 });
+    expect(await clipOf("talk")).toMatchObject({
+      track: 0,
+      start: 0,
+      duration: 360,
+    });
+
+    // Each placement, its new track included, is one undo step.
+    await ok(`/projects/${project.id}/history/undo`, "POST");
+    await ok(`/projects/${project.id}/history/undo`, "POST");
+    expect(await read("index.html")).toBe(before);
   } finally {
     await fixture.close();
   }
