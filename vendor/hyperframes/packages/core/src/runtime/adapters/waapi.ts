@@ -1,3 +1,4 @@
+// Modified by Cutroom to infer durations from one page-wide animation snapshot per pass.
 import type { RuntimeDeterministicAdapter } from "../types";
 import { swallow } from "../diagnostics";
 import { holdAnimationAt } from "./_holdAnimationAt";
@@ -228,9 +229,9 @@ export function createWaapiAdapter(): RuntimeDeterministicAdapter {
       installedAnimate = undefined;
       animateHookInstalled = false;
     },
-    getInferredDurationSeconds: () => {
+    getInferredDurationSeconds: (pageAnimations) => {
       let maxEndSeconds = 0;
-      for (const animation of snapshotAnimations()) {
+      for (const animation of snapshotAnimations(pageAnimations)) {
         const result = inferAnimationEndSeconds(animation);
         // Unbounded (Infinity/NaN endTime) animations are skipped here —
         // they never contribute to maxEndSeconds. A finite animation

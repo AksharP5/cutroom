@@ -1,3 +1,4 @@
+// Modified by Cutroom to pass one page-wide animation snapshot to duration inference.
 import type { HfColorGradingTarget } from "../colorGrading";
 import type { RuntimeAnalyticsEvent } from "./analytics";
 import type { AudioFades } from "../audioFade";
@@ -457,8 +458,8 @@ export type RuntimeDeterministicAdapter = {
    * it's safe — and expected — to return a growing value as async work
    * (Lottie JSON fetch, etc.) resolves.
    */
-  getInferredDurationSeconds?: () => number | null;
-  getAnimationCycleEndSeconds?: () => number | null;
+  getInferredDurationSeconds?: (pageAnimations?: () => Animation[]) => number | null;
+  getAnimationCycleEndSeconds?: (pageAnimations?: () => Animation[]) => number | null;
 };
 
 export type RuntimeGsapSetTarget = string | Element | Element[] | null;

@@ -1,3 +1,4 @@
+// Modified by Cutroom so a fetched scene uses the compiler's template selection and variable default order.
 import { wallClearTimeout, wallSetTimeout } from "./wallClock";
 import {
   SVG_REFERENCE_ALIASES_ATTR,
@@ -796,12 +797,8 @@ async function mountExternalCompositions(
         const doc = parser.parseFromString(html, "text/html");
         // Resolve parent-relative assets against the fetched composition before mounting.
         rewriteSubCompositionAssetPaths(doc, compositionUrl);
-        const template =
-          (authoredCompositionId
-            ? doc.querySelector<HTMLTemplateElement>(
-                `template#${CSS.escape(authoredCompositionId)}-template`,
-              )
-            : null) ?? doc.querySelector<HTMLTemplateElement>("template");
+        // The compiler mounts a fetched scene's first template, whatever its id.
+        const template = doc.querySelector<HTMLTemplateElement>("template");
         const sourceNode = template ? template.content : doc.body;
         return await mount({
           host,
@@ -959,11 +956,10 @@ function stashInstanceVariables(
   contentNode: Node,
   runtimeScopeCompositionId: string,
 ): void {
-  const declaredDefaults =
-    params.declaredVariableDefaults ??
-    (isElementNode(contentNode) ? readDeclaredDefaults(contentNode) : {});
+  // The compiler's default order: the mount's declared defaults, then the scene's own, then the host's.
   const merged = {
-    ...declaredDefaults,
+    ...params.declaredVariableDefaults,
+    ...(isElementNode(contentNode) ? readDeclaredDefaults(contentNode) : {}),
     ...parseHostVariableValues(params.host),
   };
   // The sub-comp path never reaches the top-level getVariables(), so the

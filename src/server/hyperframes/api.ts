@@ -58,7 +58,7 @@ import { streamSSE } from "hono/streaming";
 import { z } from "zod";
 import { bundleToSingleHtml } from "@hyperframes/core/compiler";
 import { injectDeterministicFontFaces } from "@hyperframes/core/fonts/embed";
-import { previewRuntimeScript } from "./previewRuntime";
+import { getHyperframeRuntimeScript } from "@hyperframes/core/runtime-script";
 import { AUDITION_PARAM, auditionDocument } from "./audition";
 import {
   rebaseCompiledImageVariables,
@@ -1851,7 +1851,7 @@ export function createHyperframesApi(
   });
 
   api.get("/runtime.js", (c) =>
-    c.body(previewRuntimeScript(), 200, {
+    c.body(getHyperframeRuntimeScript(), 200, {
       "content-type": "application/javascript",
       "cache-control": "public, max-age=3600",
     }),

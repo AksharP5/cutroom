@@ -1,4 +1,5 @@
-// Modified by Cutroom to declare its live preview's adapter discovery hook.
+// Modified by Cutroom to declare its live preview's adapter discovery hook, parked media, audition
+// gains and mixer controls.
 import type {
   RuntimeSeekOptions,
   RuntimeTimelineChildLike,
@@ -93,6 +94,14 @@ declare global {
           master: { l: number; r: number };
           groups: Record<string, { l: number; r: number }>;
         };
+        /** Cutroom: a group's fader, or Main's trim when the id is null. */
+        fade(groupId: string | null, gain: number): void;
+        /** Cutroom: where automation holds each of these groups' faders now. */
+        faders(groupIds: string[]): Record<string, number>;
+        /** Cutroom: peaks of clips entering a bus, by their track index. */
+        pre(): Record<string, { l: number; r: number }>;
+        /** Cutroom: disconnect those taps while the mixer is closed. */
+        clearPre(): void;
       };
       /** Declared-compute hold for setup no adapter can see (mesh building,
        * shader compiles). Runtime and player hold until every promise
@@ -147,6 +156,10 @@ declare global {
     __hfReseekGpu?: (time: number) => void;
     /** Run every adapter's discovery at the current time. Paused previews only. */
     __hfDiscoverAdapters?: () => void;
+    /** Media Cutroom's footage pipeline draws itself: the runtime neither proxies nor releases it. */
+    __cutroomParkedMedia?: ReadonlyMap<HTMLMediaElement, unknown>;
+    /** Gates of Cutroom's auditioned media versions, after their effects. */
+    __cutroomAuditionGains?: WeakMap<HTMLMediaElement, GainNode>;
     /**
      * Await GPU work registered synchronously by `hf-seek` listeners through
      * `event.detail.waitUntil(...)`; `videoFrames: false` skips the video-frame holds.
