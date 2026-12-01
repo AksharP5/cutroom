@@ -1100,7 +1100,6 @@ export function useLaneGestures(options: LaneGestureOptions) {
 
   function onPointerDown(event: PointerEvent<HTMLDivElement>) {
     if (event.button !== 0 || gesture.current.phase !== "idle") return;
-    hoverClip(null);
     const {
       tool,
       timeline,
@@ -1115,8 +1114,12 @@ export function useLaneGestures(options: LaneGestureOptions) {
     const hit = hitAt({
       clientX: event.clientX,
       clientY: event.clientY,
-      target: document.elementFromPoint(event.clientX, event.clientY),
+      target: latest.current.viewport.current?.frozeOnPress(event.nativeEvent)
+        ? document.elementFromPoint(event.clientX, event.clientY)
+        : event.target,
     });
+    const point = local(event.clientX, event.clientY);
+    hoverClip(null);
     const toggle = event.ctrlKey || event.metaKey;
     const onLine =
       tool === "pointer" &&
@@ -1186,22 +1189,18 @@ export function useLaneGestures(options: LaneGestureOptions) {
     gesture.current = step(gesture.current, {
       type: "press",
       intent,
-      point: local(event.clientX, event.clientY),
+      point,
       at: event.timeStamp,
     }).gesture;
     onGesture(true);
     if (intent.kind === "marquee") {
       const modified = toggle || event.shiftKey;
       marqueeBase.current = modified ? selection : emptySelection;
-      const row = rowAt(event.clientY);
+      const row = rowsBetween(rows, point.y, point.y + 1)[0];
       const ppf = view()?.ppf;
       pressedGap.current =
         !modified && row && ppf
-          ? gapSelection(
-              timeline,
-              row.track.index,
-              Math.floor(local(event.clientX, 0).x / ppf),
-            )
+          ? gapSelection(timeline, row.track.index, Math.floor(point.x / ppf))
           : null;
       return;
     }
