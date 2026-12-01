@@ -98,6 +98,8 @@ const HistorySchema = z.object({
       id: z.string(),
       undone: z.boolean(),
       undoes: z.string().optional(),
+      /** The owner chose Skip on it, so Undo and Redo pass over it. */
+      skipped: z.literal(true).optional(),
     }),
   ),
 });
@@ -256,16 +258,15 @@ function predictStep(projectId: string, step: "undo" | "redo") {
     unobservedTimelineHistory?.projectId === projectId
       ? unobservedTimelineHistory.entryId
       : undefined;
-  if (
-    step === "undo" &&
-    own &&
-    !taken.has(own) &&
-    !entries.some(({ id }) => id === own)
-  )
-    return historyPictures.has(own) ? own : null;
+  // History read before this tab's newest edit misses it and may miss others saved just before
+  // it, so only that edit can be predicted.
+  if (own && !entries.some(({ id }) => id === own))
+    return step === "undo" && !taken.has(own) && historyPictures.has(own)
+      ? own
+      : null;
   const byId = new Map(entries.map((entry) => [entry.id, entry]));
   for (const entry of entries.toReversed()) {
-    if (taken.has(entry.id)) continue;
+    if (taken.has(entry.id) || entry.skipped) continue;
     if (step === "undo") {
       if (entry.undoes || entry.undone) continue;
       return historyPictures.has(entry.id) ? entry.id : null;
@@ -1743,6 +1744,16 @@ export function stepHistory(
         rippleRevision = null;
         // The edit this press took back was refused, so there is nothing left to undo.
         if (takes && (takes.failure !== null || takes.dropped)) return;
+        // Without its entry, the server's next Undo would be the edit before it.
+        if (takes && !takes.historyId) {
+          useTimeline.setState({ view: shown(projectId) });
+          showToast(
+            "That edit wasn't recorded in history, so Undo can't take it back.",
+            null,
+            { tone: "info" },
+          );
+          return;
+        }
         if (takes)
           painted =
             stepsShown.find(
