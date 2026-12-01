@@ -331,7 +331,7 @@ test("default-height tracks fit the room: audio grows into empty room, and every
     trackRows(tracks, {
       ...sizes,
       heights: custom,
-      fill: { height: room, audio: 80, min: 32 },
+      fill: { height: room, audio: 80 },
     }).rows.map((row) => row.height);
   // 57 + 2 + 45 + 45 fills 149px exactly.
   expect(heights(149)).toEqual([56, 44, 44]);
@@ -340,10 +340,10 @@ test("default-height tracks fit the room: audio grows into empty room, and every
   expect(heights(1000)).toEqual([56, 80, 80]);
   // Nine pixels short, each track gives up three, so all of them show.
   expect(heights(140)).toEqual([53, 41, 41]);
-  // No track gives up more than it has above compact.
-  expect(heights(100)).toEqual([32, 32, 32]);
+  // No track gives up so much that its header loses its name.
+  expect(heights(100)).toEqual([40, 40, 40]);
   // A track the user sized keeps its height when short of room too.
-  expect(heights(130, { 1: 50 })).toEqual([43, 50, 32]);
+  expect(heights(140, { 1: 50 })).toEqual([45, 50, 40]);
   // A track the user sized keeps its height; the others share the room.
   expect(heights(180, { 1: 50 })).toEqual([56, 50, 69]);
 });

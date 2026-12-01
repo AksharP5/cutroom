@@ -57,6 +57,7 @@ import type {
 import { clipVisible, trackMix } from "../../shared/timeline/tracks";
 import { rangeTracks } from "../../shared/timeline/apply";
 import {
+  FULL_HEADER_HEIGHT,
   LABEL_SPACING,
   LENGTH_MIN_WIDTH,
   MAX_PPF,
@@ -657,7 +658,7 @@ const TrackHeads = memo(function TrackHeads({
         role="group"
         aria-label={`${id}: ${name}`}
         data-row={track.index}
-        data-compact={height < 40 ? "" : undefined}
+        data-compact={height < FULL_HEADER_HEIGHT ? "" : undefined}
         style={{ top, height: height + 1 }}
       >
         <div className="tl-head-title">
@@ -963,11 +964,7 @@ export function Timeline({
       // Compact and Tall are the owner's pick, so only the default density fits the room.
       ...(viewSettings.density === "normal" && room > 0
         ? {
-            fill: {
-              height: room,
-              audio: sizes.tall.audio,
-              min: sizes.compact,
-            },
+            fill: { height: room, audio: sizes.tall.audio },
           }
         : {}),
     }),

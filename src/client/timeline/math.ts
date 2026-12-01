@@ -164,6 +164,9 @@ export function tickStep(ppf: number, fps: Fps): TickStep {
   return { major, minor: minor ?? null };
 }
 
+/** Below this a track header drops its name and meter to fit. */
+export const FULL_HEADER_HEIGHT = 40;
+
 export interface Row {
   track: Track;
   /** `V1`, `A2`: numbered away from the divider. */
@@ -182,9 +185,9 @@ export interface RowSizes {
   /**
    * Room for the tracks. When they leave some of it empty, audio tracks at the default height
    * share it, each up to `audio` tall, in whole pixels. When they need more, every track at the
-   * default height gives up the same few pixels, down to `min`, so they all show at once.
+   * default height gives up the same few pixels, never so many that its header loses its name.
    */
-  fill?: { height: number; audio: number; min: number };
+  fill?: { height: number; audio: number };
 }
 export interface RowLayout {
   rows: Row[];
@@ -221,7 +224,7 @@ export function trackRows(
   const give = (track: Track) =>
     !sizes.fill || sizes.heights?.[track.index]
       ? 0
-      : height(track) - sizes.fill.min;
+      : Math.max(0, height(track) - FULL_HEADER_HEIGHT);
   const given = (shrink: number) =>
     all.reduce((total, track) => total + Math.min(shrink, give(track)), 0);
   let shrink = 0;
