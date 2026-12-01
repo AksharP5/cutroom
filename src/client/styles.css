@@ -519,6 +519,33 @@ option {
 .workspace-divider[data-dragging]::before {
   opacity: 1;
 }
+.media-divider {
+  position: absolute;
+  grid-area: media;
+  inset: auto 0 0;
+  z-index: var(--z-workspace-divider);
+  height: var(--space-2);
+  transform: translateY(50%);
+  cursor: row-resize;
+  touch-action: none;
+}
+.media-divider::before {
+  content: "";
+  position: absolute;
+  inset: calc((100% - var(--stroke-hair)) / 2) 0;
+  background: var(--selection);
+  opacity: 0;
+  transition: opacity var(--duration-hover) var(--ease-fade);
+  pointer-events: none;
+}
+.media-divider[data-dragging] {
+  will-change: translate;
+}
+.media-divider:hover::before,
+.media-divider[data-dragging]::before {
+  opacity: 1;
+}
+.media-divider:focus-visible,
 .workspace-divider:focus-visible {
   outline: var(--focus-ring-width) solid var(--focus-ring-color);
   outline-offset: calc(-1 * var(--focus-ring-width));
@@ -677,7 +704,7 @@ option {
 }
 .media-body {
   flex: none;
-  height: calc(var(--size-media-row) * 8 + 8px);
+  height: var(--media-height, calc(var(--size-media-row) * 8 + 8px));
   min-height: 0;
   display: flex;
   flex-direction: column;
@@ -2774,29 +2801,17 @@ option {
   flex: 1;
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
+  align-items: center;
   justify-content: center;
-  width: 480px;
-  max-width: calc(100% - 48px);
-  margin: 0 auto;
+  gap: 28px;
   padding-bottom: 48px;
-}
-.welcome .logo {
-  height: 24px;
-  margin-bottom: 28px;
 }
 .welcome h1 {
   margin: 0;
-  font-size: 32px;
-  font-weight: var(--weight-semibold);
-  line-height: 40px;
-  letter-spacing: -0.02em;
+  line-height: 0;
 }
-.welcome > p {
-  margin: 8px 0 24px;
-  color: var(--text-secondary);
-  font-size: 14px;
-  line-height: 20px;
+.welcome .logo {
+  height: 24px;
 }
 .welcome-actions {
   display: flex;
@@ -2805,34 +2820,6 @@ option {
 .welcome-actions button {
   height: 32px;
   padding: 0 14px;
-}
-.welcome-instructions {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  width: 100%;
-  margin-top: 40px;
-  padding-top: 16px;
-  border-top: var(--stroke-hair) solid var(--line-subtle);
-}
-.welcome-instructions > div {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  color: var(--text-secondary);
-}
-.welcome-instructions kbd {
-  display: inline-grid;
-  place-items: center;
-  min-width: 20px;
-  padding: 0 4px;
-  white-space: nowrap;
-  height: 20px;
-  border-radius: var(--radius-control);
-  background: var(--surface-raised);
-  box-shadow: inset 0 0 0 var(--stroke-hair) var(--line);
-  color: var(--text-primary);
-  font-size: var(--type-2xs);
 }
 .modal {
   z-index: var(--z-modal);
@@ -3152,7 +3139,7 @@ option {
 /* Breakpoints are the tokens' @custom-media; the build expands them. */
 @media (--short) {
   .media-body {
-    height: calc(var(--size-media-row) * 6 + 8px);
+    height: var(--media-height, calc(var(--size-media-row) * 6 + 8px));
   }
 }
 @media (--rail) {

@@ -124,7 +124,9 @@ test.skipIf(process.env.CUTROOM_TEST_DESKTOP !== "1")(
         ),
       ).toBe(true);
       expect(
-        await page.getByRole("heading", { name: "Make the next cut." }).count(),
+        await page
+          .getByRole("heading", { name: "Cutroom", exact: true })
+          .count(),
       ).toBe(1);
       const state = z
         .object({
