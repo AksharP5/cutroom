@@ -1,4 +1,8 @@
 import { expect, test } from "bun:test";
+import { lintProject } from "@hyperframes/core/lint";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fontFaceRule, withFontRules } from "../src/server/fonts/project";
 import { lintRootTimeline } from "../src/server/hyperframes/rootTimelineLint";
 import { timelinePage } from "../src/server/projects/store";
@@ -141,4 +145,55 @@ test("starter CSS, managed fonts and timeline edit output are valid on a root ti
     "cutroom_root_timeline_stylesheet",
     "cutroom_root_timeline_stylesheet",
   ]);
+});
+
+test("razored sound that only touches is not reported as overlapping", async () => {
+  const page = timelinePage({
+    name: "Razors",
+    width: 1920,
+    height: 1080,
+    fps: { num: 60, den: 1 },
+    duration: 100,
+  });
+  const parsed = parseComposition(
+    page.replace(
+      "</main>",
+      `<audio id="talk" src="talk.wav" data-start="0" data-duration="100" data-media-start="0" data-track-index="0"></audio></main>`,
+    ),
+    emptyTimelineSettings(),
+    { mediaLengths: new Map([["talk.wav", 200]]) },
+  );
+  const origins = new Map<string, ClipOrigin>();
+  // At 60 fps, 48.966667 + 1.266667 passes the next piece's 50.233333 by a microsecond.
+  const razored = canonicalTimeline(
+    applyAll(
+      parsed.timeline,
+      [2938, 3014].map((at) => CommandSchema.parse({ type: "split", at })),
+      {
+        onCreate: (id, origin) => origins.set(id, origin),
+        newId: countingIds,
+      },
+    ),
+  );
+  const directory = await mkdtemp(join(tmpdir(), "cutroom-touching-"));
+  const overlaps = async (html: string) => {
+    await writeFile(join(directory, "index.html"), html);
+    const lint = await lintProject(directory);
+    return lint.results
+      .flatMap(({ result }) => result.findings)
+      .filter(({ code }) => code === "duplicate_audio_track").length;
+  };
+  try {
+    const html = patchComposition(parsed, razored, origins);
+    expect(html).toContain('data-start="48.966667" data-duration="1.266667"');
+    expect(await overlaps(html)).toBe(0);
+    // A frame of real overlap still layers sound.
+    expect(
+      await overlaps(
+        html.replace('data-start="50.233333"', 'data-start="50.216667"'),
+      ),
+    ).toBe(1);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 });
