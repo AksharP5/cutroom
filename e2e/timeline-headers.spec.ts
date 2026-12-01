@@ -433,6 +433,27 @@ test("headers show state at rest, every switch on approach, and light a switch a
   await away();
   await expect.poll(() => opacity("Mute A1")).toBe("1");
 
+  // Only a setting that costs you is boxed: auto-select off is a quiet glyph, sync lock off is
+  // boxed and stays in view.
+  const boxed = (name: string) =>
+    button(name).evaluate(
+      (element) =>
+        getComputedStyle(element).backgroundColor !== "rgba(0, 0, 0, 0)",
+    );
+  await button("Auto-select A1").click();
+  await expect(button("Auto-select A1")).toHaveAttribute(
+    "aria-pressed",
+    "false",
+  );
+  await a1.hover({ position: { x: 60, y: 8 } });
+  await button("Sync lock A1").click();
+  await expect(button("Sync lock A1")).toHaveAttribute("aria-pressed", "false");
+  await away();
+  await expect.poll(() => boxed("Auto-select A1")).toBe(false);
+  await expect.poll(() => boxed("Mute A1")).toBe(true);
+  await expect.poll(() => boxed("Sync lock A1")).toBe(true);
+  await expect.poll(() => opacity("Sync lock A1")).toBe("1");
+
   // Turned back from the header's menu, it lights for a moment before it goes.
   await a1.click({ button: "right", position: { x: 60, y: 8 } });
   await page.getByRole("menuitemcheckbox", { name: "Mute" }).click();
