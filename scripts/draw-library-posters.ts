@@ -10,7 +10,9 @@
  *   bun scripts/draw-library-posters.ts
  * It downloads the release into a temporary data folder and draws in the same isolated capture
  * page frame captures use. Items that need WebGPU (shader scenes) draw nothing and keep the plain
- * row. Pass `--only name,name` to redraw some items into the existing manifest.
+ * row. Items that bundle pictures or video get no poster either: those files may be photos or
+ * artwork the registry's license does not cover, and posters ship with Cutroom. Pass
+ * `--only name,name` to redraw some items into the existing manifest.
  */
 import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -44,6 +46,8 @@ const READY_MS = 15_000;
 /** An item whose page stops answering is given up on, so it never holds up the rest. */
 const ITEM_MS = 60_000;
 const PAGES = 4;
+/** Files whose pictures a poster would carry into Cutroom's own repository and app. */
+const PICTURE_FILE = /\.(png|jpe?g|webp|gif|avif|svg|mp4|webm|mov|m4v)$/i;
 
 interface PosterWindow {
   __renderReady?: boolean;
@@ -220,7 +224,9 @@ try {
           failed.push(`${entry.name}: nothing drawn`);
           continue;
         }
-        const poster = !entry.preview?.poster;
+        const poster =
+          !entry.preview?.poster &&
+          !entry.files.some((file) => PICTURE_FILE.test(file.target));
         if (poster)
           await writeFile(
             join(LIBRARY_POSTERS, `${entry.name}.webp`),

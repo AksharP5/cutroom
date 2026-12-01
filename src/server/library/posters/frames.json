@@ -99,84 +99,64 @@
       "poster": true
     },
     "carousel-circle-1": {
-      "at": 3.5,
-      "poster": true
+      "at": 3.5
     },
     "carousel-circle-2": {
-      "at": 3.75,
-      "poster": true
+      "at": 3.75
     },
     "carousel-circle-3": {
-      "at": 3,
-      "poster": true
+      "at": 3
     },
     "carousel-circle-4": {
-      "at": 2.75,
-      "poster": true
+      "at": 2.75
     },
     "carousel-circle-5": {
-      "at": 2.75,
-      "poster": true
+      "at": 2.75
     },
     "carousel-orbit-1": {
-      "at": 3.25,
-      "poster": true
+      "at": 3.25
     },
     "carousel-orbit-2": {
-      "at": 3.25,
-      "poster": true
+      "at": 3
     },
     "carousel-orbit-3": {
-      "at": 3.5,
-      "poster": true
+      "at": 3.5
     },
     "carousel-orbit-4": {
-      "at": 3,
-      "poster": true
+      "at": 3
     },
     "carousel-orbit-5": {
-      "at": 3.25,
-      "poster": true
+      "at": 3.25
     },
     "carousel-path-1": {
-      "at": 3.5,
-      "poster": true
+      "at": 3.5
     },
     "carousel-path-2": {
-      "at": 3.5,
-      "poster": true
+      "at": 3.5
     },
     "carousel-path-3": {
-      "at": 2.75,
-      "poster": true
+      "at": 2.75
     },
     "carousel-path-4": {
-      "at": 2.5,
-      "poster": true
+      "at": 2.5
     },
     "carousel-path-5": {
-      "at": 3.25,
-      "poster": true
+      "at": 3
     },
     "carousel-vision-1": {
-      "at": 2.5,
-      "poster": true
+      "at": 2.5
     },
     "carousel-vision-2": {
-      "at": 2.5,
-      "poster": true
+      "at": 2.5
     },
     "carousel-vision-3": {
-      "at": 3.25,
-      "poster": true
+      "at": 3.25
     },
     "carousel-vision-4": {
-      "at": 2.75,
-      "poster": true
+      "at": 2.75
     },
     "carousel-vision-5": {
-      "at": 3,
-      "poster": true
+      "at": 3
     },
     "char-slam-explode": {
       "at": 1.5,
@@ -226,12 +206,10 @@
       "at": 6
     },
     "code-snippet-dark-2026": {
-      "at": 5.96,
-      "poster": true
+      "at": 5.96
     },
     "code-snippet-dark-modern": {
-      "at": 5.5,
-      "poster": true
+      "at": 5.5
     },
     "code-terminal-run": {
       "at": 2,
