@@ -5,7 +5,9 @@
   one property. It is not inherited: only the few elements that opt in below are restyled by a
   zoom. The many (clips, outlines, names, ticks, timecodes) place themselves in percent of
   .tl-time, a box a fixed --span frames wide, so a zoom lays them out again without restyling them.
-  Its coordinate scale stays the same when an edit changes the timeline's length.
+  Its coordinate scale stays the same when an edit changes the timeline's length. The boxes
+  drawn for every clip get that left and width as plain values from spanBox (math.ts), since an
+  edit moves hundreds of them; other marks compute it from --s and --d.
   They sit one level below it, in layers whose own style never changes: a changed custom
   property restyles an element's children.
 */
@@ -29,9 +31,6 @@
 }
 
 .tl {
-  /* A large basis avoids subpixel rounding at Fit; at 32 px/frame it stays below Chromium's
-     2^25 px layout limit. This is a coordinate scale, not a limit on the project's length. */
-  --span: 1000000;
   height: 100%;
   min-width: 0;
   background: var(--surface-panel);
@@ -672,8 +671,6 @@ input.tl-track-gain {
 .tl-clip,
 .tl-selected {
   position: absolute;
-  left: calc(var(--s) / var(--span) * 100%);
-  width: calc(var(--d) / var(--span) * 100% - 1px);
   min-width: 1px;
   margin-top: 1px;
   border-radius: var(--radius-clip);
@@ -987,11 +984,9 @@ input.tl-track-gain {
 }
 .tl-label {
   position: absolute;
-  left: calc(var(--s) / var(--span) * 100%);
   display: flex;
   align-items: center;
   gap: 6px;
-  width: calc(var(--d) / var(--span) * 100% - 1px);
   height: var(--size-clip-name);
   margin-top: 1px;
   padding: var(--stroke-rail) 5px 0 6px;
@@ -1295,8 +1290,6 @@ input.tl-track-gain {
    paper ends, so a cut with a mix reads apart from a hard cut. Its ends take a length drag. */
 .tl-transition {
   position: absolute;
-  left: calc(var(--s) / var(--span) * 100%);
-  width: calc(var(--d) / var(--span) * 100%);
   min-width: 4px;
   top: calc(var(--size-clip-name) + 1px);
   bottom: 1px;
@@ -1336,8 +1329,6 @@ input.tl-track-gain {
 /* The length, centred on the transition, once it is 28px wide. */
 .tl-transition-length {
   position: absolute;
-  left: calc(var(--s) / var(--span) * 100%);
-  width: calc(var(--d) / var(--span) * 100%);
   top: calc(var(--size-clip-name) + 1px);
   bottom: 1px;
   container-type: inline-size;
@@ -1393,8 +1384,6 @@ input.tl-track-gain {
 .tl-mix {
   position: absolute;
   z-index: calc(var(--z-clip-selected) + 1);
-  left: calc(var(--s) / var(--span) * 100%);
-  width: calc(var(--d) / var(--span) * 100% - 1px);
   height: calc(100% - 2px);
   margin-top: 1px;
   pointer-events: none;

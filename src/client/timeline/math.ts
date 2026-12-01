@@ -56,6 +56,25 @@ export function cssEasing(easing: string): (time: number) => number {
 
 export { clipName } from "../../shared/timeline/labels";
 
+/**
+ * The frames .tl-time is wide. A large basis avoids subpixel rounding at Fit; at 32 px a frame it
+ * stays below Chromium's 2^25 px layout limit. It is a coordinate scale, not a limit on length.
+ */
+export const SPAN = 1_000_000;
+
+/**
+ * The left and width that place a box drawn for a clip, `start` and `duration` in frames, in
+ * percent of .tl-time. `gap` px are left free at its end. A ripple moves hundreds of these boxes
+ * at once: changed plain values take the browser's quick restyle, where a changed custom property
+ * restyles the box from scratch, about ten times the work.
+ */
+export const spanBox = (start: number, duration: number, gap = 0) => ({
+  left: `${(start / SPAN) * 100}%`,
+  width: gap
+    ? `calc(${(duration / SPAN) * 100}% - ${gap}px)`
+    : `${(duration / SPAN) * 100}%`,
+});
+
 /** The closest zoom: one frame is this many pixels wide. */
 export const MAX_PPF = 32;
 /** Ruler labels never sit closer than this many pixels. */

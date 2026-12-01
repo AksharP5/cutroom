@@ -712,6 +712,17 @@ export function openTimeline(
 }
 
 /**
+ * Resolves once the browser has painted the frame being prepared. A key's save waits for it, so
+ * the server's answer is read after the press is on screen, never in the frame that shows it. A
+ * hidden tab paints nothing, so it waits 100 ms at most.
+ */
+const afterPaint = () =>
+  new Promise<void>((resolve) => {
+    setTimeout(resolve, 100);
+    requestAnimationFrame(() => setTimeout(resolve));
+  });
+
+/**
  * Reads, edits, undo, and redo run one at a time. Each step starts from the view the previous one
  * left, so quick key presses never send a stale revision and a slow read never lands over a
  * newer view.
@@ -1546,6 +1557,7 @@ export async function editTimeline(
     updateFeedback(commands, view.timeline, timeline, removed);
     // Keep the shown view until a new group has its ID or a new file has been measured.
     pending.push(made);
+    const onScreen = afterPaint();
     useTimeline.setState({
       ...(!needsServerProjection(commands) && { view: { ...view, timeline } }),
       history: pendingEditHistory,
@@ -1558,6 +1570,7 @@ export async function editTimeline(
       // An edit that made a clip this one names was refused, and both were taken back.
       if (made.dropped) return;
       try {
+        await onScreen;
         if (draft?.invalidated)
           throw new TimelineError("unsupported", heldEditRefusal);
         const result = await send(made);
@@ -1759,6 +1772,7 @@ export function stepHistory(
   };
   queuedSteps = [...queuedSteps, press];
   let painted = early ? showStep(projectId, early, pressed) : null;
+  const onScreen = afterPaint();
   const unshow = () => {
     if (painted && stepsShown.includes(painted)) {
       dropStep(painted);
@@ -1769,6 +1783,7 @@ export function stepHistory(
   const run = queueHistoryStep(projectId, () =>
     clipboardTask.then(() => ({
       run: enqueue(async () => {
+        await onScreen;
         const read = dueRead;
         dueRead = null;
         await read?.();
