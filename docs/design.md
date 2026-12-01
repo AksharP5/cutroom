@@ -54,14 +54,14 @@ The contrast ratios below are the measurements recorded in `tokens.css`. Hover a
 
 Reserve `--glyph-faint` for non-text marks such as idle diamonds, hollow accepted pins, and the mark in an empty project’s poster.
 
-| Signal        | Meaning and use                                                                                                                         |
-| ------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `--human`     | Yellow marks human input, including notes, In and Out, the message rule, and the caret. Use `--on-human` for ink on yellow.             |
-| `--agent`     | Blue marks active or unaccepted agent work, including the presence square and changed-clip underline. Use `--on-agent` for ink on blue. |
-| `--playhead`  | Red for the playhead and the meter's clipping indication.                                                                               |
-| `--danger`    | Red for errors and destructive actions, including missing media.                                                                        |
-| `--selection` | Paper for selection, brackets, and armed tools. Use `--on-selection` and `--on-selection-meta` for text and metadata on paper.          |
-| `--accepted`  | Neutral tertiary tone. Accepted notes use hollow pins and struck text, and accepted edits lose the blue underline.                      |
+| Signal        | Meaning and use                                                                                                                                                           |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--human`     | Yellow marks human input, including notes, In and Out, the message rule, and the caret. Use `--on-human` for ink on yellow.                                               |
+| `--agent`     | Blue marks active or unaccepted agent work, including the presence square and the bracketed span over pending agent edits in the ruler. Use `--on-agent` for ink on blue. |
+| `--playhead`  | Red for the playhead and the meter's clipping indication.                                                                                                                 |
+| `--danger`    | Red for errors and destructive actions, including missing media.                                                                                                          |
+| `--selection` | Paper for selection, brackets, and armed tools. Use `--on-selection` and `--on-selection-meta` for text and metadata on paper.                                            |
+| `--accepted`  | Neutral tertiary tone. Accepted notes use hollow pins and struck text, and accepted edits lose their blue span.                                                           |
 
 Clip-kind colour belongs to timeline media. Video, image, composition, audio, and voiceover use the `--clip-*` rail, head, and body families.
 The 2px rail identifies the kind, the tinted head carries the name and duration, and the body stays flat. Waveforms use the quieter `--wave-*` tones.

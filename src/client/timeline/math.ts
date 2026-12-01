@@ -414,6 +414,36 @@ export interface TrackClips {
 }
 
 /** Each track's clips in start order, as the timeline projection already sorts them. */
+/** Frames on the ruler where agent work waits for review, and the clips it changed there. */
+export interface AgentSpan {
+  from: number;
+  to: number;
+  clips: string[];
+}
+
+/**
+ * Agent work awaiting review as stretches of the ruler: one per run of changed clips that meet or
+ * overlap, on any track. A span never crosses time where no changed clip plays, so it never
+ * claims footage the agent left alone.
+ */
+export function agentSpans(
+  clips: readonly Clip[],
+  changed: ReadonlySet<string>,
+): AgentSpan[] {
+  const spans: AgentSpan[] = [];
+  for (const clip of clips
+    .filter((clip) => changed.has(clip.id))
+    .toSorted((a, b) => a.start - b.start)) {
+    const last = spans.at(-1);
+    if (last && clip.start <= last.to) {
+      last.to = Math.max(last.to, clipEnd(clip));
+      last.clips.push(clip.id);
+    } else
+      spans.push({ from: clip.start, to: clipEnd(clip), clips: [clip.id] });
+  }
+  return spans;
+}
+
 export function clipsByTrack(clips: readonly Clip[]): Map<number, TrackClips> {
   const tracks = new Map<number, { clips: Clip[]; ends: number[] }>();
   for (const clip of clips) {

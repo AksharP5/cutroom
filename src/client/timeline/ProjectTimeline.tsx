@@ -117,6 +117,9 @@ export function ProjectTimeline({
     state.kind === "recording" ? state : null,
   );
   const view = useTimeline((state) => state.view);
+  const reveal = useTimeline((state) => state.reveal);
+  const agentChanges = view?.agentChanges;
+  const changed = useMemo(() => new Set(agentChanges), [agentChanges]);
   const [gainTrack, setGainTrack] = useState<Track | null>(null);
   /** The track whose effects are open, by index, so the dialog shows each edit as it lands. */
   const [fxTrack, setFxTrack] = useState<number | null>(null);
@@ -744,7 +747,12 @@ export function ProjectTimeline({
         source={{ projectId, composition: view.composition }}
         clock={clock}
         pins={pins}
-        agentChanges={new Set(view.agentChanges)}
+        agentChanges={changed}
+        onOpenAgentSpan={({ clips }) => {
+          setSelection({ ids: new Set(clips), anchor: clips[0] ?? null });
+          useWorkspace.setState({ inspector: true });
+        }}
+        reveal={reveal}
         selection={selection}
         onSelect={setSelection}
         tool={tool}

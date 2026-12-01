@@ -233,6 +233,30 @@
   width: calc(var(--d) / var(--span) * 100%);
   background: var(--range-band);
 }
+/* Agent work awaiting review over the frames it covers, in the pin band: a blue bracketed span. */
+.tl-agent-span {
+  position: absolute;
+  top: var(--ruler-pin-top);
+  left: calc(var(--f) / var(--span) * 100%);
+  width: calc(var(--d) / var(--span) * 100%);
+  min-width: var(--size-pin-ruler);
+  height: var(--size-pin-ruler);
+  border: var(--stroke-bracket) solid var(--agent);
+  border-bottom: 0;
+  pointer-events: auto;
+}
+/* A taller target than the 6px band, short of the timecode labels. */
+.tl-agent-span::after {
+  content: "";
+  position: absolute;
+  inset: -2px -2px -1px;
+}
+.tl-agent-span:hover::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--overlay-hover);
+}
 .tl-bracket {
   position: absolute;
   bottom: 0;
@@ -1210,16 +1234,6 @@ input.tl-track-gain {
   border-radius: var(--radius-clip);
   background: var(--text-selection-bg);
   box-shadow: inset 0 0 0 var(--stroke-selection) var(--selection);
-  pointer-events: none;
-}
-
-.tl-agent-change {
-  position: absolute;
-  left: calc(var(--s) / var(--span) * 100%);
-  width: calc(var(--d) / var(--span) * 100% - 1px);
-  height: var(--stroke-rail);
-  top: calc(100% - var(--stroke-rail));
-  background: var(--agent);
   pointer-events: none;
 }
 

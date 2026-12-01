@@ -64,6 +64,7 @@ import {
   clipName,
   clipNameZoom,
   clipNameZooms,
+  agentSpans,
   clipNamed,
   clipRuns,
   clipsByTrack,
@@ -78,7 +79,14 @@ import {
   trackRows,
   zoomToSlider,
 } from "./math";
-import type { ClipRun, FrameRange, Row, RowSizes, TickStep } from "./math";
+import type {
+  AgentSpan,
+  ClipRun,
+  FrameRange,
+  Row,
+  RowSizes,
+  TickStep,
+} from "./math";
 import { createBodies } from "./bodies";
 import type { Bodies } from "./bodies";
 import type { Tool } from "./gesture";
@@ -136,7 +144,12 @@ export interface TimelineProps {
   clock: TimelineClock;
   /** Review notes shown on the ruler's top edge. */
   pins: readonly TimelinePin[];
+  /** Clips with agent edits awaiting review, drawn as spans on the ruler. */
   agentChanges?: ReadonlySet<string>;
+  /** An agent span was clicked: select its clips so Changes lists the work. */
+  onOpenAgentSpan?(span: AgentSpan): void;
+  /** Frames to bring into view, as a new object per request. The playhead stays where it is. */
+  reveal?: FrameRange | null;
   selection: Selection;
   linkedSelection?: boolean;
   onSelect(selection: Selection): void;
@@ -433,11 +446,13 @@ const Ruler = memo(function Ruler({
   end,
   markers,
   pins,
+  spans,
   range,
   labels,
   onSeek,
   onOpenPin,
   onOpenMarker,
+  onOpenSpan,
 }: {
   /** The element holding the timecode labels, which the view writes its scroll offset to. */
   labels: RefObject<HTMLDivElement | null>;
@@ -447,10 +462,12 @@ const Ruler = memo(function Ruler({
   end: number;
   markers: readonly Marker[];
   pins: readonly TimelinePin[];
+  spans: readonly AgentSpan[];
   range: TimelineData["range"];
   onSeek(frame: number): void;
   onOpenPin(id: string): void;
   onOpenMarker?: TimelineProps["onOpenMarker"];
+  onOpenSpan?(span: AgentSpan): void;
 }) {
   const ticks = majorTicks(frames, step.major);
   const minors = step.minor ? step.major / step.minor : 0;
@@ -473,6 +490,18 @@ const Ruler = memo(function Ruler({
               style={{ "--f": from, "--d": (range.out ?? end) - from }}
             />
           )}
+          {spans
+            .filter((span) => span.to > frames.from && span.from < frames.to)
+            .map((span) => (
+              <button
+                key={span.from}
+                className="tl-agent-span"
+                data-agent-span={span.clips.join(" ")}
+                style={{ "--f": span.from, "--d": span.to - span.from }}
+                title={`Agent edits awaiting review on ${span.clips.length} clip${span.clips.length === 1 ? "" : "s"}`}
+                onClick={() => onOpenSpan?.(span)}
+              />
+            ))}
           {ticks.map((frame) => (
             <span
               key={frame}
@@ -858,6 +887,8 @@ export function Timeline({
   clock,
   pins,
   agentChanges,
+  onOpenAgentSpan,
+  reveal,
   selection,
   linkedSelection = true,
   onSelect,
@@ -972,6 +1003,10 @@ export function Timeline({
     [shownTracks, rowSizes],
   );
   const tracks = useMemo(() => clipsByTrack(timeline.clips), [timeline.clips]);
+  const spans = useMemo(
+    () => (agentChanges?.size ? agentSpans(timeline.clips, agentChanges) : []),
+    [timeline.clips, agentChanges],
+  );
   const nameZooms = useMemo(
     () => clipNameZooms(timeline.clips),
     [timeline.clips],
@@ -1266,6 +1301,9 @@ export function Timeline({
       fps: { num: fps.num, den: fps.den },
     });
   }, [frames, fps.num, fps.den]);
+  useLayoutEffect(() => {
+    if (reveal) viewport.current?.reveal(reveal);
+  }, [reveal]);
 
   // Only mounted points on this or the previous frame get a DOM write.
   const markSpeedPlayhead = useCallback((frame: number) => {
@@ -1543,11 +1581,13 @@ export function Timeline({
                 end={frames}
                 markers={timeline.markers}
                 pins={pins}
+                spans={spans}
                 range={timeline.range}
                 labels={tickLabels}
                 onSeek={onSeek}
                 onOpenPin={onOpenPin}
                 onOpenMarker={onOpenMarker}
+                onOpenSpan={onOpenAgentSpan}
               />
             )}
             <i className="tl-playhead-head" ref={playheadHead} data-unscaled />
@@ -1735,20 +1775,6 @@ export function Timeline({
                           }}
                         />
                       )}
-                      {rowClips
-                        .filter(({ clip }) => agentChanges?.has(clip.id))
-                        .map(({ clip, row }) => (
-                          <i
-                            key={clip.id}
-                            className={`tl-agent-change on-${row.track.kind}`}
-                            data-agent-change={clip.id}
-                            title="Agent change awaiting acceptance"
-                            style={{
-                              "--s": clip.start,
-                              "--d": clip.duration,
-                            }}
-                          />
-                        ))}
                       {rowClips
                         .filter(
                           ({ clip }) =>

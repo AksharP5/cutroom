@@ -109,7 +109,7 @@ test("a rendered GSAP tween edit produces one composition row and no clip underl
   await seekFrame(page, 6);
   await expect.poll(titleX).toBeCloseTo(-40, 0);
   await page.screenshot({ path: testInfo.outputPath("after.png") });
-  await expect(page.locator("[data-agent-change]")).toHaveCount(0);
+  await expect(page.locator("[data-agent-span]")).toHaveCount(0);
   const view = TimelineViewSchema.parse(
     await (await request.get(`${base}/timeline?clipEdits=1`)).json(),
   );
@@ -119,7 +119,7 @@ test("a rendered GSAP tween edit produces one composition row and no clip underl
     .getByRole("region", { name: "To review notes", exact: true })
     .getByRole("button", { name: "Accept", exact: true })
     .click();
-  await expect(page.locator("[data-agent-change]")).toHaveCount(0);
+  await expect(page.locator("[data-agent-span]")).toHaveCount(0);
   const accepted = await readSource();
   expect(
     (
@@ -138,7 +138,7 @@ test("a rendered GSAP tween edit produces one composition row and no clip underl
   ).toBe(true);
   await expect(shared.getByRole("listitem")).toHaveCount(1);
   await expect(shared).toHaveText("Edited index.html composition");
-  await expect(page.locator("[data-agent-change]")).toHaveCount(0);
+  await expect(page.locator("[data-agent-span]")).toHaveCount(0);
   await page.screenshot({
     path: testInfo.outputPath("shared-agent-change.png"),
   });
@@ -197,7 +197,7 @@ for (const [name, before, after, expectedX] of [
     await page.getByRole("button", { name: "Review", exact: true }).click();
     const rows = page.getByRole("list", { name: "Composition changes" });
     await expect(rows.getByRole("listitem")).toHaveCount(1);
-    await expect(page.locator("[data-agent-change]")).toHaveCount(0);
+    await expect(page.locator("[data-agent-span]")).toHaveCount(0);
     await info.attach("rendered-state", {
       body: JSON.stringify({
         beforeX: 225,
@@ -300,7 +300,7 @@ test("replacing rendered media reviews its clip and keeps owner replacements unm
   expect((await remove("external")).ok()).toBe(true);
   await upload(blue, true);
   await expect.poll(pixel).toEqual([0, 0, 254]);
-  await expect(page.locator("[data-agent-change]")).toHaveCount(1);
+  await expect(page.locator("[data-agent-span]")).toHaveCount(1);
   const view = TimelineViewSchema.parse(
     await (await request.get(`${base}/timeline?clipEdits=1`)).json(),
   );
@@ -313,7 +313,7 @@ test("replacing rendered media reviews its clip and keeps owner replacements unm
   await page
     .getByRole("button", { name: "Accept all agent changes", exact: true })
     .click();
-  await expect(page.locator("[data-agent-change]")).toHaveCount(0);
+  await expect(page.locator("[data-agent-span]")).toHaveCount(0);
   expect((await remove()).ok()).toBe(true);
   await upload(red);
   await expect.poll(pixel).toEqual([253, 0, 0]);
@@ -322,5 +322,5 @@ test("replacing rendered media reviews its clip and keeps owner replacements unm
       await (await request.get(`${base}/timeline?clipEdits=1`)).json(),
     ).agentChanges,
   ).toEqual([]);
-  await expect(page.locator("[data-agent-change]")).toHaveCount(0);
+  await expect(page.locator("[data-agent-span]")).toHaveCount(0);
 });
