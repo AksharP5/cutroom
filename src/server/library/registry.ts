@@ -9,6 +9,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { dirname, join, posix } from "node:path";
+import { fileURLToPath } from "node:url";
 import { isCompositionVariable } from "@hyperframes/core/variables";
 import hyperframesPackage from "hyperframes/package.json" with { type: "json" };
 import { z } from "zod";
@@ -17,6 +18,7 @@ import { LibraryNameSchema } from "../../shared/library";
 import type { LibraryCategory, LibraryItem } from "../../shared/library";
 import { protectedPath } from "../../shared/sourcePaths";
 import { onlineReferences } from "./scripts";
+import drawnFrames from "./posters/frames.json" with { type: "json" };
 
 /**
  * The HyperFrames release the Library reads: the one Cutroom pins, by the commit its tag names,
@@ -27,6 +29,29 @@ export const LIBRARY_RELEASE = {
   commit: "0c6c7fca45bddc9838ebc6c0f0280e9efea1f18a",
 } as const;
 export const LIBRARY_REF = `v${LIBRARY_RELEASE.version}`;
+
+/**
+ * Frames drawn ahead of time from the pinned release by `scripts/draw-library-posters.ts`, so no
+ * item's code runs to make a poster. `at` is the second where the item's graphic is fully on;
+ * `poster` says a still of that frame is kept in `posters/`, for an item the registry gives none.
+ */
+export const LibraryFramesSchema = z.object({
+  release: z.string(),
+  items: z.record(
+    z.string(),
+    z.object({ at: z.number().nonnegative(), poster: z.boolean().optional() }),
+  ),
+});
+export const LIBRARY_POSTERS = fileURLToPath(
+  new URL("posters", import.meta.url),
+);
+const parsedFrames = LibraryFramesSchema.parse(drawnFrames);
+/** Frames drawn from another release would describe items that may have changed. */
+const frames = new Map(
+  parsedFrames.release === LIBRARY_RELEASE.version
+    ? Object.entries(parsedFrames.items)
+    : [],
+);
 const REGISTRY = (commit: string) =>
   `https://raw.githubusercontent.com/heygen-com/hyperframes/${commit}/registry/`;
 /** The registry repository's license, which an item without one of its own carries. */
@@ -507,14 +532,23 @@ export function createLibrary({
     return pending;
   }
 
-  /** The item's poster, cached on first request; null when it has none. */
+  /**
+   * The item's poster: the registry's, cached on first request, or the one drawn for it ahead of
+   * time; null when it has neither.
+   */
   async function poster(entry: RegistryItem) {
     const href = entry.preview?.poster;
     const extension =
       href &&
       /\.([a-z]+)(?:\?|$)/i.exec(new URL(href).pathname)?.[1]?.toLowerCase();
     const type = extension && POSTER_TYPES[extension];
-    if (!href || !type) return null;
+    if (!href || !type)
+      return frames.get(entry.name)?.poster
+        ? {
+            path: join(LIBRARY_POSTERS, `${entry.name}.webp`),
+            type: "image/webp",
+          }
+        : null;
     const path = join(root, "posters", `${entry.name}.${extension}`);
     if (!(await stat(path).catch(() => null))) {
       const { bytes } = await get(href, POSTER_BYTES);
@@ -533,7 +567,8 @@ export function createLibrary({
     tags: entry.tags,
     duration: entry.duration,
     dimensions: entry.dimensions,
-    hasPoster: !!entry.preview?.poster,
+    hasPoster: !!entry.preview?.poster || !!frames.get(entry.name)?.poster,
+    fullyOn: frames.get(entry.name)?.at,
     variables: entry.variables.map(({ id, type, default: value }) => ({
       id,
       type,
@@ -579,7 +614,6 @@ export function createLibrary({
     describe,
     /** Where an item's cached files live, for preview and copying. */
     itemDir,
-    /** Where an item's preview at one size is built. */
     /** Where an item's preview is built: its files once, and a page for each size. */
     previewDir: (name: string) => join(root, "previews", name),
     /**

@@ -54,6 +54,12 @@ const edits = [
     action: "editInsertOverwriteActionOverwrite",
   },
 ] as const;
+/** A Library item, a lower third or title, usually goes over the picture. */
+const onTop = {
+  mode: "top",
+  label: "Place on top",
+  action: "editInsertOverwriteActionPlaceOnTop",
+} as const;
 
 /**
  * A seek lands just inside its frame, so a file at the timeline's own rate shows that frame and
@@ -664,17 +670,19 @@ export function SourceViewer({ projectId }: { projectId: string }) {
           </span>
         )}
         <span className="edit-grow" />
-        {edits.map(({ mode, label, action }) => (
-          <button
-            key={mode}
-            className="edit-tool"
-            title={hint(action)}
-            onClick={() => placeSource(projectId, mode)}
-          >
-            <span>{label}</span>
-            <kbd>{keymap[action].keys[0]}</kbd>
-          </button>
-        ))}
+        {(file.library ? [...edits, onTop] : edits).map(
+          ({ mode, label, action }) => (
+            <button
+              key={mode}
+              className="edit-tool"
+              title={hint(action)}
+              onClick={() => placeSource(projectId, mode)}
+            >
+              <span>{label}</span>
+              <kbd>{keymap[action].keys[0]}</kbd>
+            </button>
+          ),
+        )}
         <button
           className="edit-tool"
           hidden={!!file.library}

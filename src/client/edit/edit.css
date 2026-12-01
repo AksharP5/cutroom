@@ -751,6 +751,11 @@ input.edit-now {
   width: var(--size-tool-button);
   height: var(--size-tool-button);
 }
+/* The placement buttons keep their labels on one line; the title and description give way. */
+.edit-source-head .edit-tool {
+  flex: none;
+  white-space: nowrap;
+}
 .edit-source-name {
   min-width: 0;
   overflow: hidden;
