@@ -87,7 +87,7 @@ test("ripple delete and Q/W keep a title editable as one attributed clip, with M
     expect(attributed.isError).not.toBe(true);
     await page.goto(`/#project/${project.id}`);
     await expect(page.locator('[data-clip="lower"]')).toBeVisible();
-    await expect(page.locator('[data-agent-change="lower"]')).toBeVisible();
+    await expect(page.locator('[data-agent-span~="lower"]')).toBeVisible();
     const before = await read();
     const seek = async () => {
       await page.getByRole("button", { name: /^Current time/ }).click();
@@ -125,7 +125,7 @@ test("ripple delete and Q/W keep a title editable as one attributed clip, with M
         text: "Grace Hopper, Rear Admiral",
       });
       expect(after.agentChanges).toContain("lower");
-      await expect(page.locator('[data-agent-change="lower"]')).toBeVisible();
+      await expect(page.locator('[data-agent-span~="lower"]')).toBeVisible();
       await page.keyboard.press("Control+z");
       await expect
         .poll(async () => (await read()).timeline)

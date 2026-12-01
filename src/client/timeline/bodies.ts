@@ -9,6 +9,7 @@ import {
   clipBox,
   clipNamed,
   clipRuns,
+  pictureSound,
   clipsInRange,
   joinsClipBodies,
   filmTileOffsets,
@@ -148,6 +149,8 @@ export function createBodies(
   let media = createTimelineMedia(projectId, composition, schedule);
 
   let scene: BodyScene | null = null;
+  /** Sound linked to a picture in the scene, drawn in its picture's colours. */
+  let pictured: ReadonlySet<string> = new Set();
   let view: ViewState | null = null;
   /** The lanes' pixels the canvas covers, and the zoom it was drawn at. */
   let area: { x: FrameRange; y: FrameRange; ppf: number } | null = null;
@@ -263,11 +266,14 @@ export function createBodies(
       }
     }
     media.beginPaint(settled);
+    /** The colour family a clip draws in: linked sound takes its picture's. */
+    const look = (clip: Clip) => (pictured.has(clip.id) ? "video" : clip.kind);
     /** A row's waveform columns by colour, filled once per row. */
     let waves = paths();
 
     /**
-     * A clip's sound between device pixels `x0` and `x1`: centred, or as a strip rising from `y1`.
+     * A clip's sound between device pixels `x0` and `x1`: centred, or rising from `y1` in a strip
+     * under a picture and for a mono source, whose one channel would otherwise draw mirrored.
      * A clip in a run starts at `from`, over the seam its neighbour leaves.
      */
     function wave(
@@ -319,7 +325,9 @@ export function createBodies(
         : [target + 1, target - 1, target + 2].find((other) =>
             loaded(other, false),
           );
-      if (level === undefined) return;
+      const channels = media.channels(src);
+      if (level === undefined || channels === undefined) return;
+      const floor = strip || channels === 1;
       // The wave grows and shrinks with the gain line, down to a floor, and tapers under a fade.
       const fades = clip.fadeIn || clip.fadeOut ? clipFades(clip) : NO_FADES;
       const lane = volumeLane(clip);
@@ -340,7 +348,7 @@ export function createBodies(
         waves[clip.enabled ? "on" : "off"][
           clip.kind === "voiceover"
             ? "voiceover"
-            : clip.kind === "audio"
+            : look(clip) === "audio"
               ? "audio"
               : "video"
         ];
@@ -375,8 +383,7 @@ export function createBodies(
         // A boosted peak stops at the body's edge.
         const top = Math.min(1, high * gain);
         const bottom = Math.max(-1, low * gain);
-        if (strip) {
-          // Too short for a centred wave: loudness rises from the bottom edge.
+        if (floor) {
           const tall = Math.round(Math.max(-bottom, top) * span);
           bars.rect(x, y1 - Math.max(1, tall), 1, Math.max(1, tall));
           continue;
@@ -600,11 +607,11 @@ export function createBodies(
           const h =
             Math.round((placed.top + placed.height) * dpr) - originY - y;
           const radius = Math.min(tokens.radius * dpr, w / 2, h / 2);
-          const path = backs.get(clip.kind) ?? {
+          const path = backs.get(look(clip)) ?? {
             body: new Path2D(),
             rail: new Path2D(),
           };
-          backs.set(clip.kind, path);
+          backs.set(look(clip), path);
           path.body.roundRect(x, y, w, h, radius);
           path.rail.roundRect(x, y, w, tokens.rail * dpr, [
             radius,
@@ -635,7 +642,7 @@ export function createBodies(
         const boxes = parts.map(box);
         dim(!clipVisible(first, scene.mix));
         // The seams between the boxes take the body's colour: one body under a rail of cuts.
-        ctx.fillStyle = tokens.body[first.kind];
+        ctx.fillStyle = tokens.body[look(first)];
         for (const [index, { x0 }] of boxes.entries()) {
           joined.add(parts[index]!);
           if (index)
@@ -819,6 +826,9 @@ export function createBodies(
     /** The clips to draw. An edit made while the view rests asks for the frames it uncovers. */
     scene(next: BodyScene) {
       scene = next;
+      pictured = pictureSound(
+        [...next.tracks.values()].flatMap(({ clips }) => clips),
+      );
       paint();
       if (settled) media.wantFrames(wanted);
     },

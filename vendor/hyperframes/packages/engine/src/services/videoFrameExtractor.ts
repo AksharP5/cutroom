@@ -1,4 +1,5 @@
 // fallow-ignore-file unused-class-member code-duplication complexity
+// Modified by Cutroom to seek video reads from FFmpeg's own start, and key cached frames by the file's.
 /**
  * Video Frame Extractor Service
  *
@@ -52,6 +53,7 @@ import {
   extractMediaMetadata,
   ffmpegSeekSeconds,
   formatFfmpegSeconds,
+  videoSeekSeconds,
   keyframeGapSeconds,
   mediaFileIdentity,
   readMetadataCache,
@@ -1278,7 +1280,7 @@ export async function buildVideoLayerInput(
     inputArgs: [
       "-noaccurate_seek",
       "-ss",
-      formatFfmpegSeconds(ffmpegSeekSeconds(metadata, startTime)),
+      formatFfmpegSeconds(videoSeekSeconds(metadata, startTime)),
       ...urlInputArgs(videoPath),
       "-i",
       videoPath,
@@ -1367,7 +1369,7 @@ async function extractVideoFramesRangeUnredacted(
     args.push("-c:v", decoderForCodec(metadata.videoCodec));
   }
   const decodeArgs = [...args];
-  const ffmpegSeek = (mediaTime: number) => ffmpegSeekSeconds(metadata, mediaTime);
+  const ffmpegSeek = (mediaTime: number) => videoSeekSeconds(metadata, mediaTime);
   if (options.finalFrameOnly) {
     // Output-side seek decodes from the start before selecting the final
     // sample. This is intentionally reserved for the one-frame path: input
@@ -2520,6 +2522,12 @@ export async function extractAllVideoFrames(
       work.sdrToHdrTransfer ? sdrToHdrTransformKey(work.sdrToHdrTransfer) : undefined,
       work.hdrToSdrTransformKey,
       work.finalFrameOnly ? "final-frame" : undefined,
+      // Frames cached before the file's start was clamped at zero keep their key. Only a file
+      // FFmpeg starts elsewhere (FFmpeg 7 on Matroska, before zero) now reads other frames.
+      work.metadata.ffmpegStartSeconds !== undefined &&
+      work.metadata.ffmpegStartSeconds !== (work.metadata.startSeconds ?? 0)
+        ? `start=${work.metadata.startSeconds ?? 0}`
+        : undefined,
     ].filter((part): part is string => part !== undefined);
     const transform = transformParts.length > 0 ? transformParts.join("+") : undefined;
 

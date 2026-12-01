@@ -1,3 +1,4 @@
+// Modified by Cutroom to resolve mounted compositions and their scripts from the project root.
 import { createHash } from "node:crypto";
 import {
   compositionStyle,
@@ -75,6 +76,7 @@ import { ensureHfIds } from "@hyperframes/parsers/hf-ids";
 import { readTextFile } from "@hyperframes/parsers/asset-resolution";
 import { HF_COLOR_GRADING_ATTR } from "../colorGrading";
 import { assignMediaRenderIds } from "./mediaRenderIds";
+import { resolvePreviewCompositionSrc } from "./resolveCompositionSrc";
 
 const DEFAULT_RUNTIME_SCRIPT_URL = "";
 
@@ -1164,9 +1166,17 @@ async function bundleProject(projectDir: string, options?: BundleOptions): Promi
   );
   const sceneSources = new Map<string, string | null>();
   const subCompResult = inlineSubCompositions(document, subCompositionHosts, {
+    resolveSourcePath: (srcPath, parentPath) => {
+      const selected = resolvePreviewCompositionSrc(
+        projectDir,
+        parentPath ?? (mountedShell ? "index.html" : entryFile),
+        srcPath,
+        noteRead,
+      );
+      return selected ? relative(projectDir, selected.file).split(sep).join("/") : null;
+    },
     resolveHtml: (srcPath: string) => {
-      if (!isRelativeUrl(srcPath)) return null;
-      const compPath = resolveEntryPath(srcPath);
+      const compPath = resolveProjectPath(srcPath);
       if (!compPath) return null;
       let source = sceneSources.get(compPath);
       if (source === undefined) {
@@ -1185,14 +1195,14 @@ async function bundleProject(projectDir: string, options?: BundleOptions): Promi
     // re-pointed at its own directory when its content moves to the root
     // document; project-root refs with no such sibling stay as authored.
     assetExists: (path: string) => {
-      const resolved = resolveEntryPath(path);
+      const resolved = resolveProjectPath(path);
       if (resolved) noteRead(resolved);
       return resolved !== null && existsSync(resolved);
     },
     flattenInnerRoot: prepareFlattenedInnerRoot,
     tagScenes: options?.sceneParts === true,
     readProjectScript: (path: string) => {
-      const resolved = isRelativeUrl(path) ? resolveEntryUrl(path) : null;
+      const resolved = isRelativeUrl(path) ? resolveProjectPath(decodedUrlPath(path)) : null;
       return resolved ? safeReadFile(resolved) : null;
     },
     readVariableDefaults: readDeclaredDefaults,
