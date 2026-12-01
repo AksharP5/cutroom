@@ -559,8 +559,8 @@ export function createMediaService(
       if (kind === "frame" || kind === "thumbnail") {
         if (!info.video)
           throw new HttpError(422, "The media has no video stream.");
-        const { fps, duration, start = 0, proxyOffset = 0 } = info.video;
-        const videoStart = Math.max(0, start - proxyOffset);
+        const { fps, duration, start = 0, ffmpegOffset = 0 } = info.video;
+        const videoStart = Math.max(0, start - ffmpegOffset);
         if (kind === "thumbnail") {
           time = videoStart + Math.min(0.1, Math.max(0, duration - 1 / fps));
         } else {
@@ -577,10 +577,17 @@ export function createMediaService(
       if (!plan.artifact) return plan;
       pieces = PiecesSchema.parse(await Bun.file(plan.artifact).json());
     }
+    // Editing proxies count from FFmpeg's start, never below zero. Those made before counted
+    // from a start FFmpeg 7 put on Matroska's priming, before zero: only those are made again.
+    const clockMoved =
+      (kind === "proxy" || kind === "pieces") &&
+      info?.video?.proxyOffset !== info?.video?.ffmpegOffset;
     const key = mediaCacheKey(
       kind,
       identity,
-      ramp ? JSON.stringify(ramp.run) : (frame ?? ""),
+      ramp
+        ? JSON.stringify(ramp.run)
+        : (frame ?? (clockMoved ? "clamped-start" : "")),
     );
     await mkdir(await projectPath(project, ".cutroom", true), {
       recursive: true,
