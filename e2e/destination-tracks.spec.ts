@@ -446,7 +446,7 @@ test("placed media goes to the destination tracks chosen in the headers by click
   await page.getByRole("button", { name: "Lock V2", exact: true }).click();
   await seek("400");
   await place("still.png", "Overwrite at playhead");
-  await expect(page.getByRole("alert")).toContainText("V2 is locked.");
+  await expect(page.getByRole("status")).toContainText("V2 is locked.");
   await expect.poll(async () => (await clips()).length).toBe(placed.length);
 });
 

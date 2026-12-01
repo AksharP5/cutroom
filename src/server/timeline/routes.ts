@@ -80,6 +80,7 @@ import {
   joinEditLabels,
   ridesAlong,
   rippleCutSuffix,
+  agentLabelSuffix,
 } from "../../shared/timeline/labels";
 import {
   canonicalAssetPath,
@@ -656,7 +657,7 @@ export function createTimelineRoutes(
         },
       );
     const agentLabel =
-      agent && batch.label ? `; Agent label: "${batch.label}"` : "";
+      agent && batch.label ? agentLabelSuffix(batch.label) : "";
     const label = agent
       ? joinEditLabels(labels, "Edited timeline") + agentLabel
       : (batch.label ?? joinEditLabels(labels, "Edited timeline"));

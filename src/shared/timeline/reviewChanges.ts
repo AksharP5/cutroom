@@ -1,4 +1,4 @@
-import { EDIT_LABEL_LIMIT, joinEditLabels } from "./labels";
+import { EDIT_LABEL_LIMIT, agentLabelOf, joinEditLabels } from "./labels";
 import { z } from "zod";
 import { ClipEditSchema } from "./schema";
 import type { TimelineView } from "./schema";
@@ -35,8 +35,10 @@ export function ledgerChanges(edits: ClipEdits, clipIds?: ReadonlySet<string>) {
     // Saved command text can contain the same punctuation as the old summary format.
     const tail =
       factual && raw.startsWith(factual) ? raw.slice(factual.length) : raw;
-    const annotation = tail.match(/; Agent label: "([\s\S]*)"$/);
-    const summary = annotation ? raw.slice(0, -annotation[0].length) : raw;
+    const agent = agentLabelOf(tail);
+    const summary = agent
+      ? raw.slice(0, raw.length - tail.length + agent.summary.length)
+      : raw;
     // Older rows only have the bounded history label, which may end mid-batch.
     const labels = saved ?? summary.split("; ");
     const more =
@@ -52,9 +54,9 @@ export function ledgerChanges(edits: ClipEdits, clipIds?: ReadonlySet<string>) {
       label: labels[0] ?? raw,
       more,
       /** The agent's own words for the batch, which title its row. */
-      agentLabel: annotation?.[1] ?? null,
+      agentLabel: agent?.words ?? null,
       details: saved
-        ? [...saved, annotation && `Agent label: "${annotation[1]}"`]
+        ? [...saved, agent && `Agent label: "${agent.words}"`]
             .filter(Boolean)
             .join("\n")
         : raw,
