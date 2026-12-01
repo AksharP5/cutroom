@@ -438,7 +438,10 @@ async function writePackage(
   const fileList = new Intl.ListFormat("en", { type: "conjunction" });
   const layerNotes = [...layerFiles.values()].map(
     ({ track, flatten, files }) => {
-      const where = `Layers/${fileList.format(files)}`;
+      const where =
+        files.length === 1
+          ? `Layers/${files[0]}`
+          : `Layers: ${fileList.format(files)}`;
       if (!flatten)
         return `${trackName(track)}'s titles, scenes and other clips Resolve can't open are rendered with transparency in ${where}, one clip each.`;
       return files.length === 1

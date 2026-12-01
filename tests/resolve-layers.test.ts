@@ -263,7 +263,7 @@ test.skipIf(!Bun.which("ffmpeg"))(
         summary.match(/V2's titles, scenes and other clips/g),
       ).toHaveLength(1);
       expect(summary).toContain(
-        "V2's titles, scenes and other clips Resolve can't open are rendered with transparency in Layers/V2.mov and V2-2.mov, one clip each.",
+        "V2's titles, scenes and other clips Resolve can't open are rendered with transparency in Layers: V2.mov and V2-2.mov, one clip each.",
       );
       expect(summary).not.toContain("not carried: Resolve can't open it");
 
