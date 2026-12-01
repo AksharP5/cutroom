@@ -1,3 +1,4 @@
+// Modified by Cutroom to bake the preview's 3D texture and resolve each tonal wheel's direction once.
 import {
   calculateHfColorGradingSecondaryMask,
   hasHfColorGradingHueCurveValues,
@@ -128,7 +129,16 @@ function wheelDirection(hue: number): Rgb {
   return centred.map((value) => value / scale) as Rgb;
 }
 
-function applyTonalWheels(color: Rgb, wheels: ResolvedHfColorGrading["wheels"]): Rgb {
+type Wheel = ResolvedHfColorGrading["wheels"]["shadows"];
+type TonalWheel = Wheel & { direction: Rgb };
+type TonalWheels = [shadows: TonalWheel, midtones: TonalWheel, highlights: TonalWheel];
+
+const tonalWheel = (wheel: Wheel): TonalWheel => ({
+  ...wheel,
+  direction: wheelDirection(wheel.hue / 360),
+});
+
+function applyTonalWheels(color: Rgb, wheels: TonalWheels): Rgb {
   const y = luma(color);
   const shadows = 1 - smoothstep(0, 0.6, y);
   const highlights = smoothstep(0.4, 1, y);
@@ -136,11 +146,12 @@ function applyTonalWheels(color: Rgb, wheels: ResolvedHfColorGrading["wheels"]):
   const total = Math.max(shadows + midtones + highlights, 0.0001);
   const c: Rgb = [...color];
   for (const [wheel, weight] of [
-    [wheels.shadows, shadows / total],
-    [wheels.midtones, midtones / total],
-    [wheels.highlights, highlights / total],
+    [wheels[0], shadows / total],
+    [wheels[1], midtones / total],
+    [wheels[2], highlights / total],
   ] as const) {
-    const direction = wheelDirection(wheel.hue / 360);
+    if (wheel.amount === 0 && wheel.level === 0) continue;
+    const { direction } = wheel;
     for (let channel = 0; channel < 3; channel += 1) {
       c[channel] =
         (c[channel] ?? 0) +
@@ -320,6 +331,7 @@ function applyLut(color: Rgb, lut: LutTable): Rgb {
 
 interface CompiledGrade {
   grading: ResolvedHfColorGrading;
+  wheels: TonalWheels;
   curves: CurveTables | null;
   hueCurves: HueCurveTables | null;
   secondaries: SecondaryTable[];
@@ -372,6 +384,11 @@ function compileGrade(
   const { curves, hueCurves, secondaries } = grading;
   return {
     grading,
+    wheels: [
+      tonalWheel(grading.wheels.shadows),
+      tonalWheel(grading.wheels.midtones),
+      tonalWheel(grading.wheels.highlights),
+    ],
     curves: hasHfColorGradingRgbCurveValues(curves)
       ? {
           red: quantisedCurve(compileHfColorCurve(curves.red)),
@@ -396,7 +413,7 @@ function compileGrade(
 
 function gradeColor(input: Rgb, grade: CompiledGrade): Rgb {
   let c = applyPrimaryGrade(input, grade.grading.adjust);
-  c = applyTonalWheels(c, grade.grading.wheels);
+  c = applyTonalWheels(c, grade.wheels);
   if (grade.curves) c = applyRgbCurves(c, grade.curves);
   if (grade.hueCurves) c = applyHueCurves(c, grade.hueCurves);
   for (const secondary of grade.secondaries) c = applySecondary(c, secondary);
@@ -432,4 +449,30 @@ export function bakeHfColorGradingCube(
     }
   }
   return `${lines.join("\n")}\n`;
+}
+
+/** Bakes the preview's filterable RGBA8 3D texture, in the same order as a cube. */
+export function bakeHfColorGradingTexture(
+  grading: HfColorGrading | ResolvedHfColorGrading,
+  size: number,
+  lut?: CubeLut3D | null,
+): Uint8Array<ArrayBuffer> {
+  const resolved = normalizeHfColorGrading(grading);
+  const grade = resolved ? compileGrade(resolved, lut) : null;
+  const data = new Uint8Array(size ** 3 * 4);
+  const step = size - 1;
+  let index = 0;
+  for (let b = 0; b < size; b += 1) {
+    for (let g = 0; g < size; g += 1) {
+      for (let r = 0; r < size; r += 1) {
+        const input: Rgb = [r / step, g / step, b / step];
+        const output = grade ? gradeColor(input, grade) : input;
+        data[index++] = Math.round(output[0] * 255);
+        data[index++] = Math.round(output[1] * 255);
+        data[index++] = Math.round(output[2] * 255);
+        data[index++] = 255;
+      }
+    }
+  }
+  return data;
 }
