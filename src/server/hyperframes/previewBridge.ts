@@ -232,6 +232,8 @@ function installPreviewBridge(
   /** Every placed video of this document, to select its resting picture as export does. */
   initialPictures: PictureTable | null,
   frameTimeoutMessage: string,
+  /** Whether this document was served for a frame capture rather than the viewer. */
+  capturePage: boolean,
 ) {
   const adjustment = createAdjustmentCapture?.();
   const adjustmentState = adjustment && { adjustment: true };
@@ -1676,10 +1678,6 @@ function installPreviewBridge(
   /** Videos a live update added, hidden until their first frame is held or they play. */
   const pendingVideos = new Set<HTMLVideoElement>();
   const FRAME_TIMEOUT = 8_000;
-  const capturePage =
-    document.querySelector(
-      'meta[name="hyperframes-studio-preview"][content="capture"]',
-    ) !== null;
   /** How long a paused picture waits for a source's picture index before holding without it. */
   const PICTURES_WAIT_MS = 400;
   /** How long a moving playhead must rest before the sources decode its exact frame. */
@@ -2628,6 +2626,14 @@ function installPreviewBridge(
           }
           for (;;) {
             if (!current()) return;
+            // Capture skips the runtime's frame waits, and the runtime shows its previous
+            // picture in place of each video it is still seeking until that seek lands.
+            if (capturePage && runtimeHold()) {
+              await new Promise<void>((resolve) =>
+                requestAnimationFrame(() => resolve()),
+              );
+              continue;
+            }
             const showing = visibleVideos();
             const originals = capturePage
               ? showing.filter(captureFromSource)
@@ -3472,6 +3478,15 @@ function installPreviewBridge(
     for (const video of holds.keys()) {
       if (!captureFromSource(video)) removeHold(video);
     }
+    // A visible video with no decoded picture and no held one would screenshot as empty.
+    const blank = visibleVideos(true).find(
+      (video) =>
+        !holds.has(video) && (video.readyState < 2 || !video.videoWidth),
+    );
+    if (blank)
+      throw new Error(
+        `The capture has no picture for ${(scrubPath(blank) ?? blank.currentSrc) || "a video without a source"} at ${time.toFixed(3)} s.`,
+      );
   };
   const atSourceTail = (video: HTMLVideoElement) =>
     !video.error &&
@@ -5080,6 +5095,7 @@ export function previewDocument(
   mixSignature?: string,
   rampPending = false,
   rampWindows: [src: string, seconds: number][] = [],
+  capture = false,
 ) {
   if (!html.includes("data-hf-cutroom-clip-id="))
     html = withPreviewClipIdentities(html);
@@ -5265,6 +5281,7 @@ export function previewDocument(
     rampWindows,
     pictures,
     PREVIEW_FRAME_TIMEOUT,
+    capture,
   ]).replaceAll("<", "\\u003c");
   const createAdjustment = hasAdjustment
     ? `() => (${adjustmentCapture.toString()})(${spanIndex.toString()})`
