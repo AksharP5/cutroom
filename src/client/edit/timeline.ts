@@ -35,7 +35,8 @@ import {
   onEditWarning,
   tabOrigin,
 } from "../api";
-import { clipName, trackRows } from "../timeline/math";
+import { agentSpans, clipName, trackRows } from "../timeline/math";
+import type { FrameRange } from "../timeline/math";
 import { emptySelection } from "../timeline/selection";
 import type { Selection } from "../timeline/selection";
 import { reportEditorError, showToast, useWorkspace } from "../workspace";
@@ -320,6 +321,8 @@ export const useTimeline = create(() => ({
   linkedSelection: true,
   /** What the Trim tool's comma and period do, switched with S as in Resolve. Session state. */
   trimKeys: "slip" as "slip" | "slide",
+  /** Frames the timeline should bring into view, a new object per request. */
+  reveal: null as FrameRange | null,
 }));
 
 /** An edit as the user made it: commands built once, from the view they saw. */
@@ -575,19 +578,47 @@ async function noticeOutside(
     () => {
       const id = outsideTarget;
       const author = outsideTargetAuthor;
+      const changed = new Set(outsideClips.keys());
+      // The first span of agent work waiting for review that this notice's clips are in.
+      const span = () => {
+        const view = useTimeline.getState().view;
+        return view
+          ? agentSpans(view.timeline.clips, new Set(view.agentChanges)).find(
+              ({ clips }) => clips.some((clip) => changed.has(clip)),
+            )
+          : undefined;
+      };
       dismissOutside = showToast(
         outsideMessage(outsideClips, outsideActors),
-        id
-          ? {
-              label: `Undo ${author ?? "agent"}'s edit`,
-              run: () => {
-                dismissOutside();
-                void stepHistory(projectId, "undo", id).catch(
-                  (error: unknown) => reportEditorError("timeline", error),
-                );
-              },
-            }
-          : null,
+        [
+          ...(span()
+            ? [
+                {
+                  label: "Show",
+                  run: () => {
+                    const shown = span();
+                    if (shown)
+                      useTimeline.setState({
+                        reveal: { from: shown.from, to: shown.to },
+                      });
+                  },
+                },
+              ]
+            : []),
+          ...(id
+            ? [
+                {
+                  label: `Undo ${author ?? "agent"}'s edit`,
+                  run: () => {
+                    dismissOutside();
+                    void stepHistory(projectId, "undo", id).catch(
+                      (error: unknown) => reportEditorError("timeline", error),
+                    );
+                  },
+                },
+              ]
+            : []),
+        ],
         { tone: "info", transient: true, priority: "background" },
       );
       clearOutsideNotice();
@@ -659,6 +690,7 @@ export function openTimeline(
     failedRead: null,
     history: emptyHistory,
     selection: emptySelection,
+    reveal: null,
   });
   signal?.addEventListener(
     "abort",

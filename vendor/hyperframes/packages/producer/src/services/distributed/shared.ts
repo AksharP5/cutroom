@@ -1,3 +1,4 @@
+// Modified by Cutroom to carry a video's start into distributed plans.
 /**
  * Helpers shared between the distributed activity scripts (`plan.ts`,
  * `renderChunk.ts`, `assemble.ts`). Kept module-local so the public surface
@@ -247,6 +248,16 @@ function readVideoMetadata(
       record.mediaTimeOffsetSeconds === undefined
         ? 0
         : readFiniteNumber(record.mediaTimeOffsetSeconds, `${field}.mediaTimeOffsetSeconds`),
+    // Plans written before these existed seek as they did then: from FFmpeg's own start.
+    ...(record.startSeconds === undefined || record.ffmpegStartSeconds === undefined
+      ? {}
+      : {
+          startSeconds: readFiniteNumber(record.startSeconds, `${field}.startSeconds`),
+          ffmpegStartSeconds: readFiniteNumber(
+            record.ffmpegStartSeconds,
+            `${field}.ffmpegStartSeconds`,
+          ),
+        }),
     width: readPositiveInteger(record.width, `${field}.width`),
     height: readPositiveInteger(record.height, `${field}.height`),
     fps: readFiniteNumber(record.fps, `${field}.fps`),

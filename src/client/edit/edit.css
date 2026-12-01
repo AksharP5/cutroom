@@ -451,14 +451,6 @@
 button.edit-note-pin {
   cursor: default;
 }
-.edit-timeline:focus-visible::after {
-  inset: 0;
-  height: auto;
-  background: none;
-  outline: var(--focus-ring-width) solid var(--focus-ring-color);
-  outline-offset: calc(-1 * var(--focus-ring-width));
-}
-
 .edit-note-popover {
   position: absolute;
   z-index: var(--z-popover);
@@ -475,14 +467,6 @@ button.edit-note-pin {
     transform var(--duration-panel-in) var(--ease-out);
 }
 @starting-style {
-  .edit-timeline:focus-visible::after {
-    inset: 0;
-    height: auto;
-    background: none;
-    outline: var(--focus-ring-width) solid var(--focus-ring-color);
-    outline-offset: calc(-1 * var(--focus-ring-width));
-  }
-
   .edit-note-popover {
     opacity: 0;
     transform: scale(var(--modal-scale));
@@ -930,8 +914,8 @@ input.edit-now {
   color: var(--text-tertiary);
 }
 /*
-  A panel key gives a whole panel the keyboard. Paint its focus mark over its scroller.
-  The timeline uses a ring because clips share the panel's focus.
+  A panel key gives a whole panel the keyboard. Paint its focus mark over its scroller: a top
+  edge, never a frame, which would read as the panel being selected.
 */
 :is(.edit-viewer, .edit-timeline, .clip-inspector):focus-visible {
   position: relative;
@@ -945,14 +929,6 @@ input.edit-now {
   height: var(--focus-ring-width);
   background: var(--focus-ring-color);
   pointer-events: none;
-}
-
-.edit-timeline:focus-visible::after {
-  inset: 0;
-  height: auto;
-  background: none;
-  outline: var(--focus-ring-width) solid var(--focus-ring-color);
-  outline-offset: calc(-1 * var(--focus-ring-width));
 }
 
 .edit-note-popover {

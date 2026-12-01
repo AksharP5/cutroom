@@ -18,6 +18,8 @@ Cutroom modified the vendored runtime's Web Audio transport and audio FX so its 
 Cutroom modified the vendored runtime's scene loader so fetched scenes use the compiler's template selection and variable default order.
 Cutroom modified the vendored compiler so the bundler and producer resolve mounted compositions from the project root, refuse circular mounts, and give hosts introduced by inlining their own runtime ids. Cutroom also modified the colour grading bake to export the preview's 3D texture.
 
+Cutroom modified the vendored engine's media probe and video frame extractor, and the producer's distributed plan reader, to time video reads from a file's earliest audio or video timestamp, never below zero, and to count each seek from FFmpeg's own start for the file, so every FFmpeg version reads the same pictures from Matroska and MPEG-TS.
+
 Cutroom does not ship the `@hyperframes/studio` editor. Capture and rendering adapters build on the public Studio server and CLI implementations.
 
 Cutroom does not include code or assets extracted from the proprietary HyperFrames desktop application. HyperFrames and HeyGen names describe dependency provenance, not affiliation or endorsement.
