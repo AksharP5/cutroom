@@ -10,8 +10,6 @@ import { previewPolicy } from "../hyperframes/isolation";
 import { previewRuntimeScript } from "../hyperframes/previewRuntime";
 import { compositionScope, parseComposition } from "../timeline/composition";
 import { itemProjectFiles } from "./add";
-import { createPosterRenderer } from "./posters";
-import type { PosterRenderer } from "./posters";
 import type { Library, RegistryItem } from "./registry";
 
 const SizeSchema = z.object({
@@ -59,10 +57,7 @@ html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background:
  * random, per-session prefix. That prefix serves the HyperFrames runtime and each built preview's
  * files, read-only, and nothing else.
  */
-export function createLibraryPreviews(
-  library: Library,
-  posters: Pick<PosterRenderer, "render"> = createPosterRenderer(),
-) {
+export function createLibraryPreviews(library: Library) {
   const key = crypto.randomUUID();
   // Under /api/isolated/, the one prefix that answers requests from opaque frames.
   const base = `/isolated/${key}/`;
@@ -160,57 +155,6 @@ export function createLibraryPreviews(
     if (disabled) throw new HttpError(422, `${item.title}: ${disabled}`);
     const folder = await build(item, size);
     return c.redirect(`/api${base}${folder}/`);
-  });
-
-  /** Drawn posters: an item that cannot draw is not tried again while the server runs. */
-  const drawing = new Map<string, Promise<string>>();
-  const posterHeaders = (type: string) => ({
-    "content-type": type,
-    "cache-control": "private, max-age=31536000, immutable",
-  });
-
-  /**
-   * An item's poster: the registry's when it has one, otherwise a still Cutroom draws once from
-   * the middle of its preview and keeps beside the registry's. Nothing from a project is used.
-   */
-  api.get("/cutroom/library/posters/:name", async (c) => {
-    const item = await library.item(c.req.param("name"));
-    const poster = await library.poster(item);
-    if (poster)
-      return new Response(Bun.file(poster.path), {
-        headers: posterHeaders(poster.type),
-      });
-    const path = library.drawnPoster(item.name);
-    let drawn = drawing.get(item.name);
-    if (!drawn) {
-      drawn = (async () => {
-        if (await Bun.file(path).exists()) return path;
-        const { disabled } = library.describe(item, false);
-        if (disabled) throw new HttpError(404, disabled);
-        const size = item.dimensions ?? { width: 1920, height: 1080 };
-        const folder = await build(item, size);
-        const seconds = item.duration ?? COMPONENT_SECONDS;
-        await posters.render(
-          `${new URL(c.req.url).origin}/api${base}${folder}/`,
-          size,
-          seconds / 2,
-          path,
-        );
-        return path;
-      })();
-      drawing.set(item.name, drawn);
-      // A download that failed is tried again once the registry answers.
-      drawn.catch((error: unknown) => {
-        if (!(error instanceof HttpError))
-          console.warn(`Library poster for ${item.name}:`, error);
-        else if (error.status === 502) drawing.delete(item.name);
-      });
-    }
-    const file = await drawn.catch(() => null);
-    if (!file) return c.notFound();
-    return new Response(Bun.file(file), {
-      headers: posterHeaders("image/jpeg"),
-    });
   });
 
   api.get(`${base}*`, async (c) => {

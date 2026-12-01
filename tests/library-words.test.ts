@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { bindSceneWords } from "../src/server/library/textFields";
 import { sourceVariables } from "../src/server/timeline/composition";
+import { VariableIdSchema } from "../src/shared/variables";
 
 // The shape of the registry's lower thirds: words written into the scene, no variables.
 const lowerThird = (script = "") => `<!doctype html>
@@ -49,4 +50,10 @@ test("words a script writes, and scenes with their own text variables, are left 
     `data-duration="4.8" data-composition-variables='[{"id":"who","type":"string","label":"Who","default":"A"}]'>`,
   );
   expect(bindSceneWords(own, "compositions/lt-clean-bar.html")).toBe(own);
+});
+
+test("ids that are an object's own built-in names are refused, since values are keyed by id", () => {
+  for (const id of ["__proto__", "constructor", "toString"])
+    expect(VariableIdSchema.safeParse(id).success).toBe(false);
+  expect(VariableIdSchema.safeParse("lt-name").success).toBe(true);
 });

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import {
   LibraryAddedSchema,
   LibraryCatalogSchema,
@@ -12,11 +12,22 @@ import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import { claudeToolPermissions } from "../src/server/agents/tool-permissions";
 import { componentHost } from "../src/server/library/add";
 import { createLibraryPreviews } from "../src/server/library/preview";
-import { LIBRARY_RELEASE, createLibrary } from "../src/server/library/registry";
+import {
+  LIBRARY_POSTERS,
+  LIBRARY_RELEASE,
+  LibraryFramesSchema,
+  createLibrary,
+} from "../src/server/library/registry";
 import { createLibraryRoutes } from "../src/server/library/routes";
 import { createTimelineRoutes } from "../src/server/timeline/routes";
 import { projectFixture } from "./project-fixture";
-import { COMMIT, REF, fragmentHtml, registryFetch } from "./library-fixture";
+import {
+  COMMIT,
+  REF,
+  fragmentHtml,
+  plainHtml,
+  registryFetch,
+} from "./library-fixture";
 
 const index = `<!doctype html><html><head></head><body><main data-composition-id="main" data-width="1280" data-height="720" data-duration="12" data-fps="30"></main></body></html>`;
 
@@ -33,18 +44,6 @@ async function libraryFixture() {
   fixture.app.route(
     "/api/cutroom",
     createLibraryRoutes(fixture.store, fixture.review, library, timeline),
-  );
-  // Posters are drawn by a stand-in, which records what it was asked for and writes a still.
-  const drawn: { url: string; seconds: number }[] = [];
-  fixture.app.route(
-    "/api",
-    createLibraryPreviews(library, {
-      async render(url, _size, seconds, path) {
-        drawn.push({ url, seconds });
-        await mkdir(dirname(path), { recursive: true });
-        await writeFile(path, "JPEG bytes");
-      },
-    }),
   );
   const project = await fixture.store.create({ name: "Library" });
   await writeFile(join(project.path, "index.html"), index);
@@ -63,7 +62,7 @@ async function libraryFixture() {
   const read = (path: string) => readFile(join(project.path, path), "utf8");
   const timelineView = async () =>
     TimelineViewSchema.parse(await ok(`/projects/${project.id}/timeline`));
-  return { fixture, registry, project, call, ok, read, timelineView, drawn };
+  return { fixture, registry, project, call, ok, read, timelineView };
 }
 
 test("the list keeps valid blocks and components, says which can't be added, and is read once", async () => {
@@ -73,6 +72,7 @@ test("the list keeps valid blocks and components, says which can't be added, and
     // Items that would write outside the project, at its root, under node_modules, or fetch code
     // from outside the pinned registry fail validation and are left out, as are examples.
     expect(catalog.items.map((item) => item.name)).toEqual([
+      "lt-plain",
       "lt-clean-bar",
       "blur-in",
       "grain",
@@ -128,7 +128,7 @@ test("the list keeps valid blocks and components, says which can't be added, and
     const again = LibraryCatalogSchema.parse(
       await (await restarted.request("/library")).json(),
     );
-    expect(again.items).toHaveLength(10);
+    expect(again.items).toHaveLength(11);
     expect(again.offline).toBe(false);
     expect(registry.state.requests.length).toBe(requests);
   } finally {
@@ -315,6 +315,44 @@ test("a second use shares unchanged files; an edited scene stays and the new cop
       "compositions/lt-clean-bar.html",
       "compositions/lt-clean-bar-2.html",
     ]);
+  } finally {
+    await fixture.close();
+  }
+});
+
+test("an untouched copy from before words became variables takes them in place, undoably", async () => {
+  const { fixture, project, ok, read, timelineView } = await libraryFixture();
+  try {
+    await mkdir(join(project.path, "compositions"), { recursive: true });
+    await writeFile(
+      join(project.path, "compositions/lt-plain.html"),
+      plainHtml,
+    );
+    const added = LibraryAddedSchema.parse(
+      await ok(`/projects/${project.id}/library`, "POST", {
+        name: "lt-plain",
+        track: 0,
+        at: 0,
+        variables: { "lt-name": "Sam Rivera" },
+      }),
+    );
+    // Nothing of the owner's was in it, so no name-2.html: the same file now has the field.
+    expect(added).toMatchObject({
+      composition: "compositions/lt-plain.html",
+      textVariables: ["lt-name"],
+    });
+    const scene = await read("compositions/lt-plain.html");
+    expect(scene).toContain(
+      `<div id="lt-name" data-var-text="lt-name">Maya Chen</div>`,
+    );
+    // An id that reads as noise as a label stays plain words.
+    expect(scene).toContain(`<div id="lt-sw-fill">on screen</div>`);
+    expect(
+      (await timelineView()).timeline.clips.map((clip) => clip.src),
+    ).toEqual(["compositions/lt-plain.html"]);
+
+    await ok(`/projects/${project.id}/history/undo`, "POST");
+    expect(await read("compositions/lt-plain.html")).toBe(plainHtml);
   } finally {
     await fixture.close();
   }
@@ -510,33 +548,6 @@ test("item files and posters refuse redirects and bodies past their caps", async
     expect(existsSync(join(project.path, "compositions"))).toBe(false);
     const poster = await call("/library/posters/redirected");
     expect(poster.status).toBe(502);
-  } finally {
-    await fixture.close();
-  }
-});
-
-test("an item without a poster gets one drawn once from its middle, and one that can't play gets none", async () => {
-  const { fixture, drawn } = await libraryFixture();
-  try {
-    const poster = (name: string) =>
-      fixture.request(`/library/posters/${name}`, "GET");
-    for (let read = 0; read < 2; read++) {
-      const response = await poster("eased");
-      expect(response.status).toBe(200);
-      expect(response.headers.get("content-type")).toBe("image/jpeg");
-      expect(await response.text()).toBe("JPEG bytes");
-    }
-    // Drawn once, at half its length, from its own sandboxed preview.
-    expect(drawn).toEqual([
-      {
-        url: expect.stringMatching(
-          /^http:\/\/localhost\/api\/isolated\/[0-9a-f-]{36}\/eased\/1920x1080\/$/,
-        ),
-        seconds: 1.5,
-      },
-    ]);
-    expect((await poster("globe")).status).toBe(404);
-    expect(drawn).toHaveLength(1);
   } finally {
     await fixture.close();
   }
@@ -900,4 +911,21 @@ test("startup removes the caches of other HyperFrames releases", async () => {
   } finally {
     await fixture.close();
   }
+});
+
+test("the drawn posters are the pinned release's, and every poster the list offers ships", async () => {
+  // A new pin needs `bun scripts/draw-library-posters.ts`; until then the old frames are ignored.
+  const drawn = LibraryFramesSchema.parse(
+    await Bun.file(join(LIBRARY_POSTERS, "frames.json")).json(),
+  );
+  expect(drawn.release).toBe(LIBRARY_RELEASE.version);
+  const shipped = (await readdir(LIBRARY_POSTERS))
+    .filter((file) => file.endsWith(".webp"))
+    .sort();
+  expect(shipped).toEqual(
+    Object.entries(drawn.items)
+      .filter(([, item]) => item.poster)
+      .map(([name]) => `${name}.webp`)
+      .sort(),
+  );
 });

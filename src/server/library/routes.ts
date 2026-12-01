@@ -65,6 +65,19 @@ export function createLibraryRoutes(
     return c.json(await catalog());
   });
 
+  api.get("/library/posters/:name", async (c) => {
+    const poster = await library.poster(
+      await library.item(c.req.param("name")),
+    );
+    if (!poster) return c.notFound();
+    return new Response(Bun.file(poster.path), {
+      headers: {
+        "content-type": poster.type,
+        "cache-control": "private, max-age=31536000, immutable",
+      },
+    });
+  });
+
   /** The items this project took files from, for the panel's "In this project". */
   api.get("/projects/:id/library/used", async (c) => {
     const document = await store.document(await store.get(c.req.param("id")));

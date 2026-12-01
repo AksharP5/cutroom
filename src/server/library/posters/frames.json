@@ -1,0 +1,1085 @@
+{
+  "release": "0.9.26",
+  "items": {
+    "agent-cursor": {
+      "at": 1.5,
+      "poster": true
+    },
+    "ai-answer-rank": {
+      "at": 4.5,
+      "poster": true
+    },
+    "ai-chat-reveal": {
+      "at": 9.67
+    },
+    "animated-bar-chart": {
+      "at": 1.5
+    },
+    "apple-money-count": {
+      "at": 2.5
+    },
+    "arc-motion-path": {
+      "at": 1.5
+    },
+    "ascii-trail-reveal": {
+      "at": 1,
+      "poster": true
+    },
+    "aurora-drift": {
+      "at": 1.5,
+      "poster": true
+    },
+    "avatar-cloud": {
+      "at": 1.5,
+      "poster": true
+    },
+    "avatar-group-hover": {
+      "at": 1.5
+    },
+    "badge-pop": {
+      "at": 1.25
+    },
+    "bar-chart-race": {
+      "at": 6,
+      "poster": true
+    },
+    "beat-accent": {
+      "at": 1.5,
+      "poster": true
+    },
+    "beat-pulse-background": {
+      "at": 1.25,
+      "poster": true
+    },
+    "beat-timeline": {
+      "at": 1.5,
+      "poster": true
+    },
+    "before-after-wipe": {
+      "at": 1.5,
+      "poster": true
+    },
+    "blue-sweater-intro-video": {
+      "at": 6
+    },
+    "blur-in": {
+      "at": 1.5
+    },
+    "browser-device-stage": {
+      "at": 1.38,
+      "poster": true
+    },
+    "camcorder-hud": {
+      "at": 2
+    },
+    "camera-dolly-zoom": {
+      "at": 2.5,
+      "poster": true
+    },
+    "camera-rig-depth-stack": {
+      "at": 1.5
+    },
+    "camera-scan-gate": {
+      "at": 1.75,
+      "poster": true
+    },
+    "camera-shake": {
+      "at": 1.5,
+      "poster": true
+    },
+    "caption-camera-follow": {
+      "at": 1.63,
+      "poster": true
+    },
+    "card-resize": {
+      "at": 1.5
+    },
+    "caret-swap": {
+      "at": 1,
+      "poster": true
+    },
+    "carousel-circle-1": {
+      "at": 3.5,
+      "poster": true
+    },
+    "carousel-circle-2": {
+      "at": 3.75,
+      "poster": true
+    },
+    "carousel-circle-3": {
+      "at": 3,
+      "poster": true
+    },
+    "carousel-circle-4": {
+      "at": 2.75,
+      "poster": true
+    },
+    "carousel-circle-5": {
+      "at": 2.75,
+      "poster": true
+    },
+    "carousel-orbit-1": {
+      "at": 3.25,
+      "poster": true
+    },
+    "carousel-orbit-2": {
+      "at": 3.25,
+      "poster": true
+    },
+    "carousel-orbit-3": {
+      "at": 3.5,
+      "poster": true
+    },
+    "carousel-orbit-4": {
+      "at": 3,
+      "poster": true
+    },
+    "carousel-orbit-5": {
+      "at": 3.25,
+      "poster": true
+    },
+    "carousel-path-1": {
+      "at": 3.5,
+      "poster": true
+    },
+    "carousel-path-2": {
+      "at": 3.5,
+      "poster": true
+    },
+    "carousel-path-3": {
+      "at": 2.75,
+      "poster": true
+    },
+    "carousel-path-4": {
+      "at": 2.5,
+      "poster": true
+    },
+    "carousel-path-5": {
+      "at": 3.25,
+      "poster": true
+    },
+    "carousel-vision-1": {
+      "at": 2.5,
+      "poster": true
+    },
+    "carousel-vision-2": {
+      "at": 2.5,
+      "poster": true
+    },
+    "carousel-vision-3": {
+      "at": 3.25,
+      "poster": true
+    },
+    "carousel-vision-4": {
+      "at": 2.75,
+      "poster": true
+    },
+    "carousel-vision-5": {
+      "at": 3,
+      "poster": true
+    },
+    "char-slam-explode": {
+      "at": 1.5,
+      "poster": true
+    },
+    "chart-story": {
+      "at": 1.88,
+      "poster": true
+    },
+    "chat-message": {
+      "at": 1.5,
+      "poster": true
+    },
+    "chat-thread": {
+      "at": 1.5,
+      "poster": true
+    },
+    "chatgpt-exchange": {
+      "at": 9.93
+    },
+    "chromatic-aberration-wipe": {
+      "at": 1.5
+    },
+    "cinemagraph": {
+      "at": 5,
+      "poster": true
+    },
+    "claude-exchange": {
+      "at": 11.59
+    },
+    "code-diff": {
+      "at": 3.25
+    },
+    "code-highlight": {
+      "at": 2.5
+    },
+    "code-morph": {
+      "at": 2.63
+    },
+    "code-scroll": {
+      "at": 2.75
+    },
+    "code-slice-hero": {
+      "at": 4
+    },
+    "code-snippet-apple-terminal-pro": {
+      "at": 6
+    },
+    "code-snippet-dark-2026": {
+      "at": 5.96,
+      "poster": true
+    },
+    "code-snippet-dark-modern": {
+      "at": 5.5,
+      "poster": true
+    },
+    "code-terminal-run": {
+      "at": 2,
+      "poster": true
+    },
+    "code-typing": {
+      "at": 3.13
+    },
+    "comparison-split": {
+      "at": 1.5,
+      "poster": true
+    },
+    "confetti": {
+      "at": 1.5
+    },
+    "conic-progress-ring": {
+      "at": 1.63,
+      "poster": true
+    },
+    "constellation-hub": {
+      "at": 1.88,
+      "poster": true
+    },
+    "cosmic-orb": {
+      "at": 6.25,
+      "poster": true
+    },
+    "count-up": {
+      "at": 1.88,
+      "poster": true
+    },
+    "cta-close": {
+      "at": 1.5,
+      "poster": true
+    },
+    "cta-lockup": {
+      "at": 1.63,
+      "poster": true
+    },
+    "cursor-context-menu": {
+      "at": 1.5,
+      "poster": true
+    },
+    "cursor-drag-drop": {
+      "at": 1.5,
+      "poster": true
+    },
+    "cursor-glyph-trail": {
+      "at": 1.5,
+      "poster": true
+    },
+    "cursor-marquee-select": {
+      "at": 1.5,
+      "poster": true
+    },
+    "cursor-text-select": {
+      "at": 1.5,
+      "poster": true
+    },
+    "cursor-zoom-follow": {
+      "at": 1.5,
+      "poster": true
+    },
+    "curtain-reveal": {
+      "at": 1.5,
+      "poster": true
+    },
+    "dart-cursor": {
+      "at": 1.5,
+      "poster": true
+    },
+    "decline-chart": {
+      "at": 1,
+      "poster": true
+    },
+    "device-frame-stage": {
+      "at": 1,
+      "poster": true
+    },
+    "directional-wipe": {
+      "at": 1.5
+    },
+    "drift-hold": {
+      "at": 1.5,
+      "poster": true
+    },
+    "echo-trail": {
+      "at": 1.13,
+      "poster": true
+    },
+    "editorial-flash-overlay": {
+      "at": 2.5
+    },
+    "facet-morph": {
+      "at": 1,
+      "poster": true
+    },
+    "focus-rack": {
+      "at": 1.5,
+      "poster": true
+    },
+    "focus-swap": {
+      "at": 1.13,
+      "poster": true
+    },
+    "freeze-frame-dressing": {
+      "at": 2
+    },
+    "gesture-tap": {
+      "at": 1.5,
+      "poster": true
+    },
+    "gloss-sweep": {
+      "at": 1.5,
+      "poster": true
+    },
+    "gooey-split": {
+      "at": 2.55,
+      "poster": true
+    },
+    "grade-split-reveal": {
+      "at": 1.13,
+      "poster": true
+    },
+    "grain-field": {
+      "at": 1.5,
+      "poster": true
+    },
+    "grid-card-assemble": {
+      "at": 1.88,
+      "poster": true
+    },
+    "halftone-dissolve": {
+      "at": 2,
+      "poster": true
+    },
+    "halftone-field": {
+      "at": 5.83,
+      "poster": true
+    },
+    "headline-slam": {
+      "at": 1.5,
+      "poster": true
+    },
+    "heygen-avatar-promo-card": {
+      "at": 3.75
+    },
+    "hw-arrow": {
+      "at": 1.5,
+      "poster": true
+    },
+    "hw-boil": {
+      "at": 1.63,
+      "poster": true
+    },
+    "hw-box-label": {
+      "at": 1.5,
+      "poster": true
+    },
+    "hw-callout-circle": {
+      "at": 1.5,
+      "poster": true
+    },
+    "hw-frame": {
+      "at": 4,
+      "poster": true
+    },
+    "hw-path-text": {
+      "at": 3.25,
+      "poster": true
+    },
+    "hw-pipeline": {
+      "at": 4.08,
+      "poster": true
+    },
+    "hw-scribble-transition": {
+      "at": 1.19,
+      "poster": true
+    },
+    "hw-text-cloud": {
+      "at": 3,
+      "poster": true
+    },
+    "hw-title": {
+      "at": 3.75,
+      "poster": true
+    },
+    "hw-underline": {
+      "at": 1.88,
+      "poster": true
+    },
+    "hw-write-title": {
+      "at": 3.75,
+      "poster": true
+    },
+    "icon-morph-beat": {
+      "at": 1,
+      "poster": true
+    },
+    "icon-swap": {
+      "at": 1.5
+    },
+    "ink-bleed-reveal": {
+      "at": 1.63,
+      "poster": true
+    },
+    "input-feedback": {
+      "at": 1.63
+    },
+    "iris-reveal": {
+      "at": 1.5,
+      "poster": true
+    },
+    "keyframe-scrub-stack": {
+      "at": 1.5
+    },
+    "kinetic-type-swap": {
+      "at": 2,
+      "poster": true
+    },
+    "light-sweep-pass": {
+      "at": 1.75,
+      "poster": true
+    },
+    "line-swap": {
+      "at": 1.88,
+      "poster": true
+    },
+    "locked-nucleus-orbit": {
+      "at": 1.5,
+      "poster": true
+    },
+    "logo-brand-close": {
+      "at": 1.88,
+      "poster": true
+    },
+    "logo-sting": {
+      "at": 1.5,
+      "poster": true
+    },
+    "logo-wall": {
+      "at": 1.63,
+      "poster": true
+    },
+    "lower-third-bild": {
+      "at": 4,
+      "poster": true
+    },
+    "lt-accent-underline": {
+      "at": 2.4,
+      "poster": true
+    },
+    "lt-bold-block": {
+      "at": 2.4,
+      "poster": true
+    },
+    "lt-clean-bar": {
+      "at": 2.4,
+      "poster": true
+    },
+    "lt-color-block": {
+      "at": 2.4,
+      "poster": true
+    },
+    "lt-dark-card": {
+      "at": 2.4,
+      "poster": true
+    },
+    "lt-kicker-name": {
+      "at": 2.4,
+      "poster": true
+    },
+    "lt-mask-reveal": {
+      "at": 2.4,
+      "poster": true
+    },
+    "lt-neon-border": {
+      "at": 2.4,
+      "poster": true
+    },
+    "lt-side-rule": {
+      "at": 2.4,
+      "poster": true
+    },
+    "lt-soft-pill": {
+      "at": 2.4,
+      "poster": true
+    },
+    "lt-stack-bars": {
+      "at": 2.4,
+      "poster": true
+    },
+    "magnetic-cursor": {
+      "at": 1.5,
+      "poster": true
+    },
+    "marker-checklist-card": {
+      "at": 1.5,
+      "poster": true
+    },
+    "marker-highlight": {
+      "at": 1.5,
+      "poster": true
+    },
+    "match-cut": {
+      "at": 1.75,
+      "poster": true
+    },
+    "matrix-decode": {
+      "at": 1.5
+    },
+    "menu-morph": {
+      "at": 1.63
+    },
+    "mesh-gradient-bg": {
+      "at": 1.5
+    },
+    "message-thread-reveal": {
+      "at": 12.88
+    },
+    "micro-transitions": {
+      "at": 1.5
+    },
+    "mk-background": {
+      "at": 5,
+      "poster": true
+    },
+    "mk-callout-highlight": {
+      "at": 2.67,
+      "poster": true
+    },
+    "mk-clone-wall-transition": {
+      "at": 0.9,
+      "poster": true
+    },
+    "mk-line-graph": {
+      "at": 3.5,
+      "poster": true
+    },
+    "mk-placeholder-grid": {
+      "at": 4,
+      "poster": true
+    },
+    "mk-progress-stat": {
+      "at": 3.5,
+      "poster": true
+    },
+    "mk-specs-list": {
+      "at": 4,
+      "poster": true
+    },
+    "mk-usage-arc": {
+      "at": 1.63,
+      "poster": true
+    },
+    "modal-morph": {
+      "at": 2,
+      "poster": true
+    },
+    "morph-swap": {
+      "at": 1.38,
+      "poster": true
+    },
+    "multi-device-splay": {
+      "at": 1.5,
+      "poster": true
+    },
+    "multiplayer-cursors": {
+      "at": 1.75,
+      "poster": true
+    },
+    "native-notification-pop": {
+      "at": 1.5,
+      "poster": true
+    },
+    "news-ticker": {
+      "at": 4.08,
+      "poster": true
+    },
+    "north-korea-locked-down": {
+      "at": 3.5
+    },
+    "notes-reveal": {
+      "at": 12.43
+    },
+    "notes-typing": {
+      "at": 1.5,
+      "poster": true
+    },
+    "notification-cascade": {
+      "at": 6.42
+    },
+    "notification-pileup": {
+      "at": 1.75,
+      "poster": true
+    },
+    "notification-stack": {
+      "at": 1.75,
+      "poster": true
+    },
+    "number-pop-in": {
+      "at": 1.5
+    },
+    "nyc-paris-flight": {
+      "at": 3
+    },
+    "offset-path-traveler": {
+      "at": 1.5,
+      "poster": true
+    },
+    "onboarding-stepper-flow": {
+      "at": 1.5
+    },
+    "ordered-dither-pass": {
+      "at": 1.13,
+      "poster": true
+    },
+    "organic-light-leak-overlay": {
+      "at": 2
+    },
+    "oscilloscope-trace": {
+      "at": 3
+    },
+    "outline-draw": {
+      "at": 1.5,
+      "poster": true
+    },
+    "oversized-cursor": {
+      "at": 1.5,
+      "poster": true
+    },
+    "overwhelm-surround": {
+      "at": 1.88,
+      "poster": true
+    },
+    "page-slide": {
+      "at": 1.63
+    },
+    "pan-stations": {
+      "at": 1.25,
+      "poster": true
+    },
+    "panel-reveal": {
+      "at": 1.5
+    },
+    "paper-collage-reveal": {
+      "at": 1,
+      "poster": true
+    },
+    "parallax-device-dive": {
+      "at": 1.5,
+      "poster": true
+    },
+    "particle-image-reveal": {
+      "at": 1.88,
+      "poster": true
+    },
+    "particle-text-dissolve": {
+      "at": 1.75,
+      "poster": true
+    },
+    "pendulum-swing": {
+      "at": 1.5
+    },
+    "per-word-rise": {
+      "at": 1.5,
+      "poster": true
+    },
+    "perspective-marquee": {
+      "at": 1.38
+    },
+    "physical-exit": {
+      "at": 1.5,
+      "poster": true
+    },
+    "press-ripple": {
+      "at": 1.25,
+      "poster": true
+    },
+    "pull-back-reveal": {
+      "at": 1,
+      "poster": true
+    },
+    "pull-to-refresh": {
+      "at": 1.5,
+      "poster": true
+    },
+    "push-in": {
+      "at": 1.75,
+      "poster": true
+    },
+    "rack-focus": {
+      "at": 2,
+      "poster": true
+    },
+    "radial-surround": {
+      "at": 1.88,
+      "poster": true
+    },
+    "rgb-glitch-text": {
+      "at": 1.5
+    },
+    "rubber-band-bumper": {
+      "at": 1.25,
+      "poster": true
+    },
+    "scan-band": {
+      "at": 1.5,
+      "poster": true
+    },
+    "scramble-reveal": {
+      "at": 1.5,
+      "poster": true
+    },
+    "screen-flow-carousel": {
+      "at": 1.5,
+      "poster": true
+    },
+    "scroll-camera-story": {
+      "at": 1.75,
+      "poster": true
+    },
+    "scroll-feed": {
+      "at": 1.5,
+      "poster": true
+    },
+    "segmentation-flood": {
+      "at": 1,
+      "poster": true
+    },
+    "settings-toggle-flow": {
+      "at": 1.5
+    },
+    "share-sheet-carousel": {
+      "at": 3.62
+    },
+    "shared-axis-y": {
+      "at": 1.5
+    },
+    "shared-axis-z": {
+      "at": 1.5
+    },
+    "sheet-spring-up": {
+      "at": 1.5,
+      "poster": true
+    },
+    "shutter-slam": {
+      "at": 1.63
+    },
+    "signup-flow": {
+      "at": 1.5
+    },
+    "skeleton-reveal": {
+      "at": 1.5
+    },
+    "slack-notification-ad": {
+      "at": 6
+    },
+    "slit-scan-reveal": {
+      "at": 1,
+      "poster": true
+    },
+    "snow": {
+      "at": 3.5
+    },
+    "social-proof-card": {
+      "at": 1.5,
+      "poster": true
+    },
+    "soft-blob-touch": {
+      "at": 1.38,
+      "poster": true
+    },
+    "split-flap-board": {
+      "at": 1.75,
+      "poster": true
+    },
+    "split-tilt-cards": {
+      "at": 1.5,
+      "poster": true
+    },
+    "spotlight-card": {
+      "at": 1.5
+    },
+    "spring-pop": {
+      "at": 1.38,
+      "poster": true
+    },
+    "spring-stack-shuffle": {
+      "at": 1.25,
+      "poster": true
+    },
+    "stagger-cascade": {
+      "at": 1.5,
+      "poster": true
+    },
+    "stagger-lattice": {
+      "at": 1.5
+    },
+    "starfield": {
+      "at": 2
+    },
+    "state-chip-rail": {
+      "at": 1.5,
+      "poster": true
+    },
+    "sticky-mock-swap": {
+      "at": 1.38,
+      "poster": true
+    },
+    "stitched-text-draw": {
+      "at": 1.88,
+      "poster": true
+    },
+    "stop-motion-cadence": {
+      "at": 1.75,
+      "poster": true
+    },
+    "store-badge-lockup": {
+      "at": 1.5,
+      "poster": true
+    },
+    "strikethrough-replace": {
+      "at": 1.5
+    },
+    "success-check": {
+      "at": 1.5
+    },
+    "svg-line-draw-loader": {
+      "at": 1.5
+    },
+    "svg-mask-reveal": {
+      "at": 1.5,
+      "poster": true
+    },
+    "svg-stroke-trace": {
+      "at": 1.75,
+      "poster": true
+    },
+    "swipe-rail": {
+      "at": 1.5,
+      "poster": true
+    },
+    "tabs-slide-indicator": {
+      "at": 1.5
+    },
+    "telemetry-hud": {
+      "at": 1.5,
+      "poster": true
+    },
+    "terminal-simulator": {
+      "at": 1.5
+    },
+    "testimonial-card": {
+      "at": 1.5,
+      "poster": true
+    },
+    "testimonial-proof-card": {
+      "at": 1.63,
+      "poster": true
+    },
+    "text-match-cut": {
+      "at": 1,
+      "poster": true
+    },
+    "text-shimmer": {
+      "at": 1.5,
+      "poster": true
+    },
+    "text-stagger": {
+      "at": 1.63
+    },
+    "thread-message-stack": {
+      "at": 4,
+      "poster": true
+    },
+    "ticker-takeover": {
+      "at": 1.5,
+      "poster": true
+    },
+    "tilt-card": {
+      "at": 1.13
+    },
+    "titlecard-calm": {
+      "at": 1.5,
+      "poster": true
+    },
+    "titlecard-lockup": {
+      "at": 1.75,
+      "poster": true
+    },
+    "toggle-flip": {
+      "at": 1.5,
+      "poster": true
+    },
+    "top-down-letters": {
+      "at": 1.5
+    },
+    "torn-paper-rip": {
+      "at": 1.5,
+      "poster": true
+    },
+    "tracing-beam": {
+      "at": 2,
+      "poster": true
+    },
+    "transitions-3d": {
+      "at": 6.88
+    },
+    "transitions-blur": {
+      "at": 7.5
+    },
+    "transitions-cover": {
+      "at": 10.5
+    },
+    "transitions-destruction": {
+      "at": 7
+    },
+    "transitions-dissolve": {
+      "at": 12
+    },
+    "transitions-distortion": {
+      "at": 7.88
+    },
+    "transitions-grid": {
+      "at": 7.33
+    },
+    "transitions-light": {
+      "at": 10.5
+    },
+    "transitions-mechanical": {
+      "at": 7.5
+    },
+    "transitions-other": {
+      "at": 7.5
+    },
+    "transitions-push": {
+      "at": 12
+    },
+    "transitions-radial": {
+      "at": 10
+    },
+    "transitions-scale": {
+      "at": 7.5
+    },
+    "trust-strip": {
+      "at": 1.5,
+      "poster": true
+    },
+    "type-match-cut": {
+      "at": 1.5,
+      "poster": true
+    },
+    "typed-prompt": {
+      "at": 1.5,
+      "poster": true
+    },
+    "typing-indicator": {
+      "at": 1.5,
+      "poster": true
+    },
+    "ui-focus-zoom": {
+      "at": 2,
+      "poster": true
+    },
+    "vector-editor-rig": {
+      "at": 1.5,
+      "poster": true
+    },
+    "velocity-throw-snap": {
+      "at": 1.63,
+      "poster": true
+    },
+    "vfx-anamorphic-flare": {
+      "at": 5,
+      "poster": true
+    },
+    "vfx-magnetic": {
+      "at": 8.75
+    },
+    "vox-annotate": {
+      "at": 1.75,
+      "poster": true
+    },
+    "vpn-youtube-spot": {
+      "at": 3.5
+    },
+    "week-in-merges": {
+      "at": 8,
+      "poster": true
+    },
+    "weight-wave": {
+      "at": 3,
+      "poster": true
+    },
+    "whip-pan-cut": {
+      "at": 1,
+      "poster": true
+    },
+    "whiteboard-ink": {
+      "at": 1.5,
+      "poster": true
+    },
+    "wordmark-tiles": {
+      "at": 1.5,
+      "poster": true
+    },
+    "x-follow-card": {
+      "at": 1.5
+    },
+    "yt-camera-move": {
+      "at": 1.5,
+      "poster": true
+    },
+    "yt-circle-pointer": {
+      "at": 1.5,
+      "poster": true
+    },
+    "yt-comment-card": {
+      "at": 4.33,
+      "poster": true
+    },
+    "yt-feather-highlight": {
+      "at": 1.5,
+      "poster": true
+    },
+    "yt-lcd-background": {
+      "at": 5,
+      "poster": true
+    },
+    "yt-logo-intro": {
+      "at": 3,
+      "poster": true
+    },
+    "yt-prism-title": {
+      "at": 3.25,
+      "poster": true
+    },
+    "yt-screen-warp": {
+      "at": 1.5,
+      "poster": true
+    },
+    "yt-vertical-fill": {
+      "at": 4,
+      "poster": true
+    },
+    "zoom-through-transition": {
+      "at": 1.5
+    }
+  }
+}

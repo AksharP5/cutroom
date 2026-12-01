@@ -82,18 +82,20 @@ export function libraryFrames(item: LibraryItem) {
 /**
  * Copies the item into the project and places it, as the server's one undo step, in the queue
  * with the timeline's own edits. The new files join the editor's file list before the timeline is
- * read again, so the clip never shows as offline.
+ * read again, so the clip never shows as offline. Null when it was not placed.
  */
 export async function addFromLibrary(
   item: LibraryItem,
   placement: Pick<LibraryAdd, "track" | "at" | "mode" | "duration" | "start">,
 ) {
   const { projectId, view } = useTimeline.getState();
-  if (!projectId || !view) return false;
+  if (!projectId || !view) return null;
   const title = libraryTitle(item.title);
   setAdding(item.name, true);
+  // A first download takes seconds, in which the owner may type elsewhere or start playback.
+  const focused = document.activeElement;
   try {
-    const { clipId } = await editCompositionSource(
+    const { clipId, textVariables } = await editCompositionSource(
       projectId,
       view.composition,
       async () => {
@@ -112,13 +114,9 @@ export async function addFromLibrary(
         return added;
       },
     );
-    // What a placed item says is the next thing to change: it opens on its fields, the first ready
-    // for typing, as a new title does.
     useTimeline.setState({
       selection: { ids: new Set([clipId]), anchor: clipId },
     });
-    useWorkspace.setState({ inspector: true });
-    useTextEdit.setState({ clipId });
     useLibrary.setState(({ used }) => ({
       used: {
         projectId,
@@ -128,7 +126,27 @@ export async function addFromLibrary(
         ]),
       },
     }));
-    return true;
+    const undisturbed =
+      document.activeElement === focused ||
+      (!focused?.isConnected && document.activeElement === document.body);
+    const opened =
+      textVariables.length > 0 &&
+      undisturbed &&
+      useTransport.getState().state.kind === "stopped";
+    if (!opened) return { opened };
+    // What a placed graphic says is the next thing to change: it opens on its first field, ready
+    // for typing, with the playhead where the graphic is fully on so the viewer shows the words.
+    useWorkspace.setState({ inspector: true });
+    useTextEdit.setState({ clipId });
+    const { fps } = useTimeline.getState().view?.timeline ?? view.timeline;
+    const start = placement.start ?? 0;
+    const frames = placement.duration ?? libraryFrames(item) - start;
+    const on =
+      item.fullyOn === undefined
+        ? Math.floor(frames / 2)
+        : toFrames(item.fullyOn, fps) - start;
+    transport.follow(placement.at + Math.max(0, Math.min(frames - 1, on)))();
+    return { opened };
   } catch (error) {
     const raw = error instanceof Error ? error.message : String(error);
     const dismiss = showToast(
@@ -143,7 +161,7 @@ export async function addFromLibrary(
           }
         : null,
     );
-    return false;
+    return null;
   } finally {
     setAdding(item.name, false);
   }
@@ -152,7 +170,8 @@ export async function addFromLibrary(
 /**
  * Places the item at the playhead: on top, over the picture on the first free track above the
  * video destination, as F12 places footage, or inserted or overwritten on the destination itself,
- * as F9 and F10 do. The playhead then moves to its end, so the next placement follows it.
+ * as F9 and F10 do. The playhead then moves to its end, so the next placement follows it, unless
+ * the item opened on its words, which leaves the playhead on them, or playback is running.
  */
 export async function placeLibraryAtPlayhead(
   item: LibraryItem,
@@ -178,14 +197,18 @@ export async function placeLibraryAtPlayhead(
   const { frame, duration } = useTransport.getState();
   // The playhead stops on the last frame, so from there the clip goes after it, at the end.
   const at = duration > 0 && frame === duration - 1 ? duration : frame;
+  const placed = await addFromLibrary(item, {
+    track: video.index,
+    at,
+    mode,
+    ...(frames !== libraryFrames(item) && { duration: frames }),
+    ...(start > 0 && { start }),
+  });
+  // Playback started while it downloaded is the owner's: the clip is only selected.
   if (
-    await addFromLibrary(item, {
-      track: video.index,
-      at,
-      mode,
-      ...(frames !== libraryFrames(item) && { duration: frames }),
-      ...(start > 0 && { start }),
-    })
+    placed &&
+    !placed.opened &&
+    useTransport.getState().state.kind === "stopped"
   )
     transport.follow(at + frames)();
 }

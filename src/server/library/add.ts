@@ -135,7 +135,12 @@ export async function itemProjectFiles(
   const snippet = text.decode(await bytesOf(scene.target));
   const fragment =
     item.type === "hyperframes:component" && !isComposition(snippet);
-  const files: { path: string; bytes: Uint8Array | string }[] = [];
+  const files: {
+    path: string;
+    bytes: Uint8Array | string;
+    /** The scene as Cutroom copied it before its words became variables. */
+    unbound?: string;
+  }[] = [];
   const vendored = new Set<string>();
   const local = (html: string, path: string) => {
     const result = withProjectScripts(html, path);
@@ -147,15 +152,14 @@ export async function itemProjectFiles(
     if (fragment && target === scene.target) continue;
     const bytes = await bytesOf(target);
     const html = /\.html?$/i.test(target) && local(text.decode(bytes), target);
-    files.push({
-      path: target,
-      bytes:
-        html === false
-          ? bytes
-          : target === scene.target
-            ? bindSceneWords(html, target)
-            : html,
-    });
+    if (html !== false && target === scene.target) {
+      const bound = bindSceneWords(html, target);
+      files.push({
+        path: target,
+        bytes: bound,
+        ...(bound !== html && { unbound: html }),
+      });
+    } else files.push({ path: target, bytes: html === false ? bytes : html });
   }
   const host = posix.join("compositions", `${item.name}.html`);
   if (fragment) {
@@ -300,15 +304,13 @@ export async function addLibraryItem({
   );
   // Values are checked against the scene as it lands, its words' variables included.
   const sceneBytes = files.find(({ path }) => path === scene)!.bytes;
-  const variables = checkVariableValues(
-    input.variables ?? {},
-    sourceVariables(
-      typeof sceneBytes === "string"
-        ? sceneBytes
-        : new TextDecoder().decode(sceneBytes),
-      compositionScope(scene),
-    ).declarations,
-  );
+  const declarations = sourceVariables(
+    typeof sceneBytes === "string"
+      ? sceneBytes
+      : new TextDecoder().decode(sceneBytes),
+    compositionScope(scene),
+  ).declarations;
+  const variables = checkVariableValues(input.variables ?? {}, declarations);
 
   return reviews.editComposition(
     project,
@@ -330,6 +332,7 @@ export async function addLibraryItem({
             path: string,
             bytes: Uint8Array | string,
             rename: boolean,
+            unbound?: string,
           ): Promise<string> => {
             const hash = sha256(bytes);
             for (let copy = 1; copy < 100; copy++) {
@@ -351,6 +354,27 @@ export async function addLibraryItem({
                 },
               );
               if (existing && sha256(existing) === hash) return target;
+              // A copy an earlier Cutroom made, untouched since, takes the words' variables in
+              // place: their defaults are the words it shows, so its other uses look the same.
+              if (
+                existing &&
+                unbound !== undefined &&
+                typeof bytes === "string" &&
+                sha256(existing) === sha256(unbound)
+              ) {
+                const source = await readSource(project, target);
+                store.writeFiles(project, [
+                  {
+                    sourceFile: target,
+                    absPath: absolute,
+                    before: source.content,
+                    after: bytes,
+                    expectedVersion: source.version,
+                  },
+                ]);
+                added.push(target);
+                return target;
+              }
               if (existing && !rename) {
                 kept.push(target);
                 return target;
@@ -378,6 +402,7 @@ export async function addLibraryItem({
               file.path,
               file.bytes,
               file.path === scene,
+              file.unbound,
             );
             if (file.path === scene) scenePath = placed;
           }
@@ -492,6 +517,9 @@ export async function addLibraryItem({
             added,
             kept,
             versions,
+            textVariables: declarations
+              .filter(({ type }) => type === "string")
+              .map(({ id }) => id),
           };
         },
         who,
