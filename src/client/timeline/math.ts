@@ -179,6 +179,10 @@ export interface Row {
   top: number;
   height: number;
 }
+/** A track's name on its head, or its kind and number until it has one. */
+export const trackName = ({ track, id }: Row) =>
+  track.name ?? `${track.kind === "video" ? "Video" : "Audio"} ${id.slice(1)}`;
+
 export interface RowSizes {
   video: number;
   audio: number;
@@ -431,6 +435,36 @@ export interface TrackClips {
   clips: readonly Clip[];
   /** `ends[i]` is the latest end among `clips[0..i]`, so overlapping clips are still found. */
   ends: readonly number[];
+}
+
+/** Frames on the ruler where agent work waits for review, and the clips it changed there. */
+export interface AgentSpan {
+  from: number;
+  to: number;
+  clips: string[];
+}
+
+/**
+ * Agent work awaiting review as stretches of the ruler: one per run of changed clips that meet or
+ * overlap, on any track. A span never crosses time where no changed clip plays, so it never
+ * claims footage the agent left alone.
+ */
+export function agentSpans(
+  clips: readonly Clip[],
+  changed: ReadonlySet<string>,
+): AgentSpan[] {
+  const spans: AgentSpan[] = [];
+  for (const clip of clips
+    .filter((clip) => changed.has(clip.id))
+    .toSorted((a, b) => a.start - b.start)) {
+    const last = spans.at(-1);
+    if (last && clip.start <= last.to) {
+      last.to = Math.max(last.to, clipEnd(clip));
+      last.clips.push(clip.id);
+    } else
+      spans.push({ from: clip.start, to: clipEnd(clip), clips: [clip.id] });
+  }
+  return spans;
 }
 
 /** Sound clips linked to a video clip, which draw in their picture's colours as one object. */

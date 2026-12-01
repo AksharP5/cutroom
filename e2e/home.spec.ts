@@ -14,7 +14,7 @@ const tile = (page: Page, name: string) =>
     has: page.locator(".home-name").getByText(name, { exact: true }),
   });
 
-test("home is the first-run hero until a project exists, then the projects", async ({
+test("home is the logo and two buttons until a project exists, then the projects", async ({
   page,
   request,
 }) => {
@@ -24,7 +24,7 @@ test("home is the first-run hero until a project exists, then the projects", asy
   );
   await page.goto("/");
   await expect(
-    page.getByRole("heading", { name: "Make the next cut." }),
+    page.getByRole("heading", { name: "Cutroom", exact: true }),
   ).toBeVisible();
   await expect(page.locator(".home-project")).toHaveCount(0);
 
@@ -34,7 +34,7 @@ test("home is the first-run hero until a project exists, then the projects", asy
   await expect(page.getByRole("heading", { name: "Projects" })).toBeVisible();
   await expect(tile(page, project.name)).toBeVisible();
   await expect(
-    page.getByRole("heading", { name: "Make the next cut." }),
+    page.getByRole("heading", { name: "Cutroom", exact: true }),
   ).toHaveCount(0);
   // Creating and opening a folder stay one click away.
   await expect(

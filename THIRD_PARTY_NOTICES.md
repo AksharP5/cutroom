@@ -16,6 +16,7 @@ Cutroom modified the vendored runtime's duration inference and media discovery t
 Cutroom modified the vendored runtime's colour grading to skip parked media, regrade one clip per draft, redraw a playing video once per frame, and read a captured video's opacity from the video.
 Cutroom modified the vendored runtime's Web Audio transport and audio FX so its mixer moves faders live, meters clips entering a bus, auditions media versions after their effects, and refreshes a static fader's gain.
 Cutroom modified the vendored runtime's scene loader so fetched scenes use the compiler's template selection and variable default order.
+Cutroom modified the vendored engine's media probe and video frame extractor, and the producer's distributed plan reader, to time video reads from a file's earliest audio or video timestamp, never below zero, and to count each seek from FFmpeg's own start for the file, so every FFmpeg version reads the same pictures from Matroska and MPEG-TS.
 
 Cutroom does not ship the `@hyperframes/studio` editor. Capture and rendering adapters build on the public Studio server and CLI implementations.
 

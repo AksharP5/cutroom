@@ -94,11 +94,21 @@ test("one key moves the keyboard from the timeline to Media and back, where it t
 
   await page.keyboard.press("Control+4");
   await expect(timeline).toBeFocused();
+  // A 2 px mark along its top edge, as the other panels have; a frame would read as selected.
   const paintedFocus = await timeline.evaluate((panel) => {
-    const ring = getComputedStyle(panel, "::after");
-    return [ring.outlineStyle, ring.outlineWidth, ring.outlineOffset];
+    const mark = getComputedStyle(panel, "::after");
+    return {
+      height: mark.height,
+      outline: mark.outlineStyle,
+      bottom:
+        panel.getBoundingClientRect().height -
+        parseFloat(mark.top) -
+        parseFloat(mark.height),
+    };
   });
-  expect(paintedFocus).toEqual(["solid", "2px", "-2px"]);
+  expect(paintedFocus.height).toBe("2px");
+  expect(paintedFocus.outline).toBe("none");
+  expect(paintedFocus.bottom).toBeGreaterThan(100);
   // The timeline has the keys again: Down is the next edit.
   await page.keyboard.press("ArrowDown");
   await expect(clock).toHaveText("00:00:02:00");

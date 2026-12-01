@@ -338,12 +338,10 @@ export function useLaneGestures(options: LaneGestureOptions) {
       }
     if (shown !== base || next.size || placed.current.size || preview.current)
       for (const element of root.querySelectorAll<HTMLElement>(
-        "[data-clip], [data-clip-label], [data-clip-outline], [data-agent-change], [data-clip-mix]",
+        "[data-clip], [data-clip-label], [data-clip-outline], [data-clip-mix]",
       )) {
-        const { clip, clipLabel, clipOutline, agentChange, clipMix } =
-          element.dataset;
-        const id =
-          clip ?? clipLabel ?? clipOutline ?? agentChange ?? clipMix ?? "";
+        const { clip, clipLabel, clipOutline, clipMix } = element.dataset;
+        const id = clip ?? clipLabel ?? clipOutline ?? clipMix ?? "";
         element.hidden = !surviving.has(id);
         const at = next.get(id);
         const move = at ? `translate(${at.x}px, ${at.y}px)` : "";
@@ -351,12 +349,8 @@ export function useLaneGestures(options: LaneGestureOptions) {
         if ((written.current.get(element) ?? "") === held) continue;
         written.current.set(element, held);
         element.style.transform = clipLabel === undefined ? held : move;
-        if (clipLabel === undefined && agentChange === undefined)
+        if (clipLabel === undefined)
           element.style.height = at ? `${at.height - 2}px` : "";
-        if (agentChange !== undefined) {
-          const original = heights.get(before.get(id)?.track ?? -1) ?? 0;
-          element.style.marginTop = at ? `${at.height - original}px` : "";
-        }
         element.toggleAttribute("data-held", at !== undefined);
         // Brackets and an edit's translation follow the held clip's scale.
         if (clipLabel === undefined) {

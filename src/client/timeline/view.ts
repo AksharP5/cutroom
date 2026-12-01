@@ -456,6 +456,21 @@ export function createViewport(
         ),
       );
     },
+    /**
+     * Brings frames into view at the current zoom without moving the playhead: centred when they
+     * fit, otherwise from their start. Frames already in view stay where they are.
+     */
+    reveal({ from, to }: FrameRange) {
+      const left = from * ppf - scroll;
+      if (left >= 0 && to * ppf - scroll <= width) return;
+      owed = null;
+      stop();
+      scrollTo(
+        (to - from) * ppf <= width
+          ? ((from + to) * ppf - width) / 2
+          : from * ppf - width / 10,
+      );
+    },
     destroy() {
       stop();
       resized.disconnect();

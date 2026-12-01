@@ -72,7 +72,7 @@ test("author undo and redo preserve migrated review marks, acceptance, and unrel
       .object({ historyId: z.string() })
       .parse(edited.structuredContent);
     await expect(picture).toHaveText("Codex opening");
-    const mark = page.locator('[data-agent-change="headline"]');
+    const mark = page.locator('[data-agent-span~="headline"]');
     await expect(mark).toBeVisible();
     const edit = (await read(true)).clipEdits?.find(
       (row) => row.clipId === "headline",
@@ -430,7 +430,7 @@ test("ripple undo restores the cut and preserves the agent's opacity in the rend
     await expect.poll(starts).toEqual(original);
     await seekFrame(page, 125);
     await expect(last).toHaveCSS("opacity", "0.4");
-    await expect(page.locator('[data-agent-change="last"]')).toBeVisible();
+    await expect(page.locator('[data-agent-span~="last"]')).toBeVisible();
     await page.screenshot({
       path: info.outputPath("ripple-undone-agent-opacity-kept.png"),
     });

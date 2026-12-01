@@ -88,11 +88,10 @@ export function slideClips(
 /** A selection or scroll can mount a box after its canvas body has started sliding. */
 function mountMotion(root: HTMLElement, motion: ClipMotion) {
   for (const element of root.querySelectorAll<HTMLElement>(
-    "[data-clip], [data-clip-label], [data-clip-outline], [data-agent-change], [data-clip-mix]",
+    "[data-clip], [data-clip-label], [data-clip-outline], [data-clip-mix]",
   )) {
-    const { clip, clipLabel, clipOutline, agentChange, clipMix } =
-      element.dataset;
-    const id = clip ?? clipLabel ?? clipOutline ?? agentChange ?? clipMix ?? "";
+    const { clip, clipLabel, clipOutline, clipMix } = element.dataset;
+    const id = clip ?? clipLabel ?? clipOutline ?? clipMix ?? "";
     if (motion.slides.has(id) && !motion.elements.has(element))
       motion.elements.set(element, { id, translate: element.style.translate });
   }

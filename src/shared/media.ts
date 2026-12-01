@@ -15,6 +15,8 @@ export const MediaInfoSchema = z.object({
       /** First picture's time on the timeline's media clock. */
       start: z.number().nonnegative().optional(),
       /** Subtract this from a media time to seek on FFmpeg's relative clock. */
+      ffmpegOffset: z.number().optional(),
+      /** Subtract this from a media time for the editing proxy's time. */
       proxyOffset: z.number().optional(),
       codec: z.string(),
       alpha: z.boolean(),

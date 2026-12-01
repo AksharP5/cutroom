@@ -44,7 +44,6 @@ export type SourcePictures = {
   rate: Fps | null;
   stream: number;
   end?: PlayableEnd;
-  proxy: { timeBase: string; start: number; audio: string | null };
 };
 
 const integer = (value: string | undefined) =>
@@ -97,9 +96,12 @@ export const mediaStreamsArgs = [
 
 /**
  * The media clock the preview plays and export seeks, from `mediaStreamsArgs`' output. Its zero is
- * the earliest picture or sound, except that browsers play the MP4 and WebM families (MOV and
- * Matroska among them) from timestamp zero, so there a later first stream keeps its own start. A
- * stream's media time is its timestamp less `zero`.
+ * the earliest picture or sound, never below timestamp zero, except that browsers play the MP4 and
+ * WebM families (MOV and Matroska among them) from timestamp zero, so there a later first stream
+ * keeps its own start. A stream's media time is its timestamp less `zero`. FFmpeg 7 and older
+ * report the codec priming Matroska stores before zero (AAC at -21 ms) as a sound's start, and
+ * later versions report zero, so a clock that followed it would put every picture a frame early on
+ * one of them.
  */
 export function mediaClock(raw: string) {
   const av = [...records(raw, "stream")].filter(
@@ -130,7 +132,7 @@ export function mediaClockOrigin(
     );
   const fromZero = /\b(mp4|webm)\b/.test(formatName ?? "");
   const zero =
-    !earliest || (fromZero && earliest.time.n > 0n)
+    !earliest || fromZero || earliest.time.n < 0n
       ? fraction(0n)
       : earliest.time;
   return { earliest, zero };
@@ -259,12 +261,6 @@ async function readPictures(
     rate: fps ?? null,
     stream,
     end: playable,
-    proxy: {
-      timeBase: video.time_base!,
-      start: Number(format?.start_time ?? 0) || 0,
-      audio:
-        av.find(({ codec_type }) => codec_type === "audio")?.codec_name ?? null,
-    },
   };
 }
 
@@ -303,11 +299,9 @@ const storedPictures = z
         from: z.enum(["stream", "packet", "estimate"]),
       })
       .optional(),
-    proxy: z.object({
-      timeBase: z.string().regex(/^\d+\/\d+$/),
-      start: z.number(),
-      audio: z.string().nullable(),
-    }),
+    // Entries from before the clock was clamped at zero carry FFmpeg's start here. A negative
+    // one, from FFmpeg 7 and older on Matroska, was indexed on a clock 21 ms early: read again.
+    proxy: z.object({ start: z.number().nonnegative() }).optional(),
   })
   .nullable();
 

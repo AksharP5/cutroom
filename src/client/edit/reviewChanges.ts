@@ -3,6 +3,7 @@ import { z } from "zod";
 import {
   InspectorChangeSchema,
   ReviewChangesSchema,
+  pendingEdit,
 } from "../../shared/timeline/reviewChanges";
 import { api } from "../api";
 import { useTimeline } from "./timeline";
@@ -14,6 +15,31 @@ const InspectorChangesSchema = z
 const ProjectReviewChangesSchema = ReviewChangesSchema.transform((value) =>
   value.hasChanges ? value : undefined,
 );
+
+const changesPath = (projectId: string, composition: string) =>
+  `/projects/${encodeURIComponent(projectId)}/timeline/changes?composition=${encodeURIComponent(composition)}`;
+
+/**
+ * The pending agent batch that Changes lists first for these clips, in the agent's words, with
+ * how many more there are. Null when none of them waits for review.
+ */
+export async function pendingBatchLabel(
+  projectId: string,
+  composition: string,
+  clipIds: readonly string[],
+) {
+  const rows = await api(
+    changesPath(projectId, composition),
+    InspectorChangesSchema,
+    { method: "POST", body: JSON.stringify({ view: "inspector", clipIds }) },
+  );
+  // Changes lists the newest first.
+  const pending = rows?.filter(pendingEdit).toReversed() ?? [];
+  const [first] = pending;
+  if (!first) return null;
+  const label = first.agentLabel ?? first.label;
+  return pending.length > 1 ? `${label} and ${pending.length - 1} more` : label;
+}
 
 function useDetails<T>(
   projectId: string,
@@ -37,15 +63,11 @@ function useDetails<T>(
   useEffect(() => {
     if (!visible || owner !== projectId || (!entries && !failure)) return;
     const controller = new AbortController();
-    void api(
-      `/projects/${encodeURIComponent(projectId)}/timeline/changes?composition=${encodeURIComponent(composition)}`,
-      schema,
-      {
-        method: "POST",
-        body: input,
-        signal: controller.signal,
-      },
-    )
+    void api(changesPath(projectId, composition), schema, {
+      method: "POST",
+      body: input,
+      signal: controller.signal,
+    })
       .then((value) => {
         if (!controller.signal.aborted) receive(key, value);
       })

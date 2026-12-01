@@ -65,12 +65,17 @@ export const useWorkspace = create(() => ({
   /** The header toast's message, empty when none shows. */
   toast: "",
   toastTone: "error" as "error" | "info",
-  toastAction: null as { label: string; run(): void } | null,
+  toastActions: [] as readonly ToastAction[],
 }));
+
+interface ToastAction {
+  label: string;
+  run(): void;
+}
 
 interface Toast {
   message: string;
-  action: { label: string; run(): void } | null;
+  actions: readonly ToastAction[];
   tone: "error" | "info";
   transient: boolean;
 }
@@ -115,7 +120,7 @@ function publishToast() {
   clearTimeout(toastTimer);
   useWorkspace.setState({
     toast: toast?.message ?? "",
-    toastAction: toast?.action ?? null,
+    toastActions: toast?.actions ?? [],
     toastTone: toast?.tone ?? "error",
   });
   if (toast?.transient)
@@ -132,7 +137,7 @@ export function clearToasts() {
 /** The returned dismiss function clears only this toast, leaving later messages alone. */
 export const showToast = (
   message: string,
-  action: { label: string; run(): void } | null = null,
+  action: ToastAction | readonly ToastAction[] | null = null,
   options: {
     tone?: "error" | "info";
     transient?: boolean;
@@ -143,9 +148,10 @@ export const showToast = (
     dismissToast(visibleToast);
     return () => {};
   }
+  const actions = action ? [action].flat() : [];
   const toast: Toast = {
     message,
-    action,
+    actions,
     tone: options.tone ?? "error",
     transient: options.transient ?? false,
   };
@@ -153,11 +159,15 @@ export const showToast = (
   if (options.priority === "background") backgroundToast = toast;
   // A toast with an action keeps its place until it is used, dismissed or expires. A plain
   // notice waits behind it; an error is the answer to a press and shows at once.
-  else if (foregroundToast?.action && !action && toast.tone === "info")
+  else if (
+    foregroundToast?.actions.length &&
+    !actions.length &&
+    toast.tone === "info"
+  )
     waitingToast = toast;
   else {
     foregroundToast = toast;
-    if (!action) waitingToast = null;
+    if (!actions.length) waitingToast = null;
   }
   publishToast();
   return () => dismissToast(toast);
