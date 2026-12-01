@@ -357,3 +357,28 @@ test("overwriting V2 previews and cuts A2 while preserving the V1/A1 pair", asyn
     .click();
   await expect.poll(read).toEqual(initial);
 });
+
+test("the drop preview stays while a drag crosses the new track band into the lane", async ({
+  page,
+  request,
+}) => {
+  const project = await createMediaProject(request);
+  await page.goto(`/#project/${project.id}`);
+  await expect(page.locator("[data-clip]")).toHaveCount(3);
+  await startMediaDrag(
+    page,
+    page
+      .getByRole("region", { name: "Media", exact: true })
+      .getByRole("listitem")
+      .filter({ hasText: "B-roll.mp4" }),
+  );
+  const band = (await page.locator(".tl-drop-above").boundingBox())!;
+  const lane = (await page.locator(".tl-lane.video").first().boundingBox())!;
+  const x = band.x + 200;
+  await page.mouse.move(x, band.y + band.height / 2, { steps: 6 });
+  await expect(page.locator(".tl-ghost")).toBeVisible();
+  await page.mouse.move(x, lane.y + 20);
+  await expect(page.locator(".tl-ghost")).toBeVisible();
+  await expect(page.locator(".tl-ghost")).toContainText("Overwrite:");
+  await page.mouse.up();
+});
