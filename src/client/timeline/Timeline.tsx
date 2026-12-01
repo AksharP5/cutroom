@@ -693,7 +693,7 @@ const TrackHeads = memo(function TrackHeads({
           )}
           {track.fx.length > 0 && (
             <button
-              className="tl-track-fx"
+              className={`tl-track-fx${track.fx.some((node) => node.enabled) ? "" : " bypassed"}`}
               aria-label={`Effects on ${id}`}
               title={track.fx
                 .map(
@@ -724,7 +724,7 @@ const TrackHeads = memo(function TrackHeads({
             )}
           </button>
           <button
-            className={`tl-track-button${track.autoSelect ? "" : " exception"}`}
+            className={`tl-track-button${track.autoSelect ? "" : " struck"}`}
             data-flash={flashing(track, "autoSelect")}
             aria-label={`Auto-select ${id}`}
             aria-pressed={track.autoSelect}
