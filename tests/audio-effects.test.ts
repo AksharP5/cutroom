@@ -228,15 +228,19 @@ test("a duck comes down over its attack before speech, holds through short pause
 });
 
 test.skipIf(!Bun.which("ffmpeg"))(
-  "a voice razored into pieces ducks the bed where the whole take does",
+  "a voice razored into pieces ducks the bed where the whole take does, across separate reads of its file",
   async () => {
     const directory = await mkdtemp(join(tmpdir(), "cutroom-duck-"));
     try {
-      // Speech at 1-2 s and 5-6 s of a 7 s take, over a 7 s bed.
-      for (const [name, expression] of [
-        ["voice.wav", "0.1*sin(2*PI*440*t)*(between(t,1,2)+between(t,5,6))"],
-        ["music.wav", "0.3*sin(2*PI*110*t)"],
-      ])
+      // Speech at 3-4 s and 40-41 s of a 45 s take; the clip plays it from 2 s, over a 41 s bed.
+      for (const [name, expression, seconds] of [
+        [
+          "voice.wav",
+          "0.1*sin(2*PI*440*t)*(between(t,3,4)+between(t,40,41))",
+          45,
+        ],
+        ["music.wav", "0.3*sin(2*PI*110*t)", 41],
+      ] as const)
         expect(
           Bun.spawnSync([
             "ffmpeg",
@@ -245,47 +249,57 @@ test.skipIf(!Bun.which("ffmpeg"))(
             "-f",
             "lavfi",
             "-i",
-            `aevalsrc='${expression}':d=7:s=48000`,
-            join(directory, name!),
+            `aevalsrc='${expression}':d=${seconds}:s=48000`,
+            join(directory, name),
           ]).exitCode,
         ).toBe(0);
-      const html = page(
-        `<audio id="voice" src="voice.wav" data-start="0" data-duration="7" data-track-index="0"></audio>
-<audio id="music" src="music.wav" data-start="0" data-duration="7" data-track-index="1"></audio>`,
-      );
+      const html = `<!doctype html>\n<html><head></head>\n<body><main id="main" data-composition-id="main" data-duration="41" data-fps="30">
+<audio id="voice" src="voice.wav" data-start="0" data-duration="41" data-media-start="2" data-track-index="0"></audio>
+<audio id="music" src="music.wav" data-start="0" data-duration="41" data-track-index="1"></audio>
+</main></body></html>\n`;
       const lengths = new Map([
-        ["voice.wav", 7],
-        ["music.wav", 7],
+        ["voice.wav", 45],
+        ["music.wav", 41],
       ]);
       const whole = parseComposition(html, emptyTimelineSettings(), {
         mediaLengths: lengths,
       }).timeline;
-      // Razor the voice alone, leaving the bed whole.
-      const razored = [40, 75, 160].reduce(
+      const voiceAt = (timeline: typeof whole, at: number) =>
+        timeline.clips.filter(
+          (clip) =>
+            clip.track === 0 &&
+            clip.start <= at &&
+            at < clip.start + clip.duration,
+        );
+      const edits = (timeline: typeof whole, command: CommandInput) =>
+        applyAll(timeline, [CommandSchema.parse(command)], {
+          newId: countingIds,
+          mediaLengths: lengths,
+        });
+      // Razor the voice alone, then lift out source 6.5-38 s: two pieces share the first read of
+      // the file, and the last piece is more than 30 s of source later, so it gets its own.
+      const razored = [90, 135, 1080].reduce(
         (timeline, at) =>
-          applyAll(
-            timeline,
-            [
-              CommandSchema.parse({
-                type: "split",
-                at,
-                clipIds: timeline.clips
-                  .filter(
-                    (clip) =>
-                      clip.track === 0 &&
-                      clip.start < at &&
-                      at < clip.start + clip.duration,
-                  )
-                  .map((clip) => clip.id),
-              }),
-            ],
-            { newId: countingIds, mediaLengths: lengths },
-          ),
+          edits(timeline, {
+            type: "split",
+            at,
+            clipIds: voiceAt(timeline, at - 1).map((clip) => clip.id),
+          }),
         whole,
       );
+      const lifted = edits(razored, {
+        type: "remove",
+        clipIds: voiceAt(razored, 135).map((clip) => clip.id),
+      });
       expect(
-        razored.clips.filter(({ src }) => src === "voice.wav"),
-      ).toHaveLength(4);
+        lifted.clips
+          .filter(({ src }) => src === "voice.wav")
+          .map(({ start, duration }) => [start, duration]),
+      ).toEqual([
+        [0, 90],
+        [90, 45],
+        [1080, 150],
+      ]);
       const plan = (timeline: typeof whole) =>
         duckPlan(
           { path: directory },
@@ -293,7 +307,7 @@ test.skipIf(!Bun.which("ffmpeg"))(
           timeline,
           DuckRequestSchema.parse({ bed: "music", voices: undefined }),
         );
-      const [before, after] = await Promise.all([plan(whole), plan(razored)]);
+      const [before, after] = await Promise.all([plan(whole), plan(lifted)]);
       expect(before.speech).toBe(2);
       // Each piece is measured on its own, so its edges may move by a hair, never by a frame.
       const points = ({ commands }: typeof before) =>
