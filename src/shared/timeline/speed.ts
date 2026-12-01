@@ -224,7 +224,11 @@ export function withSpeedPoints(
   return withRateLane(clip.automation, rate)!;
 }
 
-function withRateLane(automation: string | null, rate?: HfAutomationLane) {
+/** The automation with its rate lane replaced, or removed when no `rate` is given. */
+export function withRateLane(
+  automation: string | null,
+  rate?: HfAutomationLane,
+) {
   const parsed = automation
     ? parseAutomation(automation)
     : { version: HF_AUDIO_AUTOMATION_VERSION, lanes: [] };
