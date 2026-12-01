@@ -4,12 +4,7 @@ import { X } from "@phosphor-icons/react";
 import { z } from "zod";
 import { libraryTitle } from "../../shared/library";
 import type { LibraryItem } from "../../shared/library";
-import {
-  makesProxy,
-  mediaSettings,
-  needsVideoProxy,
-  peakLevels,
-} from "../../shared/media";
+import { makesProxy, needsVideoProxy } from "../../shared/media";
 import { RuntimeStateSchema } from "../../shared/preview";
 import { pictureTime } from "../../shared/timeline/pictureSource";
 import type { PictureSource } from "../../shared/timeline/pictureSource";
@@ -24,7 +19,7 @@ import {
 } from "../mediaAsset";
 import { openContextMenu } from "../components/ContextMenu";
 import { blurPointerButton, hint, keymap } from "../keymap";
-import { PEAK_CHUNK, createTimelineMedia } from "../timeline/media";
+import { createTimelineMedia } from "../timeline/media";
 import { MEDIA_DRAG_TYPE, setMediaDrag } from "../timeline/mediaDrag";
 import type { MediaDrag } from "../timeline/mediaDrag";
 import { reportEditorError, showToast, useWorkspace } from "../workspace";
@@ -40,6 +35,7 @@ import {
 import { addClipVersion, versionMediaTarget } from "./versions";
 import { useTimeline } from "./timeline";
 import { ScrubMarks, ScrubTrack } from "./TransportBar";
+import { SourceStrip, drawFileWave } from "./SourceStrip";
 import type { RuntimePlayer } from "./transport";
 
 const edits = [
@@ -171,42 +167,15 @@ function Waveform({
   useEffect(() => {
     const element = canvas.current;
     if (!element) return;
-    // The finest level whose buckets for the whole file arrive in one request.
-    const samples =
-      peakLevels.find(
-        (samples) =>
-          (file.seconds * mediaSettings.peakSampleRate) / samples <= PEAK_CHUNK,
-      ) ?? peakLevels.at(-1)!;
-    const buckets = (file.seconds * mediaSettings.peakSampleRate) / samples;
     const draw = () => {
+      const context = element.getContext("2d");
       const width = Math.round(element.clientWidth * devicePixelRatio);
       const height = Math.round(element.clientHeight * devicePixelRatio);
-      const pairs = media.peaks(
-        file.path,
-        peakLevels.indexOf(samples),
-        0,
-        true,
-      );
-      const context = element.getContext("2d");
-      if (!width || !height || !pairs || !context) return;
+      if (!context || !width || !height) return;
       element.width = width;
       element.height = height;
       context.fillStyle = getComputedStyle(element).color;
-      const perPixel = buckets / width;
-      for (let x = 0; x < width; x++) {
-        const from = Math.floor(x * perPixel);
-        const to = Math.max(from + 1, Math.floor((x + 1) * perPixel));
-        let low = Infinity;
-        let high = -Infinity;
-        for (let at = from * 2; at < to * 2 && at + 1 < pairs.length; at += 2) {
-          low = Math.min(low, pairs[at]!);
-          high = Math.max(high, pairs[at + 1]!);
-        }
-        if (high < low) break;
-        const top = Math.round((height / 2) * (1 - high));
-        const bottom = Math.round((height / 2) * (1 - low));
-        context.fillRect(x, top, 1, Math.max(1, bottom - top));
-      }
+      drawFileWave(context, media, file, { x: 0, y: 0, width, height });
     };
     const media = createTimelineMedia(projectId, "index.html", draw, {
       [file.path]: version,
@@ -719,7 +688,16 @@ export function SourceViewer({ projectId }: { projectId: string }) {
           )
         )}
       </div>
-      <ScrubTrack player={sourcePlayer} />
+      <ScrubTrack player={sourcePlayer}>
+        {file.kind === "video" && !file.library && version !== null && (
+          <SourceStrip
+            key={`${file.path}:${version}`}
+            projectId={projectId}
+            file={file}
+            version={version ?? null}
+          />
+        )}
+      </ScrubTrack>
     </div>
   );
 }
