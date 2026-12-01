@@ -397,7 +397,11 @@ async function writePackage(
   ].sort((a, b) => a - b);
   const trackName = (index: number) => `V${videoTracks.indexOf(index) + 1}`;
   const replaced = new Map<string, Clip>();
-  const layerNotes: string[] = [];
+  /** Each track's layer files by kind, so the summary names a track's kind of layer once. */
+  const layerFiles = new Map<
+    string,
+    { track: number; flatten: boolean; files: string[] }
+  >();
   if (layers.length) await mkdir(join(folder, "Layers"));
   const layerCounts = new Map<number, number>();
   for (const [index, layer] of layers.entries()) {
@@ -421,12 +425,27 @@ async function writePackage(
         rendered(clip, ((clip.start - layer.start) * fps.den) / fps.num),
       );
     }
-    layerNotes.push(
-      layer.flatten
-        ? `${trackName(layer.track)}'s adjustment layer is rendered with the tracks beneath it in Layers/${filename}, as they were when exported.`
-        : `${trackName(layer.track)}'s titles, scenes and other clips Resolve can't open are rendered with transparency in Layers/${filename}, one clip each.`,
-    );
+    const kind = `${layer.track}:${layer.flatten}`;
+    const group = layerFiles.get(kind);
+    if (group) group.files.push(filename);
+    else
+      layerFiles.set(kind, {
+        track: layer.track,
+        flatten: layer.flatten,
+        files: [filename],
+      });
   }
+  const fileList = new Intl.ListFormat("en", { type: "conjunction" });
+  const layerNotes = [...layerFiles.values()].map(
+    ({ track, flatten, files }) => {
+      const where = `Layers/${fileList.format(files)}`;
+      if (!flatten)
+        return `${trackName(track)}'s titles, scenes and other clips Resolve can't open are rendered with transparency in ${where}, one clip each.`;
+      return files.length === 1
+        ? `${trackName(track)}'s adjustment layer is rendered with the tracks beneath it in ${where}, as they were when exported.`
+        : `${trackName(track)}'s adjustment layers are rendered with the tracks beneath them in ${where}, as they were when exported.`;
+    },
+  );
   options.signal?.throwIfAborted();
   options.onAssemble?.();
   const timelineIn = replaced.size
