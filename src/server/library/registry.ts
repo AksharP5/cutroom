@@ -579,9 +579,11 @@ export function createLibrary({
     describe,
     /** Where an item's cached files live, for preview and copying. */
     itemDir,
-    /** Where an item's preview at one size is built. */
     /** Where an item's preview is built: its files once, and a page for each size. */
     previewDir: (name: string) => join(root, "previews", name),
+    /** Where Cutroom keeps the poster it drew for an item the registry gives none. */
+    drawnPoster: (name: string) =>
+      join(root, "posters", "drawn", `${name}.jpg`),
     /**
      * Removes the caches of other HyperFrames releases, which nothing reads once Cutroom pins
      * a new one. Run once at startup.

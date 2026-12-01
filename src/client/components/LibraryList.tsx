@@ -46,42 +46,75 @@ export function focusLibraryRow(element: HTMLElement | null | undefined) {
   element?.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
 
+/** Posters loading at once: one may be drawn for seconds, and the editor's requests share the connections. */
+const POSTER_SLOTS = 2;
+
 /**
  * One observer for the whole list tells each row when it first comes into view, so opening 448
- * rows sets up one observer instead of one per row.
+ * rows sets up one observer instead of one per row. Rows then load their posters a couple at a
+ * time, the latest to come into view first.
  */
 function posterObserver(list: RefObject<HTMLUListElement | null>) {
-  const waiting = new Map<Element, () => void>();
+  const waiting = new Map<Element, (visible: boolean) => void>();
   let observer: IntersectionObserver | null = null;
+  // Latest last; a row that leaves before its turn is skipped when it comes up.
+  const queued: { start(): void; state: "queued" | "loading" | "done" }[] = [];
+  let loading = 0;
+  let paused = false;
+  const next = () => {
+    while (!paused && loading < POSTER_SLOTS && queued.length) {
+      const entry = queued.pop()!;
+      if (entry.state !== "queued") continue;
+      entry.state = "loading";
+      loading++;
+      entry.start();
+    }
+  };
   return {
-    observe(element: Element, seen: () => void) {
+    /** Calls `start` when a slot is free; the row calls the returned `done` once its poster settles. */
+    load(start: () => void) {
+      const entry = { start, state: "queued" as "queued" | "loading" | "done" };
+      queued.push(entry);
+      next();
+      return () => {
+        const was = entry.state;
+        entry.state = "done";
+        if (was !== "loading") return;
+        loading--;
+        next();
+      };
+    },
+    /** Tells the row each time it comes into or leaves the list's view. */
+    observe(element: Element, inView: (visible: boolean) => void) {
       observer ??= new IntersectionObserver(
         (entries) => {
-          for (const entry of entries) {
-            if (!entry.isIntersecting) continue;
-            waiting.get(entry.target)?.();
-            waiting.delete(entry.target);
-            observer?.unobserve(entry.target);
-          }
+          for (const entry of entries)
+            waiting.get(entry.target)?.(entry.isIntersecting);
         },
         { root: list.current },
       );
-      waiting.set(element, seen);
+      waiting.set(element, inView);
       observer.observe(element);
       return () => {
         waiting.delete(element);
         observer?.unobserve(element);
       };
     },
+    /** A hidden list starts no poster loads. */
+    pause(hidden: boolean) {
+      paused = hidden;
+      next();
+    },
     dispose() {
       observer?.disconnect();
       waiting.clear();
+      queued.length = 0;
     },
   };
 }
 type Posters = ReturnType<typeof posterObserver>;
 
-/** One item: its poster once the row has been on screen, its title, and a block's length. */
+/** One item: its poster once the row has stayed on screen for its turn, its title, and a block's length. */
 const LibraryRow = memo(function LibraryRow({
   item,
   disabled,
@@ -102,15 +135,34 @@ const LibraryRow = memo(function LibraryRow({
   const fps = useFps();
   const size = useTimeline((state) => state.view?.size);
   const row = useRef<HTMLLIElement>(null);
-  // Posters load only for rows that have been in the list's view.
-  const [seen, setSeen] = useState(false);
-  // A poster the registry no longer serves leaves the thumb empty, as an item without one.
+  // Posters load only for rows in the list's view. An item the registry gives no poster has one
+  // drawn, unless it cannot play here.
+  const [inView, setInView] = useState(false);
+  const [shown, setShown] = useState(false);
+  // A poster that cannot be read or drawn leaves the thumb empty.
   const [broken, setBroken] = useState(false);
+  const settled = useRef<() => void>(undefined);
+  const posterable = item.hasPoster || !disabled;
   useEffect(() => {
     const element = row.current;
-    if (!element || seen || !item.hasPoster) return;
-    return posters.observe(element, () => setSeen(true));
-  }, [seen, item.hasPoster, posters]);
+    if (!element || shown || !posterable) return;
+    return posters.observe(element, setInView);
+  }, [shown, posterable, posters]);
+  // A row scrolled past before its turn gives the turn up, so a fast scroll loads only where it stops.
+  const started = useRef(false);
+  useEffect(() => {
+    if (!inView || started.current) return;
+    const done = posters.load(() => {
+      started.current = true;
+      setShown(true);
+    });
+    settled.current = done;
+    return () => {
+      if (!started.current) done();
+    };
+  }, [inView, posters]);
+  // A row that goes while its poster loads frees its slot.
+  useEffect(() => () => settled.current?.(), []);
   const title = libraryTitle(item.title);
   const otherSize =
     item.dimensions &&
@@ -200,9 +252,13 @@ const LibraryRow = memo(function LibraryRow({
       }}
     >
       <span className="media-thumb library-thumb" aria-hidden="true">
-        {seen && !broken && (
+        {shown && !broken && (
           <img
-            onError={() => setBroken(true)}
+            onLoad={() => settled.current?.()}
+            onError={() => {
+              settled.current?.();
+              setBroken(true);
+            }}
             src={`/api/cutroom/library/posters/${encodeURIComponent(item.name)}`}
             alt=""
             draggable={false}
@@ -251,6 +307,7 @@ export function LibraryList({
   const list = useRef<HTMLUListElement>(null);
   const posters = useMemo(() => posterObserver(list), []);
   useEffect(() => () => posters.dispose(), [posters]);
+  useEffect(() => posters.pause(hidden), [hidden, posters]);
 
   useEffect(() => {
     if (hidden) return;

@@ -35,6 +35,7 @@ import { EXPORT_FOLDER } from "./matte/export";
 import { createFontRoutes } from "./fonts/routes";
 import { createGradeRoutes } from "./grade/routes";
 import { createLibrary } from "./library/registry";
+import { createPosterRenderer } from "./library/posters";
 import { createLibraryPreviews } from "./library/preview";
 import { createLibraryRoutes } from "./library/routes";
 import { allowsLocalRequest } from "./localAccess";
@@ -229,7 +230,8 @@ export async function createApp(
     createLibraryRoutes(projects, review, library, timeline),
   );
   // Before the project previews, which answer every other /api/isolated/ key.
-  app.route("/api", createLibraryPreviews(library));
+  const posters = createPosterRenderer();
+  app.route("/api", createLibraryPreviews(library, posters));
   app.route("/api/cutroom", createAgentRoutes(agents));
   app.route("/api/cutroom", media);
   app.route("/api", editor);
@@ -263,6 +265,7 @@ export async function createApp(
           () => editor.dispose(),
           () => media.dispose(),
           () => mattes.mattes.close(),
+          () => posters.close(),
           () => projects.close(),
         ]) {
           try {

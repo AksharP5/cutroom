@@ -191,8 +191,30 @@ test("Place on top puts a lower third over the footage at the playhead without c
   );
   await page.screenshot({ path: testInfo.outputPath("on-top.png") });
 
-  // One Undo takes it back, its new track too.
+  // It opens on its words, ready to type the name.
+  const name = page
+    .getByRole("region", { name: "Scene variables" })
+    .getByRole("textbox", { name: "Name" });
+  await expect(name).toBeFocused();
+  await expect(name).toHaveValue("Maya Chen");
+  await page.keyboard.type("Sam Rivera");
+  await page.keyboard.press("Enter");
+  await expect
+    .poll(
+      async () =>
+        (
+          await (
+            await request.get(
+              `/api/cutroom/projects/${project.id}/variables/instance?composition=index.html&clipId=${placed.id}`,
+            )
+          ).json()
+        ).values,
+    )
+    .toEqual({ "lt-name": "Sam Rivera" });
+
+  // Undo takes the name back, then the placement in one step, its new track too.
   await page.locator(".tl-lanes").click({ position: { x: 5, y: 5 } });
+  await page.keyboard.press("Control+z");
   await page.keyboard.press("Control+z");
   await expect.poll(async () => (await timeline()).timeline).toEqual(before);
 });

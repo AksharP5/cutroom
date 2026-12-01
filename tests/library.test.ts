@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import {
   LibraryAddedSchema,
   LibraryCatalogSchema,
@@ -34,6 +34,18 @@ async function libraryFixture() {
     "/api/cutroom",
     createLibraryRoutes(fixture.store, fixture.review, library, timeline),
   );
+  // Posters are drawn by a stand-in, which records what it was asked for and writes a still.
+  const drawn: { url: string; seconds: number }[] = [];
+  fixture.app.route(
+    "/api",
+    createLibraryPreviews(library, {
+      async render(url, _size, seconds, path) {
+        drawn.push({ url, seconds });
+        await mkdir(dirname(path), { recursive: true });
+        await writeFile(path, "JPEG bytes");
+      },
+    }),
+  );
   const project = await fixture.store.create({ name: "Library" });
   await writeFile(join(project.path, "index.html"), index);
   const call = async (path: string, method = "GET", body?: unknown) => {
@@ -51,7 +63,7 @@ async function libraryFixture() {
   const read = (path: string) => readFile(join(project.path, path), "utf8");
   const timelineView = async () =>
     TimelineViewSchema.parse(await ok(`/projects/${project.id}/timeline`));
-  return { fixture, registry, project, call, ok, read, timelineView };
+  return { fixture, registry, project, call, ok, read, timelineView, drawn };
 }
 
 test("the list keeps valid blocks and components, says which can't be added, and is read once", async () => {
@@ -498,6 +510,33 @@ test("item files and posters refuse redirects and bodies past their caps", async
     expect(existsSync(join(project.path, "compositions"))).toBe(false);
     const poster = await call("/library/posters/redirected");
     expect(poster.status).toBe(502);
+  } finally {
+    await fixture.close();
+  }
+});
+
+test("an item without a poster gets one drawn once from its middle, and one that can't play gets none", async () => {
+  const { fixture, drawn } = await libraryFixture();
+  try {
+    const poster = (name: string) =>
+      fixture.request(`/library/posters/${name}`, "GET");
+    for (let read = 0; read < 2; read++) {
+      const response = await poster("eased");
+      expect(response.status).toBe(200);
+      expect(response.headers.get("content-type")).toBe("image/jpeg");
+      expect(await response.text()).toBe("JPEG bytes");
+    }
+    // Drawn once, at half its length, from its own sandboxed preview.
+    expect(drawn).toEqual([
+      {
+        url: expect.stringMatching(
+          /^http:\/\/localhost\/api\/isolated\/[0-9a-f-]{36}\/eased\/1920x1080\/$/,
+        ),
+        seconds: 1.5,
+      },
+    ]);
+    expect((await poster("globe")).status).toBe(404);
+    expect(drawn).toHaveLength(1);
   } finally {
     await fixture.close();
   }

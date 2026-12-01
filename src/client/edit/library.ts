@@ -17,6 +17,7 @@ import { ApiError, api, json } from "../api";
 import type { MediaDrag } from "../timeline/mediaDrag";
 import { useViewSettings } from "../timeline/viewSettings";
 import { showToast, useWorkspace } from "../workspace";
+import { useTextEdit } from "./preview";
 import { editCompositionSource, useTimeline } from "./timeline";
 import { transport, useTransport } from "./transport";
 
@@ -92,21 +93,32 @@ export async function addFromLibrary(
   const title = libraryTitle(item.title);
   setAdding(item.name, true);
   try {
-    await editCompositionSource(projectId, view.composition, async () => {
-      const added = await api(
-        `/projects/${encodeURIComponent(projectId)}/library`,
-        LibraryAddedSchema,
-        json("POST", {
-          name: item.name,
-          composition: view.composition,
-          ...placement,
-        }),
-      );
-      useWorkspace.setState(({ fileChanges }) => ({
-        fileChanges: { ...fileChanges, ...added.versions },
-      }));
-      return added;
+    const { clipId } = await editCompositionSource(
+      projectId,
+      view.composition,
+      async () => {
+        const added = await api(
+          `/projects/${encodeURIComponent(projectId)}/library`,
+          LibraryAddedSchema,
+          json("POST", {
+            name: item.name,
+            composition: view.composition,
+            ...placement,
+          }),
+        );
+        useWorkspace.setState(({ fileChanges }) => ({
+          fileChanges: { ...fileChanges, ...added.versions },
+        }));
+        return added;
+      },
+    );
+    // What a placed item says is the next thing to change: it opens on its fields, the first ready
+    // for typing, as a new title does.
+    useTimeline.setState({
+      selection: { ids: new Set([clipId]), anchor: clipId },
     });
+    useWorkspace.setState({ inspector: true });
+    useTextEdit.setState({ clipId });
     useLibrary.setState(({ used }) => ({
       used: {
         projectId,
