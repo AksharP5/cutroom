@@ -247,6 +247,12 @@ export interface AudioMetadata {
   latestStreamLeadSeconds?: number;
   audioStreamLeadSeconds?: number;
   mediaTimeOffsetSeconds?: number;
+  /**
+   * The file's earliest audio or video timestamp, never below zero. FFmpeg 7 counts codec priming
+   * stored before zero (AAC and Opus in Matroska) into the file's start time and later versions
+   * do not, so this is the start that reads the same on every version.
+   */
+  startSeconds?: number;
   audioStreamCount?: number;
   /** The track read for these facts and for the mix, by its place among the audio streams (decodableAudioStream). */
   audioStream: number;
@@ -1341,6 +1347,7 @@ async function probeAudioMetadata(filePath: string, signal?: AbortSignal): Promi
     latestStreamLeadSeconds: latestStreamLeadSeconds(output),
     audioStreamLeadSeconds: streamLeadSeconds(output, audioStream),
     mediaTimeOffsetSeconds: mediaTimeOffsetSeconds(output),
+    startSeconds: startSeconds(output),
     audioStreamCount: audioStreams.length,
     audioStream: audioStreamIndex,
   };
@@ -1366,9 +1373,13 @@ function streamLeadSeconds(output: FFProbeOutput | null, stream: FFProbeStream):
 const BROWSER_PLAYS_FROM_TIMESTAMP_ZERO = /\b(mp4|webm)\b/;
 
 function mediaTimeOffsetSeconds(output: FFProbeOutput | null): number {
-  const starts = audioVideoStreamStarts(output);
   const fromZero = BROWSER_PLAYS_FROM_TIMESTAMP_ZERO.test(output?.format.format_name ?? "");
-  return fromZero && starts.length > 0 ? Math.max(0, Math.min(...starts)) : 0;
+  return fromZero ? startSeconds(output) : 0;
+}
+
+function startSeconds(output: FFProbeOutput | null): number {
+  const starts = audioVideoStreamStarts(output);
+  return starts.length > 0 ? Math.max(0, Math.min(...starts)) : 0;
 }
 
 function latestStreamLeadSeconds(output: FFProbeOutput): number {

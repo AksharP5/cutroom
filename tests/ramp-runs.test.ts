@@ -43,6 +43,7 @@ import {
   rampSliceResponse,
 } from "../src/server/hyperframes/rampPreview";
 import {
+  prepareLocalRamp,
   prepareLocalRun,
   sliceLocalRun,
 } from "../src/server/hyperframes/rampSource";
@@ -947,6 +948,81 @@ test.skipIf(!Bun.which("ffmpeg"))(
           ),
         ).toBe(true);
       }
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  },
+  60_000,
+);
+
+test.skipIf(!Bun.which("ffmpeg"))(
+  "a ramp's sound starts on the source sample it asks for, wherever the clip cuts in",
+  async () => {
+    const dir = await mkdtemp(join(tmpdir(), "ramp-runs-seek-"));
+    try {
+      // A click every third of a second, under a picture with a keyframe every second: an input
+      // seek alone starts AAC in MP4 up to a packet late, and Matroska sound up to 45 ms late
+      // when it lands on a keyframe. FFmpeg 7 starts Matroska with AAC or Opus at its codec
+      // priming, before zero, and MP3 starts after zero on every version.
+      const clicks =
+        "aevalsrc=0.8*cos(2*PI*3000*(mod(t+1/6\\,1/3)-1/6))*exp(-pow((mod(t+1/6\\,1/3)-1/6)/0.0005\\,2)):s=48000:d=4";
+      const picture = [
+        ...["-f", "lavfi", "-i", "testsrc2=s=64x48:r=30:d=4"],
+        ...["-c:v", "libx264", "-preset", "ultrafast", "-g", "30"],
+      ];
+      const sources = {
+        "aac.mp4": [...picture, "-c:a", "aac"],
+        "aac.mkv": [...picture, "-c:a", "aac"],
+        "opus.mkv": [...picture, "-c:a", "libopus"],
+        "sound.mp3": ["-c:a", "libmp3lame"],
+      };
+      const lane = {
+        target: "rate",
+        points: [
+          { t: 0, v: 1 },
+          { t: 1, v: 1 },
+        ],
+      };
+      const off: Record<string, number> = {};
+      for (const [name, args] of Object.entries(sources)) {
+        const source = join(dir, name);
+        await run([
+          ...["ffmpeg", "-v", "error", "-f", "lavfi", "-i", clicks],
+          ...args,
+          source,
+        ]);
+        for (const start of [1, 1.1, 1.4567, 2]) {
+          const output = join(dir, "run.wav");
+          const result = await prepareLocalRamp(
+            source,
+            output,
+            start,
+            0.5,
+            lane,
+          );
+          expect(result?.success).toBe(true);
+          const wav = await readFile(output);
+          const left = (frame: number) =>
+            wav.readInt16LE(44 + frame * 4) / 32768;
+          // The click's centre of energy, against where the source has it.
+          let peak = 0;
+          for (let frame = 0; frame < 24_000; frame++)
+            if (Math.abs(left(frame)) > Math.abs(left(peak))) peak = frame;
+          let weighted = 0;
+          let energy = 0;
+          for (let frame = peak - 144; frame < peak + 144; frame++) {
+            weighted += frame * left(frame) ** 2;
+            energy += left(frame) ** 2;
+          }
+          const click = Math.ceil((start + 0.05) * 3) / 3;
+          off[`${name} from ${start} s`] =
+            weighted / energy / 48 - (click - start) * 1000;
+        }
+      }
+      // How many milliseconds each click plays off its place. Opus decodes 1 ms off however it is read.
+      expect(
+        Object.entries(off).filter(([, ms]) => Math.abs(ms) > 1.5),
+      ).toEqual([]);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

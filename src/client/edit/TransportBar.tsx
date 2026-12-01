@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { PointerEvent } from "react";
+import type { PointerEvent, ReactNode } from "react";
 import {
   CornersIn,
   CornersOut,
@@ -146,8 +146,17 @@ export function ScrubMarks({ player }: { player: Transport }) {
   );
 }
 
-/** A scrub track with the range shaded: thin in the fullscreen viewer, taller under a source. */
-export function ScrubTrack({ player }: { player: Transport }) {
+/**
+ * A scrub track with the range shaded: thin in the fullscreen viewer; under a source, its strip of
+ * picture and sound with the marked part bracketed and the rest dimmed.
+ */
+export function ScrubTrack({
+  player,
+  children,
+}: {
+  player: Transport;
+  children?: ReactNode;
+}) {
   const duration = player.use((state) => state.duration);
   const scrub = (event: PointerEvent<HTMLDivElement>) => {
     const bounds = event.currentTarget.getBoundingClientRect();
@@ -173,6 +182,7 @@ export function ScrubTrack({ player }: { player: Transport }) {
       onPointerUp={() => player.release()}
       onPointerCancel={() => player.release()}
     >
+      {children}
       <ScrubMarks player={player} />
     </div>
   );
