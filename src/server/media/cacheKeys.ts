@@ -28,7 +28,7 @@ export const mediaArtifacts = {
 
 /** Each kind's recipe; a new one keys new cache entries. */
 const recipe = {
-  probe: "media-v11",
+  probe: "media-v12",
   peaks: "media-v6",
   filmstrip: "media-v6",
   frame: "media-v6",
@@ -37,7 +37,7 @@ const recipe = {
   proxy: "media-v8",
   pieces: "media-v12",
   ramp: "ramp-run-v3",
-  pcm: "pcm-v1",
+  pcm: "pcm-v2",
 } satisfies Record<MediaKind, string>;
 
 /** A file's media identity: its real path and every time it changed, so a rewrite misses. */
@@ -72,7 +72,7 @@ export async function readPictureRevision(path: string) {
 
 export function pictureIndexKey(revision: string) {
   return createHash("sha256")
-    .update(`picture-index-v2\0${revision}`)
+    .update(`picture-index-v3\0${revision}`)
     .digest("hex");
 }
 

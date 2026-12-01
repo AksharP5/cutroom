@@ -12,6 +12,7 @@ import {
   capturePictures,
   extractPictures,
 } from "../src/server/hyperframes/capturePictures";
+import { extractVideoFramesRange } from "@hyperframes/engine";
 import { createRenderWorkers } from "../src/server/hyperframes/jobs";
 import { browserExecutable } from "../src/server/hyperframes/render";
 import { sourcePictures } from "../src/server/media/pictureIndex";
@@ -692,6 +693,49 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
     }
   },
   30_000,
+);
+
+test.skipIf(!ready)(
+  "Matroska sound primed before zero leaves every picture on its frame, on every FFmpeg",
+  async () => {
+    await fixture(async (root, render) => {
+      // AAC in Matroska stores its priming 21 ms before zero. FFmpeg 7 and older reported that as
+      // the file's start, and export and HyperFrames' reads showed the frame before, or two.
+      await source(join(root, "silent.mkv"), "60", 240);
+      await ffmpeg(
+        ...["-i", join(root, "silent.mkv"), "-f", "lavfi", "-i"],
+        "sine=frequency=440:sample_rate=48000:duration=4",
+        ...["-c:v", "copy", "-c:a", "aac", "-shortest", join(root, "take.mkv")],
+      );
+      const sixty = { num: 60, den: 1 };
+      const cuts = [1, 1.4567, 2.75];
+      const page = html("take.mkv", sixty, 90).replace(
+        /<video id="picture"[^>]*><\/video>/,
+        cuts
+          .map(
+            (cut, index) =>
+              `<video id="c${index}" src="take.mkv" muted data-start="${index / 2}" data-duration="0.5" data-media-start="${cut}" data-track-index="0" style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain"></video>`,
+          )
+          .join(""),
+      );
+      const shown = (cut: number, frames: number) =>
+        sequence(frames, (frame) => Math.floor(cut * 60 + frame + 1e-6) % 256);
+      const expected = cuts.flatMap((cut) => shown(cut, 30));
+      await render(page, sixty, expected, "direct");
+      await render(page, sixty, expected, "capture");
+
+      const extracted = await extractVideoFramesRange(
+        join(root, "take.mkv"),
+        "read",
+        cuts[1]!,
+        0.5,
+        { fps: 60, outputDir: join(root, "read"), format: "png" },
+      );
+      const read = await labels(join(extracted.outputDir, "frame_%05d.png"));
+      expect(read).toEqual(shown(cuts[1]!, 30));
+    });
+  },
+  120_000,
 );
 
 test.skipIf(!ready)(

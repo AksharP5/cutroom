@@ -1,3 +1,4 @@
+// Modified by Cutroom to carry a video's start into distributed plans.
 /**
  * Helpers shared between the distributed activity scripts (`plan.ts`,
  * `renderChunk.ts`, `assemble.ts`). Kept module-local so the public surface
@@ -226,6 +227,10 @@ function readVideoMetadata(
       colorSpace: readString(color.colorSpace, `${field}.colorSpace.colorSpace`),
     };
   }
+  const mediaTimeOffsetSeconds =
+    record.mediaTimeOffsetSeconds === undefined
+      ? 0
+      : readFiniteNumber(record.mediaTimeOffsetSeconds, `${field}.mediaTimeOffsetSeconds`);
   return {
     durationSeconds: readFiniteNumber(record.durationSeconds, `${field}.durationSeconds`),
     videoStreamDurationSeconds: readFiniteNumber(
@@ -243,10 +248,12 @@ function readVideoMetadata(
       record.videoStreamLeadSeconds === undefined
         ? 0
         : readFiniteNumber(record.videoStreamLeadSeconds, `${field}.videoStreamLeadSeconds`),
-    mediaTimeOffsetSeconds:
-      record.mediaTimeOffsetSeconds === undefined
-        ? 0
-        : readFiniteNumber(record.mediaTimeOffsetSeconds, `${field}.mediaTimeOffsetSeconds`),
+    mediaTimeOffsetSeconds,
+    // Plans from before the start was stored seeked from it only as MP4 and WebM's offset.
+    startSeconds:
+      record.startSeconds === undefined
+        ? mediaTimeOffsetSeconds
+        : readFiniteNumber(record.startSeconds, `${field}.startSeconds`),
     width: readPositiveInteger(record.width, `${field}.width`),
     height: readPositiveInteger(record.height, `${field}.height`),
     fps: readFiniteNumber(record.fps, `${field}.fps`),

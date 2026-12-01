@@ -1,3 +1,4 @@
+// Modified by Cutroom to retire frames extracted before video reads seeked on file timestamps.
 /**
  * Content-Addressed Extraction Cache
  *
@@ -62,7 +63,7 @@ export const GC_MARKER = ".hf-last-gc";
  * Current schema version. Bump it whenever extraction writes different frames for the same key,
  * or warm entries keep serving the old frames across a deploy. Each bump's commit says why.
  */
-export const SCHEMA_PREFIX = "hfcache-v8-";
+export const SCHEMA_PREFIX = "hfcache-v9-";
 
 /** Truncated hex chars of SHA-256 used for the entry directory name. */
 const KEY_HEX_CHARS = 16;

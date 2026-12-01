@@ -1,4 +1,6 @@
 // fallow-ignore-file code-duplication complexity
+// Modified by Cutroom to time reads from the file's earliest audio or video timestamp, clamped at
+// zero, so they agree across FFmpeg versions that disagree on a Matroska file's start.
 import { spawn } from "child_process";
 import { createReadStream, mkdtempSync, readFileSync, rmSync, statSync } from "fs";
 import { chunkCrc32 } from "./crc32.js";
@@ -205,9 +207,11 @@ export interface VideoMetadata {
    * timestamps are absolute, so callers crossing those APIs must normalize by
    * this value. Absent only in legacy/manually-constructed metadata. */
   videoStreamStartSeconds?: number;
-  /** Seconds after the file's media time 0 (its earliest audio/video stream start) at which video begins. */
+  /** Seconds after the file's start (`startSeconds`) at which video begins. */
   videoStreamLeadSeconds?: number;
   mediaTimeOffsetSeconds?: number;
+  /** The file's earliest audio or video timestamp, never below zero (see AudioMetadata). */
+  startSeconds?: number;
   width: number;
   height: number;
   fps: number;
@@ -538,6 +542,32 @@ export function formatFfmpegSeconds(seconds: number): string {
 function readIntervalSpec(startSeconds: number, end: number | string): string {
   const to = typeof end === "number" ? formatFfmpegSeconds(end) : end;
   return `${formatFfmpegSeconds(startSeconds)}%${to}`;
+}
+
+/**
+ * The file's own timestamp at `mediaTime`. Media time counts from the file's start
+ * (`startSeconds`), or in MP4 and WebM is the timestamp itself. FFmpeg's `-ss` counts from its
+ * own idea of the start instead, which FFmpeg 7 and earlier put on the codec priming Matroska
+ * stores before zero (AAC at -21 ms), so a plain seek read the picture early there.
+ */
+export function fileTimestampSeconds(
+  metadata: Pick<VideoMetadata, "mediaTimeOffsetSeconds" | "startSeconds">,
+  mediaTime: number,
+): number {
+  return ffmpegSeekSeconds(metadata, mediaTime) + (metadata.startSeconds ?? 0);
+}
+
+/** Input options that start a read at `mediaTime`; output timestamps count from there. */
+export function seekVideoInput(
+  metadata: Pick<VideoMetadata, "mediaTimeOffsetSeconds" | "startSeconds">,
+  mediaTime: number,
+): string[] {
+  return [
+    "-seek_timestamp",
+    "1",
+    "-ss",
+    formatFfmpegSeconds(fileTimestampSeconds(metadata, mediaTime)),
+  ];
 }
 
 export function ffmpegSeekSeconds(
@@ -1070,6 +1100,7 @@ export async function extractMediaMetadata(filePath: string): Promise<VideoMetad
       videoStreamStartSeconds: streamStart,
       videoStreamLeadSeconds: streamLeadSeconds(output, videoStream),
       mediaTimeOffsetSeconds: mediaTimeOffsetSeconds(output),
+      startSeconds: startSeconds(output),
       width: videoStream.width || stillImage()?.width || 0,
       height: videoStream.height || stillImage()?.height || 0,
       fps,
@@ -1365,9 +1396,8 @@ function audioVideoStreamStarts(output: FFProbeOutput | null): number[] {
 }
 
 function streamLeadSeconds(output: FFProbeOutput | null, stream: FFProbeStream): number {
-  const starts = audioVideoStreamStarts(output);
   const start = parseFloat(stream.start_time ?? "");
-  return Number.isFinite(start) && starts.length > 0 ? Math.max(0, start - Math.min(...starts)) : 0;
+  return Number.isFinite(start) ? Math.max(0, start - startSeconds(output)) : 0;
 }
 
 const BROWSER_PLAYS_FROM_TIMESTAMP_ZERO = /\b(mp4|webm)\b/;

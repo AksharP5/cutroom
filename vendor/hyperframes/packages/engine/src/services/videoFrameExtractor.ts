@@ -1,4 +1,5 @@
 // fallow-ignore-file unused-class-member code-duplication complexity
+// Modified by Cutroom to seek video reads on the file's own timestamps.
 /**
  * Video Frame Extractor Service
  *
@@ -51,7 +52,9 @@ import {
   extractFinalVideoFrameTimestamp,
   extractMediaMetadata,
   ffmpegSeekSeconds,
+  fileTimestampSeconds,
   formatFfmpegSeconds,
+  seekVideoInput,
   keyframeGapSeconds,
   mediaFileIdentity,
   readMetadataCache,
@@ -1054,7 +1057,7 @@ const inTailProbeSlot = createConcurrencyLimit(TAIL_PROBE_SLOTS);
 interface SegmentedExtraction {
   decodeArgs: string[];
   filterAndEncodeArgs: (seek: number) => string[];
-  ffmpegSeek: (mediaTime: number) => number;
+  seekInput: (mediaTime: number) => string[];
   videoPath: string;
   startTime: number;
   fps: number;
@@ -1112,8 +1115,7 @@ async function runSegmentedExtraction(job: SegmentedExtraction): Promise<RunFfmp
             [
               ...decodeArgs,
               "-noaccurate_seek",
-              "-ss",
-              formatFfmpegSeconds(job.ffmpegSeek(seek)),
+              ...job.seekInput(seek),
               "-i",
               videoPath,
               // Read one frame past the segment and keep exactly its own frames.
@@ -1277,8 +1279,7 @@ export async function buildVideoLayerInput(
   return {
     inputArgs: [
       "-noaccurate_seek",
-      "-ss",
-      formatFfmpegSeconds(ffmpegSeekSeconds(metadata, startTime)),
+      ...seekVideoInput(metadata, startTime),
       ...urlInputArgs(videoPath),
       "-i",
       videoPath,
@@ -1367,17 +1368,19 @@ async function extractVideoFramesRangeUnredacted(
     args.push("-c:v", decoderForCodec(metadata.videoCodec));
   }
   const decodeArgs = [...args];
-  const ffmpegSeek = (mediaTime: number) => ffmpegSeekSeconds(metadata, mediaTime);
+  const seekInput = (mediaTime: number) => seekVideoInput(metadata, mediaTime);
   if (options.finalFrameOnly) {
     // Output-side seek decodes from the start before selecting the final
     // sample. This is intentionally reserved for the one-frame path: input
     // seeking is faster, but valid unindexed transports (notably MPEG-TS with
     // a negative timestamp base) can seek to EOF and emit zero frames.
+    // -copyts compares the seek with the file's own timestamps.
     args.push(
+      "-copyts",
       "-i",
       videoPath,
       "-ss",
-      formatFfmpegSeconds(Math.max(0, ffmpegSeek(startTime))),
+      formatFfmpegSeconds(Math.max(0, fileTimestampSeconds(metadata, startTime))),
       "-frames:v",
       "1",
     );
@@ -1385,8 +1388,7 @@ async function extractVideoFramesRangeUnredacted(
     // An accurate seek drops the frame on screen at startTime; the fps sampling below needs it.
     if (sampleAtOutputFps) args.push("-noaccurate_seek");
     args.push(
-      "-ss",
-      formatFfmpegSeconds(ffmpegSeek(startTime)),
+      ...seekInput(startTime),
       "-i",
       videoPath,
       "-t",
@@ -1429,7 +1431,7 @@ async function extractVideoFramesRangeUnredacted(
       ? runSegmentedExtraction({
           decodeArgs: [...hwaccel, ...decodeArgs],
           filterAndEncodeArgs: (seek) => [...filterArgsFor(seek), ...encodeArgs],
-          ffmpegSeek,
+          seekInput,
           videoPath,
           startTime,
           fps,
