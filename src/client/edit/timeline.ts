@@ -98,6 +98,8 @@ const HistorySchema = z.object({
       id: z.string(),
       undone: z.boolean(),
       undoes: z.string().optional(),
+      /** The owner chose Skip on it, so Undo and Redo pass over it. */
+      skipped: z.literal(true).optional(),
     }),
   ),
 });
@@ -180,29 +182,106 @@ const historyPictures = new Map<
  * An Undo or Redo the engine has not answered yet, shown from the timelines around the edit it
  * takes back. Like a pending edit, it is reapplied over every newer answer until its own arrives.
  */
-let stepShown: {
+interface ShownStep {
   projectId: string;
   from: TimelineView;
   to: TimelineView;
   pressed: number;
-} | null = null;
+}
+/** Shown steps in press order. */
+let stepsShown: ShownStep[] = [];
 /** Counts edits and Undo and Redo presses, so a shown step goes under the edits made after it. */
 let presses = 0;
+
+function addStep(step: ShownStep) {
+  stepsShown = [...stepsShown, step].sort((a, b) => a.pressed - b.pressed);
+}
+
+function dropStep(step: ShownStep) {
+  stepsShown = stepsShown.filter((shown) => shown !== step);
+}
 
 /** Shows `target`'s step at once when its edit is remembered and later edits left it alone. */
 function showStep(projectId: string, target: string, pressed: number) {
   const picture = historyPictures.get(target);
-  if (!picture || pending.length || confirmed?.projectId !== projectId)
+  if (!picture || confirmed?.projectId !== projectId) return null;
+  // An unsaved edit made before the press may be what it takes back.
+  if (
+    pending.some(
+      (edit) =>
+        edit.projectId === projectId &&
+        edit.pressed < pressed &&
+        edit.undoneBy === undefined,
+    )
+  )
     return null;
+  const before = shown(projectId);
   const step = { projectId, ...picture, pressed };
-  stepShown = step;
+  addStep(step);
   const view = shown(projectId);
-  if (view?.timeline === confirmed.view.timeline) {
-    stepShown = null;
+  if (view?.timeline === before?.timeline) {
+    dropStep(step);
     return null;
   }
   useTimeline.setState({ view });
   return step;
+}
+
+/** An Undo or Redo pressed and not finished, with the entry it takes once that is known. */
+interface QueuedStep {
+  projectId: string;
+  step: "undo" | "redo";
+  known: boolean;
+  target?: string;
+}
+let queuedSteps: QueuedStep[] = [];
+
+/**
+ * The entry a press behind other Undo or Redo presses will take, from the history the editor
+ * last read and the entries those presses take. Only a step in the same direction, after presses
+ * whose entries are all known, over remembered edits of this tab, is predicted.
+ */
+function predictStep(projectId: string, step: "undo" | "redo") {
+  const ahead = queuedSteps.filter((queued) => queued.projectId === projectId);
+  if (ahead.some((queued) => queued.step !== step || !queued.known))
+    return null;
+  if (
+    unobservedNoteHistory.has(projectId) ||
+    pending.some(
+      (edit) => edit.projectId === projectId && edit.undoneBy === undefined,
+    )
+  )
+    return null;
+  const taken = new Set(ahead.map(({ target }) => target));
+  const { entries } = confirmedHistory;
+  const own =
+    unobservedTimelineHistory?.projectId === projectId
+      ? unobservedTimelineHistory.entryId
+      : undefined;
+  // History read before this tab's newest edit misses it and may miss others saved just before
+  // it, so only that edit can be predicted.
+  if (own && !entries.some(({ id }) => id === own))
+    return step === "undo" && !taken.has(own) && historyPictures.has(own)
+      ? own
+      : null;
+  const byId = new Map(entries.map((entry) => [entry.id, entry]));
+  for (const entry of entries.toReversed()) {
+    if (taken.has(entry.id) || entry.skipped) continue;
+    if (step === "undo") {
+      if (entry.undoes || entry.undone) continue;
+      return historyPictures.has(entry.id) ? entry.id : null;
+    }
+    // A live edit after the undone ones ends Redo.
+    if (!entry.undoes) {
+      if (entry.undone) continue;
+      return null;
+    }
+    const original = byId.get(entry.undoes);
+    if (entry.undone || !original || original.undoes || !original.undone)
+      continue;
+    return historyPictures.has(entry.id) ? entry.id : null;
+  }
+  return null;
 }
 
 function rememberHistoryPicture(
@@ -561,7 +640,7 @@ export function openTimeline(
   confirmed = null;
   answers.clear();
   historyPictures.clear();
-  stepShown = null;
+  stepsShown = [];
   pending = [];
   queuedNotice = null;
   clearOutsideNotice();
@@ -750,29 +829,43 @@ function needsServerProjection(commands: readonly Command[]) {
 function shown(projectId: string): TimelineView | null {
   if (confirmed?.projectId !== projectId) return null;
   const { view } = confirmed;
-  const step =
-    stepShown?.projectId === projectId &&
-    stepShown.from.composition === view.composition
-      ? stepShown
-      : null;
-  let stepped = false;
-  // The step goes under the edits made after its press, which were made on top of it.
-  const applyStep = (current: Timeline) => {
-    if (!step || stepped) return current;
-    const next =
-      current === step.from.timeline ||
-      (step.from.revision === view.revision && current === view.timeline)
-        ? step.to.timeline
-        : undoOver(step.from.timeline, step.to.timeline, current);
-    if (!next) return current;
-    stepped = true;
-    return next;
+  const steps = stepsShown.filter(
+    (step) =>
+      step.projectId === projectId &&
+      step.from.composition === view.composition,
+  );
+  let stepped = 0;
+  let stepping = false;
+  let size = view.size;
+  // Each step goes under the edits made after its press, which were made on top of it.
+  const applySteps = (current: Timeline, before: number) => {
+    for (
+      ;
+      stepped < steps.length && steps[stepped]!.pressed < before;
+      stepped++
+    ) {
+      const { from, to } = steps[stepped]!;
+      const next =
+        current === from.timeline ||
+        (from.revision === view.revision && current === view.timeline)
+          ? to.timeline
+          : undoOver(from.timeline, to.timeline, current);
+      if (!next) continue;
+      current = next;
+      stepping = true;
+      if (
+        from.size?.width !== to.size?.width ||
+        from.size?.height !== to.size?.height
+      )
+        size = to.size;
+    }
+    return current;
   };
   let timeline = view.timeline;
   for (const edit of pending) {
     if (edit.projectId !== projectId || edit.composition !== view.composition)
       continue;
-    if (step && edit.pressed > step.pressed) timeline = applyStep(timeline);
+    timeline = applySteps(timeline, edit.pressed);
     if (edit.undoneBy !== undefined) continue;
     const current = timeline;
     const hold = heldEdit?.edit === edit ? heldEdit : null;
@@ -805,18 +898,8 @@ function shown(projectId: string): TimelineView | null {
       invalidateHeldEdit(hold);
     }
   }
-  timeline = applyStep(timeline);
-  if (step && stepped) {
-    const { from, to } = step;
-    const resized =
-      from.size?.width !== to.size?.width ||
-      from.size?.height !== to.size?.height;
-    return {
-      ...view,
-      timeline,
-      ...(resized && { size: to.size }),
-    };
-  }
+  timeline = applySteps(timeline, Infinity);
+  if (stepping) return { ...view, timeline, size };
   return timeline === view.timeline ? view : { ...view, timeline };
 }
 
@@ -1487,10 +1570,9 @@ export async function editTimeline(
       pending = pending.filter((item) => item !== made);
       made.historyId = historyId;
       // An Undo pressed while this saved keeps it hidden until the Undo answers.
-      if (made.undoneBy !== undefined && !stepShown && historyId) {
+      if (made.undoneBy !== undefined && historyId) {
         const picture = historyPictures.get(historyId);
-        if (picture)
-          stepShown = { projectId, ...picture, pressed: made.undoneBy };
+        if (picture) addStep({ projectId, ...picture, pressed: made.undoneBy });
         useTimeline.setState({ view: shown(projectId) });
       }
       // The next saved edit can already use this answer's revision. The visible timeline
@@ -1628,15 +1710,26 @@ export function stepHistory(
     useTimeline.setState({ view: shown(projectId) });
   }
   // A press with nothing ahead of it shows at once, even while a read of another editor's change
-  // holds the queue. A press behind a save or another step shows when its turn comes.
+  // holds the queue. A press behind other steps shows at once when the entry it takes is clear.
   const early =
-    !priorStep && !editPending && !notePending && !withEntries && !skip
-      ? (expectedHistoryId ?? seen)
-      : null;
+    takes || notePending || withEntries || skip
+      ? null
+      : !priorStep && !editPending
+        ? (expectedHistoryId ?? seen)
+        : expectedHistoryId
+          ? null
+          : predictStep(projectId, step);
+  const press: QueuedStep = {
+    projectId,
+    step,
+    known: !!takes || early !== null,
+    ...(early && { target: early }),
+  };
+  queuedSteps = [...queuedSteps, press];
   let painted = early ? showStep(projectId, early, pressed) : null;
   const unshow = () => {
-    if (painted && stepShown === painted) {
-      stepShown = null;
+    if (painted && stepsShown.includes(painted)) {
+      dropStep(painted);
       useTimeline.setState({ view: shown(projectId) });
     }
     painted = null;
@@ -1651,7 +1744,22 @@ export function stepHistory(
         rippleRevision = null;
         // The edit this press took back was refused, so there is nothing left to undo.
         if (takes && (takes.failure !== null || takes.dropped)) return;
-        if (takes && stepShown?.pressed === pressed) painted = stepShown;
+        // Without its entry, the server's next Undo would be the edit before it.
+        if (takes && !takes.historyId) {
+          useTimeline.setState({ view: shown(projectId) });
+          showToast(
+            "That edit wasn't recorded in history, so Undo can't take it back.",
+            null,
+            { tone: "info" },
+          );
+          return;
+        }
+        if (takes)
+          painted =
+            stepsShown.find(
+              (shown) =>
+                shown.projectId === projectId && shown.pressed === pressed,
+            ) ?? null;
         const open = useTimeline.getState();
         const here = open.projectId === projectId;
         // An edit this press waited behind has saved by now, and its entry is the target.
@@ -1675,6 +1783,8 @@ export function stepHistory(
             : (priorStep || editPending) && !unseenUndo
               ? queued
               : seen);
+        press.known = true;
+        if (target) press.target = target;
         const standing = here ? confirmed?.view : undefined;
         // The press showed the step it expected. The queue settles which step this is.
         if (painted && painted.from !== historyPictures.get(target ?? "")?.from)
@@ -1780,7 +1890,7 @@ export function stepHistory(
         }
         const { entry, view, history } = replay;
         // The answer replaces the step it showed.
-        if (painted && stepShown === painted) stepShown = null;
+        if (painted) dropStep(painted);
         if (replay.skipped) {
           if (here && isOpen(projectId, open.composition)) {
             if (history && standing) settle(projectId, standing, history);
@@ -1911,6 +2021,7 @@ export function stepHistory(
   history.add(run);
   const release = () => {
     unshow();
+    queuedSteps = queuedSteps.filter((queued) => queued !== press);
     history.delete(run);
     if (!history.size) pendingHistory.delete(projectId);
   };

@@ -554,6 +554,8 @@ test("author undo processes eleven presses in order while the first response is 
     release.resolve();
   }
   await expect(markers).toHaveCount(0);
+  // The presses show at once; the requests follow one by one.
+  await expect.poll(() => received.length).toBe(steps.length);
   expect(received).toEqual(steps);
   expect(
     refreshes[0],
@@ -675,7 +677,7 @@ for (const [name, holdSecondRequest] of [
       await cdp.detach();
     }
     await expect(markers).toHaveCount(0);
-    expect(undos).toBe(3);
+    await expect.poll(() => undos).toBe(3);
     await expect(title).toBeVisible();
     await expect(title).toHaveText(outsideTitle);
     await expect(
@@ -908,4 +910,177 @@ test("Undo pressed while its razor saves takes that razor back at once", async (
   expect(undos[0]).toMatchObject({ expectedEntryId: razors[0] });
   await expect.poll(clips).toBe(before + 3);
   await expect(page.getByText("changed those clips first")).toHaveCount(0);
+});
+
+test("queued Undo presses each show at once while the first is unanswered", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Undo shows", width: 640, height: 360, duration: 10 },
+      })
+    ).json(),
+  );
+  const api = `/api/cutroom/projects/${project.id}`;
+  await page.goto(`/#project/${project.id}`);
+  await expect(page.locator(".edit-stage[data-preview-ready]")).toBeVisible();
+  for (const frame of [10, 30, 50]) {
+    await seekFrame(page, frame);
+    const saved = page.waitForResponse((response) =>
+      response.url().endsWith(`${api}/commands`),
+    );
+    await page.keyboard.press("m");
+    await saved;
+  }
+  const markers = page.getByRole("button", { name: /^Marker Marker / });
+  await expect(markers).toHaveCount(3);
+  // Hold every Undo answer: at 1,000 clips each takes about 300 ms.
+  const release = Promise.withResolvers<void>();
+  let answered = 0;
+  await page.route(`**${api}/history/undo`, async (route) => {
+    await release.promise;
+    await route.continue();
+    answered++;
+  });
+  try {
+    for (const left of [2, 1, 0]) {
+      await page.keyboard.press("Control+z");
+      await expect(markers).toHaveCount(left);
+    }
+    expect(answered).toBe(0);
+  } finally {
+    release.resolve();
+  }
+  await expect
+    .poll(async () => {
+      const response = await request.get(`${api}/timeline`);
+      return TimelineViewSchema.parse(await response.json()).timeline.markers
+        .length;
+    })
+    .toBe(0);
+  await expect(markers).toHaveCount(0);
+});
+
+test("a queued Undo never shows an older edit while history misses this tab's newest", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Stale history", width: 640, height: 360, duration: 10 },
+      })
+    ).json(),
+  );
+  const api = `/api/cutroom/projects/${project.id}`;
+  await page.goto(`/#project/${project.id}`);
+  await expect(page.locator(".edit-stage[data-preview-ready]")).toBeVisible();
+  const marker = (n: number) =>
+    page.getByRole("button", { name: `Marker Marker ${n}`, exact: true });
+  await seekFrame(page, 10);
+  const firstRead = page.waitForResponse(
+    (response) =>
+      response.url().endsWith(`${api}/history`) &&
+      response.request().method() === "GET",
+  );
+  await page.keyboard.press("m");
+  await firstRead;
+  await seekFrame(page, 30);
+  // Markers 2 and 3 save in one burst. The history read after the last save stays out.
+  let saves = 0;
+  const lastSave = Promise.withResolvers<void>();
+  page.on("response", (response) => {
+    if (response.url().endsWith(`${api}/commands`) && ++saves === 2)
+      lastSave.resolve();
+  });
+  const historyHeld = Promise.withResolvers<void>();
+  const undoHeld = Promise.withResolvers<void>();
+  await page.route(`**${api}/history`, async (route) => {
+    if (route.request().method() === "GET" && saves === 2)
+      await historyHeld.promise;
+    await route.continue();
+  });
+  await page.route(`**${api}/history/undo`, async (route) => {
+    await undoHeld.promise;
+    await route.continue();
+  });
+  try {
+    await page.keyboard.press("m");
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("m");
+    await lastSave.promise;
+    await page.evaluate(() => new Promise((resolve) => setTimeout(resolve)));
+    await page.keyboard.press("Control+z");
+    await page.keyboard.press("Control+z");
+    await expect(marker(3)).toHaveCount(0);
+    // The second press waits for its turn to read history rather than guess Marker 1.
+    await expect(marker(1)).toHaveCount(1);
+  } finally {
+    historyHeld.resolve();
+    undoHeld.resolve();
+  }
+  await expect
+    .poll(async () => {
+      const response = await request.get(`${api}/timeline`);
+      return TimelineViewSchema.parse(await response.json()).timeline.markers
+        .length;
+    })
+    .toBe(1);
+  await expect(marker(1)).toHaveCount(1);
+  await expect(marker(2)).toHaveCount(0);
+});
+
+test("Undo of an edit saved without a history entry leaves the edit before it alone", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Unrecorded", width: 640, height: 360, duration: 10 },
+      })
+    ).json(),
+  );
+  const api = `/api/cutroom/projects/${project.id}`;
+  await page.goto(`/#project/${project.id}`);
+  await expect(page.locator(".edit-stage[data-preview-ready]")).toBeVisible();
+  const marker = (n: number) =>
+    page.getByRole("button", { name: `Marker Marker ${n}`, exact: true });
+  await seekFrame(page, 10);
+  const firstRead = page.waitForResponse(
+    (response) =>
+      response.url().endsWith(`${api}/history`) &&
+      response.request().method() === "GET",
+  );
+  await page.keyboard.press("m");
+  await firstRead;
+  // The second marker saves, but its answer names no history entry.
+  const save = Promise.withResolvers<void>();
+  await page.route(`**${api}/commands`, async (route) => {
+    await save.promise;
+    const response = await route.fetch();
+    const { "x-cutroom-history-entry": _entry, ...headers } =
+      response.headers();
+    await route.fulfill({ response, headers });
+  });
+  let undos = 0;
+  await page.route(`**${api}/history/undo`, async (route) => {
+    undos++;
+    await route.continue();
+  });
+  try {
+    await seekFrame(page, 30);
+    await page.keyboard.press("m");
+    await expect(marker(2)).toHaveCount(1);
+    await page.keyboard.press("Control+z");
+    await expect(marker(2)).toHaveCount(0);
+  } finally {
+    save.resolve();
+  }
+  await expect(page.locator(".toast")).toContainText("Undo can't take it back");
+  await expect(marker(1)).toHaveCount(1);
+  await expect(marker(2)).toHaveCount(1);
+  expect(undos).toBe(0);
 });
