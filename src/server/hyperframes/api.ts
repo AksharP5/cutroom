@@ -1717,6 +1717,7 @@ export function createHyperframesApi(
       mix.signature,
       Boolean(ramp?.pending.length),
       ramp?.pieces ?? [],
+      url.searchParams.has("hf-capture"),
     );
     const checkedSourceTiming = async (
       compiled: PreviewTiming,
