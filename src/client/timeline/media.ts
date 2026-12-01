@@ -5,7 +5,7 @@ import {
   previewMediaPath,
 } from "../../shared/media";
 import { waveformPeak } from "./math";
-import { fetchMediaReady } from "../mediaAsset";
+import { fetchMediaProbe, fetchMediaReady } from "../mediaAsset";
 import { filmGrades } from "./filmGrades";
 import type { Grade } from "../../shared/timeline/grade";
 
@@ -220,6 +220,8 @@ export function createTimelineMedia(
     return Float32Array.from(pairs, (peak) => waveformPeak(peak / 32768));
   });
 
+  const probes = cache((url) => fetchMediaProbe(url, closing.signal));
+
   const firstPeaks = new Map<string, string>();
 
   let wanted: string[] = [];
@@ -306,6 +308,11 @@ export function createTimelineMedia(
      * Minimum and maximum pairs of one chunk of a waveform level, bucket `chunk * PEAK_CHUNK`
      * onward. With `fetch` false it only answers from memory.
      */
+    /** How many channels a source's sound has, once its probe has loaded. */
+    channels(src: string) {
+      const url = route("probe", src);
+      return url === null ? undefined : probes.get(url)?.channels;
+    },
     peaks(src: string, level: number, chunk: number, fetch: boolean) {
       const url = peakUrl(src, level, chunk);
       if (url === null) return undefined;
@@ -321,7 +328,8 @@ export function createTimelineMedia(
       wanted = [];
       firstPeaks.clear();
       paths.clear();
-      for (const held of [films, pictures, stills, frames, peaks]) held.clear();
+      for (const held of [films, pictures, stills, frames, peaks, probes])
+        held.clear();
     },
   };
 }

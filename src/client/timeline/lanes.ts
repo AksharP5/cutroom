@@ -62,6 +62,7 @@ import {
   clipName,
   clipNamed,
   clipsByTrack,
+  pictureSound,
   rowsBetween,
 } from "./math";
 import type { Row, RowLayout, TrackClips } from "./math";
@@ -483,6 +484,7 @@ export function useLaneGestures(options: LaneGestureOptions) {
       const row = rowOf(piece?.track);
       return piece && source && row ? [{ piece, source, row }] : [];
     });
+    const pictured = made.length ? pictureSound(shown.clips) : new Set();
     if (boxes)
       for (
         let index = 0;
@@ -497,7 +499,7 @@ export function useLaneGestures(options: LaneGestureOptions) {
         box.hidden = !item;
         if (!item) continue;
         const { piece, source, row } = item;
-        box.className = `tl-clip tl-piece ${source.kind} on-${row.track.kind}${source.enabled ? "" : " disabled"}`;
+        box.className = `tl-clip tl-piece ${source.kind} on-${row.track.kind}${pictured.has(piece.id) ? " pictured" : ""}${source.enabled ? "" : " disabled"}`;
         box.style.height = `${row.height - 2}px`;
         box.style.transform = `translate(${piece.start * ppf}px, ${row.top}px) scaleX(${Math.max(1, piece.duration * ppf - 1)})`;
       }

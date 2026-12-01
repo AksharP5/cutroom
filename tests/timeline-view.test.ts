@@ -24,6 +24,7 @@ import {
   majorTicks,
   mountedRange,
   pageTarget,
+  pictureSound,
   peakLevel,
   rowsBetween,
   scrollForAnchor,
@@ -838,4 +839,16 @@ test("/ plays around the selected clips, gap or cut, and the playhead when nothi
     }),
   ).toEqual({ from: 90, to: 120 });
   expect(selectedSpan(state, emptySelection)).toBeNull();
+});
+
+test("sound linked to a picture draws in the picture's colours, other sound keeps its own", () => {
+  const clips = [
+    clip("take", 0, 0, 30, { link: "take-link" }),
+    clip("take-sound", 1, 0, 30, { kind: "audio", link: "take-link" }),
+    // Two sound clips linked to each other have no picture to take colour from.
+    clip("music", 2, 0, 30, { kind: "audio", link: "bed" }),
+    clip("music-tail", 2, 30, 30, { kind: "audio", link: "bed" }),
+    clip("voice", 3, 0, 30, { kind: "voiceover", link: "take-link" }),
+  ];
+  expect([...pictureSound(clips)]).toEqual(["take-sound"]);
 });
