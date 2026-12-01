@@ -207,6 +207,59 @@ test.skipIf(!Bun.which("ffprobe"))(
         "tone ramp.wav",
       ]);
 
+      // Two ramps from different files each carry their own file's sound.
+      await Promise.all(
+        [
+          ["loud.wav", 0.5],
+          ["quiet.wav", 0.05],
+        ].map(([name, level]) =>
+          run([
+            "ffmpeg",
+            ...["-v", "error", "-f", "lavfi"],
+            ...["-i", `aevalsrc=${level}*sin(2*PI*440*t):s=48000:d=4`],
+            join(project.path, String(name)),
+          ]),
+        ),
+      );
+      const ramp = (id: string, track: number) =>
+        `<audio id="${id}" src="${id}.wav" data-start="0" data-duration="1" data-track-index="${track}" data-automation='${JSON.stringify({ version: 1, lanes: [rate] })}'></audio>`;
+      await writeFile(
+        join(project.path, "index.html"),
+        `<main data-composition-id="pair" data-width="320" data-height="240" data-duration="4">${ramp("loud", 0)}${ramp("quiet", 1)}</main>`,
+      );
+      const pair = await start({});
+      const pairBody: unknown = await pair.json();
+      expect(pair.ok, JSON.stringify(pairBody)).toBe(true);
+      const pairSound = join(
+        ResolveExportSchema.parse(pairBody).outputPath,
+        "Sound",
+      );
+      const rms = async (name: string) => {
+        const child = Bun.spawn(
+          ["ffmpeg", "-v", "error", "-i", join(pairSound, name)].concat([
+            "-ac",
+            "1",
+            "-f",
+            "f32le",
+            "-",
+          ]),
+          { stdout: "pipe" },
+        );
+        const samples = new Float32Array(
+          await new Response(child.stdout).arrayBuffer(),
+        );
+        expect(await child.exited).toBe(0);
+        return Math.sqrt(
+          samples.reduce((sum, sample) => sum + sample * sample, 0) /
+            samples.length,
+        );
+      };
+      // Sharing one stretched file would give both the same level.
+      const [loud, quiet] = await Promise.all(
+        ["loud ramp.wav", "quiet ramp.wav"].map(rms),
+      );
+      expect(loud / quiet).toBeCloseTo(10, 1);
+
       await writeFile(
         join(project.path, scene),
         `<template>${html("../tone.wav", [rate])}</template>`,

@@ -30,7 +30,7 @@ import {
   unavailableProjectFile,
 } from "../projects/path";
 import { layerTracks } from "./layers";
-import type { LayerTrack } from "./layers";
+import type { LayerTrack, TransitionEdge } from "./layers";
 import { isSound, isSpeedRamped, label, planResolveTimeline } from "./plan";
 import { writeResolveImporter } from "./importer";
 import type { ClipMedia } from "./plan";
@@ -125,8 +125,15 @@ async function clipMedia(source: ResolveSource) {
   return { media, offline: [...offline].sort(), unreachable };
 }
 
-/** Copies each file once into `folder`, keeping its name unless another file took it. */
-async function copyMedia(folder: string, media: Map<string, ClipMedia>) {
+/**
+ * Copies each file once into `folder`, keeping its name unless another file took it. Clips in
+ * `rendered` play from a render or WAV in the package, so their originals stay where they are.
+ */
+async function copyMedia(
+  folder: string,
+  media: Map<string, ClipMedia>,
+  rendered: ReadonlySet<string>,
+) {
   await mkdir(folder);
   const copies = new Map<string, Promise<string>>();
   const taken = new Set<string>();
@@ -150,6 +157,7 @@ async function copyMedia(folder: string, media: Map<string, ClipMedia>) {
   };
   await Promise.all(
     [...media].map(async ([id, entry]) => {
+      if (rendered.has(id)) return;
       if (entry.kind === "still")
         media.set(id, { kind: "still", path: await copy(entry.path) });
       else
@@ -408,6 +416,7 @@ async function rampSound(
     const id = runId(slice.src, slice.run);
     let file = runs.get(id);
     if (file) return file;
+    const target = join(scratch, `${runs.size}.wav`);
     file = (async () => {
       const relative = localMediaPath(source.composition, slice.src);
       const shared =
@@ -415,7 +424,6 @@ async function rampSound(
         (await options.rampRun?.(relative, slice.run, slice.frames));
       if (shared) return shared;
       await mkdir(scratch, { recursive: true });
-      const target = join(scratch, `${runs.size}.wav`);
       const made = await prepareLocalRun(
         path,
         target,
@@ -463,14 +471,20 @@ async function rampSound(
   return files;
 }
 
-/** A clip drawn into a layer render: plain video of that file, every look already in it. */
-const rendered = (clip: Clip, mediaStart: number): Clip => ({
+/**
+ * A clip drawn into a layer render: plain video of that file, every look already in it. It keeps
+ * the transitions the render left to Resolve, and its link to its sound.
+ */
+const rendered = (
+  clip: Clip,
+  mediaStart: number,
+  handles: readonly TransitionEdge[] = [],
+): Clip => ({
   ...clip,
   kind: "video",
   mediaStart,
   playbackRate: 1,
   hasAudio: false,
-  link: null,
   volume: null,
   opacity: null,
   x: null,
@@ -485,8 +499,8 @@ const rendered = (clip: Clip, mediaStart: number): Clip => ({
   style: {},
   fadeIn: 0,
   fadeOut: 0,
-  transitionIn: null,
-  transitionOut: null,
+  transitionIn: handles.includes("in") ? clip.transitionIn : null,
+  transitionOut: handles.includes("out") ? clip.transitionOut : null,
   automation: null,
   fx: [],
 });
@@ -503,7 +517,15 @@ async function writePackage(
 ): Promise<ResolveExport> {
   const decoded = await prepareSound(join(folder, "Sound"), media, sound);
   options.signal?.throwIfAborted();
-  if (options.copyMedia) await copyMedia(join(folder, "Media"), media);
+  if (options.copyMedia)
+    await copyMedia(
+      join(folder, "Media"),
+      media,
+      new Set([
+        ...ramped,
+        ...layers.flatMap(({ clips }) => clips.map(({ id }) => id)),
+      ]),
+    );
   options.signal?.throwIfAborted();
   const { fps } = source.timeline;
   const replaced = new Map<string, Clip>();
@@ -571,7 +593,11 @@ async function writePackage(
       media.set(clip.id, { kind: "file", facts });
       replaced.set(
         clip.id,
-        rendered(clip, ((clip.start - layer.start) * fps.den) / fps.num),
+        rendered(
+          clip,
+          ((clip.start - layer.start) * fps.den) / fps.num,
+          layer.handles.get(clip.id),
+        ),
       );
     }
     // A layer of ramped clips alone is named with their speed points instead.
@@ -636,17 +662,19 @@ async function writePackage(
     const key = clip.link ?? clip.id;
     rampGroups.set(key, [...(rampGroups.get(key) ?? []), clip]);
   }
-  const rampNotes = [...rampGroups.values()].map((group) => {
-    const clip = group[0]!;
-    const points = speedPoints(clip, fps)!.map(
-      ({ frame, speed, ease }) =>
-        `${Number((speed * 100).toFixed(1))}% at ${formatTimecode(clip.start + Math.round(frame), fps)}${EASES[ease]}`,
-    );
-    const files = group.map(({ id }) => rampFiles.get(id)).join(" and ");
-    return oneLine(
-      `"${label(clip)}" at ${formatTimecode(clip.start, fps)} plays its speed ramp from ${files}. To rebuild the ramp on the original, its speed points are ${points.join(", ")}.`,
-    );
-  });
+  const rampNotes = [...rampGroups.values()]
+    .sort((a, b) => a[0]!.start - b[0]!.start)
+    .map((group) => {
+      const clip = group[0]!;
+      const points = speedPoints(clip, fps)!.map(
+        ({ frame, speed, ease }) =>
+          `${Number((speed * 100).toFixed(1))}% at ${formatTimecode(clip.start + Math.round(frame), fps)}${EASES[ease]}`,
+      );
+      const files = group.map(({ id }) => rampFiles.get(id)).join(" and ");
+      return oneLine(
+        `"${label(clip)}" at ${formatTimecode(clip.start, fps)} plays its speed ramp from ${files}. To rebuild the ramp on the original, its speed points are ${points.join(", ")}.`,
+      );
+    });
   const summary = join(folder, "Summary.txt");
   await writeFile(
     summary,

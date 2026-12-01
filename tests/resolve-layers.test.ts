@@ -285,3 +285,112 @@ test.skipIf(!Bun.which("ffmpeg"))(
   },
   60_000,
 );
+
+test.skipIf(!Bun.which("ffmpeg"))(
+  "a ramped clip dissolving into footage leaves the dissolve to Resolve, with handles in its render",
+  async () => {
+    const shot = (id: string, at: number) => ({
+      type: "insert",
+      track: 0,
+      at,
+      clip: { id, kind: "video", src: "shot.mp4", duration: 60, mediaStart: 1 },
+    });
+    const timeline = applyAll(
+      {
+        fps: { num: 30, den: 1 },
+        duration: 180,
+        tracks: [newTrack(0, "video")],
+        clips: [],
+        markers: [],
+        range: { in: null, out: null },
+      },
+      [
+        shot("before", 0),
+        shot("ramp", 60),
+        shot("after", 120),
+        {
+          type: "setSpeed",
+          clipId: "ramp",
+          points: [
+            { frame: 0, speed: 0.5 },
+            { frame: 59, speed: 2 },
+          ],
+        },
+        {
+          type: "setTransition",
+          from: "ramp",
+          to: "after",
+          transition: { duration: 10 },
+        },
+      ].map((command) => CommandSchema.parse(command)),
+      { mediaLengths: new Map([["shot.mp4", 10]]) },
+    );
+    const [layer] = layerTracks(timeline, new Set(["before", "after"]));
+    // The render runs five frames past the cut, where the dissolve ends.
+    expect(layer).toMatchObject({ start: 60, end: 125 });
+    expect(layer!.handles).toEqual(new Map([["ramp", ["out"]]]));
+
+    const f = await projectFixture();
+    try {
+      const project = await f.store.create({
+        name: "Ramp dissolve",
+        width: 320,
+        height: 240,
+        duration: 6,
+      });
+      const ffmpeg = async (args: string[]) => {
+        const child = Bun.spawn(
+          ["ffmpeg", "-v", "error", "-nostdin", ...args],
+          {
+            stderr: "pipe",
+          },
+        );
+        if ((await child.exited) !== 0)
+          throw new Error(await new Response(child.stderr).text());
+      };
+      await ffmpeg([
+        ...["-f", "lavfi", "-i", "color=c=red:s=320x240:r=30:d=10"],
+        ...["-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p"],
+        join(project.path, "shot.mp4"),
+      ]);
+      const result = await exportResolve(
+        {
+          project,
+          composition: "index.html",
+          name: "Ramp dissolve",
+          timeline,
+          size: { width: 320, height: 240 },
+          images: new Map(),
+        },
+        {
+          directory: f.directory,
+          copyMedia: true,
+          render: async (layer, output) => {
+            const path = join(output.directory, output.filename);
+            await ffmpeg([
+              ...["-f", "lavfi", "-i"],
+              `color=c=black:s=320x240:r=30:d=${(layer.end - layer.start) / 30},format=yuva444p10le`,
+              ...["-c:v", "prores_ks", "-profile:v", "4444", path],
+            ]);
+            return path;
+          },
+        },
+      );
+      const fcpxml = await readFile(result.timeline, "utf8");
+      // The ramp's cut is the first two seconds of its render, the dissolve centred on its end.
+      expect(fcpxml).toMatch(
+        /<video ref="r\d+" name="[^"]*" offset="2s" start="0s" duration="2s"/,
+      );
+      expect(fcpxml).toContain(
+        '<transition name="Cross Dissolve" offset="23/6s" duration="1/3s">',
+      );
+      // The footage plays from the original; only the render is packaged.
+      expect(await readdir(join(result.outputPath, "Media"))).toEqual([
+        "shot.mp4",
+      ]);
+    } finally {
+      await f.close();
+    }
+  },
+  60_000,
+);
