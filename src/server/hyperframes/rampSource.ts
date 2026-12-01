@@ -1,11 +1,12 @@
 import { mkdir } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
-import { runFfmpeg, runFfprobe } from "@hyperframes/engine";
+import { exactAudioRead, runFfmpeg, runFfprobe } from "@hyperframes/engine";
+import type { RenderHost } from "@hyperframes/engine";
 import { decodableAudioStream } from "@hyperframes/parsers/media-streams";
 import { sourceTimeAt } from "@hyperframes/core";
 import type { RateSpec } from "@hyperframes/core";
 import { z } from "zod";
-import { exactAudioRead, localMediaInputOptions } from "../media/input.ts";
+import { localMediaInputOptions } from "../media/input.ts";
 import { prepareRampRun, prepareStretch, sliceRun } from "./rampAudio.ts";
 import type { RampRun, RunSlice } from "../../shared/timeline/rampRuns.ts";
 
@@ -184,3 +185,47 @@ export async function sliceLocalRun(
   await sliceRun(path, output, from, to);
   return { success: true, outputPath: output };
 }
+
+/**
+ * The render's ramp audio: a piece's share of its run, or, for sound the document gives no run, its
+ * own rate lane stretched. A read that fails falls back to the HyperFrames mixer's.
+ */
+export const readRampAudio: NonNullable<RenderHost["readRampAudio"]> = async ({
+  srcPath,
+  outputPath,
+  mediaStart,
+  duration,
+  playbackRate,
+  rampRun,
+  signal,
+  timeout,
+}) => {
+  if (rampRun) {
+    const sliced = await sliceLocalRun(
+      srcPath,
+      outputPath,
+      rampRun,
+      signal,
+      timeout,
+    ).catch((error: unknown) => {
+      if (signal?.aborted) throw error;
+      console.warn("Could not read the ramp audio run:", error);
+      return null;
+    });
+    return sliced !== null;
+  }
+  if (typeof playbackRate !== "object") return false;
+  const prepared = await prepareLocalRamp(
+    srcPath,
+    outputPath,
+    mediaStart,
+    duration,
+    playbackRate,
+    signal,
+    timeout,
+  ).catch((error: unknown) => {
+    if (signal?.aborted) throw error;
+    return null;
+  });
+  return prepared?.success ?? false;
+};

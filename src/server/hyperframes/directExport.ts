@@ -10,8 +10,11 @@ import {
   runFfmpeg,
   sdrCanvasColourFilters,
 } from "@hyperframes/engine";
-import type { EngineConfig, VideoMetadata } from "@hyperframes/engine";
-import type { AudioMixElement } from "./audioClock.ts";
+import type {
+  AudioElement,
+  EngineConfig,
+  VideoMetadata,
+} from "@hyperframes/engine";
 import { alignRangeAudio, mixRangeAudio } from "./rangeAudio.ts";
 import { ExportStageError } from "./renderFailure.ts";
 import { projectPath } from "../projects/path.ts";
@@ -45,7 +48,7 @@ export type AudioStage = (input: {
   workDir: string;
   totalFrames: number;
   fps: Fps;
-  audios: AudioMixElement[];
+  audios: AudioElement[];
   masterFxChain?: string;
   ffmpegProcessTimeout: number;
   audioGain: number;
@@ -855,7 +858,7 @@ export async function exportDirect(
     projectDir: string;
     outputPath: string;
     audioStage: AudioStage;
-    collectAudio: (html: string) => AudioMixElement[];
+    collectAudio: (html: string) => AudioElement[];
     progress: Progress;
   },
 ) {
