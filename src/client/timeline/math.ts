@@ -62,6 +62,11 @@ export const MAX_PPF = 32;
 export const LABEL_SPACING = 96;
 /** A clip shows its duration once it is this wide. */
 export const LENGTH_MIN_WIDTH = 200;
+/**
+ * A clip whose footage is being prepared says how far from this width, below its duration's, so
+ * a cut's shorter clips show it.
+ */
+export const PREPARING_MIN_WIDTH = 140;
 /** A clip shows its own name once it is this wide. Narrower, it is picture and sound alone. */
 export const NAME_MIN_WIDTH = 48;
 /** A same-source run averaging below this width draws as one body. */

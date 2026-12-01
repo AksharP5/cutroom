@@ -688,6 +688,35 @@ input.tl-track-gain {
   color: var(--text-secondary);
   font-weight: var(--weight-regular);
 }
+/*
+  A clip whose footage is being prepared: its rail fills from the left as the proxy is made, over
+  a dim rail for the rest, and its duration reads how far. Static between the server's reports;
+  no hatch, which means an agent is working.
+*/
+.tl-clip.preparing {
+  box-shadow: none;
+  background:
+    linear-gradient(
+        to right,
+        var(--rail) calc(var(--prepared, 0) * 100%),
+        var(--rail-pending) 0
+      )
+      top / 100% var(--stroke-rail) no-repeat,
+    linear-gradient(
+      var(--head) var(--size-clip-name),
+      var(--body) var(--size-clip-name)
+    );
+}
+/* "Preparing 26%" shows on clips from 140 px, where a duration needs 200. */
+.tl-length.tl-preparing {
+  max-width: max(0px, (100% - 129px) * 9999);
+  animation-range: exit calc(100% - 130px) exit calc(100% - 90px);
+}
+.tl-preparing::after {
+  counter-reset: made var(--made, 0);
+  content: "Preparing " counter(made) "%";
+}
+
 /* A selected clip's name strip and rail turn to paper, with dark text. Instant. */
 .tl-clip.selected,
 .tl-label.selected {

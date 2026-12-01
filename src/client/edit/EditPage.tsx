@@ -1,6 +1,7 @@
 import { toggleSpeedLines } from "../timeline/ClipSpeed";
 import { isAudioKind } from "../../shared/timeline/schema";
 import { watchMattes } from "./mattes";
+import { watchPreparation } from "./preparation";
 import { useContext, useEffect, useRef, useState } from "react";
 import type { PointerEvent } from "react";
 import {
@@ -243,6 +244,7 @@ export function EditPage({
       return loadTimeline(projectId, closing.signal);
     });
     watchMattes(projectId, closing.signal);
+    watchPreparation(projectId, closing.signal);
     // Any project change can move the timeline or the undo history.
     const stopProject = subscribeProjectEvents(
       projectId,
