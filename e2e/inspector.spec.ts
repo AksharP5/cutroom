@@ -180,7 +180,7 @@ test("inspector commits, scrubs, cancels, accepts real MCP edits and exports the
     // Observe the frame that the timeline lands. Changes must already be in that same frame.
     await page.evaluate(() => {
       const observer = new MutationObserver(() => {
-        if (!document.querySelector('[data-agent-change="picture"]')) return;
+        if (!document.querySelector('[data-agent-span~="picture"]')) return;
         requestAnimationFrame(
           () =>
             (document.documentElement.dataset.ledgerInFrame = String(
@@ -249,9 +249,9 @@ test("inspector commits, scrubs, cancels, accepts real MCP edits and exports the
       agentRow.getByRole("button", { name: "Accept", exact: true }),
     ).toBeVisible();
     await expect(agentRow).not.toContainText("Accepted");
-    await expect(page.locator('[data-agent-change="picture"]')).toHaveCount(1);
+    await expect(page.locator('[data-agent-span~="picture"]')).toHaveCount(1);
     await agentRow.getByRole("button", { name: "Accept", exact: true }).click();
-    await expect(page.locator('[data-agent-change="picture"]')).toHaveCount(0);
+    await expect(page.locator('[data-agent-span~="picture"]')).toHaveCount(0);
     // Accepted work settles quietly: no rule, no button.
     await expect(
       agentRow.getByRole("button", { name: "Accept", exact: true }),

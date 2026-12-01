@@ -167,7 +167,7 @@ export function App() {
   const [creating, setCreating] = useState(false);
   const error = useWorkspace((state) => state.toast);
   const toastTone = useWorkspace((state) => state.toastTone);
-  const toastAction = useWorkspace((state) => state.toastAction);
+  const toastActions = useWorkspace((state) => state.toastActions);
   const [toastLeaving, setToastLeaving] = useState(false);
   useEffect(() => setToastLeaving(false), [error]);
   const attachmentResolve = useRef<{
@@ -517,9 +517,11 @@ export function App() {
               }}
             >
               <span title={error}>{error}</span>
-              {toastAction && (
-                <button onClick={toastAction.run}>{toastAction.label}</button>
-              )}
+              {toastActions.map(({ label, run }) => (
+                <button key={label} onClick={run}>
+                  {label}
+                </button>
+              ))}
               <button onClick={() => setToastLeaving(true)}>Dismiss</button>
             </div>
           )}
