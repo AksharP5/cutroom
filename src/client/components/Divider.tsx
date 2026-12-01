@@ -15,7 +15,7 @@ export interface DividerPane {
 
 /**
  * A seam the pointer or the arrow keys move. While a drag runs only the seam moves, so the panes
- * reflow and the timeline redraws once, when it lands. The size is remembered for this window.
+ * reflow and the timeline redraws once, when it lands. The size is remembered across launches.
  */
 export function Divider({
   axis,
@@ -50,7 +50,7 @@ export function Divider({
     if (!divider || !parent) return;
     const target = latestPane.current(parent);
     const sign = grows === "forward" ? 1 : -1;
-    const persisted = Number(sessionStorage.getItem(storageKey));
+    const persisted = Number(localStorage.getItem(storageKey));
     let saved = persisted > 0 && Number.isFinite(persisted) ? persisted : null;
     let limits = target.limits();
     let drag: {
@@ -85,12 +85,12 @@ export function Divider({
 
     const save = (requested: number) => {
       saved = clamp(requested);
-      sessionStorage.setItem(storageKey, String(saved));
+      localStorage.setItem(storageKey, String(saved));
       show();
     };
     const reset = () => {
       saved = null;
-      sessionStorage.removeItem(storageKey);
+      localStorage.removeItem(storageKey);
       show();
     };
     const larger = axis === "x" ? "ArrowRight" : "ArrowDown";

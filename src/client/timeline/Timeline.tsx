@@ -964,7 +964,8 @@ export function Timeline({
       // Compact and Tall are the owner's pick, so only the default density fits the room.
       ...(viewSettings.density === "normal" && room > 0
         ? {
-            fill: { height: room, audio: sizes.tall.audio },
+            // The last track's resize handle hangs a pixel below the room, which would scroll.
+            fill: { height: room - 1, audio: sizes.tall.audio },
           }
         : {}),
     }),

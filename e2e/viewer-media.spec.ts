@@ -1045,7 +1045,7 @@ test("paused holds match native object-fit, transforms, opacity and stacking, th
 }, testInfo) => {
   // The bounds below are resampling noise at the viewer size a 337 px timeline leaves.
   await page.addInitScript(() =>
-    sessionStorage.setItem("cutroom.timelineHeight", "337"),
+    localStorage.setItem("cutroom.timelineHeight", "337"),
   );
   const { seek } = await openMedia(page, request, {
     pattern: true,

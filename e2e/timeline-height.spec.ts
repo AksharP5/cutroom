@@ -62,6 +62,17 @@ test("the timeline takes its share of the window, fits seven tracks, and keeps a
   await page.setViewportSize({ width: 1440, height: 900 });
   await expect(divider).toHaveAttribute("aria-valuenow", "378");
   await expect.poll(() => allTracksShow(page)).toBe(true);
+  // At the 337 px floor the seven tracks fill the timeline without a scroll.
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await expect(divider).toHaveAttribute("aria-valuenow", "337");
+  await expect
+    .poll(() =>
+      page
+        .locator(".tl-scroll")
+        .evaluate((scroll) => scroll.scrollHeight - scroll.clientHeight),
+    )
+    .toBe(0);
+  await page.setViewportSize({ width: 1440, height: 900 });
 
   // The seam moves under the pointer; the panes change once, when it lands.
   const seam = (await divider.boundingBox())!;

@@ -823,12 +823,25 @@ input.edit-now {
 .edit-split {
   cursor: row-resize;
   touch-action: none;
+  position: relative;
   background: var(--surface-ground);
+}
+.edit-split::before {
+  content: "";
+  position: absolute;
+  inset: calc((100% - var(--stroke-hair)) / 2) 0;
+  background: var(--selection);
+  opacity: 0;
+  transition: opacity var(--duration-hover) var(--ease-fade);
+  pointer-events: none;
 }
 .edit-split[data-dragging] {
   z-index: var(--z-workspace-divider);
-  background: var(--selection);
   will-change: translate;
+}
+.edit-split:hover::before,
+.edit-split[data-dragging]::before {
+  opacity: 1;
 }
 .edit-split:focus-visible {
   outline: var(--focus-ring-width) solid var(--focus-ring-color);
