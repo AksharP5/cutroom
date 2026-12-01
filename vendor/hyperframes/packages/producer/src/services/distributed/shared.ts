@@ -227,10 +227,6 @@ function readVideoMetadata(
       colorSpace: readString(color.colorSpace, `${field}.colorSpace.colorSpace`),
     };
   }
-  const mediaTimeOffsetSeconds =
-    record.mediaTimeOffsetSeconds === undefined
-      ? 0
-      : readFiniteNumber(record.mediaTimeOffsetSeconds, `${field}.mediaTimeOffsetSeconds`);
   return {
     durationSeconds: readFiniteNumber(record.durationSeconds, `${field}.durationSeconds`),
     videoStreamDurationSeconds: readFiniteNumber(
@@ -248,12 +244,20 @@ function readVideoMetadata(
       record.videoStreamLeadSeconds === undefined
         ? 0
         : readFiniteNumber(record.videoStreamLeadSeconds, `${field}.videoStreamLeadSeconds`),
-    mediaTimeOffsetSeconds,
-    // Plans from before the start was stored seeked from it only as MP4 and WebM's offset.
-    startSeconds:
-      record.startSeconds === undefined
-        ? mediaTimeOffsetSeconds
-        : readFiniteNumber(record.startSeconds, `${field}.startSeconds`),
+    mediaTimeOffsetSeconds:
+      record.mediaTimeOffsetSeconds === undefined
+        ? 0
+        : readFiniteNumber(record.mediaTimeOffsetSeconds, `${field}.mediaTimeOffsetSeconds`),
+    // Plans written before these existed seek as they did then: from FFmpeg's own start.
+    ...(record.startSeconds === undefined || record.ffmpegStartSeconds === undefined
+      ? {}
+      : {
+          startSeconds: readFiniteNumber(record.startSeconds, `${field}.startSeconds`),
+          ffmpegStartSeconds: readFiniteNumber(
+            record.ffmpegStartSeconds,
+            `${field}.ffmpegStartSeconds`,
+          ),
+        }),
     width: readPositiveInteger(record.width, `${field}.width`),
     height: readPositiveInteger(record.height, `${field}.height`),
     fps: readFiniteNumber(record.fps, `${field}.fps`),

@@ -45,13 +45,15 @@ export const RampTaskSchema = z.object({
 export type RampTask = z.infer<typeof RampTaskSchema>;
 /**
  * How an editing proxy is cut into pieces of about four seconds that play as soon as each is made.
- * Times are on the proxy's clock, the source's own with its start at zero.
+ * Times are on the proxy's clock, the source's own from its start, never below zero.
  */
 export const PiecesSchema = z.object({
   /** The source's video clock, which the proxy keeps. */
   timeBase: z.string().regex(/^\d+\/\d+$/),
-  /** The source's first timestamp, where the proxy's clock starts, as export reads it. */
+  /** The source's first timestamp, never below zero, where the proxy's clock starts. */
   start: z.number(),
+  /** FFmpeg's own start, which its -ss counts from. */
+  ffmpegStart: z.number().optional(),
   /** The source's first sound stream, which AAC pieces carry as it is. */
   audio: z.string().nullable(),
   /** The first picture on the proxy's clock. */

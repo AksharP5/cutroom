@@ -1,5 +1,5 @@
 // fallow-ignore-file unused-class-member code-duplication complexity
-// Modified by Cutroom to seek video reads on the file's own timestamps.
+// Modified by Cutroom to seek video reads from FFmpeg's own start, and key cached frames by the file's.
 /**
  * Video Frame Extractor Service
  *
@@ -52,9 +52,8 @@ import {
   extractFinalVideoFrameTimestamp,
   extractMediaMetadata,
   ffmpegSeekSeconds,
-  fileTimestampSeconds,
   formatFfmpegSeconds,
-  seekVideoInput,
+  videoSeekSeconds,
   keyframeGapSeconds,
   mediaFileIdentity,
   readMetadataCache,
@@ -1057,7 +1056,7 @@ const inTailProbeSlot = createConcurrencyLimit(TAIL_PROBE_SLOTS);
 interface SegmentedExtraction {
   decodeArgs: string[];
   filterAndEncodeArgs: (seek: number) => string[];
-  seekInput: (mediaTime: number) => string[];
+  ffmpegSeek: (mediaTime: number) => number;
   videoPath: string;
   startTime: number;
   fps: number;
@@ -1115,7 +1114,8 @@ async function runSegmentedExtraction(job: SegmentedExtraction): Promise<RunFfmp
             [
               ...decodeArgs,
               "-noaccurate_seek",
-              ...job.seekInput(seek),
+              "-ss",
+              formatFfmpegSeconds(job.ffmpegSeek(seek)),
               "-i",
               videoPath,
               // Read one frame past the segment and keep exactly its own frames.
@@ -1279,7 +1279,8 @@ export async function buildVideoLayerInput(
   return {
     inputArgs: [
       "-noaccurate_seek",
-      ...seekVideoInput(metadata, startTime),
+      "-ss",
+      formatFfmpegSeconds(videoSeekSeconds(metadata, startTime)),
       ...urlInputArgs(videoPath),
       "-i",
       videoPath,
@@ -1368,19 +1369,17 @@ async function extractVideoFramesRangeUnredacted(
     args.push("-c:v", decoderForCodec(metadata.videoCodec));
   }
   const decodeArgs = [...args];
-  const seekInput = (mediaTime: number) => seekVideoInput(metadata, mediaTime);
+  const ffmpegSeek = (mediaTime: number) => videoSeekSeconds(metadata, mediaTime);
   if (options.finalFrameOnly) {
     // Output-side seek decodes from the start before selecting the final
     // sample. This is intentionally reserved for the one-frame path: input
     // seeking is faster, but valid unindexed transports (notably MPEG-TS with
     // a negative timestamp base) can seek to EOF and emit zero frames.
-    // -copyts compares the seek with the file's own timestamps.
     args.push(
-      "-copyts",
       "-i",
       videoPath,
       "-ss",
-      formatFfmpegSeconds(Math.max(0, fileTimestampSeconds(metadata, startTime))),
+      formatFfmpegSeconds(Math.max(0, ffmpegSeek(startTime))),
       "-frames:v",
       "1",
     );
@@ -1388,7 +1387,8 @@ async function extractVideoFramesRangeUnredacted(
     // An accurate seek drops the frame on screen at startTime; the fps sampling below needs it.
     if (sampleAtOutputFps) args.push("-noaccurate_seek");
     args.push(
-      ...seekInput(startTime),
+      "-ss",
+      formatFfmpegSeconds(ffmpegSeek(startTime)),
       "-i",
       videoPath,
       "-t",
@@ -1431,7 +1431,7 @@ async function extractVideoFramesRangeUnredacted(
       ? runSegmentedExtraction({
           decodeArgs: [...hwaccel, ...decodeArgs],
           filterAndEncodeArgs: (seek) => [...filterArgsFor(seek), ...encodeArgs],
-          seekInput,
+          ffmpegSeek,
           videoPath,
           startTime,
           fps,
@@ -2522,6 +2522,12 @@ export async function extractAllVideoFrames(
       work.sdrToHdrTransfer ? sdrToHdrTransformKey(work.sdrToHdrTransfer) : undefined,
       work.hdrToSdrTransformKey,
       work.finalFrameOnly ? "final-frame" : undefined,
+      // Frames cached before the file's start was clamped at zero keep their key. Only a file
+      // FFmpeg starts elsewhere (FFmpeg 7 on Matroska, before zero) now reads other frames.
+      work.metadata.ffmpegStartSeconds !== undefined &&
+      work.metadata.ffmpegStartSeconds !== (work.metadata.startSeconds ?? 0)
+        ? `start=${work.metadata.startSeconds ?? 0}`
+        : undefined,
     ].filter((part): part is string => part !== undefined);
     const transform = transformParts.length > 0 ? transformParts.join("+") : undefined;
 

@@ -72,7 +72,7 @@ export async function readPictureRevision(path: string) {
 
 export function pictureIndexKey(revision: string) {
   return createHash("sha256")
-    .update(`picture-index-v3\0${revision}`)
+    .update(`picture-index-v2\0${revision}`)
     .digest("hex");
 }
 

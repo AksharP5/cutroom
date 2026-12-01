@@ -44,7 +44,6 @@ export type SourcePictures = {
   rate: Fps | null;
   stream: number;
   end?: PlayableEnd;
-  proxy: { timeBase: string; start: number; audio: string | null };
 };
 
 const integer = (value: string | undefined) =>
@@ -262,12 +261,6 @@ async function readPictures(
     rate: fps ?? null,
     stream,
     end: playable,
-    proxy: {
-      timeBase: video.time_base!,
-      start: Number(format?.start_time ?? 0) || 0,
-      audio:
-        av.find(({ codec_type }) => codec_type === "audio")?.codec_name ?? null,
-    },
   };
 }
 
@@ -306,11 +299,9 @@ const storedPictures = z
         from: z.enum(["stream", "packet", "estimate"]),
       })
       .optional(),
-    proxy: z.object({
-      timeBase: z.string().regex(/^\d+\/\d+$/),
-      start: z.number(),
-      audio: z.string().nullable(),
-    }),
+    // Entries from before the clock was clamped at zero carry FFmpeg's start here. A negative
+    // one, from FFmpeg 7 and older on Matroska, was indexed on a clock 21 ms early: read again.
+    proxy: z.object({ start: z.number().nonnegative() }).optional(),
   })
   .nullable();
 

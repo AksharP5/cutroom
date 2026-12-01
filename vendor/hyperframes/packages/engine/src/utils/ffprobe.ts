@@ -212,6 +212,8 @@ export interface VideoMetadata {
   mediaTimeOffsetSeconds?: number;
   /** The file's earliest audio or video timestamp, never below zero (see AudioMetadata). */
   startSeconds?: number;
+  /** FFmpeg's own start for the file, which its `-ss` counts from. */
+  ffmpegStartSeconds?: number;
   width: number;
   height: number;
   fps: number;
@@ -545,29 +547,24 @@ function readIntervalSpec(startSeconds: number, end: number | string): string {
 }
 
 /**
- * The file's own timestamp at `mediaTime`. Media time counts from the file's start
+ * The `-ss` that starts a read at `mediaTime`. Media time counts from the file's start
  * (`startSeconds`), or in MP4 and WebM is the timestamp itself. FFmpeg's `-ss` counts from its
  * own idea of the start instead, which FFmpeg 7 and earlier put on the codec priming Matroska
- * stores before zero (AAC at -21 ms), so a plain seek read the picture early there.
+ * stores before zero (AAC at -21 ms), so a seek on media time alone read the picture early there.
+ * `-seek_timestamp` would skip the difference, but FFmpeg 8 and later ignore it in MPEG-TS with sound.
  */
-export function fileTimestampSeconds(
-  metadata: Pick<VideoMetadata, "mediaTimeOffsetSeconds" | "startSeconds">,
+export function videoSeekSeconds(
+  metadata: Pick<
+    VideoMetadata,
+    "mediaTimeOffsetSeconds" | "startSeconds" | "ffmpegStartSeconds"
+  >,
   mediaTime: number,
 ): number {
-  return ffmpegSeekSeconds(metadata, mediaTime) + (metadata.startSeconds ?? 0);
-}
-
-/** Input options that start a read at `mediaTime`; output timestamps count from there. */
-export function seekVideoInput(
-  metadata: Pick<VideoMetadata, "mediaTimeOffsetSeconds" | "startSeconds">,
-  mediaTime: number,
-): string[] {
-  return [
-    "-seek_timestamp",
-    "1",
-    "-ss",
-    formatFfmpegSeconds(fileTimestampSeconds(metadata, mediaTime)),
-  ];
+  return (
+    ffmpegSeekSeconds(metadata, mediaTime) +
+    (metadata.startSeconds ?? 0) -
+    (metadata.ffmpegStartSeconds ?? 0)
+  );
 }
 
 export function ffmpegSeekSeconds(
@@ -1101,6 +1098,7 @@ export async function extractMediaMetadata(filePath: string): Promise<VideoMetad
       videoStreamLeadSeconds: streamLeadSeconds(output, videoStream),
       mediaTimeOffsetSeconds: mediaTimeOffsetSeconds(output),
       startSeconds: startSeconds(output),
+      ffmpegStartSeconds: parseFloat(output?.format.start_time ?? "") || 0,
       width: videoStream.width || stillImage()?.width || 0,
       height: videoStream.height || stillImage()?.height || 0,
       fps,

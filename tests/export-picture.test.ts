@@ -597,19 +597,38 @@ test.skipIf(
       ).toEqual([74, 15, 16]);
 
       const module = import.meta.resolve("../src/server/media/pictureIndex.ts");
-      const reopened = await command([
-        "node",
-        "--experimental-strip-types",
-        "--input-type=module",
-        "--eval",
-        `import { sourcePictures } from ${JSON.stringify(module)};
+      const reopen = () =>
+        command([
+          "node",
+          "--experimental-strip-types",
+          "--input-type=module",
+          "--eval",
+          `import { sourcePictures } from ${JSON.stringify(module)};
          const [path, projectDir] = process.argv.slice(1);
          const result = await sourcePictures(path, { projectDir, probe() { throw Error("Unexpected rescan"); } });
          console.log(result?.packets.length, String(result?.end?.time.n), String(result?.end?.time.d));`,
-        path,
-        root,
-      ]);
-      expect(reopened.toString().trim()).toBe("75 7007 2500");
+          path,
+          root,
+        ]);
+      expect((await reopen()).toString().trim()).toBe("75 7007 2500");
+      // An index kept from before the clock was clamped at zero carries FFmpeg's start. FFmpeg 7
+      // put that on Matroska's priming, before zero, and the index is read again.
+      const [artifact] = await Array.fromAsync(
+        new Bun.Glob(".cutroom/cache/*/picture-index.json").scan({
+          cwd: root,
+          absolute: true,
+          dot: true,
+        }),
+      );
+      const stored = await Bun.file(artifact!).json();
+      const proxy = { timeBase: "1/1000", start: -0.021, audio: "aac" };
+      await writeFile(artifact!, JSON.stringify({ ...stored, proxy }));
+      await expect(reopen()).rejects.toThrow("Unexpected rescan");
+      await writeFile(
+        artifact!,
+        JSON.stringify({ ...stored, proxy: { ...proxy, start: 0 } }),
+      );
+      expect((await reopen()).toString().trim()).toBe("75 7007 2500");
 
       const replacement = join(root, "replacement.mp4");
       await source(replacement, "30000/1001", 60);
@@ -696,7 +715,7 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
 );
 
 test.skipIf(!ready)(
-  "Matroska sound primed before zero leaves every picture on its frame, on every FFmpeg",
+  "Matroska sound primed before zero, and MPEG-TS's late clock, leave every picture on its frame, on every FFmpeg",
   async () => {
     await fixture(async (root, render) => {
       // AAC in Matroska stores its priming 21 ms before zero. FFmpeg 7 and older reported that as
@@ -724,15 +743,37 @@ test.skipIf(!ready)(
       await render(page, sixty, expected, "direct");
       await render(page, sixty, expected, "capture");
 
-      const extracted = await extractVideoFramesRange(
-        join(root, "take.mkv"),
-        "read",
-        cuts[1]!,
-        0.5,
-        { fps: 60, outputDir: join(root, "read"), format: "png" },
-      );
-      const read = await labels(join(extracted.outputDir, "frame_%05d.png"));
-      expect(read).toEqual(shown(cuts[1]!, 30));
+      // Each read and the time its picture starts on the media clock.
+      const reads: [string, number][] = [["take.mkv", 0]];
+      // MPEG-TS starts its clock well after zero, and with sound FFmpeg 8 and later ignore
+      // -seek_timestamp there. FFmpeg 7 misreads such a file whose sound the read leaves out,
+      // as it did before. Every frame is a keyframe, since a TS seek lands on the next one.
+      const version = (await command(["ffmpeg", "-version"])).toString();
+      if (Number(/version n?(\d+)/.exec(version)?.[1]) >= 8) {
+        await source(join(root, "intra.mkv"), "60", 240, ["-g", "1"]);
+        await ffmpeg(
+          ...["-i", join(root, "intra.mkv"), "-f", "lavfi", "-i"],
+          "sine=frequency=440:sample_rate=48000:duration=4",
+          ...["-c:v", "copy", "-c:a", "aac", "-shortest"],
+          join(root, "take.ts"),
+        );
+        // The TS muxer moves the sound's priming to its start: 1,024 samples before the picture.
+        reads.push(["take.ts", 1024 / 48000]);
+      }
+      for (const [file, lead] of reads) {
+        const extracted = await extractVideoFramesRange(
+          join(root, file),
+          file,
+          cuts[1]!,
+          0.5,
+          { fps: 60, outputDir: join(root, file + "-read"), format: "png" },
+        );
+        const read = await labels(join(extracted.outputDir, "frame_%05d.png"));
+        expect({ file, read }).toEqual({
+          file,
+          read: shown(cuts[1]! - lead, 30),
+        });
+      }
     });
   },
   120_000,
