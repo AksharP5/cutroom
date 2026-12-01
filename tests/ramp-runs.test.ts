@@ -962,13 +962,19 @@ test.skipIf(!Bun.which("ffmpeg"))(
     try {
       // A click every third of a second, under a picture with a keyframe every second: an input
       // seek alone starts AAC in MP4 up to a packet late, and Matroska sound up to 45 ms late
-      // when it lands on a keyframe.
+      // when it lands on a keyframe. FFmpeg 7 starts Matroska with AAC or Opus at its codec
+      // priming, before zero, and MP3 starts after zero on every version.
       const clicks =
         "aevalsrc=0.8*cos(2*PI*3000*(mod(t+1/6\\,1/3)-1/6))*exp(-pow((mod(t+1/6\\,1/3)-1/6)/0.0005\\,2)):s=48000:d=4";
+      const picture = [
+        ...["-f", "lavfi", "-i", "testsrc2=s=64x48:r=30:d=4"],
+        ...["-c:v", "libx264", "-preset", "ultrafast", "-g", "30"],
+      ];
       const sources = {
-        "aac.mp4": ["-c:a", "aac"],
-        "aac.mkv": ["-c:a", "aac"],
-        "opus.mkv": ["-c:a", "libopus"],
+        "aac.mp4": [...picture, "-c:a", "aac"],
+        "aac.mkv": [...picture, "-c:a", "aac"],
+        "opus.mkv": [...picture, "-c:a", "libopus"],
+        "sound.mp3": ["-c:a", "libmp3lame"],
       };
       const lane = {
         target: "rate",
@@ -978,13 +984,11 @@ test.skipIf(!Bun.which("ffmpeg"))(
         ],
       };
       const off: Record<string, number> = {};
-      for (const [name, codec] of Object.entries(sources)) {
+      for (const [name, args] of Object.entries(sources)) {
         const source = join(dir, name);
         await run([
-          ...["ffmpeg", "-v", "error", "-f", "lavfi"],
-          ...["-i", "testsrc2=s=64x48:r=30:d=4", "-f", "lavfi", "-i", clicks],
-          ...["-c:v", "libx264", "-preset", "ultrafast", "-g", "30"],
-          ...codec,
+          ...["ffmpeg", "-v", "error", "-f", "lavfi", "-i", clicks],
+          ...args,
           source,
         ]);
         for (const start of [1, 1.1, 1.4567, 2]) {

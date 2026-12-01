@@ -441,7 +441,7 @@ export function registerRenderIsolation(
     // Local reads start on the sample; see exactAudioRead.
     const exactRead = fromSidecar || readsUrl
         ? null
-        : exactAudioRead(ffmpegStart, sourceDuration, metadata?.latestStreamLeadSeconds ?? 0);`,
+        : exactAudioRead(ffmpegStart, sourceDuration, metadata ?? {});`,
           url,
         );
         source = replaceOnce(

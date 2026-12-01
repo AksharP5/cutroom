@@ -65,7 +65,10 @@ async function localDecoder(
     ? Math.max(0, first)
     : 0;
   return async (outputPath: string, start: number, seconds: number) => {
-    const read = exactAudioRead(start - offset, seconds, latest);
+    const read = exactAudioRead(start - offset, seconds, {
+      startSeconds: Math.max(0, first),
+      latestStreamLeadSeconds: latest,
+    });
     const time = (value: number) => String(Number(value.toFixed(6)));
     const filters = [
       read.filter,

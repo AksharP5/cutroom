@@ -1,3 +1,5 @@
+import type { AudioMetadata } from "@hyperframes/engine";
+
 // Allow local media containers, excluding playlists and other indirect inputs.
 export const localMediaInputOptions = [
   "-protocol_whitelist",
@@ -10,25 +12,33 @@ export const localMediaInputOptions = [
 const SEEK_PREROLL = 0.25;
 
 /**
- * FFmpeg input options and a leading audio filter that read `seconds` of a local file from `from`,
- * to the sample, on the file's own timeline from zero. An input seek alone can start AAC in MP4
- * up to a packet (1,024 samples, 21 ms at 48 kHz) late, so this decodes from a little earlier and
- * trims on timestamps. A read that would seek before a later stream's first packet (`lead`)
- * decodes from the start instead, since such a seek can skip samples; the trim pads with silence
- * where the sound starts after `from`.
+ * FFmpeg input options and a leading audio filter that read `seconds` of a local file's sound,
+ * to the sample, from `from` seconds after the file's start (`startSeconds`). An input seek alone
+ * can start AAC in MP4 up to a packet (1,024 samples, 21 ms at 48 kHz) late, so this decodes from
+ * a little earlier and trims on the file's own timestamps. The start comes from the caller's probe
+ * rather than `-start_at_zero`, which FFmpeg 7 and earlier place on the codec priming Matroska
+ * stores before zero, a packet early. A read that would seek before a later stream's first packet
+ * (`latestStreamLeadSeconds`) decodes from the start instead, since such a seek can skip samples;
+ * the trim pads with silence where the sound starts after `from`.
  */
-export function exactAudioRead(from: number, seconds: number, lead = 0) {
+export function exactAudioRead(
+  from: number,
+  seconds: number,
+  file: Pick<AudioMetadata, "startSeconds" | "latestStreamLeadSeconds">,
+) {
   const time = (value: number) => String(Number(value.toFixed(6)));
   const seek = from - SEEK_PREROLL;
+  const at = (file.startSeconds ?? 0) + from;
   return {
     input: [
       "-copyts",
-      "-start_at_zero",
-      ...(seek > 0 && seek >= lead ? ["-ss", time(seek)] : []),
+      ...(seek > 0 && seek >= (file.latestStreamLeadSeconds ?? 0)
+        ? ["-ss", time(seek)]
+        : []),
     ],
     filter: [
-      `atrim=start=${time(from)}:end=${time(from + seconds)}`,
-      `asetpts=PTS-${time(from)}/TB`,
+      `atrim=start=${time(at)}:end=${time(at + seconds)}`,
+      `asetpts=PTS-${time(at)}/TB`,
       "aresample=async=1:first_pts=0",
     ].join(","),
   };
