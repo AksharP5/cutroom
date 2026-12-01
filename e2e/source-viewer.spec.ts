@@ -198,6 +198,35 @@ test("a part marked in the source viewer goes on the timeline by key, button and
   await expect.poll(() => colour(page, picture)).toBe("blue");
   const range = page.locator(".edit-range");
   await expect(range).toHaveText("In 00:00:02:00 Out 00:00:04:29");
+  // The scrub track is the source as a clip: its pictures in time order, its sound below them.
+  const strip = source.locator("canvas.edit-source-strip");
+  const stripAt = (share: number, row: "picture" | "sound") =>
+    strip.evaluate(
+      (canvas: HTMLCanvasElement, [share, row]) => {
+        const context = canvas.getContext("2d")!;
+        const x = Math.floor(canvas.width * Number(share));
+        if (row === "sound") {
+          const top = Math.floor(canvas.height * 0.6);
+          const column = context.getImageData(x, top, 1, canvas.height - top);
+          return column.data.some((value, index) => index % 4 === 3 && value)
+            ? "drawn"
+            : "empty";
+        }
+        const [r, g, b] = context.getImageData(x, 4, 1, 1).data;
+        return r! > 150 && g! < 90
+          ? "red"
+          : g! > 150 && r! < 90
+            ? "green"
+            : b! > 150 && r! < 90
+              ? "blue"
+              : `${r},${g},${b}`;
+      },
+      [share, row] as const,
+    );
+  await expect.poll(() => stripAt(1 / 12, "picture")).toBe("red");
+  await expect.poll(() => stripAt(3.5 / 12, "picture")).toBe("green");
+  await expect.poll(() => stripAt(8 / 12, "picture")).toBe("blue");
+  await expect.poll(() => stripAt(6 / 12, "sound")).toBe("drawn");
   await expect(source.getByTitle("Length to place")).toHaveText("00:00:03:00");
   // Marking a source is not a timeline edit.
   expect((await read()).range).toEqual(before.range);

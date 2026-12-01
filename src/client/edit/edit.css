@@ -818,6 +818,23 @@ input.edit-now {
   height: var(--space-4);
   margin: 0 var(--space-3) var(--space-2);
 }
+/* A video source's strip: the timeline's filmstrip over its sound, the marked part bracketed. */
+.edit-source > .edit-scrub:has(.edit-source-strip) {
+  height: var(--size-source-strip);
+  overflow: clip;
+  background: var(--clip-video-body);
+}
+.edit-source-strip {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.edit-source > .edit-scrub:has(.edit-source-strip) .edit-scrub-range {
+  /* Everything outside the marks dims; a shadow, so nothing redraws as they move. */
+  box-shadow: 0 0 0 100vw var(--source-unmarked);
+  background: none;
+}
 
 /* Split and the timeline below it */
 .edit-split {

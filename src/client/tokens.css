@@ -93,6 +93,7 @@
   --overlay-hover-paper: rgb(0 0 0 / 0.16); /* hover on a paper control, drawn on its ::before */
   /* In and Out are the human's marks, in the pencil yellow; selection stays paper. */
   --range-band: rgb(242 201 76 / 0.1); /* in/out band in the ruler and over a source wave */
+  --source-unmarked: rgb(0 0 0 / 0.55); /* a source strip outside its In and Out */
   --range-line: rgb(242 201 76 / 0.45); /* 1px in/out lines through tracks */
   --range-wash: rgb(242 201 76 / 0.1); /* lanes X lifts from, static; never above 0.1 */
   --range-wash-follow: rgb(242 201 76 / 0.04); /* lanes only Shift+X closes, through sync lock */
@@ -243,6 +244,8 @@
   --size-track-button-compact: 18px;
   --size-clip-name: 14px;
   --size-filmstrip: 40px;
+  --size-source-strip: 52px; /* a source's filmstrip and sound under its picture */
+  --size-source-wave: 16px;
   --size-meter: 36px;
   --size-queue-row-max: 72px;
   --size-chat-mark: 7px; /* live status and running steps */
