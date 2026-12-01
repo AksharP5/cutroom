@@ -1,0 +1,134 @@
+import { afterAll, expect, test } from "bun:test";
+
+type Listener = (event: { source: unknown; data: unknown }) => void;
+const listeners = new Set<Listener>();
+const g = globalThis as Record<string, unknown>;
+// The preview bridge runs in a browser. Stand in for the few globals it reads, and put them
+// back afterwards so no other test file sees them.
+const patched = [
+  "window",
+  "localStorage",
+  "matchMedia",
+  "requestAnimationFrame",
+  "cancelAnimationFrame",
+];
+const originals = new Map(
+  patched.map((name) => [name, Object.getOwnPropertyDescriptor(g, name)]),
+);
+afterAll(() => {
+  for (const [name, descriptor] of originals) {
+    if (descriptor) Object.defineProperty(g, name, descriptor);
+    else delete g[name];
+  }
+});
+g.window = Object.assign(Object.create(globalThis), {
+  addEventListener: (_: string, l: Listener) => listeners.add(l),
+  removeEventListener: (_: string, l: Listener) => listeners.delete(l),
+  setTimeout,
+  clearTimeout,
+});
+const store = new Map<string, string>();
+g.localStorage ??= {
+  getItem: (k: string) => store.get(k) ?? null,
+  setItem: (k: string, v: string) => store.set(k, v),
+  removeItem: (k: string) => store.delete(k),
+};
+g.matchMedia ??= () => ({
+  matches: false,
+  addEventListener() {},
+  removeEventListener() {},
+});
+g.requestAnimationFrame ??= (f: () => void) => setTimeout(f, 0);
+g.cancelAnimationFrame ??= (h: number) => clearTimeout(h);
+
+const { connectPreview } = await import("../src/client/edit/preview");
+const { useWorkspace } = await import("../src/client/workspace");
+
+const sent: { id: string; action: string }[] = [];
+const contentWindow = {
+  postMessage: (m: { id: string; action: string }) => sent.push(m),
+};
+const attrs = new Set<string>();
+const frame = {
+  contentWindow,
+  dataset: {} as Record<string, string>,
+  src: "http://x/?a=1",
+  setAttribute: (n: string) => attrs.add(n),
+  removeAttribute: (n: string) => attrs.delete(n),
+  toggleAttribute: () => {},
+  hasAttribute: (n: string) => attrs.has(n),
+} as unknown as HTMLIFrameElement;
+const state = {
+  ready: true,
+  root: true,
+  error: null,
+  width: 320,
+  height: 240,
+  fps: "30",
+  time: 0,
+  playing: false,
+  mixSignature: "s",
+};
+const deliver = (data: object) => {
+  for (const l of listeners)
+    l({
+      source: contentWindow,
+      data: { source: "cutroom-preview", state, ...data },
+    });
+};
+const viewerError = () => useWorkspace.getState().editorErrors.viewer ?? null;
+const answer = async (action: string, reply: object = {}) => {
+  for (let i = 0; i < 50 && !sent.some((m) => m.action === action); i++)
+    await new Promise((r) => setTimeout(r, 1));
+  const m = sent.splice(
+    sent.findIndex((x) => x.action === action),
+    1,
+  )[0]!;
+  return m.id;
+};
+
+test("late replies to abandoned requests stay quiet; current and unsolicited errors still surface", async () => {
+  const preview = connectPreview(frame, {
+    onUnload() {},
+    onRampFailure() {},
+    mixScope: {} as never,
+  });
+  deliver({}); // establishes mixSignature
+  const activating = preview.activate();
+  deliver({ id: await answer("paint") });
+  await activating;
+  const snapshot = {
+    signature: "s",
+    compositions: ["index.html"],
+    gains: {},
+  } as never;
+
+  // 1. Abandoned request: its late error reply says nothing.
+  const abort = new AbortController();
+  const abandoned = preview.mix(snapshot, abort.signal);
+  const abandonedId = await answer("track-gains");
+  abort.abort();
+  await expect(abandoned).rejects.toBeDefined();
+  deliver({
+    id: abandonedId,
+    error: "The preview timing update was superseded.",
+  });
+  expect(viewerError()).toBeNull();
+
+  // 2. The current request's error rejects that request (its caller decides what to show).
+  const current = preview.mix(snapshot);
+  deliver({ id: await answer("track-gains"), error: "real failure" });
+  await expect(current).rejects.toThrow("real failure");
+
+  // 3. An error reply for an id never abandoned (e.g. an unknown request) is still reported.
+  deliver({ id: "never-sent", error: "unexpected" });
+  expect(viewerError()).toBe("unexpected");
+
+  // 4. The abandoned id is forgotten after its reply: a second reply with that id reports again.
+  useWorkspace.setState((s) => ({
+    editorErrors: { ...s.editorErrors, viewer: null },
+  }));
+  deliver({ id: abandonedId, error: "dup" });
+  expect(viewerError()).toBe("dup");
+  preview.dispose();
+});
