@@ -20,6 +20,10 @@ import {
 
 app.setName("Cutroom");
 app.commandLine.appendSwitch("enable-blink-features", "CanvasDrawElement");
+app.commandLine.appendSwitch(
+  "enable-features",
+  "IsolateSandboxedIframes:grouping/per-document",
+);
 if (process.platform === "linux") {
   app.setDesktopName("io.github.AksharP5.Cutroom.desktop");
   // By default Chromium copies software-decoded video into native GPU buffers. On NVIDIA

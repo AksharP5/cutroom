@@ -107,5 +107,6 @@ export function foregroundDocument(
     end: clip.start + clip.duration,
     clips: [clip],
     flatten: false,
+    handles: new Map(),
   });
 }

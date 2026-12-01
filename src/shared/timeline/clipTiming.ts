@@ -15,7 +15,7 @@ import {
   regridSourceMap,
   resolvePiece,
 } from "./piece";
-import type { ExactTime, Piece, StoredSource } from "./piece";
+import type { ExactTime, Piece, PlacedMedia, StoredSource } from "./piece";
 import type { Clip, Fps } from "./schema";
 import { framesAfter, framesBefore, takesTransition } from "./transition";
 
@@ -139,13 +139,13 @@ export function elementBounds(clip: Clip) {
   };
 }
 
-/** Resolve the editor's frame-grid projection. A playable end enables authored loops. */
-export function resolveClip(
+/** The clip placed on the timeline as the document places its element, from its cut or its element's edges. */
+export function clipPlacement(
   clip: Clip,
   fps: Fps,
   physical = false,
-  playableEnd?: ExactTime,
-) {
+  loop = false,
+): PlacedMedia {
   const at = frames(clip.start, fps);
   const bounds = physical
     ? elementBounds(clip)
@@ -155,27 +155,37 @@ export function resolveClip(
     end: frames(bounds.end, fps),
   };
   const source = readClipSource(clip);
+  return {
+    id: clip.id,
+    path: `/${clip.id}`,
+    src: clip.src ?? "",
+    ownFps: fps,
+    origin: micros(0),
+    edge: window,
+    local: window,
+    curve: source.curve,
+    loop,
+    stored:
+      bounds.start === clip.start
+        ? source.stored
+        : encode(
+            decode(source.stored, source.curve, at, fps),
+            source.curve,
+            window.start,
+            fps,
+          ),
+  };
+}
+
+/** Resolve the editor's frame-grid projection. A playable end enables authored loops. */
+export function resolveClip(
+  clip: Clip,
+  fps: Fps,
+  physical = false,
+  playableEnd?: ExactTime,
+) {
   return resolvePiece(
-    {
-      id: clip.id,
-      path: `/${clip.id}`,
-      src: clip.src ?? "",
-      ownFps: fps,
-      origin: micros(0),
-      edge: window,
-      local: window,
-      curve: source.curve,
-      loop: playableEnd !== undefined && clip.loop,
-      stored:
-        bounds.start === clip.start
-          ? source.stored
-          : encode(
-              decode(source.stored, source.curve, at, fps),
-              source.curve,
-              window.start,
-              fps,
-            ),
-    },
+    clipPlacement(clip, fps, physical, playableEnd !== undefined && clip.loop),
     fps,
     playableEnd,
   );
