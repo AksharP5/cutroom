@@ -11,6 +11,7 @@ Cutroom trims the source workspace to its build dependencies and applies the cha
 Cutroom modified the vendored HyperFrames audio mixer and FFmpeg input options to stage embedded audio in the mix's scratch directory. This covers both direct and browser-rendered exports. The related [upstream change](https://github.com/heygen-com/hyperframes/commit/c7b6c71f9c2bd1fffd8e514a079e19e0dc77fb23) stages sources during browser probing.
 Cutroom modified the vendored audio automation scheduler to hold the first point until its authored time before a linear ramp.
 Cutroom modified the vendored audio mixer to place tracks on the 48 kHz sample grid, read local audio to the sample with a short decode preroll, and let Cutroom supply ramped sound from its prepared ramp runs. Cutroom added `engine/src/services/renderHost.ts`, through which it hands the engine these parts of a render.
+Cutroom modified the vendored frame capture, parallel capture coordinator and browser manager so its render host can confine each capture page to the render's file server, draw adjustment layers before a frame is captured, map capture indices to the frames a marked export draws, and add capture browser flags.
 Cutroom modified the vendored runtime's initialization to expose the adapter discovery a scene swap runs, so its live preview can add an animated title in place.
 Cutroom modified the vendored runtime's media preload and proxy handling so editing proxies follow the preload window, are requested without a size box, and skip media its footage pipeline parked. Passed clips always release their buffered media.
 Cutroom modified the vendored runtime's duration inference and media discovery to read page animations and the composition length once per pass, and to give a looping clip its whole window.
@@ -20,6 +21,8 @@ Cutroom modified the vendored runtime's scene loader so fetched scenes use the c
 Cutroom modified the vendored compiler so the bundler and producer resolve mounted compositions from the project root, refuse circular mounts, and give hosts introduced by inlining their own runtime ids. Cutroom also modified the colour grading bake to export the preview's 3D texture.
 
 Cutroom modified the vendored engine's media probe and video frame extractor, and the producer's distributed plan reader, to time video reads from a file's earliest audio or video timestamp, never below zero, and to count each seek from FFmpeg's own start for the file, so every FFmpeg version reads the same pictures from Matroska and MPEG-TS.
+
+Cutroom modified the vendored standalone entry so a scene exported or bundled on its own keeps its own width and height.
 
 Cutroom does not ship the `@hyperframes/studio` editor. Capture and rendering adapters build on the public Studio server and CLI implementations.
 

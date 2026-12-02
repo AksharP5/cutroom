@@ -983,13 +983,15 @@ input.tl-track-gain {
   z-index: var(--z-clip-selected);
 }
 .tl-label {
+  --clip-label-inset: 6px;
   position: absolute;
   display: flex;
   align-items: center;
   gap: 6px;
   height: var(--size-clip-name);
   margin-top: 1px;
-  padding: var(--stroke-rail) 5px 0 6px;
+  padding: var(--stroke-rail) calc(var(--clip-label-inset) - 1px) 0
+    var(--clip-label-inset);
   /* Quiet zeros on a kind strip: between its durations and the strip, 2.9:1 or more. */
   --text-quiet: color-mix(in srgb, var(--clip-head-meta) 62%, var(--head));
   color: var(--clip-head-text);
@@ -1000,7 +1002,7 @@ input.tl-track-gain {
 /* The name follows the visible left edge of its clip. */
 .tl-name {
   position: sticky;
-  left: calc(var(--size-track-head) + 6px);
+  left: calc(var(--size-track-head) + var(--clip-label-inset));
   flex: none;
   max-width: clamp(0px, (100% - 16px) * 9999, 100%);
   overflow: hidden;
@@ -1024,7 +1026,7 @@ input.tl-track-gain {
   left: 0;
   right: 0;
   display: flex;
-  padding: 0 5px 0 6px;
+  padding: 0 calc(var(--clip-label-inset) - 1px) 0 var(--clip-label-inset);
 }
 /*
   The duration shows on clips at least 200px wide. As a clip scrolls out on the left its stuck

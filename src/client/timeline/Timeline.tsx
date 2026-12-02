@@ -241,7 +241,6 @@ interface Mounted {
 function readSizes(): {
   rows: RowSizes;
   slide: ReturnType<typeof readSlideTiming>;
-  head: number;
   /** The ruler and its seam, over the lanes in the same scroller. */
   ruler: number;
   compact: number;
@@ -257,7 +256,6 @@ function readSizes(): {
       seam: px("--stroke-hair"),
       divider: px("--stroke-rail"),
     },
-    head: px("--size-track-head"),
     ruler: px("--size-ruler") + px("--stroke-hair"),
     compact: px("--size-track-compact"),
     tall: {
@@ -1056,6 +1054,7 @@ export function Timeline({
   const [room, setRoom] = useState(0);
   const roomShown = useRef(0);
   const scroller = useRef<HTMLDivElement>(null);
+  const header = useRef<HTMLDivElement>(null);
   const grid = useRef<HTMLDivElement>(null);
   const slider = useRef<HTMLDivElement>(null);
   const playhead = useRef<HTMLElement>(null);
@@ -1345,11 +1344,11 @@ export function Timeline({
   ]);
 
   useLayoutEffect(() => {
-    if (!scroller.current || !grid.current) return;
+    if (!scroller.current || !grid.current || !header.current) return;
     const created = createViewport(
       scroller.current,
       grid.current,
-      sizes.head,
+      header.current,
       (flush) => {
         const state = created.state();
         bodies.current?.view(state);
@@ -1641,7 +1640,7 @@ export function Timeline({
     <div className="tl" style={{ "--span": SPAN }}>
       <div className="tl-scroll" ref={scroller}>
         <div className="tl-grid" ref={grid} style={{ "--frames": frames }}>
-          <div className="tl-corner">
+          <div className="tl-corner" ref={header}>
             <button
               className="tl-zoom-step"
               aria-label="Zoom out"
