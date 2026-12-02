@@ -1,8 +1,9 @@
 import { expect, spyOn, test } from "bun:test";
 import { mock } from "node:test";
-import { followTransportHud } from "../src/client/edit/hud";
+import { followTransportHud, showHudAction } from "../src/client/edit/hud";
 import type { HudReading } from "../src/client/edit/hud";
 import { createJog } from "../src/client/edit/jog";
+import { stepWithHud } from "../src/client/edit/keys";
 import { createTransport } from "../src/client/edit/transport";
 
 function withHud(
@@ -57,6 +58,57 @@ test(
 );
 
 test(
+  "steps keep the first frame in the sum, reset at 700 ms, and start the expiry over",
+  withHud((player, _jog, readings) => {
+    mock.timers.enable({ apis: ["setTimeout", "Date"], now: 0 });
+    const clock = spyOn(performance, "now").mockImplementation(() =>
+      Date.now(),
+    );
+    try {
+      player.seek(60);
+      stepWithHud(player, 1, "f");
+      expect(readings).toEqual([]);
+      mock.timers.tick(699);
+      stepWithHud(player, 1, "f");
+      expect(readings.at(-1)).toEqual({ kind: "step", amount: 2, unit: "f" });
+      mock.timers.tick(700);
+      stepWithHud(player, 1, "f");
+      expect(readings.at(-1)).toBeNull();
+      stepWithHud(player, -1, "s");
+      stepWithHud(player, 1, "s");
+      expect(readings.at(-1)).toBeNull();
+      stepWithHud(player, 1, "s");
+      mock.timers.tick(600);
+      stepWithHud(player, 1, "s");
+      mock.timers.tick(899);
+      expect(readings.at(-1)).toEqual({ kind: "step", amount: 2, unit: "s" });
+      mock.timers.tick(1);
+      expect(readings.at(-1)).toBeNull();
+    } finally {
+      clock.mockRestore();
+      mock.timers.reset();
+    }
+  }),
+);
+
+test(
+  "copy feedback lasts 1200 ms",
+  withHud((player, _jog, readings) => {
+    mock.timers.enable({ apis: ["setTimeout"] });
+    try {
+      const copied = { kind: "confirmation", text: "Copied 3 clips" } as const;
+      showHudAction(player, copied);
+      mock.timers.tick(1199);
+      expect(readings).toEqual([copied]);
+      mock.timers.tick(1);
+      expect(readings).toEqual([copied, null]);
+    } finally {
+      mock.timers.reset();
+    }
+  }),
+);
+
+test(
   "mute shows, then the held half-speed reading returns and clears on release",
   withHud(async (player, jog, readings) => {
     jog.keyDown("forward", performance.now());
@@ -93,6 +145,15 @@ test(
         speed: 1,
       });
       mock.timers.tick(950);
+      expect(readings.at(-1)).toEqual({
+        kind: "hold",
+        dir: "forward",
+        speed: 1,
+      });
+      const copied = { kind: "confirmation", text: "Copied 3 clips" } as const;
+      showHudAction(player, copied);
+      expect(readings.at(-1)).toEqual(copied);
+      mock.timers.tick(1200);
       expect(readings.at(-1)).toEqual({
         kind: "hold",
         dir: "forward",
