@@ -1,6 +1,7 @@
 {
   "name": "@hyperframes/engine",
   "version": "0.9.26",
+  "x-cutroom-modified": "Cutroom exports the render host, so an application sets it without loading the whole engine.",
   "description": "Seekable web page to video rendering engine (Puppeteer + FFmpeg)",
   "repository": {
     "type": "git",
@@ -47,6 +48,11 @@
       "import": "./src/services/wslHost.ts",
       "types": "./src/services/wslHost.ts"
     },
+    "./render-host": {
+      "bun": "./src/services/renderHost.ts",
+      "import": "./src/services/renderHost.ts",
+      "types": "./src/services/renderHost.ts"
+    },
     "./shader-transitions": {
       "bun": "./src/utils/shaderTransitions.ts",
       "import": "./src/utils/shaderTransitions.ts",
@@ -85,6 +91,10 @@
       "./wsl-host": {
         "import": "./dist/services/wslHost.js",
         "types": "./dist/services/wslHost.d.ts"
+      },
+      "./render-host": {
+        "import": "./dist/services/renderHost.js",
+        "types": "./dist/services/renderHost.d.ts"
       },
       "./shader-transitions": {
         "import": "./dist/utils/shaderTransitions.js",
