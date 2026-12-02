@@ -50,7 +50,7 @@ export interface ViewPlacement {
 export function createViewport(
   scroller: HTMLElement,
   grid: HTMLElement,
-  headWidth: number,
+  header: HTMLElement,
   onChange: (flush: boolean) => void,
 ) {
   let ppf = 0;
@@ -66,6 +66,8 @@ export function createViewport(
   let scroll = 0;
   /** The offset zooming works from, with its fraction. See `settledScroll`. */
   let exact = 0;
+  let headWidth = 0;
+  let laneOrigin = 0;
   let width = 0;
   let height = 0;
   let top = 0;
@@ -232,7 +234,7 @@ export function createViewport(
       Math.min(WHEEL_STEP, event.deltaY || event.deltaX),
     );
     const factor = Math.exp(-delta / 100);
-    const x = event.clientX - lanesLeft();
+    const x = event.clientX - laneOrigin;
     if (wheel) {
       wheel = { factor: wheel.factor * factor, x };
       return;
@@ -259,21 +261,23 @@ export function createViewport(
    * across a blur.
    */
   function gesture(active: boolean) {
-    if (gesturing === active) return;
+    if (gesturing === active) return false;
     gesturing = active;
     grid.toggleAttribute("data-gesturing", active);
-    if (!active) return;
+    if (!active) return false;
     wheel = null;
-    if (animations.some((animation) => animation.playState === "running")) {
-      const from = shown();
-      stop();
-      write(from.ppf);
-      scrollTo(from.scroll);
-      onChange(true);
-    }
+    if (!animations.some((animation) => animation.playState === "running"))
+      return false;
+    const from = shown();
+    stop();
+    write(from.ppf);
+    scrollTo(from.scroll);
+    onChange(true);
+    return true;
   }
 
   let pointer: number | null = null;
+  let frozenPress: PointerEvent | null = null;
   let dragging = false;
   let external = false;
   const positions = (target: EventTarget | null) =>
@@ -285,11 +289,12 @@ export function createViewport(
   function onPointerDown(event: PointerEvent) {
     if (event.button !== 0 || !positions(event.target)) return;
     pointer = event.pointerId;
-    gesture(true);
+    frozenPress = gesture(true) ? event : null;
   }
   function onPointerEnd(event: PointerEvent) {
     if (pointer !== event.pointerId) return;
     pointer = null;
+    frozenPress = null;
     gesture(dragging);
   }
   function onDragStart(event: DragEvent) {
@@ -322,8 +327,22 @@ export function createViewport(
   const events = new AbortController();
   const { signal } = events;
   resized.observe(scroller);
+  resized.observe(header);
   scroller.addEventListener("wheel", onWheel, { passive: false, signal });
   scroller.addEventListener("scroll", onScroll, { passive: true, signal });
+  // Scrolling the lanes changes their contents, not the scroller's own left edge.
+  window.addEventListener(
+    "scroll",
+    (event) => {
+      if (
+        event.target !== scroller &&
+        event.target instanceof Node &&
+        event.target.contains(scroller)
+      )
+        laneOrigin = lanesLeft();
+    },
+    { capture: true, passive: true, signal },
+  );
   scroller.addEventListener("pointerdown", onPointerDown, {
     capture: true,
     signal,
@@ -353,7 +372,12 @@ export function createViewport(
     extent = next;
     // At the origin, a changed length cannot clamp the scroll. The size observer
     // supplies the viewport geometry without laying out every clip during an edit.
-    if (opened || resized || holding || scroll || top) {
+    const measureSize = opened || resized || holding;
+    if (measureSize) {
+      headWidth = header.getBoundingClientRect().width;
+      laneOrigin = lanesLeft();
+    }
+    if (measureSize || scroll || top) {
       width = scroller.clientWidth - headWidth;
       height = scroller.clientHeight;
       top = scroller.scrollTop;
@@ -372,8 +396,8 @@ export function createViewport(
 
   return {
     measure,
-    /** A following drag keeps the scale it grabbed, including during an interrupted zoom. */
-    gesture,
+    /** An interrupted zoom can move the boxes under the original pointer target. */
+    frozeOnPress: (event: PointerEvent) => frozenPress === event,
     /** Multiplies the zoom around a pixel offset in the lanes, tracking the input directly. */
     zoomBy: (factor: number, anchor: number) =>
       zoom(ppf * factor, anchor, false),
@@ -429,7 +453,7 @@ export function createViewport(
       },
     }),
     frameAtClient: (clientX: number) =>
-      frameAt(clientX - lanesLeft(), scroll, ppf),
+      frameAt(clientX - laneOrigin, scroll, ppf),
     /**
      * Keeps the playhead on screen. Playback pages as `pageTarget` decides, as one short slide
      * so the jump reads as travel. With playback stopped (direction 0), a seek that lands off
