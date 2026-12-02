@@ -1,4 +1,5 @@
 /// <reference types="@webgpu/types" />
+// Modified by Cutroom to let the render host adjust capture browser arguments.
 /**
  * Browser Manager
  *
@@ -7,6 +8,7 @@
  */
 
 import { explainChromeLaunchFailure } from "./chromeStartup.js";
+import { renderHost } from "./renderHost.js";
 import { withHyperframesBrowserMarker } from "@hyperframes/core/browser-marker";
 import {
   inAgentSandbox,
@@ -1238,7 +1240,7 @@ export function buildChromeArgs(options: BuildChromeArgsOptions, config?: GpuCon
   if (gpuDisabled) {
     chromeArgs.push("--disable-gpu");
   }
-  return chromeArgs;
+  return renderHost().browserArgs?.(chromeArgs) ?? chromeArgs;
 }
 
 /** Does the root, or a mounted root (data-hf-inner-root once bundled), declare `data-requires-webgpu`? */

@@ -28,6 +28,7 @@ import { POPOVER_WIDTH } from "./notes";
 import { NoteLayer } from "./NoteLayer";
 import { RegionLayer } from "./RegionLayer";
 import { PictureSelect } from "./PictureSelect";
+import { ProgrammeRail } from "./ProgrammeRail";
 import { ViewerGuides } from "./ViewerGuides";
 import { ViewerHud } from "./ViewerHud";
 import { afterEditBurst, ROOT_COMPOSITION, useTimeline } from "./timeline";
@@ -1168,7 +1169,7 @@ export function Viewer({
       : Math.min(
           (stageSize.width - (reserveNote ? POPOVER_WIDTH + 48 : 24)) /
             fit.width,
-          (stageSize.height - 24) / fit.height,
+          (stageSize.height - 12) / fit.height,
         );
   const width = Math.max(0, Math.floor(fit.width * scale));
   const height = Math.max(0, Math.floor(fit.height * scale));
@@ -1179,8 +1180,19 @@ export function Viewer({
     width,
     height,
     left: reserveNote ? 12 : Math.floor((stageSize.width - width) / 2),
-    top: Math.floor((stageSize.height - height) / 2),
+    top: Math.floor((stageSize.height - height + 12) / 2),
   };
+  const railWidth = Math.min(
+    Math.max(0, Math.floor(stageSize.width) - 24),
+    Math.max(480, box.width),
+  );
+  const railLeft = Math.max(
+    12,
+    Math.min(
+      box.left - Math.floor((railWidth - box.width) / 2),
+      Math.floor(stageSize.width) - 12 - railWidth,
+    ),
+  );
   const armed = mode === "draw" || mode === "comment";
   const empty = useTimeline((state) => state.view?.timeline.clips.length === 0);
   // The next candidate mounts once a dropped one has left: never more than two documents.
@@ -1191,7 +1203,7 @@ export function Viewer({
   return (
     <div
       ref={stage}
-      className="edit-stage"
+      className="edit-stage edit-stage-with-programme"
       data-handoff={handoff.kind}
       // A press on the stage around the picture selects nothing.
       onPointerDown={(event) => {
@@ -1296,6 +1308,11 @@ export function Viewer({
         </div>
         <ViewerHud player={transport} />
       </div>
+      <ProgrammeRail
+        top={Math.min(box.top + box.height, stageSize.height)}
+        left={railLeft}
+        width={railWidth}
+      />
       {live && width > 0 && <ViewerGuides box={box} frame={live} />}
       {live && width > 0 && (
         <PictureSelect

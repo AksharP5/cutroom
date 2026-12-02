@@ -3,10 +3,12 @@ import { mkdir, rename } from "node:fs/promises";
 import { registerHooks } from "node:module";
 import { join } from "node:path";
 import { COLOR_GRADING_SOURCE_HIDDEN_ATTR } from "@hyperframes/core/color-grading";
+import { setRenderHost } from "@hyperframes/engine/render-host";
 import { MEDIA_TRASH } from "../../shared/media.ts";
 import { adjustmentCapture } from "./adjustmentCapture.ts";
 import { spanIndex } from "../../shared/timeline/spanIndex.ts";
-import { previewPolicy } from "./isolation.ts";
+import { isolateCapturePage, previewPolicy } from "./isolation.ts";
+import { captureBrowserArgs } from "./captureBrowserArgs.ts";
 import { PARALLEL_ENCODES } from "./exportMemory.ts";
 import { chromiumSocketPathFits } from "./ownedDirectories.ts";
 import type { RenderJob } from "@hyperframes/producer";
@@ -258,9 +260,9 @@ ${adjustment ? "window.__cutroomAdjustmentCapture = (" + adjustmentCapture.toStr
 }
 
 /**
- * Version-checked host changes. No dependency files are modified. Once the producer has loaded,
- * await the returned check: it refuses an export whose hooks did not apply, and hands the engine
- * Cutroom's part of the render.
+ * Version-checked host changes, and Cutroom's part of the render handed to the engine. No
+ * dependency files are modified. Once the producer has loaded, call the returned check: it refuses
+ * an export whose hooks did not apply.
  */
 export function registerRenderIsolation(
   sources: Record<string, string> = {},
@@ -304,9 +306,6 @@ export function registerRenderIsolation(
         `Cutroom's render isolation requires ${name} ${version}.`,
       );
   }
-  const isolation = JSON.stringify(
-    new URL("./isolation.ts", import.meta.url).href,
-  );
   const projectPaths = JSON.stringify(
     new URL("../projects/path.ts", import.meta.url).href,
   );
@@ -338,10 +337,31 @@ export function registerRenderIsolation(
     range && !chromiumSocketPathFits(range.scratchDir)
       ? range.scratchDir
       : undefined;
+  setRenderHost({
+    // rampSource imports the engine, so it loads only once the hooks below are registered.
+    readRampAudio: async (read) =>
+      (await import("./rampSource.ts")).readRampAudio(read),
+    browserArgs: captureBrowserArgs,
+    preparePage: isolateCapturePage,
+    capturedFrame,
+    ...(adjustment && {
+      beforeFrame: async (page, time) => {
+        await page.evaluate(
+          (time) =>
+            (
+              window as Window & {
+                __cutroomAdjustmentCapture?: ReturnType<
+                  typeof adjustmentCapture
+                >;
+              }
+            ).__cutroomAdjustmentCapture?.render(time),
+          time,
+        );
+      },
+    }),
+  });
   let producerLoaded = false;
-  let captureLoaded = false;
   let extractorLoaded = false;
-  let coordinatorLoaded = !range?.range;
   registerHooks({
     load(url, context, nextLoad) {
       const loaded = nextLoad(url, context);
@@ -364,23 +384,6 @@ export function registerRenderIsolation(
             url,
           );
         return { ...loaded, source };
-      }
-      if (
-        process.platform === "linux" &&
-        url.endsWith("/@hyperframes/engine/dist/services/browserManager.js")
-      ) {
-        const captureArgs = JSON.stringify(
-          new URL("./captureBrowserArgs.ts", import.meta.url).href,
-        );
-        return {
-          ...loaded,
-          source: replaceOnce(
-            `import { captureBrowserArgs } from ${captureArgs};\n${String(loaded.source)}`,
-            "    return chromeArgs;",
-            "    return captureBrowserArgs(chromeArgs);",
-            url,
-          ),
-        };
       }
       if (
         url.endsWith(
@@ -530,31 +533,9 @@ export function registerRenderIsolation(
         extractorLoaded = true;
         return { ...loaded, source };
       }
-      if (
-        range?.range &&
-        url.endsWith(
-          "/@hyperframes/engine/dist/services/parallelCoordinator.js",
-        )
-      ) {
-        let source = `import { capturedFrame as cutroomCapturedFrame } from ${JSON.stringify(import.meta.url)};\n${String(loaded.source)}`;
-        // Parallel capture workers draw the listed frames too (see capturedFrame).
-        for (const indent of ["            ", "        "])
-          source = replaceOnce(
-            source,
-            `\n${indent}const time = (i * captureOptions.fps.den) / captureOptions.fps.num;`,
-            `\n${indent}const time = (cutroomCapturedFrame(i) * captureOptions.fps.den) / captureOptions.fps.num;`,
-            url,
-          );
-        coordinatorLoaded = true;
-        return { ...loaded, source };
-      }
-      if (
-        !url.endsWith("/@hyperframes/producer/dist/index.js") &&
-        !url.endsWith("/@hyperframes/engine/dist/services/frameCapture.js")
-      )
-        return loaded;
+      if (!url.endsWith("/@hyperframes/producer/dist/index.js")) return loaded;
       let source = String(loaded.source);
-      if (url.endsWith("/producer/dist/index.js")) {
+      {
         source = `import { bindPicturePlacement, PictureSlotsSchema } from ${capturePictures};\nimport { projectPath } from ${projectPaths};\nimport { useFreezeExportSources } from ${freezeSources};\nimport { transitionSourceTimes } from ${transitions};\nimport { HttpError } from ${httpErrors};\nimport { provideAudioStage as cutroomProvideAudioStage, renderCaptureRuntime as cutroomCaptureRuntime, renderSourceOverride as cutroomSourceOverride } from ${JSON.stringify(import.meta.url)};\nimport { rebaseCompiledImageVariables } from ${imageVariables};\nimport { AUDIO_SAMPLE_RATE, audioFrameSample, sampleGridAudio } from ${audioClock};\nconst cutroomRampRuns = ${JSON.stringify(rampRuns)};\n${source}`;
         source = replaceOnce(
           source,
@@ -927,44 +908,14 @@ export function registerRenderIsolation(
           url,
         );
         producerLoaded = true;
-      } else {
-        source = `import { isolateCapturePage as cutroomIsolatePage } from ${isolation};\n${source}`;
-        source = replaceOnce(
-          source,
-          "    const page = await browser.newPage();\n    onPageCreated(page);",
-          "    const page = await browser.newPage();\n    onPageCreated(page);\n    await cutroomIsolatePage(page, serverUrl + '/');",
-          url,
-        );
-        source = replaceOnce(
-          source,
-          "    const page = await session.browser.newPage();",
-          "    const page = await session.browser.newPage();\n    await cutroomIsolatePage(page, session.serverUrl + '/');",
-          url,
-        );
-        source = replaceOnce(
-          source,
-          "    await page.evaluate(async () => {\n        const runtime = window.__hf?.colorGrading;\n        await runtime?.waitForActiveLuts?.();\n    });",
-          "    await page.evaluate(async (time) => {\n        const runtime = window.__hf?.colorGrading;\n        await runtime?.waitForActiveLuts?.();\n        await window.__cutroomAdjustmentCapture?.render(time);\n    }, quantizedTime);",
-          url,
-        );
-        captureLoaded = true;
       }
       return { ...loaded, source };
     },
   });
-  return async () => {
-    if (
-      !producerLoaded ||
-      !captureLoaded ||
-      !extractorLoaded ||
-      !coordinatorLoaded
-    )
+  return () => {
+    if (!producerLoaded || !extractorLoaded)
       throw new Error(
         "The HyperFrames render isolation hooks did not load. Export was refused.",
       );
-    // These import the engine, so they load only once the hooks are registered.
-    const { setRenderHost } = await import("@hyperframes/engine");
-    const { readRampAudio } = await import("./rampSource.ts");
-    setRenderHost({ readRampAudio });
   };
 }
