@@ -83,7 +83,7 @@ test("a library item plays live in the source viewer, and its marked part places
       page.evaluate(() =>
         Number(
           document
-            .querySelector(".edit-transport")
+            .querySelector(".shell-bar")
             ?.textContent?.match(/00:00:00:(\d\d)/)?.[1] ?? 0,
         ),
       ),

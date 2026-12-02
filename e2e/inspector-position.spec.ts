@@ -289,9 +289,7 @@ test("Position fields and MCP retain media offsets and GSAP motion in export wit
     await expect(field("Position X")).toHaveValue("40 px");
     // Play from within the x/y animation while retaining the offset.
     await seek(3, 40);
-    await page
-      .getByRole("button", { name: "Play forward", exact: true })
-      .click();
+    await page.getByRole("button", { name: "Play", exact: true }).click();
     await expect
       .poll(() =>
         page
@@ -300,7 +298,7 @@ test("Position fields and MCP retain media offsets and GSAP motion in export wit
           .evaluate((el) => el.getBoundingClientRect().left),
       )
       .toBeGreaterThan(150);
-    await page.getByRole("button", { name: "Stop", exact: true }).click();
+    await page.getByRole("button", { name: "Play", exact: true }).click();
     const preview = new Map<number, ReturnType<typeof subjects>>();
     for (const frame of [45, 3, 15, 45, 3]) {
       await seek(frame, 40);

@@ -114,10 +114,10 @@ test("completed review notes compare their saved frame with the current cut at t
   await selected.click();
   await seekFrame(page, 77);
   const time = page.getByRole("button", { name: /^Current time/ });
-  const stopped = page.getByRole("button", { name: "Stop", exact: true });
+  const play = page.getByRole("button", { name: "Play", exact: true });
   await expect(time).toHaveText("00:00:02:17");
   await expect(selected).toHaveClass(/\bselected\b/);
-  await expect(stopped).toHaveAttribute("aria-pressed", "true");
+  await expect(play).toHaveAttribute("aria-pressed", "false");
 
   const history = async () => (await request.get(`${api}/history`)).json();
   const before = await history();
@@ -230,7 +230,7 @@ test("completed review notes compare their saved frame with the current cut at t
   await expect(time).toHaveText("00:00:02:17");
   await expect(breadcrumb).toHaveCount(0);
   await expect(selected).toHaveClass(/\bselected\b/);
-  await expect(stopped).toHaveAttribute("aria-pressed", "true");
+  await expect(play).toHaveAttribute("aria-pressed", "false");
   expect(await history()).toEqual(before);
   expect(await readdir(attachments)).toEqual(beforeAttachments);
   expect(await renders()).toEqual(beforeRenders);

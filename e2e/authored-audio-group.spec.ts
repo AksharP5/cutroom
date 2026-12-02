@@ -58,9 +58,7 @@ test("Inspector changes an authored group's live and exported gain, and Undo res
   await expect(stage).toHaveAttribute("data-preview-ready");
   const token = await stage.getAttribute("data-preview-ready");
   const play = async (volume: number) => {
-    await page
-      .getByRole("button", { name: "First frame", exact: true })
-      .click();
+    await seekFrame(page, 0);
     return (await previewPeaks(page, amplitude * volume)).r;
   };
   const before = await play(0.8);
@@ -379,7 +377,7 @@ async function previewPeaks(
   expected: number,
   channels: ("l" | "r")[] = ["r"],
 ) {
-  await page.getByRole("button", { name: "Play forward", exact: true }).click();
+  await page.getByRole("button", { name: "Play", exact: true }).click();
   let peaks = { l: 0, r: 0 };
   await expect
     .poll(async () => {
@@ -398,7 +396,7 @@ async function previewPeaks(
       return channels.map((channel) => peaks[channel]);
     })
     .toEqual(channels.map(() => expect.closeTo(expected, 2)));
-  await page.getByRole("button", { name: "Stop", exact: true }).click();
+  await page.getByRole("button", { name: "Play", exact: true }).click();
   return peaks;
 }
 

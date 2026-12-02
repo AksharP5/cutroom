@@ -1044,9 +1044,10 @@ test("paused holds match native object-fit, transforms, opacity and stacking, th
   request,
 }, testInfo) => {
   // Leave a 972 × 547 picture so the resampling bounds compare the same pixels
-  // after the programme rail takes 12 px of picture height.
+  // after the programme rail takes 12 px of picture height and the editor's tool row moves
+  // into the header.
   await page.addInitScript(() =>
-    localStorage.setItem("cutroom.timelineHeight", "325"),
+    localStorage.setItem("cutroom.timelineHeight", "354"),
   );
   const { seek } = await openMedia(page, request, {
     pattern: true,

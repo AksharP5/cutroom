@@ -1,0 +1,134 @@
+import { ProjectSchema } from "../src/shared/project";
+import { expect, test } from "./fixtures";
+
+test("a notice stays readable beside the open code panel and covers no header control", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Header notice" },
+      })
+    ).json(),
+  );
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(`/#project/${project.id}`);
+  const code = page.getByRole("button", { name: "Code", exact: true });
+  await code.click();
+  await expect(code).toHaveAttribute("aria-pressed", "true");
+  // Source with nothing loaded says why in the header.
+  await page.getByRole("button", { name: "Source", exact: true }).click();
+  const notice = page.locator(".shell-notice .toast");
+  await expect(notice).toContainText("Open a file from Media");
+
+  const layout = await notice.evaluate((toast) => {
+    const box = toast.getBoundingClientRect();
+    const text = toast.querySelector("span")!;
+    const covered = [
+      ...document.querySelectorAll<HTMLElement>(
+        ".shell-head button, .shell-head [role=combobox]",
+      ),
+    ]
+      .filter((control) => !toast.contains(control))
+      .filter((control) => {
+        const other = control.getBoundingClientRect();
+        return (
+          other.width > 0 && other.left < box.right && other.right > box.left
+        );
+      })
+      .map(
+        (control) => control.getAttribute("aria-label") ?? control.textContent,
+      );
+    return { text: text.getBoundingClientRect().width, covered };
+  });
+  // Room for words, not a sliver with an ellipsis.
+  expect(layout.text).toBeGreaterThan(120);
+  expect(layout.covered).toEqual([]);
+});
+
+test("leaving fullscreen from the viewer's bar returns focus to the Fullscreen button", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Fullscreen focus" },
+      })
+    ).json(),
+  );
+  await page.goto(`/#project/${project.id}`);
+  const fullscreen = page.getByRole("button", {
+    name: "Fullscreen",
+    exact: true,
+  });
+  await fullscreen.click();
+  const bar = page.locator(".edit-viewer > .shell-bar");
+  await bar.getByRole("button", { name: "Play", exact: true }).focus();
+  // The bar leaves with fullscreen, so its focus would otherwise fall to the page.
+  await page.evaluate(() => document.exitFullscreen());
+  await expect(bar).toHaveCount(0);
+  await expect(fullscreen).toBeFocused();
+});
+
+test("on a narrow stage the bar keeps Play centred and alone, and nothing in it overlaps", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Narrow bar", duration: 1200 },
+      })
+    ).json(),
+  );
+  const bar = page.getByRole("toolbar", { name: "Transport", exact: true });
+  const sides = bar.getByRole("button", { name: /^(Previous|Next) edit$/ });
+  await page.setViewportSize({ width: 1000, height: 900 });
+  await page.goto(`/#project/${project.id}`);
+  // Below 1304 the inspector is a drawer; open, it narrows the stage by its width.
+  await page.getByRole("button", { name: "Inspector", exact: true }).click();
+  await expect(
+    page.getByRole("complementary", { name: "Inspector" }),
+  ).toBeVisible();
+  // A late time, so the clock is as wide as it gets in a 20 minute cut.
+  await page.getByRole("button", { name: /^Current time/ }).click();
+  await page.keyboard.type("153139");
+  await page.keyboard.press("Enter");
+  for (const [width, kept] of [
+    [1000, 0],
+    [1100, 2],
+  ] as const) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect(sides).toHaveCount(kept);
+    const layout = await bar.evaluate((toolbar) => {
+      const boxes = [...toolbar.querySelectorAll("button")]
+        .map((button) => ({
+          name: button.getAttribute("aria-label") ?? "",
+          box: button.getBoundingClientRect(),
+        }))
+        .filter(({ box }) => box.width > 0);
+      const overlaps = boxes.flatMap((a, index) =>
+        boxes
+          .slice(index + 1)
+          .filter(({ box }) => a.box.left < box.right && box.left < a.box.right)
+          .map((b) => `${a.name} over ${b.name}`),
+      );
+      const play = toolbar
+        .querySelector('[aria-label="Play"]')!
+        .getBoundingClientRect();
+      const picture = document
+        .querySelector(".edit-picture")!
+        .getBoundingClientRect();
+      return {
+        overlaps,
+        offCentre: Math.abs(
+          play.left + play.width / 2 - (picture.left + picture.width / 2),
+        ),
+      };
+    });
+    expect(layout.overlaps, `${width}px`).toEqual([]);
+    expect(layout.offCentre, `${width}px`).toBeLessThanOrEqual(1);
+  }
+});

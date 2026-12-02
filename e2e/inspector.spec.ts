@@ -277,7 +277,7 @@ test("inspector commits, scrubs, cancels, accepts real MCP edits and exports the
     .getByRole("textbox", { name: "Opacity", exact: true })
     .press("Escape");
   await expect(
-    page.getByRole("button", { name: "Play forward", exact: true }),
+    page.getByRole("button", { name: "Play", exact: true }),
   ).toHaveAttribute("aria-pressed", "false");
   await expect(
     page.getByRole("button", { name: "Select", exact: false }).first(),
@@ -292,7 +292,7 @@ test("inspector commits, scrubs, cancels, accepts real MCP edits and exports the
   await expect
     .poll(() =>
       page
-        .locator(".edit-tools")
+        .locator(".shell-head")
         .evaluate((toolbar) => toolbar.scrollWidth <= toolbar.clientWidth),
     )
     .toBe(true);
@@ -720,12 +720,8 @@ test("with nothing selected the inspector shows the timeline, its markers and it
     "to",
     "00:00:03:29",
   ]);
-  await expect(page.locator(".edit-range > span")).toHaveText([
-    "In",
-    "00:00:01:00",
-    "Out",
-    "00:00:03:29",
-  ]);
+  // The timeline's marks read here and on the ruler; the bar shows only a source's.
+  await expect(page.locator(".edit-range")).toHaveCount(0);
   const clock = page.getByRole("button", { name: /^Current time/ });
 
   // Markers list in time order; a click seeks there.

@@ -116,6 +116,7 @@ import { TimecodeText } from "../components/TimecodeText";
 import { hint, keymap, useKeymap } from "../keymap";
 import { MatteBars } from "./MatteBars";
 import "./timeline.css";
+import "./feedback.css";
 
 declare module "react" {
   interface CSSProperties {
