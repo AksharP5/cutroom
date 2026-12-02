@@ -362,7 +362,8 @@ option {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
-  height: var(--size-header);
+  /* The seam under the header is its own bottom edge, in the 1px the workspace's gap used to take. */
+  height: calc(var(--size-header) + var(--stroke-hair));
   padding: 0 8px 0 10px;
   border-bottom: var(--stroke-hair) solid var(--line-subtle);
   background: var(--surface-panel);
