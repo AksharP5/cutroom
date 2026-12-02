@@ -51,7 +51,7 @@ export function createViewport(
   scroller: HTMLElement,
   grid: HTMLElement,
   header: HTMLElement,
-  onChange: (flush: boolean) => void,
+  onChange: (flush: boolean, zooming?: boolean) => void,
 ) {
   let ppf = 0;
   let fit = 0;
@@ -208,7 +208,7 @@ export function createViewport(
       scroll = at;
       exact = at;
     } else scrollTo(left);
-    onChange(animate);
+    onChange(animate, animate);
     if (from && options) ease(from, options);
   }
 

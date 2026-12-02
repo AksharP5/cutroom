@@ -106,6 +106,10 @@ import { selectedEditEdges } from "./selection";
 import type { Selection } from "./selection";
 import { readSlideTiming, useClipMotion } from "./motion";
 import { createViewport } from "./view";
+import {
+  programmeViewport,
+  publishProgrammeViewport,
+} from "./programmeViewport";
 import type { TimelineViewport, ViewPlacement } from "./view";
 import { formatTimecode, quietTimecode } from "../../shared/timeline/timecode";
 import { TimecodeText } from "../components/TimecodeText";
@@ -1057,6 +1061,7 @@ export function Timeline({
   const header = useRef<HTMLDivElement>(null);
   const grid = useRef<HTMLDivElement>(null);
   const slider = useRef<HTMLDivElement>(null);
+  const zoomThumb = useRef<HTMLElement>(null);
   const playhead = useRef<HTMLElement>(null);
   const playheadHead = useRef<HTMLElement>(null);
   const takeRegion = useRef<HTMLElement>(null);
@@ -1349,8 +1354,13 @@ export function Timeline({
       scroller.current,
       grid.current,
       header.current,
-      (flush) => {
+      (flush, zooming = false) => {
         const state = created.state();
+        publishProgrammeViewport({
+          ...state.frames,
+          fitted: state.ppf === state.fit,
+          zooming,
+        });
         bodies.current?.view(state);
         // Scrolls call this too; only a new height renders.
         const height = Math.max(
@@ -1371,7 +1381,7 @@ export function Timeline({
           String(state.frames.to - LABEL_SPACING / state.ppf),
         );
         const position = zoomToSlider(state.ppf, state.fit);
-        slider.current?.style.setProperty("--zoom", String(position));
+        zoomThumb.current?.style.setProperty("--zoom", String(position));
         slider.current?.setAttribute(
           "aria-valuenow",
           String(Math.round(position * 100)),
@@ -1404,6 +1414,7 @@ export function Timeline({
     viewport.current = created;
     return () => {
       created.destroy();
+      programmeViewport.setState(null, true);
       viewport.current = null;
     };
   }, [sizes]);
@@ -1672,7 +1683,7 @@ export function Timeline({
               onDoubleClick={() => viewport.current?.fit(clock.frame())}
               onKeyDown={zoomKey}
             >
-              <i className="tl-zoom-thumb" />
+              <i ref={zoomThumb} className="tl-zoom-thumb" />
             </div>
             <button
               className="tl-zoom-step"
