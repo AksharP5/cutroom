@@ -1,5 +1,9 @@
 import { expect, test } from "bun:test";
-import { transitionHandoff } from "../src/client/edit/viewerHandoff";
+import { mock } from "node:test";
+import {
+  createViewerWait,
+  transitionHandoff,
+} from "../src/client/edit/viewerHandoff";
 import type { Handoff } from "../src/client/edit/viewerHandoff";
 
 const confirmed = { gen: 1, revision: 1, width: 640, height: 360, shown: 101 };
@@ -374,4 +378,21 @@ test("a document reloading during its gain check keeps the overall deadline", ()
       reason: "Disposed connection",
     }),
   ).toBe(reloading);
+});
+
+test("the wait notice shows at 300 ms and clears synchronously", () => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    const shown: (string | null)[] = [];
+    const wait = createViewerWait((message) => shown.push(message));
+    wait("Loading frame 00:20:00:00");
+    mock.timers.tick(299);
+    expect(shown).toEqual([]);
+    mock.timers.tick(1);
+    expect(shown).toEqual(["Loading frame 00:20:00:00"]);
+    wait(null);
+    expect(shown).toEqual(["Loading frame 00:20:00:00", null]);
+  } finally {
+    mock.timers.reset();
+  }
 });

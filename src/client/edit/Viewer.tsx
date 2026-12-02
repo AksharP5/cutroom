@@ -51,6 +51,8 @@ import { editPicture, followEditPicture } from "./editFrame";
 import { usePipeline } from "../pipeline/setting";
 import type { attachPipeline } from "../pipeline/pipeline";
 
+import "./viewer-wait.css";
+
 export type Zoom = "fit" | "actual";
 
 /** Includes live verification, navigation, preparation, and the first fully visible paint. */
@@ -1242,7 +1244,6 @@ export function Viewer({
     ),
   );
   const armed = mode === "draw" || mode === "comment";
-  const empty = useTimeline((state) => state.view?.timeline.clips.length === 0);
   // The next candidate mounts once a dropped one has left: never more than two documents.
   const slots = [
     ...new Set([handoff.confirmed?.gen, handoff.retiring ?? candidate?.gen]),
@@ -1322,24 +1323,11 @@ export function Viewer({
           ) !== "function" ||
             typeof Reflect.get(HTMLCanvasElement.prototype, "requestPaint") !==
               "function") && <AdjustmentGradeNotice />}
-        {empty && (
-          <p className="edit-empty">
-            Drop media in, or ask your agent to start.
-          </p>
-        )}
         <div
           ref={waitLabel}
-          className="edit-preparing"
+          className="edit-preparing viewer-wait"
           role="status"
           hidden
-          style={{
-            height: "26px",
-            padding: "0 var(--space-3, 12px)",
-            background: "var(--surface-hud, rgb(10 10 10 / 0.92))",
-            borderRadius: "var(--radius-chip, 8px)",
-            font: "var(--weight-medium, 500) var(--type-sm, 12px) / 26px var(--font-sans)",
-            fontVariantNumeric: "tabular-nums",
-          }}
         />
         <div ref={editLabels} className="edit-edge-labels" hidden>
           <div>
