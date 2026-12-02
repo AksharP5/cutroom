@@ -46,7 +46,11 @@ import {
 import { previewRefresh } from "./previewRefresh";
 import { previewVariablesQuery, useVariables } from "./variables";
 import { auditionClip, auditionQuery, useVersions } from "./versions";
-import { createViewerWait, transitionHandoff } from "./viewerHandoff";
+import {
+  createViewerWait,
+  paintViewerWait,
+  transitionHandoff,
+} from "./viewerHandoff";
 import { editPicture, followEditPicture } from "./editFrame";
 import { usePipeline } from "../pipeline/setting";
 import type { attachPipeline } from "../pipeline/pipeline";
@@ -185,21 +189,9 @@ export function Viewer({
 
   const waitLabel = useRef<HTMLDivElement>(null);
   const [showWait] = useState(() =>
-    createViewerWait((message, announce) => {
-      const label = waitLabel.current;
-      if (!label) return;
-      if (message !== null) {
-        if (announce) {
-          label.removeAttribute("aria-hidden");
-          label.setAttribute("role", "status");
-        } else {
-          label.setAttribute("aria-hidden", "true");
-          label.removeAttribute("role");
-        }
-        label.textContent = message;
-      }
-      label.hidden = message === null;
-    }),
+    createViewerWait((message, announce) =>
+      paintViewerWait(waitLabel.current, message, announce),
+    ),
   );
   useLayoutEffect(() => () => showWait(null), [showWait]);
 
