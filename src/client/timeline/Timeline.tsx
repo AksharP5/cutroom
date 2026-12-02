@@ -76,6 +76,7 @@ import {
   clipsInRange,
   joinsClipBodies,
   majorTicks,
+  rulerLabel,
   mountedRange,
   rowsBetween,
   SPAN,
@@ -112,7 +113,7 @@ import {
   publishProgrammeViewport,
 } from "./programmeViewport";
 import type { TimelineViewport, ViewPlacement } from "./view";
-import { formatTimecode, quietTimecode } from "../../shared/timeline/timecode";
+import { formatTimecode } from "../../shared/timeline/timecode";
 import { TimecodeText } from "../components/TimecodeText";
 import { hint, keymap, useKeymap } from "../keymap";
 import { MatteBars } from "./MatteBars";
@@ -610,24 +611,16 @@ const Ruler = memo(function Ruler({
           ))}
         </div>
         <div className="tl-tick-labels" ref={labels}>
-          {ticks.map((frame) => {
-            const timecode = formatTimecode(frame, fps);
-            const { lead, value } = quietTimecode(timecode, { trailing: true });
-            return (
-              <span
-                key={frame}
-                className="tl-tick-label"
-                data-unscaled
-                style={{
-                  "--f": frame,
-                  "--lead": lead.length,
-                  "--tail": lead.length + value.length,
-                }}
-              >
-                {timecode}
-              </span>
-            );
-          })}
+          {ticks.map((frame) => (
+            <span
+              key={frame}
+              className="tl-tick-label"
+              data-unscaled
+              style={{ "--f": frame }}
+            >
+              {rulerLabel(frame, fps, step.major)}
+            </span>
+          ))}
         </div>
       </div>
       {range.in !== null && (
@@ -1102,7 +1095,7 @@ export function Timeline({
       ...(viewSettings.density === "normal" && room > 0
         ? {
             // The last track's resize handle hangs a pixel below the room, which would scroll.
-            fill: { height: room - 1, audio: sizes.tall.audio },
+            fill: { height: room - 1, compact: sizes.compact },
           }
         : {}),
     }),

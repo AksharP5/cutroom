@@ -275,6 +275,12 @@ test("build and mix picture, voice and music with track drops, then export exact
   await expect.poll(async () => (await read()).clips.length).toBe(3);
   await drop(page, "Music.wav", below);
   await expect.poll(async () => (await read()).clips.length).toBe(4);
+  const height = page.getByRole("separator", {
+    name: "Height A3",
+    exact: true,
+  });
+  await height.press("ArrowDown");
+  await height.press("ArrowDown");
   const name = page.getByRole("textbox", { name: "Name A3", exact: true });
   await name.fill("Music");
   await name.press("Enter");

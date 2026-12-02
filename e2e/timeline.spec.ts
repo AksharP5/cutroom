@@ -50,6 +50,59 @@ test("ripple motion follows a preference change after the timeline opens", async
   await expect(lanes).toHaveAttribute("data-observed-slide");
 });
 
+test("ruler labels keep a gap at each zoom step from Fit to the closest", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Ruler spacing" },
+      })
+    ).json(),
+  );
+  await writeFile(
+    join(project.path, "index.html"),
+    '<main data-composition-id="main" data-duration="1225" data-fps="30"></main>',
+  );
+  await page.goto(`/#project/${project.id}`);
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  const timeline = page.getByRole("region", { name: "Timeline" });
+  const slider = timeline.getByRole("slider", { name: "Zoom" });
+  const labels = timeline.locator(".tl-tick-label");
+  const grid = timeline.locator(".tl-grid");
+  const ppf = () =>
+    grid.evaluate((element: HTMLElement) =>
+      Number(element.style.getPropertyValue("--ppf")),
+    );
+  await slider.press("End");
+  const closest = await ppf();
+  await slider.press("Home");
+
+  for (let step = 0; step < 25; step++) {
+    await expect(grid).toHaveAttribute("data-refit", "settled");
+    const visible = await labels.evaluateAll((ticks) =>
+      ticks
+        .filter((tick) => Number(getComputedStyle(tick).opacity) === 1)
+        .map((tick) => {
+          const { left, right } = tick.getBoundingClientRect();
+          return { left, right, label: tick.textContent };
+        }),
+    );
+    expect(visible.length).toBeGreaterThan(1);
+    for (const [index, tick] of visible.entries()) {
+      expect(tick.left).toBeGreaterThan(visible[index - 1]?.right ?? 0);
+    }
+    if (step === 0) expect(visible[0]!.label).toBe("0:00");
+    if ((await ppf()) === closest) {
+      expect(visible[0]!.label).toBe("0:00:00");
+      break;
+    }
+    await slider.press("ArrowRight");
+  }
+  expect(await ppf()).toBe(closest);
+});
+
 test("Fit returns a scrolled timeline to frame zero with whole ruler labels", async ({
   page,
   request,
@@ -137,11 +190,9 @@ test("the new editor's timeline scrubs, selects clips, and zooms at the cursor",
   const clip = (id: string) => timeline.locator(`[data-clip="${id}"]`);
   const selected = timeline.locator("[data-clip].selected");
   // Each ruler label starts 4px right of its tick.
-  const tick = async (timecode: string) => {
-    const box = await timeline
-      .getByText(timecode, { exact: true })
-      .boundingBox();
-    if (!box) throw new Error(`No ruler label ${timecode}.`);
+  const tick = async (label: string) => {
+    const box = await timeline.getByText(label, { exact: true }).boundingBox();
+    if (!box) throw new Error(`No ruler label ${label}.`);
     return { x: box.x - 4, y: box.y + 4 };
   };
 
@@ -153,8 +204,8 @@ test("the new editor's timeline scrubs, selects clips, and zooms at the cursor",
   await expect(timeline.getByText("V3", { exact: true })).toBeVisible();
 
   // A press on the ruler seeks to that frame, and a drag scrubs.
-  const five = await tick("00:00:05:00");
-  const eight = await tick("00:00:08:00");
+  const five = await tick("0:05");
+  const eight = await tick("0:08");
   await page.mouse.move(five.x, five.y);
   await page.mouse.down();
   await expect(now).toHaveText("00:00:05:00");
@@ -173,30 +224,6 @@ test("the new editor's timeline scrubs, selects clips, and zooms at the cursor",
   await expect(clip("rule")).toHaveClass(/selected/);
   await page.keyboard.press("Escape");
   await expect(selected).toHaveCount(0);
-
-  // Ruler labels keep their whole timecode and draw the zeros around the seconds quietly: the
-  // brightest pixel under `00:00:` is dimmer than the brightest under `05`.
-  const label = timeline.locator(".tl-tick-label", { hasText: "00:00:05:00" });
-  const png = await label.screenshot();
-  const [zeros, seconds] = await page.evaluate(async (data) => {
-    const image = new Image();
-    image.src = `data:image/png;base64,${data}`;
-    await image.decode();
-    const canvas = new OffscreenCanvas(image.width, image.height);
-    const context = canvas.getContext("2d")!;
-    context.drawImage(image, 0, 0);
-    const pixels = context.getImageData(0, 0, image.width, image.height).data;
-    const brightest = (from: number, to: number) => {
-      let most = 0;
-      for (let y = 0; y < image.height; y++)
-        for (let x = Math.floor(from); x < Math.ceil(to); x++)
-          most = Math.max(most, pixels[(y * image.width + x) * 4 + 1]!);
-      return most;
-    };
-    const char = image.width / 11;
-    return [brightest(0, char * 6), brightest(char * 6, char * 8)];
-  }, png.toString("base64"));
-  expect(zeros).toBeLessThan(seconds - 30);
 
   // The clip under the pointer lights up over its body, and a press takes the light away.
   const hover = timeline.locator(".tl-hover");
@@ -262,18 +289,16 @@ test("the new editor's timeline scrubs, selects clips, and zooms at the cursor",
   await expect(timeline.getByText("A1", { exact: true })).toBeVisible();
 
   // Ctrl+wheel zooms around the cursor: the frame under it stays put while the ruler spreads.
-  const before = await tick("00:00:08:00");
-  const apart = before.x - (await tick("00:00:07:00")).x;
+  const before = await tick("0:08");
+  const apart = before.x - (await tick("0:07")).x;
   await page.mouse.move(before.x, before.y + 80);
   await page.keyboard.down("Control");
   for (let notch = 0; notch < 3; notch++) await page.mouse.wheel(0, -100);
   await page.keyboard.up("Control");
   await expect
-    .poll(
-      async () => (await tick("00:00:08:00")).x - (await tick("00:00:07:00")).x,
-    )
+    .poll(async () => (await tick("0:08")).x - (await tick("0:07")).x)
     .toBeGreaterThan(apart * 1.5);
-  expect(Math.abs((await tick("00:00:08:00")).x - before.x)).toBeLessThan(2);
+  expect(Math.abs((await tick("0:08")).x - before.x)).toBeLessThan(2);
 
   // On the zoom slider, End and Home zoom and never reach the transport.
   const slider = timeline.getByRole("slider", { name: "Zoom" });

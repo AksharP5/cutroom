@@ -119,7 +119,8 @@ test("lifting starter clips keeps V1-V3 through reload, and an interview drop on
     name: "Height V3",
     exact: true,
   });
-  const resized = Number(await height.getAttribute("aria-valuenow")) + 4;
+  const resized = Number(await height.getAttribute("aria-valuenow")) + 8;
+  await height.press("ArrowDown");
   await height.press("ArrowDown");
   await page.getByLabel("Name V3", { exact: true }).fill("Spare picture");
   await page.getByLabel("Name V3", { exact: true }).press("Enter");

@@ -33,6 +33,7 @@ import {
   sliderToZoom,
   sourceSecondsPerPixel,
   tickStep,
+  rulerLabel,
   tileTime,
   trackRows,
   zoomToSlider,
@@ -163,8 +164,8 @@ test("the ruler picks the smallest step that keeps labels 96px apart", () => {
   // Two frames only split in half.
   expect(tickStep(48, fps30)).toEqual({ major: 2, minor: 1 });
   expect(tickStep(0.01, fps30)).toEqual({ major: 18_000, minor: 1_800 });
-  // A day-long timeline still gets a step: the largest one.
-  expect(tickStep(0.000_01, fps30).major).toBe(108_000);
+  // Beyond an hour per tick the ruler still keeps labels apart.
+  expect(tickStep(0.000_01, fps30).major * 0.000_01).toBeGreaterThanOrEqual(96);
 });
 
 test("ruler steps count 30 frames per second at 29.97, as its timecode does", () => {
@@ -173,6 +174,14 @@ test("ruler steps count 30 frames per second at 29.97, as its timecode does", ()
 
 test("24 fps seconds divide into two-frame ticks, since five and ten do not fit", () => {
   expect(tickStep(4, { num: 24, den: 1 })).toEqual({ major: 24, minor: 2 });
+});
+
+test("ruler labels read in minutes and seconds, with frames at close zoom", () => {
+  expect(rulerLabel(0, fps30, 30)).toBe("0:00");
+  expect(rulerLabel(3_600, fps30, 30)).toBe("2:00");
+  expect(rulerLabel(111_690, ntsc, 30)).toBe("1:02:03");
+  expect(rulerLabel(155, ntsc, 5)).toBe("0:05:05");
+  expect(rulerLabel(111_690, ntsc, 5)).toBe("1:02:03:00");
 });
 
 test("labelled ticks cover the mounted range from the step before it", () => {
@@ -322,32 +331,29 @@ test("video tracks stack upward from the divider and audio downward", () => {
   ]);
 });
 
-test("default-height tracks fit the room: audio grows into empty room, and every track gives way when short", () => {
-  const sizes = { video: 56, audio: 44, seam: 1, divider: 2 };
+test("normal density leaves 32px lanes around V1 and A1 and keeps a stored height", () => {
   const tracks = [
     track(0),
     track(1, { kind: "audio" }),
-    track(2, { kind: "audio" }),
+    track(2),
+    track(3),
+    track(4, { kind: "audio" }),
+    track(5, { kind: "audio" }),
+    track(6, { kind: "audio" }),
   ];
-  const heights = (room: number, custom = {}) =>
+  const heights = (remaining: number, saved = {}) =>
     trackRows(tracks, {
-      ...sizes,
-      heights: custom,
-      fill: { height: room, audio: 80 },
+      video: 56,
+      audio: 44,
+      seam: 1,
+      divider: 2,
+      heights: saved,
+      fill: { height: remaining + 5 * 32 + 7 + 2, compact: 32 },
     }).rows.map((row) => row.height);
-  // 57 + 2 + 45 + 45 fills 149px exactly.
-  expect(heights(149)).toEqual([56, 44, 44]);
-  // 31 spare pixels are shared in whole pixels; the last one stays empty.
-  expect(heights(180)).toEqual([56, 59, 59]);
-  expect(heights(1000)).toEqual([56, 80, 80]);
-  // Nine pixels short, each track gives up three, so all of them show.
-  expect(heights(140)).toEqual([53, 41, 41]);
-  // No track gives up so much that its header loses its name.
-  expect(heights(100)).toEqual([40, 40, 40]);
-  // A track the user sized keeps its height when short of room too.
-  expect(heights(140, { 1: 50 })).toEqual([45, 50, 40]);
-  // A track the user sized keeps its height; the others share the room.
-  expect(heights(180, { 1: 50 })).toEqual([56, 50, 69]);
+  expect(heights(144)).toEqual([32, 32, 56, 88, 32, 32, 32]);
+  expect(heights(104)).toEqual([32, 32, 48, 56, 32, 32, 32]);
+  expect(heights(144, { 2: 51 })).toEqual([32, 51, 56, 69, 32, 32, 32]);
+  expect(heights(104, { 1: 72 })).toEqual([32, 32, 48, 72, 32, 32, 32]);
 });
 
 test("new-track bands use the same row geometry as the created tracks", () => {

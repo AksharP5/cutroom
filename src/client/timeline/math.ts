@@ -165,7 +165,8 @@ export interface TickStep {
 
 /**
  * The smallest of 1f, 2f, 5f, 10f, 1s, 2s, 5s, 10s, 30s, 1m, 5m, 10m, 30m, 1h that keeps ruler
- * labels 96px apart. Minor ticks use the largest earlier step that splits it into 4 to 12 parts,
+ * labels 96px apart. Above an hour, double the step until it fits. Minor ticks use the largest
+ * earlier step that splits it into 4 to 12 parts,
  * or failing that into any whole number of parts.
  */
 export function tickStep(ppf: number, fps: Fps): TickStep {
@@ -179,8 +180,10 @@ export function tickStep(ppf: number, fps: Fps): TickStep {
       (seconds) => seconds * base,
     ),
   ].filter((step, index, all) => index === 0 || step > all[index - 1]!);
+  const hour = steps.at(-1)!;
   const major =
-    steps.find((step) => step * ppf >= LABEL_SPACING) ?? steps.at(-1)!;
+    steps.find((step) => step * ppf >= LABEL_SPACING) ??
+    hour * 2 ** Math.ceil(Math.log2(LABEL_SPACING / (hour * ppf)));
   const divisors = steps.filter((step) => step < major && major % step === 0);
   const minor =
     divisors.findLast((step) => major / step >= 4 && major / step <= 12) ??
@@ -188,7 +191,18 @@ export function tickStep(ppf: number, fps: Fps): TickStep {
   return { major, minor: minor ?? null };
 }
 
-/** Below this a track header drops its name and meter to fit. */
+/** The ruler uses nominal timecode time, abbreviated to its current precision. */
+export function rulerLabel(frame: number, fps: Fps, major: number) {
+  const rate = nominal(fps);
+  const seconds = Math.floor(frame / rate);
+  const hours = Math.floor(seconds / 3600);
+  const pad = (value: number) => String(value).padStart(2, "0");
+  const minutes = Math.floor(seconds / 60) % 60;
+  const clock = `${hours ? `${hours}:${pad(minutes)}` : minutes}:${pad(seconds % 60)}`;
+  return major < rate ? `${clock}:${pad(frame % rate)}` : clock;
+}
+
+/** Below this a track header uses the compact layout. */
 export const FULL_HEADER_HEIGHT = 40;
 
 export interface Row {
@@ -210,12 +224,8 @@ export interface RowSizes {
   divider: number;
   dropZones?: boolean;
   heights?: Readonly<Record<string, number>>;
-  /**
-   * Room for the tracks. When they leave some of it empty, audio tracks at the default height
-   * share it, each up to `audio` tall, in whole pixels. When they need more, every track at the
-   * default height gives up the same few pixels, never so many that its header loses its name.
-   */
-  fill?: { height: number; audio: number };
+  /** Normal density uses compact secondary lanes and fits V1 and A1 into the remainder. */
+  fill?: { height: number; compact: number };
 }
 export interface RowLayout {
   rows: Row[];
@@ -237,38 +247,43 @@ export function trackRows(
   const video = all.filter((track) => track.kind === "video");
   const audio = all.filter((track) => track.kind === "audio");
   const nextIndex = nextTrackIndex(all);
-  const videoHeight = sizes.heights?.[nextIndex] ?? sizes.video;
-  const audioHeight = sizes.heights?.[nextIndex] ?? sizes.audio;
+  const { fill, heights } = sizes;
+  const videoHeight = heights?.[nextIndex] ?? fill?.compact ?? sizes.video;
+  const audioHeight = heights?.[nextIndex] ?? fill?.compact ?? sizes.audio;
+  const mainVideo = video[0]!;
+  const mainAudio = audio[0]!;
+  let picture = sizes.video;
+  let dialogue = sizes.audio;
+  if (fill) {
+    const remaining =
+      fill.height -
+      all.length * sizes.seam -
+      sizes.divider -
+      all.reduce(
+        (total, track) =>
+          track === mainVideo || track === mainAudio
+            ? total
+            : total + (heights?.[track.index] ?? fill.compact),
+        0,
+      );
+    const savedPicture = heights?.[mainVideo.index];
+    const savedAudio = heights?.[mainAudio.index];
+    picture =
+      savedPicture ??
+      Math.max(
+        48,
+        Math.min(sizes.video, remaining - (savedAudio ?? sizes.video)),
+      );
+    dialogue = savedAudio ?? Math.max(48, Math.min(88, remaining - picture));
+  }
   const height = (track: Track) =>
-    sizes.heights?.[track.index] ??
-    (track.kind === "video" ? sizes.video : sizes.audio);
-  const growing = audio.filter((track) => !sizes.heights?.[track.index]);
-  const spare = sizes.fill
-    ? sizes.fill.height -
-      all.reduce((total, track) => total + height(track) + sizes.seam, 0) -
-      sizes.divider
-    : 0;
-  // Short of room, tracks at the default height each give up the same few pixels.
-  const give = (track: Track) =>
-    !sizes.fill || sizes.heights?.[track.index]
-      ? 0
-      : Math.max(0, height(track) - FULL_HEADER_HEIGHT);
-  const given = (shrink: number) =>
-    all.reduce((total, track) => total + Math.min(shrink, give(track)), 0);
-  let shrink = 0;
-  while (given(shrink) < -spare && given(shrink + 1) > given(shrink)) shrink++;
-  const fitted = (track: Track) =>
-    height(track) - Math.min(shrink, give(track));
-  const grow =
-    sizes.fill && spare > 0 && growing.length
-      ? Math.max(
-          0,
-          Math.min(
-            sizes.fill.audio - sizes.audio,
-            Math.floor(spare / growing.length),
-          ),
-        )
-      : 0;
+    heights?.[track.index] ??
+    (track === mainVideo
+      ? picture
+      : track === mainAudio
+        ? dialogue
+        : (fill?.compact ??
+          (track.kind === "video" ? sizes.video : sizes.audio)));
   const rows: Row[] = [];
   // The upper drop target overlays the ruler. Its preview occupies the future top row.
   let top = 0;
@@ -277,7 +292,7 @@ export function trackRows(
       track,
       id: `V${video.length - index}`,
       top,
-      height: fitted(track),
+      height: height(track),
     });
     top += rows.at(-1)!.height + sizes.seam;
   }
@@ -288,7 +303,7 @@ export function trackRows(
       track,
       id: `A${index + 1}`,
       top,
-      height: sizes.heights?.[track.index] ?? fitted(track) + grow,
+      height: height(track),
     });
     top += rows.at(-1)!.height + sizes.seam;
   }
