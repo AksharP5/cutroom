@@ -130,7 +130,7 @@ test("media overwrite, modifier insert and edge tracks match MCP and undo one st
         .getContext("2d")!
         .getImageData(
           Math.round(((clip.x + 20 - box.x) * canvas.width) / box.width),
-          Math.round(((clip.y + 30 - box.y) * canvas.height) / box.height),
+          Math.round(((clip.bottom - 12 - box.y) * canvas.height) / box.height),
           1,
           1,
         ).data[3];

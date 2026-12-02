@@ -113,12 +113,15 @@ test("sound under its own picture goes unnamed, titles show their words, missing
   await expect(offline("sb")).toBeVisible();
   await expect(offline("a")).toHaveCount(0);
 
-  // Two video tracks and one audio track leave room, which the audio track takes up to Tall.
+  // The secondary lane is compact and the primary pair gets the remaining room.
   const height = timeline.getByRole("separator", { name: "Height A1" });
-  await expect(height).toHaveAttribute("aria-valuenow", "80");
+  await expect(height).toHaveAttribute("aria-valuenow", "88");
   await expect(
     timeline.getByRole("separator", { name: "Height V1" }),
   ).toHaveAttribute("aria-valuenow", "56");
+  await expect(
+    timeline.getByRole("separator", { name: "Height V2" }),
+  ).toHaveAttribute("aria-valuenow", "32");
   // Compact asks for small tracks, so it keeps them small.
   await timeline.getByRole("combobox", { name: "Track density" }).click();
   await page.getByRole("option", { name: "Compact" }).click();

@@ -443,6 +443,7 @@ test("placed media goes to the destination tracks chosen in the headers by click
   });
 
   // A locked destination refuses the placement and says which track; nothing moves elsewhere.
+  await page.getByRole("group", { name: /^V2:/ }).hover();
   await page.getByRole("button", { name: "Lock V2", exact: true }).click();
   await seek("400");
   await place("still.png", "Overwrite at playhead");

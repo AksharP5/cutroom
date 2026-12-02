@@ -632,6 +632,14 @@ test("arming is exclusive, device choice persists, and microphone denial is expl
       ],
     },
   });
+  // Device setup and Record have separate controls on a full-height head.
+  expect(
+    (
+      await request.put(`${base}/timeline-view`, {
+        data: { heights: { "4": 48 } },
+      })
+    ).ok(),
+  ).toBe(true);
   await page.goto(`/#project/${project.id}`);
   await page.getByRole("button", { name: "Arm A1", exact: true }).click();
   await expect(
