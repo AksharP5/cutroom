@@ -7,23 +7,37 @@ const root = resolve(import.meta.dir, "..");
 test("HyperFrames changes live in source and the two Puppeteer launch rewrites stay isolated", async () => {
   const browserLaunch = "src/server/hyperframes/puppeteerLaunch.ts";
   const replacements: string[] = [];
-  const sourceFiles = new Bun.Glob("**/*.{ts,tsx,js,mjs,cjs}");
+  const otherLoaderHooks: string[] = [];
+  const sourceFiles = new Bun.Glob("**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}");
   for (const dir of ["src", "scripts", "vendor/hyperframes"]) {
-    for (const file of sourceFiles.scanSync({ cwd: join(root, dir) })) {
+    const vendored = dir === "vendor/hyperframes";
+    for (const file of sourceFiles.scanSync({
+      cwd: join(root, dir),
+      dot: true,
+    })) {
       if (
         file
           .split("/")
-          .some((part) => part === "node_modules" || part === "dist")
+          .some(
+            (part) => part === "node_modules" || (vendored && part === "dist"),
+          )
       )
         continue;
       const path = `${dir}/${file}`;
       const source = await Bun.file(join(root, path)).text();
+      if (
+        !vendored &&
+        path !== browserLaunch &&
+        /\b(?:registerHooks|module\s*\.\s*register)\s*\(/.test(source)
+      )
+        otherLoaderHooks.push(path);
       for (const _ of source.matchAll(/(?<!function )\breplaceOnce\s*\(/g))
         replacements.push(path);
     }
   }
 
   expect(replacements).toEqual([browserLaunch, browserLaunch]);
+  expect(otherLoaderHooks).toEqual([]);
   const launch = await Bun.file(join(root, browserLaunch)).text();
   expect(launch).toContain(
     'url.endsWith("/@puppeteer/browsers/lib/launch.js")',
