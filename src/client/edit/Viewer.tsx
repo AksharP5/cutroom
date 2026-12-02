@@ -15,6 +15,7 @@ import {
 import type { EditorMode } from "../../shared/editor";
 import type { ReviewItem } from "../../shared/review";
 import { frameTime } from "../../shared/timeline/apply";
+import { formatTimecode } from "../../shared/timeline/timecode";
 import { spanIndex } from "../../shared/timeline/spanIndex";
 import {
   compositionFps,
@@ -45,10 +46,12 @@ import {
 import { previewRefresh } from "./previewRefresh";
 import { previewVariablesQuery, useVariables } from "./variables";
 import { auditionClip, auditionQuery, useVersions } from "./versions";
-import { transitionHandoff } from "./viewerHandoff";
+import { createViewerWait, transitionHandoff } from "./viewerHandoff";
 import { editPicture, followEditPicture } from "./editFrame";
 import { usePipeline } from "../pipeline/setting";
 import type { attachPipeline } from "../pipeline/pipeline";
+
+import "./viewer-wait.css";
 
 export type Zoom = "fit" | "actual";
 
@@ -180,12 +183,47 @@ export function Viewer({
       ? handoff.candidate
       : handoff.confirmed;
 
+  const waitLabel = useRef<HTMLDivElement>(null);
+  const [showWait] = useState(() =>
+    createViewerWait((message, announce) => {
+      const label = waitLabel.current;
+      if (!label) return;
+      if (message !== null) {
+        if (announce) {
+          label.removeAttribute("aria-hidden");
+          label.setAttribute("role", "status");
+        } else {
+          label.setAttribute("aria-hidden", "true");
+          label.removeAttribute("role");
+        }
+        label.textContent = message;
+      }
+      label.hidden = message === null;
+    }),
+  );
+  useLayoutEffect(() => () => showWait(null), [showWait]);
+
+  const preparationMessage =
+    copies && copies.ready < copies.total
+      ? copies.failed
+        ? "Footage could not be prepared"
+        : `Preparing footage ${Math.floor(copies.progress * 100)}%`
+      : footagePending
+        ? footageMade === null
+          ? "Preparing footage"
+          : `Preparing footage ${Math.floor(footageMade * 100)}%`
+        : handoff.kind === "waiting-for-range"
+          ? "Preview updates when you stop or extend playback"
+          : handoff.kind === "retrying" || candidate?.attempt
+            ? "Preparing preview"
+            : null;
+
   // Readiness follows acknowledgments and painted pixels without rendering React per frame.
   useLayoutEffect(() => {
     const element = stage.current;
     if (!element) return;
     const update = () => {
-      const { frame, state } = useTransport.getState();
+      const { frame, state, fps } = useTransport.getState();
       const preview = element.querySelector("iframe[data-live]");
       const canvas = pipelineCanvas.current;
       const ready =
@@ -199,6 +237,20 @@ export function Viewer({
           state.kind !== "stopped" ||
           (canvas?.dataset.frame === String(frame) &&
             canvas.dataset.standin === "false"));
+      if (ready) showWait(null);
+      else if (preparationMessage) showWait(preparationMessage, true);
+      else if (
+        state.kind === "stopped" &&
+        handoff.confirmed &&
+        (handoff.kind === "loading" ||
+          handoff.kind === "promoting" ||
+          preview?.hasAttribute("data-seek-pending") ||
+          preview?.getAttribute("data-standin") === "true" ||
+          pipelineActive)
+      )
+        showWait(`Loading frame ${formatTimecode(frame, fps)}`);
+      else showWait(null);
+
       if (!ready) element.removeAttribute("data-preview-ready");
       else if (element.getAttribute("data-preview-ready") !== String(revision))
         element.setAttribute("data-preview-ready", String(revision));
@@ -220,7 +272,14 @@ export function Viewer({
       observer.disconnect();
       unsubscribe();
     };
-  }, [handoff, revision, mixedRevision, pipelineActive]);
+  }, [
+    handoff,
+    revision,
+    mixedRevision,
+    pipelineActive,
+    preparationMessage,
+    showWait,
+  ]);
 
   useLayoutEffect(() => {
     const element = stage.current;
@@ -1194,7 +1253,6 @@ export function Viewer({
     ),
   );
   const armed = mode === "draw" || mode === "comment";
-  const empty = useTimeline((state) => state.view?.timeline.clips.length === 0);
   // The next candidate mounts once a dropped one has left: never more than two documents.
   const slots = [
     ...new Set([handoff.confirmed?.gen, handoff.retiring ?? candidate?.gen]),
@@ -1274,30 +1332,12 @@ export function Viewer({
           ) !== "function" ||
             typeof Reflect.get(HTMLCanvasElement.prototype, "requestPaint") !==
               "function") && <AdjustmentGradeNotice />}
-        {empty && (
-          <p className="edit-empty">
-            Drop media in, or ask your agent to start.
-          </p>
-        )}
-        {((copies && copies.ready < copies.total) ||
-          footagePending ||
-          handoff.kind === "retrying" ||
-          handoff.kind === "waiting-for-range" ||
-          candidate?.attempt) && (
-          <div className="edit-preparing" role="status">
-            {copies && copies.ready < copies.total
-              ? copies.failed
-                ? "Footage could not be prepared"
-                : `Preparing footage ${Math.floor(copies.progress * 100)}%`
-              : footagePending
-                ? footageMade === null
-                  ? "Preparing footage"
-                  : `Preparing footage ${Math.floor(footageMade * 100)}%`
-                : handoff.kind === "waiting-for-range"
-                  ? "Preview updates when you stop or extend playback"
-                  : "Preparing preview"}
-          </div>
-        )}
+        <div
+          ref={waitLabel}
+          className="edit-preparing viewer-wait"
+          aria-hidden="true"
+          hidden
+        />
         <div ref={editLabels} className="edit-edge-labels" hidden>
           <div>
             <span />

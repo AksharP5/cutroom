@@ -14,8 +14,8 @@ test("a new project opens on an empty V1 and A1, and its first clip sets the len
   const timeline = page.getByRole("region", { name: "Timeline" });
   await expect(timeline.locator(".tl-head")).toHaveText([/V1/, /A1/]);
   await expect(timeline.locator("[data-clip]")).toHaveCount(0);
-  const hint = page.locator(".edit-empty");
-  await expect(hint).toHaveText("Drop media in, or ask your agent to start.");
+  // The stage stays quiet: Media holds the one invitation in an empty project.
+  await expect(page.locator(".edit-empty")).toHaveCount(0);
 
   const route = `/api/cutroom/projects/${id}`;
   const view = TimelineViewSchema.parse(
@@ -36,7 +36,6 @@ test("a new project opens on an empty V1 and A1, and its first clip sets the len
   });
   expect(added.ok()).toBe(true);
   await expect(timeline.locator("[data-clip]")).toHaveCount(1);
-  await expect(hint).toHaveCount(0);
   expect(
     TimelineViewSchema.parse(
       await (await request.get(`${route}/timeline`)).json(),
