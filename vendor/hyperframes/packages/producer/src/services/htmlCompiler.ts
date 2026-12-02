@@ -1,3 +1,4 @@
+// Modified by Cutroom. See THIRD_PARTY_NOTICES.md.
 import { decodedUrlPath } from "@hyperframes/parsers/asset-paths";
 // fallow-ignore-file code-duplication complexity
 /**
@@ -11,6 +12,7 @@ import { decodedUrlPath } from "@hyperframes/parsers/asset-paths";
  * recursively extracting nested media from sub-sub-compositions.
  */
 
+import { renderHost } from "@hyperframes/engine/render-host";
 import { createHash } from "node:crypto";
 import { createReadStream, existsSync, mkdirSync, readFileSync } from "fs";
 import { join, dirname, resolve, basename, relative, sep } from "path";
@@ -43,7 +45,6 @@ import { gsapCdnDist, normalizeGsapBaseUrl } from "@hyperframes/core/gsap-cdn";
 import {
   assignBundledRuntimeCompositionIds,
   assignMediaRenderIds,
-  type BundledHostCompositionIdentity,
   emitVariablesByCompScript,
   inlineSubCompositions as inlineSubCompositionsShared,
   ensureExternalLinkTag,
@@ -806,7 +807,8 @@ async function parseSubCompositions(
       continue;
     }
 
-    const rawSubHtml = normalizeCompositionSrcs(read.text, projectDir);
+    const source = renderHost().transformSource?.(filePath, () => read.text) ?? read.text;
+    const rawSubHtml = normalizeCompositionSrcs(source, projectDir);
     const nestedVisited = new Set(visited);
     nestedVisited.add(filePath);
 
@@ -904,55 +906,6 @@ function promoteCssImportsToLinkTags(html: string): string {
   }
 
   return document.toString();
-}
-
-class ProducerHostIdentityMap extends Map<Element, BundledHostCompositionIdentity> {
-  readonly #document: Document;
-  readonly #lateInstanceByCompositionId = new Map<string, number>();
-
-  constructor(document: Document, initialHosts: Element[]) {
-    super(assignBundledRuntimeCompositionIds(initialHosts));
-    this.#document = document;
-  }
-
-  override get(host: Element): BundledHostCompositionIdentity | undefined {
-    const existing = super.get(host);
-    if (existing) return existing;
-
-    // The shared inliner discovers nested hosts after the producer's initial
-    // DOM scan. Assign those late hosts on first use so their scope and
-    // variables key are fixed before any content is processed.
-    const authoredCompositionId =
-      (
-        host.getAttribute("data-hf-original-composition-id") ||
-        host.getAttribute("data-composition-id") ||
-        ""
-      ).trim() || null;
-    if (!authoredCompositionId) {
-      const identity = { authoredCompositionId: null, runtimeCompositionId: null };
-      this.set(host, identity);
-      return identity;
-    }
-
-    let instanceIndex = this.#lateInstanceByCompositionId.get(authoredCompositionId) || 0;
-    let runtimeCompositionId: string;
-    do {
-      instanceIndex += 1;
-      runtimeCompositionId = `${authoredCompositionId}__hf${instanceIndex}`;
-    } while (
-      Array.from(this.#document.querySelectorAll("[data-composition-id]")).some(
-        (element) =>
-          element !== host && element.getAttribute("data-composition-id") === runtimeCompositionId,
-      )
-    );
-    this.#lateInstanceByCompositionId.set(authoredCompositionId, instanceIndex);
-
-    host.setAttribute("data-hf-original-composition-id", authoredCompositionId);
-    host.setAttribute("data-composition-id", runtimeCompositionId);
-    const identity = { authoredCompositionId, runtimeCompositionId };
-    this.set(host, identity);
-    return identity;
-  }
 }
 
 /**
@@ -1058,21 +1011,7 @@ function inlineSubCompositions(
     return emitted ? document.toString() : html;
   }
 
-  // Assign per-instance runtime composition ids before each host is inlined,
-  // mirroring the preview bundler. Initial hosts are assigned as one pre-pass;
-  // hosts discovered by the shared inliner's queue are assigned lazily by the
-  // map above. When the same sub-composition (same authored
-  // data-composition-id) is mounted more than once — the reusable-template
-  // pattern from issue #2064 — each host is rewritten to a unique runtime id
-  // (`card__hf1`, `card__hf2`). Without this, every instance shares one
-  // `__hfVariablesByComp` key and one scope selector: the last mount's
-  // data-variable-values clobbers the earlier ones and all-but-one instance
-  // renders blank. #2066 fixed the single-instance case but left this
-  // divergence (snapshot/preview correct, render wrong).
-  const hostIdentityByElement = new ProducerHostIdentityMap(
-    document as unknown as Document,
-    hosts as unknown as Element[],
-  );
+  const hostIdentityByElement = assignBundledRuntimeCompositionIds(hosts as unknown as Element[]);
 
   const result = inlineSubCompositionsShared(
     document as unknown as Document,
@@ -2004,6 +1943,8 @@ export interface CompileForRenderOptions {
    * `window.__hfVariables` injection covers script reads, not var() in CSS.
    */
   variables?: Record<string, unknown>;
+  /** Original entry path, before a standalone scene is wrapped for capture. */
+  entryFile?: string;
   pageMotionBlur?: "off";
 }
 
@@ -2082,7 +2023,13 @@ export async function compileForRender(
   downloadDir: string,
   options: CompileForRenderOptions = {},
 ): Promise<CompiledComposition> {
-  const entryHtml = rebaseDirectEntryAssetPaths(readTextFile(htmlPath), projectDir, htmlPath);
+  const host = renderHost();
+  const readEntry = () => readTextFile(htmlPath);
+  const entryHtml = rebaseDirectEntryAssetPaths(
+    host.transformSource?.(htmlPath, readEntry) ?? readEntry(),
+    projectDir,
+    htmlPath,
+  );
   const rawHtml = normalizeCompositionSrcs(
     rewriteUnresolvableGsapToCdn(entryHtml, projectDir),
     projectDir,
@@ -2136,7 +2083,14 @@ export async function compileForRender(
   // media upfront for frame capture. Users add this to reduce browser memory in
   // preview, but it causes the headless renderer to never load the media, leading
   // to 45s timeout failures.
-  const sanitizedHtml = inlinedHtml.replace(
+  const renderHtml =
+    (await host.transformCompiledHtml?.(
+      inlinedHtml,
+      projectDir,
+      options.entryFile ?? "index.html",
+      options.variables,
+    )) ?? inlinedHtml;
+  const sanitizedHtml = renderHtml.replace(
     /(<(?:video|audio)\b[^>]*?)\s+preload\s*=\s*["']none["']/gi,
     "$1",
   );
@@ -2425,6 +2379,7 @@ export async function discoverMediaFromBrowser(page: Page): Promise<BrowserMedia
     });
     mediaEls.forEach((el) => {
       const htmlEl = el as HTMLVideoElement | HTMLAudioElement | HTMLImageElement;
+      if (htmlEl.closest("[data-hidden]")) return;
       const isImage = htmlEl.tagName.toLowerCase() === "img";
       const tagName: "video" | "audio" | "image" = isImage
         ? "image"
