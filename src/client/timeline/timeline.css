@@ -146,7 +146,7 @@
   top: 0;
   z-index: var(--z-playhead);
   border-bottom: var(--stroke-hair) solid var(--line-subtle);
-  background: var(--surface-panel);
+  background: var(--surface-ground);
   cursor: ew-resize;
   touch-action: none;
 }
@@ -507,7 +507,7 @@
   width: calc(var(--size-track-id) - var(--space-1) - var(--stroke-rail));
   height: 100%;
   margin: 0 var(--stroke-rail) 0 var(--space-1);
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-inner);
   color: var(--text-secondary);
   font: var(--weight-medium) var(--type-2xs) var(--font-mono);
   font-stretch: var(--stretch-mono);

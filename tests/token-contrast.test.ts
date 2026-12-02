@@ -162,7 +162,7 @@ const pairs: Pair[] = [
   ...on("--text-secondary", TEXT, backings),
   // Tertiary lifts to secondary on a hovered, pressed or active backing, so it is measured at rest only.
   ...on("--text-tertiary", TEXT, plain),
-  ...on("--text-quiet", MARK, ["well", "panel", "raised"]),
+  ...on("--text-quiet", MARK, plain),
   ...on("--glyph", MARK, [...plain, "panel hovered"]),
 
   ...on("--human", TEXT, ["well", "panel", "float"]),
@@ -224,7 +224,7 @@ describe("token contrast", () => {
     ).toBeGreaterThanOrEqual(needs);
   });
 
-  // Two small marks closer than about 20 are mistaken for each other at 2 or 3 px.
+  // Two small marks closer than about 20 are mistaken for each other at 2 or 3 px; the agent keeps a margin above that.
   // Nothing on a lane may read as the agent.
   test.each([
     "--selection",
@@ -239,12 +239,19 @@ describe("token contrast", () => {
     "--wave-vo",
     "--clip-comp",
     "--clip-comp-text",
-    "--marker-grey",
     "--marker-green",
     "--marker-violet",
     "--marker-rose",
     "--marker-sand",
   ])("the agent blue stands apart from %s", (mark) => {
-    expect(distance(flatten(["--agent"]), flatten([mark]))).toBeGreaterThan(20);
+    expect(distance(flatten(["--agent"]), flatten([mark]))).toBeGreaterThan(25);
+  });
+
+  // The grey marker has no hue to confuse with the agent's, and the redesign did not measure it.
+  // It sits at 22.6: apart, but under the margin the hued marks keep.
+  test("the agent blue stands apart from --marker-grey", () => {
+    expect(
+      distance(flatten(["--agent"]), flatten(["--marker-grey"])),
+    ).toBeGreaterThan(20);
   });
 });

@@ -66,7 +66,7 @@ Reserve `--glyph-faint` for decoration that carries no meaning, such as minor ti
 | `--accepted`  | Neutral tertiary tone. Accepted notes use hollow pins and struck text, and accepted edits lose their blue span.                                                                                                      |
 
 Clip-kind colour belongs to timeline media. Picture, stills, and the sound recorded with them are ink, so the footage is the only colour in them. Additions carry a hue: music and effects green, voiceover rose, titles and compositions violet.
-The 2px `--clip-*` rail identifies the kind, the `--clip-*-head` strip carries the name, and the `--clip-*-body` stays flat. Waveforms use the quieter `--wave-*` tones. The agent's blue stays out of every lane, and the contrast test keeps it at least 20 (CIEDE2000) from every lane and marker colour.
+The 2px `--clip-*` rail identifies the kind, the `--clip-*-head` strip carries the name, and the `--clip-*-body` stays flat. Waveforms use the quieter `--wave-*` tones. The agent's blue stays out of every lane, and the contrast test keeps it more than 25 (CIEDE2000) from paper, yellow, red and every lane and hued marker colour.
 Keep clip colours out of action, selection, and status cues.
 
 Marker flags and names use grey, green, violet, rose, or sand. Keep those colours for markers, and reserve the human yellow, agent blue, and error or playhead reds for their own signals.
