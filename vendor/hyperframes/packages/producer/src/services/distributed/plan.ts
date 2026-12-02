@@ -1,9 +1,12 @@
+// Modified by Cutroom. See THIRD_PARTY_NOTICES.md.
 import {
   REFERENCE_BACKGROUND_FIELD,
   referenceBackgroundResult,
   createReferenceBackgroundRecorder,
   type ReferenceBackgroundResult,
 } from "@hyperframes/engine";
+import { cp } from "node:fs/promises";
+import { renderHost } from "@hyperframes/engine/render-host";
 import { audioFailureDiagnostics } from "@hyperframes/engine";
 /**
  * Activity A of the distributed render pipeline.
@@ -33,15 +36,7 @@ import { audioFailureDiagnostics } from "@hyperframes/engine";
  * never have to handle them.
  */
 
-import {
-  copyFileSync,
-  cpSync,
-  existsSync,
-  linkSync,
-  mkdirSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { copyFileSync, existsSync, linkSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { extname, isAbsolute, join, relative, sep } from "node:path";
 import {
   type CanvasResolution,
@@ -75,7 +70,7 @@ import {
   planFrameWeights,
   withChunkCaptureCost,
 } from "./chunkWeights.js";
-import { runAudioStage } from "../render/stages/audioStage.js";
+import { runAudioStage, type AudioStageInput } from "../render/stages/audioStage.js";
 import { runCompileStage } from "../render/stages/compileStage.js";
 import {
   appendVideoAudioFromProbe,
@@ -979,7 +974,10 @@ function buildLockedRenderConfig(input: {
     keyframeIntervalFrames:
       config.keyframeIntervalSeconds === undefined
         ? undefined
-        : keyframeIntervalToGopSize({ num: config.fps, den: 1 }, config.keyframeIntervalSeconds),
+        : keyframeIntervalToGopSize(
+            renderHost().span?.fps ?? { num: config.fps, den: 1 },
+            config.keyframeIntervalSeconds,
+          ),
     ...locksVp9CpuUsed,
     // GOP === chunkSize so every chunk's first frame is an IDR keyframe and
     // ffmpeg concat-copy round-trips losslessly.
@@ -1212,7 +1210,7 @@ async function compilePlanComposition(
   const cfg = resolveDistributedEngineConfig(config);
 
   const job = buildSyntheticRenderJob({
-    fps: { num: config.fps, den: 1 },
+    fps: renderHost().span?.fps ?? { num: config.fps, den: 1 },
     quality: config.quality ?? "standard",
     format: config.format,
     crf: config.crf,
@@ -1237,7 +1235,7 @@ async function compilePlanComposition(
 
   const workDir = join(planDir, ".plan-work");
   // `.plan-work` is planner-owned scratch space. A prior attempt can fail
-  // before the end-of-plan cleanup and leave compiled assets behind; cpSync
+  // before the end-of-plan cleanup and leave compiled assets behind; copying
   // and compileStage both overlay their outputs, so reusing that directory
   // would let stale bytes contaminate the new plan and its size check.
   rmSync(workDir, { recursive: true, force: true });
@@ -1253,17 +1251,19 @@ async function compilePlanComposition(
   // symlinks so the planDir survives S3 / Lambda /tmp round-trips.
   mkdirSync(compiledDir, { recursive: true });
   let stageStarted = Date.now();
-  cpSync(projectDir, compiledDir, {
+  const includeProjectFile = renderHost().span?.includeProjectFile;
+  await cp(projectDir, compiledDir, {
     recursive: true,
     dereference: true,
     filter: (src) => {
-      // cpSync passes the absolute source path. Compare relative-to-projectDir
-      // so a parent directory of projectDir matching a skip name doesn't
-      // false-positive every descendant.
+      // Compare relative to the project so a parent directory matching a skip
+      // name does not exclude every descendant.
       const rel = relative(projectDir, src);
       if (rel === "" || rel.startsWith("..")) return true;
       const firstSegment = rel.split(sep, 1)[0];
-      return firstSegment === undefined || !PLAN_PROJECT_DIR_SKIP_SEGMENTS.has(firstSegment);
+      if (firstSegment !== undefined && PLAN_PROJECT_DIR_SKIP_SEGMENTS.has(firstSegment))
+        return false;
+      return includeProjectFile?.(projectDir, rel) ?? true;
     },
   });
   logPlanStage(log, "copy", stageStarted);
@@ -1442,7 +1442,7 @@ type PlanComposition = Awaited<ReturnType<typeof compilePlanComposition>>;
 
 /** The composition's audio fitted to the video frames by the shared audio stage. */
 function mixPlanAudio(c: PlanComposition, compiledDir: string) {
-  return runAudioStage({
+  const input: AudioStageInput = {
     projectDir: c.projectDir,
     workDir: c.workDir,
     compiledDir,
@@ -1457,7 +1457,11 @@ function mixPlanAudio(c: PlanComposition, compiledDir: string) {
     abortSignal: c.abortSignal,
     assertNotAborted: c.assertNotAborted,
     log: c.log,
-  });
+  };
+  const span = renderHost().span;
+  return span
+    ? span.mixAudio(c, (stage) => runAudioStage({ ...input, ...stage }))
+    : runAudioStage(input);
 }
 
 /** Extracts the composition's videos and adds the sound of each that carries one to its audios. */
@@ -1623,7 +1627,7 @@ export async function buildLocalExecutionPlan(
     videos: planVideosJson.videos,
     extracted: planVideosJson.extracted,
     totalFrames,
-    fps: config.fps,
+    fps: fpsToNumber(job.config.fps),
     width,
     height,
   });
@@ -1650,7 +1654,7 @@ export async function buildLocalExecutionPlan(
           html: compiled.html,
           planVideos: planVideosJson,
           totalFrames,
-          fps: config.fps,
+          fps: fpsToNumber(job.config.fps),
           width,
           height,
           format: config.format,
@@ -1749,8 +1753,8 @@ export async function buildLocalExecutionPlan(
     imageCount: composition.images.length,
   };
   const dimensions: PlanDimensions = {
-    fpsNum: config.fps,
-    fpsDen: 1,
+    fpsNum: job.config.fps.num,
+    fpsDen: job.config.fps.den,
     width,
     height,
     format: config.format,
@@ -1877,7 +1881,7 @@ export async function plan(
   projectDir: string,
   config: DistributedRenderConfig,
   planDir: string,
-  options: Pick<BuildLocalExecutionPlanOptions, "chunksCarryAudio"> = {},
+  options: Pick<BuildLocalExecutionPlanOptions, "chunksCarryAudio" | "deferVideoExtraction"> = {},
 ): Promise<PlanResult> {
   const executionPlan = await buildLocalExecutionPlan(projectDir, config, planDir, options);
   return {

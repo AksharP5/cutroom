@@ -1,3 +1,4 @@
+// Modified by Cutroom. See THIRD_PARTY_NOTICES.md.
 /**
  * compileStage — pure compile pass of `executeRenderJob`.
  *
@@ -213,6 +214,7 @@ export async function runCompileStage(input: CompileStageInput): Promise<Compile
     failClosedFontFetch: failClosedFontFetch === true,
     allowSystemFontCapture,
     abortSignal,
+    entryFile,
     variables: input.variables,
     urlByAbsentLocalPath: input.urlByAbsentLocalPath,
     pageMotionBlur: input.pageMotionBlur,

@@ -1,14 +1,17 @@
+// Modified by Cutroom. See THIRD_PARTY_NOTICES.md.
 import {
   REFERENCE_BACKGROUND_FIELD,
   referenceBackgroundResult,
   type ReferenceBackgroundResult,
 } from "@hyperframes/engine";
+import { renderHost } from "@hyperframes/engine/render-host";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import type { ChunkSliceJson } from "../render/stages/freezePlan.js";
 import { writeStitchedMp4 } from "./mp4Stitch.js";
 import { plan, type DistributedRenderConfig } from "./plan.js";
+import { resolvePlanAudioPath } from "./shared.js";
 import { renderChunk } from "./renderChunk.js";
 import { RenderCancelledError } from "../renderOrchestrator.js";
 
@@ -56,7 +59,9 @@ export async function renderSpan(
   span: { startSeconds: number; endSeconds?: number },
   outputPath: string,
 ): Promise<RenderSpanResult> {
-  if (config.format !== "mp4") {
+  const host = renderHost().span;
+  const format = config.format;
+  if (format !== "mp4" && !(host && (format === "mov" || format === "webm"))) {
     throw new RenderSpanUnsupportedError(
       `--start/--end render mp4 only; ${config.format} is not supported for a range.`,
     );
@@ -64,7 +69,8 @@ export async function renderSpan(
   if (config.cfr === true) {
     throw new RenderSpanUnsupportedError("--start/--end cannot be combined with a cfr re-encode.");
   }
-  const workDir = mkdtempSync(join(tmpdir(), "hf-render-span-"));
+  const spanFps = host ? host.fps.num / host.fps.den : config.fps;
+  const workDir = mkdtempSync(join(host?.scratchDir ?? tmpdir(), "hf-render-span-"));
   try {
     const planDir = join(workDir, "plan");
     const partsDir = join(workDir, "parts");
@@ -74,31 +80,54 @@ export async function renderSpan(
       projectDir,
       { ...config, rejectOnSystemFonts: false, failClosedFontFetch: false },
       planDir,
-      { chunksCarryAudio: true },
+      { chunksCarryAudio: !host, deferVideoExtraction: host?.deferVideoExtraction },
     );
     const { startFrame, endFrame } = spanFrameRange(
       span.startSeconds,
       span.endSeconds,
-      config.fps,
+      spanFps,
       planned.totalFrames,
     );
     const slices = JSON.parse(
       readFileSync(join(planDir, "meta", "chunks.json"), "utf-8"),
     ) as ChunkSliceJson[];
-    const parts: string[] = [];
-    for (const slice of slices) {
-      const range = {
-        startFrame: Math.max(slice.startFrame, startFrame),
-        endFrame: Math.min(slice.endFrame, endFrame),
-      };
-      if (range.endFrame <= range.startFrame) continue;
+    const capture = async (
+      slice: Pick<ChunkSliceJson, "index">,
+      range: { startFrame: number; endFrame: number },
+      index: number,
+    ) => {
       throwIfAborted(config.abortSignal);
-      const part = join(partsDir, `part-${String(parts.length).padStart(4, "0")}.mp4`);
+      const part = join(partsDir, `part-${String(index).padStart(4, "0")}.${format}`);
       await renderChunk(planDir, slice.index, part, { frameRange: range });
-      parts.push(part);
+      return part;
+    };
+    if (host) {
+      const range = { startFrame, endFrame };
+      const parts = await host.renderParts(slices, range, capture);
+      throwIfAborted(config.abortSignal);
+      await host.assemble({
+        format,
+        parts,
+        videoPath: join(workDir, `range.${format}`),
+        audioPath: resolvePlanAudioPath(planDir),
+        outputPath,
+        range,
+        signal: config.abortSignal,
+        stitchMp4: writeStitchedMp4,
+      });
+    } else {
+      const parts: string[] = [];
+      for (const slice of slices) {
+        const range = {
+          startFrame: Math.max(slice.startFrame, startFrame),
+          endFrame: Math.min(slice.endFrame, endFrame),
+        };
+        if (range.endFrame <= range.startFrame) continue;
+        parts.push(await capture(slice, range, parts.length));
+      }
+      throwIfAborted(config.abortSignal);
+      await writeStitchedMp4(parts, outputPath);
     }
-    throwIfAborted(config.abortSignal);
-    await writeStitchedMp4(parts, outputPath);
     return {
       ...referenceBackgroundResult(planned[REFERENCE_BACKGROUND_FIELD]),
       startFrame,
