@@ -30,6 +30,13 @@ const fresh = timelinePage({
 
 test("starter CSS, managed fonts and timeline edit output are valid on a root timeline", () => {
   expect(lintRootTimeline(fresh, "index.html")).toEqual([]);
+  // A project made when new projects started on #111111 is still unedited.
+  expect(
+    lintRootTimeline(
+      fresh.replace("background: #000;", "background: #111111;"),
+      "index.html",
+    ),
+  ).toEqual([]);
   const fontRule = fontFaceRule(
     {
       family: "Example",
