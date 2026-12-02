@@ -74,10 +74,6 @@ async function open(
     page.locator(overlap ? '[data-clip="intro"]' : '[data-clip="cta"]'),
   ).toBeVisible();
   await expect(page.locator("iframe[data-live]")).toHaveCount(1);
-  await expect(page.locator(".tl-grid")).toHaveAttribute(
-    "data-refit",
-    "settled",
-  );
   const seek = async (value: string) => {
     await page.getByRole("button", { name: /^Current time/ }).click();
     await page.getByLabel("Go to time").pressSequentially(value);

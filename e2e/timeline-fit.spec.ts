@@ -162,12 +162,9 @@ test(
     await pick("talk-4");
     await expect(outline("voice-4")).toHaveCount(1);
 
-    // A large ripple slides canvas-owned followers. Picking a follower mounts a DOM box
-    // and outline at the drawn position, where the next press can still pick it.
+    // A large ripple lands canvas-owned followers in one frame, so the next press picks a
+    // follower where the edit put it.
     const lanes = timeline.locator(".tl-lanes");
-    await lanes.evaluate((lane) => {
-      (lane as HTMLElement).style.setProperty("--duration-edit", "5000ms");
-    });
     await pick("talk-4");
     const rangeEnd = await point("talk-12");
     await page.keyboard.down("Shift");
@@ -177,39 +174,16 @@ test(
     const follower = await point("talk-25");
     await expect(clip("talk-25")).toHaveCount(0);
     await page.keyboard.press("Delete");
-    await expect(lanes).toHaveAttribute("data-sliding", "");
-    await page.mouse.click(follower.x, follower.y);
+    await expect(lanes).not.toHaveAttribute("data-sliding");
+    await page.mouse.click(
+      follower.x - (rangeEnd.end - pickAt.left),
+      follower.y,
+    );
     await expect(outline("talk-25")).toHaveCount(1);
-    const moving = await lanes.evaluate((lane) => {
-      const body = lane
-        .querySelector('[data-clip="talk-25"]')!
-        .getBoundingClientRect();
-      const outline = lane
-        .querySelector('[data-clip-outline="talk-25"]')!
-        .getBoundingClientRect();
-      return {
-        left: body.left,
-        outlined: outline.left,
-        x: body.left + body.width / 2,
-        y: body.top + body.height / 2,
-      };
-    });
-    await page.mouse.click(moving.x, moving.y);
-    await expect(outline("talk-25")).toHaveCount(1);
-    const settledLeft = follower.left - (rangeEnd.end - pickAt.left);
-    expect(moving.left).toBeGreaterThan(settledLeft + 4);
-    expect(Math.abs(moving.outlined - moving.left)).toBeLessThan(1);
-    await expect(lanes).not.toHaveAttribute("data-sliding", "", {
-      timeout: 7000,
-    });
-    await lanes.evaluate((lane) => {
-      (lane as HTMLElement).style.removeProperty("--duration-edit");
-    });
     await page.keyboard.press("Control+z");
     await expect
       .poll(async () => (await readTimeline(request, project.id)).clips)
       .toEqual(model.clips);
-    await expect(lanes).not.toHaveAttribute("data-sliding", "");
 
     // Move the view through the exact name threshold, with the first cuts in view.
     const grid = timeline.locator(".tl-grid");
@@ -329,11 +303,8 @@ test(
     // Zoom until a press in the middle of a clip selects it without hitting a trim edge.
     await page.keyboard.press("Escape");
     await page.keyboard.press("Control+4");
-    const grid = page.locator(".tl-grid");
-    for (let step = 0; step < 7; step++) {
+    for (let step = 0; step < 7; step++)
       await page.keyboard.press("Control+Equal");
-      await expect(grid).toHaveAttribute("data-refit", "settled");
-    }
     const centre = await timelinePick(page, clip);
     const lanes = page.locator(".tl-lanes");
     await page.mouse.move(centre.x, centre.y);

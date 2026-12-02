@@ -28,10 +28,6 @@ async function open(page: Page, request: APIRequestContext, extra = "") {
     );
   await page.goto(`/#project/${project.id}`);
   await expect(page.locator('[data-clip="shot"]')).toBeVisible();
-  await expect(page.locator(".tl-grid")).toHaveAttribute(
-    "data-refit",
-    "settled",
-  );
   const seek = async (digits: string) => {
     await page.getByRole("button", { name: /^Current time/ }).click();
     await page.getByLabel("Go to time").pressSequentially(digits);
@@ -45,6 +41,214 @@ const otherTracks = Array.from(
   (_, i) =>
     `<div id="other-${i}" class="clip" data-label="Title ${i + 1}" data-start="${i + 2}" data-duration="2" data-track-index="${i + 1}">Title text ${i + 1}</div>`,
 ).join("");
+
+/**
+ * What the first frame drawn after the next key shows: where `id` is and the seam marks. Call
+ * before the key; the returned function waits for that frame.
+ */
+const firstFrameAfterKey = async (page: Page, id: string) => {
+  await page.evaluate((id) => {
+    const frame = new Promise((resolve) => {
+      const key = (event: KeyboardEvent) => {
+        // Ctrl+Z's Control comes first and changes nothing.
+        if (["Control", "Shift", "Alt", "Meta"].includes(event.key)) return;
+        removeEventListener("keydown", key, true);
+        requestAnimationFrame(() =>
+          resolve({
+            left: document
+              .querySelector(`[data-clip="${id}"]`)!
+              .getBoundingClientRect().left,
+            seams: [...document.querySelectorAll<HTMLElement>(".tl-seam")].map(
+              (seam) => ({
+                row: seam.dataset.seam!,
+                opacity: Number(getComputedStyle(seam).opacity),
+              }),
+            ),
+          }),
+        );
+      };
+      addEventListener("keydown", key, true);
+    });
+    Object.assign(window, { firstFrame: frame });
+  }, id);
+  return () =>
+    page.evaluate(
+      () =>
+        Reflect.get(window, "firstFrame") as Promise<{
+          left: number;
+          seams: { row: string; opacity: number }[];
+        }>,
+    );
+};
+const seamOpacity = (page: Page) =>
+  page.evaluate(() =>
+    [...document.querySelectorAll(".tl-seam")].map((seam) =>
+      Number(getComputedStyle(seam).opacity),
+    ),
+  );
+
+test("a keyboard ripple and its Undo land in the first frame, with a seam on the lane they cut", async ({
+  page,
+  request,
+}) => {
+  const { read } = await open(page, request);
+  const shot = page.locator('[data-clip="shot"]');
+  const cut = (await shot.boundingBox())!.x;
+  const end = (await page.locator('[data-clip="after"]').boundingBox())!.x;
+  await shot.click();
+
+  let frame = await firstFrameAfterKey(page, "after");
+  await page.keyboard.press("Delete");
+  const ripple = await frame();
+  // The clip after the cut is where the edit puts it on the first frame drawn: nothing slides.
+  expect(Math.abs(ripple.left - cut)).toBeLessThan(1);
+  expect(ripple.seams).toEqual([{ row: "0", opacity: 0.7 }]);
+  // The mark goes once it has faded.
+  await expect(page.locator(".tl-seam")).toHaveCount(0);
+
+  // Once the edit has saved, the editor knows what Undo takes back and shows it at the press.
+  await expect
+    .poll(async () => (await read()).timeline.clips.map(({ id }) => id))
+    .toEqual(["after"]);
+  await expect(
+    page.getByRole("button", { name: "Undo", exact: true }),
+  ).toHaveAttribute("aria-description", /Ripple delete/);
+  frame = await firstFrameAfterKey(page, "after");
+  await page.keyboard.press("Control+z");
+  const undo = await frame();
+  expect(Math.abs(undo.left - end)).toBeLessThan(1);
+  expect(undo.seams).toEqual([{ row: "0", opacity: 0.7 }]);
+});
+
+/**
+ * The seam's opacity 120 ms and 240 ms into the fade of the next seam drawn. The fade is read
+ * and ended as it starts, since it is shorter than a round trip on a loaded machine.
+ */
+const nextSeamFade = async (page: Page) => {
+  await page.evaluate(() => {
+    const fade = new Promise((resolve) => {
+      const started = (event: AnimationEvent) => {
+        const seam = event.target as HTMLElement;
+        const [animation] = seam.getAnimations();
+        if (!seam.classList.contains("tl-seam") || !animation) return;
+        removeEventListener("animationstart", started, true);
+        animation.pause();
+        const at = (time: number) => {
+          animation.currentTime = time;
+          return Number(getComputedStyle(seam).opacity);
+        };
+        resolve({ halfway: at(120), end: at(240) });
+        animation.finish();
+      };
+      addEventListener("animationstart", started, true);
+    });
+    Object.assign(window, { seamFade: fade });
+  });
+  return () =>
+    page.evaluate(
+      () =>
+        Reflect.get(window, "seamFade") as Promise<{
+          halfway: number;
+          end: number;
+        }>,
+    );
+};
+
+test("the seam fades out over 240 ms, and with reduced motion holds, then goes", async ({
+  page,
+  request,
+}) => {
+  await open(page, request);
+  await page.locator('[data-clip="shot"]').click();
+  let read = await nextSeamFade(page);
+  await page.keyboard.press("Delete");
+  const fade = await read();
+  expect(fade.halfway).toBeGreaterThan(0);
+  expect(fade.halfway).toBeLessThan(0.7);
+  expect(fade.end).toBe(0);
+  await expect(page.locator(".tl-seam")).toHaveCount(0);
+
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  read = await nextSeamFade(page);
+  await page.keyboard.press("Control+z");
+  await expect(page.locator('[data-clip="shot"]')).toBeVisible();
+  expect(await read()).toEqual({ halfway: 0.7, end: 0 });
+});
+
+test("an Undo pressed while the edit saves marks the lane it gives back", async ({
+  page,
+  request,
+}) => {
+  const { base, read } = await open(page, request);
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route(`**${base}/commands`, async (route) => {
+    await held;
+    await route.continue();
+  });
+  const shot = page.locator('[data-clip="shot"]');
+  await shot.click();
+  await page.keyboard.press("Delete");
+  await expect(shot).toHaveCount(0);
+  // The delete's own seam fades while its save is still held.
+  await page.waitForTimeout(400);
+  await expect(page.locator(".tl-seam")).toHaveCount(0);
+
+  const frame = await firstFrameAfterKey(page, "after");
+  await page.keyboard.press("Control+z");
+  expect((await frame()).seams).toEqual([{ row: "0", opacity: 0.7 }]);
+  await expect(shot).toBeVisible();
+
+  release();
+  await expect
+    .poll(async () => (await read()).timeline.clips.map(({ id }) => id))
+    .toEqual(["shot", "after"]);
+  await expect(shot).toBeVisible();
+});
+
+test("a held nudge marks where the clip lands at each step", async ({
+  page,
+  request,
+}) => {
+  await open(page, request);
+  const after = page.locator('[data-clip="after"]');
+  await after.click();
+  // At Fit a frame is about a pixel, so a mark left at the first step would be 2 px off.
+  for (let repeat = 0; repeat < 3; repeat++) await page.keyboard.down("Period");
+  const { clip, seam } = await page.evaluate(() => ({
+    clip: document.querySelector('[data-clip="after"]')!.getBoundingClientRect()
+      .left,
+    seam:
+      document.querySelector(".tl-seam")?.getBoundingClientRect().left ?? null,
+  }));
+  await page.keyboard.up("Period");
+  // The mark's 3 px are centred a pixel left of the clip's first frame.
+  expect(seam).not.toBeNull();
+  expect(Math.abs(seam! + 1 - clip)).toBeLessThan(1);
+});
+
+test("a seam stays with its project: another project opened at once shows none, and none come back", async ({
+  page,
+  request,
+}) => {
+  const { project } = await open(page, request);
+  await page.locator('[data-clip="shot"]').click();
+  await page.keyboard.press("Delete");
+  await expect(page.locator(".tl-seam")).toHaveCount(1);
+  const other = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Fresh project" },
+      })
+    ).json(),
+  );
+  await page.evaluate((id) => (location.hash = `project/${id}`), other.id);
+  await expect(page.locator(".project-switcher")).toHaveText("Fresh project");
+  await expect(page.locator(".tl-seam")).toHaveCount(0);
+  await page.evaluate((id) => (location.hash = `project/${id}`), project.id);
+  await expect(page.locator('[data-clip="after"]')).toBeVisible();
+  await expect(page.locator(".tl-seam")).toHaveCount(0);
+});
 
 test("a Q that removes clips on other tracks names them, and its Undo restores the edit", async ({
   page,

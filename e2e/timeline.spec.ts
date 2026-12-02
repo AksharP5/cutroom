@@ -6,50 +6,6 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 
-test("ripple motion follows a preference change after the timeline opens", async ({
-  page,
-  request,
-}) => {
-  const project = ProjectSchema.parse(
-    await (
-      await request.post("/api/cutroom/projects", {
-        data: { name: "Ripple motion" },
-      })
-    ).json(),
-  );
-  await writeFile(
-    join(project.path, "index.html"),
-    `<main data-composition-id="main" data-width="1920" data-height="1080" data-fps="30" data-duration="6">
-      <div id="first" class="clip" data-start="0" data-duration="3" data-track-index="0">First</div>
-      <div id="last" class="clip" data-start="3" data-duration="3" data-track-index="0">Last</div>
-    </main>`,
-  );
-  await page.emulateMedia({ reducedMotion: "no-preference" });
-  await page.goto(`/#project/${project.id}`);
-  const lanes = page.locator(".tl-lanes");
-  const first = page.locator('[data-clip="first"]');
-  await first.click();
-  await lanes.evaluate((element) => {
-    new MutationObserver((records) => {
-      if (records.some(({ oldValue }) => oldValue === null))
-        element.setAttribute("data-observed-slide", "");
-    }).observe(element, {
-      attributeFilter: ["data-sliding"],
-      attributeOldValue: true,
-    });
-  });
-
-  await page.emulateMedia({ reducedMotion: "reduce" });
-  await page.keyboard.press("Delete");
-  await expect(first).toHaveCount(0);
-  await expect(lanes).not.toHaveAttribute("data-observed-slide");
-
-  await page.emulateMedia({ reducedMotion: "no-preference" });
-  await page.keyboard.press("Control+z");
-  await expect(first).toBeVisible();
-  await expect(lanes).toHaveAttribute("data-observed-slide");
-});
-
 test("ruler labels keep a gap at each zoom step from Fit to the closest", async ({
   page,
   request,
@@ -80,7 +36,6 @@ test("ruler labels keep a gap at each zoom step from Fit to the closest", async 
   await slider.press("Home");
 
   for (let step = 0; step < 25; step++) {
-    await expect(grid).toHaveAttribute("data-refit", "settled");
     const visible = await labels.evaluateAll((ticks) =>
       ticks
         .filter((tick) => Number(getComputedStyle(tick).opacity) === 1)
@@ -327,31 +282,21 @@ test("the new editor's timeline scrubs, selects clips, and zooms at the cursor",
   await expect(slider).toHaveAttribute("aria-valuenow", "0");
   await expect(now).toHaveText("00:00:08:00");
 
-  // A zoom key eases visibly. The built CSS is minified, so this also checks `.2s` reads as 200ms.
-  const eased = timeline
-    .locator(".tl-scaled")
-    .first()
-    .evaluate(
-      (layer) =>
-        new Promise<number>((resolve) => {
-          const deadline = performance.now() + 2000;
-          const look = () => {
-            const [animation] = layer.getAnimations();
-            if (animation)
-              return void animation.finished.then(() =>
-                resolve(
-                  Number(document.timeline.currentTime) -
-                    Number(animation.startTime),
-                ),
-              );
-            if (performance.now() > deadline) return resolve(0);
-            requestAnimationFrame(look);
-          };
-          look();
-        }),
+  // A zoom key lands in one frame: nothing on the time layer eases.
+  const grid = timeline.locator(".tl-grid");
+  const ppf = () =>
+    grid.evaluate((element) =>
+      Number((element as HTMLElement).style.getPropertyValue("--ppf")),
     );
+  const fitted = await ppf();
   await page.keyboard.press("Control+=");
-  expect(await eased).toBeGreaterThan(100);
+  expect(await ppf()).toBeGreaterThan(fitted);
+  expect(
+    await timeline
+      .locator(".tl-scaled")
+      .first()
+      .evaluate((layer) => layer.getAnimations().length),
+  ).toBe(0);
 
   // Playback started past the paging threshold still brings the playhead back into view.
   await page.keyboard.press("Control+=");
@@ -392,14 +337,6 @@ for (const seconds of [4, 12_000])
     await page.goto(`/#project/${project.id}`);
     const last = page.locator('[data-clip="last"]');
     const aligned = async (start: number) => {
-      // The edit's slide holds clips by transforms until it ends.
-      await expect(page.locator(".tl-lanes")).not.toHaveAttribute(
-        "data-sliding",
-      );
-      await expect(page.locator(".tl-grid")).toHaveAttribute(
-        "data-refit",
-        "settled",
-      );
       const geometry = await last.evaluate((element) => {
         const grid = element.closest(".tl-grid")!;
         const lanes = element.closest(".tl-lanes")!;
@@ -468,10 +405,7 @@ test("edits, history and agent changes keep the timeline's zoom, and only Fit re
   const grid = page.locator(".tl-grid");
   const slider = page.getByRole("slider", { name: "Zoom", exact: true });
   const first = page.locator('[data-clip="first"]');
-  /** The scale once any slide and zoom has finished. */
   const scale = async () => {
-    await expect(page.locator(".tl-lanes")).not.toHaveAttribute("data-sliding");
-    await expect(grid).toHaveAttribute("data-refit", "settled");
     return grid.evaluate((element) =>
       Number(getComputedStyle(element).getPropertyValue("--ppf")),
     );

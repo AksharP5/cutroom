@@ -438,7 +438,6 @@
   z-index: var(--z-playhead);
   width: var(--stroke-hair);
   background: var(--playhead);
-  /* Playback updates this position independently of the zoom's transform animation. */
   translate: round(var(--f) * var(--ppf) * 1px, 1px);
   will-change: translate;
   pointer-events: none;

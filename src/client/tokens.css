@@ -402,6 +402,7 @@
   --duration-indicator: 220ms;
   --duration-seam: 240ms; /* the seam mark fading where a keyboard edit landed */
   --duration-settle: 300ms; /* with --spring-settle: a refused drop returning, a divider released near a stop */
+  --duration-return: 220ms; /* clips a refused drag held slide back (timeline/motion.ts); edits, zoom and paging land at once */
 
   --duration-refuse-hold: 400ms;
   --duration-hud-hold: 900ms; /* a transient HUD value, after the last input that changed it */
@@ -436,9 +437,6 @@
   --size-transport: 40px;
   --size-status: 24px;
   --size-filmstrip: 40px; /* the filmstrip takes the whole clip under its rail once names leave the clips */
-  --duration-edit: 220ms; /* read by timeline/motion.ts until keyboard edits land in one frame */
-  --duration-zoom: 200ms;
-  --duration-page: 180ms;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -455,20 +453,16 @@
     --duration-tick: 0ms;
     --duration-programme: 0ms;
     --duration-window: 0ms;
-    --duration-seam: 0ms;
     --duration-settle: 0ms;
+    --duration-return: 0ms;
     --duration-refuse-hold: 600ms;
     --duration-refuse: 100ms;
-    --duration-edit: 0ms;
-    --duration-zoom: 0ms;
-    --duration-page: 0ms;
     --press-scale: 1;
     --hud-scale: 1;
     --menu-scale: 1;
     --modal-scale: 1;
     --enter-offset: 0px;
     --toast-offset: 0px;
-    --seam-opacity: 0;
     --snap-rest-opacity: 1;
   }
 }

@@ -55,10 +55,6 @@ async function open(page: Page, request: APIRequestContext) {
   await page.goto(`/#project/${project.id}`);
   const timeline = page.getByRole("region", { name: "Timeline" });
   await expect(timeline.locator("[data-clip]")).toHaveCount(2);
-  await expect(timeline.locator(".tl-grid")).toHaveAttribute(
-    "data-refit",
-    "settled",
-  );
   const media = page.getByRole("region", { name: "Media", exact: true });
   const file = (name: string) =>
     media.getByRole("listitem").filter({ hasText: name });
