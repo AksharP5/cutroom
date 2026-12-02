@@ -32,15 +32,20 @@ test("a CSS save waits for Stop or a longer range during a one-frame loop", asyn
   await waitForPreview(page);
   const live = page.locator("iframe[data-live]");
   const picture = live.contentFrame().locator("main");
-  const play = page.getByRole("button", { name: "Play forward", exact: true });
-  const stop = page.getByRole("button", { name: "Stop", exact: true });
+  const play = page.getByRole("button", { name: "Play", exact: true });
   const loop = page.getByRole("button", { name: "Loop", exact: true });
   const timecode = page.getByRole("button", { name: /^Current time/ });
   await page.keyboard.press("i");
   await page.keyboard.press("o");
-  await expect(
-    page.getByText(/In\s*00:00:00:00\s*Out\s*00:00:00:00/),
-  ).toBeVisible();
+  // Both marks on the first frame, a one-frame range.
+  await expect(page.locator(".tl-bracket.in")).toHaveAttribute(
+    "style",
+    /--f: 0\b/,
+  );
+  await expect(page.locator(".tl-bracket.out")).toHaveAttribute(
+    "style",
+    /--f: 1\b/,
+  );
   await loop.click();
   await play.click();
 
@@ -53,7 +58,7 @@ test("a CSS save waits for Stop or a longer range during a one-frame loop", asyn
   await expect(play).toHaveAttribute("aria-pressed", "true");
   await expect(timecode).toHaveText("00:00:00:00");
 
-  await stop.click();
+  await play.click();
   const parked = await timecode.textContent();
   await waitForPreview(page);
   await expect(picture).toHaveCSS("background-color", "rgb(0, 128, 0)");

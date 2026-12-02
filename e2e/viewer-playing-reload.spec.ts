@@ -158,7 +158,7 @@ for (const holdActivation of [false, true]) {
     await seek("00000200");
     await expect(stripes).toHaveAttribute("data-frame", "120");
     const play = page.getByRole("button", {
-      name: "Play forward",
+      name: "Play",
       exact: true,
     });
     await play.click();

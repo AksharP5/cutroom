@@ -1,0 +1,257 @@
+/*
+ * The shell's chrome: one header across the window and one bar between the viewer and the
+ * timeline, each 44px. The header has three cells that follow the columns under them, so every
+ * control sits over what it acts on. Each cell lives in its own column's grid, so the cells
+ * follow a dragged left column, the code panel and the inspector without any measuring.
+ *
+ * The 44px is --size-bar; until tokens.css defines it, the fallback holds the same value.
+ */
+
+/* Workspace: the header's first cell over the left column. The editor starts at the top, so its
+   own header row lines up with this one, and the column gap below is the header's bottom seam. */
+.cutroom-app > .workspace {
+  grid-template-areas:
+    "head editor"
+    "media editor"
+    "work editor"
+    "status status";
+  grid-template-rows:
+    calc(var(--size-bar, 44px) - var(--stroke-hair)) auto minmax(0, 1fr)
+    var(--size-status);
+}
+.cutroom-app > .workspace > .workspace-divider {
+  grid-area: 2 / 2 / 4 / 3;
+}
+.shell-head-left {
+  grid-area: head;
+  min-width: 0;
+  /* Over the column gap too, so the header reads as one strip. */
+  margin-right: calc(-1 * var(--stroke-hair));
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 var(--space-2) 0 10px;
+  background: var(--surface-panel);
+}
+
+/* Editor header: an empty cell over the code panel, the stage cell, the inspector's cell. Without
+   an inspector, the last cell is as wide as its controls. */
+.shell-head {
+  grid-area: 1 / 1 / 2 / -1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns:
+    var(--edit-code) minmax(0, 1fr)
+    minmax(var(--edit-inspector), max-content);
+  background: var(--surface-panel);
+  box-shadow: inset 0 calc(-1 * var(--stroke-hair)) var(--surface-ground);
+}
+/* The notice is centred on the stage cell, between the two groups and never over them. */
+.shell-head-stage {
+  grid-column: 2;
+  min-width: 0;
+  display: grid;
+  grid-template-columns:
+    minmax(max-content, 1fr) minmax(0, auto)
+    minmax(max-content, 1fr);
+  align-items: center;
+  padding: 0 var(--space-2);
+}
+.shell-head-start,
+.shell-head-picture,
+.shell-head-end {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.shell-head-start {
+  padding-left: var(--space-1);
+}
+.shell-head-start > .edit-separator {
+  margin: 0 var(--space-2) 0 var(--space-3);
+}
+.shell-head-picture {
+  justify-self: end;
+}
+.shell-head-end {
+  grid-column: 3;
+  justify-content: flex-end;
+  padding: 0 var(--space-2);
+}
+.shell-head .edit-icon {
+  width: var(--size-icon-button);
+  height: var(--size-icon-button);
+}
+/* Picture tools and switches are smaller and quieter than the timeline's: they recede until used. */
+.shell-head-picture :is(.edit-icon, .edit-tool-group .edit-tool) {
+  width: var(--size-field);
+  height: var(--size-field);
+}
+.shell-head-picture svg {
+  width: var(--icon-md);
+  height: var(--icon-md);
+}
+.shell-head-picture .edit-tool:not([aria-pressed="true"]),
+.shell-head-end > .edit-icon:not([aria-pressed="true"]),
+.shell-head-picture .edit-icon:not([aria-pressed="true"]) {
+  color: var(--glyph, var(--text-tertiary));
+}
+@media (hover: hover) and (pointer: fine) {
+  .shell-head :is(.edit-tool, .edit-icon):not(:disabled):hover {
+    color: var(--text-primary);
+  }
+}
+.shell-head .edit-zoom {
+  height: var(--size-field);
+  padding: 0 6px;
+  font-size: var(--type-xs);
+}
+
+/* Timeline or Source: two words, the shown one in primary. No box, no underline. */
+.shell-views {
+  display: flex;
+  gap: var(--space-4);
+}
+.shell-view {
+  height: var(--size-icon-button);
+  padding: 0 2px;
+  border-radius: var(--radius-control);
+  color: var(--text-tertiary);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+}
+.shell-view[aria-pressed="true"] {
+  color: var(--text-primary);
+  font-weight: var(--weight-semibold);
+}
+@media (hover: hover) and (pointer: fine) {
+  .shell-view:not([aria-pressed="true"]):hover {
+    color: var(--text-secondary);
+  }
+}
+
+/* The notice slot: one line on the raised surface. A long notice shortens its text, never a
+   control beside it, and keeps the full text in its title. */
+.shell-notice {
+  min-width: 0;
+  display: flex;
+  justify-content: center;
+  padding: 0 var(--space-2);
+}
+.shell-notice .toast {
+  min-width: 0;
+  max-width: 100%;
+  height: 26px;
+  min-height: 0;
+  gap: 0;
+  padding: 0 2px 0 var(--space-3);
+  border-radius: var(--radius-control);
+  background: var(--surface-raised);
+  box-shadow: none;
+  white-space: nowrap;
+}
+.shell-notice .toast span {
+  display: block;
+  margin-right: var(--space-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.shell-notice .toast button {
+  padding: 0 6px;
+}
+.shell-notice .toast[data-tone="error"] {
+  border-radius: 0 var(--radius-control) var(--radius-control) 0;
+  box-shadow: inset var(--stroke-bracket) 0 var(--danger);
+}
+
+/* Inspector: from under the header down to the bar. */
+.edit-page > .clip-inspector {
+  grid-area: 2 / 3 / 3 / 4;
+}
+
+/*
+ * Bar: the clock over the track heads and the timeline's tools, the transport centred under the
+ * picture, then the switches. The stage is split into two equal halves around the transport, so
+ * it stays under the picture at any code panel or inspector width, and the groups beside it can
+ * never run into it.
+ */
+.shell-bar {
+  grid-area: 3 / 1 / 4 / -1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns:
+    var(--edit-code) minmax(0, 1fr) auto minmax(0, 1fr)
+    var(--edit-inspector);
+  align-items: center;
+  background: var(--surface-panel);
+  box-shadow: inset 0 var(--stroke-hair) var(--line-subtle);
+}
+/* In fullscreen the bar is the viewer's alone. */
+.edit-viewer > .shell-bar {
+  --edit-code: 0px;
+  --edit-inspector: 0px;
+  flex: none;
+  height: var(--size-bar, 44px);
+}
+.shell-bar-start {
+  container: shell-bar-start / inline-size;
+  grid-column: 1 / 3;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  padding-left: var(--space-3);
+}
+.shell-bar-end {
+  grid-column: 4 / 6;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+  padding-right: var(--space-2);
+}
+.shell-bar .edit-icon {
+  width: var(--size-icon-button);
+  height: var(--size-icon-button);
+}
+.shell-bar-end > .edit-icon:not([aria-pressed="true"]) {
+  color: var(--text-secondary);
+}
+/* Play is centred; the speed slot hangs off its right so it never moves the buttons. */
+.shell-transport {
+  grid-column: 3;
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+.shell-transport .edit-icon {
+  width: 30px;
+  height: 30px;
+  color: var(--text-primary);
+}
+.shell-transport .edit-icon svg {
+  width: 18px;
+  height: 18px;
+}
+.shell-transport .shell-transport-side {
+  color: var(--text-secondary);
+}
+.shell-transport .shell-transport-side svg {
+  width: var(--icon-lg);
+  height: var(--icon-lg);
+}
+.shell-transport .edit-shuttle {
+  position: absolute;
+  left: calc(100% + var(--space-1));
+}
+/* A narrow stage keeps the clock and the tools; the cut's length goes first. */
+@container shell-bar-start (width < 300px) {
+  .edit-duration {
+    display: none;
+  }
+}
+/* Play says what it does by its glyph, so playing has no backing. */
+.shell-transport .edit-icon[aria-pressed="true"] {
+  background: none;
+}

@@ -247,11 +247,9 @@ for (const mode of [
       const audio = frame.locator('audio[src*="/ramp-audio/"]');
       await expect(audio).toHaveCount(0);
       await expect.poll(() => prepared).toBe(true);
-      await page
-        .getByRole("button", { name: "Play forward", exact: true })
-        .click();
-      const stop = page.getByRole("button", { name: "Stop", exact: true });
-      await expect(stop).toBeVisible();
+      await page.getByRole("button", { name: "Play", exact: true }).click();
+      const playback = page.getByRole("button", { name: "Play", exact: true });
+      await expect(playback).toBeVisible();
       let navigations = 0;
       page.on("request", (request) => {
         if (
@@ -291,7 +289,7 @@ for (const mode of [
             });
           });
         const mediaRequest = page.waitForRequest("**/ramp-audio/*.wav");
-        await stop.click();
+        await playback.click();
         const preparedMedia = await mediaRequest;
         expect(preparedMedia.resourceType()).toBe("media");
         const preparedUrl = preparedMedia.url();
@@ -309,9 +307,7 @@ for (const mode of [
         await expect(stage).toHaveAttribute("data-preview-ready");
         await expect(frame.locator("#sound")).toHaveAttribute("src", /Tone/);
         await seekFrame(page, parked ? 420 : 60);
-        await page
-          .getByRole("button", { name: "Play forward", exact: true })
-          .click();
+        await page.getByRole("button", { name: "Play", exact: true }).click();
         const peak = await masterPeak(frame.locator("#sound"));
         expect(peak).toBeGreaterThan(0.047);
         expect(peak).toBeLessThan(0.073);
@@ -322,7 +318,7 @@ for (const mode of [
         expect(await readFile(source, "utf8")).toBe(html);
         return;
       }
-      await stop.click();
+      await playback.click();
       if (playDuringSwap) {
         await expect(page.locator("html")).toHaveAttribute(
           "data-held-ramp-paint",
@@ -330,9 +326,7 @@ for (const mode of [
         );
         await expect(live).toHaveAttribute("src", old!);
         const paused = (await time.textContent())?.trim();
-        await page
-          .getByRole("button", { name: "Play forward", exact: true })
-          .click();
+        await page.getByRole("button", { name: "Play", exact: true }).click();
         await expect(time).not.toHaveText(paused!);
         await expect(page.locator("iframe.edit-frame")).toHaveCount(1);
         await expect(live).toHaveAttribute("src", old!);
@@ -358,9 +352,7 @@ for (const mode of [
         ).status(),
       ).toBe(206);
       await seekFrame(page, 60);
-      await page
-        .getByRole("button", { name: "Play forward", exact: true })
-        .click();
+      await page.getByRole("button", { name: "Play", exact: true }).click();
       const samples = await audio.evaluate(
         async (element, hostStart) => {
           const runtime = window as Window & {
@@ -395,7 +387,7 @@ for (const mode of [
         JSON.stringify({ mode, peak, samples }, null, 2),
       );
       if (mode === "retained audio") {
-        await stop.click();
+        await playback.click();
         const prepared = await live.getAttribute("src");
         await page.route(
           (url) => url.pathname.endsWith("/isolated-preview"),
@@ -428,9 +420,7 @@ for (const mode of [
         await expect(stage).toHaveAttribute("data-handoff", "showing");
         await expect(live).toHaveAttribute("src", prepared!);
         await expect(audio).toHaveCount(1);
-        await page
-          .getByRole("button", { name: "Play forward", exact: true })
-          .click();
+        await page.getByRole("button", { name: "Play", exact: true }).click();
         expect(await masterPeak(audio)).toBeGreaterThan(0.047);
       }
       if (mode === "separate audio" || mode === "retained audio") {
@@ -447,7 +437,7 @@ for (const mode of [
         if (mode === "retained audio")
           await expect(frame.locator("#new-layer")).toHaveText("New layer");
         const play = page.getByRole("button", {
-          name: "Play forward",
+          name: "Play",
           exact: true,
         });
         await expect(play).toBeVisible();
@@ -466,7 +456,7 @@ for (const mode of [
           JSON.stringify({ peak: recovered }),
         );
       }
-      await stop.click();
+      await playback.click();
       expect(await readFile(source, "utf8")).toBe(savedSource);
       await page.screenshot({ path: info.outputPath("prepared-ramp.png") });
       if (embedded) {

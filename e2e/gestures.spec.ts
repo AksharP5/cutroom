@@ -538,7 +538,7 @@ test("edges resize with Select and ripple or roll with Trim, and the blade cuts 
   await page.keyboard.press("t");
   await expect(
     page
-      .getByRole("toolbar", { name: "Tools", exact: true })
+      .getByRole("toolbar", { name: "Transport", exact: true })
       .getByRole("button", { name: /^Trim/ }),
   ).toHaveAttribute("aria-pressed", "true");
   await drag(await at(87), await at(57));
@@ -664,7 +664,7 @@ test("Esc cancels a drag and keeps the tool and the selection", async ({
 
   await expect(
     page
-      .getByRole("toolbar", { name: "Tools", exact: true })
+      .getByRole("toolbar", { name: "Transport", exact: true })
       .getByRole("button", { name: /^Trim/ }),
   ).toHaveAttribute("aria-pressed", "true");
   await expect(timeline.locator("[data-clip].selected")).toHaveCount(1);

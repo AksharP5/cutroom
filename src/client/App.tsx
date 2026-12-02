@@ -51,10 +51,12 @@ import { saveReviewNote } from "./review";
 import { EditorToolsContext } from "./edit/editorTools";
 import { ScriptPanel } from "./components/ScriptPanel";
 import { StatusBar } from "./components/StatusBar";
+import { Toast } from "./components/Toast";
 import { MediaDivider, WorkspaceDivider } from "./components/WorkspaceDivider";
 import { clearToasts, showToast, useWorkspace } from "./workspace";
 import { focusPanel, keymap, useKeymap } from "./keymap";
 import { usePipeline } from "./pipeline/setting";
+import "./edit/shell.css";
 
 const EditPage = lazy(() =>
   import("./edit/EditPage").then((module) => ({ default: module.EditPage })),
@@ -165,11 +167,6 @@ export function App() {
   const [name, setName] = useState("");
   const projectName = useRef<HTMLInputElement>(null);
   const [creating, setCreating] = useState(false);
-  const error = useWorkspace((state) => state.toast);
-  const toastTone = useWorkspace((state) => state.toastTone);
-  const toastActions = useWorkspace((state) => state.toastActions);
-  const [toastLeaving, setToastLeaving] = useState(false);
-  useEffect(() => setToastLeaving(false), [error]);
   const attachmentResolve = useRef<{
     projectId: string;
     resolve: (path: string | null) => void;
@@ -451,6 +448,17 @@ export function App() {
     );
   }
 
+  const settingsButton = (
+    <button
+      className="icon-button"
+      aria-label="Settings"
+      title="Settings"
+      onClick={() => setDialog("settings")}
+    >
+      <GearSix />
+    </button>
+  );
+
   return (
     <div
       className="cutroom-app"
@@ -473,70 +481,20 @@ export function App() {
         focusPanel(timeline);
       }}
     >
-      <header className="app-header">
-        <div className="header-start">
-          {project ? (
-            <>
-              <button
-                className="logo-button"
-                aria-label="Cutroom projects"
-                title="Cutroom projects"
-                onClick={() => setDialog("projects")}
-              >
-                <Logo />
-              </button>
-              <span className="header-divider" />
-              <button
-                className="project-switcher"
-                title={project.name}
-                onClick={() => setDialog("projects")}
-              >
-                <span>{project.name}</span>
-                <CaretDown size={10} weight="bold" />
-              </button>
-            </>
-          ) : (
-            // Home is the project list, so nothing here opens one.
+      {!project && (
+        <header className="app-header">
+          {/* Home is the project list, so nothing here opens one. */}
+          <div className="header-start">
             <span className="header-logo">
               <Logo />
             </span>
-          )}
-        </div>
-        <div className="toast-slot">
-          {error && (
-            <div
-              className="toast"
-              data-tone={toastTone}
-              data-leaving={toastLeaving || undefined}
-              role={toastTone === "info" ? "status" : "alert"}
-              onTransitionEnd={(event) => {
-                if (toastLeaving && event.propertyName === "opacity") {
-                  setToastLeaving(false);
-                  showToast("");
-                }
-              }}
-            >
-              <span title={error}>{error}</span>
-              {toastActions.map(({ label, run }) => (
-                <button key={label} onClick={run}>
-                  {label}
-                </button>
-              ))}
-              <button onClick={() => setToastLeaving(true)}>Dismiss</button>
-            </div>
-          )}
-        </div>
-        <div className="header-end">
-          <button
-            className="icon-button"
-            aria-label="Settings"
-            title="Settings"
-            onClick={() => setDialog("settings")}
-          >
-            <GearSix />
-          </button>
-        </div>
-      </header>
+          </div>
+          <div className="toast-slot">
+            <Toast />
+          </div>
+          <div className="header-end">{settingsButton}</div>
+        </header>
+      )}
       {!project ? (
         projects &&
         (projects.length ? (
@@ -586,6 +544,26 @@ export function App() {
         ))
       ) : (
         <main className="workspace">
+          {/* The header's first cell sits over the left column; the editor draws the rest. */}
+          <header className="shell-head-left">
+            <button
+              className="logo-button"
+              aria-label="Cutroom projects"
+              title="Cutroom projects"
+              onClick={() => setDialog("projects")}
+            >
+              <Logo />
+            </button>
+            <span className="header-divider" />
+            <button
+              className="project-switcher"
+              title={project.name}
+              onClick={() => setDialog("projects")}
+            >
+              <span>{project.name}</span>
+              <CaretDown size={10} weight="bold" />
+            </button>
+          </header>
           <WorkspaceDivider />
           <MediaDivider />
           <MediaPanel
@@ -765,6 +743,7 @@ export function App() {
                     onSaveNote={saveNote}
                     onOpenNote={openReview}
                     projectPath={project.path}
+                    settings={settingsButton}
                   />
                 </Suspense>
               </EditorBoundary>

@@ -55,9 +55,7 @@ for (const resume of [false, true]) {
     const seek = page.getByRole("textbox", { name: "Go to time", exact: true });
     await seek.pressSequentially("00000300");
     await seek.press("Enter");
-    await page
-      .getByRole("button", { name: "Play forward", exact: true })
-      .click();
+    await page.getByRole("button", { name: "Play", exact: true }).click();
     await writeFile(stylesheet, "main { background: #208040 }");
     await expect(live).not.toHaveAttribute("src", prior!);
     const hold = player.locator("canvas[data-cutroom-playback-hold]");
@@ -86,12 +84,10 @@ for (const resume of [false, true]) {
     };
     expect(await center()).toBe("video");
     if (resume) {
-      await page.getByRole("button", { name: "Stop", exact: true }).click();
+      await page.getByRole("button", { name: "Play", exact: true }).click();
       await waitForPreview(page);
       expect(await center()).toBe("video");
-      await page
-        .getByRole("button", { name: "Play forward", exact: true })
-        .click();
+      await page.getByRole("button", { name: "Play", exact: true }).click();
     }
     const liveTime = () =>
       player.locator("main").evaluate(() => {

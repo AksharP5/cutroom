@@ -315,11 +315,9 @@ test(
             requestAnimationFrame(tick);
           }),
       );
-      await page
-        .getByRole("button", { name: "Play forward", exact: true })
-        .click();
+      await page.getByRole("button", { name: "Play", exact: true }).click();
       await frames(page, 120);
-      await page.getByRole("button", { name: "Stop", exact: true }).click();
+      await page.getByRole("button", { name: "Play", exact: true }).click();
       await frames(page, 4);
       await preview.evaluate(
         () => (document.documentElement.dataset.workStop = "1"),

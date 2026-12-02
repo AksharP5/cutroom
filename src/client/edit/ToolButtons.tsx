@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ChatCircle,
   Cursor,
@@ -11,32 +11,36 @@ import type { EditorMode } from "../../shared/editor";
 import { keymap } from "../keymap";
 import { cssMilliseconds } from "../timeline/math";
 
-/** Edit tools, then review tools; a separator falls between the groups. */
-const groups = [
-  [
-    { mode: "select", action: "editPointer", icon: Cursor },
-    { mode: "trim", action: "editTrim", icon: SplitHorizontal },
-    { mode: "blade", action: "editBlade", icon: Knife },
-    { mode: "region", action: "cutroomRegion", icon: MagnifyingGlassPlus },
-  ],
-  [
-    { mode: "draw", action: "cutroomDraw", icon: PencilSimple },
-    { mode: "comment", action: "cutroomComment", icon: ChatCircle },
-  ],
+/** Tools that act on the timeline, for the bar beside it. */
+export const timelineTools = [
+  { mode: "select", action: "editPointer", icon: Cursor },
+  { mode: "trim", action: "editTrim", icon: SplitHorizontal },
+  { mode: "blade", action: "editBlade", icon: Knife },
 ] as const;
-type Tool = (typeof groups)[number][number];
+
+/** Tools that act on the picture, for the header over it. */
+export const pictureTools = [
+  { mode: "draw", action: "cutroomDraw", icon: PencilSimple },
+  { mode: "comment", action: "cutroomComment", icon: ChatCircle },
+  { mode: "region", action: "cutroomRegion", icon: MagnifyingGlassPlus },
+] as const;
+
+type Tool = (typeof timelineTools)[number] | (typeof pictureTools)[number];
 
 /** A tooltip asked for this soon after the last one closed opens at once. */
 const TOOLTIP_REOPEN = 300;
 
 /**
  * Icon buttons named by a tooltip. The first tooltip waits --delay-tooltip, so a pointer
- * passing by shows nothing; once one is up, or just after, the next opens at once.
+ * passing by shows nothing; once one is up, or just after, the next opens at once. Every group
+ * shares one mode, so one tool is armed on screen at a time.
  */
 export function ToolButtons({
+  tools,
   mode,
   onMode,
 }: {
+  tools: readonly Tool[];
   mode: EditorMode;
   onMode(mode: Tool["mode"]): void;
 }) {
@@ -84,33 +88,25 @@ export function ToolButtons({
   };
   return (
     <div className="edit-tool-group" onPointerLeave={hide}>
-      {groups.map((group, index) => (
-        <Fragment key={index}>
-          {index > 0 && <span className="edit-separator" />}
-          {group.map((tool) => (
-            <button
-              key={tool.mode}
-              className="edit-tool"
-              aria-label={`${keymap[tool.action].label} ${keymap[tool.action].keys[0]}`}
-              aria-pressed={mode === tool.mode}
-              onClick={() => onMode(tool.mode)}
-              onPointerEnter={(event) =>
-                show(tool, event.currentTarget, shown === null)
-              }
-              onPointerDown={close}
-              onFocus={(event) => {
-                if (event.currentTarget.matches(":focus-visible"))
-                  show(tool, event.currentTarget, false);
-              }}
-              onBlur={hide}
-            >
-              <tool.icon
-                size={16}
-                weight={mode === tool.mode ? "fill" : "regular"}
-              />
-            </button>
-          ))}
-        </Fragment>
+      {tools.map((tool) => (
+        <button
+          key={tool.mode}
+          className="edit-tool"
+          aria-label={`${keymap[tool.action].label} ${keymap[tool.action].keys[0]}`}
+          aria-pressed={mode === tool.mode}
+          onClick={() => onMode(tool.mode)}
+          onPointerEnter={(event) =>
+            show(tool, event.currentTarget, shown === null)
+          }
+          onPointerDown={close}
+          onFocus={(event) => {
+            if (event.currentTarget.matches(":focus-visible"))
+              show(tool, event.currentTarget, false);
+          }}
+          onBlur={hide}
+        >
+          <tool.icon weight={mode === tool.mode ? "fill" : "regular"} />
+        </button>
       ))}
       {/* The button's own name already says this; the tooltip is for sighted pointer users. */}
       <span

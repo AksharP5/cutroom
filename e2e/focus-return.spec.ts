@@ -45,9 +45,10 @@ for (const label of ["Viewer zoom", "Track density"]) {
       await expect(list).toBeVisible();
       if (dismiss === "choose") await list.getByRole("option").first().click();
       else
+        // The empty header between the editor's and the picture's tools.
         await page
-          .getByRole("toolbar", { name: "Tools" })
-          .click({ position: { x: 500, y: 15 } });
+          .locator(".shell-head-stage")
+          .click({ position: { x: 450, y: 15 } });
       await expect(list).toBeHidden();
       await page.keyboard.press("Control+Alt+2");
       await expect(
@@ -55,15 +56,15 @@ for (const label of ["Viewer zoom", "Track density"]) {
       ).toHaveAttribute("aria-pressed", "true");
       await page.keyboard.press("l");
       await expect(
-        page.getByRole("button", { name: "Play forward", exact: true }),
+        page.getByRole("button", { name: "Play", exact: true }),
       ).toHaveAttribute("aria-pressed", "true");
       const clock = page.getByRole("button", { name: /^Current time/ });
       await expect(clock).not.toHaveText("00:00:00:00");
       await page.keyboard.press("k");
       await page.screenshot({ path: info.outputPath("recovered.png") });
       await expect(
-        page.getByRole("button", { name: "Stop", exact: true }),
-      ).toHaveAttribute("aria-pressed", "true");
+        page.getByRole("button", { name: "Play", exact: true }),
+      ).toHaveAttribute("aria-pressed", "false");
     });
   }
 }
@@ -79,7 +80,7 @@ test("right-clicking a track name never starts renaming, and Escape restores edi
   await page.keyboard.press("Escape");
   await page.keyboard.press("l");
   await expect(
-    page.getByRole("button", { name: "Play forward", exact: true }),
+    page.getByRole("button", { name: "Play", exact: true }),
   ).toHaveAttribute("aria-pressed", "true");
   await page.keyboard.press("k");
   await expect(name).toHaveValue("");
@@ -89,7 +90,7 @@ test("right-clicking a track name never starts renaming, and Escape restores edi
   await expect(name).not.toBeFocused();
   await page.keyboard.press("l");
   await expect(
-    page.getByRole("button", { name: "Play forward", exact: true }),
+    page.getByRole("button", { name: "Play", exact: true }),
   ).toHaveAttribute("aria-pressed", "true");
   await page.keyboard.press("k");
   await page.screenshot({ path: info.outputPath("track-name.png") });
@@ -103,7 +104,7 @@ test("Escape leaves the composer with its draft and returns editor keys", async 
   await page.keyboard.press("Escape");
   await page.keyboard.press("l");
   await expect(
-    page.getByRole("button", { name: "Play forward", exact: true }),
+    page.getByRole("button", { name: "Play", exact: true }),
   ).toHaveAttribute("aria-pressed", "true");
   await page.keyboard.press("k");
   await expect(composer).toHaveValue("Keep this draft");
@@ -113,7 +114,7 @@ test("Escape leaves the composer with its draft and returns editor keys", async 
 test("Draw and Comment keys type normally in editor fields", async ({
   page,
 }) => {
-  const tools = page.getByRole("toolbar", { name: "Tools" });
+  const tools = page.getByRole("toolbar", { name: "Transport", exact: true });
   const select = tools.getByRole("button", { name: "Select A", exact: true });
   const name = page.getByRole("textbox", { name: "Name A1", exact: true });
   const composer = page.getByRole("textbox", { name: "Message your agent" });

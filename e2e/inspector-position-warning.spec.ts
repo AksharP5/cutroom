@@ -91,11 +91,9 @@ test("translate animation warns only at frames where it overrides Position", asy
         await expect(warning).toHaveCount(0);
       }
     }
-    await page
-      .getByRole("button", { name: "Play forward", exact: true })
-      .click();
+    await page.getByRole("button", { name: "Play", exact: true }).click();
     await expect(warning).toBeVisible();
-    await page.getByRole("button", { name: "Stop", exact: true }).click();
+    await page.getByRole("button", { name: "Play", exact: true }).click();
     await seek(60);
     await expect(warning).toHaveCount(0);
   } finally {
@@ -260,7 +258,7 @@ test("the Position warning timecode seeks to its displayed frame and stops playb
   await expect(
     warning.getByRole("button", { name: "00:00:01:00", exact: true }),
   ).toBeVisible();
-  await page.getByRole("button", { name: "Play forward", exact: true }).click();
+  await page.getByRole("button", { name: "Play", exact: true }).click();
   await expect(warning.getByRole("button")).not.toHaveText("00:00:01:00");
   // Read and activate the moving warning in the same browser task, before its next verdict.
   const target = await warning
@@ -277,8 +275,8 @@ test("the Position warning timecode seeks to its displayed frame and stops playb
     }),
   ).toHaveText(target!);
   await expect(
-    page.getByRole("button", { name: "Stop", exact: true }),
-  ).toHaveAttribute("aria-pressed", "true");
+    page.getByRole("button", { name: "Play", exact: true }),
+  ).toHaveAttribute("aria-pressed", "false");
   await expect(page.locator(".edit-stage[data-preview-ready]")).toBeVisible();
   await expect(warning.getByRole("button")).toHaveText(target!);
 });

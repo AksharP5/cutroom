@@ -344,7 +344,7 @@ test("fallback playback shows rapid HEVC cuts at 2x without stalling", async ({
   const played = watchCuts(page, 2, 12);
   await page.keyboard.press("l");
   await page.keyboard.press("l");
-  await expect(page.getByLabel("Shuttle speed")).toHaveText("2x");
+  await expect(page.getByLabel("Playback speed")).toHaveText("2×");
   const result = await played;
   expect(result.pictures).toEqual(Array.from({ length: 12 }, (_, i) => i + 2));
   expect(result.elapsed).toBeLessThan(3_800);

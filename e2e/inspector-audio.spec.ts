@@ -166,7 +166,7 @@ test("linked inspector audio edits, fades, undo, MCP acceptance and preview/expo
   await gain.press("Escape");
   await expect(gain).toHaveValue("-6.0 dB");
   await expect(
-    page.getByRole("button", { name: "Play forward", exact: true }),
+    page.getByRole("button", { name: "Play", exact: true }),
   ).toHaveAttribute("aria-pressed", "false");
   await gain.fill("-9 dB");
   await page.locator('[data-clip="music"]').click();
