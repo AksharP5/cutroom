@@ -99,9 +99,7 @@ test(
     expect(maxGap).toBeLessThan(250);
 
     // Return to Fit for the input and drawing checks, away from the timed wheel run.
-    await timeline
-      .getByRole("slider", { name: "Zoom", exact: true })
-      .dblclick();
+    await page.getByRole("slider", { name: "Zoom", exact: true }).dblclick();
     await waitForTimelineBodies(page);
     await page.keyboard.press("Escape");
 

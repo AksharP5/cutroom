@@ -13,6 +13,7 @@ import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import { voiceoverWav } from "../src/shared/voiceover";
 import { referenceMicrophone } from "./microphone-reference";
 import { parseTimecode } from "../src/shared/timeline/timecode";
+import { historyStep } from "./menus";
 
 const input = join(
   process.env.CUTROOM_E2E_DIR ?? tmpdir(),
@@ -473,7 +474,7 @@ test("fake microphone records over the cut, preserves audio, undoes once, and ex
     )
       visibleWave++;
   expect(visibleWave).toBeGreaterThan(100);
-  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await historyStep(page, "Undo");
   await expect
     .poll(
       async () =>
@@ -483,7 +484,7 @@ test("fake microphone records over the cut, preserves audio, undoes once, and ex
     )
     .toBe(0);
   expect((await readFile(takePath)).length).toBeGreaterThan(44);
-  await page.getByRole("button", { name: "Redo", exact: true }).click();
+  await historyStep(page, "Redo");
   await expect
     .poll(
       async () =>

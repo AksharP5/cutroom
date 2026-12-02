@@ -9,6 +9,7 @@ import { AnnotationSchema, ProjectSchema } from "../src/shared/project";
 import { NotebookSchema, ReviewItemSchema } from "../src/shared/review";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import { agentSessionSchema } from "../src/shared/agent";
+import { readRow } from "./menus";
 
 async function openProject(
   page: Page,
@@ -78,7 +79,7 @@ test("a five-note pass keeps its pins and strokes when the same tool row edits t
   for (const [index, body] of bodies.entries()) {
     const draw = index === 1 || index === 3;
     await page
-      .getByRole("button", { name: draw ? /^Draw/ : /^Comment/ })
+      .getByRole("button", { name: draw ? "Draw" : "Comment", exact: true })
       .click();
     const x = 0.15 + (index % 3) * 0.25;
     const y = index < 3 ? 0.3 : 0.7;
@@ -155,10 +156,9 @@ test("a comment pins where you click, takes every key while you type, and stays 
   await expect(play).toHaveAttribute("aria-pressed", "false");
   await expect(now).toHaveText("00:00:00:00");
   expect(await project.range()).toEqual({ in: null, out: null });
-  await expect(page.getByRole("button", { name: /^Comment/ })).toHaveAttribute(
-    "aria-pressed",
-    "true",
-  );
+  await expect(
+    page.getByRole("button", { name: "Comment", exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
 
   await page.keyboard.press("Enter");
   await expect(note).toBeHidden();
@@ -210,7 +210,7 @@ test("chat typing and shortcuts leave an unfinished drawing alone", async ({
 }, info) => {
   const project = await openProject(page, request, "Note and chat drafts");
   await page.getByRole("button", { name: "Agent", exact: true }).click();
-  await page.getByRole("button", { name: /^Draw/ }).click();
+  await page.getByRole("button", { name: "Draw", exact: true }).click();
   const start = await project.at(0.15, 0.5);
   const end = await project.at(0.3, 0.5);
   await page.mouse.move(start.x, start.y);
@@ -1097,9 +1097,9 @@ test("undo leaves unreadable note metadata from an outside write in place", asyn
   });
   expect(saved.ok()).toBe(true);
   // The note was saved outside this page, so Undo waits until the page shows it.
-  await expect(
-    page.getByRole("button", { name: "Undo", exact: true }),
-  ).toHaveAttribute("aria-description", "Add comment");
+  await expect
+    .poll(() => readRow(page, "Project", /^Undo/))
+    .toMatchObject({ label: "Undo Add comment" });
   const path = join(project.path, "cutroom.json");
   await writeFile(path, "{broken");
   expect((await request.get(`${project.base}/review`)).status()).toBe(422);
@@ -1299,7 +1299,10 @@ test("six alternating notes on one frame keep their drafted numbers when the fir
   try {
     for (const [index, note] of notes.entries()) {
       await page
-        .getByRole("button", { name: note.draw ? /^Draw/ : /^Comment/ })
+        .getByRole("button", {
+          name: note.draw ? "Draw" : "Comment",
+          exact: true,
+        })
         .click();
       const start = await project.at(note.x, note.y);
       if (note.draw) {
@@ -1364,12 +1367,14 @@ test("Esc after setting or clearing a note end discards the note and keeps its t
 }) => {
   const project = await openProject(page, request, "End then escape");
   const field = page.getByLabel("What should change?");
+  // Armed once: the composer's button would disarm a tool that is already armed.
+  await page.getByRole("button", { name: "Comment", exact: true }).click();
   for (const clearEnd of [false, true]) {
     await seekFrame(page, 0);
-    await page.getByRole("button", { name: /^Comment/ }).click();
     const point = await project.at(0.3, 0.5);
     await page.mouse.click(point.x, point.y);
-    if (clearEnd) await page.getByRole("button", { name: /^Draw/ }).click();
+    if (clearEnd)
+      await page.getByRole("button", { name: "Draw", exact: true }).click();
     await field.fill("Discard this note");
     await page.locator(".tl-ruler").click({ position: { x: 180, y: 15 } });
     await page.getByRole("button", { name: "Set end", exact: true }).click();
@@ -1383,7 +1388,10 @@ test("Esc after setting or clearing a note end discards the note and keeps its t
     await page.keyboard.press("Escape");
     await expect(field).toBeHidden();
     await expect(
-      page.getByRole("button", { name: clearEnd ? /^Draw/ : /^Comment/ }),
+      page.getByRole("button", {
+        name: clearEnd ? "Draw" : "Comment",
+        exact: true,
+      }),
     ).toHaveAttribute("aria-pressed", "true");
   }
   expect(await project.notes()).toHaveLength(0);
@@ -1418,7 +1426,7 @@ main{position:relative;width:1920px;height:1080px;background:rgb(24,74,120)}
   for (let index = 0; index < 6; index++) {
     const drawing = index % 2 === 0;
     await page
-      .getByRole("button", { name: drawing ? /^Draw/ : /^Comment/ })
+      .getByRole("button", { name: drawing ? "Draw" : "Comment", exact: true })
       .click();
     if (drawing) {
       for (const y of [0.35, 0.65]) {

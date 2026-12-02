@@ -13,6 +13,7 @@ import {
   seekFrame,
   waitFrames,
 } from "./position-helpers";
+import { historyStep } from "./menus";
 
 const box = `<!doctype html><html><head><style>html,body{margin:0;background:#000}#box{position:absolute;left:220px;top:130px;width:200px;height:100px;background:#00ff00}</style></head><body><main id="main" data-composition-id="main" data-width="640" data-height="360" data-fps="30" data-duration="2"><div id="box" class="clip" data-start="0" data-duration="2"></div></main></body></html>`;
 
@@ -122,7 +123,7 @@ test("Scale, Rotation and Crop draw live while dragged, Esc restores, and releas
     /^Set scale to 150%/,
   ]);
 
-  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await historyStep(page, "Undo");
   await expect(scaleX).toHaveValue("100%");
   await expect.poll(rect).toEqual({ width: 200, height: 100 });
 
@@ -142,8 +143,8 @@ test("Scale, Rotation and Crop draw live while dragged, Esc restores, and releas
   await expect.poll(rect).toEqual({ width: 50, height: 200 });
 
   // Crop trims the drawn picture without moving or resizing the clip's box.
-  await page.getByRole("button", { name: "Undo", exact: true }).click();
-  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await historyStep(page, "Undo");
+  await historyStep(page, "Undo");
   await expect.poll(rect).toEqual({ width: 200, height: 100 });
   const left = positionField(page, "Crop Left");
   await afterPaint(page, async () => {
@@ -452,7 +453,7 @@ test("paired rows: a cell's letter scrubs its value in one undo step, a row's la
   // A value someone set reads brighter than one nobody touched.
   expect(await color(top)).not.toBe(untouched);
   expect(await color(right)).toBe(untouched);
-  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await historyStep(page, "Undo");
   await expect(top).toHaveValue("0");
 
   const saved = async () =>
@@ -490,7 +491,7 @@ test("paired rows: a cell's letter scrubs its value in one undo step, a row's la
       return { crop, y };
     })
     .toEqual({ crop: null, y: -40 });
-  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await historyStep(page, "Undo");
   await expect(top).toHaveValue("12");
   await expect.poll(async () => (await saved()).crop?.top).toBe(12);
 });
@@ -513,13 +514,17 @@ test("a field being typed in keeps its place while its own commits land, and Cha
   await page.mouse.move(600, 900);
   await rotation.focus();
   const before = await rotation.boundingBox();
+  // The editor reads the edit back, Changes row and all.
+  const readBack = page.waitForResponse(
+    async (response) =>
+      response.url().includes("/timeline/changes") &&
+      response.request().postDataJSON()?.view === "inspector" &&
+      (await response.json()).rows.length > 0,
+  );
   // Up and Down commit on key release and keep the field focused.
   await rotation.press("ArrowUp");
   await expect(rotation).toHaveValue("1°");
-  // Undo turns on once the editor has read the edit back, Changes row and all.
-  await expect(
-    page.getByRole("button", { name: "Undo", exact: true }),
-  ).toBeEnabled();
+  await readBack;
   await expect(rotation).toBeFocused();
   await expect(history).toHaveCount(0);
   expect(await rotation.boundingBox()).toEqual(before);

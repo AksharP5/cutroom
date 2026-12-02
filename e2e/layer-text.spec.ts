@@ -7,6 +7,7 @@ import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import { expect, test } from "./fixtures";
 import { seekFrame } from "./position-helpers";
 import { waitForPreview } from "./preview-ready";
+import { historyStep } from "./menus";
 
 const composition = "compositions/slate.html";
 const entry = `<!doctype html><html><head><style>html,body{margin:0}</style><script src="assets/vendor/gsap.min.js"></script></head><body>
@@ -131,7 +132,7 @@ test("Inspector edits one nested text layer in the live viewer and one Undo rest
   expect(await timelinePlacement()).toEqual(placement);
   await screenshot("after");
 
-  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await historyStep(page, "Undo");
   await expect(subtitle).toBeVisible();
   await expect(subtitle).toHaveText("Spring release");
   await expect(field).toHaveValue("Spring release");

@@ -21,12 +21,18 @@ export function WorkspaceDivider() {
           observe: workspace,
           limits() {
             const minimum = token("--width-left-min");
-            const reserve = dockedInspector ? token("--width-inspector") : 0;
+            const gap = parseFloat(style.columnGap);
+            // The docked inspector sits one panel gap from the centre, as the left column does.
+            const reserve = dockedInspector
+              ? token("--width-inspector") + gap
+              : 0;
             const room =
               workspace.clientWidth -
+              parseFloat(style.paddingLeft) -
+              parseFloat(style.paddingRight) -
               token("--width-centre-min") -
               reserve -
-              parseFloat(style.columnGap);
+              gap;
             return {
               min: minimum,
               max: Math.max(minimum, Math.min(token("--width-left-max"), room)),

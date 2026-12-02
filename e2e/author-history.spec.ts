@@ -10,6 +10,7 @@ import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import { clipVersions } from "../src/server/projects/changes";
 import { seekFrame } from "./position-helpers";
 import { expect, test } from "./fixtures";
+import { readRow } from "./menus";
 
 test("author undo and redo preserve migrated review marks, acceptance, and unrelated files", async ({
   page,
@@ -361,9 +362,9 @@ test("a cached own undo paints before its POST and reconciles without a timeline
   await save;
   const marker = page.getByRole("button", { name: "Marker Marker 1" });
   await expect(marker).toBeVisible();
-  await expect(
-    page.getByRole("button", { name: "Undo", exact: true }),
-  ).toHaveAttribute("aria-description", /marker/);
+  await expect
+    .poll(() => readRow(page, "Project", /^Undo/))
+    .toMatchObject({ label: expect.stringMatching(/marker/) });
   const allowUndo = Promise.withResolvers<void>();
   const allowReads = Promise.withResolvers<void>();
   await page.route(`**${api}/timeline`, async (route) => {
@@ -382,9 +383,9 @@ test("a cached own undo paints before its POST and reconciles without a timeline
     await expect(marker).toHaveCount(0);
     allowUndo.resolve();
     expect((await undo).ok()).toBe(true);
-    await expect(
-      page.getByRole("button", { name: "Redo", exact: true }),
-    ).toBeEnabled();
+    await expect
+      .poll(() => readRow(page, "Project", /^Redo/))
+      .toMatchObject({ enabled: true });
     await expect(marker).toHaveCount(0);
   } finally {
     allowUndo.resolve();
@@ -458,8 +459,11 @@ test("Skip leaves an outside edit in place and the next Undo targets the older o
   };
   await edit("Older owner edit", "next");
   await edit("Owner title", "last");
-  const undo = page.getByRole("button", { name: "Undo", exact: true });
-  await expect(undo).toHaveAttribute("aria-description", /Owner title/);
+  const undo = (label: RegExp) =>
+    expect
+      .poll(() => readRow(page, "Project", /^Undo/))
+      .toMatchObject({ label: expect.stringMatching(label) });
+  await undo(/Owner title/);
   const file = join(project.path, "index.html");
   await writeFile(
     file,
@@ -472,9 +476,9 @@ test("Skip leaves an outside edit in place and the next Undo targets the older o
   await expect(page.locator(".toast")).toContainText(
     /Kept .*Owner title.*Undo takes back .*Older owner edit/,
   );
-  await expect(undo).toHaveAttribute("aria-description", /Older owner edit/);
+  await undo(/Older owner edit/);
   await page.reload();
-  await expect(undo).toHaveAttribute("aria-description", /Older owner edit/);
+  await undo(/Older owner edit/);
   await page.keyboard.press("Control+z");
   await expect(
     page.frameLocator("iframe[data-live]").locator("#next"),
@@ -821,7 +825,6 @@ test("a press refused for an edit the page has not seen leaves the next press wo
   const api = `/api/cutroom/projects/${project.id}`;
   await page.goto(`/#project/${project.id}`);
   await expect(page.locator(".edit-stage[data-preview-ready]")).toBeVisible();
-  const undo = page.getByRole("button", { name: "Undo", exact: true });
   const before = await read();
   // Hold history reads so the page presses Undo before it has seen the edit.
   const held = Promise.withResolvers<void>();
@@ -846,7 +849,9 @@ test("a press refused for an edit the page has not seen leaves the next press wo
     "The next history action changed",
   );
   expect((await read()).timeline).not.toEqual(before.timeline);
-  await expect(undo).toHaveAttribute("aria-description", "Unseen title");
+  await expect
+    .poll(() => readRow(page, "Project", /^Undo/))
+    .toMatchObject({ label: "Undo Unseen title" });
   await page.keyboard.press("Control+z");
   await expect
     .poll(async () => (await read()).timeline)

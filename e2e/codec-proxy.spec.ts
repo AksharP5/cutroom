@@ -6,6 +6,7 @@ import { promisify } from "node:util";
 import type { APIRequestContext, Page } from "@playwright/test";
 import { DuplicateJobSchema, ProjectSchema } from "../src/shared/project";
 import { expect, test } from "./fixtures";
+import { menuRow } from "./menus";
 
 test.use({ trace: "off" });
 
@@ -372,7 +373,7 @@ test("turning GPU footage off after a distant seek primes the next HEVC cut", as
     "450",
   );
   await expect.poll(() => shownFrame(page)).toBe(255);
-  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await (await menuRow(page, "Project", "Settings")).click();
   await page.getByRole("checkbox", { name: "GPU footage playback" }).uncheck();
   await page.getByRole("button", { name: "Close dialog" }).click();
   await expect(stage).not.toHaveAttribute("data-pipeline", "on");

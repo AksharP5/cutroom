@@ -18,7 +18,7 @@ export const timelineTools = [
   { mode: "blade", action: "editBlade", icon: Knife },
 ] as const;
 
-/** Tools that act on the picture, for the header over it. */
+/** Tools that act on the picture. Armed, one shows after Blade, so it is never armed unseen. */
 export const pictureTools = [
   { mode: "draw", action: "cutroomDraw", icon: PencilSimple },
   { mode: "comment", action: "cutroomComment", icon: ChatCircle },
@@ -92,6 +92,7 @@ export function ToolButtons({
         <button
           key={tool.mode}
           className="edit-tool"
+          data-mode={tool.mode}
           aria-label={`${keymap[tool.action].label} ${keymap[tool.action].keys[0]}`}
           aria-pressed={mode === tool.mode}
           onClick={() => onMode(tool.mode)}

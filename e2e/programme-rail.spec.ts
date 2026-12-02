@@ -107,7 +107,7 @@ test("the portrait rail keeps its width and follows timeline zoom, scroll and Fi
   await expect(rail).toHaveCSS("width", "480px");
   const window = rail.locator(".programme-window");
   await expect(window).toHaveCSS("visibility", "hidden");
-  await page.getByRole("button", { name: "Zoom in" }).click();
+  await page.keyboard.press("Control+Equal");
   await expect(window).toHaveCSS("visibility", "visible");
   const left = () =>
     window.evaluate((element) => element.getBoundingClientRect().left);

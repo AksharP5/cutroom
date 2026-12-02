@@ -14,6 +14,7 @@ import {
   scrubHandle,
   seekFrame,
 } from "./position-helpers";
+import { historyStep } from "./menus";
 
 const exec = promisify(execFile);
 
@@ -108,10 +109,7 @@ test("Position fields and MCP retain media offsets and GSAP motion in export wit
   const inspector = page.getByRole("complementary", { name: "Inspector" });
   const field = (name: string) => positionField(page, name);
   const painted = <T>(action: () => Promise<T>) => afterPaint(page, action);
-  const undo = () =>
-    painted(() =>
-      page.getByRole("button", { name: "Undo", exact: true }).click(),
-    );
+  const undo = () => painted(() => historyStep(page, "Undo"));
   const set = async (name: string, value: string) => {
     await field(name).fill(value);
     await painted(() => field(name).press("Enter"));

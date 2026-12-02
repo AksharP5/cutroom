@@ -6,6 +6,7 @@ import type { CommandInput } from "../src/shared/timeline/schema";
 import { seekFrame } from "./position-helpers";
 import { waitForPreview } from "./preview-ready";
 import { expect, test } from "./fixtures";
+import { historyStep } from "./menus";
 
 const HistorySchema = z.object({
   entries: z.array(z.object({ undone: z.boolean() })),
@@ -73,8 +74,7 @@ test("Alt+Shift+T adds a title above the destination in three track layouts, rea
     "Add title",
   );
   await seekFrame(page, 60);
-  const undo = () =>
-    page.getByRole("button", { name: "Undo", exact: true }).click();
+  const undo = () => historyStep(page, "Undo");
 
   // Layout 1: every track above V1 is occupied at the playhead, so the title gets a new top track.
   const start = await steps();

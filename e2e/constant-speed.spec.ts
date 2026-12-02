@@ -6,6 +6,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { ProjectSchema } from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import { expect, test } from "./fixtures";
+import { historyStep } from "./menus";
 
 test("Inspector, R, and MCP resize linked clips, ripple the cut, with undo for the owner and MCP session", async ({
   page,
@@ -76,7 +77,7 @@ test("Inspector, R, and MCP resize linked clips, ripple the cut, with undo for t
     next: [60, 60, 5, 1],
   };
   const undo = async () => {
-    await page.getByRole("button", { name: "Undo", exact: true }).click();
+    await historyStep(page, "Undo");
     await expect.poll(() => readFile(file, "utf8")).toBe(original);
   };
   await page.goto(`/#project/${project.id}`);

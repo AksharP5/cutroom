@@ -6,6 +6,7 @@ import { ProjectSchema } from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import type { TimelineViewSettingsInput } from "../src/shared/timeline/view";
 import { test, expect } from "./fixtures";
+import { menuRow, readRow } from "./menus";
 
 async function createHeightProject(
   request: APIRequestContext,
@@ -203,11 +204,14 @@ test("track height and density survive reload, gain follows the pointer at each,
       await (await request.get(`${api}/timeline`)).json(),
     ).timeline.clips.find((clip) => clip.id === "sound")!;
   await page.goto(`/#project/${project.id}`);
-  const density = page.getByRole("combobox", { name: "Track density" });
-  const chooseDensity = async (value: string) => {
-    await density.click();
-    await page.getByRole("option", { name: value, exact: true }).click();
-  };
+  const chooseDensity = async (value: string) =>
+    (await menuRow(page, "More", `${value} tracks`)).click();
+  const shownDensity = (value: string) =>
+    expect
+      .poll(
+        async () => (await readRow(page, "More", `${value} tracks`)).checked,
+      )
+      .toBe(true);
   const height = page.getByRole("separator", { name: "Height V1" });
   await expect(height).toHaveAttribute("aria-valuenow", "56");
   const titleTop = (await page.locator('[data-clip="title"]').boundingBox())!.y;
@@ -244,7 +248,7 @@ test("track height and density survive reload, gain follows the pointer at each,
     )
     .toBe("compact");
   await page.reload();
-  await expect(density).toHaveText("Compact");
+  await shownDensity("Compact");
   const before = await clip();
   const readout = page.locator(".tl-readout");
   const line = () =>
@@ -284,9 +288,7 @@ test("track height and density survive reload, gain follows the pointer at each,
       .toBeCloseTo(db, 5);
     await page.keyboard.press("Control+z");
     await expect.poll(clip).toEqual(before);
-    await expect(density).toHaveText(
-      densityValue === "compact" ? "Compact" : "Tall",
-    );
+    await shownDensity(densityValue === "compact" ? "Compact" : "Tall");
   }
   // View changes never consume an undo. The only person edits are the four gain drags.
   const history = await (await request.get(`${api}/history`)).json();
@@ -347,6 +349,6 @@ test("track height and density survive reload, gain follows the pointer at each,
   await expect.poll(clip).toEqual(before);
   await writeFile(join(project.path, ".cutroom/view.json"), "{broken");
   await page.reload();
-  await expect(density).toHaveText("Normal");
+  await shownDensity("Normal");
   await expect(height).toHaveAttribute("aria-valuenow", "56");
 });

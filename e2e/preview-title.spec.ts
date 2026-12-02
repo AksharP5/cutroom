@@ -9,6 +9,7 @@ import type { CommandInput } from "../src/shared/timeline/schema";
 import { interviewWorkload } from "../scripts/interview-performance";
 import { afterPaint, seekFrame } from "./position-helpers";
 import { expect, test } from "./fixtures";
+import { historyStep } from "./menus";
 
 const live = (page: Page) =>
   page.locator("iframe[data-live]").getAttribute("src");
@@ -310,10 +311,8 @@ test("inspector title controls and supported motion retain the paused document a
       expect(await live(page)).toBe(original);
       await parity(page, fresh, project.id, [32, 90, 148], preset, info);
     }
-    for (const name of ["Undo", "Redo"]) {
-      await afterPaint(page, () =>
-        page.getByRole("button", { name, exact: true }).click(),
-      );
+    for (const name of ["Undo", "Redo"] as const) {
+      await afterPaint(page, () => historyStep(page, name));
       expect(await live(page)).toBe(original);
       await parity(page, fresh, project.id, [32, 90, 148], name, info);
     }

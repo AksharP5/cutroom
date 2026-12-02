@@ -136,8 +136,6 @@ kbd,
   .edit-export,
   .edit-path-step,
   button.edit-now,
-  .tl-zoom-step,
-  .tl-density-control,
   button.tl-head-id,
   button.tl-track-gain,
   .tl-track-button,
@@ -183,8 +181,6 @@ kbd,
   .edit-export,
   .edit-path-step,
   button.edit-now,
-  .tl-zoom-step,
-  .tl-density-control,
   button.tl-head-id,
   button.tl-track-gain,
   .tl-track-button,
@@ -266,6 +262,11 @@ kbd,
 .icon-button[aria-pressed="true"] {
   color: var(--text-primary);
   background: var(--surface-active);
+}
+/* An armed picture tool is paper, as in the bar, so one armed tool reads the same everywhere. */
+.chat-note-tool[aria-pressed="true"] {
+  background: var(--selection);
+  color: var(--on-selection);
 }
 .primary-button,
 .secondary-button,
@@ -3216,6 +3217,14 @@ option {
 @media (--rail) {
   .workspace {
     grid-template-columns: var(--width-left-min) minmax(0, 1fr);
+  }
+}
+/* The inspector is a drawer here, so the editor's bar keeps its whole width and centres play in
+   it, not under the narrowed picture. */
+@media (--drawer) {
+  .edit-page > .shell-bar {
+    --edit-inspector: 0px;
+    --edit-inspector-gap: 0px;
   }
 }
 

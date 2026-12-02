@@ -10,6 +10,7 @@ import { ProjectSchema } from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import { expect, test } from "./fixtures";
 import { createPositionProject } from "./position-helpers";
+import { menuRow } from "./menus";
 
 /** Picture on V1 with its linked sound on A1, and a title on V2, from a 12 second source. */
 async function open(page: Page, request: APIRequestContext) {
@@ -285,9 +286,10 @@ test("the track menu presses the header's switches and returns focus to the head
       audio.getByRole("menuitemcheckbox", { name, exact: true }),
     ).toBeVisible();
   await audio.getByRole("menuitemradio", { name: "Compact" }).click();
-  await expect(
-    page.getByRole("combobox", { name: "Track density" }),
-  ).toHaveText("Compact");
+  await expect(await menuRow(page, "More", "Compact tracks")).toHaveAttribute(
+    "aria-checked",
+    "true",
+  );
 });
 
 test("the media menu places a file at the playhead, and the desktop reveals it", async ({
@@ -608,7 +610,7 @@ test("Ctrl+Alt+K lists every binding from the keymap, searchable, and closes wit
   await expect(sheet).toBeHidden();
 
   // Settings leads to the same sheet.
-  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await (await menuRow(page, "Project", "Settings")).click();
   await page
     .getByRole("button", { name: keymap.resolveCustomizedActions.label })
     .click();

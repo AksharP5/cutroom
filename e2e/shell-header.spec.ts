@@ -1,5 +1,6 @@
 import { ProjectSchema } from "../src/shared/project";
 import { expect, test } from "./fixtures";
+import { menuRow, readRow } from "./menus";
 
 test("a notice stays readable beside the open code panel and covers no header control", async ({
   page,
@@ -14,9 +15,10 @@ test("a notice stays readable beside the open code panel and covers no header co
   );
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(`/#project/${project.id}`);
-  const code = page.getByRole("button", { name: "Code", exact: true });
-  await code.click();
-  await expect(code).toHaveAttribute("aria-pressed", "true");
+  await (await menuRow(page, "Project", "Code")).click();
+  expect(await readRow(page, "Project", "Code")).toMatchObject({
+    checked: true,
+  });
   // Source with nothing loaded says why in the header.
   await page.getByRole("button", { name: "Source", exact: true }).click();
   const notice = page.locator(".shell-notice .toast");
@@ -72,6 +74,32 @@ test("leaving fullscreen from the viewer's bar returns focus to the Fullscreen b
   await expect(fullscreen).toBeFocused();
 });
 
+test("a menu button's second press closes its menu, and Down opens it from the keyboard", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Menu toggle" },
+      })
+    ).json(),
+  );
+  await page.goto(`/#project/${project.id}`);
+  const more = page.getByRole("button", { name: "More", exact: true });
+  const menu = page.getByRole("menu", { name: "More" });
+  await more.click();
+  await expect(menu).toBeVisible();
+  await more.click();
+  await expect(menu).toHaveCount(0);
+  await expect(more).toHaveAttribute("aria-expanded", "false");
+
+  await more.focus();
+  await page.keyboard.press("ArrowDown");
+  await expect(menu).toBeVisible();
+  await expect(menu.locator("button:not(:disabled)").first()).toBeFocused();
+});
+
 test("on a narrow stage the bar keeps Play centred and alone, and nothing in it overlaps", async ({
   page,
   request,
@@ -84,7 +112,6 @@ test("on a narrow stage the bar keeps Play centred and alone, and nothing in it 
     ).json(),
   );
   const bar = page.getByRole("toolbar", { name: "Transport", exact: true });
-  const sides = bar.getByRole("button", { name: /^(Previous|Next) edit$/ });
   await page.setViewportSize({ width: 1000, height: 900 });
   await page.goto(`/#project/${project.id}`);
   // Below 1304 the inspector is a drawer; open, it narrows the stage by its width.
@@ -96,17 +123,15 @@ test("on a narrow stage the bar keeps Play centred and alone, and nothing in it 
   await page.getByRole("button", { name: /^Current time/ }).click();
   await page.keyboard.type("153139");
   await page.keyboard.press("Enter");
-  for (const [width, kept] of [
-    [1000, 0],
-    [1100, 2],
-  ] as const) {
+  for (const width of [1000, 1100]) {
     await page.setViewportSize({ width, height: 900 });
-    await expect(sides).toHaveCount(kept);
     const layout = await bar.evaluate((toolbar) => {
+      const whole = toolbar.getBoundingClientRect();
       const boxes = [...toolbar.querySelectorAll("button")]
         .map((button) => ({
           name: button.getAttribute("aria-label") ?? "",
           box: button.getBoundingClientRect(),
+          clipped: button.scrollWidth > button.clientWidth,
         }))
         .filter(({ box }) => box.width > 0);
       const overlaps = boxes.flatMap((a, index) =>
@@ -118,17 +143,23 @@ test("on a narrow stage the bar keeps Play centred and alone, and nothing in it 
       const play = toolbar
         .querySelector('[aria-label="Play"]')!
         .getBoundingClientRect();
-      const picture = document
-        .querySelector(".edit-picture")!
-        .getBoundingClientRect();
       return {
         overlaps,
+        // Each control whole: inside the bar and showing all of its text.
+        cut: boxes
+          .filter(
+            ({ box, clipped }) =>
+              clipped || box.left < whole.left || box.right > whole.right,
+          )
+          .map(({ name }) => name),
+        // The drawer is passing, so play keeps the middle of the bar, not of the narrowed picture.
         offCentre: Math.abs(
-          play.left + play.width / 2 - (picture.left + picture.width / 2),
+          play.left + play.width / 2 - (whole.left + whole.width / 2),
         ),
       };
     });
     expect(layout.overlaps, `${width}px`).toEqual([]);
+    expect(layout.cut, `${width}px`).toEqual([]);
     expect(layout.offCentre, `${width}px`).toBeLessThanOrEqual(1);
   }
 });

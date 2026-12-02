@@ -11,6 +11,7 @@ import {
   seekFrame,
 } from "./position-helpers";
 import { waitForPreview } from "./preview-ready";
+import { historyStep } from "./menus";
 
 test("a positioned graphic keeps its saved offset through lift undo, toggling and split", async ({
   page,
@@ -77,10 +78,7 @@ test("a positioned graphic keeps its saved offset through lift undo, toggling an
   const styles = (html: string) =>
     html.match(/<style\b[^>]*>[\s\S]*?<\/style>/g);
 
-  const undo = () =>
-    afterPaint(page, () =>
-      page.getByRole("button", { name: "Undo", exact: true }).click(),
-    );
+  const undo = () => afterPaint(page, () => historyStep(page, "Undo"));
   const matchesFresh = async (label: string, visible = true, frame = 30) => {
     const control = await page.context().newPage();
     try {

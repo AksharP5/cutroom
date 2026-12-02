@@ -8,6 +8,7 @@ import { z } from "zod";
 import { ProjectSchema } from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import { expect, test } from "./fixtures";
+import { historyStep } from "./menus";
 
 const exec = promisify(execFile);
 
@@ -81,11 +82,11 @@ test("inspector commits, scrubs, cancels, accepts real MCP edits and exports the
   await expect
     .poll(async () => (await read()).timeline.clips[0]?.duration)
     .toBe(45);
-  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await historyStep(page, "Undo");
   await expect(
     inspector.getByRole("textbox", { name: "Duration", exact: true }),
   ).toHaveValue("00:00:02:00");
-  await page.getByRole("button", { name: "Redo", exact: true }).click();
+  await historyStep(page, "Redo");
   await expect(
     inspector.getByRole("textbox", { name: "Duration", exact: true }),
   ).toHaveValue("00:00:01:15");
@@ -155,7 +156,7 @@ test("inspector commits, scrubs, cancels, accepts real MCP edits and exports the
   await expect
     .poll(async () => (await read()).timeline.clips[0]?.opacity)
     .toBeCloseTo(0.6);
-  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await historyStep(page, "Undo");
   await expect(
     inspector.getByRole("textbox", { name: "Opacity", exact: true }),
   ).toHaveValue("50%");
@@ -569,7 +570,7 @@ test("Changes stays bounded and fields, sections, selection and the drawer behav
   const autoRow = rows.filter({ hasText: "Set opacity to Auto" });
   await page.mouse.move(700, 400);
   await expect(autoRow).toBeVisible();
-  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await historyStep(page, "Undo");
   await expect(autoRow).toHaveCount(0);
   await expect(opacity).toHaveValue("30%");
   for (const name of ["Text", "Composite", "Timing"])

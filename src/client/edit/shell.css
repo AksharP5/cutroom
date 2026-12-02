@@ -1,14 +1,17 @@
 /*
- * The shell's chrome: one header across the window and one bar between the viewer and the
- * timeline, each 44px. The header has three cells that follow the columns under them, so every
- * control sits over what it acts on. Each cell lives in its own column's grid, so the cells
- * follow a dragged left column, the code panel and the inspector without any measuring.
+ * The shell: panels on the window. Media, Agent, the code panel, the inspector and the timeline
+ * are panels with a radius and a 1px ring, 6px apart and 6px from the window's sides. The header
+ * sits on the window with no fill, and the picture sits on the window with no panel around it.
  *
- * The 44px is --size-bar; until tokens.css defines it, the fallback holds the same value.
+ * Nothing here clips over the playing picture or the lanes canvas: the timeline's lower corners
+ * are painted over by its ring's own spread shadow, inside its rectangular clip, so no rounded
+ * clip or mask is ever made over them.
+ *
+ * The panel tokens come with the token PR; until then the fallbacks hold the same values.
  */
 
-/* Workspace: the header's first cell over the left column. The editor starts at the top, so its
-   own header row lines up with this one, and the column gap below is the header's bottom seam. */
+/* Workspace: the header's first cell over the left column, then Media over Agent. The editor
+   starts at the top, so its own header row lines up with this one. */
 .cutroom-app > .workspace {
   grid-template-areas:
     "head editor"
@@ -16,47 +19,111 @@
     "work editor"
     "status status";
   grid-template-rows:
-    calc(var(--size-bar, 44px) - var(--stroke-hair)) auto minmax(0, 1fr)
+    var(--size-bar, 44px) auto minmax(0, 1fr)
     var(--size-status);
+  gap: var(--gap-panel, 6px);
+  padding: 0 var(--gap-panel, 6px);
+  background: none;
 }
-.cutroom-app > .workspace > .workspace-divider {
-  grid-area: 2 / 2 / 4 / 3;
+.cutroom-app > .workspace > .editor-workspace {
+  background: none;
+}
+.cutroom-app > .workspace > .status-bar {
+  margin: 0 calc(-1 * var(--gap-panel, 6px));
+  background: none;
 }
 .shell-head-left {
   grid-area: head;
   min-width: 0;
-  /* Over the column gap too, so the header reads as one strip. */
-  margin-right: calc(-1 * var(--stroke-hair));
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 0 var(--space-2) 0 10px;
-  background: var(--surface-panel);
+  padding: 0 var(--space-2);
 }
 
-/* Editor header: an empty cell over the code panel, the stage cell, the inspector's cell. Without
-   an inspector, the last cell is as wide as its controls. */
+/* A panel: the panel tone, rounded, with its ring drawn over its content so a row or a strip of
+   pictures never covers it. The panel that has the keys shows a brighter ring, at once. */
+.media-panel,
+.work-panel,
+.edit-page > .code-panel,
+.edit-page > .clip-inspector {
+  position: relative;
+  isolation: isolate;
+  border: 0;
+  border-radius: var(--radius-panel, 10px);
+}
+:is(.media-panel, .work-panel, .code-panel, .clip-inspector)::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-workspace-divider);
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px var(--panel-ring, rgb(255 255 255 / 0.06));
+  pointer-events: none;
+}
+:is(
+    .media-panel,
+    .work-panel,
+    .code-panel,
+    .clip-inspector
+  ):focus-within::after {
+  box-shadow: inset 0 0 0 1px var(--panel-ring-focus, rgb(255 255 255 / 0.36));
+}
+
+/*
+ * The editor: header, gap, the viewer between the code panel and the inspector, gap, then the
+ * timeline panel (the bar and the lanes). A closed code panel or inspector takes its gap with it.
+ */
+.edit-page {
+  --edit-code-gap: min(var(--gap-panel, 6px), var(--edit-code));
+  --edit-inspector-gap: min(var(--gap-panel, 6px), var(--edit-inspector));
+}
+.cutroom-app .edit-page {
+  grid-template-columns:
+    var(--edit-code) var(--edit-code-gap) minmax(0, 1fr)
+    var(--edit-inspector-gap) var(--edit-inspector);
+  grid-template-rows:
+    var(--size-bar, 44px) var(--gap-panel, 6px) minmax(0, 1fr)
+    var(--gap-panel, 6px) var(--size-bar, 44px) var(--edit-timeline-height);
+  background: none;
+}
+.edit-page > .code-panel {
+  grid-area: 3 / 1 / 4 / 2;
+}
+.edit-page > .edit-viewer {
+  grid-area: 3 / 3 / 4 / 4;
+  background: none;
+}
+.edit-page > .clip-inspector {
+  grid-area: 3 / 5 / 4 / 6;
+}
+.edit-page > .edit-split {
+  grid-area: 4 / 1 / 5 / -1;
+}
+.edit-page > .edit-timeline {
+  grid-area: 6 / 1 / 7 / -1;
+}
+
+/* Editor header: on the window, in cells that follow the columns under them. The stage cell
+   takes the empty one over the code panel too, so an open panel leaves the notice its room. */
 .shell-head {
   grid-area: 1 / 1 / 2 / -1;
   min-width: 0;
   display: grid;
   grid-template-columns:
-    var(--edit-code) minmax(0, 1fr)
-    minmax(var(--edit-inspector), max-content);
-  background: var(--surface-panel);
-  box-shadow: inset 0 calc(-1 * var(--stroke-hair)) var(--surface-ground);
+    var(--edit-code) var(--edit-code-gap) minmax(0, 1fr)
+    var(--edit-inspector-gap) minmax(var(--edit-inspector), max-content);
 }
-/* The notice is centred between the two groups and never over them. The cell takes the empty
-   one over the code panel too, so an open panel leaves the notice its room. */
+/* The notice is centred between the two groups and never over them. */
 .shell-head-stage {
-  grid-column: 1 / 3;
+  grid-column: 1 / 4;
   min-width: 0;
   display: grid;
   grid-template-columns:
     minmax(max-content, 1fr) minmax(0, auto)
     minmax(max-content, 1fr);
   align-items: center;
-  padding: 0 var(--space-2);
+  padding: 0 var(--space-1) 0 var(--space-3);
 }
 .shell-head-start,
 .shell-head-picture,
@@ -65,49 +132,46 @@
   align-items: center;
   gap: 2px;
 }
-.shell-head-start {
-  /* "Timeline" starts on the clock's line in the bar below. */
-  padding-left: 2px;
-}
-.shell-head-start > .edit-separator {
-  margin: 0 var(--space-2) 0 var(--space-3);
-}
 .shell-head-picture {
   justify-self: end;
 }
 .shell-head-end {
-  grid-column: 3;
+  grid-column: 5;
   justify-content: flex-end;
-  padding: 0 var(--space-2);
+  gap: var(--space-1);
+}
+.shell-head-end .edit-export {
+  margin-right: 0;
 }
 .shell-head .edit-icon {
   width: var(--size-icon-button);
   height: var(--size-icon-button);
-}
-/* Picture tools and switches are smaller and quieter than the timeline's: they recede until used. */
-.shell-head-picture :is(.edit-icon, .edit-tool-group .edit-tool) {
-  width: var(--size-field);
-  height: var(--size-field);
-}
-.shell-head-picture svg {
-  width: var(--icon-md);
-  height: var(--icon-md);
-}
-.shell-head-picture .edit-tool:not([aria-pressed="true"]),
-.shell-head-end > .edit-icon:not([aria-pressed="true"]),
-.shell-head-picture .edit-icon:not([aria-pressed="true"]) {
   color: var(--glyph, var(--text-tertiary));
 }
+/* A switch that is on by default is a plain glyph; only a change from it would draw a box. */
+.shell-head .edit-icon[aria-pressed="true"] {
+  background: none;
+  color: var(--text-secondary);
+}
 @media (hover: hover) and (pointer: fine) {
-  .shell-head :is(.edit-tool, .edit-icon):not(:disabled):hover,
-  .shell-bar .edit-tool:not([aria-pressed="true"]):hover {
+  .shell-head :is(.edit-icon, .shell-fit):hover,
+  .shell-bar :is(.edit-tool, .edit-icon):not([aria-pressed="true"]):hover {
     color: var(--text-primary);
   }
 }
-.shell-head .edit-zoom {
-  height: var(--size-field);
-  padding: 0 6px;
-  font-size: var(--type-xs);
+/* Fit is the viewer's zoom and the menu of what draws over the picture. */
+.shell-fit {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  height: var(--size-icon-button);
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-control);
+  color: var(--text-secondary);
+  font-weight: var(--weight-medium);
+}
+.shell-fit[aria-expanded="true"] {
+  color: var(--text-primary);
 }
 
 /* The header the editor's loading and failure states keep. */
@@ -117,8 +181,6 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, auto) minmax(0, 1fr);
   align-items: center;
-  background: var(--surface-panel);
-  box-shadow: inset 0 calc(-1 * var(--stroke-hair)) var(--surface-ground);
 }
 .shell-head-fallback > .shell-notice {
   grid-column: 2;
@@ -181,36 +243,84 @@
   box-shadow: inset var(--stroke-bracket) 0 var(--danger);
 }
 
-/* Inspector: from under the header down to the bar. */
-.edit-page > .clip-inspector {
-  grid-area: 2 / 3 / 3 / 4;
+/*
+ * The viewer is not a panel: the picture sits on the window, and its own ring is its frame.
+ * While the viewer has the keys, that ring is the bright one.
+ */
+.edit-viewer:focus-within
+  .edit-stage
+  .edit-picture:not([data-empty], [data-armed]) {
+  box-shadow: 0 0 0 1px var(--panel-ring-focus, rgb(255 255 255 / 0.36));
 }
 
 /*
- * Bar: the clock over the track heads and the timeline's tools, the transport centred under the
- * picture, then the switches. The stage is split into two equal halves around the transport, so
- * it stays under the picture at any code panel or inspector width, and the groups beside it can
- * never run into it.
+ * The timeline panel: the bar is its top, the lanes the rest. The timeline is where the keys
+ * live, so it never shows the bright ring; no ring anywhere means the keys are there.
  */
 .shell-bar {
   container: shell-bar / inline-size;
-  grid-area: 3 / 1 / 4 / -1;
+  grid-area: 5 / 1 / 6 / -1;
+  position: relative;
   min-width: 0;
   display: grid;
   grid-template-columns:
-    var(--edit-code) minmax(0, 1fr) auto minmax(0, 1fr)
-    var(--edit-inspector);
+    calc(var(--edit-code) + var(--edit-code-gap)) minmax(0, 1fr) auto
+    minmax(0, 1fr) calc(var(--edit-inspector) + var(--edit-inspector-gap));
   align-items: center;
+  border-radius: var(--radius-panel, 10px) var(--radius-panel, 10px) 0 0;
   background: var(--surface-panel);
-  box-shadow: inset 0 var(--stroke-hair) var(--line-subtle);
+  box-shadow: inset 0 calc(-1 * var(--stroke-hair)) var(--line-subtle);
 }
-/* In fullscreen the bar is the viewer's alone. */
+.shell-bar::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: 1px solid var(--panel-ring, rgb(255 255 255 / 0.06));
+  border-bottom: 0;
+  border-radius: inherit;
+  pointer-events: none;
+}
+/* The ring's spread paints the window into the lanes' two lower corners, inside the timeline's
+   rectangular clip. One static element: nothing under it is masked. */
+.edit-page > .edit-timeline::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-workspace-divider);
+  border: 1px solid var(--panel-ring, rgb(255 255 255 / 0.06));
+  border-top: 0;
+  border-radius: 0 0 var(--radius-panel, 10px) var(--radius-panel, 10px);
+  box-shadow: 0 0 0 var(--radius-panel, 10px) var(--surface-ground);
+  pointer-events: none;
+}
+.edit-page > .edit-timeline {
+  position: relative;
+}
+@media (prefers-contrast: more) {
+  .edit-page > .edit-timeline:focus-within::after {
+    border-color: var(--panel-ring-focus, rgb(255 255 255 / 0.36));
+  }
+}
+/* In fullscreen the bar is the viewer's alone, square and with no ring. */
 .edit-viewer > .shell-bar {
   --edit-code: 0px;
+  --edit-code-gap: 0px;
   --edit-inspector: 0px;
+  --edit-inspector-gap: 0px;
   flex: none;
   height: var(--size-bar, 44px);
+  border-radius: 0;
 }
+.edit-viewer > .shell-bar::after,
+.edit-viewer > .shell-bar .shell-zoom {
+  display: none;
+}
+
+/*
+ * Bar: the clock over the track heads and the timeline's tools, Play centred under the picture,
+ * then the switches, the zoom and one menu. Each side is half of what is left, so Play stays
+ * under the picture at any code panel or inspector width.
+ */
 .shell-bar-start {
   container: shell-bar-start / inline-size;
   grid-column: 1 / 3;
@@ -234,19 +344,47 @@
   height: var(--size-icon-button);
 }
 .shell-bar-end > .edit-icon:not([aria-pressed="true"]) {
+  color: var(--glyph, var(--text-tertiary));
+}
+/* The tool you always hold is a bright glyph. A tool you switched to is paper, because it
+   changes what a click does. */
+.shell-bar .edit-tool:not([aria-pressed="true"]) {
+  color: var(--glyph, var(--text-tertiary));
+}
+.shell-bar .edit-tool[data-mode="select"][aria-pressed="true"] {
+  background: none;
+  color: var(--text-primary);
+}
+/* Snapping and linking are on by default: a quiet glyph. Off is the exception: struck through,
+   on a tile. */
+.shell-bar .shell-switch {
+  position: relative;
+}
+.shell-bar .shell-switch[aria-pressed="true"] {
+  background: none;
   color: var(--text-secondary);
 }
-/* Snapping keeps its tile; these two say they are on by their colour alone. */
-.shell-bar-end > .shell-switch[aria-pressed="true"] {
-  background: none;
+.shell-bar .shell-switch[aria-pressed="false"] {
+  background: var(--surface-active);
+  color: var(--text-secondary);
 }
-/* Play is centred; the speed slot hangs off its right so it never moves the buttons. */
+.shell-bar .shell-switch[aria-pressed="false"]::after {
+  content: "";
+  position: absolute;
+  width: 18px;
+  height: 1.5px;
+  border-radius: 1px;
+  background: currentColor;
+  /* A gap of the switch's own backing, so the strike reads over a filled glyph. */
+  box-shadow: 0 0 0 1.5px var(--surface-active);
+  transform: rotate(-45deg);
+}
+/* Play is centred; the speed hangs off its right so it never moves Play. */
 .shell-transport {
   grid-column: 3;
   position: relative;
   display: flex;
   align-items: center;
-  gap: var(--space-1);
 }
 .shell-transport .edit-icon {
   width: 30px;
@@ -257,26 +395,60 @@
   width: 18px;
   height: 18px;
 }
-.shell-transport .shell-transport-side {
-  color: var(--text-secondary);
-}
-.shell-transport .shell-transport-side svg {
-  width: var(--icon-lg);
-  height: var(--icon-lg);
+/* Play says what it does by its glyph, so playing has no backing. */
+.shell-transport .edit-icon[aria-pressed="true"] {
+  background: none;
 }
 .shell-transport .edit-shuttle {
   position: absolute;
   left: calc(100% + var(--space-1));
 }
+/* The timeline's zoom: a short line and a small round thumb, paper while held. */
+.shell-zoom {
+  display: flex;
+  align-items: center;
+  margin: 0 var(--space-1) 0 var(--space-2);
+}
+.shell-zoom > div {
+  display: contents;
+}
+.shell-zoom .tl-zoom {
+  width: 64px;
+  height: var(--size-icon-button);
+  margin: 0;
+  border-radius: var(--radius-control);
+}
+.shell-zoom .tl-zoom::before {
+  top: calc(50% - 0.5px);
+  height: 1px;
+}
+/* The thumb moves by transform, so a wheel zoom restyles it without laying it out; 56px is the
+   line's 64px less the thumb. */
+.shell-zoom .tl-zoom-thumb,
+.shell-zoom .tl-zoom:active .tl-zoom-thumb {
+  top: calc(50% - 4px);
+  left: 0;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text-secondary);
+  opacity: 1;
+  transform: translateX(calc(var(--zoom, 0) * 56px));
+  transition: none;
+}
+.shell-zoom .tl-zoom:active .tl-zoom-thumb {
+  background: var(--selection);
+}
+
 /* A narrow stage keeps the clock and the tools; the cut's length goes first, then the clock's
    leading zeros and the width it keeps over the track heads, then the tools take the header's
    smaller size. */
-@container shell-bar-start (width < 300px) {
+@container shell-bar-start (width < 344px) {
   .edit-duration {
     display: none;
   }
 }
-@container shell-bar-start (width < 240px) {
+@container shell-bar-start (width < 256px) {
   .shell-bar .edit-now {
     width: auto;
     margin-right: var(--space-2);
@@ -285,7 +457,7 @@
     display: none;
   }
 }
-@container shell-bar-start (width < 200px) {
+@container shell-bar-start (width < 216px) {
   .shell-bar .edit-now {
     margin-right: 0;
   }
@@ -294,29 +466,53 @@
     height: var(--size-field);
   }
 }
-/* A stage too narrow for the clock, the tools and the whole transport keeps Play alone, still
-   centred; Up and Down step between edits from the keyboard. The stage is the bar less the
-   inspector's 300px (--width-inspector) when that is open; an open code panel gives the left
-   group room of its own, so it never needs this. */
-@container shell-bar (width < 488px) {
-  .shell-transport-side {
-    display: none;
-  }
-}
-/* The inspector's state comes from the bar's own attribute: a :has() on the page would restyle
-   the editor's buttons on every timeline change. */
-@container shell-bar (width < 788px) {
-  .shell-bar[data-inspector="true"] .shell-transport-side {
-    display: none;
-  }
-}
-/* A source's marks go before any switch does. */
+/* A source's marks go first on the right, then the zoom slider, which Shift+Z and the menu
+   still reach. */
 @container shell-bar-end (width < 400px) {
   .edit-range {
     display: none;
   }
 }
-/* Play says what it does by its glyph, so playing has no backing. */
-.shell-transport .edit-icon[aria-pressed="true"] {
-  background: none;
+@container shell-bar-end (width < 190px) {
+  .shell-zoom {
+    display: none;
+  }
+}
+
+/*
+ * Splitters are the gaps. Each takes the 6px gap and 3px of each neighbour, and shows a 2px line
+ * in the middle of the gap on hover, paper while it is dragged.
+ */
+.cutroom-app > .workspace > .workspace-divider {
+  grid-area: 2 / 2 / 4 / 3;
+  left: calc(-1 * var(--gap-panel, 6px) / 2);
+  width: calc(var(--gap-panel, 6px) + 6px);
+}
+.cutroom-app > .workspace > .media-divider {
+  bottom: calc(-1 * var(--gap-panel, 6px) / 2);
+  height: calc(var(--gap-panel, 6px) + 6px);
+}
+.edit-page > .edit-split {
+  align-self: stretch;
+  height: auto;
+  margin: -3px 0;
+}
+.cutroom-app > .workspace > .workspace-divider::before {
+  inset: 0 calc(50% - 1px);
+}
+.cutroom-app > .workspace > .media-divider::before,
+.edit-page > .edit-split::before {
+  inset: calc(50% - 1px) 0;
+  height: 2px;
+}
+.cutroom-app > .workspace > :is(.workspace-divider, .media-divider)::before,
+.edit-page > .edit-split::before {
+  background: var(--line-strong);
+}
+.cutroom-app
+  > .workspace
+  > :is(.workspace-divider, .media-divider)[data-dragging]::before,
+.edit-page > .edit-split[data-dragging]::before {
+  background: var(--selection);
+  transition: none;
 }

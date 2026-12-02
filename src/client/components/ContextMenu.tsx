@@ -20,8 +20,12 @@ interface OpenMenu {
   y: number;
   /** Where the menu's bottom edge goes when it does not fit below `y`. */
   above: number;
+  /** The menu's right edge goes at `x`, for a button at the end of a row. */
+  end?: boolean;
   /** What had focus, which gets it back when the menu closes by key or by choosing a row. */
   restore: HTMLElement | null;
+  /** The button the menu hangs from, whose own press toggles the menu rather than dismissing it. */
+  anchor: Element | null;
 }
 
 const useContextMenu = create(() => ({ menu: null as OpenMenu | null }));
@@ -43,21 +47,68 @@ export function openContextMenu(
 ) {
   event.preventDefault();
   const keyboard = event.button < 0;
+  if (keyboard) return openMenu(anchor, label, items, true);
+  show(label, items, false, {
+    x: event.clientX,
+    y: event.clientY,
+    above: event.clientY,
+  });
+}
+
+/**
+ * Opens a menu hanging from a button, under its start or, with `end`, under its end. Opened
+ * from the keyboard, its first row takes focus.
+ */
+export function openMenu(
+  anchor: Pick<Element, "getBoundingClientRect">,
+  label: string,
+  items: readonly MenuItem[],
+  keyboard: boolean,
+  end = false,
+  /** What had focus before the press that opens the menu, which focuses its button. */
+  focused = document.activeElement,
+) {
   const box = anchor.getBoundingClientRect();
-  const focused = document.activeElement;
+  show(
+    label,
+    items,
+    keyboard,
+    {
+      x: end ? box.right : box.left,
+      y: box.bottom + 2,
+      above: box.top - 2,
+      end,
+      anchor: anchor instanceof Element ? anchor : null,
+    },
+    focused,
+  );
+}
+
+function show(
+  label: string,
+  items: readonly MenuItem[],
+  keyboard: boolean,
+  place: Pick<OpenMenu, "x" | "y" | "above" | "end"> & {
+    anchor?: Element | null;
+  },
+  focused = document.activeElement,
+) {
   useContextMenu.setState(({ menu }) => ({
     menu: {
       id: (menu?.id ?? 0) + 1,
       label,
       items,
       keyboard,
-      ...(keyboard
-        ? { x: box.left, y: box.bottom + 2, above: box.top - 2 }
-        : { x: event.clientX, y: event.clientY, above: event.clientY }),
+      ...place,
+      anchor: place.anchor ?? null,
       restore: menuFocusTarget(focused, !keyboard),
     },
   }));
 }
+
+/** Whether the menu named `label` is open, for its button's `aria-expanded`. */
+export const useMenuOpen = (label: string) =>
+  useContextMenu((state) => state.menu?.label === label);
 
 /** Shows a file or folder in the system's file manager. Null in a browser, which has no way to. */
 export function revealAction(path: string): (() => void) | null {
@@ -76,6 +127,9 @@ export function revealRows(path: string): MenuItem[] {
   const run = revealAction(path);
   return run ? [{ label: "Reveal in folder", run }] : [];
 }
+
+/** Closes the open menu and gives focus back to what had it. */
+export const closeMenu = () => close(true);
 
 function close(restore: boolean) {
   const { menu } = useContextMenu.getState();
@@ -99,7 +153,7 @@ function Menu({ menu }: { menu: OpenMenu }) {
     const { offsetWidth: width, offsetHeight: height } = element;
     const left = Math.max(
       MARGIN,
-      Math.min(menu.x, innerWidth - width - MARGIN),
+      Math.min(menu.end ? menu.x - width : menu.x, innerWidth - width - MARGIN),
     );
     const below = menu.y + height + MARGIN <= innerHeight;
     const top = below ? menu.y : Math.max(MARGIN, menu.above - height);
@@ -117,10 +171,13 @@ function Menu({ menu }: { menu: OpenMenu }) {
   }, [menu]);
   useEffect(() => {
     const outside = (event: Event) => {
-      if (!(
-        event.target instanceof Node && root.current?.contains(event.target)
-      ))
-        close(true);
+      if (
+        event.target instanceof Node &&
+        (root.current?.contains(event.target) ||
+          menu.anchor?.contains(event.target))
+      )
+        return;
+      close(true);
     };
     const leave = () => close(false);
     // A right press opens its menu before the release, so the popover's own light dismiss
@@ -135,7 +192,7 @@ function Menu({ menu }: { menu: OpenMenu }) {
       window.removeEventListener("blur", leave);
       window.removeEventListener("resize", leave);
     };
-  }, []);
+  }, [menu.anchor]);
   const glyphs = menu.items.some((item) => item !== "separator" && item.glyph);
   const checks = menu.items.some(
     (item) => item !== "separator" && item.checked !== undefined,
