@@ -120,15 +120,39 @@ test("a keyboard ripple and its Undo land in the first frame, with a seam on the
   expect(undo.seams).toEqual([{ row: "0", opacity: 0.7 }]);
 });
 
-/** The seam's opacity `at` ms into its fade, read from its paused animation. */
-const seamAt = (page: Page, at: number) =>
-  page.evaluate((at) => {
-    const seam = document.querySelector(".tl-seam")!;
-    const [fade] = seam.getAnimations();
-    fade!.pause();
-    fade!.currentTime = at;
-    return Number(getComputedStyle(seam).opacity);
-  }, at);
+/**
+ * The seam's opacity 120 ms and 240 ms into the fade of the next seam drawn. The fade is read
+ * and ended as it starts, since it is shorter than a round trip on a loaded machine.
+ */
+const nextSeamFade = async (page: Page) => {
+  await page.evaluate(() => {
+    const fade = new Promise((resolve) => {
+      const started = (event: AnimationEvent) => {
+        const seam = event.target as HTMLElement;
+        const [animation] = seam.getAnimations();
+        if (!seam.classList.contains("tl-seam") || !animation) return;
+        removeEventListener("animationstart", started, true);
+        animation.pause();
+        const at = (time: number) => {
+          animation.currentTime = time;
+          return Number(getComputedStyle(seam).opacity);
+        };
+        resolve({ halfway: at(120), end: at(240) });
+        animation.finish();
+      };
+      addEventListener("animationstart", started, true);
+    });
+    Object.assign(window, { seamFade: fade });
+  });
+  return () =>
+    page.evaluate(
+      () =>
+        Reflect.get(window, "seamFade") as Promise<{
+          halfway: number;
+          end: number;
+        }>,
+    );
+};
 
 test("the seam fades out over 240 ms, and with reduced motion holds, then goes", async ({
   page,
@@ -136,18 +160,19 @@ test("the seam fades out over 240 ms, and with reduced motion holds, then goes",
 }) => {
   await open(page, request);
   await page.locator('[data-clip="shot"]').click();
+  let read = await nextSeamFade(page);
   await page.keyboard.press("Delete");
-  await expect(page.locator(".tl-seam")).toHaveCount(1);
-  const halfway = await seamAt(page, 120);
-  expect(halfway).toBeGreaterThan(0);
-  expect(halfway).toBeLessThan(0.7);
-  expect(await seamAt(page, 240)).toBe(0);
+  const fade = await read();
+  expect(fade.halfway).toBeGreaterThan(0);
+  expect(fade.halfway).toBeLessThan(0.7);
+  expect(fade.end).toBe(0);
+  await expect(page.locator(".tl-seam")).toHaveCount(0);
 
   await page.emulateMedia({ reducedMotion: "reduce" });
+  read = await nextSeamFade(page);
   await page.keyboard.press("Control+z");
   await expect(page.locator('[data-clip="shot"]')).toBeVisible();
-  expect(await seamAt(page, 120)).toBe(0.7);
-  expect(await seamAt(page, 240)).toBe(0);
+  expect(await read()).toEqual({ halfway: 0.7, end: 0 });
 });
 
 test("a held nudge marks where the clip lands at each step", async ({
