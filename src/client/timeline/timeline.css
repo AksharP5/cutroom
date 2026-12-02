@@ -486,15 +486,18 @@
   display: flex;
   flex-direction: column;
   justify-content: center;
-  gap: 4px;
-  padding: 0;
   border-bottom: var(--stroke-hair) solid var(--line-subtle);
 }
-.tl-head.audio {
-  gap: 2px;
+.tl-head[role="group"]:not([data-compact]) {
+  justify-content: start;
+}
+.tl-head[role="group"]:not([data-compact])::before {
+  content: "";
+  flex: 0 1 6px;
 }
 .tl-head-title {
   display: flex;
+  flex: none;
   align-items: center;
   height: 16px;
   min-width: 0;
@@ -577,6 +580,9 @@ input.tl-track-gain {
   gap: 2px;
   padding-left: var(--size-track-id);
 }
+.tl-head[role="group"]:not([data-compact]) .tl-head-buttons {
+  margin-top: var(--stroke-rail);
+}
 /*
   Default states are bare glyphs. A box means the track no longer behaves as a new one does in a
   way that costs you: locked, disabled, muted, solo, and sync lock off, which lets a ripple put the
@@ -608,21 +614,13 @@ input.tl-track-gain {
     center / 70% 70% no-repeat;
   color: var(--text-tertiary);
 }
-/*
-  At rest a header shows its id, name, gain, lock and auto-select, and any switch that is not as a
-  new track has it: disabled, muted, solo, armed, sync lock off. The rest, and the microphone, fade
-  in while the header is pointed at or holds focus. Opacity only, so nothing moves.
-*/
+/* At rest only switches that differ from a new track and recently used switches are drawn. */
 @media (hover: hover) and (pointer: fine) {
-  .tl-head :is(.tl-track-button.optional, .vo-arm, .vo-input) {
-    transition:
-      opacity var(--duration-hover) var(--ease-fade),
-      transform var(--duration-press) var(--ease-out);
-  }
   .tl-head:not(:hover, :focus-within)
-    :is(.tl-track-button.optional:not(.exception), .vo-arm:not(.armed)):not(
-      [data-flash]
-    ),
+    :is(
+      .tl-track-button.optional:not(.exception, .struck),
+      .vo-arm:not(.armed)
+    ):not([data-flash]),
   .tl-head:not(:hover, :focus-within, :has(.vo-arm.armed)) .vo-input {
     opacity: 0;
   }
@@ -1609,29 +1607,55 @@ input.tl-track-gain {
   flex-direction: row;
   align-items: center;
   gap: 0;
-  padding-right: var(--stroke-hair);
+  padding: 0 var(--stroke-hair) 0 0;
 }
-.tl-head[data-compact] .tl-head-title {
-  flex: 1;
-  height: var(--size-track-button);
-  padding-right: 0;
+.tl-head[data-compact] :is(.tl-head-title, .tl-head-buttons) {
+  display: contents;
+}
+.tl-head[data-compact] .tl-head-name-field {
+  min-width: 40px;
 }
 .tl-head[data-compact] .tl-head-id {
   width: calc(var(--size-track-id) - 2 * var(--stroke-rail));
+  height: var(--size-track-button);
   margin-left: var(--stroke-rail);
 }
-.tl-head[data-compact] .tl-head-name,
-.tl-head[data-compact] .tl-track-gain,
-.tl-head[data-compact] .tl-head-title > .tl-meters-compact {
+.tl-head[data-compact] .tl-track-gain {
+  order: 1;
+  height: var(--size-track-button);
+}
+.tl-head[data-compact]:has(.exception, .struck, .vo-arm.armed) .tl-track-gain,
+.tl-head[data-compact] .tl-head-title > .tl-meters-compact,
+.tl-head[data-compact] .sync-lock:not(.exception, [data-flash]),
+.tl-head[data-compact]:not(:has(.vo-arm.armed)) .vo-input {
   display: none;
 }
-.tl-head[data-compact] .tl-head-buttons {
-  flex: none;
-  gap: 0;
-  padding-left: 0;
+/* On a compact head, switches share the space between the name and the gain. */
+.tl-head[data-compact] .tl-track-button {
+  flex-shrink: 1;
+  min-width: 0;
+}
+@media (hover: hover) and (pointer: fine) {
+  .tl-head[data-compact]:not(:hover, :focus-within)
+    :is(
+      .tl-track-button.optional:not(.exception, .struck),
+      .vo-arm:not(.armed)
+    ):not([data-flash]) {
+    display: none;
+  }
+  /* Keep the name's space while typing and let Tab reach the switches. */
+  .tl-head[data-compact]:has(.tl-head-name:focus)
+    :is(
+      .tl-track-button.optional:not(.exception, .struck),
+      .vo-arm:not(.armed)
+    ):not([data-flash]) {
+    position: absolute;
+    opacity: 0;
+    pointer-events: none;
+  }
 }
 .tl-head[data-compact] .tl-track-button > svg {
-  width: var(--icon-sm);
+  width: min(100%, var(--icon-sm));
   height: var(--icon-sm);
 }
 .tl-head[data-compact] .vo-input {
