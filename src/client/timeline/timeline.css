@@ -92,16 +92,6 @@
   border-bottom: var(--stroke-hair) solid var(--line-subtle);
   background: var(--surface-panel);
 }
-.tl-zoom-step {
-  position: relative;
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: var(--size-track-button);
-  height: var(--size-track-button);
-  border-radius: var(--radius-control);
-  color: var(--text-tertiary);
-}
 .tl-zoom {
   position: relative;
   flex: none;
@@ -1543,13 +1533,6 @@ input.tl-track-gain {
   position: absolute;
   left: 0;
   right: 0;
-}
-.tl-density-control {
-  flex: 1;
-  height: var(--size-track-button);
-  padding: 0 var(--space-1);
-  color: var(--text-secondary);
-  border-radius: var(--radius-control);
 }
 .tl-drop-above {
   position: absolute;

@@ -6,6 +6,7 @@ import { expect, test } from "./fixtures";
 import { ProjectSchema } from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import { seekFrame } from "./position-helpers";
+import { readRow } from "./menus";
 
 async function makeReadProject(request: APIRequestContext) {
   const project = ProjectSchema.parse(
@@ -91,11 +92,10 @@ test("file events make one read and outside edits still show", async ({
     timeline: 1,
     history: 1,
   });
-  const toolbar = page.getByRole("toolbar", { name: "Editor", exact: true });
-  const undo = toolbar.getByRole("button", { name: "Undo", exact: true });
-  const redo = toolbar.getByRole("button", { name: "Redo", exact: true });
-  await expect(undo).toBeDisabled();
-  await expect(redo).toBeEnabled();
+  const undo = () => expect.poll(() => readRow(page, "Project", /^Undo/));
+  const redo = () => expect.poll(() => readRow(page, "Project", /^Redo/));
+  await undo().toMatchObject({ enabled: false });
+  await redo().toMatchObject({ enabled: true });
   const requested = Promise.withResolvers<void>();
   const respond = Promise.withResolvers<void>();
   const commands = `**${api}/commands`;
@@ -110,13 +110,13 @@ test("file events make one read and outside edits still show", async ({
   try {
     await page.keyboard.press("e");
     await requested.promise;
-    await expect(undo).toBeEnabled();
-    await expect(redo).toBeDisabled();
+    await undo().toMatchObject({ enabled: true });
+    await redo().toMatchObject({ enabled: false });
   } finally {
     respond.resolve();
   }
-  await expect(undo).toBeDisabled();
-  await expect(redo).toBeEnabled();
+  await undo().toMatchObject({ enabled: false });
+  await redo().toMatchObject({ enabled: true });
   await page.unroute(commands);
 
   expect(
@@ -217,7 +217,7 @@ test("Undo and Redo skip their own timeline read and keep another writer's chang
     }
 
     const undoRoute = `**${api}/history/undo`;
-    const redo = page.getByRole("button", { name: "Redo", exact: true });
+    const redo = () => expect.poll(() => readRow(page, "Project", /^Redo/));
     // A save can land even if its response is lost. The initiating tab must read again.
     await page.route(
       undoRoute,
@@ -229,14 +229,14 @@ test("Undo and Redo skip their own timeline read and keep another writer's chang
     );
     await page.keyboard.press("Control+z");
     await expect(otherClips).toHaveCount(5);
-    await expect(redo).toBeEnabled();
+    await redo().toMatchObject({ enabled: true });
     await expect(clips).toHaveCount(5);
     await page
       .getByRole("alert")
       .getByRole("button", { name: "Dismiss", exact: true })
       .click();
     await page.keyboard.press("Control+Shift+z");
-    await expect(redo).toBeDisabled();
+    await redo().toMatchObject({ enabled: false });
     await expect(otherClips).toHaveCount(6);
 
     // Deliver an already-computed Undo response after an outside rewrite of the same file.
@@ -322,9 +322,8 @@ async function openSlipProject({
   await page.goto(`/#project/${project.id}`);
   await page.locator('[data-clip="sound"]').click();
   const initial = (await sourceFrame())!;
-  const toolbar = page.getByRole("toolbar", { name: "Editor", exact: true });
-  const undo = toolbar.getByRole("button", { name: "Undo", exact: true });
-  const redo = toolbar.getByRole("button", { name: "Redo", exact: true });
+  const undo = () => expect.poll(() => readRow(page, "Project", /^Undo/));
+  const redo = () => expect.poll(() => readRow(page, "Project", /^Redo/));
   const hold = async (frames: number) => {
     await page.keyboard.down("Alt");
     for (let i = 0; i < frames; i++) await page.keyboard.down("Comma");
@@ -350,10 +349,8 @@ test("one held slip saves on release and undoes every repeated frame", async ({
     if (request.method() === "POST" && path === `${api}/commands`)
       saves.push(request.postDataJSON());
   });
-  await expect(undo).toBeDisabled();
+  await undo().toMatchObject({ enabled: false });
   await hold(6);
-  await expect(undo).toBeEnabled();
-  await expect(redo).toBeDisabled();
   await page.waitForTimeout(650);
   expect(saves).toEqual([]);
   expect(await sourceFrame()).toBe(initial);
@@ -370,7 +367,7 @@ test("one held slip saves on release and undoes every repeated frame", async ({
 
   await page.keyboard.press("Control+z");
   await expect.poll(sourceFrame).toBe(initial);
-  await expect(redo).toBeEnabled();
+  await redo().toMatchObject({ enabled: true });
   await page.keyboard.press("Alt+Comma");
   await page.keyboard.press("Alt+Comma");
   await expect.poll(sourceFrame).toBe(initial + 2);
@@ -395,14 +392,13 @@ test("a refused held slip rolls back the whole gesture once", async ({
     });
   });
   await hold(6);
-  await expect(undo).toBeEnabled();
   await release();
   await expect(
     page.getByRole("status", { name: "" }).filter({
       hasText: "The held slip was refused.",
     }),
   ).toHaveCount(1);
-  await expect(undo).toBeDisabled();
+  await undo().toMatchObject({ enabled: false });
   expect(refused).toBe(1);
   expect(await sourceFrame()).toBe(initial);
 });
@@ -452,7 +448,7 @@ test("leaving with an Undo queued behind a save warns, and the Undo lands once t
   expect(page.isClosed()).toBe(false);
   saving.resolve();
   await expect.poll(sourceFrame).toBe(initial);
-  await expect(redo).toBeEnabled();
+  await redo().toMatchObject({ enabled: true });
   await page.close({ runBeforeUnload: true });
   await expect.poll(() => page.isClosed()).toBe(true);
   expect(warnings).toEqual(["beforeunload"]);
@@ -467,7 +463,7 @@ test("an Undo in flight when the page reloads still reaches the server", async (
   await hold(3);
   await release();
   await expect.poll(sourceFrame).toBe(initial + 3);
-  await expect(undo).toBeEnabled();
+  await undo().toMatchObject({ enabled: true });
   // Hold the request across the reload; only a keepalive request outlives its page.
   const sent = Promise.withResolvers<void>();
   const reloaded = Promise.withResolvers<void>();

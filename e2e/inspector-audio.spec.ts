@@ -8,6 +8,7 @@ import { z } from "zod";
 import { ProjectSchema } from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import { expect, test } from "./fixtures";
+import { historyStep } from "./menus";
 
 const exec = promisify(execFile);
 
@@ -94,8 +95,6 @@ test("linked inspector audio edits, fades, undo, MCP acceptance and preview/expo
     await field.fill(value);
     await field.press(finish);
   };
-  const undo = page.getByRole("button", { name: "Undo", exact: true });
-  const redo = page.getByRole("button", { name: "Redo", exact: true });
   const curve = page.locator('[data-clip-mix="sound"] .tl-gain');
   const originalCurve = await curve.getAttribute("d");
   // Every field and every whole gesture has a single history entry.
@@ -108,9 +107,9 @@ test("linked inspector audio edits, fades, undo, MCP acceptance and preview/expo
     await set(label, text);
     await expect.poll(async () => (await sound())[property]).toBe(value);
     const after = (await read()).timeline;
-    await undo.click();
+    await historyStep(page, "Undo");
     await expect.poll(async () => (await read()).timeline).toEqual(before);
-    await redo.click();
+    await historyStep(page, "Redo");
     await expect.poll(async () => (await read()).timeline).toEqual(after);
   }
   expect(await curve.getAttribute("d")).not.toBe(originalCurve);
@@ -138,7 +137,7 @@ test("linked inspector audio edits, fades, undo, MCP acceptance and preview/expo
   await expect(inspector.getByLabel("Fade in", { exact: true })).toHaveValue(
     "00:00:12:00",
   );
-  await undo.click();
+  await historyStep(page, "Undo");
   await expect(inspector.locator(".inspector-field-hint")).toHaveCount(0);
   const beforeKeys = (await read()).timeline;
   await gain.focus();
@@ -149,14 +148,14 @@ test("linked inspector audio edits, fades, undo, MCP acceptance and preview/expo
   await expect
     .poll(async () => (await sound()).volume)
     .toBeCloseTo(10 ** (-5.1 / 20), 10);
-  await undo.click();
+  await historyStep(page, "Undo");
   await expect.poll(async () => (await read()).timeline).toEqual(beforeKeys);
   // The server can finish undo before the client has read its answer. Wait for the shown value before typing.
   await expect(gain).toHaveValue("-6.0 dB");
   await set("Gain", "-inf");
   await expect(gain).toHaveValue("-∞ dB");
   await expect.poll(async () => (await sound()).volume).toBe(0);
-  await undo.click();
+  await historyStep(page, "Undo");
   await expect(gain).toHaveValue("-6.0 dB");
   await set("Gain", "+13");
   await expect(page.locator(".toast")).toContainText(
@@ -173,7 +172,7 @@ test("linked inspector audio edits, fades, undo, MCP acceptance and preview/expo
   await expect.poll(async () => (await sound()).volume).toBe(10 ** (-9 / 20));
   await expect(inspector.locator("summary")).toHaveText(["Audio", "Timing"]);
   await page.locator('[data-clip="picture"]').click();
-  await undo.click();
+  await historyStep(page, "Undo");
   await expect(gain).toHaveValue("-6.0 dB");
   const label = inspector.locator("label").filter({ hasText: /^Gain$/ });
   const box = (await label.boundingBox())!;
@@ -187,7 +186,7 @@ test("linked inspector audio edits, fades, undo, MCP acceptance and preview/expo
   await page.mouse.up();
   await page.keyboard.up("Alt");
   await expect(gain).toHaveValue("-5.0 dB");
-  await undo.click();
+  await historyStep(page, "Undo");
   await expect.poll(async () => (await read()).timeline).toEqual(beforeScrub);
   // Esc during a scrub cancels it: release commits nothing, and the key goes no further.
   // Undo can reflow the inspector, so find the label where it is now.
@@ -449,9 +448,9 @@ test("linked Changes has one row per history entry and keeps review and session 
         (await read()).clipEdits?.filter((edit) => edit.clipId !== null).length,
     )
     .toBe(2);
-  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await historyStep(page, "Undo");
   await expect(history).toHaveCount(0);
-  await page.getByRole("button", { name: "Redo", exact: true }).click();
+  await historyStep(page, "Redo");
   await expect(rows).toHaveCount(1);
   const view = await read();
   const response = await request.post(`${path}/commands`, {

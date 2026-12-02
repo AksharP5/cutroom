@@ -1,18 +1,13 @@
 import { VersionsBadge } from "./VersionsBadge";
 import { syncOffsets } from "../../shared/timeline/sync";
 import { useTrackResize } from "./heights";
-import {
-  MIN_TRACK_HEIGHT,
-  MAX_TRACK_HEIGHT,
-  trackDensities,
-} from "../../shared/timeline/view";
+import { MIN_TRACK_HEIGHT, MAX_TRACK_HEIGHT } from "../../shared/timeline/view";
 import type { TimelineViewSettings } from "../../shared/timeline/view";
 import { useWorkspace } from "../workspace";
 import { offlineMediaPath } from "../edit/offlineMedia";
 import { clipVideoPath, usePreparation } from "../edit/preparation";
 import { previewImageSources, useVariables } from "../edit/variables";
 import { isAudioKind } from "../../shared/timeline/schema";
-import { SelectMenu } from "../components/SelectMenu";
 import { voiceoverTrack } from "../../shared/voiceover";
 import { ClipMix, mixBody } from "./mix";
 import { ClipSpeed, useSpeedShown } from "./ClipSpeed";
@@ -38,7 +33,7 @@ import type {
   ReactNode,
   RefObject,
 } from "react";
-import { flushSync } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import {
   ArrowsLeftRight,
   CursorClick,
@@ -46,8 +41,6 @@ import {
   EyeSlash,
   LockSimple,
   LockSimpleOpen,
-  Minus,
-  Plus,
 } from "@phosphor-icons/react";
 import type {
   Clip,
@@ -146,8 +139,8 @@ export interface TimelineProps {
   timeline: TimelineData;
   /** The open mixer, which takes the meter column's place and width from the lanes. */
   mixer?: ReactNode;
-  /** Opens the mixer from the meter column. */
-  onMixer?(): void;
+  /** The bar's place for the zoom slider. */
+  zoomSlot?: HTMLElement | null;
   viewSettings: TimelineViewSettings;
   onViewSettings(settings: TimelineViewSettings): void;
   /** The index of the track of each kind that media placed without a drag goes to. */
@@ -1015,6 +1008,7 @@ const TrackHeads = memo(function TrackHeads({
  */
 export function Timeline({
   timeline,
+  zoomSlot,
   viewSettings,
   onViewSettings,
   destinations,
@@ -1048,7 +1042,6 @@ export function Timeline({
   onOpenMarker,
   onOpenClip,
   mixer,
-  onMixer,
 }: TimelineProps) {
   const [takeTrack, setTakeTrack] = useState<Track | null>(null);
   const mixerOpen = mixer !== undefined;
@@ -1103,6 +1096,13 @@ export function Timeline({
   const header = useRef<HTMLDivElement>(null);
   const grid = useRef<HTMLDivElement>(null);
   const slider = useRef<HTMLDivElement>(null);
+  // The slider shows in the bar. It is rendered into one host that moves there, so it keeps its
+  // thumb when the bar moves into fullscreen and back.
+  const zoomHost = useMemo(() => document.createElement("div"), []);
+  useLayoutEffect(() => {
+    zoomSlot?.append(zoomHost);
+    return () => zoomHost.remove();
+  }, [zoomSlot, zoomHost]);
   const zoomThumb = useRef<HTMLElement>(null);
   const playhead = useRef<HTMLElement>(null);
   const playheadHead = useRef<HTMLElement>(null);
@@ -1735,71 +1735,34 @@ export function Timeline({
       <div className="tl-scroll" ref={scroller}>
         <div className="tl-grid" ref={grid} style={{ "--frames": frames }}>
           <div className="tl-corner" ref={header}>
-            <button
-              className="tl-zoom-step"
-              aria-label="Zoom out"
-              title={hint("viewZoomSubZoomOut")}
-              onClick={() => stepZoom(1 / ZOOM_STEP)}
-            >
-              <Minus size={12} />
-            </button>
-            <div
-              className="tl-zoom"
-              ref={slider}
-              role="slider"
-              tabIndex={0}
-              aria-label="Zoom"
-              aria-valuemin={0}
-              aria-valuemax={100}
-              title={`Timeline zoom. Drag to zoom. Double-click to fit (${keymap.viewZoomSubZoomToFit.keys.join(", ")}).`}
-              onPointerDown={(event) => {
-                if (event.button !== 0) return;
-                event.currentTarget.setPointerCapture(event.pointerId);
-                // A press beside the thumb travels there; a drag follows the pointer directly.
-                if (event.target === event.currentTarget)
-                  zoomTo(sliderPosition(event), true);
-              }}
-              onPointerMove={(event) => {
-                if (event.currentTarget.hasPointerCapture(event.pointerId))
-                  zoomTo(sliderPosition(event), false);
-              }}
-              onDoubleClick={() => viewport.current?.fit(clock.frame())}
-              onKeyDown={zoomKey}
-            >
-              <i ref={zoomThumb} className="tl-zoom-thumb" />
-            </div>
-            <button
-              className="tl-zoom-step"
-              aria-label="Zoom in"
-              title={hint("viewZoomSubZoomIn")}
-              onClick={() => stepZoom(ZOOM_STEP)}
-            >
-              <Plus size={12} />
-            </button>
-            <SelectMenu
-              className="tl-density-control"
-              label="Track density"
-              title="Track density. Set all track heights."
-              value={
-                Object.keys(viewSettings.heights).length
-                  ? "custom"
-                  : viewSettings.density
-              }
-              options={[
-                ...(Object.keys(viewSettings.heights).length
-                  ? [{ value: "custom", label: "Custom" }]
-                  : []),
-                ...trackDensities.map((value) => ({
-                  value,
-                  label: value[0]!.toUpperCase() + value.slice(1),
-                })),
-              ]}
-              onChange={(value) => {
-                const density = trackDensities.find((item) => item === value);
-                if (density)
-                  onViewSettings({ ...viewSettings, density, heights: {} });
-              }}
-            />
+            {createPortal(
+              <div
+                className="tl-zoom"
+                ref={slider}
+                role="slider"
+                tabIndex={0}
+                aria-label="Zoom"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                title={`Timeline zoom. Drag to zoom. Double-click to fit (${keymap.viewZoomSubZoomToFit.keys.join(", ")}).`}
+                onPointerDown={(event) => {
+                  if (event.button !== 0) return;
+                  event.currentTarget.setPointerCapture(event.pointerId);
+                  // A press beside the thumb travels there; a drag follows the pointer directly.
+                  if (event.target === event.currentTarget)
+                    zoomTo(sliderPosition(event), true);
+                }}
+                onPointerMove={(event) => {
+                  if (event.currentTarget.hasPointerCapture(event.pointerId))
+                    zoomTo(sliderPosition(event), false);
+                }}
+                onDoubleClick={() => viewport.current?.fit(clock.frame())}
+                onKeyDown={zoomKey}
+              >
+                <i ref={zoomThumb} className="tl-zoom-thumb" />
+              </div>,
+              zoomHost,
+            )}
           </div>
           <div
             className="tl-ruler"
@@ -2325,7 +2288,7 @@ export function Timeline({
           </div>
         </div>
       </div>
-      {mixer ?? <AudioMeters onMixer={onMixer} />}
+      {mixer ?? <AudioMeters />}
     </div>
   );
 }

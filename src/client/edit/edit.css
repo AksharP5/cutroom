@@ -879,22 +879,9 @@ input.edit-now {
   flex: none;
   color: var(--text-tertiary);
 }
-/*
-  A panel key gives a whole panel the keyboard. Paint its focus mark over its scroller: a top
-  edge, never a frame, which would read as the panel being selected.
-*/
+/* A panel key gives a whole panel the keyboard. Its ring shows that (shell.css), not an outline. */
 :is(.edit-viewer, .edit-timeline, .clip-inspector):focus-visible {
-  position: relative;
   outline: none;
-}
-:is(.edit-viewer, .edit-timeline, .clip-inspector):focus-visible::after {
-  content: "";
-  position: absolute;
-  z-index: calc(var(--z-track-heads) + 1);
-  inset: 0 0 auto;
-  height: var(--focus-ring-width);
-  background: var(--focus-ring-color);
-  pointer-events: none;
 }
 
 .edit-note-popover {

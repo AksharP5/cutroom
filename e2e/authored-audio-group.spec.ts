@@ -8,6 +8,7 @@ import { ProjectSchema } from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import { expect, test } from "./fixtures";
 import { seekFrame } from "./position-helpers";
+import { historyStep } from "./menus";
 
 test("Inspector changes an authored group's live and exported gain, and Undo restores it", async ({
   page,
@@ -98,7 +99,7 @@ test("Inspector changes an authored group's live and exported gain, and Undo res
     JSON.stringify({ preview: { before, after }, exported }, null, 2),
   );
   await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await historyStep(page, "Undo");
   await expect.poll(() => readFile(path, "utf8")).toBe(source);
 });
 
@@ -198,7 +199,7 @@ test("selected clips can make a named group, return to track mixing, and export 
     JSON.stringify(amplitudes),
   );
   await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await historyStep(page, "Undo");
   await expect(group).toHaveText("Dialogue");
 
   const intercepted = Promise.withResolvers<void>();
@@ -357,16 +358,15 @@ test("one group control routes linked partners without changing a later pickup i
   );
 
   await page.keyboard.press("Escape");
-  const undo = page.getByRole("button", { name: "Undo", exact: true });
-  await undo.click();
+  await historyStep(page, "Undo");
   await expect
     .poll(() => readFile(join(project.path, "index.html"), "utf8"))
     .toBe(parent);
-  await undo.click();
+  await historyStep(page, "Undo");
   await expect
     .poll(async () => (await read()).authoredAudioGroups?.[0]?.volume)
     .toBe(1);
-  await undo.click();
+  await historyStep(page, "Undo");
   await expect
     .poll(() => readFile(join(project.path, "scene.html"), "utf8"))
     .toBe(lead);

@@ -9,6 +9,7 @@ import { ProjectSchema } from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import { seekFrame } from "./position-helpers";
 import { expect, test } from "./fixtures";
+import { historyStep } from "./menus";
 
 const result = <T>(schema: z.ZodType<T>, value: unknown) => {
   expect(
@@ -205,7 +206,7 @@ test("an agent's four takes on one clip: hover plays each, a click switches, kee
     await expect(playing).toHaveAttribute("aria-pressed", "false");
     await page.keyboard.press("Escape");
     await expect(menu).toBeHidden();
-    await page.getByRole("button", { name: "Undo", exact: true }).click();
+    await historyStep(page, "Undo");
     await expect
       .poll(async () => (await read()).clips.find((c) => c.id === clipId)?.src)
       .toBe("compositions/line-fan.html");
@@ -234,7 +235,7 @@ test("an agent's four takes on one clip: hover plays each, a click switches, kee
         return { src: kept?.src, versions: kept?.versions ?? null };
       })
       .toEqual({ src: "compositions/line-wall.html", versions: null });
-    await page.getByRole("button", { name: "Undo", exact: true }).click();
+    await historyStep(page, "Undo");
     await expect(badge).toHaveText("4");
     await expect
       .poll(

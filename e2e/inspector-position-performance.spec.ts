@@ -9,6 +9,7 @@ import {
   timelinePick,
   waitForTimelineBodies,
 } from "./timeline-picks";
+import { historyStep } from "./menus";
 
 interface MeasuredWindow extends Window {
   positionPerf: {
@@ -496,7 +497,7 @@ test(
           response.request().method() === "POST" &&
           response.url().endsWith(`/projects/${project.id}/history/undo`),
       );
-      await page.getByRole("button", { name: "Undo", exact: true }).click();
+      await historyStep(page, "Undo");
       await expect(positionField(page)).toHaveValue("0 px");
       expect((await undone).ok()).toBe(true);
       const samples = await delays.jsonValue();

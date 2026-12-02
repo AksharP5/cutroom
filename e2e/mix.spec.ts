@@ -14,6 +14,7 @@ import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import { volumePoints } from "../src/shared/timeline/mix";
 import { z } from "zod";
 import { expect, test } from "./fixtures";
+import { historyStep } from "./menus";
 import { shownFrames } from "./timeline-picks";
 
 const exec = promisify(execFile);
@@ -829,7 +830,7 @@ test("clearing audio automation leaves the speed ramp on both linked clips, and 
   await expect.poll(() => lanes("sound")).toEqual([rate]);
   expect(await lanes("picture")).toEqual([rate]);
   await page.screenshot({ path: info.outputPath("after-clear.png") });
-  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await historyStep(page, "Undo");
   await expect(clear).toBeVisible();
   await expect.poll(() => lanes("sound")).toEqual([rate, volume]);
   expect(await readFile(file, "utf8")).toBe(authored);

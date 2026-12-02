@@ -5,6 +5,7 @@ import { test, expect } from "./fixtures";
 import { ProjectSchema, SourceSchema } from "../src/shared/project";
 import { ReviewItemSchema } from "../src/shared/review";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
+import { historyStep } from "./menus";
 
 test("queue names stay whole and agent replies expand while MCP works a note", async ({
   page,
@@ -260,16 +261,16 @@ test("marker names and token colours edit in place and remain readable through M
     await page.keyboard.press("Escape");
     await expect(editor).toHaveCount(0);
     await expect(drop).toBeVisible();
-    await page.getByRole("button", { name: "Undo", exact: true }).click();
+    await historyStep(page, "Undo");
     await expect(marker).toBeVisible();
-    await page.getByRole("button", { name: "Redo", exact: true }).click();
+    await historyStep(page, "Redo");
     await drop.dblclick();
     await editor
       .getByRole("button", { name: "Delete marker", exact: true })
       .click();
     await expect(drop).toHaveCount(0);
     await expect.poll(async () => (await read()).timeline.markers).toEqual([]);
-    await page.getByRole("button", { name: "Undo", exact: true }).click();
+    await historyStep(page, "Undo");
     await expect(drop).toBeVisible();
 
     // An agent's edit made while the editor is open survives a rename from the UI.
@@ -358,7 +359,8 @@ test("background requests do not delay note thumbnails or the captures queued be
   await page.getByRole("button", { name: "Review", exact: true }).click();
   const captures: Promise<number>[] = [];
   for (let index = 0; index < 3; index++) {
-    await page.getByRole("button", { name: /^Comment/ }).click();
+    // Review covers the composer and its Comment button, so the key arms it.
+    await page.keyboard.press("c");
     await page
       .getByLabel("Pin a comment on the composition")
       .click({ position: { x: 60 + index * 40, y: 60 } });

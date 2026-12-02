@@ -5,6 +5,7 @@ import { execFile } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import { menuRow } from "./menus";
 
 test("ruler labels keep a gap at each zoom step from Fit to the closest", async ({
   page,
@@ -79,7 +80,7 @@ test("Fit returns a scrolled timeline to frame zero with whole ruler labels", as
   );
   await page.goto(`/#project/${project.id}`);
   const timeline = page.getByRole("region", { name: "Timeline" });
-  const slider = timeline.getByRole("slider", { name: "Zoom" });
+  const slider = page.getByRole("slider", { name: "Zoom", exact: true });
   await expect(slider).toBeVisible();
   await page.getByRole("region", { name: "Viewer" }).click();
   for (let step = 0; step < 5; step++) await page.keyboard.press("Control+=");
@@ -260,7 +261,7 @@ test("the new editor's timeline scrubs, selects clips, and zooms at the cursor",
   expect(Math.abs((await tick("0:08")).x - before.x)).toBeLessThan(2);
 
   // On the zoom slider, End and Home zoom and never reach the transport.
-  const slider = timeline.getByRole("slider", { name: "Zoom" });
+  const slider = page.getByRole("slider", { name: "Zoom", exact: true });
   await slider.focus();
   await page.keyboard.press("End");
   await expect(slider).toHaveAttribute("aria-valuenow", "100");
@@ -274,7 +275,7 @@ test("the new editor's timeline scrubs, selects clips, and zooms at the cursor",
   await expect
     .poll(async () => (await tracks()).map((track) => track.autoSelect))
     .toEqual([false, false, true, true]);
-  await page.getByRole("button", { name: "Mute", exact: true }).click();
+  await (await menuRow(page, "More", "Mute")).click();
   expect(await scroller.evaluate((element) => element.scrollLeft)).toBe(0);
 
   await slider.focus();

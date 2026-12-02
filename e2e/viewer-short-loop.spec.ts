@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { ProjectSchema } from "../src/shared/project";
 import { expect, test } from "./fixtures";
 import { waitForPreview } from "./preview-ready";
+import { menuRow } from "./menus";
 
 test("a CSS save waits for Stop or a longer range during a one-frame loop", async ({
   page,
@@ -33,6 +34,7 @@ test("a CSS save waits for Stop or a longer range during a one-frame loop", asyn
   const live = page.locator("iframe[data-live]");
   const picture = live.contentFrame().locator("main");
   const play = page.getByRole("button", { name: "Play", exact: true });
+  // Loop is turned on from the bar's menu, and shows in the bar while it is on.
   const loop = page.getByRole("button", { name: "Loop", exact: true });
   const timecode = page.getByRole("button", { name: /^Current time/ });
   await page.keyboard.press("i");
@@ -46,7 +48,7 @@ test("a CSS save waits for Stop or a longer range during a one-frame loop", asyn
     "style",
     /--f: 1\b/,
   );
-  await loop.click();
+  await (await menuRow(page, "More", "Loop")).click();
   await play.click();
 
   const waiting = page.getByRole("status").filter({

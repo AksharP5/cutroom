@@ -15,6 +15,7 @@ import {
   seekFrame,
   waitFrames,
 } from "./position-helpers";
+import { historyStep, menuRow, readRow } from "./menus";
 
 /**
  * A 640 x 360 frame: Badge is drawn over Title over Shot, Words is text in a box that is mostly
@@ -263,7 +264,7 @@ test("dragging on the picture moves Position live, commits one undo step, and Es
   expect(JSON.parse(commands[0]!).commands).toEqual([
     { type: "setClip", clipId: "words", x: 40, y: 30 },
   ]);
-  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await historyStep(page, "Undo");
   await expect(x).toHaveValue("0 px");
   await expect(y).toHaveValue("0 px");
   await expect.poll(async () => (await drawn("words")).left).toBe(340);
@@ -433,12 +434,12 @@ test("a quick drag released before the pick moves the pressed clip once", async 
     .toMatchObject({ left: 280, top: 150 });
   expect(commands).toHaveLength(1);
 
-  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await historyStep(page, "Undo");
   await expect.poll(saved).toEqual(original);
   await expect
     .poll(() => drawn("badge"))
     .toMatchObject({ left: 200, top: 110 });
-  await page.getByRole("button", { name: "Redo", exact: true }).click();
+  await historyStep(page, "Redo");
   await expect.poll(saved).toEqual(moved);
   await expect
     .poll(() => drawn("badge"))
@@ -482,7 +483,7 @@ test("a drag pressed before the editor hears Undo was saved still moves the clip
     await replied.promise;
     await route.fulfill({ response });
   });
-  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await historyStep(page, "Undo");
   await expect
     .poll(saved)
     .toEqual({ ...original, revision: expect.any(String) });
@@ -763,7 +764,7 @@ test("a double-click on a text clip puts its words in the Text field", async ({
   expect(commands.map((sent) => JSON.parse(sent).commands)).toEqual([
     [{ type: "setClip", clipId: "words", text: "Big words" }],
   ]);
-  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await historyStep(page, "Undo");
   await expect.poll(words).toBe("Small words");
 
   // A shape has no words: the double-click only selects it.
@@ -820,7 +821,7 @@ test("a drag leaves the clip on whole pixels and keeps a typed fraction on the a
   await expect.poll(async () => (await drawn("title")).left).toBe(220);
 
   // One undo takes the whole drag back.
-  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await historyStep(page, "Undo");
   await expect(x).toHaveValue("0 px");
   await expect(y).toHaveValue("10.5 px");
 });
@@ -855,7 +856,7 @@ for (const viewport of [
     await expect.poll(() => right(picture)).toBeLessThanOrEqual(edge);
     expect((await picture.boundingBox())!.width).toBeGreaterThan(300);
     // The inspector opens between the header and the bar, so it covers none of their controls.
-    for (const name of ["Mute", "Loop", "Fullscreen"])
+    for (const name of ["Snapping", "More", "Fullscreen"])
       expect(
         await page
           .getByRole("button", { name, exact: true })
@@ -928,8 +929,8 @@ test("arrow keys nudge the selected clip while the picture has focus", async ({
   await expect(y).toHaveValue("10 px");
   await expect.poll(() => commands.length).toBe(2);
   await expect(time).toHaveText("00:00:00:00");
-  await page.getByRole("button", { name: "Undo", exact: true }).click();
-  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await historyStep(page, "Undo");
+  await historyStep(page, "Undo");
   await expect(x).toHaveValue("0 px");
   await expect(y).toHaveValue("0 px");
   // The fields show Undo at once. Wait for the restored picture, retrying if Undo
@@ -1098,7 +1099,7 @@ for (const release of ["before", "after"] as const)
       await route.continue();
     });
     try {
-      await page.getByRole("button", { name: "Undo", exact: true }).click();
+      await historyStep(page, "Undo");
       await expect(
         page.locator('.edit-stage[data-handoff="loading"]'),
       ).toBeVisible();
@@ -1178,7 +1179,7 @@ test("the inspector edits a title's words in one undo step and refuses text with
     inspector.locator(".inspector-changes li").first(),
   ).toContainText("Set text to “Ship & tell today”");
 
-  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await historyStep(page, "Undo");
   await expect(text).toHaveValue("Launch day");
   await expect.poll(words).toBe("Launch day");
   await expect(timelineText).toHaveText("Launch day");
@@ -1593,8 +1594,8 @@ test("safe zones and the grid show over the picture, stay as left, and never rea
 }) => {
   const { project } = await open(page, request);
   const picture = (await page.locator(".edit-picture").boundingBox())!;
-  const safe = page.getByRole("button", { name: "Safe zones", exact: true });
-  const grid = page.getByRole("button", { name: "Grid", exact: true });
+  const shown = (name: "Safe zones" | "Grid") =>
+    expect.poll(async () => (await readRow(page, "Viewer", name)).checked);
   const zone = (name: string) =>
     page.locator(`.edit-guides [data-zone="${name}"]`);
   const thirds = page.locator(".edit-guides [data-grid]");
@@ -1613,7 +1614,7 @@ test("safe zones and the grid show over the picture, stay as left, and never rea
       expect(Math.abs(value - expected[index]!)).toBeLessThan(0.5),
     );
 
-  await expect(safe).toHaveAttribute("aria-pressed", "false");
+  await shown("Safe zones").toBe(false);
   await expect(page.locator(".edit-guides")).toHaveCount(0);
   const saved = async (name: string) => {
     await page.keyboard.press("Control+Alt+g");
@@ -1626,8 +1627,8 @@ test("safe zones and the grid show over the picture, stay as left, and never rea
   };
   const plain = await saved("");
 
-  await safe.click();
-  await expect(safe).toHaveAttribute("aria-pressed", "true");
+  await (await menuRow(page, "Viewer", "Safe zones")).click();
+  await shown("Safe zones").toBe(true);
   // The hyperframes-studio skill's boxes: action-safe 5% in, title-safe 10% in.
   close(await share("action"), [5, 5, 95, 95]);
   close(await share("title"), [10, 10, 90, 90]);
@@ -1635,7 +1636,7 @@ test("safe zones and the grid show over the picture, stay as left, and never rea
   await expect(zone("caption")).toHaveCount(0);
   await expect(thirds).toHaveCount(0);
   await page.keyboard.press("Shift+G");
-  await expect(grid).toHaveAttribute("aria-pressed", "true");
+  await shown("Grid").toBe(true);
   await expect(thirds).toHaveCount(4);
   const first = (await thirds.first().boundingBox())!;
   expect((first.x - picture.x) / picture.width).toBeCloseTo(1 / 3, 2);
@@ -1657,7 +1658,7 @@ test("safe zones and the grid show over the picture, stay as left, and never rea
   await page.keyboard.press("Alt+Shift+S");
   await page.keyboard.press("Shift+G");
   await expect(page.locator(".edit-guides")).toHaveCount(0);
-  await expect(safe).toHaveAttribute("aria-pressed", "false");
+  await shown("Safe zones").toBe(false);
 });
 
 test("a vertical frame shows where captions sit, from the same numbers the captions use", async ({

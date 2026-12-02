@@ -5,6 +5,7 @@ import { ProjectSchema, SourceSchema } from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import { expect, test } from "./fixtures";
 import { startMediaDrag } from "./media-drag";
+import { menuRow } from "./menus";
 
 async function open(page: Page, request: APIRequestContext, extra = "") {
   const project = ProjectSchema.parse(
@@ -618,8 +619,7 @@ test("owner imports, media drops, view preferences and source saves stay silent"
       ),
     )
     .toBe(true);
-  await page.getByRole("combobox", { name: "Track density" }).click();
-  await page.getByRole("option", { name: "Compact", exact: true }).click();
+  await (await menuRow(page, "More", "Compact tracks")).click();
   const source = SourceSchema.parse(
     await (await request.get(`${base}/source`)).json(),
   );
@@ -707,8 +707,7 @@ test("title text uses its first line at normal and compact heights and refreshes
   const text = page.locator('[data-clip-label="shot"] .tl-text');
   await expect(text).toHaveText("Every edit has a consequence");
   await page.screenshot({ path: info.outputPath("titles-normal.png") });
-  await page.getByRole("combobox", { name: "Track density" }).click();
-  await page.getByRole("option", { name: "Compact", exact: true }).click();
+  await (await menuRow(page, "More", "Compact tracks")).click();
   const height = page.getByRole("separator", { name: "Height V1" });
   await expect(height).toHaveAttribute("aria-valuenow", "32");
   await height.focus();

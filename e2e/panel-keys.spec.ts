@@ -2,11 +2,18 @@ import { execFile } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import type { APIRequestContext, Page } from "@playwright/test";
+import type { APIRequestContext, Locator, Page } from "@playwright/test";
 import { ProjectSchema } from "../src/shared/project";
 import { expect, test } from "./fixtures";
 
 const exec = promisify(execFile);
+
+/** A panel's ring, drawn by its `::after`: a shadow on the side panels, a border on the timeline. */
+const ring = (panel: Locator, property: "boxShadow" | "borderColor") =>
+  panel.evaluate(
+    (element, property) => getComputedStyle(element, "::after")[property],
+    property,
+  );
 
 /** Two clips of `talk.mp4` on V1, with `music.wav` and `talk.mp4` in Media. */
 async function open(page: Page, request: APIRequestContext) {
@@ -78,11 +85,16 @@ test("one key moves the keyboard from the timeline to Media and back, where it t
   page,
   request,
 }) => {
-  const { timeline, file, clock, clickTimeline } = await open(page, request);
+  const { timeline, media, file, clock, clickTimeline } = await open(
+    page,
+    request,
+  );
   await clickTimeline();
+  const timelineAtRest = await ring(timeline, "borderColor");
 
   await page.keyboard.press("Control+2");
   await expect(file("music.wav")).toBeFocused();
+  const mediaWithKeys = await ring(media, "boxShadow");
   // Reached by key, the list takes the arrows: the next file, not the next edit.
   await page.keyboard.press("ArrowDown");
   await expect(file("talk.mp4")).toBeFocused();
@@ -90,29 +102,25 @@ test("one key moves the keyboard from the timeline to Media and back, where it t
 
   await page.keyboard.press("Control+4");
   await expect(timeline).toBeFocused();
-  // A 2 px mark along its top edge, as the other panels have; a frame would read as selected.
-  const paintedFocus = await timeline.evaluate((panel) => {
-    const mark = getComputedStyle(panel, "::after");
-    return {
-      height: mark.height,
-      outline: mark.outlineStyle,
-      bottom:
-        panel.getBoundingClientRect().height -
-        parseFloat(mark.top) -
-        parseFloat(mark.height),
-    };
-  });
-  expect(paintedFocus.height).toBe("2px");
-  expect(paintedFocus.outline).toBe("none");
-  expect(paintedFocus.bottom).toBeGreaterThan(100);
+  // The panel with the keys shows a brighter ring. The timeline's never brightens: a bright
+  // frame around the lanes would read as a selection.
+  expect(await ring(media, "boxShadow")).not.toBe(mediaWithKeys);
+  expect(await ring(timeline, "borderColor")).toBe(timelineAtRest);
+  expect(
+    await timeline.evaluate((panel) => getComputedStyle(panel).outlineStyle),
+  ).toBe("none");
   // The timeline has the keys again: Down is the next edit.
   await page.keyboard.press("ArrowDown");
   await expect(clock).toHaveText("00:00:02:00");
   // Tab walks the timeline's own controls from here, not the status bar's.
   await page.keyboard.press("Tab");
-  await expect(
-    timeline.getByRole("button", { name: "Zoom out" }),
-  ).toBeFocused();
+  expect(
+    await timeline.evaluate(
+      (panel) =>
+        panel !== document.activeElement &&
+        panel.contains(document.activeElement),
+    ),
+  ).toBe(true);
   // The panel itself is never a Tab stop.
   await page.keyboard.press("Shift+Tab");
   await expect(timeline).not.toBeFocused();
@@ -158,19 +166,23 @@ test("the viewer and inspector keys show their panel and take the keyboard there
   await page.keyboard.press("Control+5");
   await expect(viewer).toBeFocused();
   await expect(shown).toHaveText("Timeline");
-  // The line that marks the focused panel shows after mouse use too.
-  expect(
-    await viewer.evaluate(
-      (panel) => getComputedStyle(panel, "::after").position,
-    ),
-  ).toBe("absolute");
+  // The viewer has no panel: the picture's own ring brightens while it has the keys.
+  const pictureRing = () =>
+    viewer
+      .locator(".edit-picture")
+      .evaluate((picture) => getComputedStyle(picture).boxShadow);
+  const pictureWithKeys = await pictureRing();
+  await page.keyboard.press("Control+4");
+  expect(await pictureRing()).not.toBe(pictureWithKeys);
 
   // A closed inspector opens for its key.
+  const inspectorAtRest = await ring(inspector, "boxShadow");
   await page.getByRole("button", { name: "Close inspector" }).click();
   await expect(inspector).toBeHidden();
   await page.keyboard.press("Control+9");
   await expect(inspector).toBeVisible();
   await expect(inspector).toBeFocused();
+  expect(await ring(inspector, "boxShadow")).not.toBe(inspectorAtRest);
 });
 
 test("panel keys leave a text field with its text kept, and a dialog keeps the keyboard", async ({
@@ -179,10 +191,14 @@ test("panel keys leave a text field with its text kept, and a dialog keeps the k
 }) => {
   const { timeline, file } = await open(page, request);
   const composer = page.getByRole("textbox", { name: "Message your agent" });
+  const agent = page.getByRole("region", { name: "Project workspace" });
   await composer.click();
+  const agentWithKeys = await ring(agent, "boxShadow");
   await page.keyboard.type("tighten the intro 2");
   await page.keyboard.press("Control+4");
   await expect(timeline).toBeFocused();
+  // The Agent panel's ring was the bright one while its composer had the keys.
+  expect(await ring(agent, "boxShadow")).not.toBe(agentWithKeys);
   await expect(composer).toHaveValue("tighten the intro 2");
   // The keys go to the timeline now, not into the message.
   await page.keyboard.press("Shift+v");

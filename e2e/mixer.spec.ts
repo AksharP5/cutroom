@@ -8,6 +8,7 @@ import { ProjectSchema } from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import { expect, test } from "./fixtures";
 import { seekFrame } from "./position-helpers";
+import { historyStep, menuRow } from "./menus";
 
 const amplitude = 0.125;
 
@@ -49,7 +50,7 @@ async function openMixer(page: Page, id: string) {
   await expect(page.locator(".edit-stage")).toHaveAttribute(
     "data-preview-ready",
   );
-  await page.getByRole("button", { name: "Mixer", exact: true }).click();
+  await (await menuRow(page, "More", "Mixer")).click();
   return page.getByRole("region", { name: "Mixer" });
 }
 
@@ -128,7 +129,7 @@ test("the mixer shows each track and bus, and a bus fader is heard while it move
   ).toHaveAttribute("data-volume", String(10 ** (-6 / 20)));
   expect(await live.evaluate(() => performance.timeOrigin)).toBe(origin);
   // One undo step puts the bus back, and the cap with it.
-  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await historyStep(page, "Undo");
   await expect
     .poll(() => readFile(join(project.path, "index.html"), "utf8"))
     .toBe(source);
@@ -249,13 +250,13 @@ test("closing the mixer keeps the Main meter while strip samples stop", async ({
   await page.getByRole("button", { name: "Play", exact: true }).click();
   await expect(html).toHaveAttribute("data-mixer-levels", "main");
 
-  const toggle = page.getByRole("button", { name: "Mixer", exact: true });
-  await toggle.click();
+  const toggle = async () => (await menuRow(page, "More", "Mixer")).click();
+  await toggle();
   await expect(html).toHaveAttribute("data-mixer-levels", "strips");
-  await toggle.click();
+  await toggle();
   await expect(html).toHaveAttribute("data-mixer-levels", "main");
 
-  await toggle.click();
+  await toggle();
   const mixer = page.getByRole("region", { name: "Mixer" });
   const solo = mixer.getByRole("button", { name: "Solo A2" });
   await solo.click();

@@ -108,6 +108,7 @@ export function ProjectTimeline({
   notes,
   onOpenNote,
   onCopied,
+  zoomSlot,
 }: {
   voiceover: VoiceoverSession;
   projectId: string;
@@ -115,6 +116,8 @@ export function ProjectTimeline({
   notes: readonly ReviewItem[];
   onOpenNote(id: string): void;
   onCopied(count: number): void;
+  /** The bar's place for the zoom slider. */
+  zoomSlot: HTMLElement | null;
 }) {
   const recording = useStore(voiceover.store, ({ state }) =>
     state.kind === "recording" ? state : null,
@@ -143,14 +146,7 @@ export function ProjectTimeline({
   useEffect(() => {
     if (composition) return openViewSettings(projectId, composition);
   }, [projectId, composition]);
-  // Open or closed per window, as the left column's width is.
-  const [mixerOpen, setMixerOpen] = useState(
-    () => sessionStorage.getItem("cutroom.mixer") === "true",
-  );
-  const showMixer = (open: boolean) => {
-    sessionStorage.setItem("cutroom.mixer", String(open));
-    setMixerOpen(open);
-  };
+  const mixerOpen = useWorkspace((state) => state.mixer);
   const selection = useTimeline((state) => state.selection);
   const snapping = useTimeline((state) => state.snapping);
   const linkedSelection = useTimeline((state) => state.linkedSelection);
@@ -706,7 +702,7 @@ export function ProjectTimeline({
         </Modal>
       )}
       <Timeline
-        onMixer={() => showMixer(true)}
+        zoomSlot={zoomSlot}
         mixer={
           mixerOpen ? (
             <Mixer
@@ -732,7 +728,7 @@ export function ProjectTimeline({
               }
               onToggleTrack={toggleTrack}
               onTrackGain={setTrackGain}
-              onClose={() => showMixer(false)}
+              onClose={() => useWorkspace.setState({ mixer: false })}
             />
           ) : undefined
         }

@@ -11,6 +11,7 @@ import {
   waitFrames,
 } from "./position-helpers";
 import { MotionSnapshotSchema } from "../src/shared/motion";
+import { historyStep } from "./menus";
 
 const exec = promisify(execFile);
 const authored = `<!doctype html><html><head><style>html,body{margin:0;background:#11151b}#card{position:absolute;left:60px;top:100px;width:100px;height:80px;background:#00ff00}#other{position:absolute;left:40px;top:230px;width:80px;height:40px;background:#5577dd}</style><script src="assets/vendor/gsap.min.js"></script></head><body>
@@ -320,11 +321,11 @@ window.__timelines.intro = tl;
   await seekFrame(page, 36);
   await expect.poll(opacity).toBeCloseTo(0.4, 2);
   await page.screenshot({ path: join(evidence, "after.png") });
-  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await historyStep(page, "Undo");
   await expect(fade).toBeEnabled();
   await expect.poll(opacity).toBe(1);
   expect(await readFile(file, "utf8")).toBe(scene);
-  await page.getByRole("button", { name: "Redo", exact: true }).click();
+  await historyStep(page, "Redo");
   await expect(fade).toBeDisabled();
   await expect.poll(opacity).toBeCloseTo(0.4, 2);
   expect(await readFile(file, "utf8")).toBe(after);

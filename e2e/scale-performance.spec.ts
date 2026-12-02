@@ -22,6 +22,7 @@ import { makeScaleProject } from "../scripts/scale-performance-project";
 import { scaleFps } from "../scripts/bench-vs-studio-project";
 import { ProjectSchema } from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
+import { readRow } from "./menus";
 
 const UndoProbeSchema = z.object({
   pressed: z.number().optional(),
@@ -365,14 +366,10 @@ for (const pipeline of [false, true]) {
         offset + scaleFps,
         ...Array<number>(trims - 1).fill(scaleFps),
       ];
-      const toolbar = page.getByRole("toolbar", {
-        name: "Editor",
-        exact: true,
-      });
-      const undo = toolbar.getByRole("button", { name: "Undo", exact: true });
-      const redo = toolbar.getByRole("button", { name: "Redo", exact: true });
-      await expect(undo).toBeEnabled();
-      await expect(redo).toBeDisabled();
+      const undo = () => expect.poll(() => readRow(page, "Project", /^Undo/));
+      const redo = () => expect.poll(() => readRow(page, "Project", /^Redo/));
+      await undo().toMatchObject({ enabled: true });
+      await redo().toMatchObject({ enabled: false });
 
       // After each W, the next one-second step lands in the following shot.
       const finalFrame = shots[shot]!.start + offset + trims * scaleFps;
@@ -507,9 +504,8 @@ for (const pipeline of [false, true]) {
                 `${phase} restored exact composition bytes`,
               ).toBe(true);
             }
-            await expect(undo).toBeEnabled();
-            if (isUndo) await expect(redo).toBeEnabled();
-            else await expect(redo).toBeDisabled();
+            await undo().toMatchObject({ enabled: true });
+            await redo().toMatchObject({ enabled: isUndo });
             await expect.poll(() => playhead(page)).toBe(finalFrame);
             const expectedPicture = isUndo ? restoredPicture : trimmedPicture;
             await expect.poll(picture).toBe(expectedPicture);

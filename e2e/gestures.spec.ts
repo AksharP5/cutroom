@@ -257,9 +257,7 @@ for (const arrival of ["move", "insert"] as const) {
               .duration,
         )
         .toBe(30);
-      await timeline
-        .getByRole("button", { name: "Zoom in", exact: true })
-        .click();
+      await page.keyboard.press("Control+Equal");
       if (arrival === "insert")
         await writeFile(
           join(project.path, "incoming.svg"),
@@ -451,7 +449,7 @@ test("a drag overwrites and splits the covered clip, with one undo step", async 
     )
     .toBe(30);
   // Keep the same zoom across the edit rather than fitting the changed timeline length.
-  await timeline.getByRole("button", { name: "Zoom in", exact: true }).click();
+  await page.keyboard.press("Control+Equal");
   const before = await read();
   const beforeImage = process.env.CUTROOM_OVERWRITE_EVIDENCE;
   if (beforeImage)

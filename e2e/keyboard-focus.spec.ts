@@ -89,12 +89,12 @@ test("Space stays native in text fields, dialogs and viewer menus", async ({
     .focus();
   await page.keyboard.press("Space");
   await expect(dialog).toBeHidden();
-  const zoom = page.getByRole("combobox", { name: "Viewer zoom", exact: true });
-  await zoom.click();
+  await page.locator(".shell-fit").click();
+  const menu = page.getByRole("menu", { name: "Viewer", exact: true });
+  await expect(menu).toBeVisible();
   await page.keyboard.press("Space");
-  await expect(
-    page.getByRole("listbox", { name: "Viewer zoom options", exact: true }),
-  ).toBeHidden();
+  await page.keyboard.press("Escape");
+  await expect(menu).toBeHidden();
   await expect(play).toHaveAttribute("aria-pressed", "false");
   await expect(now).toHaveText("00:00:00:00");
 });

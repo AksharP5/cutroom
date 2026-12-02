@@ -11,6 +11,7 @@ import type { CommandInput } from "../src/shared/timeline/schema";
 import { interviewWorkload } from "../scripts/interview-performance";
 import { expect, test } from "./fixtures";
 import { waitForPreview } from "./preview-ready";
+import { readRow } from "./menus";
 
 const token = (page: Page) =>
   page.locator(".edit-stage").getAttribute("data-preview-ready");
@@ -160,9 +161,9 @@ test("paused timing keeps the document and matches fresh pictures at NTSC cuts, 
   );
   await waitForPreview(page, { after: previous });
   // The edit was saved outside this page, so Undo waits until the page shows it.
-  await expect(
-    page.getByRole("button", { name: "Undo", exact: true }),
-  ).toHaveAttribute("aria-description", "Retime v1");
+  await expect
+    .poll(() => readRow(page, "Project", /^Undo/))
+    .toMatchObject({ label: "Undo Retime v1" });
   const picture = page.locator("iframe[data-live]").contentFrame();
   await expect(picture.locator("#v1")).toHaveAttribute("data-media-start", "1");
   await waitForPreview(page);
@@ -606,9 +607,9 @@ test("an undo that starts an animation on another clip reloads and matches a fre
   await waitForPreview(page);
   expect(await live(page)).toBe(lifted);
   // The lift was saved outside this page, so Undo waits until the page shows it.
-  await expect(
-    page.getByRole("button", { name: "Undo", exact: true }),
-  ).toHaveAttribute("aria-description", "Lift v1");
+  await expect
+    .poll(() => readRow(page, "Project", /^Undo/))
+    .toMatchObject({ label: "Undo Lift v1" });
   previous = await token(page);
   await page.getByRole("button", { name: /^Current time/ }).focus();
   await page.keyboard.press("Control+z");

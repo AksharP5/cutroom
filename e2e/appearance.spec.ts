@@ -3,6 +3,7 @@ import { keymap } from "../src/client/keymap";
 import { expect, test } from "./fixtures";
 import type { APIRequestContext, Locator, Page } from "@playwright/test";
 import { ProjectSchema } from "../src/shared/project";
+import { menuRow } from "./menus";
 
 const viewports = [
   { width: 956, height: 1050 },
@@ -107,14 +108,16 @@ for (const viewport of viewports) {
       page.getByRole("button", { name: "Agent", exact: true }),
       page.getByRole("button", { name: "Review", exact: true }),
       page.getByRole("button", { name: "Script", exact: true }),
-      ...(["editPointer", "cutroomDraw", "cutroomComment"] as const).map(
-        (action) =>
-          page.getByRole("button", {
-            name: `${keymap[action].label} ${keymap[action].keys[0]}`,
-            exact: true,
-          }),
+      page.getByRole("button", {
+        name: `${keymap.editPointer.label} ${keymap.editPointer.keys[0]}`,
+        exact: true,
+      }),
+      // Draw and Comment sit in the composer.
+      ...(["cutroomDraw", "cutroomComment"] as const).map((action) =>
+        page.getByRole("button", { name: keymap[action].label, exact: true }),
       ),
-      page.getByRole("button", { name: "Code", exact: true }),
+      page.locator(".project-switcher"),
+      page.getByRole("button", { name: "More", exact: true }),
       page.getByRole("button", { name: "Inspector", exact: true }),
       page.getByRole("button", { name: "Export", exact: true }),
       page.getByRole("button", { name: "Import media", exact: true }),
@@ -169,7 +172,7 @@ for (const viewport of viewports) {
       path: testInfo.outputPath(`workspace-${viewport.width}.png`),
       fullPage: true,
     });
-    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await (await menuRow(page, "Project", "Settings")).click();
     const dialog = page.getByRole("dialog", {
       name: "Workspace settings",
       exact: true,

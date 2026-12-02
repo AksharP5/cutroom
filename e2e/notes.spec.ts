@@ -9,6 +9,7 @@ import { AnnotationSchema, ProjectSchema } from "../src/shared/project";
 import { NotebookSchema, ReviewItemSchema } from "../src/shared/review";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import { agentSessionSchema } from "../src/shared/agent";
+import { readRow } from "./menus";
 
 async function openProject(
   page: Page,
@@ -1097,9 +1098,9 @@ test("undo leaves unreadable note metadata from an outside write in place", asyn
   });
   expect(saved.ok()).toBe(true);
   // The note was saved outside this page, so Undo waits until the page shows it.
-  await expect(
-    page.getByRole("button", { name: "Undo", exact: true }),
-  ).toHaveAttribute("aria-description", "Add comment");
+  await expect
+    .poll(() => readRow(page, "Project", /^Undo/))
+    .toMatchObject({ label: "Undo Add comment" });
   const path = join(project.path, "cutroom.json");
   await writeFile(path, "{broken");
   expect((await request.get(`${project.base}/review`)).status()).toBe(422);
@@ -1364,9 +1365,10 @@ test("Esc after setting or clearing a note end discards the note and keeps its t
 }) => {
   const project = await openProject(page, request, "End then escape");
   const field = page.getByLabel("What should change?");
+  // Armed once: the composer's button would disarm a tool that is already armed.
+  await page.getByRole("button", { name: /^Comment/ }).click();
   for (const clearEnd of [false, true]) {
     await seekFrame(page, 0);
-    await page.getByRole("button", { name: /^Comment/ }).click();
     const point = await project.at(0.3, 0.5);
     await page.mouse.click(point.x, point.y);
     if (clearEnd) await page.getByRole("button", { name: /^Draw/ }).click();

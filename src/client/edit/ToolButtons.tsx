@@ -1,12 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import {
-  ChatCircle,
-  Cursor,
-  Knife,
-  MagnifyingGlassPlus,
-  PencilSimple,
-  SplitHorizontal,
-} from "@phosphor-icons/react";
+import { Cursor, Knife, SplitHorizontal } from "@phosphor-icons/react";
 import type { EditorMode } from "../../shared/editor";
 import { keymap } from "../keymap";
 import { cssMilliseconds } from "../timeline/math";
@@ -18,14 +11,7 @@ export const timelineTools = [
   { mode: "blade", action: "editBlade", icon: Knife },
 ] as const;
 
-/** Tools that act on the picture, for the header over it. */
-export const pictureTools = [
-  { mode: "draw", action: "cutroomDraw", icon: PencilSimple },
-  { mode: "comment", action: "cutroomComment", icon: ChatCircle },
-  { mode: "region", action: "cutroomRegion", icon: MagnifyingGlassPlus },
-] as const;
-
-type Tool = (typeof timelineTools)[number] | (typeof pictureTools)[number];
+type Tool = (typeof timelineTools)[number];
 
 /** A tooltip asked for this soon after the last one closed opens at once. */
 const TOOLTIP_REOPEN = 300;
@@ -92,6 +78,7 @@ export function ToolButtons({
         <button
           key={tool.mode}
           className="edit-tool"
+          data-mode={tool.mode}
           aria-label={`${keymap[tool.action].label} ${keymap[tool.action].keys[0]}`}
           aria-pressed={mode === tool.mode}
           onClick={() => onMode(tool.mode)}

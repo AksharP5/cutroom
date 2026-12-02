@@ -54,7 +54,10 @@ import { StatusBar } from "./components/StatusBar";
 import { Toast } from "./components/Toast";
 import { MediaDivider, WorkspaceDivider } from "./components/WorkspaceDivider";
 import { clearToasts, showToast, useWorkspace } from "./workspace";
-import { focusPanel, keymap, useKeymap } from "./keymap";
+import { focusPanel, keymap, runAction, useKeymap } from "./keymap";
+import { MenuButton } from "./components/MenuButton";
+import type { MenuItem } from "./components/menu";
+import { useTimeline } from "./edit/timeline";
 import { usePipeline } from "./pipeline/setting";
 import "./edit/shell.css";
 
@@ -120,6 +123,7 @@ export function App() {
     null,
   );
   const [mode, setMode] = useState<EditorMode>("select");
+  const editorTools = { mode, setMode };
   const [sourceRevision, setSourceRevision] = useState(0);
   const [panel, setPanel] = useState<"review" | "script">("review");
   const [promptState, setPromptState] = useState<{
@@ -451,15 +455,44 @@ export function App() {
       <GearSix />
     </button>
   );
-  // While the editor loads, or after it fails to, notices and Settings keep their places.
+  // While the editor loads, or after it fails to, notices keep their place. Settings stays in
+  // the project menu, which does not wait for the editor.
   const editorHead = (
     <header className="shell-head-fallback" role="banner">
       <div className="shell-notice">
         <Toast />
       </div>
-      <div className="shell-head-end">{settingsButton}</div>
     </header>
   );
+  /** The project's own rows, and the rare editor actions that have a key. */
+  const projectMenu = (): MenuItem[] => {
+    const { history } = useTimeline.getState();
+    const { code } = useWorkspace.getState();
+    return [
+      { action: "fileProjectManager" },
+      "separator",
+      {
+        label: history.nextUndo ? `Undo ${history.nextUndo.label}` : "Undo",
+        keys: keymap.editUndo.keys[0],
+        disabled: !history.canUndo,
+        run: () => runAction("editUndo"),
+      },
+      {
+        label: history.nextRedo ? `Redo ${history.nextRedo.label}` : "Redo",
+        keys: keymap.editRedo.keys[0],
+        disabled: !history.canRedo,
+        run: () => runAction("editRedo"),
+      },
+      "separator",
+      {
+        label: "Code",
+        keys: keymap.cutroomToggleCode.keys[0],
+        checked: code,
+        run: () => useWorkspace.setState({ code: !code }),
+      },
+      { label: "Settings", run: () => setDialog("settings") },
+    ];
+  };
 
   return (
     <div
@@ -557,14 +590,15 @@ export function App() {
               <Logo />
             </button>
             <span className="header-divider" />
-            <button
+            <MenuButton
               className="project-switcher"
+              label="Project"
               title={project.name}
-              onClick={() => setDialog("projects")}
+              items={projectMenu}
             >
               <span>{project.name}</span>
               <CaretDown size={10} weight="bold" />
-            </button>
+            </MenuButton>
           </header>
           <WorkspaceDivider />
           <MediaDivider />
@@ -684,55 +718,58 @@ export function App() {
                 </div>
               </div>
             </aside>
-            <ChatPanel
-              key={project.id}
-              project={project}
-              visible={chatVisible}
-              getContext={getContext}
-              getReviewAttachments={async () => {
-                const notebook = await api(
-                  `/projects/${project.id}/notebook`,
-                  NotebookSchema,
-                );
-                return notebook.items.flatMap((note) =>
-                  note.review.status === "open" && note.framePath
-                    ? [note.framePath]
-                    : [],
-                );
-              }}
-              onSent={() =>
-                void refreshDocument().catch((error: unknown) =>
-                  showToast(
-                    error instanceof Error ? error.message : String(error),
-                  ),
-                )
-              }
-              prompt={prompt}
-              onPromptConsumed={consumePrompt}
-              workingNote={workingIndex < 0 ? null : workingIndex + 1}
-              waitingNotes={newNotes}
-              toReview={reviewChanges?.pending ?? 0}
-              onOpenReview={() => {
-                setPanel("review");
-                setWorkPanel("notebook");
-              }}
-              onOpenNote={(note) => {
-                openReview(note.id);
-                void seek(note.time, note.compositionPath);
-              }}
-              pickAttachment={() =>
-                new Promise((resolve) => {
-                  attachmentResolve.current = {
-                    projectId: project.id,
-                    resolve,
-                  };
-                  setPicker("file");
-                })
-              }
-            />
+            {/* Drawing and commenting start from the composer, so it reads the tool too. */}
+            <EditorToolsContext.Provider value={editorTools}>
+              <ChatPanel
+                key={project.id}
+                project={project}
+                visible={chatVisible}
+                getContext={getContext}
+                getReviewAttachments={async () => {
+                  const notebook = await api(
+                    `/projects/${project.id}/notebook`,
+                    NotebookSchema,
+                  );
+                  return notebook.items.flatMap((note) =>
+                    note.review.status === "open" && note.framePath
+                      ? [note.framePath]
+                      : [],
+                  );
+                }}
+                onSent={() =>
+                  void refreshDocument().catch((error: unknown) =>
+                    showToast(
+                      error instanceof Error ? error.message : String(error),
+                    ),
+                  )
+                }
+                prompt={prompt}
+                onPromptConsumed={consumePrompt}
+                workingNote={workingIndex < 0 ? null : workingIndex + 1}
+                waitingNotes={newNotes}
+                toReview={reviewChanges?.pending ?? 0}
+                onOpenReview={() => {
+                  setPanel("review");
+                  setWorkPanel("notebook");
+                }}
+                onOpenNote={(note) => {
+                  openReview(note.id);
+                  void seek(note.time, note.compositionPath);
+                }}
+                pickAttachment={() =>
+                  new Promise((resolve) => {
+                    attachmentResolve.current = {
+                      projectId: project.id,
+                      resolve,
+                    };
+                    setPicker("file");
+                  })
+                }
+              />
+            </EditorToolsContext.Provider>
           </section>
           <section className="editor-workspace" aria-label="Video editor">
-            <EditorToolsContext.Provider value={{ mode, setMode }}>
+            <EditorToolsContext.Provider value={editorTools}>
               <EditorBoundary key={project.id} head={editorHead}>
                 <Suspense
                   fallback={
@@ -753,7 +790,6 @@ export function App() {
                     onSaveNote={saveNote}
                     onOpenNote={openReview}
                     projectPath={project.path}
-                    settings={settingsButton}
                   />
                 </Suspense>
               </EditorBoundary>

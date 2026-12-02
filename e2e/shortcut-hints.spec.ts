@@ -1,6 +1,7 @@
 import { expect, test } from "./fixtures";
 import { ProjectSchema } from "../src/shared/project";
-import { keymap } from "../src/client/keymap";
+import { hint, keymap } from "../src/client/keymap";
+import { menuRow } from "./menus";
 import { seekFrame } from "./position-helpers";
 
 test("tool icons are named by their key, and the tooltip waits once then follows the pointer", async ({
@@ -15,16 +16,38 @@ test("tool icons are named by their key, and the tooltip waits once then follows
     ).json(),
   );
   await page.goto(`/#project/${project.id}`);
+  // The timeline's tools are in the bar, Draw and Comment in the composer, and Zoom and
+  // highlight in the viewer's menu; one is armed at a time.
+  const tools = page.getByRole("toolbar", { name: "Transport", exact: true });
   const name = (action: keyof typeof keymap) =>
     `${keymap[action].label} ${keymap[action].keys[0]}`;
-  for (const action of [
-    "cutroomDraw",
-    "cutroomComment",
-    "cutroomRegion",
-    "editTrim",
-    "editBlade",
-    "editPointer",
-  ] as const) {
+  const noteTool = (action: "cutroomDraw" | "cutroomComment") =>
+    page.getByRole("button", { name: keymap[action].label, exact: true });
+  // The composer shows before the editor takes its keys; the bar shows with the editor.
+  await expect(tools).toBeVisible();
+  for (const action of ["cutroomDraw", "cutroomComment"] as const) {
+    const button = noteTool(action);
+    await expect(button).toHaveAttribute(
+      "aria-keyshortcuts",
+      keymap[action].keys[0]!,
+    );
+    await expect(button).toHaveAttribute("title", hint(action));
+    await page.keyboard.press(keymap[action].keys[0]!);
+    await expect(button).toHaveAttribute("aria-pressed", "true");
+    await expect(page.locator('.edit-tool[aria-pressed="true"]')).toHaveCount(
+      0,
+    );
+  }
+  await page.keyboard.press(keymap.cutroomRegion.keys[0]!);
+  await expect(noteTool("cutroomComment")).toHaveAttribute(
+    "aria-pressed",
+    "false",
+  );
+  await expect(
+    await menuRow(page, "Viewer", keymap.cutroomRegion.label),
+  ).toHaveAttribute("aria-checked", "true");
+  await page.keyboard.press("Escape");
+  for (const action of ["editTrim", "editBlade", "editPointer"] as const) {
     const tool = page.getByRole("button", { name: name(action), exact: true });
     await expect(tool).toBeVisible();
     await page.keyboard.press(keymap[action].keys[0]);
@@ -87,23 +110,18 @@ test("tool icons are named by their key, and the tooltip waits once then follows
     button(name("editBlade")).boundingBox(),
   ]);
   expect(tip!.y).toBeGreaterThan(blade!.y + blade!.height);
-  for (const label of ["Draw D", "Comment C"]) {
-    await button(label).hover();
-    await expect(tipOf(label)).toBeVisible();
-    await expect(tipOf(label)).toHaveText(label.replace(" ", ""));
-  }
   // Leaving and coming straight back opens at once.
-  const comment = (await button("Comment C").boundingBox())!;
-  await timeNextOpen("Comment C");
+  const bladeName = name("editBlade");
+  await timeNextOpen(bladeName);
   await page.mouse.move(600, 500);
   await page.mouse.move(
-    comment.x + comment.width / 2,
-    comment.y + comment.height / 2,
+    blade!.x + blade!.width / 2,
+    blade!.y + blade!.height / 2,
   );
-  expect(await waited("Comment C")).toBeLessThan(100);
+  expect(await waited(bladeName)).toBeLessThan(100);
   await page.mouse.move(600, 500);
-  await expect(tipOf("Comment C")).toBeHidden();
-  const snapping = button("Snapping");
+  await expect(tipOf(bladeName)).toBeHidden();
+  const snapping = tools.getByRole("button", { name: "Snapping", exact: true });
   await expect(snapping).toHaveAttribute("title", "Snapping (Alt+C)");
   await expect(snapping).toHaveAttribute("aria-pressed", "true");
   await page.keyboard.press("Alt+c");
