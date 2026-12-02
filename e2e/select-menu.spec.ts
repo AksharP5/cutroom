@@ -31,6 +31,10 @@ test("the quality listbox opens from the keyboard, navigates, selects and return
   for (const key of ["Enter", "Space", "ArrowDown"]) {
     await trigger.press(key);
     await expect(trigger).toHaveAttribute("aria-expanded", "true");
+    // Opened by a key, the list is there at once instead of fading in.
+    expect(
+      await list.evaluate((element) => element.getAnimations().length),
+    ).toBe(0);
     await expect(
       list.getByRole("option", { name: "Standard", exact: true }),
     ).toBeFocused();
@@ -52,7 +56,13 @@ test("the quality listbox opens from the keyboard, navigates, selects and return
   await page.keyboard.press("Enter");
   await expect(trigger).toHaveText("High");
   await expect(trigger).toBeFocused();
-  await trigger.click();
+  // A held press, so the trigger is scaled by it when the menu measures.
+  await trigger.click({ delay: 150 });
+  // Opened by the pointer under its trigger, it grows from the trigger's edge, even though the
+  // press is shrinking the trigger as the menu measures it.
+  expect(await list.evaluate((element) => element.style.transformOrigin)).toBe(
+    "left top",
+  );
   await page.keyboard.press("Home");
   await expect(
     list.getByRole("option", { name: "Draft", exact: true }),

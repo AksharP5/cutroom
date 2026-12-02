@@ -10,6 +10,7 @@ import {
   timelinePick,
   waitForTimelineBodies,
 } from "./timeline-picks";
+import { SPAN } from "../src/client/timeline/math";
 import type {
   CDPSession,
   Page,
@@ -431,31 +432,36 @@ for (const pipeline of [false, true]) {
               ).toHaveCount(1);
             }
             if (phase !== "w")
-              await page.evaluate((id) => {
-                const starts: { at: number; start: number }[] = [];
-                const read = () => {
-                  const clip = document.querySelector<HTMLElement>(
-                    `.tl-lanes [data-clip="${CSS.escape(id)}"]`,
+              await page.evaluate(
+                ({ id, span }) => {
+                  const starts: { at: number; start: number }[] = [];
+                  const read = () => {
+                    const clip = document.querySelector<HTMLElement>(
+                      `.tl-lanes [data-clip="${CSS.escape(id)}"]`,
+                    );
+                    const start = Math.round(
+                      (parseFloat(clip?.style.left ?? "") / 100) * span,
+                    );
+                    if (starts.at(-1)?.start !== start)
+                      starts.push({
+                        at: performance.timeOrigin + performance.now(),
+                        start,
+                      });
+                  };
+                  read();
+                  new MutationObserver(read).observe(
+                    document.querySelector(".tl-lanes")!,
+                    {
+                      subtree: true,
+                      childList: true,
+                      attributes: true,
+                      attributeFilter: ["style"],
+                    },
                   );
-                  const start = Number(clip?.style.getPropertyValue("--s"));
-                  if (starts.at(-1)?.start !== start)
-                    starts.push({
-                      at: performance.timeOrigin + performance.now(),
-                      start,
-                    });
-                };
-                read();
-                new MutationObserver(read).observe(
-                  document.querySelector(".tl-lanes")!,
-                  {
-                    subtree: true,
-                    childList: true,
-                    attributes: true,
-                    attributeFilter: ["style"],
-                  },
-                );
-                Object.assign(window, { watchedStarts: starts });
-              }, watched);
+                  Object.assign(window, { watchedStarts: starts });
+                },
+                { id: watched, span: SPAN },
+              );
             // On a real 1,000-clip project each Undo took about 300 ms. This fixture answers
             // faster, so each answer is held to let presses queue up behind it.
             if (phase !== "w") await page.route(`**${endpoint}`, slowStep);

@@ -58,9 +58,9 @@ test(
 test(
   "mute shows, then the held half-speed reading returns and clears on release",
   withHud(async (player, jog, readings) => {
-    jog.keyDown("forward");
+    jog.keyDown("forward", performance.now());
     jog.press("forward");
-    jog.keyDown("stop");
+    jog.keyDown("stop", performance.now());
     jog.press("stop");
     const half: HudReading = { kind: "shuttle", dir: "forward", speed: 0.5 };
     expect(readings).toEqual([half]);
@@ -68,7 +68,7 @@ test(
     expect(readings).toEqual([half, { kind: "volume", muted: true }]);
     await Bun.sleep(950);
     expect(readings.at(-1)).toEqual(half);
-    jog.release("stop");
+    jog.release("stop", performance.now());
     expect(readings.at(-1)).toBeNull();
   }),
 );

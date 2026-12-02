@@ -13,6 +13,7 @@ import {
   TRANSITION_NAMES,
   framesBefore,
 } from "../../shared/timeline/transition";
+import { spanBox } from "./math";
 
 /** A transition's length without its zero groups: `24` frames, `1:00` for a second. */
 export const transitionLength = (duration: number, fps: Timeline["fps"]) =>
@@ -77,8 +78,7 @@ export function TransitionMark({
     const element = mark.current;
     if (!element) return;
     const before = framesBefore({ ...transition, duration });
-    element.style.setProperty("--s", String(clip.start - before));
-    element.style.setProperty("--d", String(duration));
+    Object.assign(element.style, spanBox(clip.start - before, duration));
   };
   /** The printed length, on the text layer, hides while a drag changes it. */
   const showLength = (shown: boolean) => {
@@ -155,7 +155,7 @@ export function TransitionMark({
       data-transition={clip.id}
       data-kind={transition.kind}
       title={`${TRANSITION_NAMES[transition.kind]}, ${formatTimecode(transition.duration, timeline.fps)}`}
-      style={{ "--s": start, "--d": transition.duration }}
+      style={spanBox(start, transition.duration)}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={() => end(true)}
@@ -189,7 +189,7 @@ export function TransitionLength({
     <i
       className={`tl-transition-length on-${track}${selected ? " selected" : ""}`}
       data-transition-length={clip.id}
-      style={{ "--s": start, "--d": transition.duration }}
+      style={spanBox(start, transition.duration)}
     >
       <span data-unscaled style={{ "--f": start + transition.duration / 2 }}>
         {transitionLength(transition.duration, fps)}

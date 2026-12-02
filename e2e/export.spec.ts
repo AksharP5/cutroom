@@ -6,6 +6,7 @@ import { promisify } from "node:util";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { expect, test } from "./fixtures";
+import { shownFrames } from "./timeline-picks";
 import { createPositionProject } from "./position-helpers";
 import type { APIRequestContext, Page } from "@playwright/test";
 import { z } from "zod";
@@ -251,11 +252,7 @@ test("Export waits for edits, continues when hidden and opens the completed MP4"
     { steps: 10 },
   );
   await page.mouse.up();
-  await expect
-    .poll(() =>
-      clip.evaluate((element) => element.style.getPropertyValue("--d")),
-    )
-    .toBe("45");
+  await expect.poll(async () => (await shownFrames(clip)).duration).toBe(45);
   let renders = 0;
   page.on("request", (sent) => {
     if (sent.method() === "POST" && sent.url().endsWith("/render")) renders++;
