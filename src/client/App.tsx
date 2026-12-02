@@ -71,7 +71,7 @@ const statusSchema = z.object({
 const emptyDocument: Notebook = { items: [], transcriptVersion: "" };
 
 class EditorBoundary extends Component<
-  { children: ReactNode },
+  { head: ReactNode; children: ReactNode },
   { error: string | null }
 > {
   state: { error: string | null } = { error: null };
@@ -81,16 +81,19 @@ class EditorBoundary extends Component<
   render() {
     if (this.state.error)
       return (
-        <div className="editor-failure">
-          <h2>The editor could not open.</h2>
-          <p>{this.state.error}</p>
-          <button
-            className="secondary-button"
-            onClick={() => this.setState({ error: null })}
-          >
-            Try again
-          </button>
-        </div>
+        <>
+          {this.props.head}
+          <div className="editor-failure">
+            <h2>The editor could not open.</h2>
+            <p>{this.state.error}</p>
+            <button
+              className="secondary-button"
+              onClick={() => this.setState({ error: null })}
+            >
+              Try again
+            </button>
+          </div>
+        </>
       );
     return this.props.children;
   }
@@ -458,6 +461,15 @@ export function App() {
       <GearSix />
     </button>
   );
+  // While the editor loads, or after it fails to, notices and Settings keep their places.
+  const editorHead = (
+    <header className="shell-head-fallback">
+      <div className="shell-notice">
+        <Toast />
+      </div>
+      <div className="shell-head-end">{settingsButton}</div>
+    </header>
+  );
 
   return (
     <div
@@ -726,13 +738,16 @@ export function App() {
           </section>
           <section className="editor-workspace" aria-label="Video editor">
             <EditorToolsContext.Provider value={{ mode, setMode }}>
-              <EditorBoundary key={project.id}>
+              <EditorBoundary key={project.id} head={editorHead}>
                 <Suspense
                   fallback={
-                    <div className="editor-loading">
-                      <span>Opening editor</span>
-                      <div className="loading-line" />
-                    </div>
+                    <>
+                      {editorHead}
+                      <div className="editor-loading">
+                        <span>Opening editor</span>
+                        <div className="loading-line" />
+                      </div>
+                    </>
                   }
                 >
                   <EditPage

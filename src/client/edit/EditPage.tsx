@@ -186,6 +186,7 @@ export function EditPage({
   };
   const page = useRef<HTMLDivElement>(null);
   const viewer = useRef<HTMLElement>(null);
+  const fullscreenButton = useRef<HTMLButtonElement>(null);
   const timelinePanel = useRef<HTMLElement>(null);
   const [previewChange, setPreviewChange] = useState({
     revision: 0,
@@ -328,8 +329,15 @@ export function EditPage({
   useEffect(() => startScrubAudio(), []);
 
   useEffect(() => {
-    const change = () =>
-      setFullscreen(document.fullscreenElement === viewer.current);
+    const change = () => {
+      const on = document.fullscreenElement === viewer.current;
+      setFullscreen(on);
+      // Leaving takes the viewer's bar away; focus that was in it, or lost, goes to the button.
+      const focus = document.activeElement;
+      const bar = viewer.current?.querySelector(":scope > .shell-bar");
+      if (!on && (focus === document.body || bar?.contains(focus)))
+        fullscreenButton.current?.focus({ preventScroll: true });
+    };
     document.addEventListener("fullscreenchange", change);
     return () => document.removeEventListener("fullscreenchange", change);
   }, []);
@@ -795,6 +803,7 @@ export function EditPage({
               onChange={setZoom}
             />
             <button
+              ref={fullscreenButton}
               className="edit-icon"
               aria-label="Fullscreen"
               aria-pressed={fullscreen}

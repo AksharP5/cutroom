@@ -40,7 +40,7 @@
 }
 :is(.shell-head, .shell-bar, .edit-source-head, .tl) button:disabled {
   opacity: 1;
-  color: var(--text-tertiary);
+  color: var(--glyph, var(--text-tertiary));
   cursor: default;
 }
 
@@ -131,7 +131,7 @@
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-.edit-export::before {
+.shell-head .edit-export::before {
   background: var(--overlay-hover-paper);
 }
 .edit-zoom {
@@ -557,7 +557,8 @@ button.edit-note-pin {
   padding: 0 6px;
   font: inherit;
   font-size: var(--type-clock);
-  font-weight: var(--weight-medium);
+  font-weight: var(--weight-semibold);
+  letter-spacing: -0.01em;
   color: var(--text-primary);
 }
 button.edit-now {

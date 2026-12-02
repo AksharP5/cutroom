@@ -307,16 +307,16 @@ export function TransportBar({
             <Magnet weight={snapping ? "fill" : "regular"} />
           </button>
           <button
-            className="edit-icon"
+            className="edit-icon shell-switch"
             aria-label="Linked selection"
             aria-pressed={linkedSelection}
             title={hint("editLinkedSelection")}
             onClick={() => runAction("editLinkedSelection")}
           >
-            <LinkSimple weight={linkedSelection ? "fill" : "regular"} />
+            <LinkSimple />
           </button>
           <button
-            className="edit-icon"
+            className="edit-icon shell-switch"
             aria-label="Audio scrubbing"
             aria-pressed={audioScrubbing}
             title={hint("editScrubAudio")}
@@ -324,7 +324,7 @@ export function TransportBar({
               useWorkspace.setState({ audioScrubbing: !audioScrubbing })
             }
           >
-            <Waveform weight={audioScrubbing ? "fill" : "regular"} />
+            <Waveform />
           </button>
           <span className="edit-separator" />
           <button
