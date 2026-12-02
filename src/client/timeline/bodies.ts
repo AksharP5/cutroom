@@ -288,7 +288,7 @@ export function createBodies(
     ) {
       const xa = Math.max(from, 0);
       const xb = Math.min(x1, width);
-      if (xb <= xa) return;
+      if (xb <= xa) return false;
       // The seam plays what the clip's first column does.
       const xr = Math.max(xa, x0);
       const perPixel = sourceSecondsPerPixel(ppf, fps, clip.playbackRate) / dpr;
@@ -325,7 +325,7 @@ export function createBodies(
         : [target + 1, target - 1, target + 2].find((other) =>
             loaded(other, false),
           );
-      if (level === undefined) return;
+      if (level === undefined) return false;
       const kind = look(clip);
       const voiceover = clip.kind === "voiceover";
       const tone = voiceover
@@ -391,6 +391,7 @@ export function createBodies(
         const lower = Math.round(middle - bottom * (span / 2));
         bars.rect(x, upper, 1, Math.max(1, lower - upper));
       }
+      return floor;
     }
 
     /**
@@ -655,21 +656,27 @@ export function createBodies(
         const end = boxes.at(-1)!.x1;
         if (pictured) film(run.clips, src, end, bare, y1, inView, false);
         dim(false);
-        for (const [index, clip] of parts.entries())
-          if (clip.hasAudio)
-            wave(
-              clipVisible(clip, scene.mix) === clip.enabled
-                ? clip
-                : { ...clip, enabled: false },
-              src,
-              boxes[index]!.x0,
-              boxes[index]!.x1,
-              pictured ? y1 - Math.round(BAND * dpr) : bare,
-              y1,
-              pictured,
-              boxes[index - 1]?.x1,
-            );
-        if (pictured) corners.push([boxes[0]!.x0, y1], [end - hair, y1]);
+        let leftFloor = pictured;
+        let rightFloor = pictured;
+        for (const [index, clip] of parts.entries()) {
+          if (!clip.hasAudio) continue;
+          const floor = wave(
+            clipVisible(clip, scene.mix) === clip.enabled
+              ? clip
+              : { ...clip, enabled: false },
+            src,
+            boxes[index]!.x0,
+            boxes[index]!.x1,
+            pictured ? y1 - Math.round(BAND * dpr) : bare,
+            y1,
+            pictured,
+            boxes[index - 1]?.x1,
+          );
+          if (floor && index === 0) leftFloor = true;
+          if (floor && index === parts.length - 1) rightFloor = true;
+        }
+        if (leftFloor) corners.push([boxes[0]!.x0, y1]);
+        if (rightFloor) corners.push([end - hair, y1]);
       }
       for (const placed of placedClips) {
         if (joined.has(placed) || scene.offline.has(placed.id)) continue;
@@ -697,7 +704,8 @@ export function createBodies(
           film([clip], src, x1, clipTop, clipBottom, inView, !named);
           dim(false);
         }
-        if (clip.hasAudio)
+        const floor =
+          clip.hasAudio &&
           wave(
             clip,
             src,
@@ -707,8 +715,8 @@ export function createBodies(
             clipBottom,
             pictured,
           );
-        if (!pictured) continue;
-        corners.push([x0, clipBottom], [x1 - hair, clipBottom]);
+        if (pictured || floor)
+          corners.push([x0, clipBottom], [x1 - hair, clipBottom]);
       }
       for (const state of ["on", "off"] as const)
         for (const kind of ["audio", "video", "voiceover"] as const) {
@@ -717,7 +725,7 @@ export function createBodies(
           ctx.fill(waves[state][kind]);
         }
       dim(false);
-      // The clips' rounded bottom corners, which square tiles and strips would cover.
+      // The clips' rounded bottom corners, which tiles and floor waves would cover.
       for (const [x, y] of corners) ctx.clearRect(x, y - hair, hair, hair);
     }
     if (backs.size) {
