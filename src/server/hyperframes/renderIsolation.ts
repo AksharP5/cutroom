@@ -6,6 +6,7 @@ import { COLOR_GRADING_SOURCE_HIDDEN_ATTR } from "@hyperframes/core/color-gradin
 import { setRenderHost } from "@hyperframes/engine/render-host";
 import type {
   ChunkEncode,
+  RenderHost,
   RenderProgress,
 } from "@hyperframes/engine/render-host";
 import { projectPath } from "../projects/path.ts";
@@ -446,7 +447,10 @@ export function registerRenderIsolation(
         );
       },
     }),
-  });
+  } satisfies RenderHost &
+    Required<
+      Omit<RenderHost, "span" | "beforeFrame" | "extractionCacheSource">
+    >);
   registerHooks({
     load(url, context, nextLoad) {
       const loaded = nextLoad(url, context);

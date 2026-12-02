@@ -1,5 +1,4 @@
-// Modified by Cutroom. See THIRD_PARTY_NOTICES.md.
-// Modified by Cutroom to carry a video's start into distributed plans.
+// Modified by Cutroom to carry video starts and picture slots into distributed plans.
 /**
  * Helpers shared between the distributed activity scripts (`plan.ts`,
  * `renderChunk.ts`, `assemble.ts`). Kept module-local so the public surface
