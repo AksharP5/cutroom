@@ -23,7 +23,7 @@ for (const dpr of [1, 2])
       const picture = ["-f", "lavfi", "-i", "color=c=red:s=320x180:r=30:d=4"];
       const tone = ["-f", "lavfi", "-i", "sine=frequency=440:duration=4"];
       for (const [name, inputs] of [
-        ["sound.mp4", [...picture, ...tone]],
+        ["sound.mp4", [...picture, ...tone, "-ac", "2"]],
         ["silent.mp4", picture],
         ["bed.wav", tone],
       ] as const)
@@ -45,11 +45,12 @@ for (const dpr of [1, 2])
         src: string,
         track: number,
         at: number,
+        id = src.split(".")[0],
       ) => ({
         type: "insert",
         track,
         at,
-        clip: { id: src.split(".")[0], kind, src, duration: 120 },
+        clip: { id, kind, src, duration: 120 },
       });
       const inserted = await request.post(
         `/api/cutroom/projects/${project.id}/commands`,
@@ -58,6 +59,7 @@ for (const dpr of [1, 2])
             expectedRevision: revision,
             commands: [
               insert("audio", "bed.wav", 6, 0),
+              insert("voiceover", "bed.wav", 6, 120, "take"),
               {
                 ...insert("video", "sound.mp4", 5, 0),
                 linkedAudio: { id: "location" },
@@ -70,7 +72,7 @@ for (const dpr of [1, 2])
       expect(inserted.ok(), await inserted.text()).toBe(true);
       await page.goto(`/#project/${project.id}`);
       const timeline = page.getByRole("region", { name: "Timeline" });
-      await expect(timeline.locator("[data-clip]")).toHaveCount(7);
+      await expect(timeline.locator("[data-clip]")).toHaveCount(8);
 
       /** The colour drawn in a clip's body, 20px in from its left edge and `up` px above its bottom. */
       const drawn = (id: string, up: number) =>
@@ -112,16 +114,31 @@ for (const dpr of [1, 2])
       // Sound is on its linked audio clip, leaving the full video body for picture.
       await expect.poll(async () => isRed(await drawn("sound", 3))).toBe(true);
       expect(isRed(await drawn("silent", 3))).toBe(true);
-      // A mono tone is one wave rising from the lane's floor, short of its top.
-      for (const id of ["bed", "location"]) {
+      // Stereo dialogue and mono voiceover both rise from the floor. Mono music stays centred.
+      for (const id of ["location", "take"]) {
         await expect.poll(async () => (await drawn(id, 3)).alpha).toBe(255);
         expect((await drawn(id, await top(id))).alpha).toBe(0);
       }
-      // Music stays green; the video's own sound takes its picture's blue.
-      const bed = await drawn("bed", 3);
+      const middle = Math.round((await top("bed")) / 2);
+      await expect
+        .poll(async () => (await drawn("bed", middle)).alpha)
+        .toBe(255);
+      expect((await drawn("bed", 3)).alpha).toBe(0);
+      // Music and dialogue retain their respective wave colours.
+      const bed = await drawn("bed", middle);
       expect(bed.green).toBeGreaterThan(bed.blue);
       const location = await drawn("location", 3);
-      expect(location.blue).toBeGreaterThan(location.green);
+      const dialogueTone = await page
+        .locator(".tl-bodies")
+        .evaluate((canvas) =>
+          getComputedStyle(canvas).getPropertyValue("--wave-video").trim(),
+        );
+      expect(
+        "#" +
+          [location.red, location.green, location.blue]
+            .map((channel) => channel.toString(16).padStart(2, "0"))
+            .join(""),
+      ).toBe(dialogueTone);
       await page.getByRole("combobox", { name: "Track density" }).click();
       await page.getByRole("option", { name: "Compact", exact: true }).click();
       await expect.poll(async () => isRed(await drawn("sound", 3))).toBe(true);
@@ -148,7 +165,7 @@ for (const dpr of [1, 2])
     });
   });
 
-test("a sound whose probe fails still draws its wave, centred", async ({
+test("music stays centred when its source has no channel metadata", async ({
   page,
   request,
 }) => {
@@ -197,7 +214,7 @@ test("a sound whose probe fails still draws its wave, centred", async ({
   await page.goto(`/#project/${project.id}`);
   const bed = page.locator('[data-clip="bed"]');
   await expect(bed).toBeVisible();
-  // With no channel count the wave is drawn as stereo: through the lane's middle.
+  // Unlinked audio stays centred without channel metadata.
   await expect
     .poll(() =>
       page.evaluate(() => {

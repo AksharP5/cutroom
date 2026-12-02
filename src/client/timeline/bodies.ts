@@ -272,8 +272,8 @@ export function createBodies(
     let waves = paths();
 
     /**
-     * A clip's sound between device pixels `x0` and `x1`: centred, or rising from `y1` in a strip
-     * under a picture and for a mono source, whose one channel would otherwise draw mirrored.
+     * A clip's sound between device pixels `x0` and `x1`: speech rises from `y1`, other sound
+     * is centred. Embedded sound stays in the strip under its picture.
      * A clip in a run starts at `from`, over the seam its neighbour leaves.
      */
     function wave(
@@ -325,9 +325,15 @@ export function createBodies(
         : [target + 1, target - 1, target + 2].find((other) =>
             loaded(other, false),
           );
-      const channels = media.channels(src);
-      if (level === undefined || channels === undefined) return;
-      const floor = strip || channels === 1;
+      if (level === undefined) return;
+      const kind = look(clip);
+      const voiceover = clip.kind === "voiceover";
+      const tone = voiceover
+        ? "voiceover"
+        : kind === "audio"
+          ? "audio"
+          : "video";
+      const floor = strip || voiceover || kind === "video";
       // The wave grows and shrinks with the gain line, down to a floor, and tapers under a fade.
       const fades = clip.fadeIn || clip.fadeOut ? clipFades(clip) : NO_FADES;
       const lane = volumeLane(clip);
@@ -344,14 +350,7 @@ export function createBodies(
       }
       let held = -1;
       let pairs: Float32Array | undefined;
-      const bars =
-        waves[clip.enabled ? "on" : "off"][
-          clip.kind === "voiceover"
-            ? "voiceover"
-            : look(clip) === "audio"
-              ? "audio"
-              : "video"
-        ];
+      const bars = waves[clip.enabled ? "on" : "off"][tone];
       for (let x = xa; x < xb; x++) {
         const from = Math.floor(sourceAt(x) / bucketLength);
         const to = Math.max(
