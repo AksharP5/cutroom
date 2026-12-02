@@ -88,6 +88,18 @@ export interface RuntimePlayer {
   setMuted(muted: boolean): void;
 }
 
+/** Maps a press or captured drag to a frame within the cut. */
+export function frameAtScrubPointer(
+  x: number,
+  { left, width }: Pick<DOMRectReadOnly, "left" | "width">,
+  duration: number,
+): number {
+  return Math.max(
+    0,
+    Math.min(duration - 1, Math.floor(((x - left) / width) * duration)),
+  );
+}
+
 /** What a transport plays: a timeline, or one source file. */
 export type Playable = Pick<Timeline, "fps" | "duration" | "range">;
 

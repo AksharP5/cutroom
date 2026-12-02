@@ -658,7 +658,7 @@ input.edit-now {
   }
 }
 
-/* Fullscreen only: a scrub track above the transport, range shaded */
+/* Source scrub track with its marked range */
 .edit-scrub {
   container-type: inline-size;
   position: relative;
