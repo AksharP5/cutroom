@@ -1,4 +1,5 @@
 import { keymap } from "../src/client/keymap";
+import { installWorkCounters, measureWork, settle } from "./work-counts";
 import { test, expect } from "./fixtures";
 import {
   readTimeline,
@@ -274,5 +275,55 @@ test(
     await expect(timeline.locator('[data-clip-outline="talk-4"]')).toHaveCount(
       0,
     );
+  },
+);
+
+test(
+  "a clip press in a dense timeline does not force layout",
+  { tag: "@performance" },
+  async ({ page, request }) => {
+    test.setTimeout(120_000);
+    await installWorkCounters(page);
+    const project = await timelineWorkload(request, 1000);
+    await page.goto(`/#project/${project.id}`);
+    await waitForTimelineBodies(page);
+    const { clips } = await readTimeline(request, project.id);
+    const clip = clips.find(({ id }) => id === "talk-7");
+    if (!clip) throw new Error("Missing talk-7 in the timeline workload.");
+    const divider = page.getByRole("separator", { name: "Resize left panel" });
+    await divider.press("ArrowRight");
+    await page.locator(".tl").evaluate((element: HTMLElement) => {
+      element.style.setProperty("--size-track-head", "188px");
+    });
+    await expect(page.locator(".tl-corner")).toHaveCSS("width", "188px");
+    await waitForTimelineBodies(page);
+    const pick = await timelinePick(page, clip);
+    const x = Math.round(pick.x);
+    const y = Math.round(pick.y);
+    await page.mouse.move(x, y);
+    await settle(page);
+
+    const cdp = await page.context().newCDPSession(page);
+    const { editor } = await measureWork(page, cdp, () => page.mouse.down());
+    await page.mouse.up();
+    await cdp.detach();
+
+    await expect(page.locator('[data-clip-outline="talk-7"]')).toBeVisible();
+    await expect(page.locator('[data-clip-outline="voice-7"]')).toBeVisible();
+    expect(editor.forced, "synchronous editor style and layout").toBe(0);
+
+    const ruler = await page.locator(".tl-ruler").boundingBox();
+    if (!ruler) throw new Error("Missing timeline ruler.");
+    await page.mouse.click(x, ruler.y + 5);
+    const frame = Math.round(clip.start + (x - pick.left) / pick.ppf);
+    await expect
+      .poll(() =>
+        page
+          .locator(".tl-playhead")
+          .evaluate((element: HTMLElement) =>
+            Number(element.style.getPropertyValue("--f")),
+          ),
+      )
+      .toBe(frame);
   },
 );

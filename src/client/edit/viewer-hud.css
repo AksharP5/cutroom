@@ -1,0 +1,91 @@
+.viewer-hud {
+  --viewer-hud-up: var(--duration-hud-in, 80ms);
+  --viewer-hud-down: var(--duration-hud-out, 140ms);
+  --viewer-hud-scale: var(--hud-scale, 0.96);
+  --viewer-hud-backing: var(--surface-hud, rgb(10 10 10 / 0.92));
+
+  position: absolute;
+  inset-block-start: var(--hud-inset, 24px);
+  inset-inline-start: 50%;
+  height: var(--size-hud, 30px);
+  padding-inline: var(--space-3, 12px);
+  border-radius: var(--radius-chip, 8px);
+  background: var(--viewer-hud-backing);
+  outline: var(--stroke-hair, 1px) solid rgb(255 255 255 / 0.06);
+  color: var(--text-primary, #ededed);
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-family: var(--font-num, var(--font-sans));
+  font-size: var(--type-md, 13px);
+  font-weight: var(--weight-semibold, 600);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+  contain: layout;
+  opacity: 0;
+  translate: -50% 0;
+  scale: var(--viewer-hud-scale);
+  transition:
+    opacity var(--viewer-hud-down) var(--ease-out),
+    scale var(--viewer-hud-down) var(--ease-out);
+}
+
+.viewer-hud[data-visible] {
+  opacity: 1;
+  scale: 1;
+  transition-duration: var(--viewer-hud-up);
+}
+
+.viewer-hud-unit {
+  margin-inline-start: 2px;
+  color: var(--text-tertiary, #8a8a8a);
+  font-weight: var(--weight-medium, 500);
+}
+
+.viewer-hud-glyph {
+  position: relative;
+  inline-size: var(--icon-md, 14px);
+  block-size: var(--icon-md, 14px);
+}
+
+.viewer-hud-glyph svg {
+  position: absolute;
+  inset: 0;
+  width: var(--icon-md, 14px);
+  height: 100%;
+  visibility: hidden;
+}
+
+.viewer-hud[data-icon="shuttle"] .viewer-hud-glyph {
+  inline-size: calc(2 * var(--icon-md, 14px) - 6px);
+}
+
+.viewer-hud-glyph .viewer-hud-glyph-second {
+  inset-inline-start: auto;
+}
+
+.viewer-hud[data-icon="shuttle"] [data-icon="shuttle"],
+.viewer-hud[data-icon="play"] [data-icon="play"],
+.viewer-hud[data-icon="speaker"] [data-icon="speaker"],
+.viewer-hud[data-icon="muted"] [data-icon="muted"] {
+  visibility: visible;
+}
+
+.viewer-hud[data-reverse] .viewer-hud-glyph {
+  scale: -1 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .viewer-hud {
+    --viewer-hud-up: 60ms;
+    --viewer-hud-down: 60ms;
+    --viewer-hud-scale: 1;
+  }
+}
+
+@media (prefers-contrast: more) {
+  .viewer-hud {
+    --viewer-hud-backing: var(--surface-hud, rgb(10 10 10 / 0.97));
+  }
+}
