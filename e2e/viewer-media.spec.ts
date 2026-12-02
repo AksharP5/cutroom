@@ -1962,3 +1962,95 @@ for (const action of ["play", "resume", "pause"] as const) {
     }
   });
 }
+
+test("a distant seek holds the old picture, waits 300 ms and clears on the ready frame", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Long seek", duration: 1202, width: 1920, height: 1080 },
+      })
+    ).json(),
+  );
+  await writeFile(
+    join(project.path, "index.html"),
+    `<!doctype html><html><body style="margin:0"><main data-composition-id="main" data-width="1920" data-height="1080" data-duration="1202" data-fps="30">
+    <div id="old-picture" class="clip" data-track-index="0" data-start="0" data-duration="1200" style="position:absolute;inset:0;background:#405069"></div>
+    <div id="new-picture" class="clip" data-track-index="0" data-start="1200" data-duration="2" style="position:absolute;inset:0;background:#992e46"></div>
+    </main></body></html>`,
+  );
+  await page.addInitScript(() => {
+    if (window === parent) return;
+    let parked: MessageEvent | undefined;
+    const gate = (message: MessageEvent) => {
+      if (message.source !== parent) return;
+      if (message.data?.releaseLongSeek) {
+        removeEventListener("message", gate, true);
+        if (parked) dispatchEvent(parked);
+      } else if (
+        message.data?.source === "cutroom-viewer" &&
+        message.data.action === "seek" &&
+        message.data.time >= 1200
+      ) {
+        message.stopImmediatePropagation();
+        parked = new MessageEvent("message", {
+          data: message.data,
+          source: parent,
+        });
+      }
+    };
+    addEventListener("message", gate, true);
+  });
+  await page.goto(`/#project/${project.id}`);
+  const stage = page.locator(".edit-stage");
+  const note = stage.locator(".edit-preparing");
+  const picture = stage.locator("iframe[data-live]");
+  const old = picture.contentFrame().locator("#old-picture");
+  const next = picture.contentFrame().locator("#new-picture");
+  await expect(stage).toHaveAttribute("data-preview-ready");
+  await expect(old).toBeVisible();
+  const observed = await stage.evaluateHandle((element) => {
+    const timing = { pending: 0, notice: 0, hiddenAtReady: false };
+    const observer = new MutationObserver(() => {
+      const preview = element.querySelector("iframe[data-live]");
+      const label = element.querySelector<HTMLElement>(".edit-preparing");
+      if (preview?.hasAttribute("data-seek-pending") && !timing.pending)
+        timing.pending = performance.now();
+      if (timing.pending && label && !label.hidden && !timing.notice)
+        timing.notice = performance.now();
+      if (timing.notice && element.hasAttribute("data-preview-ready")) {
+        timing.hiddenAtReady = label?.hidden === true;
+        observer.disconnect();
+      }
+    });
+    observer.observe(element, {
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["data-seek-pending", "data-preview-ready", "hidden"],
+    });
+    return timing;
+  });
+  await page.getByRole("button", { name: /^Current time/ }).click();
+  const field = page.getByRole("textbox", { name: "Go to time" });
+  await field.pressSequentially("00200000");
+  await field.press("Enter");
+  await expect(note).toBeHidden();
+  await expect(note).toHaveText("Loading frame 00:20:00:00");
+  await expect(note).toBeVisible();
+  expect(
+    await observed.evaluate(({ pending, notice }) => notice - pending),
+  ).toBeGreaterThanOrEqual(290);
+  await expect(old).toBeVisible();
+  await expect(next).toBeHidden();
+  await picture.evaluate((element: HTMLIFrameElement) =>
+    element.contentWindow?.postMessage({ releaseLongSeek: true }, "*"),
+  );
+  await expect(next).toBeVisible();
+  await expect(stage).toHaveAttribute("data-preview-ready");
+  expect(await observed.evaluate(({ hiddenAtReady }) => hiddenAtReady)).toBe(
+    true,
+  );
+  await expect(note).toBeHidden();
+});

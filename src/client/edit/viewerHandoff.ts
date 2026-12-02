@@ -226,3 +226,26 @@ function advance(
       return { kind: "showing", confirmed: state.confirmed };
   }
 }
+
+/** Keep brief waits off the picture, and clear a visible wait on the ready notification. */
+export function createViewerWait(show: (message: string | null) => void) {
+  let message: string | null = null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return (next: string | null) => {
+    if (message === next) return;
+    const wasWaiting = message !== null;
+    message = next;
+    if (next === null) {
+      clearTimeout(timer);
+      timer = undefined;
+      show(null);
+    } else if (!wasWaiting) {
+      timer = setTimeout(() => {
+        timer = undefined;
+        show(message);
+      }, 300);
+    } else if (timer === undefined) {
+      show(next);
+    }
+  };
+}
