@@ -713,6 +713,11 @@ input.tl-track-gain {
   --head: var(--clip-audio-head);
   --body: var(--clip-audio-body);
 }
+/* Sound linked to a picture takes the picture's colours, so the two read as one object. */
+.tl-clip.audio.pictured {
+  --rail: var(--clip-video);
+  --body: var(--clip-video-body);
+}
 .tl-clip,
 .tl-selected {
   height: calc(100% - 2px);

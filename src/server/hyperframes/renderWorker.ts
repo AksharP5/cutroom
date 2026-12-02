@@ -157,7 +157,7 @@ try {
   // It imports the engine, so it loads only once the isolation hooks are registered.
   const { encodeSourceParts, exportDirect, prepareDirectExport } =
     await import("./directExport.ts");
-  verifyIsolation();
+  await verifyIsolation();
   const direct =
     input.direct &&
     (await prepareDirectExport(
