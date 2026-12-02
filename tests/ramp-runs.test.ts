@@ -332,11 +332,10 @@ async function indexWav(path: string, seconds = 20) {
   await writeFile(path, wav);
 }
 
-async function run(args: string[], env?: Record<string, string>) {
+async function run(args: string[]) {
   const child = Bun.spawn(args, {
     stdout: "pipe",
     stderr: "pipe",
-    env: { ...process.env, ...env },
   });
   const [bytes, error, code] = await Promise.all([
     new Response(child.stdout).arrayBuffer(),
@@ -348,27 +347,18 @@ async function run(args: string[], env?: Record<string, string>) {
 }
 
 /** The export mixer's PCM for a document, before the encoder: interleaved stereo floats. */
-async function mixed(
-  dir: string,
-  name: string,
-  html: string,
-  frames: number,
-  env?: Record<string, string>,
-) {
+async function mixed(dir: string, name: string, html: string, frames: number) {
   await writeFile(join(dir, `${name}.html`), html);
-  await run(
-    [
-      "node",
-      "--experimental-strip-types",
-      join(import.meta.dir, "fixtures", "sample-grid-mix.ts"),
-      dir,
-      name,
-      "30",
-      "1",
-      String(frames),
-    ],
-    env,
-  );
+  await run([
+    "node",
+    "--experimental-strip-types",
+    join(import.meta.dir, "fixtures", "sample-grid-mix.ts"),
+    dir,
+    name,
+    "30",
+    "1",
+    String(frames),
+  ]);
   const pcm = await readFile(
     join(dir, name, "plan", "work", "audio-source.wav"),
   );
@@ -456,26 +446,6 @@ test.skipIf(!Bun.which("node") || !Bun.which("ffmpeg"))(
     }
   },
   120_000,
-);
-
-test.skipIf(!Bun.which("node") || !Bun.which("ffmpeg"))(
-  "a render that never runs the isolation check still mixes the ramp from its run",
-  async () => {
-    const dir = await mkdtemp(join(tmpdir(), "ramp-runs-unchecked-"));
-    try {
-      await indexWav(join(dir, "index.wav"));
-      await writeFile(join(dir, "scene.html"), "");
-      const checked = await mixed(dir, "checked", p6, 240);
-      const unchecked = await mixed(dir, "unchecked", p6, 240, {
-        SKIP_ISOLATION_CHECK: "1",
-      });
-      expect(unchecked.length).toBe(checked.length);
-      expect(firstDifference(unchecked, checked)).toBeNull();
-    } finally {
-      await rm(dir, { recursive: true, force: true });
-    }
-  },
-  60_000,
 );
 
 const project = (path: string) => ({

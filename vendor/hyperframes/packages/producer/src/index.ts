@@ -1,3 +1,4 @@
+// Modified by Cutroom. See THIRD_PARTY_NOTICES.md.
 /**
  * @hyperframes/producer
  *
@@ -39,6 +40,8 @@ export {
   spanFrameRange,
   type RenderSpanResult,
 } from "./services/distributed/renderSpan.js";
+// Cutroom uses the same delivery mix when it encodes pictures directly from media.
+export { runAudioStage } from "./services/render/stages/audioStage.js";
 export { extractSafeRenderErrorCode } from "./services/safeRenderErrorCode.js";
 export {
   RENDER_JOB_DIR,

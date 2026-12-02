@@ -1,20 +1,16 @@
 import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { sampleGridAudio } from "../../src/server/hyperframes/audioClock.ts";
-import {
-  directAudioStage,
-  registerRenderIsolation,
-} from "../../src/server/hyperframes/renderIsolation.ts";
+import { registerRenderIsolation } from "../../src/server/hyperframes/renderIsolation.ts";
 
 const [dir, name, num, den, count, markIn, markOut] = process.argv.slice(2);
 if (!dir || !name || !num || !den || !count)
   throw new Error("Missing mix fixture arguments.");
-const verify = registerRenderIsolation();
-const { collectRenderMedia } = await import("@hyperframes/producer");
+registerRenderIsolation();
+const { collectRenderMedia, runAudioStage } =
+  await import("@hyperframes/producer");
 const { mixRangeAudio } =
   await import("../../src/server/hyperframes/rangeAudio.ts");
-// A caller that never runs the check still renders with Cutroom's host.
-if (!process.env.SKIP_ISOLATION_CHECK) verify();
 
 const fps = { num: Number(num), den: Number(den) };
 const totalFrames = Number(count);
@@ -28,7 +24,6 @@ const audios = sampleGridAudio(
 const workDir = join(dir, name, "plan", "work");
 await mkdir(workDir, { recursive: true });
 const abortSignal = new AbortController().signal;
-const mix = directAudioStage();
 const common = {
   projectDir: dir,
   workDir,
@@ -42,9 +37,9 @@ const result =
     ? await mixRangeAudio(
         { composition: { audios }, totalFrames, workDir },
         { fps, frames: { start: Number(markIn), end: Number(markOut) } },
-        (stage) => mix({ ...common, ...stage }),
+        (stage) => runAudioStage({ ...common, ...stage }),
       )
-    : await mix({
+    : await runAudioStage({
         ...common,
         fps,
         totalFrames,

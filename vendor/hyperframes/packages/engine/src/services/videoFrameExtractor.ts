@@ -1,3 +1,5 @@
+// Modified by Cutroom so the render host can plan the source pictures a video draws, set its SDR
+// colours and JPEG chroma, choose the file its frames are cached under, and prune the cache itself.
 // fallow-ignore-file unused-class-member code-duplication complexity
 // Modified by Cutroom to seek video reads from FFmpeg's own start, and key cached frames by the file's.
 /**
@@ -100,6 +102,7 @@ import {
   type CacheFrameFormat,
 } from "./extractionCache.js";
 import { framePathsFromDirectory, frameSequencePath } from "./extractedFrameIndex.js";
+import { renderHost, type PictureLookup, type PicturePlan } from "./renderHost.js";
 
 export { resolveProjectRelativeSrc };
 
@@ -114,6 +117,8 @@ export interface VideoElement {
   hasAudio: boolean;
   hidden?: boolean;
   graded?: boolean;
+  /** The host's picture lookup, once it has planned the video's pictures. */
+  pictures?: PictureLookup;
 }
 
 export interface ExtractedFrames {
@@ -126,6 +131,8 @@ export interface ExtractedFrames {
   metadata: VideoMetadata;
   framePaths: Map<number, string>;
   deferredRange?: DeferredFrameRange;
+  /** Frames look their picture up here when the host planned them. */
+  pictures?: PictureLookup;
   /**
    * True when the extractor owns `outputDir` and cleanup should rm it when
    * the render ends. Cache hits set this to false so the shared entry isn't
@@ -314,6 +321,8 @@ export interface ExtractionOptions {
   contentKeyedDirs?: readonly string[];
   urlByAbsentLocalPath?: ReadonlyMap<string, string>;
   shownBox?: { width: number; height: number };
+  /** Extract the host's planned pictures in place of a time window. */
+  pictures?: PicturePlan;
 }
 
 const DOWNLOAD_SUBDIR = "_downloads";
@@ -334,6 +343,8 @@ function halveToCoverScaleFilter(box: { width: number; height: number }): string
 
 const SDR_JPEG_AS_BT601_FULL_RANGE_FILTER =
   "scale=flags=neighbor+accurate_rnd,format=gbrp,scale=out_color_matrix=bt601:out_range=pc:flags=neighbor,format=yuv420p";
+const SDR_JPEG_AS_BT601_FULL_RANGE_FULL_CHROMA_FILTER =
+  "scale=flags=neighbor+accurate_rnd+full_chroma_int,format=gbrp,scale=out_color_matrix=bt601:out_range=pc:flags=bicubic+accurate_rnd,format=yuv444p";
 
 let warnedMissingZscale = false;
 
@@ -1009,7 +1020,8 @@ function chromeGuessForUntaggedMatrix(metadata: VideoMetadata): string[] {
 
 export function sdrCanvasColourFilters(metadata: VideoMetadata, toneMappedToSdr = false): string[] {
   if (!isHdrColorSpaceUtil(metadata.colorSpace)) {
-    return [...chromeGuessForUntaggedMatrix(metadata), SDR_CANVAS_PASSTHROUGH_FILTER];
+    const colour = renderHost().sdrColourFilters?.(metadata) ?? chromeGuessForUntaggedMatrix(metadata);
+    return [...colour, SDR_CANVAS_PASSTHROUGH_FILTER];
   }
   return toneMappedToSdr ? [SDR_CANVAS_PASSTHROUGH_FILTER] : [];
 }
@@ -1226,7 +1238,11 @@ function videoFilterChain(input: VideoFilterChainInput): (seek: number) => strin
     tail.push(...sdrCanvasColourFilters(metadata, toneMappedToSdr));
     if (format === "jpg") {
       if (input.shownBox) tail.push(halveToCoverScaleFilter(input.shownBox));
-      tail.push(SDR_JPEG_AS_BT601_FULL_RANGE_FILTER);
+      tail.push(
+        renderHost().fullChromaJpeg
+          ? SDR_JPEG_AS_BT601_FULL_RANGE_FULL_CHROMA_FILTER
+          : SDR_JPEG_AS_BT601_FULL_RANGE_FILTER,
+      );
     }
   }
   return (seek) => [...head, ...sampling(seek), ...tail];
@@ -1316,7 +1332,7 @@ async function extractVideoFramesRangeUnredacted(
     throw classifyVideoExtractionError(error);
   }
   const playableDuration = resolvePlayableVideoDuration(metadata);
-  if (!(playableDuration > 0)) {
+  if (!options.pictures && !(playableDuration > 0)) {
     throw new VideoSourceExtractionError(
       "invalid_media",
       false,
@@ -1324,7 +1340,7 @@ async function extractVideoFramesRangeUnredacted(
       `Playable video stream duration is ${playableDuration}s`,
     );
   }
-  if (startTime >= playableDuration) {
+  if (!options.pictures && startTime >= playableDuration) {
     throw new VideoSourceExtractionError(
       "media_start_out_of_range",
       false,
@@ -1350,7 +1366,7 @@ async function extractVideoFramesRangeUnredacted(
       !codecMayHaveAlpha(metadata.videoCodec) &&
       (await isFfmpegHwaccelAvailable("videotoolbox")));
 
-  const sampleAtOutputFps = !options.finalFrameOnly;
+  const sampleAtOutputFps = !options.finalFrameOnly && !options.pictures;
   if (options.frameRanges && (!sampleAtOutputFps || metadata.isVFR)) {
     throw new Error("frameRanges extraction needs a constant-frame-rate source");
   }
@@ -1414,6 +1430,35 @@ async function extractVideoFramesRangeUnredacted(
   // Render-scoped temp frames are read once; level 1 measured 3-5x faster for ~14% larger files.
   if (format === "png") encodeArgs.push("-compression_level", "1");
   encodeArgs.push("-y", outputPattern);
+  if (options.pictures) {
+    const plan = options.pictures;
+    options.onProgress?.({ planned: plan.count });
+    await inExtractionSlot(
+      () =>
+        plan.extract({
+          decodeArgs: keepsHdrForChrome ? ["-hwaccel", "videotoolbox", ...decodeArgs] : decodeArgs,
+          filters: filtersFor(0),
+          encodeArgs,
+          signal,
+          timeout: ffmpegProcessTimeout,
+          done: (done) => options.onProgress?.({ done }),
+        }),
+      signal,
+    );
+    const framePaths = framePathsFromDirectory(videoOutputDir, format);
+    if (framePaths.size !== plan.count)
+      throw new Error(`Extracted picture count did not match ${videoId}`);
+    return {
+      videoId,
+      srcPath: videoPath,
+      outputDir: videoOutputDir,
+      framePattern,
+      fps,
+      totalFrames: framePaths.size,
+      metadata,
+      framePaths,
+    };
+  }
 
   const runOptions = { signal, timeout: ffmpegProcessTimeout };
   const filterArgsFor = (seek: number): string[] => {
@@ -1959,6 +2004,7 @@ type PreparedExtraction = {
   sdrToHdrTransfer?: HdrTransfer;
   hdrToSdrTransformKey?: string;
   dedupeKey: string;
+  pictures?: PicturePlan;
 };
 
 type CacheMissTarget = {
@@ -2046,7 +2092,7 @@ function buildSupersetGroup(
   fps: number,
 ): SupersetGroupPlan | null {
   if (misses.length < 2) return null;
-  if (misses.some(({ work }) => work.finalFrameOnly)) return null;
+  if (misses.some(({ work }) => work.pictures || work.finalFrameOnly)) return null;
   // VFR ranges round their frame counts up, so a union extraction's slices
   // are not proven to match independently sought member ranges. Keep them direct.
   if (misses.some(({ work }) => work.metadata.isVFR)) return null;
@@ -2277,7 +2323,9 @@ export async function extractAllVideoFrames(
     join(options.outputDir, DOWNLOAD_SUBDIR),
     ...(options.contentKeyedDirs ?? []),
   ];
-  const cacheKeyInputs = resolvedVideos.map(({ video, videoPath }) => {
+  const { extractionCacheSource } = renderHost();
+  const cacheKeyInputs = resolvedVideos.map(({ video, videoPath: extractedPath }) => {
+    const videoPath = extractionCacheSource?.(extractedPath) ?? extractedPath;
     const stat = readKeyStat(videoPath);
     // Missing files return null — skip the cache path for that entry. The
     // extractor will surface the real file-not-found error downstream, and we
@@ -2479,6 +2527,7 @@ export async function extractAllVideoFrames(
       format: work.format,
       sdrToHdrTransfer: work.sdrToHdrTransfer,
       toneMapHdrToSdr: work.hdrToSdrTransformKey !== undefined,
+      pictures: work.pictures,
       finalFrameOnly: work.finalFrameOnly,
     };
   }
@@ -2511,7 +2560,7 @@ export async function extractAllVideoFrames(
   }
 
   function lookupCacheFor(work: PreparedExtraction): ExtractionOutcome | UniqueExtractionMiss {
-    if (!cacheRootDir) return { work };
+    if (!cacheRootDir || work.pictures?.count === 0) return { work };
     const keyInput = cacheKeyInputs[work.index];
     if (!keyInput) return { work };
     const contentSha256 = keyInput.contentKeyed
@@ -2528,6 +2577,11 @@ export async function extractAllVideoFrames(
       work.metadata.ffmpegStartSeconds !== (work.metadata.startSeconds ?? 0)
         ? `start=${work.metadata.startSeconds ?? 0}`
         : undefined,
+      work.pictures?.cacheKey,
+      ...(renderHost().sdrColourFilters?.(work.metadata) ?? []).filter((filter) =>
+        filter.startsWith("colorspace="),
+      ),
+      work.format === "jpg" && renderHost().fullChromaJpeg ? "cutroom-jpeg444" : undefined,
     ].filter((part): part is string => part !== undefined);
     const transform = transformParts.length > 0 ? transformParts.join("+") : undefined;
 
@@ -2625,6 +2679,7 @@ export async function extractAllVideoFrames(
    */
   async function deferExtraction(work: PreparedExtraction): Promise<ExtractedFrames | null> {
     if (
+      work.pictures ||
       work.finalFrameOnly ||
       work.metadata.isVFR ||
       work.sdrToHdrTransfer !== undefined ||
@@ -2820,6 +2875,47 @@ export async function extractAllVideoFrames(
       }
       try {
         const metadata = videoMetadata[index] ?? (await extractMediaMetadata(videoPath));
+        const { planPictures } = renderHost();
+        const pictures =
+          planPictures &&
+          (await inExtractionSlot(
+            () => planPictures(video, videoPath, configuredFps, options.timelineEnd, signal),
+            signal,
+          ));
+        if (pictures) {
+          video.pictures = pictures.lookup;
+          const format = resolveFrameFormat(metadata, options.format);
+          const sdrToHdrTransfer = sdrToHdrTransfers[index];
+          const hdrToSdrTransform =
+            options.toneMapHdrToSdr === true && isHdrColorSpaceUtil(metadata.colorSpace)
+              ? await hdrToSdrTransformKey()
+              : undefined;
+          const keyInput = cacheKeyInputs[index];
+          if (keyInput) keyInput.mediaStart = 0;
+          return {
+            work: {
+              video,
+              videoPath,
+              index,
+              metadata,
+              format,
+              sdrToHdrTransfer,
+              hdrToSdrTransformKey: hdrToSdrTransform,
+              pictures,
+              videoDuration: 1,
+              extractionMediaStart: 0,
+              finalFrameOnly: false,
+              dedupeKey: JSON.stringify([
+                videoPath,
+                pictures.cacheKey,
+                format,
+                sdrToHdrTransfer,
+                hdrToSdrTransform,
+                ...(renderHost().picturesPerClip ? [video.id] : []),
+              ]),
+            },
+          };
+        }
         alignClipStartToFirstOutputFrame(video, fps);
         const initialWindow = resolveVideoExtractionWindow(video, metadata, options.timelineEnd);
         const window = await resolveFinalFrameExtractionWindow(
@@ -2959,8 +3055,9 @@ export async function extractAllVideoFrames(
   // Sweep when this render wrote something, plus a staleness fallback so a
   // 100%-warm workload (misses never > 0) still reclaims space once a day.
   const sweepDue =
-    breakdown.cacheMisses > 0 ||
-    (cacheRootDir !== undefined && gcSweepDue(cacheRootDir, GC_STALENESS_MS));
+    !renderHost().prunesExtractionCache &&
+    (breakdown.cacheMisses > 0 ||
+      (cacheRootDir !== undefined && gcSweepDue(cacheRootDir, GC_STALENESS_MS)));
   if (cacheRootDir && sweepDue) {
     const gcStats = gcExtractionCache(cacheRootDir, {
       maxBytes: config?.extractCacheMaxBytes ?? DEFAULT_CONFIG.extractCacheMaxBytes,
@@ -3007,6 +3104,10 @@ function getFrameIndexAtTime(
   holdLastFrame = false,
   playbackRate: RateSpec = 1,
 ): number | null {
+  if (extracted.pictures) {
+    const { first, fps, slots } = extracted.pictures;
+    return slots[Math.round((globalTime * fps.num) / fps.den) - first] ?? null;
+  }
   let localTime = Math.max(0, globalTime - videoStart);
   const normalizedPlaybackRate = normalizeRateSpec(playbackRate);
   const loopDuration = timeAtSourceTime(
@@ -3255,7 +3356,14 @@ export function createFrameLookupTable(
   for (const video of videos) {
     const ext = extractedMap.get(video.id);
     if (ext) {
-      table.addVideo(ext, video.start, video.end, video.mediaStart, video.loop, video.playbackRate);
+      table.addVideo(
+        { ...ext, pictures: video.pictures },
+        video.start,
+        video.end,
+        video.mediaStart,
+        video.loop,
+        video.playbackRate,
+      );
     }
   }
 

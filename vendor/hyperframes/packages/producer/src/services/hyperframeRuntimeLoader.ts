@@ -1,4 +1,6 @@
+// Modified by Cutroom. See THIRD_PARTY_NOTICES.md.
 import { createHash } from "node:crypto";
+import { renderHost } from "@hyperframes/engine/render-host";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -56,7 +58,8 @@ export function triedManifestPaths(): readonly string[] {
 }
 
 export function getVerifiedHyperframeRuntimeSource(): string {
-  return resolveVerifiedHyperframeRuntime().runtimeSource;
+  const { runtimeSource } = resolveVerifiedHyperframeRuntime();
+  return renderHost().captureRuntime?.(runtimeSource) ?? runtimeSource;
 }
 
 export function resolveVerifiedHyperframeRuntime(): ResolvedHyperframeRuntime {
