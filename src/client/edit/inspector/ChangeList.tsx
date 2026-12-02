@@ -60,6 +60,8 @@ export function ChangeList({
     hold && held ? held.map((edit) => latest.get(edit.id) ?? edit) : edits;
   if (!rows.length) return null;
   const shown = shownChanges(rows, expanded, limit);
+  // While agent work waits, the section is what needs you: it says so and counts that work.
+  const waiting = rows.filter(pendingEdit).length;
   const clips = new Map<string | undefined, Timeline["clips"][number]>(
     timeline.clips.map((clip) => [clip.id, clip]),
   );
@@ -105,7 +107,8 @@ export function ChangeList({
   return (
     <section className="inspector-section inspector-history">
       <h3>
-        Changes <span className="inspector-count">{rows.length}</span>
+        {waiting ? "To review" : "Changes"}{" "}
+        <span className="inspector-count">{waiting || rows.length}</span>
       </h3>
       <ol className="inspector-changes">
         {shown.map((edit) => {
@@ -197,7 +200,7 @@ export function ChangeList({
               )}
               {edit.by === "agent" && edit.historyId && (
                 <button
-                  className="inspector-accept"
+                  className="inspector-undo"
                   aria-label={`Undo ${edit.label}`}
                   onClick={() =>
                     void stepHistory(projectId, "undo", edit.historyId).catch(
@@ -213,10 +216,10 @@ export function ChangeList({
                   Undo
                 </button>
               )}
-              {/* Accepted agent work reads like your own: settled, nothing to say. */}
-              {edit.by === "human" || edit.accepted ? null : !pendingEdit(
-                  edit,
-                ) ? (
+              {/* Accepted agent work loses its rule and says so; your own edits say nothing. */}
+              {edit.by === "human" ? null : edit.accepted ? (
+                <small>Accepted</small>
+              ) : !pendingEdit(edit) ? (
                 <small>
                   {edit.resolution === "owner"
                     ? "Edited by you"
