@@ -12,6 +12,7 @@ import { ProjectSchema } from "../src/shared/project";
 import { z } from "zod";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import { expect, test } from "./fixtures";
+import { boxFrames } from "./timeline-picks";
 
 const exec = promisify(execFile);
 
@@ -554,15 +555,22 @@ test("timeline edit keys immediately edit and reveal Timeline while Source is sh
         clips.map((clip) => clip.getAttribute("data-clip")).sort(),
       );
   /** Each clip's id, place and whether it is on, as the timeline draws them. */
-  const shown = () =>
-    timeline.locator("[data-clip]").evaluateAll((clips) =>
-      clips
-        .map((clip) => {
-          const style = getComputedStyle(clip);
-          return `${clip.getAttribute("data-clip")} ${style.getPropertyValue("--s")}+${style.getPropertyValue("--d")} ${!clip.classList.contains("disabled")}`;
-        })
-        .sort(),
-    );
+  const shown = async () =>
+    (
+      await timeline.locator("[data-clip]").evaluateAll((clips) =>
+        clips.map((clip) => ({
+          id: clip.getAttribute("data-clip"),
+          left: (clip as HTMLElement).style.left,
+          width: (clip as HTMLElement).style.width,
+          enabled: !clip.classList.contains("disabled"),
+        })),
+      )
+    )
+      .map((box) => {
+        const { start, duration } = boxFrames(box);
+        return `${box.id} ${start}+${duration} ${box.enabled}`;
+      })
+      .sort();
   const held = before.clips
     .map(
       ({ id, start, duration, enabled }) =>

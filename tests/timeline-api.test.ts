@@ -113,6 +113,8 @@ test("a project summary reports the picture size and length the editor would sho
       width: 1080,
       height: 1920,
       duration: 20,
+      clips: 3,
+      toReview: 0,
     });
     // No authored size or length: the size the preview renders at, and the end of the last clip.
     await writeFile(
@@ -123,6 +125,53 @@ test("a project summary reports the picture size and length the editor would sho
       width: 1920,
       height: 1080,
       duration: 3.5,
+      clips: 1,
+      toReview: 0,
+    });
+    // An agent's pass waits on Home until the owner accepts it, counted once however many clips.
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: createMcpHttpHandler({
+        fetch: (url, init) => fixture.app.request(url, init),
+      }),
+    });
+    const client = new Client({ name: "summary-test", version: "1.0.0" });
+    try {
+      await client.connect(
+        new StreamableHTTPClientTransport(
+          new URL(`http://127.0.0.1:${server.port}/mcp`),
+        ),
+      );
+      const { revision } = z
+        .object({
+          structuredContent: z.object({
+            result: z.object({ revision: z.string() }),
+          }),
+        })
+        .parse(
+          await client.callTool({
+            name: "timeline_read",
+            arguments: { projectId: fixture.project.id },
+          }),
+        ).structuredContent.result;
+      const edited = await client.callTool({
+        name: "timeline_edit",
+        arguments: {
+          projectId: fixture.project.id,
+          expectedRevision: revision,
+          label: "Fade the card",
+          commands: [{ type: "setClip", clipId: "card", opacity: 0.5 }],
+        },
+      });
+      expect(edited.isError, JSON.stringify(edited.content)).not.toBe(true);
+    } finally {
+      await client.close();
+      server.stop(true);
+    }
+    expect(await summary(fixture.project.id)).toMatchObject({
+      clips: 1,
+      toReview: 1,
     });
     await writeFile(join(fixture.project.path, "index.html"), "<p>notes</p>");
     expect(

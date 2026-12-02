@@ -130,6 +130,9 @@ export const ProjectSummarySchema = z.object({
   height: z.number().positive(),
   /** Seconds. */
   duration: z.number().nonnegative(),
+  clips: z.number().int().nonnegative(),
+  /** Agent edits on the root timeline still waiting for the owner, counted by pass. */
+  toReview: z.number().int().nonnegative(),
 });
 /** A project's display name: one line of text, shown on Home, in the header and in export names. */
 /** Control characters and bidirectional overrides would hide or reorder what a name shows. */

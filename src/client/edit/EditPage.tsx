@@ -210,13 +210,13 @@ export function EditPage({
     // J, K and L drive playback while held, so their releases count wherever focus is.
     const press = (event: KeyboardEvent) => {
       const key = jogKeyOf(event);
-      if (key) jog.keyDown(key);
+      if (key) jog.keyDown(key, event.timeStamp);
     };
     const release = (event: KeyboardEvent) => {
       const key = jogKeyOf(event);
-      if (key) jog.release(key);
+      if (key) jog.release(key, event.timeStamp);
     };
-    const reset = () => jog.reset();
+    const reset = (event: Event) => jog.reset(event.timeStamp);
     window.addEventListener("keydown", press, true);
     window.addEventListener("keyup", release);
     window.addEventListener("blur", reset);

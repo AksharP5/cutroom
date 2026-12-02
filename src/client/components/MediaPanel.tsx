@@ -35,7 +35,7 @@ import { addMediaVersion, versionMediaTarget } from "../edit/versions";
 import { clipName } from "../../shared/timeline/labels";
 import { closeSource, openSource, useSource } from "../edit/source";
 import { stepHistory, useTimeline } from "../edit/timeline";
-import { gridStep } from "../home";
+import { listStep } from "../home";
 import {
   actionFor,
   focusByKeyboard,
@@ -1009,10 +1009,9 @@ export function MediaPanel({
                   ".media-row",
                 ),
               ];
-              const next = gridStep(
+              const next = listStep(
                 event.key,
                 rows.indexOf(event.target),
-                1,
                 rows.length,
               );
               if (next === null) return;

@@ -7,6 +7,7 @@ import {
   speedLevel,
   speedPoints,
 } from "../../shared/timeline/speed";
+import { spanBox } from "./math";
 import type { Row } from "./math";
 
 /** Constant-speed clips whose speed line Ctrl+R shows, so a ramp can be started on the clip. */
@@ -61,7 +62,7 @@ export const ClipSpeed = memo(function ClipSpeed({
     <div
       className={`tl-mix tl-speed on-${row.track.kind}${row.track.locked ? " locked" : ""}`}
       data-clip-speed={clip.id}
-      style={{ "--s": clip.start, "--d": clip.duration, top: 0 }}
+      style={{ ...spanBox(clip.start, clip.duration, 1), top: 0 }}
     >
       <svg
         className="tl-fade-curve"
