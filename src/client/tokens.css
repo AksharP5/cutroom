@@ -136,7 +136,7 @@
   --clip-disabled-filter: saturate(0); /* static, never animated */
   --clip-disabled-opacity: 0.4; /* with the filter, a clip that is off reads at a glance */
 
-  /* Markers: flags and names in the marker's colour (7.7:1+ on the ground). No yellow, blue or red.
+  /* Markers: a flag in the marker's colour (7.7:1+ on the ground), its name in --text-secondary. No yellow, blue or red.
      The stored key "yellow" now reads Teal. */
   --marker-grey: #a8a8a8; /* default */
   --marker-green: #84bd86;
