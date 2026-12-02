@@ -53,6 +53,13 @@ export function createViewport(
   let fitted = true;
   /** A ripple preserves the zoom last established by Fit even when the current fit changes. */
   let fittedScale = 0;
+  /**
+   * The Fit scale a zoom key just left. The canvas keeps drawing the clips Fit gave it until two
+   * frames have shown the new zoom, so that first frame mounts no clip boxes; then the boxes
+   * take over. At 1,000 clips mounting them in the key's frame took about 56 ms.
+   */
+  let leftFit = 0;
+  let handoff = 0;
   /** The next change of width keeps the zoom: the mixer opening or closing beside the lanes. */
   let holding = false;
   let gesturing = false;
@@ -83,6 +90,25 @@ export function createViewport(
     ppf = next;
     grid.style.setProperty("--ppf", String(ppf));
   };
+  /** Gives the clips back to their boxes now. Says whether the canvas still held them. */
+  const release = () => {
+    cancelAnimationFrame(handoff);
+    handoff = 0;
+    const held = leftFit !== 0;
+    leftFit = 0;
+    return held;
+  };
+  const holdCanvas = (scale: number) => {
+    cancelAnimationFrame(handoff);
+    leftFit = scale;
+    handoff = requestAnimationFrame(() => {
+      handoff = requestAnimationFrame(() => {
+        handoff = 0;
+        leftFit = 0;
+        onChange(false);
+      });
+    });
+  };
   const scrollTo = (left: number) => {
     scroller.scrollLeft = left;
     scroll = scroller.scrollLeft;
@@ -97,7 +123,10 @@ export function createViewport(
     const at = scroller.scrollLeft;
     const frame = (exact + anchor) / ppf;
     const left = next === fit ? 0 : scrollForAnchor(frame, anchor, next);
+    const leaving = fittedScale || leftFit;
     write(next);
+    if (keyed && leaving && next !== fit) holdCanvas(leaving);
+    else release();
     // Setting even an unchanged scroll offset would lay out the new zoom synchronously.
     if (left === at) {
       scroll = at;
@@ -157,7 +186,10 @@ export function createViewport(
     if (gesturing === active) return;
     gesturing = active;
     grid.toggleAttribute("data-gesturing", active);
-    if (active) wheel = null;
+    if (!active) return;
+    wheel = null;
+    // A press hits clip boxes, so they mount at once.
+    if (release()) onChange(false);
   }
 
   let pointer: number | null = null;
@@ -271,6 +303,7 @@ export function createViewport(
     // A held view keeps whether it was fitted, so a later resize of the window still refits it.
     if (!holding) fitted = ppf === fit;
     holding = false;
+    if (!sameLength) release();
     if (owed !== null && !sameLength) centre(owed);
     onChange(false);
   }
@@ -302,6 +335,7 @@ export function createViewport(
      * project opening does. The new timeline must be measured first.
      */
     place(placement: ViewPlacement | null) {
+      release();
       owed = null;
       beforeFit = null;
       if (!placement || placement.fitted) {
@@ -314,7 +348,7 @@ export function createViewport(
       fitted = ppf === fit;
       onChange(true);
     },
-    fittedScale: () => fittedScale,
+    fittedScale: () => fittedScale || leftFit,
     state: (): ViewState => ({
       ppf,
       fit,
@@ -357,6 +391,7 @@ export function createViewport(
       );
     },
     destroy() {
+      cancelAnimationFrame(handoff);
       resized.disconnect();
       events.abort();
     },
