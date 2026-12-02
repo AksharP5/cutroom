@@ -111,6 +111,10 @@ export function createJog(player: () => Transport) {
   const momentary = createHoldKey<Direction, TransportState>(
     MOMENTARY_SHUTTLE_MS,
   );
+  function cancelMomentary() {
+    momentary.cancel();
+    driving?.setMomentary(false);
+  }
 
   function apply([next, effect]: [Jog, JogEffect]) {
     jog = next;
@@ -123,8 +127,10 @@ export function createJog(player: () => Transport) {
   function restore(key: Direction | undefined, at: number) {
     const hold = momentary.release(key, at);
     // A newer transport command takes precedence over the old key.
-    if (hold && driving?.use.getState().state === hold.applied)
-      driving.restoreSpeed(hold.previous);
+    if (!hold || !driving || driving.use.getState().state !== hold.applied)
+      return;
+    if (hold.qualified) driving.restoreSpeed(hold.previous);
+    else driving.setMomentary(false);
   }
 
   return {
@@ -136,7 +142,7 @@ export function createJog(player: () => Transport) {
     press(key: JogKey) {
       const since = down.get(key);
       if (since === undefined) {
-        momentary.cancel();
+        cancelMomentary();
         const [, effect] = jogPress(idleJog, key);
         if (effect) apply([jog, effect]);
         return;
@@ -147,13 +153,16 @@ export function createJog(player: () => Transport) {
       if (key !== "stop" && action[1]?.type === "shuttle") {
         const current = target.use.getState().state;
         const previous = momentary.previous(key, current);
-        momentary.cancel();
+        cancelMomentary();
         apply(action);
         const applied = target.use.getState().state;
         if (applied !== current)
-          momentary.begin({ key, since, previous, applied });
+          momentary.begin({ key, since, previous, applied }, () => {
+            if (target.use.getState().state === applied)
+              target.setMomentary(true);
+          });
       } else {
-        momentary.cancel();
+        cancelMomentary();
         apply(action);
       }
       clearTimeout(timer);
