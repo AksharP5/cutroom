@@ -61,7 +61,7 @@ test("a pointer click on Plate or Align gives Space and the arrows back to the t
   await expect.poll(async () => (await title())?.plate).not.toBeNull();
   await page.keyboard.press("Space");
   await expect(
-    page.getByRole("button", { name: "Play forward", exact: true }),
+    page.getByRole("button", { name: "Play", exact: true }),
   ).toHaveAttribute("aria-pressed", "true");
   await page.keyboard.press("k");
   await expect(plate).toBeChecked();
@@ -95,7 +95,7 @@ test("a colour picked with the pointer gives the keys back to the transport", as
   await expect.poll(async () => (await title())?.color).toBe("#00ff88");
   await page.keyboard.press("l");
   await expect(
-    page.getByRole("button", { name: "Play forward", exact: true }),
+    page.getByRole("button", { name: "Play", exact: true }),
   ).toHaveAttribute("aria-pressed", "true");
   await page.keyboard.press("k");
 });
@@ -106,6 +106,8 @@ test("a keyboard user on Plate keeps focus and Space toggles it", async ({
 }) => {
   const { inspector, title, clock } = await openTitle(page, request);
   const plate = inspector.getByRole("checkbox", { name: "Plate" });
+  // The bar, where the clock left focus, comes after the inspector, as it does on screen.
+  await inspector.getByRole("button", { name: "Close inspector" }).focus();
   for (let tab = 0; tab < 80; tab++) {
     if (await plate.evaluate((element) => element === document.activeElement))
       break;

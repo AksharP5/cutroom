@@ -118,7 +118,7 @@ for (const viewport of viewports) {
       page.getByRole("button", { name: "Inspector", exact: true }),
       page.getByRole("button", { name: "Export", exact: true }),
       page.getByRole("button", { name: "Import media", exact: true }),
-      page.getByRole("button", { name: "Play forward", exact: true }),
+      page.getByRole("button", { name: "Play", exact: true }),
       page.getByRole("button", { name: /^Model:/ }),
       page.getByLabel("Message your agent", { exact: true }),
     ]) {
@@ -161,7 +161,7 @@ for (const viewport of viewports) {
     await composer.fill("A clear message on the dark workspace.");
     await expectReadable(composer);
     await expectReadable(
-      page.getByRole("button", { name: "Play forward", exact: true }),
+      page.getByRole("button", { name: "Play", exact: true }),
     );
     await expectReadable(page.getByRole("button", { name: /^Current time/ }));
     await expect(page.getByRole("button", { name: /theme/i })).toHaveCount(0);

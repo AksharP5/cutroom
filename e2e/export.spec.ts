@@ -311,7 +311,7 @@ test("two default exports choose distinct names, show size and keep the tool row
   const { project, errors } = await exportable(page, request);
   await page.goto(`/#project/${project.id}`);
   await expect(page.locator('[data-clip="picture"]')).toBeVisible();
-  const tools = page.getByRole("toolbar", { name: "Tools", exact: true });
+  const tools = page.getByRole("toolbar", { name: "Project", exact: true });
   const positions = () =>
     tools.locator(":scope > button").evaluateAll((buttons) =>
       buttons.map((button) => ({
@@ -414,7 +414,10 @@ test("Export reports a refused pending edit instead of rendering the saved versi
   // A range edit is optimistic too, and uses the same queue as a gesture.
   await page.getByRole("region", { name: "Viewer" }).click();
   await page.keyboard.press("i");
-  await expect(page.getByText(/In\s*00:00:00:00/)).toBeVisible();
+  await expect(page.locator(".tl-bracket.in")).toHaveAttribute(
+    "style",
+    /--f: 0\b/,
+  );
   let renders = 0;
   page.on("request", (sent) => {
     if (sent.method() === "POST" && sent.url().endsWith("/render")) renders++;

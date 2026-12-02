@@ -315,7 +315,7 @@ test("typing a note after a stroke never drives the editor, and another note kee
   const preview = page.frameLocator("iframe[title='Composition preview']");
   await expect(preview.locator("#headline")).toHaveText("Note focus");
   const now = page.getByRole("button", { name: /^Current time/ });
-  const stop = page.getByRole("button", { name: "Stop" });
+  const play = page.getByRole("button", { name: "Play", exact: true });
   const note = page.getByLabel("What should change?");
 
   await page.getByRole("region", { name: "Viewer" }).click();
@@ -336,7 +336,7 @@ test("typing a note after a stroke never drives the editor, and another note kee
   const untouched = async (text: string) => {
     await expect(note).toHaveValue(text);
     await expect(note).toBeFocused();
-    await expect(stop).toHaveAttribute("aria-pressed", "true");
+    await expect(play).toHaveAttribute("aria-pressed", "false");
     await expect(now).toHaveText("00:00:01:00");
     expect(await page.evaluate(() => document.fullscreenElement)).toBeNull();
     expect(await range()).toEqual({ in: 30, out: null });

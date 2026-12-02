@@ -166,7 +166,7 @@ test("linked inspector audio edits, fades, undo, MCP acceptance and preview/expo
   await gain.press("Escape");
   await expect(gain).toHaveValue("-6.0 dB");
   await expect(
-    page.getByRole("button", { name: "Play forward", exact: true }),
+    page.getByRole("button", { name: "Play", exact: true }),
   ).toHaveAttribute("aria-pressed", "false");
   await gain.fill("-9 dB");
   await page.locator('[data-clip="music"]').click();
@@ -244,7 +244,7 @@ test("linked inspector audio edits, fades, undo, MCP acceptance and preview/expo
       .getByRole("listitem")
       .filter({ hasText: "Set gain to +6.0 dB" });
     await row.getByRole("button", { name: "Accept", exact: true }).click();
-    // Accepted work settles quietly: no rule, no button.
+    // Accepted work loses its rule and its buttons, and says Accepted.
     await expect(
       row.getByRole("button", { name: "Accept", exact: true }),
     ).toHaveCount(0);
@@ -422,7 +422,7 @@ test("linked Changes has one row per history entry and keeps review and session 
   await page.locator('[data-clip="picture"]').click();
   const inspector = page.getByRole("complementary", { name: "Inspector" });
   const history = inspector.locator(".inspector-history");
-  const summary = history.locator("h3");
+  const summary = history.locator("> summary");
   const rows = history.getByRole("listitem");
   await expect(inspector.locator("summary")).toHaveText([
     "Transform",
@@ -465,7 +465,10 @@ test("linked Changes has one row per history entry and keeps review and session 
   expect(response.ok(), await response.text()).toBe(true);
   const agentRow = rows.filter({ hasText: "Set speed to 50%" });
   await expect(rows).toHaveCount(2);
-  await expect(summary).toHaveText("Changes 2");
+  // The agent's pass leads under "To review", your trim follows under its own head.
+  await expect(summary).toHaveText("To review 1");
+  await expect(history.locator(".inspector-subhead")).toHaveText("Changes");
+  await expect(rows.first()).toContainText("Set speed to 50%");
   // Another review surface can accept one partner before this grouped row is accepted.
   const changes = (await read()).clipEdits!.filter(
     (edit) => edit.by === "agent",
@@ -484,7 +487,8 @@ test("linked Changes has one row per history entry and keeps review and session 
     ).ok(),
   ).toBe(true);
   await agentRow.getByRole("button", { name: "Accept", exact: true }).click();
-  // Accepted work settles quietly: no rule, no button.
+  await expect(summary).toHaveText("Changes 2");
+  // Accepted work loses its rule and its buttons, and says Accepted.
   await expect(
     agentRow.getByRole("button", { name: "Accept", exact: true }),
   ).toHaveCount(0);

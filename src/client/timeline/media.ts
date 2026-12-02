@@ -5,7 +5,7 @@ import {
   previewMediaPath,
 } from "../../shared/media";
 import { waveformPeak } from "./math";
-import { fetchMediaProbe, fetchMediaReady } from "../mediaAsset";
+import { fetchMediaReady } from "../mediaAsset";
 import { filmGrades } from "./filmGrades";
 import type { Grade } from "../../shared/timeline/grade";
 
@@ -40,7 +40,53 @@ const FilmSchema = z.object({
 });
 export type Film = z.infer<typeof FilmSchema>;
 
+/** The cell at or immediately before a source time, without touching the media cache. */
+export function filmTileAt(strip: Film, time: number) {
+  const index = Math.min(
+    strip.count - 1,
+    Math.max(0, Math.floor(time / mediaSettings.filmstripInterval + 1e-6)),
+  );
+  const sheet = strip.sheets[Math.floor(index / mediaSettings.tilesPerSheet)];
+  if (!sheet) return;
+  const cell = index - sheet.start;
+  return {
+    index,
+    spriteUrl: sheet.spriteUrl,
+    x: (cell % sheet.columns) * strip.tileWidth,
+    y: Math.floor(cell / sheet.columns) * strip.tileHeight,
+    width: strip.tileWidth,
+    height: strip.tileHeight,
+  };
+}
+
 export type TimelineMedia = ReturnType<typeof createTimelineMedia>;
+
+type TileReader = TimelineMedia["peekTile"];
+const tileReaders = new Map<string, TileReader>();
+const tileReaderKey = (projectId: string, composition: string) =>
+  `${projectId}\0${composition}`;
+
+/** The timeline canvas owns the decoded sheets. Viewers only borrow pixels from it. */
+export function attachTimelineTiles(
+  projectId: string,
+  composition: string,
+  read: TileReader,
+) {
+  const key = tileReaderKey(projectId, composition);
+  tileReaders.set(key, read);
+  return () => {
+    if (tileReaders.get(key) === read) tileReaders.delete(key);
+  };
+}
+
+export function peekTimelineTile(
+  projectId: string,
+  composition: string,
+  src: string,
+  time?: number,
+) {
+  return tileReaders.get(tileReaderKey(projectId, composition))?.(src, time);
+}
 
 interface Cache<T> {
   start(key: string): Promise<void>;
@@ -57,8 +103,6 @@ interface Cache<T> {
  * Every read answers at once from memory: undefined means not there yet, or never. A first read
  * starts the fetch, and `onLoad` runs when something new can be drawn.
  */
-const STEREO = 2;
-
 export function createTimelineMedia(
   projectId: string,
   composition: string,
@@ -97,6 +141,12 @@ export function createTimelineMedia(
     return path === null
       ? null
       : `${project}/${kind}?path=${path.encoded}&v=${path.version}${query}`;
+  };
+  const stillUrl = (src: string) => {
+    const path = pathOf(src);
+    return path === null
+      ? null
+      : `/api/projects/${encodeURIComponent(projectId)}/preview/${path.encoded.replaceAll("%2F", "/")}?v=${path.version}`;
   };
 
   /** Keys read since the last paint began, which are never dropped to make room. */
@@ -222,17 +272,6 @@ export function createTimelineMedia(
     return Float32Array.from(pairs, (peak) => waveformPeak(peak / 32768));
   });
 
-  // A source whose probe fails or names no channels draws centred, as stereo does.
-  const probes = cache((url) =>
-    fetchMediaProbe(url, closing.signal)
-      .catch((error: unknown) => {
-        if (!closing.signal.aborted)
-          console.warn(`Timeline media failed to load: ${url}`, error);
-        return null;
-      })
-      .then((probe) => probe?.channels ?? STEREO),
-  );
-
   const firstPeaks = new Map<string, string>();
 
   let wanted: string[] = [];
@@ -294,13 +333,33 @@ export function createTimelineMedia(
       return url === null ? undefined : films.get(url);
     },
     sheet: (url: string) => pictures.get(url),
+    /** A decoded sprite cell or still. A miss never starts a request or a decode. */
+    peekTile(src: string, time?: number) {
+      if (time === undefined) {
+        const url = stillUrl(src);
+        const image = url === null ? undefined : stills.peek(url);
+        return (
+          image && {
+            image,
+            index: 0,
+            x: 0,
+            y: 0,
+            width: image.width,
+            height: image.height,
+          }
+        );
+      }
+      const url = route("filmstrip", src);
+      const strip = url === null ? undefined : films.peek(url);
+      if (!strip) return;
+      const tile = filmTileAt(strip, time);
+      const image = tile && pictures.peek(tile.spriteUrl);
+      return tile && image ? { ...tile, image } : undefined;
+    },
     /** An image file, scaled down to the height of a filmstrip tile. */
     still(src: string) {
-      const path = pathOf(src);
-      if (path === null) return undefined;
-      return stills.get(
-        `/api/projects/${encodeURIComponent(projectId)}/preview/${path.encoded.replaceAll("%2F", "/")}?v=${path.version}`,
-      );
+      const url = stillUrl(src);
+      return url === null ? undefined : stills.get(url);
     },
     /** The frame at a time, if it has arrived. `wantFrames` asks for it. */
     frame(src: string, time: number) {
@@ -314,11 +373,6 @@ export function createTimelineMedia(
     wantFrames(list: readonly { src: string; time: number }[]) {
       wanted = list.flatMap(({ src, time }) => frameUrl(src, time) ?? []);
       pump();
-    },
-    /** How many channels a source's sound has, once its probe has answered. */
-    channels(src: string) {
-      const url = route("probe", src);
-      return url === null ? STEREO : probes.get(url);
     },
     /**
      * Minimum and maximum pairs of one chunk of a waveform level, bucket `chunk * PEAK_CHUNK`
@@ -339,8 +393,7 @@ export function createTimelineMedia(
       wanted = [];
       firstPeaks.clear();
       paths.clear();
-      for (const held of [films, pictures, stills, frames, peaks, probes])
-        held.clear();
+      for (const held of [films, pictures, stills, frames, peaks]) held.clear();
     },
   };
 }

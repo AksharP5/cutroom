@@ -1050,16 +1050,15 @@ export function createTimelineRoutes(
         const value = Number(root.attrs[name]);
         return Number.isFinite(value) && value > 0 ? value : fallback;
       };
-      const waiting = (
-        await reviews.changeDetails(project, "index.html")
-      ).filter(pendingEdit);
+      const passes = pendingPasses(
+        await reviews.changeDetails(project, "index.html"),
+      );
       return c.json({
         width: size("data-width", 1920),
         height: size("data-height", 1080),
         duration: toSeconds(timeline.duration, timeline.fps),
         clips: timeline.clips.length,
-        toReview: new Set(waiting.map((edit) => edit.historyId ?? edit.id))
-          .size,
+        toReview: passes.length,
       } satisfies ProjectSummary);
     } catch (error) {
       return refused(c, error);

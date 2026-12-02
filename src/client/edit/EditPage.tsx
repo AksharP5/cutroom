@@ -3,15 +3,15 @@ import { isAudioKind } from "../../shared/timeline/schema";
 import { watchMattes } from "./mattes";
 import { watchPreparation } from "./preparation";
 import { useContext, useEffect, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import {
   ArrowClockwise,
   ArrowCounterClockwise,
   Code,
+  CornersIn,
+  CornersOut,
   FrameCorners,
   GridNine,
-  Magnet,
-  LinkSimple,
-  Waveform,
 } from "@phosphor-icons/react";
 import { z } from "zod";
 import type { EditorContext } from "../../shared/editor";
@@ -47,7 +47,7 @@ import {
   InspectorToggle,
   useTimingEdit,
 } from "./inspector/Inspector";
-import { matchFrame } from "./keys";
+import { matchFrame, stepWithHud } from "./keys";
 import { keyAt, keyframeFrames, removeAt } from "./keyframeKeys";
 import { inspectorSubject } from "./inspector/fields";
 import { editorContext, publishSelection } from "./agentContext";
@@ -79,8 +79,10 @@ import { SourceViewer } from "./SourceViewer";
 import { CompositionPath } from "./CompositionPath";
 import { Divider } from "../components/Divider";
 import { lastTimeline, newTimeline } from "./compositions";
-import { ToolButtons } from "./ToolButtons";
+import { pictureTools, ToolButtons } from "./ToolButtons";
+import { Toast } from "../components/Toast";
 import { createJog, jogKeyOf } from "./jog";
+import { showHudAction } from "./hud";
 import { CodePanel } from "./code/CodePanel";
 import { codeCanLeave, openFile, useCode } from "./code/code";
 import { TransportBar } from "./TransportBar";
@@ -122,7 +124,7 @@ function edits({ clips, tracks }: Timeline) {
   ].sort((a, b) => a - b);
 }
 
-/** Cutroom's own editor: tool row, viewer, transport, and the timeline below a split. */
+/** Cutroom's own editor: the header over the picture, the viewer, the bar, and the timeline. */
 export function EditPage({
   projectId,
   projectName,
@@ -131,6 +133,7 @@ export function EditPage({
   onSaveNote,
   onOpenNote,
   projectPath,
+  settings,
 }: {
   projectId: string;
   projectName: string;
@@ -141,6 +144,8 @@ export function EditPage({
   onOpenNote(id: string): void;
   /** The project folder, for copying a file's full path. */
   projectPath: string;
+  /** The app's Settings button, last in the header. */
+  settings: ReactNode;
 }) {
   const voiceover = useVoiceover(projectId);
   const codeOpen = useWorkspace((state) => state.code);
@@ -182,6 +187,7 @@ export function EditPage({
   };
   const page = useRef<HTMLDivElement>(null);
   const viewer = useRef<HTMLElement>(null);
+  const fullscreenButton = useRef<HTMLButtonElement>(null);
   const timelinePanel = useRef<HTMLElement>(null);
   const [previewChange, setPreviewChange] = useState({
     revision: 0,
@@ -197,8 +203,6 @@ export function EditPage({
     (state) => state.editorErrors.timeline === NO_COMPOSITION_ROOT,
   );
   useFollowVariables(projectId, opened ? composition : null);
-  const snapping = useTimeline((state) => state.snapping);
-  const linkedSelection = useTimeline((state) => state.linkedSelection);
   const source = useSource((state) => state.file !== null);
   const sourceShown = useSource((state) => state.shown);
   /** The transport keys and bar drive what the viewer shows. */
@@ -326,8 +330,15 @@ export function EditPage({
   useEffect(() => startScrubAudio(), []);
 
   useEffect(() => {
-    const change = () =>
-      setFullscreen(document.fullscreenElement === viewer.current);
+    const change = () => {
+      const on = document.fullscreenElement === viewer.current;
+      setFullscreen(on);
+      // Leaving takes the viewer's bar away; focus that was in it, or lost, goes to the button.
+      const focus = document.activeElement;
+      const bar = viewer.current?.querySelector(":scope > .shell-bar");
+      if (!on && (focus === document.body || bar?.contains(focus)))
+        fullscreenButton.current?.focus({ preventScroll: true });
+    };
     document.addEventListener("fullscreenchange", change);
     return () => document.removeEventListener("fullscreenchange", change);
   }, []);
@@ -350,7 +361,7 @@ export function EditPage({
       useWorkspace.setState({ inspector: false });
       page.current
         ?.querySelector<HTMLButtonElement>(
-          '.edit-tools [aria-label="Inspector"]',
+          '.shell-head-end [aria-label="Inspector"]',
         )
         ?.focus();
     };
@@ -420,10 +431,6 @@ export function EditPage({
         ),
       );
     else if (view) player.seek(to(edits(view.timeline), frame));
-  };
-  const second = () => {
-    const { fps } = playing();
-    return Math.round(fps.num / fps.den);
   };
   const last = () => playing().duration - 1;
   /** Markers belong to the timeline, so their keys show it even while a source is up. */
@@ -528,10 +535,10 @@ export function EditPage({
       const roll = toFrames(2, fps);
       player.playAround(span.from - roll, span.to + roll);
     },
-    controlStepReverse: () => player.step(-1),
-    controlStepForward: () => player.step(1),
-    controlLargeStepReverse: () => player.step(-second()),
-    controlLargeStepForward: () => player.step(second()),
+    controlStepReverse: () => stepWithHud(player, -1, "f"),
+    controlStepForward: () => stepWithHud(player, 1, "f"),
+    controlLargeStepReverse: () => stepWithHud(player, -1, "s"),
+    controlLargeStepForward: () => stepWithHud(player, 1, "s"),
     controlClipPrev: () =>
       jump((stops, frame) => stops.findLast((stop) => stop < frame) ?? 0),
     controlClipNext: () =>
@@ -673,142 +680,158 @@ export function EditPage({
   };
   useKeymap(handlers);
 
+  const bar = (
+    <TransportBar
+      key={sourceShown ? "source" : "timeline"}
+      player={player}
+      fullscreen={fullscreen}
+      voiceover={sourceShown ? undefined : voiceover}
+      mode={mode}
+      onMode={setMode}
+    />
+  );
+
   return (
     <div ref={page} className="edit-page">
-      <div
-        className="edit-tools"
-        role="toolbar"
-        aria-label="Tools"
-        onClick={blurPointerButton}
-      >
-        <ToolButtons mode={mode} onMode={setMode} />
-        {source && (
-          <>
-            <span className="edit-separator" />
-            <div className="edit-views" role="group" aria-label="Viewer">
-              {(["Source", "Timeline"] as const).map((view) => (
+      {/* The header over the stage and the inspector; the project's own cell is over the left column. */}
+      <header className="shell-head" role="banner">
+        {/* Two toolbars with the notice between them, in neither. */}
+        <div className="shell-head-stage">
+          <div
+            className="shell-head-start"
+            role="toolbar"
+            aria-label="Editor"
+            onClick={blurPointerButton}
+          >
+            <div className="shell-views" role="group" aria-label="Viewer">
+              {(["Timeline", "Source"] as const).map((view) => (
                 <button
                   key={view}
-                  className="edit-tool"
+                  className="shell-view"
                   aria-pressed={sourceShown === (view === "Source")}
                   title={hint("viewToggleSourceTimeline")}
-                  onClick={() => showSource(view === "Source")}
+                  onClick={() =>
+                    runAction(
+                      view === "Source"
+                        ? "viewActiveWindowSelectionSourceViewer"
+                        : "viewActiveWindowSelectionTimelineViewer",
+                    )
+                  }
                 >
                   {view}
                 </button>
               ))}
             </div>
-          </>
-        )}
-        <span className="edit-grow" />
-        <button
-          className="edit-icon"
-          aria-label="Snapping"
-          aria-pressed={snapping}
-          title={hint("editSnapping")}
-          onClick={() => useTimeline.setState({ snapping: !snapping })}
-        >
-          <Magnet size={16} weight={snapping ? "fill" : "regular"} />
-        </button>
-        <button
-          className="edit-icon"
-          aria-label="Linked selection"
-          aria-pressed={linkedSelection}
-          title={hint("editLinkedSelection")}
-          onClick={() => runAction("editLinkedSelection")}
-        >
-          <LinkSimple size={16} weight={linkedSelection ? "fill" : "regular"} />
-        </button>
-        <button
-          className="edit-icon"
-          aria-label="Audio scrubbing"
-          aria-pressed={audioScrubbing}
-          title={hint("editScrubAudio")}
-          onClick={() =>
-            useWorkspace.setState({ audioScrubbing: !audioScrubbing })
-          }
-        >
-          <Waveform size={16} weight={audioScrubbing ? "fill" : "regular"} />
-        </button>
-        <button
-          className="edit-icon"
-          aria-label="Safe zones"
-          aria-pressed={safeZones}
-          title={hint("viewSafeAreaToggle")}
-          onClick={() => useWorkspace.setState({ safeZones: !safeZones })}
-        >
-          <FrameCorners size={16} weight={safeZones ? "fill" : "regular"} />
-        </button>
-        <button
-          className="edit-icon"
-          aria-label="Grid"
-          aria-pressed={grid}
-          title={hint("cutroomToggleGrid")}
-          onClick={() => useWorkspace.setState({ grid: !grid })}
-        >
-          <GridNine size={16} weight={grid ? "fill" : "regular"} />
-        </button>
-        <SelectMenu<Zoom>
-          className="edit-zoom"
-          label="Viewer zoom"
-          title="Viewer zoom"
-          value={zoom}
-          options={[
-            { value: "fit", label: "Fit" },
-            { value: "actual", label: "100%" },
-          ]}
-          onChange={setZoom}
-        />
-        <button
-          className="edit-icon"
-          aria-label="Code"
-          aria-controls="code-panel"
-          aria-pressed={codeOpen}
-          title={hint("cutroomToggleCode")}
-          onClick={() => useWorkspace.setState({ code: !codeOpen })}
-        >
-          <Code size={16} />
-        </button>
-        <span className="edit-separator" />
-        <button
-          className="edit-icon"
-          aria-label="Undo"
-          aria-description={history.nextUndo?.label}
-          title={hint(
-            "editUndo",
-            history.nextUndo ? `Undo ${history.nextUndo.label}` : undefined,
-          )}
-          disabled={!history.canUndo}
-          onClick={() => step("undo")}
-        >
-          <ArrowCounterClockwise size={16} />
-        </button>
-        <button
-          className="edit-icon"
-          aria-label="Redo"
-          aria-description={history.nextRedo?.label}
-          title={hint(
-            "editRedo",
-            history.nextRedo ? `Redo ${history.nextRedo.label}` : undefined,
-          )}
-          disabled={!history.canRedo}
-          onClick={() => step("redo")}
-        >
-          <ArrowClockwise size={16} />
-        </button>
-        {history.historyUnavailable && (
-          <span
-            className="edit-history-unavailable"
-            role="status"
-            title={history.historyUnavailable}
+            <span className="edit-separator" />
+            <button
+              className="edit-icon"
+              aria-label="Undo"
+              aria-description={history.nextUndo?.label}
+              title={hint(
+                "editUndo",
+                history.nextUndo ? `Undo ${history.nextUndo.label}` : undefined,
+              )}
+              disabled={!history.canUndo}
+              onClick={() => step("undo")}
+            >
+              <ArrowCounterClockwise />
+            </button>
+            <button
+              className="edit-icon"
+              aria-label="Redo"
+              aria-description={history.nextRedo?.label}
+              title={hint(
+                "editRedo",
+                history.nextRedo ? `Redo ${history.nextRedo.label}` : undefined,
+              )}
+              disabled={!history.canRedo}
+              onClick={() => step("redo")}
+            >
+              <ArrowClockwise />
+            </button>
+            {history.historyUnavailable && (
+              <span
+                className="edit-history-unavailable"
+                role="status"
+                title={history.historyUnavailable}
+              >
+                Undo is unavailable
+              </span>
+            )}
+          </div>
+          <div className="shell-notice">
+            <Toast />
+          </div>
+          <div
+            className="shell-head-picture"
+            role="toolbar"
+            aria-label="Picture"
+            onClick={blurPointerButton}
           >
-            Undo is unavailable
-          </span>
-        )}
-        <span className="edit-separator" />
-        <InspectorToggle />
-        <ExportControl projectId={projectId} projectName={projectName} />
-      </div>
+            <ToolButtons tools={pictureTools} mode={mode} onMode={setMode} />
+            <span className="edit-separator" />
+            <button
+              className="edit-icon"
+              aria-label="Safe zones"
+              aria-pressed={safeZones}
+              title={hint("viewSafeAreaToggle")}
+              onClick={() => useWorkspace.setState({ safeZones: !safeZones })}
+            >
+              <FrameCorners weight={safeZones ? "fill" : "regular"} />
+            </button>
+            <button
+              className="edit-icon"
+              aria-label="Grid"
+              aria-pressed={grid}
+              title={hint("cutroomToggleGrid")}
+              onClick={() => useWorkspace.setState({ grid: !grid })}
+            >
+              <GridNine weight={grid ? "fill" : "regular"} />
+            </button>
+            <SelectMenu<Zoom>
+              className="edit-zoom"
+              label="Viewer zoom"
+              title="Viewer zoom"
+              value={zoom}
+              options={[
+                { value: "fit", label: "Fit" },
+                { value: "actual", label: "100%" },
+              ]}
+              onChange={setZoom}
+            />
+            <button
+              ref={fullscreenButton}
+              className="edit-icon"
+              aria-label="Fullscreen"
+              aria-pressed={fullscreen}
+              title={hint("workspaceViewerModeCinemaViewer")}
+              onClick={toggleFullscreen}
+            >
+              {fullscreen ? <CornersIn /> : <CornersOut />}
+            </button>
+          </div>
+        </div>
+        <div
+          className="shell-head-end"
+          role="toolbar"
+          aria-label="Project"
+          onClick={blurPointerButton}
+        >
+          <button
+            className="edit-icon"
+            aria-label="Code"
+            aria-controls="code-panel"
+            aria-pressed={codeOpen}
+            title={hint("cutroomToggleCode")}
+            onClick={() => useWorkspace.setState({ code: !codeOpen })}
+          >
+            <Code />
+          </button>
+          <InspectorToggle />
+          <ExportControl projectId={projectId} projectName={projectName} />
+          {settings}
+        </div>
+      </header>
       <CodePanel projectId={projectId} projectPath={projectPath} />
       <section
         ref={viewer}
@@ -830,13 +853,8 @@ export function EditPage({
           />
         )}
         <SourceViewer projectId={projectId} />
-        <TransportBar
-          key={sourceShown ? "source" : "timeline"}
-          player={player}
-          fullscreen={fullscreen}
-          onFullscreen={toggleFullscreen}
-          voiceover={sourceShown ? undefined : voiceover}
-        />
+        {/* Fullscreen shows only the viewer, so the bar goes with it. */}
+        {fullscreen && bar}
       </section>
       <Inspector projectId={projectId} projectName={projectName} />
       <Divider
@@ -870,6 +888,7 @@ export function EditPage({
           };
         }}
       />
+      {!fullscreen && bar}
       <section
         ref={timelinePanel}
         className="edit-timeline"
@@ -911,6 +930,12 @@ export function EditPage({
             tool={mode === "trim" || mode === "blade" ? mode : "pointer"}
             notes={notes}
             onOpenNote={onOpenNote}
+            onCopied={(count) =>
+              showHudAction(shownPlayer.current, {
+                kind: "confirmation",
+                text: `Copied ${count} ${count === 1 ? "clip" : "clips"}`,
+              })
+            }
           />
         )}
       </section>

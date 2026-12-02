@@ -457,7 +457,7 @@ test("a video still off after one correction is accepted instead of waiting out 
 /** The timeline meters' lit share, per bar, after playing from `frame` for a moment. */
 async function meters(page: Page, frame: number) {
   await seek(page, frame);
-  const play = page.getByRole("button", { name: "Play forward", exact: true });
+  const play = page.getByRole("button", { name: "Play", exact: true });
   await play.click();
   await expect(play).toHaveAttribute("aria-pressed", "true");
   await page.waitForTimeout(800);
@@ -1201,9 +1201,9 @@ test("a source race retires an in-flight timing snapshot, and playing edits use 
   await page.unroute("**/isolated-preview?*cutroom-timing*");
   const playingDoc = await live(page),
     playingToken = await token(page);
-  await page.getByRole("button", { name: "Play forward", exact: true }).click();
+  await page.getByRole("button", { name: "Play", exact: true }).click();
   await expect(
-    page.getByRole("button", { name: "Play forward", exact: true }),
+    page.getByRole("button", { name: "Play", exact: true }),
   ).toHaveAttribute("aria-pressed", "true");
   await edit([{ type: "move", clipIds: ["title"], by: 1, mode: "overwrite" }]);
   await waitForPreview(page, { after: playingToken });
@@ -1523,9 +1523,7 @@ for (const scenario of ["playing", "forged hint"] as const)
     )!.start;
     await page.locator('[data-clip="title"]').click({ force: true });
     if (!scripted)
-      await page
-        .getByRole("button", { name: "Play forward", exact: true })
-        .click();
+      await page.getByRole("button", { name: "Play", exact: true }).click();
     const field = page.getByLabel("Start", { exact: true });
     await field.focus();
     await field.press("ArrowUp");
@@ -1537,7 +1535,7 @@ for (const scenario of ["playing", "forged hint"] as const)
       // Main's path can finish the second revision while the first remains blocked.
       await expect.poll(() => navigations).toBeGreaterThanOrEqual(2);
       if (!scripted)
-        await page.getByRole("button", { name: "Stop", exact: true }).click();
+        await page.getByRole("button", { name: "Play", exact: true }).click();
       await expect
         .poll(async () =>
           Number(

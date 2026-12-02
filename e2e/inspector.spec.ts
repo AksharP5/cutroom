@@ -250,13 +250,18 @@ test("inspector commits, scrubs, cancels, accepts real MCP edits and exports the
     ).toBeVisible();
     await expect(agentRow).not.toContainText("Accepted");
     await expect(page.locator('[data-agent-span~="picture"]')).toHaveCount(1);
+    // The waiting pass leads under "To review" and its count.
+    await expect(inspector.locator(".inspector-history > summary")).toHaveText(
+      /^To review\s*1$/,
+    );
     await agentRow.getByRole("button", { name: "Accept", exact: true }).click();
     await expect(page.locator('[data-agent-span~="picture"]')).toHaveCount(0);
-    // Accepted work settles quietly: no rule, no button.
+    // Accepted work loses its rule and its buttons, and says Accepted.
     await expect(
       agentRow.getByRole("button", { name: "Accept", exact: true }),
     ).toHaveCount(0);
     await expect(agentRow).not.toHaveAttribute("data-pending", "true");
+    await expect(agentRow).toContainText("Accepted");
   } finally {
     await client.close();
   }
@@ -272,7 +277,7 @@ test("inspector commits, scrubs, cancels, accepts real MCP edits and exports the
     .getByRole("textbox", { name: "Opacity", exact: true })
     .press("Escape");
   await expect(
-    page.getByRole("button", { name: "Play forward", exact: true }),
+    page.getByRole("button", { name: "Play", exact: true }),
   ).toHaveAttribute("aria-pressed", "false");
   await expect(
     page.getByRole("button", { name: "Select", exact: false }).first(),
@@ -287,7 +292,7 @@ test("inspector commits, scrubs, cancels, accepts real MCP edits and exports the
   await expect
     .poll(() =>
       page
-        .locator(".edit-tools")
+        .locator(".shell-head")
         .evaluate((toolbar) => toolbar.scrollWidth <= toolbar.clientWidth),
     )
     .toBe(true);
@@ -586,7 +591,7 @@ test("Changes stays bounded and fields, sections, selection and the drawer behav
     "00:00:00:00 to 00:00:09:29",
     "00:00:20:00",
   ]);
-  await expect(inspector.locator(".inspector-changes")).toContainText(
+  await expect(inspector.locator(".inspector-history")).toContainText(
     "Set opacity",
   );
   await expect(opacity).toHaveCount(0);
@@ -715,12 +720,8 @@ test("with nothing selected the inspector shows the timeline, its markers and it
     "to",
     "00:00:03:29",
   ]);
-  await expect(page.locator(".edit-range > span")).toHaveText([
-    "In",
-    "00:00:01:00",
-    "Out",
-    "00:00:03:29",
-  ]);
+  // The timeline's marks read here and on the ruler; the bar shows only a source's.
+  await expect(page.locator(".edit-range")).toHaveCount(0);
   const clock = page.getByRole("button", { name: /^Current time/ });
 
   // Markers list in time order; a click seeks there.

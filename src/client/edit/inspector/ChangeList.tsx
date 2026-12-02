@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { CaretRight } from "@phosphor-icons/react";
 import type { Clip, Fps, Timeline } from "../../../shared/timeline/schema";
 import { formatTimecode } from "../../../shared/timeline/timecode";
 import { TimecodeText } from "../../components/TimecodeText";
@@ -42,6 +43,7 @@ export function ChangeList({
   hold: boolean;
 }) {
   const [expanded, setExpanded] = useState(false);
+  const [open, setOpen] = useState(true);
   const [accepting, setAccepting] = useState<string | null>(null);
   // Closing the project cancels a pending reload, like the timeline's own read.
   const closing = useRef(new AbortController());
@@ -59,6 +61,11 @@ export function ChangeList({
     hold && held ? held.map((edit) => latest.get(edit.id) ?? edit) : edits;
   if (!rows.length) return null;
   const shown = shownChanges(rows, expanded, limit);
+  // While agent work waits, the section is what needs you: it says so, counts that work and lists
+  // it first. Settled rows follow under their own head.
+  const waiting = rows.filter(pendingEdit).length;
+  const pending = shown.filter(pendingEdit);
+  const settled = shown.filter((edit) => !pendingEdit(edit));
   const clips = new Map<string | undefined, Timeline["clips"][number]>(
     timeline.clips.map((clip) => [clip.id, clip]),
   );
@@ -98,26 +105,42 @@ export function ChangeList({
       ),
     }));
   };
+  const row = (edit: InspectorChange) => (
+    <ChangeRow
+      key={edit.id}
+      projectId={projectId}
+      edit={edit}
+      // A removed clip keeps its history, but there is nothing left to show.
+      clip={clips.get(edit.revealClipId)}
+      fps={times ? timeline.fps : undefined}
+      accepting={accepting !== null}
+      onAccept={() => void accept(edit)}
+      onReveal={reveal}
+    />
+  );
   return (
-    <section className="inspector-section inspector-history">
-      <h3>
-        Changes <span className="inspector-count">{rows.length}</span>
-      </h3>
+    <details
+      className="inspector-section inspector-history"
+      open={open}
+      onToggle={(event) => setOpen(event.currentTarget.open)}
+    >
+      <summary>
+        <CaretRight size={10} aria-hidden />
+        {/* Still a heading inside the disclosure, so the section stays one step away by heading. */}
+        <h3 className="inspector-history-heading">
+          {waiting ? "To review" : "Changes"}{" "}
+          <span className="inspector-count">{waiting || rows.length}</span>
+        </h3>
+      </summary>
       <ol className="inspector-changes">
-        {shown.map((edit) => (
-          <ChangeRow
-            key={edit.id}
-            projectId={projectId}
-            edit={edit}
-            // A removed clip keeps its history, but there is nothing left to show.
-            clip={clips.get(edit.revealClipId)}
-            fps={times ? timeline.fps : undefined}
-            accepting={accepting !== null}
-            onAccept={() => void accept(edit)}
-            onReveal={reveal}
-          />
-        ))}
+        {(waiting ? pending : shown).map(row)}
       </ol>
+      {waiting > 0 && settled.length > 0 && (
+        <>
+          <h4 className="inspector-subhead">Changes</h4>
+          <ol className="inspector-changes">{settled.map(row)}</ol>
+        </>
+      )}
       {(expanded || shown.length < rows.length) && (
         <button
           className="inspector-show-all"
@@ -127,7 +150,7 @@ export function ChangeList({
           {expanded ? "Show less" : `Show all (${rows.length})`}
         </button>
       )}
-    </section>
+    </details>
   );
 }
 
@@ -233,7 +256,7 @@ export function ChangeRow({
       )}
       {edit.by === "agent" && edit.historyId && (
         <button
-          className="inspector-accept"
+          className="inspector-undo"
           aria-label={`Undo ${edit.label}`}
           onClick={() =>
             void stepHistory(projectId, "undo", edit.historyId).catch(
@@ -247,8 +270,10 @@ export function ChangeRow({
           Undo
         </button>
       )}
-      {/* Accepted agent work reads like your own: settled, nothing to say. */}
-      {edit.by === "human" || edit.accepted ? null : !pendingEdit(edit) ? (
+      {/* Accepted agent work loses its rule and says so; your own edits say nothing. */}
+      {edit.by === "human" ? null : edit.accepted ? (
+        <small>Accepted</small>
+      ) : !pendingEdit(edit) ? (
         <small>
           {edit.resolution === "owner" ? "Edited by you" : "Source changed"}
         </small>

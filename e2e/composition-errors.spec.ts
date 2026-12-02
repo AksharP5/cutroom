@@ -136,15 +136,13 @@ for (const kind of [
       await page.screenshot({ path: testInfo.outputPath("notice.png") });
       if (!startup) {
         await headerAlert.getByRole("button", { name: "Dismiss" }).click();
-        await page
-          .getByRole("button", { name: "Play forward", exact: true })
-          .click();
+        await page.getByRole("button", { name: "Play", exact: true }).click();
         await expect(
           page.getByRole("button", {
             name: "Current time. Click to type a time.",
           }),
         ).not.toHaveText("00:00:00:00");
-        await page.getByRole("button", { name: "Stop", exact: true }).click();
+        await page.getByRole("button", { name: "Play", exact: true }).click();
       }
       await expect(headerAlert).toHaveCount(0);
       await write(original.content);

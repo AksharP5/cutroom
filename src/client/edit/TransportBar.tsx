@@ -1,29 +1,34 @@
 import { useEffect, useRef, useState } from "react";
 import type { PointerEvent, ReactNode } from "react";
 import {
-  CornersIn,
-  CornersOut,
+  LinkSimple,
+  Magnet,
+  Pause,
   Play,
   Repeat,
   SkipBack,
   SkipForward,
   SpeakerHigh,
   SpeakerSlash,
-  Stop,
+  Waveform,
 } from "@phosphor-icons/react";
 import { useShallow } from "zustand/react/shallow";
 import { VoiceoverRecordMark } from "../voiceover/Voiceover";
 import type { VoiceoverSession } from "../voiceover/session";
-import { blurPointerButton, hint } from "../keymap";
+import { blurPointerButton, hint, runAction } from "../keymap";
+import type { EditorMode } from "../../shared/editor";
+import { useWorkspace } from "../workspace";
+import { useTimeline } from "./timeline";
+import { timelineTools, ToolButtons } from "./ToolButtons";
 import {
   formatTimecode,
   quietTimecode,
   parseTimecode,
   timecodeDigits,
 } from "../../shared/timeline/timecode";
-import { frameAtScrubPointer, velocity } from "./transport";
+import { frameAtScrubPointer, transport } from "./transport";
 import { TimecodeText } from "../components/TimecodeText";
-import type { Transport } from "./transport";
+import type { Transport, TransportState } from "./transport";
 
 /** Writes the frame-driven parts of the bar straight to the DOM on every frame, without React. */
 function useFrameText(
@@ -196,103 +201,88 @@ export function ScrubTrack({
   );
 }
 
-/** Drives `player`: the timeline's playhead, or the source's while the viewer shows one. */
+/** What the speed slot reads: nothing at rest or at 1x forward. */
+function speedLabel(state: TransportState) {
+  if (state.kind !== "shuttle") return "";
+  return `${state.dir === "reverse" ? "-" : ""}${state.speed === 0.5 ? "\u00bd" : state.speed}\u00d7`;
+}
+
+/**
+ * The bar between the viewer and the timeline: the clock over the track heads, the timeline's
+ * tools, the transport centred under the picture, then the switches that change what an edit or
+ * playback does. Everything in it acts on the timeline or the playhead.
+ */
 export function TransportBar({
   player,
   voiceover,
   fullscreen,
-  onFullscreen,
+  mode,
+  onMode,
 }: {
   player: Transport;
   /** Recording belongs to the timeline, so the source's bar has none. */
   voiceover?: VoiceoverSession;
   fullscreen: boolean;
-  onFullscreen: () => void;
+  mode: EditorMode;
+  onMode(mode: EditorMode): void;
 }) {
   // Everything but the frame, so playback does not re-render the bar.
-  const { state, range, fps, loop, muted, duration } = player.use(
+  const { state, range, fps, loop, muted } = player.use(
     useShallow(({ frame: _, ...rest }) => rest),
   );
-  const speed = velocity(state);
-  const shuttle =
-    state.kind === "shuttle"
-      ? `${state.dir === "reverse" ? "-" : ""}${state.speed}x`
-      : "";
+  const snapping = useTimeline((state) => state.snapping);
+  const linkedSelection = useTimeline((state) => state.linkedSelection);
+  const audioScrubbing = useWorkspace((state) => state.audioScrubbing);
+  const inspector = useWorkspace((state) => state.inspector);
+  const playing = state.kind !== "stopped" && state.kind !== "scrubbing";
+  // The timeline's marks are on its ruler; a source's have no other place on screen.
+  const marks =
+    player !== transport && (range.in !== null || range.out !== null);
   return (
     <>
       <div
-        className="edit-transport"
+        className="shell-bar"
+        role="toolbar"
         aria-label="Transport"
+        data-inspector={inspector}
         onClick={blurPointerButton}
       >
-        <Timecode player={player} voiceover={voiceover} />
-        <div className="edit-transport-controls">
-          <span className="edit-shuttle" />
+        <div className="shell-bar-start">
+          <Timecode player={player} voiceover={voiceover} />
+          <ToolButtons tools={timelineTools} mode={mode} onMode={onMode} />
+        </div>
+        <div className="shell-transport">
           <button
-            className="edit-icon"
-            aria-label="First frame"
-            title={hint("controlFirstFrame")}
-            onClick={() => player.seek(0)}
+            className="edit-icon shell-transport-side"
+            aria-label="Previous edit"
+            title={hint("controlClipPrev")}
+            onClick={() => runAction("controlClipPrev")}
           >
-            <SkipBack size={16} />
+            <SkipBack weight="fill" />
           </button>
           <button
             className="edit-icon"
-            aria-label="Play reverse"
-            aria-pressed={speed < 0}
-            title={hint("controlPlayReverse")}
-            onClick={() =>
-              player.dispatch({
-                type: "shuttle",
-                dir: "reverse",
-                fast: false,
-              })
-            }
+            aria-label="Play"
+            aria-pressed={playing}
+            title={hint("controlPlayToggle")}
+            onClick={() => player.dispatch({ type: "toggle" })}
           >
-            <Play
-              size={16}
-              weight={speed < 0 ? "fill" : "regular"}
-              className="edit-mirrored"
-            />
+            {playing ? <Pause weight="fill" /> : <Play weight="fill" />}
           </button>
           <button
-            className="edit-icon"
-            aria-label="Stop"
-            aria-pressed={state.kind === "stopped"}
-            title={hint("controlStop")}
-            onClick={() => player.dispatch({ type: "stop" })}
+            className="edit-icon shell-transport-side"
+            aria-label="Next edit"
+            title={hint("controlClipNext")}
+            onClick={() => runAction("controlClipNext")}
           >
-            <Stop size={14} weight="fill" />
+            <SkipForward weight="fill" />
           </button>
-          <button
-            className="edit-icon"
-            aria-label="Play forward"
-            aria-pressed={speed > 0}
-            title={hint("controlPlayForward")}
-            onClick={() =>
-              player.dispatch({
-                type: "shuttle",
-                dir: "forward",
-                fast: false,
-              })
-            }
-          >
-            <Play size={16} weight={speed > 0 ? "fill" : "regular"} />
-          </button>
-          <button
-            className="edit-icon"
-            aria-label="Last frame"
-            title={hint("controlLastFrame")}
-            onClick={() => player.seek(duration - 1)}
-          >
-            <SkipForward size={16} />
-          </button>
-          <span className="edit-shuttle" aria-label="Shuttle speed">
-            {shuttle}
+          <span className="edit-shuttle" aria-label="Playback speed">
+            {speedLabel(state)}
           </span>
         </div>
-        <div className="edit-transport-end">
-          {(range.in !== null || range.out !== null) && (
+        <div className="shell-bar-end">
+          {marks && (
             <span className="edit-range">
               {range.in !== null && (
                 <>
@@ -311,13 +301,34 @@ export function TransportBar({
           )}
           <button
             className="edit-icon"
-            aria-label="Mute"
-            aria-pressed={muted}
-            title="Mute"
-            onClick={() => player.toggleMute()}
+            aria-label="Snapping"
+            aria-pressed={snapping}
+            title={hint("editSnapping")}
+            onClick={() => useTimeline.setState({ snapping: !snapping })}
           >
-            {muted ? <SpeakerSlash size={16} /> : <SpeakerHigh size={16} />}
+            <Magnet weight={snapping ? "fill" : "regular"} />
           </button>
+          <button
+            className="edit-icon shell-switch"
+            aria-label="Linked selection"
+            aria-pressed={linkedSelection}
+            title={hint("editLinkedSelection")}
+            onClick={() => runAction("editLinkedSelection")}
+          >
+            <LinkSimple />
+          </button>
+          <button
+            className="edit-icon shell-switch"
+            aria-label="Audio scrubbing"
+            aria-pressed={audioScrubbing}
+            title={hint("editScrubAudio")}
+            onClick={() =>
+              useWorkspace.setState({ audioScrubbing: !audioScrubbing })
+            }
+          >
+            <Waveform />
+          </button>
+          <span className="edit-separator" />
           <button
             className="edit-icon"
             aria-label="Loop"
@@ -325,16 +336,16 @@ export function TransportBar({
             title={hint("controlLoop")}
             onClick={() => player.toggleLoop()}
           >
-            <Repeat size={16} weight={loop ? "fill" : "regular"} />
+            <Repeat weight={loop ? "fill" : "regular"} />
           </button>
           <button
             className="edit-icon"
-            aria-label="Fullscreen"
-            aria-pressed={fullscreen}
-            title={hint("workspaceViewerModeCinemaViewer")}
-            onClick={onFullscreen}
+            aria-label="Mute"
+            aria-pressed={muted}
+            title="Mute"
+            onClick={() => player.toggleMute()}
           >
-            {fullscreen ? <CornersIn size={16} /> : <CornersOut size={16} />}
+            {muted ? <SpeakerSlash /> : <SpeakerHigh weight="fill" />}
           </button>
         </div>
       </div>

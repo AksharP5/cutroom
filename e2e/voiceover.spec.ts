@@ -1637,7 +1637,9 @@ test("recording region follows live row resizing at 28 and 200px before release"
   await expect(
     page.getByRole("separator", { name: "Height V1" }),
   ).toHaveAttribute("aria-valuenow", "28");
-  await page.getByRole("button", { name: "Arm A1", exact: true }).click();
+  const audioHead = page.getByRole("group", { name: /^A1: / });
+  await audioHead.hover();
+  await audioHead.getByRole("button", { name: "Arm A1", exact: true }).click();
   await expect(
     page.getByRole("button", { name: "Record voiceover", exact: true }),
   ).toBeEnabled();

@@ -258,11 +258,11 @@ test("uses CSS pixels while playing and restores the paused grade at full resolu
   );
 
   await page.getByRole("button", { name: "Loop", exact: true }).click();
-  await page.getByRole("button", { name: "Play forward" }).click();
+  await page.getByRole("button", { name: "Play", exact: true }).click();
   await expect(canvas).toHaveAttribute("width", cssWidth);
-  const stop = page.getByRole("button", { name: "Stop", exact: true });
-  await stop.click();
-  await expect(stop).toHaveAttribute("aria-pressed", "true");
+  const play = page.getByRole("button", { name: "Play", exact: true });
+  await play.click();
+  await expect(play).toHaveAttribute("aria-pressed", "false");
   await expect(canvas).toHaveAttribute("width", String(full));
   await expect
     .poll(async () => (await viewerPixels(page))[1])

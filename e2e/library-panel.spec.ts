@@ -297,7 +297,7 @@ test("a slow add that lands during playback leaves Space to stop it", async ({
   await page.locator(".tl-lanes").click({ position: { x: 5, y: 5 } });
   await page.keyboard.press("Space");
   const playing = page.getByRole("button", {
-    name: "Play forward",
+    name: "Play",
     exact: true,
   });
   await expect(playing).toHaveAttribute("aria-pressed", "true");
@@ -345,7 +345,7 @@ test("a slow add from the source viewer leaves the owner playing the source", as
   await add.sent;
   await page.keyboard.press("Space");
   const sourcePlaying = page.getByRole("button", {
-    name: "Play forward",
+    name: "Play",
     exact: true,
   });
   await expect(sourcePlaying).toHaveAttribute("aria-pressed", "true");
@@ -562,7 +562,7 @@ test("@performance the Library opens within 100 ms, loads posters for rows in vi
   });
 
   // Closed, the tab makes no requests and keeps no timers running.
-  await page.getByRole("button", { name: "Media", exact: true }).click();
+  await page.getByRole("button", { name: /^Media( \d+)?$/ }).click();
   const before = posters.length;
   const quiet: string[] = [];
   page.on("request", (sent) => {

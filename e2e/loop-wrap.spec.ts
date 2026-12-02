@@ -44,7 +44,7 @@ test("a looping music bed keeps playing from its in-point after it wraps, as exp
     "data-preview-ready",
   );
   await seekFrame(page, 75);
-  await page.getByRole("button", { name: "Play forward", exact: true }).click();
+  await page.getByRole("button", { name: "Play", exact: true }).click();
   const readings = await page
     .frameLocator("iframe[data-live]")
     .locator("#bed")
@@ -69,7 +69,7 @@ test("a looping music bed keeps playing from its in-point after it wraps, as exp
           });
       }
     });
-  await page.getByRole("button", { name: "Stop", exact: true }).click();
+  await page.getByRole("button", { name: "Play", exact: true }).click();
   await writeFile(
     info.outputPath("loop-wrap-readings.json"),
     JSON.stringify(readings, null, 2),

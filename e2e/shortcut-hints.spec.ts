@@ -1,6 +1,7 @@
 import { expect, test } from "./fixtures";
 import { ProjectSchema } from "../src/shared/project";
 import { keymap } from "../src/client/keymap";
+import { seekFrame } from "./position-helpers";
 
 test("tool icons are named by their key, and the tooltip waits once then follows the pointer", async ({
   page,
@@ -19,6 +20,7 @@ test("tool icons are named by their key, and the tooltip waits once then follows
   for (const action of [
     "cutroomDraw",
     "cutroomComment",
+    "cutroomRegion",
     "editTrim",
     "editBlade",
     "editPointer",
@@ -27,6 +29,9 @@ test("tool icons are named by their key, and the tooltip waits once then follows
     await expect(tool).toBeVisible();
     await page.keyboard.press(keymap[action].keys[0]);
     await expect(tool).toHaveAttribute("aria-pressed", "true");
+    await expect(page.locator('.edit-tool[aria-pressed="true"]')).toHaveCount(
+      1,
+    );
   }
   // Each group of tools has its own tooltip; found through a button, so the test holds wherever
   // the group sits.
@@ -105,4 +110,42 @@ test("tool icons are named by their key, and the tooltip waits once then follows
   await expect(snapping).toHaveAttribute("aria-pressed", "false");
   await page.keyboard.press("Alt+c");
   await expect(snapping).toHaveAttribute("aria-pressed", "true");
+});
+
+test("the viewer adds up keyboard moves and confirms a successful copy", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Keyboard readouts" },
+      })
+    ).json(),
+  );
+  await page.goto(`/#project/${project.id}`);
+  await seekFrame(page, 30);
+  const activeHud = page.locator(".viewer-hud[data-visible]");
+  for (let i = 0; i < 3; i++) await page.keyboard.press("Shift+ArrowRight");
+  await expect(activeHud).toHaveText("+3s", { useInnerText: true });
+  await page.keyboard.press("ArrowRight");
+  await expect(activeHud).toHaveCount(0);
+  await page.keyboard.press("ArrowRight");
+  await expect(activeHud).toHaveText("+2f", { useInnerText: true });
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("ArrowRight");
+  await expect(activeHud).toHaveText("+4f", { useInnerText: true });
+  await expect(activeHud).toHaveCount(0);
+
+  for (const key of ["ArrowUp", "ArrowDown", "i", "o"]) {
+    await page.keyboard.press(key);
+    await expect(activeHud).toHaveCount(0);
+  }
+
+  await page.keyboard.press("Control+a");
+  const timeline = page.getByRole("region", { name: "Timeline" });
+  await expect(timeline.locator("[data-clip].selected")).toHaveCount(3);
+  await page.keyboard.press("Control+c");
+  await expect(activeHud).toHaveText("Copied 3 clips", { useInnerText: true });
+  await expect(activeHud).toHaveCount(0);
 });

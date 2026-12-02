@@ -95,9 +95,7 @@ test("rapid project switches during playback and edit reloads produce no reports
   await page.goto(`/#project/${projects[0]!.id}`);
   for (let index = 0; index < 12; index++) {
     await expect(page.locator("iframe[data-live]")).toHaveCount(1);
-    await page
-      .getByRole("button", { name: "Play forward", exact: true })
-      .click();
+    await page.getByRole("button", { name: "Play", exact: true }).click();
     await expect(
       page.getByRole("button", { name: /^Current time/ }),
     ).not.toHaveText("00:00:00:00");

@@ -5,7 +5,6 @@ import {
   velocity,
 } from "../src/client/edit/transport";
 import type {
-  Transport,
   TransportEvent,
   TransportState,
 } from "../src/client/edit/transport";
@@ -210,28 +209,38 @@ test("L held first and then K plays half speed forward at once", () => {
 });
 
 test("the jog counts only keys that are down: a menu's Play then K just stops", () => {
-  const events: unknown[] = [];
-  const player = {
-    dispatch: (event: unknown) => events.push(event),
-    step: (frames: number) => events.push({ type: "step", frames }),
-  } as unknown as Transport;
+  const cancelFrame = globalThis.cancelAnimationFrame;
+  globalThis.cancelAnimationFrame ??= () => {};
+  const player = createTransport();
+  player.setTimeline({
+    duration: 900,
+    fps: { num: 30, den: 1 },
+    range: { in: null, out: null },
+  });
   const jog = createJog(() => player);
-  jog.press("forward");
-  jog.keyDown("stop", 0);
-  jog.press("stop");
-  jog.release("stop", 1);
-  expect(events).toEqual([
-    { type: "shuttle", dir: "forward", fast: false },
-    stop,
-  ]);
-  // Keys that are down do count: K held, then L tapped.
-  jog.keyDown("stop", 0);
-  jog.press("stop");
-  jog.keyDown("forward", 0);
-  jog.press("forward");
-  jog.release("forward", 1);
-  jog.release("stop", 1);
-  expect(events.slice(2)).toEqual([stop, step(1)]);
+  try {
+    jog.press("forward");
+    expect(velocity(player.use.getState().state)).toBe(1);
+    jog.keyDown("stop", 0);
+    jog.press("stop");
+    expect(velocity(player.use.getState().state)).toBe(0);
+    jog.release("stop", 1);
+    // Keys that are down do count: K held, then L tapped.
+    const frame = player.use.getState().frame;
+    jog.keyDown("stop", 0);
+    jog.press("stop");
+    jog.keyDown("forward", 0);
+    jog.press("forward");
+    jog.release("forward", 1);
+    jog.release("stop", 1);
+    expect(player.use.getState()).toMatchObject({
+      frame: frame + 1,
+      state: { kind: "stopped" },
+    });
+  } finally {
+    jog.reset();
+    globalThis.cancelAnimationFrame = cancelFrame;
+  }
 });
 
 test("the source playhead follows a corrected clock after an extrapolated frame", () => {

@@ -51,10 +51,12 @@ import { useProjectReviewChanges } from "./edit/reviewChanges";
 import { EditorToolsContext } from "./edit/editorTools";
 import { ScriptPanel } from "./components/ScriptPanel";
 import { StatusBar } from "./components/StatusBar";
+import { Toast } from "./components/Toast";
 import { MediaDivider, WorkspaceDivider } from "./components/WorkspaceDivider";
 import { clearToasts, showToast, useWorkspace } from "./workspace";
 import { focusPanel, keymap, useKeymap } from "./keymap";
 import { usePipeline } from "./pipeline/setting";
+import "./edit/shell.css";
 
 const EditPage = lazy(() =>
   import("./edit/EditPage").then((module) => ({ default: module.EditPage })),
@@ -69,7 +71,7 @@ const statusSchema = z.object({
 const emptyDocument: Notebook = { items: [], transcriptVersion: "" };
 
 class EditorBoundary extends Component<
-  { children: ReactNode },
+  { head: ReactNode; children: ReactNode },
   { error: string | null }
 > {
   state: { error: string | null } = { error: null };
@@ -79,16 +81,19 @@ class EditorBoundary extends Component<
   render() {
     if (this.state.error)
       return (
-        <div className="editor-failure">
-          <h2>The editor could not open.</h2>
-          <p>{this.state.error}</p>
-          <button
-            className="secondary-button"
-            onClick={() => this.setState({ error: null })}
-          >
-            Try again
-          </button>
-        </div>
+        <>
+          {this.props.head}
+          <div className="editor-failure">
+            <h2>The editor could not open.</h2>
+            <p>{this.state.error}</p>
+            <button
+              className="secondary-button"
+              onClick={() => this.setState({ error: null })}
+            >
+              Try again
+            </button>
+          </div>
+        </>
       );
     return this.props.children;
   }
@@ -173,11 +178,6 @@ export function App() {
   const [name, setName] = useState("");
   const projectName = useRef<HTMLInputElement>(null);
   const [creating, setCreating] = useState(false);
-  const error = useWorkspace((state) => state.toast);
-  const toastTone = useWorkspace((state) => state.toastTone);
-  const toastActions = useWorkspace((state) => state.toastActions);
-  const [toastLeaving, setToastLeaving] = useState(false);
-  useEffect(() => setToastLeaving(false), [error]);
   const attachmentResolve = useRef<{
     projectId: string;
     resolve: (path: string | null) => void;
@@ -441,6 +441,26 @@ export function App() {
     );
   }
 
+  const settingsButton = (
+    <button
+      className="icon-button"
+      aria-label="Settings"
+      title="Settings"
+      onClick={() => setDialog("settings")}
+    >
+      <GearSix />
+    </button>
+  );
+  // While the editor loads, or after it fails to, notices and Settings keep their places.
+  const editorHead = (
+    <header className="shell-head-fallback" role="banner">
+      <div className="shell-notice">
+        <Toast />
+      </div>
+      <div className="shell-head-end">{settingsButton}</div>
+    </header>
+  );
+
   return (
     <div
       className="cutroom-app"
@@ -463,70 +483,20 @@ export function App() {
         focusPanel(timeline);
       }}
     >
-      <header className="app-header">
-        <div className="header-start">
-          {project ? (
-            <>
-              <button
-                className="logo-button"
-                aria-label="Cutroom projects"
-                title="Cutroom projects"
-                onClick={() => setDialog("projects")}
-              >
-                <Logo />
-              </button>
-              <span className="header-divider" />
-              <button
-                className="project-switcher"
-                title={project.name}
-                onClick={() => setDialog("projects")}
-              >
-                <span>{project.name}</span>
-                <CaretDown size={10} weight="bold" />
-              </button>
-            </>
-          ) : (
-            // Home is the project list, so nothing here opens one.
+      {!project && (
+        <header className="app-header">
+          {/* Home is the project list, so nothing here opens one. */}
+          <div className="header-start">
             <span className="header-logo">
               <Logo />
             </span>
-          )}
-        </div>
-        <div className="toast-slot">
-          {error && (
-            <div
-              className="toast"
-              data-tone={toastTone}
-              data-leaving={toastLeaving || undefined}
-              role={toastTone === "info" ? "status" : "alert"}
-              onTransitionEnd={(event) => {
-                if (toastLeaving && event.propertyName === "opacity") {
-                  setToastLeaving(false);
-                  showToast("");
-                }
-              }}
-            >
-              <span title={error}>{error}</span>
-              {toastActions.map(({ label, run }) => (
-                <button key={label} onClick={run}>
-                  {label}
-                </button>
-              ))}
-              <button onClick={() => setToastLeaving(true)}>Dismiss</button>
-            </div>
-          )}
-        </div>
-        <div className="header-end">
-          <button
-            className="icon-button"
-            aria-label="Settings"
-            title="Settings"
-            onClick={() => setDialog("settings")}
-          >
-            <GearSix />
-          </button>
-        </div>
-      </header>
+          </div>
+          <div className="toast-slot">
+            <Toast />
+          </div>
+          <div className="header-end">{settingsButton}</div>
+        </header>
+      )}
       {!project ? (
         projects &&
         (projects.length ? (
@@ -576,6 +546,26 @@ export function App() {
         ))
       ) : (
         <main className="workspace">
+          {/* The header's first cell sits over the left column; the editor draws the rest. */}
+          <header className="shell-head-left">
+            <button
+              className="logo-button"
+              aria-label="Cutroom projects"
+              title="Cutroom projects"
+              onClick={() => setDialog("projects")}
+            >
+              <Logo />
+            </button>
+            <span className="header-divider" />
+            <button
+              className="project-switcher"
+              title={project.name}
+              onClick={() => setDialog("projects")}
+            >
+              <span>{project.name}</span>
+              <CaretDown size={10} weight="bold" />
+            </button>
+          </header>
           <WorkspaceDivider />
           <MediaDivider />
           <MediaPanel
@@ -743,13 +733,16 @@ export function App() {
           </section>
           <section className="editor-workspace" aria-label="Video editor">
             <EditorToolsContext.Provider value={{ mode, setMode }}>
-              <EditorBoundary key={project.id}>
+              <EditorBoundary key={project.id} head={editorHead}>
                 <Suspense
                   fallback={
-                    <div className="editor-loading">
-                      <span>Opening editor</span>
-                      <div className="loading-line" />
-                    </div>
+                    <>
+                      {editorHead}
+                      <div className="editor-loading">
+                        <span>Opening editor</span>
+                        <div className="loading-line" />
+                      </div>
+                    </>
                   }
                 >
                   <EditPage
@@ -760,6 +753,7 @@ export function App() {
                     onSaveNote={saveNote}
                     onOpenNote={openReview}
                     projectPath={project.path}
+                    settings={settingsButton}
                   />
                 </Suspense>
               </EditorBoundary>

@@ -48,7 +48,7 @@ const budgets = {
   },
   // 40 pointer moves of 2 px on a clip, then Esc.
   drag: {
-    commits: 4, // 2
+    commits: 5, // selection includes a deferred inspector commit
     bodyPaints: 64, // 44 to 52
     editorLayouts: 60, // 45 to 47
     editorForced: 12, // 7
@@ -66,7 +66,7 @@ const budgets = {
   // 40 pointer moves of up to 9 px on a clip's body with the Trim tool, then Esc. Each move
   // decodes the slipped clip's in and out in turn for the viewer.
   slip: {
-    commits: 4, // 3
+    commits: 5, // selection includes a deferred inspector commit
     bodyPaints: 50, // 39
     editorLayouts: 56, // 43
     editorForced: 10, // 6
@@ -315,11 +315,9 @@ test(
             requestAnimationFrame(tick);
           }),
       );
-      await page
-        .getByRole("button", { name: "Play forward", exact: true })
-        .click();
+      await page.getByRole("button", { name: "Play", exact: true }).click();
       await frames(page, 120);
-      await page.getByRole("button", { name: "Stop", exact: true }).click();
+      await page.getByRole("button", { name: "Play", exact: true }).click();
       await frames(page, 4);
       await preview.evaluate(
         () => (document.documentElement.dataset.workStop = "1"),
