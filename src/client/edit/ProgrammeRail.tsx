@@ -283,11 +283,12 @@ export function ProgrammeRail({
       </div>
       {projectId && timeline && (
         <FramePreview
+          key={JSON.stringify([projectId, composition])}
           control={preview}
           projectId={projectId}
           composition={composition}
           timeline={timeline}
-          spans={spans}
+          agentChanges={agentChanges}
           reviewEntries={reviewEntries}
           left={left}
           stageWidth={stageWidth}

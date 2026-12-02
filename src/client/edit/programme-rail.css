@@ -211,7 +211,7 @@
   border-radius: var(--radius-control, 6px);
   background: var(--surface-hud, rgb(10 10 10 / 0.92));
   color: var(--text-secondary, #b5b5b5);
-  font-size: var(--type-micro, 11px);
+  font-size: var(--type-xs, 11px);
   white-space: nowrap;
 }
 
@@ -227,7 +227,7 @@
 }
 
 .frame-preview-label[data-agent] {
-  color: var(--agent, #42baff);
+  color: var(--agent);
 }
 
 .frame-preview-pointer {
@@ -244,8 +244,8 @@
 
 @media (prefers-reduced-motion: reduce) {
   .frame-preview-position {
-    --preview-in: 0ms;
-    --preview-out: 0ms;
+    --preview-in: var(--duration-hud-in, 60ms);
+    --preview-out: var(--duration-hud-out, 60ms);
     --preview-scale: 1;
   }
 }

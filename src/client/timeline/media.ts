@@ -40,6 +40,25 @@ const FilmSchema = z.object({
 });
 export type Film = z.infer<typeof FilmSchema>;
 
+/** The cell at or immediately before a source time, without touching the media cache. */
+export function filmTileAt(strip: Film, time: number) {
+  const index = Math.min(
+    strip.count - 1,
+    Math.max(0, Math.floor(time / mediaSettings.filmstripInterval + 1e-6)),
+  );
+  const sheet = strip.sheets[Math.floor(index / mediaSettings.tilesPerSheet)];
+  if (!sheet) return;
+  const cell = index - sheet.start;
+  return {
+    index,
+    spriteUrl: sheet.spriteUrl,
+    x: (cell % sheet.columns) * strip.tileWidth,
+    y: Math.floor(cell / sheet.columns) * strip.tileHeight,
+    width: strip.tileWidth,
+    height: strip.tileHeight,
+  };
+}
+
 export type TimelineMedia = ReturnType<typeof createTimelineMedia>;
 
 type TileReader = TimelineMedia["peekTile"];
@@ -346,23 +365,9 @@ export function createTimelineMedia(
       const url = route("filmstrip", src);
       const strip = url === null ? undefined : films.peek(url);
       if (!strip) return;
-      const index = Math.min(
-        strip.count - 1,
-        Math.max(0, Math.floor(time / mediaSettings.filmstripInterval + 1e-6)),
-      );
-      const sheet =
-        strip.sheets[Math.floor(index / mediaSettings.tilesPerSheet)];
-      const image = sheet && pictures.peek(sheet.spriteUrl);
-      if (!sheet || !image) return;
-      const cell = index - sheet.start;
-      return {
-        image,
-        index,
-        x: (cell % sheet.columns) * strip.tileWidth,
-        y: Math.floor(cell / sheet.columns) * strip.tileHeight,
-        width: strip.tileWidth,
-        height: strip.tileHeight,
-      };
+      const tile = filmTileAt(strip, time);
+      const image = tile && pictures.peek(tile.spriteUrl);
+      return tile && image ? { ...tile, image } : undefined;
     },
     /** An image file, scaled down to the height of a filmstrip tile. */
     still(src: string) {

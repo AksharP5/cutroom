@@ -41,7 +41,8 @@ test("the rail borrows cached tiles, clamps the card, and names the chapter or a
     `<!doctype html><html><body>
     <main data-composition-id="main" data-width="1920" data-height="480" data-duration="90" data-fps="30">
       <video id="picture" src="clip.mp4" muted data-start="0" data-duration="8" data-track-index="0"></video>
-      <div id="outro" class="clip" data-start="8" data-duration="82" data-track-index="1">Outro</div>
+      <div id="outro" class="clip" data-start="8" data-duration="32" data-track-index="1">Outro</div>
+      <div id="credits" class="clip" data-start="40" data-duration="50" data-track-index="1">Credits</div>
     </main></body></html>`,
   );
   const endpoint = `/api/cutroom/projects/${project.id}`;
@@ -54,6 +55,7 @@ test("the rail borrows cached tiles, clamps the card, and names the chapter or a
       expectedRevision: (await read()).revision,
       commands: [
         { type: "setMarker", frame: 0, name: "Opening" },
+        { type: "setMarker", frame: 90, name: "Cutaway" },
         { type: "setMarker", frame: 240, name: "Outro" },
       ],
     },
@@ -67,16 +69,21 @@ test("the rail borrows cached tiles, clamps the card, and names the chapter or a
     }),
   );
   try {
-    const edited = await client.callTool({
-      name: "timeline_edit",
-      arguments: {
-        projectId: project.id,
-        expectedRevision: (await read()).revision,
-        label: "Name the closing card",
-        commands: [{ type: "setClip", clipId: "outro", text: "End card" }],
-      },
-    });
-    expect(edited.isError, JSON.stringify(edited.content)).not.toBe(true);
+    for (const [clipId, label] of [
+      ["outro", "First pass"],
+      ["credits", "Second pass"],
+    ]) {
+      const edited = await client.callTool({
+        name: "timeline_edit",
+        arguments: {
+          projectId: project.id,
+          expectedRevision: (await read()).revision,
+          label,
+          commands: [{ type: "setClip", clipId, text: label }],
+        },
+      });
+      expect(edited.isError, JSON.stringify(edited.content)).not.toBe(true);
+    }
   } finally {
     await client.close();
   }
@@ -93,16 +100,18 @@ test("the rail borrows cached tiles, clamps the card, and names the chapter or a
       },
     });
   });
+  const view = await read();
   const labels = page.waitForResponse(
-    (response) =>
-      response.url().includes("/timeline?") &&
-      response.url().includes("clipEdits=1") &&
-      response.ok(),
+    (response) => response.url().endsWith("/review/changes") && response.ok(),
   );
   await page.goto(`/#project/${project.id}`);
   await expect(page.locator(".edit-stage[data-preview-ready]")).toBeVisible();
-  await labels;
-  await filmstripSettle(page, (await read()).timeline.clips);
+  const details = await labels;
+  expect(details.request().postDataJSON()).toEqual({
+    composition: "index.html",
+    entries: view.reviewEntries,
+  });
+  await filmstripSettle(page, view.timeline.clips);
 
   const rail = page.locator(".programme-rail");
   const stage = page.locator(".edit-stage");
@@ -120,7 +129,7 @@ test("the rail borrows cached tiles, clamps the card, and names the chapter or a
   page.on("request", (request) => {
     if (
       /\/media\//.test(request.url()) ||
-      request.url().includes("clipEdits=1")
+      request.url().endsWith("/review/changes")
     )
       requests.push(request.url());
   });
@@ -146,10 +155,15 @@ test("the rail borrows cached tiles, clamps the card, and names the chapter or a
   );
   expect((await card.boundingBox())?.x).toBeCloseTo(stageBox.x + 12, 0);
 
-  await page.mouse.move(box.x + box.width - 1, y);
-  await expect(card.locator(".frame-preview-label")).toHaveText(
-    "Name the closing card",
-  );
+  await test.step("touching passes keep their own names along one blue line", async () => {
+    await expect(rail.locator(".programme-agent")).toHaveCount(1);
+    await page.mouse.move(box.x + box.width / 4, y);
+    await expect(card.locator(".frame-preview-label")).toHaveText("First pass");
+    await page.mouse.move(box.x + box.width - 1, y);
+    await expect(card.locator(".frame-preview-label")).toHaveText(
+      "Second pass",
+    );
+  });
   await expect(card.locator(".frame-preview-label")).toHaveAttribute(
     "data-agent",
     "",
@@ -164,6 +178,58 @@ test("the rail borrows cached tiles, clamps the card, and names the chapter or a
   expect(requests).toEqual([]);
   expect(await decodes()).toBe(before);
 
+  await test.step("a key hides the card and cancels the dwell without consuming the key", async () => {
+    await page.keyboard.press("Shift");
+    await expect(card).not.toHaveAttribute("data-visible", "");
+    await rail.evaluate(
+      (rail, point) => {
+        rail.dispatchEvent(
+          new PointerEvent("pointermove", { bubbles: true, ...point }),
+        );
+        const key = new KeyboardEvent("keydown", {
+          code: "F8",
+          key: "F8",
+          bubbles: true,
+          cancelable: true,
+        });
+        if (!rail.dispatchEvent(key))
+          throw new Error("The preview consumed F8");
+      },
+      { clientX: box.x + box.width - 2, clientY: y },
+    );
+    await page.waitForTimeout(120);
+    await expect(card).not.toHaveAttribute("data-visible", "");
+  });
+
+  await test.step("a marker move refreshes the open card under a stationary pointer", async () => {
+    await page.mouse.move(box.x + box.width / 18, y);
+    await expect(card.locator(".frame-preview-label")).toHaveText("Cutaway");
+    const current = await read();
+    const marker = current.timeline.markers.find(
+      ({ name }) => name === "Cutaway",
+    );
+    if (!marker) throw new Error("Missing Cutaway marker");
+    const moved = await request.post(`${endpoint}/commands`, {
+      data: {
+        expectedRevision: current.revision,
+        commands: [{ type: "setMarker", id: marker.id, frame: 180 }],
+      },
+    });
+    expect(moved.ok(), await moved.text()).toBe(true);
+    await expect(card.locator(".frame-preview-label")).toHaveText("Opening");
+    await expect(card).toHaveAttribute("data-visible", "");
+  });
+
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect(card.locator(".frame-preview-card")).toHaveCSS("scale", "1");
+  await expect(card.locator(".frame-preview-card")).toHaveCSS(
+    "transition-duration",
+    "0.06s",
+  );
+  await page.keyboard.press("F8");
+  await expect(card).not.toHaveAttribute("data-visible", "");
+  await page.mouse.move(box.x + box.width - 1, y);
+  await expect(card).toHaveAttribute("data-visible", "");
   await page.mouse.down();
   await expect(card).not.toHaveAttribute("data-visible", "");
   await expect(card.locator(".frame-preview-card")).toHaveCSS("opacity", "0");

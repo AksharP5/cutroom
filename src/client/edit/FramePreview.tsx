@@ -6,19 +6,16 @@ import {
   ledgerChanges,
   pendingEdit,
 } from "../../shared/timeline/reviewChanges";
-import { TimelineViewSchema } from "../../shared/timeline/schema";
 import type { Clip, Timeline } from "../../shared/timeline/schema";
 import { formatTimecode, quietTimecode } from "../../shared/timeline/timecode";
 import { clipVisible, trackMix } from "../../shared/timeline/tracks";
-import { api } from "../api";
 import { clipsByTrack, clipsInRange } from "../timeline/math";
-import type { AgentSpan } from "../timeline/math";
 import { peekTimelineTile } from "../timeline/media";
+import { readReviewEntries } from "./timeline";
 
 const DWELL_MS = 80;
-const ClipEdits = TimelineViewSchema.pick({ clipEdits: true });
 type Point = { frame: number; x: number };
-type AgentLabel = { order: number; text: string };
+type AgentLabel = { at: string; text: string };
 
 export type FramePreviewControl = {
   point(frame: number, x: number): void;
@@ -35,7 +32,7 @@ export function FramePreview({
   projectId,
   composition,
   timeline,
-  spans,
+  agentChanges,
   reviewEntries,
   left,
   stageWidth,
@@ -44,7 +41,7 @@ export function FramePreview({
   projectId: string;
   composition: string;
   timeline: Timeline;
-  spans: readonly AgentSpan[];
+  agentChanges: readonly string[] | undefined;
   reviewEntries: readonly string[] | undefined;
   left: number;
   stageWidth: number;
@@ -57,28 +54,40 @@ export function FramePreview({
   const label = useRef<HTMLSpanElement>(null);
   const labels = useRef(new Map<string, AgentLabel>());
   const refresh = useRef<(() => void) | null>(null);
-  const marked = spans.length > 0;
+  const pendingKey = agentChanges?.join("\0");
   const reviewKey = reviewEntries?.join("\0");
 
   useEffect(() => {
+    if (!pendingKey || !reviewKey) {
+      labels.current.clear();
+      refresh.current?.();
+      return;
+    }
     const abort = new AbortController();
-    labels.current.clear();
-    refresh.current?.();
-    if (!marked) return;
-    const query = new URLSearchParams({ composition, clipEdits: "1" });
-    void api(
-      `/projects/${encodeURIComponent(projectId)}/timeline?${query}`,
-      ClipEdits,
-      { signal: abort.signal },
+    const pending = new Set(pendingKey.split("\0"));
+    void readReviewEntries(
+      projectId,
+      composition,
+      reviewKey.split("\0"),
+      abort.signal,
     )
       .then(({ clipEdits }) => {
-        if (abort.signal.aborted || !clipEdits) return;
-        ledgerChanges(clipEdits).forEach((row, order) => {
+        if (abort.signal.aborted) return;
+        const next = new Map<string, AgentLabel>();
+        const edits =
+          clipEdits?.filter(
+            (edit) =>
+              edit.clipId !== null &&
+              pending.has(edit.clipId) &&
+              pendingEdit(edit),
+          ) ?? [];
+        for (const row of ledgerChanges(edits)) {
           const text = row.agentLabel ?? row.label;
           for (const member of row.members)
-            if (member.clipId !== null && pendingEdit(member))
-              labels.current.set(member.clipId, { order, text });
-        });
+            if (member.clipId !== null)
+              next.set(member.clipId, { at: member.at, text });
+        }
+        labels.current = next;
         refresh.current?.();
       })
       .catch((error: unknown) => {
@@ -86,7 +95,7 @@ export function FramePreview({
           console.warn("Unable to read rail agent labels", error);
       });
     return () => abort.abort();
-  }, [projectId, composition, marked, reviewKey]);
+  }, [projectId, composition, pendingKey, reviewKey]);
 
   const tracks = useMemo(() => {
     const mix = trackMix(timeline);
@@ -106,6 +115,27 @@ export function FramePreview({
     () => timeline.markers.toSorted((a, b) => a.frame - b.frame),
     [timeline.markers],
   );
+  const pendingTracks = useMemo(() => {
+    if (!agentChanges?.length) return [];
+    const ids = new Set(agentChanges);
+    return [
+      ...clipsByTrack(timeline.clips.filter(({ id }) => ids.has(id))).values(),
+    ];
+  }, [timeline.clips, agentChanges]);
+  const model = {
+    fps: timeline.fps,
+    tracks,
+    chapters,
+    pendingTracks,
+    left,
+    stageWidth,
+  };
+  const current = useRef(model);
+  // A timeline edit can repaint a stationary hover without restarting its dwell.
+  useLayoutEffect(() => {
+    current.current = model;
+    refresh.current?.();
+  });
 
   useLayoutEffect(() => {
     const line = pointer.current;
@@ -123,7 +153,7 @@ export function FramePreview({
     quiet.replaceChildren(leadText);
     digits.replaceChildren(timeText);
     caption.replaceChildren(labelText);
-    const fps = timeline.fps;
+    let lastFps: Timeline["fps"] | undefined;
     let lastClip: Clip | undefined;
     let source: ReturnType<typeof resolveClip> | undefined;
     let lastImage: ImageBitmap | undefined;
@@ -137,6 +167,8 @@ export function FramePreview({
       request = 0;
       if (!latest || !open) return;
       const { frame, x } = latest;
+      const { fps, tracks, chapters, pendingTracks, left, stageWidth } =
+        current.current;
       line.style.transform = `translateX(${x}px)`;
       card.style.transform = `translateX(clamp(${12 - left}px, calc(${x}px - var(--preview-width) / 2), calc(${stageWidth - left - 12}px - var(--preview-width))))`;
 
@@ -145,8 +177,9 @@ export function FramePreview({
         clip = clipsInRange(track, { from: frame, to: frame + 1 }).at(-1);
         if (clip) break;
       }
-      if (clip !== lastClip) {
+      if (clip !== lastClip || fps !== lastFps) {
         lastClip = clip;
+        lastFps = fps;
         source = clip?.kind === "video" ? resolveClip(clip, fps) : undefined;
       }
       const tile = clip?.src
@@ -183,12 +216,16 @@ export function FramePreview({
       const missing = tile === undefined;
       if (canvas.hidden !== missing) canvas.hidden = missing;
 
-      const agent = spans.find((span) => frame >= span.from && frame < span.to);
       let named: AgentLabel | undefined;
-      for (const id of agent?.clips ?? []) {
-        const candidate = labels.current.get(id);
-        if (candidate && (!named || candidate.order > named.order))
-          named = candidate;
+      for (const track of pendingTracks) {
+        for (const { id } of clipsInRange(track, {
+          from: frame,
+          to: frame + 1,
+        })) {
+          const candidate = labels.current.get(id);
+          if (candidate && (!named || candidate.at >= named.at))
+            named = candidate;
+        }
       }
       const chapter = chapters.findLast((marker) => marker.frame <= frame);
       const clock = quietTimecode(formatTimecode(frame, fps));
@@ -233,22 +270,15 @@ export function FramePreview({
       hide,
     };
     refresh.current = schedule;
+    const keydown = () => hide(true);
+    window.addEventListener("keydown", keydown, true);
     return () => {
+      window.removeEventListener("keydown", keydown, true);
       control.current = null;
       refresh.current = null;
       hide(true);
     };
-  }, [
-    control,
-    projectId,
-    composition,
-    timeline.fps,
-    tracks,
-    chapters,
-    spans,
-    left,
-    stageWidth,
-  ]);
+  }, [control, projectId, composition]);
 
   return (
     <>
