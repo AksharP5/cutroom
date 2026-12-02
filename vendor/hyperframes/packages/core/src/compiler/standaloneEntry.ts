@@ -1,3 +1,4 @@
+// Modified by Cutroom so a standalone scene renders at its own size.
 import { parseHTML } from "linkedom";
 import { HF_AUDIO_FX_ATTR } from "../audioFx";
 
@@ -96,6 +97,11 @@ export function extractStandaloneEntryFromIndex(
   const sceneFxChain = sceneRoot?.getAttribute(HF_AUDIO_FX_ATTR) || null;
 
   const renderClone = createStandaloneEntryRenderClone(root, host, sceneDuration, sceneFxChain);
+  // The canvas, like the duration, belongs to the scene; the parent shell keeps its styles and scripts.
+  for (const name of ["data-width", "data-height"]) {
+    const pixels = Math.floor(Number(sceneRoot?.getAttribute(name)));
+    if (Number.isSafeInteger(pixels) && pixels > 0) renderClone.setAttribute(name, String(pixels));
+  }
   replaceBodyWithRenderClone(body, renderClone);
 
   return document.toString();
