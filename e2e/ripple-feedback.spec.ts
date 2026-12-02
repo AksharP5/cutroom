@@ -103,7 +103,8 @@ test("a keyboard ripple and its Undo land in the first frame, with a seam on the
   // The clip after the cut is where the edit puts it on the first frame drawn: nothing slides.
   expect(Math.abs(ripple.left - cut)).toBeLessThan(1);
   expect(ripple.seams).toEqual([{ row: "0", opacity: 0.7 }]);
-  await expect.poll(() => seamOpacity(page), { timeout: 1000 }).toEqual([0]);
+  // The mark goes once it has faded.
+  await expect(page.locator(".tl-seam")).toHaveCount(0);
 
   // Once the edit has saved, the editor knows what Undo takes back and shows it at the press.
   await expect
@@ -147,6 +148,50 @@ test("the seam fades out over 240 ms, and with reduced motion holds, then goes",
   await expect(page.locator('[data-clip="shot"]')).toBeVisible();
   expect(await seamAt(page, 120)).toBe(0.7);
   expect(await seamAt(page, 240)).toBe(0);
+});
+
+test("a held nudge marks where the clip lands at each step", async ({
+  page,
+  request,
+}) => {
+  await open(page, request);
+  const after = page.locator('[data-clip="after"]');
+  await after.click();
+  // At Fit a frame is about a pixel, so a mark left at the first step would be 2 px off.
+  for (let repeat = 0; repeat < 3; repeat++) await page.keyboard.down("Period");
+  const { clip, seam } = await page.evaluate(() => ({
+    clip: document.querySelector('[data-clip="after"]')!.getBoundingClientRect()
+      .left,
+    seam:
+      document.querySelector(".tl-seam")?.getBoundingClientRect().left ?? null,
+  }));
+  await page.keyboard.up("Period");
+  // The mark's 3 px are centred a pixel left of the clip's first frame.
+  expect(seam).not.toBeNull();
+  expect(Math.abs(seam! + 1 - clip)).toBeLessThan(1);
+});
+
+test("a seam stays with its project: another project opened at once shows none, and none come back", async ({
+  page,
+  request,
+}) => {
+  const { project } = await open(page, request);
+  await page.locator('[data-clip="shot"]').click();
+  await page.keyboard.press("Delete");
+  await expect(page.locator(".tl-seam")).toHaveCount(1);
+  const other = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Fresh project" },
+      })
+    ).json(),
+  );
+  await page.evaluate((id) => (location.hash = `project/${id}`), other.id);
+  await expect(page.locator(".project-switcher")).toHaveText("Fresh project");
+  await expect(page.locator(".tl-seam")).toHaveCount(0);
+  await page.evaluate((id) => (location.hash = `project/${id}`), project.id);
+  await expect(page.locator('[data-clip="after"]')).toBeVisible();
+  await expect(page.locator(".tl-seam")).toHaveCount(0);
 });
 
 test("a Q that removes clips on other tracks names them, and its Undo restores the edit", async ({

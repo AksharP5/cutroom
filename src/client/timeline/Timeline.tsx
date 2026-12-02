@@ -107,7 +107,7 @@ import type { LaneGestureOptions } from "./lanes";
 import { selectedEditEdges } from "./selection";
 import type { Selection } from "./selection";
 import { createViewport } from "./view";
-import { useSeams } from "./seams";
+import { endSeams, useSeams } from "./seams";
 import {
   programmeViewport,
   publishProgrammeViewport,
@@ -457,20 +457,35 @@ const ClipLabel = memo(function ClipLabel({
   );
 });
 
-/** One name for a run of clips too narrow to name themselves, held at the run's visible left edge. */
 /**
- * A 3 px paper line where the last keyboard edit, Undo or Redo changed each lane. Each fades on
- * its own clock, opacity only, and stays transparent until the next edit draws new ones.
+ * A 3 px paper line where the last keyboard edit, Undo or Redo changed each lane, faded by CSS.
+ * The marks go once their fade ends, so a later project or composition never shows them.
  */
 const SeamMarks = memo(function SeamMarks({
+  projectId,
   composition,
   rows,
 }: {
+  projectId: string;
   composition: string;
   rows: readonly Row[];
 }) {
-  const { composition: marked, edit, seams } = useSeams();
-  if (marked !== composition) return null;
+  const marks = useSeams((state) => state.marks);
+  const shown =
+    marks?.projectId === projectId && marks.composition === composition;
+  // Marks never wait for a timeline to come back.
+  useEffect(() => {
+    if (marks && !shown) endSeams(marks.edit);
+  }, [marks, shown]);
+  useEffect(
+    () => () => {
+      const left = useSeams.getState().marks;
+      if (left) endSeams(left.edit);
+    },
+    [],
+  );
+  if (!marks || !shown) return null;
+  const { edit, seams } = marks;
   return seams.map(({ track, frame }) => {
     const row = rows.find((row) => row.track.index === track);
     return (
@@ -485,12 +500,14 @@ const SeamMarks = memo(function SeamMarks({
             top: row.top,
             height: row.height,
           }}
+          onAnimationEnd={() => endSeams(edit)}
         />
       )
     );
   });
 });
 
+/** One name for a run of clips too narrow to name themselves, held at the run's visible left edge. */
 const RunLabel = memo(function RunLabel({
   run,
   row,
@@ -2150,7 +2167,11 @@ export function Timeline({
                     </div>
                   );
                 })}
-                <SeamMarks composition={source.composition} rows={rows} />
+                <SeamMarks
+                  projectId={source.projectId}
+                  composition={source.composition}
+                  rows={rows}
+                />
               </div>
               <div className="tl-names">
                 {rows.map((row) => (

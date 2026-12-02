@@ -36,7 +36,6 @@ import { showToast, useWorkspace } from "../workspace";
 import type { Tool } from "./gesture";
 import type { AgentSpan, Row } from "./math";
 import { Timeline } from "./Timeline";
-import { showSeams } from "./seams";
 import {
   openViewSettings,
   saveViewSettings,
@@ -49,11 +48,7 @@ import { FxRack } from "../edit/inspector/FxRack";
 import { Modal } from "../components/Modal";
 import { clipName } from "../../shared/timeline/labels";
 import { MarkerEditor } from "./MarkerEditor";
-import type {
-  Marker,
-  Timeline as TimelineData,
-  Track,
-} from "../../shared/timeline/schema";
+import type { Marker, Track } from "../../shared/timeline/schema";
 import type { TimelineClock, TimelinePin, TimelineProps } from "./Timeline";
 import {
   clickSelection,
@@ -204,18 +199,12 @@ export function ProjectTimeline({
         let parked: number | null = null;
         let saved = () => {};
         let note = "";
-        let before: TimelineData | null = null;
         void editTimeline(
           projectId,
           label,
-          (current) => {
-            before = current;
-            return commands(current, target, (text) => (note = text));
-          },
+          (current) => commands(current, target, (text) => (note = text)),
           undefined,
           (next, built) => {
-            if (before)
-              showSeams(useTimeline.getState().composition, before, next);
             const frame = editedPlayhead(next, built);
             if (frame === null) return;
             saved = transport.follow(frame);
@@ -223,7 +212,7 @@ export function ProjectTimeline({
             parked = Math.min(frame, next.duration - 1);
           },
           undefined,
-          heldKey,
+          { held: heldKey },
         ).then((accepted) => {
           saved();
           if (accepted && note)
