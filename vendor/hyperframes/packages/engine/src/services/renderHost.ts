@@ -1,5 +1,6 @@
 // Added by Cutroom, so an application that embeds the engine supplies its parts of a render.
 import type { RateSpec } from "@hyperframes/core";
+import type { Page } from "puppeteer-core";
 import type { AudioRampRun } from "./audioMixer.types.js";
 
 /**
@@ -22,6 +23,17 @@ export interface RenderHost {
     signal?: AbortSignal;
     timeout: number;
   }) => Promise<boolean>;
+  /** Adjusts the arguments every capture browser launches with. */
+  browserArgs?: (args: string[]) => string[];
+  /** Sets up each capture page as it opens, before it loads anything from `serverUrl`. */
+  preparePage?: (page: Page, serverUrl: string) => Promise<void>;
+  /** Runs once a frame has seeked and its grades have loaded, just before the page is captured. */
+  beforeFrame?: (page: Page, time: number) => Promise<void>;
+  /**
+   * The composition frame that capture index `index` draws, when a render captures frames that
+   * are not contiguous. Without it, index `i` draws frame `i`.
+   */
+  capturedFrame?: (index: number) => number;
 }
 
 let host: RenderHost = {};
