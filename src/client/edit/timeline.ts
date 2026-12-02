@@ -348,6 +348,8 @@ interface Edit {
   failure: string | null;
   /** Resolves when this save has left the queue, including when it was refused. */
   saved: Promise<void>;
+  /** The frame that shows the edit has been drawn. */
+  onScreen: Promise<void>;
   /** Set when an edit that made a clip this one names was refused; it is taken back with that one. */
   dropped: boolean;
   /** Orders the edit among Undo and Redo presses. */
@@ -712,14 +714,19 @@ export function openTimeline(
 }
 
 /**
- * Resolves once the browser has painted the frame being prepared. A key's save waits for it, so
- * the server's answer is read after the press is on screen, never in the frame that shows it. A
- * hidden tab paints nothing, so it waits 100 ms at most.
+ * Resolves once the browser has drawn the frame being prepared, or at once in a hidden page,
+ * which draws nothing. A key's save is sent at once and its answer read after this, so reading
+ * it never delays the frame that shows the edit.
  */
 const afterPaint = () =>
   new Promise<void>((resolve) => {
-    setTimeout(resolve, 100);
-    requestAnimationFrame(() => setTimeout(resolve));
+    const done = () => {
+      document.removeEventListener("visibilitychange", done);
+      resolve();
+    };
+    if (document.visibilityState === "hidden") return done();
+    document.addEventListener("visibilitychange", done);
+    requestAnimationFrame(() => setTimeout(done));
   });
 
 /**
@@ -1231,6 +1238,7 @@ async function send(edit: Edit) {
             [TAB_ORIGIN_HEADER]: tabOrigin,
             ...(edit.grouped && { [GROUPED_EDIT_HEADER]: "1" }),
           },
+          readAfter: edit.onScreen,
         },
         (headers) => {
           historyId = headers.get(EDIT_HISTORY_HEADER) ?? undefined;
@@ -1536,6 +1544,7 @@ export async function editTimeline(
       held: repetition !== undefined,
       failure: null,
       saved: saved.promise,
+      onScreen: afterPaint(),
       dropped: false,
       pressed: ++presses,
     };
@@ -1557,7 +1566,6 @@ export async function editTimeline(
     updateFeedback(commands, view.timeline, timeline, removed);
     // Keep the shown view until a new group has its ID or a new file has been measured.
     pending.push(made);
-    const onScreen = afterPaint();
     useTimeline.setState({
       ...(!needsServerProjection(commands) && { view: { ...view, timeline } }),
       history: pendingEditHistory,
@@ -1570,7 +1578,6 @@ export async function editTimeline(
       // An edit that made a clip this one names was refused, and both were taken back.
       if (made.dropped) return;
       try {
-        await onScreen;
         if (draft?.invalidated)
           throw new TimelineError("unsupported", heldEditRefusal);
         const result = await send(made);
@@ -1783,7 +1790,6 @@ export function stepHistory(
   const run = queueHistoryStep(projectId, () =>
     clipboardTask.then(() => ({
       run: enqueue(async () => {
-        await onScreen;
         const read = dueRead;
         dueRead = null;
         await read?.();
@@ -1862,6 +1868,7 @@ export function stepHistory(
             {
               ...request,
               headers: { [TAB_ORIGIN_HEADER]: tabOrigin },
+              readAfter: onScreen,
             },
           );
         } catch (error) {

@@ -579,40 +579,6 @@ test("a refused edit is taken back and the header shows the engine's reason", as
   await expect(page.locator(".toast")).toHaveCount(0);
 });
 
-test("an edit and its Undo are on screen before their saves are sent", async ({
-  page,
-  request,
-}) => {
-  const { clips, seek } = await open(page, request, "Paint first");
-  const before = await clips();
-  await seek("0100");
-  // The first frame each press draws, by when its animation-frame callback ran.
-  await page.evaluate(() => {
-    const drawn: number[] = [];
-    addEventListener(
-      "keydown",
-      () => requestAnimationFrame(() => drawn.push(performance.now())),
-      true,
-    );
-    Object.assign(window, { drawn });
-  });
-  const sentAfterDrawn = (path: RegExp) =>
-    page.evaluate((path) => {
-      const drawn = Reflect.get(window, "drawn") as number[];
-      const sent = performance
-        .getEntriesByType("resource")
-        .filter(({ name }) => new RegExp(path).test(name))
-        .map(({ startTime }) => startTime);
-      return sent.length > 0 && sent.every((at) => at > drawn.at(-1)!);
-    }, path.source);
-  await page.keyboard.press("w");
-  await expect.poll(clips).not.toEqual(before);
-  expect(await sentAfterDrawn(/\/commands$/)).toBe(true);
-  await page.keyboard.press("Control+z");
-  await expect.poll(clips).toEqual(before);
-  expect(await sentAfterDrawn(/\/history\/undo$/)).toBe(true);
-});
-
 /** The id of the V1 clip that starts at a frame, as the timeline shows it. */
 const pieceAt = async (page: Page, frame: number) =>
   (
