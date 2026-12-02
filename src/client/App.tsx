@@ -463,7 +463,7 @@ export function App() {
   );
   // While the editor loads, or after it fails to, notices and Settings keep their places.
   const editorHead = (
-    <header className="shell-head-fallback">
+    <header className="shell-head-fallback" role="banner">
       <div className="shell-notice">
         <Toast />
       </div>

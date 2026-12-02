@@ -303,10 +303,10 @@
     display: none;
   }
 }
+/* The inspector's state comes from the bar's own attribute: a :has() on the page would restyle
+   the editor's buttons on every timeline change. */
 @container shell-bar (width < 788px) {
-  .edit-page:not(:has(.clip-inspector[data-open="false"]))
-    .shell-bar
-    .shell-transport-side {
+  .shell-bar[data-inspector="true"] .shell-transport-side {
     display: none;
   }
 }

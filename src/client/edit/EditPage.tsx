@@ -697,7 +697,7 @@ export function EditPage({
   return (
     <div ref={page} className="edit-page">
       {/* The header over the stage and the inspector; the project's own cell is over the left column. */}
-      <header className="shell-head">
+      <header className="shell-head" role="banner">
         {/* Two toolbars with the notice between them, in neither. */}
         <div className="shell-head-stage">
           <div

@@ -233,6 +233,7 @@ export function TransportBar({
   const snapping = useTimeline((state) => state.snapping);
   const linkedSelection = useTimeline((state) => state.linkedSelection);
   const audioScrubbing = useWorkspace((state) => state.audioScrubbing);
+  const inspector = useWorkspace((state) => state.inspector);
   const playing = state.kind !== "stopped" && state.kind !== "scrubbing";
   // The timeline's marks are on its ruler; a source's have no other place on screen.
   const marks =
@@ -243,6 +244,7 @@ export function TransportBar({
         className="shell-bar"
         role="toolbar"
         aria-label="Transport"
+        data-inspector={inspector}
         onClick={blurPointerButton}
       >
         <div className="shell-bar-start">
