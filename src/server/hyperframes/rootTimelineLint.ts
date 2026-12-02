@@ -10,7 +10,7 @@ import {
 } from "../../shared/timeline/elementStyle";
 import { emptyTimelineSettings } from "../../shared/timeline/schema";
 import { REGION_STYLE_ATTRIBUTE } from "../../shared/timeline/regionStyle";
-import { starterTimelineCss } from "../projects/store";
+import { starterTimelineCssVersions } from "../projects/store";
 import { parseComposition } from "../timeline/composition";
 import {
   generatedTimelineStyles,
@@ -43,12 +43,12 @@ const minify = (css: string) =>
     code: Buffer.from(css),
     minify: true,
   }).code.toString();
-const starter = minify(starterTimelineCss);
+const starters = new Set(starterTimelineCssVersions.map(minify));
 
 function isTimelineStylesheet(css: string, projectFonts: boolean): boolean {
   try {
     const normalized = minify(css);
-    if (!normalized || normalized === starter) return true;
+    if (!normalized || starters.has(normalized)) return true;
     if (!projectFonts) return false;
     let fontsOnly = true;
     transform({
