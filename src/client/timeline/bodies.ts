@@ -20,7 +20,12 @@ import {
   tileTime,
 } from "./math";
 import type { FrameRange, Row, TrackClips } from "./math";
-import { PEAK_CHUNK, createTimelineMedia } from "./media";
+import {
+  attachTimelineTiles,
+  PEAK_CHUNK,
+  createTimelineMedia,
+  filmTileAt,
+} from "./media";
 import { volumeLane, waveformScale } from "./mix";
 import { clipFades } from "../../shared/timeline/mix";
 import type { ViewState } from "./view";
@@ -147,6 +152,9 @@ export function createBodies(
     },
   };
   let media = createTimelineMedia(projectId, composition, schedule);
+  const detachTiles = attachTimelineTiles(projectId, composition, (src, time) =>
+    media.peekTile(src, time),
+  );
 
   let scene: BodyScene | null = null;
   /** Sound linked to a picture in the scene, drawn in its picture's colours. */
@@ -527,29 +535,14 @@ export function createBodies(
         )
           wanted.push({ src, time });
         // The sprite's tile from before this time stands in until the exact frame arrives.
-        const index = Math.min(
-          strip.count - 1,
-          Math.floor(time / mediaSettings.filmstripInterval + 1e-6),
-        );
-        const sheet =
-          strip.sheets[Math.floor(index / mediaSettings.tilesPerSheet)];
-        const sprite = sheet && media.sheet(sheet.spriteUrl);
-        if (!sprite) {
+        const cell = filmTileAt(strip, time);
+        const sprite = cell && media.sheet(cell.spriteUrl);
+        if (!cell || !sprite) {
           if (frame)
             draw(clip, frame, 0, 0, frame.width, frame.height, x, tile);
           continue;
         }
-        const cell = index - sheet.start;
-        draw(
-          clip,
-          sprite,
-          (cell % sheet.columns) * strip.tileWidth,
-          Math.floor(cell / sheet.columns) * strip.tileHeight,
-          strip.tileWidth,
-          strip.tileHeight,
-          x,
-          tile,
-        );
+        draw(clip, sprite, cell.x, cell.y, cell.width, cell.height, x, tile);
       }
     }
 
@@ -852,6 +845,7 @@ export function createBodies(
       }, SETTLE_MS);
     },
     destroy() {
+      detachTiles();
       cancelAnimationFrame(queued);
       cancelAnimationFrame(sliding);
       clearTimeout(resting);

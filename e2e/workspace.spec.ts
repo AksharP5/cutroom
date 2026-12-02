@@ -32,7 +32,7 @@ test("media panel follows project media and imports files into assets", async ({
     ]);
   await page.goto(`/#project/${project.id}`);
   const media = page.getByRole("region", { name: "Media", exact: true });
-  await expect(media.getByText("No media yet")).toBeVisible();
+  await expect(media.getByText("Drop footage here.")).toBeVisible();
 
   await mkdir(join(project.path, "sound.v2"), { recursive: true });
   await tone(join(project.path, "sound.v2", "room-tone.wav"));

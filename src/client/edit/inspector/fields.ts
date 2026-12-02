@@ -152,6 +152,21 @@ export function timingCommands(
     : [{ type: "setTiming", clipId, mediaStart }];
 }
 
+/** Where a bounded value sits in its range, 0 to 1: gain on its dB scale from silence. */
+export function fieldFill(
+  value: number,
+  unit: FieldUnit,
+  min: number,
+  max: number,
+) {
+  const share =
+    unit === "gain"
+      ? ((value > 0 ? audioGainToDb(value) : SILENCE_DB) - SILENCE_DB) /
+        (MAX_AUDIO_GAIN_DB - SILENCE_DB)
+      : (value - min) / (max - min);
+  return Math.max(0, Math.min(1, share));
+}
+
 /** Gain gestures travel in dB, with the same silence floor and conversion as the timeline line. */
 export function stepField(value: number, delta: number, unit: FieldUnit) {
   if (unit === "gain") {

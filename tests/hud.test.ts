@@ -1,4 +1,5 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
+import { mock } from "node:test";
 import { followTransportHud } from "../src/client/edit/hud";
 import type { HudReading } from "../src/client/edit/hud";
 import { createJog } from "../src/client/edit/jog";
@@ -70,5 +71,56 @@ test(
     expect(readings.at(-1)).toEqual(half);
     jog.release("stop", performance.now());
     expect(readings.at(-1)).toBeNull();
+  }),
+);
+
+test(
+  "momentary shuttle appears at 400 ms, stays visible, and clears when the earlier speed returns",
+  withHud((player, jog, readings) => {
+    mock.timers.enable({ apis: ["setTimeout", "Date"], now: 0 });
+    const clock = spyOn(performance, "now").mockImplementation(() =>
+      Date.now(),
+    );
+    try {
+      jog.keyDown("forward", performance.now());
+      jog.press("forward");
+      mock.timers.tick(399);
+      expect(readings).toEqual([]);
+      mock.timers.tick(1);
+      expect(readings.at(-1)).toEqual({
+        kind: "hold",
+        dir: "forward",
+        speed: 1,
+      });
+      mock.timers.tick(950);
+      expect(readings.at(-1)).toEqual({
+        kind: "hold",
+        dir: "forward",
+        speed: 1,
+      });
+      jog.release("forward", performance.now());
+      expect(readings.at(-1)).toBeNull();
+      expect(player.use.getState().state).toEqual({ kind: "stopped" });
+
+      jog.press("reverse");
+      jog.keyDown("reverse", performance.now());
+      jog.press("reverse");
+      mock.timers.tick(400);
+      expect(readings.at(-1)).toEqual({
+        kind: "hold",
+        dir: "reverse",
+        speed: 2,
+      });
+      jog.release("reverse", performance.now());
+      expect(readings.at(-1)).toBeNull();
+      expect(player.use.getState().state).toEqual({
+        kind: "shuttle",
+        dir: "reverse",
+        speed: 1,
+      });
+    } finally {
+      clock.mockRestore();
+      mock.timers.reset();
+    }
   }),
 );

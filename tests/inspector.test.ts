@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { audioDbToGain } from "@hyperframes/core/audio-gain";
 import { applyAll } from "../src/shared/timeline/apply";
 import {
   CommandSchema,
@@ -11,6 +12,7 @@ import { parseComposition } from "../src/server/timeline/composition";
 import { createTimelineRoutes } from "../src/server/timeline/routes";
 import {
   combinedGainText,
+  fieldFill,
   formatField,
   parseField,
   timingCommands,
@@ -767,4 +769,14 @@ test("position edits name the distance moved rather than an absolute coordinate"
   expect(label(50)).toBe("Moved 40 px right");
   expect(label(-30, -10)).toBe("Moved 40 px left; Moved 10 px up");
   expect(label(null, null)).toBe("Reset position");
+});
+
+test("a bounded field fills to where its value sits: gain on its dB scale, opacity as itself", () => {
+  // Gain runs from silence at -60 dB to +12 dB, so unity sits at 60 of 72.
+  expect(fieldFill(0, "gain", 0, audioDbToGain(12))).toBe(0);
+  expect(fieldFill(1, "gain", 0, audioDbToGain(12))).toBeCloseTo(60 / 72, 6);
+  expect(
+    fieldFill(audioDbToGain(12), "gain", 0, audioDbToGain(12)),
+  ).toBeCloseTo(1, 6);
+  expect(fieldFill(0.35, "percent", 0, 1)).toBeCloseTo(0.35, 6);
 });

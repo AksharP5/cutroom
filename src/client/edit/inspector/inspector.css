@@ -229,6 +229,13 @@
   border-radius: var(--radius-control);
   cursor: pointer;
 }
+.inspector-history-heading {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  margin: 0;
+  font: inherit;
+}
 .inspector-section summary::-webkit-details-marker {
   display: none;
 }
@@ -244,7 +251,8 @@
 .inspector-clear-automation {
   padding: var(--space-1) var(--space-2);
   background: var(--surface-raised);
-  border: var(--stroke-hair) solid var(--line-subtle);
+  box-shadow: inset 0 0 0 var(--stroke-hair) var(--line-field);
+  border: 0;
   border-radius: var(--radius-control);
   color: var(--text-primary);
   font: inherit;
@@ -339,9 +347,25 @@
   font-size: var(--type-xs);
   white-space: nowrap;
 }
+/* Both are always there: Undo quiet, Accept the step forward. */
+.clip-inspector .inspector-undo {
+  flex: none;
+  color: var(--text-tertiary);
+  font-weight: var(--weight-medium);
+}
 .clip-inspector .inspector-accept {
   flex: none;
+  color: var(--text-primary);
   font-weight: var(--weight-semibold);
+}
+/* Your settled changes, after the agent work that waits on you. */
+.inspector-subhead {
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  color: var(--text-tertiary);
+  font-size: var(--type-xs);
+  font-weight: var(--weight-regular);
+  line-height: var(--leading-body);
 }
 .inspector-show-all {
   color: var(--text-secondary);
@@ -379,6 +403,10 @@
 .inspector-field :is(label[aria-disabled="true"], .inspector-label) {
   cursor: default;
 }
+/*
+  A field is its fill and a quiet edge that says you can type here; the value carries the contrast.
+  A bounded value (opacity, gain) also fills from the left to where it sits.
+*/
 .inspector-field input:is([type="text"]) {
   width: 100%;
   min-width: 0;
@@ -386,7 +414,14 @@
   padding: 0 var(--space-2);
   border: 0;
   border-radius: var(--radius-control);
-  background: var(--surface-raised);
+  background:
+    linear-gradient(
+      to right,
+      rgb(255 255 255 / 0.045) calc(var(--fill, 0) * 100%),
+      transparent 0
+    ),
+    var(--surface-raised);
+  box-shadow: inset 0 0 0 var(--stroke-hair) var(--line-field);
   color: var(--text-primary);
   text-align: right;
   font: var(--weight-medium) var(--type-xs) / var(--leading-tight)
@@ -456,6 +491,10 @@
   padding-left: var(--space-1);
   border-radius: var(--radius-control);
   background: var(--surface-raised);
+  box-shadow: inset 0 0 0 var(--stroke-hair) var(--line-field);
+}
+.inspector-cell:hover:not([aria-disabled="true"]) {
+  box-shadow: inset 0 0 0 var(--stroke-hair) var(--line-strong);
 }
 .inspector-cell[aria-disabled="true"] {
   background: var(--surface-panel);
@@ -471,16 +510,19 @@
   align-items: center;
   min-width: var(--space-4);
 }
+/* A paired cell draws one edge around its scrub label and value together. */
 .inspector-field .inspector-cell input[type="text"] {
   flex: 1;
   height: 100%;
   padding-left: 0;
   background: transparent;
+  box-shadow: none;
 }
 /* Keep the focus ring around the value without including its scrub label. */
 .inspector-field
   input:is([type="text"], [type="color"], [type="checkbox"]):hover:not(
-    :disabled
+    :disabled,
+    .inspector-cell input
   ),
 .inspector-text textarea:hover:not(:disabled) {
   box-shadow: inset 0 0 0 var(--stroke-hair) var(--line-strong);
@@ -527,6 +569,7 @@
   border: 0;
   border-radius: var(--radius-control);
   background: var(--surface-raised);
+  box-shadow: inset 0 0 0 var(--stroke-hair) var(--line-field);
   color: var(--text-primary);
   font: inherit;
   line-height: var(--leading-body);
@@ -593,6 +636,9 @@
   background: var(--surface-raised);
   color: var(--text-primary);
   font-size: var(--type-xs);
+}
+.inspector-value .select-trigger:hover:not(:disabled) {
+  box-shadow: inset 0 0 0 var(--stroke-hair) var(--line-strong);
 }
 .inspector-value .select-trigger:disabled {
   color: var(--text-tertiary);
