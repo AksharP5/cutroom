@@ -92,6 +92,7 @@ async function keyedBy(path: string) {
   const view = z
     .object({
       timelines: z.record(z.string(), z.unknown()),
+      places: z.record(z.string(), z.unknown()),
       open: z.string().optional(),
     })
     .parse(await stateFile(".cutroom/view.json"));
@@ -111,6 +112,7 @@ async function keyedBy(path: string) {
       (target) => target.composition === path,
     ),
     "view.json timelines": Object.hasOwn(view.timelines, path),
+    "view.json places": Object.hasOwn(view.places, path),
     "view.json open": view.open === path,
     "scene mounts": (await text("Reel.html")).includes(
       `data-composition-src="${path}"`,
@@ -126,6 +128,7 @@ const allRecords = [
   "review.json sent notes",
   "review ledger agent edits",
   "view.json timelines",
+  "view.json places",
   "view.json open",
   "scene mounts",
 ];
@@ -173,6 +176,12 @@ async function timelineWithRecords() {
     destinations: { video: 1 },
   });
   await json("/timeline-open", "PUT", { composition: cut });
+  await json(`/timeline-place?composition=${encodeURIComponent(cut)}`, "PUT", {
+    frame: 30,
+    ppf: 4,
+    scroll: 0,
+    fitted: false,
+  });
   const note = await fixture.review.add(
     project,
     { body: "Tighten the open", time: 1, compositionPath: cut },

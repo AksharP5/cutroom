@@ -7,12 +7,14 @@ import {
   SourceMarksSchema,
   SourceIdentitySchema,
   emptySourceMarks,
+  TimelinePlaceSchema,
   TimelineViewSettingsSchema,
   emptyTimelineViewSettings,
 } from "../../shared/timeline/view";
 import type {
   SourceIdentity,
   SourceMarksSave,
+  TimelinePlace,
   TimelineViewSettings,
 } from "../../shared/timeline/view";
 import { isMissing, projectPath, projectStatePath } from "./path";
@@ -27,6 +29,8 @@ const SourceEntrySchema = SourceMarksSchema.safeExtend({
 const ViewFileSchema = z.object({
   timelines: z.record(z.string(), TimelineViewSettingsSchema),
   sources: z.record(z.string(), SourceEntrySchema),
+  /** Where each timeline was left, so the project reopens there. */
+  places: z.record(z.string(), TimelinePlaceSchema),
   /** The timeline the project reopens on. */
   open: z.string().optional(),
 });
@@ -64,6 +68,11 @@ async function readViews(project: Project): Promise<Views> {
     const parsed = TimelineViewSettingsSchema.safeParse(value);
     if (parsed.success) timelines.set(path, parsed.data);
   }
+  const places = new Map<string, TimelinePlace>();
+  for (const [path, value] of entries(sections.data?.places)) {
+    const parsed = TimelinePlaceSchema.safeParse(value);
+    if (parsed.success) places.set(path, parsed.data);
+  }
   for (const [path, value] of entries(sections.data?.sources)) {
     const parsed = SourceEntrySchema.safeParse(value);
     if (parsed.success) {
@@ -89,6 +98,7 @@ async function readViews(project: Project): Promise<Views> {
   return {
     timelines: Object.fromEntries(timelines),
     sources: Object.fromEntries(sources),
+    places: Object.fromEntries(places),
     ...(open.success && { open: open.data }),
   };
 }
@@ -137,13 +147,14 @@ export function createProjectViewStore() {
       ...current,
       timelines: { ...current.timelines, ...pending.updates.timelines },
       sources: { ...current.sources, ...pending.updates.sources },
+      places: { ...current.places, ...pending.updates.places },
     })).then(pending.completion.resolve, pending.completion.reject);
   };
   const save = (project: Project, updates: Views) => {
     let batch = scheduled.get(project.id);
     if (!batch) {
       batch = {
-        updates: { timelines: {}, sources: {} },
+        updates: { timelines: {}, sources: {}, places: {} },
         timer: null,
         completion: Promise.withResolvers<void>(),
       };
@@ -153,6 +164,7 @@ export function createProjectViewStore() {
     batch.updates = {
       timelines: { ...batch.updates.timelines, ...updates.timelines },
       sources: { ...batch.updates.sources, ...updates.sources },
+      places: { ...batch.updates.places, ...updates.places },
     };
     batch.timer = setTimeout(() => flush(project), 150);
     return batch.completion.promise;
@@ -177,6 +189,22 @@ export function createProjectViewStore() {
       return save(project, {
         timelines: { [composition]: settings },
         sources: {},
+        places: {},
+      });
+    },
+    /** Where each timeline was left, including places still waiting to be written. */
+    async readPlaces(project: Project) {
+      await writes.get(project.id);
+      return {
+        ...(await readViews(project)).places,
+        ...scheduled.get(project.id)?.updates.places,
+      };
+    },
+    savePlace(project: Project, composition: string, place: TimelinePlace) {
+      return save(project, {
+        timelines: {},
+        sources: {},
+        places: { [composition]: place },
       });
     },
     async readSource(project: Project, path: string, identity: SourceIdentity) {
@@ -190,40 +218,57 @@ export function createProjectViewStore() {
         ? { in: entry.in, out: entry.out }
         : emptySourceMarks();
     },
-    /** Gives `to` the view settings `from` has, as a duplicated timeline starts. */
+    /** Gives `to` the view settings and place `from` has, as a duplicated timeline starts. */
     copyTimeline(project: Project, from: string, to: string) {
       flush(project);
       return write(project, (current) => {
         const settings = preferenceAt(current.timelines, from);
-        return settings
-          ? { ...current, timelines: { ...current.timelines, [to]: settings } }
-          : current;
+        const place = preferenceAt(current.places, from);
+        if (!settings && !place) return current;
+        return {
+          ...current,
+          ...(settings && {
+            timelines: { ...current.timelines, [to]: settings },
+          }),
+          ...(place && { places: { ...current.places, [to]: place } }),
+        };
       });
     },
-    /** Moves a renamed timeline's view settings, and the project's reopening on it, to its new path. */
+    /** Moves a renamed timeline's view settings, place, and the project's reopening on it, to its new path. */
     moveTimeline(project: Project, from: string, to: string) {
       flush(project);
       return write(project, (current) => {
         const settings = preferenceAt(current.timelines, from);
-        if (!settings && current.open !== from) return current;
+        const place = preferenceAt(current.places, from);
+        if (!settings && !place && current.open !== from) return current;
         const timelines = { ...current.timelines };
         delete timelines[from];
         if (settings) timelines[to] = settings;
+        const places = { ...current.places };
+        delete places[from];
+        if (place) places[to] = place;
         return {
           ...current,
           timelines,
+          places,
           ...(current.open === from && { open: to }),
         };
       });
     },
-    /** Drops the view settings of a timeline whose file is gone, as when its duplicate is undone. */
+    /** Drops the view settings and place of a timeline whose file is gone, as when its duplicate is undone. */
     forgetTimeline(project: Project, path: string) {
       flush(project);
       return write(project, (current) => {
-        if (!preferenceAt(current.timelines, path)) return current;
+        if (
+          !preferenceAt(current.timelines, path) &&
+          !preferenceAt(current.places, path)
+        )
+          return current;
         const timelines = { ...current.timelines };
         delete timelines[path];
-        return { ...current, timelines };
+        const places = { ...current.places };
+        delete places[path];
+        return { ...current, timelines, places };
       });
     },
     async readOpen(project: Project) {
@@ -238,7 +283,11 @@ export function createProjectViewStore() {
       );
     },
     saveSource(project: Project, path: string, entry: SourceMarksSave) {
-      return save(project, { timelines: {}, sources: { [path]: entry } });
+      return save(project, {
+        timelines: {},
+        sources: { [path]: entry },
+        places: {},
+      });
     },
     moveSource(project: Project, from: string, to: string) {
       if (from === to) return Promise.resolve();

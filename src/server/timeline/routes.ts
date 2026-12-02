@@ -4,6 +4,7 @@ import { extname } from "node:path";
 import { stat } from "node:fs/promises";
 import {
   SourceMarksSaveSchema,
+  TimelinePlaceSchema,
   TimelineViewSettingsSchema,
 } from "../../shared/timeline/view";
 import type { TimelineViewSettings } from "../../shared/timeline/view";
@@ -1149,10 +1150,16 @@ export function createTimelineRoutes(
     await views.save(project, composition, settings);
     return c.json(settings);
   });
-  /** The timeline the project reopens on: the last one opened, while it is still there. */
+  /**
+   * The timeline the project reopens on, the last one opened while it is still there, and where
+   * each timeline was left.
+   */
   api.get("/projects/:id/timeline-open", async (c) => {
     const project = await store.get(c.req.param("id"));
-    const open = await views.readOpen(project);
+    const [open, places] = await Promise.all([
+      views.readOpen(project),
+      views.readPlaces(project),
+    ]);
     const composition =
       open &&
       isTimelinePath(open) &&
@@ -1162,7 +1169,21 @@ export function createTimelineRoutes(
       ))
         ? open
         : "index.html";
-    return c.json({ composition });
+    return c.json({ composition, places });
+  });
+  api.put("/projects/:id/timeline-place", async (c) => {
+    const project = await store.get(c.req.param("id"));
+    const composition = canonicalProjectPath(
+      c.req.query("composition") ?? "index.html",
+    );
+    // A timeline renamed or removed as the editor leaves it has no place to keep.
+    await readSource(project, composition).catch((error: unknown) => {
+      if (isMissing(error)) throw new HttpError(404, "That timeline is gone.");
+      throw error;
+    });
+    const place = parseInput(TimelinePlaceSchema, await c.req.json());
+    await views.savePlace(project, composition, place);
+    return c.json(place);
   });
   api.put("/projects/:id/timeline-open", async (c) => {
     const project = await store.get(c.req.param("id"));

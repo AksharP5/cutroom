@@ -51,6 +51,18 @@ export const emptyTimelineViewSettings = (): TimelineViewSettings => ({
   destinations: {},
 });
 
+/**
+ * Where a timeline was left: its playhead, and its zoom (pixels per frame) and scroll (pixels)
+ * unless it was fitted, which fits again at the timeline's length.
+ */
+export const TimelinePlaceSchema = z.object({
+  frame: z.number().int().nonnegative(),
+  ppf: z.number().finite().positive(),
+  scroll: z.number().finite().nonnegative(),
+  fitted: z.boolean(),
+});
+export type TimelinePlace = z.infer<typeof TimelinePlaceSchema>;
+
 /** Source seconds, independent of the open composition's frame rate; Out is exclusive. */
 export const SourceMarksSchema = z
   .object({
