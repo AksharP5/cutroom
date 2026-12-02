@@ -1,6 +1,5 @@
-import { readFileSync, renameSync } from "node:fs";
+import { renameSync } from "node:fs";
 import { mkdir, rename } from "node:fs/promises";
-import { registerHooks } from "node:module";
 import { join, sep } from "node:path";
 import { COLOR_GRADING_SOURCE_HIDDEN_ATTR } from "@hyperframes/core/color-grading";
 import { setRenderHost } from "@hyperframes/engine/render-host";
@@ -27,7 +26,7 @@ import { captureBrowserArgs } from "./captureBrowserArgs.ts";
 import { chromeSdrColourFilters } from "./videoColour.ts";
 import { frameCacheSource } from "./frameCache.ts";
 import { PARALLEL_ENCODES } from "./exportMemory.ts";
-import { chromiumSocketPathFits } from "./ownedDirectories.ts";
+import { registerPuppeteerLaunch } from "./puppeteerLaunch.ts";
 import type { Fps } from "../../shared/timeline/schema.ts";
 import type { ExportOptions } from "../../shared/export.ts";
 import type { EncodedPart } from "./directExport.ts";
@@ -220,19 +219,6 @@ function publishRangeProgress(job: RenderProgress) {
   rangeProgress(job);
 }
 
-function replaceOnce(
-  source: string,
-  before: string,
-  after: string,
-  file: string,
-) {
-  if (source.split(before).length !== 2)
-    throw new Error(
-      `Cutroom's render isolation no longer matches ${file}. Review the HyperFrames upgrade before exporting.`,
-    );
-  return source.replace(before, after);
-}
-
 /** Render-only additions to the HyperFrames browser runtime. */
 export function renderCaptureRuntime(source: string, adjustment = false) {
   // Composite the graded canvas once. The image still supplies the decoded pixels
@@ -267,30 +253,7 @@ export function registerRenderIsolation(
     startFrame: range.range.frames.start,
     endFrame: range.range.frames.end,
   };
-  for (const [name, version] of [
-    ["@hyperframes/core", "0.9.26"],
-    ["@puppeteer/browsers", "3.2.2"],
-  ]) {
-    const manifest: unknown = JSON.parse(
-      readFileSync(
-        new URL("../package.json", import.meta.resolve(name)),
-        "utf8",
-      ),
-    );
-    if (
-      !manifest ||
-      typeof manifest !== "object" ||
-      !("version" in manifest) ||
-      manifest.version !== version
-    )
-      throw new Error(
-        `Cutroom's render isolation requires ${name} ${version}.`,
-      );
-  }
-  const browserCwd =
-    range && !chromiumSocketPathFits(range.scratchDir)
-      ? range.scratchDir
-      : undefined;
+  registerPuppeteerLaunch(range?.scratchDir);
   const span = range?.range;
   setRenderHost({
     // rampSource imports the engine, so it loads only once the hooks below are registered.
@@ -451,30 +414,4 @@ export function registerRenderIsolation(
     Required<
       Omit<RenderHost, "span" | "beforeFrame" | "extractionCacheSource">
     >);
-  registerHooks({
-    load(url, context, nextLoad) {
-      const loaded = nextLoad(url, context);
-      // Puppeteer starts each Chromium in its own session. Keeping it in the worker's
-      // process group lets a stopped export take its browsers with it, even when the
-      // worker is killed before Puppeteer's exit handlers can run.
-      if (url.endsWith("/@puppeteer/browsers/lib/launch.js")) {
-        let source = replaceOnce(
-          String(loaded.source),
-          "opts.detached ??= process.platform !== 'win32';",
-          "opts.detached ??= false;",
-          url,
-        );
-        // Linux gives the browser a short name for the same on-disk scratch directory.
-        if (browserCwd)
-          source = replaceOnce(
-            source,
-            "            env,\n            stdio,\n        });",
-            `            env: { ...env, TMPDIR: "/proc/self/cwd" },\n            cwd: ${JSON.stringify(browserCwd)},\n            stdio,\n        });`,
-            url,
-          );
-        return { ...loaded, source };
-      }
-      return loaded;
-    },
-  });
 }

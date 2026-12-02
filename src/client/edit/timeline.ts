@@ -348,6 +348,8 @@ interface Edit {
   failure: string | null;
   /** Resolves when this save has left the queue, including when it was refused. */
   saved: Promise<void>;
+  /** The frame that shows the edit has been drawn. */
+  onScreen: Promise<void>;
   /** Set when an edit that made a clip this one names was refused; it is taken back with that one. */
   dropped: boolean;
   /** Orders the edit among Undo and Redo presses. */
@@ -710,6 +712,22 @@ export function openTimeline(
     { once: true },
   );
 }
+
+/**
+ * Resolves once the browser has drawn the frame being prepared, or at once in a hidden page,
+ * which draws nothing. A key's save is sent at once and its answer read after this, so reading
+ * it never delays the frame that shows the edit.
+ */
+const afterPaint = () =>
+  new Promise<void>((resolve) => {
+    const done = () => {
+      document.removeEventListener("visibilitychange", done);
+      resolve();
+    };
+    if (document.visibilityState === "hidden") return done();
+    document.addEventListener("visibilitychange", done);
+    requestAnimationFrame(() => setTimeout(done));
+  });
 
 /**
  * Reads, edits, undo, and redo run one at a time. Each step starts from the view the previous one
@@ -1220,6 +1238,7 @@ async function send(edit: Edit) {
             [TAB_ORIGIN_HEADER]: tabOrigin,
             ...(edit.grouped && { [GROUPED_EDIT_HEADER]: "1" }),
           },
+          readAfter: edit.onScreen,
         },
         (headers) => {
           historyId = headers.get(EDIT_HISTORY_HEADER) ?? undefined;
@@ -1525,6 +1544,7 @@ export async function editTimeline(
       held: repetition !== undefined,
       failure: null,
       saved: saved.promise,
+      onScreen: afterPaint(),
       dropped: false,
       pressed: ++presses,
     };
@@ -1759,6 +1779,7 @@ export function stepHistory(
   };
   queuedSteps = [...queuedSteps, press];
   let painted = early ? showStep(projectId, early, pressed) : null;
+  const onScreen = afterPaint();
   const unshow = () => {
     if (painted && stepsShown.includes(painted)) {
       dropStep(painted);
@@ -1847,6 +1868,7 @@ export function stepHistory(
             {
               ...request,
               headers: { [TAB_ORIGIN_HEADER]: tabOrigin },
+              readAfter: onScreen,
             },
           );
         } catch (error) {

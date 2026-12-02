@@ -14,6 +14,7 @@ import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import { volumePoints } from "../src/shared/timeline/mix";
 import { z } from "zod";
 import { expect, test } from "./fixtures";
+import { shownFrames } from "./timeline-picks";
 
 const exec = promisify(execFile);
 
@@ -315,7 +316,12 @@ test("drag clip gain and fades in single undo steps, then match stereo preview l
       fadeOut: (await music()).fadeOut,
     }))
     .toEqual({ duration: 60, fadeOut: 120 });
-  await expect(page.locator('[data-clip-mix="music"]')).toHaveCSS("--d", "60");
+  await expect
+    .poll(
+      async () =>
+        (await shownFrames(page.locator('[data-clip-mix="music"]'))).duration,
+    )
+    .toBe(60);
   await drag(page, '[data-clip-mix="music"] [data-mix="fadeOut"]', 35, 0);
   await expect.poll(async () => (await music()).fadeOut).toBeLessThan(60);
   expect((await music()).fadeOut).toBeGreaterThan(0);

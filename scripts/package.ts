@@ -84,8 +84,6 @@ try {
     `${JSON.stringify({ ...manifest, main: "desktop/main.cjs" }, null, 2)}\n`,
   );
   await cp(join(root, "bun.lock"), join(app, "bun.lock"));
-  // Include the patch files as notices for the changes in the shipped builds.
-  await cp(join(root, "patches"), join(app, "patches"), { recursive: true });
   await cp(
     join(root, "vendor", "@hyperframes"),
     join(app, "vendor", "@hyperframes"),

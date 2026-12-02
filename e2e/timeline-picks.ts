@@ -1,6 +1,23 @@
-import type { APIRequestContext, Page } from "@playwright/test";
+import type { APIRequestContext, Locator, Page } from "@playwright/test";
+import { SPAN } from "../src/client/timeline/math";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import type { Clip } from "../src/shared/timeline/schema";
+
+/** A box's first frame and length, from the left and width the timeline gives it in percent. */
+export function boxFrames({ left, width }: { left: string; width: string }) {
+  const frames = (value: string) =>
+    Math.round((Number(/(-?[\d.e+-]+)%/.exec(value)?.[1]) / 100) * SPAN);
+  return { start: frames(left), duration: frames(width) };
+}
+
+/** Where the timeline draws a clip's box, in frames. */
+export const shownFrames = (box: Locator) =>
+  box
+    .evaluate((element: HTMLElement) => ({
+      left: element.style.left,
+      width: element.style.width,
+    }))
+    .then(boxFrames);
 
 export async function readTimeline(
   request: APIRequestContext,
