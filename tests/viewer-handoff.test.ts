@@ -383,15 +383,19 @@ test("a document reloading during its gain check keeps the overall deadline", ()
 test("the wait notice shows at 300 ms and clears synchronously", () => {
   mock.timers.enable({ apis: ["setTimeout"] });
   try {
-    const shown: (string | null)[] = [];
-    const wait = createViewerWait((message) => shown.push(message));
+    const shown: [string | null, boolean][] = [];
+    const wait = createViewerWait((message, announce) =>
+      shown.push([message, announce]),
+    );
     wait("Loading frame 00:20:00:00");
     mock.timers.tick(299);
     expect(shown).toEqual([]);
     mock.timers.tick(1);
-    expect(shown).toEqual(["Loading frame 00:20:00:00"]);
+    expect(shown).toEqual([["Loading frame 00:20:00:00", false]]);
+    wait("Preparing preview", true);
+    expect(shown.at(-1)).toEqual(["Preparing preview", true]);
     wait(null);
-    expect(shown).toEqual(["Loading frame 00:20:00:00", null]);
+    expect(shown.at(-1)).toEqual([null, false]);
   } finally {
     mock.timers.reset();
   }

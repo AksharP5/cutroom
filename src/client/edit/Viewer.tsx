@@ -185,10 +185,19 @@ export function Viewer({
 
   const waitLabel = useRef<HTMLDivElement>(null);
   const [showWait] = useState(() =>
-    createViewerWait((message) => {
+    createViewerWait((message, announce) => {
       const label = waitLabel.current;
       if (!label) return;
-      if (message !== null) label.textContent = message;
+      if (message !== null) {
+        if (announce) {
+          label.removeAttribute("aria-hidden");
+          label.setAttribute("role", "status");
+        } else {
+          label.setAttribute("aria-hidden", "true");
+          label.removeAttribute("role");
+        }
+        label.textContent = message;
+      }
       label.hidden = message === null;
     }),
   );
@@ -229,7 +238,7 @@ export function Viewer({
           (canvas?.dataset.frame === String(frame) &&
             canvas.dataset.standin === "false"));
       if (ready) showWait(null);
-      else if (preparationMessage) showWait(preparationMessage);
+      else if (preparationMessage) showWait(preparationMessage, true);
       else if (
         state.kind === "stopped" &&
         handoff.confirmed &&
@@ -1326,7 +1335,7 @@ export function Viewer({
         <div
           ref={waitLabel}
           className="edit-preparing viewer-wait"
-          role="status"
+          aria-hidden="true"
           hidden
         />
         <div ref={editLabels} className="edit-edge-labels" hidden>

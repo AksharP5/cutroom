@@ -2039,6 +2039,9 @@ test("a distant seek holds the old picture, waits 300 ms and clears on the ready
   await expect(note).toBeHidden();
   await expect(note).toHaveText("Loading frame 00:20:00:00");
   await expect(note).toBeVisible();
+  await expect(
+    page.getByRole("status").filter({ hasText: "Loading frame" }),
+  ).toHaveCount(0);
   await expect(note).toHaveCSS("height", "26px");
   expect(
     await observed.evaluate(({ pending, notice }) => notice - pending),
