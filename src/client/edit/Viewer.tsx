@@ -29,6 +29,7 @@ import { NoteLayer } from "./NoteLayer";
 import { RegionLayer } from "./RegionLayer";
 import { PictureSelect } from "./PictureSelect";
 import { ViewerGuides } from "./ViewerGuides";
+import { ViewerHud } from "./ViewerHud";
 import { afterEditBurst, ROOT_COMPOSITION, useTimeline } from "./timeline";
 import { emptySelection } from "../timeline/selection";
 import type { SaveNote } from "./NoteLayer";
@@ -1293,6 +1294,7 @@ export function Viewer({
             <span />
           </div>
         </div>
+        <ViewerHud player={transport} />
       </div>
       {live && width > 0 && <ViewerGuides box={box} frame={live} />}
       {live && width > 0 && (
