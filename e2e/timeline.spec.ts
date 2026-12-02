@@ -25,7 +25,7 @@ test("ruler labels keep a gap at each zoom step from Fit to the closest", async 
   await page.goto(`/#project/${project.id}`);
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
   const timeline = page.getByRole("region", { name: "Timeline" });
-  const slider = timeline.getByRole("slider", { name: "Zoom" });
+  const slider = page.getByRole("slider", { name: "Zoom", exact: true });
   const labels = timeline.locator(".tl-tick-label");
   const grid = timeline.locator(".tl-grid");
   const ppf = () =>

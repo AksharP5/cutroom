@@ -5,7 +5,7 @@ import { ProjectSchema, SourceSchema } from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import { expect, test } from "./fixtures";
 import { startMediaDrag } from "./media-drag";
-import { menuRow } from "./menus";
+import { menuRow, readRow } from "./menus";
 
 async function open(page: Page, request: APIRequestContext, extra = "") {
   const project = ProjectSchema.parse(
@@ -111,9 +111,9 @@ test("a keyboard ripple and its Undo land in the first frame, with a seam on the
   await expect
     .poll(async () => (await read()).timeline.clips.map(({ id }) => id))
     .toEqual(["after"]);
-  await expect(
-    page.getByRole("button", { name: "Undo", exact: true }),
-  ).toHaveAttribute("aria-description", /Ripple delete/);
+  await expect
+    .poll(async () => (await readRow(page, "Project", /^Undo/)).label)
+    .toMatch(/Ripple delete/);
   frame = await firstFrameAfterKey(page, "after");
   await page.keyboard.press("Control+z");
   const undo = await frame();
