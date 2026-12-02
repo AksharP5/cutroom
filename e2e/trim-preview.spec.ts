@@ -138,7 +138,6 @@ test("GPU footage shows both roll frames and returns to the parked picture", asy
   await openEditFrameProject(page, request, "roll", undefined, true);
   await page.keyboard.press("t");
   const grid = page.locator(".tl-grid");
-  await expect(grid).toHaveAttribute("data-refit", "settled");
   const pixelsPerFrame = await grid.evaluate((element) =>
     Number(element.style.getPropertyValue("--ppf")),
   );
@@ -195,7 +194,6 @@ for (const operation of [
       await expect(page.locator(".tl-lanes")).not.toHaveAttribute(
         "data-sliding",
       );
-      await expect(grid).toHaveAttribute("data-refit", "settled");
       const ppf = await grid.evaluate((grid) =>
         Number((grid as HTMLElement).style.getPropertyValue("--ppf")),
       );
@@ -294,7 +292,6 @@ for (const cancellation of ["lostpointercapture", "blur"] as const) {
         edits.push(request.url());
     });
     const grid = page.locator(".tl-grid");
-    await expect(grid).toHaveAttribute("data-refit", "settled");
     const ppf = await grid.evaluate((element) =>
       Number((element as HTMLElement).style.getPropertyValue("--ppf")),
     );
@@ -361,7 +358,6 @@ for (const viewport of [
       await openEditFrameProject(page, request, "roll", size);
       await page.keyboard.press("t");
       const grid = page.locator(".tl-grid");
-      await expect(grid).toHaveAttribute("data-refit", "settled");
       const ppf = await grid.evaluate((element) =>
         Number((element as HTMLElement).style.getPropertyValue("--ppf")),
       );

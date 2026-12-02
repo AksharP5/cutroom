@@ -225,7 +225,6 @@ test(
 
     const slider = page.getByRole("slider", { name: "Zoom", exact: true });
     await slider.press("End");
-    await expect(grid).toHaveAttribute("data-refit", "settled");
     const { clips } = await readTimeline(request, project.id);
     const clip = clips.find(({ id }) => id === "talk-0");
     if (!clip) throw new Error("Missing talk-0 in the timeline workload.");
@@ -235,14 +234,10 @@ test(
       .evaluate((element, left) => (element.scrollLeft = left), end - 20);
     await settle(page);
 
-    // The clip's trailing edge pushes its name off the left before this zoom.
-    // The zoom ends with room for the whole name, but it should start where it was.
+    // The clip's trailing edge pushes its name off the left before this zoom. The zoom lands
+    // in the frame of the key, so the name is already where the new zoom has room for it.
     const name = page.locator('[data-clip-label="talk-0"] .tl-name');
-    const {
-      before,
-      start,
-      end: settled,
-    } = await name.evaluate((element) => {
+    const { before, after, easing } = await name.evaluate((element) => {
       const before = element.getBoundingClientRect().left;
       document.body.dispatchEvent(
         new KeyboardEvent("keydown", {
@@ -252,16 +247,13 @@ test(
           cancelable: true,
         }),
       );
-      const [animation] = element.getAnimations();
-      if (!animation?.effect) throw new Error("The clip name did not ease.");
-      animation.pause();
-      animation.currentTime = 0;
-      const start = element.getBoundingClientRect().left;
-      animation.finish();
-      const end = element.getBoundingClientRect().left;
-      return { before, start, end };
+      return {
+        before,
+        after: element.getBoundingClientRect().left,
+        easing: element.getAnimations().length,
+      };
     });
-    expect(Math.abs(start - before)).toBeLessThan(1);
-    expect(settled - before).toBeGreaterThan(8);
+    expect(easing).toBe(0);
+    expect(after - before).toBeGreaterThan(8);
   },
 );

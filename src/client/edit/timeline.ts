@@ -56,6 +56,7 @@ import { editLabel, shownLabel } from "../../shared/timeline/labels";
 import { isMediaItem, inMediaTrash } from "../../shared/media";
 import { isTimelinePath } from "../../shared/sourcePaths";
 import { ReviewItemSchema } from "../../shared/review";
+import { seamsOf, showSeams } from "../timeline/seams";
 import {
   dismissAnimationFeedback,
   showAnimationFeedback,
@@ -190,6 +191,45 @@ const historyPictures = new Map<
   { from: TimelineView; to: TimelineView }
 >();
 
+/** The commands of each keyboard edit, by history entry, so its Undo and Redo mark the same lanes. */
+const seamReceipts = new Map<string, readonly Command[]>();
+
+function rememberSeams(id: string, commands: readonly Command[]) {
+  seamReceipts.set(id, commands);
+  if (seamReceipts.size > 50)
+    seamReceipts.delete(seamReceipts.keys().next().value!);
+}
+
+/** Marks the lanes a step of a keyboard edit changed, read from that edit's commands. */
+function markStep(
+  projectId: string,
+  target: string | null | undefined,
+  before: TimelineView | null | undefined,
+  after: TimelineView | null | undefined,
+) {
+  markSeams(
+    projectId,
+    target ? seamReceipts.get(target) : undefined,
+    before,
+    after,
+  );
+}
+
+function markSeams(
+  projectId: string,
+  commands: readonly Command[] | null | undefined,
+  before: TimelineView | null | undefined,
+  after: TimelineView | null | undefined,
+) {
+  if (!commands || !before || !after) return;
+  if (before.composition !== after.composition) return;
+  showSeams(
+    projectId,
+    after.composition,
+    seamsOf(before.timeline, after.timeline, commands),
+  );
+}
+
 /**
  * An Undo or Redo the engine has not answered yet, shown from the timelines around the edit it
  * takes back. Like a pending edit, it is reapplied over every newer answer until its own arrives.
@@ -236,6 +276,7 @@ function showStep(projectId: string, target: string, pressed: number) {
     return null;
   }
   useTimeline.setState({ view });
+  markStep(projectId, target, before, view);
   return step;
 }
 
@@ -355,6 +396,8 @@ interface Edit {
   anchors: ReturnType<typeof editAnchors>;
   gesture: boolean;
   held?: boolean;
+  /** Made by a key, so it and its Undo and Redo mark the lanes they changed. */
+  keyed?: boolean;
   grouped?: boolean;
   failure: string | null;
   /** Resolves when this save has left the queue, including when it was refused. */
@@ -1453,8 +1496,10 @@ export async function editTimeline(
   /** Runs with the accepted optimistic edit, before another key can act on it. */
   onApply?: OnEditApplied,
   onCommit?: (view: TimelineView) => void,
-  heldKey?: HeldKey,
+  /** The edit came from a key: it marks the lanes it changed. `held` joins a repeated key. */
+  key?: { held?: HeldKey },
 ) {
+  const heldKey = key?.held;
   const { view, projectId: open } = useTimeline.getState();
   if (!view || open !== projectId) return false;
   if (
@@ -1512,6 +1557,11 @@ export async function editTimeline(
         view: { ...view, timeline: named.timeline },
         history: pendingEditHistory,
       });
+      showSeams(
+        projectId,
+        view.composition,
+        seamsOf(from, named.timeline, commands),
+      );
       group.onApply?.(named.timeline, commands, named.origins);
       return await group.result;
     }
@@ -1555,6 +1605,7 @@ export async function editTimeline(
       anchors,
       gesture: basis !== undefined,
       held: repetition !== undefined,
+      keyed: !!key,
       failure: null,
       saved: saved.promise,
       onScreen: afterPaint(),
@@ -1579,10 +1630,17 @@ export async function editTimeline(
     updateFeedback(commands, view.timeline, timeline, removed);
     // Keep the shown view until a new group has its ID or a new file has been measured.
     pending.push(made);
+    const shownAtOnce = !needsServerProjection(commands);
     useTimeline.setState({
-      ...(!needsServerProjection(commands) && { view: { ...view, timeline } }),
+      ...(shownAtOnce && { view: { ...view, timeline } }),
       history: pendingEditHistory,
     });
+    if (key && shownAtOnce)
+      showSeams(
+        projectId,
+        view.composition,
+        seamsOf(view.timeline, timeline, commands),
+      );
     onApply?.(timeline, commands, named.origins);
     let report = "";
     let revision: string | undefined;
@@ -1634,6 +1692,7 @@ export async function editTimeline(
       }
       pending = pending.filter((item) => item !== made);
       made.historyId = historyId;
+      if (key && historyId) rememberSeams(historyId, made.commands);
       // An Undo pressed while this saved keeps it hidden until the Undo answers.
       if (made.undoneBy !== undefined && historyId) {
         const picture = historyPictures.get(historyId);
@@ -1772,7 +1831,10 @@ export function stepHistory(
       : undefined;
   if (takes) {
     takes.undoneBy = pressed;
+    const before = useTimeline.getState().view;
     useTimeline.setState({ view: shown(projectId) });
+    if (takes.keyed)
+      markSeams(projectId, takes.commands, before, useTimeline.getState().view);
   }
   // A press with nothing ahead of it shows at once, even while a read of another editor's change
   // holds the queue. A press behind other steps shows at once when the entry it takes is clear.
@@ -1988,7 +2050,11 @@ export function stepHistory(
           isOpen(projectId, view.composition)
         )
           await noticeOutside(projectId, standing, view, { clipsOnly: true });
+        // Its Redo, or the Undo of that Redo, marks the lanes the same edit changed.
+        const receipt = target && seamReceipts.get(target);
+        if (receipt) rememberSeams(entry.id, receipt);
         if (view && history && isOpen(projectId, view.composition)) {
+          const before = useTimeline.getState().view;
           answers.set(view.composition, view);
           confirmed = { projectId, view };
           if (painted && standing) {
@@ -2004,6 +2070,8 @@ export function stepHistory(
             rememberHistoryPicture(entry.id, view, before);
           }
           settle(projectId, view, history);
+          if (!painted)
+            markStep(projectId, target, before, useTimeline.getState().view);
         } else {
           await refreshOpenTimeline(projectId, undefined, false);
         }

@@ -45,10 +45,6 @@ for (const height of [28, 200]) {
     await expect(
       page.getByRole("separator", { name: "Height V1" }),
     ).toHaveAttribute("aria-valuenow", String(height));
-    await expect(page.locator(".tl-grid")).toHaveAttribute(
-      "data-refit",
-      "settled",
-    );
     await page.keyboard.press("Alt+c");
     const moving = (await page.locator('[data-clip="moving"]').boundingBox())!;
     const cover = (await page.locator('[data-clip="cover"]').boundingBox())!;
@@ -92,10 +88,6 @@ for (const height of [28, 200]) {
           name: `Height ${kind === "video" ? "V1" : "A1"}`,
         }),
       ).toHaveAttribute("aria-valuenow", String(height));
-      await expect(page.locator(".tl-grid")).toHaveAttribute(
-        "data-refit",
-        "settled",
-      );
       const moving = page.locator('[data-clip="moving"]');
       const clip = (await moving.boundingBox())!;
       const lane = page.locator(`.tl-lane.${kind}`);
@@ -164,10 +156,6 @@ for (const height of [28, 200]) {
       await expect(
         page.getByRole("separator", { name: "Height A1" }),
       ).toHaveAttribute("aria-valuenow", String(height));
-      await expect(page.locator(".tl-grid")).toHaveAttribute(
-        "data-refit",
-        "settled",
-      );
       const before = await (await request.get(`${api}/history`)).json();
       const point = await page
         .locator('[data-clip-mix="sound"] [data-mix="gain"]')
@@ -276,10 +264,6 @@ test("track height and density survive reload, gain follows the pointer at each,
     ["tall", true],
   ] as const) {
     await chooseDensity(densityValue === "compact" ? "Compact" : "Tall");
-    await expect(page.locator(".tl-grid")).toHaveAttribute(
-      "data-refit",
-      "settled",
-    );
     const point = await line();
     if (shift) await page.keyboard.down("Shift");
     await page.mouse.move(point.x, point.y);

@@ -173,8 +173,6 @@ export function useLaneGestures(options: LaneGestureOptions) {
   const remixed = useRef<ReadonlySet<string>>(new Set());
   /** Speed lines a preview has redrawn, to draw back when it ends. */
   const resped = useRef(new Set<string>());
-  /** The offsets a committed drag left its clips at, for `useClipMotion`. */
-  const held = useRef<ReadonlyMap<string, Offset> | null>(null);
   const hoveredMix = useRef<HTMLElement | null>(null);
   /** A mixer bus strip a clip move would route to on release. */
   const busDrop = useRef<HTMLElement | null>(null);
@@ -605,8 +603,9 @@ export function useLaneGestures(options: LaneGestureOptions) {
     const native = fromElement(element);
     if (!plain(element) && !target.matches(".tl-lane, .tl-lanes"))
       return native;
-    const transform = canvasClips.size && viewport.current?.shownScale();
-    const lane = transform && lanes.current?.getBoundingClientRect();
+    const lane = canvasClips.size
+      ? lanes.current?.getBoundingClientRect()
+      : undefined;
     const pick = (
       at: number,
       element: HTMLElement | null,
@@ -614,16 +613,12 @@ export function useLaneGestures(options: LaneGestureOptions) {
     ) => {
       // Controls take precedence. Ordinary boxes stack in row and start order, even if
       // their one-pixel minimum or a slide puts them over one another.
-      if (!transform || !lane || (element && !plain(element))) return native;
-      const left = lane.left + transform.shift;
-      const top = lane.top;
-      const { scale } = transform;
+      if (!lane || (element && !plain(element))) return native;
       const box = bodies.current?.pick({
         clientX: at,
         clientY,
-        left,
-        top,
-        scale,
+        left: lane.left,
+        top: lane.top,
       });
       if (!box) return native;
       const row = native && rowOf(native.clip.track);
@@ -639,9 +634,9 @@ export function useLaneGestures(options: LaneGestureOptions) {
         return native;
       return {
         clip: box.clip,
-        x: clientX - (left + box.left * scale),
-        width: box.width * scale,
-        strip: clientY - (top + box.top) < nameStrip(),
+        x: clientX - (lane.left + box.left),
+        width: box.width,
+        strip: clientY - (lane.top + box.top) < nameStrip(),
         canvasBox: box,
       };
     };
@@ -957,8 +952,7 @@ export function useLaneGestures(options: LaneGestureOptions) {
       result?.commands.length &&
       onEdit(result.label, result.commands, basis, match)
     ) {
-      // The clips are where the edit puts them already; `useClipMotion` slides only the rest.
-      held.current = offsets;
+      // The clips are where the edit puts them already.
       return;
     }
     // A refused move still asks the editor, which says why in the header.
@@ -1112,14 +1106,7 @@ export function useLaneGestures(options: LaneGestureOptions) {
       playhead,
       linkedSelection,
     } = latest.current;
-    // Capturing a press can freeze an eased zoom and mount different boxes under it.
-    const hit = hitAt({
-      clientX: event.clientX,
-      clientY: event.clientY,
-      target: latest.current.viewport.current?.frozeOnPress(event.nativeEvent)
-        ? document.elementFromPoint(event.clientX, event.clientY)
-        : event.target,
-    });
+    const hit = hitAt(event);
     const point = local(event.clientX, event.clientY);
     hoverClip(null);
     const toggle = event.ctrlKey || event.metaKey;
@@ -1638,7 +1625,6 @@ export function useLaneGestures(options: LaneGestureOptions) {
       hoverBox,
       hoverTag,
     },
-    held,
     hitAt,
     /** The view scrolled or zoomed: a drag under way is drawn again from where the pointer is. */
     refresh() {

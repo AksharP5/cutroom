@@ -1,3 +1,4 @@
+import type { Page } from "@playwright/test";
 import { timelineWorkload } from "../scripts/timeline-performance";
 import { test, expect } from "./fixtures";
 import {
@@ -6,8 +7,45 @@ import {
   waitForTimelineBodies,
 } from "./timeline-picks";
 
+/** The zoom, the time layer and who draws `id`, as the page stands. Runs in the page. */
+function zoomShown(id: string) {
+  const grid = document.querySelector<HTMLElement>(".tl-grid")!;
+  const layer = grid.querySelector(".tl-lanes .tl-scaled")!;
+  const { left, width } = layer.getBoundingClientRect();
+  return {
+    ppf: grid.style.getPropertyValue("--ppf"),
+    left,
+    width,
+    boxes: grid.querySelectorAll(".tl-clip[data-clip]").length,
+    canvas: !!grid.querySelector(`[data-clip-description="${id}"]`),
+  };
+}
+
+/** What `zoomShown` reads on the first frame drawn after the next key that isn't a modifier. */
+const firstFrameAfterKey = async (page: Page, id: string) => {
+  await page.evaluate(
+    ({ id, read }) => {
+      const shown = new Function(`return (${read})`)() as typeof zoomShown;
+      const frame = new Promise((resolve) => {
+        const key = (event: KeyboardEvent) => {
+          if (["Control", "Shift", "Alt", "Meta"].includes(event.key)) return;
+          removeEventListener("keydown", key, true);
+          requestAnimationFrame(() => resolve(shown(id)));
+        };
+        addEventListener("keydown", key, true);
+      });
+      Object.assign(window, { firstFrame: frame });
+    },
+    { id, read: zoomShown.toString() },
+  );
+  return () =>
+    page.evaluate(
+      () => Reflect.get(window, "firstFrame") as ReturnType<typeof zoomShown>,
+    );
+};
+
 test(
-  "an eased zoom from Fit keeps dense clips on the canvas until it settles",
+  "a zoom key out of Fit draws its final zoom at once and hands the dense clips to boxes after it",
   { tag: "@performance" },
   async ({ page, request }) => {
     test.setTimeout(120_000);
@@ -19,50 +57,79 @@ test(
 
     const grid = page.locator(".tl-grid");
     const boxes = grid.locator(".tl-clip[data-clip]");
-    const fitCount = await boxes.count();
     const body = grid.locator('[data-clip="talk-7"]');
     const canvas = grid.locator('[data-clip-description="talk-7"]');
     await expect(body).toHaveCount(0);
     await expect(canvas).toHaveCount(1);
+    const fit = await page.evaluate(zoomShown, "talk-7");
 
-    // Give the test room to inspect and interrupt a running zoom on a slow worker.
-    await grid.evaluate((element: HTMLElement) => {
-      element.style.setProperty("--duration-zoom", "10s");
+    // The frame of the key shows the new zoom with the canvas still drawing the dense clips,
+    // so it mounts no clip boxes.
+    const frame = await firstFrameAfterKey(page, "talk-7");
+    await page.keyboard.press("Control+Equal");
+    const first = await frame();
+    expect(first.ppf).not.toBe(fit.ppf);
+    expect(first.boxes).toBe(fit.boxes);
+    expect(first.canvas).toBe(true);
+
+    // Then the boxes take over, at the same zoom and place.
+    await expect(body).toHaveCount(1);
+    await expect(canvas).toHaveCount(0);
+    const settled = await page.evaluate(zoomShown, "talk-7");
+    expect(settled.boxes).toBeGreaterThan(fit.boxes);
+    expect(settled).toMatchObject({
+      ppf: first.ppf,
+      left: first.left,
+      width: first.width,
     });
-    await page.keyboard.press("Control+Equal");
-    await expect(grid).toHaveAttribute("data-refit", "zooming");
-    expect(await boxes.count()).toBe(fitCount);
-    await expect(canvas).toHaveCount(1);
-    const composites = await grid
-      .locator(".tl-lanes .tl-scaled")
-      .evaluate((layer) =>
-        layer
-          .getAnimations()
-          .map((animation) => (animation.effect as KeyframeEffect).composite),
-      );
-    expect(composites).toEqual(["replace"]);
 
-    // A second key retargets the zoom without mounting the dense clip boxes.
-    await page.keyboard.press("Control+Equal");
-    expect(await boxes.count()).toBe(fitCount);
+    // A press in the frames after a key from Fit, while the canvas still draws the clip, picks
+    // it. The same key from Fit lands at the same place, so the point is known before the key
+    // and the press follows it without a round trip.
     const point = await timelinePick(page, clip);
-    await page.mouse.click(point.x, point.y);
-    await expect(grid).toHaveAttribute("data-refit", "settled");
+    await page.keyboard.press("Shift+Z");
+    await expect(canvas).toHaveCount(1);
+    await page.evaluate(() =>
+      addEventListener(
+        "pointerdown",
+        () =>
+          Object.assign(window, {
+            boxesAtPress: document.querySelectorAll(".tl-clip[data-clip]")
+              .length,
+          }),
+        { capture: true, once: true },
+      ),
+    );
+    // Sent as one batch, so the press reaches the page within the two frames of the handoff.
+    const cdp = await page.context().newCDPSession(page);
+    const key = { key: "=", code: "Equal", windowsVirtualKeyCode: 187 };
+    const mouse = {
+      x: point.x,
+      y: point.y,
+      button: "left",
+      clickCount: 1,
+    } as const;
+    await Promise.all([
+      cdp.send("Input.dispatchKeyEvent", {
+        type: "rawKeyDown",
+        modifiers: 2,
+        ...key,
+      }),
+      cdp.send("Input.dispatchKeyEvent", {
+        type: "keyUp",
+        modifiers: 2,
+        ...key,
+      }),
+      cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", ...mouse }),
+      cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", ...mouse }),
+    ]);
+    await cdp.detach();
+    expect(await page.evaluate(() => Reflect.get(window, "boxesAtPress"))).toBe(
+      fit.boxes,
+    );
     await expect(grid.locator('[data-clip-outline="talk-7"]')).toBeVisible();
     await expect(body).toHaveCount(1);
     await expect(canvas).toHaveCount(0);
-
-    // Let an ordinary key zoom finish without pointer input. The native boxes return.
-    await grid.evaluate((element: HTMLElement) => {
-      element.style.removeProperty("--duration-zoom");
-    });
-    await page.keyboard.press("Escape");
-    await page.keyboard.press("Shift+Z");
-    await expect(grid).toHaveAttribute("data-refit", "settled");
-    await expect(canvas).toHaveCount(1);
-    await page.keyboard.press("Control+Equal");
-    await expect(grid).toHaveAttribute("data-refit", "settled");
-    await expect(body).toHaveCount(1);
-    await expect(canvas).toHaveCount(0);
+    expect(await boxes.count()).toBeGreaterThan(fit.boxes);
   },
 );

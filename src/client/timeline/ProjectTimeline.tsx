@@ -212,7 +212,7 @@ export function ProjectTimeline({
             parked = Math.min(frame, next.duration - 1);
           },
           undefined,
-          heldKey,
+          { held: heldKey },
         ).then((accepted) => {
           saved();
           if (accepted && note)

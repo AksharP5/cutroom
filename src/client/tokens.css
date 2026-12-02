@@ -297,6 +297,7 @@
   --stroke-bracket: 2px;
   --stroke-rail: 2px; /* kind rail, agent underline, tab indicator, user rule */
   --stroke-pencil: 3px;
+  --stroke-span: 3px; /* the seam mark */
   --stroke-pencil-casing: 7px;
 
   /* Layers */
@@ -325,9 +326,8 @@
   --duration-panel-in: 200ms;
   --duration-panel-out: 120ms;
   --duration-indicator: 220ms;
-  --duration-edit: 220ms; /* clip moves after a completed edit, ripple close */
-  --duration-zoom: 200ms; /* keys, slider, fit; wheel and pinch are direct */
-  --duration-page: 180ms; /* timeline paging during playback */
+  --duration-return: 220ms; /* clips a refused drag held slide back; edits, zoom and paging land at once */
+  --duration-seam: 240ms; /* the seam mark fading where a keyboard edit landed */
   --duration-strike: 200ms;
   --duration-toast-in: 220ms;
   --duration-toast-out: 140ms;
@@ -339,6 +339,7 @@
   --enter-offset: 6px;
   --toast-offset: -8px; /* toast enters downward from the header */
   --modal-scale: 0.97;
+  --seam-opacity: 0.7;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -346,9 +347,7 @@
     /* Movement collapses; opacity stays as a short fade. Components must not translate or scale. */
     --duration-panel-in: 100ms;
     --duration-indicator: 0ms;
-    --duration-edit: 0ms;
-    --duration-zoom: 0ms;
-    --duration-page: 0ms;
+    --duration-return: 0ms;
     --duration-strike: 0ms;
     --duration-toast-in: 100ms;
     --duration-modal-in: 100ms;

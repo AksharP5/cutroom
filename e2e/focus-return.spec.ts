@@ -28,10 +28,7 @@ test.beforeEach(async ({ page, request }) => {
     ).ok(),
   ).toBe(true);
   await page.goto(`/#project/${project.id}`);
-  await expect(page.locator(".tl-grid")).toHaveAttribute(
-    "data-refit",
-    "settled",
-  );
+  await expect(page.locator(".tl-lane").first()).toBeVisible();
   await page.keyboard.press("Control+4");
 });
 
