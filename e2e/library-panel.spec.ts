@@ -297,7 +297,7 @@ test("a slow add that lands during playback leaves Space to stop it", async ({
   await page.locator(".tl-lanes").click({ position: { x: 5, y: 5 } });
   await page.keyboard.press("Space");
   const playing = page.getByRole("button", {
-    name: "Play forward",
+    name: "Play",
     exact: true,
   });
   await expect(playing).toHaveAttribute("aria-pressed", "true");
@@ -345,7 +345,7 @@ test("a slow add from the source viewer leaves the owner playing the source", as
   await add.sent;
   await page.keyboard.press("Space");
   const sourcePlaying = page.getByRole("button", {
-    name: "Play forward",
+    name: "Play",
     exact: true,
   });
   await expect(sourcePlaying).toHaveAttribute("aria-pressed", "true");

@@ -97,7 +97,7 @@ test("the mixer shows each track and bus, and a bus fader is heard while it move
   await expect(mixer.getByRole("group", { name: "Main" })).toBeVisible();
 
   await seekFrame(page, 60);
-  await page.getByRole("button", { name: "Play forward", exact: true }).click();
+  await page.getByRole("button", { name: "Play", exact: true }).click();
   // While B plays, Voices carries it at unity.
   await expect.poll(() => level(page, "voices")).toBeCloseTo(0, 1);
 
@@ -118,7 +118,7 @@ test("the mixer shows each track and bus, and a bus fader is heard while it move
   expect(await readFile(join(project.path, "index.html"), "utf8")).toBe(source);
   await page.mouse.up();
   await page.keyboard.up("Shift");
-  await page.getByRole("button", { name: "Stop", exact: true }).click();
+  await page.getByRole("button", { name: "Play", exact: true }).click();
   await expect
     .poll(async () => (await read()).authoredAudioGroups?.[0]?.volume)
     .toBeCloseTo(10 ** (-6 / 20), 4);
@@ -246,7 +246,7 @@ test("closing the mixer keeps the Main meter while strip samples stop", async ({
     });
   });
   await seekFrame(page, 60);
-  await page.getByRole("button", { name: "Play forward", exact: true }).click();
+  await page.getByRole("button", { name: "Play", exact: true }).click();
   await expect(html).toHaveAttribute("data-mixer-levels", "main");
 
   const toggle = page.getByRole("button", { name: "Mixer", exact: true });
@@ -347,7 +347,7 @@ test("Main's fader is heard while it moves, Esc puts a drag back, and a refused 
   const main = mixer.getByRole("group", { name: "Main" });
   const voices = mixer.getByRole("group", { name: "Voices" });
   await seekFrame(page, 60);
-  await page.getByRole("button", { name: "Play forward", exact: true }).click();
+  await page.getByRole("button", { name: "Play", exact: true }).click();
   await expect.poll(() => level(page)).toBeCloseTo(0, 1);
 
   // Main is heard at -6 dB as it moves, and Esc returns it to 0 dB without saving.
@@ -385,11 +385,11 @@ test("Main's fader is heard while it moves, Esc puts a drag back, and a refused 
   await expect
     .poll(async () => (await read()).main?.volume)
     .toBeCloseTo(10 ** (-6 / 20), 4);
-  await page.getByRole("button", { name: "Stop", exact: true }).click();
+  await page.getByRole("button", { name: "Play", exact: true }).click();
   await seekFrame(page, 60);
-  await page.getByRole("button", { name: "Play forward", exact: true }).click();
+  await page.getByRole("button", { name: "Play", exact: true }).click();
   await expect.poll(() => level(page)).toBeCloseTo(-6, 1);
-  await page.getByRole("button", { name: "Stop", exact: true }).click();
+  await page.getByRole("button", { name: "Play", exact: true }).click();
 });
 
 test("a strip's rack stays open while an effect is chosen from its menu, and closes on a press outside", async ({
@@ -493,9 +493,9 @@ test("a strip that reaches 0 dBFS lights its clip mark until it is clicked", asy
   const mark = main.locator(".mixer-clip").first();
   await expect(mark).toBeDisabled();
   await seekFrame(page, 60);
-  await page.getByRole("button", { name: "Play forward", exact: true }).click();
+  await page.getByRole("button", { name: "Play", exact: true }).click();
   await expect(mark).toBeEnabled();
-  await page.getByRole("button", { name: "Stop", exact: true }).click();
+  await page.getByRole("button", { name: "Play", exact: true }).click();
   // It stays lit after a stop, as the meter column's does, until it is clicked.
   await expect(mark).toBeEnabled();
   await mark.click();

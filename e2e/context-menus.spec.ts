@@ -548,7 +548,9 @@ test("Ctrl+Alt+K lists every binding from the keymap, searchable, and closes wit
     ).json(),
   );
   await page.goto(`/#project/${project.id}`);
-  await expect(page.getByRole("toolbar", { name: "Tools" })).toBeVisible();
+  await expect(
+    page.getByRole("toolbar", { name: "Editor", exact: true }),
+  ).toBeVisible();
   const sheet = page.getByRole("dialog", { name: "Keyboard shortcuts" });
   const binding = (action: Action) =>
     sheet

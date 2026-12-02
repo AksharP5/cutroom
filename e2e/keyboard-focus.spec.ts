@@ -34,8 +34,8 @@ test("Space activates a toolbar button reached by keyboard without playing", asy
   await page.keyboard.press("Space");
   await expect(snapping).toHaveAttribute("aria-pressed", "true");
   await expect(
-    page.getByRole("button", { name: "Stop", exact: true }),
-  ).toHaveAttribute("aria-pressed", "true");
+    page.getByRole("button", { name: "Play", exact: true }),
+  ).toHaveAttribute("aria-pressed", "false");
   await expect(page.getByRole("button", { name: /^Current time/ })).toHaveText(
     "00:00:00:00",
   );
@@ -45,8 +45,7 @@ test("Space plays after mouse activation of toolbar and transport buttons", asyn
   page,
 }) => {
   const snapping = page.getByRole("button", { name: "Snapping", exact: true });
-  const play = page.getByRole("button", { name: "Play forward", exact: true });
-  const stop = page.getByRole("button", { name: "Stop", exact: true });
+  const play = page.getByRole("button", { name: "Play", exact: true });
   const now = page.getByRole("button", { name: /^Current time/ });
   await snapping.click();
   await expect(snapping).not.toBeFocused();
@@ -54,18 +53,18 @@ test("Space plays after mouse activation of toolbar and transport buttons", asyn
   await expect(play).toHaveAttribute("aria-pressed", "true");
   await expect(now).not.toHaveText("00:00:00:00");
   await expect(snapping).toHaveAttribute("aria-pressed", "false");
-  await stop.click();
-  await expect(stop).not.toBeFocused();
+  await play.click();
+  await expect(play).not.toBeFocused();
   await page.keyboard.press("Space");
   await expect(play).toHaveAttribute("aria-pressed", "true");
   await page.keyboard.press("Space");
-  await expect(stop).toHaveAttribute("aria-pressed", "true");
+  await expect(play).toHaveAttribute("aria-pressed", "false");
 });
 
 test("Space stays native in text fields, dialogs and viewer menus", async ({
   page,
 }) => {
-  const stop = page.getByRole("button", { name: "Stop", exact: true });
+  const play = page.getByRole("button", { name: "Play", exact: true });
   const now = page.getByRole("button", { name: /^Current time/ });
   const composer = page.getByRole("textbox", { name: "Message your agent" });
   await composer.fill("two");
@@ -77,7 +76,7 @@ test("Space stays native in text fields, dialogs and viewer menus", async ({
   await file.fill("two");
   await file.press("Space");
   await expect(file).toHaveValue("two ");
-  await expect(stop).toHaveAttribute("aria-pressed", "true");
+  await expect(play).toHaveAttribute("aria-pressed", "false");
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
   await expect(
@@ -96,7 +95,7 @@ test("Space stays native in text fields, dialogs and viewer menus", async ({
   await expect(
     page.getByRole("listbox", { name: "Viewer zoom options", exact: true }),
   ).toBeHidden();
-  await expect(stop).toHaveAttribute("aria-pressed", "true");
+  await expect(play).toHaveAttribute("aria-pressed", "false");
   await expect(now).toHaveText("00:00:00:00");
 });
 

@@ -127,7 +127,7 @@ for (const scenario of [
     const video = live.contentFrame().locator("video");
     const timecode = page.getByRole("button", { name: /^Current time/ });
     const play = page.getByRole("button", {
-      name: "Play forward",
+      name: "Play",
       exact: true,
     });
     await play.click();
@@ -148,7 +148,7 @@ for (const scenario of [
       );
       await expect(live).toHaveAttribute("src", old!);
       if (scenario === "Stop") {
-        await page.getByRole("button", { name: "Stop", exact: true }).click();
+        await page.getByRole("button", { name: "Play", exact: true }).click();
       } else if (scenario === "seek") {
         await timecode.click();
         const input = page.getByRole("textbox", { name: "Go to time" });
@@ -204,7 +204,7 @@ for (const scenario of [
     await expect.poll(mediaTime).toBeGreaterThan(picture + 0.4);
     await expect(timecode).not.toHaveText(time);
 
-    await page.getByRole("button", { name: "Stop", exact: true }).click();
+    await page.getByRole("button", { name: "Play", exact: true }).click();
     const parked = await timecode.textContent();
     await expect(live.contentFrame().locator("main")).toHaveCSS(
       "background-color",

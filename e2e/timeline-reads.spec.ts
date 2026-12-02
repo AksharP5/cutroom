@@ -91,7 +91,7 @@ test("file events make one read and outside edits still show", async ({
     timeline: 1,
     history: 1,
   });
-  const toolbar = page.getByRole("toolbar", { name: "Tools", exact: true });
+  const toolbar = page.getByRole("toolbar", { name: "Editor", exact: true });
   const undo = toolbar.getByRole("button", { name: "Undo", exact: true });
   const redo = toolbar.getByRole("button", { name: "Redo", exact: true });
   await expect(undo).toBeDisabled();
@@ -322,7 +322,7 @@ async function openSlipProject({
   await page.goto(`/#project/${project.id}`);
   await page.locator('[data-clip="sound"]').click();
   const initial = (await sourceFrame())!;
-  const toolbar = page.getByRole("toolbar", { name: "Tools", exact: true });
+  const toolbar = page.getByRole("toolbar", { name: "Editor", exact: true });
   const undo = toolbar.getByRole("button", { name: "Undo", exact: true });
   const redo = toolbar.getByRole("button", { name: "Redo", exact: true });
   const hold = async (frames: number) => {

@@ -147,17 +147,16 @@ test("a click on the picture selects the topmost clip drawn there and leaves the
   await expect(selected).toHaveText("Words");
 
   // Comment owns the picture while armed: the press pins a note and the selection stays.
-  const tools = page.getByRole("toolbar", { name: "Tools" });
-  await tools.getByRole("button", { name: /^Comment/ }).click();
+  await page.getByRole("button", { name: /^Comment/ }).click();
   await page.mouse.click(...at(240, 125));
   await expect(page.getByRole("form", { name: "Note 1" })).toBeVisible();
   await expect(selected).toHaveText("Words");
   await page.keyboard.press("Escape");
-  await tools.getByRole("button", { name: /^Select/ }).click();
+  await page.getByRole("button", { name: /^Select/ }).click();
 
   // The transport still takes its own clicks, and the stage around the picture selects nothing.
-  await page.getByRole("button", { name: "Play forward", exact: true }).click();
-  await page.getByRole("button", { name: "Stop", exact: true }).click();
+  await page.getByRole("button", { name: "Play", exact: true }).click();
+  await page.getByRole("button", { name: "Play", exact: true }).click();
   await expect(selected).toHaveText("Words");
   const stage = await page.locator(".edit-stage").boundingBox();
   await page.mouse.click(stage!.x + 6, stage!.y + 6);
@@ -183,10 +182,10 @@ test("the outline follows the selected clip through seeks and playback", async (
   near(await outlined(), { left: 170, top: 300, width: 60 }, scale);
 
   await seekFrame(page, 30);
-  await page.getByRole("button", { name: "Play forward", exact: true }).click();
+  await page.getByRole("button", { name: "Play", exact: true }).click();
   // Mid-move, the outline is wherever the clip is, not where it was parked.
   await expect.poll(async () => (await outlined())?.left).toBeGreaterThan(60);
-  await page.getByRole("button", { name: "Stop", exact: true }).click();
+  await page.getByRole("button", { name: "Play", exact: true }).click();
   await expect(page.locator(".edit-stage[data-preview-ready]")).toBeVisible();
   await waitFrames(page);
   near(await outlined(), await drawn("slide"), scale);
@@ -855,13 +854,23 @@ for (const viewport of [
     const picture = page.locator(".edit-picture");
     await expect.poll(() => right(picture)).toBeLessThanOrEqual(edge);
     expect((await picture.boundingBox())!.width).toBeGreaterThan(300);
+    // The inspector opens between the header and the bar, so it covers none of their controls.
     for (const name of ["Mute", "Loop", "Fullscreen"])
       expect(
-        await right(page.getByRole("button", { name, exact: true })),
-      ).toBeLessThanOrEqual(edge);
+        await page
+          .getByRole("button", { name, exact: true })
+          .evaluate((button) => {
+            const box = button.getBoundingClientRect();
+            const hit = document.elementFromPoint(
+              box.x + box.width / 2,
+              box.y + box.height / 2,
+            );
+            return button.contains(hit);
+          }),
+      ).toBe(true);
     expect(
       await page
-        .locator(".edit-tools")
+        .locator(".shell-head")
         .evaluate((row) => row.scrollWidth <= row.clientWidth),
     ).toBe(true);
 

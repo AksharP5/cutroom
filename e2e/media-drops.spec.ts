@@ -137,7 +137,7 @@ test("media overwrite, modifier insert and edge tracks match MCP and undo one st
     });
   const undo = async () => {
     await page
-      .getByRole("toolbar", { name: "Tools", exact: true })
+      .getByRole("toolbar", { name: "Editor", exact: true })
       .getByRole("button", { name: "Undo", exact: true })
       .click();
     await expect.poll(read).toEqual(initial);

@@ -856,9 +856,7 @@ async function benchmark(
     if (fps !== 60) await seek(size === "4k" ? 1 : 22, 14);
     await sleep(300);
     await settleCaptureArea();
-    await page
-      .getByRole("button", { name: "Play forward", exact: true })
-      .click();
+    await page.getByRole("button", { name: "Play", exact: true }).click();
     await sleep(500);
     const pathObserver = await stage.evaluateHandle((stage) => {
       const states = new Set([stage.getAttribute("data-pipeline")]);
@@ -888,7 +886,7 @@ async function benchmark(
     const playStart = Date.now();
     await capture.wait(size === "4k" ? 30_000 : 10_000);
     const playEnd = Date.now();
-    await page.getByRole("button", { name: "Stop", exact: true }).click();
+    await page.getByRole("button", { name: "Play", exact: true }).click();
     const clockSeconds = (await playhead()) - clockStart;
     const states = await pathObserver.evaluate(({ states, observer }) => {
       observer.disconnect();

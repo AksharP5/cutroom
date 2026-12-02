@@ -365,7 +365,10 @@ for (const pipeline of [false, true]) {
         offset + scaleFps,
         ...Array<number>(trims - 1).fill(scaleFps),
       ];
-      const toolbar = page.getByRole("toolbar", { name: "Tools", exact: true });
+      const toolbar = page.getByRole("toolbar", {
+        name: "Editor",
+        exact: true,
+      });
       const undo = toolbar.getByRole("button", { name: "Undo", exact: true });
       const redo = toolbar.getByRole("button", { name: "Redo", exact: true });
       await expect(undo).toBeEnabled();

@@ -220,11 +220,9 @@ test(
       });
       const editorCpuStart = await editorCpuMs();
       if (mode === "playback") {
-        await page
-          .getByRole("button", { name: "Play forward", exact: true })
-          .click();
+        await page.getByRole("button", { name: "Play", exact: true }).click();
         await page.waitForTimeout(2500);
-        await page.getByRole("button", { name: "Stop", exact: true }).click();
+        await page.getByRole("button", { name: "Play", exact: true }).click();
       } else {
         const ppf = await page
           .locator(".tl-grid")

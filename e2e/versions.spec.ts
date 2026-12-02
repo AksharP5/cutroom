@@ -183,7 +183,7 @@ test("an agent's four takes on one clip: hover plays each, a click switches, kee
     });
     expect(Math.max(...times)).toBeLessThan(100);
     const playing = page.getByRole("button", {
-      name: "Play forward",
+      name: "Play",
       exact: true,
     });
     await expect(playing).toHaveAttribute("aria-pressed", "true");
