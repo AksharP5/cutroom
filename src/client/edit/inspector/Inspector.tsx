@@ -548,29 +548,8 @@ export function Inspector({
       }}
     />
   );
-  return (
-    <aside
-      ref={root}
-      id="clip-inspector"
-      className="clip-inspector"
-      aria-label="Inspector"
-      data-open={open}
-      inert={!open}
-      onClick={returnPointerFocus}
-      onPointerEnter={() => setPointerInside(true)}
-      onPointerLeave={() => setPointerInside(false)}
-      onFocus={(event) => setFieldFocused(isField(event.target))}
-      onBlur={(event) => setFieldFocused(isField(event.relatedTarget))}
-    >
-      <header>
-        <strong>Inspector</strong>
-        <button
-          aria-label="Close inspector"
-          onClick={() => useWorkspace.setState({ inspector: false })}
-        >
-          <X size={14} />
-        </button>
-      </header>
+  const content = (
+    <div className="inspector-subject" inert={selectionPending}>
       {timeline && selection.ids.size > 1 && !subject ? (
         <div className="inspector-content">
           <p className="inspector-empty">{selection.ids.size} clips selected</p>
@@ -587,7 +566,12 @@ export function Inspector({
             >
               <summary>
                 <CaretRight size={10} aria-hidden />
-                Audio · {sound.length} {sound.length === 1 ? "clip" : "clips"}
+                <span>
+                  Audio
+                  <span className="inspector-subject-detail">
+                    {` · ${sound.length} ${sound.length === 1 ? "clip" : "clips"}`}
+                  </span>
+                </span>
               </summary>
               <AudioGroupRouting
                 key={selectedSound.map(({ id }) => id).join("|")}
@@ -940,8 +924,14 @@ export function Inspector({
               >
                 <summary>
                   <CaretRight size={10} aria-hidden />
-                  Audio
-                  {subject.audio.length > 1 && ` · ${audio.label || audio.id}`}
+                  <span>
+                    Audio
+                    {subject.audio.length > 1 && (
+                      <span className="inspector-subject-detail">
+                        {` · ${audio.label || audio.id}`}
+                      </span>
+                    )}
+                  </span>
                 </summary>
                 {index === 0 && (
                   <AudioGroupRouting
@@ -1112,6 +1102,32 @@ export function Inspector({
           {!reviewFirst && changeList}
         </div>
       )}
+    </div>
+  );
+  return (
+    <aside
+      ref={root}
+      id="clip-inspector"
+      className="clip-inspector"
+      aria-label="Inspector"
+      data-open={open}
+      inert={!open}
+      onClick={returnPointerFocus}
+      onPointerEnter={() => setPointerInside(true)}
+      onPointerLeave={() => setPointerInside(false)}
+      onFocus={(event) => setFieldFocused(isField(event.target))}
+      onBlur={(event) => setFieldFocused(isField(event.relatedTarget))}
+    >
+      <header>
+        <strong>Inspector</strong>
+        <button
+          aria-label="Close inspector"
+          onClick={() => useWorkspace.setState({ inspector: false })}
+        >
+          <X size={14} />
+        </button>
+      </header>
+      {content}
     </aside>
   );
 }
