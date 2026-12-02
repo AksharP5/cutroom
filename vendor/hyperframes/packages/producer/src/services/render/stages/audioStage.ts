@@ -1,3 +1,4 @@
+// Modified by Cutroom. See THIRD_PARTY_NOTICES.md.
 /**
  * audioStage — mix the composition's audio tracks into
  * `workDir/<MIXED_AUDIO_FILENAME>`.
@@ -17,6 +18,7 @@
  *   - `perfStages.audioProcessMs` is set whether or not the call ran.
  */
 
+import { renderHost } from "@hyperframes/engine/render-host";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { Fps } from "@hyperframes/core";
@@ -39,7 +41,7 @@ export interface AudioStageInput {
   projectDir: string;
   workDir: string;
   /** `join(workDir, "compiled")`; passed through to the audio mixer for asset resolution. */
-  compiledDir: string;
+  compiledDir?: string;
   /** Probed video frame count and exact frame rate define the delivered audio length. */
   totalFrames: number;
   fps: Fps;
@@ -108,7 +110,9 @@ export function runAudioStage(input: AudioStageInput): Promise<AudioStageResult>
 async function runAudioStageScoped(input: AudioStageInput): Promise<AudioStageResult> {
   const stageStart = Date.now();
   const pcmSourcePath = join(input.workDir, "audio-source.wav");
-  const duration = (input.totalFrames * input.fps.den) / input.fps.num;
+  const duration =
+    renderHost().audioDuration?.(input.totalFrames, input.fps) ??
+    (input.totalFrames * input.fps.den) / input.fps.num;
   let deliverySourcePath: string | undefined;
   try {
     const result = await mixAudioForDelivery(input, duration, pcmSourcePath);

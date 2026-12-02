@@ -1,3 +1,4 @@
+// Modified by Cutroom. See THIRD_PARTY_NOTICES.md.
 import { audioFailureDiagnostics } from "@hyperframes/engine";
 // fallow-ignore-file unused-type circular-dependency code-duplication complexity
 /**
@@ -32,6 +33,7 @@ import { audioFailureDiagnostics } from "@hyperframes/engine";
  * diagnostics).
  */
 
+import type { RenderStageProgress } from "@hyperframes/engine/render-host";
 import {
   existsSync,
   mkdirSync,
@@ -766,21 +768,7 @@ export interface CaptureAttemptSummary {
   reason: "initial" | "retry" | "transient-retry";
 }
 
-/** The stage a render is in, for machines; capture and encode count frames, assemble seconds. */
-export type RenderStageCode =
-  | "compile"
-  | "extract_video"
-  | "process_audio"
-  | "start_browsers"
-  | "capture"
-  | "encode"
-  | "assemble";
-
-export interface RenderStageProgress {
-  code: RenderStageCode;
-  done?: number;
-  total?: number;
-}
+export type { RenderStageCode, RenderStageProgress } from "@hyperframes/engine/render-host";
 
 export interface RenderJob extends Partial<ReferenceBackgroundResult> {
   id: string;
