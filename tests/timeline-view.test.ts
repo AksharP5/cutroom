@@ -129,8 +129,10 @@ test("clip names and grouping switch at the exact projected widths", () => {
   expect(clipNamed(96, clipWidthZoom(zooms, 0.5))).toBe(true);
   expect(clipNamed(48, clipWidthZoom(zooms, 0.999))).toBe(false);
   expect(clipNamed(48, clipWidthZoom(zooms, 1))).toBe(true);
-  expect(clipRuns(clips, 0.499).map((run) => run.clips)).toEqual([clips]);
-  expect(clipRuns(clips, 0.5)).toEqual([]);
+  expect(clipRuns(clips, { bodyScale: 0.499 }).map((run) => run.clips)).toEqual(
+    [clips],
+  );
+  expect(clipRuns(clips, { bodyScale: 0.5 })).toEqual([]);
 });
 
 test("same-source drawings stop at an intervening clip, overlap, gap or source change", () => {
@@ -144,7 +146,9 @@ test("same-source drawings stop at an intervening clip, overlap, gap or source c
   const source = clip("source", 0, 25, 4, { src: "other.mp4" });
 
   const grouped = (clips: Clip[]) =>
-    clipRuns(clips, 1).map((run) => run.clips.map((part) => part.id));
+    clipRuns(clips, { bodyScale: 1 }).map((run) =>
+      run.clips.map((part) => part.id),
+    );
   expect(grouped([a, b, overlap, skipped, after, beside, gap, source])).toEqual(
     [["after", "beside"]],
   );

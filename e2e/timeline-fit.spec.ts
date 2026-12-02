@@ -1,3 +1,6 @@
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { ProjectSchema } from "../src/shared/project";
 import { keymap } from "../src/client/keymap";
 import { installWorkCounters, measureWork, settle } from "./work-counts";
 import { test, expect } from "./fixtures";
@@ -10,6 +13,89 @@ import {
   timelineFrames,
   timelineWorkload,
 } from "../scripts/timeline-performance";
+
+test("cuts between narrow and wide clips always break the rail", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Mixed-width cuts" },
+      })
+    ).json(),
+  );
+  const durations = [12, 20, 20, 12, 12, 20];
+  let start = 0;
+  const clips = durations.map((duration, index) => {
+    const at = start;
+    start += duration;
+    return `<div id="cut-${index}" class="clip" data-track-index="0" data-start="${at / 30}" data-duration="${duration / 30}">Picture</div>`;
+  });
+  const file = join(project.path, "index.html");
+  const save = (frames: number) =>
+    writeFile(
+      file,
+      `<main data-composition-id="main" data-fps="30" data-duration="${frames / 30}">${clips.join("")}</main>`,
+    );
+
+  await save(1200);
+  await page.goto(`/#project/${project.id}`);
+  const grid = page.locator(".tl-grid");
+  await expect(grid).toHaveAttribute("data-refit", "settled");
+  const width = await grid.evaluate((element: HTMLElement) =>
+    parseFloat(element.style.getPropertyValue("--view")),
+  );
+  // At one px per frame each cut lands on a whole pixel at Fit.
+  await save(width - 32);
+  await page.reload();
+  await expect(grid).toHaveAttribute("data-refit", "settled");
+  await expect
+    .poll(() =>
+      grid.evaluate((element: HTMLElement) =>
+        Number(element.style.getPropertyValue("--ppf")),
+      ),
+    )
+    .toBe(1);
+  const boxes = await page
+    .locator('[data-clip^="cut-"]')
+    .evaluateAll((elements) =>
+      elements.map((element) => {
+        const { x, y, width } = element.getBoundingClientRect();
+        return { x, y, width };
+      }),
+    );
+  expect(boxes).toHaveLength(durations.length);
+  const x = Math.round(boxes[0]!.x);
+  const row = await page.screenshot({
+    clip: { x, y: Math.round(boxes[0]!.y) + 1, width: start, height: 1 },
+  });
+  const cuts = boxes.slice(1).map((box) => Math.round(box.x - x));
+  const contrasts = await page.evaluate(
+    async ({ png, cuts }) => {
+      const picture = new Image();
+      picture.src = `data:image/png;base64,${png}`;
+      await picture.decode();
+      const canvas = new OffscreenCanvas(picture.width, picture.height);
+      const ctx = canvas.getContext("2d")!;
+      ctx.drawImage(picture, 0, 0);
+      const pixels = ctx.getImageData(0, 0, picture.width, 1).data;
+      return cuts.map((cut) =>
+        Math.max(
+          ...[0, 1, 2].map((channel) =>
+            Math.abs(
+              pixels[(cut - 1) * 4 + channel]! -
+                pixels[(cut - 3) * 4 + channel]!,
+            ),
+          ),
+        ),
+      );
+    },
+    { png: row.toString("base64"), cuts },
+  );
+  for (const [index, difference] of contrasts.entries())
+    expect(difference, `rail at cut ${index + 1}`).toBeGreaterThan(20);
+});
 
 test(
   "1,000 clips show a continuous strip at Fit and keep their own picks at both zoom levels",

@@ -653,7 +653,7 @@ input.tl-track-gain {
   z-index: var(--z-clip);
   background:
     linear-gradient(
-        to right,
+        to left,
         var(--surface-lane) var(--clip-notch, 0px),
         var(--rail) 0
       )
@@ -724,9 +724,9 @@ input.tl-track-gain {
   background:
     linear-gradient(
         to right,
-        var(--surface-lane) var(--clip-notch, 0px),
-        var(--rail) 0 calc(var(--prepared, 0) * 100%),
-        var(--rail-pending) 0
+        var(--rail) 0 calc(var(--prepared, 0) * (100% - var(--clip-notch, 0px))),
+        var(--rail-pending) 0 calc(100% - var(--clip-notch, 0px)),
+        var(--surface-lane) 0
       )
       top / 100% var(--stroke-rail) no-repeat,
     var(--body);
@@ -785,23 +785,33 @@ input.tl-track-gain {
 .tl-label.run.offline {
   --clip-head-text: var(--danger);
 }
-.tl-label.run .tl-name,
+.tl-label:not(.tag, .titled) > .tl-name,
 .tl-label.tag:not(.selected) {
   background: var(--surface-hud, var(--clip-name-backing));
   border-radius: 0 0 var(--radius-clip) 0;
 }
-.tl-label.run .tl-name {
+.tl-label:not(.tag, .titled) > .tl-name {
   padding: 0 4px;
-  line-height: 14px;
+  line-height: var(--size-clip-name);
+}
+/* The count wraps whole below the strip when the source name leaves too little room. */
+.tl-label.run .tl-name:has(.tl-run-count) {
+  max-height: var(--size-clip-name);
+  white-space: normal;
+}
+.tl-run-source,
+.tl-run-count {
+  display: inline-block;
+  vertical-align: top;
+  white-space: nowrap;
+}
+.tl-run-source {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .tl-label.run .tl-count {
   font: inherit;
-}
-.tl-label:not(.run, .tag, .titled) > .tl-name {
-  background: var(--surface-hud, var(--clip-name-backing));
-  border-radius: 0 0 var(--radius-clip) 0;
-  padding: 0 4px;
-  line-height: 14px;
 }
 .tl-label.selected:not(.tag, .titled) > .tl-name {
   background: var(--selection);

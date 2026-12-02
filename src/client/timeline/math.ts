@@ -88,6 +88,8 @@ export const LENGTH_MIN_WIDTH = 200;
 export const PREPARING_MIN_WIDTH = 140;
 /** A clip shows its own name once it is this wide. Narrower, it is picture and sound alone. */
 export const NAME_MIN_WIDTH = 48;
+/** A run or standalone clip shows a name from this width. */
+export const CLIP_LABEL_MIN_WIDTH = 60;
 /** Below this width the cut is a notch in the rail, with the body drawn to the cut. */
 export const CLIP_GAP_MIN_WIDTH = 16;
 /** A same-source run averaging below this width draws as one body. */
@@ -424,7 +426,11 @@ export interface ClipRun {
  * Stretches of two or more adjacent clips from one file. With a scale, only the clips
  * narrow enough to share a picture or wave are considered. Overlapping clips stay separate.
  */
-export function clipRuns(clips: readonly Clip[], ppf?: number): ClipRun[] {
+export function clipRuns(
+  clips: readonly Clip[],
+  options?: { bodyScale: number },
+): ClipRun[] {
+  const ppf = options?.bodyScale;
   const runs: ClipRun[] = [];
   let parts: Clip[] = [];
   let previousEnd = -Infinity;

@@ -63,6 +63,7 @@ import {
   clipWidthZooms,
   agentSpans,
   CLIP_GAP_MIN_WIDTH,
+  CLIP_LABEL_MIN_WIDTH,
   clipGap,
   clipRuns,
   pictureSound,
@@ -226,7 +227,6 @@ const MARKS_MIN_WIDTH = 28;
 const SPAN_TICK_WIDTH = 10;
 /** A press on a span that travels this far scrubs instead of opening it. */
 const SPAN_CLICK_SLOP = 3;
-const CLIP_LABEL_MIN_WIDTH = 60;
 /** Keep positioned boxes once a fitted clip spans three CSS pixels. */
 const FIT_CANVAS_BODY_WIDTH = 3;
 const NO_CANVAS_CLIPS: ReadonlySet<string> = new Set();
@@ -529,11 +529,13 @@ const RunLabel = memo(function RunLabel({
         data-unscaled
         style={{ "--f": run.start, "--e": run.end }}
       >
-        {clipName(run.first)}{" "}
+        <span className="tl-run-source">{clipName(run.first)}</span>{" "}
         {offline ? (
           <span className="tl-count">Offline</span>
         ) : showCount && run.clips.length > 1 ? (
-          <span className="tl-count">{run.clips.length} clips</span>
+          <span className="tl-count tl-run-count">
+            {run.clips.length} clips
+          </span>
         ) : null}
         {preparing !== undefined && (
           <span
@@ -1302,7 +1304,7 @@ export function Timeline({
     for (const row of layout.rows) {
       const track = tracks.get(row.track.index);
       if (!track || row.track.locked) continue;
-      for (const run of clipRuns(track.clips, fitPpf)) {
+      for (const run of clipRuns(track.clips, { bodyScale: fitPpf })) {
         if (!joinsClipBodies(run, fitPpf, row.track.kind, offline)) continue;
         for (const clip of run.clips) {
           if (

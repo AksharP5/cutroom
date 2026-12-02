@@ -612,9 +612,9 @@ export function createBodies(
             clip.duration * ppf < CLIP_GAP_MIN_WIDTH
               ? Math.min(hair, w - hair)
               : 0;
-          path.rail.roundRect(x + notch, y, w - notch, tokens.rail * dpr, [
-            notch ? 0 : radius,
+          path.rail.roundRect(x, y, w - notch, tokens.rail * dpr, [
             radius,
+            notch ? 0 : radius,
             0,
             0,
           ]);
@@ -624,7 +624,9 @@ export function createBodies(
         (clip.kind === "video" || clip.kind === "image");
       // Runs of narrow clips draw as one body until an edit animates the individual clips.
       const joined = new Set<Clip>();
-      for (const run of offsets.size ? [] : clipRuns(track.clips, ppf)) {
+      for (const run of offsets.size
+        ? []
+        : clipRuns(track.clips, { bodyScale: ppf })) {
         const { first } = run;
         const { src } = first;
         const pictured = pictures(first);
