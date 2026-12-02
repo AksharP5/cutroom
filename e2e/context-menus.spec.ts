@@ -201,6 +201,34 @@ test("the clip menu acts on the selection through the same edits as the keys", a
   ).toBeFocused();
 });
 
+test("the row under the pointer takes the backing, and the keys take it from there", async ({
+  page,
+  request,
+}) => {
+  const { timeline } = await open(page, request);
+  const clips = menu(page, "Clip");
+  await timeline.locator('[data-clip="picture"]').click({ button: "right" });
+  await expect(clips).toBeVisible();
+  const visible = (target: Locator) =>
+    target.evaluate((element) => element.matches(":focus-visible"));
+  const backing = (target: Locator) =>
+    target.evaluate((element) => getComputedStyle(element, "::before").opacity);
+
+  // The pointer highlights its row with the backing alone, not the keyboard's ring.
+  const copy = row(clips, "editCopy");
+  await copy.hover();
+  await expect(copy).toBeFocused();
+  expect(await visible(copy)).toBe(false);
+  await expect.poll(() => backing(copy)).toBe("1");
+
+  // An arrow moves the one highlight on, with the ring, though the pointer still rests on Copy.
+  await page.keyboard.press("ArrowDown");
+  await expect(copy).not.toBeFocused();
+  const next = clips.locator("button:focus");
+  expect(await visible(next)).toBe(true);
+  await expect.poll(() => backing(copy)).toBe("0");
+});
+
 test("the track menu presses the header's switches and returns focus to the header", async ({
   page,
   request,

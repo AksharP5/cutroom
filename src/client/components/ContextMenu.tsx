@@ -109,7 +109,11 @@ function Menu({ menu }: { menu: OpenMenu }) {
     const clamp = (value: number, size: number) =>
       Math.max(0, Math.min(value, size));
     element.style.transformOrigin = `${clamp(menu.x - left, width)}px ${clamp((below ? menu.y : menu.above) - top, height)}px`;
-    ((menu.keyboard && rows()[0]) || element).focus({ preventScroll: true });
+    // Opened by the pointer, nothing shows a focus ring until a key moves through the rows.
+    ((menu.keyboard && rows()[0]) || element).focus({
+      preventScroll: true,
+      focusVisible: menu.keyboard,
+    });
   }, [menu]);
   useEffect(() => {
     const outside = (event: Event) => {
@@ -191,7 +195,10 @@ function Menu({ menu }: { menu: OpenMenu }) {
             tabIndex={-1}
             // The row under the pointer is the focused row, so there is one highlight, not two.
             onPointerMove={(event) =>
-              event.currentTarget.focus({ preventScroll: true })
+              event.currentTarget.focus({
+                preventScroll: true,
+                focusVisible: false,
+              })
             }
             onClick={() => {
               close(true);
