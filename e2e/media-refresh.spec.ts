@@ -59,7 +59,7 @@ async function pictures(page: Page, name: string) {
         .getContext("2d")!
         .getImageData(
           (clip.left + 20 - box.left) * ratio,
-          (clip.bottom - 20 - box.top) * ratio,
+          (clip.bottom - 12 - box.top) * ratio,
           1,
           1,
         ).data,

@@ -191,30 +191,18 @@
   height: var(--size-tick-minor);
   background: var(--line);
 }
-/*
-  Quiet zeros without elements: every scroll restyles the labels, so each stays one text node.
-  The mono face gives every character one width, so a gradient clipped to the text in ch units
-  colours the zero groups (--lead characters, and from --tail on) quietly.
-*/
 .tl-tick-label {
   position: absolute;
   top: var(--ruler-label-top);
   left: calc(var(--f) / var(--span) * 100% + 4px);
-  background: linear-gradient(
-    to right,
-    var(--text-quiet) calc(var(--lead) * 1ch),
-    var(--text-secondary) 0 calc(var(--tail) * 1ch),
-    var(--text-quiet) 0
-  );
-  background-clip: text;
-  color: transparent;
-  font: var(--type-2xs) / 10px var(--font-mono);
-  font-stretch: var(--stretch-mono);
+  color: var(--text-secondary);
+  font: var(--weight-medium) var(--type-2xs) / 11px
+    var(--font-num, var(--font-mono));
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   pointer-events: none;
   /*
-    A timecode cut off by the track headers reads as another time, so a label is gone once its
+    A label cut off by the track headers reads as another time, so it is gone once its
     left edge reaches them. --cut is the last frame whose label would be cut, written on
     .tl-tick-labels alone so a scroll restyles only the labels. The right edge also leaves
     room for a whole label instead of showing a misleading partial timecode.
