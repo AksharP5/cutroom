@@ -200,12 +200,7 @@ kbd,
 }
 
 /* Repeated rows and words only create a feedback layer under the pointer. */
-:is(
-  .media-row,
-  .workspace-tabs button,
-  .script-panel .select-trigger,
-  .transcript-words button
-) {
+:is(.media-row, .script-panel .select-trigger, .transcript-words button) {
   position: relative;
   transition: transform var(--duration-press) var(--ease-out);
 
@@ -990,7 +985,10 @@ option {
   padding: 0 6px;
   border-bottom: var(--stroke-hair) solid var(--line-subtle);
 }
-/* Side padding keeps the focus ring off the label and count. */
+/*
+  Tabs are words: no box and no underline. The active one is the bold, bright one.
+  Side padding keeps the focus ring off the label and count.
+*/
 .workspace-tabs button {
   display: inline-flex;
   align-items: center;
@@ -999,25 +997,21 @@ option {
   padding: 0 6px;
   border-radius: var(--radius-control);
   color: var(--text-tertiary);
-  font-weight: var(--weight-semibold);
+  font-weight: var(--weight-medium);
+  transition: transform var(--duration-press) var(--ease-out);
 }
-.workspace-tabs button:hover,
+.workspace-tabs button:active {
+  transform: scale(var(--press-scale));
+}
+.workspace-tabs button:hover {
+  color: var(--text-secondary);
+}
 .workspace-tabs button.active {
   color: var(--text-primary);
+  font-weight: var(--weight-semibold);
 }
-/* A 100px bar placed and sized with transform only. */
 .tab-indicator {
-  position: absolute;
-  left: 0;
-  bottom: -1px;
-  width: 100px;
-  height: var(--stroke-rail);
-  background: var(--text-primary);
-  transform-origin: 0 0;
-  pointer-events: none;
-}
-.tab-indicator[data-ready] {
-  transition: transform var(--duration-indicator) var(--ease-out);
+  display: none;
 }
 .note-count {
   color: var(--human);
@@ -1381,10 +1375,9 @@ option {
   line-height: var(--leading-body);
   overflow-wrap: anywhere;
 }
+/* Your words carry your yellow rule and nothing else: no box. */
 .message-user {
-  padding: 7px 10px 7px 12px;
-  border-radius: var(--radius-clip);
-  background: var(--surface-raised);
+  padding: 1px 0 1px 12px;
   box-shadow: inset var(--stroke-rail) 0 0 var(--human);
 }
 .chat-worked {
@@ -1602,6 +1595,14 @@ option {
 .chat-step[data-status="failed"] summary:hover,
 .chat-step[data-edit] summary:hover {
   background: var(--overlay-hover);
+}
+/* A step reads verb, then object: the verb in primary, what it touched in secondary. */
+.chat-tool-verb {
+  color: var(--text-primary);
+  font-weight: var(--weight-medium);
+}
+.chat-tool-target {
+  color: var(--text-secondary);
 }
 .chat-step[data-status="streaming"]:not([data-edit]) .chat-tool-verb {
   color: var(--agent);
@@ -2095,6 +2096,7 @@ option {
   border-radius: var(--radius-control);
 }
 .send-button {
+  border-radius: 50%;
   background: var(--selection);
   color: var(--on-selection);
 }

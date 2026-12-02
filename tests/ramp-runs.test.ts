@@ -333,7 +333,10 @@ async function indexWav(path: string, seconds = 20) {
 }
 
 async function run(args: string[]) {
-  const child = Bun.spawn(args, { stdout: "pipe", stderr: "pipe" });
+  const child = Bun.spawn(args, {
+    stdout: "pipe",
+    stderr: "pipe",
+  });
   const [bytes, error, code] = await Promise.all([
     new Response(child.stdout).arrayBuffer(),
     new Response(child.stderr).text(),

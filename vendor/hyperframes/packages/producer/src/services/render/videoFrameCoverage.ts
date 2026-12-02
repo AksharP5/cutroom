@@ -1,3 +1,4 @@
+// Modified by Cutroom. See THIRD_PARTY_NOTICES.md.
 /**
  * Per-clip render-time frame-coverage accounting + threshold fail-loud gate.
  *
@@ -204,16 +205,16 @@ export function computeVideoFrameCoverage(
   const reports: VideoFrameCoverageReport[] = [];
   for (const video of videos) {
     const entry = byId.get(video.id);
-    const expectedFrames = expectedFramesForVideo(video, entry, fps);
+    const slots = video.pictures?.slots;
+    const visibleSlots = slots?.filter((slot) => slot !== null);
+    const expectedFrames = visibleSlots?.length ?? expectedFramesForVideo(video, entry, fps);
     // framePaths is a Map — `size` is the number of distinct captured frames delivered to the
     // runtime injector (some extractors report a stale `totalFrames` that includes cache-hit-skipped
     // frames, so we trust the delivered-path count).
     // A deferred video has none yet by design; its `totalFrames` is exact.
-    const capturedFrames = entry
-      ? entry.deferredRange
-        ? entry.totalFrames
-        : entry.framePaths.size
-      : 0;
+    const capturedFrames = visibleSlots
+      ? visibleSlots.filter((slot) => entry?.framePaths.has(slot)).length
+      : ((entry?.deferredRange ? entry.totalFrames : entry?.framePaths.size) ?? 0);
     const ratio = expectedFrames === 0 ? 1 : capturedFrames / expectedFrames;
     reports.push({
       videoId: video.id,

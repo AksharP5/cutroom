@@ -1,3 +1,4 @@
+// Modified by Cutroom. See THIRD_PARTY_NOTICES.md.
 /**
  * captureStage — SDR disk-capture path of `executeRenderJob`.
  *
@@ -31,6 +32,7 @@
  * capture helpers should move to a shared module so stages stop reaching back into the orchestrator.
  */
 
+import { renderHost } from "@hyperframes/engine/render-host";
 import { existsSync, readdirSync, statfsSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -640,7 +642,8 @@ async function captureSessionFrames(
     for (let i = resumeFrom; i < rangeFrames; i++) {
       assertNotAborted();
       const absoluteIdx = rangeStart + i;
-      const time = (absoluteIdx * job.config.fps.den) / job.config.fps.num;
+      const frame = renderHost().capturedFrame?.(absoluteIdx) ?? absoluteIdx;
+      const time = (frame * job.config.fps.den) / job.config.fps.num;
       const { encodeResult } = await captureFrameToBufferPipelined(session, i, time);
       await drainPrev();
       prev = { fileIndex: i, encodeResult };
@@ -650,7 +653,8 @@ async function captureSessionFrames(
     for (let i = resumeFrom; i < rangeFrames; i++) {
       assertNotAborted();
       const absoluteIdx = rangeStart + i;
-      const time = (absoluteIdx * job.config.fps.den) / job.config.fps.num;
+      const frame = renderHost().capturedFrame?.(absoluteIdx) ?? absoluteIdx;
+      const time = (frame * job.config.fps.den) / job.config.fps.num;
       await captureFrame(session, i, time);
       reportFrame(i);
     }
