@@ -1,0 +1,70 @@
+import { memo, useLayoutEffect, useRef } from "react";
+import { Play, SpeakerHigh, SpeakerSlash } from "@phosphor-icons/react";
+import { followTransportHud } from "./hud";
+import type { Transport } from "./transport";
+import "./viewer-hud.css";
+
+export const ViewerHud = memo(function ViewerHud({
+  player,
+}: {
+  player: Transport;
+}) {
+  const hud = useRef<HTMLDivElement>(null);
+  const value = useRef<HTMLSpanElement>(null);
+  const unit = useRef<HTMLSpanElement>(null);
+
+  useLayoutEffect(() => {
+    const badge = hud.current;
+    const number = value.current;
+    const suffix = unit.current;
+    if (!badge || !number || !suffix) return;
+    return followTransportHud(player, (reading) => {
+      if (!reading) {
+        delete badge.dataset.visible;
+        return;
+      }
+
+      const slow = reading.kind === "shuttle" && reading.speed === 0.5;
+      const { icon, text, symbol } =
+        reading.kind === "volume"
+          ? {
+              icon: reading.muted ? "muted" : "speaker",
+              text: reading.muted ? "0" : "100",
+              symbol: "%",
+            }
+          : {
+              icon: slow ? "play" : "shuttle",
+              text: String(reading.speed),
+              symbol: "×",
+            };
+      if (badge.dataset.icon !== icon) badge.dataset.icon = icon;
+      badge.toggleAttribute(
+        "data-reverse",
+        reading.kind === "shuttle" && reading.dir === "reverse",
+      );
+      if (number.textContent !== text) number.textContent = text;
+      if (suffix.textContent !== symbol) suffix.textContent = symbol;
+      if (!badge.hasAttribute("data-visible")) badge.dataset.visible = "";
+    });
+  }, [player]);
+
+  return (
+    <div ref={hud} className="viewer-hud" aria-hidden="true">
+      <span className="viewer-hud-glyph">
+        <Play data-icon="shuttle" weight="fill" />
+        <Play
+          data-icon="shuttle"
+          className="viewer-hud-glyph-second"
+          weight="fill"
+        />
+        <Play data-icon="play" weight="fill" />
+        <SpeakerHigh data-icon="speaker" weight="fill" />
+        <SpeakerSlash data-icon="muted" weight="fill" />
+      </span>
+      <span>
+        <span ref={value} />
+        <span ref={unit} className="viewer-hud-unit" />
+      </span>
+    </div>
+  );
+});
