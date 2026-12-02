@@ -41,6 +41,10 @@
       "import": "./dist/services/wslHost.js",
       "types": "./dist/services/wslHost.d.ts"
     },
+    "./render-host": {
+      "import": "./dist/services/renderHost.js",
+      "types": "./dist/services/renderHost.d.ts"
+    },
     "./shader-transitions": {
       "import": "./dist/utils/shaderTransitions.js",
       "types": "./dist/utils/shaderTransitions.d.ts"
