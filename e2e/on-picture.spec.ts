@@ -923,9 +923,11 @@ test("arrow keys nudge the selected clip while the picture has focus", async ({
   await page.getByRole("button", { name: "Undo", exact: true }).click();
   await expect(x).toHaveValue("0 px");
   await expect(y).toHaveValue("0 px");
-  // The fields show Undo at once, the picture once it is saved. A press on the picture from
-  // before Undo is discarded when the new one replaces it.
-  await expect.poll(() => drawn("title")).toMatchObject({ left: 60, top: 100 });
+  // The fields show Undo at once. Wait for the restored picture, retrying if Undo
+  // replaces the iframe while Playwright is reading it.
+  await expect(async () => {
+    expect(await drawn("title")).toMatchObject({ left: 60, top: 100 });
+  }).toPass({ timeout: 15_000 });
 
   // A drag is a grab too, and a press in the timeline gives the arrows back to the playhead.
   await page.mouse.move(...at(100, 125));
