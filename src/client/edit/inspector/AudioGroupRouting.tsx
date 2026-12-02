@@ -121,6 +121,7 @@ export function AudioGroupRouting({
           initial={1}
           unit="gain"
           max={MAX_AUDIO_GAIN}
+          bounded
           fps={timeline.fps}
           disabled={
             saving ||

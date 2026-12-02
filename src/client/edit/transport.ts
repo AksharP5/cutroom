@@ -111,6 +111,7 @@ export type Playable = Pick<Timeline, "fps" | "duration" | "range">;
 export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
   const use = create(() => ({
     state: stopped as TransportState,
+    momentary: false,
     frame: 0,
     fps: { num: 30, den: 1 } as Fps,
     /** Frames in what plays; the last frame is `duration - 1`. */
@@ -169,7 +170,7 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
     around = null;
     cancelAnimationFrame(tick);
     player?.pause();
-    set({ state: stopped, frame, held });
+    set({ state: stopped, frame, held, momentary: false });
     if (!held) show(frame);
   }
 
@@ -226,7 +227,7 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
         : get().frame;
     cancelAnimationFrame(tick);
     player?.pause();
-    set({ state: next, frame, held: false });
+    set({ state: next, frame, held: false, momentary: false });
     const speed = velocity(next);
     if (!speed) {
       show(frame);
@@ -266,9 +267,13 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
       around = null;
       run(transition(get().state, event));
     },
+    setMomentary(momentary: boolean) {
+      if (get().momentary !== momentary) set({ momentary });
+    },
     /** Restores the speed from before a temporary shuttle, at the current playhead. */
     restoreSpeed(previous: TransportState) {
       if (previous.kind !== "scrubbing") run(previous);
+      else transport.setMomentary(false);
     },
     /**
      * Plays `first` to `end` once and puts the playhead back where it was, as Resolve's Play

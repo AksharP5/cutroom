@@ -14,8 +14,6 @@ test("tool icons are named by their key, and the tooltip waits once then follows
     ).json(),
   );
   await page.goto(`/#project/${project.id}`);
-  const tools = page.getByRole("toolbar", { name: "Tools", exact: true });
-  const tooltip = page.locator(".edit-tooltip");
   const name = (action: keyof typeof keymap) =>
     `${keymap[action].label} ${keymap[action].keys[0]}`;
   for (const action of [
@@ -25,54 +23,82 @@ test("tool icons are named by their key, and the tooltip waits once then follows
     "editBlade",
     "editPointer",
   ] as const) {
-    const button = tools.getByRole("button", {
-      name: name(action),
-      exact: true,
-    });
-    await expect(button).toBeVisible();
+    const tool = page.getByRole("button", { name: name(action), exact: true });
+    await expect(tool).toBeVisible();
     await page.keyboard.press(keymap[action].keys[0]);
-    await expect(button).toHaveAttribute("aria-pressed", "true");
+    await expect(tool).toHaveAttribute("aria-pressed", "true");
   }
-  const trim = tools.getByRole("button", {
-    name: name("editTrim"),
-    exact: true,
-  });
-  await trim.hover();
-  await page.waitForTimeout(200);
-  // A pointer passing over the row shows nothing.
-  await expect(tooltip).toBeHidden();
+  // Each group of tools has its own tooltip; found through a button, so the test holds wherever
+  // the group sits.
+  const button = (label: string) =>
+    page.getByRole("button", { name: label, exact: true });
+  const tipOf = (label: string) =>
+    page.locator(`.edit-tool-group:has([aria-label="${label}"]) .edit-tooltip`);
+  // Times, in the page, the next opening of a button's tooltip from the pointer arriving on it.
+  // A timer never fires early, so a slow machine can only make the wait look longer.
+  const timeNextOpen = (label: string) =>
+    page.evaluate((label) => {
+      const target = document.querySelector(`[aria-label="${label}"]`)!;
+      const tip = target
+        .closest(".edit-tool-group")!
+        .querySelector<HTMLElement>(".edit-tooltip")!;
+      delete tip.dataset.waited;
+      target.addEventListener(
+        "pointerenter",
+        () => {
+          const entered = performance.now();
+          tip.addEventListener(
+            "toggle",
+            () => (tip.dataset.waited = String(performance.now() - entered)),
+            { once: true },
+          );
+        },
+        { once: true },
+      );
+    }, label);
+  const waited = async (label: string) => {
+    await expect(tipOf(label)).toHaveAttribute("data-waited");
+    return Number(await tipOf(label).getAttribute("data-waited"));
+  };
+
+  // A pointer passing over the tools shows nothing: the first tooltip waits 500 ms.
+  const trim = name("editTrim");
+  const tooltip = tipOf(trim);
+  await timeNextOpen(trim);
+  await button(trim).hover();
+  expect(await waited(trim)).toBeGreaterThan(495);
   await expect(tooltip).toHaveText(
     keymap.editTrim.label + keymap.editTrim.keys[0],
   );
   await expect(tooltip).toBeVisible();
   // Once one is up, a neighbour's shows at once, well inside the first delay.
-  await tools
-    .getByRole("button", { name: name("editBlade"), exact: true })
-    .hover();
+  await button(name("editBlade")).hover();
   await expect(tooltip).toHaveText(
     keymap.editBlade.label + keymap.editBlade.keys[0],
     { timeout: 150 },
   );
   const [tip, blade] = await Promise.all([
     tooltip.boundingBox(),
-    tools
-      .getByRole("button", { name: name("editBlade"), exact: true })
-      .boundingBox(),
+    button(name("editBlade")).boundingBox(),
   ]);
   expect(tip!.y).toBeGreaterThan(blade!.y + blade!.height);
-  for (const [label, key] of [
-    ["Draw", "D"],
-    ["Comment", "C"],
-  ]) {
-    await tools
-      .getByRole("button", { name: `${label} ${key}`, exact: true })
-      .hover();
-    await expect(tooltip).toBeVisible();
-    await expect(tooltip).toHaveText(label + key);
+  for (const label of ["Draw D", "Comment C"]) {
+    await button(label).hover();
+    await expect(tipOf(label)).toBeVisible();
+    await expect(tipOf(label)).toHaveText(label.replace(" ", ""));
   }
+  // Leaving and coming straight back opens at once.
+  const comment = (await button("Comment C").boundingBox())!;
+  await timeNextOpen("Comment C");
   await page.mouse.move(600, 500);
-  await expect(tooltip).toBeHidden();
-  const snapping = tools.getByRole("button", { name: "Snapping", exact: true });
+  await page.mouse.move(
+    comment.x + comment.width / 2,
+    comment.y + comment.height / 2,
+  );
+  expect(await waited("Comment C")).toBeLessThan(100);
+  await page.mouse.move(600, 500);
+  await expect(tipOf("Comment C")).toBeHidden();
+  const snapping = button("Snapping");
   await expect(snapping).toHaveAttribute("title", "Snapping (Alt+C)");
   await expect(snapping).toHaveAttribute("aria-pressed", "true");
   await page.keyboard.press("Alt+c");

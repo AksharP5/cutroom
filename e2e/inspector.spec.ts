@@ -250,13 +250,18 @@ test("inspector commits, scrubs, cancels, accepts real MCP edits and exports the
     ).toBeVisible();
     await expect(agentRow).not.toContainText("Accepted");
     await expect(page.locator('[data-agent-span~="picture"]')).toHaveCount(1);
+    // The waiting pass leads under "To review" and its count.
+    await expect(inspector.locator(".inspector-history > summary")).toHaveText(
+      /^To review\s*1$/,
+    );
     await agentRow.getByRole("button", { name: "Accept", exact: true }).click();
     await expect(page.locator('[data-agent-span~="picture"]')).toHaveCount(0);
-    // Accepted work settles quietly: no rule, no button.
+    // Accepted work loses its rule and its buttons, and says Accepted.
     await expect(
       agentRow.getByRole("button", { name: "Accept", exact: true }),
     ).toHaveCount(0);
     await expect(agentRow).not.toHaveAttribute("data-pending", "true");
+    await expect(agentRow).toContainText("Accepted");
   } finally {
     await client.close();
   }
@@ -586,7 +591,7 @@ test("Changes stays bounded and fields, sections, selection and the drawer behav
     "00:00:00:00 to 00:00:09:29",
     "00:00:20:00",
   ]);
-  await expect(inspector.locator(".inspector-changes")).toContainText(
+  await expect(inspector.locator(".inspector-history")).toContainText(
     "Set opacity",
   );
   await expect(opacity).toHaveCount(0);

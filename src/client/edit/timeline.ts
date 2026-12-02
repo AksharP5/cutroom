@@ -134,6 +134,17 @@ const historyControls = (projectId: string) =>
     ? pendingEditHistory
     : confirmedHistory;
 const TimelineEditsSchema = TimelineViewSchema.pick({ clipEdits: true });
+export function readReviewEntries(
+  projectId: string,
+  composition: string,
+  entries: readonly string[],
+  signal?: AbortSignal,
+) {
+  return api(`${project(projectId)}/review/changes`, TimelineEditsSchema, {
+    ...json("POST", { composition, entries }),
+    signal,
+  });
+}
 const HistoryReplaySchema = z.object({
   entry: z
     .object({
@@ -545,10 +556,12 @@ async function noticeOutside(
   const known = new Set(before.reviewEntries);
   const entries = after.reviewEntries?.filter((entry) => !known.has(entry));
   const details = entries?.length
-    ? await api(`${project(projectId)}/review/changes`, TimelineEditsSchema, {
-        ...json("POST", { composition: after.composition, entries }),
+    ? await readReviewEntries(
+        projectId,
+        after.composition,
+        entries,
         signal,
-      }).catch(() => null)
+      ).catch(() => null)
     : null;
   if (signal?.aborted || !isOpen(projectId, after.composition)) return;
   if (details?.clipEdits)

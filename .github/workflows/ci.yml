@@ -24,7 +24,7 @@ jobs:
       - uses: actions/checkout@v4
       - id: inputs
         env:
-          HASH: ${{ hashFiles('vendor/hyperframes/**', 'vendor/@hyperframes/*/package.json', 'patches/@hyperframes*.patch', 'scripts/build-hyperframes.ts') }}
+          HASH: ${{ hashFiles('vendor/hyperframes/**', 'vendor/@hyperframes/*/package.json', 'scripts/build-hyperframes.ts') }}
         run: echo "key=hyperframes-${{ runner.os }}-${{ runner.arch }}-bun1.4.4-node24-$HASH" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@v4
         id: packages

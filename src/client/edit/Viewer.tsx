@@ -1312,6 +1312,7 @@ export function Viewer({
         top={Math.min(box.top + box.height, stageSize.height)}
         left={railLeft}
         width={railWidth}
+        stageWidth={stageSize.width}
       />
       {live && width > 0 && <ViewerGuides box={box} frame={live} />}
       {live && width > 0 && (

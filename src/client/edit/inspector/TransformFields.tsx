@@ -85,7 +85,8 @@ export function TransformFields({
     return {
       label,
       value,
-      initial,
+      // A keyed value is one you set, so it never recedes as a default.
+      initial: keyed ? undefined : initial,
       unit,
       fps,
       disabled,

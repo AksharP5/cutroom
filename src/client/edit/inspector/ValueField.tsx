@@ -3,7 +3,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import type { MouseEvent, PointerEvent, ReactNode } from "react";
 import type { Fps } from "../../../shared/timeline/schema";
 import { showToast, useWorkspace } from "../../workspace";
-import { formatField, parseField, stepField } from "./fields";
+import { fieldFill, formatField, parseField, stepField } from "./fields";
 import type { FieldUnit } from "./fields";
 
 type FieldProps = {
@@ -28,6 +28,8 @@ type FieldProps = {
   hint?: string;
   /** Pixels without their unit, for four values across one row. Typing " px" still works. */
   bare?: boolean;
+  /** A value with a range, such as opacity or gain: the field fills to where it sits. */
+  bounded?: boolean;
   /** Capture the source before a scrub, text edit, or run of arrow steps starts. */
   onStart?(): void;
   onCommit(value: number | null): void;
@@ -51,6 +53,7 @@ function useValue({
   tip,
   hint,
   bare = false,
+  bounded = false,
   onStart,
   onCommit,
   onPreview,
@@ -205,6 +208,11 @@ function useValue({
       data-timecode={unit === "timecode" ? "" : undefined}
       data-default={
         initial !== undefined && !mixed && value === initial ? "" : undefined
+      }
+      style={
+        bounded && !mixed && value !== null
+          ? { "--fill": fieldFill(value, unit, min, max) }
+          : undefined
       }
       value={draft ?? (mixed ? "Mixed" : format(value))}
       onFocus={(event) => event.currentTarget.select()}
