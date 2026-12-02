@@ -774,6 +774,7 @@ const TrackHeads = memo(function TrackHeads({
     const name = trackName(row);
     const destination = destinations[track.kind] === track.index;
     const bypassed = track.fx.every((node) => !node.enabled);
+    const compact = height < FULL_HEADER_HEIGHT;
     return (
       <div
         key={track.index}
@@ -781,7 +782,7 @@ const TrackHeads = memo(function TrackHeads({
         role="group"
         aria-label={`${id}: ${name}`}
         data-row={track.index}
-        data-compact={height < FULL_HEADER_HEIGHT ? "" : undefined}
+        data-compact={compact ? "" : undefined}
         style={{ top, height: height + 1 }}
       >
         <div className="tl-head-title">
@@ -844,7 +845,7 @@ const TrackHeads = memo(function TrackHeads({
         </div>
         <div className="tl-head-buttons">
           <button
-            className={`tl-track-button${track.locked ? " exception" : ""}`}
+            className={`tl-track-button optional${track.locked ? " exception" : ""}`}
             data-flash={flashing(track, "locked")}
             aria-label={`Lock ${id}`}
             aria-pressed={track.locked}
@@ -858,7 +859,7 @@ const TrackHeads = memo(function TrackHeads({
             )}
           </button>
           <button
-            className={`tl-track-button${track.autoSelect ? "" : " struck"}`}
+            className={`tl-track-button optional${track.autoSelect ? "" : " struck"}`}
             data-flash={flashing(track, "autoSelect")}
             aria-label={`Auto-select ${id}`}
             aria-pressed={track.autoSelect}
@@ -873,7 +874,7 @@ const TrackHeads = memo(function TrackHeads({
             />
           </button>
           <button
-            className={`tl-track-button optional${track.syncLock ? "" : " exception"}`}
+            className={`tl-track-button optional sync-lock${track.syncLock ? "" : " exception"}`}
             data-flash={flashing(track, "syncLock")}
             aria-label={`Sync lock ${id}`}
             aria-pressed={track.syncLock}

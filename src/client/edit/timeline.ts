@@ -2104,6 +2104,7 @@ export function clipboardEdit(
   projectId: string,
   action: "copy" | "cut" | "rippleCut" | "overwrite" | "insert" | "attributes",
   at: number,
+  onCopied?: (count: number) => void,
 ) {
   const { selection, view } = useTimeline.getState();
   const clipIds = [...selection.ids];
@@ -2144,7 +2145,10 @@ export function clipboardEdit(
               : clipIds[0]!,
           fps: seen.fps,
         });
-        if (action !== "copy")
+        if (action === "copy") {
+          if (useTimeline.getState().projectId === projectId)
+            onCopied?.(copied.clips.length);
+        } else
           await editTimeline(
             projectId,
             action === "cut" ? "Cut clips" : "Ripple cut clips",

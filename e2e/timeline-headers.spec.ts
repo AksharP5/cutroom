@@ -82,7 +82,7 @@ for (const [width, height] of [
         deviceScaleFactor: dpr,
         permissions: ["microphone"],
       });
-      test("152 px headers show short codes and every toggle without overflow", async ({
+      test("152 px headers show their names and fit every revealed toggle", async ({
         page,
         request,
       }) => {
@@ -113,7 +113,7 @@ for (const [width, height] of [
           exact: true,
         });
         await expect(picture.locator(".tl-head-id")).toHaveText("V1");
-        // The code's tooltip keeps the name a compact row hides, and says what a click does.
+        // The code's tooltip preserves the full name and says what a click does.
         await expect(picture.locator(".tl-head-id")).toHaveAttribute(
           "title",
           "Interview picture: turn off V1 for Insert and Overwrite",
@@ -122,9 +122,35 @@ for (const [width, height] of [
           "title",
           "Dialogue and voiceover: turn off A1 for Insert and Overwrite",
         );
-        await expect(page.locator(".tl-head-name:visible")).toHaveCount(0);
-        await expect(picture.locator("button:visible")).toHaveCount(5);
-        await expect(audio.locator("button:visible")).toHaveCount(8);
+        const name = audio.getByRole("textbox", { name: "Name A1" });
+        await expect(name).toHaveValue("Dialogue and voiceover");
+        const gain = audio.getByRole("button", {
+          name: "Gain A1",
+          exact: true,
+        });
+        await expect(gain).toBeVisible();
+        const restingGain = await gain.boundingBox();
+        const mute = audio.getByRole("button", { name: "Mute A1" });
+        await expect(mute).toBeHidden();
+        await audio.hover();
+        await expect(mute).toBeVisible();
+        await expect(
+          audio.getByRole("button", { name: "Sync lock A1" }),
+        ).toBeHidden();
+        await expect(
+          audio.getByRole("button", { name: "Microphone input A1" }),
+        ).toBeHidden();
+        expect((await name.boundingBox())!.width).toBeGreaterThanOrEqual(40);
+        expect(await gain.boundingBox()).toEqual(restingGain);
+        await name.click();
+        await expect(name).toBeFocused();
+        await expect(mute).toHaveCSS("opacity", "0");
+        await page.keyboard.press("Escape");
+        await gain.dblclick();
+        const gainInput = audio.getByRole("textbox", { name: "Gain A1 in dB" });
+        await expect(gainInput).toBeFocused();
+        await page.keyboard.press("Escape");
+        await expect(audio.locator("button:visible")).toHaveCount(7);
         for (const armed of [false, true]) {
           if (armed) {
             await page
@@ -360,7 +386,8 @@ for (const [width, height] of [
       const name = audio.getByRole("textbox", { name: "Name A1", exact: true });
       const meter = audio.locator(".tl-head-title > .tl-meters-compact");
       if (density === "Compact") {
-        await expect(name).toBeHidden();
+        await expect(name).toBeVisible();
+        await expect(name).toHaveValue("Dialogue and voiceover");
         await expect(meter).toBeHidden();
         continue;
       }
@@ -377,6 +404,59 @@ for (const [width, height] of [
       ).toBe(20);
     }
   });
+
+test("a muted compact head shows M and the whole track name at rest", async ({
+  page,
+  request,
+}) => {
+  const project = await createProject(request, { density: "compact" });
+  const api = `/api/cutroom/projects/${project.id}`;
+  const { revision } = TimelineViewSchema.parse(
+    await (await request.get(`${api}/timeline`)).json(),
+  );
+  expect(
+    (
+      await request.post(`${api}/commands`, {
+        data: {
+          expectedRevision: revision,
+          commands: [
+            { type: "setTrack", index: 3, name: "B-roll sound", muted: true },
+          ],
+        },
+      })
+    ).ok(),
+  ).toBe(true);
+
+  await page.goto(`/#project/${project.id}`);
+  const head = page.getByRole("group", {
+    name: "A2: B-roll sound",
+    exact: true,
+  });
+  const name = head.getByRole("textbox", { name: "Name A2", exact: true });
+  const mute = head.getByRole("button", { name: "Mute A2", exact: true });
+  await expect(name).toHaveValue("B-roll sound");
+  await expect(mute).toHaveText("M");
+  await expect(mute).toHaveCSS("opacity", "1");
+  await expect(
+    head.getByRole("button", { name: "Gain A2", exact: true }),
+  ).toBeHidden();
+  expect(await name.evaluate((input) => input.scrollWidth)).toBeLessThanOrEqual(
+    (await name.boundingBox())!.width,
+  );
+  await head.hover();
+  const solo = head.getByRole("button", { name: "Solo A2" });
+  const arm = head.getByRole("button", { name: "Arm A2" });
+  expect((await mute.boundingBox())!.x).toBeLessThan(
+    (await solo.boundingBox())!.x,
+  );
+  expect((await solo.boundingBox())!.x).toBeLessThan(
+    (await arm.boundingBox())!.x,
+  );
+  await name.click();
+  await expect(name).toBeFocused();
+  await expect(mute).toHaveCSS("opacity", "1");
+  await expect(solo).toHaveCSS("opacity", "0");
+});
 
 test("headers show state at rest, every switch on approach, and light a switch a menu toggled", async ({
   page,
@@ -400,10 +480,11 @@ test("headers show state at rest, every switch on approach, and light a switch a
   await expect(page.locator(".tl-head")).toHaveCount(8);
   await away();
 
-  // At rest: lock and auto-select, never the switches still as a new track has them.
-  for (const name of ["Lock V1", "Auto-select V1", "Lock A1", "Auto-select A1"])
-    await expect.poll(() => opacity(name)).toBe("1");
   for (const name of [
+    "Lock V1",
+    "Auto-select V1",
+    "Lock A1",
+    "Auto-select A1",
     "Enable V1",
     "Mute A1",
     "Solo A1",
@@ -421,16 +502,24 @@ test("headers show state at rest, every switch on approach, and light a switch a
   await a1.hover({ position: { x: 60, y: 8 } });
   await expect.poll(() => opacity("Mute A1")).toBe("1");
   await expect.poll(() => opacity("Arm A1")).toBe("1");
+  await expect.poll(() => opacity("Lock A1")).toBe("1");
+  await expect.poll(() => opacity("Auto-select A1")).toBe("1");
   await expect.poll(() => opacity("Sync lock A1")).toBe("1");
   expect(await button("Lock A1").boundingBox()).toEqual(lock);
   await away();
   await expect.poll(() => opacity("Mute A1")).toBe("0");
   await a1.getByRole("textbox", { name: "Name A1", exact: true }).focus();
   await expect.poll(() => opacity("Solo A1")).toBe("1");
+  await expect.poll(() => opacity("Auto-select A1")).toBe("1");
   await page.keyboard.press("Escape");
 
-  // A switch out of its default state stays in view.
-  await a1.hover({ position: { x: 60, y: 8 } });
+  // The resting hit target also works without a separate hover.
+  await expect.poll(() => opacity("Lock A1")).toBe("0");
+  await button("Lock A1").click();
+  await expect(button("Lock A1")).toHaveAttribute("aria-pressed", "true");
+  await away();
+  await expect.poll(() => opacity("Lock A1")).toBe("1");
+
   await button("Mute A1").click();
   await expect(button("Mute A1")).toHaveAttribute("aria-pressed", "true");
   await away();
@@ -471,14 +560,17 @@ test("headers show state at rest, every switch on approach, and light a switch a
   await expect.poll(() => boxed("Sync lock A1")).toBe(true);
   await expect.poll(() => opacity("Sync lock A1")).toBe("1");
 
-  // Turned back from the header's menu, it lights for a moment before it goes.
+  // A key activates the menu switch. It lights even with the pointer outside the head.
   await a1.click({ button: "right", position: { x: 60, y: 8 } });
-  await page.getByRole("menuitemcheckbox", { name: "Mute" }).click();
   await away();
-  await expect(button("Mute A1")).toHaveAttribute("aria-pressed", "false");
-  await expect(button("Mute A1")).toHaveAttribute("data-flash");
-  await expect(button("Mute A1")).not.toHaveAttribute("data-flash");
-  await expect.poll(() => opacity("Mute A1")).toBe("0");
+  await page
+    .getByRole("menuitemcheckbox", { name: "Lock", exact: true })
+    .press("Enter");
+  await expect(button("Lock A1")).toHaveAttribute("aria-pressed", "false");
+  await expect(button("Lock A1")).toHaveAttribute("data-flash");
+  await expect.poll(() => opacity("Lock A1")).toBe("1");
+  await expect(button("Lock A1")).not.toHaveAttribute("data-flash");
+  await expect.poll(() => opacity("Lock A1")).toBe("0");
 
   // FX goes grey when every effect is bypassed, and says so to a screen reader too.
   const api = `/api/cutroom/projects/${project.id}`;

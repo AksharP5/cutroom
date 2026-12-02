@@ -54,6 +54,16 @@
   display: inline;
 }
 
+.viewer-hud[data-confirmation] {
+  font-family: var(--font-sans);
+  font-weight: var(--weight-medium, 500);
+}
+
+.viewer-hud[data-icon="none"] .viewer-hud-glyph,
+.viewer-hud-unit:empty {
+  display: none;
+}
+
 .viewer-hud-glyph {
   position: relative;
   inline-size: var(--icon-md, 14px);

@@ -21,6 +21,21 @@ import type { Action } from "../keymap";
 import type { MediaDrag } from "../timeline/mediaDrag";
 import { clipsAtEditPoint } from "../timeline/selection";
 import type { EditPoint, Gap } from "../timeline/selection";
+import { showHudAction } from "./hud";
+import type { Transport } from "./transport";
+
+export function stepWithHud(
+  player: Transport,
+  direction: -1 | 1,
+  unit: "f" | "s",
+) {
+  const { frame: from, fps } = player.use.getState();
+  const framesPerUnit = unit === "f" ? 1 : Math.round(fps.num / fps.den);
+  player.step(direction * framesPerUnit);
+  const { frame: to } = player.use.getState();
+  if (from !== to)
+    showHudAction(player, { kind: "step", from, to, framesPerUnit, unit });
+}
 
 /** What an editing key acts on, read when the key is pressed. */
 export interface EditTarget {

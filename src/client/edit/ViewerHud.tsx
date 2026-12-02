@@ -1,6 +1,7 @@
 import { memo, useLayoutEffect, useRef } from "react";
 import { Play, SpeakerHigh, SpeakerSlash } from "@phosphor-icons/react";
 import { followTransportHud } from "./hud";
+import type { HudReading } from "./hud";
 import type { Transport } from "./transport";
 import "./viewer-hud.css";
 
@@ -24,23 +25,16 @@ export const ViewerHud = memo(function ViewerHud({
         return;
       }
 
-      const slow = reading.kind === "shuttle" && reading.speed === 0.5;
-      const { icon, text, symbol } =
-        reading.kind === "volume"
-          ? {
-              icon: reading.muted ? "muted" : "speaker",
-              text: reading.muted ? "0" : "100",
-              symbol: "%",
-            }
-          : {
-              icon: slow ? "play" : "shuttle",
-              text: String(reading.speed),
-              symbol: "×",
-            };
+      const { icon, text, symbol } = hudContent(reading);
       if (badge.dataset.icon !== icon) badge.dataset.icon = icon;
       badge.toggleAttribute(
+        "data-confirmation",
+        reading.kind === "confirmation",
+      );
+      badge.toggleAttribute(
         "data-reverse",
-        reading.kind !== "volume" && reading.dir === "reverse",
+        (reading.kind === "shuttle" || reading.kind === "hold") &&
+          reading.dir === "reverse",
       );
       badge.toggleAttribute("data-hold", reading.kind === "hold");
       if (number.textContent !== text) number.textContent = text;
@@ -70,3 +64,28 @@ export const ViewerHud = memo(function ViewerHud({
     </div>
   );
 });
+
+function hudContent(reading: HudReading) {
+  switch (reading.kind) {
+    case "volume":
+      return {
+        icon: reading.muted ? "muted" : "speaker",
+        text: reading.muted ? "0" : "100",
+        symbol: "%",
+      };
+    case "shuttle":
+    case "hold":
+      return {
+        icon: reading.speed === 0.5 ? "play" : "shuttle",
+        text: String(reading.speed),
+        symbol: "×",
+      };
+    case "step": {
+      const sign = reading.amount > 0 ? "+" : "-";
+      const amount = Number(Math.abs(reading.amount).toFixed(2));
+      return { icon: "none", text: sign + amount, symbol: reading.unit };
+    }
+    case "confirmation":
+      return { icon: "none", text: reading.text, symbol: "" };
+  }
+}

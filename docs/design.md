@@ -119,6 +119,7 @@ Use the existing layer by role. Shared menus and dialogs use the browser's top l
 A picture clip shows its name strip when its timeline span reaches 48 px. Below that width the
 picture takes the full height under the rail. Narrow tiles crop around the center of the source
 frame. Audio keeps its waveform under the rail and puts its name over the waveform when it fits.
+Linked dialogue and voiceover rise from the bottom of the body. Music and effects stay centred.
 Point at a clip between 6 and 48 px wide or select it to read its own name at a narrower zoom.
 
 Adjacent narrow clips from one source share a name and clip count at the run's visible left edge.

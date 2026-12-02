@@ -107,12 +107,14 @@ export function ProjectTimeline({
   tool,
   notes,
   onOpenNote,
+  onCopied,
 }: {
   voiceover: VoiceoverSession;
   projectId: string;
   tool: Tool;
   notes: readonly ReviewItem[];
   onOpenNote(id: string): void;
+  onCopied(count: number): void;
 }) {
   const recording = useStore(voiceover.store, ({ state }) =>
     state.kind === "recording" ? state : null,
@@ -298,8 +300,10 @@ export function ProjectTimeline({
         showToast(note, null, { tone: "info", transient: true });
     });
   };
-  const clipboard = (action: Parameters<typeof clipboardEdit>[1]) => {
-    if (action !== "copy") revealTimeline();
+  const clipboard = (
+    action: Exclude<Parameters<typeof clipboardEdit>[1], "copy">,
+  ) => {
+    revealTimeline();
     clipboardEdit(projectId, action, clock.frame());
   };
   const chooseDestination = ({
@@ -376,7 +380,7 @@ export function ProjectTimeline({
     editAddTransition: transitionKey("both"),
     editAddVideoTransition: transitionKey("video"),
     editAddAudioTransition: transitionKey("audio"),
-    editCopy: () => clipboard("copy"),
+    editCopy: () => clipboardEdit(projectId, "copy", clock.frame(), onCopied),
     editPasteAttributes: () => clipboard("attributes"),
     editCut: () => clipboard("cut"),
     editRippleCut: () => clipboard("rippleCut"),
