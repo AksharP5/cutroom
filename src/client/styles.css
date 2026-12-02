@@ -440,9 +440,9 @@ option {
   max-width: min(640px, 46vw);
   min-height: 28px;
   padding: 3px 4px 3px 12px;
-  border-radius: var(--radius-float);
-  background: var(--surface-float);
-  box-shadow: var(--shadow-float);
+  border-radius: var(--radius-control);
+  /* A notice sits in the header, not over it: the raised tone and no shadow, which would reach the picture. */
+  background: var(--surface-raised);
   transition:
     opacity var(--duration-toast-in) var(--ease-out),
     transform var(--duration-toast-in) var(--ease-out);
