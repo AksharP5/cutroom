@@ -1,11 +1,22 @@
 import { expect, test } from "bun:test";
 import {
-  aspectLabel,
   durationLabel,
   editedLabel,
-  gridStep,
+  listStep,
+  homePath,
   posterUrl,
 } from "../src/client/home";
+
+test("a project's folder reads from ~ when it is under a home folder", () => {
+  expect(homePath("/home/ana/Videos/cutroom/talk")).toBe(
+    "~/Videos/cutroom/talk",
+  );
+  expect(homePath("/Users/ana/Movies/talk")).toBe("~/Movies/talk");
+  expect(homePath("C:\\Users\\ana\\Videos\\talk")).toBe("~\\Videos\\talk");
+  expect(homePath("/media/drive/talk")).toBe("/media/drive/talk");
+  expect(homePath("/home/ana")).toBe("~");
+  expect(homePath("/homework/talk")).toBe("/homework/talk");
+});
 
 test("last edited reads as an age for a week, then as a date", () => {
   const now = new Date(2026, 5, 20, 12).getTime();
@@ -38,16 +49,6 @@ test("durations drop the hours until there are any", () => {
   expect(durationLabel(3599.6)).toBe("1:00:00");
 });
 
-test("aspect is a small ratio when one exists and a decimal otherwise", () => {
-  expect(aspectLabel(1920, 1080)).toBe("16:9");
-  expect(aspectLabel(3840, 2160)).toBe("16:9");
-  expect(aspectLabel(1080, 1920)).toBe("9:16");
-  expect(aspectLabel(1080, 1080)).toBe("1:1");
-  expect(aspectLabel(1440, 1080)).toBe("4:3");
-  expect(aspectLabel(2048, 858)).toBe("2.39:1");
-  expect(aspectLabel(858, 2048)).toBe("1:2.39");
-});
-
 test("the poster is the frame a third of the way in, past a cold open", () => {
   const project = { id: "a b", updatedAt: "2026-06-20T12:00:00.000Z" };
   const long = new URL(posterUrl(project, { duration: 90 }), "http://x");
@@ -69,21 +70,13 @@ test("the poster is the frame a third of the way in, past a cold open", () => {
   );
 });
 
-test("arrow keys walk a grid whose last row is short", () => {
-  // Twelve tiles in five columns: rows of 5, 5 and 2.
-  const step = (key: string, index: number) => gridStep(key, index, 5, 12);
-  expect(step("ArrowRight", 4)).toBe(5);
-  expect(step("ArrowRight", 11)).toBeNull();
-  expect(step("ArrowLeft", 5)).toBe(4);
-  expect(step("ArrowLeft", 0)).toBeNull();
-  expect(step("ArrowDown", 1)).toBe(6);
-  expect(step("ArrowDown", 6)).toBe(11);
-  // Below the third column there is no tile, so the last one takes focus.
-  expect(step("ArrowDown", 8)).toBe(11);
-  expect(step("ArrowDown", 10)).toBeNull();
-  expect(step("ArrowUp", 11)).toBe(6);
-  expect(step("ArrowUp", 3)).toBeNull();
-  expect(step("Home", 7)).toBe(0);
-  expect(step("End", 7)).toBe(11);
-  expect(step("Enter", 7)).toBeNull();
+test("arrow keys walk a list and stop at its ends", () => {
+  const step = (key: string, index: number) => listStep(key, index, 3);
+  expect(step("ArrowDown", 0)).toBe(1);
+  expect(step("ArrowDown", 2)).toBeNull();
+  expect(step("ArrowUp", 1)).toBe(0);
+  expect(step("ArrowUp", 0)).toBeNull();
+  expect(step("Home", 2)).toBe(0);
+  expect(step("End", 0)).toBe(2);
+  expect(step("Enter", 1)).toBeNull();
 });
