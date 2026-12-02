@@ -58,26 +58,19 @@ export function posterUrl(
   return `/api/projects/${encodeURIComponent(project.id)}/thumbnail/index.html?${params}`;
 }
 
-/** Where an arrow, Home or End key moves focus in a grid of `count` tiles; null when it stays. */
-export function gridStep(
+/** Where an arrow, Home or End key moves focus in a list of `count` rows; null when it stays. */
+export function listStep(
   key: string,
   index: number,
-  columns: number,
   count: number,
 ): number | null {
   switch (key) {
+    case "ArrowUp":
     case "ArrowLeft":
       return index > 0 ? index - 1 : null;
+    case "ArrowDown":
     case "ArrowRight":
       return index < count - 1 ? index + 1 : null;
-    case "ArrowUp":
-      return index >= columns ? index - columns : null;
-    case "ArrowDown": {
-      if (index + columns < count) return index + columns;
-      // A short last row stays reachable from the columns it does not fill.
-      const lastRow = Math.floor((count - 1) / columns);
-      return Math.floor(index / columns) < lastRow ? count - 1 : null;
-    }
     case "Home":
       return 0;
     case "End":

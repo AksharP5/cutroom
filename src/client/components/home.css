@@ -4,6 +4,7 @@
   --home-inset: var(--space-3);
   --home-poster-width: 128px;
   --home-row-columns: var(--home-poster-width) minmax(0, 1fr) 80px 116px 152px;
+  --home-head-height: 44px;
   flex: 1;
   min-height: 0;
   display: flex;
@@ -17,12 +18,21 @@
   flex: none;
   width: var(--home-column);
 }
+/* The title row and the column heads stay while the list scrolls under them. */
+.home-head,
+.home-columns {
+  position: sticky;
+  z-index: 1;
+  background: var(--surface-ground);
+}
 .home-head {
+  top: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-4);
-  padding: 0 var(--home-inset);
+  height: var(--home-head-height);
+  padding: 0 var(--home-inset) var(--space-3);
 }
 .home-head h1 {
   margin: 0;
@@ -44,7 +54,7 @@
   padding: 0 var(--home-inset);
 }
 .home-columns {
-  margin-top: var(--space-3);
+  top: var(--home-head-height);
   padding-block: var(--space-2);
   color: var(--text-tertiary);
   font-size: var(--type-xs);
@@ -70,6 +80,11 @@
 .home-list > li + li {
   border-top: var(--stroke-hair) solid var(--line-subtle);
 }
+/* The selected row's own tone is its edge: no hairline above or below it. */
+.home-list > li:has(> [data-selected]),
+.home-list > li:has(> [data-selected]) + li {
+  border-top-color: transparent;
+}
 .home-project,
 .home-duplicate {
   position: relative;
@@ -77,27 +92,24 @@
   height: 88px;
   text-align: left;
 }
-.home-project::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: var(--overlay-hover);
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity var(--duration-hover) var(--ease-fade);
+/* Hover is a step toward the selection's tone, never brighter than it. */
+.home-project {
+  transition: background-color var(--duration-hover) var(--ease-fade);
 }
 @media (hover: hover) and (pointer: fine) {
-  .home-project:hover::before {
-    opacity: 1;
+  .home-project:hover {
+    background: color-mix(in srgb, var(--surface-panel) 60%, transparent);
   }
 }
-/* The row in hand: the panel tone behind it and paper brackets at its ends, as a selected clip. */
+/*
+  The row in hand: the panel tone behind it and paper brackets at its ends, as a selected clip.
+  It stays while the name is typed, while its menu is open, and while focus is elsewhere.
+*/
 .home-project:focus {
   outline: none;
-  background: var(--surface-panel);
 }
-.home-project:focus::before {
-  opacity: 0;
+.home-project[data-selected] {
+  background: var(--surface-panel);
 }
 
 /* Every poster is a 16:9 well; a frame of another shape sits inside it at its own. Black until its picture arrives. */
@@ -129,7 +141,7 @@
   content: "";
   position: absolute;
   inset: 0;
-  box-shadow: inset 0 0 0 var(--stroke-hair) var(--line-subtle);
+  box-shadow: var(--picture-ring);
 }
 
 .home-title {
@@ -188,8 +200,8 @@
 }
 .home-path {
   color: var(--text-tertiary);
-  font-family: var(--font-mono);
-  font-stretch: var(--stretch-mono);
+  font-family: var(--font-code);
+  font-stretch: var(--stretch-code);
 }
 .home-duplicate .home-path {
   display: flex;
@@ -207,9 +219,6 @@
   color: var(--text-secondary);
   font-size: var(--type-sm);
   white-space: nowrap;
-}
-.home-meta .mono {
-  font-size: var(--type-xs);
 }
 
 /* The timeline's selection: brackets at both ends of the row. */
@@ -238,7 +247,7 @@
   right: 0;
   border-left: 0;
 }
-.home-project:focus .home-selection {
+.home-project[data-selected] .home-selection {
   opacity: 1;
 }
 

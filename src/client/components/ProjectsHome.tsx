@@ -18,7 +18,7 @@ import { api, json } from "../api";
 import {
   durationLabel,
   editedLabel,
-  gridStep,
+  listStep,
   homePath,
   posterUrl,
 } from "../home";
@@ -269,10 +269,10 @@ function ProjectTile({
       </span>
       <span className="home-meta" id={meta}>
         <span className="home-length mono">
-          {summary && durationLabel(summary.duration)}
+          {!!summary?.duration && durationLabel(summary.duration)}
         </span>
         <span className="home-clips mono">
-          {summary?.clips.toLocaleString()}
+          {!!summary?.duration && summary.clips.toLocaleString()}
         </span>
         <time dateTime={project.updatedAt}>
           {editedLabel(project.updatedAt, now)}
@@ -290,6 +290,7 @@ function ProjectTile({
         }}
         className="home-project"
         data-poster={poster}
+        data-selected={tabbable || undefined}
         data-renaming
       >
         {contents}
@@ -306,6 +307,7 @@ function ProjectTile({
       aria-labelledby={name}
       aria-describedby={meta}
       tabIndex={tabbable ? 0 : -1}
+      data-selected={tabbable || undefined}
       data-poster={poster}
       onFocus={onFocus}
       onClick={onOpen}
@@ -470,7 +472,7 @@ export function ProjectsHome({
           ];
           const index = tiles.findIndex((tile) => tile === event.target);
           if (index < 0) return;
-          const next = gridStep(event.key, index, 1, tiles.length);
+          const next = listStep(event.key, index, tiles.length);
           if (next === null) return;
           event.preventDefault();
           tiles[next]?.focus();

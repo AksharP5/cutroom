@@ -98,6 +98,17 @@ test("the keyboard walks the list and opens a project", async ({
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("ArrowDown");
   await expect(tile(page, third!.name)).toBeFocused();
+  // The selection stays on the row while its name is typed and after focus leaves the list.
+  await page.keyboard.press("F2");
+  await expect(page.locator(".home-project[data-selected]")).toHaveCount(1);
+  await expect(
+    page.locator(".home-project[data-selected] .home-rename"),
+  ).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(tile(page, third!.name)).toBeFocused();
+  await page.mouse.click(5, 300);
+  await expect(tile(page, third!.name)).toHaveAttribute("data-selected");
+  await tile(page, third!.name).focus();
   // Only the tile last focused is a tab stop.
   await expect(page.locator('.home-project[tabindex="0"]')).toHaveCount(1);
   await page.keyboard.press("Enter");
@@ -192,6 +203,9 @@ test("an empty project has a black poster", async ({ page, request }) => {
   await page.goto("/");
   const poster = tile(page, project.name);
   await expect(poster).toHaveAttribute("data-poster", "empty");
+  // Nothing to count: Length and Clips stay blank rather than reading 0:00 and 0.
+  await expect(poster.locator(".home-length")).toHaveText("");
+  await expect(poster.locator(".home-clips")).toHaveText("");
   await expect(poster.locator(".home-frame img")).toHaveCount(0);
   await expect(poster.locator(".home-frame")).toHaveCSS(
     "background-color",

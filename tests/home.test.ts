@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import {
   durationLabel,
   editedLabel,
-  gridStep,
+  listStep,
   homePath,
   posterUrl,
 } from "../src/client/home";
@@ -70,21 +70,13 @@ test("the poster is the frame a third of the way in, past a cold open", () => {
   );
 });
 
-test("arrow keys walk a grid whose last row is short", () => {
-  // Twelve tiles in five columns: rows of 5, 5 and 2.
-  const step = (key: string, index: number) => gridStep(key, index, 5, 12);
-  expect(step("ArrowRight", 4)).toBe(5);
-  expect(step("ArrowRight", 11)).toBeNull();
-  expect(step("ArrowLeft", 5)).toBe(4);
-  expect(step("ArrowLeft", 0)).toBeNull();
-  expect(step("ArrowDown", 1)).toBe(6);
-  expect(step("ArrowDown", 6)).toBe(11);
-  // Below the third column there is no tile, so the last one takes focus.
-  expect(step("ArrowDown", 8)).toBe(11);
-  expect(step("ArrowDown", 10)).toBeNull();
-  expect(step("ArrowUp", 11)).toBe(6);
-  expect(step("ArrowUp", 3)).toBeNull();
-  expect(step("Home", 7)).toBe(0);
-  expect(step("End", 7)).toBe(11);
-  expect(step("Enter", 7)).toBeNull();
+test("arrow keys walk a list and stop at its ends", () => {
+  const step = (key: string, index: number) => listStep(key, index, 3);
+  expect(step("ArrowDown", 0)).toBe(1);
+  expect(step("ArrowDown", 2)).toBeNull();
+  expect(step("ArrowUp", 1)).toBe(0);
+  expect(step("ArrowUp", 0)).toBeNull();
+  expect(step("Home", 2)).toBe(0);
+  expect(step("End", 0)).toBe(2);
+  expect(step("Enter", 1)).toBeNull();
 });
