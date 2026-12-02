@@ -1,5 +1,7 @@
 import { utimes } from "node:fs/promises";
 import { join } from "node:path";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { expect, test } from "./fixtures";
 import type { APIRequestContext, Page } from "@playwright/test";
 import { ProjectSchema, SourceSchema } from "../src/shared/project";
@@ -78,7 +80,7 @@ test("projects are ordered by last edit, and an edit elsewhere reorders an open 
   await expect(tile(page, older.name).locator("time")).toHaveText("Just now");
 });
 
-test("the keyboard walks the grid and opens a project", async ({
+test("the keyboard walks the list and opens a project", async ({
   page,
   request,
 }) => {
@@ -87,13 +89,13 @@ test("the keyboard walks the grid and opens a project", async ({
   for (const name of ["Third", "Second", "First"])
     projects.push(await create(request, { name: `${name} ${stamp}` }));
   const [third, second, first] = projects;
-  // Two columns, so the third tile sits under the first.
-  await page.setViewportSize({ width: 700, height: 900 });
   await page.goto("/");
   await expect(tile(page, first!.name)).toBeFocused();
-  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("ArrowDown");
   await expect(tile(page, second!.name)).toBeFocused();
-  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("ArrowUp");
+  await expect(tile(page, first!.name)).toBeFocused();
+  await page.keyboard.press("ArrowDown");
   await page.keyboard.press("ArrowDown");
   await expect(tile(page, third!.name)).toBeFocused();
   // Only the tile last focused is a tab stop.
@@ -123,11 +125,9 @@ test("a poster is a placeholder until its frame has rendered", async ({
   });
   await page.goto("/");
   const portrait = tile(page, project.name);
-  // Length and shape do not wait for the picture.
-  await expect(portrait.locator(".home-meta .mono")).toHaveText([
-    "1:34",
-    "9:16",
-  ]);
+  // Length and clips do not wait for the picture.
+  await expect(portrait.locator(".home-length")).toHaveText("1:34");
+  await expect(portrait.locator(".home-clips")).toHaveText("3");
   await expect(portrait).toHaveAttribute("data-poster", "pending");
   await expect(portrait.locator("img")).toHaveCSS("opacity", "0");
   release();
@@ -141,7 +141,7 @@ test("a poster is a placeholder until its frame has rendered", async ({
         image.naturalHeight,
       ]),
   ).toEqual([1080, 1920]);
-  // The frame keeps the project's shape inside the 16:9 well.
+  // The frame keeps the project's shape inside the 16:9 poster.
   const [well, frame] = await Promise.all([
     portrait.locator(".home-well").boundingBox(),
     portrait.locator(".home-frame").boundingBox(),
@@ -170,7 +170,7 @@ test("home dates direct composition and document edits", async ({
   await expect(date).toHaveText("Just now");
 });
 
-test("an empty project has a poster mark", async ({ page, request }) => {
+test("an empty project has a black poster", async ({ page, request }) => {
   const project = await create(request, { name: "Empty rushes" });
   const path = `/api/cutroom/projects/${project.id}`;
   const { revision, timeline } = TimelineViewSchema.parse(
@@ -191,7 +191,54 @@ test("an empty project has a poster mark", async ({ page, request }) => {
   expect(cleared.ok()).toBe(true);
   await page.goto("/");
   const poster = tile(page, project.name);
-  await expect(
-    poster.locator('.home-frame svg[aria-hidden="true"]'),
-  ).toBeVisible();
+  await expect(poster).toHaveAttribute("data-poster", "empty");
+  await expect(poster.locator(".home-frame img")).toHaveCount(0);
+  await expect(poster.locator(".home-frame")).toHaveCSS(
+    "background-color",
+    "rgb(0, 0, 0)",
+  );
+});
+
+test("a project with agent work waiting says how many passes, and its folder", async ({
+  page,
+  request,
+  baseURL,
+}) => {
+  const project = await create(request, { name: `Agent pass ${Date.now()}` });
+  await page.goto("/");
+  const row = tile(page, project.name);
+  await expect(row.locator(".home-review")).toHaveCount(0);
+  await expect(row.locator(".home-path")).toHaveText(
+    project.path.replace(/^\/home\/[^/]+/, "~"),
+  );
+  const path = `/api/cutroom/projects/${project.id}`;
+  const { revision, timeline } = TimelineViewSchema.parse(
+    await (await request.get(`${path}/timeline`)).json(),
+  );
+  const client = new Client({ name: "home-test", version: "1" });
+  await client.connect(
+    new StreamableHTTPClientTransport(new URL("/mcp", baseURL), {
+      requestInit: { headers: { origin: baseURL! } },
+    }),
+  );
+  try {
+    const edited = await client.callTool({
+      name: "timeline_edit",
+      arguments: {
+        projectId: project.id,
+        expectedRevision: revision,
+        label: "Fade the cards",
+        commands: timeline.clips.map((clip) => ({
+          type: "setClip",
+          clipId: clip.id,
+          opacity: 0.5,
+        })),
+      },
+    });
+    expect(edited.isError, JSON.stringify(edited.content)).not.toBe(true);
+  } finally {
+    await client.close();
+  }
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(row.locator(".home-review")).toHaveText("1 to review");
 });

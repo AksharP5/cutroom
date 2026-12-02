@@ -22,6 +22,13 @@ export function editedLabel(edited: string, now: number): string {
   });
 }
 
+/** A project's folder with the home folder written as `~`, as a shell would show it. */
+export const homePath = (path: string) =>
+  path.replace(
+    /^(\/home\/[^/]+|\/Users\/[^/]+|[A-Za-z]:\\Users\\[^\\]+)(?=[/\\]|$)/,
+    "~",
+  );
+
 /** `0:12`, `21:05`, `1:02:34`: whole seconds, hours only when there are any. */
 export function durationLabel(seconds: number): string {
   const total = Math.round(seconds);
@@ -31,15 +38,6 @@ export function durationLabel(seconds: number): string {
   return hours
     ? `${hours}:${pad(minutes)}:${pad(total % 60)}`
     : `${minutes}:${pad(total % 60)}`;
-}
-
-/** `16:9` when the ratio reduces to small terms, otherwise `2.39:1` or `1:2.39`. */
-export function aspectLabel(width: number, height: number): string {
-  const divisor = (a: number, b: number): number => (b ? divisor(b, a % b) : a);
-  const [w, h] = [Math.round(width), Math.round(height)];
-  const shared = divisor(w, h);
-  if (Math.max(w, h) / shared <= 32) return `${w / shared}:${h / shared}`;
-  return w >= h ? `${(w / h).toFixed(2)}:1` : `1:${(h / w).toFixed(2)}`;
 }
 
 /**

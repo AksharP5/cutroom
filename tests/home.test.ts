@@ -1,11 +1,22 @@
 import { expect, test } from "bun:test";
 import {
-  aspectLabel,
   durationLabel,
   editedLabel,
   gridStep,
+  homePath,
   posterUrl,
 } from "../src/client/home";
+
+test("a project's folder reads from ~ when it is under a home folder", () => {
+  expect(homePath("/home/ana/Videos/cutroom/talk")).toBe(
+    "~/Videos/cutroom/talk",
+  );
+  expect(homePath("/Users/ana/Movies/talk")).toBe("~/Movies/talk");
+  expect(homePath("C:\\Users\\ana\\Videos\\talk")).toBe("~\\Videos\\talk");
+  expect(homePath("/media/drive/talk")).toBe("/media/drive/talk");
+  expect(homePath("/home/ana")).toBe("~");
+  expect(homePath("/homework/talk")).toBe("/homework/talk");
+});
 
 test("last edited reads as an age for a week, then as a date", () => {
   const now = new Date(2026, 5, 20, 12).getTime();
@@ -36,16 +47,6 @@ test("durations drop the hours until there are any", () => {
   expect(durationLabel(3754)).toBe("1:02:34");
   // Rounding carries into the next unit instead of printing 59:60.
   expect(durationLabel(3599.6)).toBe("1:00:00");
-});
-
-test("aspect is a small ratio when one exists and a decimal otherwise", () => {
-  expect(aspectLabel(1920, 1080)).toBe("16:9");
-  expect(aspectLabel(3840, 2160)).toBe("16:9");
-  expect(aspectLabel(1080, 1920)).toBe("9:16");
-  expect(aspectLabel(1080, 1080)).toBe("1:1");
-  expect(aspectLabel(1440, 1080)).toBe("4:3");
-  expect(aspectLabel(2048, 858)).toBe("2.39:1");
-  expect(aspectLabel(858, 2048)).toBe("1:2.39");
 });
 
 test("the poster is the frame a third of the way in, past a cold open", () => {
