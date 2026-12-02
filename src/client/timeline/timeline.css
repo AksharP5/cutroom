@@ -1609,55 +1609,53 @@ input.tl-track-gain {
   gap: 0;
   padding: 0 var(--stroke-hair) 0 0;
 }
-.tl-head[data-compact] .tl-head-title {
-  flex: 1;
-  height: var(--size-track-button);
-  padding-right: 0;
+.tl-head[data-compact] :is(.tl-head-title, .tl-head-buttons) {
+  display: contents;
+}
+.tl-head[data-compact] .tl-head-name-field {
+  min-width: 40px;
 }
 .tl-head[data-compact] .tl-head-id {
   width: calc(var(--size-track-id) - 2 * var(--stroke-rail));
+  height: var(--size-track-button);
   margin-left: var(--stroke-rail);
 }
-.tl-head[data-compact] .tl-track-gain,
-.tl-head[data-compact] .tl-head-title > .tl-meters-compact {
+.tl-head[data-compact] .tl-track-gain {
+  order: 1;
+  height: var(--size-track-button);
+}
+.tl-head[data-compact]:has(.exception, .struck, .vo-arm.armed) .tl-track-gain,
+.tl-head[data-compact] .tl-head-title > .tl-meters-compact,
+.tl-head[data-compact] .sync-lock:not(.exception, [data-flash]),
+.tl-head[data-compact]:not(:has(.vo-arm.armed)) .vo-input {
   display: none;
 }
-.tl-head[data-compact] .tl-head-buttons {
-  flex: none;
-  gap: 0;
-  padding-left: 0;
+/* On a compact head, switches share the space between the name and the gain. */
+.tl-head[data-compact] .tl-track-button {
+  flex-shrink: 1;
+  min-width: 0;
 }
 @media (hover: hover) and (pointer: fine) {
-  .tl-head[data-compact]
-    .tl-head-buttons
-    > :is(.exception, .struck, .armed, [data-flash]) {
-    order: 1;
+  .tl-head[data-compact]:not(:hover, :focus-within)
+    :is(
+      .tl-track-button.optional:not(.exception, .struck),
+      .vo-arm:not(.armed)
+    ):not([data-flash]) {
+    display: none;
   }
-  .tl-head[data-compact]:has(.vo-arm:not(.armed)) {
-    --idle-arm: 1;
-  }
-  /* The hidden buttons keep their positions. The name can run behind their space at rest. */
-  .tl-head[data-compact]:not(:hover, :focus-within) .tl-head-buttons {
-    margin-inline-start: calc(
-      -1 * var(--size-track-button) *
-        (var(--idle-switches) + var(--idle-arm, 0))
-    );
-  }
-  .tl-head[data-compact]:not(
-      :hover,
-      :focus-within,
-      :has(.exception, .struck, .armed, [data-flash])
-    )
-    .tl-track-gain {
-    display: block;
-  }
-  .tl-head[data-compact]:not(:hover, :focus-within, :has(.vo-arm.armed))
-    .vo-input {
-    margin-inline-start: calc(-1 * var(--size-track-button));
+  /* Keep the name's space while typing and let Tab reach the switches. */
+  .tl-head[data-compact]:has(.tl-head-name:focus)
+    :is(
+      .tl-track-button.optional:not(.exception, .struck),
+      .vo-arm:not(.armed)
+    ):not([data-flash]) {
+    position: absolute;
+    opacity: 0;
+    pointer-events: none;
   }
 }
 .tl-head[data-compact] .tl-track-button > svg {
-  width: var(--icon-sm);
+  width: min(100%, var(--icon-sm));
   height: var(--icon-sm);
 }
 .tl-head[data-compact] .vo-input {

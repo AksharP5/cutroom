@@ -775,17 +775,6 @@ const TrackHeads = memo(function TrackHeads({
     const destination = destinations[track.kind] === track.index;
     const bypassed = track.fx.every((node) => !node.enabled);
     const compact = height < FULL_HEADER_HEIGHT;
-    const exceptions = {
-      locked: track.locked,
-      autoSelect: !track.autoSelect,
-      syncLock: !track.syncLock,
-      enabled: track.kind === "video" ? !track.enabled : undefined,
-      muted: track.kind === "audio" ? track.muted : undefined,
-      solo: track.kind === "audio" ? track.solo : undefined,
-    };
-    const idleSwitches = TRACK_SWITCHES.filter(
-      (setting) => exceptions[setting] === false && !flashing(track, setting),
-    ).length;
     return (
       <div
         key={track.index}
@@ -794,7 +783,7 @@ const TrackHeads = memo(function TrackHeads({
         aria-label={`${id}: ${name}`}
         data-row={track.index}
         data-compact={compact ? "" : undefined}
-        style={{ top, height: height + 1, "--idle-switches": idleSwitches }}
+        style={{ top, height: height + 1 }}
       >
         <div className="tl-head-title">
           <button
@@ -856,7 +845,7 @@ const TrackHeads = memo(function TrackHeads({
         </div>
         <div className="tl-head-buttons">
           <button
-            className={`tl-track-button optional${exceptions.locked ? " exception" : ""}`}
+            className={`tl-track-button optional${track.locked ? " exception" : ""}`}
             data-flash={flashing(track, "locked")}
             aria-label={`Lock ${id}`}
             aria-pressed={track.locked}
@@ -870,7 +859,7 @@ const TrackHeads = memo(function TrackHeads({
             )}
           </button>
           <button
-            className={`tl-track-button optional${exceptions.autoSelect ? " struck" : ""}`}
+            className={`tl-track-button optional${track.autoSelect ? "" : " struck"}`}
             data-flash={flashing(track, "autoSelect")}
             aria-label={`Auto-select ${id}`}
             aria-pressed={track.autoSelect}
@@ -885,7 +874,7 @@ const TrackHeads = memo(function TrackHeads({
             />
           </button>
           <button
-            className={`tl-track-button optional${exceptions.syncLock ? " exception" : ""}`}
+            className={`tl-track-button optional sync-lock${track.syncLock ? "" : " exception"}`}
             data-flash={flashing(track, "syncLock")}
             aria-label={`Sync lock ${id}`}
             aria-pressed={track.syncLock}
@@ -896,7 +885,7 @@ const TrackHeads = memo(function TrackHeads({
           </button>
           {track.kind === "video" ? (
             <button
-              className={`tl-track-button optional${exceptions.enabled ? " exception" : ""}`}
+              className={`tl-track-button optional${track.enabled ? "" : " exception"}`}
               data-flash={flashing(track, "enabled")}
               aria-label={`Enable ${id}`}
               aria-pressed={track.enabled}
@@ -914,7 +903,7 @@ const TrackHeads = memo(function TrackHeads({
           ) : (
             <>
               <button
-                className={`tl-track-button optional${exceptions.muted ? " exception" : ""}`}
+                className={`tl-track-button optional${track.muted ? " exception" : ""}`}
                 data-flash={flashing(track, "muted")}
                 aria-label={`Mute ${id}`}
                 aria-pressed={track.muted}
@@ -924,7 +913,7 @@ const TrackHeads = memo(function TrackHeads({
                 M
               </button>
               <button
-                className={`tl-track-button optional${exceptions.solo ? " exception" : ""}`}
+                className={`tl-track-button optional${track.solo ? " exception" : ""}`}
                 data-flash={flashing(track, "solo")}
                 aria-label={`Solo ${id}`}
                 aria-pressed={track.solo}

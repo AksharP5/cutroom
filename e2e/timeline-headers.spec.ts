@@ -122,23 +122,35 @@ for (const [width, height] of [
           "title",
           "Dialogue and voiceover: turn off A1 for Insert and Overwrite",
         );
-        await expect(
-          audio.getByRole("textbox", { name: "Name A1" }),
-        ).toHaveValue("Dialogue and voiceover");
-        await expect(
-          audio.getByRole("button", { name: "Gain A1", exact: true }),
-        ).toBeVisible();
+        const name = audio.getByRole("textbox", { name: "Name A1" });
+        await expect(name).toHaveValue("Dialogue and voiceover");
+        const gain = audio.getByRole("button", {
+          name: "Gain A1",
+          exact: true,
+        });
+        await expect(gain).toBeVisible();
+        const restingGain = await gain.boundingBox();
         const mute = audio.getByRole("button", { name: "Mute A1" });
-        await expect(mute).toHaveCSS("opacity", "0");
-        const restingMute = await mute.boundingBox();
+        await expect(mute).toBeHidden();
         await audio.hover();
-        await expect(mute).toHaveCSS("opacity", "1");
-        expect(await mute.boundingBox()).toEqual(restingMute);
+        await expect(mute).toBeVisible();
         await expect(
-          audio.getByRole("button", { name: "Gain A1", exact: true }),
+          audio.getByRole("button", { name: "Sync lock A1" }),
         ).toBeHidden();
-        await expect(picture.locator("button:visible")).toHaveCount(5);
-        await expect(audio.locator("button:visible")).toHaveCount(8);
+        await expect(
+          audio.getByRole("button", { name: "Microphone input A1" }),
+        ).toBeHidden();
+        expect((await name.boundingBox())!.width).toBeGreaterThanOrEqual(40);
+        expect(await gain.boundingBox()).toEqual(restingGain);
+        await name.click();
+        await expect(name).toBeFocused();
+        await expect(mute).toHaveCSS("opacity", "0");
+        await page.keyboard.press("Escape");
+        await gain.dblclick();
+        const gainInput = audio.getByRole("textbox", { name: "Gain A1 in dB" });
+        await expect(gainInput).toBeFocused();
+        await page.keyboard.press("Escape");
+        await expect(audio.locator("button:visible")).toHaveCount(7);
         for (const armed of [false, true]) {
           if (armed) {
             await page
@@ -431,6 +443,19 @@ test("a muted compact head shows M and the whole track name at rest", async ({
   expect(await name.evaluate((input) => input.scrollWidth)).toBeLessThanOrEqual(
     (await name.boundingBox())!.width,
   );
+  await head.hover();
+  const solo = head.getByRole("button", { name: "Solo A2" });
+  const arm = head.getByRole("button", { name: "Arm A2" });
+  expect((await mute.boundingBox())!.x).toBeLessThan(
+    (await solo.boundingBox())!.x,
+  );
+  expect((await solo.boundingBox())!.x).toBeLessThan(
+    (await arm.boundingBox())!.x,
+  );
+  await name.click();
+  await expect(name).toBeFocused();
+  await expect(mute).toHaveCSS("opacity", "1");
+  await expect(solo).toHaveCSS("opacity", "0");
 });
 
 test("headers show state at rest, every switch on approach, and light a switch a menu toggled", async ({
