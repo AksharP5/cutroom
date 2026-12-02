@@ -351,6 +351,39 @@ test("dragging the playhead sounds as tape, rests silent, and frame steps play t
   test.info().annotations.push({ type: "latency", description: report });
   console.log(report);
   expect(median).toBeLessThan(15);
+
+  // A captured ruler follows a raw sample without waiting for a pointermove
+  // or a paint. This also catches a regression in Chromium with software rendering.
+  x = ruler!.x + ruler!.width * 0.3;
+  await page.mouse.move(x, y);
+  const rawMove = await page.locator(".tl-ruler").evaluateHandle((ruler) => {
+    let pointerId = -1;
+    ruler.addEventListener(
+      "pointerdown",
+      (event) => {
+        if (event instanceof PointerEvent) pointerId = event.pointerId;
+      },
+      { once: true },
+    );
+    return (clientX: number) => {
+      const clock = document.querySelector("button.edit-now")!;
+      const before = clock.textContent;
+      ruler.dispatchEvent(
+        new PointerEvent("pointerrawupdate", {
+          pointerId,
+          clientX,
+          buttons: 1,
+          bubbles: true,
+        }),
+      );
+      return clock.textContent !== before;
+    };
+  });
+  await page.mouse.down();
+  expect(await rawMove.evaluate((move, x) => move(x + 40), x)).toBe(true);
+  await page.mouse.up();
+  expect(await rawMove.evaluate((move, x) => move(x + 80), x)).toBe(false);
+  await rawMove.dispose();
 });
 
 test("K held with J or L steps a frame on a tap and plays half speed with sound on a hold", async ({
