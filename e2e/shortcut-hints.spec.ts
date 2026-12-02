@@ -37,10 +37,28 @@ test("tool icons are named by their key, and the tooltip waits once then follows
     name: name("editTrim"),
     exact: true,
   });
+  // A pointer passing over the row shows nothing: the first tooltip waits 500 ms. Timed in the
+  // page, from the pointer arriving to the tooltip opening, because a timer never fires early.
+  await page.evaluate((label) => {
+    const tip = document.querySelector<HTMLElement>(".edit-tooltip")!;
+    document.querySelector(`[aria-label="${label}"]`)!.addEventListener(
+      "pointerenter",
+      () => {
+        const entered = performance.now();
+        tip.addEventListener(
+          "toggle",
+          () => (tip.dataset.waited = String(performance.now() - entered)),
+          { once: true },
+        );
+      },
+      { once: true },
+    );
+  }, name("editTrim"));
   await trim.hover();
-  await page.waitForTimeout(200);
-  // A pointer passing over the row shows nothing.
-  await expect(tooltip).toBeHidden();
+  await expect(tooltip).toHaveAttribute("data-waited");
+  expect(Number(await tooltip.getAttribute("data-waited"))).toBeGreaterThan(
+    495,
+  );
   await expect(tooltip).toHaveText(
     keymap.editTrim.label + keymap.editTrim.keys[0],
   );
@@ -70,6 +88,11 @@ test("tool icons are named by their key, and the tooltip waits once then follows
     await expect(tooltip).toBeVisible();
     await expect(tooltip).toHaveText(label + key);
   }
+  await page.mouse.move(600, 500);
+  await expect(tooltip).toBeHidden();
+  // Coming straight back opens at once.
+  await tools.getByRole("button", { name: "Draw D", exact: true }).hover();
+  await expect(tooltip).toBeVisible({ timeout: 400 });
   await page.mouse.move(600, 500);
   await expect(tooltip).toBeHidden();
   const snapping = tools.getByRole("button", { name: "Snapping", exact: true });

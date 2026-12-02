@@ -25,11 +25,12 @@ const groups = [
 ] as const;
 type Tool = (typeof groups)[number][number];
 
-const TOOLTIP_DELAY = 400;
+/** A tooltip asked for this soon after the last one closed opens at once. */
+const TOOLTIP_REOPEN = 300;
 
 /**
- * Icon buttons named by a tooltip. The first tooltip waits, so a pointer passing by shows
- * nothing; once one is up, moving to a neighbour shows the next at once.
+ * Icon buttons named by a tooltip. The first tooltip waits --delay-tooltip, so a pointer
+ * passing by shows nothing; once one is up, or just after, the next opens at once.
  */
 export function ToolButtons({
   mode,
@@ -40,10 +41,13 @@ export function ToolButtons({
 }) {
   const tip = useRef<HTMLSpanElement>(null);
   const timer = useRef<number>(undefined);
+  const closed = useRef(-Infinity);
   const [shown, setShown] = useState<{
     tool: Tool;
     left: number;
     top: number;
+    /** The trigger's centre, so the tooltip grows out of it. */
+    origin: number;
   } | null>(null);
   useEffect(() => {
     if (shown) tip.current?.showPopover();
@@ -54,13 +58,23 @@ export function ToolButtons({
     window.clearTimeout(timer.current);
     const place = () => {
       const box = button.getBoundingClientRect();
-      setShown({ tool, left: box.left, top: box.bottom + 4 });
+      setShown({
+        tool,
+        left: box.left,
+        top: box.bottom + 4,
+        origin: box.width / 2,
+      });
     };
-    if (wait) timer.current = window.setTimeout(place, TOOLTIP_DELAY);
-    else place();
+    if (!wait || performance.now() - closed.current < TOOLTIP_REOPEN)
+      return place();
+    const delay = getComputedStyle(document.documentElement).getPropertyValue(
+      "--delay-tooltip",
+    );
+    timer.current = window.setTimeout(place, parseFloat(delay) || 500);
   };
   const hide = () => {
     window.clearTimeout(timer.current);
+    if (shown) closed.current = performance.now();
     setShown(null);
   };
   return (
@@ -99,7 +113,15 @@ export function ToolButtons({
         popover="manual"
         aria-hidden="true"
         className="edit-tooltip"
-        style={shown ? { left: shown.left, top: shown.top } : undefined}
+        style={
+          shown
+            ? {
+                left: shown.left,
+                top: shown.top,
+                transformOrigin: `${shown.origin}px -4px`,
+              }
+            : undefined
+        }
       >
         {shown && (
           <>
