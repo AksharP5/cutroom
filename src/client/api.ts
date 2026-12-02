@@ -88,19 +88,21 @@ export function reportCommittedEntry(path: string, headers: Headers) {
   if (warning) editWarning?.(id, warning);
 }
 
+/** `readAfter` holds the answer until it settles, as a key's save waits for its edit to be drawn. */
 export async function api<T>(
   path: string,
   schema: z.ZodType<T>,
-  init?: RequestInit,
+  { readAfter, ...init }: RequestInit & { readAfter?: Promise<unknown> } = {},
   onHeaders?: (headers: Headers) => void,
 ): Promise<T> {
   const response = await fetch(`/api/cutroom${path}`, {
     ...init,
     headers: {
-      ...(init?.body ? { "content-type": "application/json" } : {}),
-      ...init?.headers,
+      ...(init.body ? { "content-type": "application/json" } : {}),
+      ...init.headers,
     },
   });
+  await readAfter;
   const value: unknown = await response.json().catch((error: unknown) => {
     if (response.ok) throw error;
     return null;

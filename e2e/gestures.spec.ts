@@ -6,6 +6,7 @@ import { promisify } from "node:util";
 import { expect, test } from "./fixtures";
 import type { APIRequestContext, Page } from "@playwright/test";
 import { ProjectSchema } from "../src/shared/project";
+import { shownFrames } from "./timeline-picks";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import type { CommandInput } from "../src/shared/timeline/schema";
 
@@ -148,12 +149,12 @@ for (const target of ["shot-4", "partner"]) {
     await drag(await at(300), await at(330), false);
     await agent([{ type: "move", clipIds: [target], by: 15, linked: false }]);
     await expect
-      .poll(() =>
-        timeline
-          .locator(`[data-clip="${target}"]`)
-          .evaluate((clip) => clip.style.getPropertyValue("--s")),
+      .poll(
+        async () =>
+          (await shownFrames(timeline.locator(`[data-clip="${target}"]`)))
+            .start,
       )
-      .toBe("285");
+      .toBe(285);
     const after = await read();
     await page.mouse.up();
     await expect(page.locator(".toast span")).toHaveText(
@@ -177,12 +178,11 @@ test("unrelated agent edits leave a held drag's original destination intact", as
   await drag(await at(300), await at(330), false);
   await agent([{ type: "move", clipIds: ["title"], by: 15 }]);
   await expect
-    .poll(() =>
-      timeline
-        .locator('[data-clip="title"]')
-        .evaluate((clip) => clip.style.getPropertyValue("--s")),
+    .poll(
+      async () =>
+        (await shownFrames(timeline.locator('[data-clip="title"]'))).start,
     )
-    .toBe("15");
+    .toBe(15);
   await page.mouse.up();
   await expect
     .poll(read)
@@ -218,12 +218,11 @@ test("an agent changing a linked partner before send also refuses the released d
   });
   await drag(await at(300), await at(330));
   await expect
-    .poll(() =>
-      timeline
-        .locator('[data-clip="shot-4"]')
-        .evaluate((clip) => clip.style.getPropertyValue("--s")),
+    .poll(
+      async () =>
+        (await shownFrames(timeline.locator('[data-clip="shot-4"]'))).start,
     )
-    .toBe("300");
+    .toBe(300);
   await agent([{ type: "move", clipIds: ["partner"], by: 15, linked: false }]);
   const after = await read();
   release();
@@ -249,19 +248,19 @@ for (const arrival of ["move", "insert"] as const) {
         { type: "trim", clipId: "title", edge: "end", to: 30 },
       ]);
       await expect
-        .poll(() =>
-          timeline
-            .locator('[data-clip="shot-4"]')
-            .evaluate((clip) => clip.style.getPropertyValue("--d")),
+        .poll(
+          async () =>
+            (await shownFrames(timeline.locator('[data-clip="shot-4"]')))
+              .duration,
         )
-        .toBe("30");
+        .toBe(30);
       await expect
-        .poll(() =>
-          timeline
-            .locator('[data-clip="title"]')
-            .evaluate((clip) => clip.style.getPropertyValue("--d")),
+        .poll(
+          async () =>
+            (await shownFrames(timeline.locator('[data-clip="title"]')))
+              .duration,
         )
-        .toBe("30");
+        .toBe(30);
       await timeline
         .getByRole("button", { name: "Zoom in", exact: true })
         .click();
@@ -322,12 +321,12 @@ for (const arrival of ["move", "insert"] as const) {
         }
         await expect.poll(read).toEqual(after);
         await expect
-          .poll(() =>
-            timeline
-              .locator('[data-clip="shot-4"]')
-              .evaluate((clip) => clip.style.getPropertyValue("--s")),
+          .poll(
+            async () =>
+              (await shownFrames(timeline.locator('[data-clip="shot-4"]')))
+                .start,
           )
-          .toBe("270");
+          .toBe(270);
         await expect(
           timeline.locator(
             `[data-clip="${arrival === "move" ? "title" : "incoming"}"]`,
@@ -450,12 +449,11 @@ test("a drag overwrites and splits the covered clip, with one undo step", async 
   );
   await agent([{ type: "trim", clipId: "shot-4", edge: "end", to: 300 }]);
   await expect
-    .poll(() =>
-      timeline
-        .locator('[data-clip="shot-4"]')
-        .evaluate((clip) => clip.style.getPropertyValue("--d")),
+    .poll(
+      async () =>
+        (await shownFrames(timeline.locator('[data-clip="shot-4"]'))).duration,
     )
-    .toBe("30");
+    .toBe(30);
   // Keep the same zoom across the edit rather than fitting the changed timeline length.
   await timeline.getByRole("button", { name: "Zoom in", exact: true }).click();
   const before = await read();
@@ -958,10 +956,12 @@ test("a trim after an overwrite names the short sound partner", async ({
       clip: { src: "tone.wav", kind: "audio", duration: 60 },
     },
   ]);
-  await expect(timeline.locator('[data-clip="partner"]')).toHaveAttribute(
-    "style",
-    /--d: 30/,
-  );
+  await expect
+    .poll(
+      async () =>
+        (await shownFrames(timeline.locator('[data-clip="partner"]'))).duration,
+    )
+    .toBe(30);
   await page.getByRole("button", { name: /^Current time/ }).click();
   await page.getByLabel("Go to time").pressSequentially("1100");
   await page.keyboard.press("Enter");
@@ -1009,10 +1009,12 @@ test("a Media-panel drag begun while an agent's edit lengthens the timeline keep
     element.style.setProperty("--duration-edit", "3000ms"),
   );
   await agent([{ type: "move", clipIds: ["shot-4"], by: 120 }]);
-  await expect(timeline.locator('[data-clip="shot-4"]')).toHaveCSS(
-    "--s",
-    "390",
-  );
+  await expect
+    .poll(
+      async () =>
+        (await shownFrames(timeline.locator('[data-clip="shot-4"]'))).start,
+    )
+    .toBe(390);
   await expect(timeline.locator(".tl-lanes")).toHaveAttribute(
     "data-sliding",
     "",
@@ -1077,10 +1079,12 @@ test("a ruler scrub after an agent's edit lengthens the timeline reads the scale
     );
   const before = await scale();
   await agent([{ type: "move", clipIds: ["shot-4"], by: 120 }]);
-  await expect(timeline.locator('[data-clip="shot-4"]')).toHaveCSS(
-    "--s",
-    "390",
-  );
+  await expect
+    .poll(
+      async () =>
+        (await shownFrames(timeline.locator('[data-clip="shot-4"]'))).start,
+    )
+    .toBe(390);
   const lanes = (await timeline.locator(".tl-lanes").boundingBox())!;
   const ruler = (await timeline.locator(".tl-ruler").boundingBox())!;
   const target = { x: lanes.x + 130 * before, y: ruler.y + ruler.height / 2 };
@@ -1145,10 +1149,12 @@ test("an external file drag holds the timeline while over it and releases on exi
     );
   const before = await scale();
   await agent([{ type: "move", clipIds: ["shot-4"], by: 120 }]);
-  await expect(timeline.locator('[data-clip="shot-4"]')).toHaveCSS(
-    "--s",
-    "390",
-  );
+  await expect
+    .poll(
+      async () =>
+        (await shownFrames(timeline.locator('[data-clip="shot-4"]'))).start,
+    )
+    .toBe(390);
   const dataTransfer = await page.evaluateHandle(() => {
     const data = new DataTransfer();
     data.items.add(new File(["image"], "picture.png", { type: "image/png" }));

@@ -7,6 +7,7 @@ import { promisify } from "node:util";
 import { expect, test } from "./fixtures";
 import type { APIRequestContext, Page } from "@playwright/test";
 import { ProjectSchema } from "../src/shared/project";
+import { boxFrames, shownFrames } from "./timeline-picks";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 
 /** A project whose root holds 3-second shots on V1, four unless asked, and any `extra` clips. */
@@ -110,11 +111,13 @@ test("Q, W, E and Shift+X cut a sequence, each one undo step", async ({
   });
   await seek("0100");
   await page.keyboard.press("q");
-  await expect(timeline.locator('[data-clip="shot-2"]')).toHaveCSS(
-    "--s",
-    "60",
-    { timeout: 300 },
-  );
+  await expect
+    .poll(
+      async () =>
+        (await shownFrames(timeline.locator('[data-clip="shot-2"]'))).start,
+      { timeout: 300 },
+    )
+    .toBe(60);
   await expect(page.getByRole("button", { name: /^Current time/ })).toHaveText(
     "00:00:00:00",
     { timeout: 300 },
@@ -577,21 +580,19 @@ test("a refused edit is taken back and the header shows the engine's reason", as
 });
 
 /** The id of the V1 clip that starts at a frame, as the timeline shows it. */
-const pieceAt = (page: Page, frame: number) =>
-  page
-    .getByRole("region", { name: "Timeline" })
-    .locator("[data-clip]")
-    .evaluateAll(
-      (clips, at) =>
-        clips
-          .find(
-            (clip) =>
-              getComputedStyle(clip).getPropertyValue("--s").trim() ===
-              String(at),
-          )
-          ?.getAttribute("data-clip") ?? "",
-      frame,
-    );
+const pieceAt = async (page: Page, frame: number) =>
+  (
+    await page
+      .getByRole("region", { name: "Timeline" })
+      .locator("[data-clip]")
+      .evaluateAll((clips) =>
+        clips.map((clip) => ({
+          id: clip.getAttribute("data-clip") ?? "",
+          left: (clip as HTMLElement).style.left,
+          width: (clip as HTMLElement).style.width,
+        })),
+      )
+  ).find((box) => boxFrames(box).start === frame)?.id ?? "";
 
 test("a cut the server has not seen keeps its id, so its selection survives an agent's cut", async ({
   page,
@@ -787,14 +788,10 @@ test("a title shortened by ripple keeps its id, so queued X lifts the whole titl
   await page.keyboard.press("Shift+X");
   // Both removed ranges shorten the same title before the server answers.
   await expect(timeline.locator('[data-clip^="title"]')).toHaveCount(1);
-  expect(
-    await timeline
-      .locator('[data-clip="title"]')
-      .evaluate((element) => [
-        getComputedStyle(element).getPropertyValue("--s").trim(),
-        getComputedStyle(element).getPropertyValue("--d").trim(),
-      ]),
-  ).toEqual(["30", "210"]);
+  expect(await shownFrames(timeline.locator('[data-clip="title"]'))).toEqual({
+    start: 30,
+    duration: 210,
+  });
   await timeline.locator('[data-clip="title"]').click();
   await page.keyboard.press("x");
   release();

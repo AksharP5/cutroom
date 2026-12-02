@@ -217,20 +217,20 @@ test("the jog counts only keys that are down: a menu's Play then K just stops", 
   } as unknown as Transport;
   const jog = createJog(() => player);
   jog.press("forward");
-  jog.keyDown("stop");
+  jog.keyDown("stop", 0);
   jog.press("stop");
-  jog.release("stop");
+  jog.release("stop", 1);
   expect(events).toEqual([
     { type: "shuttle", dir: "forward", fast: false },
     stop,
   ]);
   // Keys that are down do count: K held, then L tapped.
-  jog.keyDown("stop");
+  jog.keyDown("stop", 0);
   jog.press("stop");
-  jog.keyDown("forward");
+  jog.keyDown("forward", 0);
   jog.press("forward");
-  jog.release("forward");
-  jog.release("stop");
+  jog.release("forward", 1);
+  jog.release("stop", 1);
   expect(events.slice(2)).toEqual([stop, step(1)]);
 });
 
@@ -497,5 +497,77 @@ test("/ plays from the pre-roll to the post-roll once and returns the playhead; 
     });
   } finally {
     [globals.requestAnimationFrame, globals.cancelAnimationFrame] = saved;
+  }
+});
+
+test("J and L use the keyboard clock for taps and momentary shuttles", () => {
+  const globals = globalThis as Record<string, unknown>;
+  const stubbed = !globals.cancelAnimationFrame;
+  if (stubbed) globals.cancelAnimationFrame = () => {};
+  const player = createTransport();
+  player.setTimeline({
+    duration: 900,
+    fps: { num: 30, den: 1 },
+    range: { in: null, out: null },
+  });
+  const jog = createJog(() => player);
+  const speed = () => velocity(player.use.getState().state);
+  let at = 0;
+  const press = (key: "forward" | "reverse" | "stop") => {
+    jog.keyDown(key, at);
+    jog.press(key);
+  };
+  const release = (key: "forward" | "reverse" | "stop", after: number) => {
+    at += after;
+    jog.release(key, at);
+  };
+  try {
+    press("forward");
+    release("forward", 399);
+    expect(speed()).toBe(1);
+    for (let i = 0; i < 3; i++) {
+      press("forward");
+      release("forward", 1);
+    }
+    expect(speed()).toBe(8);
+
+    press("reverse");
+    expect(speed()).toBe(-1);
+    release("reverse", 400);
+    expect(speed()).toBe(8);
+
+    jog.press("stop");
+    press("forward");
+    expect(speed()).toBe(1);
+    release("forward", 400);
+    expect(speed()).toBe(0);
+
+    press("forward");
+    release("forward", 1);
+    press("forward");
+    expect(speed()).toBe(2);
+    at += 400;
+    press("reverse");
+    expect(speed()).toBe(-1);
+    release("forward", 400);
+    expect(speed()).toBe(-1);
+    release("reverse", 0);
+    expect(speed()).toBe(1);
+
+    press("forward");
+    at += 200;
+    jog.press("stop");
+    release("forward", 201);
+    expect(speed()).toBe(0);
+
+    press("forward");
+    press("stop");
+    expect(speed()).toBe(0.5);
+    release("forward", 500);
+    expect(speed()).toBe(0);
+    release("stop", 0);
+  } finally {
+    jog.reset(at);
+    if (stubbed) delete globals.cancelAnimationFrame;
   }
 });

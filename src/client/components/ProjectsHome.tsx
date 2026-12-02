@@ -16,15 +16,14 @@ import type {
 } from "../../shared/project";
 import { api, json } from "../api";
 import {
-  aspectLabel,
   durationLabel,
   editedLabel,
-  gridStep,
+  listStep,
+  homePath,
   posterUrl,
 } from "../home";
 import { showToast } from "../workspace";
 import { openContextMenu, revealRows } from "./ContextMenu";
-import { Logo } from "./Logo";
 import "./home.css";
 
 /** A capture still rendering must not hold a connection the editor needs once its tile is gone. */
@@ -115,26 +114,28 @@ function DuplicateTile({
       <span className="home-well">
         <span className="home-frame" />
       </span>
-      <span className="home-name">{job.name}</span>
-      <span className="home-meta">
-        <span role="status">
-          {status === "cancelling"
-            ? "Cancelling"
-            : percent > 0 && percent < 100
-              ? `Copying ${percent}%`
-              : "Duplicating"}
+      <span className="home-title">
+        <span className="home-name">{job.name}</span>
+        <span className="home-path">
+          <span role="status">
+            {status === "cancelling"
+              ? "Cancelling"
+              : percent > 0 && percent < 100
+                ? `Copying ${percent}%`
+                : "Duplicating"}
+          </span>
+          {status === "running" && (
+            <button className="text-button" onClick={onCancel}>
+              Cancel
+            </button>
+          )}
         </span>
-        {status === "running" && (
-          <button className="text-button" onClick={onCancel}>
-            Cancel
-          </button>
-        )}
       </span>
     </div>
   );
 }
 
-/** One project: its poster frame, name, length, shape, and when it was last edited. */
+/** One project's row: its poster frame, name and folder, length, clips, and when it was last edited. */
 function ProjectTile({
   project,
   now,
@@ -226,55 +227,58 @@ function ProjectTile({
               : undefined
           }
         >
-          {empty ? (
-            <Logo markOnly />
-          ) : (
-            summary && (
-              <img
-                ref={cancelWhenRemoved}
-                src={posterUrl(project, summary)}
-                alt=""
-                draggable={false}
-                onLoad={() => setPoster("ready")}
-                onError={() => setPoster("missing")}
-              />
-            )
+          {summary && !empty && (
+            <img
+              ref={cancelWhenRemoved}
+              src={posterUrl(project, summary)}
+              alt=""
+              draggable={false}
+              onLoad={() => setPoster("ready")}
+              onError={() => setPoster("missing")}
+            />
           )}
         </span>
-        <span className="home-selection" />
       </span>
-      {renaming ? (
-        <RenameField
-          project={project}
-          onRename={onRename}
-          onDone={() => {
-            refocus.current = true;
-            setRenaming(false);
-          }}
-        />
-      ) : (
-        <span className="home-name" id={name}>
-          {project.name}
-        </span>
-      )}
-      <span className="home-meta" id={meta}>
-        {summary && (
-          <>
-            <span className="mono">{durationLabel(summary.duration)}</span>
-            <span className="mono">
-              {aspectLabel(summary.width, summary.height)}
+      <span className="home-title">
+        <span className="home-name-line">
+          {renaming ? (
+            <RenameField
+              project={project}
+              onRename={onRename}
+              onDone={() => {
+                refocus.current = true;
+                setRenaming(false);
+              }}
+            />
+          ) : (
+            <span className="home-name" id={name}>
+              {project.name}
             </span>
-          </>
-        )}
-        {unreadable && (
+          )}
+          {!!summary?.toReview && (
+            <span className="home-review">{summary.toReview} to review</span>
+          )}
+        </span>
+        {unreadable ? (
           <span className="home-unreadable" title={unreadable}>
             {unreadable}
           </span>
+        ) : (
+          <span className="home-path">{homePath(project.path)}</span>
         )}
+      </span>
+      <span className="home-meta" id={meta}>
+        <span className="home-length mono">
+          {!!summary?.duration && durationLabel(summary.duration)}
+        </span>
+        <span className="home-clips mono">
+          {!!summary?.duration && summary.clips.toLocaleString()}
+        </span>
         <time dateTime={project.updatedAt}>
           {editedLabel(project.updatedAt, now)}
         </time>
       </span>
+      <span className="home-selection" />
     </>
   );
   // A field cannot sit inside a button, so the tile stops being one while its name is typed.
@@ -286,6 +290,7 @@ function ProjectTile({
         }}
         className="home-project"
         data-poster={poster}
+        data-selected={tabbable || undefined}
         data-renaming
       >
         {contents}
@@ -302,6 +307,7 @@ function ProjectTile({
       aria-labelledby={name}
       aria-describedby={meta}
       tabIndex={tabbable ? 0 : -1}
+      data-selected={tabbable || undefined}
       data-poster={poster}
       onFocus={onFocus}
       onClick={onOpen}
@@ -332,7 +338,7 @@ function ProjectTile({
   );
 }
 
-/** Home once a project exists: every project as a frame, most recently edited first. */
+/** Home once a project exists: one row per project, most recently edited first. */
 export function ProjectsHome({
   projects,
   onOpen,
@@ -358,7 +364,7 @@ export function ProjectsHome({
     return () => clearInterval(tick);
   }, []);
 
-  // One tile is in the tab order; arrow keys move between tiles.
+  // One row is in the tab order; arrow keys move between rows.
   const grid = useRef<HTMLUListElement>(null);
   const [active, setActive] = useState<string>();
   const tabbable = projects.some((project) => project.id === active)
@@ -447,9 +453,15 @@ export function ProjectsHome({
           </button>
         </div>
       </header>
+      <div className="home-columns" aria-hidden="true">
+        <span>Name</span>
+        <span>Length</span>
+        <span>Clips</span>
+        <span>Edited</span>
+      </div>
       <ul
         ref={grid}
-        className="home-grid"
+        className="home-list"
         aria-label="Projects"
         onKeyDown={(event) => {
           if (event.metaKey || event.ctrlKey || event.altKey) return;
@@ -460,11 +472,7 @@ export function ProjectsHome({
           ];
           const index = tiles.findIndex((tile) => tile === event.target);
           if (index < 0) return;
-          const top = tiles[0]?.getBoundingClientRect().top;
-          const columns = tiles.filter(
-            (tile) => tile.getBoundingClientRect().top === top,
-          ).length;
-          const next = gridStep(event.key, index, columns, tiles.length);
+          const next = listStep(event.key, index, tiles.length);
           if (next === null) return;
           event.preventDefault();
           tiles[next]?.focus();
