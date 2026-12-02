@@ -1431,7 +1431,7 @@ export const CommandSchema = z.discriminatedUnion("type", [
       name: label.optional(),
       note: z.string().max(20_000).optional(),
       color: MarkerColorSchema.optional().describe(
-        "Ruler palette: blue/cyan = grey, green = green, purple = violet, pink/red = rose, yellow = sand",
+        "Ruler palette: blue/cyan = grey, green = green, purple = violet, pink/red = rose, yellow = teal",
       ),
     })
     .describe(

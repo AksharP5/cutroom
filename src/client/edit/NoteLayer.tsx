@@ -67,7 +67,7 @@ const Stroke = memo(function Stroke({
   return <path d={strokePath(points)} />;
 });
 
-/** Every casing goes under every pencil line, so crossing strokes stay one clean yellow. */
+/** Every casing goes under every pencil line, so crossing strokes stay one clean line. */
 const layers = ["casing", "pencil"] as const;
 
 /**

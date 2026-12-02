@@ -65,7 +65,7 @@
 }
 
 .programme-range {
-  background: var(--human, #f2c94c);
+  background: var(--human);
 }
 
 .programme-agent {

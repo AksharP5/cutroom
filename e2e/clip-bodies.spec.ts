@@ -117,14 +117,16 @@ for (const dpr of [1, 2])
         await expect.poll(async () => (await drawn(id, 3)).alpha).toBe(255);
         expect((await drawn(id, await top(id))).alpha).toBe(0);
       }
-      // Music stays green; the video's own sound is ink, like its picture.
+      // Every wave is ink, so the footage is the only colour on a lane; a music bed sits a step
+      // quieter than the sound recorded with a picture.
       const bed = await drawn("bed", 3);
-      expect(bed.green).toBeGreaterThan(bed.blue);
+      expect([bed.green, bed.blue]).toEqual([bed.red, bed.red]);
       const location = await drawn("location", 3);
       expect([location.green, location.blue]).toEqual([
         location.red,
         location.red,
       ]);
+      expect(bed.red).toBeLessThan(location.red);
       await page.getByRole("combobox", { name: "Track density" }).click();
       await page.getByRole("option", { name: "Compact", exact: true }).click();
       await expect.poll(async () => isRed(await drawn("sound", 3))).toBe(true);

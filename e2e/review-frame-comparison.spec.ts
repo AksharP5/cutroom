@@ -181,7 +181,8 @@ test("completed review notes compare their saved frame with the current cut at t
     .filter({ hasText: "Current timeline" });
   const [plain, mark] = await pixels(original.locator("img"));
   expect(plain).toEqual([0, 255, 0, 255]);
-  expect(mark).toEqual([242, 201, 76, 255]);
+  // The pencil is paper.
+  expect(mark).toEqual([237, 237, 237, 255]);
 
   await dialog.getByRole("button", { name: "Try again" }).click();
   const image = current.getByRole("img", {

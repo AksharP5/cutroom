@@ -139,7 +139,7 @@ async function captureReviewFrame(
   draft: EditorReviewDraft,
   signal: AbortSignal,
 ) {
-  // Marks are the human's yellow pencil on a dark casing, read from the tokens.
+  // Marks are the human's paper pencil on a dark casing, read from the tokens.
   const tokens = getComputedStyle(document.documentElement);
   const pencil = tokens.getPropertyValue("--human").trim();
   let framePath: string | undefined;

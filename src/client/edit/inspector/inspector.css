@@ -553,7 +553,8 @@
   align-items: baseline;
   gap: var(--space-2);
   margin: var(--space-1) 0;
-  color: var(--human);
+  /* A warning is secondary words with its triangle; red stays for errors. */
+  color: var(--text-secondary);
   font-size: var(--type-xs);
 }
 .inspector-warning > svg {
@@ -714,7 +715,7 @@
   --marker: var(--marker-rose);
 }
 .inspector-markers [data-color="yellow"] {
-  --marker: var(--marker-sand);
+  --marker: var(--marker-teal);
 }
 
 /* A keyframeable row's diamond sits at the end of its label, so values stay in one column. */

@@ -335,7 +335,8 @@
   align-items: center;
   gap: 3px;
   height: var(--size-marker-h);
-  color: var(--marker);
+  /* The flag carries the marker's colour; its name is plain secondary text. */
+  color: var(--text-secondary);
   font: var(--weight-medium) var(--type-2xs) / 10px var(--font-sans);
   white-space: nowrap;
 }

@@ -1390,7 +1390,7 @@ option {
   line-height: var(--leading-body);
   overflow-wrap: anywhere;
 }
-/* Your words carry your yellow rule and nothing else: no box. */
+/* Your words carry your rule and nothing else: no box. */
 .message-user {
   padding: 1px 0 1px 12px;
   box-shadow: inset var(--stroke-rail) 0 0 var(--human);

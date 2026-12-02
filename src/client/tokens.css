@@ -1,14 +1,15 @@
 /*
-  Cutroom design tokens. The only place colors, type, sizes and timings live.
+  Cutroom design tokens. The only place colours, type, sizes and timings live.
   Dark only. Components read these names; never hard-code a value elsewhere.
 
-  Final set of the 2026-12-01 redesign. Drop-in for src/client/tokens.css: every name the
-  app reads today is still defined (the block at the end keeps the retired ones alive until
-  their last reader is gone).
+  Direction v2 (2026-12-02): black, white and one blue. No yellow anywhere.
+  Paper is you. Blue is an agent. Red is now. Everything else is grey.
+  Drop-in for src/client/tokens.css: every name the app reads today, and every name the
+  v1 token PR (#562) adds, is still defined. Retired names sit in the block at the end.
 
-  Fonts (OFL 1.1, latin subset, one variable woff2 per family, already vendored):
-    fonts/InstrumentSans-var.woff2  wght 400..700, wdth 75..100  (uses 400, 500, 600, 700)
-    fonts/MartianMono-var.woff2     wght 300..600, wdth 75..112.5 (code, paths and commands only)
+  Fonts (OFL 1.1, one variable woff2 per family):
+    fonts/InstrumentSans-var.woff2 wght 400..700, wdth 75..100   until the type PR replaces it with Inter
+    fonts/MartianMono-var.woff2    wght 300..600, wdth 75..112.5 (numbers until the type PR; then code, paths and commands only)
 
   Contrast is measured (WCAG 2.x) by scripts/contrast.mjs and listed in contrast.md.
   "hover" means the 7% white overlay composited on the surface.
@@ -40,36 +41,39 @@
 :root {
   color-scheme: dark;
 
-  /* Surfaces: zero chroma (R=G=B) so nothing tints the picture. Three planes you can name
-     (well, panel, float) and two control tones (raised, active). */
-  --surface-ground: #050505; /* the well: viewer stage, ruler, lanes, Home */
-  --surface-panel: #121212; /* both bars, media and agent column, inspector, track heads, meters */
-  --surface-raised: #191919; /* fields, composer, the header notice */
-  --surface-float: #1e1e1e; /* menu, popover, tooltip, dialog */
-  --surface-active: #2b2b2b; /* a switch that is on, the active segment (static, not animated) */
-  --surface-hud: rgb(10 10 10 / 0.92); /* everything drawn over a picture: HUD, readouts, captions, a run's name. Never blurred. Over a white frame it is #1e1e1e, so every text tone still passes */
+  /* Surfaces: zero chroma (R=G=B) so nothing tints the picture. The window is the ground.
+     Panels sit on it, 6px apart, each with a 1px ring. Floats sit over everything. */
+  --surface-ground: #050505; /* the window behind the panels, the viewer stage, the ruler and lanes, Home */
+  --surface-panel: #0e0e0e; /* a panel: media, agent, inspector, the timeline bar, track heads, meters. 1.06 on the ground; its ring draws the edge */
+  --surface-raised: #191919; /* wells: fields, the composer, your message, a secondary button, the header notice. 1.10 on a panel, so no outline */
+  --surface-float: #1c1c1c; /* menu, popover, tooltip, dialog */
+  --surface-active: #2a2a2a; /* a switch that is on, the active segment (static, not animated) */
+  --surface-hud: rgb(8 8 8 / 0.92); /* everything drawn over a picture: HUD, readouts, captions, a run's name. Never blurred. Over a white frame it is #1c1c1c, so every text tone still passes */
   --overlay-hover: rgb(255 255 255 / 0.07); /* drawn on a ::before, faded by opacity */
   --overlay-press: rgb(255 255 255 / 0.11);
   --scrim: rgb(0 0 0 / 0.6); /* behind a dialog; no backdrop-filter, the picture may be playing */
   --stage-fade: linear-gradient(to top, rgb(0 0 0 / 0.78), rgb(0 0 0 / 0.32) 55%, rgb(0 0 0 / 0)); /* fullscreen transport only */
-  --edge-catch: rgb(255 255 255 / 0.07); /* 1px top edge inside a floating surface: a black shadow cannot lift it off a near-black page */
-  --shadow-float: 0 0 0 1px var(--line), inset 0 1px 0 var(--edge-catch), 0 12px 32px rgb(0 0 0 / 0.5); /* menu, popover, tooltip */
-  --shadow-modal: 0 0 0 1px var(--line), inset 0 1px 0 var(--edge-catch), 0 28px 72px rgb(0 0 0 / 0.6);
+  --edge-catch: rgb(255 255 255 / 0.06); /* 1px top edge inside a floating surface: a black shadow cannot lift it off a black page */
+  --shadow-float: 0 0 0 1px var(--line), inset 0 1px 0 var(--edge-catch), 0 12px 32px rgb(0 0 0 / 0.6); /* menu, popover, tooltip */
+  --shadow-modal: 0 0 0 1px var(--line), inset 0 1px 0 var(--edge-catch), 0 28px 72px rgb(0 0 0 / 0.7);
+  --panel-ring: rgb(255 255 255 / 0.06); /* the 1px edge of a panel, drawn inside it (#1c1c1c on a panel) */
+  --panel-ring-focus: rgb(255 255 255 / 0.36); /* the panel that has the keys. 3.2 on the ground, so focus is never colour alone */
+  --shadow-panel: inset 0 0 0 1px var(--panel-ring); /* a panel has no drop shadow: it does not float */
   --picture-ring: 0 0 0 1px rgb(255 255 255 / 0.07); /* so a black frame still has an edge */
 
   /* Lines: white at an alpha, so one token reads the same on every surface it sits on. */
   --line-lane: rgb(255 255 255 / 0.035); /* seam between timeline lanes (#0e0e0e on the well) */
-  --line-subtle: rgb(255 255 255 / 0.05); /* hairlines inside and between panels (#1e1e1e on panel) */
-  --line: rgb(255 255 255 / 0.11); /* separators, the picture and sound track divider, the ring on a float (#2c2c2c on panel) */
-  --line-field: rgb(255 255 255 / 0.07); /* a field's edge at rest; the value inside carries the contrast */
-  --line-strong: rgb(255 255 255 / 0.22); /* a hovered field or divider (#464646 on panel) */
+  --line-subtle: rgb(255 255 255 / 0.05); /* hairlines between rows and sections (#1a1a1a on panel) */
+  --line: rgb(255 255 255 / 0.1); /* separators inside a panel, the picture and sound track divider, the ring on a float (#262626 on panel) */
+  --line-field: rgb(255 255 255 / 0); /* a well has no outline at rest: its fill is the edge. Kept so readers of the name keep working */
+  --line-strong: rgb(255 255 255 / 0.2); /* a hovered well or divider (#3c3c3c on panel) */
 
   /* Text. Ratios: well / panel / raised / float */
-  --text-primary: #ededed; /* 17.4 / 16.0 / 15.0 / 14.2 */
-  --text-secondary: #a8a8a8; /* 8.6 / 7.9 / 7.4 / 7.0 */
-  --text-tertiary: #8a8a8a; /* 5.9 / 5.4 / 5.1 / 4.8; becomes --text-secondary on a hovered, pressed or active backing */
-  --text-quiet: #6a6a6a; /* 3.8 / 3.5 / 3.3 / 3.1; leading zero groups of a timecode only, never a whole value */
-  --glyph: #707070; /* 4.1 / 3.8 / 3.6 / 3.4; idle icons, major ticks, unchecked boxes, idle keyframe diamonds */
+  --text-primary: #ededed; /* 17.4 ground / 16.5 panel / 15.0 raised / 14.6 float */
+  --text-secondary: #a8a8a8; /* 8.6 / 8.1 / 7.4 / 7.2 */
+  --text-tertiary: #8a8a8a; /* 5.9 / 5.6 / 5.1 / 5.0; becomes --text-secondary on a hovered, pressed or active backing */
+  --text-quiet: #6a6a6a; /* 3.8 / 3.6 / 3.3; leading zero groups of a timecode only, never a whole value */
+  --glyph: #707070; /* 4.1 / 3.9 / 3.6 / 3.5; idle icons, major ticks, unchecked boxes, idle keyframe diamonds */
   --glyph-faint: #454545; /* decoration only: minor ticks, drag grips */
   /* Curve lines, one per channel; marks only, never text. */
   --curve-master: #ededed;
@@ -80,11 +84,13 @@
   --grade-hues: #ad5555, #adad55, #55ad55, #55adad, #5555ad, #ad55ad, #ad5555;
   --grade-wheel-hues: conic-gradient(from 90deg, var(--grade-hues));
 
-  /* Signals. One meaning each: paper is what you hold, yellow is what you marked,
-     blue is what an agent did and you have not accepted, red is the playhead. */
-  --human: #f2c94c; /* 12.8 well, 11.8 panel, 10.5 float */
-  --on-human: #141003; /* text on --human, 12.0 */
-  --agent: #42baff; /* 9.4 well, 8.7 panel, 8.1 raised, 7.7 float. CIEDE2000 26.9 or more from paper and from every lane and marker hue */
+  /* Signals. Three, one meaning each. Paper is you: what you hold, what you marked, what you
+     wrote, the one button that commits. Blue is an agent: what it did and you have not accepted.
+     Red is now: the playhead. Nothing is yellow. --human stays as a name so its readers turn
+     to paper without an edit; new code reads --selection. */
+  --human: #ededed; /* paper. In and Out, your pencil on the picture, your rule. 17.4 ground, 16.5 panel */
+  --on-human: #111111; /* text on --human, 16.1 */
+  --agent: #42baff; /* 9.4 ground, 9.0 panel, 8.1 raised, 7.9 float. The only hue in the chrome besides the playhead and danger */
   --on-agent: #04131f; /* text on --agent, 8.7 */
   --agent-band: rgb(66 186 255 / 0.16); /* --agent, under agent work in the ruler */
   --agent-band-shown: rgb(66 186 255 / 0.4); /* the band as Show lands on it */
@@ -102,12 +108,13 @@
   --on-selection-quiet: #7a7a7a; /* quiet zeros on paper, 3.7 */
   --selection-hover: #a8a8a8; /* the clip a press on the picture would take */
   --overlay-hover-paper: rgb(0 0 0 / 0.16); /* hover on a paper control, drawn on its ::before */
-  /* In and Out are the human's marks, in the pencil yellow; selection stays paper. */
-  --range-band: rgb(242 201 76 / 0.1); /* in/out band in the ruler and over a source wave */
+  /* In and Out are yours, so they are paper: brackets in the ruler, a white wash through the lanes.
+     Selection is a box round a clip; a range is a band from the ruler down. Shape tells them apart. */
+  --range-band: rgb(237 237 237 / 0.09); /* in/out band in the ruler and over a source wave */
   --source-unmarked: rgb(0 0 0 / 0.55); /* a source strip outside its In and Out */
-  --range-line: rgb(242 201 76 / 0.45); /* 1px in/out lines through tracks */
-  --range-wash: rgb(242 201 76 / 0.1); /* lanes X lifts from, static; never above 0.1 */
-  --range-wash-follow: rgb(242 201 76 / 0.04); /* lanes only Shift+X closes, through sync lock */
+  --range-line: rgb(237 237 237 / 0.4); /* 1px in/out lines through tracks */
+  --range-wash: rgb(237 237 237 / 0.06); /* lanes X lifts from, static; never above 0.06 so a filmstrip keeps its colour */
+  --range-wash-follow: rgb(237 237 237 / 0.025); /* lanes only Shift+X closes, through sync lock */
   --transition-fill: rgb(237 237 237 / 0.1); /* a transition over its cut */
   --transition-fill-selected: rgb(237 237 237 / 0.24);
   --transition-line: rgb(237 237 237 / 0.75); /* its diagonal and ends, 3:1+ on any clip body */
@@ -118,7 +125,7 @@
   --focus-ring-width: 2px;
   --focus-ring-offset: 1px;
   --text-selection-bg: rgb(237 237 237 / 0.24); /* text stays --text-primary, 9.6:1 on panel */
-  --caret: var(--human); /* the human's pencil, in every text field */
+  --caret: var(--selection); /* paper, in every text field */
   --scrollbar-size: 8px;
   --scrollbar-track: transparent;
   --scrollbar-thumb: #636363; /* 3.2:1 on panel */
@@ -129,12 +136,14 @@
   --clip-disabled-filter: saturate(0); /* static, never animated */
   --clip-disabled-opacity: 0.4; /* with the filter, a clip that is off reads at a glance */
 
-  /* Markers: flags and names in the marker's colour (7.1:1+ on panel). No yellow, blue or red. */
+  /* Markers: flags and names in the marker's colour (7.7:1+ on the ground). No yellow, blue or red.
+     The stored key "yellow" now reads Teal. */
   --marker-grey: #a8a8a8; /* default */
   --marker-green: #84bd86;
   --marker-violet: #a994dc;
   --marker-rose: #d68aa2;
-  --marker-sand: #c4a77c;
+  --marker-teal: #6dbdb5;
+  --marker-sand: #6dbdb5; /* teal. The name is retired with the block at the end; read --marker-teal */
 
   /* Pencil marks on the picture. Casing keeps them legible on any footage. */
   --pencil-casing: rgb(0 0 0 / 0.7);
@@ -143,23 +152,24 @@
   --guide-quiet: rgb(255 255 255 / 0.28);
   --guide-casing: rgb(0 0 0 / 0.35);
 
-  /* Clips: a 2px rail, a flat body, and the picture or the wave. Picture and the sound recorded
-     with it are ink, so the footage is the only colour in them. Additions carry a hue.
+  /* Clips: a 2px rail, a flat body, and the picture or the wave. Every body and every wave is
+     ink, so the footage is the only colour on a lane. A role keeps its hue on the 2px rail and
+     nowhere else, and its shape says the rest: speech stands on the floor, music is centred.
      Nothing on a lane is blue: blue on the timeline is an agent. */
-  --clip-video: #8c8c8c; /* rail of picture, stills and of the sound recorded with them. 6.1 on the well */
-  --clip-video-body: #151515;
-  --wave-video: #727272; /* dialogue: the sound recorded with a picture. 3.8 on its body */
+  --clip-video: #707070; /* rail of picture, stills and of the sound recorded with them. 4.1 on the ground */
+  --clip-video-body: #131313;
+  --wave-video: #767676; /* dialogue: the sound recorded with a picture. 4.0 on its body */
   --clip-image: var(--clip-video); /* a still is picture */
   --clip-image-body: var(--clip-video-body);
-  --clip-audio: #4fa58d; /* music and effects. 6.9 on the well */
-  --clip-audio-body: #0f1614;
-  --wave-audio: #3f8573; /* 4.2 on its body */
-  --clip-vo: #cf7f9f; /* voiceover. 7.0 on the well */
-  --clip-vo-body: #171113;
-  --wave-vo: #a4647e; /* 4.2 on its body */
-  --clip-comp: #a08ce6; /* titles, lower thirds, compositions. 7.2 on the well */
-  --clip-comp-body: #15131c;
-  --clip-comp-text: #cfc6f0; /* a title shows its own words. 11.4 on its body */
+  --clip-audio: #707070; /* rail of music and effects. Grey: the lane, its name and the wave's shape already say what it is */
+  --clip-audio-body: #111111;
+  --wave-audio: #626262; /* a bed sits a step under speech. 3.1 on its body */
+  --clip-vo: #707070; /* rail of voiceover. Grey, as above */
+  --clip-vo-body: #131313;
+  --wave-vo: #767676; /* speech. 4.0 on its body */
+  --clip-comp: #707070; /* rail of titles, lower thirds, compositions. Grey: a title shows its own words */
+  --clip-comp-body: #171717;
+  --clip-comp-text: #d0d0d0; /* a title shows its own words. 11.6 on its body */
   --clip-offline-body: #1a1414; /* a clip whose file is gone, with a --danger rail and name (7.2) */
   --clip-name-backing: var(--surface-hud); /* behind a run's name over a filmstrip or a wave */
   --clip-filmstrip-seam: rgb(0 0 0 / 0.55);
@@ -171,7 +181,7 @@
   --programme-window: rgb(255 255 255 / 0.07); /* the stretch the timeline is showing, with --text-tertiary ends */
 
   /* Meters: monochrome until clip */
-  --meter-off: #262626;
+  --meter-off: #222222;
   --meter-on: var(--text-secondary);
   --meter-peak: var(--text-primary);
   --meter-clip: var(--playhead);
@@ -181,28 +191,35 @@
   --code-name: #93b4e0; /* 8.8; tags, types, selectors */
   --code-attribute: #dca0b4; /* 8.7; attributes, CSS properties */
   --code-string: #a3cc9f; /* 10.4 */
-  --code-number: #d6b98a; /* 10.0; numbers, units, colours, booleans */
+  --code-number: #7fc8c2; /* 10.3; numbers, units, colours, booleans. Teal: nothing is yellow */
 
-  /* Type. One family for the interface. Numbers are its tabular figures, not a mono:
-     reset.css sets font-variant-numeric: tabular-nums on :root. */
-  --font-sans: "Instrument Sans", system-ui, sans-serif;
-  --font-num: var(--font-sans); /* timecode and every value */
+  /* Type. The font lines here are main's until the type PR: it brings Inter for the interface,
+     with numbers as its tabular figures through --font-num, and the sizes that follow from it. */
+  --font-sans: "Instrument Sans", system-ui, sans-serif; /* Inter arrives with the type PR */
+  --font-num: var(--font-sans); /* the type PR points this at "Inter Tabular" */
   --font-code: "Martian Mono", ui-monospace, monospace; /* code, file paths and commands only */
   --stretch-code: 87.5%;
-  --stretch-condensed: 92%; /* clip, track and media names only */
+  --stretch-condensed: 87%; /* clip, track and media names; 100% with Inter in the type PR */
   --stretch-display: 75%;
   --weight-regular: 400;
   --weight-medium: 500;
   --weight-semibold: 600;
-  --weight-bold: 700; /* the wordmark only */
+  --weight-bold: 700; /* unused by the interface; the wordmark is paths */
 
   --type-2xs: 10px; /* ruler labels, marker names, clip names, track ids, meter scale. Weight 500 */
   --type-xs: 11px; /* meta, durations, labels, key names */
   --type-sm: 12px; /* body, rows, controls, section heads, every field including timecode */
   --type-md: 13px; /* chat, dialog body, project names, the HUD */
   --type-lg: 15px; /* dialog titles, "Projects" on Home. Weight 600 */
+  --type-display: 20px; /* Home's heading only. Weight 600 */
   --type-clock: 18px; /* the current time, the one large value. Weight 600 */
-  --tracking-clock: -0.01em; /* tracking is 0 everywhere else; no uppercase labels */
+  --tracking-2xs: 0.01em; /* Inter opens up below 12px */
+  --tracking-xs: 0.005em;
+  --tracking-sm: 0em;
+  --tracking-md: -0.006em;
+  --tracking-lg: -0.014em;
+  --tracking-display: -0.022em; /* 20px and over: Home's heading, the first-run wordmark line */
+  --tracking-clock: -0.02em; /* tracking is 0 everywhere else; no uppercase labels */
   --leading-tight: 14px;
   --leading-body: 16px;
   --leading-chat: 19px;
@@ -218,12 +235,16 @@
   --space-6: 24px;
   --space-8: 32px;
 
+  /* The shell: panels on the ground */
+  --gap-panel: 6px; /* between panels, and from the window edge */
+  --pad-panel: 12px; /* a panel's own side padding */
+
   /* Fixed sizes */
   --size-bar: 44px; /* the header, and the bar between the viewer and the timeline */
   --size-icon-button: 26px;
   --size-icon-button-sm: 22px; /* picture tools in the header, panel close */
   --size-transport-button: 28px;
-  --size-tab-row: 36px;
+  --size-tab-row: 38px;
   --size-field: 22px;
   --size-section-head: 30px;
   --size-inspector-head: 44px;
@@ -250,7 +271,7 @@
   --ruler-pin-top: 2px;
   --ruler-label-top: 9px;
   --ruler-flag-top: 21px;
-  --size-track-head: 152px;
+  --size-track-head: 152px; /* 160px with Inter in the type PR */
   --size-track-video: 56px;
   --size-track-audio: 44px;
   --size-track-compact: 32px;
@@ -309,12 +330,14 @@
   --timeline-height-min: 120px; /* the ruler and a few compact tracks */
   --viewer-room-min: 200px; /* the bar and a picture, above a dragged timeline */
 
-  /* Radii: 2, 6, 10, 14. About a quarter of the height. The picture is square: it is the frame that exports. */
+  /* Radii: 2, 6, 10, 14. About a quarter of the height. The picture is square: it is the frame that exports.
+     A panel is 10; what sits inside it at the 6px gap is concentric at 4 to 6. */
   --radius-clip: 2px; /* clips, thumbnails, the hover box */
   --radius-inner: 4px; /* a thing inside a control, so the corners stay concentric */
   --radius-control: 6px; /* controls, fields, track buttons, the header notice */
   --radius-chip: 8px; /* the HUD, readouts, the preview frame */
-  --radius-float: 10px; /* menus, popovers, the composer */
+  --radius-panel: 10px; /* media, agent, viewer, inspector, timeline */
+  --radius-float: 10px; /* menus, popovers, the composer, your message */
   --radius-modal: 14px;
 
   /* Line weights: 1, 2, 3 */
@@ -395,15 +418,15 @@
      The final PR of the redesign deletes this block. */
   --surface-lane: var(--surface-ground);
   --surface-lane-video: var(--surface-ground);
-  --font-mono: "Martian Mono", ui-monospace, monospace; /* every number until they move to --font-num */
+  --font-mono: "Martian Mono", ui-monospace, monospace; /* every number until the type PR moves them to --font-num */
   --stretch-mono: 87.5%;
   --type-micro: 9px; /* meter scale, transition lengths (mono) */
   --type-field-tight: 9.5px; /* timecode in a paired inspector field, so two fit at 300px */
   --clip-video-head: #1c1c1c; /* name strips on every clip go when a run carries one name */
   --clip-image-head: #1c1c1c;
-  --clip-audio-head: #15241f;
-  --clip-vo-head: #2a1c22;
-  --clip-comp-head: #231f33;
+  --clip-audio-head: #1a1a1a;
+  --clip-vo-head: #1c1c1c;
+  --clip-comp-head: #202020;
   --clip-head-text: var(--text-primary);
   --clip-head-meta: #d0d0d0;
   --size-header: 40px;
@@ -451,8 +474,9 @@
 
 @media (prefers-contrast: more) {
   :root {
-    --surface-hud: rgb(10 10 10 / 0.97);
-    --line-field: var(--line-strong);
+    --surface-hud: rgb(8 8 8 / 0.97);
+    --line-field: var(--line-strong); /* wells get their outline back */
+    --panel-ring: rgb(255 255 255 / 0.14);
     --line-subtle: var(--line);
   }
 }

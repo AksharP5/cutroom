@@ -146,7 +146,7 @@ export function DraftField({
 const parseHex = (text: string) => {
   const hex = text.trim().replace(/^#?/, "#").toLowerCase();
   if (!/^#[0-9a-f]{6}$/.test(hex))
-    throw new Error("Enter a colour as six hex digits, such as #ffcc00.");
+    throw new Error("Enter a colour as six hex digits, such as #7fc8c2.");
   return hex;
 };
 
