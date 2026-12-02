@@ -3,7 +3,6 @@ import { join } from "node:path";
 import { decodedUrlPath } from "@hyperframes/parsers/asset-paths";
 import { z } from "zod";
 import {
-  directAudioStage,
   registerRenderIsolation,
   spliceSourceParts,
 } from "./renderIsolation.ts";
@@ -16,7 +15,7 @@ import {
   ExportRangeSchema,
   GifLoopSchema,
 } from "../../shared/export.ts";
-import type { RenderJob } from "@hyperframes/producer";
+import type { RenderProgress } from "@hyperframes/engine/render-host";
 import { FpsSchema } from "../../shared/timeline/schema.ts";
 import { sampleGridAudio } from "./audioClock.ts";
 import { ExportStageError } from "./renderFailure.ts";
@@ -64,7 +63,7 @@ process.once("SIGTERM", () => abort.abort());
 process.once("SIGINT", () => abort.abort());
 const send = (event: unknown) =>
   process.stdout.write(`CUTROOM_RENDER:${JSON.stringify(event)}\n`);
-const progress = (job: RenderJob) => {
+const progress = (job: RenderProgress) => {
   send({
     type: "progress",
     progress: job.progress,
@@ -133,7 +132,7 @@ try {
   // browser draws only its runs and the span joins them with the frames drawn from the sources.
   const range =
     input.range ?? (capture?.length ? input.direct?.plan.frames : undefined);
-  const verifyIsolation = registerRenderIsolation(
+  registerRenderIsolation(
     input.sources,
     {
       range: range ? { fps: input.options.fps, frames: range } : undefined,
@@ -152,12 +151,13 @@ try {
     parseRenderRequest,
     renderConfigFromRequest,
     renderSpan,
+    runAudioStage,
+    collectRenderMedia,
     resolveConfig,
   } = await import("@hyperframes/producer");
   // It imports the engine, so it loads only once the isolation hooks are registered.
   const { encodeSourceParts, exportDirect, prepareDirectExport } =
     await import("./directExport.ts");
-  verifyIsolation();
   const direct =
     input.direct &&
     (await prepareDirectExport(
@@ -275,12 +275,11 @@ try {
       signal: abort.signal,
     };
   if (encoding && !capture?.length) {
-    const { collectRenderMedia } = await import("@hyperframes/producer");
     ({ audioLoweredDb, encoder } = await exportDirect({
       ...encoding,
       projectDir: request.projectDir,
       outputPath: request.outputPath,
-      audioStage: directAudioStage(),
+      audioStage: runAudioStage,
       collectAudio: (html) =>
         sampleGridAudio(collectRenderMedia(html).audios, html),
       progress: (event) => send({ type: "progress", ...event }),
@@ -305,7 +304,7 @@ try {
       request.projectDir,
       {
         // Placeholders the public type requires. The planner takes the size from
-        // the composition, and the version-checked local adapter supplies the
+        // the composition, and the render host supplies the
         // exact request fps, which the public type can only express as an integer.
         fps: 30,
         width: 1920,

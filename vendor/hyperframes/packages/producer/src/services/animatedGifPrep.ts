@@ -1,6 +1,15 @@
+// Modified by Cutroom. See THIRD_PARTY_NOTICES.md.
 // fallow-ignore-file complexity
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  utimesSync,
+} from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { parseHTML } from "linkedom";
 import { parseAnimatedGifMetadata, type AnimatedGifMetadata } from "@hyperframes/core";
@@ -303,6 +312,13 @@ async function ensurePreparedWebm(input: {
     }
   }
 
+  // Cutroom prunes old transcodes; keep recently reused files alive.
+  const now = new Date();
+  try {
+    utimesSync(input.cachePath, now, now);
+  } catch {
+    // Another render may already have replaced this cache entry.
+  }
   if (resolve(input.outputPath) !== resolve(input.cachePath) && !isUsableFile(input.outputPath)) {
     copyFileSync(input.cachePath, input.outputPath);
   }

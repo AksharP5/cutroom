@@ -1,3 +1,4 @@
+// Modified by Cutroom. See THIRD_PARTY_NOTICES.md.
 /**
  * Shared types and pure helpers used by the staged render pipeline.
  *
@@ -10,6 +11,7 @@
  * backwards compatibility with existing test files and external callers.
  */
 
+import { renderHost } from "@hyperframes/engine/render-host";
 import {
   copyFileSync,
   cpSync,
@@ -260,6 +262,7 @@ export function updateJobStatus(
   job.stageProgress = stageProgress;
   const boundedProgress = Math.max(0, Math.min(100, Math.round(progress)));
   job.progress = Math.max(job.progress, boundedProgress);
+  renderHost().span?.reportProgress(job);
   if (status === "failed" || status === "complete" || status === "cancelled") {
     job.completedAt = new Date();
     job.outcome =

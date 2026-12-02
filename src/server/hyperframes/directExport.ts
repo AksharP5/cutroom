@@ -15,6 +15,7 @@ import type {
   EngineConfig,
   VideoMetadata,
 } from "@hyperframes/engine";
+import type { runAudioStage } from "@hyperframes/producer";
 import { alignRangeAudio, mixRangeAudio } from "./rangeAudio.ts";
 import { ExportStageError } from "./renderFailure.ts";
 import { projectPath } from "../projects/path.ts";
@@ -41,27 +42,6 @@ import {
   picturesAt,
   RETRY_KEYFRAMES,
 } from "./pictureSelection.ts";
-
-/** The planner's audio stage, which Cutroom's render isolation hands over when the producer loads. */
-export type AudioStage = (input: {
-  projectDir: string;
-  workDir: string;
-  totalFrames: number;
-  fps: Fps;
-  audios: AudioElement[];
-  masterFxChain?: string;
-  ffmpegProcessTimeout: number;
-  audioGain: number;
-  abortSignal: AbortSignal;
-  assertNotAborted: () => void;
-  keepDeliverySource: true;
-}) => Promise<{
-  audioOutputPath: string;
-  hasAudio: boolean;
-  audioError?: string;
-  audioLoweredDb?: number;
-  deliverySourcePath?: string;
-}>;
 
 type Progress = (event: {
   progress: number;
@@ -857,7 +837,7 @@ export async function exportDirect(
     html: string;
     projectDir: string;
     outputPath: string;
-    audioStage: AudioStage;
+    audioStage: typeof runAudioStage;
     collectAudio: (html: string) => AudioElement[];
     progress: Progress;
   },

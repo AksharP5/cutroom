@@ -1,3 +1,4 @@
+// Modified by Cutroom. See THIRD_PARTY_NOTICES.md.
 /**
  * Activity B of the distributed render pipeline.
  *
@@ -33,6 +34,7 @@
  * In-process renders (`executeRenderJob`) leave them off.
  */
 
+import { renderHost } from "@hyperframes/engine/render-host";
 import { chunkGopFrames } from "../render/deliveryEncoder.js";
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
@@ -63,6 +65,7 @@ import {
 import { defaultLogger } from "../../logger.js";
 import {
   applyRenderWarningPolicy,
+  collectVideoReadinessSkipIds,
   collectVideoMetadataHints,
   frameStallRule,
 } from "../renderOrchestrator.js";
@@ -704,7 +707,13 @@ export async function renderChunk(
     // Beside workDir, not in it: a screenshot retry wipes workDir.
     const videoFramesDir = `${workDir}.video-frames`;
 
-    const chunkFrameNumbers = Array.from({ length: framesInChunk }, (_, i) => range.startFrame + i);
+    const host = renderHost();
+    const span = host.span;
+    const capturesList = span?.capturesList() ?? false;
+    const chunkFrameNumbers = Array.from(
+      { length: framesInChunk },
+      (_, i) => host.capturedFrame?.(range.startFrame + i) ?? range.startFrame + i,
+    );
     const chunkFps = { num: plan.dimensions.fpsNum, den: plan.dimensions.fpsDen };
     const deferredVideos = planVideos?.extracted.filter((video) => video.deferredRange) ?? [];
     const shownFrames = planVideos
@@ -727,6 +736,7 @@ export async function renderChunk(
       projectDir: compiledDir,
       compiledDir,
       port: 0,
+      framesOnly: Boolean(span),
       preHeadScripts: [VIRTUAL_TIME_SHIM],
       // These dimensions are frozen by the controller from the render job, so
       // chunk runtime seek quantization stays on the same fps grid as capture.
@@ -738,14 +748,26 @@ export async function renderChunk(
       encoder,
       videoCount: planVideos?.videos.length ?? 0,
       html: readFileSync(join(compiledDir, "index.html"), "utf-8"),
-      // The plan ships a deferred source only to chunks that show it; don't wait on the rest.
-      skipReadinessVideoIds: deferredVideos
-        .filter(
-          (video) => !shownFrames.get(video.videoId)?.size || remoteVideoIds.has(video.videoId),
-        )
-        .map((video) => video.videoId),
+      // A scoped render sizes video from the extractor. Otherwise the plan
+      // ships a deferred source only to chunks that show it.
+      skipReadinessVideoIds: span?.useSourceDimensions
+        ? collectVideoReadinessSkipIds(
+            new Set(
+              planVideos?.videos
+                .filter((video) => !shownFrames.get(video.id)?.size)
+                .map((video) => video.id),
+            ),
+            planVideos?.extracted ?? [],
+          )
+        : deferredVideos
+            .filter(
+              (video) => !shownFrames.get(video.videoId)?.size || remoteVideoIds.has(video.videoId),
+            )
+            .map((video) => video.videoId),
       videoMetadataHints: collectVideoMetadataHints(
-        deferredVideos.filter((video) => remoteVideoIds.has(video.videoId)),
+        span?.useSourceDimensions
+          ? (planVideos?.extracted.filter((video) => shownFrames.get(video.videoId)?.size) ?? [])
+          : deferredVideos.filter((video) => remoteVideoIds.has(video.videoId)),
       ),
     });
 
@@ -798,15 +820,22 @@ export async function renderChunk(
       boxesReady.catch(() => {});
       const measureBoxes = async (page: CaptureSession["page"]) => {
         // Measured before extraction so each video is extracted at the size it is drawn.
-        shownBoxes = await measureVideoShownBoxes(
-          page,
-          [...shownFrames.keys()],
-          chunkFrameNumbers.map((frame) => (frame * chunkFps.den) / chunkFps.num),
-        );
+        if (!span?.useSourceDimensions) {
+          shownBoxes = await measureVideoShownBoxes(
+            page,
+            [...shownFrames.keys()],
+            chunkFrameNumbers.map((frame) => (frame * chunkFps.den) / chunkFps.num),
+          );
+        }
         boxesMeasured();
       };
       if (chunkWorkerCount === 1) {
         // The GL check reads the canvas, since chrome-headless-shell serves chrome://gpu empty.
+        if (span) {
+          job.currentStage = "Starting Chromium";
+          job.stageProgress = { code: "start_browsers", done: 0, total: 1 };
+          span.reportProgress(job);
+        }
         const bootStarted = Date.now();
         session = await createVerifiedDistributedCaptureSession(
           fileServer.url,
@@ -1040,9 +1069,10 @@ export async function renderChunk(
           const captureSession = session;
           session = null;
           verifyStarted = Date.now();
-          overlap.current = canEncodeWhileCapturing(encodeInput, chunkWorkerCount, cpus().length)
-            ? encodeWhileCapturing(encodeInput, framesInChunk)
-            : null;
+          overlap.current =
+            !capturesList && canEncodeWhileCapturing(encodeInput, chunkWorkerCount, cpus().length)
+              ? encodeWhileCapturing(encodeInput, framesInChunk)
+              : null;
           await observeRenderStage(
             new RenderObservabilityRecorder({ pipelineStartMs: start, log }),
             "capture_chunk",
@@ -1123,7 +1153,15 @@ export async function renderChunk(
       const encodeStarted = Date.now();
       const overlapped = overlap.current;
       overlap.current = null;
-      await (overlapped ? overlapped.finish() : runEncodeStage(encodeInput));
+      if (overlapped) {
+        await overlapped.finish();
+      } else if (span && capturesList) {
+        await span.encodeCaptured(encodeInput, runEncodeStage, (frames) =>
+          chunkGopFrames(frames, encoder.keyframeIntervalFrames),
+        );
+      } else {
+        await runEncodeStage(encodeInput);
+      }
       if (encoder.chunksCarryAudio) {
         const audioScratchPath = `${outputChunkPath}.audio.m4a`;
         // A sub-range muxes the packets it owns as if it were a chunk of its own.
@@ -1167,7 +1205,7 @@ export async function renderChunk(
     if (!captureMode) {
       throw new Error("[renderChunk] capture stage completed without reporting a capture mode");
     }
-    const sha256 = hashChunkOutput(outputChunkPath, outputKind);
+    const sha256 = capturesList ? "" : hashChunkOutput(outputChunkPath, outputKind);
     const durationMs = Date.now() - start;
     const perfPath = `${outputChunkPath}.perf.json`;
     const perfPayload = {
