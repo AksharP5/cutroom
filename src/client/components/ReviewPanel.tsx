@@ -26,10 +26,8 @@ import {
   toReviewStatuses,
 } from "../review";
 import { loadTimeline, useTimeline } from "../edit/timeline";
-import {
-  acceptChangeRow,
-  useProjectReviewChanges,
-} from "../edit/reviewChanges";
+import { acceptChangeRow } from "../edit/reviewChanges";
+import type { ReviewChanges } from "../../shared/timeline/reviewChanges";
 import { ChangeRow } from "../edit/inspector/ChangeList";
 import { Modal } from "./Modal";
 import { TimecodeText } from "./TimecodeText";
@@ -279,6 +277,7 @@ function noteTimecode(item: ReviewItem, rate: number | Error | undefined) {
 export function ReviewPanel({
   projectId,
   visible,
+  reviewChanges,
   items,
   reviewError,
   onSeek,
@@ -290,6 +289,8 @@ export function ReviewPanel({
 }: {
   projectId: string;
   visible: boolean;
+  /** The open timeline's agent passes, read once for the panel and its tab. */
+  reviewChanges: ReviewChanges | undefined;
   items: ReviewItem[];
   reviewError?: string;
   onSeek: (item: ReviewItem) => void;
@@ -300,10 +301,10 @@ export function ReviewPanel({
   onSend: () => void;
 }) {
   const view = useTimeline((state) => state.view);
-  const { hasChanges, changes } = useProjectReviewChanges(
-    projectId,
-    visible,
-  ) ?? { hasChanges: false, changes: [] };
+  const { hasChanges, changes } = reviewChanges ?? {
+    hasChanges: false,
+    changes: [],
+  };
   const [accepting, setAccepting] = useState<string | null>(null);
   // Leaving the project cancels a reload an Accept started, like the inspector's own rows.
   const closing = useRef(new AbortController());
@@ -594,8 +595,8 @@ export function ReviewPanel({
           statuses.some((status) => status === item.review.status),
         );
         const review = title === "To review";
-        // The agent's passes lead "To review", above the notes it answered.
-        const passes = review ? changes : [];
+        // The agent's passes lead "To review", newest first as in the inspector, above the notes it answered.
+        const passes = review ? changes.toReversed() : [];
         const count = members.length + passes.length;
         if (!count && !(review && hasChanges)) return null;
         return (
@@ -612,7 +613,7 @@ export function ReviewPanel({
               {review && hasChanges && (
                 <button
                   className="text-button"
-                  title="Accept pending agent edits across this project"
+                  title="Accepts every waiting agent change in this project, in every timeline, not only the rows listed here"
                   onClick={() => void run(onAcceptChanges)}
                 >
                   Accept all agent changes

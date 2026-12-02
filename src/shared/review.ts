@@ -165,6 +165,17 @@ export const unfinishedStatuses = [
   "done",
 ] as const satisfies readonly ReviewStatus[];
 
+/**
+ * While its note is in one of these, a pass the agent made for the note waits as that note. Once
+ * the note is withdrawn, rejected or accepted, a pass still pending is listed on its own.
+ */
+export const passHoldingStatuses = [
+  "queued",
+  "working",
+  "blocked",
+  "done",
+] as const satisfies readonly ReviewStatus[];
+
 type Role = z.infer<typeof by>;
 type Rule = { readonly [R in Role]?: readonly ReviewStatus[] };
 const claimable = ["open", "queued", "blocked"] as const;

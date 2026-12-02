@@ -510,3 +510,62 @@ test("Review counts the agent's passes in blue, then your unsent notes in yellow
   await expect(count).toHaveText("1");
   await expect(count).toHaveAttribute("data-tone", "human");
 });
+
+test("a pass made for a note counts as the note while it is in play, and on its own once the note is withdrawn", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Note passes" },
+      })
+    ).json(),
+  );
+  const base = `/api/cutroom/projects/${project.id}`;
+  const agent = (id: string, data: object) =>
+    request.post(`${base}/review/${id}/agent`, { data });
+  // The agent claims a note and edits for it, so the pass carries the note.
+  const passFor = async (body: string, opacity: number) => {
+    const note = ReviewItemSchema.parse(
+      await (
+        await request.post(`${base}/review`, { data: { body, time: 0 } })
+      ).json(),
+    );
+    expect((await agent(note.id, { type: "claim" })).ok()).toBe(true);
+    const { revision, timeline } = TimelineViewSchema.parse(
+      await (await request.get(`${base}/timeline`)).json(),
+    );
+    const edited = await request.post(`${base}/commands`, {
+      headers: { "x-cutroom-agent": "external" },
+      data: {
+        expectedRevision: revision,
+        commands: [{ type: "setClip", clipId: timeline.clips[0]!.id, opacity }],
+      },
+    });
+    expect(edited.ok(), await edited.text()).toBe(true);
+    return note.id;
+  };
+  const count = page
+    .getByRole("button", { name: "Review", exact: true })
+    .locator(".note-count");
+  const changes = page.getByRole("list", { name: "Agent changes" });
+
+  // A finished note and its pass are one thing to review, not two.
+  const done = await passFor("Fade the first card", 0.5);
+  await agent(done, { type: "complete", note: "Faded it to 50%." });
+  await page.goto(`/#project/${project.id}`);
+  await expect(count).toHaveText("1");
+  await expect(count).toHaveAttribute("data-tone", "agent");
+  await page.getByRole("button", { name: "Review", exact: true }).click();
+  await expect(changes).toHaveCount(0);
+
+  // A withdrawn note leaves its pass waiting on its own: still counted, now as a row.
+  const withdrawn = await passFor("Fade it further", 0.3);
+  await agent(withdrawn, { type: "withdraw", reason: "Kept the first fade." });
+  await page.reload();
+  await page.getByRole("button", { name: "Review", exact: true }).click();
+  await expect(count).toHaveText("2");
+  await expect(count).toHaveAttribute("data-tone", "agent");
+  await expect(changes.getByRole("listitem")).toHaveCount(1);
+});

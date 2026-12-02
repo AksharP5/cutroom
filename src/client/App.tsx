@@ -138,9 +138,10 @@ export function App() {
     projectDocument.items.filter((item) =>
       toReviewStatuses.includes(item.review.status),
     ).length;
+  // Until the agent's passes are read, a yellow count could be wrong a moment later.
   const reviewCount = agentWaiting
     ? { tone: "agent", count: agentWaiting }
-    : newNotes.length
+    : reviewChanges && newNotes.length
       ? { tone: "human", count: newNotes.length }
       : null;
   const workingIndex = projectDocument.items.findIndex(
@@ -640,6 +641,7 @@ export function App() {
                     key={project.id}
                     projectId={project.id}
                     visible={panel === "review" && notebookVisible}
+                    reviewChanges={reviewChanges}
                     items={projectDocument.items}
                     reviewError={projectDocument.reviewError}
                     onSeek={(item) =>
@@ -765,7 +767,7 @@ export function App() {
           </section>
           <StatusBar
             project={project}
-            items={projectDocument.items}
+            toReview={agentWaiting}
             onReview={() => {
               setPanel("review");
               setWorkPanel("notebook");

@@ -13,10 +13,6 @@ const InspectorChangesSchema = z
   .object({ rows: z.array(InspectorChangeSchema) })
   .transform(({ rows }) => (rows.length ? rows : undefined));
 
-const ProjectReviewChangesSchema = ReviewChangesSchema.transform((value) =>
-  value.hasChanges ? value : undefined,
-);
-
 const changesPath = (projectId: string, composition: string) =>
   `/projects/${encodeURIComponent(projectId)}/timeline/changes?composition=${encodeURIComponent(composition)}`;
 
@@ -111,7 +107,7 @@ export function useProjectReviewChanges(projectId: string, visible: boolean) {
     projectId,
     visible,
     JSON.stringify({ view: "review" }),
-    ProjectReviewChangesSchema,
+    ReviewChangesSchema,
   );
 }
 

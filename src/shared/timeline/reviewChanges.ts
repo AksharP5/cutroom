@@ -83,7 +83,7 @@ export type InspectorChange = z.infer<typeof InspectorChangeSchema>;
 export const ReviewChangesSchema = z.object({
   /** Any agent edit waits, including one made for a note. */
   hasChanges: z.boolean(),
-  /** Passes that wait on the owner and no note asked for: a pass made for a note counts as the note. */
+  /** Passes that wait on the owner, except those waiting as a note still in play: they count as the note. */
   pending: z.number().int().nonnegative(),
   changes: z.array(InspectorChangeSchema),
 });

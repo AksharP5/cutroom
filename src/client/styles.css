@@ -2304,8 +2304,15 @@ option {
   gap: var(--space-3);
   padding-right: 14px;
 }
-.review-changes .inspector-change {
+.review-changes li + li {
+  border-top: var(--stroke-hair) solid var(--line-subtle);
+}
+.review-panel .review-changes .inspector-change {
   padding-left: 14px;
+}
+/* The panel is narrower than its words: the detail wraps instead of cutting what it touched. */
+.review-changes .inspector-change-detail {
+  white-space: normal;
 }
 .review-group-head {
   display: flex;
