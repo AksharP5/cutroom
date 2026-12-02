@@ -16,6 +16,7 @@ import {
   startCode,
   useCode,
 } from "./code";
+import { LintFindings } from "./CodeLint";
 import "./code.css";
 
 const CodeEditor = lazy(() => import("./CodeEditor"));
@@ -331,6 +332,7 @@ export function CodePanel({
             <CodeEditor />
           </Suspense>
         )}
+        <LintFindings projectId={projectId} />
       </div>
       <div
         className="code-split"

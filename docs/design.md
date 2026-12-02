@@ -35,7 +35,7 @@ Cutroom is dark only by design. All seven surface tokens are neutral.
 | ---------------------------------------- | ---------------------------------------------------------------------------------------- |
 | `--surface-ground`                       | App ground, panel seams, and the stage around the picture.                               |
 | `--surface-lane`, `--surface-lane-video` | Audio and video lanes, respectively. The audio tone also backs the read-only curve well. |
-| `--surface-panel`                        | Panels, header, and status bar.                                                          |
+| `--surface-panel`                        | Panels and header.                                                                       |
 | `--surface-raised`                       | Fields, composer, and dialog.                                                            |
 | `--surface-float`                        | Menus, popovers, and toasts.                                                             |
 | `--surface-active`                       | Static backing for armed tools and active segments.                                      |

@@ -761,7 +761,7 @@ for (const row of ROWS)
           );
       }
       expect(shown).toEqual(frames.map((frame) => exported[frame]));
-      await expect(page.locator(".status-error")).toHaveCount(0);
+      await expect(page.locator(".editor-error")).toHaveCount(0);
     });
 
 test("a resting picture Chromium decodes wrong is sought once more, then reported", async ({
@@ -834,7 +834,7 @@ test("a resting picture Chromium decodes wrong is sought once more, then reporte
   const once = await wrongPictures();
   expect(once.served).toBe(1);
   expect(once.seeks).toBe(2);
-  await expect(page.locator(".status-error")).toHaveCount(0);
+  await expect(page.locator(".editor-error")).toHaveCount(0);
 
   // Wrong every time: the one extra seek, then the frame times out with an error.
   await body.evaluate(() =>
@@ -848,7 +848,7 @@ test("a resting picture Chromium decodes wrong is sought once more, then reporte
   await page.keyboard.press("ArrowRight");
   await page.waitForTimeout(1000);
   const retried = await wrongPictures();
-  await expect(page.locator(".status-error")).toContainText(
+  await expect(page.locator(".editor-error")).toContainText(
     "did not draw the frame in time",
     { timeout: 12_000 },
   );
@@ -917,5 +917,5 @@ test("a picture held before its source's index arrives moves to export's picture
   await expect(stage).toHaveAttribute("data-preview-ready");
   await expect.poll(() => shownLabel(page), { timeout: 10_000 }).toBe(15);
   expect(delayed).toBeGreaterThan(0);
-  await expect(page.locator(".status-error")).toHaveCount(0);
+  await expect(page.locator(".editor-error")).toHaveCount(0);
 });

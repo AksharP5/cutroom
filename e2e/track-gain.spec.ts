@@ -946,7 +946,7 @@ test("slow and blocked gain checks retain live audio and recover without a reloa
     const blocked = await hold();
     await set(0.25);
     await blocked.requested;
-    await expect(page.locator(".status-error")).toContainText(
+    await expect(page.locator(".editor-error")).toContainText(
       "did not finish loading",
       { timeout: 17_000 },
     );
@@ -959,7 +959,7 @@ test("slow and blocked gain checks retain live audio and recover without a reloa
     await set(0.125);
     await expect.poll(() => matches(0.125)).toBe(true);
     expect((await sample()).origin).toBe(initial.origin);
-    await expect(page.locator(".status-error")).toHaveCount(0);
+    await expect(page.locator(".editor-error")).toHaveCount(0);
   } finally {
     for (const release of releases) release();
     await writeFile(

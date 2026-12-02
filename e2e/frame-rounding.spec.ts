@@ -159,7 +159,7 @@ for (const held of ["VFR gap", "audio tail"] as const)
         vfr ? (time.startsWith("000002") ? 60 : 30) : 29,
       );
     }
-    await expect(page.locator(".status-error")).toHaveCount(0);
+    await expect(page.locator(".editor-error")).toHaveCount(0);
     await info.attach("held-picture", {
       body: await page.locator(".edit-picture").screenshot(),
       contentType: "image/png",
@@ -315,7 +315,7 @@ for (const { codec, pipeline, delayed } of [
       const body = page.frameLocator("iframe[data-live]").locator("body");
       await body.evaluate(holdDecodedFrame);
       await page.keyboard.press("Home");
-      await expect(page.locator(".status-error")).toContainText(
+      await expect(page.locator(".editor-error")).toContainText(
         "did not draw the frame in time",
         { timeout: 12_000 },
       );
@@ -331,7 +331,7 @@ for (const { codec, pipeline, delayed } of [
       await page.screenshot({
         path: testInfo.outputPath("recovered-seek.png"),
       });
-      await expect(page.locator(".status-error")).toHaveCount(0, {
+      await expect(page.locator(".editor-error")).toHaveCount(0, {
         timeout: 1000,
       });
       await expect(page.locator(".toast")).toHaveCount(0);

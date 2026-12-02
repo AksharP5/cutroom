@@ -5,7 +5,7 @@ import { promisify } from "node:util";
 import { ProjectSchema } from "../src/shared/project";
 import { expect, test } from "./fixtures";
 
-test("footage being prepared shows how far on its file's row, its clip and in the status bar, and stops when done", async ({
+test("footage being prepared shows how far on its file's row, and its clip, and stops when done", async ({
   page,
   request,
 }) => {
@@ -52,8 +52,6 @@ test("footage being prepared shows how far on its file's row, its clip and in th
     }),
   );
   await page.goto(`/#project/${project.id}`);
-  const status = page.locator(".status-preparing");
-  await expect(status).toHaveText("Preparing take.mkv 42%");
   // The file's row says how far in place of its length, with a line filling under the thumbnail.
   const row = page
     .getByRole("region", { name: "Media", exact: true })
@@ -73,13 +71,11 @@ test("footage being prepared shows how far on its file's row, its clip and in th
 
   // Each report moves the numbers without a new clip; the clip keeps its element.
   made = 0.7;
-  await expect(status).toHaveText("Preparing take.mkv 70%");
   await expect.poll(shown).toBe("70");
   await expect(length).toHaveText("70%");
   await expect(line).toHaveCSS("transform", "matrix(0.7, 0, 0, 1, 0, 0)");
 
   made = null;
-  await expect(status).toHaveCount(0);
   await expect(clip).not.toHaveClass(/\bpreparing\b/);
   await expect(page.locator(".tl-preparing")).toHaveCount(0);
   await expect(line).toHaveCount(0);

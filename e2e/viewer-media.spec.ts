@@ -341,7 +341,7 @@ async function keepPicture(
       "Every animation frame must show the old or new red video, never the blank background",
     )
     .toEqual([]);
-  await expect(page.locator(".status-error")).toHaveCount(0);
+  await expect(page.locator(".editor-error")).toHaveCount(0);
 }
 
 test("drawing a region with a zoom set aside keeps the composited picture steady", async ({
@@ -574,7 +574,7 @@ for (const phase of ["loading", "promotion"] as const) {
         "src",
         before!,
       );
-      await expect(page.locator(".status-error")).toHaveCount(0);
+      await expect(page.locator(".editor-error")).toHaveCount(0);
     } finally {
       await gate.evaluate((gate) => gate.release());
       await gate.dispose();
@@ -1255,7 +1255,7 @@ test("paused holds match native object-fit, transforms, opacity and stacking, th
   expect(averageGap).toBeLessThan(40);
   expect(Math.max(...gaps)).toBeLessThan(150);
   await expect(fresh.locator("[data-cutroom-video-hold]")).toHaveCount(1);
-  await expect(page.locator(".status-error")).toHaveCount(0);
+  await expect(page.locator(".editor-error")).toHaveCount(0);
 });
 
 test("a late native playback frame clears the preview warning", async ({
@@ -1294,7 +1294,7 @@ test("a late native playback frame clears the preview warning", async ({
     };
   });
   await page.keyboard.press("Space");
-  await expect(page.locator(".status-error")).toContainText(
+  await expect(page.locator(".editor-error")).toContainText(
     "did not supply a playback frame in time",
     { timeout: 10_000 },
   );
@@ -1304,7 +1304,7 @@ test("a late native playback frame clears the preview warning", async ({
     .locator("body")
     .evaluate(() => dispatchEvent(new Event("release-playback-frame")));
   await expect(held).toHaveCount(0, { timeout: 1500 });
-  await expect(page.locator(".status-error")).toHaveCount(0, { timeout: 1000 });
+  await expect(page.locator(".editor-error")).toHaveCount(0, { timeout: 1000 });
   await expect(page.locator(".toast")).toHaveCount(0);
 });
 
@@ -1350,7 +1350,7 @@ test("the ordinary paused picture is pixel-identical and exhausted paint retries
   try {
     capture.reset();
     await page.keyboard.press("e");
-    await expect(page.locator(".status-error")).toContainText(
+    await expect(page.locator(".editor-error")).toContainText(
       "did not draw the frame in time",
       { timeout: 40_000 },
     );
@@ -1396,7 +1396,7 @@ test("a paused hold preserves fractional flex layout and normal-flow stacking", 
     return { native, held };
   });
   expect(boxes.held).toEqual(boxes.native);
-  await expect(page.locator(".status-error")).toHaveCount(0);
+  await expect(page.locator(".editor-error")).toHaveCount(0);
 });
 
 async function trackViewerResources(page: Page) {
@@ -1419,7 +1419,7 @@ async function trackViewerResources(page: Page) {
             document.querySelectorAll(".edit-frame").length,
           );
           const next =
-            document.querySelector(".status-error")?.textContent ?? "";
+            document.querySelector(".editor-error")?.textContent ?? "";
           if (next && next !== error) counts.reports++;
           error = next;
         }).observe(document.body, {
@@ -1581,7 +1581,7 @@ for (const withheld of [false, true]) {
             "src",
             before!,
           );
-          await expect(page.locator(".status-error")).toContainText("in time");
+          await expect(page.locator(".editor-error")).toContainText("in time");
           expect((await resourceCounts()).reports).toBe(1);
         }
         await expect
@@ -1710,7 +1710,7 @@ test("a navigation that never loads exhausts two retries and keeps the confirmed
   try {
     await page.keyboard.press("e");
     await expect(page.locator(".edit-frame")).toHaveCount(2);
-    await expect(page.locator(".status-error")).toContainText(
+    await expect(page.locator(".editor-error")).toContainText(
       "did not finish loading",
       { timeout: 55_000 },
     );
@@ -1790,7 +1790,7 @@ test("coalesced stalled replacements keep the picture and finish the latest save
     await expect(picture).toHaveCSS("opacity", "0.5");
     await waitForPreview(page);
     await expect(page.locator(".edit-frame")).toHaveCount(1);
-    await expect(page.locator(".status-error")).toHaveCount(0);
+    await expect(page.locator(".editor-error")).toHaveCount(0);
     const result = await capture.read();
     const bad = result.samples.filter(
       ({ color: [r, g, b] }) => r! < 120 || g! > 20 || b! > 20,
@@ -1857,7 +1857,7 @@ test("a reload of the live preview reconnects playback to the editor clock", asy
     "showing",
   );
   await expect(page.locator(".edit-frame")).toHaveCount(1);
-  await expect(page.locator(".status-error")).toHaveCount(0);
+  await expect(page.locator(".editor-error")).toHaveCount(0);
   await page.keyboard.press("Space");
 });
 
@@ -1937,7 +1937,7 @@ for (const action of ["play", "resume", "pause"] as const) {
         await expect(timecode).not.toHaveText(parked!);
       }
       await expect(page.locator(".edit-frame")).toHaveCount(1);
-      await expect(page.locator(".status-error")).toHaveCount(0);
+      await expect(page.locator(".editor-error")).toHaveCount(0);
       await testInfo.attach("reload confirmed", {
         body: JSON.stringify({
           action,

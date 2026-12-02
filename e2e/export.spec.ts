@@ -271,7 +271,9 @@ test("Export waits for edits, continues when hidden and opens the completed MP4"
   await expect(
     page.getByRole("button", { name: "Cancel export" }),
   ).toBeDisabled();
-  await expect(page.locator(".status-bar")).toContainText("Exporting");
+  await expect(page.locator(".export-indicator")).toHaveAccessibleName(
+    /^Exporting/,
+  );
   await page.waitForTimeout(250);
   expect(renders).toBe(0);
   release();
