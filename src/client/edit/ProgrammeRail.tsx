@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef } from "react";
+import { useId, useLayoutEffect, useMemo, useRef } from "react";
 import type { CSSProperties, PointerEvent } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { agentSpans } from "../timeline/math";
@@ -64,9 +64,7 @@ export function ProgrammeRail({
   const played = useRef<HTMLSpanElement>(null);
   const tick = useRef<HTMLSpanElement>(null);
   const windowMark = useRef<HTMLSpanElement>(null);
-  const windowFill = useRef<HTMLSpanElement>(null);
-  const windowStart = useRef<HTMLSpanElement>(null);
-  const windowEnd = useRef<HTMLSpanElement>(null);
+  const windowFilter = useId();
   const drag = useRef<{
     id: number;
     left: number;
@@ -99,26 +97,41 @@ export function ProgrammeRail({
 
   useLayoutEffect(() => {
     const mark = windowMark.current;
-    const fill = windowFill.current;
-    const start = windowStart.current;
-    const end = windowEnd.current;
-    if (!mark || !fill || !start || !end) return;
+    if (!mark) return;
+    let request = 0;
+    let lastTransform = "";
 
-    const write = (view: ReturnType<typeof programmeViewport.getState>) => {
+    const write = () => {
+      request = 0;
+      const view = programmeViewport.getState();
       mark.toggleAttribute("data-easing", view?.zooming ?? false);
-      mark.toggleAttribute("data-fitted", !view || view.fitted);
-      if (!view) return;
-      const from = share(view.from, duration);
-      const to = share(view.to, duration);
-      const left = `round(min(${from * 100}cqw, calc(100cqw - 1px)), 1px)`;
-      const right = `round(max(0px, calc(${to * 100}cqw - 1px)), 1px)`;
-      fill.style.transform = `translateX(${left}) scaleX(${to - from})`;
-      start.style.transform = `translateX(${left})`;
-      end.style.transform = `translateX(${right})`;
+      mark.toggleAttribute("data-fitted", !view || view.fitted || width < 2);
+      if (!view || width < 2) return;
+
+      // The fixed filter draws the end pixels after this layer has scaled.
+      const left = Math.min(
+        width - 2,
+        Math.round(share(view.from, duration) * width),
+      );
+      const right = Math.max(
+        left + 2,
+        Math.round(share(view.to, duration) * width),
+      );
+      const transform = `translateX(${left}px) scaleX(${(right - left) / width})`;
+      if (transform !== lastTransform) {
+        mark.style.transform = transform;
+        lastTransform = transform;
+      }
     };
-    write(programmeViewport.getState());
-    return programmeViewport.subscribe(write);
-  }, [duration]);
+    write();
+    const unsubscribe = programmeViewport.subscribe(() => {
+      if (!request) request = requestAnimationFrame(write);
+    });
+    return () => {
+      unsubscribe();
+      cancelAnimationFrame(request);
+    };
+  }, [duration, width]);
 
   useLayoutEffect(
     () => () => {
@@ -180,13 +193,12 @@ export function ProgrammeRail({
         <div className="programme-chapters" style={{ maskImage: mask }}>
           <span ref={played} className="programme-played" />
         </div>
-        {range.in !== null ||
-          (range.out !== null && (
-            <span
-              className="programme-range"
-              style={spanStyle(range.in ?? 0, range.out ?? duration, duration)}
-            />
-          ))}
+        {(range.in !== null || range.out !== null) && (
+          <span
+            className="programme-range"
+            style={spanStyle(range.in ?? 0, range.out ?? duration, duration)}
+          />
+        )}
         {spans.map(({ from, to }) => (
           <span
             key={from}
@@ -194,11 +206,36 @@ export function ProgrammeRail({
             style={spanStyle(from, to, duration)}
           />
         ))}
-        <span ref={windowMark} className="programme-window" data-fitted="">
-          <span ref={windowFill} className="programme-window-fill" />
-          <span ref={windowStart} className="programme-window-edge" />
-          <span ref={windowEnd} className="programme-window-edge" />
-        </span>
+        <svg className="programme-window-defs" width="0" height="0">
+          <filter
+            id={windowFilter}
+            x="0"
+            y="0"
+            width="100%"
+            height="100%"
+            colorInterpolationFilters="sRGB"
+          >
+            {/* The horizontal convolution keeps only the inside edge of each end. */}
+            <feConvolveMatrix
+              in="SourceAlpha"
+              order="3 1"
+              kernelMatrix="-1 2 -1"
+              edgeMode="none"
+              result="ends"
+            />
+            <feFlood className="programme-window-stroke" />
+            <feComposite in2="ends" operator="in" result="stroke" />
+            <feFlood className="programme-window-fill" />
+            <feComposite in2="SourceAlpha" operator="in" />
+            <feComposite in="stroke" operator="over" />
+          </filter>
+        </svg>
+        <div
+          className="programme-window-layer"
+          style={{ filter: `url(#${windowFilter})` }}
+        >
+          <span ref={windowMark} className="programme-window" data-fitted="" />
+        </div>
         <span ref={tick} className="programme-tick" />
       </div>
     </div>

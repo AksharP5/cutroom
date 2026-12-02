@@ -87,6 +87,18 @@ test("adding, moving and removing a marker moves the gap in the rail", async ({
   await expect.poll(gap).toBe("none");
 });
 
+test("a single mark highlights the rail through the unmarked end", async ({
+  page,
+  request,
+}) => {
+  const { rail, edit } = await open(page, request);
+  const range = rail.locator(".programme-range");
+  await edit([{ type: "setRange", in: 90, out: null }]);
+  await expect(range).toHaveAttribute("style", "left: 25%; right: 0%;");
+  await edit([{ type: "setRange", in: null, out: 270 }]);
+  await expect(range).toHaveAttribute("style", "left: 0%; right: 25%;");
+});
+
 test("the portrait rail keeps its width and follows timeline zoom, scroll and Fit", async ({
   page,
   request,
@@ -94,12 +106,11 @@ test("the portrait rail keeps its width and follows timeline zoom, scroll and Fi
   const { rail } = await open(page, request, 1080, 1920);
   await expect(rail).toHaveCSS("width", "480px");
   const window = rail.locator(".programme-window");
-  const edge = window.locator(".programme-window-edge").first();
   await expect(window).toHaveCSS("visibility", "hidden");
   await page.getByRole("button", { name: "Zoom in" }).click();
   await expect(window).toHaveCSS("visibility", "visible");
   const left = () =>
-    edge.evaluate((element) => element.getBoundingClientRect().left);
+    window.evaluate((element) => element.getBoundingClientRect().left);
   const before = await left();
   await page.locator(".tl-scroll").evaluate((element) => {
     element.scrollLeft += 120;

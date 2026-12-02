@@ -1058,6 +1058,7 @@ export function Timeline({
   const header = useRef<HTMLDivElement>(null);
   const grid = useRef<HTMLDivElement>(null);
   const slider = useRef<HTMLDivElement>(null);
+  const zoomThumb = useRef<HTMLElement>(null);
   const playhead = useRef<HTMLElement>(null);
   const playheadHead = useRef<HTMLElement>(null);
   const takeRegion = useRef<HTMLElement>(null);
@@ -1377,7 +1378,7 @@ export function Timeline({
           String(state.frames.to - LABEL_SPACING / state.ppf),
         );
         const position = zoomToSlider(state.ppf, state.fit);
-        slider.current?.style.setProperty("--zoom", String(position));
+        zoomThumb.current?.style.setProperty("--zoom", String(position));
         slider.current?.setAttribute(
           "aria-valuenow",
           String(Math.round(position * 100)),
@@ -1679,7 +1680,7 @@ export function Timeline({
               onDoubleClick={() => viewport.current?.fit(clock.frame())}
               onKeyDown={zoomKey}
             >
-              <i className="tl-zoom-thumb" />
+              <i ref={zoomThumb} className="tl-zoom-thumb" />
             </div>
             <button
               className="tl-zoom-step"
