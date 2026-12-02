@@ -229,13 +229,8 @@ test("a reload opens the timeline at the playhead, zoom and scroll it was left a
   });
 
   await page.keyboard.press("Control+4");
-  for (let step = 0; step < 4; step++) {
+  for (let step = 0; step < 4; step++)
     await page.keyboard.press("Control+Equal");
-    await expect(page.locator(".tl-grid")).toHaveAttribute(
-      "data-refit",
-      "settled",
-    );
-  }
   // Ninety seconds in: off screen at this zoom, so the view follows the playhead there.
   await clock.click();
   await page

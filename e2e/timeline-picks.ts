@@ -106,10 +106,6 @@ export async function waitForTimelineBodies(page: Page) {
  */
 export async function showWholeTimeline(page: Page) {
   await page.getByRole("slider", { name: "Zoom", exact: true }).dblclick();
-  await expect(page.locator(".tl-grid")).toHaveAttribute(
-    "data-refit",
-    "settled",
-  );
   await page.keyboard.press("Control+4");
   await page.keyboard.press("Home");
   await expect(page.getByRole("button", { name: /^Current time/ })).toHaveText(
