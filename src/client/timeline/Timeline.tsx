@@ -24,6 +24,7 @@ import {
   memo,
   useCallback,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -1072,11 +1073,14 @@ export function Timeline({
   const bodies = useRef<Bodies | null>(null);
   const lanes = useRef<HTMLDivElement>(null);
   const viewport = useRef<TimelineViewport | null>(null);
-  const scrubbing = useRef(false);
-  /** A press that began on an agent span, which opens it unless the pointer travels. */
-  const spanPress = useRef<{ span: AgentSpan; x: number; y: number } | null>(
-    null,
-  );
+  const scrubbing = useRef<{
+    pointerId: number;
+    moves: AbortController;
+    frame: number | null;
+    /** A press that began on an agent span opens it unless the pointer travels. */
+    press: { span: AgentSpan; x: number; y: number } | null;
+  } | null>(null);
+  useEffect(() => () => scrubbing.current?.moves.abort(), []);
 
   const { fps } = timeline;
   const frames = timelineFrames(timeline);
@@ -1564,15 +1568,40 @@ export function Timeline({
     view.zoomTo(target, clock.frame());
   }
 
-  function scrub(event: PointerEvent) {
-    const frame = viewport.current?.frameAtClient(event.clientX) ?? 0;
-    onScrub(Math.min(frames, frame));
+  function scrub(clientX: number) {
+    const drag = scrubbing.current;
+    if (!drag) return;
+    const frame = Math.min(
+      frames,
+      viewport.current?.frameAtClient(clientX) ?? 0,
+    );
+    if (drag.frame === frame) return;
+    drag.frame = frame;
+    onScrub(frame);
   }
-  function endScrub() {
-    spanPress.current = null;
-    if (!scrubbing.current) return;
-    scrubbing.current = false;
+  const moveScrub = useEffectEvent((event: Event) => {
+    const drag = scrubbing.current;
+    if (
+      !(event instanceof globalThis.PointerEvent) ||
+      drag?.pointerId !== event.pointerId
+    )
+      return;
+    const press = drag.press;
+    if (
+      press &&
+      Math.hypot(event.clientX - press.x, event.clientY - press.y) >=
+        SPAN_CLICK_SLOP
+    )
+      drag.press = null;
+    scrub(event.clientX);
+  });
+  function endScrub(pointerId: number) {
+    const drag = scrubbing.current;
+    if (drag?.pointerId !== pointerId) return;
+    scrubbing.current = null;
+    drag.moves.abort();
     onScrubEnd();
+    return drag.press;
   }
 
   const zoom = clipNameZoom(nameZooms, viewport.current?.state().ppf ?? 0);
@@ -1726,6 +1755,7 @@ export function Timeline({
             onPointerDown={(event) => {
               if (
                 event.button !== 0 ||
+                scrubbing.current ||
                 !(event.target instanceof Element) ||
                 event.target.closest("button:not([data-agent-span])")
               )
@@ -1736,29 +1766,34 @@ export function Timeline({
               const span = spans.find(
                 ({ clips }) => clips.join(" ") === pressed,
               );
-              spanPress.current = span
-                ? { span, x: event.clientX, y: event.clientY }
-                : null;
-              event.currentTarget.setPointerCapture(event.pointerId);
-              scrubbing.current = true;
-              scrub(event);
+              const { currentTarget: ruler, pointerId } = event;
+              ruler.setPointerCapture(pointerId);
+              const moves = new AbortController();
+              scrubbing.current = {
+                pointerId,
+                moves,
+                frame: null,
+                press: span
+                  ? { span, x: event.clientX, y: event.clientY }
+                  : null,
+              };
+              // Chromium holds pointermove for the next frame. Sound can use the
+              // pointer sample as soon as it arrives, while this drag owns it.
+              ruler.addEventListener(
+                "onpointerrawupdate" in ruler
+                  ? "pointerrawupdate"
+                  : "pointermove",
+                moveScrub,
+                { passive: true, signal: moves.signal },
+              );
+              scrub(event.clientX);
             }}
-            onPointerMove={(event) => {
-              const press = spanPress.current;
-              if (
-                press &&
-                Math.hypot(event.clientX - press.x, event.clientY - press.y) >=
-                  SPAN_CLICK_SLOP
-              )
-                spanPress.current = null;
-              if (scrubbing.current) scrub(event);
-            }}
-            onPointerUp={() => {
-              const press = spanPress.current;
-              endScrub();
+            onPointerUp={(event) => {
+              const press = endScrub(event.pointerId);
               if (press) onOpenAgentSpan?.(press.span);
             }}
-            onPointerCancel={endScrub}
+            onPointerCancel={(event) => endScrub(event.pointerId)}
+            onLostPointerCapture={(event) => endScrub(event.pointerId)}
           >
             {(draggingMedia || trackDrag) && (
               <div
