@@ -1,5 +1,12 @@
 import { useEffect, useRef, useState } from "react";
-import { Cursor, Knife, SplitHorizontal } from "@phosphor-icons/react";
+import {
+  ChatCircle,
+  Cursor,
+  Knife,
+  MagnifyingGlassPlus,
+  PencilSimple,
+  SplitHorizontal,
+} from "@phosphor-icons/react";
 import type { EditorMode } from "../../shared/editor";
 import { keymap } from "../keymap";
 import { cssMilliseconds } from "../timeline/math";
@@ -11,7 +18,14 @@ export const timelineTools = [
   { mode: "blade", action: "editBlade", icon: Knife },
 ] as const;
 
-type Tool = (typeof timelineTools)[number];
+/** Tools that act on the picture. Armed, one shows after Blade, so it is never armed unseen. */
+export const pictureTools = [
+  { mode: "draw", action: "cutroomDraw", icon: PencilSimple },
+  { mode: "comment", action: "cutroomComment", icon: ChatCircle },
+  { mode: "region", action: "cutroomRegion", icon: MagnifyingGlassPlus },
+] as const;
+
+type Tool = (typeof timelineTools)[number] | (typeof pictureTools)[number];
 
 /** A tooltip asked for this soon after the last one closed opens at once. */
 const TOOLTIP_REOPEN = 300;

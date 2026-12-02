@@ -148,7 +148,7 @@ test("a click on the picture selects the topmost clip drawn there and leaves the
   await expect(selected).toHaveText("Words");
 
   // Comment owns the picture while armed: the press pins a note and the selection stays.
-  await page.getByRole("button", { name: /^Comment/ }).click();
+  await page.getByRole("button", { name: "Comment", exact: true }).click();
   await page.mouse.click(...at(240, 125));
   await expect(page.getByRole("form", { name: "Note 1" })).toBeVisible();
   await expect(selected).toHaveText("Words");

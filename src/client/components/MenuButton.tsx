@@ -1,11 +1,12 @@
 import { useRef } from "react";
 import type { ReactNode } from "react";
-import { openMenu, useMenuOpen } from "./ContextMenu";
+import { closeMenu, openMenu, useMenuOpen } from "./ContextMenu";
 import type { MenuItem } from "./menu";
 
 /**
  * A button that opens a menu under it. `items` is read when the menu opens, so its rows show the
- * state of that moment. A second press closes the menu instead of opening it again.
+ * state of that moment. A second press closes the menu instead of opening it again, and Down
+ * opens it from the keyboard.
  */
 export function MenuButton({
   label,
@@ -28,10 +29,13 @@ export function MenuButton({
   children: ReactNode;
 }) {
   const open = useMenuOpen(label);
-  // A press outside an open menu closes it before the click, so the press decides. The press
-  // also focuses the button, so it notes what had focus to return it there.
-  const wasOpen = useRef(false);
+  // The press focuses the button, so it notes what had focus to return it there.
   const focused = useRef<Element | null>(null);
+  const show = (
+    button: HTMLButtonElement,
+    keyboard: boolean,
+    before: Element | null,
+  ) => openMenu(button, label, items(), keyboard, end, before);
   return (
     <button
       type="button"
@@ -41,17 +45,19 @@ export function MenuButton({
       aria-expanded={open}
       title={title}
       onPointerDown={() => {
-        wasOpen.current = open;
         focused.current = document.activeElement;
+      }}
+      onKeyDown={(event) => {
+        if (event.key !== "ArrowDown" || open) return;
+        event.preventDefault();
+        show(event.currentTarget, true, document.activeElement);
       }}
       onClick={(event) => {
         const keyboard = event.detail === 0;
-        const close = !keyboard && wasOpen.current;
         const before = keyboard ? document.activeElement : focused.current;
-        wasOpen.current = false;
         focused.current = null;
-        if (!close)
-          openMenu(event.currentTarget, label, items(), keyboard, end, before);
+        if (open) closeMenu();
+        else show(event.currentTarget, keyboard, before);
       }}
     >
       {children}

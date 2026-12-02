@@ -34,7 +34,7 @@ test("queue names stay whole and agent replies expand while MCP works a note", a
       page.frameLocator("iframe[data-live]").locator("#headline"),
     ).toHaveText("Queue labels");
     await page.locator('[data-clip="headline"]').click();
-    await page.getByRole("button", { name: /^Comment/ }).click();
+    await page.getByRole("button", { name: "Comment", exact: true }).click();
     await page
       .getByLabel("Pin a comment on the composition")
       .click({ position: { x: 400, y: 160 } });

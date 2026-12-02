@@ -153,7 +153,7 @@ test("stills and notes capture the incoming picture even after a nearby thumbnai
   await writeFile(info.outputPath("saved-frame-1.png"), png);
   expect(await pixel(png)).toEqual([0, 255, 0, 255]);
 
-  await page.getByRole("button", { name: /^Comment/ }).click();
+  await page.getByRole("button", { name: "Comment", exact: true }).click();
   await page
     .getByLabel("Pin a comment on the composition")
     .click({ position: { x: 36, y: 36 } });

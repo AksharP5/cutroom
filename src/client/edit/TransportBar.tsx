@@ -19,7 +19,7 @@ import { saveViewSettings, useViewSettings } from "../timeline/viewSettings";
 import type { EditorMode } from "../../shared/editor";
 import { useWorkspace } from "../workspace";
 import { useTimeline } from "./timeline";
-import { timelineTools, ToolButtons } from "./ToolButtons";
+import { pictureTools, timelineTools, ToolButtons } from "./ToolButtons";
 import {
   formatTimecode,
   quietTimecode,
@@ -235,6 +235,7 @@ export function TransportBar({
   const snapping = useTimeline((state) => state.snapping);
   const linkedSelection = useTimeline((state) => state.linkedSelection);
   const playing = state.kind !== "stopped" && state.kind !== "scrubbing";
+  const armedPicture = pictureTools.find((tool) => tool.mode === mode);
   // The timeline's marks are on its ruler; a source's have no other place on screen.
   const marks =
     player !== transport && (range.in !== null || range.out !== null);
@@ -293,7 +294,16 @@ export function TransportBar({
     >
       <div className="shell-bar-start">
         <Timecode player={player} voiceover={voiceover} />
-        <ToolButtons tools={timelineTools} mode={mode} onMode={onMode} />
+        <ToolButtons
+          tools={
+            armedPicture ? [...timelineTools, armedPicture] : timelineTools
+          }
+          mode={mode}
+          // The armed picture tool's own press puts it down and goes back to Select.
+          onMode={(next) =>
+            onMode(next === armedPicture?.mode ? "select" : next)
+          }
+        />
       </div>
       <div className="shell-transport">
         <button
@@ -327,6 +337,18 @@ export function TransportBar({
             )}
           </span>
         )}
+        {/* Before the switches, so turning it on moves nothing else. */}
+        {loop && (
+          <button
+            className="edit-icon"
+            aria-label="Loop"
+            aria-pressed
+            title={hint("controlLoop")}
+            onClick={() => player.toggleLoop()}
+          >
+            <Repeat weight="fill" />
+          </button>
+        )}
         <button
           className="edit-icon shell-switch"
           aria-label="Snapping"
@@ -345,17 +367,6 @@ export function TransportBar({
         >
           <LinkSimple />
         </button>
-        {loop && (
-          <button
-            className="edit-icon"
-            aria-label="Loop"
-            aria-pressed
-            title={hint("controlLoop")}
-            onClick={() => player.toggleLoop()}
-          >
-            <Repeat weight="fill" />
-          </button>
-        )}
         <span ref={zoomSlot} className="shell-zoom" />
         <MenuButton
           className="edit-icon"

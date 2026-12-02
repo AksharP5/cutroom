@@ -74,6 +74,32 @@ test("leaving fullscreen from the viewer's bar returns focus to the Fullscreen b
   await expect(fullscreen).toBeFocused();
 });
 
+test("a menu button's second press closes its menu, and Down opens it from the keyboard", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Menu toggle" },
+      })
+    ).json(),
+  );
+  await page.goto(`/#project/${project.id}`);
+  const more = page.getByRole("button", { name: "More", exact: true });
+  const menu = page.getByRole("menu", { name: "More" });
+  await more.click();
+  await expect(menu).toBeVisible();
+  await more.click();
+  await expect(menu).toHaveCount(0);
+  await expect(more).toHaveAttribute("aria-expanded", "false");
+
+  await more.focus();
+  await page.keyboard.press("ArrowDown");
+  await expect(menu).toBeVisible();
+  await expect(menu.locator("button:not(:disabled)").first()).toBeFocused();
+});
+
 test("on a narrow stage the bar keeps Play centred and alone, and nothing in it overlaps", async ({
   page,
   request,

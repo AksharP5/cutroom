@@ -17,7 +17,8 @@ test("tool icons are named by their key, and the tooltip waits once then follows
   );
   await page.goto(`/#project/${project.id}`);
   // The timeline's tools are in the bar, Draw and Comment in the composer, and Zoom and
-  // highlight in the viewer's menu; one is armed at a time.
+  // highlight in the viewer's menu; one is armed at a time, and an armed picture tool shows in
+  // the bar too, so it is never armed out of sight.
   const tools = page.getByRole("toolbar", { name: "Transport", exact: true });
   const name = (action: keyof typeof keymap) =>
     `${keymap[action].label} ${keymap[action].keys[0]}`;
@@ -35,9 +36,26 @@ test("tool icons are named by their key, and the tooltip waits once then follows
     await page.keyboard.press(keymap[action].keys[0]!);
     await expect(button).toHaveAttribute("aria-pressed", "true");
     await expect(page.locator('.edit-tool[aria-pressed="true"]')).toHaveCount(
-      0,
+      1,
     );
+    await expect(
+      tools.getByRole("button", { name: name(action), exact: true }),
+    ).toHaveAttribute("aria-pressed", "true");
   }
+  await page.keyboard.press(keymap.cutroomRegion.keys[0]!);
+  await expect(
+    tools.getByRole("button", { name: name("cutroomComment"), exact: true }),
+  ).toHaveCount(0);
+  // The bar's armed picture tool puts it down again.
+  const region = tools.getByRole("button", {
+    name: name("cutroomRegion"),
+    exact: true,
+  });
+  await region.click();
+  await expect(region).toHaveCount(0);
+  await expect(
+    tools.getByRole("button", { name: name("editPointer"), exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
   await page.keyboard.press(keymap.cutroomRegion.keys[0]!);
   await expect(noteTool("cutroomComment")).toHaveAttribute(
     "aria-pressed",

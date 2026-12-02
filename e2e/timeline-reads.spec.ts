@@ -332,14 +332,40 @@ async function openSlipProject({
     await page.keyboard.up("Alt");
     await page.keyboard.up("Comma");
   };
-  return { api, hold, initial, redo, release, sourceFrame, undo, view };
+  /**
+   * Undo and Redo as the project menu shows them while a key is still held. Its button's second
+   * press closes it, so no key goes in alongside the held ones.
+   */
+  const heldHistory = async () => {
+    const button = page.locator(".project-switcher");
+    await button.click();
+    const rows = page.getByRole("menu", { name: "Project" }).locator("button");
+    const state = {
+      undo: await rows.filter({ hasText: /^Undo/ }).isEnabled(),
+      redo: await rows.filter({ hasText: /^Redo/ }).isEnabled(),
+    };
+    await button.click();
+    await expect(page.getByRole("menu", { name: "Project" })).toHaveCount(0);
+    return state;
+  };
+  return {
+    api,
+    heldHistory,
+    hold,
+    initial,
+    redo,
+    release,
+    sourceFrame,
+    undo,
+    view,
+  };
 }
 
 test("one held slip saves on release and undoes every repeated frame", async ({
   page,
   request,
 }) => {
-  const { api, hold, initial, redo, release, sourceFrame, undo } =
+  const { api, heldHistory, hold, initial, redo, release, sourceFrame, undo } =
     await openSlipProject({ page, request });
   const saves: unknown[] = [];
   let reads = 0;
@@ -351,6 +377,7 @@ test("one held slip saves on release and undoes every repeated frame", async ({
   });
   await undo().toMatchObject({ enabled: false });
   await hold(6);
+  expect(await heldHistory()).toEqual({ undo: true, redo: false });
   await page.waitForTimeout(650);
   expect(saves).toEqual([]);
   expect(await sourceFrame()).toBe(initial);
@@ -381,7 +408,7 @@ test("a refused held slip rolls back the whole gesture once", async ({
   page,
   request,
 }) => {
-  const { api, hold, initial, release, sourceFrame, undo } =
+  const { api, heldHistory, hold, initial, release, sourceFrame, undo } =
     await openSlipProject({ page, request });
   let refused = 0;
   await page.route(`**${api}/commands`, async (route) => {
@@ -392,6 +419,7 @@ test("a refused held slip rolls back the whole gesture once", async ({
     });
   });
   await hold(6);
+  expect((await heldHistory()).undo).toBe(true);
   await release();
   await expect(
     page.getByRole("status", { name: "" }).filter({

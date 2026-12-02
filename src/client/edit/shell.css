@@ -23,6 +23,7 @@
     var(--size-status);
   gap: var(--gap-panel, 6px);
   padding: 0 var(--gap-panel, 6px);
+  background: none;
 }
 .cutroom-app > .workspace > .editor-workspace {
   background: none;
@@ -138,6 +139,9 @@
   grid-column: 5;
   justify-content: flex-end;
   gap: var(--space-1);
+}
+.shell-head-end .edit-export {
+  margin-right: 0;
 }
 .shell-head .edit-icon {
   width: var(--size-icon-button);
@@ -371,6 +375,8 @@
   height: 1.5px;
   border-radius: 1px;
   background: currentColor;
+  /* A gap of the switch's own backing, so the strike reads over a filled glyph. */
+  box-shadow: 0 0 0 1.5px var(--surface-active);
   transform: rotate(-45deg);
 }
 /* Play is centred; the speed hangs off its right so it never moves Play. */
@@ -410,34 +416,39 @@
   width: 64px;
   height: var(--size-icon-button);
   margin: 0;
+  border-radius: var(--radius-control);
 }
 .shell-zoom .tl-zoom::before {
   top: calc(50% - 0.5px);
   height: 1px;
 }
-.shell-zoom .tl-zoom-thumb {
+/* The thumb moves by transform, so a wheel zoom restyles it without laying it out; 56px is the
+   line's 64px less the thumb. */
+.shell-zoom .tl-zoom-thumb,
+.shell-zoom .tl-zoom:active .tl-zoom-thumb {
   top: calc(50% - 4px);
-  left: calc(var(--zoom, 0) * (100% - 8px));
+  left: 0;
   width: 8px;
   height: 8px;
   border-radius: 50%;
   background: var(--text-secondary);
   opacity: 1;
+  transform: translateX(calc(var(--zoom, 0) * 56px));
+  transition: none;
 }
 .shell-zoom .tl-zoom:active .tl-zoom-thumb {
   background: var(--selection);
-  transform: none;
 }
 
 /* A narrow stage keeps the clock and the tools; the cut's length goes first, then the clock's
    leading zeros and the width it keeps over the track heads, then the tools take the header's
    smaller size. */
-@container shell-bar-start (width < 300px) {
+@container shell-bar-start (width < 344px) {
   .edit-duration {
     display: none;
   }
 }
-@container shell-bar-start (width < 240px) {
+@container shell-bar-start (width < 256px) {
   .shell-bar .edit-now {
     width: auto;
     margin-right: var(--space-2);
@@ -446,7 +457,7 @@
     display: none;
   }
 }
-@container shell-bar-start (width < 200px) {
+@container shell-bar-start (width < 216px) {
   .shell-bar .edit-now {
     margin-right: 0;
   }

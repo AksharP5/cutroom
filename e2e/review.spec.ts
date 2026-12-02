@@ -347,7 +347,7 @@ test("typing a note after a stroke never drives the editor, and another note kee
   await untouched("look in");
 
   // Pinning a comment while a note is half written keeps the words and the typing.
-  await page.getByRole("button", { name: /^Comment/ }).click();
+  await page.getByRole("button", { name: "Comment", exact: true }).click();
   await page.getByLabel("Pin a comment on the composition").click();
   await page.keyboard.type(" to play");
   await untouched("look in to play");

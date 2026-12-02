@@ -263,6 +263,11 @@ kbd,
   color: var(--text-primary);
   background: var(--surface-active);
 }
+/* An armed picture tool is paper, as in the bar, so one armed tool reads the same everywhere. */
+.chat-note-tool[aria-pressed="true"] {
+  background: var(--selection);
+  color: var(--on-selection);
+}
 .primary-button,
 .secondary-button,
 .text-button {

@@ -112,15 +112,11 @@ test("one key moves the keyboard from the timeline to Media and back, where it t
   // The timeline has the keys again: Down is the next edit.
   await page.keyboard.press("ArrowDown");
   await expect(clock).toHaveText("00:00:02:00");
-  // Tab walks the timeline's own controls from here, not the status bar's.
+  // Tab walks the timeline's own controls from here: the first track's head comes first.
   await page.keyboard.press("Tab");
-  expect(
-    await timeline.evaluate(
-      (panel) =>
-        panel !== document.activeElement &&
-        panel.contains(document.activeElement),
-    ),
-  ).toBe(true);
+  await expect(
+    timeline.getByRole("button", { name: "V1 destination", exact: true }),
+  ).toBeFocused();
   // The panel itself is never a Tab stop.
   await page.keyboard.press("Shift+Tab");
   await expect(timeline).not.toBeFocused();

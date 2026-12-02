@@ -1322,14 +1322,17 @@ export function ChatPanel({
                   return (
                     <button
                       key={tool.mode}
-                      className="icon-button"
+                      className="icon-button chat-note-tool"
                       aria-label={keymap[tool.action].label}
                       aria-keyshortcuts={keymap[tool.action].keys[0]}
                       aria-pressed={armed}
                       title={hint(tool.action)}
-                      onClick={() =>
-                        runAction(armed ? "editPointer" : tool.action)
-                      }
+                      // Before the editor has loaded nothing handles the key's action, so
+                      // the tool is set directly and the editor takes it up when it opens.
+                      onClick={() => {
+                        if (!runAction(armed ? "editPointer" : tool.action))
+                          tools.setMode(armed ? "select" : tool.mode);
+                      }}
                     >
                       <tool.icon weight={armed ? "fill" : "regular"} />
                     </button>

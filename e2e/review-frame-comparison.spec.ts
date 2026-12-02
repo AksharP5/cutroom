@@ -64,7 +64,7 @@ test("completed review notes compare their saved frame with the current cut at t
   const breadcrumb = page.getByRole("navigation", { name: "Composition" });
   await expect(breadcrumb).toContainText("review");
   await seekFrame(page, 1);
-  await page.getByRole("button", { name: /^Draw/ }).click();
+  await page.getByRole("button", { name: "Draw", exact: true }).click();
   const box = await page.locator(".edit-picture").boundingBox();
   if (!box) throw new Error("The scene picture is missing.");
   await page.mouse.move(box.x + box.width * 0.15, box.y + box.height * 0.5);

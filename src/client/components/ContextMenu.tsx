@@ -24,6 +24,8 @@ interface OpenMenu {
   end?: boolean;
   /** What had focus, which gets it back when the menu closes by key or by choosing a row. */
   restore: HTMLElement | null;
+  /** The button the menu hangs from, whose own press toggles the menu rather than dismissing it. */
+  anchor: Element | null;
 }
 
 const useContextMenu = create(() => ({ menu: null as OpenMenu | null }));
@@ -76,6 +78,7 @@ export function openMenu(
       y: box.bottom + 2,
       above: box.top - 2,
       end,
+      anchor: anchor instanceof Element ? anchor : null,
     },
     focused,
   );
@@ -85,7 +88,9 @@ function show(
   label: string,
   items: readonly MenuItem[],
   keyboard: boolean,
-  place: Pick<OpenMenu, "x" | "y" | "above" | "end">,
+  place: Pick<OpenMenu, "x" | "y" | "above" | "end"> & {
+    anchor?: Element | null;
+  },
   focused = document.activeElement,
 ) {
   useContextMenu.setState(({ menu }) => ({
@@ -95,6 +100,7 @@ function show(
       items,
       keyboard,
       ...place,
+      anchor: place.anchor ?? null,
       restore: menuFocusTarget(focused, !keyboard),
     },
   }));
@@ -121,6 +127,9 @@ export function revealRows(path: string): MenuItem[] {
   const run = revealAction(path);
   return run ? [{ label: "Reveal in folder", run }] : [];
 }
+
+/** Closes the open menu and gives focus back to what had it. */
+export const closeMenu = () => close(true);
 
 function close(restore: boolean) {
   const { menu } = useContextMenu.getState();
@@ -162,10 +171,13 @@ function Menu({ menu }: { menu: OpenMenu }) {
   }, [menu]);
   useEffect(() => {
     const outside = (event: Event) => {
-      if (!(
-        event.target instanceof Node && root.current?.contains(event.target)
-      ))
-        close(true);
+      if (
+        event.target instanceof Node &&
+        (root.current?.contains(event.target) ||
+          menu.anchor?.contains(event.target))
+      )
+        return;
+      close(true);
     };
     const leave = () => close(false);
     // A right press opens its menu before the release, so the popover's own light dismiss
@@ -180,7 +192,7 @@ function Menu({ menu }: { menu: OpenMenu }) {
       window.removeEventListener("blur", leave);
       window.removeEventListener("resize", leave);
     };
-  }, []);
+  }, [menu.anchor]);
   const glyphs = menu.items.some((item) => item !== "separator" && item.glyph);
   const checks = menu.items.some(
     (item) => item !== "separator" && item.checked !== undefined,

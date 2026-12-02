@@ -151,8 +151,11 @@
 .export-indicator {
   position: relative;
   overflow: hidden;
-  width: 14ch;
   flex: none;
+}
+/* Room for "Exporting 100%", so the label does not move the header as the percent grows. */
+.export-indicator:has(.export-indicator-bar) {
+  width: 14ch;
 }
 .export-indicator-bar {
   position: absolute;
