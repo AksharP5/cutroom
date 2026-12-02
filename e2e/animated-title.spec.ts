@@ -186,7 +186,7 @@ test("an outside MCP client follows the animated-title recipe on a fresh offline
         "-i",
         done.outputPath,
         "-vf",
-        "select=eq(n\\,0)+eq(n\\,5)+eq(n\\,15),crop=1200:55:60:600,scale=1:1,format=gray",
+        "select=eq(n\\,0)+eq(n\\,5)+eq(n\\,15),crop=1200:55:60:600,scale=60:1,format=gray",
         "-fps_mode",
         "passthrough",
         "-f",
@@ -195,8 +195,13 @@ test("an outside MCP client follows the animated-title recipe on a fresh offline
       ],
       { encoding: "buffer" },
     );
-    const luminance = [...frames.stdout];
-    expect(luminance).toHaveLength(3);
+    // The brightest of 60 samples across the title's strip, per frame: a mean over the whole
+    // strip rounds a title that has only begun to fade in down to the black around it.
+    const samples = [...frames.stdout];
+    expect(samples).toHaveLength(180);
+    const luminance = [0, 1, 2].map((frame) =>
+      Math.max(...samples.slice(frame * 60, frame * 60 + 60)),
+    );
     expect(luminance[1]!).toBeGreaterThan(luminance[0]!);
     expect(luminance[1]!).toBeLessThan(luminance[2]!);
     await testInfo.attach("Export mid-animation", {
