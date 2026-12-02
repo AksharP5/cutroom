@@ -14,6 +14,7 @@ test("matte status follows observation order across HTTP, events and project ope
     localStorage: {
       getItem: (key: string) => (key === "cutroom.inspector" ? "false" : null),
     },
+    sessionStorage: { getItem: () => null },
   };
   const originals = Object.entries(globals).map(([key, value]) => {
     const original = Object.getOwnPropertyDescriptor(globalThis, key);
