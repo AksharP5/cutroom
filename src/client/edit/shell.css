@@ -17,8 +17,7 @@
     "head editor"
     "media editor"
     "work editor";
-  grid-template-rows:
-    var(--size-bar, 44px) auto minmax(0, 1fr);
+  grid-template-rows: var(--size-bar, 44px) auto minmax(0, 1fr);
   gap: var(--gap-panel, 6px);
   /* The timeline keeps the same edge to the window's foot as to its sides. */
   padding: 0 var(--gap-panel, 6px) var(--gap-panel, 6px);
