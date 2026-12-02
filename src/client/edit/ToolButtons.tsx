@@ -9,6 +9,7 @@ import {
 } from "@phosphor-icons/react";
 import type { EditorMode } from "../../shared/editor";
 import { keymap } from "../keymap";
+import { cssMilliseconds } from "../timeline/math";
 
 /** Edit tools, then review tools; a separator falls between the groups. */
 const groups = [
@@ -70,12 +71,16 @@ export function ToolButtons({
     const delay = getComputedStyle(document.documentElement).getPropertyValue(
       "--delay-tooltip",
     );
-    timer.current = window.setTimeout(place, parseFloat(delay) || 500);
+    timer.current = window.setTimeout(place, cssMilliseconds(delay) || 500);
   };
-  const hide = () => {
+  const close = () => {
     window.clearTimeout(timer.current);
-    if (shown) closed.current = performance.now();
     setShown(null);
+  };
+  // Only a pointer moving on opens the next tooltip at once; a press is not that.
+  const hide = () => {
+    if (shown) closed.current = performance.now();
+    close();
   };
   return (
     <div className="edit-tool-group" onPointerLeave={hide}>
@@ -92,7 +97,7 @@ export function ToolButtons({
               onPointerEnter={(event) =>
                 show(tool, event.currentTarget, shown === null)
               }
-              onPointerDown={hide}
+              onPointerDown={close}
               onFocus={(event) => {
                 if (event.currentTarget.matches(":focus-visible"))
                   show(tool, event.currentTarget, false);
