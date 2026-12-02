@@ -460,6 +460,41 @@ const ROWS: Row[] = [
     expected: (n) => 15 + (n % 46),
   },
   {
+    // FFmpeg 7 and older start a Matroska file at its AAC priming, 21 ms before zero. The
+    // proxy keeps the media clock, so the viewer and export show the same picture there.
+    name: "P16 HEVC with AAC in Matroska, cut in at 1.4567 s, played from its editing proxy",
+    fps: { num: 60, den: 1 },
+    frames: 30,
+    async setup(dir) {
+      await source(dir, "p16-silent.mkv", "60", 240, HEVC);
+      await run("ffmpeg", [
+        ...["-v", "error", "-y", "-i", join(dir, "p16-silent.mkv")],
+        ...[
+          "-f",
+          "lavfi",
+          "-i",
+          "sine=frequency=440:sample_rate=48000:duration=4",
+        ],
+        ...["-c:v", "copy", "-c:a", "aac", "-shortest", join(dir, "p16.mkv")],
+      ]);
+      const fps = { num: 60, den: 1 };
+      return composition(
+        fps,
+        30,
+        videoTag(
+          "p",
+          "p16.mkv",
+          "0",
+          seconds(30, fps),
+          'data-media-start="1.4567"',
+        ),
+      );
+    },
+    check: [0, 1, 2, 3, 10, 11, 23],
+    expected: (n) => 87 + n,
+    pipeline: true,
+  },
+  {
     name: "P14 held tail",
     fps: thirty,
     frames: 90,

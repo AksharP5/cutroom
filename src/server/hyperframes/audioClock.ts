@@ -13,18 +13,11 @@ import { mixFromHead } from "../../shared/timeline/mix.ts";
 import type { AudioElement } from "@hyperframes/engine";
 import { placedMedia } from "../../shared/timeline/placedMedia.ts";
 import { documentRampRuns, runId } from "../../shared/timeline/rampRuns.ts";
-import type { RunSlice } from "../../shared/timeline/rampRuns.ts";
 import type { Fps } from "../../shared/timeline/schema.ts";
 
 export { AUDIO_SAMPLE_RATE };
 export const audioFrameSample = (frame: number, fps: Fps) =>
   Number(sampleOf(frames(frame, fps)));
-
-export type AudioMixElement = AudioElement & {
-  samples?: { start: number; end: number };
-  /** A ramp piece's samples of its run, and the run file when the server prepared it. */
-  rampRun?: RunSlice & { file?: string };
-};
 
 const audioKey = (audio: AudioElement) =>
   audio.type === "video"
@@ -38,7 +31,7 @@ export function sampleGridAudio(
   subCompositions: ReadonlyMap<string, string> = new Map(),
   beforeProbe?: AudioElement[],
   runFiles: Readonly<Record<string, string>> = {},
-): AudioMixElement[] {
+): AudioElement[] {
   if (!audios.length) return audios;
   const placement = placedMedia(html, subCompositions);
   const { fps, placed, knownWindows } = placement;

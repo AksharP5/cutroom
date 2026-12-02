@@ -1,10 +1,10 @@
 import { copyFile, rename } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { runFfmpeg } from "@hyperframes/engine";
+import type { AudioElement } from "@hyperframes/engine";
 import type { ExportOptions } from "../../shared/export.ts";
 import type { Fps } from "../../shared/timeline/schema.ts";
 import { AUDIO_SAMPLE_RATE, audioFrameSample } from "./audioClock.ts";
-import type { AudioMixElement } from "./audioClock.ts";
 
 type Frames = NonNullable<ExportOptions["range"]>;
 
@@ -15,7 +15,7 @@ const CONTEXT_SAMPLES = AUDIO_SAMPLE_RATE;
 type RangeMix = {
   startSample: number;
   sampleCount: number;
-  audios: AudioMixElement[];
+  audios: AudioElement[];
 };
 
 /**
@@ -30,7 +30,7 @@ type RangeMix = {
  * automation run on the whole composition's clock; those mix in full.
  */
 export function rangeMix(input: {
-  audios: AudioMixElement[];
+  audios: AudioElement[];
   masterFxChain?: string;
   durationSamples: number;
   startSample: number;
@@ -50,7 +50,7 @@ export function rangeMix(input: {
   const to = Math.min(input.durationSamples, input.endSample + CONTEXT_SAMPLES);
   // An FX tail can outlast its clip, and an unknown end is read from the file
   // during the mix, so those clips count from their start.
-  const startOf = (audio: AudioMixElement) =>
+  const startOf = (audio: AudioElement) =>
     audio.samples?.start ?? audio.start * AUDIO_SAMPLE_RATE;
   const heard = input.audios.filter((audio) => {
     const start = startOf(audio);
@@ -106,7 +106,7 @@ export async function mixRangeAudio<
   Result extends { deliverySourcePath?: string },
 >(
   plan: {
-    composition: { audios: AudioMixElement[]; masterFxChain?: string };
+    composition: { audios: AudioElement[]; masterFxChain?: string };
     totalFrames: number;
     workDir: string;
   },
@@ -114,7 +114,7 @@ export async function mixRangeAudio<
   run: (stage: {
     totalFrames: number;
     fps: Fps;
-    audios: AudioMixElement[];
+    audios: AudioElement[];
     keepDeliverySource: true;
   }) => Promise<Result>,
 ) {

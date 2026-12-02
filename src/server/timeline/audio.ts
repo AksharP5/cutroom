@@ -10,7 +10,7 @@ import {
   audioDbToGain,
   audioGainToDb,
 } from "@hyperframes/core/audio-gain";
-import { extractAudioMetadata } from "@hyperframes/engine";
+import { exactAudioRead, extractAudioMetadata } from "@hyperframes/engine";
 import { z } from "zod";
 import type { Project } from "../../shared/project";
 import { HttpError } from "../../shared/errors";
@@ -32,7 +32,7 @@ import type {
   CommandInput,
   Timeline,
 } from "../../shared/timeline/schema";
-import { exactAudioRead, localMediaInputOptions } from "../media/input";
+import { localMediaInputOptions } from "../media/input";
 import { projectPath } from "../projects/path";
 
 /** Speech is found at this rate; a word needs no more to be told from a pause. */

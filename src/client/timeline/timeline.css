@@ -233,6 +233,50 @@
   width: calc(var(--d) / var(--span) * 100%);
   background: var(--range-band);
 }
+/* Agent work awaiting review over the frames it covers, in the pin band: a blue band with bracket
+   ends, as the In/Out range reads. */
+.tl-agent-span {
+  --end: linear-gradient(var(--agent), var(--agent));
+  position: absolute;
+  top: var(--ruler-pin-top);
+  left: calc(var(--f) / var(--span) * 100%);
+  width: calc(var(--d) / var(--span) * 100%);
+  height: var(--size-pin-ruler);
+  background:
+    var(--end) left / var(--stroke-bracket) 100% no-repeat,
+    var(--end) right / var(--stroke-bracket) 100% no-repeat,
+    var(--end) left top / 5px var(--stroke-bracket) no-repeat,
+    var(--end) right top / 5px var(--stroke-bracket) no-repeat,
+    var(--agent-band);
+  pointer-events: auto;
+}
+/* Too narrow for bracket ends: a tick centred on its frames. */
+.tl-agent-span.tick {
+  left: calc(var(--f) * var(--ppf) * 1px - var(--size-pin-ruler) / 2);
+  width: var(--size-pin-ruler);
+  background: var(--end) center / var(--stroke-bracket) 100% no-repeat;
+}
+/* Show lands on the span: its fill fades once from bright to rest. */
+.tl-agent-span.shown {
+  animation: tl-agent-span-shown var(--duration-fade) var(--ease-fade);
+}
+@keyframes tl-agent-span-shown {
+  from {
+    background-color: var(--agent-band-shown);
+  }
+}
+/* A taller target than the 6px band, short of the timecode labels: 10px across a tick. */
+.tl-agent-span::after {
+  content: "";
+  position: absolute;
+  inset: -2px -2px -1px;
+}
+.tl-agent-span:hover::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--overlay-hover);
+}
 .tl-bracket {
   position: absolute;
   bottom: 0;
@@ -668,6 +712,11 @@ input.tl-track-gain {
   --rail: var(--clip-audio);
   --head: var(--clip-audio-head);
   --body: var(--clip-audio-body);
+}
+/* Sound linked to a picture takes the picture's colours, so the two read as one object. */
+.tl-clip.audio.pictured {
+  --rail: var(--clip-video);
+  --body: var(--clip-video-body);
 }
 .tl-clip,
 .tl-selected {
@@ -1239,16 +1288,6 @@ input.tl-track-gain {
   border-radius: var(--radius-clip);
   background: var(--text-selection-bg);
   box-shadow: inset 0 0 0 var(--stroke-selection) var(--selection);
-  pointer-events: none;
-}
-
-.tl-agent-change {
-  position: absolute;
-  left: calc(var(--s) / var(--span) * 100%);
-  width: calc(var(--d) / var(--span) * 100% - 1px);
-  height: var(--stroke-rail);
-  top: calc(100% - var(--stroke-rail));
-  background: var(--agent);
   pointer-events: none;
 }
 

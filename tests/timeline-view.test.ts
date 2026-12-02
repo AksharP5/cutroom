@@ -22,8 +22,10 @@ import {
   frameAt,
   frameStep,
   majorTicks,
+  agentSpans,
   mountedRange,
   pageTarget,
+  pictureSound,
   peakLevel,
   rowsBetween,
   scrollForAnchor,
@@ -838,4 +840,34 @@ test("/ plays around the selected clips, gap or cut, and the playhead when nothi
     }),
   ).toEqual({ from: 90, to: 120 });
   expect(selectedSpan(state, emptySelection)).toBeNull();
+});
+
+test("agent spans follow runs of changed clips and skip untouched footage", () => {
+  const clips = [
+    clip("a", 0, 0, 30),
+    clip("b", 0, 30, 30),
+    clip("c", 0, 60, 30),
+    clip("d", 0, 90, 30),
+    clip("e", 0, 120, 30),
+    // Sound changed under the untouched picture at d joins the run that meets it.
+    clip("f", 1, 100, 20),
+    clip("g", 2, 200, 10),
+  ];
+  expect(agentSpans(clips, new Set(["e", "a", "b", "f", "g"]))).toEqual([
+    { from: 0, to: 60, clips: ["a", "b"] },
+    { from: 100, to: 150, clips: ["f", "e"] },
+    { from: 200, to: 210, clips: ["g"] },
+  ]);
+});
+
+test("sound linked to a picture draws in the picture's colours, other sound keeps its own", () => {
+  const clips = [
+    clip("take", 0, 0, 30, { link: "take-link" }),
+    clip("take-sound", 1, 0, 30, { kind: "audio", link: "take-link" }),
+    // Two sound clips linked to each other have no picture to take colour from.
+    clip("music", 2, 0, 30, { kind: "audio", link: "bed" }),
+    clip("music-tail", 2, 30, 30, { kind: "audio", link: "bed" }),
+    clip("voice", 3, 0, 30, { kind: "voiceover", link: "take-link" }),
+  ];
+  expect([...pictureSound(clips)]).toEqual(["take-sound"]);
 });

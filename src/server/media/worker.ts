@@ -269,7 +269,8 @@ try {
                 (duration || 0) - Math.max(0, streamStart - formatStart),
               ),
         start: mediaStart,
-        proxyOffset: formatStart - secondsOf(zero),
+        ffmpegOffset: formatStart - secondsOf(zero),
+        proxyOffset: Math.max(0, formatStart) - secondsOf(zero),
         matchFps: matchProjectRate(reportedFps),
         codec: video.codec_name ?? "unknown",
         alpha: transparent(video),
@@ -433,21 +434,24 @@ try {
         "scrub.mp4",
       ]);
     } else if (task.kind === "pieces") {
+      const probe = async (args: string[]) =>
+        z
+          .string()
+          .parse(
+            await run([task.ffprobe, "-v", "error", ...args, task.source]),
+          );
       const pictures = await sourcePictures(task.source, {
         projectDir: task.projectDir,
         signal: abort.signal,
-        probe: async (args) =>
-          z
-            .string()
-            .parse(
-              await run([task.ffprobe, "-v", "error", ...args, task.source]),
-            ),
+        probe,
       });
       if (!pictures)
         throw new Error("The video has no presentation timestamps.");
-      const { timeBase, start, audio } = pictures.proxy;
+      const { av, format } = mediaClock(await probe(mediaStreamsArgs));
+      const ffmpegStart = Number(format?.start_time) || 0;
+      const start = Math.max(0, ffmpegStart);
       const tick = secondsOf(pictures.tick);
-      // Editing proxies use FFmpeg's relative clock. Export keeps the native ticks.
+      // Editing proxies count from FFmpeg's start, never below zero. Export keeps the native ticks.
       const startTicks = BigInt(
         Math.sign(start) * Math.round(Math.abs(start) / tick),
       );
@@ -465,9 +469,13 @@ try {
         join(task.directory, "pieces.json"),
         JSON.stringify(
           PiecesSchema.parse({
-            timeBase,
+            timeBase: av.find(({ codec_type }) => codec_type === "video")
+              ?.time_base,
             start,
-            audio,
+            ffmpegStart,
+            audio:
+              av.find(({ codec_type }) => codec_type === "audio")?.codec_name ??
+              null,
             ...plan,
           }),
         ),
@@ -482,7 +490,10 @@ try {
         const { first, end } = step;
         const from = first ? pieces.cuts[first - 1] : undefined;
         const to = pieces.cuts[end - 1];
+        // Plans from before FFmpeg's start was stored started the proxy's clock there.
+        const ffmpegStart = pieces.ffmpegStart ?? pieces.start;
         const filters = [
+          ...(from === undefined ? [] : [`trim=start=${from}`]),
           await colourTags(video),
           proxyFilter(video),
           "format=yuv420p",
@@ -529,12 +540,20 @@ try {
             "-filter_threads",
             "2",
             ...localMediaInputOptions,
-            // The source's own timestamps from its start, as export reads them, from whichever
-            // piece this run starts at. Seeking decodes from the keyframe before and keeps
-            // only the frames after the cut.
+            // The source's own timestamps from its start, never below zero, as export reads them,
+            // from whichever piece this run starts at. FFmpeg's -ss counts from its own start,
+            // which FFmpeg 7 and older put on Matroska's priming before zero, and its accurate
+            // seek trims on that clock too, so the trim filter keeps the frames after the cut.
             "-copyts",
-            "-start_at_zero",
-            ...(from === undefined ? [] : ["-ss", String(from)]),
+            "-itsoffset",
+            String(-pieces.start),
+            ...(from === undefined
+              ? []
+              : [
+                  "-noaccurate_seek",
+                  "-ss",
+                  String(from + pieces.start - ffmpegStart),
+                ]),
             "-i",
             task.source,
             ...(to === undefined ? [] : ["-to", String(to)]),
