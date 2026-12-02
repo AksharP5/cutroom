@@ -1,6 +1,12 @@
 import { isAudioKind } from "../../../shared/timeline/schema";
 import type { Clip, Fps, Timeline } from "../../../shared/timeline/schema";
-import { useContext, useEffect, useRef, useState } from "react";
+import {
+  useContext,
+  useDeferredValue,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { create } from "zustand";
 import {
   ArrowCounterClockwise,
@@ -292,7 +298,9 @@ export function Inspector({
   const mode = useContext(EditorToolsContext)?.mode;
   const open = useWorkspace((state) => state.inspector);
   const view = useTimeline((state) => state.view);
-  const selection = useTimeline((state) => state.selection);
+  const currentSelection = useTimeline((state) => state.selection);
+  const selection = useDeferredValue(currentSelection);
+  const selectionPending = selection !== currentSelection;
   const fileChanges = useWorkspace((state) => state.fileChanges);
   const root = useRef<HTMLElement>(null);
   // Keep Changes rows steady while the inspector is in use.
@@ -399,7 +407,7 @@ export function Inspector({
   useEffect(() => () => observePosition(null), [projectId]);
   const textEdit = useTextEdit((state) => state.clipId);
   useEffect(() => {
-    if (!textEdit || !open) return;
+    if (!textEdit || !open || selectionPending) return;
     // A scene's fields load from its file; its Scene variables section takes the request.
     if (textEdit === clip?.id && clip.kind === "composition" && clip.src)
       return;
@@ -418,7 +426,15 @@ export function Inspector({
     field.focus();
     // Typing replaces the words, so retitling is double-click, type, Enter.
     field.select();
-  }, [textEdit, open, clip?.id, clip?.kind, clip?.src, textOpen]);
+  }, [
+    textEdit,
+    open,
+    selectionPending,
+    clip?.id,
+    clip?.kind,
+    clip?.src,
+    textOpen,
+  ]);
   // A ramp you can't see is the bug: Timing opens the first time a ramped clip is selected.
   const ramped = !!clip && hasRamp(clip);
   useEffect(() => {
@@ -428,7 +444,7 @@ export function Inspector({
   }, [ramped]);
   const timingEdit = useTimingEdit((state) => state.field);
   useEffect(() => {
-    if (!timingEdit || !open) return;
+    if (!timingEdit || !open || selectionPending) return;
     if (clip && !timingOpen) {
       setTimingOpen(true);
       return;
@@ -447,7 +463,7 @@ export function Inspector({
       null,
       { tone: "info", transient: true },
     );
-  }, [timingEdit, open, clip?.id, timingOpen]);
+  }, [timingEdit, open, selectionPending, clip?.id, timingOpen]);
   const textWarning = useTextWarning((state) => state.warning);
   const textWarningFrame =
     textWarning &&
