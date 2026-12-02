@@ -951,34 +951,6 @@ input.tl-track-gain {
   border-left: 0;
 }
 
-/*
-  The clip under the pointer takes the 7% white overlay, over its filmstrip and under its outline.
-  One box for the whole timeline, which lanes.ts moves only when the pointer reaches another clip
-  and hides while a press is down.
-*/
-.tl-hover {
-  position: absolute;
-  top: 0;
-  left: 0;
-  z-index: var(--z-clip-selected);
-  width: var(--stroke-hair);
-  height: var(--stroke-hair);
-  transform-origin: 0 0;
-  will-change: transform, opacity;
-  background: var(--overlay-hover);
-  pointer-events: none;
-  opacity: 0;
-}
-.tl-hover[data-hover] {
-  opacity: 1;
-  transition: opacity var(--duration-hover) var(--ease-fade);
-}
-@media not ((hover: hover) and (pointer: fine)) {
-  .tl-hover {
-    display: none;
-  }
-}
-
 /* Names sit above the stretching layer, so text keeps its shape during a zoom. */
 .tl-names {
   z-index: var(--z-clip-selected);
@@ -1124,14 +1096,6 @@ input.tl-track-gain {
 .tl-lanes[data-cursor="move"] .tl-gain {
   cursor: grabbing;
 }
-/* A drop the engine would refuse: the held clips' outline and the ghost turn to the error colour. */
-.tl-lanes[data-refused],
-.tl-lanes[data-refused] .tl-clip {
-  cursor: not-allowed;
-}
-.tl-lanes[data-refused] :is(.tl-selected[data-held], .tl-ghost) {
-  --selection: var(--danger);
-}
 /* A held clip passes over the ones it crosses: its name strip covers theirs. */
 .tl-clip[data-held] {
   z-index: var(--z-clip-selected);
@@ -1181,38 +1145,12 @@ input.tl-track-gain {
   border-radius: 0;
   pointer-events: none;
 }
-.tl-snap,
 .tl-blade,
-.tl-ghost,
-.tl-readout {
+.tl-ghost {
   position: absolute;
   top: 0;
   left: 0;
   pointer-events: none;
-}
-/* Snap line: through every track, with a notch at each end so it is not read as in or out. */
-.tl-snap {
-  bottom: 0;
-  z-index: var(--z-range-lines);
-  width: var(--stroke-hair);
-  background: var(--selection);
-}
-.tl-snap::before,
-.tl-snap::after {
-  content: "";
-  position: absolute;
-  left: -3px;
-  width: 7px;
-  height: 4px;
-  background: var(--selection);
-}
-.tl-snap::before {
-  top: 0;
-  clip-path: polygon(0 0, 100% 0, 50% 100%);
-}
-.tl-snap::after {
-  bottom: 0;
-  clip-path: polygon(50% 0, 100% 100%, 0 100%);
 }
 /* Where the blade will cut, on the clip's own track. */
 .tl-blade {
@@ -1262,20 +1200,6 @@ input.tl-track-gain {
   --head: var(--clip-audio-head);
   --body: var(--clip-audio-body);
 }
-/* How far the drag has gone, beside the pointer. */
-.tl-readout {
-  z-index: var(--z-playhead);
-  padding: 3px 6px;
-  border-radius: var(--radius-control);
-  background: var(--surface-float);
-  box-shadow: var(--shadow-float);
-  color: var(--text-primary);
-  font: var(--type-micro) / 1 var(--font-mono);
-  font-stretch: var(--stretch-mono);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
 /* A selected gap: the empty time Delete closes, washed and outlined like a selection. */
 .tl-gap {
   position: absolute;

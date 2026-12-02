@@ -562,7 +562,7 @@ test("@performance the Library opens within 100 ms, loads posters for rows in vi
   });
 
   // Closed, the tab makes no requests and keeps no timers running.
-  await page.getByRole("button", { name: "Media", exact: true }).click();
+  await page.getByRole("button", { name: /^Media( \d+)?$/ }).click();
   const before = posters.length;
   const quiet: string[] = [];
   page.on("request", (sent) => {

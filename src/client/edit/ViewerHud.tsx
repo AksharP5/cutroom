@@ -40,8 +40,9 @@ export const ViewerHud = memo(function ViewerHud({
       if (badge.dataset.icon !== icon) badge.dataset.icon = icon;
       badge.toggleAttribute(
         "data-reverse",
-        reading.kind === "shuttle" && reading.dir === "reverse",
+        reading.kind !== "volume" && reading.dir === "reverse",
       );
+      badge.toggleAttribute("data-hold", reading.kind === "hold");
       if (number.textContent !== text) number.textContent = text;
       if (suffix.textContent !== symbol) suffix.textContent = symbol;
       if (!badge.hasAttribute("data-visible")) badge.dataset.visible = "";
@@ -65,6 +66,7 @@ export const ViewerHud = memo(function ViewerHud({
         <span ref={value} />
         <span ref={unit} className="viewer-hud-unit" />
       </span>
+      <span className="viewer-hud-hold">hold</span>
     </div>
   );
 });

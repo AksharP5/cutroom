@@ -763,11 +763,14 @@ option {
   list-style: none;
 }
 .media-row {
+  --media-inset: 6px;
+  --media-thumb-width: 40px;
+  --media-thumb-height: 22px;
   display: flex;
   align-items: center;
   gap: 10px;
   height: var(--size-media-row);
-  padding: 0 6px;
+  padding: 0 var(--media-inset);
   border-radius: var(--radius-control);
   outline: none;
   cursor: pointer;
@@ -790,8 +793,8 @@ option {
   flex: none;
   display: grid;
   place-items: center;
-  width: 40px;
-  height: 22px;
+  width: var(--media-thumb-width);
+  height: var(--media-thumb-height);
   overflow: hidden;
   border-radius: var(--radius-clip);
   background: var(--surface-lane);
@@ -883,6 +886,22 @@ option {
   color: var(--text-tertiary);
   font-size: var(--type-2xs);
 }
+/* While a file's editing copy is made, its row says how far, and a line under the thumbnail
+   fills to the same percent. It moves only when the number changes. */
+.media-duration[data-preparing] {
+  color: var(--text-secondary);
+}
+.media-prepared {
+  position: absolute;
+  top: calc(50% + var(--media-thumb-height) / 2 + 1px);
+  left: var(--media-inset);
+  width: var(--media-thumb-width);
+  height: var(--stroke-rail);
+  background: var(--text-primary);
+  transform: scaleX(var(--prepared));
+  transform-origin: left;
+  pointer-events: none;
+}
 /* Library. Rows are Media rows; only the poster thumb and the filter row are its own. */
 .library-body {
   flex: 1;
@@ -969,9 +988,13 @@ option {
   text-align: center;
   color: var(--text-tertiary);
 }
-.media-empty strong {
-  color: var(--text-secondary);
-  font-weight: var(--weight-medium);
+/* An empty project's one invitation, where footage goes. */
+.media-invite {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  color: var(--text-tertiary);
 }
 .media-message {
   margin: 8px 12px 0;

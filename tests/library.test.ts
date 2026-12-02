@@ -747,10 +747,16 @@ test("a preview serves only its own files, under a sandboxing policy", async () 
     // The scene goes in at its own length, with its asset beside it.
     expect(html).toContain('data-duration="4.8"');
     expect((await request(`${page}assets/lt/bar.png`)).status).toBe(200);
-    expect(
-      (await request(`${page.replace(/\/[^/]+\/\d+x\d+\/$/, "/")}runtime.js`))
-        .status,
-    ).toBe(200);
+    const runtime = await request(
+      `${page.replace(/\/[^/]+\/\d+x\d+\/$/, "/")}runtime.js`,
+    );
+    expect(runtime.status).toBe(200);
+    const built = new URL(
+      "hyperframe.runtime.iife.js",
+      import.meta.resolve("@hyperframes/core"),
+    );
+    // The vendor build adds one newline to the file after embedding the runtime.
+    expect(`${await runtime.text()}\n`).toBe(await Bun.file(built).text());
     // Nothing outside the built folder, no hidden file, and no folder that was never built.
     for (const path of [
       `${page}..%2F..%2F..%2Fcatalog.json`,

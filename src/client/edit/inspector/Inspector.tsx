@@ -214,10 +214,11 @@ function OpacityField({
       label="Opacity"
       allowAuto={!keyed}
       max={1}
+      bounded
       value={
         keyed ? rounded(valueAt(clip, "opacity", local), true) : clip.opacity
       }
-      initial={keyed ? 1 : null}
+      initial={keyed ? undefined : null}
       half
       disabled={disabled}
       keyframe={
@@ -593,6 +594,7 @@ export function Inspector({
                 mixed={mixedGain}
                 unit="gain"
                 max={MAX_AUDIO_GAIN}
+                bounded
                 fps={timeline.fps}
                 after={<CombinedGain clips={sound} tracks={timeline.tracks} />}
                 onCommit={(volume) => {
@@ -947,6 +949,7 @@ export function Inspector({
                   initial={1}
                   unit="gain"
                   max={MAX_AUDIO_GAIN}
+                  bounded
                   fps={timeline.fps}
                   disabled={locked}
                   after={
