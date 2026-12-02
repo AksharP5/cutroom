@@ -1,6 +1,11 @@
 import { comboOf, keymap } from "../keymap";
 import { createHoldKey, MOMENTARY_SHUTTLE_MS } from "./holdKey";
-import type { Direction, Transport, TransportEvent } from "./transport";
+import type {
+  Direction,
+  Transport,
+  TransportEvent,
+  TransportState,
+} from "./transport";
 
 /** How long J or L stays down with K before a tap becomes a hold. */
 export const HOLD_MS = 250;
@@ -103,7 +108,9 @@ export function createJog(player: () => Transport) {
   let driving: Transport | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const down = new Map<JogKey, number>();
-  const momentary = createHoldKey<Direction>(MOMENTARY_SHUTTLE_MS);
+  const momentary = createHoldKey<Direction, TransportState>(
+    MOMENTARY_SHUTTLE_MS,
+  );
 
   function apply([next, effect]: [Jog, JogEffect]) {
     jog = next;
@@ -113,16 +120,23 @@ export function createJog(player: () => Transport) {
     else target.dispatch(effect);
   }
 
+  function restore(key: Direction | undefined, at: number) {
+    const hold = momentary.release(key, at);
+    // A newer transport command takes precedence over the old key.
+    if (hold && driving?.use.getState().state === hold.applied)
+      driving.restoreSpeed(hold.previous);
+  }
+
   return {
     /** A key went down, before any shortcut handles it. */
-    keyDown(key: JogKey) {
-      if (!down.has(key)) down.set(key, performance.now());
+    keyDown(key: JogKey, at: number) {
+      if (!down.has(key)) down.set(key, at);
     },
     /** The action for J, L or K ran. */
     press(key: JogKey) {
-      momentary.cancel();
       const since = down.get(key);
       if (since === undefined) {
+        momentary.cancel();
         const [, effect] = jogPress(idleJog, key);
         if (effect) apply([jog, effect]);
         return;
@@ -131,31 +145,31 @@ export function createJog(player: () => Transport) {
       const target = driving ?? player();
       const action = jogPress(jog, key);
       if (key !== "stop" && action[1]?.type === "shuttle") {
-        const previous = target.use.getState().state;
+        const current = target.use.getState().state;
+        const previous = momentary.previous(key, current);
+        momentary.cancel();
         apply(action);
         const applied = target.use.getState().state;
-        if (applied !== previous) {
-          momentary.begin(key, since, () => {
-            // A newer transport command takes precedence over the old key.
-            if (target.use.getState().state === applied)
-              target.restoreSpeed(previous);
-          });
-        }
-      } else apply(action);
+        if (applied !== current)
+          momentary.begin({ key, since, previous, applied });
+      } else {
+        momentary.cancel();
+        apply(action);
+      }
       clearTimeout(timer);
       if (jog.stop && jog.held && !jog.slow)
         timer = setTimeout(() => apply(jogHold(jog)), HOLD_MS);
     },
-    release(key: JogKey) {
+    release(key: JogKey, at: number) {
       down.delete(key);
-      if (key !== "stop") momentary.release(key);
+      if (key !== "stop") restore(key, at);
       apply(jogRelease(jog, key));
       if (!jog.stop && !jog.held) driving = null;
     },
-    reset() {
+    reset(at = performance.now()) {
       clearTimeout(timer);
       down.clear();
-      momentary.release();
+      restore(undefined, at);
       if (jog.held) apply(jogRelease(jog, jog.held));
       if (jog.stop) apply(jogRelease(jog, "stop"));
       driving = null;
