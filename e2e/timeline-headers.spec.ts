@@ -238,6 +238,7 @@ for (const [width, height] of [
           heights: { "0": trackHeight, "6": trackHeight },
         });
         await page.goto(`/#project/${project.id}`);
+        await expect(page.locator(".tl-lane").first()).toBeVisible();
         const positions = () =>
           page.locator(".tl-lane").evaluateAll((rows) =>
             rows.map((row) => ({

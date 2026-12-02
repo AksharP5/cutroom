@@ -531,6 +531,9 @@ test("F matches the frame under the playhead in the source viewer, source offset
   });
   expect(response.status(), await response.text()).toBe(200);
   await page.reload();
+  await expect(
+    page.getByRole("region", { name: "Timeline" }).locator("[data-clip]"),
+  ).toHaveCount(2);
   // 1:15 into the timeline is 2:15 into the source: green, where the timeline's own time is red.
   await seek(page, "115");
   await page.keyboard.press("f");
