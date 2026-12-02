@@ -1,4 +1,5 @@
 import type { Fps } from "../../shared/timeline/schema";
+import type { TimelinePlace } from "../../shared/timeline/view";
 import {
   clampPpf,
   cssMilliseconds,
@@ -33,11 +34,7 @@ export interface ViewState {
 }
 export type TimelineViewport = ReturnType<typeof createViewport>;
 /** A timeline's zoom and scroll; a fitted one fits again at its current length. */
-export interface ViewPlacement {
-  ppf: number;
-  scroll: number;
-  fitted: boolean;
-}
+export type ViewPlacement = Omit<TimelinePlace, "frame">;
 
 /**
  * Owns zoom and scroll for one timeline. Pixels per frame is the `--ppf` property on `grid`, so

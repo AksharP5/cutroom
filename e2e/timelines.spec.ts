@@ -1,5 +1,6 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { z } from "zod";
 import { expect, test } from "./fixtures";
 import { ProjectSchema } from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
@@ -249,4 +250,37 @@ test("a reload opens the timeline at the playhead, zoom and scroll it was left a
   await page.reload();
   await expect(timeline.locator("[data-clip]")).not.toHaveCount(0);
   await expect.poll(place).toEqual(left);
+
+  // Opening another project keeps this one's place for its next opening.
+  await clock.click();
+  await page
+    .getByRole("textbox", { name: "Go to time" })
+    .pressSequentially("00004500");
+  await page.keyboard.press("Enter");
+  await expect(clock).toHaveText("00:00:45:00");
+  const other = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Other cut" },
+      })
+    ).json(),
+  );
+  await page.evaluate((id) => (location.hash = `project/${id}`), other.id);
+  await expect(page.locator(".project-switcher")).toHaveText("Other cut");
+  await expect
+    .poll(async () => {
+      const open = z
+        .object({
+          places: z.record(z.string(), z.object({ frame: z.number() })),
+        })
+        .parse(
+          await (
+            await request.get(
+              `/api/cutroom/projects/${project.id}/timeline-open`,
+            )
+          ).json(),
+        );
+      return open.places["index.html"]?.frame;
+    })
+    .toBe(45 * 30);
 });

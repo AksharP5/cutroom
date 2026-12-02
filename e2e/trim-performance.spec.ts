@@ -4,6 +4,7 @@ import { timelineWorkload } from "../scripts/timeline-performance";
 import { expect, test } from "./fixtures";
 import {
   readTimeline,
+  showWholeTimeline,
   timelinePick,
   waitForTimelineBodies,
 } from "./timeline-picks";
@@ -47,6 +48,8 @@ for (const gesture of ["roll", "slip", "slide"] as const)
           .click();
         await page.keyboard.press("t");
         await waitForTimelineBodies(page);
+        // Each run reloads the project, which comes back where the last run left it.
+        await showWholeTimeline(page);
         // A slip starts in the body, a slide at the top, and a roll at the cut.
         const { x, y, right, top, bottom } = await timelinePick(page, clip);
         const from = {

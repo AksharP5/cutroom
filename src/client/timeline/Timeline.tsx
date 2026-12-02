@@ -1345,6 +1345,32 @@ export function Timeline({
     trackDrag,
   ]);
 
+  // The timeline shown, and where it was left when another project, a reload or a hidden window
+  // takes it away. Declared before the viewport so its cleanup runs while the viewport exists.
+  const shownComposition = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    const keep = (keepalive: boolean) => {
+      const view = viewport.current;
+      const composition = shownComposition.current;
+      if (view && composition)
+        leavePlace(
+          source.projectId,
+          composition,
+          { frame: clock.frame(), ...view.placement() },
+          keepalive,
+        );
+    };
+    // A reload or a closed window hides the page first, so this one event covers them.
+    const hidden = () => {
+      if (document.visibilityState === "hidden") keep(true);
+    };
+    document.addEventListener("visibilitychange", hidden);
+    return () => {
+      document.removeEventListener("visibilitychange", hidden);
+      keep(false);
+    };
+  }, [source.projectId, clock]);
+
   useLayoutEffect(() => {
     if (!scroller.current || !grid.current || !header.current) return;
     const created = createViewport(
@@ -1418,7 +1444,6 @@ export function Timeline({
 
   // Each composition opens at the zoom and scroll it was left at, also after a reload. Kept
   // before the new timeline is measured, while the viewport still holds the one being left.
-  const shownComposition = useRef<string | null>(null);
   useLayoutEffect(() => {
     const view = viewport.current;
     const left = shownComposition.current;
@@ -1428,32 +1453,6 @@ export function Timeline({
     view.measure({ frames, fps: { num: fps.num, den: fps.den } });
     view.place(placeOf(source.projectId, source.composition) ?? null);
   }, [source.projectId, source.composition]);
-  // A reload, a closed window or another project comes back to where this timeline was left.
-  useEffect(() => {
-    const keep = (keepalive: boolean) => {
-      const view = viewport.current;
-      const composition = shownComposition.current;
-      if (view && composition)
-        leavePlace(
-          source.projectId,
-          composition,
-          { frame: clock.frame(), ...view.placement() },
-          keepalive,
-        );
-    };
-    const hide = () => keep(true);
-    const hidden = () => {
-      if (document.visibilityState === "hidden") keep(true);
-    };
-    addEventListener("pagehide", hide);
-    document.addEventListener("visibilitychange", hidden);
-    return () => {
-      removeEventListener("pagehide", hide);
-      document.removeEventListener("visibilitychange", hidden);
-      keep(false);
-    };
-  }, [source.projectId, clock]);
-
   useClipMotion(
     lanes,
     timeline.clips,

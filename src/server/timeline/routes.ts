@@ -1177,10 +1177,13 @@ export function createTimelineRoutes(
       c.req.query("composition") ?? "index.html",
     );
     // A timeline renamed or removed as the editor leaves it has no place to keep.
-    await readSource(project, composition).catch((error: unknown) => {
-      if (isMissing(error)) throw new HttpError(404, "That timeline is gone.");
-      throw error;
-    });
+    const file = await stat(await projectPath(project, composition)).catch(
+      (error: unknown) => {
+        if (isMissing(error)) return null;
+        throw error;
+      },
+    );
+    if (!file?.isFile()) throw new HttpError(404, "That timeline is gone.");
     const place = parseInput(TimelinePlaceSchema, await c.req.json());
     await views.savePlace(project, composition, place);
     return c.json(place);

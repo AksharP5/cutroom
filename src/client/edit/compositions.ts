@@ -18,12 +18,7 @@ import {
   useTimeline,
 } from "./timeline";
 import { transport, useTransport } from "./transport";
-import {
-  keepPlace,
-  leavePlace,
-  placeOf,
-  rememberPlaces,
-} from "../timeline/places";
+import { keepPlace, placeOf, rememberPlaces } from "../timeline/places";
 
 /** Each composition's selection when it was last left, by project. */
 const levels = new Map<string, Selection>();
@@ -45,7 +40,8 @@ function go(
   if (state.projectId !== projectId || state.composition === composition)
     return;
   levels.set(level(projectId, state.composition), state.selection);
-  leavePlace(projectId, state.composition, {
+  // The timeline saves this with its zoom and scroll as it lets the level go.
+  keepPlace(projectId, state.composition, {
     frame: useTransport.getState().frame,
   });
   const left = placeOf(projectId, composition)?.frame;
