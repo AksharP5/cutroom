@@ -1,3 +1,4 @@
+import { expect } from "@playwright/test";
 import type { APIRequestContext, Locator, Page } from "@playwright/test";
 import { SPAN } from "../src/client/timeline/math";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
@@ -96,5 +97,22 @@ export async function waitForTimelineBodies(page: Page) {
     },
     undefined,
     { polling: 250 },
+  );
+}
+
+/**
+ * Fits the timeline and parks the playhead at its start, as a project first opens. A project
+ * opened again comes back at the playhead, zoom and scroll it was left at.
+ */
+export async function showWholeTimeline(page: Page) {
+  await page.getByRole("slider", { name: "Zoom", exact: true }).dblclick();
+  await expect(page.locator(".tl-grid")).toHaveAttribute(
+    "data-refit",
+    "settled",
+  );
+  await page.keyboard.press("Control+4");
+  await page.keyboard.press("Home");
+  await expect(page.getByRole("button", { name: /^Current time/ })).toHaveText(
+    "00:00:00:00",
   );
 }

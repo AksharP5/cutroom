@@ -79,6 +79,7 @@ import { SourceViewer } from "./SourceViewer";
 import { CompositionPath } from "./CompositionPath";
 import { Divider } from "../components/Divider";
 import { lastTimeline, newTimeline } from "./compositions";
+import { placeOf } from "../timeline/places";
 import { pictureTools, ToolButtons } from "./ToolButtons";
 import { Toast } from "../components/Toast";
 import { createJog, jogKeyOf } from "./jog";
@@ -242,11 +243,14 @@ export function EditPage({
     const fail = (error: unknown) => {
       if (!closing.signal.aborted) report(error);
     };
-    // The project opens on the timeline last shown, and reads only that one.
-    void lastTimeline(projectId, closing.signal).then((composition) => {
+    // The project opens on the timeline last shown, at the frame it was left on, and reads only
+    // that one.
+    void lastTimeline(projectId, closing.signal).then(async (composition) => {
       if (closing.signal.aborted) return;
+      const frame = placeOf(projectId, composition)?.frame;
       openTimeline(projectId, closing.signal, composition);
-      return loadTimeline(projectId, closing.signal);
+      await loadTimeline(projectId, closing.signal);
+      if (frame && !closing.signal.aborted) transport.seek(frame);
     });
     watchMattes(projectId, closing.signal);
     watchPreparation(projectId, closing.signal);

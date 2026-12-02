@@ -112,7 +112,8 @@ import {
   programmeViewport,
   publishProgrammeViewport,
 } from "./programmeViewport";
-import type { TimelineViewport, ViewPlacement } from "./view";
+import type { TimelineViewport } from "./view";
+import { leavePlace, placeOf } from "./places";
 import { formatTimecode } from "../../shared/timeline/timecode";
 import { TimecodeText } from "../components/TimecodeText";
 import { hint, keymap, useKeymap } from "../keymap";
@@ -959,9 +960,6 @@ const TrackHeads = memo(function TrackHeads({
   });
 });
 
-/** Where each composition's timeline was zoomed and scrolled when it was left, by project. */
-const placements = new Map<string, ViewPlacement>();
-
 /**
  * The timeline read view: ruler, track headers, clips, markers, review pins and the playhead.
  * Scrolling and zooming write to the DOM directly; React renders only when the view leaves the
@@ -1347,6 +1345,32 @@ export function Timeline({
     trackDrag,
   ]);
 
+  // The timeline shown, and where it was left when another project, a reload or a hidden window
+  // takes it away. Declared before the viewport so its cleanup runs while the viewport exists.
+  const shownComposition = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    const keep = (keepalive: boolean) => {
+      const view = viewport.current;
+      const composition = shownComposition.current;
+      if (view && composition)
+        leavePlace(
+          source.projectId,
+          composition,
+          { frame: clock.frame(), ...view.placement() },
+          keepalive,
+        );
+    };
+    // A reload or a closed window hides the page first, so this one event covers them.
+    const hidden = () => {
+      if (document.visibilityState === "hidden") keep(true);
+    };
+    document.addEventListener("visibilitychange", hidden);
+    return () => {
+      document.removeEventListener("visibilitychange", hidden);
+      keep(false);
+    };
+  }, [source.projectId, clock]);
+
   useLayoutEffect(() => {
     if (!scroller.current || !grid.current || !header.current) return;
     const created = createViewport(
@@ -1418,21 +1442,17 @@ export function Timeline({
     };
   }, [sizes]);
 
-  // Each composition keeps the zoom and scroll it was left at. Saved before the new timeline is
-  // measured, while the viewport still holds the one being left.
-  const shownComposition = useRef(source.composition);
+  // Each composition opens at the zoom and scroll it was left at, also after a reload. Kept
+  // before the new timeline is measured, while the viewport still holds the one being left.
   useLayoutEffect(() => {
     const view = viewport.current;
     const left = shownComposition.current;
     if (!view || left === source.composition) return;
-    placements.set(`${source.projectId}\n${left}`, view.placement());
+    if (left !== null) leavePlace(source.projectId, left, view.placement());
     shownComposition.current = source.composition;
     view.measure({ frames, fps: { num: fps.num, den: fps.den } });
-    view.place(
-      placements.get(`${source.projectId}\n${source.composition}`) ?? null,
-    );
+    view.place(placeOf(source.projectId, source.composition) ?? null);
   }, [source.projectId, source.composition]);
-
   useClipMotion(
     lanes,
     timeline.clips,
