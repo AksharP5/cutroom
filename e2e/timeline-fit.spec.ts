@@ -219,7 +219,7 @@ test(
       await expect.poll(async () => (await zoom()) * 75).toBeCloseTo(width, 1);
     };
     await setWidth(47.9);
-    await expect(clip("talk-5")).toHaveClass(/\bbare\b/);
+    await expect(run).toHaveCount(1);
     await expect(name("talk-5")).toHaveCount(0);
     await clip("talk-5").hover();
     await expect(timeline.locator('[data-clip-tag="talk-5"]')).toContainText(
@@ -237,10 +237,14 @@ test(
     await page.keyboard.press("a");
 
     await setWidth(48.1);
-    await expect(clip("talk-5")).not.toHaveClass(/\bbare\b/);
-    await expect(name("talk-5")).toBeVisible();
-    await expect(timeline.locator('[data-clip-tag="talk-5"]')).toHaveCount(0);
+    await expect(run).toHaveCount(1);
+    await expect(name("talk-5")).toHaveCount(0);
+    await clip("talk-5").hover();
+    const tag = timeline.locator('[data-clip-tag="talk-5"]');
+    await expect(tag).toContainText("talk.mp4");
+    await expect(tag).toContainText("00:00:02:15");
     await pick("talk-5");
+    await expect(name("talk-5")).toHaveText("talk.mp4");
     await expect(timeline.locator('[data-clip-outline="voice-5"]')).toHaveCount(
       1,
     );

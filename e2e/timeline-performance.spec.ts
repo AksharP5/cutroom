@@ -2,6 +2,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 import { test, expect } from "./fixtures";
+import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import {
   frameSummary,
   timelineFrames,
@@ -205,6 +206,18 @@ test(
     await installWorkCounters(page);
     await page.emulateMedia({ reducedMotion: "no-preference" });
     const project = await timelineWorkload(request, 1000);
+    const url = `/api/cutroom/projects/${project.id}`;
+    const { revision } = TimelineViewSchema.parse(
+      await (await request.get(`${url}/timeline`)).json(),
+    );
+    // Give the opening run a trailing edge that can scroll to the left of the view.
+    const trim = await request.post(`${url}/commands`, {
+      data: {
+        expectedRevision: revision,
+        commands: [{ type: "trim", clipId: "talk-1", edge: "end", to: 149 }],
+      },
+    });
+    expect(trim.ok(), await trim.text()).toBe(true);
     await page.goto(`/#project/${project.id}`);
     await waitForTimelineBodies(page);
     await settle(page);
@@ -226,17 +239,17 @@ test(
     const slider = page.getByRole("slider", { name: "Zoom", exact: true });
     await slider.press("End");
     const { clips } = await readTimeline(request, project.id);
-    const clip = clips.find(({ id }) => id === "talk-0");
-    if (!clip) throw new Error("Missing talk-0 in the timeline workload.");
+    const clip = clips.find(({ id }) => id === "talk-1");
+    if (!clip) throw new Error("Missing talk-1 in the timeline workload.");
     const end = (clip.start + clip.duration) * (await scale());
     await page
       .locator(".tl-scroll")
       .evaluate((element, left) => (element.scrollLeft = left), end - 20);
     await settle(page);
 
-    // The clip's trailing edge pushes its name off the left before this zoom. The zoom lands
-    // in the frame of the key, so the name is already where the new zoom has room for it.
-    const name = page.locator('[data-clip-label="talk-0"] .tl-name');
+    // The run's trailing edge pushes its name off the left. The key zoom makes room for the
+    // name in the same frame.
+    const name = page.locator('[data-run="talk-0"] .tl-name');
     const { before, after, easing } = await name.evaluate((element) => {
       const before = element.getBoundingClientRect().left;
       document.body.dispatchEvent(

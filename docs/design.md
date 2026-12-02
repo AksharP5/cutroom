@@ -114,15 +114,15 @@ Use the existing layer by role. Shared menus and dialogs use the browser's top l
 
 ### Timeline clip detail
 
-A picture clip shows its name strip when its timeline span reaches 48 px. Below that width the
-picture takes the full height under the rail. Narrow tiles crop around the center of the source
-frame. Audio keeps its waveform under the rail and puts its name over the waveform when it fits.
+Picture fills the clip under its rail. Narrower than 48 px, a picture uses one tile cropped around
+the centre of its source frame. Audio fills the same space with its waveform.
 Linked dialogue and voiceover rise from the bottom of the body. Music and effects stay centred.
-Point at a clip between 6 and 48 px wide or select it to read its own name at a narrower zoom.
 
-Adjacent narrow clips from one source share a name and clip count at the run's visible left edge.
-When the clips average under 6 px across the run, the filmstrip or waveform continues across the
-cuts. Each cut leaves a notch in the rail, and each clip can still be selected and edited on its own.
+Adjacent clips from one source share a name at the visible left edge of their run. The label shows
+from 60 px and adds a clip count at wider views. Point at or select a clip to read its own name and
+duration. A cut leaves a notch in the rail below 16 px and a one-pixel gap above that. When clips
+average under 6 px across a run, the filmstrip or waveform continues across its cuts. Each clip can
+still be selected and edited on its own.
 
 ## Motion
 

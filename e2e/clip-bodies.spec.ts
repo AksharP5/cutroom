@@ -107,7 +107,7 @@ for (const dpr of [1, 2])
       const isRed = ({ red, green, blue }: Awaited<ReturnType<typeof drawn>>) =>
         red > 200 && green < 60 && blue < 60;
 
-      // Both videos show their frames in the body, under the name strip.
+      // Both videos show their frames just below the rail and through the body.
       await expect.poll(async () => isRed(await drawn("sound", 12))).toBe(true);
       await expect
         .poll(async () => isRed(await drawn("silent", 12)))
@@ -115,6 +115,8 @@ for (const dpr of [1, 2])
       // Sound is on its linked audio clip, leaving the full video body for picture.
       await expect.poll(async () => isRed(await drawn("sound", 3))).toBe(true);
       expect(isRed(await drawn("silent", 3))).toBe(true);
+      for (const id of ["sound", "silent"])
+        expect(isRed(await drawn(id, await top(id)))).toBe(true);
       // Stereo dialogue and mono voiceover both rise from the floor. Mono music stays centred.
       for (const id of ["location", "take"]) {
         await expect.poll(async () => (await drawn(id, 3)).alpha).toBe(255);
