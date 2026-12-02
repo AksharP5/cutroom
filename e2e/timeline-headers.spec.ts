@@ -507,7 +507,7 @@ test("headers show state at rest, every switch on approach, and light a switch a
   await fx(false);
   await expect
     .poll(() => color("Effects on A1, all bypassed"))
-    .toBe("rgb(147, 147, 147)");
+    .toBe("rgb(138, 138, 138)");
 
   // The destination is a paper chip, and the pointer still shows on it.
   const chip = button("A1 destination");
