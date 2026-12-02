@@ -359,11 +359,11 @@
 }
 .tl-marker,
 .tl-pin {
-  transition: transform var(--duration-press) var(--ease-out);
+  transition: scale var(--duration-press) var(--ease-out);
 }
 .tl-marker:active,
 .tl-pin:active {
-  transform: scale(var(--press-scale));
+  scale: var(--press-scale);
 }
 .tl-marker::after,
 .tl-pin::before,
@@ -449,8 +449,9 @@
   z-index: var(--z-playhead);
   width: var(--stroke-hair);
   background: var(--playhead);
-  transform: translateX(round(var(--f) * var(--ppf) * 1px, 1px));
-  will-change: transform;
+  /* Playback updates this position independently of the zoom's transform animation. */
+  translate: round(var(--f) * var(--ppf) * 1px, 1px);
+  will-change: translate;
   pointer-events: none;
 }
 .tl-playhead {
@@ -1112,7 +1113,7 @@ input.tl-track-gain {
   hides whole.
 */
 .tl-label[data-held] .tl-length {
-  transform: translateX(var(--grow, 0px));
+  translate: var(--grow, 0px);
   background: var(--head);
   box-shadow: -6px 0 0 var(--head);
 }

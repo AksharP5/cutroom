@@ -4,10 +4,10 @@
   --edit-inspector: var(--width-inspector);
   grid-template-columns: var(--edit-code) minmax(0, 1fr) var(--edit-inspector);
 }
-.edit-page:has(.clip-inspector[data-open="false"]) {
+.edit-page[data-inspector="false"] {
   --edit-inspector: 0px;
 }
-.edit-page:has(.code-panel[data-open="true"]) {
+.edit-page[data-code="true"] {
   --edit-code: clamp(
     var(--width-code-min),
     var(--edit-code-width, var(--width-code)),

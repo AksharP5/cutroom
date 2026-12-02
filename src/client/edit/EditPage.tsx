@@ -149,6 +149,7 @@ export function EditPage({
 }) {
   const voiceover = useVoiceover(projectId);
   const codeOpen = useWorkspace((state) => state.code);
+  const inspectorOpen = useWorkspace((state) => state.inspector);
   const safeZones = useWorkspace((state) => state.safeZones);
   const audioScrubbing = useWorkspace((state) => state.audioScrubbing);
   const grid = useWorkspace((state) => state.grid);
@@ -692,7 +693,12 @@ export function EditPage({
   );
 
   return (
-    <div ref={page} className="edit-page">
+    <div
+      ref={page}
+      className="edit-page"
+      data-code={codeOpen}
+      data-inspector={inspectorOpen}
+    >
       {/* The header over the stage and the inspector; the project's own cell is over the left column. */}
       <header className="shell-head" role="banner">
         {/* Two toolbars with the notice between them, in neither. */}
