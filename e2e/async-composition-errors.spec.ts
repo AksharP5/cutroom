@@ -126,15 +126,13 @@ for (const scenario of scenarios)
       expect(text).toContain(message);
       await expect(notice).toContainText(`${file}:`);
       await notice.getByRole("button", { name: "Dismiss" }).click();
-      await page
-        .getByRole("button", { name: "Play forward", exact: true })
-        .click();
+      await page.getByRole("button", { name: "Play", exact: true }).click();
       await expect(
         page.getByRole("button", {
           name: "Current time. Click to type a time.",
         }),
       ).not.toHaveText("00:00:00:00");
-      await page.getByRole("button", { name: "Stop", exact: true }).click();
+      await page.getByRole("button", { name: "Play", exact: true }).click();
       await expect(notice).toHaveCount(0);
     } finally {
       await client.close();

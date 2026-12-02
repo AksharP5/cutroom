@@ -1,6 +1,7 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test } from "./fixtures";
+import { seekFrame } from "./position-helpers";
 import { shownFrames } from "./timeline-picks";
 import type { APIRequestContext, Page } from "@playwright/test";
 import { z } from "zod";
@@ -139,7 +140,7 @@ test("a comment pins where you click, takes every key while you type, and stays 
 }) => {
   const project = await openProject(page, request, "Pinned comment");
   const now = page.getByRole("button", { name: /^Current time/ });
-  const stop = page.getByRole("button", { name: "Stop" });
+  const play = page.getByRole("button", { name: "Play", exact: true });
   const note = page.getByLabel("What should change?");
 
   await page.keyboard.press("c");
@@ -151,7 +152,7 @@ test("a comment pins where you click, takes every key while you type, and stays 
   await page.keyboard.press("Shift+Enter");
   await page.keyboard.type("x i o");
   await expect(note).toHaveValue("Lift it, keep a beat. Ok? Jump\nx i o");
-  await expect(stop).toHaveAttribute("aria-pressed", "true");
+  await expect(play).toHaveAttribute("aria-pressed", "false");
   await expect(now).toHaveText("00:00:00:00");
   expect(await project.range()).toEqual({ in: null, out: null });
   await expect(page.getByRole("button", { name: /^Comment/ })).toHaveAttribute(
@@ -378,8 +379,8 @@ test("ruler scrubbing returns focus to an open note and exit io never edits the 
   await page.keyboard.type("exit io");
   await expect(field).toHaveValue("Keep exit io");
   await expect(
-    page.getByRole("button", { name: "Stop", exact: true }),
-  ).toHaveAttribute("aria-pressed", "true");
+    page.getByRole("button", { name: "Play", exact: true }),
+  ).toHaveAttribute("aria-pressed", "false");
   expect(await (await request.get(`${project.base}/timeline`)).json()).toEqual(
     before,
   );
@@ -936,9 +937,7 @@ for (const viewport of [
       [0.99, 0.99],
       [0.01, 0.99],
     ]) {
-      await page
-        .getByRole("button", { name: "First frame", exact: true })
-        .click();
+      await seekFrame(page, 0);
       const spot = await project.at(x!, y!);
       await page.mouse.click(spot.x, spot.y);
       const field = page.getByLabel("What should change?");
@@ -1159,11 +1158,11 @@ test("single-frame notes stay readable in playback and acceptance removes both p
     }
     throw new Error("The playback note did not appear and fade.");
   });
-  await page.getByRole("button", { name: "Play forward", exact: true }).click();
+  await page.getByRole("button", { name: "Play", exact: true }).click();
   const observed = await playback;
   expect(observed.held).toBe(true);
   expect(observed.visibleFor).toBeGreaterThanOrEqual(1000);
-  await page.getByRole("button", { name: "Stop", exact: true }).click();
+  await page.getByRole("button", { name: "Play", exact: true }).click();
   await page.getByRole("button", { name: /^Review note 1/ }).click();
   await expect(pin).toBeVisible();
   await expect(
@@ -1366,9 +1365,7 @@ test("Esc after setting or clearing a note end discards the note and keeps its t
   const project = await openProject(page, request, "End then escape");
   const field = page.getByLabel("What should change?");
   for (const clearEnd of [false, true]) {
-    await page
-      .getByRole("button", { name: "First frame", exact: true })
-      .click();
+    await seekFrame(page, 0);
     await page.getByRole("button", { name: /^Comment/ }).click();
     const point = await project.at(0.3, 0.5);
     await page.mouse.click(point.x, point.y);

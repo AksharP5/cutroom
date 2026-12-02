@@ -319,7 +319,7 @@ test("cancelling a HyperFrames grade restores the paused source colours", async 
   await expect(source).not.toHaveAttribute("data-cutroom-held", "");
   const holds = frame.locator("canvas[data-cutroom-video-hold]");
   await expect(holds).toHaveCount(1);
-  await page.getByRole("button", { name: "Play forward" }).click();
+  await page.getByRole("button", { name: "Play", exact: true }).click();
   await expect(holds).toHaveCount(0);
 });
 

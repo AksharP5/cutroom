@@ -19,6 +19,7 @@ test("tool icons are named by their key, and the tooltip waits once then follows
   for (const action of [
     "cutroomDraw",
     "cutroomComment",
+    "cutroomRegion",
     "editTrim",
     "editBlade",
     "editPointer",
@@ -27,6 +28,9 @@ test("tool icons are named by their key, and the tooltip waits once then follows
     await expect(tool).toBeVisible();
     await page.keyboard.press(keymap[action].keys[0]);
     await expect(tool).toHaveAttribute("aria-pressed", "true");
+    await expect(page.locator('.edit-tool[aria-pressed="true"]')).toHaveCount(
+      1,
+    );
   }
   // Each group of tools has its own tooltip; found through a button, so the test holds wherever
   // the group sits.
