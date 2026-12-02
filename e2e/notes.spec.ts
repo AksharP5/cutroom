@@ -1,6 +1,7 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test } from "./fixtures";
+import { shownFrames } from "./timeline-picks";
 import type { APIRequestContext, Page } from "@playwright/test";
 import { z } from "zod";
 import { AnnotationSchema, ProjectSchema } from "../src/shared/project";
@@ -123,13 +124,9 @@ test("a five-note pass keeps its pins and strokes when the same tool row edits t
     { steps: 10 },
   );
   await page.mouse.up();
-  await expect
-    .poll(() => rule.evaluate((clip) => clip.style.getPropertyValue("--s")))
-    .toBe("30");
+  await expect.poll(async () => (await shownFrames(rule)).start).toBe(30);
   await page.keyboard.press("Control+z");
-  await expect
-    .poll(() => rule.evaluate((clip) => clip.style.getPropertyValue("--s")))
-    .toBe("0");
+  await expect.poll(async () => (await shownFrames(rule)).start).toBe(0);
   expect(await project.notes()).toEqual(saved);
   await expect(page.locator(".edit-note-pin")).toHaveCount(5);
   await page.getByRole("button", { name: "Review", exact: true }).click();
