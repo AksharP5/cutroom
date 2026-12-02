@@ -4978,6 +4978,12 @@ function installPreviewBridge(
           await picture;
           await paint();
           if (initialTiming && confirmedStructure === null) {
+            // A seek sent before the structure is confirmed, such as reopening a timeline at the
+            // frame it was left on, is not recorded. Its late writes would read as an edit.
+            await win.__hfWaitForSeekCompletion?.().catch(() => {});
+            await new Promise((resolve) => requestAnimationFrame(resolve));
+          }
+          if (initialTiming && confirmedStructure === null) {
             for (const clip of liveClips) {
               const element = clipElement(clip.id);
               if (
