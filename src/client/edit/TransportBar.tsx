@@ -21,7 +21,7 @@ import {
   parseTimecode,
   timecodeDigits,
 } from "../../shared/timeline/timecode";
-import { transport, velocity } from "./transport";
+import { frameAtScrubPointer, velocity } from "./transport";
 import { TimecodeText } from "../components/TimecodeText";
 import type { Transport } from "./transport";
 
@@ -146,10 +146,7 @@ export function ScrubMarks({ player }: { player: Transport }) {
   );
 }
 
-/**
- * A scrub track with the range shaded: thin in the fullscreen viewer; under a source, its strip of
- * picture and sound with the marked part bracketed and the rest dimmed.
- */
+/** The source's strip of picture and sound, with its marked range bracketed. */
 export function ScrubTrack({
   player,
   children,
@@ -158,11 +155,17 @@ export function ScrubTrack({
   children?: ReactNode;
 }) {
   const duration = player.use((state) => state.duration);
+  const bounds = useRef<DOMRectReadOnly | null>(null);
   const scrub = (event: PointerEvent<HTMLDivElement>) => {
-    const bounds = event.currentTarget.getBoundingClientRect();
-    player.scrub(
-      Math.floor(((event.clientX - bounds.left) / bounds.width) * duration),
-    );
+    if (bounds.current)
+      player.scrub(
+        frameAtScrubPointer(event.clientX, bounds.current, duration),
+      );
+  };
+  const release = () => {
+    if (!bounds.current) return;
+    bounds.current = null;
+    player.release();
   };
   return (
     <div
@@ -172,6 +175,10 @@ export function ScrubTrack({
       aria-valuemin={0}
       aria-valuemax={duration}
       onPointerDown={(event) => {
+        if (event.button !== 0 || !duration || bounds.current) return;
+        const box = event.currentTarget.getBoundingClientRect();
+        if (!box.width) return;
+        bounds.current = box;
         event.currentTarget.setPointerCapture(event.pointerId);
         scrub(event);
       }}
@@ -179,8 +186,9 @@ export function ScrubTrack({
         if (event.currentTarget.hasPointerCapture(event.pointerId))
           scrub(event);
       }}
-      onPointerUp={() => player.release()}
-      onPointerCancel={() => player.release()}
+      onPointerUp={release}
+      onPointerCancel={release}
+      onLostPointerCapture={release}
     >
       {children}
       <ScrubMarks player={player} />
@@ -212,8 +220,6 @@ export function TransportBar({
       : "";
   return (
     <>
-      {/* A source has its own scrub track under its picture. */}
-      {fullscreen && player === transport && <ScrubTrack player={player} />}
       <div
         className="edit-transport"
         aria-label="Transport"

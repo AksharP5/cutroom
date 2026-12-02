@@ -4,7 +4,6 @@ import { normalizeRateSpec } from "@hyperframes/core";
 import { timeAtSourceTime } from "@hyperframes/core/speed-ramp";
 import { runFfmpeg, VideoSourceExtractionError } from "@hyperframes/engine";
 import type { VideoElement } from "@hyperframes/engine";
-import { z } from "zod";
 import { sourcePictures } from "../media/pictureIndex.ts";
 import { localMediaInputOptions } from "../media/input.ts";
 import {
@@ -18,19 +17,13 @@ import type { PlacedMedia } from "../../shared/timeline/piece.ts";
 import { placedMedia } from "../../shared/timeline/placedMedia.ts";
 import { frameCacheSource } from "./frameCache.ts";
 import { projectPath } from "../projects/path.ts";
-import { FpsSchema, type Fps } from "../../shared/timeline/schema.ts";
+import type { Fps } from "../../shared/timeline/schema.ts";
 import {
   ordinalDecode,
   picturePiece,
   picturesAt,
   RETRY_KEYFRAMES,
 } from "./pictureSelection.ts";
-
-export const PictureSlotsSchema = z.object({
-  first: z.number().int(),
-  fps: FpsSchema,
-  slots: z.array(z.number().int().nonnegative().nullable()),
-});
 
 // A render worker handles one document. Runtime-authored picture timing keeps
 // using the producer's discovered values when it differs from compilation.

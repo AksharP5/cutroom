@@ -41,7 +41,7 @@ export interface AudioElement {
   type: "audio" | "video";
   /** Exact placement on the 48 kHz mix clock: `start` and `end` as sample indices. */
   samples?: { start: number; end: number };
-  /** The share of a host-prepared ramp run this element plays; see `setRampAudioReader`. */
+  /** The share of a host-prepared ramp run this element plays; see `RenderHost.readRampAudio`. */
   rampRun?: AudioRampRun;
 }
 

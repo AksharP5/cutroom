@@ -8,6 +8,7 @@ import {
   timelineWorkload,
 } from "../scripts/timeline-performance";
 import { filmstripSettle, watchFilmstrip } from "./filmstrip-performance";
+import { installWorkCounters, measureWork, settle } from "./work-counts";
 import {
   readTimeline,
   timelinePick,
@@ -195,3 +196,72 @@ for (const count of [400, 500] as const)
       }
     },
   );
+
+test(
+  "a keyboard zoom at the timeline origin does not force layout",
+  { tag: "@performance" },
+  async ({ page, request }) => {
+    test.setTimeout(120_000);
+    await installWorkCounters(page);
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    const project = await timelineWorkload(request, 1000);
+    await page.goto(`/#project/${project.id}`);
+    await waitForTimelineBodies(page);
+    await settle(page);
+    const grid = page.locator(".tl-grid");
+    const scale = () =>
+      grid.evaluate((element: HTMLElement) =>
+        Number(element.style.getPropertyValue("--ppf")),
+      );
+    const fit = await scale();
+    const cdp = await page.context().newCDPSession(page);
+    const { editor } = await measureWork(page, cdp, () =>
+      page.keyboard.press("Control+Equal"),
+    );
+    await cdp.detach();
+
+    expect(await scale()).toBeGreaterThan(fit);
+    expect(editor.forced, "synchronous editor style and layout").toBe(0);
+
+    const slider = page.getByRole("slider", { name: "Zoom", exact: true });
+    await slider.press("End");
+    await expect(grid).toHaveAttribute("data-refit", "settled");
+    const { clips } = await readTimeline(request, project.id);
+    const clip = clips.find(({ id }) => id === "talk-0");
+    if (!clip) throw new Error("Missing talk-0 in the timeline workload.");
+    const end = (clip.start + clip.duration) * (await scale());
+    await page
+      .locator(".tl-scroll")
+      .evaluate((element, left) => (element.scrollLeft = left), end - 20);
+    await settle(page);
+
+    // The clip's trailing edge pushes its name off the left before this zoom.
+    // The zoom ends with room for the whole name, but it should start where it was.
+    const name = page.locator('[data-clip-label="talk-0"] .tl-name');
+    const {
+      before,
+      start,
+      end: settled,
+    } = await name.evaluate((element) => {
+      const before = element.getBoundingClientRect().left;
+      document.body.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          code: "Minus",
+          ctrlKey: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+      const [animation] = element.getAnimations();
+      if (!animation?.effect) throw new Error("The clip name did not ease.");
+      animation.pause();
+      animation.currentTime = 0;
+      const start = element.getBoundingClientRect().left;
+      animation.finish();
+      const end = element.getBoundingClientRect().left;
+      return { before, start, end };
+    });
+    expect(Math.abs(start - before)).toBeLessThan(1);
+    expect(settled - before).toBeGreaterThan(8);
+  },
+);
