@@ -8,7 +8,7 @@ import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import { agentTurn, playSession } from "./agent-turn";
 import { expect, test } from "./fixtures";
 
-test("Review and chat keep factual outcomes beside literal agent labels and count repeats", async ({
+test("Review and chat keep factual outcomes beside literal agent labels, one row per pass", async ({
   page,
   request,
   baseURL,
@@ -70,10 +70,13 @@ test("Review and chat keep factual outcomes beside literal agent labels and coun
         .count(),
     ).toBe(0);
     await page.getByRole("button", { name: "Review", exact: true }).click();
-    const rows = page.getByRole("list", { name: "Composition changes" });
-    await expect(rows.getByRole("listitem")).toHaveText([
-      `${factual}, 2 times`,
-    ]);
+    const rows = page.getByRole("list", { name: "Agent changes" });
+    // Each of the two passes is its own row, titled by the agent's words as text, with the outcome.
+    await expect(rows.getByRole("listitem")).toHaveCount(2);
+    for (const row of await rows.getByRole("listitem").all()) {
+      await expect(row.locator(".inspector-change-text")).toHaveText(label);
+      await expect(row).toContainText("Extended Card by 1 s");
+    }
     await expect(
       page.getByRole("button", { name: "Accept all agent changes" }),
     ).toBeVisible();

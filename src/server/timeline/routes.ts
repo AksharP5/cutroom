@@ -10,10 +10,12 @@ import type { TimelineViewSettings } from "../../shared/timeline/view";
 import {
   ChangeDetailsInputSchema,
   ledgerChanges,
-  pendingEdit,
-  reviewRows,
+  pendingPasses,
 } from "../../shared/timeline/reviewChanges";
-import type { InspectorChange } from "../../shared/timeline/reviewChanges";
+import type {
+  InspectorChange,
+  ReviewChanges,
+} from "../../shared/timeline/reviewChanges";
 import type { ClipSourcesSchema } from "../../shared/code";
 import { destinationTracks, shownTracks } from "../../shared/timeline/tracks";
 import { projectViews } from "../projects/view";
@@ -871,16 +873,17 @@ export function createTimelineRoutes(
       c.req.query("composition") ?? "index.html",
     );
     if (input.view === "review") {
-      const edits = await reviews.changeDetails(project, composition);
-      const pending = edits.filter(pendingEdit);
+      const passes = pendingPasses(
+        await reviews.changeDetails(project, composition),
+      );
+      const changes = passes
+        .filter((pass) => !pass.noteIds?.length)
+        .map(({ members, ...pass }) => pass);
       return c.json({
-        hasChanges: pending.length > 0,
-        compositionChanges: reviewRows(
-          input.includeClips
-            ? pending
-            : pending.filter((edit) => edit.clipId === null),
-        ),
-      });
+        hasChanges: passes.length > 0,
+        pending: changes.length,
+        changes,
+      } satisfies ReviewChanges);
     }
     const snapshot = await reviews.readComposition(
       project,

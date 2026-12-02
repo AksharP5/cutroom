@@ -1,6 +1,9 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { expect, test } from "./fixtures";
+import { agentTurn, playSession } from "./agent-turn";
 import {
   AnnotationSchema,
   ProjectSchema,
@@ -61,11 +64,11 @@ test("an invalid clip envelope keeps the picture, Review, and Undo usable", asyn
   ).toBeVisible();
   const openReview = () =>
     page.getByRole("button", { name: "Review", exact: true }).click();
-  const changes = page.getByRole("list", { name: "Composition changes" });
+  const changes = page.getByRole("list", { name: "Agent changes" });
   const accept = page.getByRole("button", { name: "Accept all agent changes" });
   const undo = page.getByRole("button", { name: "Undo", exact: true });
   await openReview();
-  await expect(changes).toContainText("Edit index.html");
+  await expect(changes).toContainText("Edited index.html composition");
   await expect(accept).toBeVisible();
   await expect(undo).toBeEnabled();
   await page.screenshot({
@@ -76,7 +79,7 @@ test("an invalid clip envelope keeps the picture, Review, and Undo usable", asyn
   await page.reload();
   await expect(headline).toHaveText("Updated picture");
   await openReview();
-  await expect(changes).toContainText("Edit index.html");
+  await expect(changes).toContainText("Edited index.html composition");
   const media = page.getByRole("region", { name: "Media" });
   await media.getByRole("button", { name: /^Compositions/ }).click();
   const compositions = media.getByRole("list", { name: "Compositions" });
@@ -427,4 +430,83 @@ test("owner queue order and withdrawal survive reload, and Accept clears the age
     .getByRole("button", { name: "Accept", exact: true })
     .click();
   await expect(page.locator("[data-agent-span]")).toHaveCount(0);
+});
+
+test("Review counts the agent's passes in blue, then your unsent notes in yellow, and the reply opens it", async ({
+  page,
+  request,
+  baseURL,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Review count" },
+      })
+    ).json(),
+  );
+  const base = `/api/cutroom/projects/${project.id}`;
+  const { revision, timeline } = TimelineViewSchema.parse(
+    await (await request.get(`${base}/timeline`)).json(),
+  );
+  // One agent pass over every clip is one change.
+  const client = new Client({ name: "review-count", version: "1" });
+  await client.connect(
+    new StreamableHTTPClientTransport(new URL("/mcp", baseURL), {
+      requestInit: { headers: { origin: baseURL! } },
+    }),
+  );
+  try {
+    const edited = await client.callTool({
+      name: "timeline_edit",
+      arguments: {
+        projectId: project.id,
+        expectedRevision: revision,
+        label: "Fade the cards",
+        commands: timeline.clips.map((clip) => ({
+          type: "setClip",
+          clipId: clip.id,
+          opacity: 0.5,
+        })),
+      },
+    });
+    expect(edited.isError, JSON.stringify(edited.content)).not.toBe(true);
+  } finally {
+    await client.close();
+  }
+  const turn = agentTurn(project.id);
+  await playSession(page, [turn.session([turn.ask, turn.reply], "idle")]);
+  await page.goto(`/#project/${project.id}`);
+  const count = page
+    .getByRole("button", { name: "Review", exact: true })
+    .locator(".note-count");
+  await expect(count).toHaveText("1");
+  await expect(count).toHaveAttribute("data-tone", "agent");
+
+  // Under the agent's reply, the change it left opens Review, where it is a row of its own.
+  await page
+    .getByRole("complementary", { name: "Agent chat" })
+    .getByRole("button", { name: "1 change to review", exact: true })
+    .click();
+  const changes = page.getByRole("list", { name: "Agent changes" });
+  await expect(changes.getByRole("listitem")).toHaveCount(1);
+  await expect(changes).toContainText("Fade the cards");
+  await expect(
+    page
+      .getByRole("region", { name: "To review notes", exact: true })
+      .locator(".review-group-head .mono"),
+  ).toHaveText("1");
+  await changes.getByRole("button", { name: "Accept", exact: true }).click();
+  await expect(count).toHaveCount(0);
+
+  // With nothing from the agent waiting, an unsent note is counted, in yellow.
+  AnnotationSchema.parse(
+    await (
+      await request.post(`${base}/annotations`, {
+        data: { kind: "comment", body: "Tighten the end", time: 1 },
+      })
+    ).json(),
+  );
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(count).toHaveText("1");
+  await expect(count).toHaveAttribute("data-tone", "human");
 });

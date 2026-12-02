@@ -219,6 +219,8 @@ export function ChatPanel({
   workingNote,
   waitingNotes,
   onOpenNote,
+  toReview,
+  onOpenReview,
 }: {
   project: Pick<Project, "id" | "path">;
   visible: boolean;
@@ -232,6 +234,9 @@ export function ChatPanel({
   workingNote: number | null;
   waitingNotes: readonly ReviewItem[];
   onOpenNote: (note: ReviewItem) => void;
+  /** Agent passes that wait on you and no note asked for. */
+  toReview: number;
+  onOpenReview: () => void;
 }) {
   const projectId = project.id;
   const [alwaysAllow, setAlwaysAllow] = useState(false);
@@ -1033,6 +1038,20 @@ export function ChatPanel({
         followRef={follow}
       >
         {question}
+        {/* Under the latest reply only: what it left for you, a step from Review. */}
+        {!busy &&
+          session?.messages.at(-1)?.role === "assistant" &&
+          toReview > 0 && (
+            <button
+              type="button"
+              className="chat-to-review"
+              onClick={onOpenReview}
+            >
+              {toReview === 1
+                ? "1 change to review"
+                : `${toReview} changes to review`}
+            </button>
+          )}
       </Transcript>
       {notice && (
         <div

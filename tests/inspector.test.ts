@@ -19,7 +19,7 @@ import {
 } from "../src/client/edit/inspector/fields";
 import {
   ledgerChanges,
-  reviewRows,
+  pendingPasses,
   shownChanges,
 } from "../src/shared/timeline/reviewChanges";
 import { editLabel } from "../src/shared/timeline/labels";
@@ -535,26 +535,6 @@ test("away from its clip, an edit label names the clip and says how far it chang
   expect(label({ type: "setClip", clipId: "still", opacity: 0.5 })).toBe(
     "Set opacity to 50% for still.png",
   );
-  expect(
-    reviewRows(
-      [
-        "Extended still.png by 1 s",
-        "Edited index.html composition",
-        "Edited index.html composition",
-      ].map((label, index) => ({
-        id: `edit-${index}`,
-        clipId: null,
-        composition: "index.html",
-        label,
-        at: "2026-01-01T00:00:00.000Z",
-        by: "agent" as const,
-        accepted: false,
-      })),
-    ).map((row) => [row.label, row.count]),
-  ).toEqual([
-    ["Extended still.png by 1 s", 1],
-    ["Edited index.html composition", 2],
-  ]);
 });
 
 test("edit labels describe the commands with past tense and the actual values", () => {
@@ -767,4 +747,47 @@ test("position edits name the distance moved rather than an absolute coordinate"
   expect(label(50)).toBe("Moved 40 px right");
   expect(label(-30, -10)).toBe("Moved 40 px left; Moved 10 px up");
   expect(label(null, null)).toBe("Reset position");
+});
+
+test("pending passes are agent work the owner has not settled, one per history entry", () => {
+  const edit = (
+    id: string,
+    historyId: string | undefined,
+    extra: Partial<{
+      by: "human" | "agent";
+      accepted: boolean;
+      resolution: "owner" | "source";
+      noteIds: string[];
+    }> = {},
+  ) => ({
+    id,
+    clipId: id,
+    composition: "index.html",
+    label: `Edited ${id}`,
+    at: "2026-01-01T00:00:00.000Z",
+    by: "agent" as const,
+    accepted: false,
+    historyId,
+    ...extra,
+  });
+  const passes = pendingPasses([
+    // One pass over three clips is one change.
+    edit("a", "h1"),
+    edit("b", "h1"),
+    edit("c", "h1"),
+    // A pass with no history entry stands alone.
+    edit("d", undefined),
+    // Your own edit, accepted work and work the owner changed again are not waiting.
+    edit("e", "h2", { by: "human" }),
+    edit("f", "h3", { accepted: true }),
+    edit("g", "h4", { resolution: "owner" }),
+    // A pass made for a note still waits; the review view counts it as the note.
+    edit("h", "h5", { noteIds: ["note-1"] }),
+  ]);
+  expect(passes.map((pass) => [pass.groupId, pass.members.length])).toEqual([
+    ["h1", 3],
+    ["d", 1],
+    ["h5", 1],
+  ]);
+  expect(passes.at(-1)?.noteIds).toEqual(["note-1"]);
 });

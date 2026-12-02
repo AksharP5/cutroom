@@ -102,9 +102,9 @@ test("a rendered GSAP tween edit produces one composition row and no clip underl
   await expect(
     page.getByRole("region", { name: "To review notes", exact: true }),
   ).toContainText("Shortened the title slide-in");
-  const shared = page.getByRole("list", { name: "Composition changes" });
-  await expect(shared.getByRole("listitem")).toHaveCount(1);
-  await expect(shared).toHaveText("Edited index.html composition");
+  // The pass answered the note, so it waits as the note, not as a row of its own.
+  const shared = page.getByRole("list", { name: "Agent changes" });
+  await expect(shared).toHaveCount(0);
   await expect(page.locator(".edit-stage[data-preview-ready]")).toBeVisible();
   await seekFrame(page, 6);
   await expect.poll(titleX).toBeCloseTo(-40, 0);
@@ -137,7 +137,9 @@ test("a rendered GSAP tween edit produces one composition row and no clip underl
     ).ok(),
   ).toBe(true);
   await expect(shared.getByRole("listitem")).toHaveCount(1);
-  await expect(shared).toHaveText("Edited index.html composition");
+  await expect(shared.locator(".inspector-change-text")).toHaveText(
+    "Edited index.html composition",
+  );
   await expect(page.locator("[data-agent-span]")).toHaveCount(0);
   await page.screenshot({
     path: testInfo.outputPath("shared-agent-change.png"),
@@ -195,7 +197,7 @@ for (const [name, before, after, expectedX] of [
     expect(saved.ok()).toBe(true);
     await expect.poll(titleX).toBeCloseTo(expectedX, 0);
     await page.getByRole("button", { name: "Review", exact: true }).click();
-    const rows = page.getByRole("list", { name: "Composition changes" });
+    const rows = page.getByRole("list", { name: "Agent changes" });
     await expect(rows.getByRole("listitem")).toHaveCount(1);
     await expect(page.locator("[data-agent-span]")).toHaveCount(0);
     await info.attach("rendered-state", {

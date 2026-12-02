@@ -6,7 +6,6 @@ import {
   lazy,
   useCallback,
   useEffect,
-  useLayoutEffect,
   useRef,
   useState,
   type ReactNode,
@@ -47,7 +46,8 @@ import { ProjectsHome } from "./components/ProjectsHome";
 import { ContextMenuHost, revealAction } from "./components/ContextMenu";
 import { ShortcutSheet } from "./components/ShortcutSheet";
 import { ReviewPanel } from "./components/ReviewPanel";
-import { saveReviewNote } from "./review";
+import { saveReviewNote, toReviewStatuses } from "./review";
+import { useProjectReviewChanges } from "./edit/reviewChanges";
 import { EditorToolsContext } from "./edit/editorTools";
 import { ScriptPanel } from "./components/ScriptPanel";
 import { StatusBar } from "./components/StatusBar";
@@ -129,16 +129,23 @@ export function App() {
   const newNotes = projectDocument.items.filter(
     (item) => item.review.status === "open",
   );
-  // The Review badge counts notes that wait on you: unsent, done, or asking.
-  const waiting = projectDocument.items.filter((item) =>
-    ["open", "done", "blocked"].includes(item.review.status),
-  ).length;
+  // The Review tab says what waits on you, one number at a time: the agent's work (passes you have
+  // not accepted, and notes it answered or asked about) in its blue, or once none of that waits,
+  // your unsent notes in yellow.
+  const reviewChanges = useProjectReviewChanges(projectId ?? "", !!projectId);
+  const agentWaiting =
+    (reviewChanges?.pending ?? 0) +
+    projectDocument.items.filter((item) =>
+      toReviewStatuses.includes(item.review.status),
+    ).length;
+  const reviewCount = agentWaiting
+    ? { tone: "agent", count: agentWaiting }
+    : newNotes.length
+      ? { tone: "human", count: newNotes.length }
+      : null;
   const workingIndex = projectDocument.items.findIndex(
     (item) => item.review.status === "working",
   );
-  const tabs = useRef<HTMLElement>(null);
-  const indicator = useRef<HTMLSpanElement>(null);
-  const activeTab = chatVisible ? 0 : panel === "review" ? 1 : 2;
   const [dialog, setDialog] = useState<
     "projects" | "create" | "settings" | "shortcuts" | null
   >(null);
@@ -187,24 +194,6 @@ export function App() {
     return () => closing.abort();
   }, [projectId]);
   const project = projects?.find((item) => item.id === projectId);
-
-  // The tab indicator moves and resizes with transform only.
-  useLayoutEffect(() => {
-    const nav = tabs.current;
-    const bar = indicator.current;
-    if (!nav || !bar) return;
-    const place = () => {
-      const tab = nav.querySelectorAll("button")[activeTab];
-      if (!tab) return;
-      // The bar spans the label, inside the padding that keeps the focus ring clear.
-      const inset = parseFloat(getComputedStyle(tab).paddingLeft);
-      bar.style.transform = `translateX(${tab.offsetLeft + inset}px) scaleX(${(tab.offsetWidth - inset * 2) / 100})`;
-    };
-    place();
-    const ready = requestAnimationFrame(() => (bar.dataset.ready = ""));
-    void document.fonts.ready.then(place);
-    return () => cancelAnimationFrame(ready);
-  }, [activeTab, project?.id, waiting]);
 
   const loadProjects = useCallback(async () => {
     const request = ++projectListRequest.current;
@@ -598,11 +587,7 @@ export function App() {
             className="work-panel"
             aria-label="Project workspace"
           >
-            <nav
-              className="workspace-tabs"
-              aria-label="Workspace panels"
-              ref={tabs}
-            >
+            <nav className="workspace-tabs" aria-label="Workspace panels">
               <button
                 className={chatVisible ? "active" : ""}
                 aria-pressed={chatVisible}
@@ -624,7 +609,11 @@ export function App() {
                 }}
               >
                 Review
-                {waiting > 0 && <span className="note-count">{waiting}</span>}
+                {reviewCount && (
+                  <span className="note-count" data-tone={reviewCount.tone}>
+                    {reviewCount.count}
+                  </span>
+                )}
               </button>
               <button
                 className={
@@ -639,7 +628,6 @@ export function App() {
               >
                 Script
               </button>
-              <span className="tab-indicator" ref={indicator} />
             </nav>
             <aside
               key={`notebook:${project.id}`}
@@ -731,6 +719,11 @@ export function App() {
               onPromptConsumed={consumePrompt}
               workingNote={workingIndex < 0 ? null : workingIndex + 1}
               waitingNotes={newNotes}
+              toReview={reviewChanges?.pending ?? 0}
+              onOpenReview={() => {
+                setPanel("review");
+                setWorkPanel("notebook");
+              }}
               onOpenNote={(note) => {
                 openReview(note.id);
                 void seek(note.time, note.compositionPath);

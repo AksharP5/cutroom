@@ -66,18 +66,11 @@ export function ledgerChanges(edits: ClipEdits, clipIds?: ReadonlySet<string>) {
 }
 
 /**
- * The review list's rows: one per distinct change, counted when it repeats. Edits with no
- * sentence of their own share their file's label, so a file edited five times is one row.
+ * Agent passes still waiting for the owner: pending edits grouped by the history entry that
+ * made them, one row per pass however many clips it touched.
  */
-export function reviewRows(edits: ClipEdits) {
-  const rows = new Map<string, { id: string; label: string; count: number }>();
-  for (const edit of edits) {
-    const row = rows.get(edit.label);
-    if (row) row.count++;
-    else rows.set(edit.label, { id: edit.id, label: edit.label, count: 1 });
-  }
-  return [...rows.values()];
-}
+export const pendingPasses = (edits: ClipEdits) =>
+  ledgerChanges(edits.filter(pendingEdit));
 
 export const InspectorChangeSchema = ClipEditSchema.extend({
   groupId: z.string(),
@@ -88,17 +81,19 @@ export const InspectorChangeSchema = ClipEditSchema.extend({
 });
 export type InspectorChange = z.infer<typeof InspectorChangeSchema>;
 export const ReviewChangesSchema = z.object({
+  /** Any agent edit waits, including one made for a note. */
   hasChanges: z.boolean(),
-  compositionChanges: z.array(
-    z.object({ id: z.string(), label: z.string(), count: z.number() }),
-  ),
+  /** Passes that wait on the owner and no note asked for: a pass made for a note counts as the note. */
+  pending: z.number().int().nonnegative(),
+  changes: z.array(InspectorChangeSchema),
 });
+export type ReviewChanges = z.infer<typeof ReviewChangesSchema>;
 export const ChangeDetailsInputSchema = z.discriminatedUnion("view", [
   z.object({
     view: z.literal("inspector"),
     clipIds: z.array(z.string()).optional(),
   }),
-  z.object({ view: z.literal("review"), includeClips: z.boolean() }),
+  z.object({ view: z.literal("review") }),
 ]);
 export const AcceptRowSchema = z.object({
   groupId: z.string(),

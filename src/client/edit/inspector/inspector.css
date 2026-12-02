@@ -267,7 +267,8 @@
 .inspector-changes li[data-pending] {
   box-shadow: inset var(--stroke-rail) 0 var(--agent);
 }
-.clip-inspector :is(.inspector-change, .inspector-markers button) {
+:is(.clip-inspector, .review-panel)
+  :is(.inspector-change, .inspector-markers button) {
   flex: 1;
   min-width: 0;
   min-height: var(--size-ledger-row);
@@ -297,7 +298,10 @@
   color: var(--text-primary);
 }
 /* An agent row is two lines: the agent's words, then its name and what it touched. */
-.clip-inspector .inspector-changes li[data-by="agent"] .inspector-change {
+:is(.clip-inspector, .review-panel)
+  .inspector-changes
+  li[data-by="agent"]
+  .inspector-change {
   flex-wrap: wrap;
   row-gap: 0;
   padding-block: var(--space-1);
@@ -326,7 +330,7 @@
   font-size: var(--type-xs);
   white-space: nowrap;
 }
-.clip-inspector .inspector-accept {
+:is(.clip-inspector, .review-panel) .inspector-accept {
   flex: none;
   font-weight: var(--weight-semibold);
 }
