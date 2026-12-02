@@ -1,3 +1,4 @@
+// Modified by Cutroom to let the render host prepare capture pages and frames.
 // fallow-ignore-file complexity code-duplication
 /**
  * Frame Capture Service
@@ -108,6 +109,7 @@ import {
 import { getAvailableMemoryMb } from "./systemMemory.js";
 import { isPsnrFilterAvailable } from "../utils/psnrFilterAvailability.js";
 import { DEFAULT_CONFIG, applyConcreteGpuScreenshotClamp, type EngineConfig } from "../config.js";
+import { renderHost } from "./renderHost.js";
 import type {
   CaptureOptions,
   CaptureVideoMetadataHint,
@@ -1651,6 +1653,7 @@ async function constructCaptureSession(
 
   const page = await browser.newPage();
   onPageCreated(page);
+  await renderHost().preparePage?.(page, serverUrl + "/");
   // Cap the existing session's inspection buffer; new sessions have separate buffers.
   const frame = page.mainFrame();
   // Frame.client is runtime-only, so keep capture working when it is absent.
@@ -3577,6 +3580,7 @@ async function prepareFrameForCapture(
     ).__hf?.colorGrading;
     await runtime?.waitForActiveLuts?.();
   });
+  await renderHost().beforeFrame?.(page, quantizedTime);
   const beforeCaptureMs = Date.now() - beforeCaptureStart;
 
   // Page-side compositing three-phase protocol:
@@ -4082,6 +4086,7 @@ interface StaticVerificationDependencies {
  */
 export async function createStaticVerificationPage(session: CaptureSession): Promise<Page> {
   const page = await session.browser.newPage();
+  await renderHost().preparePage?.(page, session.serverUrl + "/");
   const pageNavigationTimeout =
     session.config?.pageNavigationTimeout ?? DEFAULT_CONFIG.pageNavigationTimeout;
   const pageReadyTimeout = session.config?.playerReadyTimeout ?? DEFAULT_CONFIG.playerReadyTimeout;
