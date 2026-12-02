@@ -18,13 +18,6 @@ const output = join(root, "vendor", "@hyperframes");
 const scratch = join(root, ".cutroom-dev");
 const markerPath = join(output, ".build-id");
 const marker = Bun.file(markerPath);
-const patchDir = join(root, "patches");
-const patches = new Map(
-  [...new Bun.Glob("@hyperframes*.patch").scanSync(patchDir)].map((file) => [
-    decodeURIComponent(file).replace("+", "/").slice(0, -".patch".length),
-    join(patchDir, file),
-  ]),
-);
 const generated = new Set(["dist", "docs", "schemas", "LICENSE", "README.md"]);
 
 const env = { ...process.env };
@@ -32,12 +25,12 @@ delete env.SANDBOX_RUNTIME_VARIANT;
 delete env.HYPERFRAME_RUNTIME_BUILD_ID;
 delete env.HYPERFRAME_RUNTIME_VERSION;
 
-function run(args: string[], cwd: string, commandEnv = env) {
+function run(args: string[], cwd: string) {
   const result = Bun.spawnSync(args, {
     cwd,
     stdout: "inherit",
     stderr: "inherit",
-    env: commandEnv,
+    env,
   });
   if (result.exitCode !== 0)
     throw new Error(`${args.join(" ")} failed in ${cwd}`);
@@ -57,7 +50,6 @@ async function buildId() {
     ...[...new Bun.Glob("**/*").scanSync({ cwd: source, dot: true })]
       .filter(sourceInput)
       .map((path) => join(source, path)),
-    ...patches.values(),
     ...packages.map(({ name }) => join(output, basename(name), "package.json")),
   ];
   for (const path of paths.sort()) {
@@ -71,10 +63,6 @@ async function buildId() {
 
 async function build() {
   const updateManifests = process.argv.includes("--update-manifests");
-  for (const spec of patches.keys()) {
-    if (!packages.some(({ name, version }) => spec === `${name}@${version}`))
-      throw new Error(`No matching HyperFrames package for the ${spec} patch`);
-  }
   const id = updateManifests ? undefined : await buildId();
   if (
     id &&
@@ -175,21 +163,6 @@ async function build() {
         join(packageStage, "package.json"),
         `${JSON.stringify(runtimeManifest, null, 2)}\n`,
       );
-      const patch = patches.get(`${manifest.name}@${manifest.version}`);
-      if (patch) {
-        run(
-          [
-            "git",
-            "apply",
-            ...(updateManifests
-              ? ["--include=package.json", "--allow-empty"]
-              : []),
-            patch,
-          ],
-          packageStage,
-          { ...env, GIT_CEILING_DIRECTORIES: stage },
-        );
-      }
       const expected = Bun.file(join(packageStage, "package.json"));
       if (updateManifests) {
         await Bun.write(target, expected);
