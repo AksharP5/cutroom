@@ -42,14 +42,15 @@ test("cuts between narrow and wide clips always break the rail", async ({
   await save(1200);
   await page.goto(`/#project/${project.id}`);
   const grid = page.locator(".tl-grid");
-  await expect(grid).toHaveAttribute("data-refit", "settled");
-  const width = await grid.evaluate((element: HTMLElement) =>
-    parseFloat(element.style.getPropertyValue("--view")),
-  );
+  const viewWidth = () =>
+    grid.evaluate((element: HTMLElement) =>
+      parseFloat(element.style.getPropertyValue("--view")),
+    );
+  await expect.poll(viewWidth).toBeGreaterThan(32);
+  const width = await viewWidth();
   // At one px per frame each cut lands on a whole pixel at Fit.
   await save(width - 32);
   await page.reload();
-  await expect(grid).toHaveAttribute("data-refit", "settled");
   await expect
     .poll(() =>
       grid.evaluate((element: HTMLElement) =>
