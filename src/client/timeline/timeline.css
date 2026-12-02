@@ -894,33 +894,6 @@ input.tl-track-gain {
   left: 0;
   z-index: var(--z-clip-selected);
 }
-/*
-  Where a keyboard edit, Undo or Redo changed each lane: a 3 px paper line at the cut that fades
-  out. Opacity only. With reduced motion it holds, then goes, with no fade.
-*/
-.tl-seam {
-  position: absolute;
-  z-index: var(--z-range-lines);
-  width: var(--stroke-span);
-  margin-left: -1px;
-  background: var(--selection);
-  opacity: 0;
-  pointer-events: none;
-  animation: tl-seam var(--duration-seam) var(--ease-out);
-}
-@keyframes tl-seam {
-  from {
-    opacity: var(--seam-opacity);
-  }
-  to {
-    opacity: 0;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .tl-seam {
-    animation-timing-function: step-end;
-  }
-}
 /* The active side of a cut uses the same paper bracket as clip selection. */
 .tl-edit-edge {
   position: absolute;
