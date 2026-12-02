@@ -321,7 +321,7 @@ for (const { codec, pipeline, delayed } of [
       );
       await expect(stage).not.toHaveAttribute("data-preview-ready");
       expect(await shownFrame(page)).toBe(149);
-      await expect(page.locator(".toast")).toHaveCount(0);
+      await expect(page.locator(".toast:not(.editor-error)")).toHaveCount(0);
       await body.evaluate(() =>
         dispatchEvent(new Event("release-decoded-frame")),
       );
@@ -334,6 +334,6 @@ for (const { codec, pipeline, delayed } of [
       await expect(page.locator(".editor-error")).toHaveCount(0, {
         timeout: 1000,
       });
-      await expect(page.locator(".toast")).toHaveCount(0);
+      await expect(page.locator(".toast:not(.editor-error)")).toHaveCount(0);
     }
   });

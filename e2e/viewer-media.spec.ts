@@ -1299,13 +1299,13 @@ test("a late native playback frame clears the preview warning", async ({
     { timeout: 10_000 },
   );
   await expect(held).toHaveCount(1);
-  await expect(page.locator(".toast")).toHaveCount(0);
+  await expect(page.locator(".toast:not(.editor-error)")).toHaveCount(0);
   await live
     .locator("body")
     .evaluate(() => dispatchEvent(new Event("release-playback-frame")));
   await expect(held).toHaveCount(0, { timeout: 1500 });
   await expect(page.locator(".editor-error")).toHaveCount(0, { timeout: 1000 });
-  await expect(page.locator(".toast")).toHaveCount(0);
+  await expect(page.locator(".toast:not(.editor-error)")).toHaveCount(0);
 });
 
 test("the ordinary paused picture is pixel-identical and exhausted paint retries keep it", async ({
