@@ -5,7 +5,7 @@ import { promisify } from "node:util";
 import { ProjectSchema } from "../src/shared/project";
 import { expect, test } from "./fixtures";
 
-test("footage being prepared shows how far on its clip and in the status bar, and stops when done", async ({
+test("footage being prepared shows how far on its file's row, its clip and in the status bar, and stops when done", async ({
   page,
   request,
 }) => {
@@ -20,6 +20,16 @@ test("footage being prepared shows how far on its clip and in the status bar, an
     join(project.path, "index.html"),
     `<main data-composition-id="main" data-duration="4" data-fps="30"><video src="take.mkv" id="take" class="clip" data-start="0" data-duration="4" data-track-index="0" muted></video></main>`,
   );
+  await promisify(execFile)("ffmpeg", [
+    "-v",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "testsrc2=size=320x180:rate=30:duration=4",
+    "-y",
+    join(project.path, "take.mkv"),
+  ]);
   // The server's answer while the take's proxy is being made, then once it is done.
   let made: number | null = 0.42;
   await page.route("**/media/sources?*", (route) =>
@@ -44,11 +54,19 @@ test("footage being prepared shows how far on its clip and in the status bar, an
   await page.goto(`/#project/${project.id}`);
   const status = page.locator(".status-preparing");
   await expect(status).toHaveText("Preparing take.mkv 42%");
+  // The file's row says how far in place of its length, with a line filling under the thumbnail.
+  const row = page
+    .getByRole("region", { name: "Media", exact: true })
+    .getByRole("listitem", { name: "take.mkv" });
+  const length = row.locator(".media-duration");
+  const line = row.locator(".media-prepared");
+  await expect(length).toHaveText("42%");
+  await expect(line).toHaveCSS("transform", "matrix(0.42, 0, 0, 1, 0, 0)");
   const clip = page.locator('.tl-clip[data-clip="take"]');
   await expect(clip).toHaveClass(/\bpreparing\b/);
-  const length = page.locator('[data-clip-label="take"] .tl-preparing');
+  const label = page.locator('[data-clip-label="take"] .tl-preparing');
   const shown = () =>
-    length.evaluate((element) =>
+    label.evaluate((element) =>
       getComputedStyle(element).getPropertyValue("--made").trim(),
     );
   await expect.poll(shown).toBe("42");
@@ -57,11 +75,15 @@ test("footage being prepared shows how far on its clip and in the status bar, an
   made = 0.7;
   await expect(status).toHaveText("Preparing take.mkv 70%");
   await expect.poll(shown).toBe("70");
+  await expect(length).toHaveText("70%");
+  await expect(line).toHaveCSS("transform", "matrix(0.7, 0, 0, 1, 0, 0)");
 
   made = null;
   await expect(status).toHaveCount(0);
   await expect(clip).not.toHaveClass(/\bpreparing\b/);
   await expect(page.locator(".tl-preparing")).toHaveCount(0);
+  await expect(line).toHaveCount(0);
+  await expect(length).toHaveText("00:00:04:00");
 });
 
 test("opening a timeline prepares only its own footage, not another timeline's", async ({
