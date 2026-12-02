@@ -253,3 +253,22 @@ export function createViewerWait(
     }
   };
 }
+
+export function paintViewerWait(
+  label: HTMLElement | null,
+  message: string | null,
+  announce: boolean,
+) {
+  if (!label) return;
+  if (message !== null) {
+    if (announce) {
+      label.removeAttribute("aria-hidden");
+      label.setAttribute("role", "status");
+    } else {
+      label.setAttribute("aria-hidden", "true");
+      label.removeAttribute("role");
+    }
+    label.textContent = message;
+  }
+  label.hidden = message === null;
+}

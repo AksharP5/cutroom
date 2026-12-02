@@ -37,7 +37,9 @@ import { useTimeline } from "./timeline";
 import { ScrubMarks, ScrubTrack } from "./TransportBar";
 import { SourceStrip, drawFileWave } from "./SourceStrip";
 import { ViewerHud } from "./ViewerHud";
+import { createViewerWait, paintViewerWait } from "./viewerHandoff";
 import type { RuntimePlayer } from "./transport";
+import "./viewer-wait.css";
 
 const edits = [
   {
@@ -76,6 +78,7 @@ function mediaPlayer(
   element: HTMLMediaElement,
   seekPosition: (seconds: number) => number,
   readPosition: () => number,
+  onSeekPending?: (pending: boolean) => void,
 ): RuntimePlayer {
   let waiting: number | null = null;
   let turn = 0;
@@ -84,9 +87,12 @@ function mediaPlayer(
     const mine = ++turn;
     busy = true;
     const shown = () => {
-      if (mine !== turn) return;
+      if (mine !== turn || !busy) return;
       busy = false;
-      if (waiting === null) return;
+      if (waiting === null) {
+        onSeekPending?.(false);
+        return;
+      }
       const next = waiting;
       waiting = null;
       go(next);
@@ -103,6 +109,7 @@ function mediaPlayer(
   }
   return {
     play() {
+      onSeekPending?.(false);
       // The playhead may start playing while a paused seek is still painting.
       if (waiting !== null) {
         const next = waiting;
@@ -117,6 +124,7 @@ function mediaPlayer(
     },
     pause: () => element.pause(),
     seek(seconds) {
+      onSeekPending?.(true);
       if (busy) waiting = seconds;
       else go(seconds);
     },
@@ -214,7 +222,7 @@ function SourceMedia({
   };
   /** Width over height, once the file says; a picture fills the stage at that shape. */
   const [shape, setShape] = useState(16 / 9);
-  const [preparing, setPreparing] = useState(false);
+  const waitLabel = useRef<HTMLDivElement>(null);
   const src = mediaUrl(projectId, file.path, version);
   const name = file.path.split("/").at(-1);
   const failed = () => {
@@ -230,6 +238,23 @@ function SourceMedia({
     const controller = new AbortController();
     const { signal } = controller;
     const video = element instanceof HTMLVideoElement ? element : null;
+    const showWait = createViewerWait((message, announce) =>
+      paintViewerWait(waitLabel.current, message, announce),
+    );
+    let preparing = false;
+    let seeking = false;
+    const updateWait = () => {
+      if (preparing) {
+        showWait("Preparing footage", true);
+        return;
+      }
+      const { state, frame, fps } = sourcePlayer.use.getState();
+      showWait(
+        seeking && (state.kind === "stopped" || state.kind === "scrubbing")
+          ? `Loading frame ${formatTimecode(frame, fps)}`
+          : null,
+      );
+    };
     let sourceStart = file.start ?? 0;
     let proxyOffset = 0;
     let pictures: PictureSource | null = null;
@@ -260,6 +285,13 @@ function SourceMedia({
             return Math.max(0, seek - proxyOffset);
           },
           () => Math.max(0, element.currentTime + proxyOffset - sourceStart),
+          video
+            ? (pending) => {
+                if (signal.aborted) return;
+                seeking = pending;
+                updateWait();
+              }
+            : undefined,
         ),
       );
     };
@@ -267,6 +299,14 @@ function SourceMedia({
     element.addEventListener("loadedmetadata", ready, { signal });
 
     if (video) {
+      video.addEventListener(
+        "loadeddata",
+        () => {
+          preparing = false;
+          updateWait();
+        },
+        { signal },
+      );
       const asset = (kind: string) =>
         mediaAssetUrl(projectId, kind, file.path, version);
       video.addEventListener(
@@ -300,7 +340,9 @@ function SourceMedia({
           video.removeAttribute("src");
           video.load();
         }
-        setPreparing(true);
+        preparing = true;
+        seeking = false;
+        updateWait();
         const editingProxy = makesProxy(probe.video);
         if (editingProxy) proxyOffset = probe.video.proxyOffset ?? 0;
         void fetchPictureSource(asset("frames"), signal).then((index) => {
@@ -333,6 +375,7 @@ function SourceMedia({
     }
     return () => {
       controller.abort();
+      showWait(null);
       sourcePlayer.attach(null);
     };
   }, []);
@@ -392,17 +435,13 @@ function SourceMedia({
         )}
         {file.kind === "video" && (
           <>
-            <video
-              ref={hold}
-              preload="auto"
-              playsInline
-              onLoadedData={() => setPreparing(false)}
+            <video ref={hold} preload="auto" playsInline />
+            <div
+              ref={waitLabel}
+              className="edit-preparing viewer-wait"
+              aria-hidden="true"
+              hidden
             />
-            {preparing && (
-              <div className="edit-preparing" role="status">
-                Preparing footage
-              </div>
-            )}
           </>
         )}
         {!pictured && (
