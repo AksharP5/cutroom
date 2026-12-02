@@ -799,7 +799,8 @@ export function MediaPanel({
         <h2 className="panel-views">
           {(
             [
-              ["media", "Media", media?.length ?? 0],
+              // The count shows once the folder is read, 0 included.
+              ["media", "Media", media?.length],
               ...(compositions?.length
                 ? [
                     [
@@ -818,7 +819,9 @@ export function MediaPanel({
               onClick={() => setView(value)}
             >
               {label}
-              {count > 0 && <span className="panel-count">{count}</span>}
+              {count !== undefined && (
+                <span className="panel-count">{count}</span>
+              )}
             </button>
           ))}
           <button
@@ -949,7 +952,7 @@ export function MediaPanel({
             No matching media
           </div>
         ) : media?.length === 0 ? (
-          <div className="media-invite">
+          <div className="media-invite" role="status">
             {importing ? (
               !desktop && <span>Importing</span>
             ) : (

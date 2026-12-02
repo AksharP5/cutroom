@@ -973,10 +973,6 @@ option {
   text-align: center;
   color: var(--text-tertiary);
 }
-.media-empty strong {
-  color: var(--text-secondary);
-  font-weight: var(--weight-medium);
-}
 /* An empty project's one invitation, where footage goes. */
 .media-invite {
   display: grid;
