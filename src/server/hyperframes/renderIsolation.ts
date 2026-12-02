@@ -9,6 +9,8 @@ import { adjustmentCapture } from "./adjustmentCapture.ts";
 import { spanIndex } from "../../shared/timeline/spanIndex.ts";
 import { isolateCapturePage, previewPolicy } from "./isolation.ts";
 import { captureBrowserArgs } from "./captureBrowserArgs.ts";
+import { chromeSdrColourFilters } from "./videoColour.ts";
+import { frameCacheSource } from "./frameCache.ts";
 import { PARALLEL_ENCODES } from "./exportMemory.ts";
 import { chromiumSocketPathFits } from "./ownedDirectories.ts";
 import type { RenderJob } from "@hyperframes/producer";
@@ -312,9 +314,6 @@ export function registerRenderIsolation(
   const httpErrors = JSON.stringify(
     new URL("../../shared/errors.ts", import.meta.url).href,
   );
-  const colour = JSON.stringify(
-    new URL("./videoColour.ts", import.meta.url).href,
-  );
   const imageVariables = JSON.stringify(
     new URL("./imageVariables.ts", import.meta.url).href,
   );
@@ -323,9 +322,6 @@ export function registerRenderIsolation(
   );
   const freezeSources = JSON.stringify(
     new URL("./freezeSources.ts", import.meta.url).href,
-  );
-  const frameCache = JSON.stringify(
-    new URL("./frameCache.ts", import.meta.url).href,
   );
   const capturePictures = JSON.stringify(
     new URL("./capturePictures.ts", import.meta.url).href,
@@ -344,6 +340,39 @@ export function registerRenderIsolation(
     browserArgs: captureBrowserArgs,
     preparePage: isolateCapturePage,
     capturedFrame,
+    planPictures: async (video, path, fps, timelineEnd, signal) => {
+      // It imports the engine, so it loads only once the hooks are registered.
+      const pictures = await import("./capturePictures.ts");
+      const plan = await pictures.capturePictures(
+        video,
+        path,
+        range?.projectDir,
+        fps,
+        timelineEnd,
+        captureFrames(),
+        signal,
+      );
+      return (
+        plan && {
+          lookup: plan.lookup,
+          count: plan.ordinals.length,
+          cacheKey: plan.cacheKey,
+          extract: (input) => pictures.extractPictures({ ...input, plan }),
+        }
+      );
+    },
+    // A span's plan keeps each clip's pictures in a folder named after it.
+    picturesPerClip: Boolean(range?.range),
+    sdrColourFilters: chromeSdrColourFilters,
+    // Keeps full chroma in intermediate JPEGs for every delivery format.
+    fullChromaJpeg: true,
+    // The server prunes under an exclusive lock. An age-based sweep during capture can remove
+    // files the current render still needs.
+    prunesExtractionCache: true,
+    ...(range?.range && {
+      extractionCacheSource: (path: string) =>
+        frameCacheSource(path, range.projectDir),
+    }),
     ...(adjustment && {
       beforeFrame: async (page, time) => {
         await page.evaluate(
@@ -361,7 +390,6 @@ export function registerRenderIsolation(
     }),
   });
   let producerLoaded = false;
-  let extractorLoaded = false;
   registerHooks({
     load(url, context, nextLoad) {
       const loaded = nextLoad(url, context);
@@ -385,154 +413,6 @@ export function registerRenderIsolation(
           );
         return { ...loaded, source };
       }
-      if (
-        url.endsWith(
-          "/@hyperframes/engine/dist/services/videoFrameExtractor.js",
-        )
-      ) {
-        let source = `import { capturePictures, extractPictures } from ${capturePictures};\nimport { captureFrames as cutroomCaptureFrames } from ${JSON.stringify(import.meta.url)};\nimport { chromeSdrColourFilters as cutroomColour } from ${colour};\n${String(loaded.source)}`;
-        // The server prunes under an exclusive lock. An age-based sweep during capture can
-        // remove files the current render still needs.
-        source = replaceOnce(
-          source,
-          "    const sweepDue = breakdown.cacheMisses > 0 ||\n        (cacheRootDir !== undefined && gcSweepDue(cacheRootDir, GC_STALENESS_MS));",
-          "    const sweepDue = false;",
-          url,
-        );
-        source = replaceOnce(
-          source,
-          "return [...chromeGuessForUntaggedMatrix(metadata), SDR_CANVAS_PASSTHROUGH_FILTER];",
-          "return [...cutroomColour(metadata), SDR_CANVAS_PASSTHROUGH_FILTER];",
-          url,
-        );
-        // Keep full chroma in intermediate JPEGs for every delivery format.
-        source = replaceOnce(
-          source,
-          "scale=flags=neighbor+accurate_rnd,format=gbrp,scale=out_color_matrix=bt601:out_range=pc:flags=neighbor,format=yuv420p",
-          "scale=flags=neighbor+accurate_rnd+full_chroma_int,format=gbrp,scale=out_color_matrix=bt601:out_range=pc:flags=bicubic+accurate_rnd,format=yuv444p",
-          url,
-        );
-        // Cache entries must carry the colour transform and the JPEG layout.
-        source = replaceOnce(
-          source,
-          '            work.finalFrameOnly ? "final-frame" : undefined,\n',
-          `            work.finalFrameOnly ? "final-frame" : undefined,
-            work.cutroomPictures?.cacheKey,
-            ...cutroomColour(work.metadata).filter((filter) => filter.startsWith("colorspace=")),
-            work.format === "jpg" ? "cutroom-jpeg444" : undefined,
-`,
-          url,
-        );
-        source = replaceOnce(
-          source,
-          "            alignClipStartToFirstOutputFrame(video, fps);",
-          `            const cutroomPictures = await inExtractionSlot(() => capturePictures(
-                video, videoPath, ${JSON.stringify(range?.projectDir)}, configuredFps,
-                options.timelineEnd, cutroomCaptureFrames(), signal), signal);
-            if (cutroomPictures) {
-                video.cutroomPictures = cutroomPictures.lookup;
-                const format = resolveFrameFormat(metadata, options.format);
-                const sdrToHdrTransfer = sdrToHdrTransfers[index];
-                const hdrToSdrTransform = options.toneMapHdrToSdr === true && isHdrColorSpaceUtil(metadata.colorSpace)
-                    ? await hdrToSdrTransformKey()
-                    : undefined;
-                const keyInput = cacheKeyInputs[index];
-                if (keyInput) keyInput.mediaStart = 0;
-                return { work: {
-                    video, videoPath, index, metadata, format, sdrToHdrTransfer,
-                    hdrToSdrTransformKey: hdrToSdrTransform, cutroomPictures,
-                    videoDuration: 1, extractionMediaStart: 0,
-                    // A span's plan keeps each clip's pictures in a folder named after it, so clips never share one.
-                    dedupeKey: JSON.stringify([videoPath, cutroomPictures.cacheKey, format, sdrToHdrTransfer, hdrToSdrTransform${range?.range ? ", video.id" : ""}]),
-                } };
-            }
-            alignClipStartToFirstOutputFrame(video, fps);`,
-          url,
-        );
-        source = replaceOnce(
-          source,
-          "            finalFrameOnly: work.finalFrameOnly,",
-          "            cutroomPictures: work.cutroomPictures,\n            finalFrameOnly: work.finalFrameOnly,",
-          url,
-        );
-        source = replaceOnce(
-          source,
-          "    function lookupCacheFor(work) {\n        if (!cacheRootDir)",
-          "    function lookupCacheFor(work) {\n        if (!cacheRootDir || work.cutroomPictures?.ordinals.length === 0)",
-          url,
-        );
-        source = replaceOnce(
-          source,
-          "        if (work.finalFrameOnly ||\n            work.metadata.isVFR ||",
-          "        if (work.cutroomPictures || work.finalFrameOnly ||\n            work.metadata.isVFR ||",
-          url,
-        );
-        source = replaceOnce(
-          source,
-          "    if (misses.some(({ work }) => work.finalFrameOnly))",
-          "    if (misses.some(({ work }) => work.cutroomPictures || work.finalFrameOnly))",
-          url,
-        );
-        source = replaceOnce(
-          source,
-          '    if (!(playableDuration > 0)) {\n        throw new VideoSourceExtractionError("invalid_media", false, "Video source has no positive duration", `Playable video stream duration is ${playableDuration}s`);\n    }\n    if (startTime >= playableDuration) {',
-          '    if (!options.cutroomPictures && (!(playableDuration > 0) || startTime >= playableDuration)) {\n        if (!(playableDuration > 0)) throw new VideoSourceExtractionError("invalid_media", false, "Video source has no positive duration", `Playable video stream duration is ${playableDuration}s`);',
-          url,
-        );
-        source = replaceOnce(
-          source,
-          "    const sampleAtOutputFps = !options.finalFrameOnly;",
-          "    const sampleAtOutputFps = !options.finalFrameOnly && !options.cutroomPictures;",
-          url,
-        );
-        source = replaceOnce(
-          source,
-          '    encodeArgs.push("-y", outputPattern);',
-          `    encodeArgs.push("-y", outputPattern);
-    if (options.cutroomPictures) {
-        const plan = options.cutroomPictures;
-        options.onProgress?.({ planned: plan.ordinals.length });
-        await inExtractionSlot(() => extractPictures({
-            plan, decodeArgs: keepsHdrForChrome ? ["-hwaccel", "videotoolbox", ...decodeArgs] : decodeArgs,
-            filters: filtersFor(0), encodeArgs, signal, timeout: ffmpegProcessTimeout,
-            done: (done) => options.onProgress?.({ done }),
-        }), signal);
-        const framePaths = framePathsFromDirectory(videoOutputDir, format);
-        if (framePaths.size !== plan.ordinals.length)
-            throw new Error("Extracted picture count did not match " + videoId);
-        return { videoId, srcPath: videoPath, outputDir: videoOutputDir, framePattern, fps,
-            totalFrames: framePaths.size, metadata, framePaths };
-    }`,
-          url,
-        );
-        source = replaceOnce(
-          source,
-          "    let localTime = Math.max(0, globalTime - videoStart);",
-          `    if (extracted.cutroomPictures) {
-        const { first, fps, slots } = extracted.cutroomPictures;
-        return slots[Math.round(globalTime * fps.num / fps.den) - first] ?? null;
-    }
-    let localTime = Math.max(0, globalTime - videoStart);`,
-          url,
-        );
-        source = replaceOnce(
-          source,
-          "table.addVideo(ext, video.start, video.end, video.mediaStart, video.loop, video.playbackRate);",
-          "table.addVideo({ ...ext, cutroomPictures: video.cutroomPictures }, video.start, video.end, video.mediaStart, video.loop, video.playbackRate);",
-          url,
-        );
-        if (range?.range) {
-          source = `import { frameCacheSource as cutroomFrameCacheSource } from ${frameCache};\n${source}`;
-          source = replaceOnce(
-            source,
-            "    const cacheKeyInputs = resolvedVideos.map(({ video, videoPath }) => {\n        const stat = readKeyStat(videoPath);",
-            `    const cacheKeyInputs = resolvedVideos.map(({ video, videoPath: cutroomCopy }) => {\n        const videoPath = cutroomFrameCacheSource(cutroomCopy, ${JSON.stringify(range.projectDir)});\n        const stat = readKeyStat(videoPath);`,
-            url,
-          );
-        }
-        extractorLoaded = true;
-        return { ...loaded, source };
-      }
       if (!url.endsWith("/@hyperframes/producer/dist/index.js")) return loaded;
       let source = String(loaded.source);
       {
@@ -546,13 +426,13 @@ export function registerRenderIsolation(
         source = replaceOnce(
           source,
           "      hasAudio: readBoolean(video.hasAudio, \`${field}.hasAudio\`)",
-          "      hasAudio: readBoolean(video.hasAudio, \`${field}.hasAudio\`),\n      ...(video.cutroomPictures && { cutroomPictures: PictureSlotsSchema.parse(video.cutroomPictures) })",
+          "      hasAudio: readBoolean(video.hasAudio, \`${field}.hasAudio\`),\n      ...(video.pictures && { pictures: PictureSlotsSchema.parse(video.pictures) })",
           url,
         );
         source = replaceOnce(
           source,
           "    const expectedFrames = expectedFramesForVideo(video, entry, fps);\n    const capturedFrames = entry ? entry.deferredRange ? entry.totalFrames : entry.framePaths.size : 0;",
-          `    const visibleSlots = video.cutroomPictures?.slots.filter((slot) => slot !== null);
+          `    const visibleSlots = video.pictures?.slots.filter((slot) => slot !== null);
     const expectedFrames = visibleSlots?.length ?? expectedFramesForVideo(video, entry, fps);
     const capturedFrames = visibleSlots
       ? visibleSlots.filter((slot) => entry?.framePaths.has(slot)).length
@@ -913,7 +793,7 @@ export function registerRenderIsolation(
     },
   });
   return () => {
-    if (!producerLoaded || !extractorLoaded)
+    if (!producerLoaded)
       throw new Error(
         "The HyperFrames render isolation hooks did not load. Export was refused.",
       );
