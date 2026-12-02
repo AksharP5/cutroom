@@ -275,12 +275,8 @@ test("build and mix picture, voice and music with track drops, then export exact
   await expect.poll(async () => (await read()).clips.length).toBe(3);
   await drop(page, "Music.wav", below);
   await expect.poll(async () => (await read()).clips.length).toBe(4);
-  const height = page.getByRole("separator", {
-    name: "Height A3",
-    exact: true,
-  });
-  await height.press("ArrowDown");
-  await height.press("ArrowDown");
+  const head = (id: string) =>
+    page.getByRole("group", { name: new RegExp(`^${id}:`) });
   const name = page.getByRole("textbox", { name: "Name A3", exact: true });
   await name.fill("Music");
   await name.press("Enter");
@@ -296,19 +292,16 @@ test("build and mix picture, voice and music with track drops, then export exact
   // A header context menu also adds an empty track in one undo step.
   await page.locator(".tl-head.audio").last().click({ button: "right" });
   await page.getByRole("menuitem", { name: "Add audio track" }).click();
-  await expect(
-    page.getByRole("button", { name: "Solo A4", exact: true }),
-  ).toBeVisible();
+  await expect(head("A4")).toBeVisible();
   await page.keyboard.press("Control+z");
-  await expect(
-    page.getByRole("button", { name: "Solo A4", exact: true }),
-  ).toHaveCount(0);
+  await expect(head("A4")).toHaveCount(0);
 
   const all = await exportAudio(page, info.outputPath("all.mp4"));
   for (const level of all.levels) expect(level).toBeCloseTo(0.125, 2);
   // M and S are live while the transport is playing, and export uses that same mix.
   await page.keyboard.press("Space");
   const mute = page.getByRole("button", { name: "Mute A3", exact: true });
+  await head("A3").hover();
   await mute.click();
   await expect(mute).toHaveAttribute("aria-pressed", "true");
   await expect.poll(async () => (await read()).tracks.at(-1)?.muted).toBe(true);
@@ -333,6 +326,7 @@ test("build and mix picture, voice and music with track drops, then export exact
   expect(muted.levels[1]).toBeCloseTo(all.levels[1], 2);
   expect(muted.levels[2]).toBeLessThan(0.001);
   await page.keyboard.press("Space");
+  await head("A2").hover();
   await page.getByRole("button", { name: "Solo A2", exact: true }).click();
   await expect
     .poll(
@@ -361,6 +355,7 @@ test("build and mix picture, voice and music with track drops, then export exact
     )
     .toBe(1);
   await page.keyboard.press("k");
+  await head("V2").hover();
   await page.getByRole("button", { name: "Enable V2", exact: true }).click();
   const solo = await exportAudio(
     page,

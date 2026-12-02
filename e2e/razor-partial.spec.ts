@@ -211,8 +211,9 @@ for (const [key, expectedPicture] of [
     await page.getByLabel("Go to time").pressSequentially("0300");
     await page.keyboard.press("Enter");
     if (key === "Shift+x") await page.locator('[data-clip="shot"]').click();
+    await page.getByRole("group", { name: /^V2:/ }).click({ button: "right" });
     await page
-      .getByRole("button", { name: "Sync lock V2", exact: true })
+      .getByRole("menuitemcheckbox", { name: "Sync lock", exact: true })
       .click();
     await expect
       .poll(async () =>

@@ -95,7 +95,7 @@ test("ruler labels keep a gap at each zoom step from Fit to the closest", async 
     }
     if (step === 0) expect(visible[0]!.label).toBe("0:00");
     if ((await ppf()) === closest) {
-      expect(visible[0]!.label).toBe("0:00:00");
+      expect(visible[0]!.label).toBe("0:00 00f");
       break;
     }
     await slider.press("ArrowRight");
@@ -186,6 +186,8 @@ test("the new editor's timeline scrubs, selects clips, and zooms at the cursor",
   await page.goto(`/#project/${project.id}`);
 
   const timeline = page.getByRole("region", { name: "Timeline" });
+  const head = (id: string) =>
+    timeline.getByRole("group", { name: new RegExp(`^${id}:`) });
   const now = page.getByRole("button", { name: /^Current time/ });
   const clip = (id: string) => timeline.locator(`[data-clip="${id}"]`);
   const selected = timeline.locator("[data-clip].selected");
@@ -252,6 +254,7 @@ test("the new editor's timeline scrubs, selects clips, and zooms at the cursor",
   await expect(clip("rule")).not.toHaveClass(/selected/);
 
   // A locked track's clips cannot be selected, and locking drops them from the selection.
+  await head("V3").hover();
   await timeline.getByRole("button", { name: "Lock V3", exact: true }).click();
   await expect
     .poll(async () => (await tracks()).map((track) => track.locked))
@@ -269,6 +272,7 @@ test("the new editor's timeline scrubs, selects clips, and zooms at the cursor",
     answered++;
   });
   const lock = timeline.getByRole("button", { name: "Lock V2", exact: true });
+  await head("V2").hover();
   await lock.click();
   await lock.click();
   await expect.poll(() => answered).toBe(2);
@@ -310,6 +314,7 @@ test("the new editor's timeline scrubs, selects clips, and zooms at the cursor",
   // A timeline edit does not pull a scrolled view back to the playhead.
   const scroller = timeline.locator(".tl-scroll");
   await scroller.evaluate((element) => (element.scrollLeft = 0));
+  await head("V2").hover();
   await timeline.getByRole("button", { name: "Auto-select V2" }).click();
   await expect
     .poll(async () => (await tracks()).map((track) => track.autoSelect))

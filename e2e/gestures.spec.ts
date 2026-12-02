@@ -918,6 +918,7 @@ test("a refused move names its locked destination", async ({
     request,
     "Locked destination",
   );
+  await timeline.getByRole("group", { name: /^V2:/ }).hover();
   await timeline.getByRole("button", { name: "Lock V2", exact: true }).click();
   await drag(await at(300), await at(300, "V2"));
   await refusalEvidence(page, "locked-track.png");

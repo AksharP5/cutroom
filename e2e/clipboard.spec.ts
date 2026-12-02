@@ -217,11 +217,12 @@ test("Paste Insert explains how to leave a restricted clip out of the ripple", a
   const lower = (await read()).clips.find(({ id }) => id === "lower");
   expect(lower).toBeDefined();
 
-  const sync = timeline.getByRole("button", {
-    name: "Sync lock V2",
-    exact: true,
-  });
-  await sync.click();
+  await timeline
+    .getByRole("group", { name: /^V2:/ })
+    .click({ button: "right" });
+  await page
+    .getByRole("menuitemcheckbox", { name: "Sync lock", exact: true })
+    .click();
   await expect
     .poll(async () => (await read()).tracks.find(({ index }) => index === 1))
     .toMatchObject({ autoSelect: true, syncLock: false });

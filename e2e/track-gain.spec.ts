@@ -94,13 +94,6 @@ test("a track's gain turns a split music bed down once, and preview, meters and 
 }, info) => {
   test.setTimeout(180_000);
   const { project, api, read } = await mixProject(request, "Track gain");
-  expect(
-    (
-      await request.put(`${api}/timeline-view`, {
-        data: { heights: { "2": 56 } },
-      })
-    ).ok(),
-  ).toBe(true);
   const track = async (index: number) =>
     (await read()).timeline.tracks.find((item) => item.index === index);
   const own = async () =>

@@ -180,8 +180,8 @@ test("ruler labels read in minutes and seconds, with frames at close zoom", () =
   expect(rulerLabel(0, fps30, 30)).toBe("0:00");
   expect(rulerLabel(3_600, fps30, 30)).toBe("2:00");
   expect(rulerLabel(111_690, ntsc, 30)).toBe("1:02:03");
-  expect(rulerLabel(155, ntsc, 5)).toBe("0:05:05");
-  expect(rulerLabel(111_690, ntsc, 5)).toBe("1:02:03:00");
+  expect(rulerLabel(155, ntsc, 5)).toBe("0:05 05f");
+  expect(rulerLabel(111_690, ntsc, 5)).toBe("1:02:03 00f");
 });
 
 test("labelled ticks cover the mounted range from the step before it", () => {
@@ -352,6 +352,7 @@ test("normal density leaves 32px lanes around V1 and A1 and keeps a stored heigh
     }).rows.map((row) => row.height);
   expect(heights(144)).toEqual([32, 32, 56, 88, 32, 32, 32]);
   expect(heights(104)).toEqual([32, 32, 48, 56, 32, 32, 32]);
+  expect(heights(144, { 0: 72 })).toEqual([32, 32, 72, 72, 32, 32, 32]);
   expect(heights(144, { 2: 51 })).toEqual([32, 51, 56, 69, 32, 32, 32]);
   expect(heights(104, { 1: 72 })).toEqual([32, 32, 48, 72, 32, 32, 32]);
 });

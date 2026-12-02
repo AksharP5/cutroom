@@ -199,7 +199,7 @@ export function rulerLabel(frame: number, fps: Fps, major: number) {
   const pad = (value: number) => String(value).padStart(2, "0");
   const minutes = Math.floor(seconds / 60) % 60;
   const clock = `${hours ? `${hours}:${pad(minutes)}` : minutes}:${pad(seconds % 60)}`;
-  return major < rate ? `${clock}:${pad(frame % rate)}` : clock;
+  return major < rate ? `${clock} ${pad(frame % rate)}f` : clock;
 }
 
 /** Below this a track header uses the compact layout. */
@@ -215,6 +215,10 @@ export interface Row {
 /** A track's name on its head, or its kind and number until it has one. */
 export const trackName = ({ track, id }: Row) =>
   track.name ?? `${track.kind === "video" ? "Video" : "Audio"} ${id.slice(1)}`;
+
+const MIN_PRIMARY_LANE_HEIGHT = 48;
+const MAX_DIALOGUE_LANE_HEIGHT = 88;
+const PREFERRED_DIALOGUE_LANE_HEIGHT = 56;
 
 export interface RowSizes {
   video: number;
@@ -271,10 +275,18 @@ export function trackRows(
     picture =
       savedPicture ??
       Math.max(
-        48,
-        Math.min(sizes.video, remaining - (savedAudio ?? sizes.video)),
+        MIN_PRIMARY_LANE_HEIGHT,
+        Math.min(
+          sizes.video,
+          remaining - (savedAudio ?? PREFERRED_DIALOGUE_LANE_HEIGHT),
+        ),
       );
-    dialogue = savedAudio ?? Math.max(48, Math.min(88, remaining - picture));
+    dialogue =
+      savedAudio ??
+      Math.max(
+        MIN_PRIMARY_LANE_HEIGHT,
+        Math.min(MAX_DIALOGUE_LANE_HEIGHT, remaining - picture),
+      );
   }
   const height = (track: Track) =>
     heights?.[track.index] ??
