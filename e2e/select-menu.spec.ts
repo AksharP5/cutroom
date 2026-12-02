@@ -56,7 +56,13 @@ test("the quality listbox opens from the keyboard, navigates, selects and return
   await page.keyboard.press("Enter");
   await expect(trigger).toHaveText("High");
   await expect(trigger).toBeFocused();
-  await trigger.click();
+  // A held press, so the trigger is scaled by it when the menu measures.
+  await trigger.click({ delay: 150 });
+  // Opened by the pointer under its trigger, it grows from the trigger's edge, even though the
+  // press is shrinking the trigger as the menu measures it.
+  expect(await list.evaluate((element) => element.style.transformOrigin)).toBe(
+    "left top",
+  );
   await page.keyboard.press("Home");
   await expect(
     list.getByRole("option", { name: "Draft", exact: true }),

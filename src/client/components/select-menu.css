@@ -148,7 +148,7 @@
 .context-menu button:focus:not(:disabled)::before {
   opacity: 1;
 }
-.context-menu button:is(:hover, :focus):not(:disabled) kbd {
+.context-menu button:focus:not(:disabled) kbd {
   color: var(--text-secondary);
 }
 .context-menu button:disabled::before {
