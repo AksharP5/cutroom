@@ -13,7 +13,8 @@ const verify = registerRenderIsolation();
 const { collectRenderMedia } = await import("@hyperframes/producer");
 const { mixRangeAudio } =
   await import("../../src/server/hyperframes/rangeAudio.ts");
-await verify();
+// A caller that never runs the check still renders with Cutroom's host.
+if (!process.env.SKIP_ISOLATION_CHECK) verify();
 
 const fps = { num: Number(num), den: Number(den) };
 const totalFrames = Number(count);
