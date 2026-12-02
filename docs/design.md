@@ -119,8 +119,8 @@ the centre of its source frame. Audio fills the same space with its waveform.
 Linked dialogue and voiceover rise from the bottom of the body. Music and effects stay centred.
 
 Adjacent clips from one source share a name at the visible left edge of their run. The label shows
-from 60 px and adds a clip count at wider views. Point at or select a clip to read its own name and
-duration. A cut leaves a notch in the rail below 16 px and a one-pixel gap above that. When clips
+from 60 px. It adds a count when the cuts are close together and the count fits. Point at or select
+a clip to read its own name and duration. A cut leaves a notch in the rail below 16 px and a one-pixel gap above that. When clips
 average under 6 px across a run, the filmstrip or waveform continues across its cuts. Each clip can
 still be selected and edited on its own.
 
