@@ -152,26 +152,34 @@
   --guide-quiet: rgb(255 255 255 / 0.28);
   --guide-casing: rgb(0 0 0 / 0.35);
 
-  /* Clips: a 2px rail, a flat body, and the picture or the wave. Every body and every wave is
-     ink, so the footage is the only colour on a lane. A role keeps its hue on the 2px rail and
-     nowhere else, and its shape says the rest: speech stands on the floor, music is centred.
-     Nothing on a lane is blue: blue on the timeline is an agent. */
-  --clip-video: #707070; /* rail of picture, stills and of the sound recorded with them. 4.1 on the ground */
-  --clip-video-body: #131313;
-  --wave-video: #767676; /* dialogue: the sound recorded with a picture. 4.0 on its body */
-  --clip-image: var(--clip-video); /* a still is picture */
+  /* Clips: Resolve's colour families on the black. Blue is picture, green is sound, violet is
+     anything generated. A clip is a 2px rail in its family's mid tone, a body and a name strip in
+     the same hue taken down to near black, and its picture or its wave: the rail is the only
+     saturated part. Picture is a slate blue, half the chroma of the agent's electric blue, and an
+     agent never draws on a lane. */
+  --clip-video: #5578c8; /* rail of picture and stills. 4.8 on the ground. Slate, where the agent's blue is electric */
+  --clip-video-body: #151f36;
+  --clip-video-head: #1f2d4e; /* the name strip of a run, in its family's dark tone */
+  --wave-video: var(--wave-vo); /* sound recorded with a picture is sound, so it is green */
+  --clip-image: var(--clip-video);
   --clip-image-body: var(--clip-video-body);
-  --clip-audio: #707070; /* rail of music and effects. Grey: the lane, its name and the wave's shape already say what it is */
-  --clip-audio-body: #111111;
-  --wave-audio: #626262; /* a bed sits a step under speech. 3.1 on its body */
-  --clip-vo: #707070; /* rail of voiceover. Grey, as above */
-  --clip-vo-body: #131313;
-  --wave-vo: #767676; /* speech. 4.0 on its body */
-  --clip-comp: #707070; /* rail of titles, lower thirds, compositions. Grey: a title shows its own words */
-  --clip-comp-body: #171717;
-  --clip-comp-text: #d0d0d0; /* a title shows its own words. 11.6 on its body */
+  --clip-image-head: var(--clip-video-head);
+  --clip-audio: #3f9a63; /* rail of all sound: dialogue, voiceover, music, effects. 5.8 on the ground */
+  --clip-audio-body: #0f2117; /* a bed */
+  --clip-audio-head: #173122;
+  --wave-audio: #337a50; /* a bed sits a step under speech. 3.2 on its body */
+  --clip-vo: var(--clip-audio);
+  --clip-vo-body: #11261a; /* speech: dialogue and voiceover */
+  --clip-vo-head: #183424;
+  --wave-vo: #439a66; /* speech, standing on the lane floor. 4.6 on its body */
+  --clip-comp: #a078d2; /* rail of titles, generators, compositions, adjustment clips. 5.9 on the ground */
+  --clip-comp-body: #201832;
+  --clip-comp-head: #2e2248;
+  --clip-comp-text: #e4dcf6; /* a title's own words. 12.8 on its body */
+  --clip-head-text: var(--text-primary); /* a run's name on its family's strip */
+  --clip-head-meta: #d0d0d0; /* a length on a strip, 8.8 or more */
   --clip-offline-body: #1a1414; /* a clip whose file is gone, with a --danger rail and name (7.2) */
-  --clip-name-backing: var(--surface-hud); /* behind a run's name over a filmstrip or a wave */
+  --clip-name-backing: var(--surface-hud); /* only where a name has no family: a tight run, an offline clip */
   --clip-filmstrip-seam: rgb(0 0 0 / 0.55);
   --rail-pending: rgb(255 255 255 / 0.16); /* the part of a rail whose footage is not prepared yet */
 
@@ -422,13 +430,6 @@
   --stretch-mono: 87.5%;
   --type-micro: 9px; /* meter scale, transition lengths (mono) */
   --type-field-tight: 9.5px; /* timecode in a paired inspector field, so two fit at 300px */
-  --clip-video-head: #1c1c1c; /* name strips on every clip go when a run carries one name */
-  --clip-image-head: #1c1c1c;
-  --clip-audio-head: #1a1a1a;
-  --clip-vo-head: #1c1c1c;
-  --clip-comp-head: #202020;
-  --clip-head-text: var(--text-primary);
-  --clip-head-meta: #d0d0d0;
   --size-header: 40px;
   --size-tool-row: 32px;
   --size-tool-button: 24px;

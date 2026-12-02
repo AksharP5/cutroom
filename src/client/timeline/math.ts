@@ -513,7 +513,7 @@ export function agentSpans(
   return spans;
 }
 
-/** Sound clips linked to a video clip, which draw in their picture's colours as one object. */
+/** Sound clips linked to a video clip: the speech recorded with a picture, drawn as speech. */
 export function pictureSound(clips: readonly Clip[]) {
   const links = new Set(
     clips

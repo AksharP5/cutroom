@@ -1,7 +1,7 @@
 # Design system
 
 Cutroom is a black room with the picture as the only thing lit.
-Its surfaces have zero chroma so footage supplies the colour. There is no hue on a lane but the footage.
+Its surfaces have zero chroma so footage supplies the colour. Clips keep DaVinci Resolve's colour families, tuned for the black: blue is picture, green is sound, violet is anything generated.
 Three signals, one meaning each. Paper is you: what you hold, what you marked, what you wrote, and the one button that commits. Blue is an agent, until you accept its work. Red is now: the playhead, and errors. Nothing in the interface is yellow.
 Flat panels meet at 1px seams without cards, pills, panel shadows, or decorative gradients.
 Selection is paper with bracket ends, and numbers are mono and tabular, with quiet leading zeros in timecode.
@@ -56,17 +56,16 @@ The contrast ratios below are measured from `tokens.css` by [tests/token-contras
 Tertiary text becomes secondary on a hovered, pressed, or active backing, so it is never measured there.
 Reserve `--glyph-faint` for decoration that carries no meaning, such as minor ticks, grips, and the mark in an empty project’s poster.
 
-| Signal        | Meaning and use                                                                                                                                                                                                      |
-| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--human`     | Paper, as `--selection`: your marks, including notes, In and Out, your pencil on the picture, the message rule, and the caret. Use `--on-human` for ink on paper.                                                    |
-| `--agent`     | Blue marks active or unaccepted agent work, including the presence square and the span over pending agent edits in the ruler (`--agent-band` fills it). Use `--on-agent` for ink on blue. Nothing on a lane is blue. |
-| `--playhead`  | Red for the playhead and the meter's clipping indication.                                                                                                                                                            |
-| `--danger`    | Red for errors and destructive actions, including missing media.                                                                                                                                                     |
-| `--selection` | Paper for selection, brackets, and armed tools. Use `--on-selection` and `--on-selection-meta` for text and metadata on paper.                                                                                       |
-| `--accepted`  | Neutral tertiary tone. Accepted notes use hollow pins and struck text, and accepted edits lose their blue span.                                                                                                      |
+| Signal        | Meaning and use                                                                                                                                                                                                                                                   |
+| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--human`     | Paper, as `--selection`: your marks, including notes, In and Out, your pencil on the picture, the message rule, and the caret. Use `--on-human` for ink on paper.                                                                                                 |
+| `--agent`     | Blue marks active or unaccepted agent work, including the presence square and the span over pending agent edits in the ruler (`--agent-band` fills it). Use `--on-agent` for ink on blue. Nothing on a lane is electric blue, and an agent never draws on a lane. |
+| `--playhead`  | Red for the playhead and the meter's clipping indication.                                                                                                                                                                                                         |
+| `--danger`    | Red for errors and destructive actions, including missing media.                                                                                                                                                                                                  |
+| `--selection` | Paper for selection, brackets, and armed tools. Use `--on-selection` and `--on-selection-meta` for text and metadata on paper.                                                                                                                                    |
+| `--accepted`  | Neutral tertiary tone. Accepted notes use hollow pins and struck text, and accepted edits lose their blue span.                                                                                                                                                   |
 
-Every clip body, wave and rail is grey, so the footage is the only colour on a lane. A track is told apart by its lane, its name, its wave's shape and, for a title, its own words.
-The 2px `--clip-*` rail marks the clip's top edge, the `--clip-*-head` strip carries the name, and the `--clip-*-body` stays flat. Waveforms use the quieter `--wave-*` tones. The agent's blue stays out of every lane, and the contrast test keeps it more than 22 (CIEDE2000) from paper, red and every lane and marker colour; the closest is teal at 22.8.
+Clips use Resolve's families so an editor moving from Resolve reads the timeline at once: picture and stills blue, all sound green (the sound recorded with a picture included), titles, generators and compositions violet. A clip is a 2px `--clip-*` rail in its family's mid tone, a `--clip-*-body` and a `--clip-*-head` name strip in the same hue taken down to near black, and its picture or its wave; the rail is the only saturated part. Speech stands on the lane floor and a music bed is centred, one step darker. A name over a filmstrip or a wave sits on its family's strip tone. Picture is a slate blue, half the chroma of the agent's electric blue, and the contrast test keeps the agent more than 22 (CIEDE2000) from paper, red and every rail, body, strip, wave and marker; the closest are the video rail at 23.0 and teal at 22.8.
 Keep clip colours out of action, selection, and status cues.
 
 Marker flags use grey, green, violet, rose, or teal; their names are secondary text. A stored `yellow` marker shows as teal, so no project changes. Keep those colours for markers, and reserve paper, the agent blue, and the error and playhead reds for their own signals.

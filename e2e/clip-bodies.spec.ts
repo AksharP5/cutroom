@@ -126,10 +126,10 @@ for (const dpr of [1, 2])
         .poll(async () => (await drawn("bed", middle)).alpha)
         .toBe(255);
       expect((await drawn("bed", 3)).alpha).toBe(0);
-      // Every wave is ink, so the footage is the only colour on a lane; a music bed sits a step
-      // quieter than the sound recorded with a picture.
+      // Sound is green, as in Resolve, and a music bed sits a step darker than the speech recorded
+      // with a picture.
       const bed = await drawn("bed", middle);
-      expect([bed.green, bed.blue]).toEqual([bed.red, bed.red]);
+      expect(bed.green).toBeGreaterThan(Math.max(bed.red, bed.blue));
       const location = await drawn("location", 3);
       const dialogueTone = await page
         .locator(".tl-bodies")
@@ -142,7 +142,7 @@ for (const dpr of [1, 2])
             .map((channel) => channel.toString(16).padStart(2, "0"))
             .join(""),
       ).toBe(dialogueTone);
-      expect(bed.red).toBeLessThan(location.red);
+      expect(bed.green).toBeLessThan(location.green);
       await page.getByRole("combobox", { name: "Track density" }).click();
       await page.getByRole("option", { name: "Compact", exact: true }).click();
       await expect.poll(async () => isRed(await drawn("sound", 3))).toBe(true);

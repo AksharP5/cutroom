@@ -474,6 +474,7 @@ const RunLabel = memo(function RunLabel({
     <div
       className={`tl-label run on-${row.track.kind}${row.track.locked ? " locked" : ""}${run.first.enabled ? "" : " disabled"}`}
       data-run={run.first.id}
+      data-kind={run.first.kind}
       style={{ ...spanBox(run.start, run.end - run.start, 1), top: 0 }}
     >
       <span

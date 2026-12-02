@@ -698,10 +698,10 @@ input.tl-track-gain {
   --head: var(--clip-audio-head);
   --body: var(--clip-audio-body);
 }
-/* Sound linked to a picture takes the picture's colours, so the two read as one object. */
+/* Sound recorded with a picture is speech: green, standing on the floor, like voiceover. */
 .tl-clip.audio.pictured {
-  --rail: var(--clip-video);
-  --body: var(--clip-video-body);
+  --rail: var(--clip-vo);
+  --body: var(--clip-vo-body);
 }
 .tl-clip,
 .tl-selected {
@@ -780,9 +780,10 @@ input.tl-track-gain {
   --clip-head-meta: var(--text-secondary);
   --text-quiet: inherit;
 }
+/* A name over a filmstrip or a wave sits on its family's strip tone, where Resolve puts it. */
 .tl-label:is(.on-audio, .run) :is(.tl-name, .tl-length) {
   border-radius: var(--radius-clip);
-  background: var(--clip-name-backing);
+  background: var(--head);
 }
 .tl-label:is(.on-audio, .run) .tl-name {
   padding-inline: 2px;

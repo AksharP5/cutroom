@@ -867,11 +867,11 @@ test("agent spans follow runs of changed clips and skip untouched footage", () =
   ]);
 });
 
-test("sound linked to a picture draws in the picture's colours, other sound keeps its own", () => {
+test("sound linked to a picture is its speech, other sound is not", () => {
   const clips = [
     clip("take", 0, 0, 30, { link: "take-link" }),
     clip("take-sound", 1, 0, 30, { kind: "audio", link: "take-link" }),
-    // Two sound clips linked to each other have no picture to take colour from.
+    // Two sound clips linked to each other have no picture to belong to.
     clip("music", 2, 0, 30, { kind: "audio", link: "bed" }),
     clip("music-tail", 2, 30, 30, { kind: "audio", link: "bed" }),
     clip("voice", 3, 0, 30, { kind: "voiceover", link: "take-link" }),

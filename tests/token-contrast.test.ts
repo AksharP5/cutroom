@@ -157,6 +157,19 @@ type Pair = readonly [
 const on = (foreground: string, needs: number, under: readonly Surface[]) =>
   under.map((surface): Pair => [foreground, surface, needs]);
 
+const clipBodies = [
+  "--clip-video-body",
+  "--clip-audio-body",
+  "--clip-vo-body",
+  "--clip-comp-body",
+] as const;
+const clipHeads = [
+  "--clip-video-head",
+  "--clip-audio-head",
+  "--clip-vo-head",
+  "--clip-comp-head",
+] as const;
+
 const pairs: Pair[] = [
   ...on("--text-primary", TEXT, backings),
   ...on("--text-secondary", TEXT, backings),
@@ -194,14 +207,24 @@ const pairs: Pair[] = [
   ...on("--text-primary", TEXT, ["a name backing over a white frame"]),
   ...on("--text-secondary", TEXT, ["a name backing over a white frame"]),
 
-  ["--clip-video", "well", MARK],
-  ["--wave-video", ["--clip-video-body"], MARK],
-  ["--clip-audio", "well", MARK],
-  ["--wave-audio", ["--clip-audio-body"], MARK],
-  ["--clip-vo", "well", MARK],
+  // Clips: Resolve's families. A rail on the lanes, a wave on its body, a name on its strip.
+  ...["--clip-video", "--clip-audio", "--clip-vo", "--clip-comp"].map(
+    (rail): Pair => [rail, "well", MARK],
+  ),
+  // Dialogue is drawn as speech: its wave on the speech body.
+  ["--wave-video", ["--clip-vo-body"], MARK],
   ["--wave-vo", ["--clip-vo-body"], MARK],
-  ["--clip-comp", "well", MARK],
+  ["--wave-audio", ["--clip-audio-body"], MARK],
   ["--clip-comp-text", ["--clip-comp-body"], TEXT],
+  ...clipBodies.flatMap((body): Pair[] => [
+    ["--clip-head-text", [body], TEXT],
+    ["--playhead", [body], MARK],
+    ["--selection", [body], TEXT],
+  ]),
+  ...clipHeads.flatMap((head): Pair[] => [
+    ["--clip-head-text", [head], TEXT],
+    ["--clip-head-meta", [head], TEXT],
+  ]),
   ["--danger", ["--clip-offline-body"], TEXT],
   ...["grey", "green", "violet", "rose", "teal"].flatMap((marker) =>
     on(`--marker-${marker}`, TEXT, ["well"]),
@@ -230,8 +253,10 @@ describe("token contrast", () => {
   });
 
   // Two small marks closer than about 20 are mistaken for each other at 2 or 3 px. The agent keeps
-  // a margin above that from every mark: the closest is teal at 22.8, which still rejects the old
-  // blue clip rail (20.3) and the first proposal for the agent colour (21.5).
+  // a margin above that from every mark: the closest are the slate video rail at 23.0 and teal at
+  // 22.8, and the threshold still rejects the old blue clip rail (20.3) and the first proposal for
+  // the agent colour (21.5). Every other clip part is further: the green rail 42.4, the violet
+  // rail 33.9, bodies 57.9 to 62.5, name strips 54.1 to 59.8, waves 41.6 and 44.4.
   // Nothing on a lane may read as the agent.
   test.each([
     "--selection",
@@ -239,12 +264,14 @@ describe("token contrast", () => {
     "--playhead",
     "--danger",
     "--clip-video",
-    "--wave-video",
     "--clip-audio",
-    "--wave-audio",
     "--clip-vo",
-    "--wave-vo",
     "--clip-comp",
+    ...clipBodies,
+    ...clipHeads,
+    "--wave-video",
+    "--wave-audio",
+    "--wave-vo",
     "--clip-comp-text",
     "--marker-grey",
     "--marker-green",
