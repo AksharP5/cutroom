@@ -499,3 +499,58 @@ test("/ plays from the pre-roll to the post-roll once and returns the playhead; 
     [globals.requestAnimationFrame, globals.cancelAnimationFrame] = saved;
   }
 });
+
+test("J and L taps keep shuttling, and a hold restores the speed it replaced", async () => {
+  const globals = globalThis as Record<string, unknown>;
+  const stubbed = !globals.cancelAnimationFrame;
+  if (stubbed) globals.cancelAnimationFrame = () => {};
+  const player = createTransport();
+  player.setTimeline({
+    duration: 900,
+    fps: { num: 30, den: 1 },
+    range: { in: null, out: null },
+  });
+  const jog = createJog(() => player);
+  const speed = () => velocity(player.use.getState().state);
+  const tap = (key: "forward" | "reverse") => {
+    jog.keyDown(key);
+    jog.press(key);
+    jog.release(key);
+  };
+  try {
+    tap("forward");
+    expect(speed()).toBe(1);
+    tap("forward");
+    tap("forward");
+    tap("forward");
+    expect(speed()).toBe(8);
+
+    jog.keyDown("reverse");
+    jog.press("reverse");
+    expect(speed()).toBe(-1);
+    await Bun.sleep(420);
+    jog.release("reverse");
+    expect(speed()).toBe(8);
+
+    jog.press("stop");
+    jog.keyDown("forward");
+    jog.press("forward");
+    expect(speed()).toBe(1);
+    await Bun.sleep(420);
+    jog.release("forward");
+    expect(speed()).toBe(0);
+
+    jog.keyDown("forward");
+    jog.press("forward");
+    jog.keyDown("stop");
+    jog.press("stop");
+    expect(speed()).toBe(0.5);
+    await Bun.sleep(420);
+    jog.release("forward");
+    expect(speed()).toBe(0);
+    jog.release("stop");
+  } finally {
+    jog.reset();
+    if (stubbed) delete globals.cancelAnimationFrame;
+  }
+});

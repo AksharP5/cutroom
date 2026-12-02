@@ -254,6 +254,10 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
       around = null;
       run(transition(get().state, event));
     },
+    /** Restores the speed from before a temporary shuttle, at the current playhead. */
+    restoreSpeed(previous: TransportState) {
+      if (previous.kind !== "scrubbing") run(previous);
+    },
     /**
      * Plays `first` to `end` once and puts the playhead back where it was, as Resolve's Play
      * Around does, or over and over while Loop is on. Pressed again during a pass, it plays

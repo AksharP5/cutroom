@@ -1,4 +1,5 @@
 import { comboOf, keymap } from "../keymap";
+import { createHoldKey, MOMENTARY_SHUTTLE_MS } from "./holdKey";
 import type { Direction, Transport, TransportEvent } from "./transport";
 
 /** How long J or L stays down with K before a tap becomes a hold. */
@@ -101,7 +102,8 @@ export function createJog(player: () => Transport) {
   let jog = idleJog;
   let driving: Transport | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const down = new Set<JogKey>();
+  const down = new Map<JogKey, number>();
+  const momentary = createHoldKey<Direction>(MOMENTARY_SHUTTLE_MS);
 
   function apply([next, effect]: [Jog, JogEffect]) {
     jog = next;
@@ -114,29 +116,46 @@ export function createJog(player: () => Transport) {
   return {
     /** A key went down, before any shortcut handles it. */
     keyDown(key: JogKey) {
-      down.add(key);
+      if (!down.has(key)) down.set(key, performance.now());
     },
     /** The action for J, L or K ran. */
     press(key: JogKey) {
-      if (!down.has(key)) {
+      momentary.cancel();
+      const since = down.get(key);
+      if (since === undefined) {
         const [, effect] = jogPress(idleJog, key);
         if (effect) apply([jog, effect]);
         return;
       }
       if (!jog.stop && !jog.held) driving = player();
-      apply(jogPress(jog, key));
+      const target = driving ?? player();
+      const action = jogPress(jog, key);
+      if (key !== "stop" && action[1]?.type === "shuttle") {
+        const previous = target.use.getState().state;
+        apply(action);
+        const applied = target.use.getState().state;
+        if (applied !== previous) {
+          momentary.begin(key, since, () => {
+            // A newer transport command takes precedence over the old key.
+            if (target.use.getState().state === applied)
+              target.restoreSpeed(previous);
+          });
+        }
+      } else apply(action);
       clearTimeout(timer);
       if (jog.stop && jog.held && !jog.slow)
         timer = setTimeout(() => apply(jogHold(jog)), HOLD_MS);
     },
     release(key: JogKey) {
       down.delete(key);
+      if (key !== "stop") momentary.release(key);
       apply(jogRelease(jog, key));
       if (!jog.stop && !jog.held) driving = null;
     },
     reset() {
       clearTimeout(timer);
       down.clear();
+      momentary.release();
       if (jog.held) apply(jogRelease(jog, jog.held));
       if (jog.stop) apply(jogRelease(jog, "stop"));
       driving = null;
