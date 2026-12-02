@@ -1538,6 +1538,8 @@ export const ClipEditSchema = z.object({
   accepted: z.boolean(),
   historyId: z.string().optional(),
   resolution: z.enum(["owner", "source"]).optional(),
+  /** The review notes an agent made this edit for, when it was answering any. */
+  noteIds: z.array(z.string()).optional(),
 });
 
 export const TAB_ORIGIN_HEADER = "x-cutroom-tab-origin";

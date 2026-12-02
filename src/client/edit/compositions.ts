@@ -5,6 +5,7 @@ import { clipEnd, toFrames } from "../../shared/timeline/apply";
 import { resolveClip } from "../../shared/timeline/clipTiming";
 import { frameShowing, frames, sourceAt } from "../../shared/timeline/piece";
 import type { Clip, Fps } from "../../shared/timeline/schema";
+import { TimelinePlaceSchema } from "../../shared/timeline/view";
 import { emptySelection } from "../timeline/selection";
 import type { Selection } from "../timeline/selection";
 import { api, json } from "../api";
@@ -17,9 +18,10 @@ import {
   useTimeline,
 } from "./timeline";
 import { transport, useTransport } from "./transport";
+import { keepPlace, placeOf, rememberPlaces } from "../timeline/places";
 
-/** Where each composition's playhead and selection were when it was last left, by project. */
-const levels = new Map<string, { frame: number; selection: Selection }>();
+/** Each composition's selection when it was last left, by project. */
+const levels = new Map<string, Selection>();
 const level = (projectId: string, composition: string) =>
   `${projectId}\n${composition}`;
 
@@ -37,24 +39,25 @@ function go(
   const state = useTimeline.getState();
   if (state.projectId !== projectId || state.composition === composition)
     return;
-  levels.set(level(projectId, state.composition), {
+  levels.set(level(projectId, state.composition), state.selection);
+  // The timeline saves this with its zoom and scroll as it lets the level go.
+  keepPlace(projectId, state.composition, {
     frame: useTransport.getState().frame,
-    selection: state.selection,
   });
-  const saved = levels.get(level(projectId, composition));
+  const left = placeOf(projectId, composition)?.frame;
   transport.dispatch({ type: "stop" });
   // The shown document is about to be replaced; the playhead waits for the new one.
   transport.suspend();
   const seek = () => {
     const { composition: open, view } = useTimeline.getState();
     if (open === composition && view)
-      transport.seek(frame?.(view.timeline.fps) ?? saved?.frame ?? 0);
+      transport.seek(frame?.(view.timeline.fps) ?? left ?? 0);
   };
   const reading = showComposition(
     projectId,
     composition,
     parents,
-    saved?.selection ?? emptySelection,
+    levels.get(level(projectId, composition)) ?? emptySelection,
   );
   // A composition seen before shows at once; a new one once it is read.
   const opened = useTimeline.getState().composition === composition;
@@ -73,14 +76,24 @@ function go(
 
 const TimelinePathSchema = z.object({ composition: z.string() });
 
-/** The timeline a project reopens on: the one last shown, or index.html. */
+const TimelineOpenSchema = TimelinePathSchema.extend({
+  places: z.record(z.string(), TimelinePlaceSchema),
+});
+
+/**
+ * The timeline a project reopens on: the one last shown, or index.html. Where each timeline was
+ * left comes with it, so the timeline opens there.
+ */
 export const lastTimeline = (projectId: string, signal: AbortSignal) =>
   api(
     `/projects/${encodeURIComponent(projectId)}/timeline-open`,
-    TimelinePathSchema,
+    TimelineOpenSchema,
     { signal },
   ).then(
-    ({ composition }) => composition,
+    ({ composition, places }) => {
+      rememberPlaces(projectId, places);
+      return composition;
+    },
     (error: unknown) => {
       if (!signal.aborted) console.warn("Open timeline", error);
       return ROOT_COMPOSITION;
@@ -139,6 +152,8 @@ function followTimeline(projectId: string, from: string, to: string) {
   if (state.projectId !== projectId || from === to) return;
   const left = levels.get(level(projectId, from));
   if (left) levels.set(level(projectId, to), left);
+  const place = placeOf(projectId, from);
+  if (place) keepPlace(projectId, to, place);
   if (state.parents.includes(from)) {
     useTimeline.setState({
       parents: state.parents.map((path) => (path === from ? to : path)),
@@ -146,10 +161,8 @@ function followTimeline(projectId: string, from: string, to: string) {
     return;
   }
   if (state.composition !== from) return;
-  levels.set(level(projectId, to), {
-    frame: useTransport.getState().frame,
-    selection: state.selection,
-  });
+  levels.set(level(projectId, to), state.selection);
+  keepPlace(projectId, to, { frame: useTransport.getState().frame });
   go(projectId, to, []);
 }
 onTimelineRenamed(followTimeline);

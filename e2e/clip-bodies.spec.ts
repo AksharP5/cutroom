@@ -107,9 +107,9 @@ for (const dpr of [1, 2])
         red > 200 && green < 60 && blue < 60;
 
       // Both videos show their frames in the body, under the name strip.
-      await expect.poll(async () => isRed(await drawn("sound", 30))).toBe(true);
+      await expect.poll(async () => isRed(await drawn("sound", 12))).toBe(true);
       await expect
-        .poll(async () => isRed(await drawn("silent", 30)))
+        .poll(async () => isRed(await drawn("silent", 12)))
         .toBe(true);
       // Sound is on its linked audio clip, leaving the full video body for picture.
       await expect.poll(async () => isRed(await drawn("sound", 3))).toBe(true);

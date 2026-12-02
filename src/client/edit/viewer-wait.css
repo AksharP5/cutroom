@@ -1,0 +1,8 @@
+.edit-preparing.viewer-wait {
+  height: 26px;
+  padding: 0 var(--space-3, 12px);
+  background: var(--surface-hud, rgb(10 10 10 / 0.92));
+  border-radius: var(--radius-chip, 8px);
+  font: var(--weight-medium, 500) var(--type-sm, 12px) / 26px var(--font-sans);
+  font-variant-numeric: tabular-nums;
+}

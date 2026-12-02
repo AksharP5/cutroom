@@ -584,7 +584,7 @@ Paired runs on November 22, 2026, headless Chromium on the GPU (`CUTROOM_E2E_GPU
 
 #### Dense clips at Fit
 
-At Fit, linked picture and sound in a joined run can be less than two body pixels wide after the one-pixel cut seam. The filmstrip canvas draws the plain bodies and rails for those clips. Selected clips and clips with their own controls or states still have positioned elements. This saves layout on the early ripple that moves most of the timeline. The same timeline positions drive the canvas, pointer hits, and the moving selection outline.
+At Fit, linked picture and sound in a joined run can be less than two body pixels wide after the one-pixel cut seam. The filmstrip canvas draws the plain bodies and rails for those clips. Selected clips and clips with their own controls or states still have positioned elements. An eased zoom out of Fit keeps the canvas bodies until the zoom settles. A pointer press can still freeze the zoom and mount the native hit targets at the scale it froze. This saves layout on the early ripple that moves most of the timeline. The same timeline positions drive the canvas, pointer hits, and the moving selection outline.
 
 On November 28, 2026, three alternating pairs of production builds ran on the same desktop in muted Chromium 155.0.8059.84 with GPU playback on at 1720 × 1050. The 1,000-clip scale fixture runs for 15 minutes at 60 fps. Each session clicked a clip in Fit, pressed Delete, then undid it. It ran three times near shot 8 and twice near shot 400. The table measures from the trusted key event to the first captured screen frame showing the expected numbered picture. The control was `94cb3b88`.
 

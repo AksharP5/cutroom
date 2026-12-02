@@ -5,6 +5,7 @@ import { expect, test } from "./fixtures";
 import { positionField, waitFrames } from "./position-helpers";
 import {
   readTimeline,
+  showWholeTimeline,
   timelinePick,
   waitForTimelineBodies,
 } from "./timeline-picks";
@@ -165,6 +166,8 @@ test(
         page.locator(".edit-stage[data-preview-ready]"),
       ).toBeVisible();
       await waitForTimelineBodies(page);
+      // Each run reopens the project, which comes back where the last run left it.
+      await showWholeTimeline(page);
       if (selected) {
         const { x, y } = await timelinePick(page, title);
         await page.mouse.click(x, y);

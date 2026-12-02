@@ -1,11 +1,9 @@
 import type { Project } from "../../shared/project";
-import type { ReviewItem } from "../../shared/review";
 import { useOfflineMedia } from "../edit/offlineMedia";
 import { showSource } from "../edit/source";
 import { useTimeline } from "../edit/timeline";
 import { transport } from "../edit/transport";
 import { NO_COMPOSITION_ROOT, useWorkspace } from "../workspace";
-import { toReviewStatuses } from "../review";
 import { LintStatus } from "./LintStatus";
 import { MatteStatus } from "./MatteStatus";
 import { PreparationStatus } from "./PreparationStatus";
@@ -13,11 +11,12 @@ import { PreparationStatus } from "./PreparationStatus";
 /** Only what the app knows: values it cannot read yet are left out, never guessed. */
 export function StatusBar({
   project,
-  items,
+  toReview,
   onReview,
 }: {
   project: Project;
-  items: ReviewItem[];
+  /** What waits on you from the agent: the number the Review tab shows in blue. */
+  toReview: number;
   onReview: () => void;
 }) {
   const composition = useWorkspace((state) => state.composition);
@@ -44,9 +43,6 @@ export function StatusBar({
     });
     transport.seek(first.start);
   };
-  const waiting = items.filter((item) =>
-    toReviewStatuses.includes(item.review.status),
-  );
   const folder = project.path.split(/[\\/]/).filter(Boolean).at(-1);
   return (
     <footer className="status-bar">
@@ -94,12 +90,12 @@ export function StatusBar({
         </span>
       )}
       <LintStatus projectId={project.id} />
-      {waiting.length > 0 && (
+      {toReview > 0 && (
         <button
           onClick={onReview}
-          title="Completed notes and agent questions waiting for you"
+          title="Agent changes, completed notes and agent questions waiting for you"
         >
-          To review {waiting.length}
+          To review {toReview}
         </button>
       )}
       {exporting && <span>Exporting</span>}

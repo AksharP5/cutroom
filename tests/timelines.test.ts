@@ -102,6 +102,8 @@ test("a duplicate is one undo step that copies the timeline's settings, and give
     heights: { "0": 120 },
     destinations: { video: 1 },
   });
+  const place = { frame: 90, ppf: 4, scroll: 120, fitted: false };
+  await json("/timeline-place?composition=index.html", "PUT", place);
   const original = await text("index.html");
   const before = await document();
 
@@ -138,6 +140,10 @@ test("a duplicate is one undo step that copies the timeline's settings, and give
   expect(await json(`/timeline-view?composition=${copy.composition}`)).toEqual(
     await json("/timeline-view?composition=index.html"),
   );
+  // It opens where the original was left.
+  expect(await json("/timeline-open")).toMatchObject({
+    places: { [copy.composition]: place },
+  });
 
   // The copy's script and captions edit the copy alone.
   const duplicated = await text(copy.composition);
@@ -213,10 +219,15 @@ test("a taken name gets the next number, and only a root-level timeline can be d
   expect(scene.status).toBe(400);
 });
 
-test("the project reopens on the last timeline, and on index.html once that file is gone", async () => {
+test("the project reopens on the last timeline where it was left, and on index.html once that file is gone", async () => {
   const { composition } = await duplicate({ name: "Cut" });
-  expect(await json("/timeline-open")).toEqual({ composition: "index.html" });
+  expect(await json("/timeline-open")).toEqual({
+    composition: "index.html",
+    places: {},
+  });
   await json("/timeline-open", "PUT", { composition });
+  const place = { frame: 150, ppf: 6, scroll: 420, fitted: false };
+  await json(`/timeline-place?composition=${composition}`, "PUT", place);
   // A fresh server reads what the last one saved in the project.
   await fixture.store.close();
   const reopened = await projectFixture();
@@ -228,9 +239,12 @@ test("the project reopens on the last timeline, and on index.html once that file
     );
     const open = async () =>
       (await reopened.request(`/projects/${moved.id}/timeline-open`)).json();
-    expect(await open()).toEqual({ composition: "Cut.html" });
+    expect(await open()).toEqual({
+      composition: "Cut.html",
+      places: { "Cut.html": place },
+    });
     await rm(at("Cut.html"));
-    expect(await open()).toEqual({ composition: "index.html" });
+    expect(await open()).toMatchObject({ composition: "index.html" });
   } finally {
     await reopened.close();
   }

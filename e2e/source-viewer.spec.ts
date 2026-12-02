@@ -162,6 +162,71 @@ async function seek(page: Page, time: string) {
   await page.keyboard.press("Enter");
 }
 
+test("a slow Source seek waits 300 ms and clears the text with the frame", async ({
+  page,
+  request,
+}) => {
+  const { file, source } = await open(page, request);
+  await (await file("talk.mp4")).dblclick();
+  const video = source.locator("video");
+  const note = source.locator(".viewer-wait");
+  await expect.poll(() => colour(page, video)).toBe("red");
+
+  const held = await video.evaluateHandle((element: HTMLVideoElement) => {
+    const currentTime = Object.getOwnPropertyDescriptor(
+      HTMLMediaElement.prototype,
+      "currentTime",
+    )!;
+    const label =
+      element.parentElement!.querySelector<HTMLElement>(".viewer-wait")!;
+    let target = 0;
+    let asked = 0;
+    let shown = 0;
+    const observer = new MutationObserver(() => {
+      if (asked && !label.hidden && !shown) shown = performance.now();
+    });
+    observer.observe(label, { attributes: true, attributeFilter: ["hidden"] });
+    Object.defineProperty(element, "currentTime", {
+      configurable: true,
+      get: currentTime.get,
+      set(time: number) {
+        if (time < 7) currentTime.set!.call(element, time);
+        else {
+          target = time;
+          asked = performance.now();
+        }
+      },
+    });
+    return {
+      get delay() {
+        return shown - asked;
+      },
+      release: () =>
+        new Promise<boolean>((resolve) => {
+          observer.disconnect();
+          Reflect.deleteProperty(element, "currentTime");
+          // Source has already registered its callback for this frame.
+          element.requestVideoFrameCallback(() =>
+            resolve(label.hidden === true),
+          );
+          element.currentTime = target;
+        }),
+    };
+  });
+
+  await seek(page, "800");
+  await expect(note).toBeHidden();
+  await expect(note).toHaveText("Loading frame 00:00:08:00");
+  await expect(note).toBeVisible();
+  expect(await held.evaluate(({ delay }) => delay)).toBeGreaterThanOrEqual(290);
+  await expect(source.getByRole("status")).toHaveCount(0);
+  expect(await colour(page, video)).toBe("red");
+  expect(await held.evaluate(({ release }) => release())).toBe(true);
+  await expect.poll(() => colour(page, video)).toBe("blue");
+  await expect(note).toBeHidden();
+  await held.dispose();
+});
+
 test("a part marked in the source viewer goes on the timeline by key, button and drag", async ({
   page,
   request,

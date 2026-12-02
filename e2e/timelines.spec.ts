@@ -1,5 +1,6 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { z } from "zod";
 import { expect, test } from "./fixtures";
 import { ProjectSchema } from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
@@ -187,4 +188,99 @@ test("Ctrl+N adds an empty timeline and opens it, Rename keeps it open under its
   await expect(path).toHaveCount(0);
   await expect(timeline.locator("[data-clip]")).toHaveCount(3);
   await expect(list.getByRole("listitem")).toHaveCount(1);
+});
+
+test("a reload opens the timeline at the playhead, zoom and scroll it was left at", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Long cut", duration: 120 },
+      })
+    ).json(),
+  );
+  const index = join(project.path, "index.html");
+  const shots = Array.from(
+    { length: 20 },
+    (_, n) =>
+      `<div id="shot-${n}" class="clip" data-start="${n * 6}" data-duration="6" data-track-index="0">Shot ${n}</div>`,
+  );
+  await writeFile(
+    index,
+    (await readFile(index, "utf8")).replace(
+      /(<main[^>]*>)[\s\S]*<\/main>/,
+      `$1\n${shots.join("\n")}\n</main>`,
+    ),
+  );
+  await page.goto(`/#project/${project.id}`);
+  const timeline = page.getByRole("region", { name: "Timeline" });
+  await expect(timeline.locator("[data-clip]")).not.toHaveCount(0);
+  const clock = page.getByRole("button", { name: /^Current time/ });
+  const zoom = page.getByRole("slider", { name: "Zoom", exact: true });
+  const scroller = page.locator(".tl-scroll");
+  const place = async () => ({
+    time: await clock.textContent(),
+    zoom: await zoom.getAttribute("aria-valuenow"),
+    scroll: Math.round(
+      await scroller.evaluate((element) => element.scrollLeft),
+    ),
+  });
+
+  await page.keyboard.press("Control+4");
+  for (let step = 0; step < 4; step++) {
+    await page.keyboard.press("Control+Equal");
+    await expect(page.locator(".tl-grid")).toHaveAttribute(
+      "data-refit",
+      "settled",
+    );
+  }
+  // Ninety seconds in: off screen at this zoom, so the view follows the playhead there.
+  await clock.click();
+  await page
+    .getByRole("textbox", { name: "Go to time" })
+    .pressSequentially("00013012");
+  await page.keyboard.press("Enter");
+  await expect(clock).toHaveText("00:01:30:12");
+  const left = await place();
+  expect(left.zoom).not.toBe("0");
+  expect(left.scroll).toBeGreaterThan(0);
+
+  await page.reload();
+  await expect(timeline.locator("[data-clip]")).not.toHaveCount(0);
+  await expect.poll(place).toEqual(left);
+
+  // Opening another project keeps this one's place for its next opening.
+  await clock.click();
+  await page
+    .getByRole("textbox", { name: "Go to time" })
+    .pressSequentially("00004500");
+  await page.keyboard.press("Enter");
+  await expect(clock).toHaveText("00:00:45:00");
+  const other = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Other cut" },
+      })
+    ).json(),
+  );
+  await page.evaluate((id) => (location.hash = `project/${id}`), other.id);
+  await expect(page.locator(".project-switcher")).toHaveText("Other cut");
+  await expect
+    .poll(async () => {
+      const open = z
+        .object({
+          places: z.record(z.string(), z.object({ frame: z.number() })),
+        })
+        .parse(
+          await (
+            await request.get(
+              `/api/cutroom/projects/${project.id}/timeline-open`,
+            )
+          ).json(),
+        );
+      return open.places["index.html"]?.frame;
+    })
+    .toBe(45 * 30);
 });

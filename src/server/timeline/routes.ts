@@ -4,21 +4,24 @@ import { extname } from "node:path";
 import { stat } from "node:fs/promises";
 import {
   SourceMarksSaveSchema,
+  TimelinePlaceSchema,
   TimelineViewSettingsSchema,
 } from "../../shared/timeline/view";
 import type { TimelineViewSettings } from "../../shared/timeline/view";
 import {
   ChangeDetailsInputSchema,
   ledgerChanges,
-  pendingEdit,
-  reviewRows,
+  pendingPasses,
 } from "../../shared/timeline/reviewChanges";
-import type { InspectorChange } from "../../shared/timeline/reviewChanges";
+import type {
+  InspectorChange,
+  ReviewChanges,
+} from "../../shared/timeline/reviewChanges";
 import type { ClipSourcesSchema } from "../../shared/code";
 import { destinationTracks, shownTracks } from "../../shared/timeline/tracks";
 import { projectViews } from "../projects/view";
 import { projectMutationGuard } from "../projects/authorization";
-import { AGENT_HEADER } from "../../shared/review";
+import { AGENT_HEADER, passHoldingStatuses } from "../../shared/review";
 import type { ReviewService } from "../projects/review";
 import { z } from "zod";
 import { Hono } from "hono";
@@ -871,16 +874,27 @@ export function createTimelineRoutes(
       c.req.query("composition") ?? "index.html",
     );
     if (input.view === "review") {
-      const edits = await reviews.changeDetails(project, composition);
-      const pending = edits.filter(pendingEdit);
+      const [edits, notes] = await Promise.all([
+        reviews.changeDetails(project, composition),
+        reviews.list(project),
+      ]);
+      const passes = pendingPasses(edits);
+      // A pass made for a note waits as the note while the note is in play, so it counts once.
+      const holding = new Set(
+        notes
+          .filter((note) =>
+            passHoldingStatuses.some((status) => status === note.review.status),
+          )
+          .map((note) => note.id),
+      );
+      const changes = passes
+        .filter((pass) => !pass.noteIds?.some((id) => holding.has(id)))
+        .map(({ members, ...pass }) => pass);
       return c.json({
-        hasChanges: pending.length > 0,
-        compositionChanges: reviewRows(
-          input.includeClips
-            ? pending
-            : pending.filter((edit) => edit.clipId === null),
-        ),
-      });
+        hasChanges: passes.length > 0,
+        pending: changes.length,
+        changes,
+      } satisfies ReviewChanges);
     }
     const snapshot = await reviews.readComposition(
       project,
@@ -1037,16 +1051,15 @@ export function createTimelineRoutes(
         const value = Number(root.attrs[name]);
         return Number.isFinite(value) && value > 0 ? value : fallback;
       };
-      const waiting = (
-        await reviews.changeDetails(project, "index.html")
-      ).filter(pendingEdit);
+      const passes = pendingPasses(
+        await reviews.changeDetails(project, "index.html"),
+      );
       return c.json({
         width: size("data-width", 1920),
         height: size("data-height", 1080),
         duration: toSeconds(timeline.duration, timeline.fps),
         clips: timeline.clips.length,
-        toReview: new Set(waiting.map((edit) => edit.historyId ?? edit.id))
-          .size,
+        toReview: passes.length,
       } satisfies ProjectSummary);
     } catch (error) {
       return refused(c, error);
@@ -1137,10 +1150,16 @@ export function createTimelineRoutes(
     await views.save(project, composition, settings);
     return c.json(settings);
   });
-  /** The timeline the project reopens on: the last one opened, while it is still there. */
+  /**
+   * The timeline the project reopens on, the last one opened while it is still there, and where
+   * each timeline was left.
+   */
   api.get("/projects/:id/timeline-open", async (c) => {
     const project = await store.get(c.req.param("id"));
-    const open = await views.readOpen(project);
+    const [open, places] = await Promise.all([
+      views.readOpen(project),
+      views.readPlaces(project),
+    ]);
     const composition =
       open &&
       isTimelinePath(open) &&
@@ -1150,7 +1169,24 @@ export function createTimelineRoutes(
       ))
         ? open
         : "index.html";
-    return c.json({ composition });
+    return c.json({ composition, places });
+  });
+  api.put("/projects/:id/timeline-place", async (c) => {
+    const project = await store.get(c.req.param("id"));
+    const composition = canonicalProjectPath(
+      c.req.query("composition") ?? "index.html",
+    );
+    // A timeline renamed or removed as the editor leaves it has no place to keep.
+    const file = await stat(await projectPath(project, composition)).catch(
+      (error: unknown) => {
+        if (isMissing(error)) return null;
+        throw error;
+      },
+    );
+    if (!file?.isFile()) throw new HttpError(404, "That timeline is gone.");
+    const place = parseInput(TimelinePlaceSchema, await c.req.json());
+    await views.savePlace(project, composition, place);
+    return c.json(place);
   });
   api.put("/projects/:id/timeline-open", async (c) => {
     const project = await store.get(c.req.param("id"));

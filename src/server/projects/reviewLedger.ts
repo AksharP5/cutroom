@@ -171,6 +171,7 @@ export function describeMember(member: Member, resolved: boolean): ClipEdit {
     at: entry.at,
     accepted,
     resolution: resolved ? "source" : undefined,
+    ...(entry.noteIds.length > 0 && { noteIds: entry.noteIds }),
   };
 }
 

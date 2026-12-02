@@ -4,7 +4,11 @@ import { timelineWorkload } from "../scripts/timeline-performance";
 import { filmstripSettle, watchFilmstrip } from "./filmstrip-performance";
 import { expect, test } from "./fixtures";
 import { positionField, waitFrames } from "./position-helpers";
-import { readTimeline, waitForTimelineBodies } from "./timeline-picks";
+import {
+  readTimeline,
+  showWholeTimeline,
+  waitForTimelineBodies,
+} from "./timeline-picks";
 
 // A trace snapshots the page after every click and check, on the editor's main
 // thread. Those snapshots land inside the measured click, often between the outline's frame and
@@ -53,6 +57,8 @@ test(
         page.locator(".edit-stage[data-preview-ready]"),
       ).toBeVisible();
       await waitForTimelineBodies(page);
+      // Each run reopens the project, which comes back where the last run left it.
+      await showWholeTimeline(page);
       // The first complete filmstrip can still be followed by background media decoding.
       await Promise.all([
         filmstripSettle(page, clips),

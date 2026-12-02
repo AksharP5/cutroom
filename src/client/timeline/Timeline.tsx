@@ -24,6 +24,7 @@ import {
   memo,
   useCallback,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -75,6 +76,7 @@ import {
   clipsInRange,
   joinsClipBodies,
   majorTicks,
+  rulerLabel,
   mountedRange,
   rowsBetween,
   SPAN,
@@ -110,8 +112,9 @@ import {
   programmeViewport,
   publishProgrammeViewport,
 } from "./programmeViewport";
-import type { TimelineViewport, ViewPlacement } from "./view";
-import { formatTimecode, quietTimecode } from "../../shared/timeline/timecode";
+import type { TimelineViewport } from "./view";
+import { leavePlace, placeOf } from "./places";
+import { formatTimecode } from "../../shared/timeline/timecode";
 import { TimecodeText } from "../components/TimecodeText";
 import { hint, keymap, useKeymap } from "../keymap";
 import { MatteBars } from "./MatteBars";
@@ -609,24 +612,16 @@ const Ruler = memo(function Ruler({
           ))}
         </div>
         <div className="tl-tick-labels" ref={labels}>
-          {ticks.map((frame) => {
-            const timecode = formatTimecode(frame, fps);
-            const { lead, value } = quietTimecode(timecode, { trailing: true });
-            return (
-              <span
-                key={frame}
-                className="tl-tick-label"
-                data-unscaled
-                style={{
-                  "--f": frame,
-                  "--lead": lead.length,
-                  "--tail": lead.length + value.length,
-                }}
-              >
-                {timecode}
-              </span>
-            );
-          })}
+          {ticks.map((frame) => (
+            <span
+              key={frame}
+              className="tl-tick-label"
+              data-unscaled
+              style={{ "--f": frame }}
+            >
+              {rulerLabel(frame, fps, step.major)}
+            </span>
+          ))}
         </div>
       </div>
       {range.in !== null && (
@@ -965,9 +960,6 @@ const TrackHeads = memo(function TrackHeads({
   });
 });
 
-/** Where each composition's timeline was zoomed and scrolled when it was left, by project. */
-const placements = new Map<string, ViewPlacement>();
-
 /**
  * The timeline read view: ruler, track headers, clips, markers, review pins and the playhead.
  * Scrolling and zooming write to the DOM directly; React renders only when the view leaves the
@@ -1072,11 +1064,14 @@ export function Timeline({
   const bodies = useRef<Bodies | null>(null);
   const lanes = useRef<HTMLDivElement>(null);
   const viewport = useRef<TimelineViewport | null>(null);
-  const scrubbing = useRef(false);
-  /** A press that began on an agent span, which opens it unless the pointer travels. */
-  const spanPress = useRef<{ span: AgentSpan; x: number; y: number } | null>(
-    null,
-  );
+  const scrubbing = useRef<{
+    pointerId: number;
+    moves: AbortController;
+    frame: number | null;
+    /** A press that began on an agent span opens it unless the pointer travels. */
+    press: { span: AgentSpan; x: number; y: number } | null;
+  } | null>(null);
+  useEffect(() => () => scrubbing.current?.moves.abort(), []);
 
   const { fps } = timeline;
   const frames = timelineFrames(timeline);
@@ -1098,7 +1093,7 @@ export function Timeline({
       ...(viewSettings.density === "normal" && room > 0
         ? {
             // The last track's resize handle hangs a pixel below the room, which would scroll.
-            fill: { height: room - 1, audio: sizes.tall.audio },
+            fill: { height: room - 1, compact: sizes.compact },
           }
         : {}),
     }),
@@ -1350,6 +1345,32 @@ export function Timeline({
     trackDrag,
   ]);
 
+  // The timeline shown, and where it was left when another project, a reload or a hidden window
+  // takes it away. Declared before the viewport so its cleanup runs while the viewport exists.
+  const shownComposition = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    const keep = (keepalive: boolean) => {
+      const view = viewport.current;
+      const composition = shownComposition.current;
+      if (view && composition)
+        leavePlace(
+          source.projectId,
+          composition,
+          { frame: clock.frame(), ...view.placement() },
+          keepalive,
+        );
+    };
+    // A reload or a closed window hides the page first, so this one event covers them.
+    const hidden = () => {
+      if (document.visibilityState === "hidden") keep(true);
+    };
+    document.addEventListener("visibilitychange", hidden);
+    return () => {
+      document.removeEventListener("visibilitychange", hidden);
+      keep(false);
+    };
+  }, [source.projectId, clock]);
+
   useLayoutEffect(() => {
     if (!scroller.current || !grid.current || !header.current) return;
     const created = createViewport(
@@ -1421,21 +1442,17 @@ export function Timeline({
     };
   }, [sizes]);
 
-  // Each composition keeps the zoom and scroll it was left at. Saved before the new timeline is
-  // measured, while the viewport still holds the one being left.
-  const shownComposition = useRef(source.composition);
+  // Each composition opens at the zoom and scroll it was left at, also after a reload. Kept
+  // before the new timeline is measured, while the viewport still holds the one being left.
   useLayoutEffect(() => {
     const view = viewport.current;
     const left = shownComposition.current;
     if (!view || left === source.composition) return;
-    placements.set(`${source.projectId}\n${left}`, view.placement());
+    if (left !== null) leavePlace(source.projectId, left, view.placement());
     shownComposition.current = source.composition;
     view.measure({ frames, fps: { num: fps.num, den: fps.den } });
-    view.place(
-      placements.get(`${source.projectId}\n${source.composition}`) ?? null,
-    );
+    view.place(placeOf(source.projectId, source.composition) ?? null);
   }, [source.projectId, source.composition]);
-
   useClipMotion(
     lanes,
     timeline.clips,
@@ -1564,15 +1581,40 @@ export function Timeline({
     view.zoomTo(target, clock.frame());
   }
 
-  function scrub(event: PointerEvent) {
-    const frame = viewport.current?.frameAtClient(event.clientX) ?? 0;
-    onScrub(Math.min(frames, frame));
+  function scrub(clientX: number) {
+    const drag = scrubbing.current;
+    if (!drag) return;
+    const frame = Math.min(
+      frames,
+      viewport.current?.frameAtClient(clientX) ?? 0,
+    );
+    if (drag.frame === frame) return;
+    drag.frame = frame;
+    onScrub(frame);
   }
-  function endScrub() {
-    spanPress.current = null;
-    if (!scrubbing.current) return;
-    scrubbing.current = false;
+  const moveScrub = useEffectEvent((event: Event) => {
+    const drag = scrubbing.current;
+    if (
+      !(event instanceof globalThis.PointerEvent) ||
+      drag?.pointerId !== event.pointerId
+    )
+      return;
+    const press = drag.press;
+    if (
+      press &&
+      Math.hypot(event.clientX - press.x, event.clientY - press.y) >=
+        SPAN_CLICK_SLOP
+    )
+      drag.press = null;
+    scrub(event.clientX);
+  });
+  function endScrub(pointerId: number) {
+    const drag = scrubbing.current;
+    if (drag?.pointerId !== pointerId) return;
+    scrubbing.current = null;
+    drag.moves.abort();
     onScrubEnd();
+    return drag.press;
   }
 
   const zoom = clipNameZoom(nameZooms, viewport.current?.state().ppf ?? 0);
@@ -1726,6 +1768,7 @@ export function Timeline({
             onPointerDown={(event) => {
               if (
                 event.button !== 0 ||
+                scrubbing.current ||
                 !(event.target instanceof Element) ||
                 event.target.closest("button:not([data-agent-span])")
               )
@@ -1736,29 +1779,34 @@ export function Timeline({
               const span = spans.find(
                 ({ clips }) => clips.join(" ") === pressed,
               );
-              spanPress.current = span
-                ? { span, x: event.clientX, y: event.clientY }
-                : null;
-              event.currentTarget.setPointerCapture(event.pointerId);
-              scrubbing.current = true;
-              scrub(event);
+              const { currentTarget: ruler, pointerId } = event;
+              ruler.setPointerCapture(pointerId);
+              const moves = new AbortController();
+              scrubbing.current = {
+                pointerId,
+                moves,
+                frame: null,
+                press: span
+                  ? { span, x: event.clientX, y: event.clientY }
+                  : null,
+              };
+              // Chromium holds pointermove for the next frame. Sound can use the
+              // pointer sample as soon as it arrives, while this drag owns it.
+              ruler.addEventListener(
+                "onpointerrawupdate" in ruler
+                  ? "pointerrawupdate"
+                  : "pointermove",
+                moveScrub,
+                { passive: true, signal: moves.signal },
+              );
+              scrub(event.clientX);
             }}
-            onPointerMove={(event) => {
-              const press = spanPress.current;
-              if (
-                press &&
-                Math.hypot(event.clientX - press.x, event.clientY - press.y) >=
-                  SPAN_CLICK_SLOP
-              )
-                spanPress.current = null;
-              if (scrubbing.current) scrub(event);
-            }}
-            onPointerUp={() => {
-              const press = spanPress.current;
-              endScrub();
+            onPointerUp={(event) => {
+              const press = endScrub(event.pointerId);
               if (press) onOpenAgentSpan?.(press.span);
             }}
-            onPointerCancel={endScrub}
+            onPointerCancel={(event) => endScrub(event.pointerId)}
+            onLostPointerCapture={(event) => endScrub(event.pointerId)}
           >
             {(draggingMedia || trackDrag) && (
               <div

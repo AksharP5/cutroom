@@ -1,4 +1,5 @@
 import type { Fps } from "../../shared/timeline/schema";
+import type { TimelinePlace } from "../../shared/timeline/view";
 import {
   clampPpf,
   cssMilliseconds,
@@ -33,11 +34,7 @@ export interface ViewState {
 }
 export type TimelineViewport = ReturnType<typeof createViewport>;
 /** A timeline's zoom and scroll; a fitted one fits again at its current length. */
-export interface ViewPlacement {
-  ppf: number;
-  scroll: number;
-  fitted: boolean;
-}
+export type ViewPlacement = Omit<TimelinePlace, "frame">;
 
 /**
  * Owns zoom and scroll for one timeline. Pixels per frame is the `--ppf` property on `grid`, so
@@ -58,6 +55,8 @@ export function createViewport(
   let fitted = true;
   /** A ripple preserves the zoom last established by Fit even when the current fit changes. */
   let fittedScale = 0;
+  /** The fitted canvas stays in place while zooming away from it. */
+  let easingFitScale = 0;
   /** The next change of width keeps the zoom: the mixer opening or closing beside the lanes. */
   let holding = false;
   let gesturing = false;
@@ -107,7 +106,10 @@ export function createViewport(
   const stop = () => {
     for (const animation of animations) animation.cancel();
     animations = [];
+    const mountClips = easingFitScale !== 0;
+    easingFitScale = 0;
     zoomState();
+    return mountClips;
   };
   const setAnimations = (next: Animation[]) => {
     animations = next;
@@ -115,8 +117,7 @@ export function createViewport(
     void Promise.allSettled(next.map((animation) => animation.finished)).then(
       () => {
         if (animations !== next) return;
-        animations = [];
-        zoomState();
+        if (stop()) onChange(false);
       },
     );
   };
@@ -125,7 +126,7 @@ export function createViewport(
     return {
       duration: cssMilliseconds(style.getPropertyValue(duration)),
       easing: style.getPropertyValue("--ease-out").trim(),
-      composite: "add",
+      composite: "replace",
     } as const;
   };
 
@@ -198,11 +199,13 @@ export function createViewport(
     if (next === ppf && (next !== fit || scroll === 0)) return;
     const from = animate ? shown() : null;
     const options = animate ? motion("--duration-zoom") : null;
+    const canvasScale = fittedScale || easingFitScale;
     const at = scroller.scrollLeft;
     stop();
     const frame = (exact + anchor) / ppf;
     const left = next === fit ? 0 : scrollForAnchor(frame, anchor, next);
     write(next);
+    if (!fittedScale && options?.duration) easingFitScale = canvasScale;
     // Setting even an unchanged scroll offset would lay out the new zoom synchronously.
     if (left === at) {
       scroll = at;
@@ -436,7 +439,7 @@ export function createViewport(
       fitted = ppf === fit;
       onChange(true);
     },
-    fittedScale: () => fittedScale,
+    fittedScale: () => fittedScale || easingFitScale,
     /** The transformation of the time layer, before the browser snaps its contents. */
     shownScale() {
       const display = shown();
@@ -472,7 +475,7 @@ export function createViewport(
       scrollTo(frame * ppf - target);
       // At either end of the timeline there is nowhere further to page.
       if (scroll === from) return;
-      stop();
+      if (stop()) onChange(false);
       const options = motion("--duration-page");
       if (!options.duration) return;
       setAnimations(
@@ -492,12 +495,13 @@ export function createViewport(
       const left = from * ppf - scroll;
       if (left >= 0 && to * ppf - scroll <= width) return;
       owed = null;
-      stop();
+      const mountClips = stop();
       scrollTo(
         (to - from) * ppf <= width
           ? ((from + to) * ppf - width) / 2
           : from * ppf - width / 10,
       );
+      if (mountClips) onChange(false);
     },
     destroy() {
       stop();
