@@ -207,7 +207,20 @@ function markStep(
   before: TimelineView | null | undefined,
   after: TimelineView | null | undefined,
 ) {
-  const commands = target && seamReceipts.get(target);
+  markSeams(
+    projectId,
+    target ? seamReceipts.get(target) : undefined,
+    before,
+    after,
+  );
+}
+
+function markSeams(
+  projectId: string,
+  commands: readonly Command[] | null | undefined,
+  before: TimelineView | null | undefined,
+  after: TimelineView | null | undefined,
+) {
   if (!commands || !before || !after) return;
   if (before.composition !== after.composition) return;
   showSeams(
@@ -383,6 +396,8 @@ interface Edit {
   anchors: ReturnType<typeof editAnchors>;
   gesture: boolean;
   held?: boolean;
+  /** Made by a key, so it and its Undo and Redo mark the lanes they changed. */
+  keyed?: boolean;
   grouped?: boolean;
   failure: string | null;
   /** Resolves when this save has left the queue, including when it was refused. */
@@ -1590,6 +1605,7 @@ export async function editTimeline(
       anchors,
       gesture: basis !== undefined,
       held: repetition !== undefined,
+      keyed: !!key,
       failure: null,
       saved: saved.promise,
       onScreen: afterPaint(),
@@ -1815,7 +1831,10 @@ export function stepHistory(
       : undefined;
   if (takes) {
     takes.undoneBy = pressed;
+    const before = useTimeline.getState().view;
     useTimeline.setState({ view: shown(projectId) });
+    if (takes.keyed)
+      markSeams(projectId, takes.commands, before, useTimeline.getState().view);
   }
   // A press with nothing ahead of it shows at once, even while a read of another editor's change
   // holds the queue. A press behind other steps shows at once when the entry it takes is clear.

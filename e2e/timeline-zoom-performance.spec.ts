@@ -83,12 +83,50 @@ test(
       width: first.width,
     });
 
-    // A press right after a key from Fit picks the clip under it, whoever draws it.
+    // A press in the frames after a key from Fit, while the canvas still draws the clip, picks
+    // it. The same key from Fit lands at the same place, so the point is known before the key
+    // and the press follows it without a round trip.
+    const point = await timelinePick(page, clip);
     await page.keyboard.press("Shift+Z");
     await expect(canvas).toHaveCount(1);
-    await page.keyboard.press("Control+Equal");
-    const point = await timelinePick(page, clip);
-    await page.mouse.click(point.x, point.y);
+    await page.evaluate(() =>
+      addEventListener(
+        "pointerdown",
+        () =>
+          Object.assign(window, {
+            boxesAtPress: document.querySelectorAll(".tl-clip[data-clip]")
+              .length,
+          }),
+        { capture: true, once: true },
+      ),
+    );
+    // Sent as one batch, so the press reaches the page within the two frames of the handoff.
+    const cdp = await page.context().newCDPSession(page);
+    const key = { key: "=", code: "Equal", windowsVirtualKeyCode: 187 };
+    const mouse = {
+      x: point.x,
+      y: point.y,
+      button: "left",
+      clickCount: 1,
+    } as const;
+    await Promise.all([
+      cdp.send("Input.dispatchKeyEvent", {
+        type: "rawKeyDown",
+        modifiers: 2,
+        ...key,
+      }),
+      cdp.send("Input.dispatchKeyEvent", {
+        type: "keyUp",
+        modifiers: 2,
+        ...key,
+      }),
+      cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", ...mouse }),
+      cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", ...mouse }),
+    ]);
+    await cdp.detach();
+    expect(await page.evaluate(() => Reflect.get(window, "boxesAtPress"))).toBe(
+      fit.boxes,
+    );
     await expect(grid.locator('[data-clip-outline="talk-7"]')).toBeVisible();
     await expect(body).toHaveCount(1);
     await expect(canvas).toHaveCount(0);

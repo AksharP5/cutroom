@@ -82,12 +82,15 @@ function gapAt(timeline: Timeline, track: number, at: number) {
   return Number.isFinite(to) && to > from ? { from, to } : null;
 }
 
+/** The latest frame any clip of `timeline` reaches. */
+const length = (timeline: Timeline) => Math.max(0, ...timeline.clips.map(end));
+
 /**
  * Where `commands` changed each lane from `before` to `after`: one frame per lane. Time a ripple
- * removed marks every lane that had material in it, at its start, so a lane whose clips only
- * moved up is left alone. Elsewhere a clip marks where it changed: a cut, a trimmed end, a clip
- * added or taken out, or the place a clip the commands named moved to. The same commands mark
- * their Undo and Redo, read the other way.
+ * or range delete removed marks, at its start, each lane whose material in it the edit changed,
+ * so a locked lane, or a lane whose clips only moved up, is left alone. Elsewhere a clip marks
+ * where it changed: a cut, a trimmed end, a clip added or taken out, or the place a clip the
+ * commands named moved to. The same commands mark their Undo and Redo, read the other way.
  */
 export function seamsOf(
   before: Timeline,
@@ -100,6 +103,27 @@ export function seamsOf(
   const timelines = [before, after];
   const named = withPartners(commands.flatMap(namedBy), timelines);
   const handled = new Set<string>();
+  const counterparts = new Map(
+    timelines.map((timeline) => [
+      timeline,
+      new Map(
+        (timeline === before ? after : before).clips.map((clip) => [
+          clip.id,
+          clip,
+        ]),
+      ),
+    ]),
+  );
+  const changed = (timeline: Timeline, clip: Clip) => {
+    const other = counterparts.get(timeline)!.get(clip.id);
+    return (
+      !other ||
+      other.start !== clip.start ||
+      other.duration !== clip.duration ||
+      other.track !== clip.track ||
+      other.mediaStart !== clip.mediaStart
+    );
+  };
 
   for (const command of commands) {
     const ranges: { timeline: Timeline; from: number; to: number }[] = [];
@@ -113,6 +137,13 @@ export function seamsOf(
         if (ids.has(clip.id))
           ranges.push({ timeline, from: clip.start, to: end(clip) });
     }
+    // A range is cut out of the longer timeline: the edit's before, or its Undo's after.
+    if (command.type === "removeRange")
+      ranges.push({
+        timeline: length(after) > length(before) ? after : before,
+        from: command.from,
+        to: command.to,
+      });
     if (command.type === "closeGap")
       for (const timeline of timelines) {
         const gap = gapAt(timeline, command.track, command.at);
@@ -124,7 +155,7 @@ export function seamsOf(
       }
     for (const { timeline, from, to } of ranges)
       for (const clip of timeline.clips)
-        if (clip.start < to && end(clip) > from) {
+        if (clip.start < to && end(clip) > from && changed(timeline, clip)) {
           mark(clip.track, from);
           handled.add(clip.id);
         }

@@ -9,15 +9,18 @@ import type {
 } from "../src/shared/timeline/schema";
 import { newTrack } from "../src/shared/timeline/tracks";
 
-/** Titles of `frames` length on tracks 0 and 1, both sync-locked. */
+/**
+ * Titles of `frames` length on video tracks 0 to 3. Tracks 0 and 1 are sync-locked, track 2 is
+ * locked and track 3 has sync lock off.
+ */
 const cut = (
   clips: [id: string, track: number, at: number, frames: number][],
-): Timeline =>
-  applyAll(
+): Timeline => {
+  const timeline = applyAll(
     normalizeTimeline({
       fps: { num: 30, den: 1 },
       duration: 900,
-      tracks: [newTrack(0, "video"), newTrack(1, "video")],
+      tracks: [0, 1, 2, 3].map((index) => newTrack(index, "video")),
       clips: [],
       markers: [],
       range: { in: null, out: null },
@@ -31,6 +34,17 @@ const cut = (
       }),
     ),
   );
+  return {
+    ...timeline,
+    tracks: timeline.tracks.map((track, index) =>
+      index === 2
+        ? { ...track, locked: true }
+        : index === 3
+          ? { ...track, syncLock: false }
+          : track,
+    ),
+  };
+};
 
 /** The edit, and its Undo read with the same commands. */
 const both = (before: Timeline, input: CommandInput) => {
@@ -69,6 +83,26 @@ test("a ripple delete marks the cut, and a sync-locked lane only where it had ma
     { track: 1, frame: 60 },
   ]);
   expect(across.undo).toEqual(across.edit);
+});
+
+test("a ripple delete leaves a locked lane and a lane without sync lock unmarked", () => {
+  const seams = both(
+    cut([...abc(), ["locked", 2, 45, 30], ["free", 3, 45, 30]]),
+    { type: "remove", clipIds: ["b"], ripple: true },
+  );
+  expect(seams.edit).toEqual([{ track: 0, frame: 60 }]);
+  expect(seams.undo).toEqual(seams.edit);
+});
+
+test("a ripple range delete inside one clip marks where the range starts", () => {
+  const seams = both(cut([["title", 0, 0, 300]]), {
+    type: "removeRange",
+    from: 60,
+    to: 120,
+    ripple: true,
+  });
+  expect(seams.edit).toEqual([{ track: 0, frame: 60 }]);
+  expect(seams.undo).toEqual(seams.edit);
 });
 
 test("a razor marks the frame it cut at, and a ripple trim the end it left", () => {

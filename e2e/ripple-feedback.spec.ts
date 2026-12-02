@@ -175,6 +175,37 @@ test("the seam fades out over 240 ms, and with reduced motion holds, then goes",
   expect(await read()).toEqual({ halfway: 0.7, end: 0 });
 });
 
+test("an Undo pressed while the edit saves marks the lane it gives back", async ({
+  page,
+  request,
+}) => {
+  const { base, read } = await open(page, request);
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route(`**${base}/commands`, async (route) => {
+    await held;
+    await route.continue();
+  });
+  const shot = page.locator('[data-clip="shot"]');
+  await shot.click();
+  await page.keyboard.press("Delete");
+  await expect(shot).toHaveCount(0);
+  // The delete's own seam fades while its save is still held.
+  await page.waitForTimeout(400);
+  await expect(page.locator(".tl-seam")).toHaveCount(0);
+
+  const frame = await firstFrameAfterKey(page, "after");
+  await page.keyboard.press("Control+z");
+  expect((await frame()).seams).toEqual([{ row: "0", opacity: 0.7 }]);
+  await expect(shot).toBeVisible();
+
+  release();
+  await expect
+    .poll(async () => (await read()).timeline.clips.map(({ id }) => id))
+    .toEqual(["shot", "after"]);
+  await expect(shot).toBeVisible();
+});
+
 test("a held nudge marks where the clip lands at each step", async ({
   page,
   request,
