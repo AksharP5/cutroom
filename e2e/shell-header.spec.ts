@@ -71,3 +71,64 @@ test("leaving fullscreen from the viewer's bar returns focus to the Fullscreen b
   await expect(bar).toHaveCount(0);
   await expect(fullscreen).toBeFocused();
 });
+
+test("on a narrow stage the bar keeps Play centred and alone, and nothing in it overlaps", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Narrow bar", duration: 1200 },
+      })
+    ).json(),
+  );
+  const bar = page.getByRole("toolbar", { name: "Transport", exact: true });
+  const sides = bar.getByRole("button", { name: /^(Previous|Next) edit$/ });
+  await page.setViewportSize({ width: 1000, height: 900 });
+  await page.goto(`/#project/${project.id}`);
+  // Below 1304 the inspector is a drawer; open, it narrows the stage by its width.
+  await page.getByRole("button", { name: "Inspector", exact: true }).click();
+  await expect(
+    page.getByRole("complementary", { name: "Inspector" }),
+  ).toBeVisible();
+  // A late time, so the clock is as wide as it gets in a 20 minute cut.
+  await page.getByRole("button", { name: /^Current time/ }).click();
+  await page.keyboard.type("153139");
+  await page.keyboard.press("Enter");
+  for (const [width, kept] of [
+    [1000, 0],
+    [1100, 2],
+  ] as const) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect(sides).toHaveCount(kept);
+    const layout = await bar.evaluate((toolbar) => {
+      const boxes = [...toolbar.querySelectorAll("button")]
+        .map((button) => ({
+          name: button.getAttribute("aria-label") ?? "",
+          box: button.getBoundingClientRect(),
+        }))
+        .filter(({ box }) => box.width > 0);
+      const overlaps = boxes.flatMap((a, index) =>
+        boxes
+          .slice(index + 1)
+          .filter(({ box }) => a.box.left < box.right && box.left < a.box.right)
+          .map((b) => `${a.name} over ${b.name}`),
+      );
+      const play = toolbar
+        .querySelector('[aria-label="Play"]')!
+        .getBoundingClientRect();
+      const picture = document
+        .querySelector(".edit-picture")!
+        .getBoundingClientRect();
+      return {
+        overlaps,
+        offCentre: Math.abs(
+          play.left + play.width / 2 - (picture.left + picture.width / 2),
+        ),
+      };
+    });
+    expect(layout.overlaps, `${width}px`).toEqual([]);
+    expect(layout.offCentre, `${width}px`).toBeLessThanOrEqual(1);
+  }
+});
