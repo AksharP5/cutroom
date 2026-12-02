@@ -1,5 +1,10 @@
 import { expect, test } from "./fixtures";
-import { createPositionProject, seekFrame } from "./position-helpers";
+import {
+  createPositionProject,
+  positionField,
+  seekFrame,
+} from "./position-helpers";
+import { readTimeline } from "./timeline-picks";
 
 const box = `<!doctype html><html><head><style>html,body{margin:0;background:#000}#box{position:absolute;left:220px;top:130px;width:200px;height:100px;background:#00ff00}</style></head><body><main id="main" data-composition-id="main" data-width="640" data-height="360" data-fps="30" data-duration="2"><div id="box" class="clip" data-start="0" data-duration="2" data-track-index="0"></div></main></body></html>`;
 
@@ -162,6 +167,95 @@ test("the inspector keys Position at the playhead, shows the value between keyfr
     .toContain('"frame":45');
   await page.keyboard.press("Control+z");
   await expect(page.locator('[data-keyframe="box:30"]')).toBeVisible();
+});
+
+test("a clip switch cannot key or type into the previous inspector subject", async ({
+  page,
+  request,
+}) => {
+  const project = await createPositionProject(
+    request,
+    { name: "Inspector selection", width: 640, height: 360, duration: 2 },
+    box.replace(
+      "</main>",
+      '<div id="other" class="clip" data-x="48" data-hf-edit-base-x="0" data-start="0" data-duration="2" data-track-index="1"></div></main>',
+    ),
+  );
+  const saved = async () => {
+    const { clips } = await readTimeline(request, project.id);
+    return clips.map(({ id, x, keyframes }) => ({
+      id,
+      x,
+      position: keyframes?.position ?? null,
+    }));
+  };
+  const first = page.locator('[data-clip="box"]');
+  const second = page.locator('[data-clip="other"]');
+  const x = positionField(page);
+  const diamond = page.getByRole("button", { name: "Position keyframe" });
+  await page.goto(`/#project/${project.id}`);
+  await first.click();
+  await expect(x).toHaveValue("0 px");
+  const bounds = (await diamond.boundingBox())!;
+
+  // Hit-test at the first outline commit, before React's deferred inspector render.
+  // A locator click alone would wait for the inspector and can miss this window.
+  const press = await page.evaluateHandle(
+    ({ x, y }) => ({
+      switched: new Promise((resolve) => {
+        const lanes = document.querySelector(".tl-lanes")!;
+        const observer = new MutationObserver(() => {
+          if (!lanes.querySelector('[data-clip-outline="other"]')) return;
+          observer.disconnect();
+          const inspector = document.querySelector(".clip-inspector")!;
+          const subject = inspector.querySelector(".inspector-clip strong")!;
+          const value = inspector.querySelector<HTMLInputElement>(
+            '[aria-label="Position X"]',
+          )!;
+          const heading = [...inspector.querySelectorAll("summary")].find(
+            (item) => item.textContent?.trim() === "Transform",
+          )!;
+          const hit = document.elementFromPoint(x, y)?.closest("button");
+          const previous = value.value === "0 px";
+          if (previous && hit?.matches(".inspector-keyframe")) hit.click();
+          resolve(
+            previous
+              ? {
+                  subject: getComputedStyle(subject).visibility,
+                  value: getComputedStyle(value).visibility,
+                  heading: getComputedStyle(heading).visibility,
+                }
+              : null,
+          );
+        });
+        observer.observe(lanes, { childList: true, subtree: true });
+      }),
+    }),
+    { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 },
+  );
+  await second.click();
+  const duringSwitch = await press.evaluate(({ switched }) => switched);
+  await press.dispose();
+  await diamond.click();
+  const position = [{ frame: 0, value: { x: 48, y: 0 }, ease: "linear" }];
+  await expect.poll(saved).toEqual([
+    { id: "box", x: null, position: null },
+    { id: "other", x: null, position },
+  ]);
+  if (duringSwitch)
+    expect(duringSwitch).toEqual({
+      subject: "hidden",
+      value: "hidden",
+      heading: "visible",
+    });
+
+  await first.click();
+  await x.fill("80");
+  await x.press("Enter");
+  await expect.poll(saved).toEqual([
+    { id: "box", x: 80, position: null },
+    { id: "other", x: null, position },
+  ]);
 });
 
 test("Resolve's keyframe keys add, hold, step between and delete keyframes, and a diamond's menu sets its ease", async ({

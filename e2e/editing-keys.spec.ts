@@ -989,8 +989,8 @@ for (const { key, all, backward } of [
       await select("1100", []);
     }
     await expect(
-      page.getByRole("button", { name: "Stop", exact: true }),
-    ).toHaveAttribute("aria-pressed", "true");
+      page.getByRole("button", { name: "Play", exact: true }),
+    ).toHaveAttribute("aria-pressed", "false");
   });
 }
 

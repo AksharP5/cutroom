@@ -95,7 +95,7 @@ test("J and L shuttle sounds through the audio worklet, backwards in reverse and
   await openTone(page, request, "Shuttle sound");
   const context = () =>
     page.evaluate(() => window.cutroomScrubAudio!.context());
-  const speed = page.getByLabel("Shuttle speed");
+  const speed = page.getByLabel("Playback speed");
 
   // Moving the playhead and 1x playback leave sound to the preview runtime.
   await seekFrame(page, 300);
@@ -108,7 +108,7 @@ test("J and L shuttle sounds through the audio worklet, backwards in reverse and
   // 2x forward: the first shuttle makes the context and asks for the source's samples.
   await page.keyboard.press("l");
   await page.keyboard.press("l");
-  await expect(speed).toHaveText("2x");
+  await expect(speed).toHaveText("2×");
   await expect
     .poll(() => peakOver(page, 100), { timeout: 20_000 })
     .toBeGreaterThan(0.05);
@@ -123,7 +123,7 @@ test("J and L shuttle sounds through the audio worklet, backwards in reverse and
   await page.getByRole("region", { name: "Viewer" }).click();
   await page.keyboard.press("Shift+L");
   await page.keyboard.press("l");
-  await expect(speed).toHaveText("8x");
+  await expect(speed).toHaveText("8×");
   const { runs } = (await probe(page))!;
   await page.waitForTimeout(1500);
   expect((await probe(page))!.runs - runs).toBeLessThanOrEqual(1);
@@ -132,7 +132,7 @@ test("J and L shuttle sounds through the audio worklet, backwards in reverse and
 
   // 1x reverse reads the source backwards.
   await page.keyboard.press("j");
-  await expect(speed).toHaveText("-1x");
+  await expect(speed).toHaveText("-1×");
   await expect.poll(() => peakOver(page, 100)).toBeGreaterThan(0.05);
   const reverse = (await probe(page))!.source!;
   await page.waitForTimeout(200);
@@ -143,7 +143,7 @@ test("J and L shuttle sounds through the audio worklet, backwards in reverse and
   await page.getByRole("button", { name: "Mute", exact: true }).click();
   await page.getByRole("region", { name: "Viewer" }).click();
   await page.keyboard.press("j");
-  await expect(speed).toHaveText("-1x");
+  await expect(speed).toHaveText("-1×");
   expect(await peakOver(page, 300)).toBe(0);
   await page.keyboard.press("k");
   await page.getByRole("button", { name: "Mute", exact: true }).click();
@@ -359,7 +359,7 @@ test("K held with J or L steps a frame on a tap and plays half speed with sound 
 }) => {
   await openTone(page, request, "K with J and L");
   const viewer = page.getByRole("region", { name: "Viewer" });
-  const speed = page.getByLabel("Shuttle speed");
+  const speed = page.getByLabel("Playback speed");
   const now = page.getByRole("button", { name: /^Current time/ });
   const frame = async () => {
     const [h, m, s, f] = (await now.textContent())!.split(":").map(Number);
@@ -398,7 +398,7 @@ test("K held with J or L steps a frame on a tap and plays half speed with sound 
   await page.keyboard.down("l");
   await page.waitForTimeout(100);
   expect(await frame()).toBe(start + 1);
-  await expect(speed).toHaveText("0.5x");
+  await expect(speed).toHaveText("½×");
   await expect.poll(() => peakOver(page, 100)).toBeGreaterThan(0.05);
   const from = (await probe(page))!.source!;
   const at = Date.now();
@@ -411,16 +411,15 @@ test("K held with J or L steps a frame on a tap and plays half speed with sound 
   // Releasing L stops.
   await page.keyboard.up("l");
   await expect(speed).toHaveText("");
-  await expect(page.getByRole("button", { name: "Stop" })).toHaveAttribute(
-    "aria-pressed",
-    "true",
-  );
+  await expect(
+    page.getByRole("button", { name: "Play", exact: true }),
+  ).toHaveAttribute("aria-pressed", "false");
   await page.keyboard.up("k");
 
   // L held first, then K: half speed forward at once; releasing K stops.
   await page.keyboard.down("l");
   await page.keyboard.down("k");
-  await expect(speed).toHaveText("0.5x");
+  await expect(speed).toHaveText("½×");
   await page.keyboard.up("k");
   await expect(speed).toHaveText("");
   await page.keyboard.up("l");
@@ -428,7 +427,7 @@ test("K held with J or L steps a frame on a tap and plays half speed with sound 
   // K held, J held: half speed in reverse, reading backwards.
   await page.keyboard.down("k");
   await page.keyboard.down("j");
-  await expect(speed).toHaveText("-0.5x");
+  await expect(speed).toHaveText("-½×");
   await expect.poll(() => peakOver(page, 100)).toBeGreaterThan(0.05);
   const back = (await probe(page))!.source!;
   await page.waitForTimeout(300);
@@ -461,7 +460,7 @@ test("the source viewer sounds its own file: shuttle, drags, steps and K with L,
   });
   const source = page.getByRole("group", { name: "Source" });
   const viewer = page.getByRole("region", { name: "Viewer" });
-  const speed = page.getByLabel("Shuttle speed");
+  const speed = page.getByLabel("Playback speed");
   const row = (name: string) => page.locator(`.media-row[data-path="${name}"]`);
   /** The probe's lowest and highest sample read over a gesture. */
   const reads = async (gesture: () => Promise<void>) => {
@@ -489,7 +488,7 @@ test("the source viewer sounds its own file: shuttle, drags, steps and K with L,
   await viewer.click();
   await page.keyboard.press("l");
   await page.keyboard.press("l");
-  await expect(speed).toHaveText("2x");
+  await expect(speed).toHaveText("2×");
   await expect
     .poll(() => peakOver(page, 100), { timeout: 20_000 })
     .toBeGreaterThan(0.05);
@@ -501,7 +500,7 @@ test("the source viewer sounds its own file: shuttle, drags, steps and K with L,
 
   // Reverse reads it backwards.
   await page.keyboard.press("j");
-  await expect(speed).toHaveText("-1x");
+  await expect(speed).toHaveText("-1×");
   await expect.poll(() => peakOver(page, 100)).toBeGreaterThan(0.05);
   const back = (await probe(page))!.source!;
   await page.waitForTimeout(200);
@@ -600,7 +599,7 @@ test("the source viewer sounds its own file: shuttle, drags, steps and K with L,
   await viewer.click();
   await page.keyboard.press("l");
   await page.keyboard.press("l");
-  await expect(speed).toHaveText("2x");
+  await expect(speed).toHaveText("2×");
   await page.waitForTimeout(100);
   expect(await peakOver(page, 400)).toBe(0);
   await page.keyboard.press("k");

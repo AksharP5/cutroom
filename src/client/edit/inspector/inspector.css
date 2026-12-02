@@ -105,6 +105,19 @@
   overflow: auto;
   scrollbar-gutter: stable;
 }
+.inspector-subject {
+  display: contents;
+}
+/* While the next selection renders, hold the section layout and mask the old values. */
+.inspector-subject[inert] {
+  & > .inspector-empty,
+  & > .inspector-content > :not(.inspector-section),
+  & > .inspector-content > .inspector-section > :not(summary, h3),
+  & > .inspector-content > .inspector-section > h3 > *,
+  & .inspector-subject-detail {
+    visibility: hidden;
+  }
+}
 
 .inspector-motion-tween h4 {
   margin: var(--space-2) var(--space-3);

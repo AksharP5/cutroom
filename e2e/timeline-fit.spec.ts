@@ -325,5 +325,25 @@ test(
           ),
       )
       .toBe(frame);
+
+    // Zoom until a press in the middle of a clip selects it without hitting a trim edge.
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Control+4");
+    const grid = page.locator(".tl-grid");
+    for (let step = 0; step < 7; step++) {
+      await page.keyboard.press("Control+Equal");
+      await expect(grid).toHaveAttribute("data-refit", "settled");
+    }
+    const centre = await timelinePick(page, clip);
+    const lanes = page.locator(".tl-lanes");
+    await page.mouse.move(centre.x, centre.y);
+    await page.mouse.down();
+    await expect(page.locator('[data-clip-outline="talk-7"]')).toBeVisible();
+    // A move cursor would restyle all the clips and gain paths. A click never needs it.
+    expect(await lanes.getAttribute("data-cursor")).not.toBe("move");
+    await page.mouse.move(centre.x + 20, centre.y);
+    await expect(lanes).toHaveAttribute("data-cursor", "move");
+    await page.keyboard.press("Escape");
+    await page.mouse.up();
   },
 );

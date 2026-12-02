@@ -52,7 +52,7 @@ test("a looping clip in a trimmed mount plays from its in-point where the mount 
   const stage = page.locator(".edit-stage");
   await expect(stage).toHaveAttribute("data-preview-ready");
   await seekFrame(page, 60);
-  await page.getByRole("button", { name: "Play forward", exact: true }).click();
+  await page.getByRole("button", { name: "Play", exact: true }).click();
   const readings = await page
     .frameLocator("iframe[data-live]")
     .locator("#bed")
@@ -74,7 +74,7 @@ test("a looping clip in a trimmed mount plays from its in-point where the mount 
       }
       return readings;
     });
-  await page.getByRole("button", { name: "Stop", exact: true }).click();
+  await page.getByRole("button", { name: "Play", exact: true }).click();
   await writeFile(
     info.outputPath("loop-readings.json"),
     JSON.stringify(readings, null, 2),

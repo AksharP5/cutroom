@@ -73,9 +73,7 @@ test("queued preview state cannot undo a seek before playback commands arrive", 
   );
   try {
     await seek("0315");
-    await page
-      .getByRole("button", { name: "Play forward", exact: true })
-      .click();
+    await page.getByRole("button", { name: "Play", exact: true }).click();
     await expect(frame.locator("html")).toHaveAttribute(
       "data-held-playback",
       "play",
@@ -144,7 +142,7 @@ test("queued preview state cannot undo a seek before playback commands arrive", 
       den: 1,
     }),
   ).toBeLessThan(225);
-  await page.getByRole("button", { name: "Stop", exact: true }).click();
+  await page.getByRole("button", { name: "Play", exact: true }).click();
 });
 
 test("three editor tabs share project and preview events without exhausting HTTP connections", async ({
@@ -383,11 +381,10 @@ test("the new editor plays, steps, and marks in and out as undoable timeline edi
   const preview = page.frameLocator("iframe[title='Composition preview']");
   await expect(preview.locator("#headline")).toHaveText("Own viewer");
   const now = page.getByRole("button", { name: /^Current time/ });
-  const play = page.getByRole("button", { name: "Play forward" });
-  const stop = page.getByRole("button", { name: "Stop" });
+  const play = page.getByRole("button", { name: "Play", exact: true });
   await expect(now).toHaveText("00:00:00:00");
   await expect(
-    page.getByRole("region", { name: "Viewer" }).getByText("00:00:12:00"),
+    page.getByRole("toolbar", { name: "Transport" }).getByText("00:00:12:00"),
   ).toBeVisible();
 
   // Typing never drives the transport.
@@ -395,7 +392,7 @@ test("the new editor plays, steps, and marks in and out as undoable timeline edi
   await composer.fill("");
   await composer.press("l");
   await composer.press("Space");
-  await expect(stop).toHaveAttribute("aria-pressed", "true");
+  await expect(play).toHaveAttribute("aria-pressed", "false");
   await expect(composer).toHaveValue("l ");
   await composer.fill("");
   await page.getByRole("region", { name: "Viewer" }).click();
@@ -404,10 +401,10 @@ test("the new editor plays, steps, and marks in and out as undoable timeline edi
   await expect(play).toHaveAttribute("aria-pressed", "true");
   await expect(now).not.toHaveText("00:00:00:00");
   await page.keyboard.press("l");
-  await expect(page.getByLabel("Shuttle speed")).toHaveText("2x");
+  await expect(page.getByLabel("Playback speed")).toHaveText("2×");
   await page.keyboard.press("k");
-  await expect(stop).toHaveAttribute("aria-pressed", "true");
-  await expect(page.getByLabel("Shuttle speed")).toHaveText("");
+  await expect(play).toHaveAttribute("aria-pressed", "false");
+  await expect(page.getByLabel("Playback speed")).toHaveText("");
 
   await page.keyboard.press("Home");
   await page.keyboard.press("ArrowRight");
@@ -419,9 +416,10 @@ test("the new editor plays, steps, and marks in and out as undoable timeline edi
   await page.keyboard.press("i");
   await page.keyboard.press("Shift+ArrowRight");
   await page.keyboard.press("o");
-  await expect(
-    page.getByText(/In\s*00:00:01:02\s*Out\s*00:00:02:02/),
-  ).toBeVisible();
+  const markIn = page.locator(".tl-bracket.in");
+  const markOut = page.locator(".tl-bracket.out");
+  await expect(markIn).toHaveAttribute("style", /--f: 32\b/);
+  await expect(markOut).toHaveAttribute("style", /--f: 63\b/);
   // The marks show before the server answers, so its copy is read until it catches up.
   await expect.poll(range).toEqual({ in: 32, out: 63 });
 
@@ -430,7 +428,7 @@ test("the new editor plays, steps, and marks in and out as undoable timeline edi
 
   await page.keyboard.press("Control+z");
   await expect.poll(range).toEqual({ in: 32, out: null });
-  await expect(page.getByText("Out", { exact: true })).toHaveCount(0);
+  await expect(markOut).toHaveCount(0);
 
   // A typed time seeks; digits fill from the right.
   await now.click();
@@ -447,7 +445,7 @@ test("the new editor plays, steps, and marks in and out as undoable timeline edi
   await page.keyboard.press("o");
   await page.keyboard.press("Backquote");
   await expect.poll(range).toEqual({ in: 30, out: null });
-  await expect(page.getByText(/In\s*00:00:01:00/)).toBeVisible();
+  await expect(markIn).toHaveAttribute("style", /--f: 30\b/);
   await expect(page.locator(".status-error")).toHaveCount(0);
 });
 
@@ -690,7 +688,7 @@ test("playback keeps its sound and its place when a pending preview is replaced 
           }
         ).playbackSamples,
     );
-  await page.getByRole("button", { name: "Play forward", exact: true }).click();
+  await page.getByRole("button", { name: "Play", exact: true }).click();
   await expect
     .poll(async () => (await heard()).filter((s) => s.level > 0.05).length)
     .toBeGreaterThan(30);
@@ -737,5 +735,5 @@ test("playback keeps its sound and its place when a pending preview is replaced 
     samples.filter((sample) => sample.level < 0.01),
     "playback never goes silent",
   ).toEqual([]);
-  await page.getByRole("button", { name: "Stop", exact: true }).click();
+  await page.getByRole("button", { name: "Play", exact: true }).click();
 });

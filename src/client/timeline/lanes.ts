@@ -1207,7 +1207,8 @@ export function useLaneGestures(options: LaneGestureOptions) {
       return;
     }
     kept.current = keep && hit && selection.ids.size > 1 ? hit.clip.id : null;
-    event.currentTarget.dataset.cursor = intent.kind;
+    if (intent.kind !== "move")
+      event.currentTarget.dataset.cursor = intent.kind;
     drag.current = beginDrag(
       timeline,
       intent,
@@ -1336,12 +1337,20 @@ export function useLaneGestures(options: LaneGestureOptions) {
       ?.getBoundingClientRect();
 
   function onPointerMove(event: PointerEvent<HTMLDivElement>) {
-    if (gesture.current.phase === "idle") return hover(event);
+    const previous = gesture.current;
+    if (previous.phase === "idle") return hover(event);
     movePointer(event);
-    gesture.current = step(gesture.current, {
+    const next = step(previous, {
       type: "move",
       point: local(event.clientX, event.clientY),
     }).gesture;
+    gesture.current = next;
+    if (
+      previous.phase === "armed" &&
+      previous.intent.kind === "move" &&
+      next.phase === "dragging"
+    )
+      event.currentTarget.dataset.cursor = "move";
     aimBus(event.clientX, event.clientY);
     update();
   }

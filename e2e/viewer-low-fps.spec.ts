@@ -58,7 +58,7 @@ test("a healthy 1 fps clip accepts a saved CSS update during Play", async ({
   await page.goto(`/#project/${project.id}`);
   await waitForPreview(page);
   const live = page.locator("iframe[data-live]");
-  const play = page.getByRole("button", { name: "Play forward", exact: true });
+  const play = page.getByRole("button", { name: "Play", exact: true });
   await play.click();
   await expect
     .poll(() =>

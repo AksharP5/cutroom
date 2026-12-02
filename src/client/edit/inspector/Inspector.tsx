@@ -1,6 +1,12 @@
 import { isAudioKind } from "../../../shared/timeline/schema";
 import type { Clip, Fps, Timeline } from "../../../shared/timeline/schema";
-import { useContext, useEffect, useRef, useState } from "react";
+import {
+  useContext,
+  useDeferredValue,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { create } from "zustand";
 import {
   ArrowCounterClockwise,
@@ -293,7 +299,9 @@ export function Inspector({
   const mode = useContext(EditorToolsContext)?.mode;
   const open = useWorkspace((state) => state.inspector);
   const view = useTimeline((state) => state.view);
-  const selection = useTimeline((state) => state.selection);
+  const currentSelection = useTimeline((state) => state.selection);
+  const selection = useDeferredValue(currentSelection);
+  const selectionPending = selection !== currentSelection;
   const fileChanges = useWorkspace((state) => state.fileChanges);
   const root = useRef<HTMLElement>(null);
   // Keep Changes rows steady while the inspector is in use.
@@ -400,7 +408,7 @@ export function Inspector({
   useEffect(() => () => observePosition(null), [projectId]);
   const textEdit = useTextEdit((state) => state.clipId);
   useEffect(() => {
-    if (!textEdit || !open) return;
+    if (!textEdit || !open || selectionPending) return;
     // A scene's fields load from its file; its Scene variables section takes the request.
     if (textEdit === clip?.id && clip.kind === "composition" && clip.src)
       return;
@@ -419,7 +427,15 @@ export function Inspector({
     field.focus();
     // Typing replaces the words, so retitling is double-click, type, Enter.
     field.select();
-  }, [textEdit, open, clip?.id, clip?.kind, clip?.src, textOpen]);
+  }, [
+    textEdit,
+    open,
+    selectionPending,
+    clip?.id,
+    clip?.kind,
+    clip?.src,
+    textOpen,
+  ]);
   // A ramp you can't see is the bug: Timing opens the first time a ramped clip is selected.
   const ramped = !!clip && hasRamp(clip);
   useEffect(() => {
@@ -429,7 +445,7 @@ export function Inspector({
   }, [ramped]);
   const timingEdit = useTimingEdit((state) => state.field);
   useEffect(() => {
-    if (!timingEdit || !open) return;
+    if (!timingEdit || !open || selectionPending) return;
     if (clip && !timingOpen) {
       setTimingOpen(true);
       return;
@@ -448,7 +464,7 @@ export function Inspector({
       null,
       { tone: "info", transient: true },
     );
-  }, [timingEdit, open, clip?.id, timingOpen]);
+  }, [timingEdit, open, selectionPending, clip?.id, timingOpen]);
   const textWarning = useTextWarning((state) => state.warning);
   const textWarningFrame =
     textWarning &&
@@ -533,29 +549,8 @@ export function Inspector({
       }}
     />
   );
-  return (
-    <aside
-      ref={root}
-      id="clip-inspector"
-      className="clip-inspector"
-      aria-label="Inspector"
-      data-open={open}
-      inert={!open}
-      onClick={returnPointerFocus}
-      onPointerEnter={() => setPointerInside(true)}
-      onPointerLeave={() => setPointerInside(false)}
-      onFocus={(event) => setFieldFocused(isField(event.target))}
-      onBlur={(event) => setFieldFocused(isField(event.relatedTarget))}
-    >
-      <header>
-        <strong>Inspector</strong>
-        <button
-          aria-label="Close inspector"
-          onClick={() => useWorkspace.setState({ inspector: false })}
-        >
-          <X size={14} />
-        </button>
-      </header>
+  const content = (
+    <div className="inspector-subject" inert={selectionPending}>
       {timeline && selection.ids.size > 1 && !subject ? (
         <div className="inspector-content">
           <p className="inspector-empty">{selection.ids.size} clips selected</p>
@@ -572,7 +567,12 @@ export function Inspector({
             >
               <summary>
                 <CaretRight size={10} aria-hidden />
-                Audio · {sound.length} {sound.length === 1 ? "clip" : "clips"}
+                <span>
+                  Audio
+                  <span className="inspector-subject-detail">
+                    {` · ${sound.length} ${sound.length === 1 ? "clip" : "clips"}`}
+                  </span>
+                </span>
               </summary>
               <AudioGroupRouting
                 key={selectedSound.map(({ id }) => id).join("|")}
@@ -926,8 +926,14 @@ export function Inspector({
               >
                 <summary>
                   <CaretRight size={10} aria-hidden />
-                  Audio
-                  {subject.audio.length > 1 && ` · ${audio.label || audio.id}`}
+                  <span>
+                    Audio
+                    {subject.audio.length > 1 && (
+                      <span className="inspector-subject-detail">
+                        {` · ${audio.label || audio.id}`}
+                      </span>
+                    )}
+                  </span>
                 </summary>
                 {index === 0 && (
                   <AudioGroupRouting
@@ -1099,6 +1105,32 @@ export function Inspector({
           {!reviewFirst && changeList}
         </div>
       )}
+    </div>
+  );
+  return (
+    <aside
+      ref={root}
+      id="clip-inspector"
+      className="clip-inspector"
+      aria-label="Inspector"
+      data-open={open}
+      inert={!open}
+      onClick={returnPointerFocus}
+      onPointerEnter={() => setPointerInside(true)}
+      onPointerLeave={() => setPointerInside(false)}
+      onFocus={(event) => setFieldFocused(isField(event.target))}
+      onBlur={(event) => setFieldFocused(isField(event.relatedTarget))}
+    >
+      <header>
+        <strong>Inspector</strong>
+        <button
+          aria-label="Close inspector"
+          onClick={() => useWorkspace.setState({ inspector: false })}
+        >
+          <X size={14} />
+        </button>
+      </header>
+      {content}
     </aside>
   );
 }

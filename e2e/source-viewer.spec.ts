@@ -382,10 +382,12 @@ test("a part marked in the source viewer goes on the timeline by key, button and
     await client.close();
   }
 
-  // Closing unloads the file: the switch goes, and F9 has nothing to place.
+  // Closing unloads the file: the viewer is back on the timeline, and F9 has nothing to place.
   await source.getByRole("button", { name: "Close source" }).click();
   await expect(source).toBeHidden();
-  await expect(views).toBeHidden();
+  await expect(
+    views.getByRole("button", { name: "Timeline", exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
   await page.keyboard.press("F9");
   await expect(
     page.getByText("Open a file from Media to place it."),
