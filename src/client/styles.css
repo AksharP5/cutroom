@@ -1044,16 +1044,16 @@ option {
   color: var(--text-primary);
   font-weight: var(--weight-semibold);
 }
-.tab-indicator {
-  display: none;
-}
+/* Review's one number: the agent's work waiting on you in its blue, or your unsent notes in yellow. */
 .note-count {
+  font-size: var(--type-xs);
+  font-weight: var(--weight-semibold);
+}
+.note-count[data-tone="agent"] {
+  color: var(--agent);
+}
+.note-count[data-tone="human"] {
   color: var(--human);
-  font-family: var(--font-mono);
-  font-stretch: var(--stretch-mono);
-  font-size: var(--type-2xs);
-  font-weight: var(--weight-medium);
-  font-variant-numeric: tabular-nums;
 }
 .notebook,
 .chat-panel {
@@ -1413,6 +1413,18 @@ option {
 .message-user {
   padding: 1px 0 1px 12px;
   box-shadow: inset var(--stroke-rail) 0 0 var(--human);
+}
+/* What the latest reply left for you: a quiet step to Review, never the agent's blue. */
+.chat-to-review {
+  align-self: flex-start;
+  margin-top: calc(-1 * var(--space-2));
+  padding: 0;
+  color: var(--text-tertiary);
+  font-size: var(--type-xs);
+  line-height: var(--leading-tight);
+}
+.chat-to-review:hover {
+  color: var(--text-secondary);
 }
 .chat-worked {
   margin-top: calc(-1 * var(--space-2));
@@ -2321,15 +2333,24 @@ option {
 .review-panel > .inline-error {
   margin: 8px 14px;
 }
-.review-composition-changes {
+/* The agent's passes in Review: the inspector's rows, set to the panel's edge. */
+.review-changes {
   margin: 0;
-  padding: 8px 14px;
-  list-style: none;
   border-bottom: var(--stroke-hair) solid var(--line-subtle);
-  color: var(--text-secondary);
 }
-.review-composition-changes li + li {
-  margin-top: 4px;
+.review-changes li {
+  gap: var(--space-3);
+  padding-right: 14px;
+}
+.review-changes li + li {
+  border-top: var(--stroke-hair) solid var(--line-subtle);
+}
+.review-panel .review-changes .inspector-change {
+  padding-left: 14px;
+}
+/* The panel is narrower than its words: the detail wraps instead of cutting what it touched. */
+.review-changes .inspector-change-detail {
+  white-space: normal;
 }
 .review-group-head {
   display: flex;

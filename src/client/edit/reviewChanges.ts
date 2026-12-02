@@ -5,16 +5,13 @@ import {
   ReviewChangesSchema,
   pendingEdit,
 } from "../../shared/timeline/reviewChanges";
-import { api } from "../api";
+import type { InspectorChange } from "../../shared/timeline/reviewChanges";
+import { api, json } from "../api";
 import { useTimeline } from "./timeline";
 
 const InspectorChangesSchema = z
   .object({ rows: z.array(InspectorChangeSchema) })
   .transform(({ rows }) => (rows.length ? rows : undefined));
-
-const ProjectReviewChangesSchema = ReviewChangesSchema.transform((value) =>
-  value.hasChanges ? value : undefined,
-);
 
 const changesPath = (projectId: string, composition: string) =>
   `/projects/${encodeURIComponent(projectId)}/timeline/changes?composition=${encodeURIComponent(composition)}`;
@@ -104,12 +101,25 @@ export function useInspectorChanges(
   );
 }
 
+/** The open timeline's agent passes that wait on the owner, for Review and its tab's count. */
 export function useProjectReviewChanges(projectId: string, visible: boolean) {
-  const failed = useTimeline((state) => state.failedRead !== null);
   return useDetails(
     projectId,
     visible,
-    JSON.stringify({ view: "review", includeClips: failed }),
-    ProjectReviewChangesSchema,
+    JSON.stringify({ view: "review" }),
+    ReviewChangesSchema,
   );
 }
+
+/** Accepts a row's pass: every clip it touched, or only `clipIds` where the row was for a selection. */
+export const acceptChangeRow = (
+  projectId: string,
+  edit: InspectorChange,
+  composition: string,
+  clipIds?: readonly string[],
+) =>
+  api(
+    `/projects/${projectId}/review/changes/accept-row`,
+    z.object({ ok: z.boolean() }),
+    json("POST", { groupId: edit.groupId, composition, clipIds }),
+  );

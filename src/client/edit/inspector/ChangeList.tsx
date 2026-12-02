@@ -1,15 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import { CaretRight } from "@phosphor-icons/react";
-import { z } from "zod";
-import type { Timeline } from "../../../shared/timeline/schema";
+import type { Clip, Fps, Timeline } from "../../../shared/timeline/schema";
 import { formatTimecode } from "../../../shared/timeline/timecode";
 import { TimecodeText } from "../../components/TimecodeText";
-import { api, json } from "../../api";
 import { clickSelection } from "../../timeline/selection";
 import { showToast } from "../../workspace";
 import { showSource } from "../source";
 import { loadTimeline, stepHistory, useTimeline } from "../timeline";
 import { transport } from "../transport";
+import { acceptChangeRow } from "../reviewChanges";
 import {
   pendingEdit,
   shownChanges,
@@ -74,14 +73,11 @@ export function ChangeList({
     setAccepting(edit.id);
     const { signal } = closing.current;
     try {
-      await api(
-        `/projects/${projectId}/review/changes/accept-row`,
-        z.object({ ok: z.boolean() }),
-        json("POST", {
-          groupId: edit.groupId,
-          composition: useTimeline.getState().composition,
-          clipIds,
-        }),
+      await acceptChangeRow(
+        projectId,
+        edit,
+        useTimeline.getState().composition,
+        clipIds,
       );
       await loadTimeline(projectId, signal);
     } catch (error) {
@@ -109,125 +105,19 @@ export function ChangeList({
       ),
     }));
   };
-  const row = (edit: InspectorChange) => {
-    // A removed clip keeps its history, but there is nothing left to show.
-    const clip = clips.get(edit.revealClipId);
-    const [verb, ...rest] = edit.label.split(" ");
-    const title = [
-      edit.details,
-      edit.by === "agent" && (edit.agentName ?? "Agent"),
-      edit.at &&
-        new Date(edit.at).toLocaleString(undefined, {
-          dateStyle: "medium",
-          timeStyle: "short",
-        }),
-    ]
-      .filter(Boolean)
-      .join("\n");
-    const summary = (
-      <>
-        <strong>{verb}</strong>{" "}
-        {rest
-          .join(" ")
-          .split(/(\d{2}:\d{2}:\d{2}:\d{2}|\d+(?:\.\d+)?%?)/g)
-          .map((part, index) =>
-            index % 2 ? (
-              <span className="inspector-number" key={index}>
-                {part}
-              </span>
-            ) : (
-              part
-            ),
-          )}
-      </>
-    );
-    const said = edit.by === "agent" ? edit.agentLabel : null;
-    // Agent work is titled by what the agent said it was doing. Its second line keeps the
-    // agent's name and what it touched, so an accepted row still says whose it was.
-    const text = (
-      <>
-        <span className="inspector-change-text">
-          {said ? <strong>{said}</strong> : summary}
-        </span>
-        {!said && edit.more && (
-          <span className="inspector-change-more">{edit.more}</span>
-        )}
-        {edit.by === "human" && clip && times && (
-          <time>
-            <TimecodeText
-              timecode={formatTimecode(edit.frame ?? clip.start, timeline.fps)}
-            />
-          </time>
-        )}
-        {edit.by === "agent" && (
-          <span className="inspector-change-detail">
-            {edit.agentName ?? "Agent"}
-            {said && (
-              <>
-                {": "}
-                {summary}
-                {edit.more && ` ${edit.more}`}
-              </>
-            )}
-          </span>
-        )}
-      </>
-    );
-    return (
-      <li
-        key={edit.id}
-        data-by={edit.by}
-        data-pending={pendingEdit(edit) || undefined}
-      >
-        {clip ? (
-          <button
-            type="button"
-            className="inspector-change"
-            title={title}
-            onClick={() => reveal(clip.id, edit.frame ?? clip.start)}
-          >
-            {text}
-          </button>
-        ) : (
-          <span className="inspector-change" title={title}>
-            {text}
-          </span>
-        )}
-        {edit.by === "agent" && edit.historyId && (
-          <button
-            className="inspector-undo"
-            aria-label={`Undo ${edit.label}`}
-            onClick={() =>
-              void stepHistory(projectId, "undo", edit.historyId).catch(
-                (error: unknown) =>
-                  showToast(
-                    error instanceof Error ? error.message : String(error),
-                  ),
-              )
-            }
-          >
-            Undo
-          </button>
-        )}
-        {/* Accepted agent work loses its rule and says so; your own edits say nothing. */}
-        {edit.by === "human" ? null : edit.accepted ? (
-          <small>Accepted</small>
-        ) : !pendingEdit(edit) ? (
-          <small>
-            {edit.resolution === "owner" ? "Edited by you" : "Source changed"}
-          </small>
-        ) : (
-          <button
-            className="inspector-accept"
-            disabled={accepting !== null}
-            onClick={() => void accept(edit)}
-          >
-            Accept
-          </button>
-        )}
-      </li>
-    );
-  };
+  const row = (edit: InspectorChange) => (
+    <ChangeRow
+      key={edit.id}
+      projectId={projectId}
+      edit={edit}
+      // A removed clip keeps its history, but there is nothing left to show.
+      clip={clips.get(edit.revealClipId)}
+      fps={times ? timeline.fps : undefined}
+      accepting={accepting !== null}
+      onAccept={() => void accept(edit)}
+      onReveal={reveal}
+    />
+  );
   return (
     <details
       className="inspector-section inspector-history"
@@ -261,5 +151,141 @@ export function ChangeList({
         </button>
       )}
     </details>
+  );
+}
+
+/**
+ * One change: verb first, or an agent's pass in its own words with its name and what it touched.
+ * Agent work keeps its Undo, and its Accept while it waits. The inspector and Review share it.
+ */
+export function ChangeRow({
+  projectId,
+  edit,
+  clip,
+  fps,
+  accepting,
+  onAccept,
+  onReveal,
+}: {
+  projectId: string;
+  edit: InspectorChange;
+  /** The clip the row reveals; without one the row is text. */
+  clip?: Clip;
+  /** Shows a human edit's time at this rate; left out where every row is the same clip. */
+  fps?: Fps;
+  accepting: boolean;
+  onAccept(): void;
+  onReveal?(clipId: string, frame: number): void;
+}) {
+  const [verb, ...rest] = edit.label.split(" ");
+  const title = [
+    edit.details,
+    edit.by === "agent" && (edit.agentName ?? "Agent"),
+    edit.at &&
+      new Date(edit.at).toLocaleString(undefined, {
+        dateStyle: "medium",
+        timeStyle: "short",
+      }),
+  ]
+    .filter(Boolean)
+    .join("\n");
+  const summary = (
+    <>
+      <strong>{verb}</strong>{" "}
+      {rest
+        .join(" ")
+        .split(/(\d{2}:\d{2}:\d{2}:\d{2}|\d+(?:\.\d+)?%?)/g)
+        .map((part, index) =>
+          index % 2 ? (
+            <span className="inspector-number" key={index}>
+              {part}
+            </span>
+          ) : (
+            part
+          ),
+        )}
+    </>
+  );
+  const said = edit.by === "agent" ? edit.agentLabel : null;
+  // Agent work is titled by what the agent said it was doing. Its second line keeps the
+  // agent's name and what it touched, so an accepted row still says whose it was.
+  const text = (
+    <>
+      <span className="inspector-change-text">
+        {said ? <strong>{said}</strong> : summary}
+      </span>
+      {!said && edit.more && (
+        <span className="inspector-change-more">{edit.more}</span>
+      )}
+      {edit.by === "human" && clip && fps && (
+        <time>
+          <TimecodeText
+            timecode={formatTimecode(edit.frame ?? clip.start, fps)}
+          />
+        </time>
+      )}
+      {edit.by === "agent" && (
+        <span className="inspector-change-detail">
+          {edit.agentName ?? "Agent"}
+          {said && (
+            <>
+              {": "}
+              {summary}
+              {edit.more && ` ${edit.more}`}
+            </>
+          )}
+        </span>
+      )}
+    </>
+  );
+  return (
+    <li data-by={edit.by} data-pending={pendingEdit(edit) || undefined}>
+      {clip ? (
+        <button
+          type="button"
+          className="inspector-change"
+          title={title}
+          onClick={() => onReveal?.(clip.id, edit.frame ?? clip.start)}
+        >
+          {text}
+        </button>
+      ) : (
+        <span className="inspector-change" title={title}>
+          {text}
+        </span>
+      )}
+      {edit.by === "agent" && edit.historyId && (
+        <button
+          className="inspector-undo"
+          aria-label={`Undo ${edit.label}`}
+          onClick={() =>
+            void stepHistory(projectId, "undo", edit.historyId).catch(
+              (error: unknown) =>
+                showToast(
+                  error instanceof Error ? error.message : String(error),
+                ),
+            )
+          }
+        >
+          Undo
+        </button>
+      )}
+      {/* Accepted agent work loses its rule and says so; your own edits say nothing. */}
+      {edit.by === "human" ? null : edit.accepted ? (
+        <small>Accepted</small>
+      ) : !pendingEdit(edit) ? (
+        <small>
+          {edit.resolution === "owner" ? "Edited by you" : "Source changed"}
+        </small>
+      ) : (
+        <button
+          className="inspector-accept"
+          disabled={accepting}
+          onClick={onAccept}
+        >
+          Accept
+        </button>
+      )}
+    </li>
   );
 }

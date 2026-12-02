@@ -288,7 +288,8 @@
 .inspector-changes li[data-pending] {
   box-shadow: inset var(--stroke-rail) 0 var(--agent);
 }
-.clip-inspector :is(.inspector-change, .inspector-markers button) {
+:is(.clip-inspector, .review-panel)
+  :is(.inspector-change, .inspector-markers button) {
   flex: 1;
   min-width: 0;
   min-height: var(--size-ledger-row);
@@ -318,7 +319,10 @@
   color: var(--text-primary);
 }
 /* An agent row is two lines: the agent's words, then its name and what it touched. */
-.clip-inspector .inspector-changes li[data-by="agent"] .inspector-change {
+:is(.clip-inspector, .review-panel)
+  .inspector-changes
+  li[data-by="agent"]
+  .inspector-change {
   flex-wrap: wrap;
   row-gap: 0;
   padding-block: var(--space-1);
@@ -348,12 +352,12 @@
   white-space: nowrap;
 }
 /* Both are always there: Undo quiet, Accept the step forward. */
-.clip-inspector .inspector-undo {
+:is(.clip-inspector, .review-panel) .inspector-undo {
   flex: none;
   color: var(--text-tertiary);
   font-weight: var(--weight-medium);
 }
-.clip-inspector .inspector-accept {
+:is(.clip-inspector, .review-panel) .inspector-accept {
   flex: none;
   color: var(--text-primary);
   font-weight: var(--weight-semibold);

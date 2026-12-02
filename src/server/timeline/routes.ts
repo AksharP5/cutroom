@@ -10,15 +10,17 @@ import type { TimelineViewSettings } from "../../shared/timeline/view";
 import {
   ChangeDetailsInputSchema,
   ledgerChanges,
-  pendingEdit,
-  reviewRows,
+  pendingPasses,
 } from "../../shared/timeline/reviewChanges";
-import type { InspectorChange } from "../../shared/timeline/reviewChanges";
+import type {
+  InspectorChange,
+  ReviewChanges,
+} from "../../shared/timeline/reviewChanges";
 import type { ClipSourcesSchema } from "../../shared/code";
 import { destinationTracks, shownTracks } from "../../shared/timeline/tracks";
 import { projectViews } from "../projects/view";
 import { projectMutationGuard } from "../projects/authorization";
-import { AGENT_HEADER } from "../../shared/review";
+import { AGENT_HEADER, passHoldingStatuses } from "../../shared/review";
 import type { ReviewService } from "../projects/review";
 import { z } from "zod";
 import { Hono } from "hono";
@@ -871,16 +873,27 @@ export function createTimelineRoutes(
       c.req.query("composition") ?? "index.html",
     );
     if (input.view === "review") {
-      const edits = await reviews.changeDetails(project, composition);
-      const pending = edits.filter(pendingEdit);
+      const [edits, notes] = await Promise.all([
+        reviews.changeDetails(project, composition),
+        reviews.list(project),
+      ]);
+      const passes = pendingPasses(edits);
+      // A pass made for a note waits as the note while the note is in play, so it counts once.
+      const holding = new Set(
+        notes
+          .filter((note) =>
+            passHoldingStatuses.some((status) => status === note.review.status),
+          )
+          .map((note) => note.id),
+      );
+      const changes = passes
+        .filter((pass) => !pass.noteIds?.some((id) => holding.has(id)))
+        .map(({ members, ...pass }) => pass);
       return c.json({
-        hasChanges: pending.length > 0,
-        compositionChanges: reviewRows(
-          input.includeClips
-            ? pending
-            : pending.filter((edit) => edit.clipId === null),
-        ),
-      });
+        hasChanges: passes.length > 0,
+        pending: changes.length,
+        changes,
+      } satisfies ReviewChanges);
     }
     const snapshot = await reviews.readComposition(
       project,
@@ -1037,16 +1050,15 @@ export function createTimelineRoutes(
         const value = Number(root.attrs[name]);
         return Number.isFinite(value) && value > 0 ? value : fallback;
       };
-      const waiting = (
-        await reviews.changeDetails(project, "index.html")
-      ).filter(pendingEdit);
+      const passes = pendingPasses(
+        await reviews.changeDetails(project, "index.html"),
+      );
       return c.json({
         width: size("data-width", 1920),
         height: size("data-height", 1080),
         duration: toSeconds(timeline.duration, timeline.fps),
         clips: timeline.clips.length,
-        toReview: new Set(waiting.map((edit) => edit.historyId ?? edit.id))
-          .size,
+        toReview: passes.length,
       } satisfies ProjectSummary);
     } catch (error) {
       return refused(c, error);

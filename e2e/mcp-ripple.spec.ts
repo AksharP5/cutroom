@@ -110,7 +110,7 @@ test("MCP ripple names every other track it cuts in the reply and Changes row", 
     ]);
     await page.getByRole("button", { name: "Review", exact: true }).click();
     const row = page
-      .getByRole("list", { name: "Composition changes" })
+      .getByRole("list", { name: "Agent changes" })
       .getByRole("listitem")
       .filter({ hasText: "Ripple deleted" });
     await expect(row).toContainText("also cut Voiceover in 2 places");
