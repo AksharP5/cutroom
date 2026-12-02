@@ -2067,6 +2067,7 @@ test("track view settings stay outside history and survive real-edit undo and re
       ),
     ).toEqual({
       sources: {},
+      places: {},
       timelines: {
         "index.html": settings,
         "second.html": {
