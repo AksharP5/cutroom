@@ -47,7 +47,7 @@ import {
   InspectorToggle,
   useTimingEdit,
 } from "./inspector/Inspector";
-import { matchFrame } from "./keys";
+import { matchFrame, stepWithHud } from "./keys";
 import { keyAt, keyframeFrames, removeAt } from "./keyframeKeys";
 import { inspectorSubject } from "./inspector/fields";
 import { editorContext, publishSelection } from "./agentContext";
@@ -82,6 +82,7 @@ import { lastTimeline, newTimeline } from "./compositions";
 import { pictureTools, ToolButtons } from "./ToolButtons";
 import { Toast } from "../components/Toast";
 import { createJog, jogKeyOf } from "./jog";
+import { showHudAction } from "./hud";
 import { CodePanel } from "./code/CodePanel";
 import { codeCanLeave, openFile, useCode } from "./code/code";
 import { TransportBar } from "./TransportBar";
@@ -431,10 +432,6 @@ export function EditPage({
       );
     else if (view) player.seek(to(edits(view.timeline), frame));
   };
-  const second = () => {
-    const { fps } = playing();
-    return Math.round(fps.num / fps.den);
-  };
   const last = () => playing().duration - 1;
   /** Markers belong to the timeline, so their keys show it even while a source is up. */
   const marker = (
@@ -538,10 +535,10 @@ export function EditPage({
       const roll = toFrames(2, fps);
       player.playAround(span.from - roll, span.to + roll);
     },
-    controlStepReverse: () => player.step(-1),
-    controlStepForward: () => player.step(1),
-    controlLargeStepReverse: () => player.step(-second()),
-    controlLargeStepForward: () => player.step(second()),
+    controlStepReverse: () => stepWithHud(player, -1, "f"),
+    controlStepForward: () => stepWithHud(player, 1, "f"),
+    controlLargeStepReverse: () => stepWithHud(player, -1, "s"),
+    controlLargeStepForward: () => stepWithHud(player, 1, "s"),
     controlClipPrev: () =>
       jump((stops, frame) => stops.findLast((stop) => stop < frame) ?? 0),
     controlClipNext: () =>
@@ -933,6 +930,12 @@ export function EditPage({
             tool={mode === "trim" || mode === "blade" ? mode : "pointer"}
             notes={notes}
             onOpenNote={onOpenNote}
+            onCopied={(count) =>
+              showHudAction(shownPlayer.current, {
+                kind: "confirmation",
+                text: `Copied ${count} ${count === 1 ? "clip" : "clips"}`,
+              })
+            }
           />
         )}
       </section>
