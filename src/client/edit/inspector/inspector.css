@@ -216,6 +216,13 @@
   border-radius: var(--radius-control);
   cursor: pointer;
 }
+.inspector-history-heading {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  margin: 0;
+  font: inherit;
+}
 .inspector-section summary::-webkit-details-marker {
   display: none;
 }

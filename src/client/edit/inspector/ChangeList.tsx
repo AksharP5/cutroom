@@ -236,8 +236,11 @@ export function ChangeList({
     >
       <summary>
         <CaretRight size={10} aria-hidden />
-        {waiting ? "To review" : "Changes"}{" "}
-        <span className="inspector-count">{waiting || rows.length}</span>
+        {/* Still a heading inside the disclosure, so the section stays one step away by heading. */}
+        <h3 className="inspector-history-heading">
+          {waiting ? "To review" : "Changes"}{" "}
+          <span className="inspector-count">{waiting || rows.length}</span>
+        </h3>
       </summary>
       <ol className="inspector-changes">
         {(waiting ? pending : shown).map(row)}
