@@ -151,6 +151,10 @@
 .context-menu button:focus:not(:disabled) kbd {
   color: var(--text-secondary);
 }
+/* The focused row is the one highlight: after a key moves on, the row the pointer rests on loses it. */
+.context-menu button:hover:not(:focus)::before {
+  opacity: 0;
+}
 .context-menu button:disabled::before {
   display: none;
 }
