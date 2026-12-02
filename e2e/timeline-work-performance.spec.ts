@@ -39,12 +39,13 @@ const budgets = {
     editorForced: 70, // 64
     editorRestyled: 3500, // 2328
   },
-  // 6 eased Ctrl+= steps. Restyles follow the easing's frames, so only counts are budgeted.
+  // 6 Ctrl+= steps, each landing in one frame. With the 200 ms ease they restyled 7165.
   "key zoom": {
     commits: 10, // 6
     bodyPaints: 16, // 12
-    editorLayouts: 24, // 18
-    editorForced: 24, // 12 to 16
+    editorLayouts: 24, // 6 to 18
+    editorForced: 24, // 0 to 16
+    editorRestyled: 2800, // 1846
   },
   // 40 pointer moves of 2 px on a clip, then Esc.
   drag: {
@@ -82,19 +83,22 @@ const budgets = {
     editorRestyled: 3300, // 2197
     previewForced: 30, // 16
   },
-  // Each edit, until the preview shows it and the editor has been quiet for 30 frames.
+  // Each edit, until the preview shows it and the editor has been quiet for 30 frames. Edits
+  // land in one frame; when the clips slid for 220 ms, a ripple or its undo restyled 12,800.
   "ripple delete": {
     commits: 45, // 27 to 34
-    bodyPaints: 24, // 12 to 15
-    editorLayouts: 20, // 14
-    editorForced: 8, // 4
+    bodyPaints: 24, // 4 to 15
+    editorLayouts: 20, // 5 to 14
+    editorForced: 8, // 0 to 4
+    editorRestyled: 400, // 78
     previewForced: 900, // 744 to 745
   },
   undo: {
     commits: 45, // 24 to 31
-    bodyPaints: 24, // 10 to 16
-    editorLayouts: 20, // 10 to 13
-    editorForced: 8, // 3
+    bodyPaints: 24, // 4 to 16
+    editorLayouts: 20, // 5 to 13
+    editorForced: 8, // 0 to 3
+    editorRestyled: 400, // 67
     previewForced: 900, // 747 to 748
   },
   // Comma with the Trim tool slips the selected clip a frame; after S, period slides it.
@@ -103,6 +107,7 @@ const budgets = {
     bodyPaints: 24, // 3
     editorLayouts: 20, // 5
     editorForced: 8, // 0
+    editorRestyled: 400, // 26 to 58
     previewForced: 900, // 774 to 775
   },
   "slide key": {
@@ -110,13 +115,15 @@ const budgets = {
     bodyPaints: 24, // 3
     editorLayouts: 20, // 2
     editorForced: 8, // 1
+    editorRestyled: 400, // 21 to 52
     previewForced: 900, // 2
   },
   W: {
     commits: 45, // 24 to 33
     bodyPaints: 24, // 12 to 15
     editorLayouts: 20, // 10 to 11
-    editorForced: 8, // 3
+    editorForced: 8, // 0 to 3
+    editorRestyled: 400, // 31 to 76
     previewForced: 900, // 774 to 775
   },
   // 40 ruler moves of 3 px, one per two frames.

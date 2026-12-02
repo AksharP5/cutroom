@@ -609,7 +609,7 @@ Each gesture runs once on the 500-clip `timelineWorkload` under a `devtools.time
 - **Clip-body redraws**: full clears or resizes of the `.tl-bodies` canvas.
 - **Forced style and layout in the preview**, the sandboxed frame that runs in its own renderer. Playback is counted per frame the preview drew, since its runtime plays on its own clock.
 
-Gestures are driven a fixed number of steps, each followed by animation frames, so counts follow inputs rather than time. Edits are measured until the viewer shows the new revision and the editor has had no commit or redraw for 30 frames. Restyled elements are not budgeted where an easing or slide decides how many frames run (key zoom and the edits).
+Gestures are driven a fixed number of steps, each followed by animation frames, so counts follow inputs rather than time. Edits are measured until the viewer shows the new revision and the editor has had no commit or redraw for 30 frames. Key zoom and the edits budget restyled elements too, since they no longer ease or slide.
 
 Measured on main `f736424`, November 15, 2026, Chromium 155 at 1720x1050: six unthrottled runs and runs with the editor's CPU throttled 4x and 6x. Every budget is the highest count seen plus a margin.
 
@@ -619,6 +619,8 @@ Measured on main `f736424`, November 15, 2026, Chromium 155 at 1720x1050: six un
 | Ctrl+wheel zoom, 16 steps   | Forced style, layout  |      32 |     40 |                                                                    |         |
 | Scroll, 60 steps of 8 px    | Layouts               |       5 |     10 |                                                                    |         |
 | Key zoom, 6 eased steps     | Layouts               |      18 |     24 |                                                                    |         |
+| Key zoom, 6 steps           | Restyled elements     |   1,846 |  2,800 | The 200 ms zoom ease again                                         |   7,165 |
+| Ripple delete, undo         | Restyled elements     |   67-78 |    400 | The 220 ms edit slide again                                        |  12,800 |
 | Drag a clip, 40 moves       | Forced style, layout  |       7 |     12 | Read the readout's `offsetWidth` after the per-move writes         |      64 |
 | Trim a clip's end, 40 moves | Forced style, layout  |     4-6 |     10 | Same                                                               |      52 |
 | Scrub the ruler, 40 moves   | Forced style, layout  |       0 |      4 | Read the playhead's bounds after writing its position, every frame |      82 |
@@ -681,6 +683,23 @@ Measured on November 27, 2026 on a shared machine, in process through the API ro
 |   100 | W             |       41 ms |      28 ms |        39 ms |       17 ms |                 80 ms |                49 ms |
 | 1,000 | Ripple delete |      191 ms |     121 ms |       255 ms |       94 ms |                453 ms |               214 ms |
 | 1,000 | W             |      204 ms |     119 ms |       236 ms |       95 ms |                445 ms |               213 ms |
+
+## Edits, zoom keys and paging in one frame
+
+Keyboard edits (Shift+X, X, E, Q, W, nudges), Undo and Redo, zoom keys, Fit and paging during playback land in the frame of the input. The 220 ms edit slide, the 200 ms zoom ease and the 180 ms page slide are gone; a refused drag still slides its clips back. Each keyboard edit, Undo and Redo instead draws one 3 px seam element per lane it changed, whose opacity fades by CSS animation over 240 ms.
+
+December 2, 2026, headless Chromium on the GPU at 1720x1050, against main `e857414d`:
+
+| Gate                                                                                                |           Main | This change |
+| --------------------------------------------------------------------------------------------------- | -------------: | ----------: |
+| G3, 500 clips: elements restyled by a ripple delete, its undo                                       | 12,800, 12,792 |      78, 67 |
+| G3, 500 clips: elements restyled by six zoom keys                                                   |          7,165 |       1,846 |
+| G3, 500 clips: clip-body redraws per ripple delete or undo                                          |             18 |           4 |
+| G1, 500 clips: first frame gap after Delete, three runs                                             |    37 to 62 ms | 24 to 39 ms |
+| G4, 1,000 clips: dropped frames in 400 ms after the key, five presses each: Ctrl+Z, Shift+X, Ctrl+= |       21, 2, 1 |    11, 0, 0 |
+| Paging during 8 s of 1x play at about 2 s across the view (5 pages)                                 |      0 dropped |   0 dropped |
+
+The G1 maxima, 60 to 78 ms on both builds, come 20 to 40 frames after the key, when the server's answer lands. G4's input to paint is unchanged within its 8 ms steps (Shift+X 48 ms, Ctrl+Z 32 to 40 ms, zoom key 48 to 56 ms at the median), so the G4 budgets of 32 ms for edits and zoom keys are not met yet. `e2e/ripple-feedback.spec.ts` checks that the clip after the cut is in its final place on the first frame drawn after Delete and after Undo, and the seam's opacity at 0, 120 and 240 ms with and without reduced motion.
 
 ## Edit bursts at 1,000 clips
 
