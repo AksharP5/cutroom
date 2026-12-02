@@ -1,3 +1,4 @@
+// Modified by Cutroom. See THIRD_PARTY_NOTICES.md.
 // fallow-ignore-file code-duplication complexity
 /**
  * probeStage — browser probe + recompile + media reconciliation.
@@ -27,6 +28,7 @@
  *     prefix.
  */
 
+import { renderHost } from "@hyperframes/engine/render-host";
 import { createHash } from "node:crypto";
 import { basename, join } from "node:path";
 import { parseHTML } from "linkedom";
@@ -383,6 +385,8 @@ export async function runProbeStage(input: ProbeStageInput): Promise<ProbeStageR
   let beginFrameStalled = false;
   let lastBrowserConsole: string[] = [];
 
+  const finalizeMedia = renderHost().finalizeMedia;
+  const authoredVideos = finalizeMedia && composition.videos.map((video) => ({ ...video }));
   const probeStart = Date.now();
   const hasAutoStart = hasAutoStartVideos(compiled.html);
   const hasScriptedAudio = hasScriptedAudioVolumeAutomation(
@@ -402,6 +406,8 @@ export async function runProbeStage(input: ProbeStageInput): Promise<ProbeStageR
       hasInsertedMedia,
     });
 
+  const audioBeforeProbe =
+    finalizeMedia && needsBrowser ? composition.audios.map((audio) => ({ ...audio })) : undefined;
   try {
     if (needsBrowser) {
       const reasons = [];
@@ -822,6 +828,14 @@ export async function runProbeStage(input: ProbeStageInput): Promise<ProbeStageR
       composition,
       signal: abortSignal,
     });
+    if (finalizeMedia && authoredVideos) {
+      await finalizeMedia(
+        { videos: authoredVideos, audios: audioBeforeProbe },
+        composition,
+        compiled.html,
+        input.compiled.subCompositions,
+      );
+    }
     // Keep the final cancellation check inside the ownership guard: an abort
     // after the last probe resolves must still release the stage-owned browser
     // session and file server before propagating.

@@ -1,3 +1,4 @@
+// Modified by Cutroom. See THIRD_PARTY_NOTICES.md.
 // fallow-ignore-file code-duplication complexity
 /**
  * File Server for Render Mode
@@ -8,6 +9,7 @@
  * all relative URLs (compositions, CSS, JS, assets) resolving correctly.
  */
 
+import { renderHost } from "@hyperframes/engine/render-host";
 import { Hono } from "hono";
 import { serve } from "@hono/node-server";
 import { settleOnBrowserSafePort } from "@hyperframes/engine";
@@ -714,6 +716,8 @@ export interface FileServerOptions {
   bodyScripts?: string[];
   /** Actual render fps so page-side runtime quantization matches the output container. */
   fps?: Fps;
+  /** Suppress browser audio requests when the caller mixes audio separately. */
+  framesOnly?: boolean;
   /** Strip embedded runtime scripts from HTML before injection. Default: true. */
   stripEmbeddedRuntime?: boolean;
 }
@@ -805,7 +809,20 @@ export function createFileServer(options: FileServerOptions): Promise<FileServer
 
   const app = new Hono();
 
+  const { captureHeaders, resolveCaptureAsset } = renderHost();
+  if (captureHeaders) {
+    app.use("*", async (c, next) => {
+      await next();
+      for (const [name, value] of Object.entries(captureHeaders(c.req.url))) {
+        c.header(name, value);
+      }
+    });
+  }
+
   app.get("/*", async (c) => {
+    if (options.framesOnly && c.req.header("sec-fetch-dest") === "audio") {
+      return c.body(null, 204);
+    }
     let requestPath = c.req.path;
     if (requestPath === "/") requestPath = "/index.html";
 
@@ -830,8 +847,14 @@ export function createFileServer(options: FileServerOptions): Promise<FileServer
     // symlinks to sibling asset directories behave like preview mode.
     let file: ReturnType<typeof openRegularFile> = null;
     for (const root of compiledDir ? [compiledDir, projectDir] : [projectDir]) {
-      const candidate = join(root, relativePath);
-      if (isPathInside(candidate, root)) file = openRegularFile(candidate);
+      if (resolveCaptureAsset) {
+        const asset = await resolveCaptureAsset(root, relativePath);
+        if (asset instanceof Response) return asset;
+        if (asset !== null) file = openRegularFile(asset);
+      } else {
+        const candidate = join(root, relativePath);
+        if (isPathInside(candidate, root)) file = openRegularFile(candidate);
+      }
       if (file) break;
     }
 
@@ -845,7 +868,7 @@ export function createFileServer(options: FileServerOptions): Promise<FileServer
     const { fd, stat, filePath } = file;
     let streamOwnsFd = false;
     try {
-      const ext = extname(filePath).toLowerCase();
+      const ext = extname(relativePath).toLowerCase();
       const contentType = MIME_TYPES[ext] || "application/octet-stream";
 
       if (ext === ".html") {
