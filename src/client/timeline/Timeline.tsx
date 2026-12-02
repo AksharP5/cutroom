@@ -77,7 +77,9 @@ import {
   majorTicks,
   mountedRange,
   rowsBetween,
+  SPAN,
   sliderToZoom,
+  spanBox,
   tickStep,
   timelineFrames,
   trackName,
@@ -293,8 +295,7 @@ const ClipBody = memo(function ClipBody({
       data-clip={clip.id}
       title={clip.label ?? clip.id}
       style={{
-        "--s": clip.start,
-        "--d": clip.duration,
+        ...spanBox(clip.start, clip.duration, 1),
         top: 0,
         ...(preparing !== undefined && {
           "--prepared": `var(--prepared-${preparing})`,
@@ -316,7 +317,7 @@ const ClipOutline = memo(function ClipOutline({
     <i
       className={`tl-selected on-${row.track.kind}`}
       data-clip-outline={clip.id}
-      style={{ "--s": clip.start, "--d": clip.duration, top: 0 }}
+      style={{ ...spanBox(clip.start, clip.duration, 1), top: 0 }}
     />
   );
 });
@@ -354,7 +355,9 @@ const ClipLabel = memo(function ClipLabel({
   const end = clip.start + clip.duration;
   const name = clipName(clip);
   const className = `tl-label on-${row.track.kind}${timed ? " timed" : ""}${tag ? " tag" : ""}${row.track.locked ? " locked" : ""}${clip.enabled ? "" : " disabled"}${selected ? " selected" : ""}${offline ? " offline" : ""}${synced ? " synced" : ""}`;
-  const style = { "--s": clip.start, "--d": clip.duration, top: 0 };
+  const { left, width } = spanBox(clip.start, clip.duration, 1);
+  // A tag is as wide as its words.
+  const style = { left, ...(!tag && { width }), top: 0 };
   // A title has no name strip: its words are its body.
   if (clip.title) {
     const [first = name, second] = (clip.text ?? name).split("\n");
@@ -467,7 +470,7 @@ const RunLabel = memo(function RunLabel({
     <div
       className={`tl-label run on-${row.track.kind}${row.track.locked ? " locked" : ""}${run.first.enabled ? "" : " disabled"}`}
       data-run={run.first.id}
-      style={{ "--s": run.start, "--d": run.end - run.start, top: 0 }}
+      style={{ ...spanBox(run.start, run.end - run.start, 1), top: 0 }}
     >
       <span
         className="tl-name"
@@ -1645,7 +1648,7 @@ export function Timeline({
   }
 
   return (
-    <div className="tl">
+    <div className="tl" style={{ "--span": SPAN }}>
       <div className="tl-scroll" ref={scroller}>
         <div className="tl-grid" ref={grid} style={{ "--frames": frames }}>
           <div className="tl-corner" ref={header}>

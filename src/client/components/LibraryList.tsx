@@ -19,7 +19,7 @@ import {
 } from "../edit/library";
 import { openSource as showSource, useSource } from "../edit/source";
 import { useTimeline } from "../edit/timeline";
-import { gridStep } from "../home";
+import { listStep } from "../home";
 import { focusByKeyboard, reachedByKeyboard } from "../keymap";
 import { MEDIA_DRAG_TYPE, setMediaDrag } from "../timeline/mediaDrag";
 import { useFps } from "../workspace";
@@ -374,10 +374,9 @@ export function LibraryList({
                 ".media-row",
               ),
             ];
-            const next = gridStep(
+            const next = listStep(
               event.key,
               rows.indexOf(event.target),
-              1,
               rows.length,
             );
             if (next === null) return;

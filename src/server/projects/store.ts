@@ -147,7 +147,7 @@ type PageFormat = Pick<
 >;
 
 /** The stylesheet a fresh timeline carries, including the bundled fonts. */
-export const starterTimelineCss = `${PROJECT_FONTS.map(
+const timelineCss = (background: string) => `${PROJECT_FONTS.map(
   (font) => `@font-face {
   font-family: "${font.family}";
   src: url("assets/fonts/${font.file}") format("woff2");
@@ -158,9 +158,17 @@ export const starterTimelineCss = `${PROJECT_FONTS.map(
 `,
 ).join("")}* { box-sizing: border-box; }
 html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; }
-body { color: #ededed; background: #111111; font-family: "Instrument Sans", system-ui, sans-serif; }
+body { color: #ededed; background: ${background}; font-family: "Instrument Sans", system-ui, sans-serif; }
 .stage { position: relative; width: 100%; height: 100%; overflow: hidden; }
 `;
+
+/** A new project starts on a black frame, so nothing is lit before footage arrives. */
+export const starterTimelineCss = timelineCss("#000");
+/** Every stylesheet a new project has started with: a project made before a change is still unedited. */
+export const starterTimelineCssVersions = [
+  starterTimelineCss,
+  timelineCss("#111111"),
+];
 
 /** A timeline page with the project's fonts and styles, holding `clips`: empty for a new timeline or project. */
 export function timelinePage(input: PageFormat, clips = ""): string {
