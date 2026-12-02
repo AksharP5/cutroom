@@ -106,8 +106,8 @@ import { mediaDrag, subscribeMediaDrag } from "./mediaDrag";
 import type { LaneGestureOptions } from "./lanes";
 import { selectedEditEdges } from "./selection";
 import type { Selection } from "./selection";
-import { readSlideTiming, useClipMotion } from "./motion";
 import { createViewport } from "./view";
+import { useSeams } from "./seams";
 import {
   programmeViewport,
   publishProgrammeViewport,
@@ -248,7 +248,6 @@ interface Mounted {
 
 function readSizes(): {
   rows: RowSizes;
-  slide: ReturnType<typeof readSlideTiming>;
   /** The ruler and its seam, over the lanes in the same scroller. */
   ruler: number;
   compact: number;
@@ -257,7 +256,6 @@ function readSizes(): {
   const style = getComputedStyle(document.documentElement);
   const px = (token: string) => parseFloat(style.getPropertyValue(token));
   return {
-    slide: readSlideTiming(style),
     rows: {
       video: px("--size-track-video"),
       audio: px("--size-track-audio"),
@@ -460,6 +458,39 @@ const ClipLabel = memo(function ClipLabel({
 });
 
 /** One name for a run of clips too narrow to name themselves, held at the run's visible left edge. */
+/**
+ * A 3 px paper line where the last keyboard edit, Undo or Redo changed each lane. Each fades on
+ * its own clock, opacity only, and stays transparent until the next edit draws new ones.
+ */
+const SeamMarks = memo(function SeamMarks({
+  composition,
+  rows,
+}: {
+  composition: string;
+  rows: readonly Row[];
+}) {
+  const { composition: marked, edit, seams } = useSeams();
+  if (marked !== composition) return null;
+  return seams.map(({ track, frame }) => {
+    const row = rows.find((row) => row.track.index === track);
+    return (
+      row && (
+        <i
+          key={`${edit}:${track}`}
+          className="tl-seam"
+          data-seam={track}
+          aria-hidden
+          style={{
+            left: spanBox(frame, 0).left,
+            top: row.top,
+            height: row.height,
+          }}
+        />
+      )
+    );
+  });
+});
+
 const RunLabel = memo(function RunLabel({
   run,
   row,
@@ -1453,15 +1484,6 @@ export function Timeline({
     view.measure({ frames, fps: { num: fps.num, den: fps.den } });
     view.place(placeOf(source.projectId, source.composition) ?? null);
   }, [source.projectId, source.composition]);
-  useClipMotion(
-    lanes,
-    timeline.clips,
-    layout.rows,
-    () => viewport.current?.state(),
-    (slides, at) => bodies.current?.slide(slides, at),
-    gestures.held,
-    sizes.slide,
-  );
   useLayoutEffect(() => {
     viewport.current?.measure({
       frames,
@@ -2128,6 +2150,7 @@ export function Timeline({
                     </div>
                   );
                 })}
+                <SeamMarks composition={source.composition} rows={rows} />
               </div>
               <div className="tl-names">
                 {rows.map((row) => (

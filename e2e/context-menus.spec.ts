@@ -55,10 +55,6 @@ async function open(page: Page, request: APIRequestContext) {
   await page.goto(`/#project/${project.id}`);
   const timeline = page.getByRole("region", { name: "Timeline" });
   await expect(timeline.locator("[data-clip]")).toHaveCount(3);
-  await expect(page.locator(".tl-grid")).toHaveAttribute(
-    "data-refit",
-    "settled",
-  );
   const read = async () =>
     TimelineViewSchema.parse(
       await (

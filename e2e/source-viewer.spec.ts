@@ -97,10 +97,6 @@ async function open(page: Page, request: APIRequestContext) {
   await page.goto(`/#project/${project.id}`);
   const timeline = page.getByRole("region", { name: "Timeline" });
   await expect(timeline.locator("[data-clip]")).toHaveCount(2);
-  await expect(page.locator(".tl-grid")).toHaveAttribute(
-    "data-refit",
-    "settled",
-  );
   const read = async () =>
     TimelineViewSchema.parse(
       await (
@@ -374,10 +370,6 @@ test("a part marked in the source viewer goes on the timeline by key, button and
   });
   // The drop bands appear at dragstart, and the undo above may still be refitting the zoom.
   await expect(page.locator(".tl-drop-above")).toBeVisible();
-  await expect(page.locator(".tl-grid")).toHaveAttribute(
-    "data-refit",
-    "settled",
-  );
   const lanes = (await page.locator(".tl-lanes").boundingBox())!;
   const lane = (await page.locator(".tl-lane.video").first().boundingBox())!;
   const ppf = Number(
@@ -539,10 +531,6 @@ test("F matches the frame under the playhead in the source viewer, source offset
   });
   expect(response.status(), await response.text()).toBe(200);
   await page.reload();
-  await expect(page.locator(".tl-grid")).toHaveAttribute(
-    "data-refit",
-    "settled",
-  );
   // 1:15 into the timeline is 2:15 into the source: green, where the timeline's own time is red.
   await seek(page, "115");
   await page.keyboard.press("f");

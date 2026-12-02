@@ -22,10 +22,6 @@ test(
       await page.keyboard.press("Control+Equal");
       await page.waitForTimeout(260);
     }
-    await expect(page.locator(".tl-grid")).toHaveAttribute(
-      "data-refit",
-      "settled",
-    );
     const ruler = (await page.locator(".tl-ruler").boundingBox())!;
     /** Milliseconds of style and layout the frame after `code`'s edit needs. */
     const frameWork = (code: string) =>

@@ -33,6 +33,7 @@ import {
 import type { Action } from "../keymap";
 import { ProjectTimeline } from "../timeline/ProjectTimeline";
 import { gapStarts, selectedSpan } from "../timeline/selection";
+import { showSeams } from "../timeline/seams";
 import { subscribeProjectEvents } from "../api";
 import {
   NO_COMPOSITION_ROOT,
@@ -406,7 +407,28 @@ export function EditPage({
   };
 
   const step = (direction: "undo" | "redo") => {
-    void stepHistory(projectId, direction).catch((error: unknown) =>
+    const before = useTimeline.getState().view;
+    // Marks the lanes the step changed, once the timeline shows it.
+    const marked = () => {
+      const { view } = useTimeline.getState();
+      if (
+        !before ||
+        view?.composition !== before.composition ||
+        view.timeline === before.timeline
+      )
+        return false;
+      showSeams(view.composition, before.timeline, view.timeline);
+      return true;
+    };
+    const run = stepHistory(projectId, direction);
+    // A step the editor already knows shows at the press; another, when its answer lands.
+    if (!marked()) {
+      const stop = useTimeline.subscribe(() => {
+        if (marked()) stop();
+      });
+      void run.finally(stop);
+    }
+    void run.catch((error: unknown) =>
       showToast(error instanceof Error ? error.message : String(error)),
     );
   };

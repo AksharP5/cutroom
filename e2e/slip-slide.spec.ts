@@ -115,7 +115,6 @@ async function readClips(request: APIRequestContext, projectId: string) {
 async function settled(page: Page) {
   await expect(page.locator(".tl-lanes")).not.toHaveAttribute("data-sliding");
   const grid = page.locator(".tl-grid");
-  await expect(grid).toHaveAttribute("data-refit", "settled");
   return grid.evaluate((grid) =>
     Number((grid as HTMLElement).style.getPropertyValue("--ppf")),
   );

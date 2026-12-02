@@ -742,21 +742,18 @@ export function createBodies(
     clientY,
     left,
     top,
-    scale,
   }: {
     clientX: number;
     clientY: number;
     left: number;
     top: number;
-    scale: number;
   }): CanvasClipBox | null {
-    if (!scene?.canvasClips.size || !view || !area || !(scale > 0)) return null;
-    const x = (clientX - left) / scale;
+    if (!scene?.canvasClips.size || !view || !area) return null;
+    const x = clientX - left;
     const y = clientY - top;
-    const pixel = 1 / scale;
     if (
-      x < area.x.from - pixel ||
-      x >= area.x.to + pixel ||
+      x < area.x.from - 1 ||
+      x >= area.x.to + 1 ||
       y < area.y.from - 1 ||
       y >= area.y.to + 1
     )
@@ -769,8 +766,8 @@ export function createBodies(
       const x = Math.floor(origin * 64) / 64 + (box.left - origin);
       const width = Math.floor(box.width * 64) / 64;
       if (
-        clientX < Math.floor(left + x * scale) ||
-        clientX >= Math.ceil(left + (x + width) * scale) ||
+        clientX < Math.floor(left + x) ||
+        clientX >= Math.ceil(left + x + width) ||
         clientY < Math.floor(top + box.top) ||
         clientY >= Math.ceil(top + box.top + box.height)
       )
@@ -783,8 +780,8 @@ export function createBodies(
       if (!track) continue;
       // Include a clip whose subpixel span is shorter than its one-pixel minimum box.
       for (const clip of clipsInRange(track, {
-        from: (x - 1 - pixel) / ppf,
-        to: (x + pixel) / ppf,
+        from: (x - 2) / ppf,
+        to: (x + 1) / ppf,
       })) {
         if (!scene.canvasClips.has(clip.id) || displacedIds.has(clip.id))
           continue;

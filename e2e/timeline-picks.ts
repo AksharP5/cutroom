@@ -85,7 +85,7 @@ export async function waitForTimelineBodies(page: Page) {
   await page.waitForFunction(
     () => {
       const canvas = document.querySelector<HTMLCanvasElement>(
-        ".tl-grid[data-refit=settled] .tl-bodies",
+        ".tl-grid .tl-bodies",
       );
       if (!canvas?.style.width || !document.querySelector(".tl-lane[data-row]"))
         return false;

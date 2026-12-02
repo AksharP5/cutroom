@@ -50,10 +50,6 @@ async function open(page: Page, request: APIRequestContext, starter = true) {
     ).timeline;
   await page.goto(`/#project/${project.id}`);
   await expect(page.locator("[data-clip]").first()).toBeVisible();
-  await expect(page.locator(".tl-grid")).toHaveAttribute(
-    "data-refit",
-    "settled",
-  );
   const drop = async (row: number) => {
     await startMediaDrag(
       page,

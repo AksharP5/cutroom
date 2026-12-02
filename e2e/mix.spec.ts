@@ -20,10 +20,6 @@ const exec = promisify(execFile);
 
 async function settledPpf(page: Page) {
   await expect(page.locator(".tl-lanes")).not.toHaveAttribute("data-sliding");
-  await expect(page.locator(".tl-grid")).toHaveAttribute(
-    "data-refit",
-    "settled",
-  );
   await expect
     .poll(() =>
       page

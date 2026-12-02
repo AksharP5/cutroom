@@ -130,18 +130,19 @@ Motion confirms an action or shows a completed edit. Animate transform and opaci
 Selection, tool arming, and keyboard feedback are instant. A keyboard edit can still show what moved after it lands.
 Avoid spinners, pulses, shimmer, and skeleton sweeps. Agent presence uses a static mark and elapsed clock. A working review pin can use `--agent-hatch` in a small layer with no text on the hatch.
 
-| Feedback                      | Duration tokens                                                                           | Easing                                                    |
-| ----------------------------- | ----------------------------------------------------------------------------------------- | --------------------------------------------------------- |
-| Selection and arming          | `--duration-instant` 0ms                                                                  | None                                                      |
-| Hover and press               | `--duration-hover` 120ms, `--duration-press` 90ms                                         | `--ease-fade` for hover, `--ease-out` for press           |
-| Panel and menu entry and exit | `--duration-panel-in` 200ms, `--duration-panel-out` 120ms                                 | `--ease-out` in, `--ease-exit` out                        |
-| Edit landing and ripple       | `--duration-edit` 220ms                                                                   | `--ease-in-out` for things already on screen              |
-| Zoom and paging               | `--duration-zoom` 200ms, `--duration-page` 180ms                                          | `--ease-out`. Wheel and pinch zoom follow input directly. |
-| Short fades and note overlays | `--duration-fade` 160ms, `--duration-note-fade` 200ms                                     | `--ease-fade` for generic opacity changes                 |
-| Toast entry, exit, and hold   | `--duration-toast-in` 220ms, `--duration-toast-out` 140ms, `--duration-toast-hold` 4000ms | `--ease-out` in, `--ease-exit` out                        |
-| Dialog entry                  | `--duration-modal-in` 240ms                                                               | `--ease-out`                                              |
+| Feedback                      | Duration tokens                                                                           | Easing                                                 |
+| ----------------------------- | ----------------------------------------------------------------------------------------- | ------------------------------------------------------ |
+| Selection and arming          | `--duration-instant` 0ms                                                                  | None                                                   |
+| Hover and press               | `--duration-hover` 120ms, `--duration-press` 90ms                                         | `--ease-fade` for hover, `--ease-out` for press        |
+| Panel and menu entry and exit | `--duration-panel-in` 200ms, `--duration-panel-out` 120ms                                 | `--ease-out` in, `--ease-exit` out                     |
+| Edits, zoom keys, Fit, paging | None: the timeline lands in the frame of the key                                          | None                                                   |
+| Seam mark after a key's edit  | `--duration-seam` 240ms, at `--seam-opacity` 0.7                                          | `--ease-out`, opacity of one 3 px line per lane it cut |
+| A refused drop returning      | `--duration-return` 220ms                                                                 | `--ease-in-out` for things already on screen           |
+| Short fades and note overlays | `--duration-fade` 160ms, `--duration-note-fade` 200ms                                     | `--ease-fade` for generic opacity changes              |
+| Toast entry, exit, and hold   | `--duration-toast-in` 220ms, `--duration-toast-out` 140ms, `--duration-toast-hold` 4000ms | `--ease-out` in, `--ease-exit` out                     |
+| Dialog entry                  | `--duration-modal-in` 240ms                                                               | `--ease-out`                                           |
 
-Under `prefers-reduced-motion`, the tokens remove entry offsets and scale changes, zero the edit, indicator, zoom, page, and strike durations, and shorten panel, toast, and dialog entrances to 100ms.
+Under `prefers-reduced-motion`, the tokens remove entry offsets and scale changes, zero the refused drop's return, indicator, and strike durations, hold the seam mark without a fade, and shorten panel, toast, and dialog entrances to 100ms.
 Follow that policy for new controls. Remove translation and scaling and keep any remaining fade short.
 
 ## Components

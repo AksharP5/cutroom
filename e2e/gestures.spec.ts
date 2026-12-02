@@ -61,11 +61,7 @@ async function open(
     ]);
   const lanes = timeline.locator(".tl-lanes");
   const at = async (frame: number, row: "V2" | "V1" | "A1" = "V1") => {
-    await expect(timeline.locator(".tl-grid")).toHaveAttribute(
-      "data-refit",
-      "settled",
-    );
-    // Clips still sliding after the last edit are not yet where a frame is.
+    // Clips still sliding back from a refused drag are not yet where a frame is.
     await expect(lanes).not.toHaveAttribute("data-sliding");
     await expect
       .poll(() =>
@@ -700,10 +696,6 @@ test("media dragged from the Media panel lands on a track as one undo step", asy
     .getByRole("listitem")
     .filter({ hasText: "red.mp4" });
   const hold = async (destination: () => ReturnType<typeof at>) => {
-    await expect(timeline.locator(".tl-grid")).toHaveAttribute(
-      "data-refit",
-      "settled",
-    );
     await startMediaDrag(page, row);
     const to = await destination();
     await page.mouse.move(to.x, to.y, { steps: 10 });
@@ -1005,10 +997,6 @@ test("a Media-panel drag begun while an agent's edit lengthens the timeline keep
   const opened = await grid.evaluate((element: HTMLElement) =>
     Number(element.style.getPropertyValue("--ppf")),
   );
-  // Leave time to grab the media while the real edit motion is still running.
-  await grid.evaluate((element: HTMLElement) =>
-    element.style.setProperty("--duration-edit", "3000ms"),
-  );
   await agent([{ type: "move", clipIds: ["shot-4"], by: 120 }]);
   await expect
     .poll(
@@ -1016,10 +1004,6 @@ test("a Media-panel drag begun while an agent's edit lengthens the timeline keep
         (await shownFrames(timeline.locator('[data-clip="shot-4"]'))).start,
     )
     .toBe(390);
-  await expect(timeline.locator(".tl-lanes")).toHaveAttribute(
-    "data-sliding",
-    "",
-  );
   const ppf = await grid.evaluate((element: HTMLElement) =>
     Number(element.style.getPropertyValue("--ppf")),
   );
@@ -1034,21 +1018,6 @@ test("a Media-panel drag begun while an agent's edit lengthens the timeline keep
   const target = { x: box.x + aimed * ppf, y: lane.y + lane.height / 2 };
   await page.mouse.move(target.x, target.y, { steps: 10 });
   await expect(timeline.locator(".tl-ghost")).toBeVisible();
-  // Cross the edit's actual animation boundary with the native drag still held.
-  await expect(timeline.locator(".tl-lanes")).not.toHaveAttribute(
-    "data-sliding",
-  );
-  await expect
-    .poll(() =>
-      grid.evaluate(
-        (element) =>
-          element
-            .getAnimations({ subtree: true })
-            .filter((animation) => animation.timeline === document.timeline)
-            .length,
-      ),
-    )
-    .toBe(0);
   const held = await grid.evaluate((element: HTMLElement) =>
     Number(element.style.getPropertyValue("--ppf")),
   );
@@ -1071,9 +1040,6 @@ test("a ruler scrub after an agent's edit lengthens the timeline reads the scale
   const { timeline, agent } = await open(page, request, "Scrub keeps scale");
   await page.emulateMedia({ reducedMotion: "no-preference" });
   const grid = timeline.locator(".tl-grid");
-  await grid.evaluate((element: HTMLElement) =>
-    element.style.setProperty("--duration-edit", "1500ms"),
-  );
   const scale = () =>
     grid.evaluate((element: HTMLElement) =>
       Number(element.style.getPropertyValue("--ppf")),
@@ -1092,20 +1058,6 @@ test("a ruler scrub after an agent's edit lengthens the timeline reads the scale
   await page.mouse.move(target.x, target.y);
   await page.mouse.down();
   await expect(grid).toHaveAttribute("data-gesturing", "");
-  await expect(timeline.locator(".tl-lanes")).not.toHaveAttribute(
-    "data-sliding",
-  );
-  await expect
-    .poll(() =>
-      grid.evaluate(
-        (element) =>
-          element
-            .getAnimations({ subtree: true })
-            .filter((animation) => animation.timeline === document.timeline)
-            .length,
-      ),
-    )
-    .toBe(0);
   expect(await scale()).toBe(before);
   // Switching windows mid-scrub keeps the press, so the scale stays held.
   await page.evaluate(() => window.dispatchEvent(new Event("blur")));
@@ -1117,7 +1069,6 @@ test("a ruler scrub after an agent's edit lengthens the timeline reads the scale
   );
   await page.mouse.up();
   await expect(grid).not.toHaveAttribute("data-gesturing", "");
-  await expect(grid).toHaveAttribute("data-refit", "settled");
   // Letting go changes nothing either: no edit asks for Fit.
   expect(await scale()).toBe(before);
 
@@ -1141,9 +1092,6 @@ test("an external file drag holds the timeline while over it and releases on exi
   await page.emulateMedia({ reducedMotion: "no-preference" });
   const grid = timeline.locator(".tl-grid");
   const lanes = timeline.locator(".tl-lanes");
-  await grid.evaluate((element: HTMLElement) =>
-    element.style.setProperty("--duration-edit", "1500ms"),
-  );
   const scale = () =>
     grid.evaluate((element: HTMLElement) =>
       Number(element.style.getPropertyValue("--ppf")),
@@ -1163,18 +1111,6 @@ test("an external file drag holds the timeline while over it and releases on exi
   });
   await lanes.dispatchEvent("dragenter", { dataTransfer });
   await expect(grid).toHaveAttribute("data-gesturing", "");
-  await expect(lanes).not.toHaveAttribute("data-sliding");
-  await expect
-    .poll(() =>
-      grid.evaluate(
-        (element) =>
-          element
-            .getAnimations({ subtree: true })
-            .filter((animation) => animation.timeline === document.timeline)
-            .length,
-      ),
-    )
-    .toBe(0);
   expect(await scale()).toBe(before);
   // OS drags have no in-page source to emit dragend when they leave.
   await lanes.dispatchEvent("dragleave", {
@@ -1184,6 +1120,5 @@ test("an external file drag holds the timeline while over it and releases on exi
   });
   await dataTransfer.dispose();
   await expect(grid).not.toHaveAttribute("data-gesturing", "");
-  await expect(grid).toHaveAttribute("data-refit", "settled");
   expect(await scale()).toBe(before);
 });

@@ -28,10 +28,6 @@ async function open(page: Page, request: APIRequestContext, extra = "") {
     );
   await page.goto(`/#project/${project.id}`);
   await expect(page.locator('[data-clip="shot"]')).toBeVisible();
-  await expect(page.locator(".tl-grid")).toHaveAttribute(
-    "data-refit",
-    "settled",
-  );
   const seek = async (digits: string) => {
     await page.getByRole("button", { name: /^Current time/ }).click();
     await page.getByLabel("Go to time").pressSequentially(digits);
@@ -45,6 +41,113 @@ const otherTracks = Array.from(
   (_, i) =>
     `<div id="other-${i}" class="clip" data-label="Title ${i + 1}" data-start="${i + 2}" data-duration="2" data-track-index="${i + 1}">Title text ${i + 1}</div>`,
 ).join("");
+
+/**
+ * What the first frame drawn after the next key shows: where `id` is and the seam marks. Call
+ * before the key; the returned function waits for that frame.
+ */
+const firstFrameAfterKey = async (page: Page, id: string) => {
+  await page.evaluate((id) => {
+    const frame = new Promise((resolve) => {
+      const key = (event: KeyboardEvent) => {
+        // Ctrl+Z's Control comes first and changes nothing.
+        if (["Control", "Shift", "Alt", "Meta"].includes(event.key)) return;
+        removeEventListener("keydown", key, true);
+        requestAnimationFrame(() =>
+          resolve({
+            left: document
+              .querySelector(`[data-clip="${id}"]`)!
+              .getBoundingClientRect().left,
+            seams: [...document.querySelectorAll<HTMLElement>(".tl-seam")].map(
+              (seam) => ({
+                row: seam.dataset.seam!,
+                opacity: Number(getComputedStyle(seam).opacity),
+              }),
+            ),
+          }),
+        );
+      };
+      addEventListener("keydown", key, true);
+    });
+    Object.assign(window, { firstFrame: frame });
+  }, id);
+  return () =>
+    page.evaluate(
+      () =>
+        Reflect.get(window, "firstFrame") as Promise<{
+          left: number;
+          seams: { row: string; opacity: number }[];
+        }>,
+    );
+};
+const seamOpacity = (page: Page) =>
+  page.evaluate(() =>
+    [...document.querySelectorAll(".tl-seam")].map((seam) =>
+      Number(getComputedStyle(seam).opacity),
+    ),
+  );
+
+test("a keyboard ripple and its Undo land in the first frame, with a seam on the lane they cut", async ({
+  page,
+  request,
+}) => {
+  const { read } = await open(page, request);
+  const shot = page.locator('[data-clip="shot"]');
+  const cut = (await shot.boundingBox())!.x;
+  const end = (await page.locator('[data-clip="after"]').boundingBox())!.x;
+  await shot.click();
+
+  let frame = await firstFrameAfterKey(page, "after");
+  await page.keyboard.press("Delete");
+  const ripple = await frame();
+  // The clip after the cut is where the edit puts it on the first frame drawn: nothing slides.
+  expect(Math.abs(ripple.left - cut)).toBeLessThan(1);
+  expect(ripple.seams).toEqual([{ row: "0", opacity: 0.7 }]);
+  await expect.poll(() => seamOpacity(page), { timeout: 1000 }).toEqual([0]);
+
+  // Once the edit has saved, the editor knows what Undo takes back and shows it at the press.
+  await expect
+    .poll(async () => (await read()).timeline.clips.map(({ id }) => id))
+    .toEqual(["after"]);
+  await expect(
+    page.getByRole("button", { name: "Undo", exact: true }),
+  ).toHaveAttribute("aria-description", /Ripple delete/);
+  frame = await firstFrameAfterKey(page, "after");
+  await page.keyboard.press("Control+z");
+  const undo = await frame();
+  expect(Math.abs(undo.left - end)).toBeLessThan(1);
+  expect(undo.seams).toEqual([{ row: "0", opacity: 0.7 }]);
+});
+
+/** The seam's opacity `at` ms into its fade, read from its paused animation. */
+const seamAt = (page: Page, at: number) =>
+  page.evaluate((at) => {
+    const seam = document.querySelector(".tl-seam")!;
+    const [fade] = seam.getAnimations();
+    fade!.pause();
+    fade!.currentTime = at;
+    return Number(getComputedStyle(seam).opacity);
+  }, at);
+
+test("the seam fades out over 240 ms, and with reduced motion holds, then goes", async ({
+  page,
+  request,
+}) => {
+  await open(page, request);
+  await page.locator('[data-clip="shot"]').click();
+  await page.keyboard.press("Delete");
+  await expect(page.locator(".tl-seam")).toHaveCount(1);
+  const halfway = await seamAt(page, 120);
+  expect(halfway).toBeGreaterThan(0);
+  expect(halfway).toBeLessThan(0.7);
+  expect(await seamAt(page, 240)).toBe(0);
+
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.keyboard.press("Control+z");
+  await expect(page.locator('[data-clip="shot"]')).toBeVisible();
+  expect(await seamAt(page, 120)).toBe(0.7);
+  expect(await seamAt(page, 240)).toBe(0);
+});
 
 test("a Q that removes clips on other tracks names them, and its Undo restores the edit", async ({
   page,
