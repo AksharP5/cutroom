@@ -1,195 +1,263 @@
-/* Home: every project is a frame on the ground, like a contact sheet. No cards. */
+/* Home: one column of projects on the well, a row each. No cards. */
 .home {
+  --home-column: min(920px, 100vw - 96px);
+  --home-inset: var(--space-3);
+  --home-poster-width: 128px;
+  --home-row-columns: var(--home-poster-width) minmax(0, 1fr) 80px 116px 152px;
+  --home-head-height: 44px;
   flex: 1;
   min-height: 0;
   display: flex;
   flex-direction: column;
+  align-items: center;
+  padding-top: 56px;
+  overflow-y: auto;
+  background: var(--surface-ground);
+}
+.home > * {
+  flex: none;
+  width: var(--home-column);
+}
+/* The title row and the column heads stay while the list scrolls under them. */
+.home-head,
+.home-columns {
+  position: sticky;
+  z-index: 1;
+  background: var(--surface-ground);
 }
 .home-head {
-  flex: none;
+  top: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-4);
-  padding: 24px 32px 16px;
+  height: var(--home-head-height);
+  padding: 0 var(--home-inset) var(--space-3);
 }
 .home-head h1 {
   margin: 0;
-  font-size: 20px;
+  font-size: 15px;
   font-weight: var(--weight-semibold);
-  line-height: 28px;
-  letter-spacing: -0.01em;
+  line-height: 20px;
 }
 .home-actions {
   display: flex;
   gap: var(--space-2);
 }
-/* The padding keeps a selected tile's brackets inside the scrolling box. */
-.home-grid {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
+.home-actions button {
+  height: 32px;
+}
+:is(.home-columns, .home-project, .home-duplicate) {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr));
-  align-content: start;
-  gap: 28px var(--space-5);
+  grid-template-columns: var(--home-row-columns);
+  align-items: center;
+  padding: 0 var(--home-inset);
+}
+.home-columns {
+  top: var(--home-head-height);
+  padding-block: var(--space-2);
+  color: var(--text-tertiary);
+  font-size: var(--type-xs);
+  line-height: 16px;
+}
+.home-columns > :first-child {
+  grid-column: 2;
+}
+/* The gap after the poster. */
+.home-columns > :first-child,
+.home-title {
+  padding-left: 20px;
+}
+.home-columns > :not(:first-child),
+.home-meta > * {
+  text-align: right;
+}
+.home-list {
   margin: 0;
-  padding: var(--space-1) 32px 48px;
+  padding: 0 0 48px;
   list-style: none;
+}
+.home-list > li + li {
+  border-top: var(--stroke-hair) solid var(--line-subtle);
+}
+/* The selected row's own tone is its edge: no hairline above or below it. */
+.home-list > li:has(> [data-selected]),
+.home-list > li:has(> [data-selected]) + li {
+  border-top-color: transparent;
 }
 .home-project,
 .home-duplicate {
-  display: flex;
-  flex-direction: column;
+  position: relative;
   width: 100%;
+  height: 88px;
   text-align: left;
-  transition: transform var(--duration-press) var(--ease-out);
 }
-.home-project:active {
-  transform: scale(var(--press-scale));
+/* Hover is a step toward the selection's tone, never brighter than it. */
+.home-project {
+  transition: background-color var(--duration-hover) var(--ease-fade);
 }
-/* The picture takes the selection, as a clip does. */
-.home-project:focus-visible {
+@media (hover: hover) and (pointer: fine) {
+  .home-project:hover {
+    background: color-mix(in srgb, var(--surface-panel) 60%, transparent);
+  }
+}
+/*
+  The row in hand: the panel tone behind it and paper brackets at its ends, as a selected clip.
+  It stays while the name is typed, while its menu is open, and while focus is elsewhere.
+*/
+.home-project:focus {
   outline: none;
 }
+.home-project[data-selected] {
+  background: var(--surface-panel);
+}
 
-/* Every well is 16:9; a frame of another shape sits inside it at its own. */
+/* Every poster is a 16:9 well; a frame of another shape sits inside it at its own. Black until its picture arrives. */
 .home-well {
   position: relative;
   display: grid;
   place-items: center;
+  width: var(--home-poster-width);
   aspect-ratio: 16 / 9;
-  background: var(--surface-lane);
-}
-.home-well::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: var(--overlay-hover);
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity var(--duration-hover) var(--ease-fade);
-}
-.home-project:hover .home-well::after {
-  opacity: 1;
+  background: #000;
 }
 .home-frame {
   position: relative;
   width: 100%;
   aspect-ratio: 16 / 9;
-  background: var(--surface-raised);
-}
-.home-frame > .logo {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  height: var(--icon-lg);
-  transform: translate(-50%, -50%);
-}
-.home-frame .logo-mark {
-  fill: var(--glyph-faint);
+  background: #000;
 }
 .home-frame img {
   display: block;
   width: 100%;
   height: 100%;
   opacity: 0;
-  transition: opacity var(--duration-fade) var(--ease-fade);
 }
 .home-project[data-poster="ready"] .home-frame img {
   opacity: 1;
 }
-/* The picture outline, over the frame so a dark one still has an edge. */
+/* The picture's edge, over the frame so a dark one still has one. */
 .home-frame::after {
   content: "";
   position: absolute;
   inset: 0;
-  box-shadow: inset 0 0 0 var(--stroke-hair) var(--line);
+  box-shadow: var(--picture-ring);
 }
-/*
-  The timeline's selection: brackets at both ends, and a 1px paper outline once selected.
-  Hover fades the brackets in, clear of the picture; selection is instant.
-*/
+
+.home-title {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  padding-right: var(--space-4);
+}
+.home-name-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.home-name {
+  overflow: hidden;
+  font-size: var(--type-md);
+  font-weight: var(--weight-semibold);
+  line-height: 18px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Typed over the name, with the name's text where it was, so nothing moves. */
+.home-rename {
+  flex: 1;
+  min-width: 0;
+  margin: -3px -7px;
+  padding: 2px 6px;
+  text-overflow: clip;
+}
+/* Agent work waiting: the agent's square and its count, in its blue. */
+.home-review {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--agent);
+  font-size: var(--type-xs);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+}
+.home-review::before {
+  content: "";
+  width: var(--size-chat-mark);
+  height: var(--size-chat-mark);
+  background: currentColor;
+}
+.home-path,
+.home-unreadable {
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--type-2xs);
+  line-height: 14px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.home-path {
+  color: var(--text-tertiary);
+  font-family: var(--font-code);
+  font-stretch: var(--stretch-code);
+}
+.home-duplicate .home-path {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-3);
+  font-family: inherit;
+  font-size: var(--type-xs);
+}
+.home-unreadable {
+  color: var(--danger);
+}
+/* Length, clips and the last edit are columns of the row. */
+.home-meta {
+  display: contents;
+  color: var(--text-secondary);
+  font-size: var(--type-sm);
+  white-space: nowrap;
+}
+
+/* The timeline's selection: brackets at both ends of the row. */
 .home-selection {
   position: absolute;
   inset: 0;
   z-index: var(--z-clip-selected);
-  color: var(--text-secondary);
+  color: var(--selection);
   opacity: 0;
-  transition: opacity var(--duration-hover) var(--ease-fade);
+  pointer-events: none;
 }
 .home-selection::before,
 .home-selection::after {
   content: "";
   position: absolute;
-  top: -1px;
-  bottom: -1px;
+  top: 0;
+  bottom: 0;
   width: 6px;
   border: var(--stroke-bracket) solid currentColor;
 }
 .home-selection::before {
-  left: -3px;
+  left: 0;
   border-right: 0;
 }
 .home-selection::after {
-  right: -3px;
+  right: 0;
   border-left: 0;
 }
-.home-project:hover .home-selection {
+.home-project[data-selected] .home-selection {
   opacity: 1;
 }
-.home-project:focus-visible .home-selection {
-  color: var(--selection);
-  outline: var(--focus-ring-width) solid var(--focus-ring-color);
-  outline-offset: var(--focus-ring-offset);
-  opacity: 1;
-  transition: none;
-}
 
-.home-name {
-  margin-top: 10px;
-  overflow: hidden;
-  font-size: var(--type-md);
-  font-weight: var(--weight-medium);
-  line-height: 18px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-/* Typed over the name, with the name's text where it was, so nothing below moves. */
-.home-rename {
-  width: calc(100% + 14px);
-  margin: 7px -7px -3px;
-  padding: 2px 6px;
-  text-overflow: clip;
-}
-.home-meta {
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-3);
-  min-height: var(--leading-body);
-  margin-top: 2px;
-  color: var(--text-tertiary);
-  font-size: var(--type-xs);
-  line-height: var(--leading-body);
-  white-space: nowrap;
-}
-/* Mono runs wide; a size down reads level with the sans text beside it. */
-.home-meta .mono {
-  color: var(--text-secondary);
-  font-size: var(--type-2xs);
-}
-.home-unreadable {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.home-meta time {
-  margin-left: auto;
-}
-
+/* Narrow windows keep the name and the length. */
 @media (max-width: 720px) {
-  .home-head,
-  .home-grid {
-    padding-inline: var(--space-4);
+  .home {
+    --home-row-columns: var(--home-poster-width) minmax(0, 1fr) 64px;
+  }
+  .home-columns > :nth-child(n + 3),
+  .home-meta > :not(.home-length) {
+    display: none;
   }
 }
