@@ -32,7 +32,7 @@
       "types": "./dist/helpers/hfIdPersist.d.ts"
     },
     "./history-host": {
-      "import": "./dist/chunk-LVEVVTIB.js",
+      "import": "./dist/history-host.js",
       "types": "./dist/history-host.d.ts"
     },
     "./history": {

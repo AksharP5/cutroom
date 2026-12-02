@@ -94,14 +94,14 @@ async function waveHeight(page: Page) {
       .getBoundingClientRect();
     const box = canvas.getBoundingClientRect();
     const ratio = canvas.width / box.width;
-    // The waveform fills the lane under the clip's 2px rail.
+    // The waveform fills the lane under the clip's 2px rail, down to its floor.
     const pixels = canvas
       .getContext("2d")!
       .getImageData(
         (clip.left + 20 - box.left) * ratio,
         (clip.top + 3 - box.top) * ratio,
         1,
-        (clip.height - 4) * ratio,
+        (clip.height - 3) * ratio,
       ).data;
     let rows = 0;
     for (let i = 3; i < pixels.length; i += 4) if (pixels[i]! > 128) rows++;

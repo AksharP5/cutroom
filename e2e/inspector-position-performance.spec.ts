@@ -90,6 +90,35 @@ test(
           }
         });
       }, editorStall);
+    // Stalls the preview on every twelfth frame while Position observes a clip, outside the
+    // measured spans: a cost only the playback stall gate can see.
+    const playbackStall = Number(
+      process.env.CUTROOM_POSITION_PLAYBACK_STALL_MS ?? 0,
+    );
+    if (playbackStall > 0)
+      await page.addInitScript((stall) => {
+        if (window === top) return;
+        let observedAt = -Infinity;
+        new PerformanceObserver((list) => {
+          if (
+            list
+              .getEntries()
+              .some((entry) => entry.name === "cutroom:position-observation")
+          )
+            observedAt = performance.now();
+        }).observe({ type: "measure" });
+        let frame = 0;
+        const tick = () => {
+          if (++frame % 12 === 0 && performance.now() - observedAt < 400) {
+            const end = performance.now() + stall;
+            while (performance.now() < end) {
+              /* injected playback stall */
+            }
+          }
+          requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+      }, playbackStall);
     const cdp = await page.context().newCDPSession(page);
     await cdp.send("Performance.enable");
     // CPU time the editor's main thread has used, which a busy runner cannot inflate by
@@ -125,6 +154,7 @@ test(
       frames: number[];
       maxObservation: number;
       lateFrames: number;
+      stalls: number;
       positionMs: number;
       editorCpuMs: number;
     }[] = [];
@@ -238,6 +268,7 @@ test(
           ...samples.observations.map((entry) => entry.duration),
         ),
         lateFrames: samples.frames.filter((gap) => gap > interval * 1.5).length,
+        stalls: samples.frames.filter((gap) => gap > interval * 2.5).length,
         positionMs:
           sum(samples.observations.map((entry) => entry.duration)) +
           sum(samples.boxes),
@@ -273,6 +304,11 @@ test(
           // Late frames over every frame played: what a viewer sees across all runs.
           lateRate:
             sum(runs.map((result) => result.lateFrames)) /
+            sum(runs.map((result) => result.frames.length)),
+          stalls: runs.map((result) => result.stalls),
+          // Frames that missed at least two display refreshes: a hitch a viewer notices.
+          stallRate:
+            sum(runs.map((result) => result.stalls)) /
             sum(runs.map((result) => result.frames.length)),
           positionMs: runs.map((result) => result.positionMs),
           editorCpuMs: runs.map((result) => result.editorCpuMs),
@@ -359,10 +395,13 @@ test(
       median(rates),
       "playback: median observations per second",
     ).toBeLessThan(4);
+    // CI's software-rendered preview misses one refresh on 20% to 55% of playback frames with
+    // nothing selected, so a frame just past 1.5 intervals flips on runner noise. Two missed
+    // refreshes stay rare (about 3%) and are what a selected clip's extra work would add.
     expect(
-      playback(true).lateRate - playback(false).lateRate,
-      "playback: added late-frame rate",
-    ).toBeLessThan(0.05);
+      playback(true).stallRate - playback(false).stallRate,
+      "playback: added rate of frames that missed two or more refreshes",
+    ).toBeLessThan(0.04);
     // Many reads that each stay under the per-read budget still add up on every seek.
     expect(
       positionMsPerStep,

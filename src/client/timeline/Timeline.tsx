@@ -70,6 +70,7 @@ import {
   agentSpans,
   clipNamed,
   clipRuns,
+  pictureSound,
   clipsByTrack,
   clipsInRange,
   joinsClipBodies,
@@ -269,11 +270,14 @@ const ClipBody = memo(function ClipBody({
   offline,
   bare,
   preparing,
+  pictured,
 }: {
   clip: Clip;
   row: Row;
   selected: boolean;
   offline: boolean;
+  /** Sound linked to a picture, drawn in its picture's colours. */
+  pictured: boolean;
   /** Too narrow for a name: no name strip, so the picture has the whole height. */
   bare: boolean;
   /** Its footage is being prepared: the slot of the timeline's variables holding how far. */
@@ -281,7 +285,7 @@ const ClipBody = memo(function ClipBody({
 }) {
   return (
     <div
-      className={`tl-clip ${clip.kind} on-${row.track.kind}${clip.title ? " titled" : ""}${bare ? " bare" : ""}${offline ? " offline" : ""}${row.track.locked ? " locked" : ""}${clip.enabled ? "" : " disabled"}${selected ? " selected" : ""}${preparing === undefined ? "" : " preparing"}`}
+      className={`tl-clip ${clip.kind} on-${row.track.kind}${pictured ? " pictured" : ""}${clip.title ? " titled" : ""}${bare ? " bare" : ""}${offline ? " offline" : ""}${row.track.locked ? " locked" : ""}${clip.enabled ? "" : " disabled"}${selected ? " selected" : ""}${preparing === undefined ? "" : " preparing"}`}
       data-clip={clip.id}
       title={clip.label ?? clip.id}
       style={{
@@ -1198,6 +1202,10 @@ export function Timeline({
     }
     return matches;
   }, [timeline.clips]);
+  const pictured = useMemo(
+    () => pictureSound(timeline.clips),
+    [timeline.clips],
+  );
   const fitPpf = mounted?.fitPpf ?? 0;
   const eligibleCanvasClips = useMemo(() => {
     if (!fitPpf) return NO_CANVAS_CLIPS;
@@ -1891,6 +1899,7 @@ export function Timeline({
                           offline={offline.has(clip.id)}
                           bare={!clipNamed(clip.duration, zoom)}
                           preparing={preparingSlot(clip)}
+                          pictured={pictured.has(clip.id)}
                         />
                       ))}
                   </div>

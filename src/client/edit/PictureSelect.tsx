@@ -145,7 +145,6 @@ interface Press {
   pointerId: number;
   timeline: Timeline;
   composition: string;
-  revision: string;
   stoppedFrame: number | null;
   /** Where it landed, in screen and composition pixels. */
   client: Offset;
@@ -490,11 +489,10 @@ export function PictureSelect({
       if (!moved && !current.released) return;
       const { view } = useTimeline.getState();
       const transport = useTransport.getState();
-      // A refresh can recreate the timeline at the same revision. Pending edits can
-      // also change the shown timeline at that revision, so compare what it contains.
+      // Compare what the timeline contains, not its revision: a confirmed Undo or a refresh
+      // brings a new revision with the clips the press already saw.
       if (
-        view?.revision !== current.revision ||
-        view.composition !== current.composition ||
+        view?.composition !== current.composition ||
         (current.stoppedFrame !== null &&
           (transport.frame !== current.stoppedFrame ||
             transport.state.kind !== "stopped")) ||
@@ -704,7 +702,7 @@ export function PictureSelect({
       onPointerDown={(event) => {
         const view = useTimeline.getState().view;
         if (!active || !view || event.button !== 0 || press.current) return;
-        const { timeline, revision } = view;
+        const { timeline } = view;
         const shown = pictureBox.current();
         // The handles show only on a grabbed, unlocked selection.
         if (
@@ -756,7 +754,6 @@ export function PictureSelect({
           pointerId: event.pointerId,
           timeline,
           composition: view.composition,
-          revision,
           stoppedFrame:
             transport.state.kind === "stopped" ? transport.frame : null,
           client,

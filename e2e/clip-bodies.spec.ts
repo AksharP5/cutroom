@@ -95,11 +95,11 @@ for (const dpr of [1, 2])
           },
           [id, up] as const,
         );
-      /** Pixels from a clip's bottom to the middle of its lane, where a waveform is centred. */
-      const middle = async (id: string) =>
+      /** Pixels from a clip's bottom to just under its rail. */
+      const top = async (id: string) =>
         Math.round(
           (await timeline.locator(`[data-clip="${id}"]`).boundingBox())!
-            .height / 2,
+            .height - 4,
         );
       const isRed = ({ red, green, blue }: Awaited<ReturnType<typeof drawn>>) =>
         red > 200 && green < 60 && blue < 60;
@@ -112,22 +112,21 @@ for (const dpr of [1, 2])
       // Sound is on its linked audio clip, leaving the full video body for picture.
       await expect.poll(async () => isRed(await drawn("sound", 3))).toBe(true);
       expect(isRed(await drawn("silent", 3))).toBe(true);
-      // The audio clip's waveform runs through the middle of its body, and nowhere near its edge.
+      // A mono tone is one wave rising from the lane's floor, short of its top.
       for (const id of ["bed", "location"]) {
-        await expect
-          .poll(async () => (await drawn(id, await middle(id))).alpha)
-          .toBe(255);
-        const wave = await drawn(id, await middle(id));
-        expect(wave.green).toBeGreaterThan(wave.red);
-        expect((await drawn(id, 3)).alpha).toBe(0);
+        await expect.poll(async () => (await drawn(id, 3)).alpha).toBe(255);
+        expect((await drawn(id, await top(id))).alpha).toBe(0);
       }
+      // Music stays green; the video's own sound takes its picture's blue.
+      const bed = await drawn("bed", 3);
+      expect(bed.green).toBeGreaterThan(bed.blue);
+      const location = await drawn("location", 3);
+      expect(location.blue).toBeGreaterThan(location.green);
       await page.getByRole("combobox", { name: "Track density" }).click();
       await page.getByRole("option", { name: "Compact", exact: true }).click();
       await expect.poll(async () => isRed(await drawn("sound", 3))).toBe(true);
       await expect
-        .poll(
-          async () => (await drawn("location", await middle("location"))).alpha,
-        )
+        .poll(async () => (await drawn("location", 3)).alpha)
         .toBe(255);
       const resizer = page.getByRole("separator", { name: "Height V4" });
       const border = (await resizer.boundingBox())!;
@@ -148,6 +147,78 @@ for (const dpr of [1, 2])
       expect(backing.width).toBe(Math.ceil(backing.css * backing.dpr));
     });
   });
+
+test("a sound whose probe fails still draws its wave, centred", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Unprobed sound" },
+      })
+    ).json(),
+  );
+  await promisify(execFile)("ffmpeg", [
+    "-loglevel",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "sine=frequency=440:duration=4",
+    "-y",
+    join(project.path, "bed.wav"),
+  ]);
+  const { revision } = TimelineViewSchema.parse(
+    await (
+      await request.get(`/api/cutroom/projects/${project.id}/timeline`)
+    ).json(),
+  );
+  const inserted = await request.post(
+    `/api/cutroom/projects/${project.id}/commands`,
+    {
+      data: {
+        expectedRevision: revision,
+        commands: [
+          {
+            type: "insert",
+            track: 6,
+            at: 0,
+            clip: { id: "bed", kind: "audio", src: "bed.wav", duration: 120 },
+          },
+        ],
+      },
+    },
+  );
+  expect(inserted.ok(), await inserted.text()).toBe(true);
+  await page.route(/\/media\/probe\?/, (route) =>
+    route.fulfill({ status: 500 }),
+  );
+  await page.goto(`/#project/${project.id}`);
+  const bed = page.locator('[data-clip="bed"]');
+  await expect(bed).toBeVisible();
+  // With no channel count the wave is drawn as stereo: through the lane's middle.
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const canvas = document.querySelector<HTMLCanvasElement>(".tl-bodies");
+        const clip = document.querySelector('[data-clip="bed"]');
+        if (!canvas || !clip) return 0;
+        const box = canvas.getBoundingClientRect();
+        const at = clip.getBoundingClientRect();
+        const scale = canvas.width / box.width;
+        return canvas
+          .getContext("2d")!
+          .getImageData(
+            (at.left + 20 - box.left) * scale,
+            (at.top + at.height / 2 - box.top) * scale,
+            1,
+            1,
+          ).data[3];
+      }),
+    )
+    .toBe(255);
+});
 
 test("exact filmstrip frames follow the view: on a cold cache, after a scroll, after an edit, and after a resize", async ({
   page,
