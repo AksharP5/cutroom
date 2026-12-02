@@ -1,6 +1,131 @@
 // Added by Cutroom, so an application that embeds the engine supplies its parts of a render.
-import type { RateSpec } from "@hyperframes/core";
-import type { AudioRampRun } from "./audioMixer.types.js";
+import type { Fps, RateSpec } from "@hyperframes/core";
+import type { Page } from "puppeteer-core";
+import type { VideoMetadata } from "../utils/ffprobe.js";
+import type { AudioElement, AudioRampRun } from "./audioMixer.types.js";
+import type { VideoElement } from "./videoFrameExtractor.js";
+
+/** The extracted picture each composition frame from `first` draws, or null where it draws none. */
+export interface PictureLookup {
+  first: number;
+  fps: Fps;
+  slots: (number | null)[];
+}
+
+/** The source pictures a video draws, planned by the host, and how to decode them. */
+export interface PicturePlan {
+  lookup: PictureLookup;
+  /** How many distinct pictures `extract` writes, numbered from 1. */
+  count: number;
+  /** Identifies the planned pictures in the extraction cache. */
+  cacheKey: string;
+  /** Decodes every planned picture once, through the extractor's filters and encoder. */
+  extract: (input: {
+    decodeArgs: string[];
+    filters: string[];
+    encodeArgs: string[];
+    signal?: AbortSignal;
+    timeout: number;
+    done: (count: number) => void;
+  }) => Promise<void>;
+}
+
+/** The stage a render is in, for machines; capture and encode count frames, assemble seconds. */
+export type RenderStageCode =
+  | "compile"
+  | "extract_video"
+  | "process_audio"
+  | "start_browsers"
+  | "capture"
+  | "encode"
+  | "assemble";
+
+export interface RenderStageProgress {
+  code: RenderStageCode;
+  done?: number;
+  total?: number;
+}
+
+export interface RenderProgress {
+  progress: number;
+  currentStage: string;
+  stageProgress?: RenderStageProgress;
+}
+
+interface FrameRange {
+  startFrame: number;
+  endFrame: number;
+}
+
+export interface ChunkEncode {
+  job: RenderProgress & { totalFrames?: number };
+  framesDir: string;
+  outputPath: string;
+  videoOnlyPath: string;
+  gopSize?: number;
+  chunkedEncodeSize: number;
+  captureImageFormat?: string;
+}
+
+interface SpanAudioPlan {
+  composition: { audios: AudioElement[]; masterFxChain?: string };
+  totalFrames: number;
+  workDir: string;
+}
+
+interface SpanAudioStage {
+  totalFrames: number;
+  fps: Fps;
+  audios: AudioElement[];
+  keepDeliverySource: true;
+}
+
+export interface SpanDelivery {
+  format: "mp4" | "mov" | "webm";
+  parts: string[];
+  videoPath: string;
+  audioPath: string | null;
+  outputPath: string;
+  range: FrameRange;
+  signal?: AbortSignal;
+  stitchMp4: (parts: string[], outputPath: string) => Promise<void>;
+}
+
+/** Local marked exports: the host decides which frames to draw and how to deliver the sound. */
+export interface RenderSpanHost {
+  fps: Fps;
+  scratchDir: string;
+  deferVideoExtraction: boolean;
+  /** The extractor supplies dimensions for scoped clips without browser measurement. */
+  useSourceDimensions: boolean;
+  includeProjectFile: (projectDir: string, relativePath: string) => Promise<boolean>;
+  mixAudio: <Result extends { deliverySourcePath?: string }>(
+    plan: SpanAudioPlan,
+    run: (stage: SpanAudioStage) => Promise<Result>,
+  ) => Promise<Result>;
+  reportProgress: (progress: RenderProgress) => void;
+  renderParts: (
+    slices: (FrameRange & { index: number })[],
+    range: FrameRange,
+    capture: (
+      slice: FrameRange & { index: number },
+      range: FrameRange,
+      index: number,
+    ) => Promise<string>,
+  ) => Promise<string[]>;
+  capturesList: () => boolean;
+  encodeCaptured: <Input extends ChunkEncode>(
+    input: Input,
+    encode: (input: Input) => Promise<unknown>,
+    gopFor: (frames: number) => number,
+  ) => Promise<unknown>;
+  assemble: (input: SpanDelivery) => Promise<void>;
+}
+
+interface RenderMedia {
+  videos: VideoElement[];
+  audios: AudioElement[];
+}
 
 /**
  * What the application running a render supplies to the engine. Every member is optional, and the
@@ -22,6 +147,65 @@ export interface RenderHost {
     signal?: AbortSignal;
     timeout: number;
   }) => Promise<boolean>;
+  /** Adjusts the arguments every capture browser launches with. */
+  browserArgs?: (args: string[]) => string[];
+  /** Sets up each capture page as it opens, before it loads anything from `serverUrl`. */
+  preparePage?: (page: Page, serverUrl: string) => Promise<void>;
+  /** Runs once a frame has seeked and its grades have loaded, just before the page is captured. */
+  beforeFrame?: (page: Page, time: number) => Promise<void>;
+  /**
+   * The composition frame that capture index `index` draws, when a render captures frames that
+   * are not contiguous. Without it, index `i` draws frame `i`.
+   */
+  capturedFrame?: (index: number) => number;
+  /**
+   * Plans the source pictures a video's frames draw, so extraction decodes each one once and
+   * frames look their picture up. Resolving null extracts the video's frames as published.
+   */
+  planPictures?: (
+    video: VideoElement,
+    videoPath: string,
+    fps: Fps,
+    timelineEnd: number | undefined,
+    signal?: AbortSignal,
+  ) => Promise<PicturePlan | null>;
+  /** Each clip extracts its planned pictures into its own folder, even when another plans the same. */
+  picturesPerClip?: boolean;
+  /**
+   * Colour filters for an SDR video's extracted frames, in place of the guess for an untagged
+   * matrix. The `colorspace` conversions it returns become part of the extraction cache key.
+   */
+  sdrColourFilters?: (metadata: VideoMetadata) => string[];
+  /** Keeps full chroma in intermediate JPEG frames, which otherwise subsample it to 4:2:0. */
+  fullChromaJpeg?: boolean;
+  /** The host prunes the extraction cache itself, so a render never sweeps it. */
+  prunesExtractionCache?: boolean;
+  /** The file a video's extracted frames are cached under, in place of `videoPath` itself. */
+  extractionCacheSource?: (videoPath: string) => string;
+  /** Rewrites an authored document before compiling it. */
+  transformSource?: (path: string, read: () => string) => string;
+  /** Rewrites the merged document before the producer localizes its media. */
+  transformCompiledHtml?: (
+    html: string,
+    projectDir: string,
+    entryFile: string,
+    variables?: Record<string, unknown>,
+  ) => string | Promise<string>;
+  /** Adds scripts or styles to the verified runtime used for capture. */
+  captureRuntime?: (source: string) => string;
+  /** Reconciles authored tracks with media discovered by a browser probe. */
+  finalizeMedia?: (
+    before: { videos: VideoElement[]; audios?: AudioElement[] },
+    after: RenderMedia,
+    html: string,
+    subCompositions: ReadonlyMap<string, string>,
+  ) => void | Promise<void>;
+  /** Duration to fit the audio stage to on the host's sample grid. */
+  audioDuration?: (frames: number, fps: Fps) => number;
+  /** Resolves a capture request within one root. Null tries the next root. */
+  resolveCaptureAsset?: (root: string, path: string) => Promise<string | Response | null>;
+  captureHeaders?: (url: string) => Record<string, string>;
+  span?: RenderSpanHost;
 }
 
 let host: RenderHost = {};

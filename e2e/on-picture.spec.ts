@@ -460,6 +460,50 @@ test("a click still selects when the pick arrives after pointer-up", async ({
   expect(commands).toHaveLength(0);
 });
 
+test("a drag pressed before the editor hears Undo was saved still moves the clip", async ({
+  page,
+  request,
+}) => {
+  const hold = await holdPictureHit(page);
+  const { at, project, commands, drawn, selected } = await open(page, request);
+  const saved = () => pictureTimeline(request, project.id);
+  const original = await saved();
+  const release = await hold(at(240, 125), at(320, 165));
+  await release();
+  await expect.poll(saved).toMatchObject({ x: 80, y: 40 });
+
+  // The server saves Undo and the picture redraws from the file, but the editor reads the reply
+  // only after a drag is waiting on its pick. The reply brings a new revision with the clips
+  // the press already saw.
+  await page.keyboard.press("Escape");
+  await expect(selected).toHaveCount(0);
+  const replied = Promise.withResolvers<void>();
+  await page.route("**/history/undo", async (route) => {
+    const response = await route.fetch();
+    await replied.promise;
+    await route.fulfill({ response });
+  });
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect
+    .poll(saved)
+    .toEqual({ ...original, revision: expect.any(String) });
+  await expect
+    .poll(() => drawn("badge"))
+    .toMatchObject({ left: 200, top: 110 });
+  const drag = await hold(at(240, 125), at(320, 165));
+  const undone = page.waitForResponse("**/history/undo");
+  replied.resolve();
+  await undone;
+  await waitFrames(page, 5);
+
+  await drag();
+  await expect.poll(saved).toMatchObject({ x: 80, y: 40 });
+  await expect
+    .poll(() => drawn("badge"))
+    .toMatchObject({ left: 280, top: 150 });
+  expect(commands).toHaveLength(2);
+});
+
 test("a delayed picture drag uses the modifier held at pointer-up", async ({
   page,
   request,
@@ -879,16 +923,25 @@ test("arrow keys nudge the selected clip while the picture has focus", async ({
   await page.getByRole("button", { name: "Undo", exact: true }).click();
   await expect(x).toHaveValue("0 px");
   await expect(y).toHaveValue("0 px");
+  // The fields show Undo at once. Wait for the restored picture, retrying if Undo
+  // replaces the iframe while Playwright is reading it.
+  await expect(async () => {
+    expect(await drawn("title")).toMatchObject({ left: 60, top: 100 });
+  }).toPass({ timeout: 15_000 });
 
   // A drag is a grab too, and a press in the timeline gives the arrows back to the playhead.
   await page.mouse.move(...at(100, 125));
   await page.mouse.down();
+  // Lower's left edge is within snapping reach, and it joins the snap lines whenever the
+  // preview lists the clips, so Ctrl holds the title where the pointer puts it.
+  await page.keyboard.down("Control");
   await page.mouse.move(...at(104, 125), { steps: 2 });
   // The drag starts once the preview says what is under the press; Esc before that only
   // cancels the press.
   await expect.poll(async () => (await drawn("title")).left).toBe(64);
   await page.keyboard.press("Escape");
   await page.mouse.up();
+  await page.keyboard.up("Control");
   await expect.poll(async () => (await drawn("title")).left).toBe(60);
   await expect(handle).toBeVisible();
   await page.locator('[data-clip="title"]').click();

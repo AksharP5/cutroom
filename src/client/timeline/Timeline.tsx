@@ -104,6 +104,10 @@ import { selectedEditEdges } from "./selection";
 import type { Selection } from "./selection";
 import { readSlideTiming, useClipMotion } from "./motion";
 import { createViewport } from "./view";
+import {
+  programmeViewport,
+  publishProgrammeViewport,
+} from "./programmeViewport";
 import type { TimelineViewport, ViewPlacement } from "./view";
 import { formatTimecode, quietTimecode } from "../../shared/timeline/timecode";
 import { TimecodeText } from "../components/TimecodeText";
@@ -239,7 +243,6 @@ interface Mounted {
 function readSizes(): {
   rows: RowSizes;
   slide: ReturnType<typeof readSlideTiming>;
-  head: number;
   /** The ruler and its seam, over the lanes in the same scroller. */
   ruler: number;
   compact: number;
@@ -255,7 +258,6 @@ function readSizes(): {
       seam: px("--stroke-hair"),
       divider: px("--stroke-rail"),
     },
-    head: px("--size-track-head"),
     ruler: px("--size-ruler") + px("--stroke-hair"),
     compact: px("--size-track-compact"),
     tall: {
@@ -1053,8 +1055,10 @@ export function Timeline({
   const [room, setRoom] = useState(0);
   const roomShown = useRef(0);
   const scroller = useRef<HTMLDivElement>(null);
+  const header = useRef<HTMLDivElement>(null);
   const grid = useRef<HTMLDivElement>(null);
   const slider = useRef<HTMLDivElement>(null);
+  const zoomThumb = useRef<HTMLElement>(null);
   const playhead = useRef<HTMLElement>(null);
   const playheadHead = useRef<HTMLElement>(null);
   const takeRegion = useRef<HTMLElement>(null);
@@ -1342,13 +1346,18 @@ export function Timeline({
   ]);
 
   useLayoutEffect(() => {
-    if (!scroller.current || !grid.current) return;
+    if (!scroller.current || !grid.current || !header.current) return;
     const created = createViewport(
       scroller.current,
       grid.current,
-      sizes.head,
-      (flush) => {
+      header.current,
+      (flush, zooming = false) => {
         const state = created.state();
+        publishProgrammeViewport({
+          ...state.frames,
+          fitted: state.ppf === state.fit,
+          zooming,
+        });
         bodies.current?.view(state);
         // Scrolls call this too; only a new height renders.
         const height = Math.max(
@@ -1369,7 +1378,7 @@ export function Timeline({
           String(state.frames.to - LABEL_SPACING / state.ppf),
         );
         const position = zoomToSlider(state.ppf, state.fit);
-        slider.current?.style.setProperty("--zoom", String(position));
+        zoomThumb.current?.style.setProperty("--zoom", String(position));
         slider.current?.setAttribute(
           "aria-valuenow",
           String(Math.round(position * 100)),
@@ -1402,6 +1411,7 @@ export function Timeline({
     viewport.current = created;
     return () => {
       created.destroy();
+      programmeViewport.setState(null, true);
       viewport.current = null;
     };
   }, [sizes]);
@@ -1638,7 +1648,7 @@ export function Timeline({
     <div className="tl">
       <div className="tl-scroll" ref={scroller}>
         <div className="tl-grid" ref={grid} style={{ "--frames": frames }}>
-          <div className="tl-corner">
+          <div className="tl-corner" ref={header}>
             <button
               className="tl-zoom-step"
               aria-label="Zoom out"
@@ -1670,7 +1680,7 @@ export function Timeline({
               onDoubleClick={() => viewport.current?.fit(clock.frame())}
               onKeyDown={zoomKey}
             >
-              <i className="tl-zoom-thumb" />
+              <i ref={zoomThumb} className="tl-zoom-thumb" />
             </div>
             <button
               className="tl-zoom-step"

@@ -1,10 +1,11 @@
-// Modified by Cutroom to carry a video's start into distributed plans.
+// Modified by Cutroom to carry video starts and picture slots into distributed plans.
 /**
  * Helpers shared between the distributed activity scripts (`plan.ts`,
  * `renderChunk.ts`, `assemble.ts`). Kept module-local so the public surface
  * stays just the three activity functions plus their result types.
  */
 
+import type { PictureLookup } from "@hyperframes/engine/render-host";
 import { execFile as execFileCallback } from "node:child_process";
 import { dirname, join } from "node:path";
 import { existsSync, readFileSync } from "node:fs";
@@ -183,6 +184,24 @@ function readNonNegativeInteger(value: unknown, field: string): number {
   return value;
 }
 
+function readPictureLookup(value: unknown, field: string): PictureLookup {
+  const lookup = readRecord(value, field);
+  const first = readFiniteNumber(lookup.first, `${field}.first`);
+  if (!Number.isSafeInteger(first)) metadataError(`${field}.first`, "must be an integer");
+  const fps = readRecord(lookup.fps, `${field}.fps`);
+  if (!Array.isArray(lookup.slots)) metadataError(`${field}.slots`, "must be an array");
+  return {
+    first,
+    fps: {
+      num: readPositiveInteger(fps.num, `${field}.fps.num`),
+      den: readPositiveInteger(fps.den, `${field}.fps.den`),
+    },
+    slots: lookup.slots.map((slot: unknown, index: number) =>
+      slot === null ? null : readNonNegativeInteger(slot, `${field}.slots[${index}]`),
+    ),
+  };
+}
+
 function readDeferredFrameRange(value: unknown, field: string): PlanDeferredFrameRange {
   const range = readRecord(value, field);
   const sourcePath = readNonEmptyString(range.sourcePath, `${field}.sourcePath`);
@@ -300,6 +319,9 @@ export function parsePlanVideosJson(value: unknown): PlanVideosJson {
       playbackRate: readRateSpec(video.playbackRate, `${field}.playbackRate`),
       loop: readBoolean(video.loop, `${field}.loop`),
       hasAudio: readBoolean(video.hasAudio, `${field}.hasAudio`),
+      ...(video.pictures === undefined
+        ? {}
+        : { pictures: readPictureLookup(video.pictures, `${field}.pictures`) }),
     };
   });
 

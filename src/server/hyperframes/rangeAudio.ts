@@ -157,9 +157,9 @@ export async function alignRangeAudio(input: {
   outputPath: string;
   fps: Fps;
   frames: Frames;
-  signal: AbortSignal;
+  signal?: AbortSignal;
 }) {
-  input.signal.throwIfAborted();
+  input.signal?.throwIfAborted();
   const source = planned?.pcmPath ?? input.audioPath;
   if (!source && !planned?.silent) {
     await copyFile(input.videoPath, input.outputPath);

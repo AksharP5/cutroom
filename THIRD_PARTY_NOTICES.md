@@ -6,11 +6,13 @@ Cutroom's original code is MIT-licensed. Dependencies retain their own licenses;
 
 Cutroom vendors six packages from [HyperFrames v0.9.26](https://github.com/heygen-com/hyperframes/tree/v0.9.26), copyright 2026 HeyGen, Inc., under Apache-2.0. The source and its license are in [vendor/hyperframes](vendor/hyperframes). The packaged app includes the build output under [licenses/HYPERFRAMES.txt](licenses/HYPERFRAMES.txt). The separate `hyperframes` CLI stays pinned to the published 0.9.26 package.
 
-Cutroom trims the source workspace to its build dependencies and applies the changes listed in [patches](patches) to the compiled packages. See the [source and update notes](docs/hyperframes.md) for the affected source manifests and the build procedure.
+Cutroom trims the source workspace to its build dependencies and carries the adaptations below in the vendored source. See the [source and update notes](docs/hyperframes.md) for the affected source manifests and the build procedure.
 
 Cutroom modified the vendored HyperFrames audio mixer and FFmpeg input options to stage embedded audio in the mix's scratch directory. This covers both direct and browser-rendered exports. The related [upstream change](https://github.com/heygen-com/hyperframes/commit/c7b6c71f9c2bd1fffd8e514a079e19e0dc77fb23) stages sources during browser probing.
 Cutroom modified the vendored audio automation scheduler to hold the first point until its authored time before a linear ramp.
 Cutroom modified the vendored audio mixer to place tracks on the 48 kHz sample grid, read local audio to the sample with a short decode preroll, and let Cutroom supply ramped sound from its prepared ramp runs. Cutroom added `engine/src/services/renderHost.ts`, through which it hands the engine these parts of a render.
+Cutroom modified the vendored frame capture, parallel capture coordinator and browser manager so its render host can confine each capture page to the render's file server, draw adjustment layers before a frame is captured, map capture indices to the frames a marked export draws, and add capture browser flags.
+Cutroom modified the vendored video frame extractor so its render host can plan the source pictures each clip draws and decode each one once, match the SDR colours Chrome draws, keep full chroma in intermediate JPEG frames, cache a marked export's frames under the project's own file, and prune the extraction cache itself.
 Cutroom modified the vendored runtime's initialization to expose the adapter discovery a scene swap runs, so its live preview can add an animated title in place.
 Cutroom modified the vendored runtime's media preload and proxy handling so editing proxies follow the preload window, are requested without a size box, and skip media its footage pipeline parked. Passed clips always release their buffered media.
 Cutroom modified the vendored runtime's duration inference and media discovery to read page animations and the composition length once per pass, and to give a looping clip its whole window.
@@ -20,6 +22,8 @@ Cutroom modified the vendored runtime's scene loader so fetched scenes use the c
 Cutroom modified the vendored compiler so the bundler and producer resolve mounted compositions from the project root, refuse circular mounts, and give hosts introduced by inlining their own runtime ids. Cutroom also modified the colour grading bake to export the preview's 3D texture.
 
 Cutroom modified the vendored engine's media probe and video frame extractor, and the producer's distributed plan reader, to time video reads from a file's earliest audio or video timestamp, never below zero, and to count each seek from FFmpeg's own start for the file, so every FFmpeg version reads the same pictures from Matroska and MPEG-TS.
+
+Cutroom modified the vendored standalone entry so a scene exported or bundled on its own keeps its own width and height.
 
 Cutroom does not ship the `@hyperframes/studio` editor. Capture and rendering adapters build on the public Studio server and CLI implementations.
 
@@ -33,17 +37,15 @@ Cutroom includes modified copies of the [HyperFrames v0.9.26 history engine sour
 
 The Library's categories in `src/server/library/registry.ts` follow `resolveBlockCategory` from HyperFrames v0.9.26 `packages/core/src/registry/types.ts` (Apache-2.0), which the package does not export; Cutroom adds titles and lower thirds. Cutroom ships posters for some Library rows in `src/server/library/posters/`: still frames rendered by `scripts/draw-library-posters.ts` from the items of the [HyperFrames v0.9.26 registry](https://github.com/heygen-com/hyperframes/tree/v0.9.26/registry), copyright 2026 HeyGen, Inc., under [Apache-2.0](licenses/HYPERFRAMES.txt). Items that bundle pictures or video get no poster, since the registry's license may not cover those files. The rest of the Library, items' code and files, is still downloaded only when added: items are downloaded from the HyperFrames registry when an owner or agent adds one, and keep the license their registry entry states, or the registry repository's Apache-2.0 when they state none, recorded in the project's `cutroom.json`. Cutroom copies GSAP's own plugins from its pinned `gsap` package into a project when an added item uses them.
 
-Cutroom also applies version-checked loading transforms to HyperFrames producer 0.9.26 in `src/server/hyperframes/renderIsolation.ts`. Browser discovery excludes media under `data-hidden`, preserving static parsing's visibility and audio exclusions. Entry and sub-composition compilation accept effective source supplied by Cutroom's render worker, so persisted track mixing also covers outside HTML edits without rewriting project files. The same compilation hooks select a freeze frame's export PNG when preview and export use different SDR colour conversions. Dependency files remain unchanged.
+Cutroom modified the vendored producer to take the effective entry and scene sources from its render host, including saved track mixing and freeze frames prepared for export. Its browser probe skips hidden media and reconciles discovered tracks with authored picture and sample placement. The capture server uses Cutroom's project path checks and response headers, and the producer adds Cutroom's render-only styles and scripts to the verified runtime.
 
-The render isolation also uses Cutroom's source picture ordinals in the HyperFrames extraction and frame lookup stages. It reuses the published FFmpeg extraction limits, image encode settings and colour filters. A marked render carries its picture slots through the producer's local render plan.
+The producer carries picture slots through the local range plan. The render host supplies the exact frame rate, selects the project files and capture runs, publishes progress, and mixes and aligns the marked range's audio. MP4, MOV and WebM ranges use the producer's existing chunk encoders. Direct exports use its audio stage too. The producer also touches a reused GIF transcode so Cutroom's cache sweep keeps it. Cutroom's own GIF encoder in `src/server/hyperframes/gif.ts` follows the producer's palette and frame-clearing stages, building the palette from every pixel.
 
-The same transforms let `renderSpan` render MOV and WebM ranges with the producer's own chunk encoders. `src/server/hyperframes/gif.ts` follows the producer's GIF encode stage (`palettegen`/`paletteuse` settings and its frame-clearing pass through `@hyperframes/core`), building the palette from every pixel instead of changed pixels.
-
-The same file applies one version-checked loading transform to Apache-2.0 `@puppeteer/browsers` 3.2.2 in the render worker: browsers stay in the worker's process group instead of starting their own sessions, so stopping an export also stops its browsers. Dependency files remain unchanged.
+`src/server/hyperframes/renderIsolation.ts` applies version-checked loading transforms to Apache-2.0 `@puppeteer/browsers` 3.2.2 in the render worker: browsers stay in the worker's process group instead of starting their own sessions, so stopping an export also stops its browsers. Dependency files remain unchanged.
 
 Cutroom modified the vendored audio automation and speed ramp sources to extend rate lanes with a signed clock offset, so trims and splits keep the authored curve, and to give points named eases. They reuse HyperFrames' rate sampler and integration grid.
 
-The vendored compiler source and the pinned producer patch in `patches/` share mounted scene path resolution and nested mount identity between the public preview compiler and the Cutroom producer.
+The vendored producer uses core's mounted scene path resolution and nested mount identity, just as the preview compiler does.
 
 ## GSAP
 
