@@ -20,7 +20,7 @@ import {
   tileTime,
 } from "./math";
 import type { FrameRange, Row, TrackClips } from "./math";
-import { PEAK_CHUNK, createTimelineMedia } from "./media";
+import { attachTimelineTiles, PEAK_CHUNK, createTimelineMedia } from "./media";
 import { volumeLane, waveformScale } from "./mix";
 import { clipFades } from "../../shared/timeline/mix";
 import type { ViewState } from "./view";
@@ -147,6 +147,9 @@ export function createBodies(
     },
   };
   let media = createTimelineMedia(projectId, composition, schedule);
+  const detachTiles = attachTimelineTiles(projectId, composition, (src, time) =>
+    media.peekTile(src, time),
+  );
 
   let scene: BodyScene | null = null;
   /** Sound linked to a picture in the scene, drawn in its picture's colours. */
@@ -852,6 +855,7 @@ export function createBodies(
       }, SETTLE_MS);
     },
     destroy() {
+      detachTiles();
       cancelAnimationFrame(queued);
       cancelAnimationFrame(sliding);
       clearTimeout(resting);

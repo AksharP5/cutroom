@@ -127,3 +127,125 @@
     --programme-window-time: 0ms;
   }
 }
+
+.frame-preview-position,
+.frame-preview-pointer {
+  position: absolute;
+  left: 0;
+  pointer-events: none;
+  z-index: var(--z-playhead, 4);
+}
+
+.frame-preview-position {
+  --preview-width: min(var(--size-preview-w, 176px), var(--preview-room));
+  --preview-height: min(
+    var(--size-preview-h, 99px),
+    calc(var(--preview-width) * 99 / 176)
+  );
+  --preview-in: var(--duration-hud-in, 80ms);
+  --preview-out: var(--duration-hud-out, 140ms);
+  --preview-scale: var(--hud-scale, 0.96);
+  --preview-caption-height: 22px;
+  bottom: calc(var(--size-programme-zone, 24px) - 2px);
+  width: var(--preview-width);
+  height: calc(var(--preview-height) + var(--preview-caption-height) + 6px);
+}
+
+.frame-preview-card {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  scale: var(--preview-scale);
+  transform-origin: center bottom;
+  contain: size layout;
+  transition:
+    opacity var(--preview-out) var(--ease-out),
+    scale var(--preview-out) var(--ease-out);
+}
+
+.frame-preview-position[data-visible],
+.frame-preview-pointer[data-visible] {
+  will-change: transform;
+}
+
+.frame-preview-position[data-visible] .frame-preview-card {
+  opacity: 1;
+  scale: 1;
+  transition-duration: var(--preview-in);
+}
+
+.frame-preview-position[data-instant] .frame-preview-card {
+  transition-duration: 0ms;
+}
+
+.frame-preview-picture {
+  position: absolute;
+  inset: 0 auto auto 0;
+  display: block;
+  width: 100%;
+  height: var(--preview-height);
+  border-radius: var(--radius-chip, 8px);
+  background: black;
+  box-shadow:
+    0 0 0 1px rgb(255 255 255 / 0.16),
+    0 10px 28px rgb(0 0 0 / 0.6);
+}
+
+.frame-preview-picture[hidden],
+.frame-preview-label:empty {
+  display: none;
+}
+
+.frame-preview-caption {
+  position: absolute;
+  inset: auto auto 0 50%;
+  translate: -50% 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2, 8px);
+  width: max-content;
+  max-width: 100%;
+  min-width: 0;
+  height: var(--preview-caption-height);
+  padding-inline: 8px;
+  border-radius: var(--radius-control, 6px);
+  background: var(--surface-hud, rgb(10 10 10 / 0.92));
+  color: var(--text-secondary, #b5b5b5);
+  font-size: var(--type-micro, 11px);
+  white-space: nowrap;
+}
+
+.frame-preview-time {
+  flex: none;
+  color: var(--text-primary, #ededed);
+  font-variant-numeric: tabular-nums;
+}
+
+.frame-preview-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.frame-preview-label[data-agent] {
+  color: var(--agent, #42baff);
+}
+
+.frame-preview-pointer {
+  top: round(calc((100% - 13px) / 2), 1px);
+  width: var(--stroke-hair, 1px);
+  height: 13px;
+  background: var(--text-primary, #ededed);
+  visibility: hidden;
+}
+
+.frame-preview-pointer[data-visible] {
+  visibility: visible;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .frame-preview-position {
+    --preview-in: 0ms;
+    --preview-out: 0ms;
+    --preview-scale: 1;
+  }
+}

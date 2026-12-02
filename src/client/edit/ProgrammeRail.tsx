@@ -5,6 +5,8 @@ import { agentSpans } from "../timeline/math";
 import { useTimeline } from "./timeline";
 import { frameAtScrubPointer, transport } from "./transport";
 import { programmeViewport } from "../timeline/programmeViewport";
+import { FramePreview } from "./FramePreview";
+import type { FramePreviewControl } from "./FramePreview";
 import "./programme-rail.css";
 
 const share = (frame: number, duration: number) =>
@@ -39,20 +41,26 @@ export function ProgrammeRail({
   top,
   left,
   width,
+  stageWidth,
 }: {
   top: number;
   left: number;
   width: number;
+  stageWidth: number;
 }) {
   const { duration, range } = transport.use(
     useShallow(({ duration, range }) => ({ duration, range })),
   );
-  const markers = useTimeline((state) => state.view?.timeline.markers);
+  const timeline = useTimeline((state) => state.view?.timeline);
+  const projectId = useTimeline((state) => state.projectId);
+  const composition = useTimeline((state) => state.composition);
+  const reviewEntries = useTimeline((state) => state.view?.reviewEntries);
+  const markers = timeline?.markers;
   const mask = useMemo(
     () => chapterMask(markers?.map(({ frame }) => frame) ?? [], duration),
     [markers, duration],
   );
-  const clips = useTimeline((state) => state.view?.timeline.clips);
+  const clips = timeline?.clips;
   const agentChanges = useTimeline((state) => state.view?.agentChanges);
   const spans = useMemo(
     () =>
@@ -65,6 +73,9 @@ export function ProgrammeRail({
   const tick = useRef<HTMLSpanElement>(null);
   const windowMark = useRef<HTMLSpanElement>(null);
   const windowFilter = useId();
+  const rail = useRef<HTMLDivElement>(null);
+  const preview = useRef<FramePreviewControl>(null);
+  const hover = useRef<{ left: number; width: number } | null>(null);
   const drag = useRef<{
     id: number;
     left: number;
@@ -144,8 +155,26 @@ export function ProgrammeRail({
     [],
   );
 
-  function moveScrub(event: PointerEvent<HTMLDivElement>) {
+  useLayoutEffect(() => {
+    if (hover.current && rail.current) {
+      const { left, width } = rail.current.getBoundingClientRect();
+      hover.current = width > 0 ? { left, width } : null;
+    }
+  }, [left, width, top, stageWidth]);
+
+  function movePointer(event: PointerEvent<HTMLDivElement>) {
     const active = drag.current;
+    if (!active && hover.current) {
+      const box = hover.current;
+      preview.current?.point(
+        frameAtScrubPointer(event.clientX, box, duration),
+        Math.max(
+          0,
+          Math.min(box.width - 1, Math.round(event.clientX - box.left)),
+        ),
+      );
+      return;
+    }
     if (active?.id !== event.pointerId) return;
     active.next = frameAtScrubPointer(event.clientX, active, duration);
     if (active.request) return;
@@ -170,10 +199,24 @@ export function ProgrammeRail({
   return (
     <div className="programme-rail-slot" style={{ top, left, width }}>
       <div
+        ref={rail}
         className="programme-rail"
         aria-hidden="true"
+        onPointerEnter={(event) => {
+          if (event.pointerType === "touch" || !duration || drag.current)
+            return;
+          const { left, width } = event.currentTarget.getBoundingClientRect();
+          if (!width) return;
+          hover.current = { left, width };
+          movePointer(event);
+        }}
+        onPointerLeave={() => {
+          hover.current = null;
+          preview.current?.hide();
+        }}
         onPointerDown={(event) => {
           if (event.button !== 0 || !duration || drag.current) return;
+          preview.current?.hide(true);
           const { left, width } = event.currentTarget.getBoundingClientRect();
           if (!width) return;
           const next = frameAtScrubPointer(
@@ -185,7 +228,7 @@ export function ProgrammeRail({
           event.currentTarget.setPointerCapture(event.pointerId);
           transport.scrub(next);
         }}
-        onPointerMove={moveScrub}
+        onPointerMove={movePointer}
         onPointerUp={endScrub}
         onPointerCancel={endScrub}
         onLostPointerCapture={endScrub}
@@ -238,6 +281,18 @@ export function ProgrammeRail({
         </div>
         <span ref={tick} className="programme-tick" />
       </div>
+      {projectId && timeline && (
+        <FramePreview
+          control={preview}
+          projectId={projectId}
+          composition={composition}
+          timeline={timeline}
+          spans={spans}
+          reviewEntries={reviewEntries}
+          left={left}
+          stageWidth={stageWidth}
+        />
+      )}
     </div>
   );
 }

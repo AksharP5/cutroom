@@ -42,6 +42,33 @@ export type Film = z.infer<typeof FilmSchema>;
 
 export type TimelineMedia = ReturnType<typeof createTimelineMedia>;
 
+type TileReader = TimelineMedia["peekTile"];
+const tileReaders = new Map<string, TileReader>();
+const tileReaderKey = (projectId: string, composition: string) =>
+  `${projectId}\0${composition}`;
+
+/** The timeline canvas owns the decoded sheets. Viewers only borrow pixels from it. */
+export function attachTimelineTiles(
+  projectId: string,
+  composition: string,
+  read: TileReader,
+) {
+  const key = tileReaderKey(projectId, composition);
+  tileReaders.set(key, read);
+  return () => {
+    if (tileReaders.get(key) === read) tileReaders.delete(key);
+  };
+}
+
+export function peekTimelineTile(
+  projectId: string,
+  composition: string,
+  src: string,
+  time?: number,
+) {
+  return tileReaders.get(tileReaderKey(projectId, composition))?.(src, time);
+}
+
 interface Cache<T> {
   start(key: string): Promise<void>;
   known(key: string): boolean;
@@ -97,6 +124,12 @@ export function createTimelineMedia(
     return path === null
       ? null
       : `${project}/${kind}?path=${path.encoded}&v=${path.version}${query}`;
+  };
+  const stillUrl = (src: string) => {
+    const path = pathOf(src);
+    return path === null
+      ? null
+      : `/api/projects/${encodeURIComponent(projectId)}/preview/${path.encoded.replaceAll("%2F", "/")}?v=${path.version}`;
   };
 
   /** Keys read since the last paint began, which are never dropped to make room. */
@@ -294,13 +327,47 @@ export function createTimelineMedia(
       return url === null ? undefined : films.get(url);
     },
     sheet: (url: string) => pictures.get(url),
+    /** A decoded sprite cell or still. A miss never starts a request or a decode. */
+    peekTile(src: string, time?: number) {
+      if (time === undefined) {
+        const url = stillUrl(src);
+        const image = url === null ? undefined : stills.peek(url);
+        return (
+          image && {
+            image,
+            index: 0,
+            x: 0,
+            y: 0,
+            width: image.width,
+            height: image.height,
+          }
+        );
+      }
+      const url = route("filmstrip", src);
+      const strip = url === null ? undefined : films.peek(url);
+      if (!strip) return;
+      const index = Math.min(
+        strip.count - 1,
+        Math.max(0, Math.floor(time / mediaSettings.filmstripInterval + 1e-6)),
+      );
+      const sheet =
+        strip.sheets[Math.floor(index / mediaSettings.tilesPerSheet)];
+      const image = sheet && pictures.peek(sheet.spriteUrl);
+      if (!sheet || !image) return;
+      const cell = index - sheet.start;
+      return {
+        image,
+        index,
+        x: (cell % sheet.columns) * strip.tileWidth,
+        y: Math.floor(cell / sheet.columns) * strip.tileHeight,
+        width: strip.tileWidth,
+        height: strip.tileHeight,
+      };
+    },
     /** An image file, scaled down to the height of a filmstrip tile. */
     still(src: string) {
-      const path = pathOf(src);
-      if (path === null) return undefined;
-      return stills.get(
-        `/api/projects/${encodeURIComponent(projectId)}/preview/${path.encoded.replaceAll("%2F", "/")}?v=${path.version}`,
-      );
+      const url = stillUrl(src);
+      return url === null ? undefined : stills.get(url);
     },
     /** The frame at a time, if it has arrived. `wantFrames` asks for it. */
     frame(src: string, time: number) {
