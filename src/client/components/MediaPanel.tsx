@@ -952,7 +952,7 @@ export function MediaPanel({
             No matching media
           </div>
         ) : media?.length === 0 ? (
-          <div className="media-invite" role="status">
+          <div className="media-invite">
             {importing ? (
               !desktop && <span>Importing</span>
             ) : (
