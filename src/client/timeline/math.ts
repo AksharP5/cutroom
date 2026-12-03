@@ -363,6 +363,7 @@ export interface FrameRange {
 export function mountedRange(
   mounted: FrameRange | null,
   visible: FrameRange,
+  overscan = 0.5,
 ): FrameRange {
   const span = visible.to - visible.from;
   if (
@@ -373,8 +374,8 @@ export function mountedRange(
   )
     return mounted;
   return {
-    from: Math.max(0, Math.floor(visible.from - span / 2)),
-    to: Math.ceil(visible.to + span / 2),
+    from: Math.max(0, Math.floor(visible.from - span * overscan)),
+    to: Math.ceil(visible.to + span * overscan),
   };
 }
 

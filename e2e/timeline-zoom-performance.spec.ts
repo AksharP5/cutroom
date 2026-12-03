@@ -18,6 +18,9 @@ function zoomShown(id: string) {
     width,
     boxes: grid.querySelectorAll(".tl-clip[data-clip]").length,
     canvas: !!grid.querySelector(`[data-clip-description="${id}"]`),
+    name:
+      grid.querySelector(`[data-clip-label="${id}"] .tl-name`)?.textContent ??
+      null,
   };
 }
 
@@ -131,5 +134,36 @@ test(
     await expect(body).toHaveCount(1);
     await expect(canvas).toHaveCount(0);
     expect(await boxes.count()).toBeGreaterThan(fit.boxes);
+  },
+);
+
+test(
+  "a zoom key shows newly readable names on its first frame",
+  { tag: "@performance" },
+  async ({ page, request }) => {
+    test.setTimeout(120_000);
+    const project = await timelineWorkload(request, 1000);
+    await page.goto(`/#project/${project.id}`);
+    await waitForTimelineBodies(page);
+    await page.keyboard.press("Control+4");
+
+    for (let step = 0; step < 7; step++) {
+      const first = await firstFrameAfterKey(page, "talk-7");
+      await page.keyboard.press("Control+Equal");
+      await first();
+    }
+    const before = await page.evaluate(zoomShown, "talk-7");
+    expect(before.name).toBeNull();
+
+    const frame = await firstFrameAfterKey(page, "talk-7");
+    await page.keyboard.press("Control+Equal");
+    const first = await frame();
+    expect(first.name).toBe("talk.mp4");
+    expect(Number(first.ppf)).toBeCloseTo(Number(before.ppf) * 1.5);
+    expect(await page.evaluate(zoomShown, "talk-7")).toMatchObject({
+      name: first.name,
+      left: first.left,
+      width: first.width,
+    });
   },
 );

@@ -873,7 +873,7 @@ input.tl-track-gain {
 }
 /* Sound right under its own picture repeats the name above it, until it is pointed at or selected. */
 .tl-label.synced:not(.selected, .offline, [data-hover]) > :not(.tl-sync) {
-  visibility: hidden;
+  display: none;
 }
 .tl-label.titled {
   --clip-head-text: var(--text-primary);

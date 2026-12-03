@@ -1497,12 +1497,18 @@ export function Timeline({
         );
         const update = () =>
           setMounted((current) => {
+            const widthPpf = clipWidthZoom(latestWidthZooms.current, state.ppf);
+            // A width threshold can update clip boxes and labels throughout the window.
+            // Start with a smaller window around the new view and grow it on scroll.
+            const crossing = zooming && widthPpf > (current?.widthPpf ?? 0);
             const next = {
-              frames: mountedRange(current?.frames ?? null, state.frames),
+              frames: crossing
+                ? mountedRange(null, state.frames, 0.125)
+                : mountedRange(current?.frames ?? null, state.frames),
               rows: mountedRange(current?.rows ?? null, state.rows),
               step: tickStep(state.ppf, state.fps),
               marksPpf: 2 ** (Math.ceil(Math.log2(state.ppf) * 4) / 4),
-              widthPpf: clipWidthZoom(latestWidthZooms.current, state.ppf),
+              widthPpf,
               fitPpf: created.fittedScale(),
             };
             return current &&
