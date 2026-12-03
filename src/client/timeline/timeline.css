@@ -186,8 +186,7 @@
   top: var(--ruler-label-top);
   left: calc(var(--f) / var(--span) * 100% + 4px);
   color: var(--text-secondary);
-  font: var(--weight-medium) var(--type-2xs) / 11px
-    var(--font-num, var(--font-mono));
+  font: var(--weight-medium) var(--type-2xs) / 11px var(--font-num);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   pointer-events: none;
@@ -276,8 +275,7 @@
   top: var(--ruler-flag-top);
   left: calc(var(--f) * var(--ppf) * 1px + var(--space-2));
   color: var(--human);
-  font: var(--type-2xs) / 10px var(--font-mono);
-  font-stretch: var(--stretch-mono);
+  font: var(--type-2xs) / 10px var(--font-num);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   pointer-events: none;
@@ -490,8 +488,7 @@
   margin: 0 var(--stroke-rail) 0 var(--space-1);
   border-radius: var(--radius-inner);
   color: var(--text-secondary);
-  font: var(--weight-medium) var(--type-2xs) var(--font-mono);
-  font-stretch: var(--stretch-mono);
+  font: var(--weight-medium) var(--type-2xs) var(--font-sans);
   text-align: center;
 }
 /* One track of each kind takes placed media: a paper chip, apart from the switches' boxes. */
@@ -519,7 +516,6 @@
   font: inherit;
   overflow: hidden;
   font-weight: var(--weight-medium);
-  font-stretch: var(--stretch-condensed);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -538,8 +534,7 @@
   border-radius: var(--radius-control);
   background: transparent;
   color: var(--text-primary);
-  font: var(--weight-medium) var(--type-2xs) var(--font-mono);
-  font-stretch: var(--stretch-mono);
+  font: var(--weight-medium) var(--type-2xs) var(--font-num);
   text-align: right;
   cursor: ns-resize;
   touch-action: none;
@@ -821,8 +816,7 @@ input.tl-track-gain {
 .tl-count {
   margin-left: 6px;
   color: var(--clip-head-meta);
-  font: var(--type-micro) / 1 var(--font-mono);
-  font-stretch: var(--stretch-mono);
+  font: var(--type-2xs) / 1 var(--font-num);
   font-variant-numeric: tabular-nums;
 }
 /*
@@ -982,7 +976,6 @@ input.tl-track-gain {
   --text-quiet: color-mix(in srgb, var(--clip-head-meta) 62%, var(--head));
   color: var(--clip-head-text);
   font: var(--weight-medium) var(--type-2xs) / 1 var(--font-sans);
-  font-stretch: var(--stretch-condensed);
   white-space: nowrap;
 }
 /* The name follows the visible left edge of its clip. */
@@ -1002,7 +995,7 @@ input.tl-track-gain {
   border-radius: var(--radius-clip);
   background: var(--danger);
   color: var(--on-selection);
-  font: var(--type-micro) / 1 var(--font-mono);
+  font: var(--type-2xs) / 1 var(--font-num);
   font-variant-numeric: tabular-nums;
 }
 /* Text comes from the composition projection, using the same type and colour as the name. */
@@ -1028,8 +1021,7 @@ input.tl-track-gain {
   margin-left: auto;
   overflow: hidden;
   color: var(--clip-head-meta);
-  font: var(--type-micro) / 1 var(--font-mono);
-  font-stretch: var(--stretch-mono);
+  font: var(--type-2xs) / 1 var(--font-num);
   font-variant-numeric: tabular-nums;
   animation: tl-length-leave linear both;
   animation-timeline: --tl-clip;
@@ -1199,7 +1191,6 @@ input.tl-track-gain {
     inset 0 var(--stroke-rail) 0 var(--rail);
   color: var(--clip-head-text);
   font: var(--weight-medium) var(--type-2xs) / 1 var(--font-sans);
-  font-stretch: var(--stretch-condensed);
   white-space: nowrap;
   text-overflow: ellipsis;
 }
@@ -1282,8 +1273,7 @@ input.tl-track-gain {
   border-radius: var(--radius-clip);
   background: var(--transition-length-backing);
   color: var(--text-primary);
-  font: var(--type-micro) / 1 var(--font-mono);
-  font-stretch: var(--stretch-mono);
+  font: var(--type-2xs) / 1 var(--font-num);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   transform: translate(-50%, -50%);
@@ -1452,7 +1442,7 @@ input.tl-track-gain {
   width: 5px;
   text-align: center;
   color: var(--text-tertiary);
-  font: var(--type-micro) / 1 var(--font-mono);
+  font: var(--type-2xs) / 1 var(--font-num);
 }
 .tl-meter-level {
   position: absolute;
@@ -1493,7 +1483,7 @@ input.tl-track-gain {
   bottom: 12px;
   left: 1px;
   width: 17px;
-  font: var(--type-micro) / 1 var(--font-mono);
+  font: var(--type-2xs) / 1 var(--font-num);
   color: var(--text-tertiary);
 }
 .tl-meter-scale span {
@@ -1737,8 +1727,7 @@ input.tl-track-gain {
   border: 0;
   background: transparent;
   color: var(--text-primary);
-  font: var(--weight-medium) var(--type-2xs) var(--font-mono);
-  font-stretch: var(--stretch-mono);
+  font: var(--weight-medium) var(--type-2xs) var(--font-sans);
   cursor: pointer;
 }
 /* Every effect bypassed leaves the sound as it was, so FX goes quiet. */

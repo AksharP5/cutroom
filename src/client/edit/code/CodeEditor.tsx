@@ -46,8 +46,8 @@ const theme = EditorView.theme(
       fontSize: "var(--type-md)",
     },
     ".cm-scroller": {
-      fontFamily: "var(--font-mono)",
-      fontStretch: "var(--stretch-mono)",
+      fontFamily: "var(--font-code)",
+      fontStretch: "var(--stretch-code)",
       lineHeight: "var(--leading-body)",
     },
     ".cm-content": { caretColor: "var(--caret)" },

@@ -10,7 +10,7 @@
   border-radius: var(--radius-clip);
   background: color-mix(in srgb, var(--clip-head-text) 16%, var(--head));
   color: var(--clip-head-text);
-  font: var(--weight-medium) var(--type-micro) / 1 var(--font-mono);
+  font: var(--weight-medium) var(--type-2xs) / 1 var(--font-num);
   font-variant-numeric: tabular-nums;
   pointer-events: auto;
 }
@@ -124,15 +124,13 @@
   overflow: hidden;
   color: var(--text-tertiary);
   font-size: var(--type-xs);
-  font-stretch: var(--stretch-condensed);
   white-space: nowrap;
 }
 .versions-menu .versions-source b {
   flex: none;
-  font-family: var(--font-mono);
+  font-family: var(--font-sans);
   font-size: var(--type-2xs);
   font-weight: var(--weight-medium);
-  font-stretch: var(--stretch-mono);
 }
 .versions-menu .versions-source span {
   min-width: 0;

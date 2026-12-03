@@ -141,8 +141,7 @@
   place-items: center;
 }
 .context-menu kbd {
-  font: var(--weight-medium) var(--type-2xs) / 1 var(--font-mono);
-  font-stretch: var(--stretch-mono);
+  font: var(--weight-medium) var(--type-2xs) / 1 var(--font-sans);
   color: var(--text-tertiary);
 }
 .context-menu button:focus:not(:disabled)::before {

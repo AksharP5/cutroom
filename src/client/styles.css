@@ -102,10 +102,12 @@ select {
   clip: rect(0, 0, 0, 0);
   white-space: nowrap;
 }
-kbd,
+/* Keys are words. The reset gives kbd the code face, so it is named here. */
+kbd {
+  font-family: var(--font-sans);
+}
 .mono {
-  font-family: var(--font-mono);
-  font-stretch: var(--stretch-mono);
+  font-family: var(--font-num);
   font-variant-numeric: tabular-nums;
 }
 /* Quiet zeros: the timecode groups that carry nothing (TimecodeText). */
@@ -649,8 +651,7 @@ option {
 }
 .panel-count {
   color: var(--text-tertiary);
-  font-family: var(--font-mono);
-  font-stretch: var(--stretch-mono);
+  font-family: var(--font-num);
   font-size: var(--type-2xs);
   font-variant-numeric: tabular-nums;
 }
@@ -756,7 +757,6 @@ option {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-stretch: var(--stretch-condensed);
   font-weight: var(--weight-medium);
 }
 .media-rename {
@@ -805,8 +805,7 @@ option {
   align-items: center;
   gap: 3px;
   color: var(--text-secondary);
-  font-family: var(--font-mono);
-  font-stretch: var(--stretch-mono);
+  font-family: var(--font-num);
   font-size: var(--type-2xs);
 }
 .composition-lint[data-errors] {
@@ -1414,8 +1413,8 @@ option {
   padding: 1px 4px;
   border-radius: var(--radius-clip);
   background: var(--surface-raised);
-  font-family: var(--font-mono);
-  font-stretch: var(--stretch-mono);
+  font-family: var(--font-code);
+  font-stretch: var(--stretch-code);
   font-size: var(--type-xs);
 }
 .chat-code {
@@ -1431,8 +1430,8 @@ option {
   background: var(--surface-lane);
   white-space: pre;
   overflow-wrap: normal;
-  font: var(--type-xs) / var(--leading-code) var(--font-mono);
-  font-stretch: var(--stretch-mono);
+  font: var(--type-xs) / var(--leading-code) var(--font-code);
+  font-stretch: var(--stretch-code);
 }
 .chat-code code {
   padding: 0;
@@ -1624,8 +1623,8 @@ option {
   border-radius: var(--radius-control);
   background: var(--surface-lane);
   color: var(--text-secondary);
-  font-family: var(--font-mono);
-  font-stretch: var(--stretch-mono);
+  font-family: var(--font-code);
+  font-stretch: var(--stretch-code);
   font-size: var(--type-2xs);
   line-height: var(--leading-body);
   white-space: pre-wrap;
@@ -1821,8 +1820,7 @@ option {
 }
 .chat-follow-ups li::before {
   content: counter(chat-follow-up);
-  font: var(--type-2xs) / var(--leading-tight) var(--font-mono);
-  font-stretch: var(--stretch-mono);
+  font: var(--type-2xs) / var(--leading-tight) var(--font-num);
   color: var(--text-tertiary);
 }
 .chat-follow-ups li > span {
@@ -2217,8 +2215,8 @@ option {
   background: var(--surface-active);
 }
 .skill-picker button span {
-  font-family: var(--font-mono);
-  font-stretch: var(--stretch-mono);
+  font-family: var(--font-code);
+  font-stretch: var(--stretch-code);
   font-size: var(--type-xs);
 }
 .skill-picker button small {
@@ -2326,8 +2324,7 @@ option {
   height: 16px;
   margin: 2px;
   border-radius: 2px 2px 2px 0;
-  font-family: var(--font-mono);
-  font-stretch: var(--stretch-mono);
+  font-family: var(--font-num);
   font-size: var(--type-2xs);
   font-weight: var(--weight-semibold);
   line-height: 1;
@@ -2396,6 +2393,7 @@ option {
   min-width: 0;
   overflow: hidden;
   color: var(--text-secondary);
+  font-size: var(--type-2xs);
   font-weight: var(--weight-medium);
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2633,8 +2631,7 @@ option {
 }
 .script-meta span:last-child {
   white-space: nowrap;
-  font-family: var(--font-mono);
-  font-stretch: var(--stretch-mono);
+  font-family: var(--font-num);
   font-variant-numeric: tabular-nums;
 }
 .script-captions {
@@ -2928,8 +2925,8 @@ option {
 .project-row small {
   overflow: hidden;
   color: var(--text-tertiary);
-  font-family: var(--font-mono);
-  font-stretch: var(--stretch-mono);
+  font-family: var(--font-code);
+  font-stretch: var(--stretch-code);
   font-size: var(--type-2xs);
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -3021,8 +3018,8 @@ option {
 }
 .settings-content code,
 .settings-content pre {
-  font-family: var(--font-mono);
-  font-stretch: var(--stretch-mono);
+  font-family: var(--font-code);
+  font-stretch: var(--stretch-code);
   font-size: var(--type-2xs);
   line-height: var(--leading-body);
   white-space: pre-wrap;
@@ -3048,8 +3045,8 @@ option {
 .file-location input {
   flex: 1;
   min-width: 0;
-  font-family: var(--font-mono);
-  font-stretch: var(--stretch-mono);
+  font-family: var(--font-code);
+  font-stretch: var(--stretch-code);
   font-size: var(--type-2xs);
 }
 .file-list {
@@ -3084,8 +3081,7 @@ option {
 }
 .file-row > small {
   color: var(--text-tertiary);
-  font-family: var(--font-mono);
-  font-stretch: var(--stretch-mono);
+  font-family: var(--font-num);
   font-size: var(--type-2xs);
 }
 

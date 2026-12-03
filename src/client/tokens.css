@@ -8,8 +8,8 @@
   v1 token PR (#562) adds, is still defined. Retired names sit in the block at the end.
 
   Fonts (OFL 1.1, one variable woff2 per family):
-    fonts/InstrumentSans-var.woff2 wght 400..700, wdth 75..100   until the type PR replaces it with Inter
-    fonts/MartianMono-var.woff2    wght 300..600, wdth 75..112.5 (numbers until the type PR; then code, paths and commands only)
+    fonts/InterVariable.woff2      wght 100..900, opsz 14..32 (Inter 4.1; the interface uses 400, 500, 600)
+    fonts/MartianMono-var.woff2    wght 300..600, wdth 75..112.5 (code, paths and commands only)
 
   Contrast is measured (WCAG 2.x) by scripts/contrast.mjs and listed in contrast.md.
   "hover" means the 7% white overlay composited on the surface.
@@ -24,11 +24,22 @@
 @custom-media --short (max-height: 959px); /* 6 media rows, Timing collapsed */
 
 @font-face {
-  font-family: "Instrument Sans";
-  src: url("./fonts/InstrumentSans-var.woff2") format("woff2");
-  font-weight: 400 700;
-  font-stretch: 75% 100%;
+  font-family: "Inter";
+  src: url("./fonts/InterVariable.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
   font-display: block;
+}
+/* The same file again, with tabular figures on. Inter's tnum also sets the hyphen, colon and
+   point on the figure width, so it must not be on :root: every file name would spread at its
+   hyphens. --font-num reads this face, so numbers are tabular exactly where the app asks for numbers. */
+@font-face {
+  font-family: "Inter Tabular";
+  src: url("./fonts/InterVariable.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: block;
+  font-feature-settings: "tnum";
 }
 @font-face {
   font-family: "Martian Mono";
@@ -201,29 +212,28 @@
   --code-string: #a3cc9f; /* 10.4 */
   --code-number: #7fc8c2; /* 10.3; numbers, units, colours, booleans. Teal: nothing is yellow */
 
-  /* Type. The font lines here are main's until the type PR: it brings Inter for the interface,
-     with numbers as its tabular figures through --font-num, and the sizes that follow from it. */
-  --font-sans: "Instrument Sans", system-ui, sans-serif; /* Inter arrives with the type PR */
-  --font-num: var(--font-sans); /* the type PR points this at "Inter Tabular" */
+  /* Type. Inter for words, its tabular figures for numbers, Martian Mono for code.
+     reset.css sets --font-features on the root; tabular figures are never set there. */
+  --font-sans: "Inter", system-ui, sans-serif;
+  --font-features: "calt", "ss03"; /* the colon centred between digits and an x between numbers set as a times sign; round quotes */
+  --font-num: "Inter Tabular", "Inter", system-ui, sans-serif; /* timecode, lengths, gains, counts, every value in a field. All ten digits are one width */
   --font-code: "Martian Mono", ui-monospace, monospace; /* code, file paths and commands only */
   --stretch-code: 87.5%;
-  --stretch-condensed: 87%; /* clip, track and media names; 100% with Inter in the type PR */
-  --stretch-display: 75%;
   --weight-regular: 400;
   --weight-medium: 500;
   --weight-semibold: 600;
   --weight-bold: 700; /* unused by the interface; the wordmark is paths */
 
-  --type-2xs: 10px; /* ruler labels, marker names, clip names, track ids, meter scale. Weight 500 */
-  --type-xs: 11px; /* meta, durations, labels, key names */
-  --type-sm: 12px; /* body, rows, controls, section heads, every field including timecode */
-  --type-md: 13px; /* chat, dialog body, project names, the HUD */
+  --type-2xs: 11px; /* ruler labels, marker names, clip names, track ids, meter scale. Weight 500. Nothing in the interface is smaller */
+  --type-xs: 12px; /* meta, lengths, key names, a tab's count */
+  --type-sm: 13px; /* rows, controls, tabs, section heads, every field: the size of the interface */
+  --type-md: 13px; /* chat, dialog body, project names, the HUD; it differs from sm by line height */
   --type-lg: 15px; /* dialog titles, "Projects" on Home. Weight 600 */
   --type-display: 20px; /* Home's heading only. Weight 600 */
   --type-clock: 18px; /* the current time, the one large value. Weight 600 */
-  --tracking-2xs: 0.01em; /* Inter opens up below 12px */
-  --tracking-xs: 0.005em;
-  --tracking-sm: 0em;
+  --tracking-2xs: 0.005em; /* Inter opens up below 12px */
+  --tracking-xs: 0em;
+  --tracking-sm: -0.003em;
   --tracking-md: -0.006em;
   --tracking-lg: -0.014em;
   --tracking-display: -0.022em; /* 20px and over: Home's heading, the first-run wordmark line */
@@ -253,12 +263,12 @@
   --size-icon-button-sm: 22px; /* picture tools in the header, panel close */
   --size-transport-button: 28px;
   --size-tab-row: 38px;
-  --size-field: 22px;
+  --size-field: 24px;
   --size-section-head: 30px;
   --size-inspector-head: 44px;
-  --size-inspector-label: 64px;
+  --size-inspector-label: 68px;
   --size-inspector-value: 52px; /* a short value beside its own control, such as a grade slider */
-  --size-inspector-row: 26px;
+  --size-inspector-row: 28px;
   --size-track-id: 24px; /* id slot; names and line-2 buttons share this indent */
   --size-marker-w: 8px;
   --size-marker-h: 10px;
@@ -279,7 +289,7 @@
   --ruler-pin-top: 2px;
   --ruler-label-top: 9px;
   --ruler-flag-top: 21px;
-  --size-track-head: 152px; /* 160px with Inter in the type PR */
+  --size-track-head: 176px; /* names are 13px, and a hovered compact head needs room for its switches beside its id */
   --size-track-video: 56px;
   --size-track-audio: 44px;
   --size-track-compact: 32px;
@@ -287,7 +297,7 @@
   --size-track-audio-tall: 80px;
   --size-track-button: 20px;
   --size-track-button-compact: 18px;
-  --size-clip-name: 14px; /* a run's name, a selected clip's paper strip */
+  --size-clip-name: 16px; /* a run's name, a selected clip's paper label, at 11px */
   --size-source-strip: 52px; /* a source's filmstrip and sound under its picture */
   --size-source-wave: 16px;
   --size-meter: 36px;
@@ -427,10 +437,6 @@
      The final PR of the redesign deletes this block. */
   --surface-lane: var(--surface-ground);
   --surface-lane-video: var(--surface-ground);
-  --font-mono: "Martian Mono", ui-monospace, monospace; /* every number until the type PR moves them to --font-num */
-  --stretch-mono: 87.5%;
-  --type-micro: 9px; /* meter scale, transition lengths (mono) */
-  --type-field-tight: 9.5px; /* timecode in a paired inspector field, so two fit at 300px */
   --size-header: 40px;
   --size-tool-row: 32px;
   --size-tool-button: 24px;

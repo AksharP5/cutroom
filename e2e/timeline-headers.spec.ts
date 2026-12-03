@@ -83,7 +83,7 @@ for (const [width, height] of [
         deviceScaleFactor: dpr,
         permissions: ["microphone"],
       });
-      test("152 px headers show their names and fit every revealed toggle", async ({
+      test("176 px headers show their names and fit every revealed toggle", async ({
         page,
         request,
       }) => {
@@ -103,7 +103,7 @@ for (const [width, height] of [
         await page.goto(`/#project/${project.id}`);
         await expect(page.locator(".tl-head")).toHaveCount(8);
         expect((await page.locator(".tl-heads").boundingBox())!.width).toBe(
-          152,
+          176,
         );
         const picture = page.getByRole("group", {
           name: "V1: Interview picture",
@@ -328,7 +328,7 @@ for (const [width, height] of [
   [1440, 900],
   [1720, 1050],
 ] as const)
-  test(`Normal and Tall keep the 152 px name row and controls at ${width}x${height}`, async ({
+  test(`Normal and Tall keep the 176 px name row and controls at ${width}x${height}`, async ({
     page,
     request,
   }, info) => {
@@ -347,7 +347,7 @@ for (const [width, height] of [
     await audio.getByRole("button", { name: "Sync lock A1" }).click();
     for (const density of ["Normal", "Tall", "Compact", "Normal"]) {
       await (await menuRow(page, "More", `${density} tracks`)).click();
-      expect((await page.locator(".tl-heads").boundingBox())!.width).toBe(152);
+      expect((await page.locator(".tl-heads").boundingBox())!.width).toBe(176);
       const sync = audio.getByRole("button", { name: "Sync lock A1" });
       await expect(sync).toHaveAttribute("aria-pressed", "false");
       const bounds = (await audio.boundingBox())!;
