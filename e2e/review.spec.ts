@@ -432,7 +432,7 @@ test("owner queue order and withdrawal survive reload, and Accept clears the age
   await expect(page.locator("[data-agent-span]")).toHaveCount(0);
 });
 
-test("Review counts the agent's passes in blue, then your unsent notes in yellow, and the reply opens it", async ({
+test("Review counts the agent's passes in blue, then your unsent notes in paper, and the reply opens it", async ({
   page,
   request,
   baseURL,
@@ -498,7 +498,7 @@ test("Review counts the agent's passes in blue, then your unsent notes in yellow
   await changes.getByRole("button", { name: "Accept", exact: true }).click();
   await expect(count).toHaveCount(0);
 
-  // With nothing from the agent waiting, an unsent note is counted, in yellow.
+  // With nothing from the agent waiting, an unsent note is counted, in paper.
   AnnotationSchema.parse(
     await (
       await request.post(`${base}/annotations`, {

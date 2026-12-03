@@ -135,7 +135,7 @@
   top: 0;
   z-index: var(--z-playhead);
   border-bottom: var(--stroke-hair) solid var(--line-subtle);
-  background: var(--surface-panel);
+  background: var(--surface-ground);
   cursor: ew-resize;
   touch-action: none;
 }
@@ -313,7 +313,8 @@
   align-items: center;
   gap: 3px;
   height: var(--size-marker-h);
-  color: var(--marker);
+  /* The flag carries the marker's colour; its name is plain secondary text. */
+  color: var(--text-secondary);
   font: var(--weight-medium) var(--type-2xs) / 10px var(--font-sans);
   white-space: nowrap;
 }
@@ -487,7 +488,7 @@
   width: calc(var(--size-track-id) - var(--space-1) - var(--stroke-rail));
   height: 100%;
   margin: 0 var(--stroke-rail) 0 var(--space-1);
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-inner);
   color: var(--text-secondary);
   font: var(--weight-medium) var(--type-2xs) var(--font-mono);
   font-stretch: var(--stretch-mono);
@@ -691,10 +692,10 @@ input.tl-track-gain {
   --head: var(--clip-audio-head);
   --body: var(--clip-audio-body);
 }
-/* Sound linked to a picture takes the picture's colours, so the two read as one object. */
+/* Sound recorded with a picture is speech: green, standing on the floor, like voiceover. */
 .tl-clip.audio.pictured {
-  --rail: var(--clip-video);
-  --body: var(--clip-video-body);
+  --rail: var(--clip-vo);
+  --body: var(--clip-vo-body);
 }
 .tl-clip,
 .tl-selected {
@@ -772,7 +773,7 @@ input.tl-track-gain {
 }
 .tl-label:is(.on-audio, .run) :is(.tl-name, .tl-length) {
   border-radius: var(--radius-clip);
-  background: var(--clip-name-backing);
+  background: var(--head);
 }
 .tl-label:is(.on-audio, .run) .tl-name {
   padding-inline: 2px;
@@ -785,9 +786,10 @@ input.tl-track-gain {
 .tl-label.run.offline {
   --clip-head-text: var(--danger);
 }
+/* A name sits on its family's dark tone, as Resolve's names do, over the picture or the wave. */
 .tl-label:not(.tag, .titled) > .tl-name,
 .tl-label.tag:not(.selected) {
-  background: var(--surface-hud, var(--clip-name-backing));
+  background: var(--head);
   border-radius: 0 0 var(--radius-clip) 0;
 }
 .tl-label:not(.tag, .titled) > .tl-name {

@@ -1510,10 +1510,10 @@ main{position:relative;width:1920px;height:1080px;background:rgb(24,74,120)}
     );
     expect(pixels.size).toEqual({ width: 1920, height: 1080 });
     expect(pixels.samples[0]).toEqual([24, 74, 120, 255]);
+    // The pencil is paper, so every channel stands well above the blue picture under it.
     for (const sample of pixels.samples.slice(1)) {
-      expect(sample[0]).toBeGreaterThan(180);
-      expect(sample[1]).toBeGreaterThan(140);
-      expect(sample[2]).toBeLessThan(140);
+      for (const channel of sample.slice(0, 3))
+        expect(channel).toBeGreaterThan(180);
       expect(sample[3]).toBe(255);
     }
     await writeFile(

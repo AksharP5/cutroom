@@ -156,7 +156,7 @@ export function createBodies(
   );
 
   let scene: BodyScene | null = null;
-  /** Sound linked to a picture in the scene, drawn in its picture's colours. */
+  /** Sound linked to a picture in the scene, drawn as speech. */
   let pictured: ReadonlySet<string> = new Set();
   let view: ViewState | null = null;
   /** The lanes' pixels the canvas covers, and the zoom it was drawn at. */
@@ -273,8 +273,9 @@ export function createBodies(
       }
     }
     media.beginPaint(settled);
-    /** The colour family a clip draws in: linked sound takes its picture's. */
-    const look = (clip: Clip) => (pictured.has(clip.id) ? "video" : clip.kind);
+    /** The colour family a clip draws in: sound recorded with a picture is speech. */
+    const look = (clip: Clip) =>
+      pictured.has(clip.id) ? "voiceover" : clip.kind;
     /** A row's waveform columns by colour, filled once per row. */
     let waves = paths();
 
@@ -333,14 +334,10 @@ export function createBodies(
             loaded(other, false),
           );
       if (level === undefined) return false;
-      const kind = look(clip);
       const voiceover = clip.kind === "voiceover";
-      const tone = voiceover
-        ? "voiceover"
-        : kind === "audio"
-          ? "audio"
-          : "video";
-      const floor = strip || voiceover || kind === "video";
+      const dialogue = clip.kind === "video" || pictured.has(clip.id);
+      const tone = voiceover ? "voiceover" : dialogue ? "video" : "audio";
+      const floor = strip || voiceover || dialogue;
       // The wave grows and shrinks with the gain line, down to a floor, and tapers under a fade.
       const fades = clip.fadeIn || clip.fadeOut ? clipFades(clip) : NO_FADES;
       const lane = volumeLane(clip);

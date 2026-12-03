@@ -129,9 +129,10 @@ for (const dpr of [1, 2])
         .poll(async () => (await drawn("bed", middle)).alpha)
         .toBe(255);
       expect((await drawn("bed", 3)).alpha).toBe(0);
-      // Music and dialogue retain their respective wave colours.
+      // Sound is green, as in Resolve, and a music bed sits a step darker than the speech recorded
+      // with a picture.
       const bed = await drawn("bed", middle);
-      expect(bed.green).toBeGreaterThan(bed.blue);
+      expect(bed.green).toBeGreaterThan(Math.max(bed.red, bed.blue));
       const location = await drawn("location", 3);
       const dialogueTone = await page
         .locator(".tl-bodies")
@@ -144,6 +145,7 @@ for (const dpr of [1, 2])
             .map((channel) => channel.toString(16).padStart(2, "0"))
             .join(""),
       ).toBe(dialogueTone);
+      expect(bed.green).toBeLessThan(location.green);
       await (await menuRow(page, "More", "Compact tracks")).click();
       await expect.poll(async () => isRed(await drawn("sound", 3))).toBe(true);
       await expect

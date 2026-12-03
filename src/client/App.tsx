@@ -175,14 +175,14 @@ export function App() {
   );
   // The Review tab says what waits on you, one number at a time: the agent's work (passes you have
   // not accepted, and notes it answered or asked about) in its blue, or once none of that waits,
-  // your unsent notes in yellow.
+  // your unsent notes in paper.
   const reviewChanges = useProjectReviewChanges(projectId ?? "", !!projectId);
   const agentWaiting =
     (reviewChanges?.pending ?? 0) +
     projectDocument.items.filter((item) =>
       toReviewStatuses.includes(item.review.status),
     ).length;
-  // Until the agent's passes are read, a yellow count could be wrong a moment later.
+  // Until the agent's passes are read, a paper count could be wrong a moment later.
   const reviewCount = agentWaiting
     ? { tone: "agent", count: agentWaiting }
     : reviewChanges && newNotes.length

@@ -1,21 +1,25 @@
 /*
-  Cutroom design tokens. The only place colors, type, sizes and timings live.
+  Cutroom design tokens. The only place colours, type, sizes and timings live.
   Dark only. Components read these names; never hard-code a value elsewhere.
 
-  Fonts to vendor (OFL 1.1, latin subset, one variable woff2 per family):
-    fonts/InstrumentSans-var.woff2  wght 400..700, wdth 75..100  (uses 400, 500, 600, 700)
-    fonts/MartianMono-var.woff2     wght 300..600, wdth 75..112.5 (uses 400, 500 at wdth 87.5)
-  Add both OFL.txt files to THIRD_PARTY_NOTICES.md.
+  Direction v2 (2026-12-02): black, white and one blue. No yellow anywhere.
+  Paper is you. Blue is an agent. Red is now. Everything else is grey.
+  Drop-in for src/client/tokens.css: every name the app reads today, and every name the
+  v1 token PR (#562) adds, is still defined. Retired names sit in the block at the end.
 
-  Contrast is measured (WCAG 2.x), listed beside each text token. "hover" means the
-  7% white overlay composited on the surface.
+  Fonts (OFL 1.1, one variable woff2 per family):
+    fonts/InstrumentSans-var.woff2 wght 400..700, wdth 75..100   until the type PR replaces it with Inter
+    fonts/MartianMono-var.woff2    wght 300..600, wdth 75..112.5 (numbers until the type PR; then code, paths and commands only)
+
+  Contrast is measured (WCAG 2.x) by scripts/contrast.mjs and listed in contrast.md.
+  "hover" means the 7% white overlay composited on the surface.
 
   Breakpoints are @custom-media (Media Queries 5). Bun's CSS bundler (Lightning CSS)
   expands them; @media can't read custom properties, so the --breakpoint-* properties
   mirror them for script (panel resize, drawer logic). Change both together, here only.
 */
 
-@custom-media --drawer (max-width: 1303px); /* inspector opens under the tool row and starts closed */
+@custom-media --drawer (max-width: 1303px); /* inspector opens under the bar and starts closed */
 @custom-media --rail (max-width: 1023px); /* left column becomes a 44px icon rail */
 @custom-media --short (max-height: 959px); /* 6 media rows, Timing collapsed */
 
@@ -37,32 +41,40 @@
 :root {
   color-scheme: dark;
 
-  /* Surfaces: zero chroma (R=G=B) so nothing tints the picture. */
-  --surface-ground: #0a0a0a; /* app ground, 1px seams between panels, viewer stage */
-  --surface-panel: #121212; /* panels, header, status bar */
-  --surface-raised: #191919; /* inputs, composer, fields, modal */
-  --surface-float: #1c1c1c; /* toast, popover, menu */
-  --surface-lane: #0f0f0f; /* audio lanes, read-only curve well */
-  --surface-lane-video: #101010; /* video lanes */
-  --surface-active: #2b2b2b; /* armed tool, active segment (static, not animated) */
+  /* Surfaces: zero chroma (R=G=B) so nothing tints the picture. The window is the ground.
+     Panels sit on it, 6px apart, each with a 1px ring. Floats sit over everything. */
+  --surface-ground: #050505; /* the window behind the panels, the viewer stage, the ruler and lanes, Home */
+  --surface-panel: #0e0e0e; /* a panel: media, agent, inspector, the timeline bar, track heads, meters. 1.06 on the ground; its ring draws the edge */
+  --surface-raised: #191919; /* wells: fields, the composer, your message, a secondary button, the header notice. 1.10 on a panel, so no outline */
+  --surface-float: #1c1c1c; /* menu, popover, tooltip, dialog */
+  --surface-active: #2a2a2a; /* a switch that is on, the active segment (static, not animated) */
+  --surface-hud: rgb(8 8 8 / 0.92); /* everything drawn over a picture: HUD, readouts, captions, a run's name. Never blurred. Over a white frame it is #1c1c1c, so every text tone still passes */
   --overlay-hover: rgb(255 255 255 / 0.07); /* drawn on a ::before, faded by opacity */
   --overlay-press: rgb(255 255 255 / 0.11);
-  --scrim: rgb(0 0 0 / 0.6);
-  --shadow-float: 0 0 0 1px var(--line), 0 8px 24px rgb(0 0 0 / 0.45); /* toast, popover, menu */
-  --shadow-modal: 0 0 0 1px var(--line), 0 24px 64px rgb(0 0 0 / 0.55);
+  --scrim: rgb(0 0 0 / 0.6); /* behind a dialog; no backdrop-filter, the picture may be playing */
+  --stage-fade: linear-gradient(to top, rgb(0 0 0 / 0.78), rgb(0 0 0 / 0.32) 55%, rgb(0 0 0 / 0)); /* fullscreen transport only */
+  --edge-catch: rgb(255 255 255 / 0.06); /* 1px top edge inside a floating surface: a black shadow cannot lift it off a black page */
+  --shadow-float: 0 0 0 1px var(--line), inset 0 1px 0 var(--edge-catch), 0 12px 32px rgb(0 0 0 / 0.6); /* menu, popover, tooltip */
+  --shadow-modal: 0 0 0 1px var(--line), inset 0 1px 0 var(--edge-catch), 0 28px 72px rgb(0 0 0 / 0.7);
+  --panel-ring: rgb(255 255 255 / 0.06); /* the 1px edge of a panel, drawn inside it (#1c1c1c on a panel) */
+  --panel-ring-focus: rgb(255 255 255 / 0.36); /* the panel that has the keys. 3.2 on the ground, so focus is never colour alone */
+  --shadow-panel: inset 0 0 0 1px var(--panel-ring); /* a panel has no drop shadow: it does not float */
+  --picture-ring: 0 0 0 1px rgb(255 255 255 / 0.07); /* so a black frame still has an edge */
 
-  /* Lines */
-  --line-subtle: #1f1f1f; /* hairlines inside panels */
-  --line: #2e2e2e; /* field borders, separators, track divider, picture outline */
-  --line-strong: #444444; /* ruler major ticks */
-  --line-lane: #181818; /* seam between timeline lanes */
+  /* Lines: white at an alpha, so one token reads the same on every surface it sits on. */
+  --line-lane: rgb(255 255 255 / 0.035); /* seam between timeline lanes (#0e0e0e on the well) */
+  --line-subtle: rgb(255 255 255 / 0.05); /* hairlines between rows and sections (#1a1a1a on panel) */
+  --line: rgb(255 255 255 / 0.1); /* separators inside a panel, the picture and sound track divider, the ring on a float (#262626 on panel) */
+  --line-field: rgb(255 255 255 / 0); /* a well has no outline at rest: its fill is the edge. Kept so readers of the name keep working */
+  --line-strong: rgb(255 255 255 / 0.2); /* a hovered well or divider (#3c3c3c on panel) */
 
-  /* Text. Ratios: panel / raised / float / hover-on-panel / press */
-  --text-primary: #ededed; /* 16.0 / 15.0 / 14.6 / 13.4 / 12.1 */
-  --text-secondary: #a8a8a8; /* 7.9 / 7.4 / 7.2 / 6.6 / 5.9 */
-  --text-tertiary: #939393; /* 6.10 / 5.72 / 5.55 / 5.14 / 4.54 */
-  --text-quiet: #6a6a6a; /* 3.5 on panel; quiet zeros in timecode only, never a whole value */
-  --glyph-faint: #5c5c5c; /* non-text only: idle diamonds, step boxes, accepted pins, empty poster mark (2.63 on raised) */
+  /* Text. Ratios: well / panel / raised / float */
+  --text-primary: #ededed; /* 17.4 ground / 16.5 panel / 15.0 raised / 14.6 float */
+  --text-secondary: #a8a8a8; /* 8.6 / 8.1 / 7.4 / 7.2 */
+  --text-tertiary: #8a8a8a; /* 5.9 / 5.6 / 5.1 / 5.0; becomes --text-secondary on a hovered, pressed or active backing */
+  --text-quiet: #6a6a6a; /* 3.8 / 3.6 / 3.3; leading zero groups of a timecode only, never a whole value */
+  --glyph: #707070; /* 4.1 / 3.9 / 3.6 / 3.5; idle icons, major ticks, unchecked boxes, idle keyframe diamonds */
+  --glyph-faint: #454545; /* decoration only: minor ticks, drag grips */
   /* Curve lines, one per channel; marks only, never text. */
   --curve-master: #ededed;
   --curve-red: #e5605a;
@@ -72,60 +84,66 @@
   --grade-hues: #ad5555, #adad55, #55ad55, #55adad, #5555ad, #ad55ad, #ad5555;
   --grade-wheel-hues: conic-gradient(from 90deg, var(--grade-hues));
 
-  /* Signals. Yellow is a human mark. Blue is agent work: active OR awaiting review. */
-  --human: #f2c94c; /* 11.8 on panel */
-  --on-human: #141003; /* text on --human, 12.0 */
-  --agent: #8fd0ea; /* 11.0 on panel, 10.1 on float */
-  --on-agent: #071318; /* text on --agent, 11.1 */
-  --agent-band: rgb(143 208 234 / 0.15); /* --agent, under agent work in the ruler */
-  --agent-band-shown: rgb(143 208 234 / 0.4); /* the band as Show lands on it */
+  /* Signals. Three, one meaning each. Paper is you: what you hold, what you marked, what you
+     wrote, the one button that commits. Blue is an agent: what it did and you have not accepted.
+     Red is now: the playhead. Nothing is yellow. --human stays as a name so its readers turn
+     to paper without an edit; new code reads --selection. */
+  --human: #ededed; /* paper. In and Out, your pencil on the picture, your rule. 17.4 ground, 16.5 panel */
+  --on-human: #111111; /* text on --human, 16.1 */
+  --agent: #42baff; /* 9.4 ground, 9.0 panel, 8.1 raised, 7.9 float. The only hue in the chrome besides the playhead and danger */
+  --on-agent: #04131f; /* text on --agent, 8.7 */
+  --agent-band: rgb(66 186 255 / 0.16); /* --agent, under agent work in the ruler */
+  --agent-band-shown: rgb(66 186 255 / 0.4); /* the band as Show lands on it */
   --agent-hatch: repeating-linear-gradient(
     135deg,
     var(--agent) 0 1.5px,
     transparent 1.5px 4px
-  ); /* working state only, small elements only, never under text, own layer */
+  ); /* working state only, small elements only, never under text, own layer, static */
   --accepted: var(--text-tertiary); /* accepted agent work turns neutral */
-  --playhead: #ff4f3a; /* 5.7 on panel; playhead and meter clip only */
-  --danger: #ff7a6b; /* 7.4 on panel, 6.9 on raised; errors */
-  --selection: #ededed; /* paper: selection outline, brackets, armed tool, a selected clip's name strip */
-  --on-selection: #111111; /* icons and text on paper, 16.0 */
+  --playhead: #ff4f3a; /* 6.2 well, 5.7 panel; playhead and meter clip only */
+  --danger: #ff7a6b; /* 8.0 well, 7.4 panel, 6.9 raised, 6.6 float; errors, refusals, offline media */
+  --selection: #ededed; /* paper: selection outline, brackets, armed tool, a selected clip's name strip, primary button */
+  --on-selection: #111111; /* icons and text on paper, 16.1 */
   --on-selection-meta: #3d3d3d; /* durations on paper, 9.3 */
   --on-selection-quiet: #7a7a7a; /* quiet zeros on paper, 3.7 */
   --selection-hover: #a8a8a8; /* the clip a press on the picture would take */
   --overlay-hover-paper: rgb(0 0 0 / 0.16); /* hover on a paper control, drawn on its ::before */
-  /* In and Out are the human's marks, in the pencil yellow; selection stays paper. */
-  --range-band: rgb(242 201 76 / 0.1); /* in/out band in the ruler and over a source wave */
+  /* In and Out are yours, so they are paper: brackets in the ruler, a white wash through the lanes.
+     Selection is a box round a clip; a range is a band from the ruler down. Shape tells them apart. */
+  --range-band: rgb(237 237 237 / 0.09); /* in/out band in the ruler and over a source wave */
   --source-unmarked: rgb(0 0 0 / 0.55); /* a source strip outside its In and Out */
-  --range-line: rgb(242 201 76 / 0.45); /* 1px in/out lines through tracks */
-  --range-wash: rgb(242 201 76 / 0.1); /* lanes X lifts from, static; never above 0.1 */
-  --range-wash-follow: rgb(242 201 76 / 0.04); /* lanes only Shift+X closes, through sync lock */
+  --range-line: rgb(237 237 237 / 0.4); /* 1px in/out lines through tracks */
+  --range-wash: rgb(237 237 237 / 0.06); /* lanes X lifts from, static; never above 0.06 so a filmstrip keeps its colour */
+  --range-wash-follow: rgb(237 237 237 / 0.025); /* lanes only Shift+X closes, through sync lock */
   --transition-fill: rgb(237 237 237 / 0.1); /* a transition over its cut */
   --transition-fill-selected: rgb(237 237 237 / 0.24);
   --transition-line: rgb(237 237 237 / 0.75); /* its diagonal and ends, 3:1+ on any clip body */
-  --transition-length-backing: rgb(10 10 10 / 0.7); /* under its printed length */
+  --transition-length-backing: rgb(5 5 5 / 0.7); /* under its printed length */
 
   /* Focus, text selection, caret, scrollbars */
   --focus-ring-color: #ededed; /* paper; on every focusable control via :focus-visible */
   --focus-ring-width: 2px;
   --focus-ring-offset: 1px;
   --text-selection-bg: rgb(237 237 237 / 0.24); /* text stays --text-primary, 9.6:1 on panel */
-  --caret: var(--human); /* the human's pencil, in every text field */
+  --caret: var(--selection); /* paper, in every text field */
   --scrollbar-size: 8px;
   --scrollbar-track: transparent;
   --scrollbar-thumb: #636363; /* 3.2:1 on panel */
   --scrollbar-thumb-hover: #7a7a7a;
 
-  /* Track and clip states (spec section 3) */
+  /* Track and clip states */
   --track-locked-opacity: 0.6; /* whole lane; inactive content, exempt from text contrast */
   --clip-disabled-filter: saturate(0); /* static, never animated */
   --clip-disabled-opacity: 0.4; /* with the filter, a clip that is off reads at a glance */
 
-  /* Markers: flags and names in the marker's colour (7.1:1+ on panel). No yellow, blue or red. */
+  /* Markers: a flag in the marker's colour (7.7:1+ on the ground), its name in --text-secondary. No yellow, blue or red.
+     The stored key "yellow" now reads Teal. */
   --marker-grey: #a8a8a8; /* default */
   --marker-green: #84bd86;
   --marker-violet: #a994dc;
   --marker-rose: #d68aa2;
-  --marker-sand: #c4a77c;
+  --marker-teal: #6dbdb5;
+  --marker-sand: #6dbdb5; /* teal. The name is retired with the block at the end; read --marker-teal */
 
   /* Pencil marks on the picture. Casing keeps them legible on any footage. */
   --pencil-casing: rgb(0 0 0 / 0.7);
@@ -134,37 +152,44 @@
   --guide-quiet: rgb(255 255 255 / 0.28);
   --guide-casing: rgb(0 0 0 / 0.35);
 
-  /* Clip kinds: rail (2px top edge), head (name strip fill), body (flat fill). */
-  --clip-video: #6884d6;
-  --clip-video-head: #384466;
-  --clip-video-body: #252a3b;
-  --clip-image: #3fae8c;
-  --clip-image-head: #275547;
-  --clip-image-body: #1d332c;
-  --clip-comp: #a07bdb;
-  --clip-comp-head: #4f4068;
-  --clip-comp-body: #30293c;
-  --clip-audio: #6ebb5b;
-  --clip-audio-head: #3a5b32;
-  --clip-audio-body: #263522;
-  --clip-vo: #d2708f;
-  --clip-vo-head: #643b48;
-  --clip-vo-body: #3a262d;
-  --clip-offline-body: #1a1414; /* a clip whose file is gone, with a --danger rail and name (7.0) */
-  --clip-name-backing: rgb(22 22 22 / 0.7); /* behind a name drawn over a waveform */
-  --clip-head-text: var(--text-primary); /* 6.6 min (audio head) */
-  --clip-head-meta: #d0d0d0; /* durations on heads, 5.0 min (audio head) */
-  /* Music and voiceover waves sit a step below the rails so footage stays the brightest thing;
-     dialogue keeps its tone so it never reads quieter than the music bed. Each keeps 3:1 on its
-     body, also under the In/Out wash: audio 3.9 (3.3), video 4.0 (3.4), voiceover 3.6 (3.1). */
-  --wave-audio: #679a5b; /* music and effects */
-  --wave-video: #7287bf; /* a video's own sound, on the clip or linked on a sound track */
-  --wave-vo: #b56a83;
+  /* Clips: Resolve's colour families on the black. Blue is picture, green is sound, violet is
+     anything generated. A clip is a 2px rail in its family's mid tone, a body and a name strip in
+     the same hue taken down to near black, and its picture or its wave: the rail is the only
+     saturated part. Picture is a slate blue, half the chroma of the agent's electric blue, and an
+     agent never draws on a lane. */
+  --clip-video: #5578c8; /* rail of picture and stills. 4.8 on the ground. Slate, where the agent's blue is electric */
+  --clip-video-body: #151f36;
+  --clip-video-head: #1f2d4e; /* the name strip of a run, in its family's dark tone */
+  --wave-video: var(--wave-vo); /* sound recorded with a picture is sound, so it is green */
+  --clip-image: var(--clip-video);
+  --clip-image-body: var(--clip-video-body);
+  --clip-image-head: var(--clip-video-head);
+  --clip-audio: #3f9a63; /* rail of all sound: dialogue, voiceover, music, effects. 5.8 on the ground */
+  --clip-audio-body: #0f2117; /* a bed */
+  --clip-audio-head: #173122;
+  --wave-audio: #337a50; /* a bed sits a step under speech. 3.2 on its body */
+  --clip-vo: var(--clip-audio);
+  --clip-vo-body: #11261a; /* speech: dialogue and voiceover */
+  --clip-vo-head: #183424;
+  --wave-vo: #439a66; /* speech, standing on the lane floor. 4.6 on its body */
+  --clip-comp: #a078d2; /* rail of titles, generators, compositions, adjustment clips. 5.9 on the ground */
+  --clip-comp-body: #201832;
+  --clip-comp-head: #2e2248;
+  --clip-comp-text: #e4dcf6; /* a title's own words. 12.8 on its body */
+  --clip-head-text: var(--text-primary); /* a run's name on its family's strip */
+  --clip-head-meta: #d0d0d0; /* a length on a strip, 8.8 or more */
+  --clip-offline-body: #1a1414; /* a clip whose file is gone, with a --danger rail and name (7.2) */
+  --clip-name-backing: var(--surface-hud); /* only where a name has no family: a tight run, an offline clip */
   --clip-filmstrip-seam: rgb(0 0 0 / 0.55);
   --rail-pending: rgb(255 255 255 / 0.16); /* the part of a rail whose footage is not prepared yet */
 
+  /* The programme rail under the picture: the whole cut in one line, divided at markers. */
+  --programme-track: rgb(255 255 255 / 0.36); /* the line ahead of the playhead. 3.2 on the well, so its chapters read */
+  --programme-played: #a8a8a8; /* the line behind the playhead. 8.6 on the well. Not paper: nothing is held */
+  --programme-window: rgb(255 255 255 / 0.07); /* the stretch the timeline is showing, with --text-tertiary ends */
+
   /* Meters: monochrome until clip */
-  --meter-off: #262626;
+  --meter-off: #222222;
   --meter-on: var(--text-secondary);
   --meter-peak: var(--text-primary);
   --meter-clip: var(--playhead);
@@ -174,29 +199,39 @@
   --code-name: #93b4e0; /* 8.8; tags, types, selectors */
   --code-attribute: #dca0b4; /* 8.7; attributes, CSS properties */
   --code-string: #a3cc9f; /* 10.4 */
-  --code-number: #d6b98a; /* 10.0; numbers, units, colours, booleans */
+  --code-number: #7fc8c2; /* 10.3; numbers, units, colours, booleans. Teal: nothing is yellow */
 
-  /* Type */
-  --font-sans: "Instrument Sans", system-ui, sans-serif;
-  --font-mono: "Martian Mono", ui-monospace, monospace;
-  --stretch-mono: 87.5%; /* every number, always tabular */
-  --stretch-condensed: 87%; /* clip, track and media names */
+  /* Type. The font lines here are main's until the type PR: it brings Inter for the interface,
+     with numbers as its tabular figures through --font-num, and the sizes that follow from it. */
+  --font-sans: "Instrument Sans", system-ui, sans-serif; /* Inter arrives with the type PR */
+  --font-num: var(--font-sans); /* the type PR points this at "Inter Tabular" */
+  --font-code: "Martian Mono", ui-monospace, monospace; /* code, file paths and commands only */
+  --stretch-code: 87.5%;
+  --stretch-condensed: 87%; /* clip, track and media names; 100% with Inter in the type PR */
   --stretch-display: 75%;
   --weight-regular: 400;
   --weight-medium: 500;
   --weight-semibold: 600;
-  --weight-bold: 700;
+  --weight-bold: 700; /* unused by the interface; the wordmark is paths */
 
-  --type-micro: 9px; /* meter scale, transition lengths (mono) */
-  --type-field-tight: 9.5px; /* timecode in a paired inspector field, so two fit at 300px */
-  --type-2xs: 10px; /* ruler labels, marker names, clip name strip, track ids, small timecode */
-  --type-xs: 11px; /* meta, durations, status bar, transport duration */
-  --type-sm: 12px; /* body, controls, panel titles */
-  --type-md: 13px; /* chat */
-  --type-clock: 17px; /* the transport's current time, the one primary value in the viewer */
+  --type-2xs: 10px; /* ruler labels, marker names, clip names, track ids, meter scale. Weight 500 */
+  --type-xs: 11px; /* meta, durations, labels, key names */
+  --type-sm: 12px; /* body, rows, controls, section heads, every field including timecode */
+  --type-md: 13px; /* chat, dialog body, project names, the HUD */
+  --type-lg: 15px; /* dialog titles, "Projects" on Home. Weight 600 */
+  --type-display: 20px; /* Home's heading only. Weight 600 */
+  --type-clock: 18px; /* the current time, the one large value. Weight 600 */
+  --tracking-2xs: 0.01em; /* Inter opens up below 12px */
+  --tracking-xs: 0.005em;
+  --tracking-sm: 0em;
+  --tracking-md: -0.006em;
+  --tracking-lg: -0.014em;
+  --tracking-display: -0.022em; /* 20px and over: Home's heading, the first-run wordmark line */
+  --tracking-clock: -0.02em; /* tracking is 0 everywhere else; no uppercase labels */
   --leading-tight: 14px;
   --leading-body: 16px;
   --leading-chat: 19px;
+  --leading-clock: 22px;
   --leading-code: 17px; /* fenced code in chat */
 
   /* Space: 4px base */
@@ -206,13 +241,21 @@
   --space-4: 16px;
   --space-5: 20px;
   --space-6: 24px;
+  --space-8: 32px;
+
+  /* The shell: panels on the ground */
+  --gap-panel: 6px; /* between panels, and from the window edge */
+  --pad-panel: 12px; /* a panel's own side padding */
 
   /* Fixed sizes */
-  --size-header: 40px;
+  --size-bar: 44px; /* the header, and the bar between the viewer and the timeline */
   --size-icon-button: 26px;
-  --size-tab-row: 36px;
+  --size-icon-button-sm: 22px; /* picture tools in the header, panel close */
+  --size-transport-button: 28px;
+  --size-tab-row: 38px;
   --size-field: 22px;
   --size-section-head: 30px;
+  --size-inspector-head: 44px;
   --size-inspector-label: 64px;
   --size-inspector-value: 52px; /* a short value beside its own control, such as a grade slider */
   --size-inspector-row: 26px;
@@ -224,23 +267,19 @@
   --size-tick-minor: 4px;
   --icon-xs: 10px; /* chevrons, keyframe diamonds */
   --icon-sm: 12px; /* inline, stop, zoom */
-  --icon-md: 14px; /* tool row labels, track buttons, composer */
-  --icon-lg: 16px; /* icon buttons, transport */
-  --size-tool-row: 32px;
-  --size-tool-button: 24px;
-  --size-transport: 40px;
-  --size-transport-button: 28px;
+  --icon-md: 14px; /* picture tools, track buttons, composer */
+  --icon-lg: 16px; /* icon buttons, previous and next edit */
+  --icon-xl: 18px; /* play and pause */
   --size-shuttle-slot: 32px;
   --size-panel-head: 34px;
   --size-row: 28px;
   --size-media-row: 30px;
   --size-ledger-row: 24px; /* inspector change and marker rows */
-  --size-status: 24px;
-  --size-ruler: 32px; /* bands: pins 2-8, labels 9-19, flags, marker names and playhead head 21-31 */
+  --size-ruler: 32px; /* bands: agent span 0-3 with 8px end ticks, labels 9-19, flags, marker names and playhead head 21-31 */
   --ruler-pin-top: 2px;
   --ruler-label-top: 9px;
   --ruler-flag-top: 21px;
-  --size-track-head: 152px;
+  --size-track-head: 152px; /* 160px with Inter in the type PR */
   --size-track-video: 56px;
   --size-track-audio: 44px;
   --size-track-compact: 32px;
@@ -248,13 +287,12 @@
   --size-track-audio-tall: 80px;
   --size-track-button: 20px;
   --size-track-button-compact: 18px;
-  --size-clip-name: 14px;
-  --size-filmstrip: 40px;
+  --size-clip-name: 14px; /* a run's name, a selected clip's paper strip */
   --size-source-strip: 52px; /* a source's filmstrip and sound under its picture */
   --size-source-wave: 16px;
   --size-meter: 36px;
   --size-queue-row-max: 72px;
-  --size-chat-mark: 7px; /* live status and running steps */
+  --size-chat-mark: 7px; /* agent presence, live status and running steps: a square, static */
   --size-queue-thumb-w: 48px;
   --size-queue-thumb-h: 27px;
   --size-pin-viewer: 16px;
@@ -263,8 +301,22 @@
   --size-playhead-head-h: 9px; /* in the flag band; the stem starts at its tip */
   --size-zoom-slider: 48px;
   --stage-margin: 12px;
+  --size-programme-zone: 24px; /* the rail's whole hit area, directly under the picture */
+  --size-programme-line: 3px; /* thickens to 5px on hover by scaleY, never by height */
+  --programme-hover-scale: 1.667;
+  --size-programme-gap: 2px; /* between chapters */
+  --size-programme-min: 480px; /* the rail is as wide as the picture, and never narrower than this */
+  --size-preview-w: 176px; /* the frame under the pointer on the rail and the ruler */
+  --size-preview-h: 99px;
+  --size-hud: 30px;
+  --hud-inset: 24px; /* from the top of the picture rect, not the stage */
+  --size-clip-notch: 16px; /* under this width a cut is a 1px notch in the rail, not a gap */
+  --size-clip-name-min: 48px; /* a clip narrower than this shows no name of its own */
+  --size-clip-run: 6px; /* clips averaging under this draw as one strip per source */
+  --snap-in: 8px; /* a dragged edge takes a target within this */
+  --snap-out: 12px; /* and lets go past this, so it never flickers */
 
-  /* Panel widths (integers) and collapse thresholds (see direction.md) */
+  /* Panel widths (integers) and collapse thresholds */
   --breakpoint-drawer: 1304px;
   --breakpoint-rail: 1024px;
   --breakpoint-short: 960px;
@@ -279,25 +331,30 @@
   --width-code: 480px; /* code panel: file tree and editor, left of the viewer */
   --width-code-min: 320px;
   --width-code-tree: 152px;
+  --width-dialog: 480px;
   /* 42% of the window and never under 337px, so a session's usual three picture and four sound
      tracks fit; the viewer is sized from it, so a taller ruler takes from the tracks */
   --timeline-height: max(337px, 42vh);
   --timeline-height-min: 120px; /* the ruler and a few compact tracks */
-  --viewer-room-min: 200px; /* the tool row, the transport and a picture, above a dragged timeline */
+  --viewer-room-min: 200px; /* the bar and a picture, above a dragged timeline */
 
-  /* Radii */
-  --radius-clip: 2px;
-  --radius-control: 4px; /* controls, fields, track buttons, curve well, scrollbar thumb */
-  --radius-float: 6px;
-  --radius-modal: 8px;
+  /* Radii: 2, 6, 10, 14. About a quarter of the height. The picture is square: it is the frame that exports.
+     A panel is 10; what sits inside it at the 6px gap is concentric at 4 to 6. */
+  --radius-clip: 2px; /* clips, thumbnails, the hover box */
+  --radius-inner: 4px; /* a thing inside a control, so the corners stay concentric */
+  --radius-control: 6px; /* controls, fields, track buttons, the header notice */
+  --radius-chip: 8px; /* the HUD, readouts, the preview frame */
+  --radius-panel: 10px; /* media, agent, viewer, inspector, timeline */
+  --radius-float: 10px; /* menus, popovers, the composer, your message */
+  --radius-modal: 14px;
 
-  /* Line weights */
-  --stroke-hair: 1px;
+  /* Line weights: 1, 2, 3 */
+  --stroke-hair: 1px; /* hairlines, the playhead stem, in/out lines */
   --stroke-selection: 1px; /* inner outline */
   --stroke-bracket: 2px;
-  --stroke-rail: 2px; /* kind rail, agent underline, tab indicator, user rule */
+  --stroke-rail: 2px; /* kind rail, agent rule on a row, your message rule, refusal rule */
+  --stroke-span: 3px; /* agent span in the ruler, the programme rail, the seam mark */
   --stroke-pencil: 3px;
-  --stroke-span: 3px; /* the seam mark */
   --stroke-pencil-casing: 7px;
 
   /* Layers */
@@ -306,54 +363,115 @@
   --z-range-lines: 3;
   --z-playhead: 4;
   --z-track-heads: 5;
+  --z-readout: 6; /* trim readout, seam mark, refusal bracket */
   --z-workspace-divider: 10;
   --z-popover: 20;
   --z-toast: 30;
   --z-scrim: 40;
   --z-modal: 41;
 
-  /* Motion: transform and opacity only. Nothing loops. */
-  --ease-out: cubic-bezier(0.23, 1, 0.32, 1); /* entrances, feedback */
-  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1); /* things already on screen moving */
-  --ease-exit: cubic-bezier(0.4, 0, 1, 1); /* exits only, always the shorter duration */
+  /* Motion: transform and opacity only. Nothing loops. The timeline never moves on a clock:
+     it redraws when you act, in the frame you acted. */
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1); /* anything entering or leaving */
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1); /* something already on screen that moves */
+  --ease-exit: var(--ease-out); /* exits start moving at once, at the shorter duration; never an ease-in */
   --ease-fade: ease; /* opacity-only changes */
+  /* Critically damped, response 0.24 s, 99% by 254 ms. For a release that starts from rest. */
+  --spring-settle: linear(0, 0.0874, 0.2575, 0.433, 0.584, 0.7032, 0.7925, 0.8572, 0.9029, 0.9347, 0.9564, 0.9711, 0.9809, 0.9875, 0.9918, 0.9947, 1);
 
-  --duration-instant: 0ms; /* selection, tool arming, keyboard actions, shuttle readout */
+  --duration-instant: 0ms; /* selection, tool arming, every keyboard edit, zoom keys, Fit, paging, HUD text */
+  --duration-hud-in: 80ms; /* HUD and frame preview, first appearance only: opacity and --hud-scale */
   --duration-press: 90ms;
+  --duration-panel-out: 100ms;
   --duration-hover: 120ms;
-  --duration-fade: 160ms;
-  --duration-note-fade: 200ms;
-  --duration-panel-in: 200ms;
-  --duration-panel-out: 120ms;
-  --duration-indicator: 220ms;
-  --duration-return: 220ms; /* clips a refused drag held slide back; edits, zoom and paging land at once */
-  --duration-seam: 240ms; /* the seam mark fading where a keyboard edit landed */
-  --duration-strike: 200ms;
-  --duration-toast-in: 220ms;
-  --duration-toast-out: 140ms;
-  --duration-toast-hold: 4000ms;
-  --duration-modal-in: 240ms;
+  --duration-tick: 120ms; /* the snap line settling from 100% to 70% after its one full frame */
+  --duration-programme: 120ms; /* the rail thickening under the pointer */
+  --duration-toast-out: 120ms;
+  --duration-fullscreen-out: 120ms;
+  --duration-hud-out: 140ms;
+  --duration-panel-in: 140ms; /* menus and popovers; 0 when opened by a key */
   --duration-modal-out: 140ms;
+  --duration-fade: 160ms;
+  --duration-window: 160ms; /* the rail's window after a zoom key or Fit: the one thing that moves */
+  --duration-fullscreen-in: 160ms;
+  --duration-toast-in: 180ms;
+  --duration-note-fade: 200ms;
+  --duration-refuse: 200ms; /* the danger bracket leaving, after --duration-refuse-hold */
+  --duration-strike: 200ms;
+  --duration-modal-in: 200ms;
+  --duration-indicator: 220ms;
+  --duration-seam: 240ms; /* the seam mark fading where a keyboard edit landed */
+  --duration-settle: 300ms; /* with --spring-settle: a refused drop returning, a divider released near a stop */
+  --duration-return: 220ms; /* clips a refused drag held slide back (timeline/motion.ts); edits, zoom and paging land at once */
+
+  --duration-refuse-hold: 400ms;
+  --duration-hud-hold: 900ms; /* a transient HUD value, after the last input that changed it */
+  --duration-confirm-hold: 1200ms; /* "Copied 3 clips" */
+  --duration-toast-hold: 4000ms;
+  --delay-skim: 120ms; /* dwell on the ruler before its frame preview; the rail has none */
+  --delay-wait: 300ms; /* before any waiting text appears; the last frame holds until then */
+  --delay-hold-key: 400ms; /* L or J held this long is momentary and returns on release */
+  --delay-tooltip: 500ms; /* the first tooltip; the next within 300ms opens at once */
+  --delay-fullscreen-hide: 2000ms;
 
   --press-scale: 0.96;
-  --enter-offset: 6px;
-  --toast-offset: -8px; /* toast enters downward from the header */
+  --hud-scale: 0.96;
+  --menu-scale: 0.97;
   --modal-scale: 0.97;
+  --enter-offset: 6px;
+  --toast-offset: -8px; /* the notice enters downward from the header edge and leaves the way it came */
   --seam-opacity: 0.7;
+  --snap-rest-opacity: 0.7;
+
+  /* Retired names, kept so this file drops in before their last reader is gone.
+     The final PR of the redesign deletes this block. */
+  --surface-lane: var(--surface-ground);
+  --surface-lane-video: var(--surface-ground);
+  --font-mono: "Martian Mono", ui-monospace, monospace; /* every number until the type PR moves them to --font-num */
+  --stretch-mono: 87.5%;
+  --type-micro: 9px; /* meter scale, transition lengths (mono) */
+  --type-field-tight: 9.5px; /* timecode in a paired inspector field, so two fit at 300px */
+  --size-header: 40px;
+  --size-tool-row: 32px;
+  --size-tool-button: 24px;
+  --size-transport: 40px;
+  --size-status: 24px;
+  --size-filmstrip: 40px; /* the filmstrip takes the whole clip under its rail once names leave the clips */
 }
 
 @media (prefers-reduced-motion: reduce) {
   :root {
     /* Movement collapses; opacity stays as a short fade. Components must not translate or scale. */
-    --duration-panel-in: 100ms;
+    --duration-hud-in: 60ms;
+    --duration-hud-out: 60ms;
+    --duration-panel-in: 80ms;
+    --duration-toast-in: 80ms;
+    --duration-modal-in: 80ms;
+    --duration-fullscreen-in: 80ms;
     --duration-indicator: 0ms;
-    --duration-return: 0ms;
     --duration-strike: 0ms;
-    --duration-toast-in: 100ms;
-    --duration-modal-in: 100ms;
+    --duration-tick: 0ms;
+    --duration-programme: 0ms;
+    --duration-window: 0ms;
+    --duration-settle: 0ms;
+    --duration-return: 0ms;
+    --duration-refuse-hold: 600ms;
+    --duration-refuse: 100ms;
     --press-scale: 1;
+    --hud-scale: 1;
+    --menu-scale: 1;
+    --modal-scale: 1;
     --enter-offset: 0px;
     --toast-offset: 0px;
-    --modal-scale: 1;
+    --snap-rest-opacity: 1;
+  }
+}
+
+@media (prefers-contrast: more) {
+  :root {
+    --surface-hud: rgb(8 8 8 / 0.97);
+    --line-field: var(--line-strong); /* wells get their outline back */
+    --panel-ring: rgb(255 255 255 / 0.14);
+    --line-subtle: var(--line);
   }
 }

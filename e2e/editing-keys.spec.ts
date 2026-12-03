@@ -250,9 +250,10 @@ test("Sync lock follows a ripple independently of auto-select", async ({
           ]),
         ),
       );
+  // Chromium keeps alpha in 8 bits, so the faint wash's 0.025 reads back as 0.024.
   const levels = {
-    "0": "rgba(242, 201, 76, 0.1)",
-    "1": "rgba(242, 201, 76, 0.04)",
+    "0": "rgba(237, 237, 237, 0.06)",
+    "1": "rgba(237, 237, 237, 0.024)",
   };
   await expect.poll(washed).toEqual(levels);
   // A selected clip takes the keys instead, so its lanes are not marked for the range.

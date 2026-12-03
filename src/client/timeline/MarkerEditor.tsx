@@ -9,7 +9,8 @@ const colors = [
   ["green", "Green", "--marker-green"],
   ["purple", "Violet", "--marker-violet"],
   ["pink", "Rose", "--marker-rose"],
-  ["yellow", "Sand", "--marker-sand"],
+  // The stored key stays "yellow", so no project changes; it shows as teal.
+  ["yellow", "Teal", "--marker-teal"],
 ] as const satisfies readonly (readonly [Marker["color"], string, string])[];
 
 export function MarkerEditor({
