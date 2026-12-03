@@ -2449,6 +2449,54 @@ test("aligned linked cuts agree with decoded source maps", () => {
   }
 });
 
+test("a ripple delete preserves drift on a trimmed 2x pair and a pair with sync lock off", () => {
+  const fast = talk("fast", 30, 60, 1).map((clip) => ({
+    ...clip,
+    playbackRate: 2,
+    mediaStart: clip.kind === "audio" ? 1.2 : 1,
+    sourceDuration: 8,
+  }));
+  const optedOut = talk("fixed", 150, 30, 0).map((clip) => ({
+    ...clip,
+    track: clip.track + 2,
+    start: clip.kind === "audio" ? 155 : 150,
+  }));
+  const before = timeline(
+    [...talk("cut", 0, 30, 0), ...fast, ...optedOut],
+    [
+      ...avTracks,
+      { index: 2, kind: "video", syncLock: false },
+      { index: 3, kind: "audio", syncLock: false },
+    ],
+  );
+  const trimmed = run(before, {
+    type: "trim",
+    clipId: "fast",
+    edge: "start",
+    to: 45,
+  });
+  const expected = {
+    fast: 3,
+    "fast-sound": -3,
+    fixed: -5,
+    "fixed-sound": 5,
+  };
+  expect(Object.fromEntries(syncOffsets(trimmed))).toEqual(expected);
+
+  const rippled = run(trimmed, {
+    type: "remove",
+    clipIds: ["cut"],
+    ripple: true,
+  });
+  expect(positions(rippled)).toEqual({
+    fast: [0, 15, 45],
+    "fast-sound": [1, 15, 45],
+    fixed: [2, 150, 30],
+    "fixed-sound": [3, 155, 30],
+  });
+  expect(Object.fromEntries(syncOffsets(rippled))).toEqual(expected);
+});
+
 test("slide moves a clip between its neighbours, which trim to follow with their sound", () => {
   const state = timeline(
     [...talk("a", 0, 30, 0), ...talk("b", 30, 30, 1), ...talk("c", 60, 30, 3)],
