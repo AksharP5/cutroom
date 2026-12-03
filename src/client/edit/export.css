@@ -67,6 +67,11 @@
   color: var(--text-primary);
   font: inherit;
 }
+.export-field .export-location {
+  font-family: var(--font-code);
+  font-size: var(--type-2xs);
+  font-stretch: var(--stretch-code);
+}
 .export-field .export-location[aria-invalid="true"] {
   border-color: var(--danger);
 }

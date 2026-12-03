@@ -1438,10 +1438,10 @@ input.tl-track-gain {
   );
 }
 .tl-meter-channel:nth-child(1 of .tl-meter-channel) {
-  right: 11px;
+  right: 12px;
 }
 .tl-meter-channel:nth-child(2 of .tl-meter-channel) {
-  right: 3px;
+  right: 4px;
 }
 .tl-meter-channel > span {
   position: absolute;
@@ -1449,7 +1449,7 @@ input.tl-track-gain {
   width: 5px;
   text-align: center;
   color: var(--text-tertiary);
-  font: var(--type-2xs) / 1 var(--font-num);
+  font: var(--type-2xs) / 1 var(--font-sans);
 }
 .tl-meter-level {
   position: absolute;
@@ -1489,8 +1489,9 @@ input.tl-track-gain {
   top: 34px;
   bottom: 12px;
   left: 1px;
-  width: 17px;
-  font: var(--type-2xs) / 1 var(--font-num);
+  width: 19px;
+  /* The reading face: a tabular minus is a figure wide, so "-48" would cross into the lanes. */
+  font: var(--type-2xs) / 1 var(--font-sans);
   color: var(--text-tertiary);
 }
 .tl-meter-scale span {
@@ -1502,7 +1503,7 @@ input.tl-track-gain {
   content: "";
   position: absolute;
   top: 0;
-  left: 18px;
+  left: 20px;
   width: 14px;
   height: 1px;
   background: var(--text-secondary);

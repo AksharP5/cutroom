@@ -239,7 +239,7 @@
   --tracking-display: -0.022em; /* 20px and over: Home's heading, the first-run wordmark line */
   --tracking-clock: -0.02em; /* tracking is 0 everywhere else; no uppercase labels */
   --leading-tight: 14px;
-  --leading-body: 16px;
+  --leading-body: 18px;
   --leading-chat: 19px;
   --leading-clock: 22px;
   --leading-code: 17px; /* fenced code in chat */
@@ -300,7 +300,7 @@
   --size-clip-name: 16px; /* a run's name, a selected clip's paper label, at 11px */
   --size-source-strip: 52px; /* a source's filmstrip and sound under its picture */
   --size-source-wave: 16px;
-  --size-meter: 36px;
+  --size-meter: 39px;
   --size-queue-row-max: 72px;
   --size-chat-mark: 7px; /* agent presence, live status and running steps: a square, static */
   --size-queue-thumb-w: 48px;

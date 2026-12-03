@@ -75,7 +75,7 @@ Wherever source is shown, in the code editor or in a code block in chat, use `--
 
 Inter is the reading face, with `--font-features` (`calt`, `ss03`) on the root: a colon sits centred between digits and quotes are round.
 Numbers use `--font-num`, the same Inter file declared again as "Inter Tabular" with tabular figures, so a value keeps its width as it changes. Use it, or `.mono`, for timecode, lengths, gains, counts and field values.
-Never set tabular figures on the root: Inter's `tnum` also widens the hyphen, colon and point, so names spread (`talking-head-take-3.mkv` grows 7 px at 12 px).
+Never set tabular figures on the root: Inter's `tnum` also widens the hyphen, colon and point, so names spread (`talking-head-take-3.mkv` grows 7 px at 12 px). Fixed scales whose labels never change, like the meter's and the mixer's dB marks, use the reading face, because a tabular minus is a figure wide and would push "-48" out of its slot.
 Code, file paths and commands use `--font-code`, Martian Mono at `--stretch-code`. Keys in `<kbd>` are words and use the reading face.
 Use regular 400 for body, medium 500 for controls and values, and semibold 600 for titles and tabs. Nothing in the interface is smaller than 11px.
 
@@ -83,7 +83,7 @@ Use regular 400 for body, medium 500 for controls and values, and semibold 600 f
 | -------------- | ----------: | ----------------------------------------------------------------------- |
 | `--type-2xs`   |        11px | Ruler labels, marker names, clip names, track IDs, meter scale, counts. |
 | `--type-xs`    |        12px | Metadata, lengths, key names, and status.                               |
-| `--type-sm`    | 13px / 16px | Rows, controls, tabs, section heads, and every field.                   |
+| `--type-sm`    | 13px / 18px | Rows, controls, tabs, section heads, and every field.                   |
 | `--type-md`    | 13px / 19px | Chat, dialog body, project names, and the HUD.                          |
 | `--type-lg`    |        15px | Dialog titles.                                                          |
 | `--type-clock` |        18px | Current time in the transport.                                          |

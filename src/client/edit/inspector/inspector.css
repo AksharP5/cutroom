@@ -375,7 +375,7 @@
 }
 .inspector-number {
   font-family: var(--font-num);
-  font-size: var(--type-xs);
+  font-size: var(--type-sm);
 }
 .inspector-value {
   display: flex;
@@ -396,7 +396,7 @@
 }
 .inspector-field :is(label, .inspector-label) {
   color: var(--text-tertiary);
-  font-size: var(--type-xs);
+  font-size: var(--type-sm);
   cursor: ew-resize;
   user-select: none;
   touch-action: none;
@@ -425,7 +425,7 @@
   box-shadow: inset 0 0 0 var(--stroke-hair) var(--line-field);
   color: var(--text-primary);
   text-align: right;
-  font: var(--weight-medium) var(--type-xs) / var(--leading-tight)
+  font: var(--weight-medium) var(--type-sm) / var(--leading-tight)
     var(--font-num);
 }
 .inspector-field input:disabled {
@@ -476,12 +476,16 @@
   padding-bottom: 0;
 }
 /* Two timecodes share a 300px row at 11px: 3px insets and a 2px gap after the axis label keep all 11 characters. */
-.inspector-value[data-paired] .inspector-cell {
+.inspector-value[data-paired] .inspector-cell:has(input[data-timecode]) {
   gap: 2px;
   padding-left: 3px;
 }
-.inspector-value[data-paired] input[type="text"] {
+.inspector-value[data-paired] input[data-timecode] {
   padding: 0 3px 0 0;
+  font-size: var(--type-2xs);
+}
+/* Four crop edges share the row at 11px. */
+.inspector-value[data-paired]:has(> :nth-child(4 of .inspector-cell)) input {
   font-size: var(--type-2xs);
 }
 .inspector-cell {
