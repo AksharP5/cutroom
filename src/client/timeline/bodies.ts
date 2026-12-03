@@ -6,6 +6,7 @@ import { mediaSettings, peakLevels } from "../../shared/media";
 import type { Clip, Fps } from "../../shared/timeline/schema";
 import { clipEnd } from "../../shared/timeline/apply";
 import {
+  CLIP_GAP_MIN_WIDTH,
   clipBox,
   clipNamed,
   clipRuns,
@@ -102,9 +103,8 @@ const bucketSeconds = (level: number) =>
  * compositor; it is drawn again when the zoom changes, when the view leaves it, and when media
  * arrives. React never renders for any of it.
  *
- * A clip draws by its width. With room for a name (`clipNamed`) its picture sits under the name
- * strip. Narrower, the picture takes the whole height under the rail and shows the middle of its
- * frame. A run of narrow clips from one source averaging under 6px draws as one
+ * Pictures fill the clip under its rail, with one centred tile below 48px. A run
+ * from one source averaging under 6px draws as one
  * filmstrip and one waveform under their rails, so the picture and sound continue across cuts
  * at Fit.
  */
@@ -119,7 +119,6 @@ export function createBodies(
   const style = getComputedStyle(canvas);
   const token = (name: string) => style.getPropertyValue(name).trim();
   const tokens = {
-    name: parseFloat(token("--size-clip-name")),
     rail: parseFloat(token("--stroke-rail")),
     locked: Number(token("--track-locked-opacity")),
     seam: token("--clip-filmstrip-seam"),
@@ -437,6 +436,11 @@ export function createBodies(
         const wide = Math.round((start + x + tile) * dpr) - originX - at;
         const shown = Math.min(wide, x1 - at);
         if (shown <= 0) return true;
+        // In a compact row a single tile can be wider than the source aspect ratio.
+        // Crop vertically so the subject keeps its proportions.
+        const cropHeight = middle ? Math.min(sh, (sw * (y1 - y0)) / wide) : sh;
+        sy += (sh - cropHeight) / 2;
+        sh = cropHeight;
         const grade = clip.grade && media.grade(clip.grade);
         const graded = grade
           ? media.grades.tile(
@@ -474,6 +478,7 @@ export function createBodies(
         const tile = Math.max(
           1,
           Math.round((((y1 - y0) / dpr) * picture.width) / picture.height),
+          middle ? Math.ceil(length) : 1,
         );
         for (const x of filmTileOffsets(tile, from, to))
           draw(first, picture, 0, 0, picture.width, picture.height, x, tile);
@@ -481,8 +486,9 @@ export function createBodies(
       }
       const strip = media.film(src);
       if (!strip) return;
-      const tile = Math.round(
-        (((y1 - y0) / dpr) * strip.tileWidth) / strip.tileHeight,
+      const tile = Math.max(
+        Math.round((((y1 - y0) / dpr) * strip.tileWidth) / strip.tileHeight),
+        middle ? Math.ceil(length) : 1,
       );
       let part = 0;
       for (const x of filmTileOffsets(tile, from, to)) {
@@ -555,10 +561,6 @@ export function createBodies(
       if (!track) continue;
       const under = (strip: number) =>
         Math.round((row.top + 1 + strip) * dpr) - originY;
-      // Sound has no name strip: its waveform takes the lane under the kind rail.
-      const strip = under(
-        row.track.kind === "audio" ? tokens.rail : tokens.name,
-      );
       const bare = under(tokens.rail);
       const y1 = Math.round((row.top + row.height - 1) * dpr) - originY;
       const inView =
@@ -572,7 +574,7 @@ export function createBodies(
         ctx.filter = off ? tokens.off.filter : "none";
         ctx.globalAlpha = alpha * (off ? tokens.off.opacity : 1);
       };
-      /** The clip's box as the browser snaps it: a pixel short of the next clip. */
+      /** The clip's box as the browser snaps it, including any gap to the next clip. */
       const box = (clip: Clip) => {
         const { left, width } = clipBox(clip, ppf);
         const x0 = Math.round(left * dpr) - originX;
@@ -606,9 +608,13 @@ export function createBodies(
           };
           backs.set(look(clip), path);
           path.body.roundRect(x, y, w, h, radius);
-          path.rail.roundRect(x, y, w, tokens.rail * dpr, [
+          const notch =
+            clip.duration * ppf < CLIP_GAP_MIN_WIDTH
+              ? Math.min(hair, w - hair)
+              : 0;
+          path.rail.roundRect(x, y, w - notch, tokens.rail * dpr, [
             radius,
-            radius,
+            notch ? 0 : radius,
             0,
             0,
           ]);
@@ -618,7 +624,9 @@ export function createBodies(
         (clip.kind === "video" || clip.kind === "image");
       // Runs of narrow clips draw as one body until an edit animates the individual clips.
       const joined = new Set<Clip>();
-      for (const run of offsets.size ? [] : clipRuns(track.clips, ppf)) {
+      for (const run of offsets.size
+        ? []
+        : clipRuns(track.clips, { bodyScale: ppf })) {
         const { first } = run;
         const { src } = first;
         const pictured = pictures(first);
@@ -638,9 +646,10 @@ export function createBodies(
         ctx.fillStyle = tokens.body[look(first)];
         for (const [index, { x0 }] of boxes.entries()) {
           joined.add(parts[index]!);
-          if (index)
+          const previous = boxes[index - 1];
+          if (previous && previous.x1 < x0)
             ctx.fillRect(
-              boxes[index - 1]!.x1,
+              previous.x1,
               bare,
               x0 - boxes[index - 1]!.x1,
               y1 - bare,
@@ -690,7 +699,7 @@ export function createBodies(
         const { x0, x1 } = box(clip);
         const named = clipNamed(placed.duration, ppf);
         const down = Math.round((shift?.y ?? 0) * dpr);
-        const clipTop = (named ? strip : bare) + down;
+        const clipTop = bare + down;
         const clipBottom = y1 + down;
         if (pictured) {
           dim(!clip.enabled);

@@ -268,8 +268,12 @@ test(
       await frames(page, 4);
     };
     await measure("drag", () => pointerGesture((step) => middle + step * 2));
-    const end = right - 0.3;
+    // Wait for the cancelled move to settle before pressing inside the trim handle. At
+    // Fit, Chromium can hit the next clip when the pointer is less than a pixel from the cut.
+    await expect(page.locator(".tl-lanes")).not.toHaveAttribute("data-sliding");
+    const end = right - 1.25;
     await measure("trim", () => pointerGesture((step) => end - (step % 10)));
+    await expect(page.locator('[data-clip-outline="talk-3"]')).toBeVisible();
 
     await page.mouse.click(middle, y);
     await expect(page.locator('[data-clip-outline="talk-3"]')).toBeVisible();

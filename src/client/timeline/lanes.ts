@@ -60,7 +60,6 @@ import {
   RUN_MAX_WIDTH,
   clipBox,
   clipName,
-  clipNamed,
   clipsByTrack,
   pictureSound,
   rowsBetween,
@@ -994,7 +993,6 @@ export function useLaneGestures(options: LaneGestureOptions) {
       !!row &&
       !!ppf &&
       !hoverLabel.current?.querySelector(".tl-name") &&
-      !clipNamed(clip.duration, ppf) &&
       clip.duration * ppf >= RUN_MAX_WIDTH;
     if (tag && tag.dataset.clipTag !== (bare ? clip.id : undefined)) {
       tag.hidden = !bare;

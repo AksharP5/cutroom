@@ -1,3 +1,6 @@
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { ProjectSchema } from "../src/shared/project";
 import { keymap } from "../src/client/keymap";
 import { installWorkCounters, measureWork, settle } from "./work-counts";
 import { test, expect } from "./fixtures";
@@ -10,6 +13,90 @@ import {
   timelineFrames,
   timelineWorkload,
 } from "../scripts/timeline-performance";
+
+test("cuts between narrow and wide clips always break the rail", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Mixed-width cuts" },
+      })
+    ).json(),
+  );
+  const durations = [12, 20, 20, 12, 12, 20];
+  let start = 0;
+  const clips = durations.map((duration, index) => {
+    const at = start;
+    start += duration;
+    return `<div id="cut-${index}" class="clip" data-track-index="0" data-start="${at / 30}" data-duration="${duration / 30}">Picture</div>`;
+  });
+  const file = join(project.path, "index.html");
+  const save = (frames: number) =>
+    writeFile(
+      file,
+      `<main data-composition-id="main" data-fps="30" data-duration="${frames / 30}">${clips.join("")}</main>`,
+    );
+
+  await save(1200);
+  await page.goto(`/#project/${project.id}`);
+  const grid = page.locator(".tl-grid");
+  const viewWidth = () =>
+    grid.evaluate((element: HTMLElement) =>
+      parseFloat(element.style.getPropertyValue("--view")),
+    );
+  await expect.poll(viewWidth).toBeGreaterThan(32);
+  const width = await viewWidth();
+  // At one px per frame each cut lands on a whole pixel at Fit.
+  await save(width - 32);
+  await page.reload();
+  await expect
+    .poll(() =>
+      grid.evaluate((element: HTMLElement) =>
+        Number(element.style.getPropertyValue("--ppf")),
+      ),
+    )
+    .toBe(1);
+  const boxes = await page
+    .locator('[data-clip^="cut-"]')
+    .evaluateAll((elements) =>
+      elements.map((element) => {
+        const { x, y, width } = element.getBoundingClientRect();
+        return { x, y, width };
+      }),
+    );
+  expect(boxes).toHaveLength(durations.length);
+  const x = Math.round(boxes[0]!.x);
+  const row = await page.screenshot({
+    clip: { x, y: Math.round(boxes[0]!.y) + 1, width: start, height: 1 },
+  });
+  const cuts = boxes.slice(1).map((box) => Math.round(box.x - x));
+  const contrasts = await page.evaluate(
+    async ({ png, cuts }) => {
+      const picture = new Image();
+      picture.src = `data:image/png;base64,${png}`;
+      await picture.decode();
+      const canvas = new OffscreenCanvas(picture.width, picture.height);
+      const ctx = canvas.getContext("2d")!;
+      ctx.drawImage(picture, 0, 0);
+      const pixels = ctx.getImageData(0, 0, picture.width, 1).data;
+      return cuts.map((cut) =>
+        Math.max(
+          ...[0, 1, 2].map((channel) =>
+            Math.abs(
+              pixels[(cut - 1) * 4 + channel]! -
+                pixels[(cut - 3) * 4 + channel]!,
+            ),
+          ),
+        ),
+      );
+    },
+    { png: row.toString("base64"), cuts },
+  );
+  for (const [index, difference] of contrasts.entries())
+    expect(difference, `rail at cut ${index + 1}`).toBeGreaterThan(20);
+});
 
 test(
   "1,000 clips show a continuous strip at Fit and keep their own picks at both zoom levels",
@@ -104,15 +191,16 @@ test(
     await page.keyboard.press("Escape");
 
     const railPoint = await point("talk-4");
-    const rail = await pixel(railPoint.x, railPoint.top + 1);
+    // At Fit the midpoint can round onto the trailing notch. Read the rail one pixel before it.
+    const railX = railPoint.end - 2;
+    const railY = railPoint.top + 1;
+    const rail = await pixel(railX, railY);
     expect(rail[3]).toBe(255);
     const lock = timeline.getByRole("button", { name: "Lock A1", exact: true });
     await lock.click();
     await expect(lock).toHaveAttribute("aria-pressed", "true");
     await expect(clip("voice-4")).toHaveCount(1);
-    await expect
-      .poll(() => pixel(railPoint.x, railPoint.top + 1))
-      .toEqual(rail);
+    await expect.poll(() => pixel(railX, railY)).toEqual(rail);
     await lock.click();
     await expect(lock).toHaveAttribute("aria-pressed", "false");
 
@@ -219,7 +307,7 @@ test(
       await expect.poll(async () => (await zoom()) * 75).toBeCloseTo(width, 1);
     };
     await setWidth(47.9);
-    await expect(clip("talk-5")).toHaveClass(/\bbare\b/);
+    await expect(run).toHaveCount(1);
     await expect(name("talk-5")).toHaveCount(0);
     await clip("talk-5").hover();
     await expect(timeline.locator('[data-clip-tag="talk-5"]')).toContainText(
@@ -237,10 +325,14 @@ test(
     await page.keyboard.press("a");
 
     await setWidth(48.1);
-    await expect(clip("talk-5")).not.toHaveClass(/\bbare\b/);
-    await expect(name("talk-5")).toBeVisible();
-    await expect(timeline.locator('[data-clip-tag="talk-5"]')).toHaveCount(0);
+    await expect(run).toHaveCount(1);
+    await expect(name("talk-5")).toHaveCount(0);
+    await clip("talk-5").hover();
+    const tag = timeline.locator('[data-clip-tag="talk-5"]');
+    await expect(tag).toContainText("talk.mp4");
+    await expect(tag).toContainText("00:00:02:15");
     await pick("talk-5");
+    await expect(name("talk-5")).toHaveText("talk.mp4");
     await expect(timeline.locator('[data-clip-outline="voice-5"]')).toHaveCount(
       1,
     );

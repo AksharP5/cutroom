@@ -88,6 +88,10 @@ export const LENGTH_MIN_WIDTH = 200;
 export const PREPARING_MIN_WIDTH = 140;
 /** A clip shows its own name once it is this wide. Narrower, it is picture and sound alone. */
 export const NAME_MIN_WIDTH = 48;
+/** A run or standalone clip shows a name from this width. */
+export const CLIP_LABEL_MIN_WIDTH = 60;
+/** Below this width the cut is a notch in the rail, with the body drawn to the cut. */
+export const CLIP_GAP_MIN_WIDTH = 16;
 /** A same-source run averaging below this width draws as one body. */
 export const RUN_MAX_WIDTH = 6;
 /** Room kept after the last frame when the whole timeline is fitted. */
@@ -374,15 +378,18 @@ export function mountedRange(
   };
 }
 
-/** Zooms at which clips can show their own names, in ascending order. */
-export function clipNameZooms(clips: readonly Clip[]): number[] {
-  return [...new Set(clips.map((clip) => NAME_MIN_WIDTH / clip.duration))].sort(
+/** Zooms at which clips reach the given width, in ascending order. */
+export function clipWidthZooms(
+  clips: readonly Clip[],
+  width = NAME_MIN_WIDTH,
+): number[] {
+  return [...new Set(clips.map((clip) => width / clip.duration))].sort(
     (a, b) => a - b,
   );
 }
 
-/** Names and run membership only change on a width threshold, even during continuous zoom. */
-export function clipNameZoom(stops: readonly number[], ppf: number): number {
+/** The most recent clip width threshold, even during continuous zoom. */
+export function clipWidthZoom(stops: readonly number[], ppf: number): number {
   let from = 0;
   let to = stops.length;
   while (from < to) {
@@ -397,10 +404,14 @@ export const clipNamed = (duration: number, ppf: number) =>
   ppf >= NAME_MIN_WIDTH / duration;
 
 /** Position of a clip's CSS box before device-pixel snapping or the viewport's zoom animation. */
+export const clipGap = (duration: number, ppf: number) =>
+  ppf >= CLIP_GAP_MIN_WIDTH / duration ? 1 : 0;
+
 export function clipBox(clip: Pick<Clip, "start" | "duration">, ppf: number) {
+  const span = clip.duration * ppf;
   return {
     left: clip.start * ppf,
-    width: Math.max(1, clip.duration * ppf - 1),
+    width: Math.max(1, span - clipGap(clip.duration, ppf)),
   };
 }
 
@@ -412,10 +423,14 @@ export interface ClipRun {
 }
 
 /**
- * Stretches of two or more adjacent clips from one file, all too narrow to show their own name.
- * The track is in start order. Overlapping clips retain their own stacking and drawing.
+ * Stretches of two or more adjacent clips from one file. With a scale, only the clips
+ * narrow enough to share a picture or wave are considered. Overlapping clips stay separate.
  */
-export function clipRuns(clips: readonly Clip[], ppf: number): ClipRun[] {
+export function clipRuns(
+  clips: readonly Clip[],
+  options?: { bodyScale: number },
+): ClipRun[] {
+  const ppf = options?.bodyScale;
   const runs: ClipRun[] = [];
   let parts: Clip[] = [];
   let previousEnd = -Infinity;
@@ -439,7 +454,7 @@ export function clipRuns(clips: readonly Clip[], ppf: number): ClipRun[] {
       overlaps ||
       clip.src === null ||
       clip.variableBindings?.image ||
-      clipNamed(clip.duration, ppf)
+      (ppf !== undefined && clipNamed(clip.duration, ppf))
     ) {
       close();
       continue;
@@ -449,9 +464,10 @@ export function clipRuns(clips: readonly Clip[], ppf: number): ClipRun[] {
       last &&
       (last.src !== clip.src ||
         last.kind !== clip.kind ||
-        last.hasAudio !== clip.hasAudio ||
-        last.enabled !== clip.enabled ||
-        last.authoredAudioGroupId !== clip.authoredAudioGroupId ||
+        (ppf !== undefined &&
+          (last.hasAudio !== clip.hasAudio ||
+            last.enabled !== clip.enabled ||
+            last.authoredAudioGroupId !== clip.authoredAudioGroupId)) ||
         clipEnd(last) !== clip.start)
     )
       close();

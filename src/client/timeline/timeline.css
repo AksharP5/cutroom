@@ -639,10 +639,8 @@ input.tl-track-gain {
 }
 
 /*
-  Clip: a 2px kind rail on a tinted name strip over a flat body. Filmstrips and waveforms are drawn
-  over the bodies on .tl-bodies. A clip under 48px wide is bare: no name strip, so its picture has
-  the whole height. When a same-source run averages under 6px a clip, bodies.ts draws one body
-  under the clips' rails. The 1px between each pair of boxes leaves a notch at the cut.
+  A 2px kind rail and flat body sit under the media canvas. A same-source run
+  averaging under 6px per clip shares one picture or wave with notches at its cuts.
 */
 .tl-clip,
 .tl-selected {
@@ -653,12 +651,19 @@ input.tl-track-gain {
 }
 .tl-clip {
   z-index: var(--z-clip);
-  background: linear-gradient(
-    var(--head) var(--size-clip-name),
-    var(--body) var(--size-clip-name)
-  );
-  box-shadow: inset 0 var(--stroke-rail) 0 var(--rail);
+  background:
+    linear-gradient(
+        to left,
+        var(--surface-lane) var(--clip-notch, 0px),
+        var(--rail) 0
+      )
+      top / 100% var(--stroke-rail) no-repeat,
+    var(--body);
   pointer-events: auto;
+}
+.tl-clip.notched {
+  --clip-notch: 1px;
+  border-radius: 0;
 }
 .tl-clip.video,
 .tl-label[data-kind="video"] {
@@ -716,18 +721,15 @@ input.tl-track-gain {
   no hatch, which means an agent is working.
 */
 .tl-clip.preparing {
-  box-shadow: none;
   background:
     linear-gradient(
         to right,
-        var(--rail) calc(var(--prepared, 0) * 100%),
-        var(--rail-pending) 0
+        var(--rail) 0 calc(var(--prepared, 0) * (100% - var(--clip-notch, 0px))),
+        var(--rail-pending) 0 calc(100% - var(--clip-notch, 0px)),
+        var(--surface-lane) 0
       )
       top / 100% var(--stroke-rail) no-repeat,
-    linear-gradient(
-      var(--head) var(--size-clip-name),
-      var(--body) var(--size-clip-name)
-    );
+    var(--body);
 }
 /* "Preparing 26%" shows on clips from 140 px, where a duration needs 200. */
 .tl-length.tl-preparing {
@@ -759,8 +761,8 @@ input.tl-track-gain {
   rail, with the name over it on a backing as wide as the text; a title's words are its body.
   Selected, the name's backing turns to paper.
 */
-.tl-clip:is(.on-audio, .titled, .bare),
-.tl-clip:is(.on-audio, .titled, .bare).selected {
+.tl-clip,
+.tl-clip.selected {
   --head: var(--body);
 }
 .tl-label.on-audio {
@@ -775,13 +777,44 @@ input.tl-track-gain {
 .tl-label:is(.on-audio, .run) .tl-name {
   padding-inline: 2px;
 }
-/*
-  A run of clips too narrow to name themselves has one name, over their picture or sound, with how
-  many clips it stands for. It stays at the run's visible left edge, as a clip's name does.
-*/
-.tl-label.run.on-audio {
+.tl-label.run {
+  --clip-label-inset: 0px;
   --clip-head-text: var(--text-primary);
   --clip-head-meta: var(--text-secondary);
+}
+.tl-label.run.offline {
+  --clip-head-text: var(--danger);
+}
+.tl-label:not(.tag, .titled) > .tl-name,
+.tl-label.tag:not(.selected) {
+  background: var(--surface-hud, var(--clip-name-backing));
+  border-radius: 0 0 var(--radius-clip) 0;
+}
+.tl-label:not(.tag, .titled) > .tl-name {
+  padding: 0 4px;
+  line-height: var(--size-clip-name);
+}
+/* The count wraps whole below the strip when the source name leaves too little room. */
+.tl-label.run .tl-name:has(.tl-run-count) {
+  max-height: var(--size-clip-name);
+  white-space: normal;
+}
+.tl-run-source,
+.tl-run-count {
+  display: inline-block;
+  vertical-align: top;
+  white-space: nowrap;
+}
+.tl-run-source {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tl-label.run .tl-count {
+  font: inherit;
+}
+.tl-label.selected:not(.tag, .titled) > .tl-name {
+  background: var(--selection);
 }
 .tl-count {
   margin-left: 6px;
@@ -801,7 +834,10 @@ input.tl-track-gain {
   border-radius: var(--radius-clip);
   background: var(--head);
 }
-.tl-label.tag.on-audio {
+.tl-label.tag.selected {
+  background: var(--selection);
+}
+.tl-label.tag.on-audio :is(.tl-name, .tl-length) {
   background: none;
 }
 .tl-label.tag.hover {
