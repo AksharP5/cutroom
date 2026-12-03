@@ -145,6 +145,9 @@ export const PreviewReplySchema = z.object({
 export const PREVIEW_FRAME_TIMEOUT =
   "The preview did not draw the frame in time.";
 
+/** How long a paused preview can apply new timing before the viewer reloads. */
+export const PREVIEW_TIMING_TIMEOUT_MS = 5_000;
+
 export const PreviewFrameStatusSchema = z.object({
   source: z.literal("cutroom-preview"),
   type: z.literal("frame-status"),

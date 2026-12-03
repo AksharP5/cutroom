@@ -10,6 +10,7 @@ import {
 import { flushSync } from "react-dom";
 import {
   PREVIEW_FRAME_TIMEOUT,
+  PREVIEW_TIMING_TIMEOUT_MS,
   TrackGainPreviewSchema,
 } from "../../shared/preview";
 import type { EditorMode } from "../../shared/editor";
@@ -476,13 +477,9 @@ export function Viewer({
           ) {
             const timing = new AbortController();
             const timingSignal = AbortSignal.any([signal, timing.signal]);
-            // Native playback keeps the old picture until the timing update
-            // paints. A slow compile can still finish before a cold document
-            // would load and decode the same frame.
-            const timingTimeout = usePipeline.getState().enabled ? 2000 : 5000;
             const timingTimer = window.setTimeout(
               () => timing.abort(),
-              timingTimeout,
+              PREVIEW_TIMING_TIMEOUT_MS,
             );
             const stop = useTransport.subscribe((state, previous) => {
               if (
