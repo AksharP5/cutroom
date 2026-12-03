@@ -191,15 +191,16 @@ test(
     await page.keyboard.press("Escape");
 
     const railPoint = await point("talk-4");
-    const rail = await pixel(railPoint.x, railPoint.top + 1);
+    // At Fit the midpoint can round onto the trailing notch. Read the rail one pixel before it.
+    const railX = railPoint.end - 2;
+    const railY = railPoint.top + 1;
+    const rail = await pixel(railX, railY);
     expect(rail[3]).toBe(255);
     const lock = timeline.getByRole("button", { name: "Lock A1", exact: true });
     await lock.click();
     await expect(lock).toHaveAttribute("aria-pressed", "true");
     await expect(clip("voice-4")).toHaveCount(1);
-    await expect
-      .poll(() => pixel(railPoint.x, railPoint.top + 1))
-      .toEqual(rail);
+    await expect.poll(() => pixel(railX, railY)).toEqual(rail);
     await lock.click();
     await expect(lock).toHaveAttribute("aria-pressed", "false");
 
