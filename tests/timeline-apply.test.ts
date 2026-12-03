@@ -2416,6 +2416,39 @@ test("slipping the sound alone puts it out of sync by that many frames", () => {
   expect(syncOffsets(state).size).toBe(0);
 });
 
+test("aligned linked cuts agree with decoded source maps", () => {
+  const ramp = {
+    version: 1,
+    lanes: [
+      {
+        target: "rate",
+        points: [
+          { t: 0, v: 0.5 },
+          { t: 2, v: 2 },
+        ],
+      },
+    ],
+  };
+  for (const automation of [null, JSON.stringify(ramp)]) {
+    const clips = talk("a", 30, 60, 1).map((clip) => ({ ...clip, automation }));
+    const decoded = clips.map((clip) =>
+      clip.kind === "audio"
+        ? {
+            ...clip,
+            // The same curve with a different stored spelling takes the decoded path.
+            automation: automation
+              ? JSON.stringify(ramp, null, 2)
+              : JSON.stringify({ version: 1, lanes: [] }),
+          }
+        : clip,
+    );
+    const fps = { num: 30000, den: 1001 };
+    const expected = syncOffsets({ clips: decoded, fps });
+    expect(expected.size).toBe(0);
+    expect(syncOffsets({ clips, fps })).toEqual(expected);
+  }
+});
+
 test("slide moves a clip between its neighbours, which trim to follow with their sound", () => {
   const state = timeline(
     [...talk("a", 0, 30, 0), ...talk("b", 30, 30, 1), ...talk("c", 60, 30, 3)],
