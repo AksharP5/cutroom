@@ -1,3 +1,5 @@
+import { copyFile, readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import { timelineWorkload } from "../scripts/timeline-performance";
 import { test, expect } from "./fixtures";
@@ -171,6 +173,19 @@ test(
   async ({ page, request }) => {
     test.setTimeout(120_000);
     const project = await timelineWorkload(request, 1000);
+    // Give this clip its own source so it has a name separate from the run.
+    const file = join(project.path, "index.html");
+    await copyFile(
+      join(project.path, "talk.mp4"),
+      join(project.path, "cut.mp4"),
+    );
+    await writeFile(
+      file,
+      (await readFile(file, "utf8")).replace(
+        '<video id="talk-7" src="talk.mp4"',
+        '<video id="talk-7" src="cut.mp4"',
+      ),
+    );
     await page.goto(`/#project/${project.id}`);
     await waitForTimelineBodies(page);
     await page.keyboard.press("Control+4");
@@ -187,7 +202,7 @@ test(
     await page.keyboard.press("Control+Equal");
     const first = await frame();
     expect(first.name).toMatchObject({
-      text: "talk.mp4",
+      text: "cut.mp4",
       visible: true,
       insideViewport: true,
       insideClip: true,
