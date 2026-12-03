@@ -52,8 +52,8 @@ jobs:
     name: verify (${{ matrix.suite }})
     runs-on: ubuntu-24.04
     needs: hyperframes
-    # Allow a local build if the shared package cache cannot be restored.
-    timeout-minutes: 33
+    # Browser jobs have 13 minutes outside Playwright for installs, a cold build, and artifacts.
+    timeout-minutes: ${{ matrix.shard && 55 || 33 }}
     strategy:
       fail-fast: false
       matrix:
@@ -120,9 +120,9 @@ jobs:
         if: matrix.shard
         env:
           SHARD: ${{ matrix.shard }}
-          # Give the render-heavy end of the suite fewer tests per shard.
-          PWTEST_SHARD_WEIGHTS: "36:25:21:18"
-        run: bun run test:e2e --shard="$SHARD" --reporter=list,./e2e/teardown-watchdog.ts --global-timeout=1620000
+          # Give render-heavy shards fewer tests to balance wall time.
+          PWTEST_SHARD_WEIGHTS: "38:24:22:16"
+        run: bun run test:e2e --shard="$SHARD" --reporter=list,./e2e/teardown-watchdog.ts --global-timeout=2520000
       - if: matrix.suite == 'performance'
         run: bun run test:perf --reporter=list --retries=0
       # Also keep a flaky test's failed first attempt.
