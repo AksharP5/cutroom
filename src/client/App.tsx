@@ -132,6 +132,7 @@ function ProjectSwitcher({
         <span
           className="project-lint-count"
           data-errors={lint?.errors || undefined}
+          aria-hidden="true"
         >
           {count}
         </span>
