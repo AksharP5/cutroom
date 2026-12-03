@@ -88,7 +88,7 @@ const seamOpacity = (page: Page) =>
     ),
   );
 
-test("a keyboard ripple and its Undo land in the first frame, with a seam on the lane they cut", async ({
+test("Shift+X and its Undo land in the first frame, with a seam on the lane they cut", async ({
   page,
   request,
 }) => {
@@ -99,7 +99,7 @@ test("a keyboard ripple and its Undo land in the first frame, with a seam on the
   await shot.click();
 
   let frame = await firstFrameAfterKey(page, "after");
-  await page.keyboard.press("Delete");
+  await page.keyboard.press("Shift+X");
   const ripple = await frame();
   // The clip after the cut is where the edit puts it on the first frame drawn: nothing slides.
   expect(Math.abs(ripple.left - cut)).toBeLessThan(1);

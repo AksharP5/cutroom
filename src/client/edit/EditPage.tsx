@@ -188,12 +188,17 @@ export function EditPage({
   });
   const [zoom, setZoom] = useState<Zoom>("fit");
   const [fullscreen, setFullscreen] = useState(false);
-  const history = useTimeline((state) => state.history);
+  const historyUnavailable = useTimeline(
+    (state) => state.history.historyUnavailable,
+  );
   const composition = useTimeline((state) => state.composition);
   /** The timeline to open is known, so the viewer loads only that one. */
   const opened = useTimeline((state) => state.projectId === projectId);
   const missingRoot = useWorkspace(
     (state) => state.editorErrors.timeline === NO_COMPOSITION_ROOT,
+  );
+  const canUndoMissingRoot = useTimeline(
+    (state) => missingRoot && state.history.canUndo,
   );
   useFollowVariables(projectId, opened ? composition : null);
   const source = useSource((state) => state.file !== null);
@@ -723,11 +728,11 @@ export function EditPage({
                 </button>
               ))}
             </div>
-            {history.historyUnavailable && (
+            {historyUnavailable && (
               <span
                 className="edit-history-unavailable"
                 role="status"
-                title={history.historyUnavailable}
+                title={historyUnavailable}
               >
                 Undo is unavailable
               </span>
@@ -868,10 +873,10 @@ export function EditPage({
             <p role="alert">
               {composition} has no composition to edit. Add{" "}
               <code>data-composition-id</code> to its root element
-              {history.canUndo ? ", or undo the last change." : "."}
+              {canUndoMissingRoot ? ", or undo the last change." : "."}
             </p>
             <div>
-              {history.canUndo && (
+              {canUndoMissingRoot && (
                 <button
                   className="secondary-button"
                   onClick={() => step("undo")}

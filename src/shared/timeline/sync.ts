@@ -63,14 +63,24 @@ export function syncOffsets({ clips, fps }: Pick<Timeline, "clips" | "fps">) {
   const offsets = new Map<string, number>();
   for (const group of groups.values())
     for (const clip of group) {
-      const own = lineOf(clip);
+      const sameStoredRate = (other: Clip) =>
+        other.playbackRate === clip.playbackRate &&
+        other.automation === clip.automation;
       const partner = group.find(
         (other) =>
           isAudioKind(other.kind) !== isAudioKind(clip.kind) &&
           other.src === clip.src &&
-          sameCurve(lineOf(other).curve, own.curve),
+          (sameStoredRate(other) ||
+            sameCurve(lineOf(other).curve, lineOf(clip).curve)),
       );
-      if (!partner) continue;
+      if (
+        !partner ||
+        // Linked cuts with the same timeline and source in-points have no drift to decode.
+        (partner.start === clip.start &&
+          partner.mediaStart === clip.mediaStart &&
+          sameStoredRate(partner))
+      )
+        continue;
       const entry = entryOf(clip);
       if (entry.drift?.partner !== partner)
         entry.drift = { partner, offset: drift(clip, partner) };
