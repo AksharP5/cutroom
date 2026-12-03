@@ -30,7 +30,7 @@ const sum = (values: number[]) =>
 const scrubSteps = 90;
 // Alternate which condition goes first, so a runner slowing down over a pair counts against
 // both. One playback run on CI ranges from 2 to 34 late frames with no change, so playback
-// pools six pairs. Runners differ several-fold in how many scrub frames arrive late (2% to
+// measures six pairs. Runners differ several-fold in how many scrub frames arrive late (2% to
 // 39% with nothing selected), so scrubbing is judged on work that is measured.
 const pairs = (mode: "playback" | "scrub", count: number) =>
   Array.from({ length: count }, (_, run) =>
@@ -308,6 +308,9 @@ test(
             sum(runs.map((result) => result.lateFrames)) /
             sum(runs.map((result) => result.frames.length)),
           stalls: runs.map((result) => result.stalls),
+          hitchRates: runs.map(
+            (result) => result.stalls / result.frames.length,
+          ),
           // Frames that missed at least two display refreshes: a hitch a viewer notices.
           stallRate:
             sum(runs.map((result) => result.stalls)) /
@@ -330,10 +333,19 @@ test(
       editorCpuRatios,
       medianEditorCpuRatio: median(editorCpuRatios),
     };
+    const playback = (selected: boolean) =>
+      summary.find(
+        (result) => result.mode === "playback" && result.selected === selected,
+      )!;
+    const pairedHitchRates = playback(true).hitchRates.map(
+      (rate, run) => rate - playback(false).hitchRates[run]!,
+    );
+    const hitchedPairs = pairedHitchRates.filter((rate) => rate >= 0.04).length;
     const evidence = JSON.stringify(
       {
         browser: page.context().browser()?.version(),
         scrubCost,
+        pairedHitchRates,
         summary,
         results,
       },
@@ -346,7 +358,13 @@ test(
     });
     if (process.env.CUTROOM_POSITION_TIMING_OUT)
       await writeFile(process.env.CUTROOM_POSITION_TIMING_OUT, evidence);
-    console.log(JSON.stringify({ positionObservation: summary, scrubCost }));
+    console.log(
+      JSON.stringify({
+        positionObservation: summary,
+        scrubCost,
+        pairedHitchRates,
+      }),
+    );
     for (const result of results) {
       expect(result.frames.length).toBeGreaterThan(30);
       if (!result.selected) {
@@ -378,10 +396,6 @@ test(
         `${result.mode}: outline box budget`,
       ).toBeLessThan(5);
     }
-    const playback = (selected: boolean) =>
-      summary.find(
-        (result) => result.mode === "playback" && result.selected === selected,
-      )!;
     const rates = playback(true).observationsPerSecond;
     // The bridge polls every 350 ms and also checks at transport changes.
     // Use the time the preview actually spent collecting reads, including those checks.
@@ -397,13 +411,13 @@ test(
       median(rates),
       "playback: median observations per second",
     ).toBeLessThan(4);
-    // CI's software-rendered preview misses one refresh on 20% to 55% of playback frames with
-    // nothing selected, so a frame just past 1.5 intervals flips on runner noise. Two missed
-    // refreshes stay rare (about 3%) and are what a selected clip's extra work would add.
+    // Count hitches that miss at least two refreshes, selected minus empty, in each pair. A
+    // Position stall adds them to every pair. On CI the first two pairs still run while the
+    // runner warms up, and their selected runs land at its slowest, so they often add 4 points.
     expect(
-      playback(true).stallRate - playback(false).stallRate,
-      "playback: added rate of frames that missed two or more refreshes",
-    ).toBeLessThan(0.04);
+      hitchedPairs,
+      "playback: pairs where the selected title added 4 or more points of frames that missed two or more refreshes",
+    ).toBeLessThan(4);
     // Many reads that each stay under the per-read budget still add up on every seek.
     expect(
       positionMsPerStep,
