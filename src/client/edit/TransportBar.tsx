@@ -1,25 +1,25 @@
 import { useEffect, useRef, useState } from "react";
 import type { PointerEvent, ReactNode } from "react";
 import {
+  DotsThree,
   LinkSimple,
   Magnet,
   Pause,
   Play,
   Repeat,
-  SkipBack,
-  SkipForward,
-  SpeakerHigh,
-  SpeakerSlash,
-  Waveform,
 } from "@phosphor-icons/react";
 import { useShallow } from "zustand/react/shallow";
 import { VoiceoverRecordMark } from "../voiceover/Voiceover";
 import type { VoiceoverSession } from "../voiceover/session";
-import { blurPointerButton, hint, runAction } from "../keymap";
+import { blurPointerButton, hint, keymap, runAction } from "../keymap";
+import { MenuButton } from "../components/MenuButton";
+import type { MenuItem } from "../components/menu";
+import { trackDensities } from "../../shared/timeline/view";
+import { saveViewSettings, useViewSettings } from "../timeline/viewSettings";
 import type { EditorMode } from "../../shared/editor";
 import { useWorkspace } from "../workspace";
 import { useTimeline } from "./timeline";
-import { timelineTools, ToolButtons } from "./ToolButtons";
+import { pictureTools, timelineTools, ToolButtons } from "./ToolButtons";
 import {
   formatTimecode,
   quietTimecode,
@@ -208,23 +208,25 @@ function speedLabel(state: TransportState) {
 }
 
 /**
- * The bar between the viewer and the timeline: the clock over the track heads, the timeline's
- * tools, the transport centred under the picture, then the switches that change what an edit or
- * playback does. Everything in it acts on the timeline or the playhead.
+ * The bar between the viewer and the timeline: the clock over the track heads and the timeline's
+ * tools, Play centred under the picture, then the switches that change what an edit does, the
+ * timeline's zoom and one menu for everything used less. A control in its usual state draws no
+ * box; Loop shows only while it is on.
  */
 export function TransportBar({
   player,
   voiceover,
-  fullscreen,
   mode,
   onMode,
+  zoomSlot,
 }: {
   player: Transport;
   /** Recording belongs to the timeline, so the source's bar has none. */
   voiceover?: VoiceoverSession;
-  fullscreen: boolean;
   mode: EditorMode;
   onMode(mode: EditorMode): void;
+  /** Receives the place the timeline shows its zoom slider in. */
+  zoomSlot(element: HTMLElement | null): void;
 }) {
   // Everything but the frame, so playback does not re-render the bar.
   const { state, range, fps, loop, muted } = player.use(
@@ -232,123 +234,151 @@ export function TransportBar({
   );
   const snapping = useTimeline((state) => state.snapping);
   const linkedSelection = useTimeline((state) => state.linkedSelection);
-  const audioScrubbing = useWorkspace((state) => state.audioScrubbing);
-  const inspector = useWorkspace((state) => state.inspector);
   const playing = state.kind !== "stopped" && state.kind !== "scrubbing";
+  const armedPicture = pictureTools.find((tool) => tool.mode === mode);
   // The timeline's marks are on its ruler; a source's have no other place on screen.
   const marks =
     player !== transport && (range.in !== null || range.out !== null);
+  const more = (): MenuItem[] => {
+    const { audioScrubbing, mixer } = useWorkspace.getState();
+    const { density, heights } = useViewSettings.getState();
+    const sized = Object.keys(heights).length > 0;
+    return [
+      { action: "controlClipPrev" },
+      { action: "controlClipNext" },
+      "separator",
+      {
+        label: keymap.controlLoop.label,
+        keys: keymap.controlLoop.keys[0],
+        checked: loop,
+        run: () => player.toggleLoop(),
+      },
+      { label: "Mute", checked: muted, run: () => player.toggleMute() },
+      {
+        label: keymap.editScrubAudio.label,
+        keys: keymap.editScrubAudio.keys[0],
+        checked: audioScrubbing,
+        run: () => useWorkspace.setState({ audioScrubbing: !audioScrubbing }),
+      },
+      "separator",
+      {
+        label: "Fit timeline",
+        keys: keymap.viewZoomSubZoomToFit.keys[0],
+        run: () => runAction("viewZoomSubZoomToFit"),
+      },
+      ...trackDensities.map((value): MenuItem => ({
+        label: `${value[0]!.toUpperCase()}${value.slice(1)} tracks`,
+        radio: true,
+        checked: !sized && density === value,
+        run: () =>
+          saveViewSettings({
+            ...useViewSettings.getState(),
+            density: value,
+            heights: {},
+          }),
+      })),
+      "separator",
+      {
+        label: "Mixer",
+        checked: mixer,
+        run: () => useWorkspace.setState({ mixer: !mixer }),
+      },
+    ];
+  };
   return (
-    <>
-      <div
-        className="shell-bar"
-        role="toolbar"
-        aria-label="Transport"
-        data-inspector={inspector}
-        onClick={blurPointerButton}
-      >
-        <div className="shell-bar-start">
-          <Timecode player={player} voiceover={voiceover} />
-          <ToolButtons tools={timelineTools} mode={mode} onMode={onMode} />
-        </div>
-        <div className="shell-transport">
-          <button
-            className="edit-icon shell-transport-side"
-            aria-label="Previous edit"
-            title={hint("controlClipPrev")}
-            onClick={() => runAction("controlClipPrev")}
-          >
-            <SkipBack weight="fill" />
-          </button>
-          <button
-            className="edit-icon"
-            aria-label="Play"
-            aria-pressed={playing}
-            title={hint("controlPlayToggle")}
-            onClick={() => player.dispatch({ type: "toggle" })}
-          >
-            {playing ? <Pause weight="fill" /> : <Play weight="fill" />}
-          </button>
-          <button
-            className="edit-icon shell-transport-side"
-            aria-label="Next edit"
-            title={hint("controlClipNext")}
-            onClick={() => runAction("controlClipNext")}
-          >
-            <SkipForward weight="fill" />
-          </button>
-          <span className="edit-shuttle" aria-label="Playback speed">
-            {speedLabel(state)}
+    <div
+      className="shell-bar"
+      role="toolbar"
+      aria-label="Transport"
+      onClick={blurPointerButton}
+    >
+      <div className="shell-bar-start">
+        <Timecode player={player} voiceover={voiceover} />
+        <ToolButtons
+          tools={
+            armedPicture ? [...timelineTools, armedPicture] : timelineTools
+          }
+          mode={mode}
+          // The armed picture tool's own press puts it down and goes back to Select.
+          onMode={(next) =>
+            onMode(next === armedPicture?.mode ? "select" : next)
+          }
+        />
+      </div>
+      <div className="shell-transport">
+        <button
+          className="edit-icon"
+          aria-label="Play"
+          aria-pressed={playing}
+          title={hint("controlPlayToggle")}
+          onClick={() => player.dispatch({ type: "toggle" })}
+        >
+          {playing ? <Pause weight="fill" /> : <Play weight="fill" />}
+        </button>
+        <span className="edit-shuttle" aria-label="Playback speed">
+          {speedLabel(state)}
+        </span>
+      </div>
+      <div className="shell-bar-end">
+        {marks && (
+          <span className="edit-range">
+            {range.in !== null && (
+              <>
+                <span className="edit-range-label">In</span>{" "}
+                <TimecodeText timecode={formatTimecode(range.in, fps)} />
+              </>
+            )}
+            {range.out !== null && (
+              <>
+                {" "}
+                <span className="edit-range-label">Out</span>{" "}
+                <TimecodeText timecode={formatTimecode(range.out - 1, fps)} />
+              </>
+            )}
           </span>
-        </div>
-        <div className="shell-bar-end">
-          {marks && (
-            <span className="edit-range">
-              {range.in !== null && (
-                <>
-                  <span className="edit-range-label">In</span>{" "}
-                  <TimecodeText timecode={formatTimecode(range.in, fps)} />
-                </>
-              )}
-              {range.out !== null && (
-                <>
-                  {" "}
-                  <span className="edit-range-label">Out</span>{" "}
-                  <TimecodeText timecode={formatTimecode(range.out - 1, fps)} />
-                </>
-              )}
-            </span>
-          )}
-          <button
-            className="edit-icon"
-            aria-label="Snapping"
-            aria-pressed={snapping}
-            title={hint("editSnapping")}
-            onClick={() => useTimeline.setState({ snapping: !snapping })}
-          >
-            <Magnet weight={snapping ? "fill" : "regular"} />
-          </button>
-          <button
-            className="edit-icon shell-switch"
-            aria-label="Linked selection"
-            aria-pressed={linkedSelection}
-            title={hint("editLinkedSelection")}
-            onClick={() => runAction("editLinkedSelection")}
-          >
-            <LinkSimple />
-          </button>
-          <button
-            className="edit-icon shell-switch"
-            aria-label="Audio scrubbing"
-            aria-pressed={audioScrubbing}
-            title={hint("editScrubAudio")}
-            onClick={() =>
-              useWorkspace.setState({ audioScrubbing: !audioScrubbing })
-            }
-          >
-            <Waveform />
-          </button>
-          <span className="edit-separator" />
+        )}
+        {/* Before the switches, so turning it on moves nothing else. */}
+        {loop && (
           <button
             className="edit-icon"
             aria-label="Loop"
-            aria-pressed={loop}
+            aria-pressed
             title={hint("controlLoop")}
             onClick={() => player.toggleLoop()}
           >
-            <Repeat weight={loop ? "fill" : "regular"} />
+            <Repeat weight="fill" />
           </button>
-          <button
-            className="edit-icon"
-            aria-label="Mute"
-            aria-pressed={muted}
-            title="Mute"
-            onClick={() => player.toggleMute()}
-          >
-            {muted ? <SpeakerSlash /> : <SpeakerHigh weight="fill" />}
-          </button>
-        </div>
+        )}
+        <button
+          className="edit-icon shell-switch"
+          aria-label="Snapping"
+          aria-pressed={snapping}
+          title={hint("editSnapping")}
+          onClick={() => useTimeline.setState({ snapping: !snapping })}
+        >
+          <Magnet weight="fill" />
+        </button>
+        <button
+          className="edit-icon shell-switch"
+          aria-label="Linked selection"
+          aria-pressed={linkedSelection}
+          title={hint("editLinkedSelection")}
+          onClick={() => runAction("editLinkedSelection")}
+        >
+          <LinkSimple />
+        </button>
+        <span ref={zoomSlot} className="shell-zoom" />
+        <MenuButton
+          className="edit-icon"
+          label="More"
+          name="More"
+          title="Playback, track heights and the mixer"
+          end
+          items={more}
+        >
+          <DotsThree weight="bold" />
+        </MenuButton>
       </div>
-    </>
+    </div>
   );
 }

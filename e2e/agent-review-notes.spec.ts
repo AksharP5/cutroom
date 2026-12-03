@@ -45,7 +45,7 @@ test("a drawing waits in chat and Send now carries its captured frame", async ({
   const send = page.getByRole("button", { name: "Send now" });
   await expect(send).toHaveCount(0);
   await expect(page.getByText(reply.text.split("\n")[0])).toBeVisible();
-  await page.getByRole("button", { name: /^Draw/ }).click();
+  await page.getByRole("button", { name: "Draw", exact: true }).click();
   const picture = await page.locator(".edit-picture").boundingBox();
   if (!picture) throw new Error("The picture has no box.");
   await page.mouse.move(

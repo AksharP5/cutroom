@@ -7,6 +7,7 @@ import {
   scrubHandle,
   waitFrames,
 } from "./position-helpers";
+import { historyStep } from "./menus";
 
 test("500 clips: position scrubs paint live, cancel cleanly and commit one undo step", async ({
   page,
@@ -101,8 +102,7 @@ test("500 clips: position scrubs paint live, cancel cleanly and commit one undo 
   await page.mouse.up();
   await expect(field).toHaveValue("120 px");
   await expect.poll(() => commands.length).toBe(1);
-  const undo = page.getByRole("button", { name: "Undo", exact: true });
-  await undo.hover();
+  await page.locator(".project-switcher").hover();
   const changes = inspector.getByRole("heading", { name: "Changes 1" });
   await expect(changes).toBeVisible();
   // Hold the Inspector refresh while Undo restores the picture and fields.
@@ -113,7 +113,7 @@ test("500 clips: position scrubs paint live, cancel cleanly and commit one undo 
     await route.continue();
   });
   try {
-    await undo.click();
+    await historyStep(page, "Undo");
     await expect(field).toHaveValue("0 px");
     await expect.poll(x).toBe(60);
     await expect(changes).toBeVisible();
@@ -286,7 +286,7 @@ test("delayed promotion preserves a second Position drag and returning step keys
   await page.keyboard.up("ArrowUp");
   await page.keyboard.up("ArrowDown");
   await field.press("Enter");
-  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await historyStep(page, "Undo");
   await expect(field).toHaveValue("0 px");
   await expect.poll(x).toBe(60);
 });

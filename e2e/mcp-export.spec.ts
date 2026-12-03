@@ -367,7 +367,9 @@ test("a reload in another project finds the running export and can cancel it", a
     );
     await page.reload();
     await expect(page.locator(".project-switcher")).toHaveText(beta.name);
-    await expect(page.locator(".export-indicator")).toHaveText(/^Exporting/);
+    await expect(page.locator(".export-indicator")).toHaveAccessibleName(
+      /^Exporting/,
+    );
     await page.locator(".export-indicator").click();
     await expect(page.getByRole("dialog")).toContainText(alpha.name);
     await expect(page.getByRole("dialog")).toContainText(started.outputPath);

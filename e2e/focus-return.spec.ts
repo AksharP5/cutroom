@@ -1,6 +1,7 @@
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import { ProjectSchema } from "../src/shared/project";
 import { expect, test } from "./fixtures";
+import { menuRow } from "./menus";
 
 test.beforeEach(async ({ page, request }) => {
   const project = ProjectSchema.parse(
@@ -32,15 +33,18 @@ test.beforeEach(async ({ page, request }) => {
   await page.keyboard.press("Control+4");
 });
 
-for (const label of ["Viewer zoom", "Track density"]) {
+for (const [label, row] of [
+  ["Viewer", "Fit"],
+  ["More", "Normal tracks"],
+] as const) {
   for (const dismiss of ["choose", "outside"] as const) {
-    test(`${label}: ${dismiss} returns transport and destination keys to editing`, async ({
+    test(`${label} menu: ${dismiss} returns transport and destination keys to editing`, async ({
       page,
     }, info) => {
-      await page.getByRole("combobox", { name: label, exact: true }).click();
-      const list = page.getByRole("listbox", { name: `${label} options` });
+      const choice = await menuRow(page, label, row);
+      const list = page.getByRole("menu", { name: label });
       await expect(list).toBeVisible();
-      if (dismiss === "choose") await list.getByRole("option").first().click();
+      if (dismiss === "choose") await choice.click();
       else
         // The empty header between the editor's and the picture's tools.
         await page
@@ -146,16 +150,16 @@ test("a pointer menu restores an interrupted field, while a keyboard picker keep
   page,
 }) => {
   const composer = page.getByRole("textbox", { name: "Message your agent" });
-  const zoom = page.getByRole("combobox", { name: "Viewer zoom", exact: true });
+  const zoom = page.locator(".shell-fit");
   await composer.fill("Keep typing here");
-  await zoom.click();
-  await page.getByRole("option", { name: "Fit", exact: true }).click();
+  await (await menuRow(page, "Viewer", "Fit")).click();
   await expect(composer).toBeFocused();
   await page.keyboard.type(" lk");
   await expect(composer).toHaveValue("Keep typing here lk");
   await page.keyboard.press("Escape");
   await zoom.focus();
-  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("menu", { name: "Viewer" })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(zoom).toBeFocused();
 });

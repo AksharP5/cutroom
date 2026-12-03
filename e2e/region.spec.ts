@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures";
 import { createPositionProject, seekFrame } from "./position-helpers";
+import { menuRow } from "./menus";
 
 // A 640x360 frame: a dark screen with a green button right of centre.
 const screen = `<!doctype html><html><head><style>html,body{margin:0;background:#000}#screen{position:absolute;inset:0;background:#202020}#screen i{position:absolute;left:400px;top:90px;width:80px;height:30px;background:#00ff00}</style></head><body><main id="main" data-composition-id="main" data-width="640" data-height="360" data-fps="30" data-duration="3"><div id="screen" class="clip" data-start="0" data-duration="3" data-track-index="0"><i></i></div></main></body></html>`;
@@ -63,8 +64,9 @@ test("a zoom drawn on the picture lands on an adjustment layer, aims by dragging
   const { layer } = await open(page, request);
   await page.keyboard.press("h");
   await expect(
-    page.getByRole("button", { name: "Zoom and highlight H" }),
-  ).toHaveAttribute("aria-pressed", "true");
+    await menuRow(page, "Viewer", "Zoom and highlight"),
+  ).toHaveAttribute("aria-checked", "true");
+  await page.keyboard.press("Escape");
 
   // A drag over the button's corner of the frame: a box of the frame's shape, a quarter wide.
   await drag(page, await at(page, 0.55, 0.2), await at(page, 0.8, 0.45));

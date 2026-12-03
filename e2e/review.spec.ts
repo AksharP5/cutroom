@@ -11,6 +11,7 @@ import {
 } from "../src/shared/project";
 import { ReviewItemSchema } from "../src/shared/review";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
+import { historyStep, readRow } from "./menus";
 
 test("an invalid clip envelope keeps the picture, Review, and Undo usable", async ({
   page,
@@ -66,11 +67,12 @@ test("an invalid clip envelope keeps the picture, Review, and Undo usable", asyn
     page.getByRole("button", { name: "Review", exact: true }).click();
   const changes = page.getByRole("list", { name: "Agent changes" });
   const accept = page.getByRole("button", { name: "Accept all agent changes" });
-  const undo = page.getByRole("button", { name: "Undo", exact: true });
   await openReview();
   await expect(changes).toContainText("Edited index.html composition");
   await expect(accept).toBeVisible();
-  await expect(undo).toBeEnabled();
+  await expect
+    .poll(() => readRow(page, "Project", /^Undo/))
+    .toMatchObject({ enabled: true });
   await page.screenshot({
     path: info.outputPath("invalid-source-review.png"),
     animations: "disabled",
@@ -102,13 +104,13 @@ test("an invalid clip envelope keeps the picture, Review, and Undo usable", asyn
   await expect(
     page.getByText(/Clip voice has invalid audio automation/).first(),
   ).toBeVisible();
-  await undo.click();
+  await historyStep(page, "Undo");
   await expect(headline).toHaveText("Updated picture");
   await expect(
     page.getByText(/Clip voice has invalid audio automation/),
   ).toHaveCount(0);
   await expect(changes).toContainText("Edited index.html composition");
-  await page.getByRole("button", { name: "Redo", exact: true }).click();
+  await historyStep(page, "Redo");
   await expect(headline).toHaveText("Updated picture");
   await expect(
     page.getByText(/Clip voice has invalid audio automation/).first(),
@@ -345,7 +347,7 @@ test("typing a note after a stroke never drives the editor, and another note kee
   await untouched("look in");
 
   // Pinning a comment while a note is half written keeps the words and the typing.
-  await page.getByRole("button", { name: /^Comment/ }).click();
+  await page.getByRole("button", { name: "Comment", exact: true }).click();
   await page.getByLabel("Pin a comment on the composition").click();
   await page.keyboard.type(" to play");
   await untouched("look in to play");

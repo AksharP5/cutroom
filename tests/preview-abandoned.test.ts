@@ -8,6 +8,7 @@ const g = globalThis as Record<string, unknown>;
 const patched = [
   "window",
   "localStorage",
+  "sessionStorage",
   "matchMedia",
   "requestAnimationFrame",
   "cancelAnimationFrame",
@@ -32,6 +33,11 @@ g.localStorage ??= {
   getItem: (k: string) => store.get(k) ?? null,
   setItem: (k: string, v: string) => store.set(k, v),
   removeItem: (k: string) => store.delete(k),
+};
+g.sessionStorage ??= {
+  getItem: () => null,
+  setItem() {},
+  removeItem() {},
 };
 g.matchMedia ??= () => ({
   matches: false,

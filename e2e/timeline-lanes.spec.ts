@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { ProjectSchema } from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import { expect, test } from "./fixtures";
+import { menuRow } from "./menus";
 
 /** A four-second colour clip with a tone. */
 const media = (path: string, color: string, hz: number) =>
@@ -123,7 +124,6 @@ test("sound under its own picture goes unnamed, titles show their words, missing
     timeline.getByRole("separator", { name: "Height V2" }),
   ).toHaveAttribute("aria-valuenow", "32");
   // Compact asks for small tracks, so it keeps them small.
-  await timeline.getByRole("combobox", { name: "Track density" }).click();
-  await page.getByRole("option", { name: "Compact" }).click();
+  await (await menuRow(page, "More", "Compact tracks")).click();
   await expect(height).toHaveAttribute("aria-valuenow", "32");
 });

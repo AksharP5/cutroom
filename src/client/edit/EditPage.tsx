@@ -3,16 +3,7 @@ import { isAudioKind } from "../../shared/timeline/schema";
 import { watchMattes } from "./mattes";
 import { watchPreparation } from "./preparation";
 import { useContext, useEffect, useRef, useState } from "react";
-import type { ReactNode } from "react";
-import {
-  ArrowClockwise,
-  ArrowCounterClockwise,
-  Code,
-  CornersIn,
-  CornersOut,
-  FrameCorners,
-  GridNine,
-} from "@phosphor-icons/react";
+import { CaretDown, CornersIn, CornersOut } from "@phosphor-icons/react";
 import { z } from "zod";
 import type { EditorContext } from "../../shared/editor";
 import type { ReviewItem } from "../../shared/review";
@@ -26,6 +17,7 @@ import {
   focusPanel,
   hint,
   isTyping,
+  keymap,
   missingNotice,
   runAction,
   useKeymap,
@@ -52,7 +44,8 @@ import { keyAt, keyframeFrames, removeAt } from "./keyframeKeys";
 import { inspectorSubject } from "./inspector/fields";
 import { editorContext, publishSelection } from "./agentContext";
 import { ExportControl } from "./ExportDialog";
-import { SelectMenu } from "../components/SelectMenu";
+import { MenuButton } from "../components/MenuButton";
+import type { MenuItem } from "../components/menu";
 import {
   receiveAnimationFeedback,
   editTimeline,
@@ -80,7 +73,6 @@ import { CompositionPath } from "./CompositionPath";
 import { Divider } from "../components/Divider";
 import { lastTimeline, newTimeline } from "./compositions";
 import { placeOf } from "../timeline/places";
-import { pictureTools, ToolButtons } from "./ToolButtons";
 import { Toast } from "../components/Toast";
 import { createJog, jogKeyOf } from "./jog";
 import { showHudAction } from "./hud";
@@ -108,6 +100,7 @@ const projectFileEventSchema = z.object({
 });
 
 const report = (error: unknown) => reportEditorError("timeline", error);
+const zoomLabels = { fit: "Fit", actual: "100%" } as const;
 const notice = (text: string) =>
   showToast(text, null, { tone: "info", transient: true });
 
@@ -134,7 +127,6 @@ export function EditPage({
   onSaveNote,
   onOpenNote,
   projectPath,
-  settings,
 }: {
   projectId: string;
   projectName: string;
@@ -145,8 +137,6 @@ export function EditPage({
   onOpenNote(id: string): void;
   /** The project folder, for copying a file's full path. */
   projectPath: string;
-  /** The app's Settings button, last in the header. */
-  settings: ReactNode;
 }) {
   const voiceover = useVoiceover(projectId);
   const codeOpen = useWorkspace((state) => state.code);
@@ -190,6 +180,7 @@ export function EditPage({
   const page = useRef<HTMLDivElement>(null);
   const viewer = useRef<HTMLElement>(null);
   const fullscreenButton = useRef<HTMLButtonElement>(null);
+  const [zoomSlot, setZoomSlot] = useState<HTMLElement | null>(null);
   const timelinePanel = useRef<HTMLElement>(null);
   const [previewChange, setPreviewChange] = useState({
     revision: 0,
@@ -689,10 +680,10 @@ export function EditPage({
     <TransportBar
       key={sourceShown ? "source" : "timeline"}
       player={player}
-      fullscreen={fullscreen}
       voiceover={sourceShown ? undefined : voiceover}
       mode={mode}
       onMode={setMode}
+      zoomSlot={setZoomSlot}
     />
   );
 
@@ -732,33 +723,6 @@ export function EditPage({
                 </button>
               ))}
             </div>
-            <span className="edit-separator" />
-            <button
-              className="edit-icon"
-              aria-label="Undo"
-              aria-description={history.nextUndo?.label}
-              title={hint(
-                "editUndo",
-                history.nextUndo ? `Undo ${history.nextUndo.label}` : undefined,
-              )}
-              disabled={!history.canUndo}
-              onClick={() => step("undo")}
-            >
-              <ArrowCounterClockwise />
-            </button>
-            <button
-              className="edit-icon"
-              aria-label="Redo"
-              aria-description={history.nextRedo?.label}
-              title={hint(
-                "editRedo",
-                history.nextRedo ? `Redo ${history.nextRedo.label}` : undefined,
-              )}
-              disabled={!history.canRedo}
-              onClick={() => step("redo")}
-            >
-              <ArrowClockwise />
-            </button>
             {history.historyUnavailable && (
               <span
                 className="edit-history-unavailable"
@@ -778,37 +742,41 @@ export function EditPage({
             aria-label="Picture"
             onClick={blurPointerButton}
           >
-            <ToolButtons tools={pictureTools} mode={mode} onMode={setMode} />
-            <span className="edit-separator" />
-            <button
-              className="edit-icon"
-              aria-label="Safe zones"
-              aria-pressed={safeZones}
-              title={hint("viewSafeAreaToggle")}
-              onClick={() => useWorkspace.setState({ safeZones: !safeZones })}
-            >
-              <FrameCorners weight={safeZones ? "fill" : "regular"} />
-            </button>
-            <button
-              className="edit-icon"
-              aria-label="Grid"
-              aria-pressed={grid}
-              title={hint("cutroomToggleGrid")}
-              onClick={() => useWorkspace.setState({ grid: !grid })}
-            >
-              <GridNine weight={grid ? "fill" : "regular"} />
-            </button>
-            <SelectMenu<Zoom>
-              className="edit-zoom"
-              label="Viewer zoom"
-              title="Viewer zoom"
-              value={zoom}
-              options={[
-                { value: "fit", label: "Fit" },
-                { value: "actual", label: "100%" },
+            <MenuButton
+              className="shell-fit"
+              label="Viewer"
+              title="Zoom, safe zones and grid"
+              items={(): MenuItem[] => [
+                ...(["fit", "actual"] as const).map((value): MenuItem => ({
+                  label: zoomLabels[value],
+                  radio: true,
+                  checked: zoom === value,
+                  run: () => setZoom(value),
+                })),
+                "separator",
+                {
+                  label: keymap.cutroomRegion.label,
+                  keys: keymap.cutroomRegion.keys[0],
+                  checked: mode === "region",
+                  run: () => setMode(mode === "region" ? "select" : "region"),
+                },
+                {
+                  label: keymap.viewSafeAreaToggle.label,
+                  keys: keymap.viewSafeAreaToggle.keys[0],
+                  checked: safeZones,
+                  run: () => useWorkspace.setState({ safeZones: !safeZones }),
+                },
+                {
+                  label: keymap.cutroomToggleGrid.label,
+                  keys: keymap.cutroomToggleGrid.keys[0],
+                  checked: grid,
+                  run: () => useWorkspace.setState({ grid: !grid }),
+                },
               ]}
-              onChange={setZoom}
-            />
+            >
+              {zoomLabels[zoom]}
+              <CaretDown size={9} weight="bold" />
+            </MenuButton>
             <button
               ref={fullscreenButton}
               className="edit-icon"
@@ -827,19 +795,8 @@ export function EditPage({
           aria-label="Project"
           onClick={blurPointerButton}
         >
-          <button
-            className="edit-icon"
-            aria-label="Code"
-            aria-controls="code-panel"
-            aria-pressed={codeOpen}
-            title={hint("cutroomToggleCode")}
-            onClick={() => useWorkspace.setState({ code: !codeOpen })}
-          >
-            <Code />
-          </button>
           <InspectorToggle />
           <ExportControl projectId={projectId} projectName={projectName} />
-          {settings}
         </div>
       </header>
       <CodePanel projectId={projectId} projectPath={projectPath} />
@@ -946,6 +903,7 @@ export function EditPage({
                 text: `Copied ${count} ${count === 1 ? "clip" : "clips"}`,
               })
             }
+            zoomSlot={zoomSlot}
           />
         )}
       </section>

@@ -479,11 +479,10 @@ for (const mode of playbackModes)
       }
       const count = measure && !longProject ? "5" : "4";
       if (longProject) {
-        const zoom = page.getByRole("button", { name: "Zoom in", exact: true });
-        for (let i = 0; i < 6; i++) await zoom.click();
+        const zoom = () => page.keyboard.press("Control+Equal");
+        for (let i = 0; i < 6; i++) await zoom();
         // A longer timeline starts further out.
-        for (let i = 0; i < 12 && !(await badge.count()); i++)
-          await zoom.click();
+        for (let i = 0; i < 12 && !(await badge.count()); i++) await zoom();
       }
       await expect(badge).toHaveText(count);
       const baseline = measure ? await browserMemory(browser) : 0;

@@ -6,6 +6,7 @@ import { z } from "zod";
 import { ProjectSchema } from "../src/shared/project";
 import { expect, test } from "./fixtures";
 import { waitForPreview } from "./preview-ready";
+import { historyStep } from "./menus";
 
 const HistorySchema = z.object({
   entries: z.array(z.object({ undone: z.boolean() })),
@@ -95,7 +96,7 @@ test("the Inspector edits a live variable and leaves inert template declarations
   await expect(shown(page, "headline")).toHaveText("Ready to publish");
   await expect(shown(page, "edition")).toHaveText("Live edition");
   await page.screenshot({ path: info.outputPath("variable-after.png") });
-  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await historyStep(page, "Undo");
   await expect.poll(() => readFile(file, "utf8")).toBe(source);
   await expect(shown(page, "headline")).toHaveText("Release preview");
 });

@@ -1,5 +1,4 @@
 import { useEffect, useRef } from "react";
-import { Faders } from "@phosphor-icons/react";
 import { audioLevels } from "../edit/levels";
 
 const FLOOR_DB = -60;
@@ -135,13 +134,10 @@ export function AudioMeters({
   source = audioLevels,
   compact = false,
   label = "Stereo output levels, dBFS",
-  onMixer,
 }: {
   source?: Pick<typeof audioLevels, "subscribe">;
   compact?: boolean;
   label?: string;
-  /** Opens the mixer from the column's head. */
-  onMixer?(): void;
 } = {}) {
   const root = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -180,18 +176,6 @@ export function AudioMeters({
       aria-valuemax={compact ? 100 : undefined}
       aria-valuenow={compact ? 0 : undefined}
     >
-      {onMixer && (
-        <button
-          type="button"
-          className="icon-button mixer-toggle"
-          aria-label="Mixer"
-          aria-pressed="false"
-          title="Mixer"
-          onClick={onMixer}
-        >
-          <Faders size={16} />
-        </button>
-      )}
       {!compact && (
         <div className="tl-meter-scale">
           {[0, -6, -12, -24, -48].map((db) => (

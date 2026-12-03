@@ -1,11 +1,6 @@
 /* The mixer: every audio track and bus beside Main. Values are tokens from tokens.css. */
 
-/* Closed: the meter column's head holds the Mixer button; L and R sit at the foot. */
-.tl-meters .mixer-toggle {
-  position: absolute;
-  top: 3px;
-  left: 5px;
-}
+/* Closed: L and R sit at the meter column's foot. The bar's menu opens the mixer. */
 .tl-meters:not(.tl-meters-compact) .tl-meter-channel > span {
   top: auto;
   bottom: -11px;

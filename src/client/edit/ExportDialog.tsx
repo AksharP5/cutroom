@@ -170,6 +170,9 @@ export function ExportControl({
   }, [observedProject]);
   const show = () => setDialog("open");
   const capture = () => void captureFrame(projectId);
+  const percent = Math.floor(job?.progress ?? 0);
+  const complete = !active && job?.status === "complete";
+  const failed = !active && job?.status === "failed";
   useKeymap({
     workspacePrimaryWorkspaceDeliver: show,
     viewStillsStillGrab: capture,
@@ -179,20 +182,26 @@ export function ExportControl({
       <button
         className="edit-export export-indicator"
         aria-haspopup="dialog"
+        aria-label={
+          active
+            ? `Exporting ${percent}%`
+            : complete
+              ? "Export complete"
+              : failed
+                ? "Export failed"
+                : "Export"
+        }
+        data-failed={failed || undefined}
         title={hint("workspacePrimaryWorkspaceDeliver")}
         onClick={show}
       >
-        {active
-          ? `Exporting ${Math.floor(job?.progress ?? 0)}%`
-          : job?.status === "complete"
-            ? "Export complete"
-            : job?.status === "failed"
-              ? "Export failed"
-              : "Export"}
-        {active && (
+        <span className="export-indicator-label">
+          <span>{active ? `${percent}%` : "Export"}</span>
+        </span>
+        {(active || complete) && (
           <span
             className="export-indicator-bar"
-            style={{ transform: `scaleX(${(job?.progress ?? 0) / 100})` }}
+            style={{ transform: `scaleX(${active ? percent / 100 : 1})` }}
           />
         )}
       </button>

@@ -151,8 +151,23 @@
 .export-indicator {
   position: relative;
   overflow: hidden;
-  width: 14ch;
   flex: none;
+}
+/* The percent shares a cell with a hidden "Export", so an export never changes the button's width. */
+.export-indicator-label {
+  display: inline-grid;
+  justify-items: center;
+}
+.export-indicator-label > span,
+.export-indicator-label::after {
+  grid-area: 1 / 1;
+}
+.export-indicator-label::after {
+  content: "Export";
+  visibility: hidden;
+}
+.export-indicator[data-failed] {
+  color: var(--danger);
 }
 .export-indicator-bar {
   position: absolute;

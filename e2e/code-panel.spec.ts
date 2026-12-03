@@ -8,6 +8,7 @@ import { openProjectHistory } from "../src/server/history/projectHistory";
 import { ProjectSchema, SourceSchema } from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import { expect, test } from "./fixtures";
+import { historyStep, readRow } from "./menus";
 
 /** Three cards far enough apart that showing the last one scrolls the source. */
 const cards = Array.from(
@@ -109,12 +110,12 @@ test("an unreadable history log leaves the editor open and source saves working"
     await expect(
       page.getByRole("status").filter({ hasText: "Undo is unavailable" }),
     ).toBeVisible();
-    await expect(
-      page.getByRole("button", { name: "Undo", exact: true }),
-    ).toBeDisabled();
-    await expect(
-      page.getByRole("button", { name: "Redo", exact: true }),
-    ).toBeDisabled();
+    expect(await readRow(page, "Project", /^Undo/)).toMatchObject({
+      enabled: false,
+    });
+    expect(await readRow(page, "Project", /^Redo/)).toMatchObject({
+      enabled: false,
+    });
     await find(page, code, "Card one");
     await page.keyboard.type("Card saved without Undo");
     await expect(code.getByText("Edited", { exact: true })).toBeVisible();
@@ -173,7 +174,7 @@ test("the code panel saves an edit as one undo step, and the preview and buffer 
   ).toHaveText("Card edited");
 
   // The project's undo takes the save back, and the clean buffer follows the file.
-  await page.getByRole("button", { name: "Undo" }).click();
+  await historyStep(page, "Undo");
   await expect.poll(() => readFile(index, "utf8")).toBe(original);
   await expect(code.locator(".cm-activeLine")).toContainText("Card one");
   await expect(code.getByText("Edited", { exact: true })).toHaveCount(0);

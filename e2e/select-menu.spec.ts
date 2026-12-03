@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { expect, test } from "./fixtures";
 import { ProjectSchema, SourceSchema } from "../src/shared/project";
+import { menuRow } from "./menus";
 
 test("the quality listbox opens from the keyboard, navigates, selects and returns focus", async ({
   page,
@@ -199,12 +200,13 @@ test("chat history, footage and viewer pickers support mouse and keyboard select
   await page.keyboard.press("Enter");
   await expect(footage).toHaveText("first");
   await expect(footage).toBeFocused();
-  const zoom = page.getByLabel("Viewer zoom", { exact: true });
-  await zoom.click();
-  await page.getByRole("option", { name: "100%", exact: true }).click();
+  const zoom = page.locator(".shell-fit");
+  await (await menuRow(page, "Viewer", "100%")).click();
   await expect(zoom).toHaveText("100%");
   await zoom.press("Enter");
-  await page.keyboard.press("ArrowUp");
+  await expect(
+    page.getByRole("menuitemradio", { name: "Fit", exact: true }),
+  ).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(zoom).toHaveText("Fit");
   await expect(zoom).toBeFocused();

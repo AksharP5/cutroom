@@ -6,6 +6,7 @@ import type { APIRequestContext, Page } from "@playwright/test";
 import { ProjectSchema } from "../src/shared/project";
 import { expect, test } from "./fixtures";
 import { seekFrame } from "./position-helpers";
+import { menuRow, readRow } from "./menus";
 
 /** The shuttle worklet's counters: the peak since the last probe and the last source sample read. */
 const probe = (page: Page) =>
@@ -140,13 +141,13 @@ test("J and L shuttle sounds through the audio worklet, backwards in reverse and
   await page.keyboard.press("k");
 
   // The viewer's mute silences shuttle sound.
-  await page.getByRole("button", { name: "Mute", exact: true }).click();
+  await (await menuRow(page, "More", "Mute")).click();
   await page.getByRole("region", { name: "Viewer" }).click();
   await page.keyboard.press("j");
   await expect(speed).toHaveText("-1×");
   expect(await peakOver(page, 300)).toBe(0);
   await page.keyboard.press("k");
-  await page.getByRole("button", { name: "Mute", exact: true }).click();
+  await (await menuRow(page, "More", "Mute")).click();
   await page.getByRole("region", { name: "Viewer" }).click();
 
   await seekFrame(page, 150);
@@ -279,10 +280,13 @@ test("dragging the playhead sounds as tape, rests silent, and frame steps play t
   expect([stepped.low, stepped.high]).toEqual([91 * 1600, 92 * 1600 - 1]);
 
   // Shift+S silences drags and steps, not the shuttle, and is kept for next time.
-  const toggle = page.getByRole("button", { name: "Audio scrubbing" });
-  await expect(toggle).toHaveAttribute("aria-pressed", "true");
+  const scrubbing = () =>
+    expect.poll(
+      async () => (await readRow(page, "More", "Audio scrubbing")).checked,
+    );
+  await scrubbing().toBe(true);
   await page.keyboard.press("Shift+S");
-  await expect(toggle).toHaveAttribute("aria-pressed", "false");
+  await scrubbing().toBe(false);
   expect(
     await page.evaluate(() => localStorage.getItem("cutroom.audioScrubbing")),
   ).toBe("false");
@@ -303,13 +307,13 @@ test("dragging the playhead sounds as tape, rests silent, and frame steps play t
   await expect.poll(() => peakOver(page, 100)).toBeGreaterThan(0.05);
   await page.keyboard.press("k");
   await page.keyboard.press("Shift+S");
-  await expect(toggle).toHaveAttribute("aria-pressed", "true");
+  await scrubbing().toBe(true);
 
   // The viewer's mute silences them too.
-  await page.getByRole("button", { name: "Mute", exact: true }).click();
+  await (await menuRow(page, "More", "Mute")).click();
   await page.waitForTimeout(100);
   expect(await silentGestures()).toBe(0);
-  await page.getByRole("button", { name: "Mute", exact: true }).click();
+  await (await menuRow(page, "More", "Mute")).click();
 
   // From pointer move to the first audible block, over 30 drags.
   await page.evaluate(() => {

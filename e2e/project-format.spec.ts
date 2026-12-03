@@ -9,6 +9,7 @@ import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import { expect, test } from "./fixtures";
 import { startMediaDrag } from "./media-drag";
 import { waitForPreview } from "./preview-ready";
+import { historyStep } from "./menus";
 
 const run = promisify(execFile);
 const width = 640;
@@ -77,11 +78,11 @@ test("New project remembers its format and the Inspector previews, applies and u
   await expect(format).toBeHidden();
   expect((await read()).size).toEqual({ width: 768, height: 512 });
   expect((await read()).timeline.fps).toEqual({ num: 24, den: 1 });
-  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await historyStep(page, "Undo");
   await expect
     .poll(async () => (await read()).timeline.fps)
     .toEqual({ num: 60000, den: 1001 });
-  await page.getByRole("button", { name: "Redo", exact: true }).click();
+  await historyStep(page, "Redo");
   await expect
     .poll(async () => (await read()).timeline.fps)
     .toEqual({ num: 24, den: 1 });
@@ -189,10 +190,10 @@ test("the first drop offers a format match, then the viewer and export show all 
   await match.click();
   await expect.poll(async () => (await read()).timeline.fps.num).toBe(60);
   expect((await read()).size).toEqual({ width, height });
-  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await historyStep(page, "Undo");
   await expect.poll(async () => (await read()).timeline.fps.num).toBe(30);
   expect((await read()).timeline.clips).toHaveLength(1);
-  await page.getByRole("button", { name: "Redo", exact: true }).click();
+  await historyStep(page, "Redo");
   await expect.poll(async () => (await read()).timeline.fps.num).toBe(60);
   await waitForPreview(page);
   await expect(page.locator(".inspector-facts")).toContainText("60 fps");

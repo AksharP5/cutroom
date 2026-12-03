@@ -11,6 +11,7 @@ import { ProjectDocumentSchema, ProjectSchema } from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import { expect, test } from "./fixtures";
 import { positionField, scrubHandle } from "./position-helpers";
+import { historyStep } from "./menus";
 
 const exec = promisify(execFile);
 const db = (level: number) => 10 ** (level / 20);
@@ -1151,7 +1152,7 @@ test("a gain check retires an undone Position draft and preserves a gesture stil
     await page.mouse.up();
     await expect(field).toHaveValue("40 px");
     await blocked.promise;
-    await page.getByRole("button", { name: "Undo", exact: true }).click();
+    await historyStep(page, "Undo");
     await expect(field).toHaveValue("0 px");
     await expect.poll(x).toBe(60);
     release.resolve();

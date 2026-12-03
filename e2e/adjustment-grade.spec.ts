@@ -10,6 +10,7 @@ import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import { test, expect } from "./fixtures";
 import { seekFrame } from "./position-helpers";
 import { waitForPreview } from "./preview-ready";
+import { menuRow } from "./menus";
 
 const ffmpeg = promisify(execFile);
 const width = 640;
@@ -257,7 +258,7 @@ test("uses CSS pixels while playing and restores the paused grade at full resolu
     `^(?:${Math.floor(full / 2)}|${Math.ceil(full / 2)})$`,
   );
 
-  await page.getByRole("button", { name: "Loop", exact: true }).click();
+  await (await menuRow(page, "More", "Loop")).click();
   await page.getByRole("button", { name: "Play", exact: true }).click();
   await expect(canvas).toHaveAttribute("width", cssWidth);
   const play = page.getByRole("button", { name: "Play", exact: true });

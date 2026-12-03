@@ -86,7 +86,7 @@ test("agent work shows as one ruler span per run of changed clips, and Show reve
   await expect(page.locator('[data-clip="a"]')).toBeVisible();
   // Zoomed in on the opening seconds, so the agent's work lands off screen.
   for (let step = 0; step < 6; step++)
-    await page.getByRole("button", { name: "Zoom in" }).click();
+    await page.keyboard.press("Control+Equal");
   const time = page.getByRole("button", { name: /^Current time/ });
   const playhead = (await time.textContent()) ?? "";
   await agentRetitle(baseURL!, project.id, (await read()).revision, [
@@ -115,7 +115,7 @@ test("agent work shows as one ruler span per run of changed clips, and Show reve
   const changes = page.locator(".inspector-history");
   await expect(changes).toContainText("Retitle the cards");
   await expect(changes.getByRole("button", { name: "Accept" })).toBeVisible();
-  await page.getByRole("button", { name: "Zoom out" }).click();
+  await page.keyboard.press("Control+Minus");
   await page.keyboard.press("Shift+z");
   await expect(page.locator("[data-agent-span]")).toHaveCount(2);
   await expect(page.locator('[data-agent-span="d e"]')).toBeVisible();

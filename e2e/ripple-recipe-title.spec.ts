@@ -10,6 +10,7 @@ import { ExportJobSchema } from "../src/shared/export";
 import { PreviewReplySchema } from "../src/shared/preview";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import { expect, test } from "./fixtures";
+import { readRow } from "./menus";
 
 const exec = promisify(execFile);
 
@@ -281,9 +282,9 @@ ${recipe[0]!.replace('data-start="6"', 'data-start="1"').replace('data-track-ind
       [61, 150],
     ]);
     // The move was saved outside this page, so Undo waits until the page shows it.
-    await expect(
-      page.getByRole("button", { name: "Undo", exact: true }),
-    ).toHaveAttribute("aria-description", "Moved 1 frame right");
+    await expect
+      .poll(() => readRow(page, "Project", /^Undo/))
+      .toMatchObject({ label: "Undo Moved 1 frame right" });
     await page.keyboard.press("Control+z");
     await expect
       .poll(async () => (await read()).timeline)

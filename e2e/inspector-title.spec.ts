@@ -7,6 +7,7 @@ import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import type { CommandInput } from "../src/shared/timeline/schema";
 import { seekFrame } from "./position-helpers";
 import { expect, test } from "./fixtures";
+import { historyStep } from "./menus";
 
 const HistorySchema = z.object({
   entries: z.array(z.object({ undone: z.boolean() })),
@@ -220,7 +221,7 @@ test("each Title control changes the picture and is one undo step", async ({
     y: null,
     title: { position: "top" },
   });
-  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await historyStep(page, "Undo");
   await expect
     .poll(title)
     .toMatchObject({ x: 300, y: -200, title: { position: "lower-left" } });
@@ -384,7 +385,7 @@ test("Copy style and Paste style give several titles one title's look in one und
     page.frameLocator("iframe[data-live]").locator("#third"),
   ).toHaveText("third");
 
-  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await historyStep(page, "Undo");
   await expect
     .poll(async () => Object.fromEntries(await titles()))
     .toEqual({ lower: style, second: plain, third: plain });

@@ -62,7 +62,7 @@ test("a scene opens in the editor, edits and undoes there, and Esc returns to th
   const timeline = page.getByRole("region", { name: "Timeline" });
   const path = page.getByRole("navigation", { name: "Composition" });
   const time = page.getByRole("button", { name: /^Current time/ });
-  const zoom = timeline.getByRole("slider", { name: "Zoom" });
+  const zoom = page.getByRole("slider", { name: "Zoom", exact: true });
   const live = page.locator(".edit-frame[data-live]");
   await expect(timeline.locator("[data-clip]")).toHaveCount(2);
   await expect(path).toHaveCount(0);
@@ -71,8 +71,8 @@ test("a scene opens in the editor, edits and undoes there, and Esc returns to th
   await time.click();
   await page.getByLabel("Go to time").pressSequentially("0315");
   await page.keyboard.press("Enter");
-  await timeline.getByRole("button", { name: "Zoom in", exact: true }).click();
-  await timeline.getByRole("button", { name: "Zoom in", exact: true }).click();
+  await page.keyboard.press("Control+Equal");
+  await page.keyboard.press("Control+Equal");
   await expect(zoom).not.toHaveAttribute("aria-valuenow", "0");
   const rootZoom = await zoom.getAttribute("aria-valuenow");
 

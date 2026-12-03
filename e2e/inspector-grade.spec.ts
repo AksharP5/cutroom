@@ -11,6 +11,7 @@ import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import { expect, test } from "./fixtures";
 import { seekFrame } from "./position-helpers";
 import { waitForPreview } from "./preview-ready";
+import { historyStep } from "./menus";
 
 const HistorySchema = z.object({
   entries: z.array(z.object({ undone: z.boolean() })),
@@ -937,7 +938,7 @@ test("colour wheels draft, cancel and save independently for each tonal range", 
     .poll(async () => (await grade("a"))?.wheels)
     .toEqual({ midtones });
   await expect(hue).toHaveValue("0°");
-  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await historyStep(page, "Undo");
   await expect
     .poll(async () => (await grade("a"))?.wheels)
     .toEqual({
@@ -1199,7 +1200,7 @@ test("an HSL correction changes only the qualified colour and saves once", async
     .toBeGreaterThan(before[0]!.red + 120);
   await page.screenshot({ path: info.outputPath("after-hsl.png") });
 
-  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await historyStep(page, "Undo");
   await expect.poll(restoredDifference).toBeLessThanOrEqual(1);
   const beforeCancel = await steps();
   await scrub();

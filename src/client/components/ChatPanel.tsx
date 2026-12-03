@@ -1,5 +1,6 @@
 import {
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -33,6 +34,8 @@ import type { Project } from "../../shared/project";
 import type { ReviewItem } from "../../shared/review";
 import { ApiError, api, json } from "../api";
 import { useWorkspace } from "../workspace";
+import { EditorToolsContext } from "../edit/editorTools";
+import { hint, keymap, runAction } from "../keymap";
 import { ModelMenu, providerNames, selectedModel } from "./chat/ModelMenu";
 import { ChatList, RecentChats, chatIsBusy } from "./chat/ChatList";
 import { openNativeChat } from "./chat/SharedChats";
@@ -207,6 +210,12 @@ function Elapsed({ since }: { since: string }) {
   return <span className="presence-clock mono">{chatClock(seconds)}</span>;
 }
 
+/** Notes start on the picture, so drawing and commenting sit beside attach. */
+const noteTools = [
+  { mode: "draw", action: "cutroomDraw", icon: PencilSimple },
+  { mode: "comment", action: "cutroomComment", icon: ChatCircle },
+] as const;
+
 export function ChatPanel({
   project,
   visible,
@@ -238,6 +247,7 @@ export function ChatPanel({
   toReview: number;
   onOpenReview: () => void;
 }) {
+  const tools = useContext(EditorToolsContext);
   const projectId = project.id;
   const [alwaysAllow, setAlwaysAllow] = useState(false);
   useEffect(() => {
@@ -1306,6 +1316,28 @@ export function ChatPanel({
               >
                 <Paperclip />
               </button>
+              {tools &&
+                noteTools.map((tool) => {
+                  const armed = tools.mode === tool.mode;
+                  return (
+                    <button
+                      key={tool.mode}
+                      className="icon-button chat-note-tool"
+                      aria-label={keymap[tool.action].label}
+                      aria-keyshortcuts={keymap[tool.action].keys[0]}
+                      aria-pressed={armed}
+                      title={hint(tool.action)}
+                      // Before the editor has loaded nothing handles the key's action, so
+                      // the tool is set directly and the editor takes it up when it opens.
+                      onClick={() => {
+                        if (!runAction(armed ? "editPointer" : tool.action))
+                          tools.setMode(armed ? "select" : tool.mode);
+                      }}
+                    >
+                      <tool.icon weight={armed ? "fill" : "regular"} />
+                    </button>
+                  );
+                })}
               {linkedThread ? (
                 <span
                   className="chat-t3-label"

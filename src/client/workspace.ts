@@ -36,6 +36,8 @@ export const useWorkspace = create(() => ({
   grid: localStorage.getItem("cutroom.grid") === "true",
   /** Sound while dragging the playhead and stepping frames. Shuttle always sounds. */
   audioScrubbing: localStorage.getItem("cutroom.audioScrubbing") !== "false",
+  /** The mixer in the meter column's place, open or closed per window as the left column is. */
+  mixer: sessionStorage.getItem("cutroom.mixer") === "true",
   /** An export is rendering. */
   exporting: false,
   /** Bumped when files other than compositions or `cutroom.json` change on disk. */
@@ -202,6 +204,8 @@ useWorkspace.subscribe((state, previous) => {
   ] as const)
     if (state[key] !== previous[key])
       localStorage.setItem(`cutroom.${key}`, String(state[key]));
+  if (state.mixer !== previous.mixer)
+    sessionStorage.setItem("cutroom.mixer", String(state.mixer));
 });
 
 /** Frame rate for timecode: the open composition's, or the default before it loads. */

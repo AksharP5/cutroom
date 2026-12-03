@@ -74,6 +74,10 @@ test("the chat composer queues a follow-up during work and lets you resume it af
   const queueButton = chat.getByRole("button", { name: "Queue follow-up" });
   await expect(queueButton).toBeEnabled();
   await composer.press("Tab"); // Attach a file
+  for (const name of ["Draw", "Comment"]) {
+    await page.keyboard.press("Tab");
+    await expect(chat.getByRole("button", { name, exact: true })).toBeFocused();
+  }
   await page.keyboard.press("Tab");
   await expect(stop).toBeFocused();
   await page.keyboard.press("Tab");

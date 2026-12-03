@@ -6,6 +6,7 @@ import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import type { TimelineViewSettingsInput } from "../src/shared/timeline/view";
 import { startMediaDrag } from "./media-drag";
 import { expect, test } from "./fixtures";
+import { menuRow } from "./menus";
 
 test.use({
   launchOptions: {
@@ -287,7 +288,7 @@ for (const [width, height] of [
   }
 }
 
-test("track density uses the shared menu keyboard controls", async ({
+test("track density is chosen from the bar's menu by keyboard", async ({
   page,
   request,
 }) => {
@@ -296,50 +297,30 @@ test("track density uses the shared menu keyboard controls", async ({
     heights: {},
   });
   await page.goto(`/#project/${project.id}`);
-  const trigger = page.getByRole("combobox", {
-    name: "Track density",
-    exact: true,
-  });
-  const list = page.getByRole("listbox", {
-    name: "Track density options",
-    exact: true,
-  });
+  const more = page.getByRole("button", { name: "More", exact: true });
+  const menu = page.getByRole("menu", { name: "More" });
+  const row = (name: string) =>
+    menu.getByRole("menuitemradio", { name, exact: true });
   const height = page.getByRole("separator", {
     name: "Height V1",
     exact: true,
   });
   const normal = await height.getAttribute("aria-valuenow");
-  await trigger.focus();
-  for (const key of ["Enter", "Space", "ArrowDown", "ArrowUp"]) {
-    await trigger.press(key);
-    await expect(
-      list.getByRole("option", { name: "Normal", exact: true }),
-    ).toBeFocused();
-    await page.keyboard.press("Escape");
-    await expect(list).toBeHidden();
-    await expect(trigger).toBeFocused();
-  }
-  await trigger.press("Enter");
-  await page.keyboard.press("Home");
-  await expect(
-    list.getByRole("option", { name: "Compact", exact: true }),
-  ).toBeFocused();
-  await page.keyboard.press("End");
-  await expect(
-    list.getByRole("option", { name: "Tall", exact: true }),
-  ).toBeFocused();
-  await page.keyboard.press("ArrowDown");
+  await more.focus();
+  await more.press("Enter");
+  await expect(row("Normal tracks")).toHaveAttribute("aria-checked", "true");
+  await page.keyboard.press("c");
+  await expect(row("Compact tracks")).toBeFocused();
   await page.keyboard.press("Enter");
-  await expect(trigger).toHaveText("Compact");
-  await expect(trigger).toBeFocused();
-  await expect(
-    page.getByRole("separator", { name: "Height V1", exact: true }),
-  ).toHaveAttribute("aria-valuenow", "32");
-  await trigger.press("Space");
-  await page.keyboard.press("n");
+  await expect(menu).toBeHidden();
+  await expect(more).toBeFocused();
+  await expect(height).toHaveAttribute("aria-valuenow", "32");
+  await more.press("Enter");
+  await expect(row("Compact tracks")).toHaveAttribute("aria-checked", "true");
+  await page.keyboard.type("no");
+  await expect(row("Normal tracks")).toBeFocused();
   await page.keyboard.press("Enter");
-  await expect(trigger).toHaveText("Normal");
-  await expect(trigger).toBeFocused();
+  await expect(more).toBeFocused();
   await expect(height).toHaveAttribute("aria-valuenow", normal!);
 });
 
@@ -365,10 +346,7 @@ for (const [width, height] of [
     });
     await audio.getByRole("button", { name: "Sync lock A1" }).click();
     for (const density of ["Normal", "Tall", "Compact", "Normal"]) {
-      await page
-        .getByRole("combobox", { name: "Track density", exact: true })
-        .click();
-      await page.getByRole("option", { name: density, exact: true }).click();
+      await (await menuRow(page, "More", `${density} tracks`)).click();
       expect((await page.locator(".tl-heads").boundingBox())!.width).toBe(152);
       const sync = audio.getByRole("button", { name: "Sync lock A1" });
       await expect(sync).toHaveAttribute("aria-pressed", "false");

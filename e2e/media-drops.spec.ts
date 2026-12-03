@@ -10,6 +10,7 @@ import { ProjectSchema } from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import { startMediaDrag } from "./media-drag";
 import { expect, test } from "./fixtures";
+import { historyStep } from "./menus";
 
 async function createMediaProject(
   request: APIRequestContext,
@@ -136,10 +137,7 @@ test("media overwrite, modifier insert and edge tracks match MCP and undo one st
         ).data[3];
     });
   const undo = async () => {
-    await page
-      .getByRole("toolbar", { name: "Editor", exact: true })
-      .getByRole("button", { name: "Undo", exact: true })
-      .click();
+    await historyStep(page, "Undo");
     await expect.poll(read).toEqual(initial);
     expect(await agentRead()).toEqual(initial);
   };

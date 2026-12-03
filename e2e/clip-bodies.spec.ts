@@ -4,6 +4,7 @@ import { promisify } from "node:util";
 import { expect, test } from "./fixtures";
 import { ProjectSchema } from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
+import { menuRow } from "./menus";
 
 for (const dpr of [1, 2])
   test.describe(`clip bodies at DPR ${dpr}`, () => {
@@ -143,8 +144,7 @@ for (const dpr of [1, 2])
             .join(""),
       ).toBe(dialogueTone);
       expect(bed.green).toBeLessThan(location.green);
-      await page.getByRole("combobox", { name: "Track density" }).click();
-      await page.getByRole("option", { name: "Compact", exact: true }).click();
+      await (await menuRow(page, "More", "Compact tracks")).click();
       await expect.poll(async () => isRed(await drawn("sound", 3))).toBe(true);
       await expect
         .poll(async () => (await drawn("location", 3)).alpha)
@@ -246,7 +246,7 @@ test("exact filmstrip frames follow the view: on a cold cache, after a scroll, a
 
   // Zoomed to the closest zoom before the filmstrip exists, then left alone: the clip's first
   // frame is still asked for once the media arrives.
-  await timeline.getByRole("slider", { name: "Zoom" }).focus();
+  await page.getByRole("slider", { name: "Zoom", exact: true }).focus();
   await page.keyboard.press("End");
   await expect.poll(() => asked.includes(0)).toBe(true);
   await expect.poll(() => pending).toBe(4);
