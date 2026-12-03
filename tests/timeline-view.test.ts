@@ -9,8 +9,8 @@ import { normalizeTimeline } from "../src/shared/timeline/apply";
 import type { Clip, Timeline, Track } from "../src/shared/timeline/schema";
 import {
   MAX_PPF,
-  clipNameZoom,
-  clipNameZooms,
+  clipWidthZoom,
+  clipWidthZooms,
   clipNamed,
   clipRuns,
   clipsByTrack,
@@ -124,13 +124,15 @@ const timeline = (clips: Clip[], tracks: Track[]): Timeline =>
 
 test("clip names and grouping switch at the exact projected widths", () => {
   const clips = [clip("a", 0, 0, 96), clip("b", 0, 96, 48)];
-  const zooms = clipNameZooms(clips);
-  expect(clipNamed(96, clipNameZoom(zooms, 0.499))).toBe(false);
-  expect(clipNamed(96, clipNameZoom(zooms, 0.5))).toBe(true);
-  expect(clipNamed(48, clipNameZoom(zooms, 0.999))).toBe(false);
-  expect(clipNamed(48, clipNameZoom(zooms, 1))).toBe(true);
-  expect(clipRuns(clips, 0.499).map((run) => run.clips)).toEqual([clips]);
-  expect(clipRuns(clips, 0.5)).toEqual([]);
+  const zooms = clipWidthZooms(clips);
+  expect(clipNamed(96, clipWidthZoom(zooms, 0.499))).toBe(false);
+  expect(clipNamed(96, clipWidthZoom(zooms, 0.5))).toBe(true);
+  expect(clipNamed(48, clipWidthZoom(zooms, 0.999))).toBe(false);
+  expect(clipNamed(48, clipWidthZoom(zooms, 1))).toBe(true);
+  expect(clipRuns(clips, { bodyScale: 0.499 }).map((run) => run.clips)).toEqual(
+    [clips],
+  );
+  expect(clipRuns(clips, { bodyScale: 0.5 })).toEqual([]);
 });
 
 test("same-source drawings stop at an intervening clip, overlap, gap or source change", () => {
@@ -144,12 +146,19 @@ test("same-source drawings stop at an intervening clip, overlap, gap or source c
   const source = clip("source", 0, 25, 4, { src: "other.mp4" });
 
   const grouped = (clips: Clip[]) =>
-    clipRuns(clips, 1).map((run) => run.clips.map((part) => part.id));
+    clipRuns(clips, { bodyScale: 1 }).map((run) =>
+      run.clips.map((part) => part.id),
+    );
   expect(grouped([a, b, overlap, skipped, after, beside, gap, source])).toEqual(
     [["after", "beside"]],
   );
   expect(grouped([a, clip("wide", 0, 2, 12), b, after, beside])).toEqual([]);
   expect(grouped([a, b])).toEqual([["a", "b"]]);
+  const partlyDisabled = [a, { ...b, enabled: false }];
+  expect(grouped(partlyDisabled)).toEqual([]);
+  expect(clipRuns(partlyDisabled).map((run) => run.clips)).toEqual([
+    partlyDisabled,
+  ]);
 });
 
 test("the ruler picks the smallest step that keeps labels 96px apart", () => {

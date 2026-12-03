@@ -114,3 +114,19 @@ export function useLint(projectId: string) {
   const failure = useLintState((state) => state.failure);
   return shown ? { lint, failure } : { lint: null, failure: null };
 }
+
+const plural = (count: number, word: string) =>
+  `${count} ${word}${count === 1 ? "" : "s"}`;
+
+/** Errors and warnings counted and in a few words; info findings alone are advice, not problems. */
+export function useProblems(projectId: string) {
+  const { lint, failure } = useLint(projectId);
+  const count = (lint?.errors ?? 0) + (lint?.warnings ?? 0);
+  const summary = [
+    lint?.errors && plural(lint.errors, "error"),
+    lint?.warnings && plural(lint.warnings, "warning"),
+  ]
+    .filter(Boolean)
+    .join(", ");
+  return { lint, failure, count, summary };
+}

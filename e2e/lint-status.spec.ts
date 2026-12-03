@@ -2,6 +2,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test } from "./fixtures";
 import { ProjectSchema } from "../src/shared/project";
+import { menuRow } from "./menus";
 
 const composition = (video: string) =>
   `<!doctype html><html><body><main data-composition-id="main" data-fps="30" data-width="1920" data-height="1080" data-duration="8" data-no-timeline>
@@ -9,7 +10,7 @@ const composition = (video: string) =>
     ${video}
   </main></body></html>`;
 
-test("the status bar lists lint findings, jumps to a finding's clip, and recounts after a fix", async ({
+test("the project button counts lint problems, the code panel lists them, a finding jumps to its clip, and the count follows a fix", async ({
   page,
   request,
 }) => {
@@ -28,12 +29,16 @@ test("the status bar lists lint findings, jumps to a finding's clip, and recount
     ),
   );
   await page.goto(`/#project/${project.id}`);
-  const status = page.locator(".status-bar .status-lint");
+  const switcher = page.locator(".project-switcher");
+  const count = switcher.locator(".project-lint-count");
   // The video declares no sound and its file is missing.
-  await expect(status).toHaveText("2 errors");
+  await expect(count).toHaveText("2");
+  await expect(switcher).toHaveAccessibleDescription("2 errors");
 
-  await status.click();
-  const finding = page.getByRole("menuitem").filter({ hasText: "#broll" });
+  await (await menuRow(page, "Project", "Code")).click();
+  const findings = page.getByRole("region", { name: "Lint findings" });
+  await expect(findings.getByRole("heading")).toHaveText("2 errors");
+  const finding = findings.getByRole("button").filter({ hasText: "#broll" });
   await expect(finding).toContainText("declares neither muted");
   await finding.click();
   await expect(page.locator('[data-clip="broll"]')).toHaveClass(/selected/);
@@ -47,7 +52,8 @@ test("the status bar lists lint findings, jumps to a finding's clip, and recount
       `<video id="broll" class="clip" data-start="3" data-duration="2" data-track-index="0" src="assets/broll.mp4" muted></video>`,
     ),
   );
-  await expect(status).toHaveText("1 error");
+  await expect(count).toHaveText("1");
+  await expect(switcher).toHaveAccessibleDescription("1 error");
 });
 
 test("an authored timeline still seeks while lint warns about root script and CSS", async ({
@@ -73,8 +79,8 @@ test("an authored timeline still seeks while lint warns about root script and CS
   await writeFile(index, authored);
 
   await page.goto(`/#project/${project.id}`);
-  const status = page.locator(".status-bar .status-lint");
-  await expect(status).toContainText("2 warnings");
+  const switcher = page.locator(".project-switcher");
+  await expect(switcher).toHaveAccessibleDescription("2 warnings");
   const title = page.frameLocator("iframe[data-live]").locator("#title");
   await expect(title).toHaveCSS("color", "rgb(40, 120, 200)");
   await expect(title).toHaveCSS("opacity", "0");
@@ -83,14 +89,21 @@ test("an authored timeline still seeks while lint warns about root script and CS
   await time.pressSequentially("00000100");
   await time.press("Enter");
   await expect(title).toHaveCSS("opacity", "0.5");
-  await status.click();
-  const menu = page.getByRole("menu", { name: "Lint findings" });
+  await (await menuRow(page, "Project", "Code")).click();
+  const findings = page.getByRole("region", { name: "Lint findings" });
+  const script = findings.getByRole("button", {
+    name: /Move custom JavaScript/,
+  });
+  await expect(script).toContainText("index.html:5");
   await expect(
-    menu.getByRole("menuitem", { name: /Move custom JavaScript/ }),
-  ).toContainText("index.html:5");
-  await expect(
-    menu.getByRole("menuitem", { name: /Move custom stylesheets/ }),
+    findings.getByRole("button", { name: /Move custom stylesheets/ }),
   ).toContainText("index.html:2");
   await page.screenshot({ path: testInfo.outputPath("legacy-root-lint.png") });
+  // A finding with no clip opens its file at its line.
+  await script.click();
+  await expect(page.locator(".code-path")).toHaveText("index.html");
+  await expect(page.locator(".code-panel .cm-activeLine")).toContainText(
+    "window.__timelines",
+  );
   expect(await readFile(index, "utf8")).toBe(authored);
 });

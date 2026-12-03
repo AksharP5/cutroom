@@ -91,13 +91,17 @@ test("sound under its own picture goes unnamed, titles show their words, missing
   await expect(name("sa")).toBeHidden();
   // Sound that no longer lines up with its picture names itself.
   await expect(name("sb")).toBeVisible();
-  const sound = (await timeline.locator('[data-clip="sa"]').boundingBox())!;
-  await page.mouse.move(sound.x + sound.width / 2, sound.y + sound.height / 2);
-  await expect(name("sa")).toBeVisible();
-  await page.mouse.move(sound.x + sound.width / 2, sound.y - 300);
-  await expect(name("sa")).toBeHidden();
-  await timeline.locator('[data-clip="sa"]').click();
-  await expect(name("sa")).toBeVisible();
+  const sound = timeline.locator('[data-clip="sa"]');
+  const box = (await sound.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  const hover = timeline.locator('[data-clip-tag="sa"]');
+  await expect(hover).toBeVisible();
+  await expect(hover.locator(".tl-name")).toHaveText("red.mp4");
+  await expect(hover.locator(".tl-length")).toHaveText("00:00:01:15");
+  await page.mouse.move(box.x + box.width / 2, box.y - 300);
+  await expect(hover).toBeHidden();
+  await sound.click({ modifiers: ["Alt"] });
+  await expect(name("sa")).toHaveText("red.mp4");
   await page.keyboard.press("Escape");
   await expect(name("sa")).toBeHidden();
 

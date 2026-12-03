@@ -57,7 +57,7 @@ export const useWorkspace = create(() => ({
   /** The open editor can refuse navigation while it holds an unsaved take. */
   beforeProjectChange: null as (() => boolean) | null,
   /**
-   * The editor's failures, shown in the status bar. Each side sets and clears only its own,
+   * The editor's failures, shown in the header while no notice is. Each side sets and clears only its own,
    * so a preview that loads fine never hides a timeline the engine refused.
    */
   editorErrors: { viewer: null, timeline: null, previewFrame: null } as Record<

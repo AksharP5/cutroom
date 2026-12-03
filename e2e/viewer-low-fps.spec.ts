@@ -74,5 +74,5 @@ test("a healthy 1 fps clip accepts a saved CSS update during Play", async ({
     "rgb(0, 128, 0)",
   );
   await expect(play).toHaveAttribute("aria-pressed", "true");
-  await expect(page.locator(".status-error")).toHaveCount(0);
+  await expect(page.locator(".editor-error")).toHaveCount(0);
 });

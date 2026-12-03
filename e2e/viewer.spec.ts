@@ -355,7 +355,7 @@ test("the new viewer refuses composition API calls and parent access while remai
     page.getByRole("button", { name: /^Current time/ }),
   ).not.toHaveText("00:00:00:00");
   await page.keyboard.press("k");
-  await expect(page.locator(".status-error")).toHaveCount(0);
+  await expect(page.locator(".editor-error")).toHaveCount(0);
   await page.screenshot({ path: testInfo.outputPath("isolated-viewer.png") });
 });
 
@@ -446,7 +446,7 @@ test("the new editor plays, steps, and marks in and out as undoable timeline edi
   await page.keyboard.press("Backquote");
   await expect.poll(range).toEqual({ in: 30, out: null });
   await expect(markIn).toHaveAttribute("style", /--f: 30\b/);
-  await expect(page.locator(".status-error")).toHaveCount(0);
+  await expect(page.locator(".editor-error")).toHaveCount(0);
 });
 
 test("a composition that cannot play keeps the last picture and says why", async ({
@@ -467,11 +467,11 @@ test("a composition that cannot play keeps the last picture and says why", async
   const index = join(project.path, "index.html");
   const good = await readFile(index, "utf8");
   await writeFile(index, "<!doctype html><main>No composition</main>\n");
-  // The timeline says what to fix; the status bar keeps a short form.
+  // The timeline says what to fix, so the header doesn't repeat it.
   await expect(page.locator(".edit-timeline-problem")).toContainText(
     "data-composition-id",
   );
-  await expect(page.locator(".status-error")).toHaveText("No composition");
+  await expect(page.locator(".editor-error")).toHaveCount(0);
   await expect(page.locator("iframe[title='Composition preview']")).toHaveCount(
     1,
   );
@@ -483,7 +483,7 @@ test("a composition that cannot play keeps the last picture and says why", async
     good.replace("Drop media in, or ask your agent to start.", "Back again."),
   );
   await expect(live.locator("#caption")).toHaveText("Back again.");
-  await expect(page.locator(".status-error")).toHaveCount(0);
+  await expect(page.locator(".editor-error")).toHaveCount(0);
 });
 
 test("a timeline the engine refuses stays reported after the picture reloads", async ({
@@ -512,7 +512,7 @@ test("a timeline the engine refuses stays reported after the picture reloads", a
   );
   // The reloaded picture arrives after the engine's refusal and must not hide it.
   await expect(live.locator("#extra")).toHaveCount(1);
-  const status = page.locator(".status-error");
+  const status = page.locator(".editor-error");
   await expect(status).toContainText("Clip extra has no data-duration");
   await page.waitForTimeout(500);
   await expect(status).toContainText("Clip extra has no data-duration");
@@ -719,7 +719,7 @@ test("playback keeps its sound and its place when a pending preview is replaced 
   await expect(
     page
       .getByRole("alert")
-      .filter({ hasText: /^The preview did not .* in time\.$/ }),
+      .filter({ hasText: /^The preview did not .* in time\./ }),
   ).toBeVisible({ timeout: 60_000 });
   await expect(page.locator("iframe")).toHaveCount(1);
   await expect(live.locator("#title")).toHaveText("Before");

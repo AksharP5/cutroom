@@ -302,15 +302,15 @@ test("Position fields and MCP retain media offsets and GSAP motion in export wit
       await seek(frame, 40);
       const positions = await capture();
       preview.set(frame, positions);
+      // The capture resamples the drawn picture to 320x240, so an edge can land a pixel either
+      // way depending on how large the picture is drawn.
       for (let i = 0; i < 2; i++) {
-        expect(positions[i]!.left - baseline.get(frame)![i]!.left).toBeCloseTo(
-          40,
-          0,
-        );
-        expect(positions[i]!.top - baseline.get(frame)![i]!.top).toBeCloseTo(
-          -10,
-          0,
-        );
+        expect(
+          Math.abs(positions[i]!.left - baseline.get(frame)![i]!.left - 40),
+        ).toBeLessThanOrEqual(1);
+        expect(
+          Math.abs(positions[i]!.top - baseline.get(frame)![i]!.top + 10),
+        ).toBeLessThanOrEqual(1);
       }
     }
     await seek(45, 40);

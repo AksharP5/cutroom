@@ -55,14 +55,16 @@ import {
   FULL_HEADER_HEIGHT,
   LABEL_SPACING,
   LENGTH_MIN_WIDTH,
+  NAME_MIN_WIDTH,
   PREPARING_MIN_WIDTH,
   MAX_PPF,
-  clipBox,
   clipName,
-  clipNameZoom,
-  clipNameZooms,
+  clipWidthZoom,
+  clipWidthZooms,
   agentSpans,
-  clipNamed,
+  CLIP_GAP_MIN_WIDTH,
+  CLIP_LABEL_MIN_WIDTH,
+  clipGap,
   clipRuns,
   pictureSound,
   clipsByTrack,
@@ -225,8 +227,8 @@ const MARKS_MIN_WIDTH = 28;
 const SPAN_TICK_WIDTH = 10;
 /** A press on a span that travels this far scrubs instead of opening it. */
 const SPAN_CLICK_SLOP = 3;
-/** Keep positioned boxes once a fitted clip has at least two CSS pixels of body. */
-const FIT_CANVAS_BODY_WIDTH = 2;
+/** Keep positioned boxes once a fitted clip spans three CSS pixels. */
+const FIT_CANVAS_BODY_WIDTH = 3;
 const NO_CANVAS_CLIPS: ReadonlySet<string> = new Set();
 
 interface Mounted {
@@ -235,7 +237,7 @@ interface Mounted {
   step: TickStep;
   /** Marks use quarter-octave steps so they do not mount again on every wheel event. */
   marksPpf: number;
-  namePpf: number;
+  widthPpf: number;
   fitPpf: number;
 }
 
@@ -267,30 +269,29 @@ function readSizes(): {
 const ClipBody = memo(function ClipBody({
   clip,
   row,
+  gap,
   selected,
   offline,
-  bare,
   preparing,
   pictured,
 }: {
   clip: Clip;
   row: Row;
+  gap: number;
   selected: boolean;
   offline: boolean;
   /** Sound linked to a picture, drawn in its picture's colours. */
   pictured: boolean;
-  /** Too narrow for a name: no name strip, so the picture has the whole height. */
-  bare: boolean;
   /** Its footage is being prepared: the slot of the timeline's variables holding how far. */
   preparing: number | undefined;
 }) {
   return (
     <div
-      className={`tl-clip ${clip.kind} on-${row.track.kind}${pictured ? " pictured" : ""}${clip.title ? " titled" : ""}${bare ? " bare" : ""}${offline ? " offline" : ""}${row.track.locked ? " locked" : ""}${clip.enabled ? "" : " disabled"}${selected ? " selected" : ""}${preparing === undefined ? "" : " preparing"}`}
+      className={`tl-clip ${clip.kind} on-${row.track.kind}${pictured ? " pictured" : ""}${clip.title ? " titled" : ""}${gap ? "" : " notched"}${offline ? " offline" : ""}${row.track.locked ? " locked" : ""}${clip.enabled ? "" : " disabled"}${selected ? " selected" : ""}${preparing === undefined ? "" : " preparing"}`}
       data-clip={clip.id}
       title={clip.label ?? clip.id}
       style={{
-        ...spanBox(clip.start, clip.duration, 1),
+        ...spanBox(clip.start, clip.duration, gap),
         top: 0,
         ...(preparing !== undefined && {
           "--prepared": `var(--prepared-${preparing})`,
@@ -304,15 +305,17 @@ const ClipBody = memo(function ClipBody({
 const ClipOutline = memo(function ClipOutline({
   clip,
   row,
+  gap,
 }: {
   clip: Clip;
   row: Row;
+  gap: number;
 }) {
   return (
     <i
       className={`tl-selected on-${row.track.kind}`}
       data-clip-outline={clip.id}
-      style={{ ...spanBox(clip.start, clip.duration, 1), top: 0 }}
+      style={{ ...spanBox(clip.start, clip.duration, gap), top: 0 }}
     />
   );
 });
@@ -500,31 +503,41 @@ const SeamMarks = memo(function SeamMarks({
   });
 });
 
-/** One name for a run of clips too narrow to name themselves, held at the run's visible left edge. */
+/** A source's name stays at the visible left edge of its run. */
 const RunLabel = memo(function RunLabel({
   run,
   row,
+  showCount,
+  offline,
   preparing,
 }: {
   run: ClipRun;
   row: Row;
+  showCount: boolean;
+  offline: boolean;
   /** As on a clip's label: its footage is being prepared, and the run says how far. */
   preparing: number | undefined;
 }) {
   return (
     <div
-      className={`tl-label run on-${row.track.kind}${row.track.locked ? " locked" : ""}${run.first.enabled ? "" : " disabled"}`}
+      className={`tl-label run on-${row.track.kind}${row.track.locked ? " locked" : ""}${run.clips.some((clip) => clip.enabled) ? "" : " disabled"}${offline ? " offline" : ""}`}
       data-run={run.first.id}
       data-kind={run.first.kind}
-      style={{ ...spanBox(run.start, run.end - run.start, 1), top: 0 }}
+      style={{ ...spanBox(run.start, run.end - run.start), top: 0 }}
     >
       <span
         className="tl-name"
         data-unscaled
         style={{ "--f": run.start, "--e": run.end }}
       >
-        {clipName(run.first)}{" "}
-        <span className="tl-count">{run.clips.length} clips</span>
+        <span className="tl-run-source">{clipName(run.first)}</span>{" "}
+        {offline ? (
+          <span className="tl-count">Offline</span>
+        ) : showCount && run.clips.length > 1 ? (
+          <span className="tl-count tl-run-count">
+            {run.clips.length} clips
+          </span>
+        ) : null}
         {preparing !== undefined && (
           <span
             className="tl-count tl-preparing"
@@ -1191,12 +1204,37 @@ export function Timeline({
     show(usePreparation.getState());
     return usePreparation.subscribe(show);
   }, [preparingSlots]);
-  const nameZooms = useMemo(
-    () => clipNameZooms(timeline.clips),
-    [timeline.clips],
+  const runs = useMemo(
+    () =>
+      new Map(
+        [...tracks].map(([index, track]) => [index, clipRuns(track.clips)]),
+      ),
+    [tracks],
   );
-  const latestNameZooms = useRef(nameZooms);
-  latestNameZooms.current = nameZooms;
+  const namedByRun = useMemo(
+    () =>
+      new Set(
+        [...runs.values()].flatMap((trackRuns) =>
+          trackRuns.flatMap((run) => run.clips.map(({ id }) => id)),
+        ),
+      ),
+    [runs],
+  );
+  const widthZooms = useMemo(() => {
+    const stops = new Set(clipWidthZooms(timeline.clips, CLIP_GAP_MIN_WIDTH));
+    for (const clip of timeline.clips)
+      if (!namedByRun.has(clip.id))
+        stops.add(CLIP_LABEL_MIN_WIDTH / clip.duration);
+    for (const trackRuns of runs.values())
+      for (const run of trackRuns) {
+        const frames = run.end - run.start;
+        stops.add(CLIP_LABEL_MIN_WIDTH / frames);
+        stops.add((NAME_MIN_WIDTH * run.clips.length) / frames);
+      }
+    return [...stops].sort((left, right) => left - right);
+  }, [timeline.clips, namedByRun, runs]);
+  const latestWidthZooms = useRef(widthZooms);
+  latestWidthZooms.current = widthZooms;
   const hasImageBindings = useMemo(
     () =>
       timeline.clips.some(
@@ -1267,11 +1305,11 @@ export function Timeline({
     for (const row of layout.rows) {
       const track = tracks.get(row.track.index);
       if (!track || row.track.locked) continue;
-      for (const run of clipRuns(track.clips, fitPpf)) {
+      for (const run of clipRuns(track.clips, { bodyScale: fitPpf })) {
         if (!joinsClipBodies(run, fitPpf, row.track.kind, offline)) continue;
         for (const clip of run.clips) {
           if (
-            clipBox(clip, fitPpf).width < FIT_CANVAS_BODY_WIDTH &&
+            clip.duration * fitPpf < FIT_CANVAS_BODY_WIDTH &&
             clipVisible(clip, mix) &&
             !clip.title &&
             !clip.transitionIn &&
@@ -1465,7 +1503,7 @@ export function Timeline({
               rows: mountedRange(current?.rows ?? null, state.rows),
               step: tickStep(state.ppf, state.fps),
               marksPpf: 2 ** (Math.ceil(Math.log2(state.ppf) * 4) / 4),
-              namePpf: clipNameZoom(latestNameZooms.current, state.ppf),
+              widthPpf: clipWidthZoom(latestWidthZooms.current, state.ppf),
               fitPpf: created.fittedScale(),
             };
             return current &&
@@ -1473,7 +1511,7 @@ export function Timeline({
               current.rows === next.rows &&
               current.step.major === next.step.major &&
               current.marksPpf === next.marksPpf &&
-              current.namePpf === next.namePpf &&
+              current.widthPpf === next.widthPpf &&
               current.fitPpf === next.fitPpf
               ? current
               : next;
@@ -1657,17 +1695,7 @@ export function Timeline({
     return drag.press;
   }
 
-  const zoom = clipNameZoom(nameZooms, viewport.current?.state().ppf ?? 0);
-  const runs = useMemo(
-    () =>
-      new Map(
-        [...tracks].map(([index, track]) => [
-          index,
-          clipRuns(track.clips, zoom),
-        ]),
-      ),
-    [tracks, zoom],
-  );
+  const zoom = clipWidthZoom(widthZooms, viewport.current?.state().ppf ?? 0);
   const namedByPicture = (run: ClipRun) => {
     const picture = synced.get(run.first.id);
     if (!picture || picture.src !== run.first.src) return false;
@@ -1962,9 +1990,9 @@ export function Timeline({
                           key={clip.id}
                           clip={clip}
                           row={row}
+                          gap={clipGap(clip.duration, zoom)}
                           selected={selection.ids.has(clip.id)}
                           offline={offline.has(clip.id)}
-                          bare={!clipNamed(clip.duration, zoom)}
                           preparing={preparingSlot(clip)}
                           pictured={pictured.has(clip.id)}
                         />
@@ -2125,7 +2153,12 @@ export function Timeline({
                       {rowClips.map(
                         ({ clip, row }) =>
                           selection.ids.has(clip.id) && (
-                            <ClipOutline key={clip.id} clip={clip} row={row} />
+                            <ClipOutline
+                              key={clip.id}
+                              clip={clip}
+                              row={row}
+                              gap={clipGap(clip.duration, zoom)}
+                            />
                           ),
                       )}
                     </div>
@@ -2152,6 +2185,8 @@ export function Timeline({
                           (run) =>
                             run.start < mounted.frames.to &&
                             run.end > mounted.frames.from &&
+                            zoom >=
+                              CLIP_LABEL_MIN_WIDTH / (run.end - run.start) &&
                             !namedByPicture(run),
                         )
                         .map((run) => (
@@ -2159,6 +2194,12 @@ export function Timeline({
                             key={run.first.id}
                             run={run}
                             row={row}
+                            showCount={
+                              zoom <
+                              (NAME_MIN_WIDTH * run.clips.length) /
+                                (run.end - run.start)
+                            }
+                            offline={offline.has(run.first.id)}
                             preparing={preparingSlot(run.first)}
                           />
                         ))}
@@ -2166,13 +2207,20 @@ export function Timeline({
                       clips
                         .filter((item) => item.row === row)
                         .map(({ clip, row }) => {
-                          const named = clipNamed(clip.duration, zoom);
                           const selected = selection.ids.has(clip.id);
                           const picture = synced.get(clip.id);
-                          // A narrow clip selected alone on its track says what it is.
+                          const inRun = namedByRun.has(clip.id);
+                          const named =
+                            !inRun &&
+                            !picture &&
+                            zoom >= CLIP_LABEL_MIN_WIDTH / clip.duration;
+                          // A selected clip gets its own name, clear of the run's label.
                           const tag =
-                            !named &&
                             selected &&
+                            !clip.title &&
+                            !clip.textPreview &&
+                            !clip.versions &&
+                            !offsets.has(clip.id) &&
                             selectedByTrack.get(clip.track) === 1 &&
                             !(
                               picture &&
@@ -2189,7 +2237,7 @@ export function Timeline({
                               clip.textPreview ||
                               clip.versions ||
                               offset !== undefined ||
-                              offlineClip);
+                              (offlineClip && !inRun));
                           return (
                             (named || tag || metadata) && (
                               <ClipLabel
