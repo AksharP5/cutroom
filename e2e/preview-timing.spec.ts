@@ -6,6 +6,7 @@ import type { APIRequestContext, Page } from "@playwright/test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { ProjectSchema } from "../src/shared/project";
+import { PREVIEW_TIMING_TIMEOUT_MS } from "../src/shared/preview";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import type { CommandInput } from "../src/shared/timeline/schema";
 import { interviewWorkload } from "../scripts/interview-performance";
@@ -30,8 +31,7 @@ async function fixture(
   page: Page,
   scripts = "",
   css = "",
-  /** One clip per line, as a hand-written or editor-indented source has them. */
-  indented = false,
+  { indented = false, pipeline = false } = {},
 ) {
   const project = ProjectSchema.parse(
     await (
@@ -62,7 +62,9 @@ async function fixture(
     "-shortest",
     join(project.path, "talk.mp4"),
   ]);
-  const composition = `<!doctype html><html><head><style>html,body{margin:0;background:#111}main{position:relative;width:640px;height:360px}video{position:absolute;inset:0;width:100%;height:100%}#title{position:absolute;top:20px;left:20px;color:white;font:24px sans-serif}${css}</style></head><body><main id="main" data-composition-id="main" data-no-timeline data-width="640" data-height="360" data-fps="30000/1001" data-duration="10"><video id="v1" src="talk.mp4" muted data-link="p1" data-start="0" data-duration="2.535867" data-media-start="0" data-track-index="0"></video><audio id="a1" src="talk.mp4" data-link="p1" data-start="0" data-duration="2.535867" data-media-start="0" data-track-index="1"></audio><video id="v2" src="talk.mp4" muted data-link="p2" data-start="2.535867" data-duration="7.464133" data-media-start="2.535867" data-track-index="0"></video><audio id="a2" src="talk.mp4" data-link="p2" data-start="2.535867" data-duration="7.464133" data-media-start="2.535867" data-track-index="1"></audio><div id="title" class="clip" data-start="1" data-duration="3" data-track-index="2">Chapter one</div></main></body></html>`;
+  const videoBox = "position:absolute;inset:0;width:100%;height:100%";
+  const videoStyle = pipeline ? ` style="${videoBox}"` : "";
+  const composition = `<!doctype html><html><head><style>html,body{margin:0;background:#111}main{position:relative;width:640px;height:360px}${pipeline ? "" : `video{${videoBox}}`}#title{position:absolute;top:20px;left:20px;color:white;font:24px sans-serif}${css}</style></head><body><main id="main" data-composition-id="main" data-no-timeline data-width="640" data-height="360" data-fps="30000/1001" data-duration="10"><video id="v1" src="talk.mp4" muted data-link="p1" data-start="0" data-duration="2.535867" data-media-start="0" data-track-index="0"${videoStyle}></video><audio id="a1" src="talk.mp4" data-link="p1" data-start="0" data-duration="2.535867" data-media-start="0" data-track-index="1"></audio><video id="v2" src="talk.mp4" muted data-link="p2" data-start="2.535867" data-duration="7.464133" data-media-start="2.535867" data-track-index="0"${videoStyle}></video><audio id="a2" src="talk.mp4" data-link="p2" data-start="2.535867" data-duration="7.464133" data-media-start="2.535867" data-track-index="1"></audio><div id="title" class="clip" data-start="1" data-duration="3" data-track-index="2">Chapter one</div></main></body></html>`;
   await writeFile(
     join(project.path, "index.html"),
     indented
@@ -517,7 +519,9 @@ test("an indented source keeps its whitespace exactly through lift, razor and un
   request,
 }) => {
   test.setTimeout(180000);
-  const { project, edit } = await fixture(request, page, "", "", true);
+  const { project, edit } = await fixture(request, page, "", "", {
+    indented: true,
+  });
   const original = await live(page);
   const matches = async (label: string, frames: number[]) => {
     await waitForPreview(page);
@@ -558,7 +562,9 @@ test("a removed clip whose whitespace is not where the snapshot says reloads ins
   page,
   request,
 }) => {
-  const { project, edit } = await fixture(request, page, "", "", true);
+  const { project, edit } = await fixture(request, page, "", "", {
+    indented: true,
+  });
   await seek(page, 40);
   const original = await live(page);
   // The live comparison leaves out the bridge's own canvases, so only the whitespace check
@@ -619,40 +625,66 @@ test("an undo that starts an animation on another clip reloads and matches a fre
   await matchesFresh(page, project.id, [40, 60], "undo");
 });
 
-test("native ripple waits for a slow timing response and keeps the loaded preview", async ({
-  page,
-  request,
-}) => {
-  await page.addInitScript(() => {
-    if (window === window.top)
-      localStorage.setItem("cutroom.footagePipeline", "false");
+for (const pipeline of [false, true]) {
+  const editName = pipeline ? "pipeline title move" : "native ripple";
+  test(`${editName} waits for a slow timing response and keeps the loaded preview`, async ({
+    page,
+    request,
+  }) => {
+    await page.addInitScript((enabled) => {
+      if (window === window.top)
+        localStorage.setItem("cutroom.footagePipeline", String(enabled));
+    }, pipeline);
+    const { project, edit } = await fixture(request, page, "", "", {
+      pipeline,
+    });
+    await seek(page, 40);
+    if (pipeline)
+      await expect(page.locator(".edit-stage")).toHaveAttribute(
+        "data-pipeline",
+        "on",
+      );
+    const original = await live(page);
+    const previous = await token(page);
+    const timing =
+      /\/api\/projects\/[^/]+\/isolated-preview\?[^#]*\bcutroom-timing=1\b/;
+    const delayed = Promise.withResolvers<void>();
+    await page.route(
+      timing,
+      async (route) => {
+        const response = await route.fetch();
+        await new Promise((resolve) => setTimeout(resolve, 2500));
+        delayed.resolve();
+        await route.fulfill({ response });
+      },
+      { times: 1 },
+    );
+    const picture = page.locator("iframe[data-live]").contentFrame();
+    if (pipeline) await expect(picture.locator("#title")).toBeVisible();
+    await edit([
+      pipeline
+        ? { type: "move", clipIds: ["title"], by: 30, mode: "overwrite" }
+        : { type: "remove", clipIds: ["v1"], ripple: true },
+    ]);
+    await delayed.promise;
+    await waitForPreview(page, { after: previous });
+    expect(await live(page)).toBe(original);
+    if (pipeline) {
+      await expect(picture.locator("#title")).toHaveAttribute(
+        "data-start",
+        "2.002",
+      );
+      await expect(picture.locator("#title")).toBeHidden();
+      await expect(page.locator(".edit-stage")).toHaveAttribute(
+        "data-pipeline",
+        "on",
+      );
+    } else {
+      await expect(picture.locator("#v1, #a1")).toHaveCount(0);
+    }
+    await matchesFresh(page, project.id, [40], `delayed ${editName}`);
   });
-  const { project, edit } = await fixture(request, page);
-  await seek(page, 40);
-  const original = await live(page);
-  const previous = await token(page);
-  const timing =
-    /\/api\/projects\/[^/]+\/isolated-preview\?[^#]*\bcutroom-timing=1\b/;
-  const delayed = Promise.withResolvers<void>();
-  await page.route(
-    timing,
-    async (route) => {
-      const response = await route.fetch();
-      await new Promise((resolve) => setTimeout(resolve, 2500));
-      delayed.resolve();
-      await route.fulfill({ response });
-    },
-    { times: 1 },
-  );
-  await edit([{ type: "remove", clipIds: ["v1"], ripple: true }]);
-  await delayed.promise;
-  await waitForPreview(page, { after: previous });
-  await expect(
-    page.locator("iframe[data-live]").contentFrame().locator("#v1, #a1"),
-  ).toHaveCount(0);
-  expect(await live(page)).toBe(original);
-  await matchesFresh(page, project.id, [40], "delayed native ripple");
-});
+}
 
 test("ripple delete, lift, razor, turning clips off and every undo keep the document and match fresh pictures", async ({
   page,
@@ -1074,7 +1106,7 @@ test("rapid edits and missing, failed or late acknowledgments fall back without 
   request,
 }) => {
   test.setTimeout(120000);
-  await page.addInitScript(() => {
+  await page.addInitScript((lateAckDelay) => {
     addEventListener(
       "message",
       (event) => {
@@ -1104,12 +1136,12 @@ test("rapid edits and missing, failed or late acknowledgments fall back without 
               },
               "*",
             ),
-          failure === "late" ? 2500 : 0,
+          failure === "late" ? lateAckDelay : 0,
         );
       },
       true,
     );
-  });
+  }, PREVIEW_TIMING_TIMEOUT_MS + 500);
   const { edit } = await fixture(request, page);
   const previous = await token(page);
   await page.locator('[data-clip="title"]').click({ force: true });
@@ -1136,7 +1168,11 @@ test("rapid edits and missing, failed or late acknowledgments fall back without 
     )
     .toBe(String((38 * 1001) / 30000));
   await waitForPreview(page);
-  for (const failure of ["missing", "late", "error"] as const) {
+  for (const [failure, startFrame] of [
+    ["missing", 39],
+    ["late", 40],
+    ["error", 41],
+  ] as const) {
     await waitForPreview(page, { timing: true });
     const intercepted = page.waitForEvent("console", {
       predicate: (message) => message.text() === `timing fault: ${failure}`,
@@ -1155,9 +1191,17 @@ test("rapid edits and missing, failed or late acknowledgments fall back without 
     ]);
     await intercepted;
     await waitForPreview(page, { after: before });
-    await expect.poll(() => live(page)).not.toBe(doc);
+    await expect.poll(() => live(page), { message: failure }).not.toBe(doc);
+    const replacement = await live(page);
     await page.waitForTimeout(600);
-    expect(await live(page)).not.toBe(doc);
+    expect(await live(page)).toBe(replacement);
+    const title = page
+      .locator("iframe[data-live]")
+      .contentFrame()
+      .locator("#title");
+    await expect
+      .poll(async () => Number(await title.getAttribute("data-start")))
+      .toBeCloseTo((startFrame * 1001) / 30000, 6);
   }
 });
 
