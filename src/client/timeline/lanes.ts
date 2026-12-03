@@ -8,6 +8,7 @@ import {
   fadePath,
   gainFromDrag,
   mixBody,
+  nameStrip,
 } from "./mix";
 import type { GainDrag } from "./mix";
 import { audioGainToText, gainTimesLane } from "@hyperframes/core/audio-gain";
@@ -111,15 +112,6 @@ export interface LaneGestureOptions {
   onGesture(active: boolean): void;
   onTrackDrag(active: boolean): void;
 }
-
-/** The height of a clip's name strip, read once from the design tokens. */
-let strip: number | undefined;
-const nameStrip = () =>
-  (strip ??= parseFloat(
-    getComputedStyle(document.documentElement).getPropertyValue(
-      "--size-clip-name",
-    ),
-  ));
 
 /** Shift on a gain or speed line is fine adjustment, not a range selection. */
 const fine = (intent: Intent | null) =>

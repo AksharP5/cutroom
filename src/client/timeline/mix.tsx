@@ -23,19 +23,27 @@ const SILENCE_DB = -60;
 /**
  * Unity sits this many pixels above the middle of the clip body and -6 dB as many below it, at
  * every track height. A hand takes a clip by the middle of its box or of its waveform, which
- * are 5.5 px apart, and the line's grab band is 3 px wide: at unity the band lies between the
+ * are 6.5 px apart, and the line's grab band is 3 px wide: at unity the band lies between the
  * two with a pixel to spare on each side, and from -6 dB down it is a pixel or more below both.
  * So a press on either middle moves the clip, at unity and at any level a music bed sits at.
  */
 const CLEAR = 3;
 /** Where -24 dB sits, in percent down the body. What is left below falls away to silence. */
 const BED_END = 94;
+let strip: number | undefined;
+/** The height of a clip's name strip, read once from the design tokens. */
+export const nameStrip = () =>
+  (strip ??= parseFloat(
+    getComputedStyle(document.documentElement).getPropertyValue(
+      "--size-clip-name",
+    ),
+  ));
 /**
  * The clip body the line is drawn in, for a track of this height: the clip leaves 2 px of its
  * row, and its body is what remains under the name strip, less 3 px at the bottom, as
  * `.tl-mix` and `.tl-fade-curve` lay it out in timeline.css.
  */
-export const mixBody = (rowHeight: number) => rowHeight - 19;
+export const mixBody = (rowHeight: number) => rowHeight - 5 - nameStrip();
 
 type Stops = readonly (readonly [percent: number, db: number])[];
 const scales = new Map<number, Stops>();

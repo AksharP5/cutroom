@@ -615,7 +615,7 @@ Measured on main `f736424`, November 15, 2026, Chromium 155 at 1720x1050: six un
 
 | Gesture                     | Count                 |    Main | Budget | Deliberate regression                                              | With it |
 | --------------------------- | --------------------- | ------: | -----: | ------------------------------------------------------------------ | ------: |
-| Ctrl+wheel zoom, 16 steps   | Restyled elements     |   2,387 |  3,600 | `--ppf` inherited again                                            |  27,945 |
+| Ctrl+wheel zoom, 16 steps   | Restyled elements     |   2,387 |  4,400 | `--ppf` inherited again                                            |  27,945 |
 | Ctrl+wheel zoom, 16 steps   | Forced style, layout  |      32 |     40 |                                                                    |         |
 | Scroll, 60 steps of 8 px    | Layouts               |       5 |     10 |                                                                    |         |
 | Key zoom, 6 eased steps     | Layouts               |      18 |     24 |                                                                    |         |
@@ -632,6 +632,8 @@ Measured on main `f736424`, November 15, 2026, Chromium 155 at 1720x1050: six un
 | Ripple delete, undo, W      | Preview forced        | 744-775 |    900 |                                                                    |         |
 
 The spec budgets every count for every gesture; the table shows the ones each regression tripped and a few others. All counts except clip-body redraws while scrolling (1 to 9, as filmstrip frames arrive) and the preview's work while scrubbing (1,028 to 1,493, as its seeks coalesce) were identical or within a few across runs and throttling, while frame counts for the same gestures varied up to threefold. The check takes about 40 seconds locally, most of it building the workload. Set `CUTROOM_WORK_THROTTLE=4` to see the counts hold under CPU throttling.
+
+Wheel zoom's restyle count depends on the width of the lanes. The workload's clips all have one length, so all of them gain their 1 px gap at the same zoom, which restyles about 600 elements. At some lane widths that happens in the same commit as a remount. At others it gets a commit of its own. On main `d9067fe1` the count was 3,315 at 1720x1050 and 3,942 at 1696x1050. With the 176 px track heads it is 3,891 at 1720 and 3,284 at 1744. The budget rose from 3,600 to 4,400 to cover both cases. The deliberate regression is still over six times the budget.
 
 Every edit forces about 750 style recalculations in the preview, one or two per clip, on every run. That is the current in-place edit path's cost on 480 media elements, and the budget holds it there.
 

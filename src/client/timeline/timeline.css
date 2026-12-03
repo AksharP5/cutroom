@@ -998,10 +998,17 @@ input.tl-track-gain {
   font: var(--type-2xs) / 1 var(--font-num);
   font-variant-numeric: tabular-nums;
 }
-/* Text comes from the composition projection, using the same type and colour as the name. */
+/*
+  Text comes from the composition projection, using the same type and colour as the name. It sits
+  under the strip, and on the shortest rows rises into it so its line, 2px of padding around the
+  type, stays inside the clip, which leaves 2px of its row.
+*/
 .tl-text-line {
   position: absolute;
-  top: var(--size-clip-name);
+  top: min(
+    var(--size-clip-name),
+    var(--row-height) - 2px - var(--type-2xs) - 2px
+  );
   left: 0;
   right: 0;
   display: flex;
