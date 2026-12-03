@@ -12,6 +12,11 @@ function zoomShown(id: string) {
   const grid = document.querySelector<HTMLElement>(".tl-grid")!;
   const layer = grid.querySelector(".tl-lanes .tl-scaled")!;
   const { left, width } = layer.getBoundingClientRect();
+  const clip = grid.querySelector(`[data-clip="${id}"]`);
+  const name = grid.querySelector(`[data-clip-label="${id}"] .tl-name`);
+  const nameBounds = name?.getBoundingClientRect();
+  const clipBounds = clip?.getBoundingClientRect();
+  const viewport = grid.closest(".tl-scroll")!.getBoundingClientRect();
   return {
     ppf: grid.style.getPropertyValue("--ppf"),
     left,
@@ -19,8 +24,31 @@ function zoomShown(id: string) {
     boxes: grid.querySelectorAll(".tl-clip[data-clip]").length,
     canvas: !!grid.querySelector(`[data-clip-description="${id}"]`),
     name:
-      grid.querySelector(`[data-clip-label="${id}"] .tl-name`)?.textContent ??
-      null,
+      name && nameBounds && clipBounds
+        ? {
+            text: name.textContent,
+            visible: name.checkVisibility({
+              opacityProperty: true,
+              visibilityProperty: true,
+            }),
+            bounds: {
+              left: nameBounds.left,
+              top: nameBounds.top,
+              width: nameBounds.width,
+              height: nameBounds.height,
+            },
+            insideViewport:
+              nameBounds.left >= viewport.left &&
+              nameBounds.right <= viewport.right &&
+              nameBounds.top >= viewport.top &&
+              nameBounds.bottom <= viewport.bottom,
+            insideClip:
+              nameBounds.left >= clipBounds.left &&
+              nameBounds.right <= clipBounds.right &&
+              nameBounds.top >= clipBounds.top &&
+              nameBounds.bottom <= clipBounds.bottom,
+          }
+        : null,
   };
 }
 
@@ -158,12 +186,56 @@ test(
     const frame = await firstFrameAfterKey(page, "talk-7");
     await page.keyboard.press("Control+Equal");
     const first = await frame();
-    expect(first.name).toBe("talk.mp4");
+    expect(first.name).toMatchObject({
+      text: "talk.mp4",
+      visible: true,
+      insideViewport: true,
+      insideClip: true,
+    });
+    expect(first.name!.bounds.width).toBeGreaterThan(0);
+    expect(first.name!.bounds.height).toBeGreaterThan(0);
     expect(Number(first.ppf)).toBeCloseTo(Number(before.ppf) * 1.5);
     expect(await page.evaluate(zoomShown, "talk-7")).toMatchObject({
       name: first.name,
       left: first.left,
       width: first.width,
     });
+  },
+);
+
+test(
+  "zoom keeps a narrow clip's single-selection tag hidden when another selected clip leaves the window",
+  { tag: "@performance" },
+  async ({ page, request }) => {
+    test.setTimeout(120_000);
+    const project = await timelineWorkload(request, 1000);
+    await page.goto(`/#project/${project.id}`);
+    await waitForTimelineBodies(page);
+    await page.keyboard.press("Control+4");
+
+    for (let step = 0; step < 6; step++) {
+      const frame = await firstFrameAfterKey(page, "talk-3");
+      await page.keyboard.press("Control+Equal");
+      await frame();
+    }
+
+    const outline = (id: string) => page.locator(`[data-clip-outline="${id}"]`);
+    const nearTag = page.locator('[data-clip-label="talk-3"].tag');
+    await page
+      .locator('[data-clip="talk-3"]')
+      .click({ position: { x: 10, y: 12 } });
+    await expect(nearTag).toBeVisible();
+    await page.locator('[data-clip="talk-38"]').click({
+      position: { x: 10, y: 12 },
+      modifiers: ["Control"],
+    });
+    await expect(outline("talk-3")).toBeVisible();
+    await expect(outline("talk-38")).toBeVisible();
+    await expect(nearTag).toHaveCount(0);
+
+    await page.keyboard.press("Control+Equal");
+    await expect(outline("talk-38")).toHaveCount(0);
+    await expect(outline("talk-3")).toBeVisible();
+    await expect(nearTag).toHaveCount(0);
   },
 );

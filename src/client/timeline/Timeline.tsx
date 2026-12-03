@@ -1755,14 +1755,15 @@ export function Timeline({
       })
     : [];
 
-  const selectedByTrack = new Map<number, number>();
-  for (const { clip } of clips) {
-    if (selection.ids.has(clip.id))
-      selectedByTrack.set(
-        clip.track,
-        (selectedByTrack.get(clip.track) ?? 0) + 1,
-      );
-  }
+  const selectedByTrack = useMemo(() => {
+    const counts = new Map<number, number>();
+    if (selection.ids.size === 0) return counts;
+    for (const clip of timeline.clips) {
+      if (selection.ids.has(clip.id))
+        counts.set(clip.track, (counts.get(clip.track) ?? 0) + 1);
+    }
+    return counts;
+  }, [timeline.clips, selection.ids]);
 
   return (
     <div className="tl" style={{ "--span": SPAN }}>
