@@ -16,20 +16,14 @@
   grid-template-areas:
     "head editor"
     "media editor"
-    "work editor"
-    "status status";
-  grid-template-rows:
-    var(--size-bar, 44px) auto minmax(0, 1fr)
-    var(--size-status);
+    "work editor";
+  grid-template-rows: var(--size-bar, 44px) auto minmax(0, 1fr);
   gap: var(--gap-panel, 6px);
-  padding: 0 var(--gap-panel, 6px);
+  /* The timeline keeps the same edge to the window's foot as to its sides. */
+  padding: 0 var(--gap-panel, 6px) var(--gap-panel, 6px);
   background: none;
 }
 .cutroom-app > .workspace > .editor-workspace {
-  background: none;
-}
-.cutroom-app > .workspace > .status-bar {
-  margin: 0 calc(-1 * var(--gap-panel, 6px));
   background: none;
 }
 .shell-head-left {

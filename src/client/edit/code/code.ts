@@ -210,6 +210,18 @@ export async function revealClip(composition: string, clipId: string) {
   set({ reveal: { offset, version: sources.version, id: ++reveals } });
 }
 
+/** Shows the start of a line (from 1) in a project file, opening the file when it is not open. */
+export async function revealLine(path: string, line: number) {
+  if (!(await openFile(path))) return;
+  const { file } = get();
+  if (file?.path !== path) return;
+  // Each piece keeps any \r, so the offset counts a CRLF break as two, as server offsets do.
+  const offset = file.content
+    .split("\n", line - 1)
+    .reduce((total, text) => total + text.length + 1, 0);
+  set({ reveal: { offset, version: file.version, id: ++reveals } });
+}
+
 /** Whether leaving the project keeps no unsaved code; says what to do when it would. */
 export function codeCanLeave() {
   const { file, edited } = get();

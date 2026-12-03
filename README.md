@@ -44,7 +44,7 @@ codex mcp add cutroom --url http://127.0.0.1:4317/mcp
 claude mcp add --transport http cutroom http://127.0.0.1:4317/mcp
 ```
 
-Use `CUTROOM_PORT` to change the listening port. For the stdio bridge, tool inputs and examples, see [the MCP guide](docs/mcp.md).
+Settings shows the endpoint and the stdio bridge command, each ready to copy. Use `CUTROOM_PORT` to change the listening port. For the stdio bridge, tool inputs and examples, see [the MCP guide](docs/mcp.md).
 
 ## Develop
 

@@ -70,7 +70,7 @@ test("rapid project switches during playback and edit reloads produce no reports
     if (window !== window.top) return;
     new MutationObserver(() => {
       for (const element of document.querySelectorAll(
-        ".toast span[title], .status-error",
+        ".toast span[title], .editor-error",
       )) {
         const text = element.textContent;
         if (text) console.debug(`switch-test-report:${text}`);

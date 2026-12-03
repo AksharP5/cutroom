@@ -15,6 +15,7 @@ export function MenuButton({
   end = false,
   className,
   title,
+  description,
   children,
 }: {
   /** The menu's name. */
@@ -26,6 +27,8 @@ export function MenuButton({
   end?: boolean;
   className?: string;
   title?: string;
+  /** Read after the button's name, for a state its text only hints at. */
+  description?: string;
   children: ReactNode;
 }) {
   const open = useMenuOpen(label);
@@ -44,6 +47,7 @@ export function MenuButton({
       aria-haspopup="menu"
       aria-expanded={open}
       title={title}
+      aria-description={description}
       onPointerDown={() => {
         focused.current = document.activeElement;
       }}

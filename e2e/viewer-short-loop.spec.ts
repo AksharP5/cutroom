@@ -73,5 +73,5 @@ test("a CSS save waits for Stop or a longer range during a one-frame loop", asyn
   await waitForPreview(page);
   await expect(picture).toHaveCSS("background-color", "rgb(0, 0, 255)");
   await expect(play).toHaveAttribute("aria-pressed", "true");
-  await expect(page.locator(".status-error")).toHaveCount(0);
+  await expect(page.locator(".editor-error")).toHaveCount(0);
 });

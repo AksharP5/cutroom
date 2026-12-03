@@ -261,13 +261,10 @@ test("removes a replacement take's background in the viewer and the MP4, and kee
   await expect(background.getByRole("radio", { name: "Keep" })).toBeChecked();
   await background.getByRole("radio", { name: "Remove" }).click();
   await expect(background.getByRole("radio", { name: "Remove" })).toBeChecked();
-  // The job shows in the row, along the clip and in the status bar while it runs.
+  // The job shows in the row and along the clip while it runs.
   await expect(
     page.locator(".matte-status").getByText(/^(Waiting|Removing \d+%)$/),
   ).toBeVisible();
-  await expect(page.locator(".status-bar .matte-job")).toContainText(
-    /Removing background \d+%/,
-  );
   await expect(
     page.locator('[data-matte-progress="subject"]').first(),
   ).toBeAttached();

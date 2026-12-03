@@ -149,7 +149,7 @@ test("the code panel saves an edit as one undo step, and the preview and buffer 
   await page.goto(`/#project/${project.id}`);
   const code = await openCode(page);
   await expect(
-    code.getByRole("button", { name: "index.html" }),
+    code.getByRole("button", { name: "index.html", exact: true }),
   ).toHaveAttribute("aria-current", "true");
   // Fonts and other files that are not source are listed but never opened as text.
   await code.getByText("assets", { exact: true }).click();
@@ -304,7 +304,7 @@ test("a missing composition root offers the source and undo from the timeline", 
   await timeline.getByRole("button", { name: "Open source" }).click();
   const code = page.getByRole("region", { name: "Code" });
   await expect(
-    code.getByRole("button", { name: "index.html" }),
+    code.getByRole("button", { name: "index.html", exact: true }),
   ).toHaveAttribute("aria-current", "true");
   await timeline.getByRole("button", { name: "Undo", exact: true }).click();
   await expect(timeline.locator("[data-clip]")).toHaveCount(3);

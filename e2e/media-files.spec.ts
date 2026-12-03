@@ -432,11 +432,9 @@ test("Remove asks before taking a file the timeline uses, and Undo brings it bac
   await dialog.getByRole("button", { name: "Remove", exact: true }).click();
   await expect(row("talk.mp4")).toContainText("Offline");
   await expect(row("talk.mp4")).toHaveAttribute("draggable", "false");
-  const offline = page.getByRole("button", { name: "1 file offline" });
-  await offline.click();
-  await expect(timeline.locator('[data-clip="picture"]')).toHaveClass(
-    /selected/,
-  );
+  // The clip that used it says so on the timeline.
+  const offline = timeline.locator('.tl-clip.offline[data-clip="picture"]');
+  await expect(offline).toHaveCount(1);
   await page.getByRole("button", { name: "Export", exact: true }).click();
   const exporting = page.getByRole("dialog", { name: "Export" });
   await exporting

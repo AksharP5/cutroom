@@ -414,7 +414,7 @@ for (const mode of [
           timeout: 20_000,
         });
         await expect(live).toHaveAttribute("src", prepared!);
-        await expect(page.locator(".status-error")).toContainText("in time", {
+        await expect(page.locator(".editor-error")).toContainText("in time", {
           timeout: 40_000,
         });
         await expect(stage).toHaveAttribute("data-handoff", "showing");

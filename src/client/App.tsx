@@ -50,13 +50,13 @@ import { saveReviewNote, toReviewStatuses } from "./review";
 import { useProjectReviewChanges } from "./edit/reviewChanges";
 import { EditorToolsContext } from "./edit/editorTools";
 import { ScriptPanel } from "./components/ScriptPanel";
-import { StatusBar } from "./components/StatusBar";
 import { Toast } from "./components/Toast";
 import { MediaDivider, WorkspaceDivider } from "./components/WorkspaceDivider";
 import { clearToasts, showToast, useWorkspace } from "./workspace";
 import { focusPanel, keymap, runAction, useKeymap } from "./keymap";
 import { MenuButton } from "./components/MenuButton";
 import type { MenuItem } from "./components/menu";
+import { useProblems } from "./lint";
 import { useTimeline } from "./edit/timeline";
 import { usePipeline } from "./pipeline/setting";
 import "./edit/shell.css";
@@ -105,6 +105,41 @@ class EditorBoundary extends Component<
 function projectFromHash() {
   const match = /^#project\/([^?]+)/.exec(window.location.hash);
   return match?.[1] ? decodeURIComponent(match[1]) : null;
+}
+
+/** This server's own MCP endpoint, for an agent that connects over HTTP. */
+const mcpAddress = `${window.location.origin}/mcp`;
+
+/** The project menu's button. It counts the project's lint problems, which Code in its menu lists. */
+function ProjectSwitcher({
+  project,
+  items,
+}: {
+  project: Project;
+  items(): MenuItem[];
+}) {
+  const { lint, count, summary } = useProblems(project.id);
+  return (
+    <MenuButton
+      className="project-switcher"
+      label="Project"
+      title={project.name}
+      description={summary || undefined}
+      items={items}
+    >
+      <span>{project.name}</span>
+      {count > 0 && (
+        <span
+          className="project-lint-count"
+          data-errors={lint?.errors || undefined}
+          aria-hidden="true"
+        >
+          {count}
+        </span>
+      )}
+      <CaretDown size={10} weight="bold" />
+    </MenuButton>
+  );
 }
 
 export function App() {
@@ -590,15 +625,7 @@ export function App() {
               <Logo />
             </button>
             <span className="header-divider" />
-            <MenuButton
-              className="project-switcher"
-              label="Project"
-              title={project.name}
-              items={projectMenu}
-            >
-              <span>{project.name}</span>
-              <CaretDown size={10} weight="bold" />
-            </MenuButton>
+            <ProjectSwitcher project={project} items={projectMenu} />
           </header>
           <WorkspaceDivider />
           <MediaDivider />
@@ -795,14 +822,6 @@ export function App() {
               </EditorBoundary>
             </EditorToolsContext.Provider>
           </section>
-          <StatusBar
-            project={project}
-            toReview={agentWaiting}
-            onReview={() => {
-              setPanel("review");
-              setWorkPanel("notebook");
-            }}
-          />
         </main>
       )}
       {dialog === "projects" && (
@@ -967,6 +986,18 @@ export function App() {
             </section>
             <section>
               <h3>Connect an external agent</h3>
+              <span className="settings-path-label">MCP address</span>
+              <button
+                type="button"
+                className="text-button settings-path"
+                aria-label="Copy MCP address"
+                aria-describedby="settings-mcp-address"
+                onClick={() => void navigator.clipboard.writeText(mcpAddress)}
+              >
+                <code id="settings-mcp-address">{mcpAddress}</code>
+                <CopySimple aria-hidden="true" />
+              </button>
+              <span className="settings-path-label">Command</span>
               <pre>{status?.mcpCommand}</pre>
               <button
                 className="secondary-button"

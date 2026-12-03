@@ -147,7 +147,7 @@ test("a scene opens in the editor, edits and undoes there, and Esc returns to th
   await expect(path).toHaveCount(0);
 });
 
-test("a delayed root failure stays off the valid scene's status bar", async ({
+test("a delayed root failure stays off the valid scene's header", async ({
   page,
   request,
 }) => {

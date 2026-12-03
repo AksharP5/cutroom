@@ -98,7 +98,7 @@ for (const resume of [false, true]) {
       });
     await expect.poll(liveTime).toBeGreaterThan(11.8);
     expect(await center()).toBe("video");
-    await expect(page.locator(".status-error")).toHaveCount(0);
+    await expect(page.locator(".editor-error")).toHaveCount(0);
     await expect.poll(liveTime).toBeGreaterThan(13.4);
     expect(await center(), "the revised background after the out-point").toBe(
       "background",

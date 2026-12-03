@@ -184,10 +184,8 @@ test("review notes stay grouped by state until the owner accepts, answers, or re
   await page.getByRole("button", { name: "Review", exact: true }).click();
   const group = (name: string) =>
     page.getByRole("region", { name: `${name} notes`, exact: true });
-  const waiting = page
-    .locator(".status-bar")
-    .getByRole("button", { name: /^To review \d+$/ });
-  await expect(waiting).toHaveText("To review 1");
+  const waiting = group("To review").locator(".review-group-head .mono");
+  await expect(waiting).toHaveText("1");
   await expect(
     page.locator(".review-group-head h3 > span:first-child"),
   ).toHaveText(["To review", "Queued", "New", "Withdrawn"]);
@@ -210,9 +208,9 @@ test("review notes stay grouped by state until the owner accepts, answers, or re
     note: "Moved the title up 40px.",
   });
   await expect(group("To review")).toContainText("Moved the title up 40px.");
-  await expect(waiting).toHaveText("To review 2");
+  await expect(waiting).toHaveText("2");
   await page.getByRole("button", { name: "Agent", exact: true }).click();
-  await waiting.click();
+  await page.getByRole("button", { name: "Review", exact: true }).click();
   await expect(group("To review")).toBeVisible();
   await page.screenshot({
     path: `${process.env.CUTROOM_E2E_DIR ?? "artifacts"}/review-queue.png`,
@@ -225,7 +223,7 @@ test("review notes stay grouped by state until the owner accepts, answers, or re
     .getByRole("button", { name: "Accept", exact: true })
     .click();
   await expect(group("Accepted")).toContainText("Move the title up");
-  await expect(waiting).toHaveText("To review 1");
+  await expect(waiting).toHaveText("1");
   await expect(group("To review")).not.toContainText("Move the title up");
 
   await group("To review").getByRole("button", { name: "Answer" }).click();

@@ -164,3 +164,52 @@
   cursor: col-resize;
   touch-action: none;
 }
+
+/* Lint findings, at the foot of the file column: what the Code button counts. */
+.code-lint {
+  flex: none;
+  max-height: 40%;
+  margin-top: auto;
+  overflow: auto;
+  border-top: var(--stroke-hair) solid var(--line-subtle);
+}
+.code-lint h3 {
+  position: sticky;
+  top: 0;
+  margin: 0;
+  padding: var(--space-1) var(--space-3);
+  background: var(--surface-panel);
+  color: var(--text-secondary);
+  font: var(--weight-medium) var(--type-xs) / var(--leading-tight)
+    var(--font-sans);
+}
+.code-lint h3.code-lint-failed {
+  color: var(--danger);
+}
+.code-lint ul {
+  margin: 0;
+  padding: 0 0 var(--space-1);
+  list-style: none;
+}
+.code-lint button {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  padding: var(--space-1) var(--space-3);
+  color: var(--text-primary);
+  font: var(--weight-regular) var(--type-xs) / var(--leading-tight)
+    var(--font-sans);
+  text-align: left;
+}
+@media (hover: hover) and (pointer: fine) {
+  .code-lint button:hover {
+    background: var(--overlay-hover);
+  }
+}
+.code-lint button[data-severity="error"] > span {
+  color: var(--danger);
+}
+.code-lint small {
+  color: var(--text-tertiary);
+  font-size: var(--type-2xs);
+}

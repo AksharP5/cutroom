@@ -127,12 +127,10 @@ for (const kind of [
       expect(JSON.stringify(view.content)).toContain(file);
       expect(JSON.stringify(view.content)).toContain(message);
       const startup = kind.endsWith("startup");
+      // A failed startup stays reported until the file is fixed.
       const headerAlert = page.locator("header [role=alert]");
-      const notice = startup
-        ? page.locator(".status-error[role=alert]")
-        : headerAlert;
-      await expect(notice).toContainText(file);
-      await expect(notice).toContainText(message);
+      await expect(headerAlert).toContainText(file);
+      await expect(headerAlert).toContainText(message);
       await page.screenshot({ path: testInfo.outputPath("notice.png") });
       if (!startup) {
         await headerAlert.getByRole("button", { name: "Dismiss" }).click();
@@ -143,8 +141,8 @@ for (const kind of [
           }),
         ).not.toHaveText("00:00:00:00");
         await page.getByRole("button", { name: "Play", exact: true }).click();
+        await expect(headerAlert).toHaveCount(0);
       }
-      await expect(headerAlert).toHaveCount(0);
       await write(original.content);
       await expect(page.locator("iframe[data-live]")).toHaveCount(1);
       await expect
@@ -159,7 +157,7 @@ for (const kind of [
           ),
         )
         .toBe(false);
-      await expect(notice).toHaveCount(0);
+      await expect(headerAlert).toHaveCount(0);
     } finally {
       await client.close();
     }

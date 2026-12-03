@@ -596,7 +596,7 @@ test("a project switch aborts its pending capture refresh without a toast", asyn
         ),
     );
     await expect(
-      page.locator(".status-bar").getByText("30 fps", { exact: true }),
+      page.locator(".inspector-facts").getByText("30 fps", { exact: true }),
     ).toBeVisible();
     if (process.env.CUTROOM_CAPTURE_EVIDENCE) {
       if (await page.locator(".toast").count())
