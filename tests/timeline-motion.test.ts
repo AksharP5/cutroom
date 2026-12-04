@@ -90,15 +90,18 @@ describe("cssEasing", () => {
     expect(pctFirstPlateau(0.5)).toBeCloseTo(0.5, 6);
     expect(pctFirstPlateau(0.75)).toBeCloseTo(0.5, 6);
 
-    // Overshoot values above 1 or below 0 are preserved.
+    // Overshoot values above 1 or below 0 are preserved, and function names are case-insensitive.
     const overshoot = cssEasing("linear(0, 1.2 50%, 1)");
     expect(overshoot(0.5)).toBeCloseTo(1.2, 6);
+    expect(cssEasing("LINEAR(0, 0.2, 1)")(0.5)).toBeCloseTo(0.2, 6);
 
-    // Invalid strings (including non-decimal numbers and split percentages) fall back to identity.
+    // Invalid strings (including non-decimal numbers, trailing decimal dots, and split percentages) fall back to identity.
     for (const invalid of [
       "linear()",
       "linear(0)",
       "linear(0, nope, 1)",
+      "linear(0, 0. 50%, 1)",
+      "linear(0, 0 50.%, 1)",
       "linear(0, 0.5 20px, 1)",
       "linear(0, 0x1, 1)",
       "linear(0, 0b1, 1)",

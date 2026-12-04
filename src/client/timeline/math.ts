@@ -25,8 +25,8 @@ export function waveformPeak(amplitude: number) {
 export const cssMilliseconds = (time: string) =>
   parseFloat(time) * (time.trim().endsWith("ms") ? 1 : 1000);
 
-const CSS_NUMBER = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i;
-const CSS_PERCENT = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)%$/i;
+const CSS_NUMBER = /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?$/i;
+const CSS_PERCENT = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?)%$/i;
 
 /**
  * A CSS `cubic-bezier()` or `linear()` easing as a function from time to progress, both 0 to 1,
@@ -35,7 +35,7 @@ const CSS_PERCENT = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)%$/i;
  */
 export function cssEasing(easing: string): (time: number) => number {
   const trimmed = easing.trim();
-  const linear = /^linear\(([^)]*)\)$/.exec(trimmed)?.[1];
+  const linear = /^linear\(([^)]*)\)$/i.exec(trimmed)?.[1];
   if (linear !== undefined) {
     const stops: { output: number; input: number | null }[] = [];
     let valid = true;
