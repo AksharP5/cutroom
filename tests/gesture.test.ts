@@ -953,23 +953,122 @@ test("linked trims name the blocking partner track, and a snap back to the origi
     limit: "Clip on A1",
   });
 
-  // Locking A1 stops trimming its linked V1 partner and names the locked track.
+  // Locking A1 stops trimming its linked V1 partner and names the locked track, in Select and Trim.
   const audioLocked = sequence([{ index: 2, locked: true }]);
-  const lockedTrim = dragPreview(
-    beginDrag(
-      audioLocked,
-      { kind: "trim", clipId: "a", edge: "end", ripple: false },
-      new Set(["a"]),
-      100,
-      0,
-    ),
-    { frame: 80, track: 0, reach: 0 },
-  );
-  expect(lockedTrim).toMatchObject({
-    commands: [],
-    delta: 0,
-    limit: "Track A1 locked",
+  for (const ripple of [false, true]) {
+    const lockedTrim = dragPreview(
+      beginDrag(
+        audioLocked,
+        { kind: "trim", clipId: "a", edge: "end", ripple },
+        new Set(["a"]),
+        100,
+        0,
+      ),
+      { frame: 80, track: 0, reach: 0 },
+    );
+    expect(lockedTrim).toMatchObject({
+      commands: [],
+      delta: 0,
+      limit: "Track A1 locked",
+    });
+  }
+
+  // Stationary edges of a linked partner remain snap targets for resize and roll.
+  const jCut = normalizeTimeline({
+    ...base,
+    clips: [
+      clip("a", 0, 0, 100),
+      clip("b", 0, 100, 100, {
+        link: "j-1",
+        src: "b.mp4",
+        mediaStart: 1,
+        sourceDuration: 10,
+      }),
+      clip("b-sound", 2, 135, 105, {
+        link: "j-1",
+        src: "b.wav",
+        mediaStart: 2,
+        sourceDuration: 10,
+      }),
+      clip("c", 0, 200, 100, {
+        src: "c.mp4",
+        mediaStart: 3,
+        sourceDuration: 10,
+      }),
+    ],
   });
+  expect(
+    dragPreview(
+      beginDrag(
+        jCut,
+        { kind: "roll", left: "b", right: "c" },
+        new Set(["b", "c"]),
+        200,
+        0,
+      ),
+      { frame: 139, track: 0, reach: 5 },
+    ),
+  ).toMatchObject({
+    delta: -65,
+    snap: { frame: 135, name: "Cut" },
+  });
+  expect(
+    dragPreview(
+      beginDrag(
+        jCut,
+        { kind: "trim", clipId: "b", edge: "end", ripple: false },
+        new Set(["b"]),
+        200,
+        0,
+      ),
+      { frame: 139, track: 0, reach: 5 },
+    ),
+  ).toMatchObject({
+    delta: -65,
+    snap: { frame: 135, name: "Cut" },
+  });
+
+  // At close zoom (20 and 32 px/frame), snap acquires at 8 px and releases past 12 px in unrounded pixels.
+  for (const ppf of [20, 32]) {
+    const reach = 8 / ppf;
+    const zoomed = beginDrag(
+      base,
+      { kind: "trim", clipId: "b", edge: "start", ripple: false },
+      new Set(["b"]),
+      100,
+      100,
+    );
+    expect(
+      dragPreview(zoomed, { frame: 100 + 8 / ppf, track: 0, reach }).snap,
+    ).toEqual({ frame: 100, name: "Playhead" });
+    expect(
+      dragPreview(zoomed, { frame: 100 + 9 / ppf, track: 0, reach }).snap,
+    ).toBeNull();
+    expect(
+      dragPreview(zoomed, {
+        frame: 100 + 10 / ppf,
+        track: 0,
+        reach,
+        snapped: 100,
+      }).snap,
+    ).toEqual({ frame: 100, name: "Playhead" });
+    expect(
+      dragPreview(zoomed, {
+        frame: 100 + 12 / ppf,
+        track: 0,
+        reach,
+        snapped: 100,
+      }).snap,
+    ).toEqual({ frame: 100, name: "Playhead" });
+    expect(
+      dragPreview(zoomed, {
+        frame: 100 + 13 / ppf,
+        track: 0,
+        reach,
+        snapped: 100,
+      }).snap,
+    ).toBeNull();
+  }
 
   // Playhead on b's start: dragging within reach snaps back to 0f with the name and holds past grab reach.
   const atStart = beginDrag(

@@ -450,6 +450,7 @@ export function applyAll(
         `Command ${index + 1} (${command.type}): ${error.message}`,
         index,
         error.track,
+        error.reason,
       );
     }
   }, observed);
@@ -3622,6 +3623,7 @@ function assertRippleSync(
       `Clip ${clip.id} is on ${track.locked ? "a locked" : "a sync-lock-off"} track, so the ripple cannot preserve sync.`,
       undefined,
       track.locked ? clip.track : undefined,
+      track.locked ? "locked" : undefined,
     );
   }
 }

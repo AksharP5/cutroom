@@ -285,6 +285,7 @@ export function snapTargets(
   playhead: number,
   moving: ReadonlySet<string> = new Set(),
   until = Infinity,
+  movingEdges: ReadonlyMap<string, "start" | "end"> = new Map(),
 ): SnapTarget[] {
   const { range } = timeline;
   const named = new Map<number, string>();
@@ -301,8 +302,9 @@ export function snapTargets(
     );
   for (const clip of timeline.clips) {
     if (moving.has(clip.id)) continue;
-    for (const frame of [clip.start, clipEnd(clip)])
-      if (frame <= until) add(frame, "Cut");
+    const skip = movingEdges.get(clip.id);
+    if (skip !== "start" && clip.start <= until) add(clip.start, "Cut");
+    if (skip !== "end" && clipEnd(clip) <= until) add(clipEnd(clip), "Cut");
   }
   return [...named]
     .map(([frame, name]) => ({ frame, name }))
@@ -332,7 +334,10 @@ export function snap(
   ) => {
     if (!at) return;
     const by = at.frame - edge;
-    if (Math.abs(by) <= within && (!best || Math.abs(by) < Math.abs(best.by)))
+    if (
+      Math.abs(by) <= within + 1e-9 &&
+      (!best || Math.abs(by) < Math.abs(best.by))
+    )
       best = { by, at };
   };
   const index = (frame: number) => {
@@ -436,7 +441,7 @@ function limitOf(
   if (!error) return undefined;
   if (error.code === "overlap")
     return `Clip on ${trackLabel(timeline, error.track ?? track)}`;
-  if (error.code === "locked")
+  if (error.code === "locked" || error.reason === "locked")
     return `Track ${trackLabel(timeline, error.track ?? track)} locked`;
   if (error.code === "out_of_bounds" && growing)
     return edge === "start" ? "Start of media" : "End of media";
@@ -513,25 +518,32 @@ export function beginDrag(
               selection.has(clip.id) || (clip.link && links.has(clip.link)),
           );
   // A ripple moves everything after its edit point, so nothing there is a place to snap to.
-  // A trim's or roll's own moving clips are not snap targets either.
+  // A trim or roll excludes only the moving edges of its clips and linked partners, keeping
+  // stationary outer edges (such as an offset linked partner's start or end) eligible.
   let until: number | undefined;
   const moving = new Set(carried.map((clip) => clip.id));
-  const excludeWithPartners = (id: string) => {
+  const movingEdges = new Map<string, "start" | "end">();
+  const excludeEdge = (id: string, edge: "start" | "end") => {
     const clip = timeline.clips.find((item) => item.id === id);
     if (!clip) return;
-    moving.add(clip.id);
+    const mark = (clipId: string) => {
+      const prev = movingEdges.get(clipId);
+      if (prev && prev !== edge) moving.add(clipId);
+      else movingEdges.set(clipId, edge);
+    };
+    mark(clip.id);
     if (clip.link !== null)
       for (const partner of timeline.clips)
-        if (partner.link === clip.link) moving.add(partner.id);
+        if (partner.link === clip.link) mark(partner.id);
   };
   if (intent.kind === "trim") {
     const clip = timeline.clips.find((item) => item.id === intent.clipId);
     if (clip && intent.ripple)
       until = intent.edge === "start" ? clip.start : clipEnd(clip);
-    excludeWithPartners(intent.clipId);
+    excludeEdge(intent.clipId, intent.edge);
   } else if (intent.kind === "roll") {
-    excludeWithPartners(intent.left);
-    excludeWithPartners(intent.right);
+    excludeEdge(intent.left, "end");
+    excludeEdge(intent.right, "start");
   }
   return {
     intent,
@@ -546,7 +558,7 @@ export function beginDrag(
           ? (slipRange(timeline, edited) ?? undefined)
           : slideRange(timeline, [edited]),
     }),
-    targets: snapTargets(timeline, playhead, moving, until),
+    targets: snapTargets(timeline, playhead, moving, until, movingEdges),
   };
 }
 
@@ -749,13 +761,14 @@ export function dragPreview(drag: Drag, input: DragInput): Preview {
       const high = after
         ? Math.ceil(after.frame) - 1
         : Math.max(clip.duration, point.frame);
-      const free = Math.round(point.frame + travel);
+      const exact = point.frame + travel;
       const snapped =
-        travel === 0 ? null : snap([clip.start + free], targets, input.reach);
+        travel === 0 ? null : snap([clip.start + exact], targets, input.reach);
+      const target = Math.round(exact + (snapped?.by ?? 0));
       const frame =
         travel === 0 || low > high
           ? point.frame
-          : Math.max(low, Math.min(high, free + (snapped?.by ?? 0)));
+          : Math.max(low, Math.min(high, target));
       const speed =
         factor === 1 ? point.speed : snapSpeed(point.speed * factor);
       const pointsAt = inputs.map((each, index) =>
@@ -774,7 +787,7 @@ export function dragPreview(drag: Drag, input: DragInput): Preview {
       };
       const result = move(
         pointsAt,
-        snapped && frame === free + snapped.by ? snapped.at : null,
+        snapped && frame === target ? snapped.at : null,
       );
       if (!result.valid) {
         const limited = limitSpeedPoint(
@@ -800,7 +813,7 @@ export function dragPreview(drag: Drag, input: DragInput): Preview {
         0,
         Math.min(
           clip.duration - kept,
-          start + (intent.edge === "fadeIn" ? travel : -travel),
+          Math.round(start + (intent.edge === "fadeIn" ? travel : -travel)),
         ),
       );
       // Fades longer than the clip are scaled by the runtime. Committing the other edge's
@@ -836,7 +849,8 @@ export function dragPreview(drag: Drag, input: DragInput): Preview {
         input.reach,
         input.snapped,
       );
-      const by = Math.max(floor, travel + (hit?.by ?? 0));
+      const targetBy = Math.round(travel + (hit?.by ?? 0));
+      const by = Math.max(floor, targetBy);
       const trackBy = input.track === null ? 0 : input.track - grabbed.track;
       // Only clips of the grabbed clip's kind change track: picture never lands on an audio track.
       const lifted = trackBy
@@ -844,7 +858,7 @@ export function dragPreview(drag: Drag, input: DragInput): Preview {
         : named;
       const liftedIds = new Set(lifted.map((clip) => clip.id));
       if (!by && !trackBy)
-        return still("Move", hit && by === travel + hit.by ? hit.at : null);
+        return still("Move", hit && by === targetBy ? hit.at : null);
       // One command carries the whole selection before clearing any destination frames.
       const commands: CommandInput[] = [
         ...(input.create ?? []).map((track): CommandInput => ({
@@ -886,7 +900,7 @@ export function dragPreview(drag: Drag, input: DragInput): Preview {
           }),
         valid: result !== null,
         pieces: result?.pieces,
-        snap: hit && by === travel + hit.by ? hit.at : null,
+        snap: hit && by === targetBy ? hit.at : null,
         delta: by,
       };
     }
@@ -901,7 +915,7 @@ export function dragPreview(drag: Drag, input: DragInput): Preview {
         to,
         ripple: intent.ripple,
       });
-      const wanted = Math.max(0, from + travel + (hit?.by ?? 0));
+      const wanted = Math.max(0, Math.round(from + travel + (hit?.by ?? 0)));
       const to = furthest(
         from,
         wanted,
@@ -937,7 +951,7 @@ export function dragPreview(drag: Drag, input: DragInput): Preview {
           by: to - from,
         },
       ];
-      const wanted = Math.max(0, from + travel + (hit?.by ?? 0));
+      const wanted = Math.max(0, Math.round(from + travel + (hit?.by ?? 0)));
       const to = furthest(
         from,
         wanted,
@@ -973,7 +987,7 @@ export function dragPreview(drag: Drag, input: DragInput): Preview {
       if (!range) return still("Slip");
       // The source follows the pointer, as in Resolve: dragging right shows earlier frames. It
       // stops at either end of the source.
-      const by = Math.max(range.min, Math.min(range.max, -travel));
+      const by = Math.max(range.min, Math.min(range.max, Math.round(-travel)));
       return edit(
         "Slip",
         by ? [{ type: "slip", clipId: clip.id, by }] : [],
@@ -991,15 +1005,13 @@ export function dragPreview(drag: Drag, input: DragInput): Preview {
         input.snapped,
       );
       // A neighbour that runs out of source or length holds the clip, as in Resolve.
-      const by = Math.max(
-        range.min,
-        Math.min(range.max, travel + (hit?.by ?? 0)),
-      );
+      const targetBy = Math.round(travel + (hit?.by ?? 0));
+      const by = Math.max(range.min, Math.min(range.max, targetBy));
       return edit(
         "Slide",
         by ? [{ type: "slide", clipIds: [clip.id], by }] : [],
         by,
-        hit && by === travel + hit.by ? hit.at : null,
+        hit && by === targetBy ? hit.at : null,
       );
     }
     case "blade":
@@ -1024,7 +1036,7 @@ export function bladePreview(
   const hit = snap([frame], targets, reach);
   const snapped =
     hit && hit.at.frame > clip.start && hit.at.frame < clipEnd(clip);
-  const at = snapped ? hit.at.frame : frame;
+  const at = snapped ? hit.at.frame : Math.round(frame);
   const inside = at > clip.start && at < clipEnd(clip);
   return {
     label: "Razor",
@@ -1083,7 +1095,8 @@ export function dropPreview(
     snapTargets(timeline, playhead),
     reach,
   );
-  const at = Math.max(0, frame + (hit?.by ?? 0));
+  const targetAt = Math.round(frame + (hit?.by ?? 0));
+  const at = Math.max(0, targetAt);
   const commands: CommandInput[] = [
     ...create.map((track): CommandInput => ({
       type: "setTrack",
@@ -1118,7 +1131,7 @@ export function dropPreview(
     commands,
     shown: result?.timeline ?? timeline,
     valid: result !== null,
-    snap: hit && at === frame + hit.by ? hit.at : null,
+    snap: hit && at === targetAt ? hit.at : null,
     delta: 0,
     at,
     pieces: result?.pieces,

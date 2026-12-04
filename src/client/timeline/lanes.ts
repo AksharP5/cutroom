@@ -67,6 +67,7 @@ import {
   clipBox,
   clipName,
   clipsByTrack,
+  cssMilliseconds,
   pictureSound,
   rowsBetween,
 } from "./math";
@@ -236,6 +237,11 @@ export function useLaneGestures(options: LaneGestureOptions) {
   const view = () => latest.current.viewport.current?.state();
   const frameAt = (clientX: number) =>
     latest.current.viewport.current?.frameAtClient(clientX) ?? 0;
+  /** Unrounded frame under `clientX`, so snap reach stays exact in pixels at close zoom. */
+  const exactFrameAt = (clientX: number) => {
+    const ppf = view()?.ppf;
+    return ppf ? Math.max(0, local(clientX, 0).x / ppf) : frameAt(clientX);
+  };
   const scrolled = () => {
     const state = view();
     return {
@@ -300,7 +306,7 @@ export function useLaneGestures(options: LaneGestureOptions) {
     destinationRow.current = target?.create.length ? target.row : null;
     if (destinationRow.current) latest.current.onTrackDrag(true);
     return {
-      frame: frameAt(x),
+      frame: exactFrameAt(x),
       track: target?.row.track.index ?? rowAt(y)?.track.index ?? null,
       create: target?.create,
       reach: reach(bypass),
@@ -1347,7 +1353,7 @@ export function useLaneGestures(options: LaneGestureOptions) {
       timeline,
       intent,
       selected.ids,
-      frameAt(event.clientX),
+      exactFrameAt(event.clientX),
       playhead(),
     );
     if (intent.kind === "gain" && hit)
@@ -1571,7 +1577,7 @@ export function useLaneGestures(options: LaneGestureOptions) {
   // The readout's size, for placing it without reading layout. A new size places it again.
   useEffect(() => {
     snapSettle.current =
-      parseFloat(
+      cssMilliseconds(
         getComputedStyle(document.documentElement).getPropertyValue(
           "--duration-tick",
         ),
