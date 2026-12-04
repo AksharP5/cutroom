@@ -286,6 +286,7 @@ export function snapTargets(
   moving: ReadonlySet<string> = new Set(),
   until = Infinity,
   movingEdges: ReadonlyMap<string, "start" | "end"> = new Map(),
+  trackUntil?: ReadonlyMap<number, number>,
 ): SnapTarget[] {
   const { range } = timeline;
   const named = new Map<number, string>();
@@ -302,9 +303,10 @@ export function snapTargets(
     );
   for (const clip of timeline.clips) {
     if (moving.has(clip.id)) continue;
+    const cutoff = trackUntil?.get(clip.track) ?? until;
     const skip = movingEdges.get(clip.id);
-    if (skip !== "start" && clip.start <= until) add(clip.start, "Cut");
-    if (skip !== "end" && clipEnd(clip) <= until) add(clipEnd(clip), "Cut");
+    if (skip !== "start" && clip.start <= cutoff) add(clip.start, "Cut");
+    if (skip !== "end" && clipEnd(clip) <= cutoff) add(clipEnd(clip), "Cut");
   }
   return [...named]
     .map(([frame, name]) => ({ frame, name }))
@@ -525,6 +527,7 @@ export function beginDrag(
   // A trim or roll excludes only the moving edges of its clips and linked partners, keeping
   // stationary outer edges (such as an offset linked partner's start or end) eligible.
   let until: number | undefined;
+  let trackUntil: Map<number, number> | undefined;
   const moving = new Set(carried.map((clip) => clip.id));
   const movingEdges = new Map<string, "start" | "end">();
   const excludeEdge = (id: string, edge: "start" | "end") => {
@@ -543,11 +546,18 @@ export function beginDrag(
   if (intent.kind === "trim") {
     const clip = timeline.clips.find((item) => item.id === intent.clipId);
     if (clip && intent.ripple) {
-      until = intent.edge === "start" ? clip.start : clipEnd(clip);
+      const point = (item: Clip) =>
+        intent.edge === "start" ? item.start : clipEnd(item);
+      until = point(clip);
+      trackUntil = new Map([[clip.track, until]]);
+      if (clip.link !== null)
+        for (const partner of timeline.clips)
+          if (partner.link === clip.link)
+            trackUntil.set(partner.track, point(partner));
       if (intent.edge === "start") {
         // Ripple-start keeps clip starts fixed and moves each linked member's end.
         // Exclude those moving ends, plus the dragged clip's own start, while leaving
-        // any offset linked partner's stationary start eligible.
+        // any offset linked partner's stationary start eligible at its own track's ripple point.
         excludeEdge(intent.clipId, "end");
         moving.add(intent.clipId);
       } else {
@@ -573,7 +583,14 @@ export function beginDrag(
           ? (slipRange(timeline, edited) ?? undefined)
           : slideRange(timeline, [edited]),
     }),
-    targets: snapTargets(timeline, playhead, moving, until, movingEdges),
+    targets: snapTargets(
+      timeline,
+      playhead,
+      moving,
+      until,
+      movingEdges,
+      trackUntil,
+    ),
   };
 }
 

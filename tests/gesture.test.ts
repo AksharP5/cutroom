@@ -1096,8 +1096,10 @@ test("linked trims name the blocking partner track, and a snap back to the origi
     }).snap,
   ).toBeNull();
 
-  // Ripple-start trim with an offset linked audio partner ending at 195 must not snap to
-  // that moving audio end, while keeping the partner's stationary start at 160 eligible.
+  // Ripple-start trim uses each linked track's own ripple point:
+  // (a) an offset audio partner at 160..175 excludes its moving end and its follower at 180,
+  //     while keeping its stationary start at 160 eligible;
+  // (b) a later linked audio partner starting at 240 keeps its fixed start eligible at 240.
   const offsetRipple = normalizeTimeline({
     ...base,
     clips: [
@@ -1107,9 +1109,14 @@ test("linked trims name the blocking partner track, and a snap back to the origi
         mediaStart: 2,
         sourceDuration: 10,
       }),
-      clip("a", 2, 160, 35, {
+      clip("a", 2, 160, 15, {
         link: "pair",
         src: "v.wav",
+        mediaStart: 2,
+        sourceDuration: 10,
+      }),
+      clip("a-next", 2, 180, 40, {
+        src: "next.wav",
         mediaStart: 2,
         sourceDuration: 10,
       }),
@@ -1123,11 +1130,44 @@ test("linked trims name the blocking partner track, and a snap back to the origi
     0,
   );
   expect(
-    dragPreview(rippleStart, { frame: 197, track: 0, reach: 5 }).snap,
+    dragPreview(rippleStart, { frame: 177, track: 0, reach: 5 }).snap,
+  ).toBeNull();
+  expect(
+    dragPreview(rippleStart, { frame: 180, track: 0, reach: 5 }).snap,
   ).toBeNull();
   expect(
     dragPreview(rippleStart, { frame: 162, track: 0, reach: 5 }).snap,
   ).toEqual({ frame: 160, name: "Cut" });
+
+  const laterPartnerRipple = normalizeTimeline({
+    ...base,
+    clips: [
+      clip("v", 0, 200, 100, {
+        link: "pair",
+        src: "v.mp4",
+        mediaStart: 2,
+        sourceDuration: 10,
+      }),
+      clip("a", 2, 240, 80, {
+        link: "pair",
+        src: "v.wav",
+        mediaStart: 2,
+        sourceDuration: 10,
+      }),
+    ],
+  });
+  expect(
+    dragPreview(
+      beginDrag(
+        laterPartnerRipple,
+        { kind: "trim", clipId: "v", edge: "start", ripple: true },
+        new Set(["v"]),
+        200,
+        0,
+      ),
+      { frame: 242, track: 0, reach: 5 },
+    ).snap,
+  ).toEqual({ frame: 240, name: "Cut" });
 
   // Rolling left until a shorter linked audio clip hits its 1-frame minimum suppresses "Start of media".
   const shortAudioRoll = normalizeTimeline({
