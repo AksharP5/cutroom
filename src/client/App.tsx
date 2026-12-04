@@ -170,6 +170,8 @@ export function App() {
   const [workPanel, setWorkPanel] = useState<"agent" | "notebook">("agent");
   const chatVisible = workPanel === "agent";
   const notebookVisible = workPanel === "notebook";
+  const scriptVisibleRef = useRef(false);
+  scriptVisibleRef.current = panel === "script" && notebookVisible;
   const footagePipeline = usePipeline((state) => state.enabled);
   const holdShuttle = useHoldShuttle((state) => state.enabled);
   const audioScrubbing = useWorkspace((state) => state.audioScrubbing);
@@ -260,7 +262,12 @@ export function App() {
       return null;
     });
     if (result && !signal.aborted && request === documentRequest.current)
-      setDocumentState({ projectId, document: result });
+      setDocumentState((current) =>
+        current?.projectId === projectId &&
+        JSON.stringify(current.document) === JSON.stringify(result)
+          ? current
+          : { projectId, document: result },
+      );
   }, [projectId]);
 
   // Agents create projects while the page is open, so the list reloads whenever the link
@@ -327,12 +334,13 @@ export function App() {
         const payload = z
           .object({ changed: z.string(), version: z.string().nullable() })
           .parse(JSON.parse(event.data));
-        if (/\.html?$/i.test(payload.changed))
-          setSourceRevision((value) => value + 1);
-        else if (
+        if (/\.html?$/i.test(payload.changed)) {
+          if (scriptVisibleRef.current) setSourceRevision((value) => value + 1);
+        } else if (
           payload.changed !== "cutroom.json" &&
           payload.changed !== REVIEW_STATE_PATH &&
-          payload.changed !== REVIEW_LEDGER_PATH
+          payload.changed !== REVIEW_LEDGER_PATH &&
+          !/\.hf[0-9a-f]+\.tmp$/i.test(payload.changed)
         ) {
           useWorkspace.setState((state) => ({
             mediaRevision: state.mediaRevision + 1,

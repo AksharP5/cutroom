@@ -1031,7 +1031,6 @@ export function initSandboxRuntimeModular(): void {
       .map((el) => ({ el, priority: el.style.getPropertyPriority("display") }));
     for (const { el } of displayNoneLiftedToMeasureShown) el.style.removeProperty("display");
     for (const el of clips) {
-      const tag = el.tagName.toLowerCase();
       const hasLegacyAnchoredDefaults =
         (el.style.top === "0px" || el.style.top === "0") &&
         (el.style.left === "0px" || el.style.left === "0") &&
@@ -1067,33 +1066,46 @@ export function initSandboxRuntimeModular(): void {
           el.style.height = previousHeight;
         }
       }
+    }
+    // Batch all computed-style reads before writing inline layout properties so
+    // unpositioned clips (such as audio tracks) share one style flush instead of
+    // forcing a recalculation per clip.
+    const measured = clips.map((el) => {
+      const tag = el.tagName.toLowerCase();
       const computed = window.getComputedStyle(el);
-      const computedPosition = computed.position;
+      return {
+        el,
+        tag,
+        position: computed.position,
+        width: tag === "audio" ? "" : computed.width,
+        height: tag === "audio" ? "" : computed.height,
+      };
+    });
+    for (const { el, tag, position, width, height } of measured) {
       // Root-level timed clips should stack in the same viewport layer.
       // Relative positioning keeps clips in document flow and can push later
       // compositions below the viewport (eg. checkerboard-style overlays).
-      const shouldForceAbsolute = computedPosition !== "absolute" && computedPosition !== "fixed";
-      if (shouldForceAbsolute) {
+      if (position !== "absolute" && position !== "fixed") {
         el.style.position = "absolute";
       }
       if (tag !== "audio") {
         const sizedByItsFile = tag === "img";
         const forcedWidth = parseDimensionPx(el.getAttribute("data-width"));
         const forcedHeight = parseDimensionPx(el.getAttribute("data-height"));
-        const hasMeaningfulComputedWidth = computed.width !== "0px" && computed.width !== "auto";
-        const hasMeaningfulComputedHeight = computed.height !== "0px" && computed.height !== "auto";
+        const hasMeaningfulComputedWidth = width !== "0px" && width !== "auto";
+        const hasMeaningfulComputedHeight = height !== "0px" && height !== "auto";
         if (forcedWidth) {
           if (!el.style.width && !hasMeaningfulComputedWidth) {
             el.style.width = forcedWidth;
           }
-        } else if (!sizedByItsFile && !el.style.width && computed.width === "0px") {
+        } else if (!sizedByItsFile && !el.style.width && width === "0px") {
           el.style.width = "100%";
         }
         if (forcedHeight) {
           if (!el.style.height && !hasMeaningfulComputedHeight) {
             el.style.height = forcedHeight;
           }
-        } else if (!sizedByItsFile && !el.style.height && computed.height === "0px") {
+        } else if (!sizedByItsFile && !el.style.height && height === "0px") {
           el.style.height = "100%";
         }
       }
@@ -3424,6 +3436,19 @@ export function initSandboxRuntimeModular(): void {
       playedFromSeconds === undefined || timingRevision === undefined
         ? null
         : unchangedSincePlayedFrom(playedFromSeconds, currentTime, rootComp, timingRevision);
+    // Prime `timedClipInFlow` before any style writes in this pass so `getComputedStyle`
+    // shares one style flush instead of forcing one per hidden clip.
+    for (const rawNode of visibilityNodes) {
+      if (
+        isStylableElement(rawNode) &&
+        !rawNode.hasAttribute("data-hidden") &&
+        rawNode.hasAttribute("data-start") &&
+        !timedClipInFlow.has(rawNode) &&
+        !unchanged?.(rawNode)
+      ) {
+        isTimedClipInFlow(rawNode);
+      }
+    }
     for (const rawNode of visibilityNodes) {
       if (!isStylableElement(rawNode)) continue;
 
@@ -3473,7 +3498,13 @@ export function initSandboxRuntimeModular(): void {
         const shown = isVisibleNow
           ? (passHid && scriptVisibility.get(rawNode)) || "visible"
           : "hidden";
-        style.setProperty("visibility", shown, isVisibleNow ? "" : "important");
+        const priority = isVisibleNow ? "" : "important";
+        if (
+          style.getPropertyValue("visibility") !== shown ||
+          style.getPropertyPriority("visibility") !== priority
+        ) {
+          style.setProperty("visibility", shown, priority);
+        }
       }
       rawNode.toggleAttribute(CLIP_HIDDEN_ATTR, !isRuntimeStamped && !isVisibleNow);
       if (

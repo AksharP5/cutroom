@@ -37,7 +37,7 @@ import {
 } from "../api";
 import { agentSpans, clipName, trackRows } from "../timeline/math";
 import type { FrameRange } from "../timeline/math";
-import { emptySelection } from "../timeline/selection";
+import { emptySelection, pruneSelection } from "../timeline/selection";
 import type { Selection } from "../timeline/selection";
 import { reportEditorError, showToast, useWorkspace } from "../workspace";
 import { formatTimecode } from "../../shared/timeline/timecode";
@@ -1043,12 +1043,21 @@ function settle(
     history.entries.some(({ id }) => id === unobservedTimelineHistory?.entryId)
   )
     unobservedTimelineHistory = undefined;
-  confirmedHistory = history;
-  useTimeline.setState({
-    view: shown(projectId),
-    history: historyControls(projectId),
-    failedRead: null,
-  });
+  if (JSON.stringify(confirmedHistory) !== JSON.stringify(history))
+    confirmedHistory = history;
+  const nextView = shown(projectId);
+  const nextHistory = historyControls(projectId);
+  useTimeline.setState((state) =>
+    state.view === nextView &&
+    state.history === nextHistory &&
+    state.failedRead === null
+      ? state
+      : {
+          view: nextView,
+          history: nextHistory,
+          failedRead: null,
+        },
+  );
   // The engine read this timeline, so an earlier refusal no longer stands.
   reportEditorError("timeline", null);
 }
@@ -1109,8 +1118,15 @@ async function read(
       await noticeOutside(projectId, confirmed.view, view, { signal });
     if (signal?.aborted || !isOpen(projectId, composition)) return view;
   }
-  confirmed = { projectId, view };
-  settle(projectId, view, history);
+  const unchangedView =
+    confirmed?.projectId === projectId &&
+    confirmed.view.composition === view.composition &&
+    confirmed.view.revision === view.revision &&
+    !view.reviewEntries?.length &&
+    !confirmed.view.reviewEntries?.length &&
+    JSON.stringify(confirmed.view) === JSON.stringify(view);
+  confirmed = { projectId, view: unchangedView ? confirmed!.view : view };
+  settle(projectId, confirmed.view, history);
   return view;
 }
 
@@ -1631,10 +1647,13 @@ export async function editTimeline(
     // Keep the shown view until a new group has its ID or a new file has been measured.
     pending.push(made);
     const shownAtOnce = !needsServerProjection(commands);
-    useTimeline.setState({
-      ...(shownAtOnce && { view: { ...view, timeline } }),
+    useTimeline.setState((state) => ({
+      ...(shownAtOnce && {
+        view: { ...view, timeline },
+        selection: pruneSelection(timeline, state.selection),
+      }),
       history: pendingEditHistory,
-    });
+    }));
     if (key && shownAtOnce)
       showSeams(
         projectId,

@@ -38,6 +38,8 @@ export async function pendingBatchLabel(
   return pending.length > 1 ? `${label} and ${pending.length - 1} more` : label;
 }
 
+const EMPTY_ENTRIES: readonly string[] = [];
+
 function useDetails<T>(
   projectId: string,
   visible: boolean,
@@ -46,14 +48,23 @@ function useDetails<T>(
 ) {
   const composition = useTimeline((state) => state.composition);
   // Optimistic timeline updates retain this reference. A settled refresh replaces it,
-  // even if only review status changed.
-  const entries = useTimeline((state) => state.view?.reviewEntries);
+  // even if only review status changed. An empty list has no entries whose status can change.
+  const entries = useTimeline((state) => {
+    const list = state.view?.reviewEntries;
+    return list ? (list.length ? list : EMPTY_ENTRIES) : undefined;
+  });
   const failure = useTimeline((state) => state.failedRead);
   const owner = useTimeline((state) => state.projectId);
   const [answer, setAnswer] = useState<{ key: string; value: T }>();
   const key = JSON.stringify([projectId, composition, input]);
   const receive = useEffectEvent((requestKey: string, value: T | undefined) => {
-    if (value !== undefined) setAnswer({ key: requestKey, value });
+    if (value !== undefined)
+      setAnswer((current) =>
+        current?.key === requestKey &&
+        JSON.stringify(current.value) === JSON.stringify(value)
+          ? current
+          : { key: requestKey, value },
+      );
     else if (answer?.key === requestKey) setAnswer(undefined);
   });
 
