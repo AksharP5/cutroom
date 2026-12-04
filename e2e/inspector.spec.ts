@@ -738,9 +738,17 @@ test("with nothing selected the inspector shows the timeline, its markers and it
   const historySummary = inspector.locator(".inspector-history > summary");
   await expect(historySummary).toHaveText(/^Yours\s*\d+$/);
   const caret = historySummary.locator("svg");
+  const count = historySummary.locator(".inspector-count");
   await expect(caret).toHaveCSS("opacity", "0");
+  const countXBefore = await count.evaluate(
+    (el) => el.getBoundingClientRect().x,
+  );
   await historySummary.hover();
   await expect(caret).toHaveCSS("opacity", "1");
+  const countXHover = await count.evaluate(
+    (el) => el.getBoundingClientRect().x,
+  );
+  expect(countXHover).toBe(countXBefore);
   await expect(
     inspector
       .locator(".inspector-changes li")

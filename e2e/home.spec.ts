@@ -280,4 +280,39 @@ test("a project with agent work waiting says how many passes, and its folder", a
   }
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await expect(targetRow.locator(".home-review")).toHaveText("1 to review");
+
+  // Keyboard Tab onto the active project row shows the shared 2px paper focus-visible ring.
+  await page.getByRole("button", { name: "New project", exact: true }).focus();
+  await page.keyboard.press("Tab");
+  const activeRow = page.locator(".home-project[data-selected]");
+  await expect(activeRow).toBeFocused();
+  await expect(activeRow).toHaveCSS("outline-width", "2px");
+  await expect(activeRow).toHaveCSS("outline-color", "rgb(237, 237, 237)");
+
+  // The poster ring is drawn inside the clipped frame bounds so 16:9 posters never clip it.
+  const ringShadow = await targetRow
+    .locator(".home-frame")
+    .evaluate((el) => getComputedStyle(el, "::after").boxShadow);
+  expect(ringShadow).toContain("inset");
+
+  // At narrow widths (<= 720px), rows with and without pending reviews align posters identically.
+  await page.setViewportSize({ width: 700, height: 900 });
+  const duplicateRow = page.locator(
+    `.home-project[data-project="${duplicate.id}"]`,
+  );
+  await expect(targetRow.locator(".home-review")).toBeHidden();
+  await expect(duplicateRow.locator(".home-review-empty")).toBeHidden();
+  const [withReviewOffset, withoutReviewOffset] = await Promise.all([
+    targetRow.evaluate(
+      (row) =>
+        row.querySelector(".home-well")!.getBoundingClientRect().top -
+        row.getBoundingClientRect().top,
+    ),
+    duplicateRow.evaluate(
+      (row) =>
+        row.querySelector(".home-well")!.getBoundingClientRect().top -
+        row.getBoundingClientRect().top,
+    ),
+  ]);
+  expect(Math.abs(withReviewOffset - withoutReviewOffset)).toBeLessThan(0.5);
 });

@@ -228,9 +228,15 @@ test("wells and secondary buttons sit borderless at rest, show edges under high 
     name: "Open folder",
     exact: true,
   });
+  await expect(openFolder).toHaveCSS("border-top-width", "0px");
   await expect(openFolder).toHaveCSS(
     "box-shadow",
     "rgba(255, 255, 255, 0) 0px 0px 0px 1px inset",
+  );
+  await openFolder.hover();
+  await expect(openFolder).toHaveCSS(
+    "box-shadow",
+    "rgba(255, 255, 255, 0.2) 0px 0px 0px 1px inset",
   );
   await openFolder.focus();
   await page.keyboard.press("Tab");
@@ -240,6 +246,24 @@ test("wells and secondary buttons sit borderless at rest, show edges under high 
   await expect(openFolder).toHaveCSS("outline-color", "rgb(237, 237, 237)");
 
   await page.goto(`/#project/${project.id}`);
+  // The chat composer wrapper carries the focus ring and high-contrast edge, not the inner textarea.
+  const composer = page.locator(".composer");
+  const composerInput = composer.locator("textarea");
+  await composerInput.hover();
+  await expect(composerInput).toHaveCSS("box-shadow", "none");
+  await composerInput.focus();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Shift+Tab");
+  await expect(composerInput).toBeFocused();
+  await expect(composerInput).toHaveCSS("outline-style", "none");
+  await expect(composer).toHaveCSS(
+    "box-shadow",
+    "rgb(237, 237, 237) 0px 0px 0px 2px",
+  );
+  await page.emulateMedia({ contrast: "more" });
+  await expect(composerInput).toHaveCSS("box-shadow", "none");
+  await page.emulateMedia({ contrast: "no-preference" });
+
   await page.getByRole("button", { name: "Export", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Export", exact: true });
   const file = dialog.getByLabel("File name", { exact: true });
@@ -247,6 +271,8 @@ test("wells and secondary buttons sit borderless at rest, show edges under high 
     name: "Quality",
     exact: true,
   });
+  await expect(file).toHaveCSS("border-top-width", "0px");
+  await expect(quality).toHaveCSS("border-top-width", "0px");
   await expect(file).toHaveCSS(
     "box-shadow",
     "rgba(255, 255, 255, 0) 0px 0px 0px 1px inset",
@@ -255,6 +281,17 @@ test("wells and secondary buttons sit borderless at rest, show edges under high 
     "box-shadow",
     "rgba(255, 255, 255, 0) 0px 0px 0px 1px inset",
   );
+  await file.hover();
+  await expect(file).toHaveCSS(
+    "box-shadow",
+    "rgba(255, 255, 255, 0.2) 0px 0px 0px 1px inset",
+  );
+  await quality.hover();
+  await expect(quality).toHaveCSS(
+    "box-shadow",
+    "rgba(255, 255, 255, 0.2) 0px 0px 0px 1px inset",
+  );
+  await page.mouse.move(0, 0);
   await page.emulateMedia({ contrast: "more" });
   await expect(file).toHaveCSS(
     "box-shadow",

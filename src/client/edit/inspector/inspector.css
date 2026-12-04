@@ -248,11 +248,6 @@
   opacity: 0;
   transition: opacity var(--duration-hover) var(--ease-fade);
 }
-.inspector-section
-  summary:has(.inspector-count):not(:hover, :focus-visible)
-  > svg {
-  margin-left: calc(-1 * (var(--icon-xs) + var(--space-2)));
-}
 .inspector-section summary:is(:hover, :focus-visible) > svg {
   opacity: 1;
 }

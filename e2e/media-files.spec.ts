@@ -686,3 +686,31 @@ test("a clip using a directory alias keeps the original Media row online", async
     /offline/,
   );
 });
+
+test("Escape twice in an empty Media bin clears the query first and then closes search back to the toggle", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Empty media search", duration: 1 },
+      })
+    ).json(),
+  );
+  await page.goto(`/#project/${project.id}`);
+  const media = page.getByRole("region", { name: "Media", exact: true });
+  const searchButton = media.getByRole("button", { name: "Search media" });
+  const search = media.getByRole("searchbox", { name: "Search media" });
+  await expect(media.getByText("Drop footage here.")).toBeVisible();
+  await searchButton.click();
+  await expect(search).toBeFocused();
+  await search.fill("missing-clip");
+  await expect(media.getByRole("status")).toHaveText("No matching media");
+  await search.press("Escape");
+  await expect(search).toHaveValue("");
+  await expect(search).toBeFocused();
+  await search.press("Escape");
+  await expect(search).toHaveCount(0);
+  await expect(searchButton).toBeFocused();
+});

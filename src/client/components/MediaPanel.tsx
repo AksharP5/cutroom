@@ -763,10 +763,6 @@ export function MediaPanel({
 
   const acceptsFiles = (event: DragEvent) =>
     event.dataTransfer.types.includes("Files");
-  const updateSearch = (value: string) => {
-    setQuery(value);
-    if (!value && !media?.length) focusByKeyboard(importButton.current);
-  };
 
   return (
     <section
@@ -935,13 +931,13 @@ export function MediaPanel({
               spellCheck={false}
               autoComplete="off"
               value={query}
-              onChange={(event) => updateSearch(event.target.value)}
+              onChange={(event) => setQuery(event.target.value)}
               onKeyDown={(event) => {
                 if (event.key === "Escape") {
                   event.preventDefault();
                   event.stopPropagation();
                   if (query) {
-                    updateSearch("");
+                    setQuery("");
                   } else {
                     setSearchOpen(false);
                     focusByKeyboard(searchButton.current);

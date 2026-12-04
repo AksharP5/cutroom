@@ -274,7 +274,7 @@ function ProjectTile({
       {summary?.toReview ? (
         <span className="home-review">{summary.toReview} to review</span>
       ) : (
-        <span />
+        <span className="home-review-empty" aria-hidden="true" />
       )}
       <time className="home-edited" id={meta} dateTime={project.updatedAt}>
         {editedLabel(project.updatedAt, now)}

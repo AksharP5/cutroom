@@ -68,10 +68,7 @@
     background: var(--surface-panel);
   }
 }
-/* The row the keys are on: the same panel fill as hover. */
-.home-project:focus {
-  outline: none;
-}
+/* The active row keeps the same panel fill as hover; keyboard focus uses the shared focus-visible ring. */
 .home-project[data-selected] {
   background: var(--surface-panel);
 }
@@ -104,13 +101,14 @@
 .home-project[data-poster="ready"] .home-frame img {
   opacity: 1;
 }
-/* The picture's edge, over the frame so a dark one still has one. */
+/* The picture's edge, drawn inside the frame so overflow never clips it. */
 .home-frame::after {
   content: "";
   position: absolute;
   inset: 0;
   border-radius: inherit;
-  box-shadow: var(--picture-ring);
+  box-shadow: inset var(--picture-ring);
+  pointer-events: none;
 }
 
 .home-title {
@@ -196,6 +194,7 @@
     --home-row-columns: var(--home-poster-width) minmax(0, 1fr);
   }
   .home-review,
+  .home-review-empty,
   .home-edited {
     display: none;
   }

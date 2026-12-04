@@ -302,6 +302,9 @@ kbd {
   box-shadow: inset 0 0 0 var(--stroke-hair) var(--line-field);
   color: var(--text-primary);
 }
+.secondary-button:hover:not(:disabled, [aria-disabled="true"]) {
+  box-shadow: inset 0 0 0 var(--stroke-hair) var(--line-strong);
+}
 .text-button {
   height: 22px;
   padding: 0 8px;
@@ -1991,6 +1994,7 @@ button.chat-steps[data-finished]:hover {
   margin-left: auto;
   padding-inline: 2px;
 }
+/* The wrapper carries the well's edge and focus ring. */
 .composer textarea {
   display: block;
   width: 100%;
@@ -2000,9 +2004,16 @@ button.chat-steps[data-finished]:hover {
   padding: 10px 12px 3px;
   border: 0;
   background: none;
+  box-shadow: none;
   font-size: var(--type-md);
   line-height: var(--leading-chat);
   resize: none;
+}
+.composer textarea:hover:not(:disabled) {
+  box-shadow: none;
+}
+.composer textarea:focus-visible {
+  outline: none;
 }
 /* The send button sits 10px from the well's right edge and the row 8px from its foot; the attach glyph lines up with the text above. */
 .composer-footer {
