@@ -1385,7 +1385,51 @@ test("stale async refusals never appear after focusing and closing Go to time, a
   await page.keyboard.press("Escape");
   await page.unroute("**/api/cutroom/projects/*/commands");
 
-  // 3. Delayed Copy refusal from one project discarded after switching to another project.
+  // 4. Held nudge released while Export is open stays discarded after Cancel closes Export.
+  let releaseHeld = () => {};
+  const heldGate = new Promise<void>((resolve) => (releaseHeld = resolve));
+  let caughtHeld = false;
+  let heldRequestArrived = () => {};
+  const heldRequested = new Promise<void>(
+    (resolve) => (heldRequestArrived = resolve),
+  );
+  await page.route("**/api/cutroom/projects/*/commands", async (route) => {
+    if (caughtHeld) return route.continue();
+    caughtHeld = true;
+    heldRequestArrived();
+    await heldGate;
+    await route.fulfill({
+      status: 422,
+      contentType: "application/json",
+      body: JSON.stringify({
+        code: "unsupported",
+        error: "An agent changed those clips first.",
+      }),
+    });
+  });
+  await timeline.locator('[data-clip="shot-2"]').click();
+  await page.keyboard.down("Period");
+  await page.getByRole("button", { name: "Export" }).click();
+  const exportDialog = page.getByRole("dialog", { name: /Export/i });
+  await expect(exportDialog).toBeVisible();
+  const cancelBtn = exportDialog.getByRole("button", { name: "Cancel" });
+  const cancelBox = (await cancelBtn.boundingBox())!;
+  await page.mouse.move(
+    cancelBox.x + cancelBox.width / 2,
+    cancelBox.y + cancelBox.height / 2,
+  );
+  await page.mouse.down();
+  await page.keyboard.up("Period");
+  await heldRequested;
+  await page.mouse.up();
+  await expect(exportDialog).toHaveCount(0);
+  releaseHeld();
+  await page.waitForTimeout(200);
+  await expect(refusalHud).toHaveCount(0);
+  await expect(timeline.locator("[data-refused-clip]")).toHaveCount(0);
+  await page.unroute("**/api/cutroom/projects/*/commands");
+
+  // 5. Delayed Copy refusal from one project discarded after switching to another project.
   const other = ProjectSchema.parse(
     await (
       await request.post("/api/cutroom/projects", {
