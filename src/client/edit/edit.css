@@ -615,7 +615,7 @@ input.edit-now {
   inset: calc(-1 * var(--space-2)) 0;
 }
 .edit-scrub {
-  cursor: ew-resize;
+  cursor: var(--cursor-scrub, default);
 }
 .edit-scrub::after {
   content: "";
