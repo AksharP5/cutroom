@@ -61,7 +61,7 @@
   min-width: 0;
   height: var(--size-row);
   padding: var(--space-1) var(--space-2);
-  border: var(--stroke-hair) solid var(--line);
+  border: 0;
   border-radius: var(--radius-control);
   background: var(--surface-panel);
   color: var(--text-primary);
@@ -72,8 +72,9 @@
   font-size: var(--type-2xs);
   font-stretch: var(--stretch-code);
 }
-.export-field .export-location[aria-invalid="true"] {
-  border-color: var(--danger);
+.export-field .export-location[aria-invalid="true"],
+.export-field .export-location[aria-invalid="true"]:hover {
+  box-shadow: inset 0 0 0 var(--stroke-hair) var(--danger);
 }
 .export-error-details {
   margin-top: var(--space-2);

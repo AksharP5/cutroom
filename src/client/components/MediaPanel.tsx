@@ -19,13 +19,7 @@ import {
   previewMediaPath,
 } from "../../shared/media";
 import type { TimelineView } from "../../shared/timeline/schema";
-import {
-  api,
-  frameTimecode,
-  json,
-  mediaUrl,
-  reportCommittedEntry,
-} from "../api";
+import { api, json, mediaUrl, reportCommittedEntry } from "../api";
 import { fetchMediaReady, mediaAssetUrl, useMediaProbe } from "../mediaAsset";
 import { useOfflineMedia } from "../edit/offlineMedia";
 import { usePreparation } from "../edit/preparation";
@@ -35,7 +29,7 @@ import { addMediaVersion, versionMediaTarget } from "../edit/versions";
 import { clipName } from "../../shared/timeline/labels";
 import { closeSource, openSource, useSource } from "../edit/source";
 import { stepHistory, useTimeline } from "../edit/timeline";
-import { listStep } from "../home";
+import { durationLabel, listStep } from "../home";
 import {
   actionFor,
   focusByKeyboard,
@@ -49,8 +43,7 @@ import {
   setMediaDrag,
 } from "../timeline/mediaDrag";
 import type { MediaDrag } from "../timeline/mediaDrag";
-import { showToast, useFps, useWorkspace } from "../workspace";
-import { TimecodeText } from "./TimecodeText";
+import { showToast, useWorkspace } from "../workspace";
 import { openContextMenu, revealRows } from "./ContextMenu";
 import { Modal } from "./Modal";
 import { CompositionList, useCompositions } from "./CompositionList";
@@ -172,7 +165,6 @@ function MediaRow({
   onRenameCancel(): void;
   onRemove(): void;
 }) {
-  const fps = useFps();
   const uses = useTimeline((state) =>
     state.projectId === projectId && state.view
       ? usedMediaCount(state.view, path)
@@ -379,9 +371,7 @@ function MediaRow({
             ? `${prepared}%`
             : kind === "image"
               ? "Still"
-              : duration !== null && (
-                  <TimecodeText timecode={frameTimecode(duration, fps)} />
-                )}
+              : duration !== null && durationLabel(duration)}
       </span>
     </li>
   );
@@ -410,6 +400,7 @@ export function MediaPanel({
     return [...paths.values()].sort((a, b) => a.path.localeCompare(b.path));
   }, [listedMedia, offline]);
   const [query, setQuery] = useState("");
+  const [searchOpen, setSearchOpen] = useState(false);
   const visibleMedia = useMemo(() => {
     if (!query.trim()) return media;
     const matches = mediaSearch(query);
@@ -452,6 +443,7 @@ export function MediaPanel({
   }>();
   const keepButton = useRef<HTMLButtonElement>(null);
   const search = useRef<HTMLInputElement>(null);
+  const searchButton = useRef<HTMLButtonElement>(null);
   const importButton = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLUListElement>(null);
   /** The row that takes focus once the list shows it: a renamed file, or a removed one's neighbour. */
@@ -765,12 +757,12 @@ export function MediaPanel({
     }
   }
 
+  useEffect(() => {
+    if (searchOpen && showing === "media") search.current?.focus();
+  }, [searchOpen, showing]);
+
   const acceptsFiles = (event: DragEvent) =>
     event.dataTransfer.types.includes("Files");
-  const updateSearch = (value: string) => {
-    setQuery(value);
-    if (!value && !media?.length) focusByKeyboard(importButton.current);
-  };
 
   return (
     <section
@@ -799,19 +791,12 @@ export function MediaPanel({
         <h2 className="panel-views">
           {(
             [
-              // The count shows once the folder is read, 0 included.
-              ["media", "Media", media?.length],
+              ["media", "Media"],
               ...(compositions?.length
-                ? [
-                    [
-                      "compositions",
-                      "Compositions",
-                      compositions.length,
-                    ] as const,
-                  ]
+                ? ([["compositions", "Compositions"]] as const)
                 : []),
             ] as const
-          ).map(([value, label, count]) => (
+          ).map(([value, label]) => (
             <button
               key={value}
               className="panel-view"
@@ -819,9 +804,6 @@ export function MediaPanel({
               onClick={() => setView(value)}
             >
               {label}
-              {count !== undefined && (
-                <span className="panel-count">{count}</span>
-              )}
             </button>
           ))}
           <button
@@ -841,26 +823,49 @@ export function MediaPanel({
             Offline
           </span>
         )}
-        <button
-          ref={importButton}
-          className="icon-button"
-          aria-label="Import media"
-          title="Import media"
-          disabled={importing}
-          hidden={showing !== "media"}
-          onClick={() => picker.current?.click()}
-        >
-          <Plus />
-        </button>
-        <button
-          className="icon-button"
-          aria-label="New timeline"
-          title={hint("fileNewTimeline")}
-          hidden={showing !== "compositions"}
-          onClick={() => newTimeline(projectId)}
-        >
-          <Plus />
-        </button>
+        {showing !== "library" && (
+          <div className="panel-header-actions">
+            <button
+              ref={searchButton}
+              className="icon-button"
+              aria-label="Search media"
+              title="Search media"
+              aria-expanded={searchOpen || !!query}
+              aria-pressed={searchOpen || !!query}
+              hidden={showing !== "media"}
+              onClick={() => {
+                if (searchOpen || query) {
+                  setQuery("");
+                  setSearchOpen(false);
+                } else {
+                  setSearchOpen(true);
+                }
+              }}
+            >
+              <MagnifyingGlass />
+            </button>
+            <button
+              ref={importButton}
+              className="icon-button"
+              aria-label="Import media"
+              title="Import media"
+              disabled={importing}
+              hidden={showing !== "media"}
+              onClick={() => picker.current?.click()}
+            >
+              <Plus />
+            </button>
+            <button
+              className="icon-button"
+              aria-label="New timeline"
+              title={hint("fileNewTimeline")}
+              hidden={showing !== "compositions"}
+              onClick={() => newTimeline(projectId)}
+            >
+              <Plus />
+            </button>
+          </div>
+        )}
         <input
           ref={picker}
           type="file"
@@ -915,7 +920,7 @@ export function MediaPanel({
             focusRequest={libraryFocus}
           />
         )}
-        {showing === "media" && (!!media?.length || !!query) && (
+        {showing === "media" && (searchOpen || !!query) && (
           <div className="media-search">
             <MagnifyingGlass aria-hidden />
             <input
@@ -926,12 +931,17 @@ export function MediaPanel({
               spellCheck={false}
               autoComplete="off"
               value={query}
-              onChange={(event) => updateSearch(event.target.value)}
+              onChange={(event) => setQuery(event.target.value)}
               onKeyDown={(event) => {
-                if (event.key === "Escape" && query) {
+                if (event.key === "Escape") {
                   event.preventDefault();
                   event.stopPropagation();
-                  updateSearch("");
+                  if (query) {
+                    setQuery("");
+                  } else {
+                    setSearchOpen(false);
+                    focusByKeyboard(searchButton.current);
+                  }
                 }
                 if (event.key === "ArrowDown") {
                   const first =

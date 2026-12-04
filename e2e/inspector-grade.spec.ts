@@ -999,8 +999,8 @@ test("a wheel preserves concurrent fields and cancels if the Inspector closes", 
   const beforeClose = await steps();
   const saved = await grade("a");
   await drag();
-  await inspector
-    .getByRole("button", { name: "Close inspector" })
+  await page
+    .getByRole("button", { name: "Inspector", exact: true })
     .press("Enter");
   await expect(inspector).toBeHidden();
   await page.mouse.up();

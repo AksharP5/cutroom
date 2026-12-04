@@ -47,21 +47,27 @@ button:disabled {
 :is(button, a, select, summary, input, textarea) {
   outline: none;
 }
-:is(button, a, select, summary):focus-visible {
+:is(button, a, select, summary, input, textarea):focus-visible {
   outline: var(--focus-ring-width) solid var(--focus-ring-color);
   outline-offset: var(--focus-ring-offset);
 }
 input,
 textarea {
   background: var(--surface-raised);
-  border: var(--stroke-hair) solid var(--line);
+  border: 0;
+  box-shadow: inset 0 0 0 var(--stroke-hair) var(--line-field);
   border-radius: var(--radius-control);
   padding: 6px 8px;
   caret-color: var(--caret);
 }
-input:focus-visible,
-textarea:focus-visible {
-  border-color: var(--focus-ring-color);
+input:not(
+    [type="checkbox"],
+    [type="radio"],
+    [type="range"],
+    [type="color"]
+  ):hover:not(:disabled, [aria-invalid="true"]),
+textarea:hover:not(:disabled, [aria-invalid="true"]) {
+  box-shadow: inset 0 0 0 var(--stroke-hair) var(--line-strong);
 }
 input::placeholder,
 textarea::placeholder {
@@ -293,8 +299,11 @@ kbd {
 }
 .secondary-button {
   background: var(--surface-raised);
-  box-shadow: inset 0 0 0 var(--stroke-hair) var(--line);
+  box-shadow: inset 0 0 0 var(--stroke-hair) var(--line-field);
   color: var(--text-primary);
+}
+.secondary-button:hover:not(:disabled, [aria-disabled="true"]) {
+  box-shadow: inset 0 0 0 var(--stroke-hair) var(--line-strong);
 }
 .text-button {
   height: 22px;
@@ -624,8 +633,14 @@ option {
   font-size: var(--type-sm);
   font-weight: var(--weight-semibold);
 }
-.panel-header .icon-button {
+.panel-header > .icon-button {
   margin-left: auto;
+}
+.panel-header-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 2px;
 }
 /* Media and Compositions share the panel; the open view is the bright name. */
 .panel-views {
@@ -668,7 +683,7 @@ option {
 }
 .media-search {
   position: relative;
-  margin: var(--space-2) 12px 0;
+  margin: var(--space-2) var(--space-2) 0;
 }
 .media-search svg {
   position: absolute;
@@ -814,7 +829,7 @@ option {
 .media-duration {
   flex: none;
   color: var(--text-tertiary);
-  font-size: var(--type-2xs);
+  font-size: var(--type-xs);
 }
 /* While a file's editing copy is made, its row says how far, and a line under the thumbnail
    fills to the same percent. It moves only when the number changes. */
@@ -1979,6 +1994,7 @@ button.chat-steps[data-finished]:hover {
   margin-left: auto;
   padding-inline: 2px;
 }
+/* The wrapper carries the well's edge and focus ring. */
 .composer textarea {
   display: block;
   width: 100%;
@@ -1988,9 +2004,16 @@ button.chat-steps[data-finished]:hover {
   padding: 10px 12px 3px;
   border: 0;
   background: none;
+  box-shadow: none;
   font-size: var(--type-md);
   line-height: var(--leading-chat);
   resize: none;
+}
+.composer textarea:hover:not(:disabled) {
+  box-shadow: none;
+}
+.composer textarea:focus-visible {
+  outline: none;
 }
 /* The send button sits 10px from the well's right edge and the row 8px from its foot; the attach glyph lines up with the text above. */
 .composer-footer {

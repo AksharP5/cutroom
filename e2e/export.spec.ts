@@ -473,6 +473,24 @@ test("a folder failure keeps the export settings and offers the original error",
     await expect(dialog.getByRole("alert")).toHaveText(
       "This folder does not exist. Choose another location.",
     );
+    await expect(location).toHaveAttribute("aria-invalid", "true");
+    const restShadow = await location.evaluate(
+      (el) => getComputedStyle(el).boxShadow,
+    );
+    const dangerColor = await location.evaluate((el) => {
+      const probe = document.createElement("span");
+      probe.style.color = "var(--danger)";
+      el.parentElement?.appendChild(probe);
+      const color = getComputedStyle(probe).color;
+      probe.remove();
+      return color;
+    });
+    expect(restShadow).toContain(dangerColor);
+    await location.hover();
+    const hoverShadow = await location.evaluate(
+      (el) => getComputedStyle(el).boxShadow,
+    );
+    expect(hoverShadow).toContain(dangerColor);
   } finally {
     await chmod(locked, 0o755);
   }

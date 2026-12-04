@@ -182,7 +182,7 @@ for (const video of [false, true]) {
       if (video)
         await expect(
           page.locator(`.media-row[data-path="${name}"] .media-duration`),
-        ).toHaveText("00:00:06:00");
+        ).toHaveText("0:06");
       if (video)
         await expect
           .poll(() => waveHeight(page))
@@ -215,7 +215,7 @@ for (const video of [false, true]) {
       await rename(replacement, join(project.path, name));
       await expect.poll(() => waveHeight(page)).toBe(0);
       const row = page.locator(`.media-row[data-path="${name}"]`);
-      await expect(row.locator(".media-duration")).toHaveText("00:00:04:00");
+      await expect(row.locator(".media-duration")).toHaveText("0:04");
       const droppedRequest = page.waitForRequest(
         (sent) =>
           sent.method() === "POST" &&
