@@ -1,17 +1,27 @@
-import { useEffect, useRef, useState } from "react";
-import type { PointerEvent, ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { PointerEvent, ReactNode, RefObject } from "react";
 import {
+  CornersIn,
   DotsThree,
   LinkSimple,
   Magnet,
   Pause,
   Play,
   Repeat,
+  SpeakerHigh,
+  SpeakerLow,
+  SpeakerSlash,
 } from "@phosphor-icons/react";
 import { useShallow } from "zustand/react/shallow";
 import { VoiceoverRecordMark } from "../voiceover/Voiceover";
 import type { VoiceoverSession } from "../voiceover/session";
-import { blurPointerButton, hint, keymap, runAction } from "../keymap";
+import {
+  actionFor,
+  blurPointerButton,
+  hint,
+  keymap,
+  runAction,
+} from "../keymap";
 import { MenuButton } from "../components/MenuButton";
 import type { MenuItem } from "../components/menu";
 import { trackDensities } from "../../shared/timeline/view";
@@ -27,6 +37,7 @@ import {
   timecodeDigits,
 } from "../../shared/timeline/timecode";
 import { frameAtScrubPointer, transport } from "./transport";
+import { ProgrammeRail } from "./ProgrammeRail";
 import { TimecodeText } from "../components/TimecodeText";
 import type { Transport, TransportState } from "./transport";
 
@@ -154,13 +165,17 @@ export function ScrubMarks({ player }: { player: Transport }) {
 /** The source's strip of picture and sound, with its marked range bracketed. */
 export function ScrubTrack({
   player,
+  onScrubChange,
   children,
 }: {
   player: Transport;
+  onScrubChange?(scrubbing: boolean): void;
   children?: ReactNode;
 }) {
   const duration = player.use((state) => state.duration);
   const bounds = useRef<DOMRectReadOnly | null>(null);
+  const onScrubChangeRef = useRef(onScrubChange);
+  onScrubChangeRef.current = onScrubChange;
   const scrub = (event: PointerEvent<HTMLDivElement>) => {
     if (bounds.current)
       player.scrub(
@@ -170,8 +185,18 @@ export function ScrubTrack({
   const release = () => {
     if (!bounds.current) return;
     bounds.current = null;
+    onScrubChangeRef.current?.(false);
     player.release();
   };
+  useLayoutEffect(
+    () => () => {
+      if (!bounds.current) return;
+      bounds.current = null;
+      onScrubChangeRef.current?.(false);
+      player.release();
+    },
+    [player],
+  );
   return (
     <div
       className="edit-scrub"
@@ -184,6 +209,7 @@ export function ScrubTrack({
         const box = event.currentTarget.getBoundingClientRect();
         if (!box.width) return;
         bounds.current = box;
+        onScrubChangeRef.current?.(true);
         event.currentTarget.setPointerCapture(event.pointerId);
         scrub(event);
       }}
@@ -378,6 +404,353 @@ export function TransportBar({
         >
           <DotsThree weight="bold" />
         </MenuButton>
+      </div>
+    </div>
+  );
+}
+
+const FULLSCREEN_HIDE_MS = 2000;
+const VOLUME_WHEEL_STEP = 0.05;
+const MODIFIER_KEYS = new Set(["Shift", "Control", "Alt", "Meta"]);
+const RANGE_KEYS = new Set([
+  "ArrowLeft",
+  "ArrowRight",
+  "ArrowUp",
+  "ArrowDown",
+  "Home",
+  "End",
+  "PageUp",
+  "PageDown",
+]);
+
+/**
+ * Fullscreen player controls overlaid on `--stage-fade` at the bottom of the viewer.
+ * Reveals on pointer movement, hides after 2 s idle or immediately on any key press,
+ * and animates opacity only with zero layout reads in pointermove or playback.
+ */
+export function FullscreenControls({
+  player,
+  viewerRef,
+  sourceShown,
+  onExitFullscreen,
+}: {
+  player: Transport;
+  viewerRef: RefObject<HTMLElement | null>;
+  sourceShown: boolean;
+  onExitFullscreen(): void;
+}) {
+  const { state, fps, duration, loop, muted, volume } = player.use(
+    useShallow(({ frame: _, ...rest }) => rest),
+  );
+  const playing = state.kind !== "stopped" && state.kind !== "scrubbing";
+  const effectiveVolume = muted ? 0 : volume;
+  const percent = Math.round(effectiveVolume * 100);
+
+  const rootRef = useRef<HTMLDivElement>(null);
+  const muteButtonRef = useRef<HTMLButtonElement>(null);
+  const quietRef = useRef<HTMLSpanElement>(null);
+  const valueRef = useRef<HTMLSpanElement>(null);
+  const hoverBarRef = useRef(false);
+  const focusInBarRef = useRef(false);
+  const hoverVolumeRef = useRef(false);
+  const focusInVolumeRef = useRef(false);
+  const scrubbingRef = useRef(false);
+  const volumeOpenRef = useRef(false);
+  const hideTimerRef = useRef<number | undefined>(undefined);
+  const lastPointerRef = useRef<{ x: number; y: number } | null>(null);
+  const [volumeOpen, setVolumeOpen] = useState(false);
+  const [stageWidth, setStageWidth] = useState(() => window.innerWidth);
+
+  volumeOpenRef.current = volumeOpen;
+
+  useFrameText(player, ({ frame, fps }) => {
+    const { lead, value } = quietTimecode(formatTimecode(frame, fps));
+    if (quietRef.current && quietRef.current.textContent !== lead)
+      quietRef.current.textContent = lead;
+    if (valueRef.current && valueRef.current.textContent !== value)
+      valueRef.current.textContent = value;
+  });
+
+  useLayoutEffect(() => {
+    const viewer = viewerRef.current;
+    if (!viewer) return;
+    const update = () => {
+      const next = Math.round(viewer.clientWidth);
+      setStageWidth((prev) => (prev === next ? prev : next));
+    };
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(viewer);
+    return () => observer.disconnect();
+  }, [viewerRef]);
+
+  const setVisible = (next: boolean) => {
+    rootRef.current?.toggleAttribute("data-visible", next);
+    viewerRef.current?.toggleAttribute("data-fs-idle", !next);
+    if (!next && volumeOpenRef.current) setVolumeOpen(false);
+  };
+
+  const clearTimer = () => {
+    if (hideTimerRef.current !== undefined) {
+      window.clearTimeout(hideTimerRef.current);
+      hideTimerRef.current = undefined;
+    }
+  };
+
+  const scheduleHide = () => {
+    clearTimer();
+    if (
+      hoverBarRef.current ||
+      focusInBarRef.current ||
+      scrubbingRef.current ||
+      volumeOpenRef.current
+    )
+      return;
+    hideTimerRef.current = window.setTimeout(() => {
+      hideTimerRef.current = undefined;
+      setVisible(false);
+    }, FULLSCREEN_HIDE_MS);
+  };
+
+  const reveal = () => {
+    setVisible(true);
+    scheduleHide();
+  };
+
+  const hideNow = () => {
+    clearTimer();
+    if (
+      document.activeElement instanceof HTMLElement &&
+      rootRef.current?.contains(document.activeElement)
+    ) {
+      focusInBarRef.current = false;
+      focusInVolumeRef.current = false;
+      document.activeElement.blur();
+    }
+    setVisible(false);
+  };
+
+  const handleScrubChange = (scrubbing: boolean) => {
+    scrubbingRef.current = scrubbing;
+    if (scrubbing) clearTimer();
+    else scheduleHide();
+  };
+
+  useEffect(() => {
+    const viewer = viewerRef.current;
+    if (!viewer) return;
+    // Start idle so entering fullscreen shows the picture alone on black.
+    viewer.setAttribute("data-fs-idle", "");
+    const onPointerMove = (event: globalThis.PointerEvent) => {
+      const last = lastPointerRef.current;
+      if (last && last.x === event.clientX && last.y === event.clientY) return;
+      lastPointerRef.current = { x: event.clientX, y: event.clientY };
+      reveal();
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (MODIFIER_KEYS.has(event.key) || event.key === "Tab") return;
+      const inControls =
+        event.target instanceof Node &&
+        !!rootRef.current?.contains(event.target);
+      if (inControls) {
+        if (
+          event.target instanceof HTMLInputElement &&
+          event.target.type === "range" &&
+          !event.ctrlKey &&
+          !event.metaKey &&
+          !event.altKey &&
+          RANGE_KEYS.has(event.key)
+        )
+          return;
+        if (
+          event.target instanceof HTMLButtonElement &&
+          (event.key === "Enter" || event.key === " ")
+        )
+          return;
+        if (event.key === "Escape" && volumeOpenRef.current) return;
+      }
+      const action = actionFor(event);
+      if (!action) return;
+      const area = keymap[action].area;
+      if (area !== "Playback" && area !== "Playhead") return;
+      hideNow();
+    };
+    viewer.addEventListener("pointermove", onPointerMove);
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      clearTimer();
+      viewer.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("keydown", onKeyDown, true);
+      viewer.removeAttribute("data-fs-idle");
+    };
+  }, [viewerRef]);
+
+  const speakerIcon =
+    percent === 0 ? (
+      <SpeakerSlash weight="fill" />
+    ) : percent < 50 ? (
+      <SpeakerLow weight="fill" />
+    ) : (
+      <SpeakerHigh weight="fill" />
+    );
+
+  return (
+    <div ref={rootRef} className="fs-controls">
+      <div
+        className="fs-bar"
+        role="toolbar"
+        aria-label="Fullscreen controls"
+        onClick={blurPointerButton}
+        onDoubleClick={(event) => event.stopPropagation()}
+        onPointerEnter={() => {
+          hoverBarRef.current = true;
+          clearTimer();
+        }}
+        onPointerLeave={() => {
+          hoverBarRef.current = false;
+          scheduleHide();
+        }}
+        onFocus={() => {
+          focusInBarRef.current = true;
+          setVisible(true);
+          clearTimer();
+        }}
+        onBlur={(event) => {
+          if (
+            !event.currentTarget.contains(event.relatedTarget as Node | null)
+          ) {
+            focusInBarRef.current = false;
+            scheduleHide();
+          }
+        }}
+      >
+        <button
+          className="fs-btn fs-play"
+          aria-label="Play"
+          aria-pressed={playing}
+          title={hint("controlPlayToggle")}
+          onClick={() => player.dispatch({ type: "toggle" })}
+        >
+          {playing ? <Pause weight="fill" /> : <Play weight="fill" />}
+        </button>
+        <div
+          className="fs-volume"
+          onMouseEnter={() => {
+            hoverVolumeRef.current = true;
+            setVolumeOpen(true);
+            clearTimer();
+          }}
+          onMouseLeave={() => {
+            hoverVolumeRef.current = false;
+            if (!focusInVolumeRef.current) {
+              setVolumeOpen(false);
+              volumeOpenRef.current = false;
+              scheduleHide();
+            }
+          }}
+          onFocus={(event) => {
+            const fromOutside = !event.currentTarget.contains(
+              event.relatedTarget as Node | null,
+            );
+            focusInVolumeRef.current = true;
+            if (fromOutside) {
+              setVolumeOpen(true);
+              volumeOpenRef.current = true;
+            }
+            clearTimer();
+          }}
+          onBlur={(event) => {
+            if (
+              !event.currentTarget.contains(event.relatedTarget as Node | null)
+            ) {
+              focusInVolumeRef.current = false;
+              if (!hoverVolumeRef.current) {
+                setVolumeOpen(false);
+                volumeOpenRef.current = false;
+                scheduleHide();
+              }
+            }
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "Escape" && volumeOpenRef.current) {
+              event.preventDefault();
+              event.stopPropagation();
+              setVolumeOpen(false);
+              volumeOpenRef.current = false;
+              muteButtonRef.current?.focus();
+            }
+          }}
+          onWheel={(event) => {
+            event.preventDefault();
+            const delta =
+              event.deltaY < 0 ? VOLUME_WHEEL_STEP : -VOLUME_WHEEL_STEP;
+            player.setVolume(effectiveVolume + delta);
+          }}
+        >
+          <button
+            ref={muteButtonRef}
+            className="fs-btn"
+            aria-label={percent === 0 ? "Unmute" : "Mute"}
+            aria-pressed={percent === 0}
+            title={percent === 0 ? "Unmute" : "Mute"}
+            onClick={() => player.toggleMute()}
+          >
+            {speakerIcon}
+          </button>
+          {volumeOpen && (
+            <div className="fs-volume-popover" role="group" aria-label="Volume">
+              <input
+                className="fs-volume-slider"
+                type="range"
+                min={0}
+                max={100}
+                step={1}
+                value={percent}
+                aria-label="Monitor volume"
+                aria-valuetext={`${percent}%`}
+                onChange={(event) =>
+                  player.setVolume(Number(event.target.value) / 100)
+                }
+              />
+              <span className="fs-volume-readout">{percent}%</span>
+            </div>
+          )}
+        </div>
+        <span className="fs-time" aria-label="Current time">
+          <span ref={quietRef} className="timecode-quiet" />
+          <span ref={valueRef} />
+        </span>
+        <div className="fs-rail">
+          {sourceShown ? (
+            <ScrubTrack player={player} onScrubChange={handleScrubChange} />
+          ) : (
+            <ProgrammeRail
+              inline
+              stageWidth={stageWidth}
+              onScrubChange={handleScrubChange}
+            />
+          )}
+        </div>
+        <span className="fs-duration" aria-label="Duration">
+          <TimecodeText timecode={formatTimecode(duration, fps)} />
+        </span>
+        <button
+          className="fs-btn"
+          aria-label="Loop"
+          aria-pressed={loop}
+          title={hint("controlLoop")}
+          onClick={() => player.toggleLoop()}
+        >
+          <Repeat weight={loop ? "fill" : "regular"} />
+        </button>
+        <button
+          className="fs-btn"
+          aria-label="Exit fullscreen"
+          title={hint("workspaceViewerModeCinemaViewer")}
+          onClick={onExitFullscreen}
+        >
+          <CornersIn />
+        </button>
       </div>
     </div>
   );

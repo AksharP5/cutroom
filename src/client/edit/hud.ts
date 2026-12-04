@@ -12,7 +12,7 @@ type Confirmation = { kind: "confirmation"; text: string };
 export type HudReading =
   | { kind: "shuttle"; speed: Speed; dir: Direction }
   | { kind: "hold"; speed: Speed; dir: Direction }
-  | { kind: "volume"; muted: boolean }
+  | { kind: "volume"; muted: boolean; volume: number }
   | { kind: "step"; amount: number; unit: Step["unit"] }
   | Confirmation;
 
@@ -98,9 +98,9 @@ export function followTransportHud(
   });
 
   const unsubscribe = player.use.subscribe(
-    ({ state, muted, momentary }, previous) => {
-      if (muted !== previous.muted) {
-        display({ kind: "volume", muted });
+    ({ state, muted, volume, momentary }, previous) => {
+      if (muted !== previous.muted || volume !== previous.volume) {
+        display({ kind: "volume", muted, volume });
         return;
       }
       if (momentary !== previous.momentary) {

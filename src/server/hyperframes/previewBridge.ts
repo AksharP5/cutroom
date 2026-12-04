@@ -3756,6 +3756,19 @@ function installPreviewBridge(
       media.load();
     }
   });
+  const setPlaybackVolume = (volume: number) => {
+    win.dispatchEvent(
+      new MessageEvent("message", {
+        source: win,
+        data: {
+          source: "hf-parent",
+          type: "control",
+          action: "set-volume",
+          volume,
+        },
+      }),
+    );
+  };
   const mutePlayback = (muted: boolean) => {
     // Acknowledge only after the runtime has muted both native and Web Audio.
     win.dispatchEvent(
@@ -4940,6 +4953,15 @@ function installPreviewBridge(
         case "mute":
           if (!("muted" in data) || typeof data.muted !== "boolean") return;
           mutePlayback(data.muted);
+          break;
+        case "volume":
+          if (
+            !("volume" in data) ||
+            typeof data.volume !== "number" ||
+            !Number.isFinite(data.volume)
+          )
+            return;
+          setPlaybackVolume(Math.max(0, Math.min(1, data.volume)));
           break;
         case "check-ramp": {
           const deadline = AbortSignal.timeout(4000);

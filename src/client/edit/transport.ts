@@ -86,6 +86,7 @@ export interface RuntimePlayer {
   /** False once the runtime stops by itself at the end of the composition. */
   playing(): boolean;
   setMuted(muted: boolean): void;
+  setVolume?(volume: number): void;
 }
 
 /** Maps a press or captured drag to a frame within the cut. */
@@ -122,6 +123,8 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
     /** A span that playback loops over in place of the marks, such as a clip being auditioned. */
     span: null as { first: number; end: number } | null,
     muted: false,
+    /** Monitor output level, 0 to 1. Independent of clip or track gain. */
+    volume: 1,
     /**
      * The playhead last moved with an edit, and the documents from before the edit still show
      * the frame they showed. Until the edit is `saved`, anything read from disk can predate it
@@ -138,6 +141,7 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
   let tick = 0;
   let follows = 0;
   let origin = { frame: 0, at: 0 };
+  let lastVolume = 1;
   /** One pass of Play Around: plays `first` to `end`, then the playhead goes back to `back`. */
   let around: { first: number; end: number; back: number } | null = null;
 
@@ -335,8 +339,26 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
       set({ span });
     },
     toggleMute() {
-      set({ muted: !get().muted });
-      player?.setMuted(get().muted);
+      const { muted, volume } = get();
+      if (muted && volume === 0) {
+        const restored = lastVolume > 0 ? lastVolume : 1;
+        set({ muted: false, volume: restored });
+        player?.setVolume?.(restored);
+        player?.setMuted(false);
+        return;
+      }
+      set({ muted: !muted });
+      player?.setMuted(!muted);
+    },
+    setVolume(value: number) {
+      const next = Math.max(0, Math.min(1, Math.round(value * 100) / 100));
+      if (next > 0) lastVolume = next;
+      const muted = next === 0;
+      const before = get();
+      if (before.volume === next && before.muted === muted) return;
+      set({ volume: next, muted });
+      player?.setVolume?.(next);
+      player?.setMuted(muted);
     },
     /** Takes the frame rate, length, and marks; keeps the playhead inside the new length. */
     setTimeline({ fps, duration, range }: Playable) {
@@ -365,6 +387,7 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
       player?.pause();
       player = next;
       if (!next) return park(get().frame);
+      next.setVolume?.(get().volume);
       next.setMuted(get().muted);
       const { state, frame, held } = get();
       if (startedForPlay && state.kind === "playing" && shown !== undefined) {

@@ -825,11 +825,32 @@ export function blurPointerButton(event: MouseEvent<HTMLElement>) {
     button.blur();
 }
 
+const RANGE_KEYS = new Set([
+  "ArrowLeft",
+  "ArrowRight",
+  "ArrowUp",
+  "ArrowDown",
+  "Home",
+  "End",
+  "PageUp",
+  "PageDown",
+]);
+
 export function actionFor(event: KeyboardEvent): Action | null {
   const typing = isTyping(event.target);
   if (typing && !inPageField(event.target)) return null;
   // AltGr types characters, and Windows reports it as Ctrl+Alt.
   if (typing && event.getModifierState("AltGraph")) return null;
+  // Range inputs own their adjustment keys rather than stepping the playhead.
+  if (
+    event.target instanceof HTMLInputElement &&
+    event.target.type === "range" &&
+    !event.ctrlKey &&
+    !event.metaKey &&
+    !event.altKey &&
+    RANGE_KEYS.has(event.key)
+  )
+    return null;
   if (
     (event.code === "Space" || event.key === "Enter") &&
     event.target instanceof Element &&
