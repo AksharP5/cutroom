@@ -1255,6 +1255,26 @@ export function useLaneGestures(options: LaneGestureOptions) {
     } = latest.current;
     const hit = hitAt(event);
     const point = local(event.clientX, event.clientY);
+    // Layout is still clean here, before the press writes hover or selection: measure once,
+    // so neither the press nor the drag after it forces layout.
+    const lanesBox = event.currentTarget.getBoundingClientRect();
+    const scroller = event.currentTarget
+      .closest(".tl-scroll")
+      ?.getBoundingClientRect();
+    const scroll = scrolled();
+    const measured = {
+      lanes: { left: lanesBox.left + scroll.x, top: lanesBox.top + scroll.y },
+      scroller: scroller
+        ? { right: scroller.right, bottom: scroller.bottom }
+        : { right: Infinity, bottom: Infinity },
+      settle: matchMedia("(prefers-reduced-motion: reduce)").matches
+        ? 0
+        : parseFloat(
+            getComputedStyle(event.currentTarget).getPropertyValue(
+              "--duration-tick",
+            ),
+          ) || 0,
+    };
     hoverClip(null);
     const toggle = event.ctrlKey || event.metaKey;
     const onLine =
@@ -1317,25 +1337,7 @@ export function useLaneGestures(options: LaneGestureOptions) {
     )
       return;
     event.currentTarget.setPointerCapture(event.pointerId);
-    // Layout is clean after the hit test: measure once here, so the drag never has to.
-    const lanesBox = event.currentTarget.getBoundingClientRect();
-    const scroller = event.currentTarget
-      .closest(".tl-scroll")
-      ?.getBoundingClientRect();
-    const scroll = scrolled();
-    pressed.current = {
-      lanes: { left: lanesBox.left + scroll.x, top: lanesBox.top + scroll.y },
-      scroller: scroller
-        ? { right: scroller.right, bottom: scroller.bottom }
-        : { right: Infinity, bottom: Infinity },
-      settle: matchMedia("(prefers-reduced-motion: reduce)").matches
-        ? 0
-        : parseFloat(
-            getComputedStyle(event.currentTarget).getPropertyValue(
-              "--duration-tick",
-            ),
-          ) || 0,
-    };
+    pressed.current = measured;
     pointer.current = {
       x: event.clientX,
       y: event.clientY,
