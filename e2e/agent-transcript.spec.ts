@@ -125,9 +125,9 @@ test("a finished reply shows the turn time and its code can be copied with the k
   const chat = page.getByRole("complementary", { name: "Agent chat" });
   const copy = chat.getByRole("button", { name: "Copy code" });
   await expect(copy).toBeAttached();
-  await expect(chat.getByText("Worked 1:12")).toHaveCount(0);
+  await expect(chat.getByText("Worked for 1m 12s")).toHaveCount(0);
   await stream.advance();
-  await expect(chat.getByText("Worked 1:12")).toBeVisible();
+  await expect(chat.getByText("Worked for 1m 12s")).toBeVisible();
   await chat.getByRole("button", { name: "New chat" }).press("Tab");
   await expect(copy).toBeFocused();
   await copy.press("Enter");
@@ -259,9 +259,13 @@ test("a turn's tool calls fold into one step group that counts in place, with fa
   await expect(line(page, 1)).toHaveText("Editing Lower third");
 
   await session.advance();
-  await expect(summary).toHaveText("Read 6 files, ran 2 commands, 7 more");
+  await expect(summary).toHaveText(`${turn.steps.length} steps`);
   expect(await place(page)).toEqual(before);
-  await expect(line(page, 1)).toHaveText("Edited Lower third");
+  // Once finished, edits fold into the quiet line while failures stay in view.
+  await expect(rows(page)).toHaveCount(1);
+  await expect(line(page, 0)).toHaveText(
+    "Ran npx --no-install hyperframes validate Failed",
+  );
   await expect(
     page.getByText("Applied the note. The lower third slides in twice as fast"),
   ).toBeVisible();
@@ -277,6 +281,7 @@ test("a turn's tool calls fold into one step group that counts in place, with fa
     "Started “Speed up the lower third's slide-in and hold it…”",
   );
   await expect(line(page, 3)).toHaveText("Read index.html");
+  await expect(line(page, 12)).toHaveText("Edited Lower third");
   // A row still opens to its full output.
   await line(page, 10).click();
   await expect(rows(page).nth(10).locator("pre")).toContainText(
@@ -285,7 +290,44 @@ test("a turn's tool calls fold into one step group that counts in place, with fa
   await summary.focus();
   await page.keyboard.press("Enter");
   await expect(summary).toHaveAttribute("aria-expanded", "false");
-  await expect(rows(page)).toHaveCount(2);
+  await expect(rows(page)).toHaveCount(1);
+});
+
+test("a finished turn folds its steps into one quiet worked line that expands on click", async ({
+  page,
+  request,
+}) => {
+  const project = await createProject(request, "Folded worked line");
+  const turn = agentTurn(project.id);
+  const doneAt = new Date(
+    Date.parse(turn.ask.createdAt) + 41_000,
+  ).toISOString();
+  const fiveSteps = [
+    turn.steps[2]!,
+    turn.steps[3]!,
+    turn.steps[4]!,
+    turn.steps[5]!,
+    turn.edit,
+  ];
+  const reply = { ...turn.reply, createdAt: doneAt };
+  await playSession(page, [
+    turn.session([turn.ask, ...fiveSteps, reply], "idle"),
+  ]);
+  await page.goto(`/#project/${project.id}`);
+
+  const summary = page
+    .getByRole("group", { name: "Agent steps" })
+    .getByRole("button");
+  await expect(summary).toHaveText("Worked for 41s · 5 steps");
+  await expect(summary).toHaveAttribute("aria-expanded", "false");
+  await expect(rows(page)).toHaveCount(0);
+  await summary.click();
+  await expect(summary).toHaveAttribute("aria-expanded", "true");
+  await expect(rows(page)).toHaveCount(5);
+  await expect(line(page, 4)).toHaveText("Edited Lower third");
+  await summary.click();
+  await expect(summary).toHaveAttribute("aria-expanded", "false");
+  await expect(rows(page)).toHaveCount(0);
 });
 
 test("a staged approval lists each command, keeps raw input collapsed, and answers from the keyboard", async ({

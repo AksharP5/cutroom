@@ -8,6 +8,7 @@ import {
   useState,
 } from "react";
 import {
+  ArrowRight,
   ArrowUp,
   ChatCircle,
   Paperclip,
@@ -1057,9 +1058,13 @@ export function ChatPanel({
               className="chat-to-review"
               onClick={onOpenReview}
             >
-              {toReview === 1
-                ? "1 change to review"
-                : `${toReview} changes to review`}
+              <span className="chat-to-review-mark" aria-hidden="true" />
+              <span className="chat-to-review-label">
+                {toReview === 1
+                  ? "1 change to review"
+                  : `${toReview} changes to review`}
+              </span>
+              <ArrowRight className="chat-to-review-arrow" aria-hidden="true" />
             </button>
           )}
       </Transcript>

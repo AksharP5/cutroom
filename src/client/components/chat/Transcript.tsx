@@ -15,7 +15,7 @@ import {
   targetsFile,
 } from "../../../shared/toolRow";
 import { TimecodeText } from "../TimecodeText";
-import { chatClock } from "./clock";
+import { chatDuration } from "./clock";
 import { CodeBlock } from "./CodeBlock";
 import { Attachments } from "./Attachments";
 
@@ -72,16 +72,35 @@ const ToolRow = memo(function ToolRow({ message }: { message: AgentMessage }) {
 });
 
 /**
- * One turn segment's tool calls. Routine steps fold into a single summary line whose counts
- * grow in place while the turn runs; failures and project edits keep their own rows.
+ * One turn segment's tool calls. While working, routine steps fold into a live summary line
+ * and failures and project edits keep their own rows. Once the turn finishes, steps fold to
+ * one quiet disclosure line while failed steps stay visible.
  */
-function StepGroup({ steps }: { steps: AgentMessage[] }) {
+function StepGroup({
+  steps,
+  finished,
+  durationSeconds,
+}: {
+  steps: AgentMessage[];
+  finished: boolean;
+  durationSeconds?: number;
+}) {
   const [open, setOpen] = useState(false);
   const [grouped, setGrouped] = useState(false);
   const rows = useId();
-  const { summary, running, shown } = summarizeSteps(steps, grouped);
+  const live = summarizeSteps(steps, grouped);
   // Once formed, keep the disclosure and its focus even if every routine call fails.
-  if (summary && !grouped) setGrouped(true);
+  if (!finished && live.summary && !grouped) setGrouped(true);
+  const stepCount = `${steps.length} ${steps.length === 1 ? "step" : "steps"}`;
+  const summary = finished
+    ? durationSeconds
+      ? `Worked for ${chatDuration(durationSeconds)} · ${stepCount}`
+      : stepCount
+    : live.summary;
+  const running = !finished && live.running;
+  const shown = finished
+    ? steps.filter((step) => step.status === "failed")
+    : live.shown;
   return (
     <div className="chat-tools" role="group" aria-label="Agent steps">
       {summary && (
@@ -89,17 +108,22 @@ function StepGroup({ steps }: { steps: AgentMessage[] }) {
           type="button"
           className="chat-steps"
           data-running={running || undefined}
+          data-finished={finished || undefined}
           aria-expanded={open}
           aria-controls={rows}
           title={summary}
           onClick={() => setOpen((value) => !value)}
         >
-          {running ? (
-            <span className="chat-tool-now" />
-          ) : (
+          {!finished &&
+            (running ? (
+              <span className="chat-tool-now" />
+            ) : (
+              <CaretRight className="chat-tool-caret" size={10} weight="bold" />
+            ))}
+          <span className="chat-steps-summary">{summary}</span>
+          {finished && (
             <CaretRight className="chat-tool-caret" size={10} weight="bold" />
           )}
-          <span className="chat-steps-summary">{summary}</span>
         </button>
       )}
       <div id={rows}>
@@ -223,13 +247,25 @@ const Turn = memo(
     const from = first?.role === "user" ? Date.parse(first.createdAt) : 0;
     const to = last ? Date.parse(last.createdAt) : 0;
     const seconds = Math.floor((to - from) / 1000);
+    const lastStepBlock = blocks.findLastIndex(
+      (block) => block[0]?.role === "tool",
+    );
+    const turnSeconds =
+      finished && from !== 0 && to !== 0 && seconds > 0 ? seconds : undefined;
     return (
       <>
-        {blocks.map((steps) => {
+        {blocks.map((steps, index) => {
           const first = steps[0];
           if (!first) return null;
           return first.role === "tool" ? (
-            <StepGroup key={first.id} steps={steps} />
+            <StepGroup
+              key={first.id}
+              steps={steps}
+              finished={finished}
+              durationSeconds={
+                index === lastStepBlock ? turnSeconds : undefined
+              }
+            />
           ) : (
             <Message
               key={first.id}
@@ -239,8 +275,10 @@ const Turn = memo(
             />
           );
         })}
-        {finished && from !== 0 && to !== 0 && seconds > 0 && (
-          <div className="chat-worked mono">Worked {chatClock(seconds)}</div>
+        {lastStepBlock < 0 && turnSeconds !== undefined && (
+          <div className="chat-worked">
+            Worked for {chatDuration(turnSeconds)}
+          </div>
         )}
       </>
     );
