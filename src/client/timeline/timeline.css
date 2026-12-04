@@ -1325,7 +1325,7 @@ input.tl-track-gain {
   stroke-width: 3;
   opacity: 0;
   transition: opacity var(--duration-hover) var(--ease-fade);
-  cursor: var(--cursor-gain, ns-resize);
+  cursor: inherit;
   pointer-events: stroke;
 }
 .tl-fade-curve .tl-gain:hover,
@@ -1348,7 +1348,7 @@ input.tl-track-gain {
   height: 9px;
   background: var(--text-secondary);
   border: 1px solid var(--surface-panel);
-  cursor: ew-resize;
+  cursor: inherit;
   opacity: 0;
   pointer-events: none;
 }
@@ -1685,7 +1685,7 @@ input.tl-track-gain {
   background: var(--text-primary);
   border: 1px solid var(--scrim);
   rotate: 45deg;
-  cursor: move;
+  cursor: inherit;
   pointer-events: none;
 }
 .tl-mix:not(.locked)[data-hover] .tl-volume-point,

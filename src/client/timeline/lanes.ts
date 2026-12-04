@@ -1799,25 +1799,31 @@ export function useLaneGestures(options: LaneGestureOptions) {
   useEffect(() => {
     const cancel = () => end("cancel");
     const key = (event: KeyboardEvent) => {
+      const modifier =
+        event.key === "Shift" ||
+        event.key === "Control" ||
+        event.key === "Meta";
+      if (lastPointer.current && modifier) {
+        lastPointer.current = {
+          ...lastPointer.current,
+          shiftKey: event.shiftKey,
+          toggle: event.ctrlKey || event.metaKey,
+        };
+      }
       if (gesture.current.phase === "idle") {
-        if (
-          lastPointer.current &&
-          (event.key === "Shift" ||
-            event.key === "Control" ||
-            event.key === "Meta")
-        ) {
-          lastPointer.current = {
-            ...lastPointer.current,
-            shiftKey: event.shiftKey,
-            toggle: event.ctrlKey || event.metaKey,
-          };
-          rehover(true);
-        }
+        if (lastPointer.current && modifier) rehover(true);
         return;
       }
       if (event.key === "Escape" && event.type === "keydown") {
         event.preventDefault();
         event.stopPropagation();
+        if (lastPointer.current) {
+          lastPointer.current = {
+            ...lastPointer.current,
+            shiftKey: event.shiftKey,
+            toggle: event.ctrlKey || event.metaKey,
+          };
+        }
         end("cancel");
         return;
       }

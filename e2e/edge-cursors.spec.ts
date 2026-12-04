@@ -422,16 +422,53 @@ test("blade ignores empty pixel below clips, stationary hover clears on scroll/c
   }
   await page.getByRole("button", { name: "Lock A1", exact: true }).click();
 
+  // 4b. Holding Shift over an audio volume point clears the move cursor on the point itself.
+  await page.keyboard.press("a");
+  await page.mouse.move(pointX, pointY);
+  await expect(lanes).toHaveAttribute("data-cursor", "point");
+  expect(
+    await page.evaluate(
+      ({ x, y }) => {
+        const el = document.elementFromPoint(x, y);
+        return el ? getComputedStyle(el).cursor : "";
+      },
+      { x: pointX, y: pointY },
+    ),
+  ).toBe("move");
+  await page.keyboard.down("Shift");
+  await expect(lanes).not.toHaveAttribute("data-cursor");
+  expect(
+    await page.evaluate(
+      ({ x, y }) => {
+        const el = document.elementFromPoint(x, y);
+        return el ? getComputedStyle(el).cursor : "";
+      },
+      { x: pointX, y: pointY },
+    ),
+  ).not.toBe("move");
+  await page.keyboard.up("Shift");
+  await expect(lanes).toHaveAttribute("data-cursor", "point");
+
   // 5. Scrolling a clip edge out from under a stationary pointer clears the edge cursor,
   //    and switching tools while stationary over empty space does not restore a stale edge cursor.
   await page.keyboard.press("a");
-  // Zoom in so the timeline can scroll horizontally.
-  for (let i = 0; i < 6; i++) await page.keyboard.press("=");
+  const beforeZoomB = (await clipB.boundingBox())!;
+  // Zoom in with Ctrl+= so the timeline genuinely zooms and can scroll horizontally.
+  for (let i = 0; i < 2; i++) await page.keyboard.press("Control+Equal");
   const zoomedB = (await clipB.boundingBox())!;
+  expect(zoomedB.width).toBeGreaterThan(beforeZoomB.width);
   await page.mouse.move(
     zoomedB.x + zoomedB.width - 2,
     zoomedB.y + zoomedB.height / 2,
   );
+  await expect(lanes).toHaveAttribute("data-cursor", "trim-end");
+  // Holding Shift mid-drag and canceling with Escape must reflect live Shift state (not stale pointer-down state).
+  await page.mouse.down();
+  await page.keyboard.down("Shift");
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await expect(lanes).not.toHaveAttribute("data-cursor");
+  await page.keyboard.up("Shift");
   await expect(lanes).toHaveAttribute("data-cursor", "trim-end");
   await page.evaluate(() => {
     const scroller = document.querySelector<HTMLElement>(".tl-scroll");
