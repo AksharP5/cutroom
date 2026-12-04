@@ -79,7 +79,7 @@ import type { Row, RowLayout, TrackClips } from "./math";
 import { addFromLibrary } from "../edit/library";
 import { clipEnd, toFrames } from "../../shared/timeline/apply";
 import { MEDIA_DRAG_TYPE, mediaDrag } from "./mediaDrag";
-import { clipOffset, clipOffsets, slideClips } from "./motion";
+import { clipOffset, clipOffsets, slideClips, takeSlide } from "./motion";
 import type { Offset } from "./motion";
 import {
   clickSelection,
@@ -422,10 +422,12 @@ export function useLaneGestures(options: LaneGestureOptions) {
       }
     if (shown !== base || next.size || placed.current.size || preview.current)
       for (const element of root.querySelectorAll<HTMLElement>(
-        "[data-clip], [data-clip-label], [data-clip-outline], [data-clip-mix]",
+        "[data-clip], [data-clip-label], [data-clip-outline], [data-clip-mix], [data-clip-speed]",
       )) {
-        const { clip, clipLabel, clipOutline, clipMix } = element.dataset;
-        const id = clip ?? clipLabel ?? clipOutline ?? clipMix ?? "";
+        const { clip, clipLabel, clipOutline, clipMix, clipSpeed } =
+          element.dataset;
+        const id =
+          clip ?? clipLabel ?? clipOutline ?? clipMix ?? clipSpeed ?? "";
         element.hidden = !surviving.has(id);
         const at = next.get(id);
         const move = at ? `translate(${at.x}px, ${at.y}px)` : "";
@@ -1479,7 +1481,7 @@ export function useLaneGestures(options: LaneGestureOptions) {
       return;
     }
     if (outcome === "click" && active.intent.kind !== "blade") {
-      clear();
+      const offsets = clear();
       if (alone)
         onSelect(
           clickSelection(
@@ -1490,6 +1492,14 @@ export function useLaneGestures(options: LaneGestureOptions) {
             { toggle: false, range: false, alone: false },
             linkedSelection,
           ),
+        );
+      const root = latest.current.lanes.current;
+      if (offsets.size && root)
+        slideClips(
+          root,
+          offsets,
+          (slides, at) => latest.current.bodies.current?.slide(slides, at),
+          () => rehover(),
         );
       return;
     }
@@ -1867,6 +1877,27 @@ export function useLaneGestures(options: LaneGestureOptions) {
       exactFrameAt(event.clientX),
       playhead(),
     );
+    const heldIds =
+      intent.kind === "move" || intent.kind === "slide"
+        ? drag.current.carried.map((clip) => clip.id)
+        : intent.kind === "roll"
+          ? [intent.left, intent.right]
+          : [intent.clipId];
+    const caught = takeSlide(latest.current.lanes.current, heldIds, (ids) =>
+      latest.current.bodies.current?.cancelSlide(ids),
+    );
+    if (intent.kind === "move") {
+      const offset = caught.get(intent.clipId);
+      const ppf = view()?.ppf;
+      if (offset && ppf) {
+        drag.current = {
+          ...drag.current,
+          origin: drag.current.origin - offset.x / ppf,
+        };
+        const input = { ...dragInput(drag.current), reach: 0 };
+        render(drag.current.timeline, dragPreview(drag.current, input));
+      }
+    }
     if (intent.kind === "gain" && hit)
       holdGain(hit.clip, timeline.fps, event.shiftKey);
     if ((intent.kind === "speed" || intent.kind === "speedLine") && hit) {

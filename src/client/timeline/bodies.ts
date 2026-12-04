@@ -263,7 +263,8 @@ export function createBodies(
     const offsets = new Map<string, { x: number; y: number }>();
     for (const slide of slides) {
       const left =
-        1 - slide.ease(Math.min(1, (now - slide.at) / slide.duration));
+        1 -
+        slide.ease(Math.max(0, Math.min(1, (now - slide.at) / slide.duration)));
       const offset = offsets.get(slide.id);
       if (offset) {
         offset.x += slide.x * left;
@@ -825,6 +826,18 @@ export function createBodies(
       slides.push(...moves.map((move) => ({ ...move, at })));
       cancelAnimationFrame(sliding);
       slideFrame();
+    },
+    /** Cancels active slides for `ids`, redrawing their bodies where layout puts them. */
+    cancelSlide(ids: ReadonlySet<string>) {
+      if (!ids.size || !slides.length) return;
+      const before = slides.length;
+      slides = slides.filter((slide) => !ids.has(slide.id));
+      if (slides.length === before) return;
+      if (!slides.length) {
+        cancelAnimationFrame(sliding);
+        sliding = 0;
+      }
+      paint();
     },
     /** The clips to draw. An edit made while the view rests asks for the frames it uncovers. */
     scene(next: BodyScene) {
