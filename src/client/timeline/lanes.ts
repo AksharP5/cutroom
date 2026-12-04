@@ -1565,10 +1565,11 @@ export function useLaneGestures(options: LaneGestureOptions) {
       toggle: boolean;
     },
     target?: EventTarget | null,
+    lightHover = true,
   ) {
     const { tool, timeline, lanes, playhead } = latest.current;
     const root = lanes.current;
-    hoverClip(hit?.clip ?? null, hit?.canvasBox);
+    if (lightHover) hoverClip(hit?.clip ?? null, hit?.canvasBox);
     const title = hit?.canvasBox ? (hit.clip.label ?? hit.clip.id) : "";
     if (root && root.title !== title) {
       if (title) root.title = title;
@@ -1668,7 +1669,12 @@ export function useLaneGestures(options: LaneGestureOptions) {
       clearHover();
       return;
     }
-    applyHover(hitAtPoint(pos.clientX, pos.clientY), pos);
+    applyHover(
+      hitAtPoint(pos.clientX, pos.clientY),
+      pos,
+      undefined,
+      hovered.current !== null,
+    );
   }
 
   function onPointerDown(event: PointerEvent<HTMLDivElement>) {
