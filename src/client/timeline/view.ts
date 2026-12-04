@@ -115,8 +115,13 @@ export function createViewport(
     scroll = scroller.scrollLeft;
     exact = settledScroll(left, scroll);
   };
-  function zoom(target: number, anchor: number, keyed: boolean) {
-    onZoomGesture?.();
+  function zoom(
+    target: number,
+    anchor: number,
+    keyed: boolean,
+    notifyGesture = true,
+  ) {
+    if (notifyGesture) onZoomGesture?.();
     // Fit is the widest zoom asked for. An edit that shortened the timeline can leave the
     // view wider than that, and zooming out from there stays where it is.
     const next = clampPpf(target, Math.min(fit, ppf));
@@ -170,7 +175,7 @@ export function createViewport(
       if (!wheel) return;
       const { factor, x } = wheel;
       wheel = null;
-      zoom(ppf * factor, x, false);
+      zoom(ppf * factor, x, false, false);
     });
   }
   function onScroll() {

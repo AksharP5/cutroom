@@ -339,6 +339,31 @@ test("ruler skim waits 120ms, borrows cached tiles, clamps the card, and hides o
     await page.waitForTimeout(160);
     await expect(card).not.toHaveAttribute("data-visible", "");
 
+    // At Fit zoom, moving the pointer after an outward pinch before the queued wheel rAF runs
+    // must still arm and open the skim (the queued rAF must not dismiss a fresh dwell).
+    await ruler.evaluate((el) => {
+      const rect = el.getBoundingClientRect();
+      el.dispatchEvent(
+        new WheelEvent("wheel", {
+          bubbles: true,
+          cancelable: true,
+          ctrlKey: true,
+          deltaY: 240,
+          clientX: rect.left + 170,
+          clientY: rect.top + 10,
+        }),
+      );
+      el.dispatchEvent(
+        new PointerEvent("pointermove", {
+          bubbles: true,
+          pointerType: "mouse",
+          clientX: rect.left + 190,
+          clientY: rect.top + 10,
+        }),
+      );
+    });
+    await expect(card).toHaveAttribute("data-visible", "");
+
     // Next eligible pointer move on the ruler rearms after 120ms.
     await page.mouse.move(freshRuler.x + 160, freshY);
     await expect(card).toHaveAttribute("data-visible", "");
