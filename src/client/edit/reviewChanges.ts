@@ -38,8 +38,6 @@ export async function pendingBatchLabel(
   return pending.length > 1 ? `${label} and ${pending.length - 1} more` : label;
 }
 
-const EMPTY_ENTRIES: readonly string[] = [];
-
 function useDetails<T>(
   projectId: string,
   visible: boolean,
@@ -47,53 +45,62 @@ function useDetails<T>(
   schema: z.ZodType<T | undefined>,
 ) {
   const composition = useTimeline((state) => state.composition);
-  // Optimistic timeline updates retain this reference. A settled refresh replaces it,
-  // even if only review status changed. An empty list has no entries whose status can change.
-  const entries = useTimeline((state) => {
-    const list = state.view?.reviewEntries;
-    return list ? (list.length ? list : EMPTY_ENTRIES) : undefined;
-  });
-  const failure = useTimeline((state) => state.failedRead);
   const owner = useTimeline((state) => state.projectId);
   const [answer, setAnswer] = useState<{ key: string; value: T }>();
   const key = JSON.stringify([projectId, composition, input]);
   const receive = useEffectEvent((requestKey: string, value: T | undefined) => {
-    if (value !== undefined)
-      setAnswer((current) =>
-        current?.key === requestKey &&
-        JSON.stringify(current.value) === JSON.stringify(value)
-          ? current
-          : { key: requestKey, value },
-      );
-    else if (answer?.key === requestKey) setAnswer(undefined);
+    if (value !== undefined) {
+      if (
+        answer?.key === requestKey &&
+        JSON.stringify(answer.value) === JSON.stringify(value)
+      )
+        return;
+      setAnswer({ key: requestKey, value });
+    } else if (answer?.key === requestKey) {
+      setAnswer(undefined);
+    }
   });
 
   useEffect(() => {
-    if (!visible || owner !== projectId || (!entries && !failure)) return;
-    const controller = new AbortController();
-    void api(changesPath(projectId, composition), schema, {
-      method: "POST",
-      body: input,
-      signal: controller.signal,
-    })
-      .then((value) => {
-        if (!controller.signal.aborted) receive(key, value);
+    if (!visible || owner !== projectId) return;
+    let controller: AbortController | null = null;
+    const fetchDetails = () => {
+      const state = useTimeline.getState();
+      if (
+        state.projectId !== projectId ||
+        (!state.view?.reviewEntries && !state.failedRead)
+      )
+        return;
+      controller?.abort();
+      const next = new AbortController();
+      controller = next;
+      void api(changesPath(projectId, composition), schema, {
+        method: "POST",
+        body: input,
+        signal: next.signal,
       })
-      .catch(() => {
-        if (!controller.signal.aborted) receive(key, undefined);
-      });
-    return () => controller.abort();
-  }, [
-    projectId,
-    owner,
-    visible,
-    input,
-    composition,
-    entries,
-    failure,
-    schema,
-    key,
-  ]);
+        .then((value) => {
+          if (!next.signal.aborted) receive(key, value);
+        })
+        .catch(() => {
+          if (!next.signal.aborted) receive(key, undefined);
+        });
+    };
+    fetchDetails();
+    const unsubscribe = useTimeline.subscribe((state, previous) => {
+      if (
+        state.reviewRevision !== previous.reviewRevision ||
+        state.view?.reviewEntries !== previous.view?.reviewEntries ||
+        state.failedRead !== previous.failedRead
+      ) {
+        fetchDetails();
+      }
+    });
+    return () => {
+      unsubscribe();
+      controller?.abort();
+    };
+  }, [projectId, owner, visible, input, composition, schema, key]);
 
   return visible && answer?.key === key ? answer.value : undefined;
 }

@@ -364,6 +364,8 @@ export const useTimeline = create(() => ({
   view: null as TimelineView | null,
   /** Review can still show pending edits when authored source cannot produce a timeline. */
   failedRead: null as ApiError | null,
+  /** Bumped on settled server reads so Review refreshes even when the open composition's view is unchanged. */
+  reviewRevision: 0,
   history: emptyHistory,
   /** Selected clip ids. A clip id names one clip for good, so an id is that clip or gone. */
   selection: emptySelection as Selection,
@@ -1047,17 +1049,12 @@ function settle(
     confirmedHistory = history;
   const nextView = shown(projectId);
   const nextHistory = historyControls(projectId);
-  useTimeline.setState((state) =>
-    state.view === nextView &&
-    state.history === nextHistory &&
-    state.failedRead === null
-      ? state
-      : {
-          view: nextView,
-          history: nextHistory,
-          failedRead: null,
-        },
-  );
+  useTimeline.setState((state) => ({
+    ...(state.view !== nextView && { view: nextView }),
+    ...(state.history !== nextHistory && { history: nextHistory }),
+    ...(state.failedRead !== null && { failedRead: null }),
+    reviewRevision: state.reviewRevision + 1,
+  }));
   // The engine read this timeline, so an earlier refusal no longer stands.
   reportEditorError("timeline", null);
 }
@@ -1090,10 +1087,11 @@ async function read(
             )?.id;
             confirmedHistory = history;
           }
-          useTimeline.setState({
+          useTimeline.setState((state) => ({
             history: historyControls(projectId),
             failedRead: error,
-          });
+            reviewRevision: state.reviewRevision + 1,
+          }));
         }
       }
       throw error;

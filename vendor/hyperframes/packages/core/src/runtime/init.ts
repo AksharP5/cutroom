@@ -1067,47 +1067,48 @@ export function initSandboxRuntimeModular(): void {
         }
       }
     }
-    // Batch all computed-style reads before writing inline layout properties so
-    // unpositioned clips (such as audio tracks) share one style flush instead of
-    // forcing a recalculation per clip.
-    const measured = clips.map((el) => {
-      const tag = el.tagName.toLowerCase();
-      const computed = window.getComputedStyle(el);
-      return {
-        el,
-        tag,
-        position: computed.position,
-        width: tag === "audio" ? "" : computed.width,
-        height: tag === "audio" ? "" : computed.height,
-      };
-    });
-    for (const { el, tag, position, width, height } of measured) {
+    // Two batched read-then-write passes so unpositioned clips share one style
+    // flush per pass instead of forcing a recalculation per clip, while still
+    // measuring width/height after `position: absolute` is applied.
+    const toForceAbsolute: HTMLElement[] = [];
+    for (const el of clips) {
+      const position = window.getComputedStyle(el).position;
       // Root-level timed clips should stack in the same viewport layer.
       // Relative positioning keeps clips in document flow and can push later
       // compositions below the viewport (eg. checkerboard-style overlays).
       if (position !== "absolute" && position !== "fixed") {
-        el.style.position = "absolute";
+        toForceAbsolute.push(el);
       }
-      if (tag !== "audio") {
-        const sizedByItsFile = tag === "img";
-        const forcedWidth = parseDimensionPx(el.getAttribute("data-width"));
-        const forcedHeight = parseDimensionPx(el.getAttribute("data-height"));
-        const hasMeaningfulComputedWidth = width !== "0px" && width !== "auto";
-        const hasMeaningfulComputedHeight = height !== "0px" && height !== "auto";
-        if (forcedWidth) {
-          if (!el.style.width && !hasMeaningfulComputedWidth) {
-            el.style.width = forcedWidth;
-          }
-        } else if (!sizedByItsFile && !el.style.width && width === "0px") {
-          el.style.width = "100%";
+    }
+    for (const el of toForceAbsolute) {
+      el.style.position = "absolute";
+    }
+    const measured: Array<{ el: HTMLElement; tag: string; width: string; height: string }> = [];
+    for (const el of clips) {
+      const tag = el.tagName.toLowerCase();
+      if (tag === "audio") continue;
+      const computed = window.getComputedStyle(el);
+      measured.push({ el, tag, width: computed.width, height: computed.height });
+    }
+    for (const { el, tag, width, height } of measured) {
+      const sizedByItsFile = tag === "img";
+      const forcedWidth = parseDimensionPx(el.getAttribute("data-width"));
+      const forcedHeight = parseDimensionPx(el.getAttribute("data-height"));
+      const hasMeaningfulComputedWidth = width !== "0px" && width !== "auto";
+      const hasMeaningfulComputedHeight = height !== "0px" && height !== "auto";
+      if (forcedWidth) {
+        if (!el.style.width && !hasMeaningfulComputedWidth) {
+          el.style.width = forcedWidth;
         }
-        if (forcedHeight) {
-          if (!el.style.height && !hasMeaningfulComputedHeight) {
-            el.style.height = forcedHeight;
-          }
-        } else if (!sizedByItsFile && !el.style.height && height === "0px") {
-          el.style.height = "100%";
+      } else if (!sizedByItsFile && !el.style.width && width === "0px") {
+        el.style.width = "100%";
+      }
+      if (forcedHeight) {
+        if (!el.style.height && !hasMeaningfulComputedHeight) {
+          el.style.height = forcedHeight;
         }
+      } else if (!sizedByItsFile && !el.style.height && height === "0px") {
+        el.style.height = "100%";
       }
     }
     for (const { el, priority } of displayNoneLiftedToMeasureShown) {
@@ -3436,19 +3437,7 @@ export function initSandboxRuntimeModular(): void {
       playedFromSeconds === undefined || timingRevision === undefined
         ? null
         : unchangedSincePlayedFrom(playedFromSeconds, currentTime, rootComp, timingRevision);
-    // Prime `timedClipInFlow` before any style writes in this pass so `getComputedStyle`
-    // shares one style flush instead of forcing one per hidden clip.
-    for (const rawNode of visibilityNodes) {
-      if (
-        isStylableElement(rawNode) &&
-        !rawNode.hasAttribute("data-hidden") &&
-        rawNode.hasAttribute("data-start") &&
-        !timedClipInFlow.has(rawNode) &&
-        !unchanged?.(rawNode)
-      ) {
-        isTimedClipInFlow(rawNode);
-      }
-    }
+    const hiddenLeaves: StylableElement[] = [];
     for (const rawNode of visibilityNodes) {
       if (!isStylableElement(rawNode)) continue;
 
@@ -3538,9 +3527,19 @@ export function initSandboxRuntimeModular(): void {
       }
       if (isVisibleNow) {
         restoreDisplay(rawNode);
-      } else if (isTimedClipInFlow(rawNode) && isTimedClipLeaf(rawNode)) {
-        hideByDisplay(rawNode, true);
+      } else if (isTimedClipLeaf(rawNode)) {
+        hiddenLeaves.push(rawNode);
       }
+    }
+    // Read `isTimedClipInFlow` in one batch after all `CLIP_HIDDEN_ATTR` and
+    // visibility attributes are written so rules like `:has([data-hf-clip-hidden])`
+    // settle first and all uncached nodes share a single style flush.
+    const toHideByDisplay: StylableElement[] = [];
+    for (const node of hiddenLeaves) {
+      if (isTimedClipInFlow(node)) toHideByDisplay.push(node);
+    }
+    for (const node of toHideByDisplay) {
+      hideByDisplay(node, true);
     }
     if (decidedTimedClip && revealTimedClipsAfterFirstPass()) colorGradingRuntime?.refresh();
     skipFarScenes(currentTime);

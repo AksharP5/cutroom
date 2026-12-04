@@ -332,15 +332,30 @@ export function App() {
     const stop = subscribeProjectEvents(projectId, "message", (event) => {
       try {
         const payload = z
-          .object({ changed: z.string(), version: z.string().nullable() })
+          .object({
+            changed: z.string(),
+            version: z.string().nullable(),
+            timelineSaveEcho: z.literal(true).optional(),
+          })
           .parse(JSON.parse(event.data));
+        const atomicTarget = payload.changed.replace(
+          /\.hf[0-9a-f]{6}\.tmp$/,
+          "",
+        );
+        const isProjectMetadataAtomicTemp =
+          atomicTarget !== payload.changed &&
+          (/\.html?$/i.test(atomicTarget) ||
+            atomicTarget === "cutroom.json" ||
+            atomicTarget === REVIEW_STATE_PATH ||
+            atomicTarget === REVIEW_LEDGER_PATH);
+        if (payload.timelineSaveEcho && isProjectMetadataAtomicTemp) return;
         if (/\.html?$/i.test(payload.changed)) {
           if (scriptVisibleRef.current) setSourceRevision((value) => value + 1);
         } else if (
           payload.changed !== "cutroom.json" &&
           payload.changed !== REVIEW_STATE_PATH &&
           payload.changed !== REVIEW_LEDGER_PATH &&
-          !/\.hf[0-9a-f]+\.tmp$/i.test(payload.changed)
+          !isProjectMetadataAtomicTemp
         ) {
           useWorkspace.setState((state) => ({
             mediaRevision: state.mediaRevision + 1,
