@@ -292,7 +292,7 @@ export function isUnplayable(el: HTMLMediaElement): boolean {
 }
 
 const lastRuntimeAppliedVolume = new WeakMap<HTMLMediaElement, number>();
-const lastRuntimeAuthorVolume = new WeakMap<HTMLMediaElement, number>();
+const lastRuntimeScriptVolume = new WeakMap<HTMLMediaElement, number>();
 const lastRuntimeFadedVolume = new WeakMap<HTMLMediaElement, number>();
 
 function clampVolume(volume: number): number {
@@ -313,7 +313,7 @@ export function applyRuntimeUserVolume(el: HTMLMediaElement, userVolume: number)
     const author = Number.isFinite(parsed)
       ? clampAudioGain(parsed)
       : clampVolume(el.volume);
-    lastRuntimeAuthorVolume.set(el, author);
+    if (el.dataset.volume === undefined) lastRuntimeScriptVolume.set(el, author);
     lastRuntimeFadedVolume.set(el, author);
     faded = author;
   }
@@ -338,14 +338,17 @@ export function evictMediaSyncState(el: HTMLMediaElement): void {
   lastRelativeTime.delete(el);
   strictDriftSamples.delete(el);
   seekLoadRetried.delete(el);
-  const author = lastRuntimeAuthorVolume.get(el);
-  if (author !== undefined && lastRuntimeAppliedVolume.has(el)) {
-    // Restore authored level on eviction so re-entering the window does not
-    // read a monitor-scaled el.volume back as the authored baseline.
-    el.volume = clampVolume(author);
+  if (lastRuntimeAppliedVolume.has(el)) {
+    // Restore the unfaded baseline on eviction so re-entering the window does not
+    // read a monitor-scaled or faded el.volume back as the authored baseline.
+    const parsed = parseFloat(el.dataset.volume ?? "");
+    const base = Number.isFinite(parsed)
+      ? clampAudioGain(parsed)
+      : (lastRuntimeScriptVolume.get(el) ?? 1);
+    el.volume = clampVolume(base);
   }
   lastRuntimeAppliedVolume.delete(el);
-  lastRuntimeAuthorVolume.delete(el);
+  lastRuntimeScriptVolume.delete(el);
   lastRuntimeFadedVolume.delete(el);
   forgetSteering(el);
   heldAhead.delete(el);
@@ -672,6 +675,8 @@ export function syncRuntimeMedia(params: {
         // then jumped once the unchanged-since-last-tick branch below took over
         // — audible, and invisible to any test that ticks more than once.
         authorVolume = fallbackAuthorVolume > 1 ? fallbackAuthorVolume : currentElementVolume;
+        if (el.dataset.volume === undefined)
+          lastRuntimeScriptVolume.set(el, authorVolume);
       } else if (Math.abs(currentElementVolume - previousRuntimeVolume) > 0.0001) {
         // GSAP (or user code) changed el.volume between ticks — track it.
         //
@@ -682,13 +687,15 @@ export function syncRuntimeMedia(params: {
         // branch above, which carries the authored gain unclamped; this branch
         // is the fallback for elements no probe ran on.
         authorVolume = currentElementVolume;
+        if (el.dataset.volume === undefined)
+          lastRuntimeScriptVolume.set(el, authorVolume);
       } else {
         // Volume unchanged since last tick — use data-volume when present, otherwise keep
-        // the cached unfaded authored level so script-authored el.volume survives bridge writes.
+        // the cached script-authored baseline (never an automation lane's resolved level).
         authorVolume =
           el.dataset.volume !== undefined
             ? fallbackAuthorVolume
-            : (lastRuntimeAuthorVolume.get(el) ?? fallbackAuthorVolume);
+            : (lastRuntimeScriptVolume.get(el) ?? fallbackAuthorVolume);
       }
 
       // Clip-local fade on top of the resolved level, matching render's afade-after-volume.
@@ -717,7 +724,6 @@ export function syncRuntimeMedia(params: {
         if (Math.abs(el.volume - effectiveVolume) > 1e-6) el.volume = effectiveVolume;
         lastRuntimeAppliedVolume.set(el, effectiveVolume);
       }
-      lastRuntimeAuthorVolume.set(el, unfadedVolume);
       lastRuntimeFadedVolume.set(el, authorVolume);
       if (unfadedVolume === authorVolume)
         params.onElementVolume?.(el, effectiveVolume, authorVolume, preFxGain);
