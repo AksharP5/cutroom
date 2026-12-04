@@ -67,6 +67,7 @@ import {
   bumpRefusalEpoch,
   clearHudRefusal,
   currentRefusalEpoch,
+  heldKeyEpoch,
   showHudRefusal,
 } from "./hud";
 import { transport } from "./transport";
@@ -1598,7 +1599,9 @@ export async function editTimeline(
   key?: { held?: HeldKey; target?: RefusalTargetInput; epoch?: number },
 ) {
   const heldKey = key?.held;
-  const epoch = key?.epoch ?? currentRefusalEpoch();
+  const epoch =
+    key?.epoch ??
+    (heldKey?.repeat ? (heldKeyEpoch(heldKey) ?? -1) : currentRefusalEpoch());
   const { view, projectId: open } = useTimeline.getState();
   if (!view || open !== projectId) return false;
   if (
@@ -1647,7 +1650,6 @@ export async function editTimeline(
       group.edit.commands.length + commands.length <= 1000
     ) {
       group.edit.commands.push(...commands);
-      group.edit.epoch = epoch;
       group.combined = repetition.commands.map((step, index) => {
         const previous = group.combined[index]!;
         return step.type === "trim" || previous.type === "trim"

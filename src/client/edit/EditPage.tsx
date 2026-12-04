@@ -77,7 +77,13 @@ import { lastTimeline, newTimeline } from "./compositions";
 import { placeOf } from "../timeline/places";
 import { Toast } from "../components/Toast";
 import { createJog, jogKeyOf } from "./jog";
-import { bumpRefusalEpoch, clearHudRefusal, showHudAction } from "./hud";
+import {
+  bumpRefusalEpoch,
+  clearHeldKeyEpoch,
+  clearHudRefusal,
+  recordHeldKeyEpoch,
+  showHudAction,
+} from "./hud";
 import { CodePanel } from "./code/CodePanel";
 import { codeCanLeave, openFile, useCode } from "./code/code";
 import { FullscreenControls, TransportBar } from "./TransportBar";
@@ -383,11 +389,14 @@ export function EditPage({
         event.key !== "Meta"
       ) {
         bumpRefusalEpoch();
+        recordHeldKeyEpoch(event);
         clearHudRefusal(transport, event);
         clearHudRefusal(sourcePlayer, event);
       }
       if (actionFor(event)) clearRefusal(event);
     };
+    const keyUp = (event: KeyboardEvent) => clearHeldKeyEpoch(event);
+    const windowBlur = () => clearHeldKeyEpoch();
     const pointerDown = (event: PointerEvent) => {
       bumpRefusalEpoch();
       clearHudRefusal(transport, event);
@@ -410,13 +419,18 @@ export function EditPage({
       clearRefusalMarks();
     };
     window.addEventListener("keydown", keyDown, true);
+    window.addEventListener("keyup", keyUp, true);
+    window.addEventListener("blur", windowBlur);
     window.addEventListener("pointerdown", pointerDown, true);
     window.addEventListener("focusin", focusIn, true);
     return () => {
       window.removeEventListener("keydown", keyDown, true);
+      window.removeEventListener("keyup", keyUp, true);
+      window.removeEventListener("blur", windowBlur);
       window.removeEventListener("pointerdown", pointerDown, true);
       window.removeEventListener("focusin", focusIn, true);
       bumpRefusalEpoch();
+      clearHeldKeyEpoch();
       clearHudRefusal(transport);
       clearHudRefusal(sourcePlayer);
       clearRefusalMarks();

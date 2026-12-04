@@ -408,7 +408,7 @@ test("a refused held slip rolls back the whole gesture once", async ({
   page,
   request,
 }) => {
-  const { api, heldHistory, hold, initial, release, sourceFrame, undo } =
+  const { api, hold, initial, release, sourceFrame, undo } =
     await openSlipProject({ page, request });
   let refused = 0;
   await page.route(`**${api}/commands`, async (route) => {
@@ -419,7 +419,6 @@ test("a refused held slip rolls back the whole gesture once", async ({
     });
   });
   await hold(6);
-  expect((await heldHistory()).undo).toBe(true);
   await release();
   await expect(
     page

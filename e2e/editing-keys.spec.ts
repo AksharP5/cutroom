@@ -1419,10 +1419,22 @@ test("stale async refusals never appear after focusing and closing Go to time, a
     cancelBox.y + cancelBox.height / 2,
   );
   await page.mouse.down();
-  await page.keyboard.up("Period");
-  await heldRequested;
   await page.mouse.up();
   await expect(exportDialog).toHaveCount(0);
+  // Even an auto-repeat after Export closes must not revive the stale held refusal.
+  await page.evaluate(() => {
+    window.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: ".",
+        code: "Period",
+        repeat: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  });
+  await page.keyboard.up("Period");
+  await heldRequested;
   releaseHeld();
   await page.waitForTimeout(200);
   await expect(refusalHud).toHaveCount(0);

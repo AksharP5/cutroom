@@ -31,6 +31,9 @@ const clearRefusalListeners = new WeakMap<
 >();
 
 let refusalEpoch = 0;
+const heldKeyEpochs = new Map<string, number>();
+const heldKeyId = (event: { code: string; key: string }) =>
+  event.code || event.key.toLowerCase();
 
 /** Monotonic epoch for keyboard refusals; incremented on new input, focus shifts, and context changes. */
 export function currentRefusalEpoch() {
@@ -40,6 +43,22 @@ export function currentRefusalEpoch() {
 /** Invalidates any in-flight async refusal from an earlier interaction or editor context. */
 export function bumpRefusalEpoch() {
   return ++refusalEpoch;
+}
+
+/** Anchors the refusal epoch of an initial non-repeat key press for subsequent repeats of that hold. */
+export function recordHeldKeyEpoch(event: { code: string; key: string }) {
+  heldKeyEpochs.set(heldKeyId(event), refusalEpoch);
+}
+
+/** Clears the recorded epoch for a released key, or all keys when focus leaves the window. */
+export function clearHeldKeyEpoch(event?: { code: string; key: string }) {
+  if (event) heldKeyEpochs.delete(heldKeyId(event));
+  else heldKeyEpochs.clear();
+}
+
+/** Returns the refusal epoch of the initial press that started this key hold, if still held. */
+export function heldKeyEpoch(event: { code: string; key: string }) {
+  return heldKeyEpochs.get(heldKeyId(event));
 }
 
 /** Refusals in the HUD read as a plain clause with no trailing full stop. */
