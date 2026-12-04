@@ -790,4 +790,151 @@ describe("rewriteIsolatedPreviewUrls", () => {
       `background-image: image-set("${prefix}preview/inline.png" 1x)`,
     );
   });
+
+  test("lets a root string declaration override an html image declaration with the same id", () => {
+    const projectId = "p1";
+    const previewBase = `/api/projects/${projectId}/preview/`;
+    const prefix = "/api/isolated/secret/";
+    const input = `<!doctype html>
+<html data-composition-variables='${JSON.stringify([
+      {
+        id: "banner",
+        type: "image",
+        label: "Banner",
+        default: `${previewBase}html-default.png`,
+      },
+    ])}'>
+<head>
+  <script data-hf-preview-variables>window.__hfVariables=${JSON.stringify({
+    banner: `${previewBase}literal-text.png`,
+  })};</script>
+</head>
+<body>
+  <main id="main" data-composition-id="main" data-composition-variables='${JSON.stringify(
+    [
+      {
+        id: "banner",
+        type: "string",
+        label: "Banner",
+        default: `${previewBase}root-string.png`,
+      },
+    ],
+  )}' data-variable-values='${JSON.stringify({
+    banner: `${previewBase}root-override.png`,
+  })}'></main>
+</body>
+</html>`;
+
+    const output = rewriteIsolatedPreviewUrls(input, projectId, prefix);
+    const doc = parse(output);
+    let previewVarsScript = "";
+    let mainEl: DefaultTreeAdapterTypes.Element | undefined;
+    walkElements(doc, (el) => {
+      if (
+        el.tagName === "script" &&
+        attr(el, "data-hf-preview-variables") !== undefined
+      ) {
+        previewVarsScript = textContent(el);
+      }
+      if (attr(el, "id") === "main") mainEl = el;
+    });
+
+    expect(
+      JSON.parse(previewVarsScript.slice("window.__hfVariables=".length, -1)),
+    ).toEqual({
+      banner: `${previewBase}literal-text.png`,
+    });
+    expect(JSON.parse(attr(mainEl!, "data-variable-values")!)).toEqual({
+      banner: `${previewBase}root-override.png`,
+    });
+  });
+
+  test("resolves mounted scene image variables declared on the scene html element after flattening", async () => {
+    const projectDir = await mkdtemp(join(tmpdir(), "cutroom-preview-urls-"));
+    cleanups.push(() => rm(projectDir, { recursive: true, force: true }));
+    const projectId = "p1";
+    await writeFile(
+      join(projectDir, "card.html"),
+      `<!doctype html>
+<html data-composition-variables='${JSON.stringify([
+        {
+          id: "picture",
+          type: "image",
+          label: "Picture",
+          default: "a.png",
+        },
+        {
+          id: "caption",
+          type: "string",
+          label: "Caption",
+          default: "hello",
+        },
+      ])}'>
+<body>
+  <div id="card" data-composition-id="card" data-width="320" data-height="180" data-duration="2" data-fps="30">
+    <img data-var-src="picture" src="a.png">
+  </div>
+</body>
+</html>`,
+    );
+    const previewBase = `/api/projects/${encodeURIComponent(projectId)}/preview/`;
+    const prefix = "/api/isolated/secret/";
+    // Compiled flattened output: the scene's <html> wrapper (carrying data-composition-variables)
+    // has been discarded, leaving data-composition-file on the host and values in __hfVariablesByComp.
+    const compiled = `<!doctype html>
+<html>
+<head>
+  <script>window.__hfVariablesByComp = Object.assign({}, window.__hfVariablesByComp || {}, ${JSON.stringify(
+    {
+      card: {
+        picture: `${previewBase}a.png`,
+        caption: `${previewBase}caption.png`,
+      },
+    },
+  )});</script>
+</head>
+<body>
+  <main data-composition-id="main" data-width="320" data-height="180" data-duration="2" data-fps="30">
+    <div id="host" data-composition-id="card" data-composition-file="card.html" data-variable-values='${JSON.stringify(
+      {
+        picture: `${previewBase}override.png`,
+        caption: `${previewBase}keep-string.png`,
+      },
+    )}'><div data-hf-inner-root="true"></div></div>
+  </main>
+</body>
+</html>`;
+
+    const output = rewriteIsolatedPreviewUrls(
+      compiled,
+      projectId,
+      prefix,
+      projectDir,
+    );
+    const doc = parse(output);
+    let scopedScript = "";
+    let hostEl: DefaultTreeAdapterTypes.Element | undefined;
+    walkElements(doc, (el) => {
+      if (
+        el.tagName === "script" &&
+        textContent(el).includes("window.__hfVariablesByComp")
+      ) {
+        scopedScript = textContent(el);
+      }
+      if (attr(el, "id") === "host") hostEl = el;
+    });
+
+    const scopedPrefix =
+      "window.__hfVariablesByComp = Object.assign({}, window.__hfVariablesByComp || {}, ";
+    expect(JSON.parse(scopedScript.slice(scopedPrefix.length, -2))).toEqual({
+      card: {
+        picture: `${prefix}preview/a.png`,
+        caption: `${previewBase}caption.png`,
+      },
+    });
+    expect(JSON.parse(attr(hostEl!, "data-variable-values")!)).toEqual({
+      picture: `${prefix}preview/override.png`,
+      caption: `${previewBase}keep-string.png`,
+    });
+  });
 });

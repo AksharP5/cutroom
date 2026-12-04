@@ -6,6 +6,8 @@ import {
   parseDeclarations,
   rewriteImageDeclarationUrls,
 } from "../../shared/variables";
+import { sceneMountId } from "../projects/sceneSources";
+import { sceneImageIds } from "./imageVariables";
 
 const URL_ATTRS = new Set([
   "src",
@@ -284,22 +286,55 @@ interface DeclaredImageVariables {
   imageIdsByComp: Map<string, Set<string>>;
 }
 
-function addDeclaredImageIds(target: Set<string>, raw: string): void {
+function applyDeclaredImageIds(target: Set<string>, raw: string): void {
   for (const variable of parseDeclarations(raw)) {
     if (variable.type === "image") target.add(variable.id);
+    else target.delete(variable.id);
   }
 }
 
-function collectDeclaredImageVariables(html: string): DeclaredImageVariables {
+function collectDeclaredImageVariables(
+  html: string,
+  projectDir?: string,
+): DeclaredImageVariables {
   const rootImageIds = new Set<string>();
   const imageIdsByComp = new Map<string, Set<string>>();
   const { document } = parseHTML(html);
 
   const rootCompId =
     document
+      .querySelector(
+        "[data-composition-id]:not([data-composition-src]):not([data-composition-file])",
+      )
+      ?.getAttribute("data-composition-id")
+      ?.trim() ||
+    document
       .querySelector("[data-composition-id]:not([data-composition-src])")
       ?.getAttribute("data-composition-id")
-      ?.trim() || undefined;
+      ?.trim() ||
+    undefined;
+
+  if (projectDir) {
+    const cache = new Map<string, Iterable<string>>();
+    for (const host of document.querySelectorAll(
+      "[data-composition-id][data-composition-file]",
+    )) {
+      const compId = host.getAttribute("data-composition-id")?.trim();
+      const composition = host.getAttribute("data-composition-file")?.trim();
+      if (!compId || !composition) continue;
+      const mountId = sceneMountId(
+        compId,
+        host.getAttribute("data-hf-original-composition-id") ?? undefined,
+      );
+      const key = JSON.stringify([composition, mountId]);
+      let ids = cache.get(key);
+      if (!ids) {
+        ids = sceneImageIds(projectDir, composition, mountId);
+        cache.set(key, ids);
+      }
+      imageIdsByComp.set(compId, new Set(ids));
+    }
+  }
 
   for (const el of document.querySelectorAll(
     `[${VARIABLES_DECLARATION_ATTR}]`,
@@ -314,19 +349,19 @@ function collectDeclaredImageVariables(html: string): DeclaredImageVariables {
         set = new Set<string>();
         imageIdsByComp.set(compId, set);
       }
-      addDeclaredImageIds(set, raw);
+      applyDeclaredImageIds(set, raw);
       if (compId === rootCompId) {
-        addDeclaredImageIds(rootImageIds, raw);
+        applyDeclaredImageIds(rootImageIds, raw);
       }
     } else {
-      addDeclaredImageIds(rootImageIds, raw);
+      applyDeclaredImageIds(rootImageIds, raw);
       if (rootCompId) {
         let set = imageIdsByComp.get(rootCompId);
         if (!set) {
           set = new Set<string>();
           imageIdsByComp.set(rootCompId, set);
         }
-        addDeclaredImageIds(set, raw);
+        applyDeclaredImageIds(set, raw);
       }
     }
   }
@@ -454,6 +489,7 @@ export function rewriteIsolatedPreviewUrls(
   html: string,
   projectId: string,
   prefix: string,
+  projectDir?: string,
 ): string {
   const previewBase = `/api/projects/${encodeURIComponent(projectId)}/preview/`;
   const hasTargetPrefix = (value: string): boolean =>
@@ -504,11 +540,12 @@ export function rewriteIsolatedPreviewUrls(
     hasTargetPrefix(css) ? rewriteCssUrls(css, rewriteUrl) : css;
 
   const declaredImageVars =
-    html.includes(VARIABLES_DECLARATION_ATTR) &&
+    (html.includes(VARIABLES_DECLARATION_ATTR) ||
+      (projectDir !== undefined && html.includes("data-composition-file"))) &&
     (html.includes(PREVIEW_VARIABLES_ATTR) ||
       html.includes(SCOPED_VARIABLES_PREFIX) ||
       html.includes(VARIABLE_VALUES_ATTR))
-      ? collectDeclaredImageVariables(html)
+      ? collectDeclaredImageVariables(html, projectDir)
       : null;
 
   const rewriteVariableValuesWithImageIds = (
@@ -619,16 +656,16 @@ export function rewriteIsolatedPreviewUrls(
               continue;
             }
             if (!isRecord(parsed)) continue;
-            const ownDecl = el.getAttribute(VARIABLES_DECLARATION_ATTR);
-            let imageIds: ReadonlySet<string> | undefined;
-            if (ownDecl !== null) {
-              const ownSet = new Set<string>();
-              addDeclaredImageIds(ownSet, decodeAuthoredAttribute(ownDecl));
-              imageIds = ownSet;
-            } else {
-              const compId = el.getAttribute("data-composition-id")?.trim();
-              if (compId) {
-                imageIds = declaredImageVars?.imageIdsByComp.get(compId);
+            const compId = el.getAttribute("data-composition-id")?.trim();
+            let imageIds: ReadonlySet<string> | undefined = compId
+              ? declaredImageVars?.imageIdsByComp.get(compId)
+              : undefined;
+            if (!imageIds) {
+              const ownDecl = el.getAttribute(VARIABLES_DECLARATION_ATTR);
+              if (ownDecl !== null) {
+                const ownSet = new Set<string>();
+                applyDeclaredImageIds(ownSet, decodeAuthoredAttribute(ownDecl));
+                imageIds = ownSet;
               }
             }
             const next = rewriteVariableValuesWithImageIds(parsed, imageIds);

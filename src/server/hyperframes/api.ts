@@ -1678,7 +1678,12 @@ export function createHyperframesApi(
             !!timingRead.signature &&
             timingPolicies.has(`${project.path}\0${timingRead.signature}`))
         : eligiblePreviews.has(compiled));
-    const rewritten = rewriteIsolatedPreviewUrls(compiled, projectId, prefix);
+    const rewritten = rewriteIsolatedPreviewUrls(
+      compiled,
+      projectId,
+      prefix,
+      project.path,
+    );
     const html =
       audition && response.ok && audition.length <= 200
         ? await auditionDocument(
