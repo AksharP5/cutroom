@@ -7,12 +7,14 @@ export function Modal({
   children,
   onClose,
   wide = false,
+  className = "",
   initialFocus,
 }: {
   title: ReactNode;
   children: ReactNode;
   onClose: () => void;
   wide?: boolean;
+  className?: string;
   initialFocus?: RefObject<HTMLElement | null>;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -24,10 +26,11 @@ export function Modal({
     initialFocus?.current?.focus({ preventScroll: true });
     return () => {
       dialog?.close();
+      const topDialog = [...document.querySelectorAll("dialog[open]")].at(-1);
       if (
         opener instanceof HTMLElement &&
         opener.isConnected &&
-        !document.querySelector("dialog[open]")
+        (!topDialog || topDialog.contains(opener))
       )
         opener.focus({ preventScroll: true });
     };
@@ -36,7 +39,7 @@ export function Modal({
     <dialog
       ref={ref}
       aria-labelledby={titleId}
-      className={`modal ${wide ? "modal-wide" : ""}`}
+      className={`modal ${wide ? "modal-wide" : ""} ${className}`.trim()}
       onCancel={onClose}
       onKeyDown={(event) => {
         if (
@@ -84,11 +87,12 @@ export function Modal({
       <div className="modal-heading">
         <h2 id={titleId}>{title}</h2>
         <button
-          className="icon-button"
+          type="button"
+          className="icon-button modal-close"
           aria-label="Close dialog"
           onClick={onClose}
         >
-          <X />
+          <X size={14} />
         </button>
       </div>
       {children}

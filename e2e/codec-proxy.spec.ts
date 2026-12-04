@@ -374,7 +374,9 @@ test("turning GPU footage off after a distant seek primes the next HEVC cut", as
   );
   await expect.poll(() => shownFrame(page)).toBe(255);
   await (await menuRow(page, "Project", "Settings")).click();
-  await page.getByRole("checkbox", { name: "GPU footage playback" }).uncheck();
+  await page
+    .getByRole("checkbox", { name: "Draw footage on the GPU" })
+    .uncheck();
   await page.getByRole("button", { name: "Close dialog" }).click();
   await expect(stage).not.toHaveAttribute("data-pipeline", "on");
   await expect(stage).toHaveAttribute("data-preview-ready");

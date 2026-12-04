@@ -339,10 +339,10 @@ test("Export inside a scene renders that scene from its own In to Out", async ({
 
   await page.getByRole("button", { name: "Export", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Export", exact: true });
-  await expect(dialog).toContainText("Scenes intro");
   await expect(dialog.getByLabel("File name", { exact: true })).toHaveValue(
-    "Scenes intro.mp4",
+    "Scenes intro",
   );
+  await expect(dialog.locator(".export-filename-ext")).toHaveText(".mp4");
   await expect(dialog.getByRole("radio", { name: "In to Out" })).toBeChecked();
   const started = page.waitForResponse(
     (response) =>

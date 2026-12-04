@@ -174,7 +174,7 @@ for (const viewport of viewports) {
     });
     await (await menuRow(page, "Project", "Settings")).click();
     const dialog = page.getByRole("dialog", {
-      name: "Workspace settings",
+      name: "Settings",
       exact: true,
     });
     await expectOnScreen(dialog, page);
@@ -231,7 +231,7 @@ test("Settings copies both named folder paths and keeps the external agent comma
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await page.goto("/");
   await page.getByRole("button", { name: "Settings", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "Workspace settings" });
+  const dialog = page.getByRole("dialog", { name: "Settings" });
   await dialog.getByRole("button", { name: "Copy projects path" }).click();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
     status.projectsDir,
@@ -249,23 +249,39 @@ test("Settings copies both named folder paths and keeps the external agent comma
   await expect(dialog.getByText(`Cutroom ${status.version}`)).toBeVisible();
 });
 
-test("GPU footage playback defaults on and remembers each choice", async ({
+test("Playback settings default on and remember each choice", async ({
   page,
 }) => {
   const settings = page.getByRole("button", { name: "Settings", exact: true });
-  const toggle = page.getByRole("checkbox", { name: "GPU footage playback" });
+  const gpu = page.getByRole("checkbox", { name: "Draw footage on the GPU" });
+  const hold = page.getByRole("checkbox", {
+    name: "Hold L or J for a momentary speed",
+  });
+  const scrub = page.getByRole("checkbox", {
+    name: "Scrub sound while dragging",
+  });
 
   await page.goto("/");
   await settings.click();
-  await expect(toggle).toBeChecked();
-  await toggle.uncheck();
+  await expect(gpu).toBeChecked();
+  await expect(hold).toBeChecked();
+  await expect(scrub).toBeChecked();
+  await gpu.uncheck();
+  await hold.uncheck();
+  await scrub.uncheck();
 
   await page.reload();
   await settings.click();
-  await expect(toggle).not.toBeChecked();
-  await toggle.check();
+  await expect(gpu).not.toBeChecked();
+  await expect(hold).not.toBeChecked();
+  await expect(scrub).not.toBeChecked();
+  await gpu.check();
+  await hold.check();
+  await scrub.check();
 
   await page.reload();
   await settings.click();
-  await expect(toggle).toBeChecked();
+  await expect(gpu).toBeChecked();
+  await expect(hold).toBeChecked();
+  await expect(scrub).toBeChecked();
 });

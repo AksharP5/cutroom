@@ -2,7 +2,12 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
-  padding: var(--space-4);
+  padding: 16px 20px 0;
+}
+.export-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
 }
 .export-title {
   font-weight: var(--weight-semibold);
@@ -11,70 +16,196 @@
   display: block;
   margin-top: var(--space-1);
   color: var(--text-secondary);
-  font-weight: var(--weight-regular);
-}
-.export-range {
-  display: flex;
-  gap: var(--space-5);
-  padding: 0;
-  margin: 0;
-  border: 0;
-}
-.export-range legend {
-  margin-bottom: var(--space-2);
-  color: var(--text-secondary);
-}
-.export-range label {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-.export-range input {
-  margin: 0;
-  accent-color: var(--human);
-}
-.export-summary {
-  display: grid;
-  grid-template-columns: var(--size-inspector-label) 1fr;
-  gap: var(--space-2) var(--space-3);
-  margin: 0;
-}
-.export-summary dt {
-  color: var(--text-secondary);
-}
-.export-summary dd {
-  margin: 0;
-}
-.export-summary .mono,
-.export-clock .mono {
   font-size: var(--type-xs);
+  font-weight: var(--weight-regular);
 }
 .export-field {
   display: grid;
-  grid-template-columns: var(--size-inspector-label) minmax(0, 1fr);
+  grid-template-columns: 96px minmax(0, 1fr);
   align-items: center;
   gap: var(--space-3);
+  min-height: 36px;
 }
-.export-field input,
+.export-label {
+  color: var(--text-secondary);
+  font-size: var(--type-xs);
+}
+.export-segmented {
+  display: inline-grid;
+  grid-auto-flow: column;
+  grid-auto-columns: max-content;
+  align-items: center;
+  width: fit-content;
+  height: 28px;
+  padding: 2px;
+  border-radius: var(--radius-control);
+  background: var(--surface-raised);
+  box-shadow: inset 0 0 0 var(--stroke-hair) var(--line-field);
+}
+.export-segment {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  padding: 0 10px;
+  border-radius: var(--radius-inner);
+  color: var(--text-secondary);
+  font-size: var(--type-xs);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.export-segment input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: inherit;
+}
+.export-segment:has(input:checked) {
+  background: var(--surface-active);
+  color: var(--text-primary);
+}
+.export-segment:has(input:focus-visible) {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+}
+.export-segment:has(input:disabled) {
+  color: var(--text-tertiary);
+  opacity: 0.5;
+  cursor: default;
+}
+.export-range-meta {
+  padding-left: calc(96px + var(--space-3));
+  margin-top: 2px;
+  color: var(--text-secondary);
+  font-size: var(--type-xs);
+}
+.export-field input:not([type="radio"]),
 .export-field .select-trigger {
   width: 100%;
   min-width: 0;
-  height: var(--size-row);
-  padding: var(--space-1) var(--space-2);
+  height: 28px;
+  padding: 0 10px;
   border: 0;
   border-radius: var(--radius-control);
-  background: var(--surface-panel);
+  background: var(--surface-raised);
+  box-shadow: inset 0 0 0 var(--stroke-hair) var(--line-field);
   color: var(--text-primary);
   font: inherit;
+}
+.export-field
+  input:not([type="radio"]):hover:not(:disabled, [aria-invalid="true"]),
+.export-field .select-trigger:hover:not(:disabled) {
+  box-shadow: inset 0 0 0 var(--stroke-hair) var(--line-strong);
+}
+.export-field input:not([type="radio"]):focus-visible,
+.export-field .select-trigger:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+}
+.export-field .select-trigger:disabled {
+  opacity: 0.72;
+}
+.export-filename-well,
+.export-folder-well {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: 28px;
+  min-width: 0;
+  padding: 0 4px 0 10px;
+  border-radius: var(--radius-control);
+  background: var(--surface-raised);
+  box-shadow: inset 0 0 0 var(--stroke-hair) var(--line-field);
+}
+.export-filename-well {
+  padding-right: 10px;
+}
+.export-filename-well:hover,
+.export-folder-well:hover {
+  box-shadow: inset 0 0 0 var(--stroke-hair) var(--line-strong);
+}
+.export-filename-well:has(input:focus-visible),
+.export-folder-well:has(input:focus-visible) {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+}
+.export-filename-well:has(input[aria-invalid="true"]),
+.export-folder-well:has(input[aria-invalid="true"]),
+.export-filename-well:has(input[aria-invalid="true"]):hover,
+.export-folder-well:has(input[aria-invalid="true"]):hover {
+  box-shadow: inset 0 0 0 var(--stroke-hair) var(--danger);
+}
+.export-field
+  :is(.export-filename-well, .export-folder-well)
+  input:not([type="radio"]) {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.export-field
+  :is(.export-filename-well, .export-folder-well)
+  input:not([type="radio"]):hover:not(:disabled, [aria-invalid="true"]),
+.export-field
+  :is(.export-filename-well, .export-folder-well)
+  input:not([type="radio"]):focus-visible {
+  box-shadow: none;
+  outline: none;
+}
+.export-filename-ext {
+  flex: none;
+  color: var(--text-tertiary);
+  font-size: var(--type-xs);
 }
 .export-field .export-location {
   font-family: var(--font-code);
   font-size: var(--type-2xs);
   font-stretch: var(--stretch-code);
 }
-.export-field .export-location[aria-invalid="true"],
-.export-field .export-location[aria-invalid="true"]:hover {
-  box-shadow: inset 0 0 0 var(--stroke-hair) var(--danger);
+.export-folder-change {
+  flex: none;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: var(--radius-inner);
+  color: var(--text-secondary);
+  font-size: var(--type-xs);
+  font-weight: var(--weight-medium);
+}
+.export-folder-change:hover:not(:disabled) {
+  color: var(--text-primary);
+}
+.export-check {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 36px;
+  padding-left: calc(96px + var(--space-3));
+  color: var(--text-primary);
+  font-size: var(--type-sm);
+  cursor: pointer;
+}
+.export-summary {
+  display: grid;
+  grid-template-columns: 96px 1fr;
+  gap: var(--space-2) var(--space-3);
+  margin: 0 0 var(--space-3);
+}
+.export-summary dt {
+  color: var(--text-secondary);
+  font-size: var(--type-xs);
+}
+.export-summary dd {
+  margin: 0;
+}
+.export-summary .mono {
+  font-size: var(--type-xs);
 }
 .export-error-details {
   margin-top: var(--space-2);
@@ -109,10 +240,16 @@
   color: var(--text-secondary);
   font-size: var(--type-xs);
 }
+.export-hint-indent {
+  padding-left: calc(96px + var(--space-3));
+}
 .export-path {
+  margin-bottom: var(--space-3);
   overflow-wrap: anywhere;
   font-family: var(--font-code);
+  font-size: var(--type-2xs);
   font-stretch: var(--stretch-code);
+  color: var(--text-tertiary);
 }
 .export-quality {
   text-transform: capitalize;
@@ -122,25 +259,45 @@
   flex-direction: column;
   gap: var(--space-2);
 }
-.export-progress-label,
-.export-clock {
+.export-progress-label {
   display: flex;
+  align-items: baseline;
   justify-content: space-between;
   gap: var(--space-3);
 }
-.export-clock {
+.export-progress-stage {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.export-progress-frames {
+  color: var(--text-tertiary);
+  font-size: var(--type-xs);
+}
+.export-progress-percent {
+  flex: none;
   color: var(--text-secondary);
   font-size: var(--type-xs);
 }
+.export-clock {
+  display: flex;
+  color: var(--text-tertiary);
+  font-size: var(--type-2xs);
+}
+.export-clock span + span::before {
+  content: ",\00a0";
+}
 .export-bar {
-  height: var(--space-1);
+  height: 3px;
   overflow: hidden;
+  border-radius: 2px;
   background: var(--line);
 }
 .export-bar span {
   display: block;
   height: 100%;
-  background: var(--human);
+  background: var(--text-primary);
   transform-origin: left;
 }
 .export-error {
@@ -152,6 +309,7 @@
   margin: var(--space-2) 0 0;
 }
 .export-result {
+  margin-top: var(--space-2);
   color: var(--text-primary);
 }
 .export-indicator {
@@ -159,7 +317,16 @@
   overflow: hidden;
   flex: none;
 }
-/* The percent shares a cell with a hidden "Export", so an export never changes the button's width. */
+.export-indicator-active {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+}
+.export-indicator-percent {
+  color: var(--on-selection-meta);
+  font-size: var(--type-xs);
+}
+/* The percent shares a cell with a hidden "Export", so a completed export never changes the button's width. */
 .export-indicator-label {
   display: inline-grid;
   justify-items: center;
@@ -181,7 +348,7 @@
   left: 0;
   right: 0;
   height: var(--stroke-bracket);
-  background: var(--human);
+  background: var(--selection);
   transform-origin: left;
 }
 
@@ -192,22 +359,19 @@
 }
 .modal-actions .export-still {
   margin-right: auto;
+  height: 28px;
+  padding: 0 8px;
+  color: var(--text-secondary);
+  font-size: var(--type-xs);
 }
-.export-check {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  padding-left: calc(var(--size-inspector-label) + var(--space-3));
-}
-.export-check input {
-  margin: 0;
-  accent-color: var(--human);
+.modal-actions .export-still:hover:not(:disabled) {
+  color: var(--text-primary);
 }
 .export-renders h3 {
   margin: 0 0 var(--space-2);
   color: var(--text-secondary);
-  font-size: inherit;
-  font-weight: var(--weight-regular);
+  font-size: var(--type-xs);
+  font-weight: var(--weight-medium);
 }
 .export-renders ul {
   display: flex;
@@ -224,7 +388,6 @@
   justify-content: space-between;
   gap: var(--space-3);
   padding: var(--space-2) 0;
-  border-top: var(--stroke-hair) solid var(--line);
 }
 .export-render-file {
   display: flex;
@@ -251,16 +414,17 @@
 .export-variables {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
+  gap: 0;
   padding: 0;
   margin: 0;
   border: 0;
 }
 .export-variables legend {
-  margin-bottom: var(--space-2);
+  margin-bottom: var(--space-1);
   color: var(--text-secondary);
+  font-size: var(--type-xs);
 }
 .export-field input.export-swatch {
-  width: var(--size-row);
+  width: 28px;
   padding: var(--space-1);
 }
