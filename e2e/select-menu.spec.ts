@@ -211,3 +211,57 @@ test("chat history, footage and viewer pickers support mouse and keyboard select
   await expect(zoom).toHaveText("Fit");
   await expect(zoom).toBeFocused();
 });
+
+test("wells and secondary buttons sit borderless at rest, show edges under high contrast, and ring on Tab", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Control wells", duration: 1 },
+      })
+    ).json(),
+  );
+  await page.goto("/");
+  const openFolder = page.getByRole("button", {
+    name: "Open folder",
+    exact: true,
+  });
+  await expect(openFolder).toHaveCSS(
+    "box-shadow",
+    "rgba(255, 255, 255, 0) 0px 0px 0px 1px inset",
+  );
+  await openFolder.focus();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Shift+Tab");
+  await expect(openFolder).toBeFocused();
+  await expect(openFolder).toHaveCSS("outline-width", "2px");
+  await expect(openFolder).toHaveCSS("outline-color", "rgb(237, 237, 237)");
+
+  await page.goto(`/#project/${project.id}`);
+  await page.getByRole("button", { name: "Export", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Export", exact: true });
+  const file = dialog.getByLabel("File name", { exact: true });
+  const quality = dialog.getByRole("combobox", {
+    name: "Quality",
+    exact: true,
+  });
+  await expect(file).toHaveCSS(
+    "box-shadow",
+    "rgba(255, 255, 255, 0) 0px 0px 0px 1px inset",
+  );
+  await expect(quality).toHaveCSS(
+    "box-shadow",
+    "rgba(255, 255, 255, 0) 0px 0px 0px 1px inset",
+  );
+  await page.emulateMedia({ contrast: "more" });
+  await expect(file).toHaveCSS(
+    "box-shadow",
+    "rgba(255, 255, 255, 0.2) 0px 0px 0px 1px inset",
+  );
+  await expect(quality).toHaveCSS(
+    "box-shadow",
+    "rgba(255, 255, 255, 0.2) 0px 0px 0px 1px inset",
+  );
+});

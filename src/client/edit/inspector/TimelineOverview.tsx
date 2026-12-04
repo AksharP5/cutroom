@@ -113,7 +113,9 @@ export function TimelineOverview({
       <ChangeList
         projectId={projectId}
         timeline={timeline}
-        edits={edits}
+        edits={edits.filter((edit) => edit.by === "human")}
+        heading="Yours"
+        shortTime
         limit={8}
         hold={hold}
       />

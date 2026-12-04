@@ -1,16 +1,14 @@
-/* Home: one column of projects on the well, a row each. No cards. */
+/* Home: one column of projects on the ground, a row each. No cards, no column heads, no dividers. */
 .home {
-  --home-column: min(920px, 100vw - 96px);
-  --home-inset: var(--space-3);
-  --home-poster-width: 128px;
-  --home-row-columns: var(--home-poster-width) minmax(0, 1fr) 80px 116px 152px;
-  --home-head-height: 44px;
+  --home-column: min(760px, 100vw - 96px);
+  --home-poster-width: 112px;
+  --home-row-columns: var(--home-poster-width) minmax(0, 1fr) auto 112px;
   flex: 1;
   min-height: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding-top: 56px;
+  padding-top: 64px;
   overflow-y: auto;
   background: var(--surface-ground);
 }
@@ -18,27 +16,24 @@
   flex: none;
   width: var(--home-column);
 }
-/* The title row and the column heads stay while the list scrolls under them. */
-.home-head,
-.home-columns {
-  position: sticky;
-  z-index: 1;
-  background: var(--surface-ground);
-}
 .home-head {
+  position: sticky;
   top: 0;
+  z-index: 1;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-4);
-  height: var(--home-head-height);
-  padding: 0 var(--home-inset) var(--space-3);
+  margin-bottom: var(--space-4);
+  padding: 0 var(--space-3);
+  background: var(--surface-ground);
 }
 .home-head h1 {
   margin: 0;
-  font-size: 15px;
+  font-size: var(--type-display);
   font-weight: var(--weight-semibold);
-  line-height: 20px;
+  line-height: 26px;
+  letter-spacing: var(--tracking-display);
 }
 .home-actions {
   display: flex;
@@ -47,64 +42,33 @@
 .home-actions button {
   height: 32px;
 }
-:is(.home-columns, .home-project, .home-duplicate) {
-  display: grid;
-  grid-template-columns: var(--home-row-columns);
-  align-items: center;
-  padding: 0 var(--home-inset);
-}
-.home-columns {
-  top: var(--home-head-height);
-  padding-block: var(--space-2);
-  color: var(--text-tertiary);
-  font-size: var(--type-xs);
-  line-height: 16px;
-}
-.home-columns > :first-child {
-  grid-column: 2;
-}
-/* The gap after the poster. */
-.home-columns > :first-child,
-.home-title {
-  padding-left: 20px;
-}
-.home-columns > :not(:first-child),
-.home-meta > * {
-  text-align: right;
-}
 .home-list {
   margin: 0;
   padding: 0 0 48px;
   list-style: none;
 }
-.home-list > li + li {
-  border-top: var(--stroke-hair) solid var(--line-subtle);
-}
-/* The selected row's own tone is its edge: no hairline above or below it. */
-.home-list > li:has(> [data-selected]),
-.home-list > li:has(> [data-selected]) + li {
-  border-top-color: transparent;
-}
 .home-project,
 .home-duplicate {
   position: relative;
+  display: grid;
+  grid-template-columns: var(--home-row-columns);
+  align-items: center;
+  column-gap: var(--space-4);
   width: 100%;
-  height: 88px;
+  height: 80px;
+  padding: 0 var(--space-4) 0 var(--space-2);
+  border-radius: var(--radius-panel);
   text-align: left;
 }
-/* Hover is a step toward the selection's tone, never brighter than it. */
 .home-project {
   transition: background-color var(--duration-hover) var(--ease-fade);
 }
 @media (hover: hover) and (pointer: fine) {
   .home-project:hover {
-    background: color-mix(in srgb, var(--surface-panel) 60%, transparent);
+    background: var(--surface-panel);
   }
 }
-/*
-  The row in hand: the panel tone behind it and paper brackets at its ends, as a selected clip.
-  It stays while the name is typed, while its menu is open, and while focus is elsewhere.
-*/
+/* The row the keys are on: the same panel fill as hover. */
 .home-project:focus {
   outline: none;
 }
@@ -119,12 +83,16 @@
   place-items: center;
   width: var(--home-poster-width);
   aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border-radius: var(--radius-clip);
   background: #000;
 }
 .home-frame {
   position: relative;
   width: 100%;
   aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border-radius: var(--radius-clip);
   background: #000;
 }
 .home-frame img {
@@ -141,6 +109,7 @@
   content: "";
   position: absolute;
   inset: 0;
+  border-radius: inherit;
   box-shadow: var(--picture-ring);
 }
 
@@ -148,36 +117,37 @@
   display: grid;
   gap: 2px;
   min-width: 0;
-  padding-right: var(--space-4);
-}
-.home-name-line {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
 }
 .home-name {
   overflow: hidden;
   font-size: var(--type-md);
-  font-weight: var(--weight-semibold);
+  font-weight: var(--weight-medium);
+  letter-spacing: var(--tracking-md);
   line-height: 18px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 /* Typed over the name, with the name's text where it was, so nothing moves. */
 .home-rename {
-  flex: 1;
   min-width: 0;
   margin: -3px -7px;
   padding: 2px 6px;
   text-overflow: clip;
+}
+.home-length {
+  color: var(--text-tertiary);
+  font-size: var(--type-xs);
+  line-height: 16px;
+}
+.home-length:empty {
+  display: none;
 }
 /* Agent work waiting: the agent's square and its count, in its blue. */
 .home-review {
   flex: none;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   color: var(--agent);
   font-size: var(--type-xs);
   font-weight: var(--weight-medium);
@@ -213,51 +183,20 @@
 .home-unreadable {
   color: var(--danger);
 }
-/* Length, clips and the last edit are columns of the row. */
-.home-meta {
-  display: contents;
-  color: var(--text-secondary);
+.home-edited {
+  color: var(--text-tertiary);
   font-size: var(--type-sm);
+  text-align: right;
   white-space: nowrap;
 }
 
-/* The timeline's selection: brackets at both ends of the row. */
-.home-selection {
-  position: absolute;
-  inset: 0;
-  z-index: var(--z-clip-selected);
-  color: var(--selection);
-  opacity: 0;
-  pointer-events: none;
-}
-.home-selection::before,
-.home-selection::after {
-  content: "";
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  width: 6px;
-  border: var(--stroke-bracket) solid currentColor;
-}
-.home-selection::before {
-  left: 0;
-  border-right: 0;
-}
-.home-selection::after {
-  right: 0;
-  border-left: 0;
-}
-.home-project[data-selected] .home-selection {
-  opacity: 1;
-}
-
-/* Narrow windows keep the name and the length. */
+/* Narrow windows drop the secondary columns and keep the poster, name and length. */
 @media (max-width: 720px) {
   .home {
-    --home-row-columns: var(--home-poster-width) minmax(0, 1fr) 64px;
+    --home-row-columns: var(--home-poster-width) minmax(0, 1fr);
   }
-  .home-columns > :nth-child(n + 3),
-  .home-meta > :not(.home-length) {
+  .home-review,
+  .home-edited {
     display: none;
   }
 }

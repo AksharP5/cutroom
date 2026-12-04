@@ -744,7 +744,7 @@ test("a double-click on a text clip puts its words in the Text field", async ({
   await expect(selected).toHaveText("Words");
   await inspector.locator("summary").filter({ hasText: "Text" }).click();
   await expect(text).toBeHidden();
-  await inspector.getByRole("button", { name: "Close inspector" }).click();
+  await page.getByRole("button", { name: "Inspector", exact: true }).click();
   await expect(inspector).toBeHidden();
   await page.locator('[data-clip="shot"]').click();
 

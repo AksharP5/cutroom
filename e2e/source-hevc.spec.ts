@@ -221,7 +221,7 @@ test("Source and Media place the video span when it starts late and the audio ru
   await page.goto(`/#project/${project.id}`);
   const row = page.getByRole("listitem", { name: "late.mp4" });
   await expect(row).toHaveAttribute("draggable", "true");
-  await expect(row.locator(".media-duration")).toHaveText("00:00:10:00");
+  await expect(row.locator(".media-duration")).toHaveText("0:10");
   await expect.poll(() => colour(row.locator(".media-thumb"))).toBe("red");
   await row.dblclick();
 

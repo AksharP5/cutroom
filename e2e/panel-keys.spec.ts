@@ -173,7 +173,7 @@ test("the viewer and inspector keys show their panel and take the keyboard there
 
   // A closed inspector opens for its key.
   const inspectorAtRest = await ring(inspector, "boxShadow");
-  await page.getByRole("button", { name: "Close inspector" }).click();
+  await page.getByRole("button", { name: "Inspector", exact: true }).click();
   await expect(inspector).toBeHidden();
   await page.keyboard.press("Control+9");
   await expect(inspector).toBeVisible();

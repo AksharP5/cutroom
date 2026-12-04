@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { CaretRight } from "@phosphor-icons/react";
 import type { Clip, Fps, Timeline } from "../../../shared/timeline/schema";
 import { formatTimecode } from "../../../shared/timeline/timecode";
+import { durationLabel } from "../../home";
 import { TimecodeText } from "../../components/TimecodeText";
 import { clickSelection } from "../../timeline/selection";
 import { showToast } from "../../workspace";
@@ -24,6 +25,8 @@ export function ChangeList({
   timeline,
   edits,
   clipIds,
+  heading,
+  shortTime = false,
   limit,
   times = true,
   hold,
@@ -32,6 +35,10 @@ export function ChangeList({
   timeline: Timeline;
   edits: InspectorChange[];
   clipIds?: readonly string[];
+  /** Overrides the section title (for example, "Yours" in the project overview). */
+  heading?: string;
+  /** Formats row positions as short m:ss instead of full timecode. */
+  shortTime?: boolean;
   /** Rows shown before "Show all"; pending agent work is always shown. */
   limit: number;
   /** Each row's clip start, or the frame its change is at. Left out where every row is the same clip. */
@@ -113,6 +120,7 @@ export function ChangeList({
       // A removed clip keeps its history, but there is nothing left to show.
       clip={clips.get(edit.revealClipId)}
       fps={times ? timeline.fps : undefined}
+      shortTime={shortTime}
       accepting={accepting !== null}
       onAccept={() => void accept(edit)}
       onReveal={reveal}
@@ -128,7 +136,7 @@ export function ChangeList({
         <CaretRight size={10} aria-hidden />
         {/* Still a heading inside the disclosure, so the section stays one step away by heading. */}
         <h3 className="inspector-history-heading">
-          {waiting ? "To review" : "Changes"}{" "}
+          {heading ?? (waiting ? "To review" : "Changes")}{" "}
           <span className="inspector-count">{waiting || rows.length}</span>
         </h3>
       </summary>
@@ -163,6 +171,7 @@ export function ChangeRow({
   edit,
   clip,
   fps,
+  shortTime = false,
   accepting,
   onAccept,
   onReveal,
@@ -173,6 +182,8 @@ export function ChangeRow({
   clip?: Clip;
   /** Shows a human edit's time at this rate; left out where every row is the same clip. */
   fps?: Fps;
+  /** Formats row positions as short m:ss instead of full timecode. */
+  shortTime?: boolean;
   accepting: boolean;
   onAccept(): void;
   onReveal?(clipId: string, frame: number): void;
@@ -219,9 +230,13 @@ export function ChangeRow({
       )}
       {edit.by === "human" && clip && fps && (
         <time>
-          <TimecodeText
-            timecode={formatTimecode(edit.frame ?? clip.start, fps)}
-          />
+          {shortTime ? (
+            durationLabel(((edit.frame ?? clip.start) * fps.den) / fps.num)
+          ) : (
+            <TimecodeText
+              timecode={formatTimecode(edit.frame ?? clip.start, fps)}
+            />
+          )}
         </time>
       )}
       {edit.by === "agent" && (

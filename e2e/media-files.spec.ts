@@ -117,6 +117,12 @@ test("Media marks exactly the sources used in the open timeline and updates thro
 
   await expect(talk).toHaveAttribute("data-used", "2");
   await expect(talk).toHaveAttribute("title", /Used by 2 clips/);
+  await expect(talk.locator(".media-duration")).toHaveText("0:06");
+  await expect(
+    page
+      .getByRole("region", { name: "Media", exact: true })
+      .locator(".panel-count"),
+  ).toHaveCount(0);
   await expect(still).not.toHaveAttribute("data-used", /.+/);
   await expect(still.locator("img")).toHaveCSS("object-fit", "contain");
 
@@ -153,7 +159,11 @@ test("Media search finds an unused file and MCP places that same file", async ({
   await expect(source.locator(".edit-source-name")).toHaveText("still.png");
   await page.screenshot({ path: info.outputPath("media-unfiltered.png") });
 
+  const searchButton = media.getByRole("button", { name: "Search media" });
   const search = media.getByRole("searchbox", { name: "Search media" });
+  await expect(search).toHaveCount(0);
+  await searchButton.click();
+  await expect(search).toBeFocused();
   let listings = 0;
   page.on("request", (entry) => {
     if (new URL(entry.url()).pathname === `/api/projects/${project.id}`)
@@ -173,6 +183,9 @@ test("Media search finds an unused file and MCP places that same file", async ({
   await expect(search).toBeFocused();
   await expect(search).toHaveValue("");
   await expect(rows).toHaveCount(6);
+  await search.press("Escape");
+  await expect(search).toHaveCount(0);
+  await expect(searchButton).toBeFocused();
   expect(listings).toBe(0);
 
   const client = new Client({ name: "Media search test", version: "1" });
@@ -246,6 +259,7 @@ test("Media search finds an unused file and MCP places that same file", async ({
     await client.close();
   }
   await expect(timeline.locator('[data-clip="found-slate"]')).toBeVisible();
+  await timeline.locator('[data-clip="found-slate"]').click();
   const inspector = page.getByRole("complementary", { name: "Inspector" });
   await expect(
     inspector.getByText(/^Added Day 2 # slate; cut\.svg/),
@@ -281,6 +295,7 @@ test("Down Arrow brings the first search result into view in a scrolled Media li
   );
   await page.goto(`/#project/${project.id}`);
   const media = page.getByRole("region", { name: "Media", exact: true });
+  await media.getByRole("button", { name: "Search media" }).click();
   const search = media.getByRole("searchbox", { name: "Search media" });
   await search.fill("slate");
   await expect(media.getByRole("listitem")).toHaveCount(30);
@@ -542,11 +557,11 @@ test("the delete keys remove the file reached by keyboard, and stay the timeline
   expect(await present("assets/music.wav")).toBe(true);
   await expect(media.getByRole("listitem")).toHaveCount(4);
 
-  // Tab reaches Search and then the current Media row.
-  await media.getByRole("button", { name: "Import media" }).focus();
+  // Tab reaches Search toggle, Import, and then the current Media row.
+  await media.getByRole("button", { name: "Search media" }).focus();
   await page.keyboard.press("Tab");
   await expect(
-    media.getByRole("searchbox", { name: "Search media" }),
+    media.getByRole("button", { name: "Import media" }),
   ).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(row("music.wav")).toBeFocused();
