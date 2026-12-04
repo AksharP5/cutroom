@@ -3937,6 +3937,7 @@ export function initSandboxRuntimeModular(): void {
           webAudio.setElementVolume(el, authorVolume, clipGain, unfadedVolume),
         isWebAudioOwned: (el) => webAudio.ownsElement(el),
         isWebAudioRouted: (el) => webAudio.routesElement(el),
+        isWebAudioMediaElement: (el) => webAudio.routesMediaElement(el),
         seekUnderDip: (el, target) => webAudio.seekUnderDip(el, target),
         onAutoplayBlocked: () => {
           if (state.mediaAutoplayBlockedPosted) return;
@@ -6651,9 +6652,9 @@ export function initSandboxRuntimeModular(): void {
       const mediaEls = document.querySelectorAll("video, audio");
       for (const el of mediaEls) {
         if (!isMediaElement(el)) continue;
-        // Web-Audio-routed elements receive monitor gain once on the master bus;
-        // scaling el.volume too would compound monitor attenuation before the graph.
-        if (webAudio.routesElement(el)) continue;
+        // Elements feeding a MediaElementAudioSourceNode receive monitor gain once on
+        // the master bus; scaling el.volume too would compound monitor attenuation.
+        if (webAudio.routesMediaElement(el)) continue;
         applyRuntimeUserVolume(el, volume);
       }
     },

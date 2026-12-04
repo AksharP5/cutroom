@@ -1314,9 +1314,20 @@ export class WebAudioTransport {
     return !this._paused && this._activeSources.some((s) => s.el === el && isBufferSource(s));
   }
 
-  /** Whether this element's native signal currently flows through the WebAudio graph. */
+  /** Whether this element's signal currently flows through the WebAudio graph. */
   routesElement(el: HTMLMediaElement): boolean {
     return !this._paused && this._activeSources.some((source) => source.el === el);
+  }
+
+  /** Whether this element's native audio output feeds a MediaElementAudioSourceNode
+   *  (where scaling el.volume would compound monitor gain upstream of the graph). */
+  routesMediaElement(el: HTMLMediaElement): boolean {
+    return (
+      !this._paused &&
+      this._activeSources.some(
+        (source) => source.el === el && source.sourceKind === "media-element",
+      )
+    );
   }
 
   destroy(): void {
