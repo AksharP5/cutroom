@@ -890,9 +890,6 @@ export function rewriteIsolatedPreviewUrls(
             }
           }
         }
-        if (isMount && el.selfClosing) {
-          mountStack.pop();
-        }
       },
     })
     .on("style", {
