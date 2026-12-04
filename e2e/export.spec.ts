@@ -1105,6 +1105,32 @@ test("Export submits the exact normalized basename and format suffix shown in th
     format: "webm",
     filename: "From another cut.webm",
   });
+
+  // Pasting a double-suffixed filename normalizes once and never strips the remaining stem on blur/submit.
+  await dialog.getByRole("button", { name: "New export", exact: true }).click();
+  await dialog.getByLabel("Format", { exact: true }).click();
+  await dialog.getByRole("option", { name: /^MP4,/ }).click();
+  await filename.fill("");
+  await filename.evaluate((el: HTMLInputElement) => {
+    const dt = new DataTransfer();
+    dt.setData("text/plain", "Final.mov.mp4");
+    el.dispatchEvent(
+      new ClipboardEvent("paste", {
+        clipboardData: dt,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  });
+  await expect(filename).toHaveValue("Final.mov");
+  await filename.blur();
+  await expect(filename).toHaveValue("Final.mov");
+  await dialog.getByRole("button", { name: "Export MP4", exact: true }).click();
+  await expect(dialog).toContainText("Export cancelled.");
+  expect(submitted[3]).toEqual({
+    format: "mp4",
+    filename: "Final.mov.mp4",
+  });
 });
 
 test("Export suggested filename for a project named Final.mov matches what is displayed and submitted", async ({
@@ -1117,6 +1143,18 @@ test("Export suggested filename for a project named Final.mov matches what is di
   });
   await page.goto(`/#project/${project.id}`);
   await expect(page.locator('[data-clip="picture"]')).toBeVisible();
+
+  const { promise: movDefaultsGate, resolve: releaseMovDefaults } =
+    Promise.withResolvers<void>();
+  await page.route(
+    `**/api/cutroom/projects/${project.id}/export*`,
+    async (route) => {
+      if (route.request().url().includes("format=mov")) {
+        await movDefaultsGate;
+      }
+      await route.continue();
+    },
+  );
 
   const submitted: string[] = [];
   await page.route(`**/api/projects/${project.id}/render`, async (route) => {
@@ -1170,6 +1208,18 @@ test("Export suggested filename for a project named Final.mov matches what is di
   const filename = dialog.getByLabel("File name", { exact: true });
   await expect(filename).toHaveValue("Final.mov");
   await expect(dialog.locator(".export-filename-ext")).toHaveText(".mp4");
+
+  // Switching to MOV while destination defaults are still in flight must keep "Final.mov" without flashing ".mp4".
+  await dialog.getByLabel("Format", { exact: true }).click();
+  await dialog.getByRole("option", { name: /^MOV,/ }).click();
+  await expect(dialog.locator(".export-filename-ext")).toHaveText(".mov");
+  await expect(filename).toHaveValue("Final.mov");
+  releaseMovDefaults();
+  await dialog.getByLabel("Format", { exact: true }).click();
+  await dialog.getByRole("option", { name: /^MP4,/ }).click();
+  await expect(filename).toHaveValue("Final.mov");
+  await expect(dialog.locator(".export-filename-ext")).toHaveText(".mp4");
+
   await dialog.getByRole("button", { name: "Export MP4", exact: true }).click();
   await expect(dialog).toContainText("Export cancelled.");
   expect(submitted).toEqual(["Final.mov.mp4"]);

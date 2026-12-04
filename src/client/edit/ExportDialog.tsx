@@ -67,9 +67,6 @@ type RateChoice = "project" | `${(typeof exportRates)[number]}`;
 const rateLabel = (fps: { num: number; den: number }) =>
   `${Number((fps.num / fps.den).toFixed(3))} fps`;
 
-const stripCurrentFormatExt = (name: string, format: ExportFormat) =>
-  name.replace(new RegExp(`\\.${format}\\s*$`, "i"), "");
-
 const stripExportExtOnce = (name: string) =>
   name.replace(/\.(mp4|mov|webm|gif)\s*$/i, "");
 
@@ -318,7 +315,10 @@ function ExportDialog({
     };
   }, []);
   const baseFilename = exportFilename(name, format);
-  const [filename, setFilename] = useState<string | null>(null);
+  const [filename, setFilename] = useState<{
+    value: string;
+    raw: boolean;
+  } | null>(null);
   const [renamed, setRenamed] = useState<{ from: string; to: string } | null>(
     null,
   );
@@ -450,8 +450,8 @@ function ExportDialog({
   const marksDisabled =
     timeline?.range.in === null || timeline?.range.out === null;
   const displayedFilename =
-    filename ??
-    stripCurrentFormatExt(destination?.filename ?? baseFilename, format);
+    filename?.value ??
+    stripExportExtOnce(destination?.filename ?? baseFilename);
   const submit = () => {
     if (cannotExport) return;
     if (forResolve) {
@@ -477,9 +477,13 @@ function ExportDialog({
       return;
     }
     const submittedStem =
-      filename !== null ? stripExportExtOnce(filename) : displayedFilename;
-    if (filename !== null && submittedStem !== filename)
-      setFilename(submittedStem);
+      filename !== null
+        ? filename.raw
+          ? stripExportExtOnce(filename.value)
+          : filename.value
+        : displayedFilename;
+    if (filename !== null && (filename.raw || submittedStem !== filename.value))
+      setFilename({ value: submittedStem, raw: false });
     const candidateFilename = withFormatExt(submittedStem, format);
     const parsed = ExportOptionsSchema.safeParse({
       filename: candidateFilename,
@@ -677,7 +681,14 @@ function ExportDialog({
                         setTarget(value);
                         if (value !== "resolve")
                           setFilename((typed) =>
-                            typed === null ? null : stripExportExtOnce(typed),
+                            typed === null
+                              ? null
+                              : {
+                                  value: typed.raw
+                                    ? stripExportExtOnce(typed.value)
+                                    : typed.value,
+                                  raw: false,
+                                },
                           );
                       }}
                       options={[
@@ -797,10 +808,18 @@ function ExportDialog({
                           id="export-filename"
                           ref={filenameInput}
                           value={displayedFilename}
-                          onChange={(event) => setFilename(event.target.value)}
+                          onChange={(event) =>
+                            setFilename({
+                              value: event.target.value,
+                              raw: true,
+                            })
+                          }
                           onBlur={() => {
-                            if (filename !== null)
-                              setFilename(stripExportExtOnce(filename));
+                            if (filename?.raw)
+                              setFilename({
+                                value: stripExportExtOnce(filename.value),
+                                raw: false,
+                              });
                           }}
                           onPaste={(event) => {
                             const pasted = event.clipboardData?.getData("text");
@@ -817,7 +836,7 @@ function ExportDialog({
                             const normalized = stripExportExtOnce(next);
                             if (normalized !== next) {
                               event.preventDefault();
-                              setFilename(normalized);
+                              setFilename({ value: normalized, raw: false });
                             }
                           }}
                           required
