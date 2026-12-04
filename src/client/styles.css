@@ -2927,7 +2927,7 @@ button.chat-steps[data-finished]:hover {
   overflow: auto;
   border: 0;
   border-radius: var(--radius-modal);
-  background: var(--surface-float);
+  background: var(--surface-panel);
   box-shadow: var(--shadow-modal);
   color: var(--text-primary);
   transition:
@@ -2952,30 +2952,83 @@ button.chat-steps[data-finished]:hover {
 .modal-wide {
   width: 720px;
 }
+.modal-export {
+  width: var(--width-dialog);
+}
+.modal-settings {
+  width: 520px;
+}
 .modal-heading {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  height: 40px;
-  padding: 0 8px 0 16px;
-  border-bottom: var(--stroke-hair) solid var(--line-subtle);
+  padding: 18px 18px 0 20px;
 }
 .modal-heading h2 {
   margin: 0;
-  font-size: var(--type-md);
+  font-size: var(--type-lg);
   font-weight: var(--weight-semibold);
+  letter-spacing: var(--tracking-lg);
+  line-height: 22px;
 }
 /* Mono runs wide; at 87.5% it reads level with the sans text beside it. */
 .modal-heading h2 .mono {
   font-size: 0.875em;
 }
+.modal-close {
+  width: var(--size-icon-button-sm);
+  height: var(--size-icon-button-sm);
+}
+.modal-close svg {
+  width: var(--icon-md);
+  height: var(--icon-md);
+}
 .modal-actions {
   display: flex;
+  align-items: center;
   justify-content: flex-end;
   gap: 8px;
-  margin-top: 16px;
-  padding: 12px 16px;
-  border-top: var(--stroke-hair) solid var(--line-subtle);
+  padding: 16px 20px 20px;
+}
+.modal .secondary-button {
+  background: var(--surface-raised);
+  box-shadow: inset 0 0 0 var(--stroke-hair) var(--line-field);
+  color: var(--text-primary);
+}
+.modal .primary-button {
+  background: var(--selection);
+  color: var(--on-selection);
+  font-weight: var(--weight-semibold);
+}
+.modal input[type="checkbox"] {
+  appearance: none;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  padding: 0;
+  border: 1.5px solid var(--glyph);
+  border-radius: var(--radius-inner);
+  background: transparent;
+  cursor: pointer;
+}
+.modal input[type="checkbox"]:checked {
+  border-color: var(--selection);
+  background: var(--selection);
+}
+.modal input[type="checkbox"]:checked::after {
+  content: "";
+  width: 4px;
+  height: 7px;
+  border-right: 1.75px solid var(--on-selection);
+  border-bottom: 1.75px solid var(--on-selection);
+  transform: translateY(-0.5px) rotate(45deg);
+}
+.modal input[type="checkbox"]:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
 }
 .project-actions {
   display: flex;
@@ -3050,84 +3103,119 @@ button.chat-steps[data-finished]:hover {
   overflow-wrap: anywhere;
 }
 .settings-content {
-  padding: 0 16px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding: 16px 20px 20px;
 }
-.settings-content section {
-  padding: 16px 0;
-  border-bottom: var(--stroke-hair) solid var(--line-subtle);
+.settings-group {
+  display: flex;
+  flex-direction: column;
 }
-.settings-content h3 {
-  margin: 0 0 8px;
-  font-size: var(--type-sm);
-  font-weight: var(--weight-semibold);
-}
-.settings-content p {
-  margin: 0 0 8px;
-  color: var(--text-secondary);
-  line-height: 18px;
-}
-.settings-path-label {
-  display: block;
-  margin: var(--space-2) 0 2px;
-  padding-inline: var(--space-1);
-  color: var(--text-tertiary);
+.settings-group h3 {
+  margin: 0 0 4px;
+  color: var(--text-primary);
   font-size: var(--type-xs);
+  font-weight: var(--weight-semibold);
+  line-height: 20px;
 }
-.settings-path {
-  justify-content: space-between;
-  gap: var(--space-2);
-  width: 100%;
-  height: auto;
-  min-height: var(--size-field);
-  padding-inline: var(--space-1);
-  font-weight: var(--weight-regular);
-  text-align: left;
-}
-.settings-path code {
-  min-width: 0;
-}
-.settings-path svg {
-  flex: none;
-  width: var(--icon-md);
-  height: var(--icon-md);
-  color: var(--text-secondary);
-  opacity: 0;
-  transition: opacity var(--duration-hover) var(--ease-fade);
-}
-.settings-path:is(:hover, :focus-visible) svg {
-  opacity: 1;
-}
-.settings-content .settings-toggle {
+.settings-row {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
-  margin: 0 0 var(--space-1);
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-height: 36px;
+}
+.settings-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-height: 36px;
+  margin: 0;
   color: var(--text-primary);
   font-size: var(--type-sm);
+  cursor: pointer;
 }
-.settings-content .settings-toggle input {
-  margin: 0;
-  accent-color: var(--selection);
+.settings-field-row {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 36px;
 }
-.settings-content code,
-.settings-content pre {
+.settings-field-label {
+  color: var(--text-secondary);
+  font-size: var(--type-xs);
+}
+.settings-well {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  height: 28px;
+  min-width: 0;
+  padding: 0 4px 0 10px;
+  border-radius: var(--radius-control);
+  background: var(--surface-raised);
+  box-shadow: inset 0 0 0 var(--stroke-hair) var(--line-field);
+}
+.settings-well:hover {
+  box-shadow: inset 0 0 0 var(--stroke-hair) var(--line-strong);
+}
+.settings-well code {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-primary);
   font-family: var(--font-code);
   font-stretch: var(--stretch-code);
   font-size: var(--type-2xs);
-  line-height: var(--leading-body);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.settings-content pre {
-  margin: 8px 0;
-  padding: 8px;
-  border-radius: var(--radius-control);
-  background: var(--surface-lane);
+.settings-well-action {
+  flex: none;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: var(--radius-inner);
+  color: var(--text-secondary);
+  font-size: var(--type-xs);
+  font-weight: var(--weight-medium);
 }
-.settings-content footer {
-  padding-top: 16px;
+.settings-well-action:hover {
+  color: var(--text-primary);
+}
+.settings-agent-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: var(--type-sm);
+  color: var(--text-primary);
+}
+.settings-agent-mark {
+  flex: none;
+  width: var(--size-chat-mark);
+  height: var(--size-chat-mark);
+  background: var(--agent);
+}
+.settings-agent-mark[data-available="false"] {
+  background: var(--glyph);
+}
+.settings-agent-status {
   color: var(--text-tertiary);
   font-size: var(--type-xs);
+}
+.settings-shortcut-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.settings-content footer {
+  padding-top: 4px;
+  color: var(--text-tertiary);
+  font-size: var(--type-2xs);
 }
 .file-location {
   display: flex;
@@ -3197,18 +3285,14 @@ button.chat-steps[data-finished]:hover {
 :is(.project-form input, .file-location input, .shortcuts > input):hover {
   box-shadow: inset 0 0 0 var(--stroke-hair) var(--line-strong);
 }
-:is(.file-row, .project-row, .toast button, .settings-toggle) {
+:is(.file-row, .project-row, .toast button) {
   transition: transform var(--duration-press) var(--ease-out);
 
   &:active:not(:disabled) {
     transform: scale(var(--press-scale));
   }
 }
-:is(
-  .home-actions .primary-button,
-  .project-form .primary-button,
-  .settings-toggle
-) {
+:is(.home-actions .primary-button, .project-form .primary-button) {
   position: relative;
 
   &::before {

@@ -41,6 +41,7 @@ export interface ExportJob {
     | "cancelled";
   progress: number;
   stage: string;
+  stageProgress?: z.infer<typeof ExportJobSchema>["stageProgress"];
   estimate: z.infer<typeof ExportJobSchema>["estimate"];
   captureNotes?: z.infer<typeof ExportJobSchema>["captureNotes"];
   error: string;

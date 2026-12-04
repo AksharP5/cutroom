@@ -1,5 +1,21 @@
+import { create } from "zustand";
+
 /** The first press plays immediately; only its release depends on how long it was held. */
 export const MOMENTARY_SHUTTLE_MS = 400;
+
+const SETTING = "cutroom.holdShuttle";
+
+/** Whether holding L or J for MOMENTARY_SHUTTLE_MS returns to the previous speed on release. */
+export const useHoldShuttle = create(() => ({
+  enabled:
+    typeof localStorage === "undefined"
+      ? true
+      : localStorage.getItem(SETTING) !== "false",
+}));
+useHoldShuttle.subscribe(({ enabled }, previous) => {
+  if (enabled !== previous.enabled && typeof localStorage !== "undefined")
+    localStorage.setItem(SETTING, String(enabled));
+});
 
 type Hold<Key, State> = {
   key: Key;
@@ -8,7 +24,10 @@ type Hold<Key, State> = {
   applied: State;
 };
 
-export function createHoldKey<Key, State>(delay: number) {
+export function createHoldKey<Key, State>(
+  delay: number,
+  isEnabled: () => boolean = () => useHoldShuttle.getState().enabled,
+) {
   let active: Hold<Key, State> | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -19,6 +38,7 @@ export function createHoldKey<Key, State>(delay: number) {
   return {
     begin(hold: Hold<Key, State>, onHold: () => void) {
       cancel();
+      if (!isEnabled()) return;
       active = hold;
       timer = setTimeout(
         onHold,

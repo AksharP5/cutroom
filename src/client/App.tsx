@@ -13,7 +13,6 @@ import {
 import {
   CaretDown,
   Check,
-  CopySimple,
   FolderOpen,
   Folders,
   GearSix,
@@ -58,6 +57,7 @@ import { MenuButton } from "./components/MenuButton";
 import type { MenuItem } from "./components/menu";
 import { useProblems } from "./lint";
 import { useTimeline } from "./edit/timeline";
+import { useHoldShuttle } from "./edit/holdKey";
 import { usePipeline } from "./pipeline/setting";
 import "./edit/shell.css";
 
@@ -171,6 +171,9 @@ export function App() {
   const chatVisible = workPanel === "agent";
   const notebookVisible = workPanel === "notebook";
   const footagePipeline = usePipeline((state) => state.enabled);
+  const holdShuttle = useHoldShuttle((state) => state.enabled);
+  const audioScrubbing = useWorkspace((state) => state.audioScrubbing);
+  const agent = useWorkspace((state) => state.agent);
   const newNotes = projectDocument.items.filter(
     (item) => item.review.status === "open",
   );
@@ -953,10 +956,49 @@ export function App() {
         </Modal>
       )}
       {dialog === "settings" && (
-        <Modal title="Workspace settings" onClose={() => setDialog(null)}>
+        <Modal
+          title="Settings"
+          className="modal-settings"
+          onClose={() => setDialog(null)}
+        >
           <div className="settings-content">
-            <section>
-              <h3>Local folders</h3>
+            <section className="settings-group">
+              <h3>Playback</h3>
+              <label className="settings-toggle">
+                <span>Draw footage on the GPU</span>
+                <input
+                  type="checkbox"
+                  checked={footagePipeline}
+                  onChange={(event) =>
+                    usePipeline.setState({ enabled: event.target.checked })
+                  }
+                />
+              </label>
+              <label className="settings-toggle">
+                <span>Hold L or J for a momentary speed</span>
+                <input
+                  type="checkbox"
+                  checked={holdShuttle}
+                  onChange={(event) =>
+                    useHoldShuttle.setState({ enabled: event.target.checked })
+                  }
+                />
+              </label>
+              <label className="settings-toggle">
+                <span>Scrub sound while dragging</span>
+                <input
+                  type="checkbox"
+                  checked={audioScrubbing}
+                  onChange={(event) =>
+                    useWorkspace.setState({
+                      audioScrubbing: event.target.checked,
+                    })
+                  }
+                />
+              </label>
+            </section>
+            <section className="settings-group">
+              <h3>Folders</h3>
               {status &&
                 [
                   {
@@ -966,74 +1008,91 @@ export function App() {
                     path: status.projectsDir,
                   },
                   {
-                    label: "Application data",
+                    label: "App data",
                     action: "Copy application data path",
                     id: "settings-data-path",
                     path: status.dataDir,
                   },
                 ].map(({ label, action, id, path }) => (
-                  <div key={id}>
-                    <span className="settings-path-label">{label}</span>
-                    <button
-                      type="button"
-                      className="text-button settings-path"
-                      aria-label={action}
-                      aria-describedby={id}
-                      onClick={() => void navigator.clipboard.writeText(path)}
-                    >
-                      <code id={id}>{path}</code>
-                      <CopySimple aria-hidden="true" />
-                    </button>
+                  <div key={id} className="settings-field-row">
+                    <span className="settings-field-label">{label}</span>
+                    <div className="settings-well" title={path}>
+                      <code id={id}>{path.replace(/^\/home\/[^/]+/, "~")}</code>
+                      <button
+                        type="button"
+                        className="text-button settings-well-action"
+                        aria-label={action}
+                        aria-describedby={id}
+                        onClick={() => void navigator.clipboard.writeText(path)}
+                      >
+                        Copy
+                      </button>
+                    </div>
                   </div>
                 ))}
             </section>
-            <section>
-              <h3>Connect an external agent</h3>
-              <span className="settings-path-label">MCP address</span>
-              <button
-                type="button"
-                className="text-button settings-path"
-                aria-label="Copy MCP address"
-                aria-describedby="settings-mcp-address"
-                onClick={() => void navigator.clipboard.writeText(mcpAddress)}
-              >
-                <code id="settings-mcp-address">{mcpAddress}</code>
-                <CopySimple aria-hidden="true" />
-              </button>
-              <span className="settings-path-label">Command</span>
-              <pre>{status?.mcpCommand}</pre>
-              <button
-                className="secondary-button"
-                onClick={() =>
-                  void navigator.clipboard.writeText(status?.mcpCommand ?? "")
-                }
-              >
-                Copy command
-              </button>
-            </section>
-            <section>
-              <h3>Editor</h3>
-              <label className="settings-toggle">
-                <input
-                  type="checkbox"
-                  checked={footagePipeline}
-                  onChange={(event) =>
-                    usePipeline.setState({ enabled: event.target.checked })
+            <section className="settings-group">
+              <h3>Agents</h3>
+              {agent && (
+                <div className="settings-row">
+                  <span className="settings-agent-info">
+                    <span
+                      className="settings-agent-mark"
+                      data-available={agent.available}
+                      aria-hidden="true"
+                    />
+                    <span>{agent.name}</span>
+                    <span className="settings-agent-status">
+                      {agent.available ? "connected" : "unavailable"}
+                    </span>
+                  </span>
+                </div>
+              )}
+              <div className="settings-field-row">
+                <span className="settings-field-label">MCP address</span>
+                <div className="settings-well" title={mcpAddress}>
+                  <code id="settings-mcp-address">{mcpAddress}</code>
+                  <button
+                    type="button"
+                    className="text-button settings-well-action"
+                    aria-label="Copy MCP address"
+                    aria-describedby="settings-mcp-address"
+                    onClick={() =>
+                      void navigator.clipboard.writeText(mcpAddress)
+                    }
+                  >
+                    Copy
+                  </button>
+                </div>
+              </div>
+              <div className="settings-row">
+                <span>Connect another agent over MCP</span>
+                <button
+                  type="button"
+                  className="secondary-button"
+                  onClick={() =>
+                    void navigator.clipboard.writeText(status?.mcpCommand ?? "")
                   }
-                />
-                GPU footage playback
-              </label>
-              <p>Draws supported footage on the GPU for smoother editing.</p>
+                >
+                  Copy command
+                </button>
+              </div>
             </section>
-            <section>
-              <h3>Keyboard</h3>
-              <button
-                className="secondary-button"
-                onClick={() => setDialog("shortcuts")}
-              >
-                {keymap.resolveCustomizedActions.label}
-                <kbd>{keymap.resolveCustomizedActions.keys[0]}</kbd>
-              </button>
+            <section className="settings-group">
+              <div className="settings-row">
+                <span>{keymap.resolveCustomizedActions.label}</span>
+                <div className="settings-shortcut-actions">
+                  <kbd>{keymap.resolveCustomizedActions.keys[0]}</kbd>
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    aria-label={`Open ${keymap.resolveCustomizedActions.label.toLowerCase()}`}
+                    onClick={() => setDialog("shortcuts")}
+                  >
+                    Open
+                  </button>
+                </div>
+              </div>
             </section>
             <footer>Cutroom {status?.version ?? version}</footer>
           </div>

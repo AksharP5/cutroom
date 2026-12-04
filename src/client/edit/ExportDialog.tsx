@@ -25,6 +25,7 @@ import type {
   ResolveExport,
 } from "../../shared/export";
 import { api } from "../api";
+import { FileDialog } from "../components/FileDialog";
 import { Modal } from "../components/Modal";
 import { SelectMenu } from "../components/SelectMenu";
 import { hint, useKeymap } from "../keymap";
@@ -66,6 +67,17 @@ type RateChoice = "project" | `${(typeof exportRates)[number]}`;
 const rateLabel = (fps: { num: number; den: number }) =>
   `${Number((fps.num / fps.den).toFixed(3))} fps`;
 
+const stripFormatExt = (name: string) =>
+  name.replace(/\.(mp4|mov|webm|gif)$/i, "");
+
+const withFormatExt = (name: string, format: ExportFormat) => {
+  const trimmed = name.trim();
+  if (!trimmed) return "";
+  return /\.(mp4|mov|webm|gif)$/i.test(trimmed)
+    ? trimmed
+    : `${trimmed}.${format}`;
+};
+
 /** Keep the raw filesystem failure available while explaining what to do in the form. */
 function exportFailure(raw: string) {
   const code =
@@ -90,10 +102,12 @@ function showLocationEnd(input: HTMLInputElement | null) {
     input.scrollLeft = input.scrollWidth;
 }
 
-const clock = (ms: number) => {
+function humanDuration(ms: number) {
   const seconds = Math.max(0, Math.floor(ms / 1000));
-  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
-};
+  const mins = Math.floor(seconds / 60);
+  const secs = seconds % 60;
+  return mins > 0 ? `${mins}m ${secs}s` : `${secs}s`;
+}
 
 function JobProgress({ job }: { job: ExportJob }) {
   const [now, setNow] = useState(Date.now());
@@ -105,17 +119,29 @@ function JobProgress({ job }: { job: ExportJob }) {
   }, [active]);
   const elapsed = (job.finishedAt ?? now) - job.startedAt;
   const remaining = job.status === "rendering" ? job.estimate : null;
+  const percent = Math.floor(job.progress);
+  const stageFrames =
+    active &&
+    job.stageProgress?.done !== undefined &&
+    job.stageProgress?.total !== undefined
+      ? `frame ${job.stageProgress.done.toLocaleString()} of ${job.stageProgress.total.toLocaleString()}`
+      : null;
   return (
     <div className="export-progress">
       <div className="export-progress-label">
-        <span>
-          {job.status === "cancelling"
-            ? "Stopping and removing partial output"
-            : job.status === "complete"
-              ? "Finished"
-              : job.stage}
+        <span className="export-progress-stage">
+          <span>
+            {job.status === "cancelling"
+              ? "Stopping and removing partial output"
+              : job.status === "complete"
+                ? "Finished"
+                : job.stage}
+          </span>
+          {stageFrames && (
+            <span className="export-progress-frames mono">{stageFrames}</span>
+          )}
         </span>
-        <span className="mono">{Math.floor(job.progress)}%</span>
+        <span className="export-progress-percent mono">{percent}%</span>
       </div>
       <div
         className="export-bar"
@@ -123,25 +149,17 @@ function JobProgress({ job }: { job: ExportJob }) {
         aria-label="Export progress"
         aria-valuemin={0}
         aria-valuemax={100}
-        aria-valuenow={Math.floor(job.progress)}
+        aria-valuenow={percent}
       >
-        <span style={{ transform: `scaleX(${job.progress / 100})` }} />
+        <span style={{ transform: `scaleX(${percent / 100})` }} />
       </div>
-      <div className="export-clock">
-        <span>
-          Elapsed <span className="mono">{clock(elapsed)}</span>
-        </span>
+      <div className="export-clock mono">
+        <span>{humanDuration(elapsed)} so far</span>
         {active && (
           <span>
-            {remaining === null ? (
-              "Estimating time left"
-            ) : (
-              <>
-                About{" "}
-                <span className="mono">{clock(remaining.milliseconds)}</span>{" "}
-                for {remaining.stage}
-              </>
-            )}
+            {remaining === null
+              ? "estimating time left"
+              : `about ${humanDuration(remaining.milliseconds)} left`}
           </span>
         )}
       </div>
@@ -191,13 +209,21 @@ export function ExportControl({
                 ? "Export failed"
                 : "Export"
         }
+        data-active={active || undefined}
         data-failed={failed || undefined}
         title={hint("workspacePrimaryWorkspaceDeliver")}
         onClick={show}
       >
-        <span className="export-indicator-label">
-          <span>{active ? `${percent}%` : "Export"}</span>
-        </span>
+        {active ? (
+          <span className="export-indicator-active">
+            <span>Exporting</span>
+            <span className="export-indicator-percent mono">{percent}%</span>
+          </span>
+        ) : (
+          <span className="export-indicator-label">
+            <span>Export</span>
+          </span>
+        )}
         {(active || complete) && (
           <span
             className="export-indicator-bar"
@@ -276,6 +302,7 @@ function ExportDialog({
   const [gpu, setGpu] = useState(true);
   const [variableDrafts, setVariableDrafts] = useState(previewDrafts);
   const [gpuAvailable, setGpuAvailable] = useState(false);
+  const [pickingFolder, setPickingFolder] = useState(false);
   useEffect(() => {
     let current = true;
     void exportGpuAvailable().then((available) => {
@@ -299,11 +326,16 @@ function ExportDialog({
   const [fileError, setFileError] = useState("");
   const [loading, setLoading] = useState(true);
   const hasJob = job !== null;
+  const filenameInput = useRef<HTMLInputElement>(null);
   const location = useRef<HTMLInputElement>(null);
   const outputFolder = directory ?? destination?.directory ?? "";
   useLayoutEffect(() => {
     showLocationEnd(location.current);
   }, [outputFolder, hasJob, visible]);
+  useEffect(() => {
+    if (visible && !hasJob && !resolveExport && !forResolve)
+      filenameInput.current?.focus({ preventScroll: true });
+  }, [visible, hasJob, resolveExport, forResolve]);
   useEffect(() => {
     if (!visible || hasJob) return;
     let current = true;
@@ -402,7 +434,6 @@ function ExportDialog({
   const frames = range.frames;
   // A job's range is in its own frames; the dialog's is in the composition's.
   const framesFps = job ? job.fps : (timeline?.fps ?? { num: 30, den: 1 });
-  const exportButton = useRef<HTMLButtonElement>(null);
   const loop =
     format === "gif"
       ? GifLoopSchema.safeParse(gifLoop.trim() ? Number(gifLoop) : NaN)
@@ -410,6 +441,11 @@ function ExportDialog({
   const invalidLoop = loop?.success === false;
   const cannotExport =
     loading || !!destinationError || !timeline || !frames || invalidLoop;
+  const marksDisabled =
+    timeline?.range.in === null || timeline?.range.out === null;
+  const displayedFilename = stripFormatExt(
+    filename ?? destination?.filename ?? baseFilename,
+  );
   const submit = () => {
     if (cannotExport) return;
     if (forResolve) {
@@ -434,8 +470,12 @@ function ExportDialog({
       });
       return;
     }
+    const candidateFilename =
+      filename !== null
+        ? withFormatExt(filename, format)
+        : (destination?.filename ?? baseFilename);
     const parsed = ExportOptionsSchema.safeParse({
-      filename: filename ?? destination?.filename,
+      filename: candidateFilename,
       directory: directory ?? destination?.directory,
       range: null,
       gpu,
@@ -491,444 +531,581 @@ function ExportDialog({
       : null;
   if (!visible) return null;
   return (
-    <Modal title="Export" onClose={onClose} initialFocus={exportButton}>
-      <div className="export-body">
-        <div className="export-title">
-          {job && !resolved ? job.name : name}
-          {resolved && <span>DaVinci Resolve</span>}
-          {/* Before an export starts, the Format menu says this. */}
-          {job && !resolved && (
-            <span>
-              {formatNames[job.format]} · {exportFormatDetails[job.format]}
-            </span>
-          )}
-        </div>
-        {!job && !resolveExport && !forResolve && (
-          <>
-            <fieldset className="export-range">
-              <legend>Range</legend>
-              <label>
-                <input
-                  type="radio"
-                  name="export-range"
-                  checked={choice === "timeline"}
-                  onChange={() => setChoice("timeline")}
-                />
-                Whole timeline
-              </label>
-              <label>
-                <input
-                  type="radio"
-                  name="export-range"
-                  checked={choice === "marks"}
-                  disabled={
-                    timeline?.range.in === null || timeline?.range.out === null
-                  }
-                  onChange={() => setChoice("marks")}
-                />
-                In to Out
-              </label>
-            </fieldset>
-          </>
-        )}
-        {timeline && frames && !resolved && (
-          <dl className="export-summary">
-            <dt>{job ? "Range" : "Frames"}</dt>
-            <dd className="mono">
-              <TimecodeText
-                timecode={formatTimecode(frames.start, framesFps)}
-              />{" "}
-              →{" "}
-              <TimecodeText
-                timecode={formatTimecode(frames.end - 1, framesFps)}
-              />
-            </dd>
-            <dt>Duration</dt>
-            <dd className="mono">
-              <TimecodeText
-                timecode={formatTimecode(frames.end - frames.start, framesFps)}
-              />
-            </dd>
-            {fps && (
-              <>
-                <dt>Output</dt>
-                <dd className="mono">
-                  {size ? `${size.width} × ${size.height} · ` : ""}
-                  {rateLabel(fps)}
-                </dd>
-              </>
-            )}
-          </dl>
-        )}
-        {range.problem && (
-          <p className="export-error" role="alert">
-            {range.problem}
-          </p>
-        )}
-        {resolved ? (
-          <>
-            <p className="export-path">{resolved.outputPath}</p>
-            <div role="status" className="export-result">
-              {(resolved.importScript ?? resolved.gradeScript)
-                ? "Ready for Resolve. Run the console command in Summary.txt in Resolve 21.1.2 or later."
-                : `Ready for Resolve. Import ${resolved.timeline.split(/[\\/]/).at(-1)} with File > Import > Timeline.${resolved.markers ? " In the Media Pool, right-click the imported timeline and choose Timelines > Import > Timeline Markers from EDL." : ""}`}
-            </div>
-            {resolved.notes.map((note) => (
-              <p key={note} className="export-hint">
-                {note}
-              </p>
-            ))}
-          </>
-        ) : resolveExport === "working" && !job ? (
-          <div role="status" className="export-result">
-            Writing the Resolve folder.
-          </div>
-        ) : !job ? (
-          <>
-            <label className="export-field">
-              Format
-              <SelectMenu<ExportFormat | "resolve">
-                label="Format"
-                value={target}
-                onChange={(value) => {
-                  setTarget(value);
-                  // A typed name keeps its words and takes the format's extension.
-                  if (value !== "resolve")
-                    setFilename(
-                      (typed) =>
-                        typed?.replace(/\.(mp4|mov|webm|gif)$/i, `.${value}`) ??
-                        null,
-                    );
-                }}
-                options={[
-                  ...exportFormats.map((value) => ({
-                    value,
-                    label: `${formatNames[value]} · ${exportFormatDetails[value]}`,
-                  })),
-                  {
-                    value: "resolve" as const,
-                    label: "DaVinci Resolve · Timeline, layers and media",
-                  },
-                ]}
-              />
-            </label>
-            {forResolve && (
-              <label className="export-check">
-                <input
-                  type="checkbox"
-                  checked={copyMedia}
-                  onChange={(event) => setCopyMedia(event.target.checked)}
-                />
-                Copy media into the folder
-              </label>
-            )}
-            {/* ProRes and GIF have no quality setting. */}
-            {!forResolve && (format === "mp4" || format === "webm") && (
-              <label className="export-field">
-                Quality
-                <SelectMenu<ExportQuality>
-                  label="Quality"
-                  value={quality}
-                  onChange={setQuality}
-                  options={exportQualities.map((value) => ({
-                    value,
-                    label: value[0].toUpperCase() + value.slice(1),
-                  }))}
-                />
-              </label>
-            )}
-            {!forResolve && sizeOptions.length > 1 && (
-              <label className="export-field">
-                Size
-                <SelectMenu<ExportSize>
-                  label="Size"
-                  value={sizeChoice}
-                  onChange={setSizeChoice}
-                  options={sizeOptions}
-                />
-              </label>
-            )}
-            {!forResolve && (
-              <label className="export-field">
-                Frame rate
-                <SelectMenu<RateChoice>
-                  label="Frame rate"
-                  value={
-                    rateOptions.some((option) => option.value === rate)
-                      ? rate
-                      : "project"
-                  }
-                  onChange={setRate}
-                  options={rateOptions}
-                />
-              </label>
-            )}
-            {!forResolve && format === "gif" && (
-              <>
-                <label className="export-field">
-                  Loop count
-                  <input
-                    type="number"
-                    min={0}
-                    max={65535}
-                    step={1}
-                    value={gifLoop}
-                    aria-invalid={invalidLoop || undefined}
-                    aria-describedby="export-gif-loop-hint"
-                    onChange={(event) => setGifLoop(event.target.value)}
-                  />
-                </label>
-                <p className="export-hint" id="export-gif-loop-hint">
-                  {invalidLoop
-                    ? "Enter a whole number from 0 to 65535."
-                    : "0 repeats forever."}
-                </p>
-              </>
-            )}
-            {!forResolve && gpuAvailable && format === "mp4" && (
-              <label className="export-check">
-                <input
-                  type="checkbox"
-                  checked={gpu}
-                  onChange={(event) => setGpu(event.target.checked)}
-                />
-                Encode on the GPU
-              </label>
-            )}
-            <ExportVariables
-              drafts={variableDrafts}
-              onChange={(id, value) =>
-                setVariableDrafts((drafts) => ({ ...drafts, [id]: value }))
-              }
-            />
-            {!forResolve && (
-              <label className="export-field">
-                File name
-                <input
-                  value={filename ?? destination?.filename ?? baseFilename}
-                  onChange={(event) => setFilename(event.target.value)}
-                  required
-                />
-              </label>
-            )}
-            <label className="export-field">
-              Location
-              <input
-                ref={location}
-                value={outputFolder}
-                dir="ltr"
-                className="export-location"
-                title={outputFolder}
-                onBlur={({ currentTarget }) =>
-                  requestAnimationFrame(() => showLocationEnd(currentTarget))
-                }
-                aria-invalid={destinationFailed || undefined}
-                disabled={!destination}
-                onChange={(event) => {
-                  if (failed) onSetup();
-                  setDirectory(event.target.value);
-                }}
-                placeholder="Absolute folder path"
-                required
-              />
-            </label>
-            {failure && (
-              <div>
-                <p className="export-error" role="alert">
-                  {failure}
-                </p>
-                {destinationFailed && (
-                  <details className="export-error-details">
-                    <summary>
-                      <CaretRight size={10} weight="bold" />
-                      Details
-                    </summary>
-                    <p>{rawFailure}</p>
-                  </details>
+    <>
+      <Modal
+        title="Export"
+        className="modal-export"
+        onClose={onClose}
+        initialFocus={forResolve ? undefined : filenameInput}
+      >
+        <div
+          className="export-dialog"
+          onKeyDown={(event) => {
+            if (
+              event.key !== "Enter" ||
+              event.altKey ||
+              event.ctrlKey ||
+              event.metaKey ||
+              event.shiftKey ||
+              job ||
+              resolveExport
+            )
+              return;
+            if (
+              event.target instanceof HTMLElement &&
+              event.target.closest(
+                'button, a[href], select, summary, [role="listbox"], [role="option"]',
+              )
+            )
+              return;
+            event.preventDefault();
+            submit();
+          }}
+        >
+          <div className="export-body">
+            {(job || resolved) && (
+              <div className="export-title">
+                {job && !resolved ? job.name : name}
+                {resolved && <span>DaVinci Resolve</span>}
+                {job && !resolved && (
+                  <span>
+                    {formatNames[job.format]} ·{" "}
+                    {exportFormatDetails[job.format]}
+                  </span>
                 )}
               </div>
             )}
-            <RendersList projectId={projectId} />
-          </>
-        ) : (
-          <>
-            <dl className="export-summary">
-              {(job.format === "mp4" || job.format === "webm") && (
-                <>
-                  <dt>Quality</dt>
-                  <dd className="export-quality">{job.quality}</dd>
-                </>
-              )}
-              {job.status === "complete" && job.sizeBytes !== null && (
-                <>
-                  <dt>File size</dt>
-                  <dd className="mono">{formatBytes(job.sizeBytes)}</dd>
-                </>
-              )}
-            </dl>
-            <p className="export-path">{job.outputPath}</p>
-            {job.status === "complete" &&
-              job.jobId &&
-              job.projectId === projectId && (
-                <MixLoudness projectId={projectId} jobId={job.jobId} />
-              )}
-            {active || job.status === "complete" ? (
-              <JobProgress job={job} />
-            ) : null}
-            <div role="status" className="export-result">
-              {job.status === "complete"
-                ? ["Export complete.", savedAs].filter(Boolean).join(" ")
-                : job.status === "cancelled"
-                  ? "Export cancelled. Partial output removed."
-                  : "You can close this dialog while the export continues."}
-            </div>
-            {job.captureNotes?.map(({ start, end, reason }) => (
-              <p key={start} className="export-hint">
-                Whole-frame capture at{" "}
-                {end <= start
-                  ? "the entire timeline"
-                  : end === start + 1
-                    ? formatTimecode(start, job.fps)
-                    : `${formatTimecode(start, job.fps)} to ${formatTimecode(end - 1, job.fps)}`}
-                . {reason}.
-              </p>
-            ))}
-            {job.notice && <p className="export-hint">{job.notice}</p>}
-            {controlError && (
+            {!job && !resolveExport && !forResolve && (
+              <div className="export-group">
+                <div className="export-field">
+                  <span className="export-label" id="export-range-label">
+                    Range
+                  </span>
+                  <div
+                    className="export-segmented"
+                    role="radiogroup"
+                    aria-labelledby="export-range-label"
+                    onKeyDown={(event) => {
+                      if (marksDisabled) return;
+                      if (
+                        event.key === "ArrowRight" ||
+                        event.key === "ArrowLeft"
+                      ) {
+                        event.preventDefault();
+                        setChoice((current) =>
+                          current === "timeline" ? "marks" : "timeline",
+                        );
+                      }
+                    }}
+                  >
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={choice === "timeline"}
+                      className="export-segment"
+                      onClick={() => setChoice("timeline")}
+                    >
+                      Whole timeline
+                    </button>
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={choice === "marks"}
+                      disabled={marksDisabled}
+                      className="export-segment"
+                      onClick={() => setChoice("marks")}
+                    >
+                      In to out
+                    </button>
+                  </div>
+                </div>
+                {timeline && frames && (
+                  <div className="export-range-meta mono">
+                    <TimecodeText
+                      timecode={formatTimecode(frames.start, framesFps)}
+                    />{" "}
+                    to{" "}
+                    <TimecodeText
+                      timecode={formatTimecode(frames.end - 1, framesFps)}
+                    />
+                    {" · "}
+                    <TimecodeText
+                      timecode={formatTimecode(
+                        frames.end - frames.start,
+                        framesFps,
+                      )}
+                    />
+                  </div>
+                )}
+              </div>
+            )}
+            {range.problem && (
               <p className="export-error" role="alert">
-                {controlError}
+                {range.problem}
               </p>
             )}
-            {fileError && (
+            {resolved ? (
+              <div className="export-group">
+                <p className="export-path">{resolved.outputPath}</p>
+                <div role="status" className="export-result">
+                  {(resolved.importScript ?? resolved.gradeScript)
+                    ? "Ready for Resolve. Run the console command in Summary.txt in Resolve 21.1.2 or later."
+                    : `Ready for Resolve. Import ${resolved.timeline.split(/[\\/]/).at(-1)} with File > Import > Timeline.${resolved.markers ? " In the Media Pool, right-click the imported timeline and choose Timelines > Import > Timeline Markers from EDL." : ""}`}
+                </div>
+                {resolved.notes.map((note) => (
+                  <p key={note} className="export-hint">
+                    {note}
+                  </p>
+                ))}
+              </div>
+            ) : resolveExport === "working" && !job ? (
+              <div role="status" className="export-result">
+                Writing the Resolve folder.
+              </div>
+            ) : !job ? (
+              <>
+                <div className="export-group">
+                  <label className="export-field">
+                    <span className="export-label">Format</span>
+                    <SelectMenu<ExportFormat | "resolve">
+                      label="Format"
+                      value={target}
+                      onChange={(value) => {
+                        setTarget(value);
+                        if (value !== "resolve")
+                          setFilename((typed) =>
+                            typed === null ? null : stripFormatExt(typed),
+                          );
+                      }}
+                      options={[
+                        ...exportFormats.map((value) => ({
+                          value,
+                          label: `${formatNames[value]}, ${exportFormatDetails[value]}`,
+                        })),
+                        {
+                          value: "resolve" as const,
+                          label: "DaVinci Resolve, Timeline, layers and media",
+                        },
+                      ]}
+                    />
+                  </label>
+                  {forResolve && (
+                    <label className="export-check">
+                      <input
+                        type="checkbox"
+                        checked={copyMedia}
+                        onChange={(event) => setCopyMedia(event.target.checked)}
+                      />
+                      Copy media into the folder
+                    </label>
+                  )}
+                  {/* ProRes and GIF have no quality setting. */}
+                  {!forResolve && (format === "mp4" || format === "webm") && (
+                    <label className="export-field">
+                      <span className="export-label">Quality</span>
+                      <SelectMenu<ExportQuality>
+                        label="Quality"
+                        value={quality}
+                        onChange={setQuality}
+                        options={exportQualities.map((value) => ({
+                          value,
+                          label: value[0].toUpperCase() + value.slice(1),
+                        }))}
+                      />
+                    </label>
+                  )}
+                  {!forResolve && sizeOptions.length > 0 && (
+                    <label className="export-field">
+                      <span className="export-label">Size</span>
+                      <SelectMenu<ExportSize>
+                        label="Size"
+                        value={sizeChoice}
+                        onChange={setSizeChoice}
+                        disabled={sizeOptions.length <= 1}
+                        options={sizeOptions}
+                      />
+                    </label>
+                  )}
+                  {!forResolve && (
+                    <label className="export-field">
+                      <span className="export-label">Frame rate</span>
+                      <SelectMenu<RateChoice>
+                        label="Frame rate"
+                        value={
+                          rateOptions.some((option) => option.value === rate)
+                            ? rate
+                            : "project"
+                        }
+                        onChange={setRate}
+                        options={rateOptions}
+                      />
+                    </label>
+                  )}
+                  {!forResolve && format === "gif" && (
+                    <>
+                      <label className="export-field">
+                        <span className="export-label">Loop count</span>
+                        <input
+                          type="number"
+                          min={0}
+                          max={65535}
+                          step={1}
+                          value={gifLoop}
+                          aria-invalid={invalidLoop || undefined}
+                          aria-describedby="export-gif-loop-hint"
+                          onChange={(event) => setGifLoop(event.target.value)}
+                        />
+                      </label>
+                      <p
+                        className="export-hint export-hint-indent"
+                        id="export-gif-loop-hint"
+                      >
+                        {invalidLoop
+                          ? "Enter a whole number from 0 to 65535."
+                          : "0 repeats forever."}
+                      </p>
+                    </>
+                  )}
+                  {!forResolve && gpuAvailable && format === "mp4" && (
+                    <label className="export-check">
+                      <input
+                        type="checkbox"
+                        checked={gpu}
+                        onChange={(event) => setGpu(event.target.checked)}
+                      />
+                      Encode on the GPU
+                    </label>
+                  )}
+                </div>
+                <ExportVariables
+                  drafts={variableDrafts}
+                  onChange={(id, value) =>
+                    setVariableDrafts((drafts) => ({ ...drafts, [id]: value }))
+                  }
+                />
+                <div className="export-group">
+                  {!forResolve && (
+                    <div className="export-field">
+                      <label className="export-label" htmlFor="export-filename">
+                        File name
+                      </label>
+                      <span className="export-filename-well">
+                        <input
+                          id="export-filename"
+                          ref={filenameInput}
+                          value={displayedFilename}
+                          onChange={(event) => setFilename(event.target.value)}
+                          required
+                        />
+                        <span
+                          className="export-filename-ext mono"
+                          aria-hidden="true"
+                        >
+                          .{format}
+                        </span>
+                      </span>
+                    </div>
+                  )}
+                  <div className="export-field">
+                    <label className="export-label" htmlFor="export-folder">
+                      Folder
+                    </label>
+                    <div className="export-folder-well">
+                      <input
+                        id="export-folder"
+                        ref={location}
+                        value={outputFolder}
+                        dir="ltr"
+                        className="export-location"
+                        title={outputFolder}
+                        onBlur={({ currentTarget }) =>
+                          requestAnimationFrame(() =>
+                            showLocationEnd(currentTarget),
+                          )
+                        }
+                        aria-invalid={destinationFailed || undefined}
+                        disabled={!destination}
+                        onChange={(event) => {
+                          if (failed) onSetup();
+                          setDirectory(event.target.value);
+                        }}
+                        placeholder="Absolute folder path"
+                        required
+                      />
+                      <button
+                        type="button"
+                        className="text-button export-folder-change"
+                        disabled={!destination}
+                        onClick={() => setPickingFolder(true)}
+                      >
+                        Change
+                      </button>
+                    </div>
+                  </div>
+                </div>
+                {failure && (
+                  <div>
+                    <p className="export-error" role="alert">
+                      {failure}
+                    </p>
+                    {destinationFailed && (
+                      <details className="export-error-details">
+                        <summary>
+                          <CaretRight size={10} weight="bold" />
+                          Details
+                        </summary>
+                        <p>{rawFailure}</p>
+                      </details>
+                    )}
+                  </div>
+                )}
+                <RendersList projectId={projectId} />
+              </>
+            ) : (
+              <div className="export-group">
+                {timeline && frames && (
+                  <dl className="export-summary">
+                    <dt>Range</dt>
+                    <dd className="mono">
+                      <TimecodeText
+                        timecode={formatTimecode(frames.start, framesFps)}
+                      />{" "}
+                      to{" "}
+                      <TimecodeText
+                        timecode={formatTimecode(frames.end - 1, framesFps)}
+                      />
+                    </dd>
+                    <dt>Duration</dt>
+                    <dd className="mono">
+                      <TimecodeText
+                        timecode={formatTimecode(
+                          frames.end - frames.start,
+                          framesFps,
+                        )}
+                      />
+                    </dd>
+                    {fps && (
+                      <>
+                        <dt>Output</dt>
+                        <dd className="mono">
+                          {size ? `${size.width} × ${size.height} · ` : ""}
+                          {rateLabel(fps)}
+                        </dd>
+                      </>
+                    )}
+                    {(job.format === "mp4" || job.format === "webm") && (
+                      <>
+                        <dt>Quality</dt>
+                        <dd className="export-quality">{job.quality}</dd>
+                      </>
+                    )}
+                    {job.status === "complete" && job.sizeBytes !== null && (
+                      <>
+                        <dt>File size</dt>
+                        <dd className="mono">{formatBytes(job.sizeBytes)}</dd>
+                      </>
+                    )}
+                  </dl>
+                )}
+                <p className="export-path">{job.outputPath}</p>
+                {job.status === "complete" &&
+                  job.jobId &&
+                  job.projectId === projectId && (
+                    <MixLoudness projectId={projectId} jobId={job.jobId} />
+                  )}
+                {active || job.status === "complete" ? (
+                  <JobProgress job={job} />
+                ) : null}
+                {job.status !== "rendering" &&
+                  job.status !== "starting" &&
+                  job.status !== "cancelling" && (
+                    <div role="status" className="export-result">
+                      {job.status === "complete"
+                        ? ["Export complete.", savedAs]
+                            .filter(Boolean)
+                            .join(" ")
+                        : "Export cancelled. Partial output removed."}
+                    </div>
+                  )}
+                {job.captureNotes?.map(({ start, end, reason }) => (
+                  <p key={start} className="export-hint">
+                    Whole-frame capture at{" "}
+                    {end <= start
+                      ? "the entire timeline"
+                      : end === start + 1
+                        ? formatTimecode(start, job.fps)
+                        : `${formatTimecode(start, job.fps)} to ${formatTimecode(end - 1, job.fps)}`}
+                    . {reason}.
+                  </p>
+                ))}
+                {job.notice && <p className="export-hint">{job.notice}</p>}
+                {controlError && (
+                  <p className="export-error" role="alert">
+                    {controlError}
+                  </p>
+                )}
+                {fileError && (
+                  <p className="export-error" role="alert">
+                    {fileError}
+                  </p>
+                )}
+              </div>
+            )}
+            {error && (
               <p className="export-error" role="alert">
-                {fileError}
+                {error}
               </p>
             )}
-          </>
-        )}
-        {error && (
-          <p className="export-error" role="alert">
-            {error}
-          </p>
-        )}
-      </div>
-      <div className="modal-actions">
-        {resolved ? (
-          <>
-            <button
-              className="secondary-button"
-              onClick={() => {
-                setResolveExport(null);
-                onSetup();
-              }}
-            >
-              New export
-            </button>
-            {window.cutroomDesktop && (
+          </div>
+          <div className="modal-actions">
+            {resolved ? (
+              <>
+                <button
+                  type="button"
+                  className="secondary-button"
+                  onClick={() => {
+                    setResolveExport(null);
+                    onSetup();
+                  }}
+                >
+                  New export
+                </button>
+                {window.cutroomDesktop && (
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    onClick={() =>
+                      void window.cutroomDesktop
+                        ?.reveal(resolved.timeline)
+                        .catch((problem: unknown) =>
+                          setFileError(
+                            problem instanceof Error
+                              ? problem.message
+                              : String(problem),
+                          ),
+                        )
+                    }
+                  >
+                    Reveal in folder
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="primary-button"
+                  onClick={onClose}
+                >
+                  Done
+                </button>
+              </>
+            ) : resolveExport === "working" && !job ? (
               <button
+                type="button"
                 className="secondary-button"
-                onClick={() =>
-                  void window.cutroomDesktop
-                    ?.reveal(resolved.timeline)
-                    .catch((problem: unknown) =>
-                      setFileError(
-                        problem instanceof Error
-                          ? problem.message
-                          : String(problem),
-                      ),
-                    )
-                }
+                onClick={onClose}
               >
-                Reveal in folder
-              </button>
-            )}
-            <button className="primary-button" onClick={onClose}>
-              Done
-            </button>
-          </>
-        ) : resolveExport === "working" && !job ? (
-          <button className="secondary-button" onClick={onClose}>
-            Hide
-          </button>
-        ) : job ? (
-          active ? (
-            <>
-              <button
-                className="secondary-button"
-                disabled={!job.jobId || job.status === "cancelling"}
-                onClick={() => void cancelExport()}
-              >
-                {job.status === "cancelling" ? "Cancelling" : "Cancel export"}
-              </button>
-              <button className="secondary-button" onClick={onClose}>
                 Hide
               </button>
-            </>
-          ) : (
-            <>
-              <button className="secondary-button" onClick={onSetup}>
-                New export
-              </button>
-              {job.status === "complete" && (
+            ) : job ? (
+              active ? (
                 <>
-                  {window.cutroomDesktop && (
-                    <button
-                      className="secondary-button"
-                      onClick={() => openFile("reveal")}
-                    >
-                      Reveal in folder
-                    </button>
-                  )}
-                  {window.cutroomDesktop ? (
-                    <button
-                      className="primary-button"
-                      onClick={() => openFile("open")}
-                    >
-                      Open
-                    </button>
-                  ) : (
-                    <a
-                      className="primary-button"
-                      href={`/api/render/${encodeURIComponent(job.jobId ?? "")}/view`}
-                      target="_blank"
-                      rel="noreferrer"
-                    >
-                      Open
-                    </a>
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    disabled={!job.jobId || job.status === "cancelling"}
+                    onClick={() => void cancelExport()}
+                  >
+                    {job.status === "cancelling" ? "Stopping" : "Stop"}
+                  </button>
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    onClick={onClose}
+                  >
+                    Hide
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    onClick={onSetup}
+                  >
+                    New export
+                  </button>
+                  {job.status === "complete" && (
+                    <>
+                      {window.cutroomDesktop && (
+                        <button
+                          type="button"
+                          className="secondary-button"
+                          onClick={() => openFile("reveal")}
+                        >
+                          Reveal in folder
+                        </button>
+                      )}
+                      {window.cutroomDesktop ? (
+                        <button
+                          type="button"
+                          className="primary-button"
+                          onClick={() => openFile("open")}
+                        >
+                          Open
+                        </button>
+                      ) : (
+                        <a
+                          className="primary-button"
+                          href={`/api/render/${encodeURIComponent(job.jobId ?? "")}/view`}
+                          target="_blank"
+                          rel="noreferrer"
+                        >
+                          Open
+                        </a>
+                      )}
+                    </>
                   )}
                 </>
-              )}
-            </>
-          )
-        ) : (
-          <>
-            <button
-              className="secondary-button export-still"
-              title={hint("viewStillsStillGrab")}
-              onClick={() => {
-                onCapture();
-                onClose();
-              }}
-            >
-              Save frame as PNG
-            </button>
-            <button className="secondary-button" onClick={onClose}>
-              Cancel
-            </button>
-            <button
-              className="primary-button"
-              ref={exportButton}
-              autoFocus
-              aria-disabled={cannotExport}
-              onClick={submit}
-            >
-              {forResolve
-                ? "Export for Resolve"
-                : `Export ${formatNames[format]}`}
-            </button>
-          </>
-        )}
-      </div>
-    </Modal>
+              )
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className="text-button export-still"
+                  title={hint("viewStillsStillGrab")}
+                  onClick={() => {
+                    onCapture();
+                    onClose();
+                  }}
+                >
+                  Save frame as PNG
+                </button>
+                <button
+                  type="button"
+                  className="primary-button"
+                  aria-disabled={cannotExport}
+                  onClick={submit}
+                >
+                  {forResolve
+                    ? "Export for Resolve"
+                    : `Export ${formatNames[format]}`}
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+      </Modal>
+      {pickingFolder && (
+        <FileDialog
+          kind="directory"
+          initialPath={outputFolder || "/home"}
+          onClose={() => setPickingFolder(false)}
+          onSelect={(path) => {
+            setPickingFolder(false);
+            if (failed) onSetup();
+            setDirectory(path);
+          }}
+        />
+      )}
+    </>
   );
 }

@@ -269,7 +269,7 @@ test("Export waits for edits, continues when hidden and opens the completed MP4"
     page.getByRole("progressbar", { name: "Export progress" }),
   ).toBeVisible();
   await expect(
-    page.getByRole("button", { name: "Cancel export" }),
+    page.getByRole("button", { name: "Stop", exact: true }),
   ).toBeDisabled();
   await expect(page.locator(".export-indicator")).toHaveAccessibleName(
     /^Exporting/,
@@ -327,7 +327,7 @@ test("two default exports choose distinct names, show size and keep the tool row
     await page.getByRole("button", { name: "Export", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Export", exact: true });
     await expect(dialog.getByLabel("File name", { exact: true })).toHaveValue(
-      filename,
+      filename.replace(/\.mp4$/, ""),
     );
     const started = page.waitForResponse(
       (response) =>
@@ -387,12 +387,12 @@ test("changing the export folder refreshes the suggested name and preserves a ty
   await page.getByRole("button", { name: "Export", exact: true }).click();
   const filename = page.getByLabel("File name", { exact: true });
   await expect(page.getByRole("button", { name: "Export MP4" })).toBeEnabled();
-  await page.getByLabel("Location", { exact: true }).fill(chosen);
-  await expect(filename).toHaveValue("Export proof 2.mp4");
-  await filename.fill("My name.mp4");
-  await page.getByLabel("Location", { exact: true }).fill(project.path);
+  await page.getByLabel("Folder", { exact: true }).fill(chosen);
+  await expect(filename).toHaveValue("Export proof 2");
+  await filename.fill("My name");
+  await page.getByLabel("Folder", { exact: true }).fill(project.path);
   await expect(page.getByRole("button", { name: "Export MP4" })).toBeEnabled();
-  await expect(filename).toHaveValue("My name.mp4");
+  await expect(filename).toHaveValue("My name");
 });
 
 test("Export reports a refused pending edit instead of rendering the saved version", async ({
@@ -427,7 +427,7 @@ test("Export reports a refused pending edit instead of rendering the saved versi
   await page.getByRole("button", { name: "Export", exact: true }).click();
   await page.getByRole("button", { name: "Export MP4", exact: true }).click();
   await expect(
-    page.getByRole("button", { name: "Cancel export" }),
+    page.getByRole("button", { name: "Stop", exact: true }),
   ).toBeDisabled();
   release();
   await expect(page.getByRole("dialog").getByRole("alert")).toContainText(
@@ -452,20 +452,20 @@ test("a folder failure keeps the export settings and offers the original error",
     await expect(page.locator('[data-clip="picture"]')).toBeVisible();
     await page.getByRole("button", { name: "Export", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Export" });
-    const location = dialog.getByLabel("Location", { exact: true });
+    const location = dialog.getByLabel("Folder", { exact: true });
     const filename = dialog.getByLabel("File name", { exact: true });
     const start = dialog.getByRole("button", {
       name: "Export MP4",
       exact: true,
     });
     await location.fill(locked);
-    await filename.fill("Review copy.mp4");
+    await filename.fill("Review copy");
     await start.click();
     await expect(dialog.getByRole("alert")).toHaveText(
       "Cutroom cannot write to this folder. Choose another location.",
     );
     await expect(location).toHaveAttribute("aria-invalid", "true");
-    await expect(filename).toHaveValue("Review copy.mp4");
+    await expect(filename).toHaveValue("Review copy");
     await dialog.getByText("Details", { exact: true }).click();
     await expect(dialog.getByText(/EACCES:.*mkdtemp/)).toBeVisible();
 
@@ -518,7 +518,7 @@ test("Location initializes before accepting edits and keeps the typed destinatio
   await page.getByRole("button", { name: "Export", exact: true }).click();
   const location = page
     .getByRole("dialog")
-    .getByLabel("Location", { exact: true });
+    .getByLabel("Folder", { exact: true });
   await expect(location).toBeDisabled();
   release();
   await expect(location).toBeEnabled();
@@ -551,7 +551,7 @@ test("Shift+8 defaults to marked frames and exports their exact duration", async
   await page.keyboard.press("Shift+8");
   const dialog = page.getByRole("dialog", { name: "Export", exact: true });
   await expect(
-    dialog.getByRole("radio", { name: "In to Out", exact: true }),
+    dialog.getByRole("radio", { name: "In to out", exact: true }),
   ).toBeChecked();
   await expect(dialog).toContainText("00:00:00:10");
   await dialog.getByLabel("File name", { exact: true }).fill("Marked cut.mp4");
@@ -596,11 +596,17 @@ test("the dialog exports marked frames as a ProRes 4444 MOV at another frame rat
   await dialog.getByLabel("Format", { exact: true }).click();
   await dialog.getByRole("option", { name: /^MOV/ }).click();
   // A typed name keeps its words and takes the format's extension; ProRes has no quality tiers.
-  await expect(filename).toHaveValue("Overlay.mov");
+  await expect(filename).toHaveValue("Overlay");
+  await expect(dialog.locator(".export-filename-ext")).toHaveText(".mov");
   await expect(dialog.getByLabel("Quality", { exact: true })).toHaveCount(0);
   await dialog.getByLabel("Frame rate", { exact: true }).click();
   await dialog.getByRole("option", { name: "24 fps", exact: true }).click();
-  await expect(dialog).toContainText("320 × 240 · 24 fps");
+  await expect(dialog.getByLabel("Size", { exact: true })).toContainText(
+    "320 × 240",
+  );
+  await expect(dialog.getByLabel("Frame rate", { exact: true })).toContainText(
+    "24 fps",
+  );
   const started = page.waitForResponse(
     (response) =>
       response.request().method() === "POST" &&
@@ -689,7 +695,7 @@ test("Cancel stops the real render and removes a named partial file", async ({
   const { jobId, outputPath } = z
     .object({ jobId: z.string(), outputPath: z.string() })
     .parse(await (await started).json());
-  await page.getByRole("button", { name: "Cancel export" }).click();
+  await page.getByRole("button", { name: "Stop", exact: true }).click();
   await expect(page.getByRole("dialog")).toContainText(
     "Export cancelled. Partial output removed.",
   );
@@ -753,11 +759,12 @@ test("Shift+8 then Enter starts Export instead of closing, including slow defaul
     name: "Export MP4",
     exact: true,
   });
+  const filename = dialog.getByLabel("File name", { exact: true });
   await dialog.evaluate((element) =>
     Promise.all(element.getAnimations().map((animation) => animation.finished)),
   );
   await page.screenshot({ path: testInfo.outputPath("export-focus.png") });
-  await expect(button).toBeFocused();
+  await expect(filename).toBeFocused();
   await expect(button).toBeDisabled();
   await page.keyboard.press("Enter");
   await expect(dialog).toBeVisible();
@@ -767,7 +774,7 @@ test("Shift+8 then Enter starts Export instead of closing, including slow defaul
   await expect(dialog).toContainText("Export complete", { timeout: 40_000 });
   await page.screenshot({ path: testInfo.outputPath("export-complete.png") });
   await dialog.getByRole("button", { name: "New export", exact: true }).click();
-  await expect(button).toBeFocused();
+  await expect(filename).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
 });
