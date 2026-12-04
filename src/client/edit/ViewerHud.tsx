@@ -22,8 +22,13 @@ export const ViewerHud = memo(function ViewerHud({
     return followTransportHud(player, (reading) => {
       if (!reading) {
         delete badge.dataset.visible;
+        badge.setAttribute("aria-hidden", "true");
         return;
       }
+
+      const isRefusal = reading.kind === "refusal";
+      if (isRefusal) badge.removeAttribute("aria-hidden");
+      else badge.setAttribute("aria-hidden", "true");
 
       const { icon, text, symbol } = hudContent(reading);
       if (badge.dataset.icon !== icon) badge.dataset.icon = icon;
@@ -31,7 +36,7 @@ export const ViewerHud = memo(function ViewerHud({
         "data-confirmation",
         reading.kind === "confirmation",
       );
-      badge.toggleAttribute("data-refusal", reading.kind === "refusal");
+      badge.toggleAttribute("data-refusal", isRefusal);
       badge.toggleAttribute(
         "data-reverse",
         (reading.kind === "shuttle" || reading.kind === "hold") &&
@@ -45,7 +50,14 @@ export const ViewerHud = memo(function ViewerHud({
   }, [player]);
 
   return (
-    <div ref={hud} className="viewer-hud" aria-hidden="true">
+    <div
+      ref={hud}
+      className="viewer-hud"
+      role="status"
+      aria-live="polite"
+      aria-atomic="true"
+      aria-hidden="true"
+    >
       <span className="viewer-hud-glyph">
         <Play data-icon="shuttle" weight="fill" />
         <Play

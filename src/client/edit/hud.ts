@@ -30,6 +30,18 @@ const clearRefusalListeners = new WeakMap<
   (event?: { timeStamp: number }) => void
 >();
 
+let refusalEpoch = 0;
+
+/** Monotonic epoch for keyboard refusals; incremented on new input, focus shifts, and context changes. */
+export function currentRefusalEpoch() {
+  return refusalEpoch;
+}
+
+/** Invalidates any in-flight async refusal from an earlier interaction or editor context. */
+export function bumpRefusalEpoch() {
+  return ++refusalEpoch;
+}
+
 /** Refusals in the HUD read as a plain clause with no trailing full stop. */
 export function formatRefusalText(message: string) {
   return message.trim().replace(/\.+$/, "");
@@ -42,10 +54,16 @@ export function showHudAction(
   actionListeners.get(player)?.(action);
 }
 
-export function showHudRefusal(player: Transport, message: string) {
+export function showHudRefusal(
+  player: Transport,
+  message: string,
+  epoch?: number,
+): boolean {
+  if (epoch !== undefined && epoch !== refusalEpoch) return false;
   const text = formatRefusalText(message);
-  if (!text) return;
+  if (!text) return false;
   showHudAction(player, { kind: "refusal", text });
+  return true;
 }
 
 export function clearHudRefusal(

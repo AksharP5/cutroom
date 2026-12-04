@@ -1,7 +1,9 @@
 import { expect, spyOn, test } from "bun:test";
 import { mock } from "node:test";
 import {
+  bumpRefusalEpoch,
   clearHudRefusal,
+  currentRefusalEpoch,
   followTransportHud,
   formatRefusalText,
   showHudAction,
@@ -253,5 +255,21 @@ test(
     } finally {
       mock.timers.reset();
     }
+  }),
+);
+
+test(
+  "stale async refusals from an earlier epoch are discarded silently",
+  withHud((player, _jog, readings) => {
+    const epoch = currentRefusalEpoch();
+    // Another interaction, dialog focus, or project switch advances the epoch.
+    bumpRefusalEpoch();
+    expect(showHudRefusal(player, "V1 is locked.", epoch)).toBe(false);
+    expect(readings).toEqual([]);
+
+    // A refusal from the current epoch still shows.
+    const nextEpoch = currentRefusalEpoch();
+    expect(showHudRefusal(player, "V1 is locked.", nextEpoch)).toBe(true);
+    expect(readings).toEqual([{ kind: "refusal", text: "V1 is locked" }]);
   }),
 );

@@ -25,6 +25,8 @@ export class TimelineError extends Error {
   readonly track?: number;
   /** Specific cause when `code` stays broader (for instance a locked linked track during a ripple). */
   readonly reason?: TimelineErrorReason;
+  /** Specific clip ids that refused the edit; an empty array marks a targetless refusal. */
+  readonly clipIds?: readonly string[];
 
   constructor(
     code: TimelineErrorCode,
@@ -32,6 +34,7 @@ export class TimelineError extends Error {
     command?: number,
     track?: number,
     reason?: TimelineErrorReason,
+    clipIds?: readonly string[],
   ) {
     super(message);
     this.name = "TimelineError";
@@ -39,5 +42,6 @@ export class TimelineError extends Error {
     this.command = command;
     this.track = track;
     this.reason = reason;
+    this.clipIds = clipIds;
   }
 }

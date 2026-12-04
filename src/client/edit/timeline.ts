@@ -63,7 +63,12 @@ import {
   showRefusalMarks,
 } from "../timeline/refusals";
 import type { RefusalTargetInput } from "../timeline/refusals";
-import { clearHudRefusal, showHudRefusal } from "./hud";
+import {
+  bumpRefusalEpoch,
+  clearHudRefusal,
+  currentRefusalEpoch,
+  showHudRefusal,
+} from "./hud";
 import { transport } from "./transport";
 import {
   dismissAnimationFeedback,
@@ -592,17 +597,72 @@ export function clearRefusal(event: Event) {
   if (toast && toast === refused && refusedAt < event.timeStamp) showToast("");
 }
 
+function canShowKeyRefusal(
+  projectId: string,
+  composition: string | undefined,
+  epoch: number,
+) {
+  if (epoch !== currentRefusalEpoch()) return false;
+  const current = useTimeline.getState();
+  if (current.projectId !== projectId) return false;
+  if (composition !== undefined && current.view?.composition !== composition)
+    return false;
+  if (typeof document !== "undefined") {
+    if (document.querySelector("dialog[open]")) return false;
+    if (
+      document.activeElement instanceof Element &&
+      document.activeElement.closest(
+        "input, textarea, select, [contenteditable]:not([contenteditable=false]), dialog, [role=dialog]",
+      )
+    )
+      return false;
+  }
+  return true;
+}
+
+/**
+ * Shows a keyboard refusal in the viewer HUD and marks its target clips/edges (or clears any
+ * previous refusal marks when targetless), discarding stale async refusals silently.
+ */
+export function showKeyRefusal(
+  projectId: string,
+  composition: string | undefined,
+  message: string,
+  options?: {
+    epoch?: number;
+    timeline?: Timeline;
+    target?: RefusalTargetInput;
+  },
+): boolean {
+  const epoch = options?.epoch ?? currentRefusalEpoch();
+  if (!canShowKeyRefusal(projectId, composition, epoch)) return false;
+  if (!showHudRefusal(transport, message, epoch)) return false;
+  if (composition !== undefined && options?.timeline && options.target) {
+    showRefusalMarks(
+      projectId,
+      composition,
+      refusalTargets(options.timeline, options.target),
+    );
+  } else {
+    clearRefusalMarks();
+  }
+  return true;
+}
+
 const heldEditRefusal = "An agent changed those clips first.";
 
 function invalidateHeldEdit(hold: HeldEdit | null) {
   if (!hold) return;
   hold.invalidated = true;
   if (hold.edit.keyed) {
-    showHudRefusal(transport, heldEditRefusal);
-    showRefusalMarks(
+    showKeyRefusal(
       hold.edit.projectId,
       hold.edit.composition,
-      refusalTargets(hold.before, { commands: hold.edit.commands }),
+      heldEditRefusal,
+      {
+        timeline: hold.before,
+        target: { commands: hold.edit.commands },
+      },
     );
     return;
   }
@@ -748,6 +808,7 @@ export function openTimeline(
 ) {
   compositionRequest++;
   dismissAnimationFeedback();
+  bumpRefusalEpoch();
   clearRefusalMarks();
   clearHudRefusal(transport);
   confirmed = null;
@@ -1149,12 +1210,14 @@ export function showComposition(
   selection: Selection,
 ) {
   const request = ++compositionRequest;
+  bumpRefusalEpoch();
   const current = () =>
     request === compositionRequest &&
     useTimeline.getState().projectId === projectId;
   const show = (view: TimelineView | null) => {
     if (!current()) return;
     confirmed = view ? { projectId, view } : null;
+    bumpRefusalEpoch();
     clearRefusalMarks();
     clearHudRefusal(transport);
     dismissRipple();
@@ -1523,9 +1586,10 @@ export async function editTimeline(
   onApply?: OnEditApplied,
   onCommit?: (view: TimelineView) => void,
   /** The edit came from a key: it marks the lanes it changed, and refusals go to the HUD. `held` joins a repeated key. */
-  key?: { held?: HeldKey; target?: RefusalTargetInput },
+  key?: { held?: HeldKey; target?: RefusalTargetInput; epoch?: number },
 ) {
   const heldKey = key?.held;
+  const epoch = key?.epoch ?? currentRefusalEpoch();
   const { view, projectId: open } = useTimeline.getState();
   if (!view || open !== projectId) return false;
   if (
@@ -1805,15 +1869,17 @@ export async function editTimeline(
     );
     if (key && isRefusal(error)) {
       if (!draft?.invalidated) {
-        showHudRefusal(transport, reason);
-        showRefusalMarks(
-          projectId,
-          view.composition,
-          refusalTargets(shownView?.timeline ?? view.timeline, {
+        const clipIds =
+          error instanceof TimelineError ? error.clipIds : undefined;
+        showKeyRefusal(projectId, view.composition, reason, {
+          epoch,
+          timeline: shownView?.timeline ?? view.timeline,
+          target: {
             ...key.target,
+            ...(clipIds !== undefined && { clipIds }),
             commands: builtCommands,
-          }),
-        );
+          },
+        });
       }
       if (!pending.length) tellBurst(projectId);
       return accepted;
@@ -2219,6 +2285,8 @@ export function clipboardEdit(
   onCopied?: (count: number) => void,
 ) {
   const { selection, view } = useTimeline.getState();
+  const epoch = currentRefusalEpoch();
+  const composition = view?.composition;
   const clipIds = [...selection.ids];
   const seen = view?.timeline;
   clipboardTask = clipboardTask
@@ -2227,7 +2295,12 @@ export function clipboardEdit(
         if (!seen) return;
         if (!clipIds.length) {
           if (action === "rippleCut")
-            showHudRefusal(transport, "Select clips to ripple cut.");
+            showKeyRefusal(
+              projectId,
+              composition,
+              "Select clips to ripple cut.",
+              { epoch },
+            );
           return;
         }
         const targets = copyClips(seen, clipIds);
@@ -2239,6 +2312,10 @@ export function clipboardEdit(
             throw new TimelineError(
               "unsupported",
               "An agent changed those clips first. Copy them again.",
+              undefined,
+              undefined,
+              undefined,
+              clipIds,
             );
           return api(
             `${project(projectId)}/timeline/copy`,
@@ -2270,13 +2347,15 @@ export function clipboardEdit(
             seen,
             undefined,
             undefined,
-            { target: { selection: selection.ids, frame: at } },
+            { epoch, target: { selection: selection.ids, frame: at } },
           );
         return;
       }
       const clipboardId = clipboardIds.get(projectId);
       if (!clipboardId) {
-        showHudRefusal(transport, "Copy clips before pasting.");
+        showKeyRefusal(projectId, composition, "Copy clips before pasting.", {
+          epoch,
+        });
         return;
       }
       if (action === "attributes") {
@@ -2298,6 +2377,10 @@ export function clipboardEdit(
               throw new TimelineError(
                 "unsupported",
                 "Paste requires timelines with the same frame rate.",
+                undefined,
+                undefined,
+                undefined,
+                [],
               );
             const result = pasteAttributes(
               timeline,
@@ -2312,7 +2395,7 @@ export function clipboardEdit(
           undefined,
           undefined,
           undefined,
-          { target: { selection: selection.ids, frame: at } },
+          { epoch, target: { selection: selection.ids, frame: at } },
         );
         if (skippedSpeed && (accepted || noChanges))
           showToast(
@@ -2339,7 +2422,7 @@ export function clipboardEdit(
           });
         },
         undefined,
-        { target: { frame: at } },
+        { epoch, target: { frame: at } },
       );
     })
     .catch((error: unknown) => {
@@ -2348,13 +2431,23 @@ export function clipboardEdit(
         isRefusal(error) ||
         (error instanceof ApiError && error.status === 422)
       ) {
-        showHudRefusal(transport, seen ? humanReason(message, seen) : message);
-        if (seen && view)
-          showRefusalMarks(
-            projectId,
-            view.composition,
-            refusalTargets(seen, { selection: selection.ids }),
-          );
+        const targetIds =
+          error instanceof TimelineError ? error.clipIds : undefined;
+        showKeyRefusal(
+          projectId,
+          composition,
+          seen ? humanReason(message, seen) : message,
+          {
+            epoch,
+            timeline: seen,
+            target:
+              targetIds !== undefined
+                ? { clipIds: targetIds }
+                : action === "overwrite" || action === "insert"
+                  ? { clipIds: [] }
+                  : { selection: selection.ids },
+          },
+        );
         return;
       }
       showToast(message);

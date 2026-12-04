@@ -55,9 +55,11 @@ import {
   loadTimeline,
   openTimeline,
   refreshTimeline,
+  showKeyRefusal,
   stepHistory,
   useTimeline,
 } from "./timeline";
+import { clearRefusalMarks } from "../timeline/refusals";
 import { DiscardRecording, useVoiceover } from "../voiceover/Voiceover";
 import {
   closeSource,
@@ -75,7 +77,7 @@ import { lastTimeline, newTimeline } from "./compositions";
 import { placeOf } from "../timeline/places";
 import { Toast } from "../components/Toast";
 import { createJog, jogKeyOf } from "./jog";
-import { clearHudRefusal, showHudAction } from "./hud";
+import { bumpRefusalEpoch, clearHudRefusal, showHudAction } from "./hud";
 import { CodePanel } from "./code/CodePanel";
 import { codeCanLeave, openFile, useCode } from "./code/code";
 import { FullscreenControls, TransportBar } from "./TransportBar";
@@ -389,11 +391,32 @@ export function EditPage({
       clearHudRefusal(sourcePlayer, event);
       clearRefusal(event);
     };
+    const focusIn = (event: FocusEvent) => {
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      const inDialog =
+        !!target.ownerDocument.querySelector("dialog[open]") ||
+        !!target.closest("dialog, [role=dialog]");
+      const inField = !!target.closest(
+        "input, textarea, select, [contenteditable]:not([contenteditable=false])",
+      );
+      if (!inDialog && !inField) return;
+      if (inDialog) bumpRefusalEpoch();
+      clearHudRefusal(transport);
+      clearHudRefusal(sourcePlayer);
+      clearRefusalMarks();
+    };
     window.addEventListener("keydown", keyDown, true);
     window.addEventListener("pointerdown", pointerDown, true);
+    window.addEventListener("focusin", focusIn, true);
     return () => {
       window.removeEventListener("keydown", keyDown, true);
       window.removeEventListener("pointerdown", pointerDown, true);
+      window.removeEventListener("focusin", focusIn, true);
+      bumpRefusalEpoch();
+      clearHudRefusal(transport);
+      clearHudRefusal(sourcePlayer);
+      clearRefusalMarks();
     };
   }, []);
   useEffect(() => {
@@ -498,17 +521,39 @@ export function EditPage({
   const keyedClip = () => {
     const { view, selection } = useTimeline.getState();
     const clip = view && inspectorSubject(view.timeline, selection)?.clip;
-    if (!clip) return void notice("Select a clip to keyframe it.");
+    if (!clip) {
+      showKeyRefusal(
+        projectId,
+        view?.composition,
+        "Select a clip to keyframe it.",
+      );
+      return;
+    }
     const frame = transport.use.getState().frame - clip.start;
-    if (frame < 0 || frame >= clip.duration)
-      return void notice("Move the playhead over the clip to keyframe it.");
-    return { clip, frame };
+    if (frame < 0 || frame >= clip.duration) {
+      showKeyRefusal(
+        projectId,
+        view.composition,
+        "Move the playhead over the clip to keyframe it.",
+        { timeline: view.timeline, target: { clipIds: [clip.id] } },
+      );
+      return;
+    }
+    return { view, clip, frame };
   };
   const addKeyframe = (ease: "linear" | "hold") => {
     const at = keyedClip();
     if (!at) return;
     const commands = keyAt(at.clip, at.frame, ease);
-    if (!commands.length) return void notice("Sound has nothing to keyframe.");
+    if (!commands.length) {
+      showKeyRefusal(
+        projectId,
+        at.view.composition,
+        "Sound has nothing to keyframe.",
+        { timeline: at.view.timeline, target: { clipIds: [at.clip.id] } },
+      );
+      return;
+    }
     void editTimeline(
       projectId,
       ease === "hold" ? "Add held keyframe" : "Add keyframe",
@@ -518,7 +563,7 @@ export function EditPage({
       undefined,
       {
         target: {
-          selection: new Set([at.clip.id]),
+          clipIds: [at.clip.id],
           frame: transport.use.getState().frame,
         },
       },
@@ -582,8 +627,15 @@ export function EditPage({
       const at = keyedClip();
       if (!at) return;
       const commands = removeAt(at.clip, at.frame);
-      if (!commands.length)
-        return void notice("No keyframe at the playhead on this clip.");
+      if (!commands.length) {
+        showKeyRefusal(
+          projectId,
+          at.view.composition,
+          "No keyframe at the playhead on this clip.",
+          { timeline: at.view.timeline, target: { clipIds: [at.clip.id] } },
+        );
+        return;
+      }
       void editTimeline(
         projectId,
         "Delete keyframe",
@@ -593,7 +645,7 @@ export function EditPage({
         undefined,
         {
           target: {
-            selection: new Set([at.clip.id]),
+            clipIds: [at.clip.id],
             frame: transport.use.getState().frame,
           },
         },

@@ -22,6 +22,8 @@ export type RefusalMark =
     };
 
 export interface RefusalTargetInput {
+  /** Explicit clip ids resolved by the edit; an empty array means targetless (do not guess). */
+  clipIds?: readonly string[];
   commands?: readonly Command[];
   selection?: ReadonlySet<string>;
   editPoint?: EditPoint;
@@ -43,13 +45,16 @@ export const useRefusals = create<{ refusal: ActiveRefusal | null }>(() => ({
 }));
 let refusals = 0;
 
-/** Draws `marks` on `composition`'s lanes. */
+/** Draws `marks` on `composition`'s lanes, or clears any previous marks when empty. */
 export function showRefusalMarks(
   projectId: string,
   composition: string,
   marks: readonly RefusalMark[],
 ) {
-  if (!marks.length) return;
+  if (!marks.length) {
+    clearRefusalMarks();
+    return;
+  }
   useRefusals.setState({
     refusal: { projectId, composition, id: ++refusals, marks: [...marks] },
   });
@@ -93,6 +98,24 @@ const clipMark = (clip: Clip): RefusalMark => ({
 const spans = (clip: Clip, frame: number) =>
   clip.start <= frame && frame < clip.start + clip.duration;
 
+function marksForClipIds(
+  timeline: Timeline,
+  ids: readonly string[],
+): RefusalMark[] {
+  if (!ids.length) return [];
+  const byId = new Map(timeline.clips.map((clip) => [clip.id, clip]));
+  const seen = new Set<string>();
+  const marks: RefusalMark[] = [];
+  for (const id of ids) {
+    if (seen.has(id)) continue;
+    const clip = byId.get(id);
+    if (!clip) continue;
+    seen.add(id);
+    marks.push(clipMark(clip));
+  }
+  return marks;
+}
+
 /**
  * Resolves the clip(s) or edit edge that a refused keyboard edit acted on.
  * Returns empty when no specific clip or edge is targeted (e.g. empty timeline or gap).
@@ -101,6 +124,9 @@ export function refusalTargets(
   timeline: Timeline,
   input: RefusalTargetInput,
 ): RefusalMark[] {
+  if (input.clipIds !== undefined)
+    return marksForClipIds(timeline, input.clipIds);
+
   if (input.editPoint) {
     const edges = selectedEditEdges(
       timeline,
@@ -111,16 +137,7 @@ export function refusalTargets(
   }
 
   if (input.commands?.length) {
-    const byId = new Map(timeline.clips.map((clip) => [clip.id, clip]));
-    const seen = new Set<string>();
-    const marks: RefusalMark[] = [];
-    for (const id of input.commands.flatMap(namedBy)) {
-      if (seen.has(id)) continue;
-      const clip = byId.get(id);
-      if (!clip) continue;
-      seen.add(id);
-      marks.push(clipMark(clip));
-    }
+    const marks = marksForClipIds(timeline, input.commands.flatMap(namedBy));
     if (marks.length) return marks;
   }
 
