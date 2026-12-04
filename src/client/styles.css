@@ -126,7 +126,7 @@ kbd {
   .note-seek,
   .note-thumb,
   .chat-tool summary,
-  .chat-steps,
+  button.chat-steps,
   .project-row,
   .file-row,
   .skill-picker button,
@@ -1580,6 +1580,9 @@ option {
   color: inherit;
   white-space: nowrap;
   list-style: none;
+}
+button.chat-steps,
+.chat-tool summary {
   cursor: pointer;
 }
 .chat-steps {
@@ -1596,7 +1599,7 @@ option {
   color: var(--text-tertiary);
   font-size: var(--type-xs);
 }
-.chat-steps[data-finished]:hover {
+button.chat-steps[data-finished]:hover {
   color: var(--text-secondary);
 }
 .chat-steps-summary {

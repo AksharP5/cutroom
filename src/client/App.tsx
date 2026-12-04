@@ -161,6 +161,7 @@ export function App() {
   const editorTools = { mode, setMode };
   const [sourceRevision, setSourceRevision] = useState(0);
   const [panel, setPanel] = useState<"review" | "script">("review");
+  const reviewTab = useRef<HTMLButtonElement>(null);
   const [promptState, setPromptState] = useState<{
     projectId: string;
     text: string;
@@ -649,6 +650,7 @@ export function App() {
                 Agent
               </button>
               <button
+                ref={reviewTab}
                 aria-label="Review"
                 title="Review"
                 className={
@@ -778,6 +780,7 @@ export function App() {
                 onOpenReview={() => {
                   setPanel("review");
                   setWorkPanel("notebook");
+                  reviewTab.current?.focus();
                 }}
                 onOpenNote={(note) => {
                   openReview(note.id);

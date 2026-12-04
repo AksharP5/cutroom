@@ -330,6 +330,185 @@ test("a finished turn folds its steps into one quiet worked line that expands on
   await expect(rows(page)).toHaveCount(0);
 });
 
+test("finishing a turn keeps keyboard focus on a focused live edit row", async ({
+  page,
+  request,
+}) => {
+  const project = await createProject(request, "Edit row focus");
+  const turn = agentTurn(project.id);
+  const session = await playSession(page, [
+    turn.session(
+      [
+        turn.ask,
+        turn.plan,
+        ...turn.steps.slice(0, 12),
+        { ...turn.edit, status: "streaming" as const },
+      ],
+      "running",
+    ),
+    turn.session([turn.ask, turn.plan, ...turn.steps, turn.reply], "idle"),
+  ]);
+  await page.goto(`/#project/${project.id}`);
+
+  const editSummary = page.locator(
+    `.chat-step[data-step-id="${turn.edit.id}"] summary`,
+  );
+  await expect(editSummary).toHaveText("Editing Lower third");
+  await editSummary.focus();
+  await expect(editSummary).toBeFocused();
+
+  await session.advance();
+  await expect(editSummary).toHaveText("Edited Lower third");
+  await expect(editSummary).toBeFocused();
+  await expect(
+    page.getByRole("group", { name: "Agent steps" }).getByRole("button"),
+  ).toHaveAttribute("aria-expanded", "true");
+});
+
+test("a split turn labels each step group with its own count and shows the total duration once", async ({
+  page,
+  request,
+}) => {
+  const project = await createProject(request, "Split turn duration");
+  const turn = agentTurn(project.id);
+  const doneAt = new Date(
+    Date.parse(turn.ask.createdAt) + 41_000,
+  ).toISOString();
+  const reply = { ...turn.reply, createdAt: doneAt };
+  await playSession(page, [
+    turn.session(
+      [
+        turn.ask,
+        turn.steps[2]!,
+        turn.steps[3]!,
+        turn.plan,
+        turn.steps[4]!,
+        turn.steps[5]!,
+        turn.edit,
+        reply,
+      ],
+      "idle",
+    ),
+  ]);
+  await page.goto(`/#project/${project.id}`);
+
+  const groups = page.getByRole("group", { name: "Agent steps" });
+  await expect(groups).toHaveCount(2);
+  await expect(groups.nth(0).getByRole("button")).toHaveText("2 steps");
+  await expect(groups.nth(1).getByRole("button")).toHaveText("3 steps");
+  const worked = page.locator(".chat-worked");
+  await expect(worked).toHaveText("Worked for 41s");
+
+  const ys = await Promise.all([
+    groups.nth(0).boundingBox(),
+    page.getByText(turn.plan.text).boundingBox(),
+    groups.nth(1).boundingBox(),
+    page.getByText(/Applied the note\./).boundingBox(),
+    worked.boundingBox(),
+  ]);
+  for (let index = 1; index < ys.length; index++) {
+    expect(ys[index]?.y).toBeGreaterThan(ys[index - 1]?.y ?? 0);
+  }
+});
+
+test("a finished all-failed step group renders plain summary text instead of a no-op button", async ({
+  page,
+  request,
+}) => {
+  const project = await createProject(request, "All-failed steps");
+  const turn = agentTurn(project.id);
+  const doneAt = new Date(
+    Date.parse(turn.ask.createdAt) + 15_000,
+  ).toISOString();
+  await playSession(page, [
+    turn.session(
+      [
+        turn.ask,
+        { ...turn.steps[3]!, status: "failed", text: "Missing file A" },
+        { ...turn.steps[4]!, status: "failed", text: "Missing file B" },
+        { ...turn.reply, createdAt: doneAt },
+      ],
+      "idle",
+    ),
+  ]);
+  await page.goto(`/#project/${project.id}`);
+
+  const group = page.getByRole("group", { name: "Agent steps" });
+  await expect(group.getByRole("button")).toHaveCount(0);
+  await expect(group.locator("[aria-expanded]")).toHaveCount(0);
+  await expect(group.locator(".chat-steps")).toHaveText(
+    "Worked for 15s · 2 steps",
+  );
+  await expect(rows(page)).toHaveCount(2);
+});
+
+test("a late review count scrolls the review button into view and pressing Enter moves focus to Review", async ({
+  page,
+  request,
+}) => {
+  await page.setViewportSize({ width: 1024, height: 640 });
+  const project = await createProject(request, "Late review button");
+  const turn = agentTurn(project.id);
+  const longReply = {
+    ...turn.reply,
+    text: Array.from(
+      { length: 18 },
+      (_, index) => `Updated clip ${index + 1} timing and curve.`,
+    ).join("\n\n"),
+  };
+  await playSession(page, [turn.session([turn.ask, longReply], "idle")]);
+  const releaseReview = Promise.withResolvers<void>();
+  await page.route(
+    `**/api/cutroom/projects/${project.id}/timeline/changes*`,
+    async (route) => {
+      const body = route.request().postDataJSON() as { view?: string } | null;
+      if (body?.view !== "review") {
+        await route.continue();
+        return;
+      }
+      await releaseReview.promise;
+      await route.fulfill({
+        json: { hasChanges: true, pending: 2, changes: [] },
+      });
+    },
+  );
+  await page.goto(`/#project/${project.id}`);
+
+  const chat = page.getByRole("complementary", { name: "Agent chat" });
+  const transcript = chat.locator(".chat-messages");
+  await expect(
+    chat.getByText("Updated clip 18 timing and curve."),
+  ).toBeVisible();
+  expect(
+    await transcript.evaluate((el) => el.scrollHeight > el.clientHeight),
+  ).toBe(true);
+  const toReview = chat.locator(".chat-to-review");
+  await expect(toReview).toHaveCount(0);
+
+  releaseReview.resolve();
+  await expect(toReview).toBeVisible();
+  await expect(toReview).toContainText("2 changes to review");
+  await expect
+    .poll(async () => {
+      const [listBox, buttonBox] = await Promise.all([
+        transcript.boundingBox(),
+        toReview.boundingBox(),
+      ]);
+      if (!listBox || !buttonBox) return false;
+      return (
+        buttonBox.y >= listBox.y - 1 &&
+        buttonBox.y + buttonBox.height <= listBox.y + listBox.height + 1
+      );
+    })
+    .toBe(true);
+
+  await toReview.focus();
+  await page.keyboard.press("Enter");
+  const reviewTab = page.getByRole("button", { name: "Review", exact: true });
+  await expect(reviewTab).toHaveAttribute("aria-pressed", "true");
+  await expect(reviewTab).toBeFocused();
+});
+
 test("a staged approval lists each command, keeps raw input collapsed, and answers from the keyboard", async ({
   page,
   request,

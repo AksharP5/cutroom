@@ -556,10 +556,18 @@ export function ChatPanel({
   useEffect(() => {
     if (pendingQuestion) follow.current = true;
   }, [pendingQuestion]);
+  const busy = session ? chatIsBusy(session) : false;
+  const showToReview =
+    !busy && session?.messages.at(-1)?.role === "assistant" && toReview > 0;
   useEffect(() => {
     if (follow.current && messages.current)
       messages.current.scrollTop = messages.current.scrollHeight;
-  }, [session?.messages, session?.pendingRequest, session?.status]);
+  }, [
+    session?.messages,
+    session?.pendingRequest,
+    session?.status,
+    showToReview,
+  ]);
 
   useEffect(() => {
     if (prompt === null) return;
@@ -615,7 +623,6 @@ export function ChatPanel({
       ),
     [request, respondToRequest],
   );
-  const busy = session ? chatIsBusy(session) : false;
   const followUps = (session?.queuedTurns ?? []).filter(
     ({ id }) => id !== session?.runningFollowUpId,
   );
@@ -1050,23 +1057,21 @@ export function ChatPanel({
       >
         {question}
         {/* Under the latest reply only: what it left for you, a step from Review. */}
-        {!busy &&
-          session?.messages.at(-1)?.role === "assistant" &&
-          toReview > 0 && (
-            <button
-              type="button"
-              className="chat-to-review"
-              onClick={onOpenReview}
-            >
-              <span className="chat-to-review-mark" aria-hidden="true" />
-              <span className="chat-to-review-label">
-                {toReview === 1
-                  ? "1 change to review"
-                  : `${toReview} changes to review`}
-              </span>
-              <ArrowRight className="chat-to-review-arrow" aria-hidden="true" />
-            </button>
-          )}
+        {showToReview && (
+          <button
+            type="button"
+            className="chat-to-review"
+            onClick={onOpenReview}
+          >
+            <span className="chat-to-review-mark" aria-hidden="true" />
+            <span className="chat-to-review-label">
+              {toReview === 1
+                ? "1 change to review"
+                : `${toReview} changes to review`}
+            </span>
+            <ArrowRight className="chat-to-review-arrow" aria-hidden="true" />
+          </button>
+        )}
       </Transcript>
       {notice && (
         <div
