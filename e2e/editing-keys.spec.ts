@@ -1412,7 +1412,7 @@ test("stale async refusals never appear after focusing and closing Go to time, a
   await page.getByRole("button", { name: "Export" }).click();
   const exportDialog = page.getByRole("dialog", { name: /Export/i });
   await expect(exportDialog).toBeVisible();
-  const cancelBtn = exportDialog.getByRole("button", { name: "Cancel" });
+  const cancelBtn = exportDialog.getByRole("button", { name: "Close dialog" });
   const cancelBox = (await cancelBtn.boundingBox())!;
   await page.mouse.move(
     cancelBox.x + cancelBox.width / 2,
