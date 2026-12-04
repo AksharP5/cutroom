@@ -65,8 +65,8 @@ input:not(
     [type="radio"],
     [type="range"],
     [type="color"]
-  ):hover:not(:disabled),
-textarea:hover:not(:disabled) {
+  ):hover:not(:disabled, [aria-invalid="true"]),
+textarea:hover:not(:disabled, [aria-invalid="true"]) {
   box-shadow: inset 0 0 0 var(--stroke-hair) var(--line-strong);
 }
 input::placeholder,
