@@ -2,12 +2,16 @@ import { execFile } from "node:child_process";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import type { APIRequestContext } from "@playwright/test";
+import type { APIRequestContext, Page } from "@playwright/test";
 import { ProjectSchema } from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import { expect, test } from "./fixtures";
 
-async function createVideoProject(request: APIRequestContext, name: string) {
+async function createVideoProject(
+  request: APIRequestContext,
+  name: string,
+  options: { white?: boolean } = {},
+) {
   const project = ProjectSchema.parse(
     await (
       await request.post("/api/cutroom/projects", {
@@ -15,28 +19,40 @@ async function createVideoProject(request: APIRequestContext, name: string) {
       })
     ).json(),
   );
+  const videoSource = options.white
+    ? "color=white:size=1280x720:rate=30:duration=10"
+    : "testsrc2=size=1280x720:rate=30:duration=10";
   await promisify(execFile)("ffmpeg", [
     "-v",
     "error",
     "-f",
     "lavfi",
     "-i",
-    "testsrc2=size=1280x720:rate=30:duration=10",
+    videoSource,
+    "-f",
+    "lavfi",
+    "-i",
+    "sine=frequency=440:duration=10",
     "-c:v",
     "libx264",
     "-preset",
     "ultrafast",
     "-pix_fmt",
     "yuv420p",
+    "-c:a",
+    "aac",
+    "-b:a",
+    "96k",
+    "-shortest",
     join(project.path, "clip.mp4"),
   ]);
   await writeFile(
     join(project.path, "index.html"),
     `<!doctype html><html><head><style>
-    body{margin:0;background:#000}main{position:relative;width:1280px;height:720px;overflow:hidden}
+    body{margin:0;background:${options.white ? "#ffffff" : "#000"}}main{position:relative;width:1280px;height:720px;overflow:hidden}
     video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
     </style></head><body><main id="main" data-composition-id="main" data-width="1280" data-height="720" data-duration="10" data-fps="30">
-    <video id="clip-1" data-start="0" data-duration="10" data-track-index="0" muted src="clip.mp4"></video>
+    <video id="clip-1" data-start="0" data-duration="10" data-track-index="0" src="clip.mp4"></video>
     </main></body></html>`,
   );
   const timeline = TimelineViewSchema.parse(
@@ -57,7 +73,14 @@ async function createVideoProject(request: APIRequestContext, name: string) {
   return project;
 }
 
-test("fullscreen entry/exit, controls layout, auto-hide, key-hide, volume and HUD", async ({
+async function previewVideoVolume(page: Page) {
+  return page
+    .frameLocator(".edit-picture iframe")
+    .locator("video#clip-1")
+    .evaluate((el: HTMLVideoElement) => el.volume);
+}
+
+test("fullscreen entry/exit, controls layout, auto-hide, key-hide, monitor gain, and HUD", async ({
   page,
   request,
 }) => {
@@ -128,25 +151,64 @@ test("fullscreen entry/exit, controls layout, auto-hide, key-hide, volume and HU
   );
   await expect(bar.locator(".frame-preview-label")).toHaveText("Middle");
 
-  // 4. Wheel over speaker adjusts monitor volume and shows HUD centered in picture.
+  // 4. Wheel over speaker adjusts monitor volume, shows HUD, and never compounds on seek.
   const speaker = bar.getByRole("button", { name: "Mute", exact: true });
   const speakerBox = (await speaker.boundingBox())!;
   await page.mouse.move(
     speakerBox.x + speakerBox.width / 2,
     speakerBox.y + speakerBox.height / 2,
   );
-  await expect(
-    bar.getByRole("slider", { name: "Monitor volume" }),
-  ).toBeVisible();
+  const slider = bar.getByRole("slider", { name: "Monitor volume" });
+  await expect(slider).toBeVisible();
   await page.mouse.wheel(0, 100);
   const hud = page.locator(".edit-picture .viewer-hud");
   await expect(hud).toHaveAttribute("data-visible");
   await expect(hud).toContainText("95%");
+  await expect.poll(() => previewVideoVolume(page)).toBeCloseTo(0.95, 4);
 
-  // 5. Any key hides controls immediately (even while pointer is over the bar).
+  // 5. Any transport key outside controls hides immediately, and seeking keeps 0.95 (not 0.9025).
   await page.keyboard.press("ArrowRight");
   await expect(controls).not.toHaveAttribute("data-visible");
   await expect(page.locator(".edit-viewer")).toHaveAttribute("data-fs-idle");
+  await expect.poll(() => previewVideoVolume(page)).toBeCloseTo(0.95, 4);
+
+  // Set volume to 50% via slider, verify after seek, after iframe reload, and in scrub audio.
+  await page.mouse.move(720, 450);
+  await expect(controls).toHaveAttribute("data-visible");
+  await page.mouse.move(
+    speakerBox.x + speakerBox.width / 2,
+    speakerBox.y + speakerBox.height / 2,
+  );
+  await expect(slider).toBeVisible();
+  await slider.fill("50");
+  await slider.blur();
+  await expect.poll(() => previewVideoVolume(page)).toBeCloseTo(0.5, 4);
+  await page.keyboard.press("ArrowRight");
+  await expect.poll(() => previewVideoVolume(page)).toBeCloseTo(0.5, 4);
+
+  // Trigger scrub audio via shuttle (L twice = 2x) and verify scrub audio output gain matches 0.5.
+  await page.keyboard.press("KeyL");
+  await page.keyboard.press("KeyL");
+  await expect
+    .poll(() => page.evaluate(() => window.cutroomScrubAudio?.gain() ?? null))
+    .toBeCloseTo(0.5, 4);
+  await page.keyboard.press("KeyK");
+
+  // Reload preview iframe (write index.html change) and verify 0.5 is re-applied without compounding.
+  const indexPath = join(project.path, "index.html");
+  await writeFile(
+    indexPath,
+    `<!doctype html><html><head><style>
+    body{margin:0;background:#000}main{position:relative;width:1280px;height:720px;overflow:hidden}
+    video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+    </style></head><body><!-- reload --><main id="main" data-composition-id="main" data-width="1280" data-height="720" data-duration="10" data-fps="30">
+    <video id="clip-1" data-start="0" data-duration="10" data-track-index="0" src="clip.mp4"></video>
+    </main></body></html>`,
+  );
+  await expect(page.locator(".edit-stage[data-preview-ready]")).toBeVisible();
+  await expect.poll(() => previewVideoVolume(page)).toBeCloseTo(0.5, 4);
+  await page.keyboard.press("ArrowRight");
+  await expect.poll(() => previewVideoVolume(page)).toBeCloseTo(0.5, 4);
 
   // 6. Auto-hide after 2 s without pointer movement away from the bar.
   await page.mouse.move(720, 420);
@@ -166,7 +228,7 @@ test("fullscreen entry/exit, controls layout, auto-hide, key-hide, volume and HU
     .toBeNull();
 });
 
-test("double-click on picture toggles fullscreen unless draw or comment is armed", async ({
+test("double-click toggles fullscreen on picture and Source media, but ignores draw, transform handles, and Source letterbox", async ({
   page,
   request,
 }) => {
@@ -190,13 +252,255 @@ test("double-click on picture toggles fullscreen unless draw or comment is armed
   // Dismiss any draft note popover opened by the draw click, then switch back to Select (A).
   await page.keyboard.press("Escape");
   await page.keyboard.press("KeyA");
+
+  // Grab the clip on the picture so corner transform handles appear, then double-click a handle.
+  await page.mouse.click(...(await center()));
+  await page.mouse.click(...(await center()));
+  const handle = page.locator('.edit-select-outline [data-corner="se"]');
+  await expect(handle).toBeVisible();
+  const handleBox = (await handle.boundingBox())!;
+  await page.mouse.dblclick(
+    handleBox.x + handleBox.width / 2,
+    handleBox.y + handleBox.height / 2,
+  );
+  await page.waitForTimeout(200);
+  expect(await page.evaluate(() => document.fullscreenElement)).toBeNull();
+
+  // Double-click on the picture enters and exits fullscreen.
   await page.mouse.dblclick(...(await center()));
   await expect
     .poll(() => page.evaluate(() => document.fullscreenElement !== null))
     .toBe(true);
-
   await page.mouse.dblclick(...(await center()));
   await expect
     .poll(() => page.evaluate(() => document.fullscreenElement))
     .toBeNull();
+
+  // Open clip.mp4 in Source view: letterbox double-click must NOT enter fullscreen,
+  // while double-clicking the pictured media area DOES.
+  await page
+    .getByRole("region", { name: "Media" })
+    .getByText("clip.mp4")
+    .dblclick();
+  const sourceStage = page.locator(".edit-source-stage");
+  const sourceMedia = page.locator(".edit-source-media");
+  await expect(sourceMedia).toBeVisible();
+  const stageBox = (await sourceStage.boundingBox())!;
+  const mediaBox = (await sourceMedia.boundingBox())!;
+  // Find a point strictly inside stageBox but outside mediaBox (the black letterbox).
+  const letterbox =
+    mediaBox.x - stageBox.x > 10
+      ? [stageBox.x + 5, stageBox.y + stageBox.height / 2]
+      : [stageBox.x + stageBox.width / 2, stageBox.y + 5];
+  await page.mouse.dblclick(letterbox[0]!, letterbox[1]!);
+  await page.waitForTimeout(200);
+  expect(await page.evaluate(() => document.fullscreenElement)).toBeNull();
+
+  await page.mouse.dblclick(
+    mediaBox.x + mediaBox.width / 2,
+    mediaBox.y + mediaBox.height / 2,
+  );
+  await expect
+    .poll(() => page.evaluate(() => document.fullscreenElement !== null))
+    .toBe(true);
+  await page.keyboard.press("KeyP");
+  await expect
+    .poll(() => page.evaluate(() => document.fullscreenElement))
+    .toBeNull();
+});
+
+test("fullscreen keyboard focus retention and volume slider arrow keys", async ({
+  page,
+  request,
+}) => {
+  const project = await createVideoProject(request, "Fullscreen Keyboard");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(`/#project/${project.id}`);
+  await expect(page.locator(".edit-stage[data-preview-ready]")).toBeVisible();
+
+  await page.keyboard.press("KeyP");
+  await expect
+    .poll(() => page.evaluate(() => document.fullscreenElement !== null))
+    .toBe(true);
+
+  const controls = page.locator(".edit-viewer > .fs-controls");
+  const bar = controls.locator(".fs-bar");
+
+  // Reveal and move keyboard focus to Exit fullscreen; move pointer away and wait past 2 s.
+  await page.mouse.move(720, 450);
+  await expect(controls).toHaveAttribute("data-visible");
+  const exitBtn = bar.getByRole("button", {
+    name: "Exit fullscreen",
+    exact: true,
+  });
+  await exitBtn.focus();
+  await page.mouse.move(720, 300);
+  await page.waitForTimeout(2300);
+  await expect(controls).toHaveAttribute("data-visible");
+  await expect(exitBtn).toBeFocused();
+
+  // Leaving focus re-arms the 2 s auto-hide timer.
+  await exitBtn.blur();
+  await page.waitForTimeout(2300);
+  await expect(controls).not.toHaveAttribute("data-visible");
+
+  // Focusing Mute opens the volume slider popover for keyboard users; Tab reaches the slider.
+  const muteBtn = bar.getByRole("button", { name: "Mute", exact: true });
+  await muteBtn.focus();
+  await expect(controls).toHaveAttribute("data-visible");
+  const slider = bar.getByRole("slider", { name: "Monitor volume" });
+  await expect(slider).toBeVisible();
+  await page.keyboard.press("Tab");
+  await expect(slider).toBeFocused();
+
+  // ArrowLeft/ArrowRight adjust volume without stepping the playhead or hiding the bar.
+  await expect(bar.locator(".fs-time")).toHaveText("00:00:00:00");
+  for (let i = 0; i < 5; i++) await page.keyboard.press("ArrowLeft");
+  await expect(slider).toHaveValue("95");
+  await expect(bar.locator(".fs-time")).toHaveText("00:00:00:00");
+  await expect(controls).toHaveAttribute("data-visible");
+
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("ArrowRight");
+  await expect(slider).toHaveValue("97");
+  await expect(bar.locator(".fs-time")).toHaveText("00:00:00:00");
+  await expect(controls).toHaveAttribute("data-visible");
+});
+
+test("exiting Source fullscreen mid-scrub releases transport so Play works on first click", async ({
+  page,
+  request,
+}) => {
+  const project = await createVideoProject(request, "Fullscreen Source Scrub");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(`/#project/${project.id}`);
+  await expect(page.locator(".edit-stage[data-preview-ready]")).toBeVisible();
+
+  await page
+    .getByRole("region", { name: "Media" })
+    .getByText("clip.mp4")
+    .dblclick();
+  await expect(page.locator(".edit-source-media")).toBeVisible();
+
+  await page.keyboard.press("KeyP");
+  await expect
+    .poll(() => page.evaluate(() => document.fullscreenElement !== null))
+    .toBe(true);
+  await page.mouse.move(720, 450);
+  const controls = page.locator(".edit-viewer > .fs-controls");
+  await expect(controls).toHaveAttribute("data-visible");
+
+  const rail = controls.locator(".fs-rail .edit-scrub");
+  const box = (await rail.boundingBox())!;
+  await page.mouse.move(box.x + box.width * 0.2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * 0.4, box.y + box.height / 2);
+
+  // Press P while still holding the Source rail, then release outside fullscreen.
+  await page.keyboard.press("KeyP");
+  await expect
+    .poll(() => page.evaluate(() => document.fullscreenElement))
+    .toBeNull();
+  await page.mouse.up();
+
+  // First click on Play must start playback immediately rather than clearing a stuck scrub.
+  const playBtn = page
+    .locator(".shell-bar")
+    .getByRole("button", { name: "Play", exact: true });
+  await playBtn.click();
+  await expect(playBtn).toHaveAttribute("aria-pressed", "true");
+  await playBtn.click();
+});
+
+test("fullscreen controls meet WCAG contrast over pure white footage", async ({
+  page,
+  request,
+}) => {
+  const project = await createVideoProject(request, "Fullscreen White", {
+    white: true,
+  });
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.goto(`/#project/${project.id}`);
+  await expect(page.locator(".edit-stage[data-preview-ready]")).toBeVisible();
+
+  await page.keyboard.press("KeyP");
+  await expect
+    .poll(() => page.evaluate(() => document.fullscreenElement !== null))
+    .toBe(true);
+  await page.mouse.move(640, 360);
+  const controls = page.locator(".edit-viewer > .fs-controls");
+  await expect(controls).toHaveAttribute("data-visible");
+  await expect(controls).toHaveCSS("backdrop-filter", "none");
+
+  const ratios = await page.evaluate(() => {
+    const controlsEl = document.querySelector<HTMLElement>(".fs-controls")!;
+    const barEl = document.querySelector<HTMLElement>(".fs-bar")!;
+    const timeEl = document.querySelector<HTMLElement>(".fs-time")!;
+    const durationEl = document.querySelector<HTMLElement>(".fs-duration")!;
+    const loopEl = document.querySelector<HTMLElement>(
+      '.fs-bar button[aria-label="Loop"]',
+    )!;
+    const controlsRect = controlsEl.getBoundingClientRect();
+    const barRect = barEl.getBoundingClientRect();
+    const bg = getComputedStyle(controlsEl).backgroundImage;
+    // Parse stops from linear-gradient(to top, rgba(...) X%, ...)
+    const stopRegex =
+      /rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)\s*([\d.]+)%/g;
+    const stops: { a: number; pos: number }[] = [];
+    for (const match of bg.matchAll(stopRegex)) {
+      stops.push({
+        a: match[4] === undefined ? 1 : Number(match[4]),
+        pos: Number(match[5]) / 100,
+      });
+    }
+    const alphaAt = (fromBottomRatio: number) => {
+      for (let i = 0; i < stops.length - 1; i++) {
+        const s0 = stops[i]!;
+        const s1 = stops[i + 1]!;
+        if (fromBottomRatio >= s0.pos && fromBottomRatio <= s1.pos) {
+          const t = (fromBottomRatio - s0.pos) / (s1.pos - s0.pos);
+          return s0.a + (s1.a - s0.a) * t;
+        }
+      }
+      return stops.at(-1)?.a ?? 0;
+    };
+    const luminance = (r: number, g: number, b: number) => {
+      const f = (c: number) => {
+        const s = c / 255;
+        return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+      };
+      return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+    };
+    const parseRgb = (css: string) => {
+      const m = css.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/)!;
+      return [Number(m[1]), Number(m[2]), Number(m[3])] as const;
+    };
+    const contrastOverWhite = (fgCss: string, alpha: number) => {
+      const [r, g, b] = parseRgb(fgCss);
+      const bgVal = 255 * (1 - alpha);
+      const l1 = luminance(r, g, b);
+      const l2 = luminance(bgVal, bgVal, bgVal);
+      return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+    };
+    const centerRatio =
+      (controlsRect.bottom - (barRect.top + barRect.height / 2)) /
+      controlsRect.height;
+    const topRatio = (controlsRect.bottom - barRect.top) / controlsRect.height;
+    const worstAlpha = Math.min(alphaAt(centerRatio), alphaAt(topRatio));
+    return {
+      stopCount: stops.length,
+      worstAlpha,
+      time: contrastOverWhite(getComputedStyle(timeEl).color, worstAlpha),
+      duration: contrastOverWhite(
+        getComputedStyle(durationEl).color,
+        worstAlpha,
+      ),
+      loop: contrastOverWhite(getComputedStyle(loopEl).color, worstAlpha),
+    };
+  });
+
+  expect(ratios.stopCount).toBeGreaterThanOrEqual(4);
+  expect(ratios.time).toBeGreaterThanOrEqual(4.5);
+  expect(ratios.duration).toBeGreaterThanOrEqual(4.5);
+  expect(ratios.loop).toBeGreaterThanOrEqual(3);
 });

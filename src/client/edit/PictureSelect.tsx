@@ -208,6 +208,8 @@ export function PictureSelect({
   const surface = useRef<HTMLDivElement>(null);
   const outline = useRef<HTMLDivElement>(null);
   const guides = useRef<HTMLDivElement>(null);
+  // Pointer capture retargets dblclick to the surface, so remember handle presses on pointerdown.
+  const handlePress = useRef(false);
   const hoverOutline = useRef<HTMLDivElement>(null);
   const press = useRef<Press | null>(null);
   const hover = useRef<Hover>({
@@ -704,12 +706,15 @@ export function PictureSelect({
       onPointerDown={(event) => {
         const view = useTimeline.getState().view;
         if (!active || !view || event.button !== 0 || press.current) return;
+        const hitHandle =
+          event.target instanceof Element &&
+          event.target.closest("[data-corner]") !== null;
+        handlePress.current = hitHandle;
         const { timeline } = view;
         const shown = pictureBox.current();
         // The handles show only on a grabbed, unlocked selection.
         if (
-          event.target instanceof Element &&
-          event.target.matches("[data-corner]") &&
+          hitHandle &&
           clip &&
           !locked &&
           !clip.sourceRestrictions?.transform &&
@@ -840,8 +845,9 @@ export function PictureSelect({
           event.ctrlKey ||
           event.metaKey ||
           event.altKey ||
+          handlePress.current ||
           (event.target instanceof Element &&
-            event.target.matches("[data-corner]"))
+            event.target.closest("[data-corner]") !== null)
         )
           return;
         const bounds = event.currentTarget.getBoundingClientRect();

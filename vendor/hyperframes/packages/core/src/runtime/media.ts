@@ -292,10 +292,29 @@ export function isUnplayable(el: HTMLMediaElement): boolean {
 }
 
 const lastRuntimeAppliedVolume = new WeakMap<HTMLMediaElement, number>();
+const lastRuntimeAuthorVolume = new WeakMap<HTMLMediaElement, number>();
 
 function clampVolume(volume: number): number {
   if (!Number.isFinite(volume)) return 1;
   return Math.max(0, Math.min(1, volume));
+}
+
+/**
+ * Apply the monitor/bridge user volume to a native (non-Web-Audio-routed) media
+ * element without letting `syncRuntimeMedia` mistake the write for an authored
+ * volume change on the next tick or seek.
+ */
+export function applyRuntimeUserVolume(el: HTMLMediaElement, userVolume: number): void {
+  const userVol = clampVolume(userVolume);
+  let author = lastRuntimeAuthorVolume.get(el);
+  if (author === undefined) {
+    const parsed = parseFloat(el.dataset.volume ?? "");
+    author = Number.isFinite(parsed) ? clampAudioGain(parsed) : 1;
+    lastRuntimeAuthorVolume.set(el, author);
+  }
+  const applied = clampVolume(author * userVol);
+  el.volume = applied;
+  lastRuntimeAppliedVolume.set(el, applied);
 }
 
 /**
@@ -314,7 +333,14 @@ export function evictMediaSyncState(el: HTMLMediaElement): void {
   lastRelativeTime.delete(el);
   strictDriftSamples.delete(el);
   seekLoadRetried.delete(el);
+  const author = lastRuntimeAuthorVolume.get(el);
+  if (author !== undefined && lastRuntimeAppliedVolume.has(el)) {
+    // Restore authored level on eviction so re-entering the window does not
+    // read a monitor-scaled el.volume back as the authored baseline.
+    el.volume = clampVolume(author);
+  }
   lastRuntimeAppliedVolume.delete(el);
+  lastRuntimeAuthorVolume.delete(el);
   forgetSteering(el);
   heldAhead.delete(el);
   forgetOutPoint(el);
@@ -679,6 +705,7 @@ export function syncRuntimeMedia(params: {
       const effectiveVolume = silencedByHidden ? 0 : clampVolume(authorVolume * userVol);
       if (Math.abs(el.volume - effectiveVolume) > 1e-6) el.volume = effectiveVolume;
       lastRuntimeAppliedVolume.set(el, effectiveVolume);
+      lastRuntimeAuthorVolume.set(el, authorVolume);
       if (unfadedVolume === authorVolume)
         params.onElementVolume?.(el, effectiveVolume, authorVolume, preFxGain);
       else params.onElementVolume?.(el, effectiveVolume, authorVolume, preFxGain, unfadedVolume);

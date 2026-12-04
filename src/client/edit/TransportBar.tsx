@@ -159,13 +159,17 @@ export function ScrubMarks({ player }: { player: Transport }) {
 /** The source's strip of picture and sound, with its marked range bracketed. */
 export function ScrubTrack({
   player,
+  onScrubChange,
   children,
 }: {
   player: Transport;
+  onScrubChange?(scrubbing: boolean): void;
   children?: ReactNode;
 }) {
   const duration = player.use((state) => state.duration);
   const bounds = useRef<DOMRectReadOnly | null>(null);
+  const onScrubChangeRef = useRef(onScrubChange);
+  onScrubChangeRef.current = onScrubChange;
   const scrub = (event: PointerEvent<HTMLDivElement>) => {
     if (bounds.current)
       player.scrub(
@@ -175,8 +179,18 @@ export function ScrubTrack({
   const release = () => {
     if (!bounds.current) return;
     bounds.current = null;
+    onScrubChangeRef.current?.(false);
     player.release();
   };
+  useLayoutEffect(
+    () => () => {
+      if (!bounds.current) return;
+      bounds.current = null;
+      onScrubChangeRef.current?.(false);
+      player.release();
+    },
+    [player],
+  );
   return (
     <div
       className="edit-scrub"
@@ -189,6 +203,7 @@ export function ScrubTrack({
         const box = event.currentTarget.getBoundingClientRect();
         if (!box.width) return;
         bounds.current = box;
+        onScrubChangeRef.current?.(true);
         event.currentTarget.setPointerCapture(event.pointerId);
         scrub(event);
       }}
@@ -391,6 +406,16 @@ export function TransportBar({
 const FULLSCREEN_HIDE_MS = 2000;
 const VOLUME_WHEEL_STEP = 0.05;
 const MODIFIER_KEYS = new Set(["Shift", "Control", "Alt", "Meta"]);
+const RANGE_KEYS = new Set([
+  "ArrowLeft",
+  "ArrowRight",
+  "ArrowUp",
+  "ArrowDown",
+  "Home",
+  "End",
+  "PageUp",
+  "PageDown",
+]);
 
 /**
  * Fullscreen player controls overlaid on `--stage-fade` at the bottom of the viewer.
@@ -416,9 +441,13 @@ export function FullscreenControls({
   const percent = Math.round(effectiveVolume * 100);
 
   const rootRef = useRef<HTMLDivElement>(null);
+  const muteButtonRef = useRef<HTMLButtonElement>(null);
   const quietRef = useRef<HTMLSpanElement>(null);
   const valueRef = useRef<HTMLSpanElement>(null);
   const hoverBarRef = useRef(false);
+  const focusInBarRef = useRef(false);
+  const hoverVolumeRef = useRef(false);
+  const focusInVolumeRef = useRef(false);
   const scrubbingRef = useRef(false);
   const volumeOpenRef = useRef(false);
   const hideTimerRef = useRef<number | undefined>(undefined);
@@ -464,7 +493,12 @@ export function FullscreenControls({
 
   const scheduleHide = () => {
     clearTimer();
-    if (hoverBarRef.current || scrubbingRef.current || volumeOpenRef.current)
+    if (
+      hoverBarRef.current ||
+      focusInBarRef.current ||
+      scrubbingRef.current ||
+      volumeOpenRef.current
+    )
       return;
     hideTimerRef.current = window.setTimeout(() => {
       hideTimerRef.current = undefined;
@@ -479,7 +513,21 @@ export function FullscreenControls({
 
   const hideNow = () => {
     clearTimer();
+    if (
+      document.activeElement instanceof HTMLElement &&
+      rootRef.current?.contains(document.activeElement)
+    ) {
+      focusInBarRef.current = false;
+      focusInVolumeRef.current = false;
+      document.activeElement.blur();
+    }
     setVisible(false);
+  };
+
+  const handleScrubChange = (scrubbing: boolean) => {
+    scrubbingRef.current = scrubbing;
+    if (scrubbing) clearTimer();
+    else scheduleHide();
   };
 
   useEffect(() => {
@@ -494,13 +542,27 @@ export function FullscreenControls({
       reveal();
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (MODIFIER_KEYS.has(event.key)) return;
-      if (
-        event.target instanceof HTMLInputElement &&
-        event.target.type === "range" &&
-        rootRef.current?.contains(event.target)
-      )
-        return;
+      if (MODIFIER_KEYS.has(event.key) || event.key === "Tab") return;
+      const inControls =
+        event.target instanceof Node &&
+        !!rootRef.current?.contains(event.target);
+      if (inControls) {
+        if (
+          event.target instanceof HTMLInputElement &&
+          event.target.type === "range" &&
+          !event.ctrlKey &&
+          !event.metaKey &&
+          !event.altKey &&
+          RANGE_KEYS.has(event.key)
+        )
+          return;
+        if (
+          event.target instanceof HTMLButtonElement &&
+          (event.key === "Enter" || event.key === " ")
+        )
+          return;
+        if (event.key === "Escape" && volumeOpenRef.current) return;
+      }
       hideNow();
     };
     viewer.addEventListener("pointermove", onPointerMove);
@@ -539,12 +601,17 @@ export function FullscreenControls({
           scheduleHide();
         }}
         onFocus={() => {
+          focusInBarRef.current = true;
           setVisible(true);
           clearTimer();
         }}
         onBlur={(event) => {
-          if (!event.currentTarget.contains(event.relatedTarget as Node | null))
+          if (
+            !event.currentTarget.contains(event.relatedTarget as Node | null)
+          ) {
+            focusInBarRef.current = false;
             scheduleHide();
+          }
         }}
       >
         <button
@@ -559,13 +626,43 @@ export function FullscreenControls({
         <div
           className="fs-volume"
           onMouseEnter={() => {
+            hoverVolumeRef.current = true;
             setVolumeOpen(true);
             clearTimer();
           }}
           onMouseLeave={() => {
-            setVolumeOpen(false);
-            volumeOpenRef.current = false;
-            scheduleHide();
+            hoverVolumeRef.current = false;
+            if (!focusInVolumeRef.current) {
+              setVolumeOpen(false);
+              volumeOpenRef.current = false;
+              scheduleHide();
+            }
+          }}
+          onFocus={() => {
+            focusInVolumeRef.current = true;
+            setVolumeOpen(true);
+            clearTimer();
+          }}
+          onBlur={(event) => {
+            if (
+              !event.currentTarget.contains(event.relatedTarget as Node | null)
+            ) {
+              focusInVolumeRef.current = false;
+              if (!hoverVolumeRef.current) {
+                setVolumeOpen(false);
+                volumeOpenRef.current = false;
+                scheduleHide();
+              }
+            }
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "Escape" && volumeOpenRef.current) {
+              event.preventDefault();
+              event.stopPropagation();
+              setVolumeOpen(false);
+              volumeOpenRef.current = false;
+              muteButtonRef.current?.focus();
+            }
           }}
           onWheel={(event) => {
             event.preventDefault();
@@ -575,6 +672,7 @@ export function FullscreenControls({
           }}
         >
           <button
+            ref={muteButtonRef}
             className="fs-btn"
             aria-label={percent === 0 ? "Unmute" : "Mute"}
             aria-pressed={percent === 0}
@@ -608,16 +706,12 @@ export function FullscreenControls({
         </span>
         <div className="fs-rail">
           {sourceShown ? (
-            <ScrubTrack player={player} />
+            <ScrubTrack player={player} onScrubChange={handleScrubChange} />
           ) : (
             <ProgrammeRail
               inline
               stageWidth={stageWidth}
-              onScrubChange={(scrubbing) => {
-                scrubbingRef.current = scrubbing;
-                if (scrubbing) clearTimer();
-                else scheduleHide();
-              }}
+              onScrubChange={handleScrubChange}
             />
           )}
         </div>

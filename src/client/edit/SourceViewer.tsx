@@ -1,5 +1,6 @@
 import { canAddVersion } from "../../shared/timeline/versions";
 import { useEffect, useRef, useState } from "react";
+import type { MouseEvent } from "react";
 import { X } from "@phosphor-icons/react";
 import { z } from "zod";
 import { libraryTitle } from "../../shared/library";
@@ -202,6 +203,22 @@ function Waveform({
   return <canvas ref={canvas} className="edit-source-wave" />;
 }
 
+function toggleSourceFullscreen(
+  event: MouseEvent<HTMLElement>,
+  onToggleFullscreen?: () => void,
+) {
+  if (
+    event.button !== 0 ||
+    event.ctrlKey ||
+    event.metaKey ||
+    event.altKey ||
+    (event.target instanceof Element &&
+      event.target.closest('button, input, textarea, a, [role="slider"]'))
+  )
+    return;
+  onToggleFullscreen?.();
+}
+
 /**
  * The loaded file itself, as a box that drags onto the timeline: a picture or a still fitted to
  * the stage, or a waveform across it. Remounts when the file changes.
@@ -210,10 +227,12 @@ function SourceMedia({
   projectId,
   file,
   version,
+  onToggleFullscreen,
 }: {
   projectId: string;
   file: MediaDrag;
   version: string | null;
+  onToggleFullscreen?: () => void;
 }) {
   useEffect(
     () => openSourceMarks(projectId, file.path),
@@ -408,6 +427,11 @@ function SourceMedia({
           setMediaDrag(range);
         }}
         onDragEnd={() => setMediaDrag(null)}
+        onDoubleClick={
+          pictured
+            ? (event) => toggleSourceFullscreen(event, onToggleFullscreen)
+            : undefined
+        }
         onContextMenu={(event) =>
           openContextMenu(
             event,
@@ -522,7 +546,13 @@ function libraryPlayer(
  * A library item playing live from Cutroom's cache, at the project's size, in the same sandbox
  * as project previews. Its picture drags onto the timeline like footage.
  */
-function LibrarySource({ item }: { item: LibraryItem }) {
+function LibrarySource({
+  item,
+  onToggleFullscreen,
+}: {
+  item: LibraryItem;
+  onToggleFullscreen?: () => void;
+}) {
   const size = useTimeline((state) => state.view?.size) ?? {
     width: 1920,
     height: 1080,
@@ -614,6 +644,9 @@ function LibrarySource({ item }: { item: LibraryItem }) {
           setMediaDrag(range);
         }}
         onDragEnd={() => setMediaDrag(null)}
+        onDoubleClick={(event) =>
+          toggleSourceFullscreen(event, onToggleFullscreen)
+        }
       >
         {src && (
           <iframe
@@ -724,28 +757,15 @@ export function SourceViewer({
           <X size={14} />
         </button>
       </header>
-      <div
-        className="edit-source-stage"
-        onDoubleClick={(event) => {
-          if (
-            event.button !== 0 ||
-            event.ctrlKey ||
-            event.metaKey ||
-            event.altKey
-          )
-            return;
-          if (
-            event.target instanceof Element &&
-            event.target.closest('button, input, textarea, a, [role="slider"]')
-          )
-            return;
-          onToggleFullscreen?.();
-        }}
-      >
+      <div className="edit-source-stage">
         {/* Gone from this name: a rename gives the file its new path, and a listing without it closes
         the source. Asking for it until then would only fail and close the source. */}
         {file.library ? (
-          <LibrarySource key={file.library.name} item={file.library} />
+          <LibrarySource
+            key={file.library.name}
+            item={file.library}
+            onToggleFullscreen={onToggleFullscreen}
+          />
         ) : (
           version !== null && (
             <SourceMedia
@@ -753,6 +773,7 @@ export function SourceViewer({
               projectId={projectId}
               file={file}
               version={version ?? null}
+              onToggleFullscreen={onToggleFullscreen}
             />
           )
         )}
