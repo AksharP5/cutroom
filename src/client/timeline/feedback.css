@@ -42,12 +42,16 @@
   left: 0;
   pointer-events: none;
 }
-/* Snap line: through every track, with a notch at each end so it is not read as in or out. */
+/*
+  Snap line: through every track, with a notch at each end so it is not read as in or out. It
+  rests at 70%; the frame it engages it is drawn at full paper and settles (lanes.ts).
+*/
 .tl-snap {
   bottom: 0;
   z-index: var(--z-range-lines);
   width: var(--stroke-hair);
   background: var(--selection);
+  opacity: 0.7;
 }
 .tl-snap::before,
 .tl-snap::after {
@@ -67,17 +71,41 @@
   clip-path: polygon(50% 0, 100% 100%, 0 100%);
 }
 
-/* How far the drag has gone, beside the pointer. */
+/*
+  How far a drag has gone. A trim's rides the held edge; others follow the pointer. A trim reads
+  its travel, the clip's new length, and what it snapped to, or the limit that stopped it.
+*/
 .tl-readout {
   z-index: var(--z-playhead);
-  padding: 3px 6px;
-  border-radius: var(--radius-control);
-  background: var(--surface-float);
-  box-shadow: var(--shadow-float);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+  padding-inline: 8px;
+  border-radius: var(--radius-chip);
+  background: var(--surface-hud);
+  outline: var(--stroke-hair) solid rgb(255 255 255 / 0.06);
   color: var(--text-primary);
-  font: var(--type-2xs) / 1 var(--font-num);
+  font-family: var(--font-num);
+  font-size: var(--type-xs);
+  font-weight: var(--weight-medium);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+.tl-readout-delta {
+  font-weight: var(--weight-semibold);
+}
+.tl-readout-quiet {
+  color: var(--text-tertiary);
+}
+.tl-readout-name {
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text-secondary);
+}
+.tl-readout[data-limit] :is(.tl-readout-delta, .tl-readout-name) {
+  color: var(--danger);
 }
 
 /*

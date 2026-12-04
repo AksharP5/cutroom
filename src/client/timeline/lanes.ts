@@ -30,7 +30,11 @@ import type {
   Fps,
   Timeline,
 } from "../../shared/timeline/schema";
-import { formatTimecode, quietTimecode } from "../../shared/timeline/timecode";
+import {
+  formatTimecode,
+  nominal,
+  quietTimecode,
+} from "../../shared/timeline/timecode";
 import { anchorsChanged, editAnchors } from "../edit/anchors";
 import { clearEditFrame, previewEditFrame } from "../edit/editFrame";
 import type { Bodies, CanvasClipBox } from "./bodies";
@@ -54,6 +58,7 @@ import type {
   Intent,
   Outcome,
   Preview,
+  SnapTarget,
   Tool,
 } from "./gesture";
 import {
@@ -62,12 +67,13 @@ import {
   clipBox,
   clipName,
   clipsByTrack,
+  cssMilliseconds,
   pictureSound,
   rowsBetween,
 } from "./math";
 import type { Row, RowLayout, TrackClips } from "./math";
 import { addFromLibrary } from "../edit/library";
-import { toFrames } from "../../shared/timeline/apply";
+import { clipEnd, toFrames } from "../../shared/timeline/apply";
 import { MEDIA_DRAG_TYPE, mediaDrag } from "./mediaDrag";
 import { slideClips } from "./motion";
 import type { Offset } from "./motion";
@@ -111,6 +117,34 @@ export interface LaneGestureOptions {
   /** A press began or ended. While one is under way, Esc cancels it and does nothing else. */
   onGesture(active: boolean): void;
   onTrackDrag(active: boolean): void;
+}
+
+/** Pixels between a held edge and its readout; within `READOUT_FLIP` of the right side it flips left. */
+const READOUT_GAP = 8;
+const READOUT_FLIP = 160;
+
+const span = (className: string, text: string) => {
+  const element = document.createElement("span");
+  element.className = className;
+  element.textContent = text;
+  return element;
+};
+
+/**
+ * How far an edge or clip has travelled: frames under a second (`-39f`), timecode with its
+ * leading zeros quiet above that.
+ */
+function deltaReadout(delta: number, fps: Fps) {
+  const sign = delta < 0 ? "-" : delta > 0 ? "+" : "";
+  const frames = Math.abs(delta);
+  const element = span("tl-readout-delta", sign);
+  if (frames < nominal(fps)) {
+    element.append(`${frames}`, span("tl-readout-quiet", "f"));
+    return element;
+  }
+  const { lead, value } = quietTimecode(formatTimecode(frames, fps));
+  element.append(span("tl-readout-quiet", lead), value);
+  return element;
 }
 
 /** Shift on a gain or speed line is fine adjustment, not a range selection. */
@@ -180,12 +214,22 @@ export function useLaneGestures(options: LaneGestureOptions) {
   const hoverTargets = useRef<{
     timeline: Timeline;
     playhead: number;
-    frames: number[];
+    frames: SnapTarget[];
   } | null>(null);
   const snapLine = useRef<HTMLElement>(null);
   const bladeLine = useRef<HTMLElement>(null);
   const ghost = useRef<HTMLDivElement>(null);
   const readout = useRef<HTMLDivElement>(null);
+  /** The readout's size, kept by a resize observer so placing it never reads layout. */
+  const readoutSize = useRef({ width: 0, height: 0 });
+  /** Where the readout was last put, to put it again when its size changes. */
+  const readoutPlace = useRef<(() => void) | null>(null);
+  /** What the readout says, so an unchanged preview writes nothing. */
+  const readoutText = useRef("");
+  /** Milliseconds the snap line takes to settle, from `--duration-tick`, read once on mount. */
+  const snapSettle = useRef(0);
+  /** The frame a pointer move asked for, so a burst of moves draws once. */
+  const pending = useRef(0);
   const marquee = useRef<HTMLDivElement>(null);
   const pieces = useRef<HTMLDivElement>(null);
   const destinationRow = useRef<Row | null>(null);
@@ -193,7 +237,27 @@ export function useLaneGestures(options: LaneGestureOptions) {
   const view = () => latest.current.viewport.current?.state();
   const frameAt = (clientX: number) =>
     latest.current.viewport.current?.frameAtClient(clientX) ?? 0;
+  /** Unrounded frame under `clientX` (unclamped so snap release stays exact past frame 0). */
+  const exactFrameAt = (clientX: number) => {
+    const ppf = view()?.ppf;
+    return ppf ? local(clientX, 0).x / ppf : frameAt(clientX);
+  };
+  const scrolled = () => {
+    const state = view();
+    return {
+      x: state ? state.frames.from * state.ppf : 0,
+      y: state?.rows.from ?? 0,
+    };
+  };
   const local = (clientX: number, clientY: number) => {
+    const at = latest.current.viewport.current?.bounds().lanes;
+    if (at) {
+      const scroll = scrolled();
+      return {
+        x: clientX - at.left + scroll.x,
+        y: clientY - at.top + scroll.y,
+      };
+    }
     const box = latest.current.lanes.current?.getBoundingClientRect();
     return { x: clientX - (box?.left ?? 0), y: clientY - (box?.top ?? 0) };
   };
@@ -242,10 +306,11 @@ export function useLaneGestures(options: LaneGestureOptions) {
     destinationRow.current = target?.create.length ? target.row : null;
     if (destinationRow.current) latest.current.onTrackDrag(true);
     return {
-      frame: frameAt(x),
+      frame: exactFrameAt(x),
       track: target?.row.track.index ?? rowAt(y)?.track.index ?? null,
       create: target?.create,
       reach: reach(bypass),
+      snapped: preview.current?.snap?.frame ?? null,
       gain: (intent.kind === "gain" && gain.current) || undefined,
       speed: speedHeld.current ?? undefined,
       level:
@@ -522,12 +587,43 @@ export function useLaneGestures(options: LaneGestureOptions) {
     const over =
       timeline !== base ? previewCommands(timeline, next.commands) : null;
     place(timeline, over?.timeline ?? next.shown, over?.pieces ?? next.pieces);
-    mark(snapLine.current, next.snap);
+    markSnap(next.snap?.frame ?? null);
     latest.current.lanes.current?.toggleAttribute("data-refused", !next.valid);
+  }
+
+  /**
+   * Shows the snap line at a frame, or hides it. The frame it engages it draws at full paper,
+   * then settles (feedback.css).
+   */
+  function markSnap(frame: number | null) {
+    const line = snapLine.current;
+    if (!line) return;
+    const engaged =
+      frame !== null && (line.hidden || line.dataset.frame !== `${frame}`);
+    mark(line, frame);
+    if (frame === null) return;
+    line.dataset.frame = `${frame}`;
+    const settle = snapSettle.current;
+    if (
+      engaged &&
+      settle &&
+      !matchMedia("(prefers-reduced-motion: reduce)").matches
+    )
+      // From full paper to the line's own opacity, after one frame at full.
+      line.animate([{ opacity: 1, offset: 0 }], {
+        duration: settle,
+        delay: 16,
+        fill: "backwards",
+        easing: "ease-out",
+      });
   }
 
   /** Takes every trace of a preview away and returns where it held the clips. */
   function clear() {
+    cancelAnimationFrame(pending.current);
+    pending.current = 0;
+    readoutText.current = "";
+    readoutPlace.current = null;
     clearEditFrame();
     const { timeline, lanes } = latest.current;
     const offsets = placed.current;
@@ -594,9 +690,14 @@ export function useLaneGestures(options: LaneGestureOptions) {
     const native = fromElement(element);
     if (!plain(element) && !target.matches(".tl-lane, .tl-lanes"))
       return native;
-    const lane = canvasClips.size
-      ? lanes.current?.getBoundingClientRect()
-      : undefined;
+    const cached = canvasClips.size ? viewport.current?.bounds().lanes : null;
+    const scroll = cached ? scrolled() : null;
+    const lane =
+      cached && scroll
+        ? { left: cached.left - scroll.x, top: cached.top - scroll.y }
+        : canvasClips.size
+          ? lanes.current?.getBoundingClientRect()
+          : undefined;
     const pick = (
       at: number,
       element: HTMLElement | null,
@@ -693,14 +794,11 @@ export function useLaneGestures(options: LaneGestureOptions) {
       return;
     }
     const { x, y } = pointer.current;
-    // Measure before the preview writes hundreds of transforms; reading after forces layout.
+    // Worked out from the press and the viewport's scroll: nothing here reads layout.
     const at = local(x, y);
-    const edge = scrollerEdge();
     let speedPoint: { x: number; y: number } | undefined;
-    const readoutWidth = readout.current?.offsetWidth || 120;
-    const readoutHeight = readout.current?.offsetHeight || 24;
     const input = dragInput(active);
-    const key = `${input.frame}:${input.track}:${input.reach}:${ppf}:${input.gain?.from}:${input.gain?.dy}:${input.level?.at}:${input.speed?.travel}:${input.speed?.fine}`;
+    const key = `${input.frame}:${input.track}:${input.reach}:${input.snapped}:${ppf}:${input.gain?.from}:${input.gain?.dy}:${input.level?.at}:${input.speed?.travel}:${input.speed?.fine}`;
     if (key !== drawn.current) {
       drawn.current = key;
       const next = dragPreview(active, input);
@@ -739,63 +837,132 @@ export function useLaneGestures(options: LaneGestureOptions) {
             ? next.shown.clips.find((each) => each.id === intent.clipId)
             : undefined;
         if (next.readout !== undefined) {
-          readout.current.textContent = next.readout;
+          writeReadout(next.readout);
         } else if (intent.kind === "gain") {
-          readout.current.textContent = audioGainToText(clip!.volume ?? 1);
+          writeReadout(audioGainToText(clip!.volume ?? 1));
         } else if (intent.kind === "point") {
           const point = volumePoints(clip!.automation, active.timeline.fps)?.[
             intent.index
           ];
-          readout.current.textContent = point
-            ? `${audioGainToText(gainTimesLane(clip!.volume ?? 1, point.gain))} at ${formatTimecode(clip!.start + Math.round(point.frame), active.timeline.fps)}`
-            : "";
+          writeReadout(
+            point
+              ? `${audioGainToText(gainTimesLane(clip!.volume ?? 1, point.gain))} at ${formatTimecode(clip!.start + Math.round(point.frame), active.timeline.fps)}`
+              : "",
+          );
         } else {
-          readout.current.textContent = `${next.delta < 0 ? "-" : "+"}${formatTimecode(Math.abs(next.delta), active.timeline.fps)}`;
+          writeTravel(
+            next,
+            active.timeline.fps,
+            intent.kind === "trim" ? clip : undefined,
+          );
         }
         readout.current.hidden = false;
       }
     }
-    if (readout.current && !readout.current.hidden) {
-      const { intent } = active;
-      if (intent.kind === "speed" && speedHeld.current && !speedPoint) return;
-      const held =
-        intent.kind === "gain"
-          ? (preview.current?.shown ?? active.timeline).clips.find(
-              (clip) => clip.id === intent.clipId,
-            )
+    if (!readout.current || readout.current.hidden) return;
+    const { intent } = active;
+    if (intent.kind === "speed" && speedHeld.current && !speedPoint) return;
+    const edit = preview.current?.shown ?? active.timeline;
+    // A trim's or roll's readout rides the held edge, at the top of the clip's body.
+    const edge =
+      intent.kind === "trim"
+        ? edit.clips.find((clip) => clip.id === intent.clipId)
+        : intent.kind === "roll"
+          ? edit.clips.find((clip) => clip.id === intent.left)
           : undefined;
+    if (edge) {
+      const frame =
+        intent.kind === "trim" && intent.edge === "start"
+          ? edge.start + (intent.ripple ? (preview.current?.delta ?? 0) : 0)
+          : clipEnd(edge);
+      const row = rowOf(edge.track);
       placeReadout(
-        readout.current,
-        speedPoint ?? at,
-        edge,
-        readoutWidth,
-        readoutHeight,
-        speedPoint?.y ?? (held ? gainLineAt(held, active.timeline.fps) : null),
+        { x: frame * ppf, y: (row?.top ?? 0) + nameStrip() + 2 },
+        { gap: READOUT_GAP, flip: READOUT_FLIP, line: null },
       );
+      return;
     }
+    const held =
+      intent.kind === "gain"
+        ? edit.clips.find((clip) => clip.id === intent.clipId)
+        : undefined;
+    placeReadout(speedPoint ?? at, {
+      gap: 14,
+      below: 18,
+      line:
+        speedPoint?.y ?? (held ? gainLineAt(held, active.timeline.fps) : null),
+    });
+  }
+
+  /** Sets the readout to plain text. */
+  function writeReadout(text: string) {
+    const label = readout.current;
+    if (!label || readoutText.current === text) return;
+    readoutText.current = text;
+    label.textContent = text;
+    delete label.dataset.limit;
+  }
+
+  /**
+   * Sets the readout for a drag that moves an edge or clips: how far, the length a trimmed clip
+   * will have, and what the edge snapped to, or the limit that stopped it.
+   */
+  function writeTravel(next: Preview, fps: Fps, trimmed?: Clip) {
+    const label = readout.current;
+    const name = next.limit ?? next.snap?.name;
+    const text = `${next.delta}:${trimmed?.duration}:${next.limit}:${name}`;
+    if (!label || readoutText.current === text) return;
+    readoutText.current = text;
+    label.replaceChildren(
+      deltaReadout(next.delta, fps),
+      ...(trimmed
+        ? [span("tl-readout-quiet", formatTimecode(trimmed.duration, fps))]
+        : []),
+      ...(name ? [span("tl-readout-name", name)] : []),
+    );
+    label.toggleAttribute("data-limit", next.limit !== undefined);
   }
 
   /** The scroller's bottom right corner in the lanes, which the readout stays inside. */
   function scrollerEdge() {
-    const scroller = latest.current.lanes.current
-      ?.closest(".tl-scroll")
-      ?.getBoundingClientRect();
-    return scroller
-      ? local(scroller.right, scroller.bottom)
+    const corner =
+      latest.current.viewport.current?.bounds().scroller ??
+      latest.current.lanes.current
+        ?.closest(".tl-scroll")
+        ?.getBoundingClientRect();
+    return corner
+      ? local(corner.right, corner.bottom)
       : { x: Infinity, y: Infinity };
   }
 
-  /** Level readouts align with their line or point; other readouts follow the pointer. */
+  /**
+   * Puts the readout `gap` pixels right of a point, or left of it within `flip` pixels of the
+   * timeline's right side. Level readouts centre on their line; others sit `below` the point.
+   * Its size comes from a resize observer, so nothing here reads layout.
+   */
   function placeReadout(
-    label: HTMLElement,
     at: { x: number; y: number },
-    edge: { x: number; y: number },
-    width: number,
-    height: number,
-    line: number | null,
+    {
+      gap,
+      flip,
+      below = 0,
+      line,
+    }: { gap: number; flip?: number; below?: number; line: number | null },
   ) {
-    const top = line === null ? at.y + 18 : line - height / 2;
-    label.style.transform = `translate(${Math.min(at.x + 14, edge.x - width - 8)}px, ${Math.min(top, edge.y - height - 8)}px)`;
+    const place = () => {
+      const label = readout.current;
+      if (!label) return;
+      const { width, height } = readoutSize.current;
+      const edge = scrollerEdge();
+      const left =
+        edge.x - at.x < (flip ?? 0) || at.x + gap + width > edge.x - 8
+          ? at.x - gap - width
+          : at.x + gap;
+      const top = line === null ? at.y + below : line - height / 2;
+      label.style.transform = `translate(${left}px, ${Math.min(top, edge.y - height - 8)}px)`;
+    };
+    readoutPlace.current = place;
+    place();
   }
 
   /** How far down the lanes a held clip's gain line is under the pointer, in pixels. */
@@ -831,16 +998,12 @@ export function useLaneGestures(options: LaneGestureOptions) {
       : null;
     const line = gainLineAt(clip, fps);
     if (!label || line === null) return;
-    label.textContent = audioGainToText(clip.volume ?? 1);
+    writeReadout(audioGainToText(clip.volume ?? 1));
     label.hidden = false;
-    placeReadout(
-      label,
-      local(pointer.current.x, pointer.current.y),
-      scrollerEdge(),
-      label.offsetWidth,
-      label.offsetHeight,
+    placeReadout(local(pointer.current.x, pointer.current.y), {
+      gap: 14,
       line,
-    );
+    });
   }
 
   function finish(outcome: Outcome) {
@@ -1072,7 +1235,7 @@ export function useLaneGestures(options: LaneGestureOptions) {
     const cut = bladePreview(
       timeline,
       hit.clip,
-      frameAt(event.clientX),
+      exactFrameAt(event.clientX),
       hoverTargets.current.frames,
       reach(event.ctrlKey || event.metaKey),
     );
@@ -1081,7 +1244,7 @@ export function useLaneGestures(options: LaneGestureOptions) {
       cut.valid ? (cut.at ?? null) : null,
       rowOf(hit.clip.track),
     );
-    mark(snapLine.current, cut.snap);
+    mark(snapLine.current, cut.snap?.frame ?? null);
   }
 
   function onPointerDown(event: PointerEvent<HTMLDivElement>) {
@@ -1190,7 +1353,7 @@ export function useLaneGestures(options: LaneGestureOptions) {
       timeline,
       intent,
       selected.ids,
-      frameAt(event.clientX),
+      exactFrameAt(event.clientX),
       playhead(),
     );
     if (intent.kind === "gain" && hit)
@@ -1329,7 +1492,11 @@ export function useLaneGestures(options: LaneGestureOptions) {
     )
       event.currentTarget.dataset.cursor = "move";
     aimBus(event.clientX, event.clientY);
-    update();
+    // Moves can arrive faster than frames; the drag is drawn once per frame, from the last.
+    pending.current ||= requestAnimationFrame(() => {
+      pending.current = 0;
+      update();
+    });
   }
 
   /** A clip move over a mixer bus strip offers to route its clips there instead. */
@@ -1406,6 +1573,25 @@ export function useLaneGestures(options: LaneGestureOptions) {
       window.removeEventListener("blur", cancel);
       end("cancel");
     };
+  }, []);
+  // The readout's size, for placing it without reading layout. A new size places it again.
+  useEffect(() => {
+    snapSettle.current =
+      cssMilliseconds(
+        getComputedStyle(document.documentElement).getPropertyValue(
+          "--duration-tick",
+        ),
+      ) || 0;
+    const label = readout.current;
+    if (!label) return;
+    const observer = new ResizeObserver(([entry]) => {
+      const box = entry?.borderBoxSize[0];
+      if (!box) return;
+      readoutSize.current = { width: box.inlineSize, height: box.blockSize };
+      if (!label.hidden) readoutPlace.current?.();
+    });
+    observer.observe(label);
+    return () => observer.disconnect();
   }, []);
   // Server answers may replace the timeline, but never the gesture's starting point or commands.
   useLayoutEffect(() => {
@@ -1509,21 +1695,17 @@ export function useLaneGestures(options: LaneGestureOptions) {
     box.textContent = `${mode === "insert" ? "Insert" : "Overwrite"}: ${box.dataset.newTrack === "true" ? `${row.id}: ` : ""}${media.src.split("/").at(-1) ?? ""}`;
     const hint = readout.current;
     if (hint) {
-      const width = hint.offsetWidth || 220;
-      const height = hint.offsetHeight || 24;
-      const point = local(event.clientX, event.clientY);
-      const scroller = latest.current.lanes.current
-        ?.closest(".tl-scroll")
-        ?.getBoundingClientRect();
-      const edge = scroller
-        ? local(scroller.right, scroller.bottom)
-        : { x: Infinity, y: Infinity };
-      hint.textContent =
+      writeReadout(
         mode === "insert"
           ? "Release Ctrl/Cmd+Shift to overwrite"
-          : "Ctrl/Cmd+Shift to insert";
-      hint.style.transform = `translate(${Math.min(point.x + 14, edge.x - width - 8)}px, ${Math.min(point.y + 18, edge.y - height - 8)}px)`;
+          : "Ctrl/Cmd+Shift to insert",
+      );
       hint.hidden = false;
+      placeReadout(local(event.clientX, event.clientY), {
+        gap: 14,
+        below: 18,
+        line: null,
+      });
     }
     mark(box, drop.at ?? 0, row);
   }

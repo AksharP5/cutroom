@@ -198,6 +198,282 @@ for (const count of [400, 500] as const)
     },
   );
 
+declare global {
+  interface Window {
+    inputToPaint: {
+      arm(clipId?: string): void;
+      read(event?: "keydown" | "pointermove"): {
+        paint: number;
+        dropped: number;
+        stalls: number;
+        frames: number;
+        interval: number;
+      };
+    };
+  }
+}
+
+/**
+ * Input to paint and stalls for the inputs an editor repeats all day, at 1,000 clips and a
+ * working zoom: a keyboard edit, a zoom key, and the start of a trim. Each is the median of five
+ * presses after one warm-up round, so one slow frame on a shared runner does not fail the gate.
+ * Click selection is asserted before Shift+X and its zero-forced-layout press is gated in
+ * `e2e/timeline-fit.spec.ts`.
+ *
+ * A stall is two or more refreshes in a row that drew nothing new. The GPU targets are 32 ms for
+ * keys and 16 ms for drag start with no dropped frame. Because Event Timing does not report
+ * `pointermove`, trim drag start sends a single move past snap reach, observes the held clip's
+ * first changed geometry (`data-held` + `transform`), and reads the next `requestAnimationFrame`
+ * timestamp as a presentation proxy (~30 ms at 60 Hz with zero dropped frames because
+ * `pointermove` coalesces into `requestAnimationFrame`). CI's software renderer misses the GPU
+ * targets (Shift+X measured 80 to 112 ms across runs on GitHub software runners) and single
+ * dropped frames swing between runs of the same code, so these budgets are CI software ceilings
+ * and gate stalls; the log keeps every dropped frame. docs/performance.md has the GPU, local
+ * software, and CI numbers.
+ */
+const paintBudgets = {
+  "Shift+X ripple delete": { paint: 136, stalls: 3 },
+  "Ctrl+= zoom": { paint: 64, stalls: 0 },
+  "Ctrl+- zoom": { paint: 64, stalls: 0 },
+  "trim drag start": { paint: 48, stalls: 0 },
+};
+
+test(
+  "1,000 clips paint a keyboard edit, a zoom key and a drag start inside their budgets",
+  { tag: "@performance" },
+  async ({ page, request }) => {
+    test.setTimeout(240_000);
+    await page.addInitScript(() => {
+      if (window !== top) return;
+      // Event Timing reports an input's time to the next paint, in steps of 8 ms, once it
+      // reaches 16 ms. An input that reports nothing painted sooner.
+      const events: { name: string; start: number; duration: number }[] = [];
+      // A variable, as the DOM library has no type for Event Timing's threshold yet.
+      const timing = { type: "event", durationThreshold: 16, buffered: true };
+      new PerformanceObserver((list) => {
+        for (const entry of list.getEntries())
+          if (entry.name === "keydown" || entry.name === "pointerdown")
+            events.push({
+              name: entry.name,
+              start: entry.startTime,
+              duration: entry.duration,
+            });
+      }).observe(timing);
+      let frames: number[] = [];
+      let armed = 0;
+      let moveAt = 0;
+      let trimPaint: number | null = null;
+      let watchingTrim: MutationObserver | null = null;
+      document.addEventListener(
+        "pointermove",
+        (event) => {
+          if (armed && trimPaint === null) moveAt = event.timeStamp;
+        },
+        true,
+      );
+      const loop = (time: number) => {
+        if (armed) frames.push(time);
+        requestAnimationFrame(loop);
+      };
+      requestAnimationFrame(loop);
+      window.inputToPaint = {
+        arm(clipId?: string) {
+          watchingTrim?.disconnect();
+          watchingTrim = null;
+          armed = performance.now();
+          frames = [];
+          moveAt = 0;
+          trimPaint = null;
+          const target = clipId
+            ? document.querySelector<HTMLElement>(
+                `[data-clip="${CSS.escape(clipId)}"]`,
+              )
+            : null;
+          if (target) {
+            const initialTransform = target.style.transform;
+            const observer = new MutationObserver(() => {
+              if (
+                !moveAt ||
+                trimPaint !== null ||
+                !target.hasAttribute("data-held") ||
+                target.style.transform === initialTransform
+              )
+                return;
+              const start = moveAt;
+              observer.disconnect();
+              watchingTrim = null;
+              requestAnimationFrame((presented) => {
+                trimPaint = Math.round(presented - start);
+              });
+            });
+            observer.observe(target, {
+              attributes: true,
+              attributeFilter: ["data-held", "style"],
+            });
+            watchingTrim = observer;
+          }
+        },
+        read(event = "keydown") {
+          watchingTrim?.disconnect();
+          watchingTrim = null;
+          const since = armed;
+          armed = 0;
+          const gaps = frames
+            .slice(1)
+            .map((time, index) => time - frames[index]!);
+          const interval = [...gaps].sort((a, b) => a - b)[gaps.length >> 1]!;
+          const timed = events.filter(
+            (entry) => entry.name === event && entry.start >= since,
+          );
+          const paint =
+            event === "pointermove"
+              ? (trimPaint ?? Number.NaN)
+              : Math.max(16, ...timed.map((entry) => entry.duration));
+          return {
+            paint,
+            // Refreshes the display had that drew nothing new, counting from the typical interval.
+            dropped: gaps.reduce(
+              (sum, gap) => sum + Math.max(0, Math.round(gap / interval) - 1),
+              0,
+            ),
+            // Frames that missed two refreshes or more: a hitch, not runner noise.
+            stalls: gaps.filter((gap) => gap > interval * 2.5).length,
+            frames: frames.length,
+            interval,
+          };
+        },
+      };
+    });
+    const project = await timelineWorkload(request, 1000);
+    await page.goto(`/#project/${project.id}`);
+    await waitForTimelineBodies(page);
+    // A working zoom: clips a few dozen pixels wide.
+    for (let step = 0; step < 7; step++) {
+      await page.keyboard.press("Control+Equal");
+      await page.waitForTimeout(200);
+    }
+    await page.waitForTimeout(1000);
+    const samples = Object.fromEntries(
+      Object.keys(paintBudgets).map((name) => [
+        name,
+        [] as ReturnType<Window["inputToPaint"]["read"]>[],
+      ]),
+    ) as Record<
+      keyof typeof paintBudgets,
+      ReturnType<Window["inputToPaint"]["read"]>[]
+    >;
+    const grid = page.locator(".tl-grid");
+    const scale = () =>
+      grid.evaluate((element: HTMLElement) =>
+        Number(element.style.getPropertyValue("--ppf")),
+      );
+    // The first round warms the editor up and is not counted.
+    let warm = false;
+    const measure = async (
+      name: keyof typeof paintBudgets,
+      input: () => Promise<void>,
+      event: "keydown" | "pointermove" = "keydown",
+      settle = 600,
+      clipId?: string,
+    ) => {
+      await page.evaluate((id) => window.inputToPaint.arm(id), clipId);
+      await input();
+      await page.waitForTimeout(settle);
+      const sample = await page.evaluate(
+        (event) => window.inputToPaint.read(event),
+        event,
+      );
+      if (warm) samples[name].push(sample);
+    };
+    for (let run = 0; run < 6; run++) {
+      warm = run > 0;
+      const clip = await page.evaluate((run) => {
+        const picked = [
+          ...document.querySelectorAll<HTMLElement>(
+            ".tl-lanes .tl-clip[data-clip].video",
+          ),
+        ]
+          .map((element) => ({
+            id: element.dataset.clip!,
+            box: element.getBoundingClientRect(),
+          }))
+          .filter(({ box: { x, width } }) => x > 600 && x < 1300 && width > 28)[
+          run * 2
+        ];
+        if (!picked) throw new Error("No clip in view.");
+        return {
+          id: picked.id,
+          x: picked.box.x,
+          y: picked.box.y + picked.box.height / 2,
+          right: picked.box.right,
+          width: picked.box.width,
+        };
+      }, run);
+      await page.mouse.click(clip.x + 12, clip.y);
+      await expect(
+        page.locator(`[data-clip-outline="${clip.id}"]`),
+      ).toBeVisible();
+      await page.waitForTimeout(400);
+      await measure("Shift+X ripple delete", () =>
+        page.keyboard.press("Shift+X"),
+      );
+      await expect(page.locator(`[data-clip="${clip.id}"]`)).toHaveCount(0);
+      await page.keyboard.press("Control+z");
+      await expect(page.locator(`[data-clip="${clip.id}"]`)).toBeVisible();
+      await page.waitForTimeout(800);
+      await page.keyboard.press("Escape");
+      await page.mouse.move(clip.right - 2, clip.y);
+      await page.waitForTimeout(120);
+      await page.mouse.down();
+      await page.waitForTimeout(120);
+      await measure(
+        "trim drag start",
+        () => page.mouse.move(clip.right - 22, clip.y),
+        "pointermove",
+        600,
+        clip.id,
+      );
+      await expect(page.locator(".tl-readout")).toBeVisible();
+      const heldClip = page.locator(`[data-clip="${clip.id}"][data-held]`);
+      await expect(heldClip).toHaveCount(1);
+      const heldBox = await heldClip.boundingBox();
+      expect(heldBox?.width ?? clip.width).toBeLessThan(clip.width - 1);
+      await page.keyboard.press("Escape");
+      await page.mouse.up();
+      await page.waitForTimeout(500);
+      const beforeZoomIn = await scale();
+      await measure("Ctrl+= zoom", () => page.keyboard.press("Control+Equal"));
+      expect(await scale()).toBeGreaterThan(beforeZoomIn);
+      const beforeZoomOut = await scale();
+      await measure("Ctrl+- zoom", () => page.keyboard.press("Control+Minus"));
+      expect(await scale()).toBeLessThan(beforeZoomOut);
+    }
+    const median = (values: number[]) =>
+      [...values].sort((a, b) => a - b)[values.length >> 1]!;
+    const summary = Object.fromEntries(
+      Object.entries(samples).map(([name, runs]) => [
+        name,
+        {
+          paint: median(runs.map((run) => run.paint)),
+          dropped: median(runs.map((run) => run.dropped)),
+          stalls: median(runs.map((run) => run.stalls)),
+          runs,
+        },
+      ]),
+    );
+    console.log(JSON.stringify({ inputToPaint: summary }));
+    for (const [name, budget] of Object.entries(paintBudgets)) {
+      const { paint, stalls } = summary[name]!;
+      expect(paint, `${name}: median input to paint, ms`).toBeLessThanOrEqual(
+        budget.paint,
+      );
+      expect(stalls, `${name}: median stalls`).toBeLessThanOrEqual(
+        budget.stalls,
+      );
+    }
+  },
+);
+
 test(
   "a keyboard zoom at the timeline origin does not force layout",
   { tag: "@performance" },
