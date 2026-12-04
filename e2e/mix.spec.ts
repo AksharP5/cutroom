@@ -181,7 +181,12 @@ test("drag clip gain and fades in single undo steps, then match stereo preview l
   await page.keyboard.press("Escape");
   await page.mouse.up();
   expect((await read()).timeline).toEqual(mix);
-  await expect(page.locator(".tl-meters")).toHaveCSS("width", "36px");
+  const meterWidth = await page.evaluate(() =>
+    getComputedStyle(document.documentElement)
+      .getPropertyValue("--size-meter")
+      .trim(),
+  );
+  await expect(page.locator(".tl-meters")).toHaveCSS("width", meterWidth);
   // A real boosted clip exercises the opaque iframe's Web Audio path, not native volume's unity clamp.
   const view = await read();
   expect(
