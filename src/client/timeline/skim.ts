@@ -4,6 +4,7 @@ import { frameAt } from "./math";
 export const SKIM_DELAY_MS = 120;
 export const SKIM_PREVIEW_WIDTH = 128;
 export const SKIM_PREVIEW_HEIGHT = 72;
+export const SKIM_CAPTION_MAX_WIDTH = 260;
 export const SKIM_ABOVE_RULER_PX = 6;
 export const SKIM_EDGE_MARGIN_PX = 12;
 
@@ -33,7 +34,11 @@ export interface SkimPosition {
   cardBottomY: number;
   /** Available horizontal room inside the timeline viewport for caption max-width. */
   roomWidth: number;
-  /** Which viewport edge, if any, clamped the card (so wider captions stay inside the viewport). */
+  /** Safe room (px, capped to caption max-width) to the left of the card inside the ruler viewport. */
+  leftRoom: number;
+  /** Safe room (px, capped to caption max-width) to the right of the card inside the ruler viewport. */
+  rightRoom: number;
+  /** Which viewport edge, if any, clamped the card. */
   clamp: SkimClamp;
 }
 
@@ -72,10 +77,21 @@ export function projectSkim(
   );
   const rawX = Math.round(geometry.left + lineViewX - effectiveCardWidth / 2);
   const cardX = Math.min(maxX, Math.max(minX, rawX));
+  const leftRoom = Math.min(SKIM_CAPTION_MAX_WIDTH, Math.max(0, cardX - minX));
+  const rightRoom = Math.min(SKIM_CAPTION_MAX_WIDTH, Math.max(0, maxX - cardX));
   const clamp: SkimClamp =
     rawX < minX ? "left" : rawX > maxX ? "right" : "none";
   const cardBottomY = Math.round(geometry.top - SKIM_ABOVE_RULER_PX);
-  return { frame, lineX, cardX, cardBottomY, roomWidth, clamp };
+  return {
+    frame,
+    lineX,
+    cardX,
+    cardBottomY,
+    roomWidth,
+    leftRoom,
+    rightRoom,
+    clamp,
+  };
 }
 
 export interface SkimCallbacks {
@@ -99,7 +115,7 @@ export interface SkimController {
   updateTotalFrames(totalFrames: number): void;
   /** Pointer press, key press, or drag start: cancels dwell and hides immediately. */
   dismiss(immediately?: boolean): void;
-  /** Pointer left the ruler: cancels dwell, clears geometry, and hides with leave fade. */
+  /** Pointer left the ruler: cancels dwell, clears geometry, and hides immediately. */
   leave(): void;
   isActive(): boolean;
   isPending(): boolean;
@@ -183,7 +199,7 @@ export function createSkimController(
       cancelDwell();
       active = false;
       lastClientX = null;
-      if (wasVisible || immediately) callbacks.onHide(immediately);
+      if (wasVisible) callbacks.onHide(immediately);
     },
     leave() {
       const wasVisible = active;
@@ -191,7 +207,7 @@ export function createSkimController(
       active = false;
       geometry = null;
       lastClientX = null;
-      if (wasVisible) callbacks.onHide(false);
+      if (wasVisible) callbacks.onHide(true);
     },
     isActive: () => active,
     isPending: () => dwell !== undefined,

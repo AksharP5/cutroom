@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   SKIM_ABOVE_RULER_PX,
+  SKIM_CAPTION_MAX_WIDTH,
   SKIM_DELAY_MS,
   SKIM_EDGE_MARGIN_PX,
   SKIM_PREVIEW_WIDTH,
@@ -60,16 +61,29 @@ describe("projectSkim", () => {
       cardX: 700 - SKIM_PREVIEW_WIDTH / 2,
       cardBottomY: 600 - SKIM_ABOVE_RULER_PX,
       roomWidth: 1000 - SKIM_EDGE_MARGIN_PX * 2,
+      leftRoom: SKIM_CAPTION_MAX_WIDTH,
+      rightRoom: SKIM_CAPTION_MAX_WIDTH,
       clamp: "none",
     });
   });
 
-  test("clamps the card inside left and right edges while keeping the exact guide line", () => {
+  test("clamps the card inside left and right edges while keeping the exact guide line and caption room", () => {
     const leftEdge = projectSkim(204, baseGeometry, 1000)!;
     expect(leftEdge.frame).toBe(2);
     expect(leftEdge.lineX).toBe(4);
     expect(leftEdge.cardX).toBe(baseGeometry.left + SKIM_EDGE_MARGIN_PX);
+    expect(leftEdge.leftRoom).toBe(0);
+    expect(leftEdge.rightRoom).toBe(SKIM_CAPTION_MAX_WIDTH);
     expect(leftEdge.clamp).toBe("left");
+
+    // Near left edge before the 128px card clamps: caption still knows exact room to left edge.
+    const nearLeft = projectSkim(290, baseGeometry, 1000)!;
+    expect(nearLeft.clamp).toBe("none");
+    expect(nearLeft.cardX).toBe(290 - SKIM_PREVIEW_WIDTH / 2);
+    expect(nearLeft.leftRoom).toBe(
+      nearLeft.cardX - (baseGeometry.left + SKIM_EDGE_MARGIN_PX),
+    );
+    expect(nearLeft.leftRoom).toBeLessThan(66);
 
     const rightEdge = projectSkim(1196, baseGeometry, 1000)!;
     expect(rightEdge.frame).toBe(498);
@@ -80,7 +94,20 @@ describe("projectSkim", () => {
         SKIM_EDGE_MARGIN_PX -
         SKIM_PREVIEW_WIDTH,
     );
+    expect(rightEdge.rightRoom).toBe(0);
+    expect(rightEdge.leftRoom).toBe(SKIM_CAPTION_MAX_WIDTH);
     expect(rightEdge.clamp).toBe("right");
+
+    // Near right edge before the 128px card clamps: caption knows exact room to right edge.
+    const nearRight = projectSkim(1110, baseGeometry, 1000)!;
+    expect(nearRight.clamp).toBe("none");
+    expect(nearRight.rightRoom).toBe(
+      baseGeometry.left +
+        baseGeometry.width -
+        SKIM_EDGE_MARGIN_PX -
+        (nearRight.cardX + SKIM_PREVIEW_WIDTH),
+    );
+    expect(nearRight.rightRoom).toBeLessThan(66);
   });
 
   test("accounts for horizontal scroll and clamps frame to totalFrames", () => {
@@ -193,7 +220,7 @@ describe("createSkimController", () => {
     expect(shown[1]!.frame).toBe(200);
   });
 
-  test("leave while active hides with non-immediate fade", () => {
+  test("leave while active hides immediately", () => {
     const { timer, advance } = fakeTimer();
     const hidden: boolean[] = [];
     const controller = createSkimController(
@@ -207,26 +234,50 @@ describe("createSkimController", () => {
     controller.enter(400, baseGeometry, 1000);
     advance(SKIM_DELAY_MS);
     controller.leave();
-    expect(hidden).toEqual([false]);
+    expect(hidden).toEqual([true]);
     expect(controller.isActive()).toBe(false);
   });
 
-  test("updateGeometry re-projects active skim when scroller scrolls or zooms", () => {
-    const { timer, advance } = fakeTimer();
+  test("dismiss on zoom or scroll cancels dwell, hides immediately, and rearms on next move with updated geometry", () => {
+    const { timer, advance, pending } = fakeTimer();
     const shown: SkimPosition[] = [];
+    const hidden: boolean[] = [];
     const controller = createSkimController(
       {
         onShow: (pos) => shown.push(pos),
-        onHide: () => {},
+        onHide: (imm) => hidden.push(imm),
       },
       { timer },
     );
 
+    // Pending dwell cancelled by scroll/zoom dismissal.
     controller.enter(400, baseGeometry, 1000);
-    advance(SKIM_DELAY_MS);
-    expect(shown.at(-1)!.frame).toBe(100);
-
+    advance(60);
+    expect(controller.isPending()).toBe(true);
+    controller.dismiss(true);
     controller.updateGeometry({ ...baseGeometry, scrollLeft: 200 });
-    expect(shown.at(-1)!.frame).toBe(200);
+    expect(pending()).toBe(0);
+    expect(controller.isPending()).toBe(false);
+    advance(SKIM_DELAY_MS);
+    expect(shown).toHaveLength(0);
+
+    // Next move on the ruler rearms cleanly with the updated scrollLeft.
+    controller.move(400);
+    advance(SKIM_DELAY_MS);
+    expect(shown).toHaveLength(1);
+    expect(shown[0]!.frame).toBe(200);
+
+    // Active skim dismissed immediately on zoom, then rearms with new ppf.
+    controller.dismiss(true);
+    controller.updateGeometry({ ...baseGeometry, scrollLeft: 200, ppf: 4 });
+    expect(controller.isActive()).toBe(false);
+    expect(hidden).toEqual([true]);
+    advance(SKIM_DELAY_MS);
+    expect(shown).toHaveLength(1);
+
+    controller.move(400);
+    advance(SKIM_DELAY_MS);
+    expect(shown).toHaveLength(2);
+    expect(shown[1]!.frame).toBe(100);
   });
 });

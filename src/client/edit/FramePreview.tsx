@@ -15,6 +15,7 @@ import { peekTimelineTile } from "../timeline/media";
 import { readReviewEntries } from "./timeline";
 import "./programme-rail.css";
 
+/** Default hover dwell for the programme rail; ruler skim passes dwellMs={0} and owns its 120ms dwell. */
 const DWELL_MS = 80;
 type ReviewResult = Awaited<ReturnType<typeof readReviewEntries>>;
 const reviewCache = new Map<string, Promise<ReviewResult>>();
@@ -50,7 +51,11 @@ export type FramePreviewPlacement = {
   cardBottomY: number;
   /** Available horizontal room (px) for the caption. */
   roomWidth: number;
-  /** Edge clamp state so wider captions stay inside the viewport. */
+  /** Safe horizontal room (px) to the left of the card inside its viewport. */
+  leftRoom: number;
+  /** Safe horizontal room (px) to the right of the card inside its viewport. */
+  rightRoom: number;
+  /** Edge clamp state of the preview card. */
   clamp: "left" | "right" | "none";
 };
 
@@ -81,6 +86,7 @@ export function FramePreview({
   dwellMs = DWELL_MS,
   portal = false,
   showPointer = true,
+  dismissOnKey = true,
   positionClassName = "frame-preview-position",
   onRender,
   onHide,
@@ -98,6 +104,7 @@ export function FramePreview({
   dwellMs?: number;
   portal?: boolean;
   showPointer?: boolean;
+  dismissOnKey?: boolean;
   positionClassName?: string;
   onRender?: (frame: number, x: number) => void;
   onHide?: (immediately: boolean) => void;
@@ -223,6 +230,8 @@ export function FramePreview({
     let lastImage: ImageBitmap | undefined;
     let lastIndex = -1;
     let lastRoomWidth = -1;
+    let lastLeftRoom = -1;
+    let lastRightRoom = -1;
     let lastClamp: FramePreviewPlacement["clamp"] | undefined;
     let latest: Point | undefined;
     let request = 0;
@@ -240,6 +249,20 @@ export function FramePreview({
         if (placement.roomWidth !== lastRoomWidth) {
           lastRoomWidth = placement.roomWidth;
           card.style.setProperty("--preview-room", `${placement.roomWidth}px`);
+        }
+        if (placement.leftRoom !== lastLeftRoom) {
+          lastLeftRoom = placement.leftRoom;
+          card.style.setProperty(
+            "--preview-left-room",
+            `${placement.leftRoom}px`,
+          );
+        }
+        if (placement.rightRoom !== lastRightRoom) {
+          lastRightRoom = placement.rightRoom;
+          card.style.setProperty(
+            "--preview-right-room",
+            `${placement.rightRoom}px`,
+          );
         }
         if (placement.clamp !== lastClamp) {
           lastClamp = placement.clamp;
@@ -355,14 +378,14 @@ export function FramePreview({
     };
     refresh.current = schedule;
     const keydown = () => hide(true);
-    window.addEventListener("keydown", keydown, true);
+    if (dismissOnKey) window.addEventListener("keydown", keydown, true);
     return () => {
-      window.removeEventListener("keydown", keydown, true);
+      if (dismissOnKey) window.removeEventListener("keydown", keydown, true);
       control.current = null;
       refresh.current = null;
       hide(true);
     };
-  }, [control, projectId, composition, dwellMs, showPointer]);
+  }, [control, projectId, composition, dwellMs, showPointer, dismissOnKey]);
 
   const cardNode = (
     <div

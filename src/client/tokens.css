@@ -418,7 +418,7 @@
   --duration-hud-hold: 900ms; /* a transient HUD value, after the last input that changed it */
   --duration-confirm-hold: 1200ms; /* "Copied 3 clips" */
   --duration-toast-hold: 4000ms;
-  --delay-skim: 120ms; /* dwell on the ruler before its frame preview; the rail has none */
+  --delay-skim: 120ms; /* dwell on the ruler before its frame preview; the rail uses 80ms */
   --delay-wait: 300ms; /* before any waiting text appears; the last frame holds until then */
   --delay-hold-key: 400ms; /* L or J held this long is momentary and returns on release */
   --delay-tooltip: 500ms; /* the first tooltip; the next within 300ms opens at once */

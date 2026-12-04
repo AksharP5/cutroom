@@ -1219,6 +1219,8 @@ export function Timeline({
           cardX: pos.cardX,
           cardBottomY: pos.cardBottomY,
           roomWidth: pos.roomWidth,
+          leftRoom: pos.leftRoom,
+          rightRoom: pos.rightRoom,
           clamp: pos.clamp,
         });
       },
@@ -1239,12 +1241,17 @@ export function Timeline({
     window.addEventListener("blur", dismiss, { signal });
     const onScroll = () => {
       if (!rulerGeom.current || !scrollEl || !viewport.current) return;
+      const prev = rulerGeom.current;
+      const scrollLeft = scrollEl.scrollLeft;
+      const ppf = viewport.current.state().ppf;
       const next: RulerGeometry = {
-        ...rulerGeom.current,
-        scrollLeft: scrollEl.scrollLeft,
-        ppf: viewport.current.state().ppf,
+        ...prev,
+        scrollLeft,
+        ppf,
       };
       rulerGeom.current = next;
+      if (scrollLeft !== prev.scrollLeft || ppf !== prev.ppf)
+        controller.dismiss(true);
       controller.updateGeometry(next, totalFramesRef.current);
     };
     scrollEl?.addEventListener("scroll", onScroll, { passive: true, signal });
@@ -1649,11 +1656,16 @@ export function Timeline({
         if (flush) flushSync(update);
         else update();
         if (rulerGeom.current) {
+          const prev = rulerGeom.current;
+          const scrollLeft = Math.round(state.frames.from * state.ppf);
+          const moved =
+            scrollLeft !== prev.scrollLeft || state.ppf !== prev.ppf;
           rulerGeom.current = {
-            ...rulerGeom.current,
-            scrollLeft: Math.round(state.frames.from * state.ppf),
+            ...prev,
+            scrollLeft,
             ppf: state.ppf,
           };
+          if (moved) skimController.current?.dismiss(true);
           skimController.current?.updateGeometry(
             rulerGeom.current,
             totalFramesRef.current,
@@ -2535,6 +2547,7 @@ export function Timeline({
         dwellMs={0}
         portal
         showPointer={false}
+        dismissOnKey={false}
         positionClassName="tl-skim-preview"
         onRender={syncSkimLines}
         onHide={hideSkimLines}

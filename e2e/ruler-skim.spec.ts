@@ -11,6 +11,7 @@ import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import { filmstripSettle, watchFilmstrip } from "./filmstrip-performance";
 import { expect, test } from "./fixtures";
 import { waitForTimelineBodies } from "./timeline-picks";
+import { installWorkCounters, settle } from "./work-counts";
 
 test("ruler skim waits 120ms, borrows cached tiles, clamps the card, and hides on key or press", async ({
   page,
@@ -53,13 +54,19 @@ test("ruler skim waits 120ms, borrows cached tiles, clamps the card, and hides o
     TimelineViewSchema.parse(
       await (await request.get(`${endpoint}/timeline`)).json(),
     );
+  const longOpening =
+    "Opening sequence with a very long chapter title that tests edge clamping";
+  const longAgent =
+    "Agent pass with an extra long description that must stay inside the viewport";
+  const longOutro =
+    "Outro credits sequence with a very long chapter title near the right edge";
   const marks = await request.post(`${endpoint}/commands`, {
     data: {
       expectedRevision: (await read()).revision,
       commands: [
-        { type: "setMarker", frame: 0, name: "Opening" },
+        { type: "setMarker", frame: 0, name: longOpening },
         { type: "setMarker", frame: 300, name: "Cutaway" },
-        { type: "setMarker", frame: 1800, name: "Outro" },
+        { type: "setMarker", frame: 1800, name: longOutro },
       ],
     },
   });
@@ -77,8 +84,8 @@ test("ruler skim waits 120ms, borrows cached tiles, clamps the card, and hides o
       arguments: {
         projectId: project.id,
         expectedRevision: (await read()).revision,
-        label: "Agent pass",
-        commands: [{ type: "setClip", clipId: "outro", text: "Agent pass" }],
+        label: longAgent,
+        commands: [{ type: "setClip", clipId: "credits", text: "Agent pass" }],
       },
     });
     expect(edited.isError, JSON.stringify(edited.content)).not.toBe(true);
@@ -150,7 +157,7 @@ test("ruler skim waits 120ms, borrows cached tiles, clamps the card, and hides o
     await expect(canvas).toBeVisible();
     await expect(canvas).toHaveCSS("width", "128px");
     await expect(canvas).toHaveCSS("height", "72px");
-    await expect(card.locator(".frame-preview-label")).toHaveText("Opening");
+    await expect(card.locator(".frame-preview-label")).toHaveText(longOpening);
     const innerBox = (await card.locator(".frame-preview-card").boundingBox())!;
     expect(innerBox.x).toBeCloseTo(rulerBox.x + 12, 0);
     expect(rulerBox.y - (innerBox.y + innerBox.height)).toBeCloseTo(6, 1);
@@ -159,7 +166,7 @@ test("ruler skim waits 120ms, borrows cached tiles, clamps the card, and hides o
   await test.step("hovering an agent span names it in blue and hides canvas when no video tile exists", async () => {
     const spanBox = (await page.locator(".tl-agent-span").boundingBox())!;
     await page.mouse.move(spanBox.x + spanBox.width / 2, y);
-    await expect(card.locator(".frame-preview-label")).toHaveText("Agent pass");
+    await expect(card.locator(".frame-preview-label")).toHaveText(longAgent);
     await expect(card.locator(".frame-preview-label")).toHaveAttribute(
       "data-agent",
       "",
@@ -167,18 +174,131 @@ test("ruler skim waits 120ms, borrows cached tiles, clamps the card, and hides o
     await expect(canvas).toBeHidden();
   });
 
-  await test.step("near the right edge clamps the card while the guide line keeps exact time", async () => {
+  await test.step("long chapter and agent captions stay inside both edges, even before the 128px thumbnail clamps", async () => {
+    const assertInside = async (minLeft: number, maxRight: number) => {
+      const innerBox = (await card
+        .locator(".frame-preview-card")
+        .boundingBox())!;
+      const captionBox = (await card
+        .locator(".frame-preview-caption")
+        .boundingBox())!;
+      expect(innerBox.x).toBeGreaterThanOrEqual(minLeft - 1);
+      expect(innerBox.x + innerBox.width).toBeLessThanOrEqual(maxRight + 1);
+      expect(captionBox.x).toBeGreaterThanOrEqual(minLeft - 1);
+      expect(captionBox.x + captionBox.width).toBeLessThanOrEqual(maxRight + 1);
+    };
+
     const visibleRight = scrollBox.x + scrollBox.width;
+    // Near left edge before the 128px card clamps (cardX = rulerBox.x + 24, leftRoom = 12px).
+    await page.mouse.move(rulerBox.x + 88, y);
+    await expect(card).toHaveAttribute("data-clamp", "none");
+    await assertInside(rulerBox.x + 12, visibleRight - 12);
+
+    // Near right edge before the 128px card clamps.
+    await page.mouse.move(visibleRight - 88, y);
+    await expect(card).toHaveAttribute("data-clamp", "none");
+    await assertInside(rulerBox.x + 12, visibleRight - 12);
+
+    // At the right edge where the 128px card clamps.
     await page.mouse.move(visibleRight - 4, y);
     await expect(card).toHaveAttribute("data-clamp", "right");
     const innerBox = (await card.locator(".frame-preview-card").boundingBox())!;
     expect(innerBox.x + innerBox.width).toBeCloseTo(visibleRight - 12, 0);
+    await assertInside(rulerBox.x + 12, visibleRight - 12);
+
+    // Narrow ~920px viewport: check both left and right edges (both before and after card clamp).
+    const originalViewport = page.viewportSize()!;
+    await page.setViewportSize({ width: 920, height: 700 });
+    await page.waitForTimeout(100);
+    const narrowRuler = (await ruler.boundingBox())!;
+    const narrowScroll = (await page.locator(".tl-scroll").boundingBox())!;
+    const narrowY = narrowRuler.y + narrowRuler.height / 2;
+    const narrowMin = narrowRuler.x + 12;
+    const narrowMax = narrowScroll.x + narrowScroll.width - 12;
+
+    await page.mouse.move(narrowRuler.x + 88, narrowY);
+    await expect(card).toHaveAttribute("data-visible", "");
+    await expect(card).toHaveAttribute("data-clamp", "none");
+    await assertInside(narrowMin, narrowMax);
+
+    await page.mouse.move(narrowRuler.x + 2, narrowY);
+    await expect(card).toHaveAttribute("data-clamp", "left");
+    await assertInside(narrowMin, narrowMax);
+
+    await page.mouse.move(narrowScroll.x + narrowScroll.width - 88, narrowY);
+    await expect(card).toHaveAttribute("data-clamp", "none");
+    await assertInside(narrowMin, narrowMax);
+
+    await page.mouse.move(narrowScroll.x + narrowScroll.width - 4, narrowY);
+    await expect(card).toHaveAttribute("data-clamp", "right");
+    await assertInside(narrowMin, narrowMax);
+
+    await page.setViewportSize(originalViewport);
+    await page.waitForTimeout(100);
   });
 
   // Playhead never moved, zero network requests, zero video decodes.
   await expect(clock).toHaveText(parked ?? "");
   expect(requests).toEqual([]);
   expect(await decodes()).toBe(beforeDecodes);
+
+  await test.step("pointer leave hides the skim immediately with no fade", async () => {
+    const freshRuler = (await ruler.boundingBox())!;
+    const freshY = freshRuler.y + freshRuler.height / 2;
+    await page.mouse.move(freshRuler.x + 120, freshY);
+    await expect(card).toHaveAttribute("data-visible", "");
+    await page.mouse.move(freshRuler.x + 120, freshRuler.y - 40);
+    await expect(card).not.toHaveAttribute("data-visible", "");
+    await expect(card.locator(".frame-preview-card")).toHaveCSS(
+      "transition-duration",
+      "0s",
+    );
+    await expect(card.locator(".frame-preview-card")).toHaveCSS("opacity", "0");
+    await expect(rulerLine).not.toHaveAttribute("data-visible", "");
+    await expect(laneLine).not.toHaveAttribute("data-visible", "");
+  });
+
+  await test.step("zoom and horizontal scroll dismiss immediately and rearm cleanly on next move", async () => {
+    const freshRuler = (await ruler.boundingBox())!;
+    const freshY = freshRuler.y + freshRuler.height / 2;
+    await page.mouse.move(freshRuler.x + 160, freshY);
+    await expect(card).toHaveAttribute("data-visible", "");
+
+    // Pinch zoom on the ruler dismisses immediately.
+    await ruler.evaluate((el) => {
+      el.dispatchEvent(
+        new WheelEvent("wheel", {
+          bubbles: true,
+          cancelable: true,
+          ctrlKey: true,
+          deltaY: -240,
+          clientX: el.getBoundingClientRect().left + 160,
+          clientY: el.getBoundingClientRect().top + 10,
+        }),
+      );
+    });
+    await expect(card).not.toHaveAttribute("data-visible", "");
+    await expect(card.locator(".frame-preview-card")).toHaveCSS("opacity", "0");
+    await page.waitForTimeout(160);
+    await expect(card).not.toHaveAttribute("data-visible", "");
+
+    // Next eligible pointer move on the ruler rearms after 120ms.
+    await page.mouse.move(freshRuler.x + 180, freshY);
+    await expect(card).toHaveAttribute("data-visible", "");
+
+    // Horizontal scroll dismisses immediately.
+    await page.locator(".tl-scroll").evaluate((el) => {
+      el.scrollLeft += 120;
+    });
+    await expect(card).not.toHaveAttribute("data-visible", "");
+    await expect(card.locator(".frame-preview-card")).toHaveCSS("opacity", "0");
+    await page.waitForTimeout(160);
+    await expect(card).not.toHaveAttribute("data-visible", "");
+
+    // Moving on the ruler rearms cleanly at the scrolled position.
+    await page.mouse.move(freshRuler.x + 200, freshY);
+    await expect(card).toHaveAttribute("data-visible", "");
+  });
 
   await test.step("a key hides the skim immediately and cancels pending dwell without consuming the key", async () => {
     await page.keyboard.press("Shift");
@@ -246,6 +366,7 @@ test(
       ).json(),
     );
 
+    await installWorkCounters(page);
     await watchFilmstrip(page, false);
     await page.addInitScript(() => {
       if (self !== top) return;
@@ -258,10 +379,46 @@ test(
         },
       });
     });
+
+    // Track in-flight and polling (202) media requests so waveforms finish before timing.
+    let inFlightMedia = 0;
+    let lastMediaActivity = Date.now();
+    page.on("request", (req) => {
+      if (/\/media\//.test(req.url())) {
+        inFlightMedia++;
+        lastMediaActivity = Date.now();
+      }
+    });
+    const finishMedia = (url: string) => {
+      if (/\/media\//.test(url)) {
+        inFlightMedia = Math.max(0, inFlightMedia - 1);
+        lastMediaActivity = Date.now();
+      }
+    };
+    page.on("response", (res) => finishMedia(res.url()));
+    page.on("requestfailed", (req) => finishMedia(req.url()));
+
     await page.goto(`/#project/${project.id}`);
     await expect(page.locator(".edit-stage[data-preview-ready]")).toBeVisible();
     await waitForTimelineBodies(page);
     await filmstripSettle(page, view.timeline.clips);
+    await expect
+      .poll(() => inFlightMedia === 0 && Date.now() - lastMediaActivity > 800, {
+        timeout: 30_000,
+        intervals: [100, 200],
+      })
+      .toBe(true);
+    await settle(page, 30);
+
+    const renderer = await page.evaluate(() => {
+      const gl = document.createElement("canvas").getContext("webgl");
+      const debug = gl?.getExtension("WEBGL_debug_renderer_info");
+      if (!gl || !debug) return null;
+      const value: unknown = gl.getParameter(debug.UNMASKED_RENDERER_WEBGL);
+      return typeof value === "string" ? value : null;
+    });
+    const software =
+      !renderer || /SwiftShader|llvmpipe|Basic Render/i.test(renderer);
 
     const ruler = page.locator(".tl-ruler");
     const card = page.locator(".tl-skim-preview");
@@ -317,6 +474,74 @@ test(
 
     const sweep = await page.evaluate(
       async ({ startX, y, distance }) => {
+        const geometryReads: string[] = [];
+        let inPointerMove = false;
+        const restorers: Array<() => void> = [];
+
+        const origBcr = Element.prototype.getBoundingClientRect;
+        Element.prototype.getBoundingClientRect = function (...args) {
+          if (inPointerMove) geometryReads.push("getBoundingClientRect");
+          return origBcr.apply(this, args);
+        };
+        restorers.push(() => {
+          Element.prototype.getBoundingClientRect = origBcr;
+        });
+
+        const origComputed = window.getComputedStyle;
+        window.getComputedStyle = function (...args) {
+          if (inPointerMove) geometryReads.push("getComputedStyle");
+          return origComputed.apply(this, args);
+        };
+        restorers.push(() => {
+          window.getComputedStyle = origComputed;
+        });
+
+        const wrapGetter = (proto: object, prop: string) => {
+          const desc = Object.getOwnPropertyDescriptor(proto, prop);
+          if (!desc?.get) return;
+          const origGet = desc.get;
+          Object.defineProperty(proto, prop, {
+            ...desc,
+            get() {
+              if (inPointerMove) geometryReads.push(prop);
+              return origGet.call(this);
+            },
+          });
+          restorers.push(() => Object.defineProperty(proto, prop, desc));
+        };
+        wrapGetter(HTMLElement.prototype, "offsetWidth");
+        wrapGetter(HTMLElement.prototype, "offsetLeft");
+        wrapGetter(Element.prototype, "clientWidth");
+        wrapGetter(Element.prototype, "scrollLeft");
+
+        const target = document.querySelector<HTMLElement>(".tl-ruler")!;
+        const rulerLine = document.querySelector<HTMLElement>(
+          ".tl-skim-ruler-line",
+        )!;
+        const rulerRect = origBcr.call(target);
+        const scrollEl = document.querySelector<HTMLElement>(".tl-scroll")!;
+        const scrollLeftDesc = Object.getOwnPropertyDescriptor(
+          Element.prototype,
+          "scrollLeft",
+        );
+        const initialScrollLeft = Number(
+          scrollLeftDesc?.get?.call(scrollEl) ?? 0,
+        );
+
+        let paints = 0;
+        let lastLineX = -1;
+        const observer = new MutationObserver(() => {
+          paints++;
+          const match = /translate3d\(([-\d.]+)px/.exec(
+            rulerLine.style.transform,
+          );
+          if (match) lastLineX = Number(match[1]);
+        });
+        observer.observe(rulerLine, {
+          attributes: true,
+          attributeFilter: ["style"],
+        });
+
         const gaps: number[] = [];
         let last = performance.now();
         let rafId = 0;
@@ -327,26 +552,65 @@ test(
         };
         rafId = requestAnimationFrame(tick);
 
-        const target = document.querySelector<HTMLElement>(".tl-ruler")!;
         const steps = 30;
-        for (let i = 1; i <= steps; i++) {
-          const clientX = startX + (distance * i) / steps;
-          target.dispatchEvent(
-            new PointerEvent("pointermove", {
-              bubbles: true,
-              clientX,
-              clientY: y,
-              pointerType: "mouse",
-            }),
-          );
-          await new Promise((resolve) => requestAnimationFrame(resolve));
+        const burstSize = 4;
+        let dispatchedMoves = 0;
+        let matchedLatest = 0;
+        try {
+          for (let i = 1; i <= steps; i++) {
+            const sliceStart = startX + (distance * (i - 1)) / steps;
+            const sliceEnd = startX + (distance * i) / steps;
+            let finalX = sliceEnd;
+            for (let b = 1; b <= burstSize; b++) {
+              finalX = sliceStart + ((sliceEnd - sliceStart) * b) / burstSize;
+              inPointerMove = true;
+              try {
+                target.dispatchEvent(
+                  new PointerEvent("pointermove", {
+                    bubbles: true,
+                    clientX: finalX,
+                    clientY: y,
+                    pointerType: "mouse",
+                  }),
+                );
+              } finally {
+                inPointerMove = false;
+              }
+              dispatchedMoves++;
+            }
+            await new Promise((resolve) => requestAnimationFrame(resolve));
+            // Allow MutationObserver microtask to flush after rAF paint.
+            await Promise.resolve();
+            const expectedViewX = Math.max(
+              0,
+              Math.min(rulerRect.width, finalX - rulerRect.left),
+            );
+            const expectedLineX = Math.round(expectedViewX + initialScrollLeft);
+            if (Math.abs(lastLineX - expectedLineX) <= 2) matchedLatest++;
+          }
+        } finally {
+          cancelAnimationFrame(rafId);
+          observer.disconnect();
+          for (const restore of restorers.reverse()) restore();
         }
-        cancelAnimationFrame(rafId);
+
         // Drop the first frame delta (startup boundary).
         const steady = gaps.slice(1);
         const dropped = steady.filter((ms) => ms > 33.4).length;
+        const hitched = steady.filter((ms) => ms > 50).length;
         const maxGap = steady.length ? Math.max(...steady) : 0;
-        return { frames: steady.length, dropped, maxGap };
+        return {
+          frames: steady.length,
+          dropped,
+          hitched,
+          maxGap,
+          geometryReads,
+          dispatchedMoves,
+          paints,
+          matchedLatest,
+          steps,
+          burstSize,
+        };
       },
       { startX, y, distance: 600 },
     );
@@ -372,6 +636,8 @@ test(
     console.log(
       JSON.stringify({
         clips: view.timeline.clips.length,
+        renderer,
+        software,
         sweep,
         pointerMoveLayouts: pointerMoveLayouts.length,
         containedCaptionLayouts: allLayouts.length,
@@ -381,9 +647,17 @@ test(
       }),
     );
 
+    expect(sweep.geometryReads).toEqual([]);
     expect(pointerMoveLayouts.length).toBe(0);
-    expect(maxLayoutMs).toBeLessThan(2);
-    expect(sweep.dropped).toBe(0);
+    expect(sweep.dispatchedMoves).toBe(sweep.steps * sweep.burstSize);
+    expect(sweep.paints).toBe(sweep.steps);
+    expect(sweep.matchedLatest).toBe(sweep.steps);
+    expect(maxLayoutMs).toBeLessThan(software ? 4 : 2);
+    if (software) {
+      expect(sweep.hitched).toBe(0);
+    } else {
+      expect(sweep.dropped).toBe(0);
+    }
     expect(requests).toEqual([]);
     expect(decodesAfter).toBe(decodesBefore);
   },

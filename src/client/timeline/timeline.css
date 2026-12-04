@@ -1844,16 +1844,14 @@ input.tl-track-gain {
   transition-duration: 0ms;
 }
 .tl-skim-preview .frame-preview-caption {
-  max-width: min(260px, var(--preview-room, 260px));
-}
-.tl-skim-preview[data-clamp="left"] .frame-preview-caption {
   left: 0;
-  translate: 0 0;
-}
-.tl-skim-preview[data-clamp="right"] .frame-preview-caption {
-  right: 0;
-  left: auto;
-  translate: 0 0;
+  max-width: min(260px, var(--preview-room, 260px));
+  translate: clamp(
+      calc(-1 * var(--preview-left-room, 0px)),
+      calc(var(--preview-width) / 2 - 50%),
+      calc(var(--preview-width) + var(--preview-right-room, 0px) - 100%)
+    )
+    0;
 }
 @media (prefers-reduced-motion: reduce) {
   .tl-skim-preview {
