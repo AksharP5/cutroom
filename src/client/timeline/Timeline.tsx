@@ -2176,7 +2176,11 @@ export function Timeline({
                     className="tl-row"
                     key={row.track.index}
                     data-row={row.track.index}
-                    style={{ top: row.top, height: row.height }}
+                    style={{
+                      top: row.top,
+                      height: row.height,
+                      "--row-height": `${row.height}px`,
+                    }}
                   >
                     {mounted &&
                       runs

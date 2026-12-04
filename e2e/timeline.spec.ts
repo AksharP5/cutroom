@@ -162,11 +162,11 @@ test("the new editor's timeline scrubs, selects clips, and zooms at the cursor",
   await expect(timeline.getByText("V3", { exact: true })).toBeVisible();
 
   // A press on the ruler seeks to that frame, and a drag scrubs.
-  const five = await tick("0:05");
+  const four = await tick("0:04");
   const eight = await tick("0:08");
-  await page.mouse.move(five.x, five.y);
+  await page.mouse.move(four.x, four.y);
   await page.mouse.down();
-  await expect(now).toHaveText("00:00:05:00");
+  await expect(now).toHaveText("00:00:04:00");
   await page.mouse.move(eight.x, eight.y, { steps: 8 });
   await expect(now).toHaveText("00:00:08:00");
   await page.mouse.up();
@@ -250,13 +250,13 @@ test("the new editor's timeline scrubs, selects clips, and zooms at the cursor",
 
   // Ctrl+wheel zooms around the cursor: the frame under it stays put while the ruler spreads.
   const before = await tick("0:08");
-  const apart = before.x - (await tick("0:07")).x;
+  const apart = before.x - (await tick("0:06")).x;
   await page.mouse.move(before.x, before.y + 80);
   await page.keyboard.down("Control");
   for (let notch = 0; notch < 3; notch++) await page.mouse.wheel(0, -100);
   await page.keyboard.up("Control");
   await expect
-    .poll(async () => (await tick("0:08")).x - (await tick("0:07")).x)
+    .poll(async () => (await tick("0:08")).x - (await tick("0:06")).x)
     .toBeGreaterThan(apart * 1.5);
   expect(Math.abs((await tick("0:08")).x - before.x)).toBeLessThan(2);
 

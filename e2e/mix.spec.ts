@@ -181,7 +181,12 @@ test("drag clip gain and fades in single undo steps, then match stereo preview l
   await page.keyboard.press("Escape");
   await page.mouse.up();
   expect((await read()).timeline).toEqual(mix);
-  await expect(page.locator(".tl-meters")).toHaveCSS("width", "36px");
+  const meterWidth = await page.evaluate(() =>
+    getComputedStyle(document.documentElement)
+      .getPropertyValue("--size-meter")
+      .trim(),
+  );
+  await expect(page.locator(".tl-meters")).toHaveCSS("width", meterWidth);
   // A real boosted clip exercises the opaque iframe's Web Audio path, not native volume's unity clamp.
   const view = await read();
   expect(
@@ -657,14 +662,14 @@ test("gain follows the pointer, Shift adjusts finely, horizontal presses move cl
   await page.mouse.move(origin.x, origin.y);
   await page.mouse.down();
   const measurements = [];
-  // On a default audio row a pixel is 1 dB down to -6 dB, then 2.25 dB to -24 dB, where a bed sits.
+  // On a default audio row a pixel is 1 dB down to -6 dB, then 18 dB over the next 7.12 px to -24 dB, where a bed sits.
   for (const [dy, level] of [
     [3, "-3.0 dB"],
     [6, "-6.0 dB"],
-    [8, "-10.5 dB"],
-    [10, "-15.0 dB"],
-    [12, "-19.5 dB"],
-    [14, "-24.0 dB"],
+    [8, "-11.1 dB"],
+    [10, "-16.1 dB"],
+    [12, "-21.2 dB"],
+    [13, "-23.7 dB"],
   ] as const) {
     await page.mouse.move(origin.x, origin.y + dy, { steps: 6 });
     const actual = await point();
@@ -1146,9 +1151,9 @@ test("a gain line answers its first pixel, and a press without a drag changes no
   await page.mouse.move(origin.x, origin.y + 2);
   await expect(readout).toHaveText("-2.0 dB");
   await page.mouse.move(origin.x, origin.y - 1);
-  await expect(readout).toHaveText("+1.3 dB");
+  await expect(readout).toHaveText("+1.4 dB");
   await page.mouse.up();
-  await expect.poll(async () => (await music()).volume).toBe(10 ** (1.3 / 20));
+  await expect.poll(async () => (await music()).volume).toBe(10 ** (1.4 / 20));
   expect(await gainEdits()).toBe(1);
   await page.keyboard.press("Control+z");
   await expect.poll(async () => (await read()).timeline).toEqual(initial);
@@ -1264,15 +1269,15 @@ test("releasing Shift mid-drag leaves the gain line where it is, under the point
   const fine = await lineAt(page, 0.5);
   await page.mouse.move(origin.x, origin.y - 36, { steps: 4 });
   // The line goes on from +4 dB and moves the 4 px the pointer did, past unity.
-  await expect(readout).toHaveText("-0.8 dB");
+  await expect(readout).toHaveText("-1.2 dB");
   const coarse = await lineAt(page, 0.5);
   expect(Math.abs(coarse.y - (fine.y + 4))).toBeLessThanOrEqual(0.5);
   await page.keyboard.down("Shift");
   await page.mouse.move(origin.x, origin.y - 32, { steps: 4 });
-  await expect(readout).toHaveText("-1.2 dB");
+  await expect(readout).toHaveText("-1.6 dB");
   await page.keyboard.up("Shift");
   await page.mouse.up();
-  await expect.poll(async () => (await music()).volume).toBe(10 ** (-1.2 / 20));
+  await expect.poll(async () => (await music()).volume).toBe(10 ** (-1.6 / 20));
   // Each change of Shift took hold again, yet the drag is one step back to where it began.
   expect(await gainEdits()).toBe(1);
   await page.keyboard.press("Control+z");
@@ -1298,12 +1303,12 @@ test("a gain drag inside a fade keeps the line under the pointer", async ({
     await page.mouse.move(origin.x, origin.y - dy);
     await page.waitForTimeout(16);
   }
-  await expect(page.locator(".tl-readout")).toHaveText("+7.6 dB");
+  await expect(page.locator(".tl-readout")).toHaveText("+8.5 dB");
   expect(
     Math.abs((await lineAt(page, 0.1)).y - (origin.y - 3)),
   ).toBeLessThanOrEqual(0.5);
   await page.mouse.up();
-  await expect.poll(async () => (await music()).volume).toBe(10 ** (7.6 / 20));
+  await expect.poll(async () => (await music()).volume).toBe(10 ** (8.5 / 20));
   await page.keyboard.press("Control+z");
   await expect.poll(async () => (await read()).timeline).toEqual(initial);
 });
@@ -1366,7 +1371,7 @@ test("a gain drag keeps the line and its level under the pointer, scales the wav
     await page.mouse.move(origin.x, origin.y + dy);
     await page.waitForTimeout(16);
   }
-  await expect(readout).toHaveText("-15.0 dB");
+  await expect(readout).toHaveText("-16.1 dB");
   const held = await line();
   expect(Math.abs(held.y - (origin.y + 10))).toBeLessThanOrEqual(0.5);
   await onLine(held.y);
@@ -1381,7 +1386,7 @@ test("a gain drag keeps the line and its level under the pointer, scales the wav
   await expect(readout).toBeHidden();
   await expect
     .poll(async () => (await read()).timeline.clips[0]!.volume)
-    .toBe(10 ** (-15 / 20));
+    .toBe(10 ** (-16.1 / 20));
   expect(await gainEdits()).toBe(1);
   expect(await wave(0.25)).toBe(quiet);
   await page.keyboard.press("Control+z");
@@ -1395,7 +1400,7 @@ test("a gain drag keeps the line and its level under the pointer, scales the wav
         data: {
           expectedRevision: (await read()).revision,
           commands: [
-            { type: "setClip", clipId: "music", volume: 10 ** (-15 / 20) },
+            { type: "setClip", clipId: "music", volume: 10 ** (-16.1 / 20) },
           ],
         },
       })
@@ -1405,7 +1410,7 @@ test("a gain drag keeps the line and its level under the pointer, scales the wav
   await expect.poll(() => wave(0.25)).toBe(quiet);
   await expect(
     page.locator('[data-clip-mix="music"] [data-mix="gain"]'),
-  ).toContainText("Gain -15.0 dB");
+  ).toContainText("Gain -16.1 dB");
 
   // Ducked far down, as a music bed under speech is, the wave keeps a third of its height so
   // its beats still show, and the fade at the end still tapers away from it.

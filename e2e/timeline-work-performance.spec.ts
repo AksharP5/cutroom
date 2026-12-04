@@ -29,7 +29,9 @@ const budgets = {
     bodyPaints: 24, // 17 to 18
     editorLayouts: 50, // 41
     editorForced: 40, // 32
-    editorRestyled: 3600, // 2387; an inherited --ppf restyles about 790 elements a step
+    // 3,315 on main at 1720; 3,891 to 3,942 when the lanes are 24 px narrower. An inherited --ppf
+    // restyles about 790 elements a step.
+    editorRestyled: 4400,
   },
   // 60 scroll steps of 8 px, one per frame. The test's own scrollLeft write forces one each.
   scroll: {

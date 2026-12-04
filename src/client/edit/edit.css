@@ -101,8 +101,7 @@
   }
 }
 .edit-tooltip kbd {
-  font: var(--weight-medium) var(--type-2xs) / 1 var(--font-mono);
-  font-stretch: var(--stretch-mono);
+  font: var(--weight-medium) var(--type-2xs) / 1 var(--font-sans);
   color: var(--text-tertiary);
 }
 .edit-grow {
@@ -229,7 +228,7 @@
   padding: var(--space-1) var(--space-2);
   background: rgb(0 0 0 / 0.72);
   color: var(--text-secondary);
-  font: var(--type-xs) / var(--leading-body) var(--font-mono);
+  font: var(--type-xs) / var(--leading-body) var(--font-num);
   white-space: nowrap;
   pointer-events: none;
 }
@@ -239,7 +238,7 @@
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   pointer-events: none;
-  font: var(--type-xs) / var(--leading-body) var(--font-mono);
+  font: var(--type-xs) / var(--leading-body) var(--font-num);
   color: var(--text-secondary);
 }
 .edit-edge-labels[hidden] {
@@ -540,8 +539,7 @@ button.edit-note-pin {
 .edit-timecode,
 .edit-range,
 .edit-shuttle {
-  font-family: var(--font-mono);
-  font-stretch: var(--stretch-mono);
+  font-family: var(--font-num);
   font-variant-numeric: tabular-nums;
 }
 .edit-timecode {
@@ -558,7 +556,7 @@ button.edit-note-pin {
   font: inherit;
   font-size: var(--type-clock);
   font-weight: var(--weight-semibold);
-  letter-spacing: -0.01em;
+  letter-spacing: var(--tracking-clock);
   color: var(--text-primary);
 }
 button.edit-now {
@@ -712,8 +710,7 @@ input.edit-now {
   font-weight: var(--weight-medium);
 }
 .edit-source-length {
-  font-family: var(--font-mono);
-  font-stretch: var(--stretch-mono);
+  font-family: var(--font-num);
   font-size: var(--type-xs);
   font-variant-numeric: tabular-nums;
   color: var(--text-tertiary);
@@ -837,8 +834,8 @@ input.edit-now {
   margin: 0 0 var(--space-3);
 }
 .edit-timeline-problem code {
-  font-family: var(--font-mono);
-  font-stretch: var(--stretch-mono);
+  font-family: var(--font-code);
+  font-stretch: var(--stretch-code);
   font-size: var(--type-xs);
 }
 .edit-timeline-problem > div {

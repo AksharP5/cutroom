@@ -64,8 +64,7 @@
 .shortcut-areas kbd,
 .settings-content kbd {
   font: var(--weight-medium) var(--type-2xs) / var(--leading-body)
-    var(--font-mono);
-  font-stretch: var(--stretch-mono);
+    var(--font-sans);
   color: var(--text-primary);
 }
 .settings-content kbd {

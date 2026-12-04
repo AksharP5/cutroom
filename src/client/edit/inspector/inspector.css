@@ -191,8 +191,7 @@
   white-space: nowrap;
 }
 .inspector-clip time {
-  font-family: var(--font-mono);
-  font-stretch: var(--stretch-mono);
+  font-family: var(--font-num);
 }
 .inspector-section {
   position: relative;
@@ -342,8 +341,7 @@
 :is(.inspector-change, .inspector-markers button) time {
   flex: none;
   color: var(--text-tertiary);
-  font: var(--weight-regular) var(--type-2xs) var(--font-mono);
-  font-stretch: var(--stretch-mono);
+  font: var(--weight-regular) var(--type-2xs) var(--font-num);
 }
 .inspector-changes small {
   flex: none;
@@ -376,9 +374,8 @@
   font-size: var(--type-xs);
 }
 .inspector-number {
-  font-family: var(--font-mono);
-  font-stretch: var(--stretch-mono);
-  font-size: var(--type-xs);
+  font-family: var(--font-num);
+  font-size: var(--type-sm);
 }
 .inspector-value {
   display: flex;
@@ -428,9 +425,8 @@
   box-shadow: inset 0 0 0 var(--stroke-hair) var(--line-field);
   color: var(--text-primary);
   text-align: right;
-  font: var(--weight-medium) var(--type-xs) / var(--leading-tight)
-    var(--font-mono);
-  font-stretch: var(--stretch-mono);
+  font: var(--weight-medium) var(--type-sm) / var(--leading-tight)
+    var(--font-num);
 }
 .inspector-field input:disabled {
   color: var(--text-tertiary);
@@ -479,12 +475,18 @@
   grid-column: 1 / -1;
   padding-bottom: 0;
 }
-.inspector-value[data-paired] input[type="text"] {
-  padding: 0 var(--space-1);
-  font-size: var(--type-2xs);
+/* Two timecodes share a 300px row at 11px: 3px insets and a 2px gap after the axis label keep all 11 characters. */
+.inspector-value[data-paired] .inspector-cell:has(input[data-timecode]) {
+  gap: 2px;
+  padding-left: 3px;
 }
 .inspector-value[data-paired] input[data-timecode] {
-  font-size: var(--type-field-tight);
+  padding: 0 3px 0 0;
+  font-size: var(--type-2xs);
+}
+/* Four crop edges share the row at 11px. */
+.inspector-value[data-paired]:has(> :nth-child(4 of .inspector-cell)) input {
+  font-size: var(--type-2xs);
 }
 .inspector-cell {
   display: flex;
@@ -543,8 +545,7 @@
   flex: 1;
   text-align: right;
   font: var(--weight-medium) var(--type-2xs) / var(--leading-tight)
-    var(--font-mono);
-  font-stretch: var(--stretch-mono);
+    var(--font-num);
   color: var(--text-secondary);
 }
 /*
@@ -605,8 +606,7 @@
 .inspector-count {
   margin-left: auto;
   color: var(--text-tertiary);
-  font: var(--weight-medium) var(--type-xs) var(--font-mono);
-  font-stretch: var(--stretch-mono);
+  font: var(--weight-medium) var(--type-xs) var(--font-num);
 }
 .inspector-warning {
   display: flex;
@@ -626,8 +626,7 @@
   padding: 0;
   color: inherit;
   font: inherit;
-  font-family: var(--font-mono);
-  font-stretch: var(--stretch-mono);
+  font-family: var(--font-num);
   text-decoration: underline;
   text-underline-offset: var(--stroke-bracket);
 }
@@ -741,8 +740,7 @@
 }
 .inspector-facts dd {
   gap: 1ch;
-  font: var(--weight-medium) var(--type-xs) var(--font-mono);
-  font-stretch: var(--stretch-mono);
+  font: var(--weight-medium) var(--type-xs) var(--font-num);
 }
 .inspector-facts .inspector-selection-types {
   font: inherit;
@@ -1029,6 +1027,15 @@
 .inspector-secondary-key .inspector-value[data-paired] {
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
+/* Three cells share an HSL row at 11px, with tight insets like the paired timecodes. */
+.inspector-secondary-key .inspector-cell {
+  gap: 2px;
+  padding-left: 2px;
+}
+.inspector-secondary-key .inspector-cell input[type="text"] {
+  padding-right: 2px;
+  font-size: var(--type-2xs);
+}
 .inspector-secondary-correction {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1224,8 +1231,7 @@
   min-height: var(--size-inspector-row);
   padding-left: var(--size-inspector-label);
   color: var(--text-secondary);
-  font: var(--weight-medium) var(--type-2xs) / 1 var(--font-mono);
-  font-stretch: var(--stretch-mono);
+  font: var(--weight-medium) var(--type-2xs) / 1 var(--font-num);
 }
 .matte-status .text-button {
   margin-left: auto;
@@ -1253,7 +1259,7 @@
   overflow: auto;
   margin: 0;
   color: var(--text-secondary);
-  font: var(--type-2xs) / var(--leading-tight) var(--font-mono);
+  font: var(--type-2xs) / var(--leading-tight) var(--font-code);
   white-space: pre-wrap;
 }
 
@@ -1267,8 +1273,7 @@
 .matte-slider output {
   width: var(--size-inspector-value);
   color: var(--text-primary);
-  font: var(--weight-medium) var(--type-2xs) / 1 var(--font-mono);
-  font-stretch: var(--stretch-mono);
+  font: var(--weight-medium) var(--type-2xs) / 1 var(--font-num);
   text-align: right;
 }
 
@@ -1320,8 +1325,7 @@
   top: calc(6px + (100% - 12px) * var(--level-fraction));
   translate: 0 -50%;
   color: var(--text-tertiary);
-  font: var(--weight-medium) var(--type-micro) / 1 var(--font-mono);
-  font-stretch: var(--stretch-mono);
+  font: var(--weight-medium) var(--type-2xs) / 1 var(--font-num);
   pointer-events: none;
 }
 .clip-inspector .speed-point {

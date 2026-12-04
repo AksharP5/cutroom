@@ -67,6 +67,11 @@
   color: var(--text-primary);
   font: inherit;
 }
+.export-field .export-location {
+  font-family: var(--font-code);
+  font-size: var(--type-2xs);
+  font-stretch: var(--stretch-code);
+}
 .export-field .export-location[aria-invalid="true"] {
   border-color: var(--danger);
 }
@@ -95,7 +100,7 @@
 }
 .export-error-details p {
   margin: var(--space-1) 0 0;
-  font: var(--type-xs) var(--font-mono);
+  font: var(--type-xs) var(--font-code);
 }
 .export-hint,
 .export-path {
@@ -105,8 +110,8 @@
 }
 .export-path {
   overflow-wrap: anywhere;
-  font-family: var(--font-mono);
-  font-stretch: var(--stretch-mono);
+  font-family: var(--font-code);
+  font-stretch: var(--stretch-code);
 }
 .export-quality {
   text-transform: capitalize;
