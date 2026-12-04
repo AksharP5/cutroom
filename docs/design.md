@@ -82,7 +82,7 @@ Use regular 400 for body, medium 500 for controls and values, and semibold 600 f
 | Token          | Size / line | Use                                                                     |
 | -------------- | ----------: | ----------------------------------------------------------------------- |
 | `--type-2xs`   |        11px | Ruler labels, marker names, clip names, track IDs, meter scale, counts. |
-| `--type-xs`    |        12px | Metadata, lengths, key names, and status.                               |
+| `--type-xs`    |        12px | Metadata, lengths, key names, status, and inspector labels.             |
 | `--type-sm`    | 13px / 18px | Rows, controls, tabs, section heads, and every field.                   |
 | `--type-md`    | 13px / 19px | Chat, dialog body, project names, and the HUD.                          |
 | `--type-lg`    |        15px | Dialog titles.                                                          |

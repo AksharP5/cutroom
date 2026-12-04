@@ -396,7 +396,7 @@
 }
 .inspector-field :is(label, .inspector-label) {
   color: var(--text-tertiary);
-  font-size: var(--type-sm);
+  font-size: var(--type-xs);
   cursor: ew-resize;
   user-select: none;
   touch-action: none;
@@ -1026,6 +1026,15 @@
 }
 .inspector-secondary-key .inspector-value[data-paired] {
   grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+/* Three cells share an HSL row at 11px, with tight insets like the paired timecodes. */
+.inspector-secondary-key .inspector-cell {
+  gap: 2px;
+  padding-left: 2px;
+}
+.inspector-secondary-key .inspector-cell input[type="text"] {
+  padding-right: 2px;
+  font-size: var(--type-2xs);
 }
 .inspector-secondary-correction {
   display: grid;

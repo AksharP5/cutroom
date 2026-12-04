@@ -229,7 +229,7 @@ export function HslSecondaries({
                 })}
               />
               <ValueCell
-                axis="Range"
+                axis="Span"
                 {...hueField("range", "Hue range", secondary.key.hue.range, {
                   min: secondaryHueRange.min,
                   max: stored(
