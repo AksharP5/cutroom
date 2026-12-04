@@ -2195,14 +2195,31 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
       const kind = command.kind ?? current.kind;
       if (kind !== "audio" && command.solo)
         throw new TimelineError("track_kind", "Solo requires an audio track.");
+      if (
+        kind !== "audio" &&
+        command.role !== undefined &&
+        command.role !== null
+      )
+        throw new TimelineError(
+          "track_kind",
+          "Track role requires an audio track.",
+        );
+      const nextRole =
+        kind !== "audio"
+          ? undefined
+          : command.role === undefined
+            ? current.role
+            : (command.role ?? undefined);
+      const { role: _previousRole, ...base } = current;
       return {
         ...timeline,
         tracks: [
           ...timeline.tracks.filter((track) => track !== current),
           {
-            ...current,
+            ...base,
             ...(command.kind !== undefined && { kind: command.kind }),
             ...(command.name !== undefined && { name: command.name }),
+            ...(nextRole !== undefined && { role: nextRole }),
             ...(command.locked !== undefined && { locked: command.locked }),
             ...(command.autoSelect !== undefined && {
               autoSelect: command.autoSelect,

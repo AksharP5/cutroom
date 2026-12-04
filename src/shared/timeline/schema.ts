@@ -535,10 +535,22 @@ export const ClipSchema = z.object({
     .optional(),
 });
 
+export const audioTrackRoles = [
+  "dialogue",
+  "voiceover",
+  "music",
+  "effects",
+] as const;
+
+export const AudioTrackRoleSchema = z.enum(audioTrackRoles);
+
 export const TrackSchema = z.object({
   index: frame,
   kind: z.enum(["video", "audio"]),
   name: z.string().nullable(),
+  role: AudioTrackRoleSchema.optional().describe(
+    "Sound role for audio tracks: dialogue, voiceover, music, or effects. Omitted infers from clip kind.",
+  ),
   locked: z.boolean(),
   autoSelect: z.boolean(),
   syncLock: z.boolean(),
@@ -1321,6 +1333,11 @@ export const CommandSchema = z.discriminatedUnion("type", [
         .optional()
         .describe("Whether this track follows ripple edits on other tracks"),
       kind: z.enum(["video", "audio"]).optional(),
+      role: AudioTrackRoleSchema.nullable()
+        .optional()
+        .describe(
+          "Audio track role: dialogue, voiceover, music, or effects, or null to infer from clip kind. Refused on video tracks.",
+        ),
       enabled: z.boolean().optional(),
       muted: z.boolean().optional(),
       solo: z.boolean().optional(),
@@ -1334,7 +1351,7 @@ export const CommandSchema = z.discriminatedUnion("type", [
       ),
     })
     .describe(
-      "Create a track or change its name, lock, auto-select, sync lock, enable, mute, solo or gain. Mute covers all sound on the track, including embedded video audio. Gain excludes clips with trackGainWarning. Solo selects audio tracks and affects preview and export.",
+      "Create a track or change its name, role, lock, auto-select, sync lock, enable, mute, solo or gain. Role applies to audio tracks (dialogue, voiceover, music, effects, or null for auto). Mute covers all sound on the track, including embedded video audio. Gain excludes clips with trackGainWarning. Solo selects audio tracks and affects preview and export.",
     ),
   z
     .object({
@@ -1597,9 +1614,14 @@ const seconds = z.number().nonnegative();
 /** Timeline state HTML cannot hold, stored per composition in `cutroom.json`. Times are seconds. */
 export const TimelineSettingsSchema = z.object({
   tracks: z.array(
-    TrackSchema.extend({ syncLock: z.boolean().optional() }).transform(
-      (track) => ({ ...track, syncLock: track.syncLock ?? track.autoSelect }),
-    ),
+    TrackSchema.extend({
+      syncLock: z.boolean().optional(),
+      role: AudioTrackRoleSchema.nullable().optional(),
+    }).transform(({ role, ...track }) => ({
+      ...track,
+      syncLock: track.syncLock ?? track.autoSelect,
+      ...(role ? { role } : {}),
+    })),
   ),
   markers: z.array(
     MarkerSchema.omit({ frame: true, duration: true }).extend({
@@ -1621,6 +1643,7 @@ export type Keyframes = z.infer<typeof KeyframesSchema>;
 export type KeyframeProperty = (typeof KEYFRAME_PROPERTIES)[number];
 export type KeyframeEase = (typeof KEYFRAME_EASES)[number];
 export type ClipKind = z.infer<typeof ClipKindSchema>;
+export type AudioTrackRole = z.infer<typeof AudioTrackRoleSchema>;
 export type Track = z.infer<typeof TrackSchema>;
 export type Marker = z.infer<typeof MarkerSchema>;
 export type Timeline = z.infer<typeof TimelineSchema>;

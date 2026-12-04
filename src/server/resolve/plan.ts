@@ -27,6 +27,7 @@ import {
 } from "../../shared/timeline/piece";
 import { isAudioKind } from "../../shared/timeline/schema";
 import type {
+  AudioTrackRole,
   Clip,
   Fps,
   KeyframeEase,
@@ -1050,6 +1051,17 @@ export function planResolveTimeline(input: PlanInput): Plan {
   }
   const linked = new Set([...linkedTo.values()].flat());
 
+  const FCPXML_AUDIO_ROLES: Record<AudioTrackRole, string> = {
+    dialogue: "dialogue",
+    voiceover: "dialogue.voiceover",
+    music: "music",
+    effects: "effects",
+  };
+  const audioRoleOf = (clip: Clip) => {
+    const role = tracks.find((track) => track.index === clip.track)?.role;
+    return role ? FCPXML_AUDIO_ROLES[role] : "dialogue";
+  };
+
   /** A sound clip as a child of its picture. Resolve places these at sequence time. */
   const soundChild = (clip: Clip, file: FileMedia) => {
     const mediaOf = soundOf(file);
@@ -1065,7 +1077,7 @@ export function planResolveTimeline(input: PlanInput): Plan {
         start,
         duration: framesAt(end - at, fps),
         enabled: audible ? undefined : 0,
-        role: "dialogue",
+        role: audioRoleOf(clip),
       },
       volumeAdjustment(context, clip, start),
     );
@@ -1308,7 +1320,7 @@ export function planResolveTimeline(input: PlanInput): Plan {
           start,
           duration: framesAt(end - at, fps),
           enabled: audible ? undefined : 0,
-          audioRole: "dialogue",
+          audioRole: audioRoleOf(clip),
         },
         volumeAdjustment(context, clip, keyOrigin(clip, own, fps)),
       ),

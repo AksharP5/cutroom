@@ -9,7 +9,10 @@ import { audioGainToText } from "@hyperframes/core/audio-gain";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { ReviewItem, ReviewStatus } from "../../shared/review";
 import { toFrames } from "../../shared/timeline/apply";
+import { audioTrackRoles } from "../../shared/timeline/schema";
+import type { AudioTrackRole } from "../../shared/timeline/schema";
 import {
+  audioTrackRoleLabels,
   destinationTracks,
   nextTrackIndex,
   shownTracks,
@@ -586,6 +589,16 @@ export function ProjectTimeline({
       { type: "setTrack", index: track.index, kind: track.kind, volume },
     ]);
   };
+  const setTrackRole = (track: Track, role: AudioTrackRole | null) => {
+    if ((track.role ?? null) === role) return;
+    void editTimeline(
+      projectId,
+      role
+        ? `Set track role to ${audioTrackRoleLabels[role]}`
+        : "Clear track role",
+      () => [{ type: "setTrack", index: track.index, kind: track.kind, role }],
+    );
+  };
   /** A header's switches, the track density, and adding or removing a track. */
   const trackMenu = (row: Row | null): MenuItem[] => {
     const track = row?.track;
@@ -632,6 +645,19 @@ export function ProjectTimeline({
                   : `Reset gain (${audioGainToText(track.volume)})`,
               disabled: track.volume === 1,
               run: () => setTrackGain(track, 1),
+            },
+            "separator" as const,
+            ...audioTrackRoles.map((role): MenuItem => ({
+              label: audioTrackRoleLabels[role],
+              radio: true,
+              checked: track.role === role,
+              run: () => setTrackRole(track, role),
+            })),
+            {
+              label: "Auto",
+              radio: true,
+              checked: !track.role,
+              run: () => setTrackRole(track, null),
             },
           ]
         : []),

@@ -1,5 +1,12 @@
-import type { Clip, Timeline, Track } from "./schema";
+import type { AudioTrackRole, Clip, Timeline, Track } from "./schema";
 import type { TimelineViewSettings } from "./view";
+
+export const audioTrackRoleLabels: Record<AudioTrackRole, string> = {
+  dialogue: "Dialogue",
+  voiceover: "Voiceover",
+  music: "Music",
+  effects: "Effects",
+};
 
 export const newTrack = (index: number, kind: Track["kind"]): Track => ({
   index,

@@ -505,3 +505,131 @@ test("browser-probed exports honor mute and solo for authored video sound while 
   expect(solo.levels[1]).toBeCloseTo(normal.levels[1], 2);
   expect(solo.levels[2]).toBeLessThan(0.001);
 });
+
+test("audio track roles switch waveform shape from the track header menu, survive reload, and undo", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Track roles" },
+      })
+    ).json(),
+  );
+  // Half-level sine so a centred wave leaves the bottom 3px clear while a floor wave fills it.
+  await exec("ffmpeg", [
+    "-v",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "sine=frequency=440:duration=2",
+    "-af",
+    "volume=0.35",
+    join(project.path, "Bed.wav"),
+  ]);
+  await writeFile(
+    join(project.path, "index.html"),
+    `<!DOCTYPE html><html><body><main data-composition-id="main" data-width="320" data-height="180" data-fps="30" data-duration="2">
+      <audio id="bed" src="Bed.wav" data-start="0" data-duration="2" data-track-index="1"></audio>
+    </main></body></html>`,
+  );
+  await page.goto(`/#project/${project.id}`);
+  await expect(page.locator('[data-clip="bed"]')).toBeVisible();
+
+  const drawn = (id: string, aboveBottom: number) =>
+    page.evaluate(
+      ({ id, aboveBottom }) => {
+        const clip = document.querySelector(`[data-clip="${id}"]`);
+        const canvas = document.querySelector<HTMLCanvasElement>(".tl-bodies");
+        if (!clip || !canvas) return { red: 0, green: 0, blue: 0, alpha: 0 };
+        const box = clip.getBoundingClientRect();
+        const at = canvas.getBoundingClientRect();
+        const scale = canvas.width / at.width;
+        const x = Math.round((box.left + box.width / 2 - at.left) * scale);
+        const y = Math.round((box.bottom - aboveBottom - at.top) * scale);
+        const context = canvas.getContext("2d");
+        const pixel = context?.getImageData(x, y, 1, 1).data;
+        return {
+          red: pixel?.[0] ?? 0,
+          green: pixel?.[1] ?? 0,
+          blue: pixel?.[2] ?? 0,
+          alpha: pixel?.[3] ?? 0,
+        };
+      },
+      { id, aboveBottom },
+    );
+
+  // Video track header never shows audio role options.
+  const v1 = page.locator(".tl-head.video").first();
+  await v1.click({ button: "right" });
+  const menu = page.getByRole("menu");
+  await expect(menu).toBeVisible();
+  await expect(
+    menu.getByRole("menuitemradio", { name: "Dialogue", exact: true }),
+  ).toHaveCount(0);
+  await page.keyboard.press("Escape");
+
+  const middle = await page.evaluate(() => {
+    const box = document
+      .querySelector('[data-clip="bed"]')
+      ?.getBoundingClientRect();
+    return box ? Math.round(box.height / 2) : 22;
+  });
+
+  // Unset audio track defaults to Auto (centred waveform: middle lit, bottom 3px empty).
+  await expect.poll(async () => (await drawn("bed", middle)).alpha).toBe(255);
+  expect((await drawn("bed", 3)).alpha).toBe(0);
+
+  // Open audio track menu: Auto is checked, and keyboard arrows + Enter choose Dialogue.
+  const a1 = page.locator(".tl-head.audio").first();
+  await a1.click({ button: "right" });
+  await expect(menu).toBeVisible();
+  await expect(
+    menu.getByRole("menuitemradio", { name: "Auto", exact: true }),
+  ).toHaveAttribute("aria-checked", "true");
+  for (const label of ["Dialogue", "Voiceover", "Music", "Effects"])
+    await expect(
+      menu.getByRole("menuitemradio", { name: label, exact: true }),
+    ).toBeVisible();
+
+  // Navigate with keyboard to Dialogue and press Enter.
+  const dialogueItem = menu.getByRole("menuitemradio", {
+    name: "Dialogue",
+    exact: true,
+  });
+  for (let step = 0; step < 20; step++) {
+    await page.keyboard.press("ArrowDown");
+    if (await dialogueItem.evaluate((el) => el === document.activeElement))
+      break;
+  }
+  await expect(dialogueItem).toBeFocused();
+  await page.keyboard.press("Enter");
+
+  // Dialogue stands on the floor of its lane.
+  await expect.poll(async () => (await drawn("bed", 3)).alpha).toBe(255);
+
+  // Reload and confirm role persists on disk and in the UI.
+  await page.reload();
+  await expect(page.locator('[data-clip="bed"]')).toBeVisible();
+  await expect.poll(async () => (await drawn("bed", 3)).alpha).toBe(255);
+  await page.locator(".tl-head.audio").first().click({ button: "right" });
+  await expect(
+    page
+      .getByRole("menu")
+      .getByRole("menuitemradio", { name: "Dialogue", exact: true }),
+  ).toHaveAttribute("aria-checked", "true");
+
+  // Switch to Music: waveform returns to centred.
+  await page
+    .getByRole("menu")
+    .getByRole("menuitemradio", { name: "Music", exact: true })
+    .click();
+  await expect.poll(async () => (await drawn("bed", 3)).alpha).toBe(0);
+  await expect.poll(async () => (await drawn("bed", middle)).alpha).toBe(255);
+
+  // Undo restores Dialogue (floor waveform).
+  await page.keyboard.press("Control+z");
+  await expect.poll(async () => (await drawn("bed", 3)).alpha).toBe(255);
+});
