@@ -434,7 +434,10 @@ function limitOf(
   }: { track: number; growing: boolean; edge: "start" | "end" },
 ) {
   if (!error) return undefined;
-  if (error.code === "overlap") return `Clip on ${trackLabel(timeline, track)}`;
+  if (error.code === "overlap")
+    return `Clip on ${trackLabel(timeline, error.track ?? track)}`;
+  if (error.code === "locked")
+    return `Track ${trackLabel(timeline, error.track ?? track)} locked`;
   if (error.code === "out_of_bounds" && growing)
     return edge === "start" ? "Start of media" : "End of media";
   return undefined;
@@ -510,10 +513,25 @@ export function beginDrag(
               selection.has(clip.id) || (clip.link && links.has(clip.link)),
           );
   // A ripple moves everything after its edit point, so nothing there is a place to snap to.
+  // A trim's or roll's own moving clips are not snap targets either.
   let until: number | undefined;
-  if (intent.kind === "trim" && intent.ripple) {
+  const moving = new Set(carried.map((clip) => clip.id));
+  const excludeWithPartners = (id: string) => {
+    const clip = timeline.clips.find((item) => item.id === id);
+    if (!clip) return;
+    moving.add(clip.id);
+    if (clip.link !== null)
+      for (const partner of timeline.clips)
+        if (partner.link === clip.link) moving.add(partner.id);
+  };
+  if (intent.kind === "trim") {
     const clip = timeline.clips.find((item) => item.id === intent.clipId);
-    if (clip) until = intent.edge === "start" ? clip.start : clipEnd(clip);
+    if (clip && intent.ripple)
+      until = intent.edge === "start" ? clip.start : clipEnd(clip);
+    excludeWithPartners(intent.clipId);
+  } else if (intent.kind === "roll") {
+    excludeWithPartners(intent.left);
+    excludeWithPartners(intent.right);
   }
   return {
     intent,
@@ -528,12 +546,7 @@ export function beginDrag(
           ? (slipRange(timeline, edited) ?? undefined)
           : slideRange(timeline, [edited]),
     }),
-    targets: snapTargets(
-      timeline,
-      playhead,
-      new Set(carried.map((clip) => clip.id)),
-      until,
-    ),
+    targets: snapTargets(timeline, playhead, moving, until),
   };
 }
 
@@ -569,12 +582,12 @@ export function dragPreview(drag: Drag, input: DragInput): Preview {
     if (!clip) throw new Error(`The dragged clip ${id} is gone.`);
     return clip;
   };
-  const still = (label: string): Preview => ({
+  const still = (label: string, snap: SnapTarget | null = null): Preview => ({
     label,
     commands: [],
     shown: timeline,
     valid: true,
-    snap: null,
+    snap,
     delta: 0,
   });
   const edit = (
@@ -583,7 +596,7 @@ export function dragPreview(drag: Drag, input: DragInput): Preview {
     delta: number,
     snapped: SnapTarget | null,
   ): Preview => {
-    if (!commands.length) return still(label);
+    if (!commands.length) return still(label, snapped);
     const result = previewCommands(timeline, commands);
     return {
       label,
@@ -830,7 +843,8 @@ export function dragPreview(drag: Drag, input: DragInput): Preview {
         ? named.filter((clip) => isAudio(clip) === isAudio(grabbed))
         : named;
       const liftedIds = new Set(lifted.map((clip) => clip.id));
-      if (!by && !trackBy) return still("Move");
+      if (!by && !trackBy)
+        return still("Move", hit && by === travel + hit.by ? hit.at : null);
       // One command carries the whole selection before clearing any destination frames.
       const commands: CommandInput[] = [
         ...(input.create ?? []).map((track): CommandInput => ({

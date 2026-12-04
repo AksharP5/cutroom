@@ -449,6 +449,7 @@ export function applyAll(
         error.code,
         `Command ${index + 1} (${command.type}): ${error.message}`,
         index,
+        error.track,
       );
     }
   }, observed);
@@ -2511,11 +2512,15 @@ function settle(before: Timeline, after: Timeline): Timeline {
         "out_of_bounds",
         `Clip ${clip.id} would run past the end of its source media.`,
       );
-    if (locked.has(clip.track) || (old && locked.has(old.track)))
+    if (locked.has(clip.track) || (old && locked.has(old.track))) {
+      const track = locked.has(clip.track) ? clip.track : old!.track;
       throw new TimelineError(
         "locked",
-        `Track ${locked.has(clip.track) ? clip.track : old?.track} is locked.`,
+        `Track ${track} is locked.`,
+        undefined,
+        track,
       );
+    }
     if (
       !old ||
       old.start !== clip.start ||
@@ -2526,12 +2531,19 @@ function settle(before: Timeline, after: Timeline): Timeline {
   }
   for (const clip of before.clips)
     if (!current.has(clip.id) && locked.has(clip.track))
-      throw new TimelineError("locked", `Track ${clip.track} is locked.`);
+      throw new TimelineError(
+        "locked",
+        `Track ${clip.track} is locked.`,
+        undefined,
+        clip.track,
+      );
   const overlap = findOverlap(after.clips, moved);
   if (overlap)
     throw new TimelineError(
       "overlap",
       `Clip ${overlap.clip.id} would overlap ${overlap.other.id} on track ${overlap.clip.track}.`,
+      undefined,
+      overlap.clip.track,
     );
   const contentEnd = (clips: Clip[]) =>
     clips.reduce((end, clip) => Math.max(end, clipEnd(clip)), 0);
@@ -3608,6 +3620,8 @@ function assertRippleSync(
     throw new TimelineError(
       track.locked && !clip.link ? "locked" : "unsupported",
       `Clip ${clip.id} is on ${track.locked ? "a locked" : "a sync-lock-off"} track, so the ripple cannot preserve sync.`,
+      undefined,
+      track.locked ? clip.track : undefined,
     );
   }
 }

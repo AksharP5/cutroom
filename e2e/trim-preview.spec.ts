@@ -623,3 +623,104 @@ test("an edge held 9 px from the playhead with 1 px of jitter keeps its state fo
   await page.keyboard.press("Escape");
   await page.mouse.up();
 });
+
+test("snap at the original edge holds, ripple-start readout follows the snap line, and near the right edge it flips left", async ({
+  page,
+  request,
+}) => {
+  const view = await openTrimReadoutProject(page, request);
+  const { delta, name, box } = readout(page);
+  const { y } = view;
+
+  // Put the playhead on c's start (600f = 00:00:20:00) and drag 5 px, then 10 px: it stays snapped and held.
+  await page.getByRole("button", { name: /^Current time/ }).click();
+  await page.getByLabel("Go to time").pressSequentially("2000");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("button", { name: /^Current time/ })).toHaveText(
+    "00:00:20:00",
+  );
+  const startGrab = view.x(600) + 2;
+  await page.mouse.move(startGrab, y);
+  await page.mouse.down();
+  await page.mouse.move(startGrab + 5, y, { steps: 2 });
+  await expect(delta).toHaveText("0f");
+  await expect(name).toHaveText("Playhead");
+  await expect(page.locator(".tl-snap")).toBeVisible();
+  await page.mouse.move(startGrab + 10, y, { steps: 2 });
+  await expect(delta).toHaveText("0f");
+  await expect(name).toHaveText("Playhead");
+  await expect(page.locator(".tl-snap")).toBeVisible();
+  await page.mouse.move(startGrab + 16, y, { steps: 2 });
+  await expect(name).toHaveCount(0);
+  await expect(page.locator(".tl-snap")).toBeHidden();
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+
+  // Ripple-start trim snapped to the playhead at 630f (00:00:21:00): clip start stays fixed, readout follows the snap line.
+  await page.getByRole("button", { name: /^Current time/ }).click();
+  await page.getByLabel("Go to time").pressSequentially("2100");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("button", { name: /^Current time/ })).toHaveText(
+    "00:00:21:00",
+  );
+  await page.keyboard.press("t");
+  await expect(page.locator(".tl-lanes")).not.toHaveAttribute("data-sliding");
+  const clipBefore = (await page
+    .locator('.tl-lanes [data-clip="c"]')
+    .boundingBox())!;
+  const rippleGrab = view.x(600) + 5;
+  await page.mouse.move(rippleGrab, y);
+  await page.mouse.down();
+  await page.mouse.move(rippleGrab + view.x(630) - view.x(600), y, {
+    steps: 4,
+  });
+  await expect(name).toHaveText("Playhead");
+  await expect(page.locator(".tl-snap")).toBeVisible();
+  const clipDuring = (await page
+    .locator('.tl-lanes [data-clip="c"]')
+    .boundingBox())!;
+  const snapBox = (await page.locator(".tl-snap").boundingBox())!;
+  const readoutBox = (await box.boundingBox())!;
+  expect(Math.abs(clipDuring.x - clipBefore.x)).toBeLessThanOrEqual(1);
+  expect(Math.abs(readoutBox.x - (snapBox.x + 8))).toBeLessThanOrEqual(3);
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+
+  // Near the right edge of the scroller, the readout flips to the left of the held edge and stays inside.
+  await page.keyboard.press("a");
+  for (let step = 0; step < 5; step++)
+    await page.keyboard.press("Control+Equal");
+  const edgeGeometry = await page.evaluate(() => {
+    const scroller = document.querySelector<HTMLElement>(".tl-scroll")!;
+    const grid = document.querySelector<HTMLElement>(".tl-grid")!;
+    const ppf = Number(grid.style.getPropertyValue("--ppf"));
+    const header = document
+      .querySelector<HTMLElement>(".tl-corner")!
+      .getBoundingClientRect().width;
+    const viewWidth = scroller.clientWidth - header;
+    // Place c's end (700f) 48 px inside the right side of the visible lanes.
+    scroller.scrollLeft = Math.max(0, 700 * ppf - (viewWidth - 48));
+    const lanes = document
+      .querySelector<HTMLElement>(".tl-lanes")!
+      .getBoundingClientRect();
+    const row = document
+      .querySelector<HTMLElement>('.tl-lane[data-row="0"]')!
+      .getBoundingClientRect();
+    const scrollerBox = scroller.getBoundingClientRect();
+    return {
+      edgeX: lanes.left + 700 * ppf,
+      y: row.top + row.height / 2 + 6,
+      scrollerRight: scrollerBox.right,
+    };
+  });
+  await page.mouse.move(edgeGeometry.edgeX - 2, edgeGeometry.y);
+  await page.mouse.down();
+  await page.mouse.move(edgeGeometry.edgeX - 30, edgeGeometry.y, { steps: 4 });
+  await expect(box).toBeVisible();
+  const flipped = (await box.boundingBox())!;
+  const flippedRight = flipped.x + flipped.width;
+  expect(flippedRight).toBeLessThanOrEqual(edgeGeometry.edgeX - 28);
+  expect(flippedRight).toBeLessThanOrEqual(edgeGeometry.scrollerRight);
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+});

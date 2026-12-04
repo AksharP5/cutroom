@@ -19,11 +19,19 @@ export class TimelineError extends Error {
   readonly code: TimelineErrorCode;
   /** Index of the failing command within its batch. */
   readonly command?: number;
+  /** Track index that refused the edit, when a lock or neighbour stopped it. */
+  readonly track?: number;
 
-  constructor(code: TimelineErrorCode, message: string, command?: number) {
+  constructor(
+    code: TimelineErrorCode,
+    message: string,
+    command?: number,
+    track?: number,
+  ) {
     super(message);
     this.name = "TimelineError";
     this.code = code;
     this.command = command;
+    this.track = track;
   }
 }

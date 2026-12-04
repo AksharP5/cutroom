@@ -225,16 +225,8 @@ export function useLaneGestures(options: LaneGestureOptions) {
   const readoutPlace = useRef<(() => void) | null>(null);
   /** What the readout says, so an unchanged preview writes nothing. */
   const readoutText = useRef("");
-  /**
-   * The lanes' and the scroller's places on screen at the press, the lanes' as at no scroll.
-   * A drag works from these and the viewport's scroll, so a pointer move reads no layout.
-   */
-  const pressed = useRef<{
-    lanes: { left: number; top: number };
-    scroller: { right: number; bottom: number };
-    /** Milliseconds the snap line takes to settle, from `--duration-tick`; 0 with reduced motion. */
-    settle: number;
-  } | null>(null);
+  /** Milliseconds the snap line takes to settle, from `--duration-tick`, read once on mount. */
+  const snapSettle = useRef(0);
   /** The frame a pointer move asked for, so a burst of moves draws once. */
   const pending = useRef(0);
   const marquee = useRef<HTMLDivElement>(null);
@@ -252,7 +244,7 @@ export function useLaneGestures(options: LaneGestureOptions) {
     };
   };
   const local = (clientX: number, clientY: number) => {
-    const at = pressed.current?.lanes;
+    const at = latest.current.viewport.current?.bounds().lanes;
     if (at) {
       const scroll = scrolled();
       return {
@@ -605,8 +597,12 @@ export function useLaneGestures(options: LaneGestureOptions) {
     mark(line, frame);
     if (frame === null) return;
     line.dataset.frame = `${frame}`;
-    const settle = pressed.current?.settle;
-    if (engaged && settle)
+    const settle = snapSettle.current;
+    if (
+      engaged &&
+      settle &&
+      !matchMedia("(prefers-reduced-motion: reduce)").matches
+    )
       // From full paper to the line's own opacity, after one frame at full.
       line.animate([{ opacity: 1, offset: 0 }], {
         duration: settle,
@@ -620,7 +616,6 @@ export function useLaneGestures(options: LaneGestureOptions) {
   function clear() {
     cancelAnimationFrame(pending.current);
     pending.current = 0;
-    pressed.current = null;
     readoutText.current = "";
     readoutPlace.current = null;
     clearEditFrame();
@@ -689,9 +684,14 @@ export function useLaneGestures(options: LaneGestureOptions) {
     const native = fromElement(element);
     if (!plain(element) && !target.matches(".tl-lane, .tl-lanes"))
       return native;
-    const lane = canvasClips.size
-      ? lanes.current?.getBoundingClientRect()
-      : undefined;
+    const cached = canvasClips.size ? viewport.current?.bounds().lanes : null;
+    const scroll = cached ? scrolled() : null;
+    const lane =
+      cached && scroll
+        ? { left: cached.left - scroll.x, top: cached.top - scroll.y }
+        : canvasClips.size
+          ? lanes.current?.getBoundingClientRect()
+          : undefined;
     const pick = (
       at: number,
       element: HTMLElement | null,
@@ -867,7 +867,7 @@ export function useLaneGestures(options: LaneGestureOptions) {
     if (edge) {
       const frame =
         intent.kind === "trim" && intent.edge === "start"
-          ? edge.start
+          ? edge.start + (intent.ripple ? (preview.current?.delta ?? 0) : 0)
           : clipEnd(edge);
       const row = rowOf(edge.track);
       placeReadout(
@@ -920,7 +920,7 @@ export function useLaneGestures(options: LaneGestureOptions) {
   /** The scroller's bottom right corner in the lanes, which the readout stays inside. */
   function scrollerEdge() {
     const corner =
-      pressed.current?.scroller ??
+      latest.current.viewport.current?.bounds().scroller ??
       latest.current.lanes.current
         ?.closest(".tl-scroll")
         ?.getBoundingClientRect();
@@ -1255,26 +1255,6 @@ export function useLaneGestures(options: LaneGestureOptions) {
     } = latest.current;
     const hit = hitAt(event);
     const point = local(event.clientX, event.clientY);
-    // Layout is still clean here, before the press writes hover or selection: measure once,
-    // so neither the press nor the drag after it forces layout.
-    const lanesBox = event.currentTarget.getBoundingClientRect();
-    const scroller = event.currentTarget
-      .closest(".tl-scroll")
-      ?.getBoundingClientRect();
-    const scroll = scrolled();
-    const measured = {
-      lanes: { left: lanesBox.left + scroll.x, top: lanesBox.top + scroll.y },
-      scroller: scroller
-        ? { right: scroller.right, bottom: scroller.bottom }
-        : { right: Infinity, bottom: Infinity },
-      settle: matchMedia("(prefers-reduced-motion: reduce)").matches
-        ? 0
-        : parseFloat(
-            getComputedStyle(event.currentTarget).getPropertyValue(
-              "--duration-tick",
-            ),
-          ) || 0,
-    };
     hoverClip(null);
     const toggle = event.ctrlKey || event.metaKey;
     const onLine =
@@ -1337,7 +1317,6 @@ export function useLaneGestures(options: LaneGestureOptions) {
     )
       return;
     event.currentTarget.setPointerCapture(event.pointerId);
-    pressed.current = measured;
     pointer.current = {
       x: event.clientX,
       y: event.clientY,
@@ -1591,6 +1570,12 @@ export function useLaneGestures(options: LaneGestureOptions) {
   }, []);
   // The readout's size, for placing it without reading layout. A new size places it again.
   useEffect(() => {
+    snapSettle.current =
+      parseFloat(
+        getComputedStyle(document.documentElement).getPropertyValue(
+          "--duration-tick",
+        ),
+      ) || 0;
     const label = readout.current;
     if (!label) return;
     const observer = new ResizeObserver(([entry]) => {

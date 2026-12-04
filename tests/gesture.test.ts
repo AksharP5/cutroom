@@ -927,6 +927,80 @@ test("Select resizes an edge up to its neighbour and its source; Trim ripples it
   ).toMatchObject({ snap: { frame: 250, name: "Marker 1" }, delta: 50 });
 });
 
+test("linked trims name the blocking partner track, and a snap back to the original edge holds", () => {
+  // V1 is clear after a, while A1 has a neighbour at 120: trimming a names A1, not V1.
+  const base = sequence();
+  const audioBlocked = normalizeTimeline({
+    ...base,
+    clips: [
+      ...base.clips.filter((item) => item.id !== "b"),
+      clip("a-blocker", 2, 120, 80),
+    ],
+  });
+  const trimEnd = dragPreview(
+    beginDrag(
+      audioBlocked,
+      { kind: "trim", clipId: "a", edge: "end", ripple: false },
+      new Set(["a", "a-sound"]),
+      100,
+      0,
+    ),
+    { frame: 150, track: 0, reach: 0 },
+  );
+  expect(trimEnd).toMatchObject({
+    delta: 20,
+    valid: true,
+    limit: "Clip on A1",
+  });
+
+  // Locking A1 stops trimming its linked V1 partner and names the locked track.
+  const audioLocked = sequence([{ index: 2, locked: true }]);
+  const lockedTrim = dragPreview(
+    beginDrag(
+      audioLocked,
+      { kind: "trim", clipId: "a", edge: "end", ripple: false },
+      new Set(["a"]),
+      100,
+      0,
+    ),
+    { frame: 80, track: 0, reach: 0 },
+  );
+  expect(lockedTrim).toMatchObject({
+    commands: [],
+    delta: 0,
+    limit: "Track A1 locked",
+  });
+
+  // Playhead on b's start: dragging within reach snaps back to 0f with the name and holds past grab reach.
+  const atStart = beginDrag(
+    base,
+    { kind: "trim", clipId: "b", edge: "start", ripple: false },
+    new Set(["b"]),
+    100,
+    100,
+  );
+  expect(
+    dragPreview(atStart, { frame: 105, track: 0, reach: 8 }),
+  ).toMatchObject({
+    commands: [],
+    delta: 0,
+    snap: { frame: 100, name: "Playhead" },
+  });
+  expect(
+    dragPreview(atStart, { frame: 110, track: 0, reach: 8, snapped: 100 }),
+  ).toMatchObject({
+    commands: [],
+    delta: 0,
+    snap: { frame: 100, name: "Playhead" },
+  });
+  expect(
+    dragPreview(atStart, { frame: 113, track: 0, reach: 8, snapped: 100 }),
+  ).toMatchObject({
+    delta: 13,
+    snap: null,
+  });
+});
+
 test("a roll moves the cut and leaves both clips' far edges where they were", () => {
   const timeline = sequence();
   const roll = (frame: number) =>
