@@ -15,7 +15,13 @@ import {
 import { useShallow } from "zustand/react/shallow";
 import { VoiceoverRecordMark } from "../voiceover/Voiceover";
 import type { VoiceoverSession } from "../voiceover/session";
-import { blurPointerButton, hint, keymap, runAction } from "../keymap";
+import {
+  actionFor,
+  blurPointerButton,
+  hint,
+  keymap,
+  runAction,
+} from "../keymap";
 import { MenuButton } from "../components/MenuButton";
 import type { MenuItem } from "../components/menu";
 import { trackDensities } from "../../shared/timeline/view";
@@ -563,6 +569,10 @@ export function FullscreenControls({
           return;
         if (event.key === "Escape" && volumeOpenRef.current) return;
       }
+      const action = actionFor(event);
+      if (!action) return;
+      const area = keymap[action].area;
+      if (area !== "Playback" && area !== "Playhead") return;
       hideNow();
     };
     viewer.addEventListener("pointermove", onPointerMove);
@@ -638,9 +648,15 @@ export function FullscreenControls({
               scheduleHide();
             }
           }}
-          onFocus={() => {
+          onFocus={(event) => {
+            const fromOutside = !event.currentTarget.contains(
+              event.relatedTarget as Node | null,
+            );
             focusInVolumeRef.current = true;
-            setVolumeOpen(true);
+            if (fromOutside) {
+              setVolumeOpen(true);
+              volumeOpenRef.current = true;
+            }
             clearTimer();
           }}
           onBlur={(event) => {

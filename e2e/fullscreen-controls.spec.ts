@@ -75,7 +75,7 @@ async function createVideoProject(
 
 async function previewVideoVolume(page: Page) {
   return page
-    .frameLocator(".edit-picture iframe")
+    .frameLocator('.edit-picture iframe[data-live="true"]')
     .locator("video#clip-1")
     .evaluate((el: HTMLVideoElement) => el.volume);
 }
@@ -194,7 +194,8 @@ test("fullscreen entry/exit, controls layout, auto-hide, key-hide, monitor gain,
     .toBeCloseTo(0.5, 4);
   await page.keyboard.press("KeyK");
 
-  // Reload preview iframe (write index.html change) and verify 0.5 is re-applied without compounding.
+  // Reload preview iframe with a faded 4s clip and verify monitor gain applies once across
+  // eviction and re-entry (50% monitor * 50% fade at t=1s = 0.25, not 0.125).
   const indexPath = join(project.path, "index.html");
   await writeFile(
     indexPath,
@@ -202,13 +203,21 @@ test("fullscreen entry/exit, controls layout, auto-hide, key-hide, monitor gain,
     body{margin:0;background:#000}main{position:relative;width:1280px;height:720px;overflow:hidden}
     video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
     </style></head><body><!-- reload --><main id="main" data-composition-id="main" data-width="1280" data-height="720" data-duration="10" data-fps="30">
-    <video id="clip-1" data-start="0" data-duration="10" data-track-index="0" src="clip.mp4"></video>
+    <video id="clip-1" data-start="0" data-duration="4" data-fade-in="2" data-track-index="0" src="clip.mp4"></video>
     </main></body></html>`,
   );
-  await expect(page.locator(".edit-stage[data-preview-ready]")).toBeVisible();
-  await expect.poll(() => previewVideoVolume(page)).toBeCloseTo(0.5, 4);
-  await page.keyboard.press("ArrowRight");
-  await expect.poll(() => previewVideoVolume(page)).toBeCloseTo(0.5, 4);
+  await expect(
+    page.locator('.edit-picture iframe[data-live="true"][src*="v=2"]'),
+  ).toBeVisible();
+  // Step from 0 to 1s (30 frames) = halfway through the 2s fade-in -> 0.5 fade * 0.5 monitor = 0.25.
+  await page.keyboard.press("Home");
+  await page.keyboard.press("Shift+ArrowRight");
+  await expect.poll(() => previewVideoVolume(page)).toBeCloseTo(0.25, 3);
+  // Seek past the 4s clip (to 6s) so eviction runs, then seek back to 1s: gain must stay 0.25.
+  for (let i = 0; i < 5; i++) await page.keyboard.press("Shift+ArrowRight");
+  await page.waitForTimeout(100);
+  for (let i = 0; i < 5; i++) await page.keyboard.press("Shift+ArrowLeft");
+  await expect.poll(() => previewVideoVolume(page)).toBeCloseTo(0.25, 3);
 
   // 6. Auto-hide after 2 s without pointer movement away from the bar.
   await page.mouse.move(720, 420);
@@ -365,6 +374,19 @@ test("fullscreen keyboard focus retention and volume slider arrow keys", async (
   await expect(slider).toHaveValue("97");
   await expect(bar.locator(".fs-time")).toHaveText("00:00:00:00");
   await expect(controls).toHaveAttribute("data-visible");
+
+  // One Escape closes the volume slider popover and returns focus to Mute without reopening it.
+  await page.keyboard.press("Escape");
+  await expect(slider).not.toBeVisible();
+  await expect(muteBtn).toBeFocused();
+  await expect(controls).toHaveAttribute("data-visible");
+
+  // Unbound keys (such as F9) must not hide the toolbar.
+  await muteBtn.blur();
+  await page.mouse.move(720, 460);
+  await expect(controls).toHaveAttribute("data-visible");
+  await page.keyboard.press("F9");
+  await expect(controls).toHaveAttribute("data-visible");
 });
 
 test("exiting Source fullscreen mid-scrub releases transport so Play works on first click", async ({
@@ -487,12 +509,23 @@ test("fullscreen controls meet WCAG contrast over pure white footage", async ({
       controlsRect.height;
     const topRatio = (controlsRect.bottom - barRect.top) / controlsRect.height;
     const worstAlpha = Math.min(alphaAt(centerRatio), alphaAt(topRatio));
+    const timeQuietEl = timeEl.querySelector<HTMLElement>(".timecode-quiet")!;
+    const durationQuietEl =
+      durationEl.querySelector<HTMLElement>(".timecode-quiet")!;
     return {
       stopCount: stops.length,
       worstAlpha,
       time: contrastOverWhite(getComputedStyle(timeEl).color, worstAlpha),
+      timeQuiet: contrastOverWhite(
+        getComputedStyle(timeQuietEl).color,
+        worstAlpha,
+      ),
       duration: contrastOverWhite(
         getComputedStyle(durationEl).color,
+        worstAlpha,
+      ),
+      durationQuiet: contrastOverWhite(
+        getComputedStyle(durationQuietEl).color,
         worstAlpha,
       ),
       loop: contrastOverWhite(getComputedStyle(loopEl).color, worstAlpha),
@@ -501,6 +534,8 @@ test("fullscreen controls meet WCAG contrast over pure white footage", async ({
 
   expect(ratios.stopCount).toBeGreaterThanOrEqual(4);
   expect(ratios.time).toBeGreaterThanOrEqual(4.5);
+  expect(ratios.timeQuiet).toBeGreaterThanOrEqual(4.5);
   expect(ratios.duration).toBeGreaterThanOrEqual(4.5);
+  expect(ratios.durationQuiet).toBeGreaterThanOrEqual(4.5);
   expect(ratios.loop).toBeGreaterThanOrEqual(3);
 });

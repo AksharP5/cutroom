@@ -293,6 +293,7 @@ export function isUnplayable(el: HTMLMediaElement): boolean {
 
 const lastRuntimeAppliedVolume = new WeakMap<HTMLMediaElement, number>();
 const lastRuntimeAuthorVolume = new WeakMap<HTMLMediaElement, number>();
+const lastRuntimeFadedVolume = new WeakMap<HTMLMediaElement, number>();
 
 function clampVolume(volume: number): number {
   if (!Number.isFinite(volume)) return 1;
@@ -306,13 +307,17 @@ function clampVolume(volume: number): number {
  */
 export function applyRuntimeUserVolume(el: HTMLMediaElement, userVolume: number): void {
   const userVol = clampVolume(userVolume);
-  let author = lastRuntimeAuthorVolume.get(el);
-  if (author === undefined) {
+  let faded = lastRuntimeFadedVolume.get(el);
+  if (faded === undefined) {
     const parsed = parseFloat(el.dataset.volume ?? "");
-    author = Number.isFinite(parsed) ? clampAudioGain(parsed) : 1;
+    const author = Number.isFinite(parsed)
+      ? clampAudioGain(parsed)
+      : clampVolume(el.volume);
     lastRuntimeAuthorVolume.set(el, author);
+    lastRuntimeFadedVolume.set(el, author);
+    faded = author;
   }
-  const applied = clampVolume(author * userVol);
+  const applied = clampVolume(faded * userVol);
   el.volume = applied;
   lastRuntimeAppliedVolume.set(el, applied);
 }
@@ -341,6 +346,7 @@ export function evictMediaSyncState(el: HTMLMediaElement): void {
   }
   lastRuntimeAppliedVolume.delete(el);
   lastRuntimeAuthorVolume.delete(el);
+  lastRuntimeFadedVolume.delete(el);
   forgetSteering(el);
   heldAhead.delete(el);
   forgetOutPoint(el);
@@ -703,9 +709,12 @@ export function syncRuntimeMedia(params: {
       const silencedByHidden =
         el.closest("[data-hidden]") !== null || isMemberGroupHidden(el.ownerDocument, el);
       const effectiveVolume = silencedByHidden ? 0 : clampVolume(authorVolume * userVol);
-      if (Math.abs(el.volume - effectiveVolume) > 1e-6) el.volume = effectiveVolume;
-      lastRuntimeAppliedVolume.set(el, effectiveVolume);
-      lastRuntimeAuthorVolume.set(el, authorVolume);
+      if (!routed) {
+        if (Math.abs(el.volume - effectiveVolume) > 1e-6) el.volume = effectiveVolume;
+        lastRuntimeAppliedVolume.set(el, effectiveVolume);
+      }
+      lastRuntimeAuthorVolume.set(el, unfadedVolume);
+      lastRuntimeFadedVolume.set(el, authorVolume);
       if (unfadedVolume === authorVolume)
         params.onElementVolume?.(el, effectiveVolume, authorVolume, preFxGain);
       else params.onElementVolume?.(el, effectiveVolume, authorVolume, preFxGain, unfadedVolume);

@@ -941,6 +941,9 @@ input.edit-now {
   gap: var(--space-3);
   pointer-events: none;
 }
+.fs-bar .timecode-quiet {
+  color: var(--text-secondary);
+}
 .fs-controls[data-visible] .fs-bar {
   pointer-events: auto;
 }
