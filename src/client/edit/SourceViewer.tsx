@@ -134,6 +134,9 @@ function mediaPlayer(
     setMuted(muted) {
       element.muted = muted;
     },
+    setVolume(volume) {
+      element.volume = volume;
+    },
   };
 }
 
@@ -510,6 +513,7 @@ function libraryPlayer(
     clock: () => null,
     playing: () => since !== null,
     setMuted: (muted) => post("set-muted", { muted }),
+    setVolume: (volume) => post("set-volume", { volume }),
     dispose: () => window.removeEventListener("message", receive),
   };
 }
@@ -648,7 +652,13 @@ function PlacedLength() {
  * Its picture drags onto the timeline as the marked range. The timeline's preview stays loaded
  * underneath, so switching back shows it at once.
  */
-export function SourceViewer({ projectId }: { projectId: string }) {
+export function SourceViewer({
+  projectId,
+  onToggleFullscreen,
+}: {
+  projectId: string;
+  onToggleFullscreen?: () => void;
+}) {
   const file = useSource((state) => state.file);
   const shown = useSource((state) => state.shown);
   const versionClip = useTimeline((state) => {
@@ -714,7 +724,24 @@ export function SourceViewer({ projectId }: { projectId: string }) {
           <X size={14} />
         </button>
       </header>
-      <div className="edit-source-stage">
+      <div
+        className="edit-source-stage"
+        onDoubleClick={(event) => {
+          if (
+            event.button !== 0 ||
+            event.ctrlKey ||
+            event.metaKey ||
+            event.altKey
+          )
+            return;
+          if (
+            event.target instanceof Element &&
+            event.target.closest('button, input, textarea, a, [role="slider"]')
+          )
+            return;
+          onToggleFullscreen?.();
+        }}
+      >
         {/* Gone from this name: a rename gives the file its new path, and a listing without it closes
         the source. Asking for it until then would only fail and close the source. */}
         {file.library ? (

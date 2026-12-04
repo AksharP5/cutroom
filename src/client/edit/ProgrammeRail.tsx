@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useMemo, useRef } from "react";
+import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, PointerEvent } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { agentSpans } from "../timeline/math";
@@ -39,15 +39,41 @@ function spanStyle(from: number, to: number, duration: number): CSSProperties {
 
 export function ProgrammeRail({
   top,
-  left,
+  left = 0,
   width,
   stageWidth,
+  inline = false,
+  onScrubChange,
 }: {
-  top: number;
-  left: number;
-  width: number;
+  top?: number;
+  left?: number;
+  width?: number;
   stageWidth: number;
+  inline?: boolean;
+  onScrubChange?: (scrubbing: boolean) => void;
 }) {
+  const slot = useRef<HTMLDivElement>(null);
+  const [measured, setMeasured] = useState({ left: 0, width: 0 });
+  useLayoutEffect(() => {
+    if (!inline) return;
+    const element = slot.current;
+    if (!element) return;
+    const update = () => {
+      const box = element.getBoundingClientRect();
+      setMeasured((previous) =>
+        previous.left === Math.round(box.left) &&
+        previous.width === Math.round(box.width)
+          ? previous
+          : { left: Math.round(box.left), width: Math.round(box.width) },
+      );
+    };
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [inline, stageWidth]);
+  const resolvedLeft = inline ? measured.left : left;
+  const resolvedWidth = inline ? measured.width : (width ?? 0);
   const { duration, range } = transport.use(
     useShallow(({ duration, range }) => ({ duration, range })),
   );
@@ -116,19 +142,22 @@ export function ProgrammeRail({
       request = 0;
       const view = programmeViewport.getState();
       mark.toggleAttribute("data-easing", view?.zooming ?? false);
-      mark.toggleAttribute("data-fitted", !view || view.fitted || width < 2);
-      if (!view || width < 2) return;
+      mark.toggleAttribute(
+        "data-fitted",
+        !view || view.fitted || resolvedWidth < 2,
+      );
+      if (!view || resolvedWidth < 2) return;
 
       // The fixed filter draws the end pixels after this layer has scaled.
       const left = Math.min(
-        width - 2,
-        Math.round(share(view.from, duration) * width),
+        resolvedWidth - 2,
+        Math.round(share(view.from, duration) * resolvedWidth),
       );
       const right = Math.max(
         left + 2,
-        Math.round(share(view.to, duration) * width),
+        Math.round(share(view.to, duration) * resolvedWidth),
       );
-      const transform = `translateX(${left}px) scaleX(${(right - left) / width})`;
+      const transform = `translateX(${left}px) scaleX(${(right - left) / resolvedWidth})`;
       if (transform !== lastTransform) {
         mark.style.transform = transform;
         lastTransform = transform;
@@ -142,7 +171,7 @@ export function ProgrammeRail({
       unsubscribe();
       cancelAnimationFrame(request);
     };
-  }, [duration, width]);
+  }, [duration, resolvedWidth]);
 
   useLayoutEffect(
     () => () => {
@@ -150,6 +179,7 @@ export function ProgrammeRail({
       if (!active) return;
       cancelAnimationFrame(active.request);
       drag.current = null;
+      onScrubChange?.(false);
       transport.release();
     },
     [],
@@ -160,7 +190,7 @@ export function ProgrammeRail({
       const { left, width } = rail.current.getBoundingClientRect();
       hover.current = width > 0 ? { left, width } : null;
     }
-  }, [left, width, top, stageWidth]);
+  }, [resolvedLeft, resolvedWidth, top, stageWidth]);
 
   function movePointer(event: PointerEvent<HTMLDivElement>) {
     const active = drag.current;
@@ -193,11 +223,22 @@ export function ProgrammeRail({
       cancelAnimationFrame(active.request);
       transport.scrub(active.next);
     }
+    onScrubChange?.(false);
     transport.release();
   }
 
   return (
-    <div className="programme-rail-slot" style={{ top, left, width }}>
+    <div
+      ref={slot}
+      className={
+        inline
+          ? "programme-rail-slot programme-rail-inline"
+          : "programme-rail-slot"
+      }
+      style={
+        inline ? undefined : { top, left: resolvedLeft, width: resolvedWidth }
+      }
+    >
       <div
         ref={rail}
         className="programme-rail"
@@ -226,6 +267,7 @@ export function ProgrammeRail({
           );
           drag.current = { id: event.pointerId, left, width, next, request: 0 };
           event.currentTarget.setPointerCapture(event.pointerId);
+          onScrubChange?.(true);
           transport.scrub(next);
         }}
         onPointerMove={movePointer}
@@ -290,7 +332,7 @@ export function ProgrammeRail({
           timeline={timeline}
           agentChanges={agentChanges}
           reviewEntries={reviewEntries}
-          left={left}
+          left={resolvedLeft}
           stageWidth={stageWidth}
         />
       )}

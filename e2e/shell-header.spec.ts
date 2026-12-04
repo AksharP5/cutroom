@@ -66,9 +66,9 @@ test("leaving fullscreen from the viewer's bar returns focus to the Fullscreen b
     exact: true,
   });
   await fullscreen.click();
-  const bar = page.locator(".edit-viewer > .shell-bar");
+  const bar = page.locator(".edit-viewer > .fs-controls");
   await bar.getByRole("button", { name: "Play", exact: true }).focus();
-  // The bar leaves with fullscreen, so its focus would otherwise fall to the page.
+  // The controls leave with fullscreen, so their focus would otherwise fall to the page.
   await page.evaluate(() => document.exitFullscreen());
   await expect(bar).toHaveCount(0);
   await expect(fullscreen).toBeFocused();
