@@ -42,6 +42,7 @@ import {
   SNAP_PX,
   beginDrag,
   bladePreview,
+  cursorForIntent,
   dragPreview,
   dropPreview,
   placedMedia,
@@ -204,6 +205,7 @@ export function useLaneGestures(options: LaneGestureOptions) {
   /** Whether a bus strip was on screen when this drag began; null before its first move. */
   const busTargets = useRef<boolean | null>(null);
   const hovered = useRef<string | null>(null);
+  const hoverHit = useRef<Hit | null>(null);
   const hoverTransform = useRef("");
   const hoverBox = useRef<HTMLElement>(null);
   /** The hovered clip's label, which shows a name that rests hidden (timeline.css). */
@@ -654,6 +656,13 @@ export function useLaneGestures(options: LaneGestureOptions) {
     const { target, clientX, clientY } = event;
     const { timeline, viewport, bodies, canvasClips, lanes } = latest.current;
     const boxes = "[data-clip], [data-clip-mix], [data-clip-speed]";
+    const cached = viewport.current?.bounds().lanes ?? null;
+    const scroll = cached ? scrolled() : null;
+    const ppf = view()?.ppf;
+    const laneOrigin =
+      cached && scroll
+        ? { left: cached.left - scroll.x, top: cached.top - scroll.y }
+        : null;
     const fromElement = (element: HTMLElement | null): Hit | null => {
       const id =
         element?.dataset.clip ??
@@ -662,15 +671,29 @@ export function useLaneGestures(options: LaneGestureOptions) {
       if (!element || !id) return null;
       const clip = timeline.clips.find((item) => item.id === id);
       if (!clip) return null;
-      const box = element.getBoundingClientRect();
+      const row = rowOf(clip.track);
+      let left: number;
+      let top: number;
+      let width: number;
+      if (laneOrigin && row && ppf) {
+        const layout = clipBox(clip, ppf);
+        left = laneOrigin.left + layout.left;
+        top = laneOrigin.top + row.top + 1;
+        width = layout.width;
+      } else {
+        const box = element.getBoundingClientRect();
+        left = box.left;
+        top = box.top;
+        width = box.width;
+      }
       const handle = target.closest<HTMLElement>("[data-mix]");
       const mix = handle?.dataset.mix;
       const speed = target.closest<HTMLElement>("[data-speed]")?.dataset.speed;
       return {
         clip,
-        x: clientX - box.left,
-        width: box.width,
-        strip: clientY - box.top < nameStrip(),
+        x: clientX - left,
+        width,
+        strip: clientY - top < nameStrip(),
         ...(mix === "gain" || mix === "fadeIn" || mix === "fadeOut"
           ? { mix }
           : mix === "point"
@@ -690,14 +713,9 @@ export function useLaneGestures(options: LaneGestureOptions) {
     const native = fromElement(element);
     if (!plain(element) && !target.matches(".tl-lane, .tl-lanes"))
       return native;
-    const cached = canvasClips.size ? viewport.current?.bounds().lanes : null;
-    const scroll = cached ? scrolled() : null;
     const lane =
-      cached && scroll
-        ? { left: cached.left - scroll.x, top: cached.top - scroll.y }
-        : canvasClips.size
-          ? lanes.current?.getBoundingClientRect()
-          : undefined;
+      laneOrigin ??
+      (canvasClips.size ? lanes.current?.getBoundingClientRect() : undefined);
     const pick = (
       at: number,
       element: HTMLElement | null,
@@ -735,6 +753,28 @@ export function useLaneGestures(options: LaneGestureOptions) {
     const direct = pick(clientX, element, native);
     if (direct || !retrySeam) return direct;
     // The box stops one pixel short of its slot. Pointer gestures also grab that seam.
+    if (laneOrigin && ppf) {
+      const lx = clientX - 1 - laneOrigin.left;
+      const ly = clientY - laneOrigin.top;
+      const row = rowsBetween(latest.current.rows, ly, ly + 1)[0];
+      let seamClip: Hit | null = null;
+      if (row) {
+        for (const clip of timeline.clips) {
+          if (clip.track !== row.track.index || canvasClips.has(clip.id))
+            continue;
+          const layout = clipBox(clip, ppf);
+          if (lx < layout.left || lx >= layout.left + layout.width) continue;
+          if (!seamClip || clip.start > seamClip.clip.start)
+            seamClip = {
+              clip,
+              x: clientX - (laneOrigin.left + layout.left),
+              width: layout.width,
+              strip: ly - (row.top + 1) < nameStrip(),
+            };
+        }
+      }
+      return pick(clientX - 1, null, seamClip);
+    }
     const seam =
       document
         .elementFromPoint(clientX - 1, clientY)
@@ -1179,6 +1219,7 @@ export function useLaneGestures(options: LaneGestureOptions) {
     const { tool, timeline, lanes, playhead } = latest.current;
     const root = lanes.current;
     const hit = hitAt(event);
+    hoverHit.current = hit;
     hoverClip(hit?.clip ?? null, hit?.canvasBox);
     const title = hit?.canvasBox ? (hit.clip.label ?? hit.clip.id) : "";
     if (root && root.title !== title) {
@@ -1212,7 +1253,7 @@ export function useLaneGestures(options: LaneGestureOptions) {
     const cursor =
       !intent || intent.kind === "move" || intent.kind === "marquee"
         ? undefined
-        : intent.kind;
+        : cursorForIntent(intent);
     if (root && root.dataset.cursor !== cursor) {
       if (cursor) root.dataset.cursor = cursor;
       else delete root.dataset.cursor;
@@ -1347,8 +1388,9 @@ export function useLaneGestures(options: LaneGestureOptions) {
       return;
     }
     kept.current = keep && hit && selection.ids.size > 1 ? hit.clip.id : null;
-    if (intent.kind !== "move")
-      event.currentTarget.dataset.cursor = intent.kind;
+    const cursor = cursorForIntent(intent);
+    if (cursor && cursor !== "move")
+      event.currentTarget.dataset.cursor = cursor;
     drag.current = beginDrag(
       timeline,
       intent,
@@ -1598,6 +1640,29 @@ export function useLaneGestures(options: LaneGestureOptions) {
     drawn.current = "";
     update();
   }, [options.timeline, options.snapping, options.rows]);
+  // Tool switches or track locks update the resting cursor without waiting for a pointer move.
+  useLayoutEffect(() => {
+    if (gesture.current.phase !== "idle") return;
+    const root = latest.current.lanes.current;
+    if (!root) return;
+    const held = hoverHit.current;
+    const clip =
+      held && options.timeline.clips.find((item) => item.id === held.clip.id);
+    const hit = held && clip ? { ...held, clip } : null;
+    const intent = intentAt(options.tool, options.timeline, hit);
+    const cursor =
+      !intent || intent.kind === "move" || intent.kind === "marquee"
+        ? undefined
+        : cursorForIntent(intent);
+    if (root.dataset.cursor !== cursor) {
+      if (cursor) root.dataset.cursor = cursor;
+      else delete root.dataset.cursor;
+    }
+    if (intent?.kind !== "blade") {
+      mark(bladeLine.current, null);
+      mark(snapLine.current, null);
+    }
+  }, [options.tool, options.timeline]);
 
   /** Media over the lanes, as `dropPreview` reads it; null when the drag is not project media. */
   function dropAt(event: DragEvent) {
@@ -1774,9 +1839,11 @@ export function useLaneGestures(options: LaneGestureOptions) {
       onLostPointerCapture: () => end("cancel"),
       onPointerLeave: () => {
         if (gesture.current.phase === "idle") {
+          hoverHit.current = null;
           hoverClip(null);
           hoveredMix.current?.removeAttribute("data-hover");
           hoveredMix.current = null;
+          latest.current.lanes.current?.removeAttribute("data-cursor");
           mark(bladeLine.current, null);
           mark(snapLine.current, null);
         }

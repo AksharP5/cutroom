@@ -120,7 +120,7 @@ test("five tracks fit, fade handles spare labels and follow a held roll, and edg
   await page.mouse.move(box.x + 3, y);
   await expect(page.locator(".tl-lanes")).toHaveAttribute(
     "data-cursor",
-    "trim",
+    "trim-start",
   );
   await page.mouse.down();
   await page.mouse.move(box.x + 43, y, { steps: 8 });

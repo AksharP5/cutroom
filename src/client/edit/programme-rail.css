@@ -21,7 +21,7 @@
   container-type: inline-size;
   height: var(--size-programme-zone, 24px);
   overflow: clip;
-  cursor: pointer;
+  cursor: var(--cursor-scrub, default);
   pointer-events: auto;
   touch-action: none;
 }

@@ -11,6 +11,7 @@ import type { Clip, Timeline, Track } from "../src/shared/timeline/schema";
 import {
   beginDrag,
   bladePreview,
+  cursorForIntent,
   dragPreview,
   dropPreview,
   placedMedia,
@@ -1751,4 +1752,69 @@ test("a sideways speed-point drag stops when the linked sound runs out", () => {
       expect.anything(),
     ],
   });
+});
+
+test("cursorForIntent names the exact edge, ripple, roll, slip, slide, blade and gain action", () => {
+  const timeline = sequence();
+  const locked = sequence([{ index: 0, locked: true }]);
+  const a = timeline.clips.find((item) => item.id === "a")!;
+  const b = timeline.clips.find((item) => item.id === "b")!;
+  const audio = {
+    ...timeline.clips.find((item) => item.id === "a-sound")!,
+    hasAudio: true,
+  };
+  const withAudio = {
+    ...timeline,
+    clips: timeline.clips.map((item) => (item.id === "a-sound" ? audio : item)),
+  };
+
+  expect(
+    cursorForIntent(
+      intentAt("pointer", timeline, { clip: a, x: 2, width: 80 }),
+    ),
+  ).toBe("trim-start");
+  expect(
+    cursorForIntent(
+      intentAt("pointer", timeline, { clip: a, x: 78, width: 80 }),
+    ),
+  ).toBe("trim-end");
+  expect(
+    cursorForIntent(intentAt("trim", timeline, { clip: a, x: 2, width: 80 })),
+  ).toBe("ripple-start");
+  expect(
+    cursorForIntent(intentAt("trim", timeline, { clip: b, x: 78, width: 80 })),
+  ).toBe("ripple-end");
+  expect(
+    cursorForIntent(intentAt("trim", timeline, { clip: a, x: 78, width: 80 })),
+  ).toBe("roll");
+  expect(
+    cursorForIntent(intentAt("trim", timeline, { clip: b, x: 40, width: 80 })),
+  ).toBe("slip");
+  expect(
+    cursorForIntent(
+      intentAt("trim", timeline, { clip: b, x: 40, width: 80, strip: true }),
+    ),
+  ).toBe("slide");
+  expect(
+    cursorForIntent(intentAt("blade", timeline, { clip: a, x: 40, width: 80 })),
+  ).toBe("blade");
+  expect(
+    cursorForIntent(
+      intentAt("pointer", withAudio, {
+        clip: audio,
+        x: 40,
+        width: 80,
+        mix: "gain",
+      }),
+    ),
+  ).toBe("gain");
+  expect(
+    cursorForIntent(
+      intentAt("pointer", timeline, { clip: a, x: 40, width: 80 }),
+    ),
+  ).toBe("move");
+  expect(cursorForIntent(intentAt("pointer", timeline, null))).toBeUndefined();
+  expect(
+    cursorForIntent(intentAt("pointer", locked, { clip: a, x: 2, width: 80 })),
+  ).toBeUndefined();
 });
