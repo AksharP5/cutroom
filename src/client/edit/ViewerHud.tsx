@@ -31,6 +31,7 @@ export const ViewerHud = memo(function ViewerHud({
         "data-confirmation",
         reading.kind === "confirmation",
       );
+      badge.toggleAttribute("data-refusal", reading.kind === "refusal");
       badge.toggleAttribute(
         "data-reverse",
         (reading.kind === "shuttle" || reading.kind === "hold") &&
@@ -88,6 +89,7 @@ function hudContent(reading: HudReading) {
       return { icon: "none", text: sign + amount, symbol: reading.unit };
     }
     case "confirmation":
+    case "refusal":
       return { icon: "none", text: reading.text, symbol: "" };
   }
 }

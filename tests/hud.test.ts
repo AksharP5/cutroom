@@ -1,6 +1,12 @@
 import { expect, spyOn, test } from "bun:test";
 import { mock } from "node:test";
-import { followTransportHud, showHudAction } from "../src/client/edit/hud";
+import {
+  clearHudRefusal,
+  followTransportHud,
+  formatRefusalText,
+  showHudAction,
+  showHudRefusal,
+} from "../src/client/edit/hud";
 import type { HudReading } from "../src/client/edit/hud";
 import { createJog } from "../src/client/edit/jog";
 import { stepWithHud } from "../src/client/edit/keys";
@@ -210,5 +216,42 @@ test(
       muted: false,
       volume: 0.65,
     });
+  }),
+);
+
+test(
+  "refusals strip trailing full stops, stay past 2 s, clear on dismiss, and swap cleanly for the next HUD event",
+  withHud((player, _jog, readings) => {
+    mock.timers.enable({ apis: ["setTimeout"] });
+    try {
+      expect(formatRefusalText("Nothing to join at the playhead.")).toBe(
+        "Nothing to join at the playhead",
+      );
+      showHudRefusal(player, "Nothing to join at the playhead.");
+      expect(readings).toEqual([
+        { kind: "refusal", text: "Nothing to join at the playhead" },
+      ]);
+      // Does not auto-dismiss after 1200 ms or 2000 ms.
+      mock.timers.tick(2500);
+      expect(readings).toEqual([
+        { kind: "refusal", text: "Nothing to join at the playhead" },
+      ]);
+      // Dismisses cleanly on next key or pointer press.
+      clearHudRefusal(player);
+      expect(readings.at(-1)).toBeNull();
+
+      // Replaced cleanly by another HUD event without being swallowed.
+      showHudRefusal(player, "V1 is locked.");
+      const copied = { kind: "confirmation", text: "Copied 2 clips" } as const;
+      showHudAction(player, copied);
+      expect(readings.at(-1)).toEqual(copied);
+      // clearHudRefusal does not clear non-refusal readings.
+      clearHudRefusal(player);
+      expect(readings.at(-1)).toEqual(copied);
+      mock.timers.tick(1200);
+      expect(readings.at(-1)).toBeNull();
+    } finally {
+      mock.timers.reset();
+    }
   }),
 );

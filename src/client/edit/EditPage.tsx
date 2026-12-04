@@ -75,7 +75,7 @@ import { lastTimeline, newTimeline } from "./compositions";
 import { placeOf } from "../timeline/places";
 import { Toast } from "../components/Toast";
 import { createJog, jogKeyOf } from "./jog";
-import { showHudAction } from "./hud";
+import { clearHudRefusal, showHudAction } from "./hud";
 import { CodePanel } from "./code/CodePanel";
 import { codeCanLeave, openFile, useCode } from "./code/code";
 import { FullscreenControls, TransportBar } from "./TransportBar";
@@ -372,15 +372,28 @@ export function EditPage({
   }, []);
   useEffect(() => {
     // Before the action runs, so a press that is refused again shows its own reason.
-    const press = (event: KeyboardEvent) => {
+    const keyDown = (event: KeyboardEvent) => {
+      if (
+        event.key !== "Shift" &&
+        event.key !== "Control" &&
+        event.key !== "Alt" &&
+        event.key !== "Meta"
+      ) {
+        clearHudRefusal(transport, event);
+        clearHudRefusal(sourcePlayer, event);
+      }
       if (actionFor(event)) clearRefusal(event);
     };
-    const node = page.current;
-    window.addEventListener("keydown", press, true);
-    node?.addEventListener("pointerdown", clearRefusal, true);
+    const pointerDown = (event: PointerEvent) => {
+      clearHudRefusal(transport, event);
+      clearHudRefusal(sourcePlayer, event);
+      clearRefusal(event);
+    };
+    window.addEventListener("keydown", keyDown, true);
+    window.addEventListener("pointerdown", pointerDown, true);
     return () => {
-      window.removeEventListener("keydown", press, true);
-      node?.removeEventListener("pointerdown", clearRefusal, true);
+      window.removeEventListener("keydown", keyDown, true);
+      window.removeEventListener("pointerdown", pointerDown, true);
     };
   }, []);
   useEffect(() => {
@@ -500,6 +513,15 @@ export function EditPage({
       projectId,
       ease === "hold" ? "Add held keyframe" : "Add keyframe",
       () => commands,
+      undefined,
+      undefined,
+      undefined,
+      {
+        target: {
+          selection: new Set([at.clip.id]),
+          frame: transport.use.getState().frame,
+        },
+      },
     );
   };
   /** Opens the inspector on the selected clip with one of its Timing fields ready to type in. */
@@ -562,7 +584,20 @@ export function EditPage({
       const commands = removeAt(at.clip, at.frame);
       if (!commands.length)
         return void notice("No keyframe at the playhead on this clip.");
-      void editTimeline(projectId, "Delete keyframe", () => commands);
+      void editTimeline(
+        projectId,
+        "Delete keyframe",
+        () => commands,
+        undefined,
+        undefined,
+        undefined,
+        {
+          target: {
+            selection: new Set([at.clip.id]),
+            frame: transport.use.getState().frame,
+          },
+        },
+      );
     },
     controlGapPrev: () =>
       gap((starts, frame) => starts.findLast((at) => at < frame), "before"),

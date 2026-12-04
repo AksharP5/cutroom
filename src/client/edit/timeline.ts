@@ -58,6 +58,14 @@ import { isTimelinePath } from "../../shared/sourcePaths";
 import { ReviewItemSchema } from "../../shared/review";
 import { seamsOf, showSeams } from "../timeline/seams";
 import {
+  clearRefusalMarks,
+  refusalTargets,
+  showRefusalMarks,
+} from "../timeline/refusals";
+import type { RefusalTargetInput } from "../timeline/refusals";
+import { clearHudRefusal, showHudRefusal } from "./hud";
+import { transport } from "./transport";
+import {
   dismissAnimationFeedback,
   showAnimationFeedback,
 } from "./animationFeedback";
@@ -554,17 +562,22 @@ function clearOutsideNotice() {
 let refusedAt = 0;
 let refused = "";
 
-/**
- * A refused key answers in one neutral sentence that the next key clears. Anything else failed:
- * it shows red and stays until something replaces it.
- */
-function showRefusal(error?: unknown) {
-  const refusal =
+function isRefusal(error?: unknown) {
+  return (
     error === undefined ||
     error instanceof TimelineError ||
     (error instanceof ApiError &&
       error.status === 422 &&
-      isTimelineErrorCode(error.code));
+      isTimelineErrorCode(error.code))
+  );
+}
+
+/**
+ * A refused non-keyboard edit answers in one neutral sentence that the next key clears. Anything
+ * else failed: it shows red and stays until something replaces it.
+ */
+function showRefusal(error?: unknown) {
+  const refusal = isRefusal(error);
   refusedAt = performance.now();
   refused = refusal ? lastToast : "";
   showToast(lastToast, null, { tone: refusal ? "info" : "error" });
@@ -584,6 +597,15 @@ const heldEditRefusal = "An agent changed those clips first.";
 function invalidateHeldEdit(hold: HeldEdit | null) {
   if (!hold) return;
   hold.invalidated = true;
+  if (hold.edit.keyed) {
+    showHudRefusal(transport, heldEditRefusal);
+    showRefusalMarks(
+      hold.edit.projectId,
+      hold.edit.composition,
+      refusalTargets(hold.before, { commands: hold.edit.commands }),
+    );
+    return;
+  }
   lastToast = heldEditRefusal;
   showRefusal();
 }
@@ -726,6 +748,8 @@ export function openTimeline(
 ) {
   compositionRequest++;
   dismissAnimationFeedback();
+  clearRefusalMarks();
+  clearHudRefusal(transport);
   confirmed = null;
   answers.clear();
   historyPictures.clear();
@@ -1131,6 +1155,8 @@ export function showComposition(
   const show = (view: TimelineView | null) => {
     if (!current()) return;
     confirmed = view ? { projectId, view } : null;
+    clearRefusalMarks();
+    clearHudRefusal(transport);
     dismissRipple();
     rippleRevision = null;
     useTimeline.setState({
@@ -1496,8 +1522,8 @@ export async function editTimeline(
   /** Runs with the accepted optimistic edit, before another key can act on it. */
   onApply?: OnEditApplied,
   onCommit?: (view: TimelineView) => void,
-  /** The edit came from a key: it marks the lanes it changed. `held` joins a repeated key. */
-  key?: { held?: HeldKey },
+  /** The edit came from a key: it marks the lanes it changed, and refusals go to the HUD. `held` joins a repeated key. */
+  key?: { held?: HeldKey; target?: RefusalTargetInput },
 ) {
   const heldKey = key?.held;
   const { view, projectId: open } = useTimeline.getState();
@@ -1512,6 +1538,7 @@ export async function editTimeline(
   const followed = lastToast;
   let edit: Edit | null = null;
   let draft: HeldEdit | undefined;
+  let builtCommands: Command[] | undefined;
   let accepted = false;
   const saved = Promise.withResolvers<void>();
   const outcome = heldKey ? Promise.withResolvers<boolean>() : null;
@@ -1524,6 +1551,7 @@ export async function editTimeline(
       );
     const input = z.array(CommandSchema).parse(build(from));
     if (!input.length) return false;
+    builtCommands = input;
     let removed: RemovedClips = new Map();
     const named = name(
       input,
@@ -1771,10 +1799,26 @@ export async function editTimeline(
     });
     // The owner already took it back with Undo.
     if (edit?.undoneBy !== undefined) return accepted;
-    lastToast = humanReason(
+    const reason = humanReason(
       error instanceof Error ? error.message : String(error),
       view.timeline,
     );
+    if (key && isRefusal(error)) {
+      if (!draft?.invalidated) {
+        showHudRefusal(transport, reason);
+        showRefusalMarks(
+          projectId,
+          view.composition,
+          refusalTargets(shownView?.timeline ?? view.timeline, {
+            ...key.target,
+            commands: builtCommands,
+          }),
+        );
+      }
+      if (!pending.length) tellBurst(projectId);
+      return accepted;
+    }
+    lastToast = reason;
     if (!draft?.invalidated || useWorkspace.getState().toast !== lastToast)
       showRefusal(error);
     if (!pending.length) tellBurst(projectId);
@@ -2182,7 +2226,8 @@ export function clipboardEdit(
       if (action === "copy" || action === "cut" || action === "rippleCut") {
         if (!seen) return;
         if (!clipIds.length) {
-          if (action === "rippleCut") showToast("Select clips to ripple cut.");
+          if (action === "rippleCut")
+            showHudRefusal(transport, "Select clips to ripple cut.");
           return;
         }
         const targets = copyClips(seen, clipIds);
@@ -2191,7 +2236,8 @@ export function clipboardEdit(
           if (
             anchorsChanged({ clips: targets, destinations: [] }, view.timeline)
           )
-            throw new Error(
+            throw new TimelineError(
+              "unsupported",
               "An agent changed those clips first. Copy them again.",
             );
           return api(
@@ -2222,12 +2268,15 @@ export function clipboardEdit(
             action === "cut" ? "Cut clips" : "Ripple cut clips",
             () => [{ type: "remove", clipIds, ripple: action === "rippleCut" }],
             seen,
+            undefined,
+            undefined,
+            { target: { selection: selection.ids, frame: at } },
           );
         return;
       }
       const clipboardId = clipboardIds.get(projectId);
       if (!clipboardId) {
-        showToast("Copy clips before pasting.");
+        showHudRefusal(transport, "Copy clips before pasting.");
         return;
       }
       if (action === "attributes") {
@@ -2260,6 +2309,10 @@ export function clipboardEdit(
             noChanges = result.commands.length === 0;
             return result.commands;
           },
+          undefined,
+          undefined,
+          undefined,
+          { target: { selection: selection.ids, frame: at } },
         );
         if (skippedSpeed && (accepted || noChanges))
           showToast(
@@ -2285,10 +2338,26 @@ export function clipboardEdit(
             selection: { ids, anchor: [...ids][0] ?? null },
           });
         },
+        undefined,
+        { target: { frame: at } },
       );
     })
     .catch((error: unknown) => {
-      showToast(error instanceof Error ? error.message : String(error));
+      const message = error instanceof Error ? error.message : String(error);
+      if (
+        isRefusal(error) ||
+        (error instanceof ApiError && error.status === 422)
+      ) {
+        showHudRefusal(transport, seen ? humanReason(message, seen) : message);
+        if (seen && view)
+          showRefusalMarks(
+            projectId,
+            view.composition,
+            refusalTargets(seen, { selection: selection.ids }),
+          );
+        return;
+      }
+      showToast(message);
     });
 }
 

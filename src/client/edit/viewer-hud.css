@@ -54,9 +54,14 @@
   display: inline;
 }
 
-.viewer-hud[data-confirmation] {
+.viewer-hud[data-confirmation],
+.viewer-hud[data-refusal] {
   font-family: var(--font-sans);
   font-weight: var(--weight-medium, 500);
+}
+
+.viewer-hud[data-refusal] {
+  color: var(--danger);
 }
 
 .viewer-hud[data-icon="none"] .viewer-hud-glyph,

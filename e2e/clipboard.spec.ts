@@ -195,18 +195,20 @@ test("Paste Insert explains how to leave a restricted clip out of the ripple", a
   await expect(timeline.locator("[data-clip]")).toHaveCount(2);
   await timeline.locator('[data-clip="lower"]').click();
   await page.keyboard.press("Control+c");
-  await expect(page.locator(".toast")).toContainText(
-    "Lower third can't be copied",
-  );
+  await expect(
+    page.locator(".viewer-hud[data-visible][data-refusal]"),
+  ).toContainText("Lower third can't be copied");
+  await expect(page.locator(".toast")).toHaveCount(0);
   await timeline.locator('[data-clip="shot"]').click();
   await page.keyboard.press("Control+c");
   await page.getByRole("button", { name: /^Current time/ }).click();
   await page.getByLabel("Go to time").pressSequentially("0100");
   await page.keyboard.press("Enter");
   await page.keyboard.press("Control+Shift+v");
-  await expect(page.locator(".toast")).toContainText(
-    "Turn off sync lock on V2",
-  );
+  await expect(
+    page.locator(".viewer-hud[data-visible][data-refusal]"),
+  ).toContainText("Turn off sync lock on V2");
+  await expect(page.locator(".toast")).toHaveCount(0);
   await expect(timeline.locator("[data-clip]")).toHaveCount(2);
   const read = async () =>
     TimelineViewSchema.parse(
