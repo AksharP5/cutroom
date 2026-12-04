@@ -683,8 +683,12 @@ export function syncRuntimeMedia(params: {
         // is the fallback for elements no probe ran on.
         authorVolume = currentElementVolume;
       } else {
-        // Volume unchanged since last tick — use data-volume as the baseline.
-        authorVolume = fallbackAuthorVolume;
+        // Volume unchanged since last tick — use data-volume when present, otherwise keep
+        // the cached unfaded authored level so script-authored el.volume survives bridge writes.
+        authorVolume =
+          el.dataset.volume !== undefined
+            ? fallbackAuthorVolume
+            : (lastRuntimeAuthorVolume.get(el) ?? fallbackAuthorVolume);
       }
 
       // Clip-local fade on top of the resolved level, matching render's afade-after-volume.
