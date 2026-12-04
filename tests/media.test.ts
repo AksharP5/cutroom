@@ -4,6 +4,7 @@ import {
   mkdir,
   readFile,
   readdir,
+  rm,
   stat,
   symlink,
   utimes,
@@ -544,6 +545,107 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
     }
   },
   15000,
+);
+
+test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
+  "request does not expose a newly cached thumbnail before cache eviction finishes",
+  async () => {
+    const fixture = await projectFixture();
+    const workerPath = join(fixture.directory, "thumb-worker.ts");
+    await writeFile(
+      workerPath,
+      `
+import { join } from "node:path";
+const task = await Bun.stdin.json();
+if (task.kind === "probe") {
+  await Bun.write(
+    join(task.directory, "probe.json"),
+    JSON.stringify({
+      video: {
+        width: 160,
+        height: 90,
+        pixelAspect: 1,
+        fps: 10,
+        duration: 1,
+        codec: "h264",
+        alpha: false,
+        hdr: false,
+      },
+    }),
+  );
+} else if (task.kind === "thumbnail") {
+  await Bun.write(join(task.directory, "frame.jpg"), "thumb");
+}
+console.log(JSON.stringify({ type: "done" }));
+`,
+    );
+    const evictionStarted = Promise.withResolvers<string>();
+    const releaseEviction = Promise.withResolvers<void>();
+    let pauseEviction = false;
+    const media = createMediaService({
+      workerUrl: new URL(`file://${workerPath}`),
+      maxCacheEntries: 2,
+      removeDirectory: async (directory) => {
+        if (pauseEviction && !directory.includes(".media-")) {
+          pauseEviction = false;
+          evictionStarted.resolve(directory);
+          await releaseEviction.promise;
+        }
+        await rm(directory, { recursive: true, force: true });
+      },
+    });
+    try {
+      const project = await fixture.store.create({ name: "Eviction ordering" });
+      for (const name of ["a.mp4", "b.mp4", "c.mp4"])
+        await writeFile(join(project.path, name), name);
+      const readyThumbnail = async (path: string) => {
+        const deadline = performance.now() + 5000;
+        for (;;) {
+          const result = await media.request(project, path, "thumbnail");
+          if (result.artifact) return result.artifact;
+          if (result.state.status === "failed")
+            throw new Error(result.state.error);
+          if (performance.now() > deadline)
+            throw new Error(`Could not prepare thumbnail for ${path}`);
+          await Bun.sleep(5);
+        }
+      };
+      const a = await readyThumbnail("a.mp4");
+      await readyThumbnail("b.mp4");
+      const old = new Date(0);
+      await utimes(dirname(a), old, old);
+
+      // Probe c.mp4 first so the thumbnail job starts immediately on the next request.
+      let probe = await media.request(project, "c.mp4", "probe");
+      while (!probe.artifact) {
+        await Bun.sleep(5);
+        probe = await media.request(project, "c.mp4", "probe");
+      }
+
+      pauseEviction = true;
+      const started = await media.request(project, "c.mp4", "thumbnail");
+      expect(started.artifact).toBeUndefined();
+
+      // Wait until c.mp4 has been renamed into the cache and eviction of a.mp4 is paused mid-flight.
+      const evictedDir = await evictionStarted.promise;
+      expect(evictedDir).toBe(dirname(a));
+
+      const midEviction = await media.request(project, "c.mp4", "thumbnail");
+      expect(midEviction.artifact).toBeUndefined();
+      expect(midEviction.state.status).toBe("running");
+      expect(await Bun.file(a).exists()).toBe(true);
+
+      releaseEviction.resolve();
+      const c = await readyThumbnail("c.mp4");
+      expect(await Bun.file(c).exists()).toBe(true);
+      expect(await Bun.file(a).exists()).toBe(false);
+    } finally {
+      releaseEviction.resolve();
+      await media.dispose();
+      await fixture.close();
+    }
+  },
+  10000,
 );
 
 /** Eight-bit frame numbers, from `first`, as black and white blocks along the top. */
