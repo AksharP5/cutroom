@@ -260,6 +260,56 @@ test("fullscreen entry/exit, controls layout, auto-hide, key-hide, monitor gain,
   await page.keyboard.press("ArrowRight");
   await expect.poll(() => previewVideoVolume(page)).toBeCloseTo(0.5, 3);
 
+  // A clip with data-volume="0.4" joining the Web Audio graph on Play must not keep
+  // writing unity on every sync tick or restore 0.4 onto el.volume while Web Audio owns it.
+  await writeFile(
+    indexPath,
+    `<!doctype html><html><head><style>
+    body{margin:0;background:#000}main{position:relative;width:1280px;height:720px;overflow:hidden}
+    video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+    </style></head><body><!-- webaudio-routed --><main id="main" data-composition-id="main" data-width="1280" data-height="720" data-duration="10" data-fps="30">
+    <video id="clip-1" data-start="0" data-duration="0.6" data-volume="0.4" data-track-index="0" src="clip.mp4"></video>
+    </main></body></html>`,
+  );
+  await expect(
+    page.locator('.edit-picture iframe[data-live="true"][src*="v=5"]'),
+  ).toBeVisible();
+  await page.keyboard.press("Home");
+  await expect.poll(() => previewVideoVolume(page)).toBeCloseTo(0.2, 3);
+  const frame5 = page.frameLocator(
+    '.edit-picture iframe[data-live="true"][src*="v=5"]',
+  );
+  await frame5.locator("video#clip-1").evaluate((el: HTMLVideoElement) => {
+    const desc = Object.getOwnPropertyDescriptor(
+      HTMLMediaElement.prototype,
+      "volume",
+    )!;
+    const writes: number[] = [];
+    (window as unknown as { __volWrites?: number[] }).__volWrites = writes;
+    Object.defineProperty(el, "volume", {
+      configurable: true,
+      get() {
+        return desc.get!.call(this);
+      },
+      set(v: number) {
+        writes.push(v);
+        desc.set!.call(this, v);
+      },
+    });
+  });
+  await page.keyboard.press("Space");
+  await expect.poll(() => previewVideoVolume(page)).toBeCloseTo(1, 3);
+  // Let playback cross the 0.6 s clip end so eviction runs while Web Audio still owns the element.
+  await page.waitForTimeout(900);
+  const writesDuringPlay = await frame5
+    .locator("video#clip-1")
+    .evaluate(
+      () => (window as unknown as { __volWrites?: number[] }).__volWrites ?? [],
+    );
+  expect(writesDuringPlay).toEqual([1]);
+  expect(await previewVideoVolume(page)).toBeCloseTo(1, 3);
+  await page.keyboard.press("Space");
+
   // 6. Auto-hide after 2 s without pointer movement away from the bar.
   await page.mouse.move(720, 420);
   await expect(controls).toHaveAttribute("data-visible");

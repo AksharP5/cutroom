@@ -332,13 +332,13 @@ export function applyRuntimeUserVolume(el: HTMLMediaElement, userVolume: number)
  * (mediaProxy.ts) right after an in-place `src` swap, which points the same
  * element at a different file without ever leaving its active window.
  */
-export function evictMediaSyncState(el: HTMLMediaElement): void {
+export function evictMediaSyncState(el: HTMLMediaElement, skipVolumeRestore = false): void {
   lastMoved.delete(el);
   lastOffset.delete(el);
   lastRelativeTime.delete(el);
   strictDriftSamples.delete(el);
   seekLoadRetried.delete(el);
-  if (lastRuntimeAppliedVolume.has(el)) {
+  if (!skipVolumeRestore && lastRuntimeAppliedVolume.has(el)) {
     // Restore the unfaded baseline on eviction so re-entering the window does not
     // read a monitor-scaled or faded el.volume back as the authored baseline.
     const parsed = parseFloat(el.dataset.volume ?? "");
@@ -720,7 +720,11 @@ export function syncRuntimeMedia(params: {
       const silencedByHidden =
         el.closest("[data-hidden]") !== null || isMemberGroupHidden(el.ownerDocument, el);
       const effectiveVolume = silencedByHidden ? 0 : clampVolume(authorVolume * userVol);
-      if (!routed) {
+      if (routed) {
+        // Web Audio owns gain on its graph; clear any prior native volume cache so
+        // eviction does not restore a native level onto an element still in the graph.
+        lastRuntimeAppliedVolume.delete(el);
+      } else {
         if (Math.abs(el.volume - effectiveVolume) > 1e-6) el.volume = effectiveVolume;
         lastRuntimeAppliedVolume.set(el, effectiveVolume);
       }
@@ -960,7 +964,7 @@ export function syncRuntimeMedia(params: {
     // and replay the tail. A real backward seek still decreases relTime, and a
     // true outside-window transition clears every baseline as before.
     const remainsInsideAuthoredWindow = isInClipWindow(params.timeSeconds, clip.start, clip.end);
-    evictMediaSyncState(el);
+    evictMediaSyncState(el, params.isWebAudioRouted?.(el) === true);
     if (remainsInsideAuthoredWindow) lastRelativeTime.set(el, relTime);
     if (!el.paused) el.pause();
     prepareUpcomingMedia(clip, params.timeSeconds, params.playing, params.playbackRate);

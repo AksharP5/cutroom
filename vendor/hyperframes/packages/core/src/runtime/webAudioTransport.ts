@@ -1284,7 +1284,8 @@ export class WebAudioTransport {
     for (const source of this._activeSources) {
       if (source.el !== el) continue;
       try {
-        if (source.sourceKind === "media-element") source.el.volume = 1;
+        if (source.sourceKind === "media-element" && Math.abs(source.el.volume - 1) > 1e-6)
+          source.el.volume = 1;
         source.gainNode.gain.value = clampAudioGain(source.fades ? unfadedVolume : volume);
         source.clipGainNode.gain.value = clampAudioGain(clipGain);
       } catch (err) {
