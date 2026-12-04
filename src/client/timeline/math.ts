@@ -37,9 +37,11 @@ export function cssEasing(easing: string): (time: number) => number {
   const trimmed = easing.trim();
   const linear = /^linear\(([^)]*)\)$/i.exec(trimmed)?.[1];
   if (linear !== undefined) {
+    const entries = linear.split(",");
     const stops: { output: number; input: number | null }[] = [];
-    let valid = true;
-    for (const raw of linear.split(",")) {
+    let valid = entries.length >= 2;
+    for (const raw of entries) {
+      if (!valid) break;
       const parts = raw.trim().split(/\s+/).filter(Boolean);
       if (parts.length < 1 || parts.length > 3) {
         valid = false;

@@ -99,6 +99,7 @@ describe("cssEasing", () => {
     for (const invalid of [
       "linear()",
       "linear(0)",
+      "linear(0 0% 100%)",
       "linear(0, nope, 1)",
       "linear(0, 0. 50%, 1)",
       "linear(0, 0 50.%, 1)",
