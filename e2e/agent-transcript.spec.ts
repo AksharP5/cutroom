@@ -201,6 +201,51 @@ test("a formed group keeps its focused disclosure while running and moves focus 
   await expect(rows(page).first().locator("summary")).toBeFocused();
 });
 
+test("a live all-failed group finishing does not steal focus from the composer", async ({
+  page,
+  request,
+}) => {
+  const project = await createProject(request, "Group failure composer focus");
+  const turn = agentTurn(project.id);
+  const first = { ...turn.steps[3]!, status: "streaming" as const };
+  const second = { ...turn.steps[4]!, status: "streaming" as const };
+  const failed = {
+    ...second,
+    status: "failed" as const,
+    text: "Could not read the file",
+  };
+  const session = await playSession(page, [
+    turn.session([turn.ask, turn.plan, first, second], "running"),
+    turn.session([turn.ask, turn.plan, first, failed], "running"),
+    turn.session(
+      [
+        turn.ask,
+        turn.plan,
+        { ...first, status: "failed", text: "File missing" },
+        failed,
+      ],
+      "idle",
+    ),
+  ]);
+  await page.goto(`/#project/${project.id}`);
+  const group = page.getByRole("group", { name: "Agent steps" });
+  const summary = group.getByRole("button");
+  await expect(summary).toHaveText("Reading 2 files");
+  await summary.focus();
+  await page.keyboard.press("Enter");
+  await session.advance();
+  await expect(summary).toHaveText("Reading 1 file");
+  const composer = page.getByPlaceholder(
+    "Ask for an edit, or draw on the picture",
+  );
+  await composer.focus();
+  await page.keyboard.type("keep typing");
+  await session.advance();
+  await expect(summary).toHaveCount(0);
+  await expect(composer).toBeFocused();
+  await expect(composer).toHaveValue("keep typing");
+});
+
 test("a turn's tool calls fold into one step group that counts in place, with failures and edits kept in view", async ({
   page,
   request,

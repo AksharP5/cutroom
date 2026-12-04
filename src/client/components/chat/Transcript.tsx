@@ -1,6 +1,7 @@
 import {
   createContext,
   memo,
+  useCallback,
   useContext,
   useId,
   useLayoutEffect,
@@ -100,6 +101,12 @@ function StepGroup({
   const [wasFinished, setWasFinished] = useState(finished);
   const rowsRef = useRef<HTMLDivElement>(null);
   const handoffFocus = useRef(false);
+  const disclosureRef = useCallback((element: HTMLButtonElement | null) => {
+    return () => {
+      if (element && document.activeElement === element)
+        handoffFocus.current = true;
+    };
+  }, []);
   const rows = useId();
   const live = summarizeSteps(steps, grouped);
   // While running, keep the formed disclosure stable even as routine calls fail.
@@ -139,12 +146,7 @@ function StepGroup({
       {summary &&
         (collapsible ? (
           <button
-            ref={(element) => {
-              return () => {
-                if (element && document.activeElement === element)
-                  handoffFocus.current = true;
-              };
-            }}
+            ref={disclosureRef}
             type="button"
             className="chat-steps"
             data-running={running || undefined}
