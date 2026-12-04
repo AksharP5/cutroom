@@ -375,6 +375,7 @@ export function EditPage({
   useEffect(() => {
     // Before the action runs, so a press that is refused again shows its own reason.
     const keyDown = (event: KeyboardEvent) => {
+      if (event.repeat) return;
       if (
         event.key !== "Shift" &&
         event.key !== "Control" &&

@@ -112,10 +112,14 @@ async function open(
   return { project, timeline, read, at, drag, agent, initial: await read() };
 }
 
-async function refusalEvidence(page: Page, name: string) {
+async function refusalEvidence(
+  page: Page,
+  name: string,
+  locator = page.locator(".toast"),
+) {
   const directory = process.env.CUTROOM_REFUSAL_EVIDENCE;
   if (!directory) return;
-  await expect(page.locator(".toast")).toHaveCSS("opacity", "1");
+  await expect(locator).toHaveCSS("opacity", "1");
   await page.screenshot({ path: join(directory, name) });
 }
 
@@ -959,10 +963,12 @@ test("a trim after an overwrite names the short sound partner", async ({
   await timeline.locator('[data-clip="shot-4"]').click();
   const before = await read();
   await page.keyboard.press("q");
-  await refusalEvidence(page, "short-partner.png");
-  await expect(page.locator(".toast")).toContainText(
-    "Clip red.mp4 on A1 would be shorter than one frame.",
+  const refusal = page.locator(".viewer-hud[data-visible][data-refusal]");
+  await refusalEvidence(page, "short-partner.png", refusal);
+  await expect(refusal).toContainText(
+    "Clip red.mp4 on A1 would be shorter than one frame",
   );
+  await expect(page.locator(".toast")).toHaveCount(0);
   expect(await read()).toEqual(before);
 });
 

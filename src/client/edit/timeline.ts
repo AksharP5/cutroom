@@ -484,6 +484,7 @@ export function finishHeldEdit(physicalKey?: HeldKey) {
   if (!hold || (physicalKey && !sameHeldKey(hold.physicalKey, physicalKey)))
     return;
   heldEdit = null;
+  if (physicalKey && hold.edit.keyed) hold.edit.epoch = currentRefusalEpoch();
   try {
     const { before, after, edit, combined } = hold;
     if (edit.commands.length === combined.length) return;

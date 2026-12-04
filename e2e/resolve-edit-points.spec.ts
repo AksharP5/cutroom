@@ -116,7 +116,9 @@ test("V and U trim the selected edit point with linked sound and one undo per pr
   await expect(page.locator("[data-edit-edge]")).toHaveCount(2);
   await expect(page.locator('[data-edit-edge="v1:start"]')).toHaveCount(0);
   await page.keyboard.press("Period");
-  await expect(page.getByRole("status")).toContainText("overlap");
+  await expect(
+    page.locator(".viewer-hud[data-visible][data-refusal]"),
+  ).toContainText("overlap");
   await page.keyboard.press("t");
   const end = await pressEdit(page, path, "Period");
   expect(readClip(end, "v0")).toMatchObject({ duration: 62 });
@@ -136,7 +138,9 @@ test("V and U trim the selected edit point with linked sound and one undo per pr
   await expect(lock).toHaveAttribute("aria-pressed", "true");
   await page.keyboard.press("v");
   await page.keyboard.press("Period");
-  await expect(page.getByRole("status")).toContainText("A1 is locked.");
+  await expect(
+    page.locator(".viewer-hud[data-visible][data-refusal]"),
+  ).toContainText("A1 is locked");
   await expect(page.locator('[data-edit-edge="v1:start"]')).toHaveAttribute(
     "data-frame",
     "62",
@@ -202,9 +206,9 @@ test("a refused held roll restores the original playhead", async ({
   for (let n = 0; n < 4; n++) await page.keyboard.down("Period");
   await expect(time).toContainText("00:00:02:04");
   await page.keyboard.up("Period");
-  await expect(page.getByRole("status")).toContainText(
-    "The held roll was refused.",
-  );
+  await expect(
+    page.locator(".viewer-hud[data-visible][data-refusal]"),
+  ).toContainText("The held roll was refused");
   await expect(time).toContainText("00:00:02:00");
 });
 
