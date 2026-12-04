@@ -526,3 +526,94 @@ test("blade ignores empty pixel below clips, stationary hover clears on scroll/c
   await page.keyboard.press("t");
   await expect(lanes).not.toHaveAttribute("data-cursor");
 });
+
+test("stationary hover lights clips scrolled under empty space and keeps square speed point corners and overhang interactive", async ({
+  page,
+  request,
+}) => {
+  const project = await openProject(page, request);
+  const lanes = page.locator(".tl-lanes");
+  const hover = page.locator(".tl-hover");
+  const clipB = page.locator("[data-clip='b']");
+
+  // 1. Add a stepped ("hold") speed ramp on clip b so its points are square and point 0 overhangs clip a.
+  const view = (await (
+    await request.get(`/api/cutroom/projects/${project.id}/timeline`)
+  ).json()) as { revision: string };
+  const setSpeed = await request.post(
+    `/api/cutroom/projects/${project.id}/commands`,
+    {
+      data: {
+        expectedRevision: view.revision,
+        label: "Add stepped speed ramp",
+        commands: [
+          {
+            type: "setSpeed",
+            clipId: "b",
+            points: [
+              { frame: 0, speed: 1, ease: "hold" },
+              { frame: 30, speed: 2, ease: "hold" },
+            ],
+          },
+        ],
+      },
+    },
+  );
+  expect(setSpeed.status(), await setSpeed.text()).toBe(200);
+  const firstPoint = page.locator(
+    "[data-clip-speed='b'] [data-speed-point='0']",
+  );
+  const midPoint = page.locator("[data-clip-speed='b'] [data-speed-point='1']");
+  await expect(firstPoint).toBeVisible();
+  await expect(midPoint).toBeVisible();
+
+  // Corner of the square mid point keeps data-cursor="speed" after Blade -> Select and click release.
+  const midBox = (await midPoint.boundingBox())!;
+  const cornerX = midBox.x + midBox.width - 1;
+  const cornerY = midBox.y + 1;
+  await page.mouse.move(cornerX, cornerY);
+  await expect(lanes).toHaveAttribute("data-cursor", "speed");
+  await page.keyboard.press("b");
+  await expect(lanes).toHaveAttribute("data-cursor", "blade");
+  await page.keyboard.press("a");
+  await expect(lanes).toHaveAttribute("data-cursor", "speed");
+  await page.mouse.click(cornerX, cornerY);
+  await expect(lanes).toHaveAttribute("data-cursor", "speed");
+
+  // Left overhang of the first point (over clip a's right edge) keeps speed cursor, not trim/roll.
+  const firstBox = (await firstPoint.boundingBox())!;
+  const overhangX = firstBox.x + 1;
+  const overhangY = firstBox.y + firstBox.height / 2;
+  await page.mouse.move(overhangX, overhangY);
+  await expect(lanes).toHaveAttribute("data-cursor", "speed");
+  await page.keyboard.press("b");
+  await expect(lanes).toHaveAttribute("data-cursor", "blade");
+  await page.keyboard.press("a");
+  await expect(lanes).toHaveAttribute("data-cursor", "speed");
+  await page.mouse.click(overhangX, overhangY);
+  await expect(lanes).toHaveAttribute("data-cursor", "speed");
+
+  // 2. Scroll a clip under a pointer resting on empty space (no click) -> clip lights up without moving.
+  // Zoom just enough that clip b fits inside the viewport with scrollable room to its right.
+  await page.keyboard.press("Shift+Z");
+  for (let i = 0; i < 2; i++) await page.keyboard.press("Control+Equal");
+  const initialScroll = await page.evaluate(() => {
+    const scroller = document.querySelector<HTMLElement>(".tl-scroll");
+    if (!scroller) return 0;
+    scroller.scrollLeft = 200;
+    return scroller.scrollLeft;
+  });
+  expect(initialScroll).toBeGreaterThan(80);
+  const scrollerBox = (await page.locator(".tl-scroll").boundingBox())!;
+  const boxBScrolled = (await clipB.boundingBox())!;
+  const emptyX = boxBScrolled.x + boxBScrolled.width + 40;
+  expect(emptyX).toBeLessThan(scrollerBox.x + scrollerBox.width - 10);
+  const rowY = boxBScrolled.y + boxBScrolled.height / 2;
+  await page.mouse.move(emptyX, rowY);
+  await expect(hover).toHaveCSS("opacity", "0");
+  await page.evaluate(() => {
+    const scroller = document.querySelector<HTMLElement>(".tl-scroll");
+    if (scroller) scroller.scrollLeft = 0;
+  });
+  await expect(hover).toHaveCSS("opacity", "1");
+});
