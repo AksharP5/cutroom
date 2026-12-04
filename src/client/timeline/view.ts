@@ -47,6 +47,7 @@ export function createViewport(
   grid: HTMLElement,
   header: HTMLElement,
   onChange: (flush: boolean, keyed?: boolean) => void,
+  onZoomGesture?: () => void,
 ) {
   let ppf = 0;
   let fit = 0;
@@ -115,6 +116,7 @@ export function createViewport(
     exact = settledScroll(left, scroll);
   };
   function zoom(target: number, anchor: number, keyed: boolean) {
+    onZoomGesture?.();
     // Fit is the widest zoom asked for. An edit that shortened the timeline can leave the
     // view wider than that, and zooming out from there stays where it is.
     const next = clampPpf(target, Math.min(fit, ppf));
@@ -150,6 +152,7 @@ export function createViewport(
   function onWheel(event: WheelEvent) {
     if (!event.ctrlKey && !event.altKey) return;
     event.preventDefault();
+    onZoomGesture?.();
     // Chromium reports a pinch as Ctrl+wheel steps of -100 * ln(scale), so this follows the
     // fingers exactly. A mouse wheel notch is 100 or more; capping it makes a notch about 1.27x.
     const delta = Math.max(

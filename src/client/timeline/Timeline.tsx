@@ -1673,6 +1673,7 @@ export function Timeline({
         }
         refreshDrag.current();
       },
+      () => skimController.current?.dismiss(true),
     );
     viewport.current = created;
     return () => {

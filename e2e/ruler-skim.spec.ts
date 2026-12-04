@@ -65,7 +65,7 @@ test("ruler skim waits 120ms, borrows cached tiles, clamps the card, and hides o
       expectedRevision: (await read()).revision,
       commands: [
         { type: "setMarker", frame: 0, name: longOpening },
-        { type: "setMarker", frame: 300, name: "Cutaway" },
+        { type: "setMarker", frame: 1200, name: "Cutaway" },
         { type: "setMarker", frame: 1800, name: longOutro },
       ],
     },
@@ -175,6 +175,34 @@ test("ruler skim waits 120ms, borrows cached tiles, clamps the card, and hides o
   });
 
   await test.step("long chapter and agent captions stay inside both edges, even before the 128px thumbnail clamps", async () => {
+    const moveAndSettle = async (
+      targetX: number,
+      targetY: number,
+      rulerLeft: number,
+      expectedClamp: "left" | "right" | "none",
+      expectedLabel: string,
+    ) => {
+      await page.mouse.move(targetX, targetY);
+      await expect(card).toHaveAttribute("data-visible", "");
+      await expect(card).toHaveAttribute("data-clamp", expectedClamp);
+      await expect(card.locator(".frame-preview-label")).toHaveText(
+        expectedLabel,
+      );
+      if (expectedClamp === "none") {
+        const expectedLineX = Math.round(targetX - rulerLeft);
+        await expect
+          .poll(async () => {
+            const transform = await rulerLine.evaluate(
+              (el) => el.style.transform,
+            );
+            const match = /translate3d\(([-\d.]+)px/.exec(transform);
+            return match
+              ? Math.abs(Number(match[1]) - expectedLineX)
+              : Infinity;
+          })
+          .toBeLessThanOrEqual(2);
+      }
+    };
     const assertInside = async (minLeft: number, maxRight: number) => {
       const innerBox = (await card
         .locator(".frame-preview-card")
@@ -190,18 +218,15 @@ test("ruler skim waits 120ms, borrows cached tiles, clamps the card, and hides o
 
     const visibleRight = scrollBox.x + scrollBox.width;
     // Near left edge before the 128px card clamps (cardX = rulerBox.x + 24, leftRoom = 12px).
-    await page.mouse.move(rulerBox.x + 88, y);
-    await expect(card).toHaveAttribute("data-clamp", "none");
+    await moveAndSettle(rulerBox.x + 88, y, rulerBox.x, "none", longOpening);
     await assertInside(rulerBox.x + 12, visibleRight - 12);
 
     // Near right edge before the 128px card clamps.
-    await page.mouse.move(visibleRight - 88, y);
-    await expect(card).toHaveAttribute("data-clamp", "none");
+    await moveAndSettle(visibleRight - 88, y, rulerBox.x, "none", longAgent);
     await assertInside(rulerBox.x + 12, visibleRight - 12);
 
     // At the right edge where the 128px card clamps.
-    await page.mouse.move(visibleRight - 4, y);
-    await expect(card).toHaveAttribute("data-clamp", "right");
+    await moveAndSettle(visibleRight - 4, y, rulerBox.x, "right", longOutro);
     const innerBox = (await card.locator(".frame-preview-card").boundingBox())!;
     expect(innerBox.x + innerBox.width).toBeCloseTo(visibleRight - 12, 0);
     await assertInside(rulerBox.x + 12, visibleRight - 12);
@@ -216,21 +241,40 @@ test("ruler skim waits 120ms, borrows cached tiles, clamps the card, and hides o
     const narrowMin = narrowRuler.x + 12;
     const narrowMax = narrowScroll.x + narrowScroll.width - 12;
 
-    await page.mouse.move(narrowRuler.x + 88, narrowY);
-    await expect(card).toHaveAttribute("data-visible", "");
-    await expect(card).toHaveAttribute("data-clamp", "none");
+    await moveAndSettle(
+      narrowRuler.x + 88,
+      narrowY,
+      narrowRuler.x,
+      "none",
+      longOpening,
+    );
     await assertInside(narrowMin, narrowMax);
 
-    await page.mouse.move(narrowRuler.x + 2, narrowY);
-    await expect(card).toHaveAttribute("data-clamp", "left");
+    await moveAndSettle(
+      narrowRuler.x + 2,
+      narrowY,
+      narrowRuler.x,
+      "left",
+      longOpening,
+    );
     await assertInside(narrowMin, narrowMax);
 
-    await page.mouse.move(narrowScroll.x + narrowScroll.width - 88, narrowY);
-    await expect(card).toHaveAttribute("data-clamp", "none");
+    await moveAndSettle(
+      narrowScroll.x + narrowScroll.width - 88,
+      narrowY,
+      narrowRuler.x,
+      "none",
+      longAgent,
+    );
     await assertInside(narrowMin, narrowMax);
 
-    await page.mouse.move(narrowScroll.x + narrowScroll.width - 4, narrowY);
-    await expect(card).toHaveAttribute("data-clamp", "right");
+    await moveAndSettle(
+      narrowScroll.x + narrowScroll.width - 4,
+      narrowY,
+      narrowRuler.x,
+      "right",
+      longOutro,
+    );
     await assertInside(narrowMin, narrowMax);
 
     await page.setViewportSize(originalViewport);
@@ -261,22 +305,46 @@ test("ruler skim waits 120ms, borrows cached tiles, clamps the card, and hides o
   await test.step("zoom and horizontal scroll dismiss immediately and rearm cleanly on next move", async () => {
     const freshRuler = (await ruler.boundingBox())!;
     const freshY = freshRuler.y + freshRuler.height / 2;
+    const pinch = (deltaY: number, offsetX = 160) =>
+      ruler.evaluate(
+        (el, { deltaY, offsetX }) => {
+          el.dispatchEvent(
+            new WheelEvent("wheel", {
+              bubbles: true,
+              cancelable: true,
+              ctrlKey: true,
+              deltaY,
+              clientX: el.getBoundingClientRect().left + offsetX,
+              clientY: el.getBoundingClientRect().top + 10,
+            }),
+          );
+        },
+        { deltaY, offsetX },
+      );
+
+    // At Fit zoom, pinching outward (scale cannot decrease) still dismisses an open skim.
+    await page.mouse.move(freshRuler.x + 160, freshY);
+    await expect(card).toHaveAttribute("data-visible", "");
+    await pinch(240, 160);
+    await expect(card).not.toHaveAttribute("data-visible", "");
+    await expect(card.locator(".frame-preview-card")).toHaveCSS("opacity", "0");
+    await page.waitForTimeout(160);
+    await expect(card).not.toHaveAttribute("data-visible", "");
+
+    // At Fit zoom, pinching outward during a pending 120ms dwell cancels it so the skim never opens.
+    await page.mouse.move(freshRuler.x + 170, freshY);
+    await page.waitForTimeout(40);
+    await expect(card).not.toHaveAttribute("data-visible", "");
+    await pinch(240, 170);
+    await page.waitForTimeout(160);
+    await expect(card).not.toHaveAttribute("data-visible", "");
+
+    // Next eligible pointer move on the ruler rearms after 120ms.
     await page.mouse.move(freshRuler.x + 160, freshY);
     await expect(card).toHaveAttribute("data-visible", "");
 
-    // Pinch zoom on the ruler dismisses immediately.
-    await ruler.evaluate((el) => {
-      el.dispatchEvent(
-        new WheelEvent("wheel", {
-          bubbles: true,
-          cancelable: true,
-          ctrlKey: true,
-          deltaY: -240,
-          clientX: el.getBoundingClientRect().left + 160,
-          clientY: el.getBoundingClientRect().top + 10,
-        }),
-      );
-    });
+    // Pinch zoom in on the ruler dismisses immediately.
+    await pinch(-240, 160);
     await expect(card).not.toHaveAttribute("data-visible", "");
     await expect(card.locator(".frame-preview-card")).toHaveCSS("opacity", "0");
     await page.waitForTimeout(160);
@@ -382,6 +450,7 @@ test(
 
     // Track in-flight and polling (202) media requests so waveforms finish before timing.
     let inFlightMedia = 0;
+    const pending202Media = new Set<string>();
     let lastMediaActivity = Date.now();
     page.on("request", (req) => {
       if (/\/media\//.test(req.url())) {
@@ -389,24 +458,37 @@ test(
         lastMediaActivity = Date.now();
       }
     });
-    const finishMedia = (url: string) => {
-      if (/\/media\//.test(url)) {
-        inFlightMedia = Math.max(0, inFlightMedia - 1);
-        lastMediaActivity = Date.now();
-      }
-    };
-    page.on("response", (res) => finishMedia(res.url()));
-    page.on("requestfailed", (req) => finishMedia(req.url()));
+    page.on("response", (res) => {
+      const url = res.url();
+      if (!/\/media\//.test(url)) return;
+      if (res.status() === 202) pending202Media.add(url);
+      else pending202Media.delete(url);
+      inFlightMedia = Math.max(0, inFlightMedia - 1);
+      lastMediaActivity = Date.now();
+    });
+    page.on("requestfailed", (req) => {
+      const url = req.url();
+      if (!/\/media\//.test(url)) return;
+      pending202Media.delete(url);
+      inFlightMedia = Math.max(0, inFlightMedia - 1);
+      lastMediaActivity = Date.now();
+    });
 
     await page.goto(`/#project/${project.id}`);
     await expect(page.locator(".edit-stage[data-preview-ready]")).toBeVisible();
     await waitForTimelineBodies(page);
     await filmstripSettle(page, view.timeline.clips);
     await expect
-      .poll(() => inFlightMedia === 0 && Date.now() - lastMediaActivity > 800, {
-        timeout: 30_000,
-        intervals: [100, 200],
-      })
+      .poll(
+        () =>
+          inFlightMedia === 0 &&
+          pending202Media.size === 0 &&
+          Date.now() - lastMediaActivity > 800,
+        {
+          timeout: 30_000,
+          intervals: [100, 200],
+        },
+      )
       .toBe(true);
     await settle(page, 30);
 
@@ -530,8 +612,8 @@ test(
 
         let paints = 0;
         let lastLineX = -1;
-        const observer = new MutationObserver(() => {
-          paints++;
+        const observer = new MutationObserver((records) => {
+          paints += records.length;
           const match = /translate3d\(([-\d.]+)px/.exec(
             rulerLine.style.transform,
           );
