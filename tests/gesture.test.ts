@@ -1070,6 +1070,101 @@ test("linked trims name the blocking partner track, and a snap back to the origi
     ).toBeNull();
   }
 
+  // Pulling past frame 0 at close zoom releases a held Playhead snap at 0 once past 12 px.
+  const atZero = beginDrag(
+    normalizeTimeline({
+      ...base,
+      clips: [
+        clip("z", 0, 0, 100, {
+          src: "z.mp4",
+          mediaStart: 2,
+          sourceDuration: 10,
+        }),
+      ],
+    }),
+    { kind: "trim", clipId: "z", edge: "start", ripple: false },
+    new Set(["z"]),
+    0,
+    0,
+  );
+  expect(
+    dragPreview(atZero, {
+      frame: -13 / 32,
+      track: 0,
+      reach: 8 / 32,
+      snapped: 0,
+    }).snap,
+  ).toBeNull();
+
+  // Ripple-start trim with an offset linked audio partner ending at 195 must not snap to
+  // that moving audio end, while keeping the partner's stationary start at 160 eligible.
+  const offsetRipple = normalizeTimeline({
+    ...base,
+    clips: [
+      clip("v", 0, 200, 100, {
+        link: "pair",
+        src: "v.mp4",
+        mediaStart: 2,
+        sourceDuration: 10,
+      }),
+      clip("a", 2, 160, 35, {
+        link: "pair",
+        src: "v.wav",
+        mediaStart: 2,
+        sourceDuration: 10,
+      }),
+    ],
+  });
+  const rippleStart = beginDrag(
+    offsetRipple,
+    { kind: "trim", clipId: "v", edge: "start", ripple: true },
+    new Set(["v"]),
+    200,
+    0,
+  );
+  expect(
+    dragPreview(rippleStart, { frame: 197, track: 0, reach: 5 }).snap,
+  ).toBeNull();
+  expect(
+    dragPreview(rippleStart, { frame: 162, track: 0, reach: 5 }).snap,
+  ).toEqual({ frame: 160, name: "Cut" });
+
+  // Rolling left until a shorter linked audio clip hits its 1-frame minimum suppresses "Start of media".
+  const shortAudioRoll = normalizeTimeline({
+    ...base,
+    clips: [
+      clip("leftV", 0, 0, 100, {
+        link: "leftPair",
+        src: "l.mp4",
+        mediaStart: 2,
+        sourceDuration: 10,
+      }),
+      clip("leftA", 2, 90, 10, {
+        link: "leftPair",
+        src: "l.wav",
+        mediaStart: 2,
+        sourceDuration: 10,
+      }),
+      clip("rightV", 0, 100, 100, {
+        src: "r.mp4",
+        mediaStart: 2,
+        sourceDuration: 10,
+      }),
+    ],
+  });
+  const rolledShort = dragPreview(
+    beginDrag(
+      shortAudioRoll,
+      { kind: "roll", left: "leftV", right: "rightV" },
+      new Set(["leftV"]),
+      100,
+      0,
+    ),
+    { frame: 80, track: 0, reach: 0 },
+  );
+  expect(rolledShort.delta).toBe(-9);
+  expect(rolledShort.limit).toBeUndefined();
+
   // Playhead on b's start: dragging within reach snaps back to 0f with the name and holds past grab reach.
   const atStart = beginDrag(
     base,

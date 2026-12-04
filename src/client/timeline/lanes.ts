@@ -237,10 +237,10 @@ export function useLaneGestures(options: LaneGestureOptions) {
   const view = () => latest.current.viewport.current?.state();
   const frameAt = (clientX: number) =>
     latest.current.viewport.current?.frameAtClient(clientX) ?? 0;
-  /** Unrounded frame under `clientX`, so snap reach stays exact in pixels at close zoom. */
+  /** Unrounded frame under `clientX` (unclamped so snap release stays exact past frame 0). */
   const exactFrameAt = (clientX: number) => {
     const ppf = view()?.ppf;
-    return ppf ? Math.max(0, local(clientX, 0).x / ppf) : frameAt(clientX);
+    return ppf ? local(clientX, 0).x / ppf : frameAt(clientX);
   };
   const scrolled = () => {
     const state = view();
@@ -1235,7 +1235,7 @@ export function useLaneGestures(options: LaneGestureOptions) {
     const cut = bladePreview(
       timeline,
       hit.clip,
-      frameAt(event.clientX),
+      exactFrameAt(event.clientX),
       hoverTargets.current.frames,
       reach(event.ctrlKey || event.metaKey),
     );

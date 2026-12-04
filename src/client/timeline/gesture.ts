@@ -443,7 +443,11 @@ function limitOf(
     return `Clip on ${trackLabel(timeline, error.track ?? track)}`;
   if (error.code === "locked" || error.reason === "locked")
     return `Track ${trackLabel(timeline, error.track ?? track)} locked`;
-  if (error.code === "out_of_bounds" && growing)
+  if (
+    error.code === "out_of_bounds" &&
+    error.reason !== "min_duration" &&
+    growing
+  )
     return edge === "start" ? "Start of media" : "End of media";
   return undefined;
 }
@@ -538,9 +542,20 @@ export function beginDrag(
   };
   if (intent.kind === "trim") {
     const clip = timeline.clips.find((item) => item.id === intent.clipId);
-    if (clip && intent.ripple)
+    if (clip && intent.ripple) {
       until = intent.edge === "start" ? clip.start : clipEnd(clip);
-    excludeEdge(intent.clipId, intent.edge);
+      if (intent.edge === "start") {
+        // Ripple-start keeps clip starts fixed and moves each linked member's end.
+        // Exclude those moving ends, plus the dragged clip's own start, while leaving
+        // any offset linked partner's stationary start eligible.
+        excludeEdge(intent.clipId, "end");
+        moving.add(intent.clipId);
+      } else {
+        excludeEdge(intent.clipId, "end");
+      }
+    } else {
+      excludeEdge(intent.clipId, intent.edge);
+    }
   } else if (intent.kind === "roll") {
     excludeEdge(intent.left, "end");
     excludeEdge(intent.right, "start");

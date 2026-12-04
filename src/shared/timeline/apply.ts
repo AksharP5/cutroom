@@ -2483,6 +2483,9 @@ function settle(before: Timeline, after: Timeline): Timeline {
       throw new TimelineError(
         "out_of_bounds",
         `Clip ${clip.id} would be shorter than one frame.`,
+        undefined,
+        clip.track,
+        "min_duration",
       );
     if (clip.start < 0)
       throw new TimelineError(

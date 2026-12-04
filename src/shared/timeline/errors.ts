@@ -14,7 +14,7 @@ export type TimelineErrorCode = (typeof timelineErrorCodes)[number];
 export const isTimelineErrorCode = (code?: string): code is TimelineErrorCode =>
   (timelineErrorCodes as readonly (string | undefined)[]).includes(code);
 
-export type TimelineErrorReason = "locked";
+export type TimelineErrorReason = "locked" | "min_duration";
 
 // Plain fields rather than parameter properties: export's Node worker strips types only.
 export class TimelineError extends Error {
