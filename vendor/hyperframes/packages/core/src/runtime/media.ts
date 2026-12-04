@@ -720,11 +720,7 @@ export function syncRuntimeMedia(params: {
       const silencedByHidden =
         el.closest("[data-hidden]") !== null || isMemberGroupHidden(el.ownerDocument, el);
       const effectiveVolume = silencedByHidden ? 0 : clampVolume(authorVolume * userVol);
-      if (routed) {
-        // Web Audio owns gain on its graph; clear any prior native volume cache so
-        // eviction does not restore a native level onto an element still in the graph.
-        lastRuntimeAppliedVolume.delete(el);
-      } else {
+      if (!routed) {
         if (Math.abs(el.volume - effectiveVolume) > 1e-6) el.volume = effectiveVolume;
         lastRuntimeAppliedVolume.set(el, effectiveVolume);
       }

@@ -235,6 +235,13 @@ test("fullscreen entry/exit, controls layout, auto-hide, key-hide, monitor gain,
   await expect.poll(() => previewVideoVolume(page)).toBeCloseTo(0.2, 3);
   await page.keyboard.press("ArrowRight");
   await expect.poll(() => previewVideoVolume(page)).toBeCloseTo(0.2, 3);
+  // Play then Pause on a script-authored clip must preserve 0.20 across the Web Audio handoff.
+  await page.keyboard.press("Space");
+  await expect.poll(() => previewVideoVolume(page)).toBeCloseTo(1, 3);
+  await page.keyboard.press("Space");
+  await expect.poll(() => previewVideoVolume(page)).toBeCloseTo(0.2, 3);
+  await page.keyboard.press("ArrowRight");
+  await expect.poll(() => previewVideoVolume(page)).toBeCloseTo(0.2, 3);
 
   // Removing a volume automation lane on a clip without data-volume must restore unity
   // scaled by monitor gain (0.5), rather than retaining the lane's last resolved level (0.125).
