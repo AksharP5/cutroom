@@ -1,4 +1,12 @@
-import { createContext, memo, useContext, useId, useState } from "react";
+import {
+  createContext,
+  memo,
+  useContext,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import type { ReactNode, RefObject } from "react";
 import { CaretRight } from "@phosphor-icons/react";
 import Markdown from "react-markdown";
@@ -90,9 +98,11 @@ function StepGroup({
   const [grouped, setGrouped] = useState(false);
   const [focusedStep, setFocusedStep] = useState<string | null>(null);
   const [wasFinished, setWasFinished] = useState(finished);
+  const rowsRef = useRef<HTMLDivElement>(null);
+  const handoffFocus = useRef(false);
   const rows = useId();
   const live = summarizeSteps(steps, grouped);
-  // Once formed, keep the disclosure and its focus even if every routine call fails.
+  // While running, keep the formed disclosure stable even as routine calls fail.
   if (!finished && live.summary && !grouped) setGrouped(true);
   const stepCount = `${steps.length} ${steps.length === 1 ? "step" : "steps"}`;
   const summary = finished
@@ -115,12 +125,26 @@ function StepGroup({
     )
       setOpen(true);
   }
-  const collapsible = shown.length < steps.length || grouped;
+  const collapsible = shown.length < steps.length || (!finished && grouped);
+  useLayoutEffect(() => {
+    if (!collapsible && handoffFocus.current) {
+      handoffFocus.current = false;
+      rowsRef.current?.querySelector<HTMLElement>("summary")?.focus();
+    } else if (collapsible) {
+      handoffFocus.current = false;
+    }
+  }, [collapsible]);
   return (
     <div className="chat-tools" role="group" aria-label="Agent steps">
       {summary &&
         (collapsible ? (
           <button
+            ref={(element) => {
+              return () => {
+                if (element && document.activeElement === element)
+                  handoffFocus.current = true;
+              };
+            }}
             type="button"
             className="chat-steps"
             data-running={running || undefined}
@@ -156,6 +180,7 @@ function StepGroup({
         ))}
       <div
         id={rows}
+        ref={rowsRef}
         onFocusCapture={(event) => {
           const step =
             event.target instanceof Element

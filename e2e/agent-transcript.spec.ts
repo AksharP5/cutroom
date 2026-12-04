@@ -151,7 +151,7 @@ const place = (page: Page) =>
     };
   });
 
-test("a formed group keeps its focused disclosure when running calls fail", async ({
+test("a formed group keeps its focused disclosure while running and moves focus to the first failed row if every call finishes failed", async ({
   page,
   request,
 }) => {
@@ -178,9 +178,8 @@ test("a formed group keeps its focused disclosure when running calls fail", asyn
     ),
   ]);
   await page.goto(`/#project/${project.id}`);
-  const summary = page
-    .getByRole("group", { name: "Agent steps" })
-    .getByRole("button");
+  const group = page.getByRole("group", { name: "Agent steps" });
+  const summary = group.getByRole("button");
   await expect(summary).toHaveText("Reading 2 files");
   await summary.evaluate((element) =>
     element.setAttribute("data-probe", "same-disclosure"),
@@ -194,13 +193,12 @@ test("a formed group keeps its focused disclosure when running calls fail", asyn
   await expect(summary).toHaveAttribute("data-probe", "same-disclosure");
   await expect(rows(page)).toHaveCount(2);
   await session.advance();
-  await expect(summary).toHaveText("2 steps");
-  await expect(summary).toBeFocused();
-  await expect(summary).toHaveAttribute("aria-expanded", "true");
-  await expect(summary).toHaveAttribute("data-probe", "same-disclosure");
-  await page.keyboard.press("Enter");
-  await expect(summary).toHaveAttribute("aria-expanded", "false");
+  // Once finished with every step already visible as a failure, the no-op button becomes plain text
+  // and focus moves cleanly to the first failed row instead of dropping to body.
+  await expect(summary).toHaveCount(0);
+  await expect(group.locator(".chat-steps")).toHaveText("2 steps");
   await expect(rows(page)).toHaveCount(2);
+  await expect(rows(page).first().locator("summary")).toBeFocused();
 });
 
 test("a turn's tool calls fold into one step group that counts in place, with failures and edits kept in view", async ({
