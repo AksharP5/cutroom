@@ -1049,13 +1049,43 @@ test("Export submits the exact normalized basename and format suffix shown in th
   await page.getByRole("button", { name: "Export", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Export", exact: true });
   const filename = dialog.getByLabel("File name", { exact: true });
+  const folder = dialog.getByLabel("Folder", { exact: true });
 
+  // Single focus ring: the outer well draws the ring, never the inner input.
+  await filename.focus();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Shift+Tab");
+  expect(
+    await filename.evaluate((el) => getComputedStyle(el).outlineStyle),
+  ).toBe("none");
+  await page.keyboard.press("Tab");
+  await expect(folder).toBeFocused();
+  expect(await folder.evaluate((el) => getComputedStyle(el).outlineStyle)).toBe(
+    "none",
+  );
+
+  // Typing a basename with an embedded container extension keeps every character.
+  await filename.fill("");
+  await filename.pressSequentially("cut.mov.v2");
+  await expect(filename).toHaveValue("cut.mov.v2");
+  await filename.blur();
+  await expect(filename).toHaveValue("cut.mov.v2");
+  await dialog.getByRole("button", { name: "Export MP4", exact: true }).click();
+  await expect(dialog).toContainText("Export cancelled.");
+  expect(submitted[0]).toEqual({
+    format: "mp4",
+    filename: "cut.mov.v2.mp4",
+  });
+
+  // Filling or pasting a filename with another container extension normalizes once on blur/submit.
+  await dialog.getByRole("button", { name: "New export", exact: true }).click();
   await filename.fill("From another cut.mov");
+  await filename.blur();
   await expect(filename).toHaveValue("From another cut");
   await expect(dialog.locator(".export-filename-ext")).toHaveText(".mp4");
   await dialog.getByRole("button", { name: "Export MP4", exact: true }).click();
   await expect(dialog).toContainText("Export cancelled.");
-  expect(submitted[0]).toEqual({
+  expect(submitted[1]).toEqual({
     format: "mp4",
     filename: "From another cut.mp4",
   });
@@ -1065,15 +1095,84 @@ test("Export submits the exact normalized basename and format suffix shown in th
   await dialog.getByRole("option", { name: /^WebM,/ }).click();
   await expect(dialog.locator(".export-filename-ext")).toHaveText(".webm");
   await filename.fill("From another cut.mp4");
+  await filename.blur();
   await expect(filename).toHaveValue("From another cut");
   await dialog
     .getByRole("button", { name: "Export WebM", exact: true })
     .click();
   await expect(dialog).toContainText("Export cancelled.");
-  expect(submitted[1]).toEqual({
+  expect(submitted[2]).toEqual({
     format: "webm",
     filename: "From another cut.webm",
   });
+});
+
+test("Export suggested filename for a project named Final.mov matches what is displayed and submitted", async ({
+  page,
+  request,
+}) => {
+  const { project } = await exportable(page, request);
+  await request.patch(`/api/cutroom/projects/${project.id}`, {
+    data: { name: "Final.mov" },
+  });
+  await page.goto(`/#project/${project.id}`);
+  await expect(page.locator('[data-clip="picture"]')).toBeVisible();
+
+  const submitted: string[] = [];
+  await page.route(`**/api/projects/${project.id}/render`, async (route) => {
+    const body = z
+      .object({ cutroom: z.object({ filename: z.string() }) })
+      .parse(route.request().postDataJSON());
+    submitted.push(body.cutroom.filename);
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        jobId: "final-mov-1",
+        outputPath: join(
+          project.path,
+          `.cutroom/renders/${body.cutroom.filename}`,
+        ),
+      }),
+    });
+  });
+  await page.route("**/api/render/final-mov-1", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        jobId: "final-mov-1",
+        projectId: project.id,
+        name: "Final.mov",
+        outputPath: join(
+          project.path,
+          `.cutroom/renders/${submitted[0] ?? "Final.mov.mp4"}`,
+        ),
+        fps: { num: 30, den: 1 },
+        quality: "standard",
+        format: "mp4",
+        status: "cancelled",
+        progress: 0,
+        stage: "Cancelled",
+        estimate: null,
+        error: null,
+        size: null,
+        range: null,
+        startedAt: Date.now(),
+        finishedAt: Date.now(),
+        sizeBytes: null,
+      }),
+    });
+  });
+
+  await page.getByRole("button", { name: "Export", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Export", exact: true });
+  const filename = dialog.getByLabel("File name", { exact: true });
+  await expect(filename).toHaveValue("Final.mov");
+  await expect(dialog.locator(".export-filename-ext")).toHaveText(".mp4");
+  await dialog.getByRole("button", { name: "Export MP4", exact: true }).click();
+  await expect(dialog).toContainText("Export cancelled.");
+  expect(submitted).toEqual(["Final.mov.mp4"]);
 });
 
 test("Export dialog keeps radio focus with selection and returns focus to Change after folder picker closes", async ({

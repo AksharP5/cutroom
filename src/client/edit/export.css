@@ -138,8 +138,9 @@
 .export-folder-well:has(input[aria-invalid="true"]):hover {
   box-shadow: inset 0 0 0 var(--stroke-hair) var(--danger);
 }
-.export-filename-well input,
-.export-folder-well input {
+.export-field
+  :is(.export-filename-well, .export-folder-well)
+  input:not([type="radio"]) {
   flex: 1;
   min-width: 0;
   height: 100%;
@@ -149,10 +150,12 @@
   background: transparent;
   box-shadow: none;
 }
-.export-filename-well input:hover:not(:disabled),
-.export-folder-well input:hover:not(:disabled),
-.export-filename-well input:focus-visible,
-.export-folder-well input:focus-visible {
+.export-field
+  :is(.export-filename-well, .export-folder-well)
+  input:not([type="radio"]):hover:not(:disabled, [aria-invalid="true"]),
+.export-field
+  :is(.export-filename-well, .export-folder-well)
+  input:not([type="radio"]):focus-visible {
   box-shadow: none;
   outline: none;
 }

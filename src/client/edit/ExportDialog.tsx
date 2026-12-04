@@ -67,12 +67,15 @@ type RateChoice = "project" | `${(typeof exportRates)[number]}`;
 const rateLabel = (fps: { num: number; den: number }) =>
   `${Number((fps.num / fps.den).toFixed(3))} fps`;
 
-const stripFormatExt = (name: string) =>
-  name.replace(/(?:\.(mp4|mov|webm|gif))+\s*$/i, "");
+const stripCurrentFormatExt = (name: string, format: ExportFormat) =>
+  name.replace(new RegExp(`\\.${format}\\s*$`, "i"), "");
 
-const withFormatExt = (name: string, format: ExportFormat) => {
-  const stem = stripFormatExt(name).trim();
-  return stem ? `${stem}.${format}` : "";
+const stripExportExtOnce = (name: string) =>
+  name.replace(/\.(mp4|mov|webm|gif)\s*$/i, "");
+
+const withFormatExt = (stem: string, format: ExportFormat) => {
+  const clean = stem.trim();
+  return clean ? `${clean}.${format}` : "";
 };
 
 /** Keep the raw filesystem failure available while explaining what to do in the form. */
@@ -446,9 +449,9 @@ function ExportDialog({
     loading || !!destinationError || !timeline || !frames || invalidLoop;
   const marksDisabled =
     timeline?.range.in === null || timeline?.range.out === null;
-  const displayedFilename = stripFormatExt(
-    filename ?? destination?.filename ?? baseFilename,
-  );
+  const displayedFilename =
+    filename ??
+    stripCurrentFormatExt(destination?.filename ?? baseFilename, format);
   const submit = () => {
     if (cannotExport) return;
     if (forResolve) {
@@ -473,10 +476,11 @@ function ExportDialog({
       });
       return;
     }
-    const candidateFilename =
-      filename !== null
-        ? withFormatExt(displayedFilename, format)
-        : (destination?.filename ?? baseFilename);
+    const submittedStem =
+      filename !== null ? stripExportExtOnce(filename) : displayedFilename;
+    if (filename !== null && submittedStem !== filename)
+      setFilename(submittedStem);
+    const candidateFilename = withFormatExt(submittedStem, format);
     const parsed = ExportOptionsSchema.safeParse({
       filename: candidateFilename,
       directory: directory ?? destination?.directory,
@@ -673,7 +677,7 @@ function ExportDialog({
                         setTarget(value);
                         if (value !== "resolve")
                           setFilename((typed) =>
-                            typed === null ? null : stripFormatExt(typed),
+                            typed === null ? null : stripExportExtOnce(typed),
                           );
                       }}
                       options={[
@@ -793,9 +797,29 @@ function ExportDialog({
                           id="export-filename"
                           ref={filenameInput}
                           value={displayedFilename}
-                          onChange={(event) =>
-                            setFilename(stripFormatExt(event.target.value))
-                          }
+                          onChange={(event) => setFilename(event.target.value)}
+                          onBlur={() => {
+                            if (filename !== null)
+                              setFilename(stripExportExtOnce(filename));
+                          }}
+                          onPaste={(event) => {
+                            const pasted = event.clipboardData?.getData("text");
+                            if (!pasted) return;
+                            const input = event.currentTarget;
+                            const start =
+                              input.selectionStart ?? displayedFilename.length;
+                            const end =
+                              input.selectionEnd ?? displayedFilename.length;
+                            const next =
+                              displayedFilename.slice(0, start) +
+                              pasted +
+                              displayedFilename.slice(end);
+                            const normalized = stripExportExtOnce(next);
+                            if (normalized !== next) {
+                              event.preventDefault();
+                              setFilename(normalized);
+                            }
+                          }}
                           required
                         />
                         <span
