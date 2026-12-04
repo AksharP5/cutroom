@@ -741,6 +741,7 @@ export function useLaneGestures(options: LaneGestureOptions) {
   function hitControlAt(
     hit: Hit & { canvasBox?: CanvasClipBox },
     ly: number,
+    layer: "speed" | "mix",
   ): Hit & { canvasBox?: CanvasClipBox } {
     const { tool, timeline, selection, lanes } = latest.current;
     if (tool !== "pointer") return hit;
@@ -791,7 +792,7 @@ export function useLaneGestures(options: LaneGestureOptions) {
 
     const escapedId = CSS.escape(clip.id);
     const speedEl =
-      !isAudioKind(clip.kind) && clip.mediaStart !== null
+      layer === "speed" && !isAudioKind(clip.kind) && clip.mediaStart !== null
         ? lanes.current?.querySelector(`[data-clip-speed="${escapedId}"]`)
         : null;
     if (speedEl) {
@@ -825,9 +826,10 @@ export function useLaneGestures(options: LaneGestureOptions) {
       }
     }
 
-    const mixEl = clip.hasAudio
-      ? lanes.current?.querySelector(`[data-clip-mix="${escapedId}"]`)
-      : null;
+    const mixEl =
+      layer === "mix" && clip.hasAudio
+        ? lanes.current?.querySelector(`[data-clip-mix="${escapedId}"]`)
+        : null;
     if (mixEl) {
       const fades = clipFades(clip);
       const lane = volumeLane(clip);
@@ -961,58 +963,61 @@ export function useLaneGestures(options: LaneGestureOptions) {
     };
     const lx = clientX - laneOrigin.left;
     const ly = clientY - laneOrigin.top;
-    // Speed and mix controls sit above clip bodies and their end points overhang clip edges.
+    // Timeline paints every speed layer above mix layers, and both above clip bodies.
     if (tool === "pointer") {
       const offsets = clipOffsets(lanes.current);
-      const checked = new Set<string>();
-      const checkControl = (clip: Clip, row: Row) => {
-        if (row.track.locked || checked.has(clip.id)) return null;
-        checked.add(clip.id);
-        const layout = clipBox(clip, ppf);
-        const shift = offsets?.get(clip.id);
-        const clipLeft = layout.left + (shift?.x ?? 0);
-        const clipTop = row.top + 1 + (shift?.y ?? 0);
-        const clipBottom = row.top + row.height - 1 + (shift?.y ?? 0);
-        if (
-          lx < clipLeft - 5 ||
-          lx > clipLeft + layout.width + 5 ||
-          ly < clipTop - 5 ||
-          ly > clipBottom + 5
-        )
-          return null;
-        const tested = hitControlAt(
-          {
-            clip,
-            x: lx - clipLeft,
-            width: layout.width,
-            strip: ly - clipTop < nameStrip(),
-          },
-          ly,
-        );
-        return tested.speed !== undefined || tested.mix !== undefined
-          ? tested
-          : null;
-      };
       const nearbyRows = rowsBetween(rows, ly - 5, ly + 5);
-      for (let r = nearbyRows.length - 1; r >= 0; r--) {
-        const row = nearbyRows[r]!;
-        const track = tracks.get(row.track.index);
-        if (!track) continue;
-        const nearbyClips = clipsInRange(track, {
-          from: (lx - 6) / ppf,
-          to: (lx + 6) / ppf,
-        });
-        for (let c = nearbyClips.length - 1; c >= 0; c--) {
-          const hit = checkControl(nearbyClips[c]!, row);
-          if (hit) return hit;
+      for (const layer of ["speed", "mix"] as const) {
+        const checked = new Set<string>();
+        const checkControl = (clip: Clip, row: Row) => {
+          if (row.track.locked || checked.has(clip.id)) return null;
+          checked.add(clip.id);
+          const layout = clipBox(clip, ppf);
+          const shift = offsets?.get(clip.id);
+          const clipLeft = layout.left + (shift?.x ?? 0);
+          const clipTop = row.top + 1 + (shift?.y ?? 0);
+          const clipBottom = row.top + row.height - 1 + (shift?.y ?? 0);
+          if (
+            lx < clipLeft - 5 ||
+            lx > clipLeft + layout.width + 5 ||
+            ly < clipTop - 5 ||
+            ly > clipBottom + 5
+          )
+            return null;
+          const tested = hitControlAt(
+            {
+              clip,
+              x: lx - clipLeft,
+              width: layout.width,
+              strip: ly - clipTop < nameStrip(),
+            },
+            ly,
+            layer,
+          );
+          return tested.speed !== undefined || tested.mix !== undefined
+            ? tested
+            : null;
+        };
+        for (let r = nearbyRows.length - 1; r >= 0; r--) {
+          const row = nearbyRows[r]!;
+          const track = tracks.get(row.track.index);
+          if (!track) continue;
+          const nearbyClips = clipsInRange(track, {
+            from: (lx - 6) / ppf,
+            to: (lx + 6) / ppf,
+          });
+          for (let c = nearbyClips.length - 1; c >= 0; c--) {
+            const hit = checkControl(nearbyClips[c]!, row);
+            if (hit) return hit;
+          }
         }
-      }
-      if (offsets) {
-        for (const id of offsets.keys()) {
-          const clip = timeline.clips.find((item) => item.id === id);
-          const clipRow = clip && rowOf(clip.track);
-          const hit = clip && clipRow ? checkControl(clip, clipRow) : null;
-          if (hit) return hit;
+        if (offsets) {
+          for (const id of offsets.keys()) {
+            const clip = timeline.clips.find((item) => item.id === id);
+            const clipRow = clip && rowOf(clip.track);
+            const hit = clip && clipRow ? checkControl(clip, clipRow) : null;
+            if (hit) return hit;
+          }
         }
       }
     }
