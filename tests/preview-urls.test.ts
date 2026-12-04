@@ -937,4 +937,89 @@ describe("rewriteIsolatedPreviewUrls", () => {
       caption: `${previewBase}keep-string.png`,
     });
   });
+
+  test("resolves nested data-composition-src image overrides on standalone parent scene preview", async () => {
+    const root = await mkdtemp(join(tmpdir(), "cutroom-standalone-src-"));
+    cleanups.push(() => rm(root, { recursive: true, force: true }));
+    const store = await createProjectStore({ dataDir: root });
+    cleanups.push(() => store.close());
+    const review = createReviewService(store);
+    const app = new Hono();
+    app.route("/api", createHyperframesApi(store, review));
+
+    const project = await store.create({ name: "Standalone parent scene" });
+    const previewBase = `/api/projects/${encodeURIComponent(project.id)}/preview/`;
+    await writeFile(
+      join(project.path, "index.html"),
+      `<!doctype html><html><body><main data-composition-id="main" data-width="320" data-height="180" data-duration="2" data-fps="30">
+        <div data-composition-src="parent.html" data-composition-id="parent" data-start="0" data-duration="2"></div>
+      </main></body></html>`,
+    );
+    await writeFile(
+      join(project.path, "parent.html"),
+      `<!doctype html><html><body><main data-composition-id="parent" data-width="320" data-height="180" data-duration="2" data-fps="30">
+        <div id="child-host" data-composition-src="child.html" data-composition-id="child" data-start="0" data-duration="2" data-variable-values='${JSON.stringify(
+          {
+            picture: `${previewBase}override.png`,
+            caption: `${previewBase}keep-caption.png`,
+          },
+        )}'></div>
+      </main></body></html>`,
+    );
+    await writeFile(
+      join(project.path, "child.html"),
+      `<!doctype html><html data-composition-variables='${JSON.stringify([
+        { id: "picture", type: "image", label: "Picture", default: "a.png" },
+        { id: "caption", type: "string", label: "Caption", default: "hi" },
+      ])}'><body><div data-composition-id="child" data-width="320" data-height="180" data-duration="2" data-fps="30"><img data-var-src="picture" src="a.png"></div></body></html>`,
+    );
+    await writeFile(join(project.path, "a.png"), "a");
+    await writeFile(join(project.path, "override.png"), "b");
+
+    const isoRes = await app.request(
+      `/api/projects/${encodeURIComponent(project.id)}/isolated-preview?composition=parent.html`,
+    );
+    expect(isoRes.status).toBe(302);
+    const location = isoRes.headers.get("location")!;
+    const htmlRes = await app.request(location);
+    expect(htmlRes.status).toBe(200);
+    const html = await htmlRes.text();
+    const prefix = new URL(location).pathname.slice(
+      0,
+      new URL(location).pathname.indexOf("preview/"),
+    );
+    const doc = parse(html);
+    let childHost: DefaultTreeAdapterTypes.Element | undefined;
+    walkElements(doc, (el) => {
+      if (attr(el, "id") === "child-host") childHost = el;
+    });
+    expect(childHost).toBeDefined();
+    expect(JSON.parse(attr(childHost!, "data-variable-values")!)).toEqual({
+      picture: `${prefix}preview/override.png`,
+      caption: `${previewBase}keep-caption.png`,
+    });
+
+    // Direct rewriter check with absolute /api/projects/<id>/preview/ override on data-composition-src.
+    const direct = rewriteIsolatedPreviewUrls(
+      `<!doctype html><html><body><main data-composition-id="parent"><div id="child-host" data-composition-src="${previewBase}child.html" data-composition-id="child" data-variable-values='${JSON.stringify(
+        {
+          picture: `${previewBase}override.png`,
+          caption: `${previewBase}keep-caption.png`,
+        },
+      )}'></div></main></body></html>`,
+      project.id,
+      prefix,
+      project.path,
+      "parent.html",
+    );
+    const directDoc = parse(direct);
+    let directHost: DefaultTreeAdapterTypes.Element | undefined;
+    walkElements(directDoc, (el) => {
+      if (attr(el, "id") === "child-host") directHost = el;
+    });
+    expect(JSON.parse(attr(directHost!, "data-variable-values")!)).toEqual({
+      picture: `${prefix}preview/override.png`,
+      caption: `${previewBase}keep-caption.png`,
+    });
+  });
 });

@@ -1683,6 +1683,7 @@ export function createHyperframesApi(
       projectId,
       prefix,
       project.path,
+      activeCompositionPath,
     );
     const html =
       audition && response.ok && audition.length <= 200
