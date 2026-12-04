@@ -474,7 +474,11 @@ for (const seekAgain of [false, true]) {
     page,
     request,
   }) => {
-    const { clips, seek } = await open(page, request, "Refused Q playhead");
+    const { timeline, clips, seek } = await open(
+      page,
+      request,
+      "Refused Q playhead",
+    );
     const initial = await clips();
     let release = () => {};
     const gate = new Promise<void>((resolve) => (release = resolve));
@@ -492,9 +496,19 @@ for (const seekAgain of [false, true]) {
     ).toHaveText("00:00:03:00");
     if (seekAgain) await seek("0600");
     release();
-    await expect(
-      page.locator(".viewer-hud[data-visible][data-refusal]"),
-    ).toContainText("V1 is locked");
+    await expect
+      .poll(
+        async () =>
+          (await shownFrames(timeline.locator('[data-clip="shot-2"]')))
+            .duration,
+      )
+      .toBe(90);
+    const refusalHud = page.locator(".viewer-hud[data-visible][data-refusal]");
+    if (seekAgain) {
+      await expect(refusalHud).toHaveCount(0);
+    } else {
+      await expect(refusalHud).toContainText("V1 is locked");
+    }
     await expect(page.locator(".toast")).toHaveCount(0);
     await expect(
       page.getByRole("button", { name: /^Current time/ }),
@@ -1278,16 +1292,16 @@ test("refusal targets the actual edit clip, marks audio-only transitions on audi
   await expect(timeline.locator('[data-refused-clip="shot-2"]')).toHaveCount(0);
 });
 
-test("stale async refusals never appear after focusing Go to time, opening Export, or switching project", async ({
+test("stale async refusals never appear after focusing and closing Go to time, a newer refusal, opening Export, or switching project", async ({
   page,
   request,
 }) => {
-  const { timeline } = await open(page, request, "Stale refusal A", {
+  const { timeline, seek } = await open(page, request, "Stale refusal A", {
     count: 2,
   });
   const refusalHud = page.locator(".viewer-hud[data-visible][data-refusal]");
 
-  // 1. Delayed X refusal discarded once focus enters Go to time.
+  // 1. Delayed X refusal stays discarded even after Go to time opens AND closes before the response arrives.
   let releaseGoTo = () => {};
   const goToGate = new Promise<void>((resolve) => (releaseGoTo = resolve));
   let caughtGoTo = false;
@@ -1305,14 +1319,48 @@ test("stale async refusals never appear after focusing Go to time, opening Expor
   await page.keyboard.press("x");
   await page.getByRole("button", { name: /^Current time/ }).click();
   await expect(page.getByLabel("Go to time")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(page.getByLabel("Go to time")).toHaveCount(0);
   releaseGoTo();
   await page.waitForTimeout(200);
   await expect(refusalHud).toHaveCount(0);
   await expect(timeline.locator("[data-refused-clip]")).toHaveCount(0);
+  await page.unroute("**/api/cutroom/projects/*/commands");
+
+  // 2. Delayed earlier X refusal cannot replace a newer W refusal that already surfaced.
+  await seek("0300");
+  let releaseEarlier = () => {};
+  const earlierGate = new Promise<void>(
+    (resolve) => (releaseEarlier = resolve),
+  );
+  let caughtEarlier = false;
+  await page.route("**/api/cutroom/projects/*/commands", async (route) => {
+    if (caughtEarlier) return route.continue();
+    caughtEarlier = true;
+    await earlierGate;
+    await route.fulfill({
+      status: 422,
+      contentType: "application/json",
+      body: JSON.stringify({ code: "locked", error: "V1 is locked." }),
+    });
+  });
+  await timeline.locator('[data-clip="shot-1"]').click();
+  await page.keyboard.press("x");
+  await page.keyboard.press("w");
+  await expect(refusalHud).toHaveText(
+    "Nothing to trim at a clip's first frame. Step in, or ripple delete the clip",
+    { useInnerText: true },
+  );
+  releaseEarlier();
+  await page.waitForTimeout(200);
+  await expect(refusalHud).toHaveText(
+    "Nothing to trim at a clip's first frame. Step in, or ripple delete the clip",
+    { useInnerText: true },
+  );
   await page.keyboard.press("Escape");
   await page.unroute("**/api/cutroom/projects/*/commands");
 
-  // 2. Delayed X refusal discarded once Export dialog opens.
+  // 3. Delayed X refusal discarded once Export dialog opens.
   let releaseExport = () => {};
   const exportGate = new Promise<void>((resolve) => (releaseExport = resolve));
   let caughtExport = false;

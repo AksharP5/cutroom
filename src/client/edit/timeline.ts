@@ -411,6 +411,8 @@ interface Edit {
   held?: boolean;
   /** Made by a key, so it and its Undo and Redo mark the lanes they changed. */
   keyed?: boolean;
+  /** Refusal epoch of the key press (or latest dropped dependent key press) that owns this edit. */
+  epoch?: number;
   grouped?: boolean;
   failure: string | null;
   /** Resolves when this save has left the queue, including when it was refused. */
@@ -637,6 +639,7 @@ export function showKeyRefusal(
   const epoch = options?.epoch ?? currentRefusalEpoch();
   if (!canShowKeyRefusal(projectId, composition, epoch)) return false;
   if (!showHudRefusal(transport, message, epoch)) return false;
+  bumpRefusalEpoch();
   if (composition !== undefined && options?.timeline && options.target) {
     showRefusalMarks(
       projectId,
@@ -660,6 +663,7 @@ function invalidateHeldEdit(hold: HeldEdit | null) {
       hold.edit.composition,
       heldEditRefusal,
       {
+        epoch: hold.edit.epoch,
         timeline: hold.before,
         target: { commands: hold.edit.commands },
       },
@@ -1431,6 +1435,11 @@ function dropDependents(refused: Edit) {
     if (edit === refused || ![...edit.uses].some((id) => gone.has(id)))
       continue;
     edit.dropped = true;
+    if (
+      edit.epoch !== undefined &&
+      (refused.epoch === undefined || edit.epoch > refused.epoch)
+    )
+      refused.epoch = edit.epoch;
     for (const id of edit.creates) gone.add(id);
   }
   pending = pending.filter((edit) => edit !== refused && !edit.dropped);
@@ -1638,6 +1647,7 @@ export async function editTimeline(
       group.edit.commands.length + commands.length <= 1000
     ) {
       group.edit.commands.push(...commands);
+      group.edit.epoch = epoch;
       group.combined = repetition.commands.map((step, index) => {
         const previous = group.combined[index]!;
         return step.type === "trim" || previous.type === "trim"
@@ -1698,6 +1708,7 @@ export async function editTimeline(
       gesture: basis !== undefined,
       held: repetition !== undefined,
       keyed: !!key,
+      ...(key && { epoch }),
       failure: null,
       saved: saved.promise,
       onScreen: afterPaint(),
@@ -1872,7 +1883,7 @@ export async function editTimeline(
         const clipIds =
           error instanceof TimelineError ? error.clipIds : undefined;
         showKeyRefusal(projectId, view.composition, reason, {
-          epoch,
+          epoch: edit?.epoch ?? epoch,
           timeline: shownView?.timeline ?? view.timeline,
           target: {
             ...key.target,

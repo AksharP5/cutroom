@@ -381,12 +381,14 @@ export function EditPage({
         event.key !== "Alt" &&
         event.key !== "Meta"
       ) {
+        bumpRefusalEpoch();
         clearHudRefusal(transport, event);
         clearHudRefusal(sourcePlayer, event);
       }
       if (actionFor(event)) clearRefusal(event);
     };
     const pointerDown = (event: PointerEvent) => {
+      bumpRefusalEpoch();
       clearHudRefusal(transport, event);
       clearHudRefusal(sourcePlayer, event);
       clearRefusal(event);
@@ -401,7 +403,7 @@ export function EditPage({
         "input, textarea, select, [contenteditable]:not([contenteditable=false])",
       );
       if (!inDialog && !inField) return;
-      if (inDialog) bumpRefusalEpoch();
+      bumpRefusalEpoch();
       clearHudRefusal(transport);
       clearHudRefusal(sourcePlayer);
       clearRefusalMarks();
@@ -512,8 +514,18 @@ export function EditPage({
       selected.length ? selected : view.timeline.clips,
     );
     const frame = to(frames, transport.use.getState().frame);
-    if (frame === undefined)
-      return void notice(frames.length ? none : "No keyframes yet.");
+    if (frame === undefined) {
+      showKeyRefusal(
+        projectId,
+        view.composition,
+        frames.length ? none : "No keyframes yet.",
+        {
+          timeline: view.timeline,
+          target: { clipIds: selected.map((clip) => clip.id) },
+        },
+      );
+      return;
+    }
     showSource(false);
     transport.seek(frame);
   };
