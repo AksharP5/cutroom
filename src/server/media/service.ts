@@ -616,7 +616,15 @@ export function createMediaService(
     // A run is keyed by where it starts, so a file too short for this request is made again
     // longer under the same key. The stretcher is causal: the samples it had stay the same.
     const short = ramp && cached && !(await covers(cached, ramp.frames));
-    if (cached && !short) {
+    // A directory-cache job stays in `jobs` until its post-publish cache eviction finishes;
+    // do not expose the newly renamed artifact while that job is still running. Ramp runs
+    // that already cover the requested frames remain valid even while a longer extension runs.
+    const inFlight = kind === "ramp" ? undefined : jobs.get(directory);
+    if (
+      cached &&
+      !short &&
+      (!inFlight || inFlight.machine.state.status === "failed")
+    ) {
       if (ramp || cached === join(directory, mediaArtifacts[kind])) {
         const now = new Date();
         await utimes(directory, now, now).catch(() => {});
