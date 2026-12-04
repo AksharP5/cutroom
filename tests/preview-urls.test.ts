@@ -132,6 +132,8 @@ describe("rewriteIsolatedPreviewUrls", () => {
       imports: {
         "/": `${prefix}preview/`,
         [`${prefix}preview/`]: `${prefix}preview/`,
+        [previewBase]: `${prefix}preview/`,
+        "/api/vendor/npm/": `${prefix}vendor/npm/`,
         gsap: `${prefix}vendor/npm/gsap@3.15.0/dist/gsap.min.js`,
       },
       scopes: {
@@ -280,6 +282,250 @@ describe("rewriteIsolatedPreviewUrls", () => {
     };
     expect(importMap.imports["/"]).toBe(`${prefix}preview/`);
     expect(importMap.imports[`${prefix}preview/`]).toBe(`${prefix}preview/`);
+    expect(importMap.imports[previewBase]).toBe(`${prefix}preview/`);
+    expect(importMap.imports["/api/vendor/npm/"]).toBe(`${prefix}vendor/npm/`);
     expect(importMap.imports.util).toBe(`${prefix}preview/lib/util.js`);
+  });
+
+  test("skips CSS comments and string literals while rewriting real CSS url() and @import rules", () => {
+    const projectId = "p1";
+    const previewBase = `/api/projects/${projectId}/preview/`;
+    const prefix = "/api/isolated/secret/";
+    const input = `<!doctype html>
+<html>
+<head>
+  <style>
+    @import "${previewBase}theme.css";
+    @import '${previewBase}print.css';
+    @import /* keep comment */ url(${previewBase}font.css);
+    /* url(${previewBase}commented.png) @import "${previewBase}commented.css" */
+    .a::before { content: "url(${previewBase}picture.png)"; }
+    .b::before { content: "escaped \\"url(${previewBase}picture.png)\\""; }
+    .c::after { content: '/api/runtime.js'; }
+    .bg { background: url(${previewBase}picture.png); }
+    .bg2 { background-image: url("${previewBase}bg.png"); }
+  </style>
+</head>
+<body>
+  <div id="inline-text" style='content: "url(${previewBase}picture.png)"; background: url(${previewBase}picture.png)'></div>
+  <div id="inline-entity" style="background: url(&quot;${previewBase}entity.png&quot;)"></div>
+</body>
+</html>`;
+
+    const output = rewriteIsolatedPreviewUrls(input, projectId, prefix);
+    const doc = parse(output);
+    const byId = new Map<string, DefaultTreeAdapterTypes.Element>();
+    let styleText = "";
+    walkElements(doc, (el) => {
+      const id = attr(el, "id");
+      if (id) byId.set(id, el);
+      if (el.tagName === "style") styleText = textContent(el);
+    });
+
+    expect(styleText).toContain(`@import "${prefix}preview/theme.css";`);
+    expect(styleText).toContain(`@import '${prefix}preview/print.css';`);
+    expect(styleText).toContain(`url(${prefix}preview/font.css)`);
+    expect(styleText).toContain(
+      `background: url(${prefix}preview/picture.png);`,
+    );
+    expect(styleText).toContain(
+      `background-image: url("${prefix}preview/bg.png");`,
+    );
+
+    expect(styleText).toContain(`/* url(${previewBase}commented.png)`);
+    expect(styleText).toContain(`content: "url(${previewBase}picture.png)";`);
+    expect(styleText).toContain(
+      `content: "escaped \\"url(${previewBase}picture.png)\\"";`,
+    );
+    expect(styleText).toContain(`content: '/api/runtime.js';`);
+
+    expect(attr(byId.get("inline-text")!, "style")).toBe(
+      `content: "url(${previewBase}picture.png)"; background: url(${prefix}preview/picture.png)`,
+    );
+    expect(attr(byId.get("inline-entity")!, "style")).toBe(
+      `background: url("${prefix}preview/entity.png")`,
+    );
+  });
+
+  test("rewrites image variable declarations and override tables without altering string variables", () => {
+    const projectId = "p1";
+    const previewBase = `/api/projects/${projectId}/preview/`;
+    const prefix = "/api/isolated/secret/";
+    const declarations = [
+      {
+        id: "picture",
+        type: "image",
+        label: "Picture",
+        default: `${previewBase}default.png`,
+      },
+      {
+        id: "cover",
+        type: "image",
+        label: "Cover",
+        default: { url: `${previewBase}cover.png`, alt: "Cover" },
+      },
+      {
+        id: "caption",
+        type: "string",
+        label: "Caption",
+        default: `${previewBase}default.png`,
+      },
+    ];
+    const input = `<!doctype html>
+<html data-composition-variables='${JSON.stringify(declarations)}'>
+<head>
+  <script data-hf-preview-variables>window.__hfVariables=${JSON.stringify({
+    picture: `${previewBase}override.png`,
+    caption: `${previewBase}override.png`,
+  })};</script>
+  <script>window.__hfVariablesByComp = Object.assign({}, window.__hfVariablesByComp || {}, ${JSON.stringify(
+    {
+      card: {
+        picture: { url: `${previewBase}card.png`, alt: "Card" },
+        caption: `${previewBase}card.png`,
+      },
+    },
+  )});</script>
+</head>
+<body>
+  <main id="main" data-composition-id="main">
+    <img id="bound" data-var-src="picture" src="${previewBase}fallback.png">
+    <div id="host" data-composition-id="card" data-composition-src="${previewBase}card.html" data-variable-values='${JSON.stringify(
+      {
+        picture: `${previewBase}host.png`,
+        caption: `${previewBase}host.png`,
+      },
+    )}'></div>
+  </main>
+</body>
+</html>`;
+
+    const output = rewriteIsolatedPreviewUrls(input, projectId, prefix);
+    const doc = parse(output);
+    const byId = new Map<string, DefaultTreeAdapterTypes.Element>();
+    let htmlEl: DefaultTreeAdapterTypes.Element | undefined;
+    let previewVarsScript = "";
+    let scopedVarsScript = "";
+    walkElements(doc, (el) => {
+      if (el.tagName === "html") htmlEl = el;
+      const id = attr(el, "id");
+      if (id) byId.set(id, el);
+      if (el.tagName === "script") {
+        if (attr(el, "data-hf-preview-variables") !== undefined) {
+          previewVarsScript = textContent(el);
+        } else if (textContent(el).includes("__hfVariablesByComp")) {
+          scopedVarsScript = textContent(el);
+        }
+      }
+    });
+
+    expect(JSON.parse(attr(htmlEl!, "data-composition-variables")!)).toEqual([
+      {
+        id: "picture",
+        type: "image",
+        label: "Picture",
+        default: `${prefix}preview/default.png`,
+      },
+      {
+        id: "cover",
+        type: "image",
+        label: "Cover",
+        default: { url: `${prefix}preview/cover.png`, alt: "Cover" },
+      },
+      {
+        id: "caption",
+        type: "string",
+        label: "Caption",
+        default: `${previewBase}default.png`,
+      },
+    ]);
+
+    expect(
+      JSON.parse(previewVarsScript.slice("window.__hfVariables=".length, -1)),
+    ).toEqual({
+      picture: `${prefix}preview/override.png`,
+      caption: `${previewBase}override.png`,
+    });
+
+    const scopedPrefix =
+      "window.__hfVariablesByComp = Object.assign({}, window.__hfVariablesByComp || {}, ";
+    expect(JSON.parse(scopedVarsScript.slice(scopedPrefix.length, -2))).toEqual(
+      {
+        card: {
+          picture: { url: `${prefix}preview/card.png`, alt: "Card" },
+          caption: `${previewBase}card.png`,
+        },
+      },
+    );
+
+    expect(
+      JSON.parse(attr(byId.get("host")!, "data-variable-values")!),
+    ).toEqual({
+      picture: `${prefix}preview/host.png`,
+      caption: `${previewBase}host.png`,
+    });
+    expect(attr(byId.get("bound")!, "data-var-src")).toBe("picture");
+    expect(attr(byId.get("bound")!, "src")).toBe(
+      `${prefix}preview/fallback.png`,
+    );
+  });
+
+  test("preserves project preview and vendor prefixes as importmap aliases for absolute module imports", () => {
+    const projectId = "p1";
+    const previewBase = `/api/projects/${projectId}/preview/`;
+    const prefix = "/api/isolated/secret/";
+    const input = `<!doctype html>
+<html>
+<head>
+  <script type="importmap">{"imports":{"/":"${previewBase}","${previewBase}":"${previewBase}"}}</script>
+  <script type="module">import { x } from "${previewBase}module.js";</script>
+</head>
+<body></body>
+</html>`;
+
+    const output = rewriteIsolatedPreviewUrls(input, projectId, prefix);
+    const doc = parse(output);
+    let importMapText = "";
+    walkElements(doc, (el) => {
+      if (el.tagName === "script" && attr(el, "type") === "importmap") {
+        importMapText = textContent(el);
+      }
+    });
+
+    const parsed = JSON.parse(importMapText) as {
+      imports: Record<string, string>;
+    };
+    expect(parsed.imports["/"]).toBe(`${prefix}preview/`);
+    expect(parsed.imports[`${prefix}preview/`]).toBe(`${prefix}preview/`);
+    expect(parsed.imports[previewBase]).toBe(`${prefix}preview/`);
+    expect(parsed.imports["/api/vendor/npm/"]).toBe(`${prefix}vendor/npm/`);
+  });
+
+  test("rewrites srcset candidates with leading whitespace and commas inside URLs", () => {
+    const projectId = "p1";
+    const previewBase = `/api/projects/${projectId}/preview/`;
+    const prefix = "/api/isolated/secret/";
+    const input = `<!doctype html>
+<html>
+<body>
+  <img id="ws" srcset="  ${previewBase}a.png 1x, ${previewBase}b.png 2x">
+  <img id="comma" srcset="${previewBase}a,b.png 1x, ${previewBase}c.png 2x">
+</body>
+</html>`;
+
+    const output = rewriteIsolatedPreviewUrls(input, projectId, prefix);
+    const doc = parse(output);
+    const byId = new Map<string, DefaultTreeAdapterTypes.Element>();
+    walkElements(doc, (el) => {
+      const id = attr(el, "id");
+      if (id) byId.set(id, el);
+    });
+
+    expect(attr(byId.get("ws")!, "srcset")).toBe(
+      `  ${prefix}preview/a.png 1x, ${prefix}preview/b.png 2x`,
+    );
+    expect(attr(byId.get("comma")!, "srcset")).toBe(
+      `${prefix}preview/a,b.png 1x, ${prefix}preview/c.png 2x`,
+    );
   });
 });
