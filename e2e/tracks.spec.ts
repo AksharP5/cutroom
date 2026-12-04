@@ -548,7 +548,7 @@ test("audio track roles switch waveform shape from the track header menu, surviv
       <video id="pic" src="Pic.mp4" data-start="0" data-duration="2" data-track-index="0" data-link="g1"></video>
       <audio id="bed" src="Bed.wav" data-start="0" data-duration="2" data-track-index="1"></audio>
       <audio id="linked" src="Bed.wav" data-start="0" data-duration="2" data-track-index="2" data-link="g1"></audio>
-      <audio id="vo" data-voiceover="true" src="Bed.wav" data-start="0" data-duration="2" data-track-index="3"></audio>
+      <audio id="vo" data-cutroom-kind="voiceover" src="Bed.wav" data-start="0" data-duration="2" data-track-index="3"></audio>
     </main></body></html>`,
   );
   await page.goto(`/#project/${project.id}`);
@@ -678,6 +678,8 @@ test("audio track roles switch waveform shape from the track header menu, surviv
   // offline colors must override track roles, pictured links, and voiceover styling.
   await rm(join(project.path, "Bed.wav"));
   await page.reload();
+  await expect(page.locator('[data-clip="linked"].pictured')).toBeVisible();
+  await expect(page.locator('[data-clip="vo"].voiceover')).toBeVisible();
   for (const id of ["bed", "linked", "vo"]) {
     const offlineClip = page.locator(`[data-clip="${id}"].offline`);
     await expect(offlineClip).toBeVisible();
