@@ -115,6 +115,7 @@ import {
   refreshRuntimeMediaCache,
   resolveNaturalMediaTimelineDuration,
   resolveRuntimeMediaClipDuration,
+  silenceRuntimeMedia,
   syncRuntimeMedia,
   MEDIA_PRESEEK_SECONDS,
   type RuntimeMediaClip,
@@ -3520,7 +3521,7 @@ export function initSandboxRuntimeModular(): void {
     if ((hiddenAudioDirty || groupNeedsCapture) && clock.isPlaying()) {
       webAudio.stopAll();
       for (const el of webAudioMediaIn(document)) {
-        if (isSilencedByHidden(el)) el.volume = 0;
+        if (isSilencedByHidden(el)) silenceRuntimeMedia(el);
       }
       scheduleWebAudioForActiveClips();
     }
@@ -6652,9 +6653,9 @@ export function initSandboxRuntimeModular(): void {
       const mediaEls = document.querySelectorAll("video, audio");
       for (const el of mediaEls) {
         if (!isMediaElement(el)) continue;
-        // Elements feeding a MediaElementAudioSourceNode receive monitor gain once on
-        // the master bus; scaling el.volume too would compound monitor attenuation.
-        if (webAudio.routesMediaElement(el)) continue;
+        // Web-Audio-routed elements receive monitor gain once on the master bus;
+        // scaling el.volume too would compound attenuation or overwrite an uncached native baseline.
+        if (webAudio.routesElement(el)) continue;
         applyRuntimeUserVolume(el, volume);
       }
     },

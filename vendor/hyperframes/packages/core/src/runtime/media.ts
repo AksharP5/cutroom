@@ -305,11 +305,32 @@ function isSilencedByHidden(el: HTMLMediaElement): boolean {
 }
 
 /**
- * Apply the monitor/bridge user volume to a native (non-media-element-routed)
+ * Zero a media element silenced by `data-hidden` without losing its
+ * unrecorded script-authored volume baseline or letting the next sync
+ * mistake `0` for an authored edit.
+ */
+export function silenceRuntimeMedia(el: HTMLMediaElement): void {
+  if (
+    el.dataset.volume === undefined &&
+    !lastRuntimeScriptVolume.has(el) &&
+    !lastRuntimeAppliedVolume.has(el)
+  ) {
+    lastRuntimeScriptVolume.set(el, clampVolume(el.volume));
+  }
+  if (el.volume !== 0) el.volume = 0;
+  lastRuntimeAppliedVolume.set(el, 0);
+}
+
+/**
+ * Apply the monitor/bridge user volume to a native (non-Web-Audio-routed)
  * media element without letting `syncRuntimeMedia` mistake the write for an
  * authored volume change on the next tick or seek.
  */
 export function applyRuntimeUserVolume(el: HTMLMediaElement, userVolume: number): void {
+  if (isSilencedByHidden(el)) {
+    silenceRuntimeMedia(el);
+    return;
+  }
   const userVol = clampVolume(userVolume);
   let faded = lastRuntimeFadedVolume.get(el);
   if (faded === undefined) {
@@ -322,7 +343,7 @@ export function applyRuntimeUserVolume(el: HTMLMediaElement, userVolume: number)
     lastRuntimeFadedVolume.set(el, author);
     faded = author;
   }
-  const applied = isSilencedByHidden(el) ? 0 : clampVolume(faded * userVol);
+  const applied = clampVolume(faded * userVol);
   if (Math.abs(el.volume - applied) > 1e-6) el.volume = applied;
   lastRuntimeAppliedVolume.set(el, applied);
 }
@@ -345,15 +366,7 @@ export function evictMediaSyncState(el: HTMLMediaElement, skipVolumeRestore = fa
   seekLoadRetried.delete(el);
   if (!skipVolumeRestore) {
     if (isSilencedByHidden(el)) {
-      if (
-        el.dataset.volume === undefined &&
-        !lastRuntimeScriptVolume.has(el) &&
-        !lastRuntimeAppliedVolume.has(el)
-      ) {
-        lastRuntimeScriptVolume.set(el, clampVolume(el.volume));
-      }
-      if (el.volume !== 0) el.volume = 0;
-      lastRuntimeAppliedVolume.set(el, 0);
+      silenceRuntimeMedia(el);
     } else {
       if (lastRuntimeAppliedVolume.has(el)) {
         // Restore the unfaded baseline on eviction so re-entering the window does not
@@ -742,11 +755,13 @@ export function syncRuntimeMedia(params: {
       const effectiveVolume = silencedByHidden ? 0 : clampVolume(authorVolume * userVol);
       const mediaElementRouted =
         params.isWebAudioMediaElement?.(el) ?? (routed && !params.isWebAudioOwned?.(el));
-      if (!mediaElementRouted) {
+      if (!routed) {
         if (Math.abs(el.volume - effectiveVolume) > 1e-6) el.volume = effectiveVolume;
         lastRuntimeAppliedVolume.set(el, effectiveVolume);
+        lastRuntimeFadedVolume.set(el, authorVolume);
+      } else if (silencedByHidden && !mediaElementRouted) {
+        silenceRuntimeMedia(el);
       }
-      lastRuntimeFadedVolume.set(el, authorVolume);
       if (unfadedVolume === authorVolume)
         params.onElementVolume?.(el, effectiveVolume, authorVolume, preFxGain);
       else params.onElementVolume?.(el, effectiveVolume, authorVolume, preFxGain, unfadedVolume);
@@ -982,10 +997,7 @@ export function syncRuntimeMedia(params: {
     // and replay the tail. A real backward seek still decreases relTime, and a
     // true outside-window transition clears every baseline as before.
     const remainsInsideAuthoredWindow = isInClipWindow(params.timeSeconds, clip.start, clip.end);
-    const mediaElementRouted =
-      params.isWebAudioMediaElement?.(el) ??
-      (params.isWebAudioRouted?.(el) === true && !params.isWebAudioOwned?.(el));
-    evictMediaSyncState(el, mediaElementRouted);
+    evictMediaSyncState(el, params.isWebAudioRouted?.(el) === true);
     if (remainsInsideAuthoredWindow) lastRelativeTime.set(el, relTime);
     if (!el.paused) el.pause();
     prepareUpcomingMedia(clip, params.timeSeconds, params.playing, params.playbackRate);
