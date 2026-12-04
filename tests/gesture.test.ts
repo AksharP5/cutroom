@@ -1205,6 +1205,41 @@ test("linked trims name the blocking partner track, and a snap back to the origi
     ).snap,
   ).toBeNull();
 
+  // With sync lock off on V2, a clip starting at 200 stays put during a V1 ripple and remains a snap target.
+  const syncLockOff = normalizeTimeline({
+    ...base,
+    tracks: base.tracks.map((track) =>
+      track.index === 1 ? { ...track, syncLock: false } : track,
+    ),
+    clips: [
+      clip("v1", 0, 100, 100, {
+        src: "v1.mp4",
+        mediaStart: 2,
+        sourceDuration: 10,
+      }),
+      clip("v2", 1, 200, 60, {
+        src: "v2.mp4",
+        mediaStart: 2,
+        sourceDuration: 10,
+      }),
+    ],
+  });
+  expect(
+    dragPreview(
+      beginDrag(
+        syncLockOff,
+        { kind: "trim", clipId: "v1", edge: "end", ripple: true },
+        new Set(["v1"]),
+        200,
+        0,
+      ),
+      { frame: 198, track: 0, reach: 5 },
+    ),
+  ).toMatchObject({
+    delta: 0,
+    snap: { frame: 200, name: "Cut" },
+  });
+
   // Rolling left until a shorter linked audio clip hits its 1-frame minimum suppresses "Start of media".
   const shortAudioRoll = normalizeTimeline({
     ...base,

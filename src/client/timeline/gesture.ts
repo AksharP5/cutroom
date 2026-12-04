@@ -552,8 +552,14 @@ export function beginDrag(
     if (clip && intent.ripple) {
       const point = (item: Clip) =>
         intent.edge === "start" ? item.start : clipEnd(item);
-      until = point(clip);
-      trackUntil = new Map([[clip.track, until]]);
+      const ownCutoff = point(clip);
+      // Only tracks that participate in the ripple (the edited clip's linked tracks plus
+      // unlocked sync-locked followers) move; locked or sync-lock-off tracks stay put.
+      trackUntil = new Map<number, number>();
+      for (const track of timeline.tracks)
+        if (!track.locked && track.syncLock)
+          trackUntil.set(track.index, ownCutoff);
+      trackUntil.set(clip.track, ownCutoff);
       if (clip.link !== null)
         for (const partner of timeline.clips)
           if (partner.link === clip.link)
