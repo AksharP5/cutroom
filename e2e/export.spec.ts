@@ -842,3 +842,299 @@ test("MP4 export names the frames where a Blur adjustment needs the whole pictur
   );
   await expect(dialog).toContainText("Export complete.", { timeout: 45_000 });
 });
+
+test("A stale status error from an earlier export does not interrupt a retry", async ({
+  page,
+  request,
+}) => {
+  const { project } = await exportable(page, request);
+  await page.goto(`/#project/${project.id}`);
+  await expect(page.locator('[data-clip="picture"]')).toBeVisible();
+
+  let renderStarts = 0;
+  let releaseStaleStatus = () => {};
+  const staleStatusGate = new Promise<void>((resolve) => {
+    releaseStaleStatus = resolve;
+  });
+  let staleStatusRequested = () => {};
+  const staleStatusPending = new Promise<void>((resolve) => {
+    staleStatusRequested = resolve;
+  });
+  let releaseRetryStart = () => {};
+  const retryStartGate = new Promise<void>((resolve) => {
+    releaseRetryStart = resolve;
+  });
+  let retryStartRequested = () => {};
+  const retryStartPending = new Promise<void>((resolve) => {
+    retryStartRequested = resolve;
+  });
+
+  await page.route(`**/api/projects/${project.id}/render`, async (route) => {
+    renderStarts += 1;
+    if (renderStarts === 1) {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          jobId: "stale-job-1",
+          outputPath: join(project.path, ".cutroom/renders/stale-1.mp4"),
+        }),
+      });
+      return;
+    }
+    retryStartRequested();
+    await retryStartGate;
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        jobId: "retry-job-2",
+        outputPath: join(project.path, ".cutroom/renders/retry-2.mp4"),
+      }),
+    });
+  });
+
+  await page.route("**/api/render/stale-job-1", async (route) => {
+    staleStatusRequested();
+    await staleStatusGate;
+    await route.fulfill({
+      status: 503,
+      contentType: "application/json",
+      body: JSON.stringify({ error: "Stale job status unavailable." }),
+    });
+  });
+
+  await page.route("**/api/render/stale-job-1/cancel", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        jobId: "stale-job-1",
+        projectId: project.id,
+        name: "Export proof",
+        outputPath: join(project.path, ".cutroom/renders/stale-1.mp4"),
+        fps: { num: 30, den: 1 },
+        quality: "standard",
+        format: "mp4",
+        status: "cancelled",
+        progress: 0,
+        stage: "Cancelled",
+        estimate: null,
+        error: null,
+        size: null,
+        range: null,
+        startedAt: Date.now(),
+        finishedAt: Date.now(),
+        sizeBytes: null,
+      }),
+    });
+  });
+
+  await page.route("**/api/render/retry-job-2", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        jobId: "retry-job-2",
+        projectId: project.id,
+        name: "Export proof",
+        outputPath: join(project.path, ".cutroom/renders/retry-2.mp4"),
+        fps: { num: 30, den: 1 },
+        quality: "standard",
+        format: "mp4",
+        status: "rendering",
+        progress: 42,
+        stage: "Encoding",
+        estimate: null,
+        error: null,
+        size: null,
+        range: null,
+        startedAt: Date.now(),
+        finishedAt: null,
+        sizeBytes: null,
+      }),
+    });
+  });
+
+  await page.getByRole("button", { name: "Export", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Export", exact: true });
+  await dialog.getByRole("button", { name: "Export MP4", exact: true }).click();
+  await staleStatusPending;
+
+  await dialog.getByRole("button", { name: "Stop", exact: true }).click();
+  await expect(dialog).toContainText(
+    "Export cancelled. Partial output removed.",
+  );
+  await dialog.getByRole("button", { name: "New export", exact: true }).click();
+
+  await dialog.getByRole("button", { name: "Export MP4", exact: true }).click();
+  await retryStartPending;
+
+  const staleResponse = page.waitForResponse("**/api/render/stale-job-1");
+  releaseStaleStatus();
+  expect((await staleResponse).status()).toBe(503);
+
+  await expect(page.getByRole("button", { name: "Export failed" })).toHaveCount(
+    0,
+  );
+  await expect(dialog).not.toContainText("Stale job status unavailable.");
+  await expect(page.getByRole("button", { name: /^Exporting / })).toBeVisible();
+
+  releaseRetryStart();
+  await expect(dialog).toContainText("Encoding");
+  await expect(dialog).toContainText("42%");
+  await expect(dialog).not.toContainText("Stale job status unavailable.");
+});
+
+test("Export submits the exact normalized basename and format suffix shown in the filename well", async ({
+  page,
+  request,
+}) => {
+  const { project } = await exportable(page, request);
+  await page.goto(`/#project/${project.id}`);
+  await expect(page.locator('[data-clip="picture"]')).toBeVisible();
+
+  const submitted: Array<{ format: string; filename: string }> = [];
+  await page.route(`**/api/projects/${project.id}/render`, async (route) => {
+    const body = z
+      .object({
+        format: z.string(),
+        cutroom: z.object({ filename: z.string() }),
+      })
+      .parse(route.request().postDataJSON());
+    submitted.push({ format: body.format, filename: body.cutroom.filename });
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        jobId: `name-check-${submitted.length}`,
+        outputPath: join(
+          project.path,
+          `.cutroom/renders/${body.cutroom.filename}`,
+        ),
+      }),
+    });
+  });
+  await page.route("**/api/render/name-check-*", async (route) => {
+    const id = route.request().url().split("/").at(-1) ?? "name-check-1";
+    const last = submitted.at(-1);
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        jobId: id,
+        projectId: project.id,
+        name: "Export proof",
+        outputPath: join(
+          project.path,
+          `.cutroom/renders/${last?.filename ?? "Export proof.mp4"}`,
+        ),
+        fps: { num: 30, den: 1 },
+        quality: "standard",
+        format: last?.format ?? "mp4",
+        status: "cancelled",
+        progress: 0,
+        stage: "Cancelled",
+        estimate: null,
+        error: null,
+        size: null,
+        range: null,
+        startedAt: Date.now(),
+        finishedAt: Date.now(),
+        sizeBytes: null,
+      }),
+    });
+  });
+
+  await page.getByRole("button", { name: "Export", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Export", exact: true });
+  const filename = dialog.getByLabel("File name", { exact: true });
+
+  await filename.fill("From another cut.mov");
+  await expect(filename).toHaveValue("From another cut");
+  await expect(dialog.locator(".export-filename-ext")).toHaveText(".mp4");
+  await dialog.getByRole("button", { name: "Export MP4", exact: true }).click();
+  await expect(dialog).toContainText("Export cancelled.");
+  expect(submitted[0]).toEqual({
+    format: "mp4",
+    filename: "From another cut.mp4",
+  });
+
+  await dialog.getByRole("button", { name: "New export", exact: true }).click();
+  await dialog.getByLabel("Format", { exact: true }).click();
+  await dialog.getByRole("option", { name: /^WebM,/ }).click();
+  await expect(dialog.locator(".export-filename-ext")).toHaveText(".webm");
+  await filename.fill("From another cut.mp4");
+  await expect(filename).toHaveValue("From another cut");
+  await dialog
+    .getByRole("button", { name: "Export WebM", exact: true })
+    .click();
+  await expect(dialog).toContainText("Export cancelled.");
+  expect(submitted[1]).toEqual({
+    format: "webm",
+    filename: "From another cut.webm",
+  });
+});
+
+test("Export dialog keeps radio focus with selection and returns focus to Change after folder picker closes", async ({
+  page,
+  request,
+}) => {
+  const { project } = await exportable(page, request);
+  await page.goto(`/#project/${project.id}`);
+  await expect(page.locator('[data-clip="picture"]')).toBeVisible();
+
+  await page.keyboard.press("Home");
+  for (let frame = 0; frame < 5; frame++)
+    await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("i");
+  for (let frame = 5; frame < 14; frame++)
+    await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("o");
+
+  await page.getByRole("button", { name: "Export", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Export", exact: true });
+  const whole = dialog.getByRole("radio", {
+    name: "Whole timeline",
+    exact: true,
+  });
+  const marks = dialog.getByRole("radio", { name: "In to out", exact: true });
+
+  await whole.click();
+  await expect(whole).toBeChecked();
+  await expect(whole).toBeFocused();
+
+  await page.keyboard.press("ArrowRight");
+  await expect(marks).toBeChecked();
+  await expect(marks).toBeFocused();
+
+  await page.keyboard.press("ArrowLeft");
+  await expect(whole).toBeChecked();
+  await expect(whole).toBeFocused();
+
+  await page.keyboard.press("Tab");
+  await expect(marks).not.toBeFocused();
+  await expect(dialog.getByLabel("Format", { exact: true })).toBeFocused();
+
+  await page.keyboard.press("Shift+Tab");
+  await expect(whole).toBeFocused();
+
+  const change = dialog.getByRole("button", { name: "Change", exact: true });
+  await change.click();
+  const picker = page.getByRole("dialog", {
+    name: "Open a project folder",
+    exact: true,
+  });
+  await expect(picker).toBeVisible();
+
+  await page.keyboard.press("Escape");
+  await expect(picker).toBeHidden();
+  await expect(dialog).toBeVisible();
+  await expect(change).toBeFocused();
+
+  await change.click();
+  await expect(picker).toBeVisible();
+  await picker.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(picker).toBeHidden();
+  await expect(change).toBeFocused();
+});

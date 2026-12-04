@@ -43,6 +43,7 @@
   box-shadow: inset 0 0 0 var(--stroke-hair) var(--line-field);
 }
 .export-segment {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -53,12 +54,24 @@
   font-size: var(--type-xs);
   font-weight: var(--weight-medium);
   white-space: nowrap;
+  cursor: pointer;
 }
-.export-segment[aria-checked="true"] {
+.export-segment input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: inherit;
+}
+.export-segment:has(input:checked) {
   background: var(--surface-active);
   color: var(--text-primary);
 }
-.export-segment:disabled {
+.export-segment:has(input:focus-visible) {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+}
+.export-segment:has(input:disabled) {
   color: var(--text-tertiary);
   opacity: 0.5;
   cursor: default;
@@ -69,7 +82,7 @@
   color: var(--text-secondary);
   font-size: var(--type-xs);
 }
-.export-field input,
+.export-field input:not([type="radio"]),
 .export-field .select-trigger {
   width: 100%;
   min-width: 0;
@@ -82,11 +95,12 @@
   color: var(--text-primary);
   font: inherit;
 }
-.export-field input:hover:not(:disabled, [aria-invalid="true"]),
+.export-field
+  input:not([type="radio"]):hover:not(:disabled, [aria-invalid="true"]),
 .export-field .select-trigger:hover:not(:disabled) {
   box-shadow: inset 0 0 0 var(--stroke-hair) var(--line-strong);
 }
-.export-field input:focus-visible,
+.export-field input:not([type="radio"]):focus-visible,
 .export-field .select-trigger:focus-visible {
   outline: var(--focus-ring-width) solid var(--focus-ring-color);
   outline-offset: var(--focus-ring-offset);

@@ -1,5 +1,5 @@
 import { MixLoudness } from "./MixLoudness";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { CaretRight } from "@phosphor-icons/react";
 import {
   compositionExportName,
@@ -68,14 +68,11 @@ const rateLabel = (fps: { num: number; den: number }) =>
   `${Number((fps.num / fps.den).toFixed(3))} fps`;
 
 const stripFormatExt = (name: string) =>
-  name.replace(/\.(mp4|mov|webm|gif)$/i, "");
+  name.replace(/(?:\.(mp4|mov|webm|gif))+\s*$/i, "");
 
 const withFormatExt = (name: string, format: ExportFormat) => {
-  const trimmed = name.trim();
-  if (!trimmed) return "";
-  return /\.(mp4|mov|webm|gif)$/i.test(trimmed)
-    ? trimmed
-    : `${trimmed}.${format}`;
+  const stem = stripFormatExt(name).trim();
+  return stem ? `${stem}.${format}` : "";
 };
 
 /** Keep the raw filesystem failure available while explaining what to do in the form. */
@@ -330,6 +327,7 @@ function ExportDialog({
   const [error, setError] = useState("");
   const [fileError, setFileError] = useState("");
   const [loading, setLoading] = useState(true);
+  const rangeName = useId();
   const hasJob = job !== null;
   const filenameInput = useRef<HTMLInputElement>(null);
   const location = useRef<HTMLInputElement>(null);
@@ -477,7 +475,7 @@ function ExportDialog({
     }
     const candidateFilename =
       filename !== null
-        ? withFormatExt(filename, format)
+        ? withFormatExt(displayedFilename, format)
         : (destination?.filename ?? baseFilename);
     const parsed = ExportOptionsSchema.safeParse({
       filename: candidateFilename,
@@ -598,38 +596,26 @@ function ExportDialog({
                     className="export-segmented"
                     role="radiogroup"
                     aria-labelledby="export-range-label"
-                    onKeyDown={(event) => {
-                      if (marksDisabled) return;
-                      if (
-                        event.key === "ArrowRight" ||
-                        event.key === "ArrowLeft"
-                      ) {
-                        event.preventDefault();
-                        setChoice((current) =>
-                          current === "timeline" ? "marks" : "timeline",
-                        );
-                      }
-                    }}
                   >
-                    <button
-                      type="button"
-                      role="radio"
-                      aria-checked={choice === "timeline"}
-                      className="export-segment"
-                      onClick={() => setChoice("timeline")}
-                    >
+                    <label className="export-segment">
+                      <input
+                        type="radio"
+                        name={rangeName}
+                        checked={choice === "timeline"}
+                        onChange={() => setChoice("timeline")}
+                      />
                       Whole timeline
-                    </button>
-                    <button
-                      type="button"
-                      role="radio"
-                      aria-checked={choice === "marks"}
-                      disabled={marksDisabled}
-                      className="export-segment"
-                      onClick={() => setChoice("marks")}
-                    >
+                    </label>
+                    <label className="export-segment">
+                      <input
+                        type="radio"
+                        name={rangeName}
+                        checked={choice === "marks"}
+                        disabled={marksDisabled}
+                        onChange={() => setChoice("marks")}
+                      />
                       In to out
-                    </button>
+                    </label>
                   </div>
                 </div>
                 {timeline && frames && (
@@ -807,7 +793,9 @@ function ExportDialog({
                           id="export-filename"
                           ref={filenameInput}
                           value={displayedFilename}
-                          onChange={(event) => setFilename(event.target.value)}
+                          onChange={(event) =>
+                            setFilename(stripFormatExt(event.target.value))
+                          }
                           required
                         />
                         <span

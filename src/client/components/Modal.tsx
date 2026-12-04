@@ -26,10 +26,11 @@ export function Modal({
     initialFocus?.current?.focus({ preventScroll: true });
     return () => {
       dialog?.close();
+      const topDialog = [...document.querySelectorAll("dialog[open]")].at(-1);
       if (
         opener instanceof HTMLElement &&
         opener.isConnected &&
-        !document.querySelector("dialog[open]")
+        (!topDialog || topDialog.contains(opener))
       )
         opener.focus({ preventScroll: true });
     };
