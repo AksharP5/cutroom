@@ -305,7 +305,11 @@ export function snapTargets(
     if (moving.has(clip.id)) continue;
     const cutoff = trackUntil?.get(clip.track) ?? until;
     const skip = movingEdges.get(clip.id);
-    if (skip !== "start" && clip.start <= cutoff) add(clip.start, "Cut");
+    // Follower clips starting at or after the ripple point move with the ripple;
+    // preceding clip ends at the ripple point and fixed linked starts stay put.
+    const fixedStart = skip === "end" && clip.start === cutoff;
+    if (skip !== "start" && (clip.start < cutoff || fixedStart))
+      add(clip.start, "Cut");
     if (skip !== "end" && clipEnd(clip) <= cutoff) add(clipEnd(clip), "Cut");
   }
   return [...named]

@@ -1169,6 +1169,42 @@ test("linked trims name the blocking partner track, and a snap back to the origi
     ).snap,
   ).toEqual({ frame: 240, name: "Cut" });
 
+  // Ripple-end trim excludes a follower clip starting right at a linked partner's end (240).
+  const rippleEndFollower = normalizeTimeline({
+    ...base,
+    clips: [
+      clip("v", 0, 100, 100, {
+        link: "pair",
+        src: "v.mp4",
+        mediaStart: 2,
+        sourceDuration: 10,
+      }),
+      clip("a", 2, 100, 140, {
+        link: "pair",
+        src: "v.wav",
+        mediaStart: 2,
+        sourceDuration: 10,
+      }),
+      clip("a-next", 2, 240, 60, {
+        src: "next.wav",
+        mediaStart: 2,
+        sourceDuration: 10,
+      }),
+    ],
+  });
+  expect(
+    dragPreview(
+      beginDrag(
+        rippleEndFollower,
+        { kind: "trim", clipId: "v", edge: "end", ripple: true },
+        new Set(["v"]),
+        200,
+        0,
+      ),
+      { frame: 238, track: 0, reach: 5 },
+    ).snap,
+  ).toBeNull();
+
   // Rolling left until a shorter linked audio clip hits its 1-frame minimum suppresses "Start of media".
   const shortAudioRoll = normalizeTimeline({
     ...base,
