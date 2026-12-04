@@ -60,6 +60,7 @@ import { bundleToSingleHtml } from "@hyperframes/core/compiler";
 import { injectDeterministicFontFaces } from "@hyperframes/core/fonts/embed";
 import { getHyperframeRuntimeScript } from "@hyperframes/core/runtime-script";
 import { AUDITION_PARAM, auditionDocument } from "./audition";
+import { rewriteIsolatedPreviewUrls } from "./previewUrls";
 import {
   rebaseCompiledImageVariables,
   rebaseImageOverrides,
@@ -1677,13 +1678,7 @@ export function createHyperframesApi(
             !!timingRead.signature &&
             timingPolicies.has(`${project.path}\0${timingRead.signature}`))
         : eligiblePreviews.has(compiled));
-    const rewritten = compiled
-      .replaceAll(
-        `/api/projects/${encodeURIComponent(projectId)}/preview/`,
-        `${prefix}preview/`,
-      )
-      .replaceAll("/api/runtime.js", `${prefix}runtime.js`)
-      .replaceAll("/api/vendor/npm/", `${prefix}vendor/npm/`);
+    const rewritten = rewriteIsolatedPreviewUrls(compiled, projectId, prefix);
     const html =
       audition && response.ok && audition.length <= 200
         ? await auditionDocument(

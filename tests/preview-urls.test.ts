@@ -1,0 +1,285 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Hono } from "hono";
+import { parse } from "parse5";
+import type { DefaultTreeAdapterTypes } from "parse5";
+import { createHyperframesApi } from "../src/server/hyperframes/api";
+import { rewriteIsolatedPreviewUrls } from "../src/server/hyperframes/previewUrls";
+import { createReviewService } from "../src/server/projects/review";
+import { createProjectStore } from "../src/server/projects/store";
+
+const cleanups: (() => Promise<unknown>)[] = [];
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+});
+
+function walkElements(
+  root: DefaultTreeAdapterTypes.ParentNode,
+  visit: (el: DefaultTreeAdapterTypes.Element) => void,
+) {
+  for (const node of root.childNodes) {
+    if (!("tagName" in node)) continue;
+    visit(node);
+    walkElements(node, visit);
+    if (node.tagName === "template") {
+      walkElements((node as DefaultTreeAdapterTypes.Template).content, visit);
+    }
+  }
+}
+
+function textContent(node: DefaultTreeAdapterTypes.ParentNode): string {
+  let out = "";
+  for (const child of node.childNodes) {
+    if ("value" in child) out += child.value;
+    else if ("childNodes" in child) out += textContent(child);
+  }
+  return out;
+}
+
+function attr(
+  el: DefaultTreeAdapterTypes.Element,
+  name: string,
+): string | undefined {
+  return el.attrs.find((entry) => entry.name === name)?.value;
+}
+
+describe("rewriteIsolatedPreviewUrls", () => {
+  test("rewrites URL attributes, importmaps, CSS URLs, and studio scripts without altering visible text", () => {
+    const projectId = "proj 1";
+    const previewBase = `/api/projects/${encodeURIComponent(projectId)}/preview/`;
+    const prefix = "/api/isolated/secret-key/";
+    const input = `<!doctype html>
+<html>
+<head>
+  <base href="${previewBase}">
+  <meta name="hyperframes-gsap-base-url" content="/api/vendor/npm">
+  <script data-hyperframes-preview-runtime="1" src="/api/runtime.js"></script>
+  <script>(function(){var seen=window.__hfPreviewErrors=[],kinds=window.__hfPreviewErrorKinds=[],known={SyntaxError:1},runtime="/api/runtime.js";})();</script>
+  <script data-hf-gsap-fallback>(function(){var cdnBase="/api/vendor/npm/gsap@3.15.0/dist/";})();</script>
+  <script src="/api/vendor/npm/gsap@3.15.0/dist/gsap.min.js"></script>
+  <script type="importmap">{"imports":{"/":"${previewBase}","${previewBase}":"${previewBase}","gsap":"/api/vendor/npm/gsap@3.15.0/dist/gsap.min.js"},"scopes":{"${previewBase}sub/":{"./a.js":"${previewBase}sub/a.js"}}}</script>
+  <link rel="stylesheet" href="${previewBase}theme.css">
+  <style>
+    @import "${previewBase}base.css";
+    .bg { background: url("${previewBase}bg.png"); }
+    .label::after { content: "/api/runtime.js"; }
+  </style>
+  <title>/api/runtime.js</title>
+</head>
+<body>
+  <div id="title" title="/api/runtime.js" aria-label="/api/vendor/npm/gsap">/api/runtime.js and /api/vendor/npm/gsap and ${previewBase}clip.mp4</div>
+  <video id="clip" src="${previewBase}clip.mp4?v=1&amp;b=2" poster="${previewBase}poster.jpg"></video>
+  <img id="img" src="${previewBase}hero.png" srcset="${previewBase}hero.png 1x, ${previewBase}hero@2x.png 2x" alt="${previewBase}hero.png" style="background-image: url('${previewBase}bg2.png')">
+  <div id="scene" data-composition-src="${previewBase}scenes/intro.html"></div>
+  <template><video id="tpl-video" src="${previewBase}tpl.mp4"></video><p>/api/runtime.js</p></template>
+  <script id="authored">window.label = "/api/runtime.js";</script>
+</body>
+</html>`;
+
+    const output = rewriteIsolatedPreviewUrls(input, projectId, prefix);
+    const doc = parse(output);
+    const byId = new Map<string, DefaultTreeAdapterTypes.Element>();
+    let baseHref: string | undefined;
+    let runtimeSrc: string | undefined;
+    let gsapSrc: string | undefined;
+    let metaContent: string | undefined;
+    let linkHref: string | undefined;
+    let importMapText = "";
+    let fallbackScriptText = "";
+    let earlyErrorsText = "";
+    let styleText = "";
+    let titleText = "";
+    let templateText = "";
+
+    walkElements(doc, (el) => {
+      const id = attr(el, "id");
+      if (id) byId.set(id, el);
+      if (el.tagName === "base") baseHref = attr(el, "href");
+      if (
+        el.tagName === "meta" &&
+        attr(el, "name") === "hyperframes-gsap-base-url"
+      ) {
+        metaContent = attr(el, "content");
+      }
+      if (el.tagName === "link") linkHref = attr(el, "href");
+      if (el.tagName === "style") styleText = textContent(el);
+      if (el.tagName === "title") titleText = textContent(el);
+      if (el.tagName === "p") templateText = textContent(el);
+      if (el.tagName === "script") {
+        if (attr(el, "data-hyperframes-preview-runtime") === "1") {
+          runtimeSrc = attr(el, "src");
+        } else if (attr(el, "src")?.includes("gsap")) {
+          gsapSrc = attr(el, "src");
+        } else if (attr(el, "type") === "importmap") {
+          importMapText = textContent(el);
+        } else if (attr(el, "data-hf-gsap-fallback") !== undefined) {
+          fallbackScriptText = textContent(el);
+        } else if (textContent(el).includes("__hfPreviewErrors")) {
+          earlyErrorsText = textContent(el);
+        }
+      }
+    });
+
+    // Real URL references are rewritten to the isolated prefix.
+    expect(baseHref).toBe(`${prefix}preview/`);
+    expect(metaContent).toBe(`${prefix}vendor/npm`);
+    expect(runtimeSrc).toBe(`${prefix}runtime.js`);
+    expect(gsapSrc).toBe(`${prefix}vendor/npm/gsap@3.15.0/dist/gsap.min.js`);
+    expect(linkHref).toBe(`${prefix}preview/theme.css`);
+    expect(JSON.parse(importMapText)).toEqual({
+      imports: {
+        "/": `${prefix}preview/`,
+        [`${prefix}preview/`]: `${prefix}preview/`,
+        gsap: `${prefix}vendor/npm/gsap@3.15.0/dist/gsap.min.js`,
+      },
+      scopes: {
+        [`${prefix}preview/sub/`]: {
+          "./a.js": `${prefix}preview/sub/a.js`,
+        },
+      },
+    });
+    expect(fallbackScriptText).toContain(
+      `cdnBase="${prefix}vendor/npm/gsap@3.15.0/dist/"`,
+    );
+    expect(earlyErrorsText).toContain(`runtime="${prefix}runtime.js"`);
+    expect(styleText).toContain(`@import "${prefix}preview/base.css"`);
+    expect(styleText).toContain(`url("${prefix}preview/bg.png")`);
+    expect(attr(byId.get("clip")!, "src")).toBe(
+      `${prefix}preview/clip.mp4?v=1&b=2`,
+    );
+    expect(attr(byId.get("clip")!, "poster")).toBe(
+      `${prefix}preview/poster.jpg`,
+    );
+    expect(attr(byId.get("img")!, "src")).toBe(`${prefix}preview/hero.png`);
+    expect(attr(byId.get("img")!, "srcset")).toBe(
+      `${prefix}preview/hero.png 1x, ${prefix}preview/hero@2x.png 2x`,
+    );
+    expect(attr(byId.get("img")!, "style")).toBe(
+      `background-image: url('${prefix}preview/bg2.png')`,
+    );
+    expect(attr(byId.get("scene")!, "data-composition-src")).toBe(
+      `${prefix}preview/scenes/intro.html`,
+    );
+    expect(attr(byId.get("tpl-video")!, "src")).toBe(
+      `${prefix}preview/tpl.mp4`,
+    );
+
+    // Visible text, non-URL attributes, CSS content strings, and authored scripts are untouched.
+    const titleEl = byId.get("title")!;
+    expect(textContent(titleEl)).toBe(
+      `/api/runtime.js and /api/vendor/npm/gsap and ${previewBase}clip.mp4`,
+    );
+    expect(attr(titleEl, "title")).toBe("/api/runtime.js");
+    expect(attr(titleEl, "aria-label")).toBe("/api/vendor/npm/gsap");
+    expect(attr(byId.get("img")!, "alt")).toBe(`${previewBase}hero.png`);
+    expect(styleText).toContain('content: "/api/runtime.js"');
+    expect(titleText).toBe("/api/runtime.js");
+    expect(templateText).toBe("/api/runtime.js");
+    expect(textContent(byId.get("authored")!)).toBe(
+      'window.label = "/api/runtime.js";',
+    );
+  });
+
+  test("isolated preview route preserves matching visible title text while rewriting real URLs", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "cutroom-preview-urls-"));
+    cleanups.push(() => rm(dir, { recursive: true, force: true }));
+    const store = await createProjectStore({ dataDir: dir });
+    cleanups.push(() => store.close());
+    const project = await store.create({
+      name: "URL text preservation",
+      width: 320,
+      height: 240,
+      duration: 2,
+    });
+    const previewBase = `/api/projects/${encodeURIComponent(project.id)}/preview/`;
+    await writeFile(
+      join(project.path, "index.html"),
+      `<!doctype html>
+<html>
+<head>
+  <script type="importmap">{"imports":{"util":"/lib/util.js"}}</script>
+</head>
+<body>
+  <main data-composition-id="main" data-width="320" data-height="240" data-duration="2">
+    <div id="title-runtime" class="clip" data-start="0" data-duration="2" data-track-index="0">/api/runtime.js</div>
+    <p id="title-vendor">/api/vendor/npm/gsap</p>
+    <p id="title-asset">${previewBase}clip.mp4</p>
+    <img id="poster" src="${previewBase}poster.png" alt="/api/runtime.js">
+  </main>
+</body>
+</html>`,
+    );
+    const api = createHyperframesApi(store, createReviewService(store));
+    cleanups.push(() => api.dispose());
+    const app = new Hono().route("/api", api);
+
+    const redirect = await app.request(
+      `http://127.0.0.1:4317/api/projects/${project.id}/isolated-preview`,
+    );
+    expect(redirect.status).toBe(302);
+    const location = redirect.headers.get("location");
+    expect(location).toBeTruthy();
+    const isolatedUrl = new URL(location!, "http://127.0.0.1:4317");
+    const prefix = isolatedUrl.pathname.replace(/preview$/, "");
+    const response = await app.request(isolatedUrl.href);
+    expect(response.status).toBe(200);
+    const html = await response.text();
+    const doc = parse(html);
+
+    const byId = new Map<string, DefaultTreeAdapterTypes.Element>();
+    let runtimeSrc: string | undefined;
+    let baseHref: string | undefined;
+    let gsapMetaContent: string | undefined;
+    let importMapText = "";
+    let fallbackText = "";
+    walkElements(doc, (el) => {
+      const id = attr(el, "id");
+      if (id) byId.set(id, el);
+      if (el.tagName === "base") baseHref = attr(el, "href");
+      if (
+        el.tagName === "meta" &&
+        attr(el, "name") === "hyperframes-gsap-base-url"
+      ) {
+        gsapMetaContent = attr(el, "content");
+      }
+      if (
+        el.tagName === "script" &&
+        attr(el, "data-hyperframes-preview-runtime") === "1"
+      ) {
+        runtimeSrc = attr(el, "src");
+      }
+      if (el.tagName === "script" && attr(el, "type") === "importmap") {
+        importMapText = textContent(el);
+      }
+      if (
+        el.tagName === "script" &&
+        attr(el, "data-hf-gsap-fallback") !== undefined
+      ) {
+        fallbackText = textContent(el);
+      }
+    });
+
+    expect(textContent(byId.get("title-runtime")!)).toBe("/api/runtime.js");
+    expect(textContent(byId.get("title-vendor")!)).toBe("/api/vendor/npm/gsap");
+    expect(textContent(byId.get("title-asset")!)).toBe(
+      `${previewBase}clip.mp4`,
+    );
+    expect(attr(byId.get("poster")!, "alt")).toBe("/api/runtime.js");
+
+    expect(baseHref).toBe(`${prefix}preview/`);
+    expect(runtimeSrc).toBe(`${prefix}runtime.js`);
+    expect(gsapMetaContent).toBe(`${prefix}vendor/npm`);
+    expect(fallbackText).toContain(`${prefix}vendor/npm/gsap@`);
+    expect(attr(byId.get("poster")!, "src")).toBe(
+      `${prefix}preview/poster.png`,
+    );
+    const importMap = JSON.parse(importMapText) as {
+      imports: Record<string, string>;
+    };
+    expect(importMap.imports["/"]).toBe(`${prefix}preview/`);
+    expect(importMap.imports[`${prefix}preview/`]).toBe(`${prefix}preview/`);
+    expect(importMap.imports.util).toBe(`${prefix}preview/lib/util.js`);
+  });
+});
