@@ -1,8 +1,15 @@
-import { posix } from "node:path";
+import { posix, relative, sep } from "node:path";
 import { parseHTML } from "linkedom";
-import { buildVariablesByCompScript } from "@hyperframes/core/compiler";
+import {
+  buildVariablesByCompScript,
+  resolveCompositionSrc,
+  resolvePreviewCompositionSrc,
+} from "@hyperframes/core/compiler";
 import { decodeAuthoredAttribute } from "@hyperframes/parsers";
-import { rewriteSrcsetUrls } from "@hyperframes/parsers/asset-paths";
+import {
+  decodedUrlPath,
+  rewriteSrcsetUrls,
+} from "@hyperframes/parsers/asset-paths";
 import {
   parseDeclarations,
   rewriteImageDeclarationUrls,
@@ -285,7 +292,7 @@ function rewriteCssUrls(
 interface DeclaredImageVariables {
   rootImageIds: Set<string>;
   imageIdsByComp: Map<string, Set<string>>;
-  imageIdsBySrc: Map<string, Set<string>>;
+  imageIdsByMount: Map<string, Set<string>>;
 }
 
 function applyDeclaredImageIds(target: Set<string>, raw: string): void {
@@ -297,40 +304,80 @@ function applyDeclaredImageIds(target: Set<string>, raw: string): void {
 
 function resolveMountCompositionPath(
   rawSrc: string,
-  previewBase: string,
+  previewPrefixes: readonly string[],
+  projectDir: string | undefined,
   activeCompositionPath: string,
 ): string | null {
   const trimmed = rawSrc.trim().replace(/[?#].*$/, "");
   if (!trimmed) return null;
-  if (trimmed.startsWith(previewBase)) {
-    const rest = trimmed.slice(previewBase.length);
-    try {
-      return rest
-        .split("/")
-        .map((segment) => decodeURIComponent(segment))
-        .join("/");
-    } catch {
-      return rest;
+  for (const base of previewPrefixes) {
+    if (trimmed.startsWith(base)) {
+      const rest = trimmed.slice(base.length);
+      if (projectDir) {
+        const file = resolveCompositionSrc(projectDir, rest);
+        return file ? relative(projectDir, file).split(sep).join("/") : null;
+      }
+      const decoded = decodedUrlPath(rest).replace(/^(?:\.?[\\/])+/, "");
+      const normalized = posix.normalize(decoded);
+      return normalized.startsWith("../") || normalized === ".."
+        ? null
+        : normalized;
     }
   }
-  if (/^(?:[a-z][a-z0-9+.-]*:|\/\/|\/)/i.test(trimmed)) return null;
+  if (projectDir) {
+    const selected = resolvePreviewCompositionSrc(
+      projectDir,
+      activeCompositionPath,
+      trimmed,
+    );
+    return selected
+      ? relative(projectDir, selected.file).split(sep).join("/")
+      : null;
+  }
+  if (/^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(trimmed)) return null;
+  const decoded = decodedUrlPath(trimmed);
+  if (decoded.startsWith("/")) {
+    const normalized = posix.normalize(decoded.replace(/^\/+/, ""));
+    return normalized.startsWith("../") || normalized === ".."
+      ? null
+      : normalized;
+  }
   const dir = posix.dirname(activeCompositionPath);
-  const joined = dir === "." ? trimmed : posix.join(dir, trimmed);
+  const joined = dir === "." ? decoded : posix.join(dir, decoded);
   const normalized = posix.normalize(joined);
   return normalized.startsWith("../") || normalized === ".."
     ? null
     : normalized;
 }
 
+function mountSourceKey(
+  compFile: string | undefined,
+  rawSrc: string | undefined,
+  previewPrefixes: readonly string[],
+  projectDir: string | undefined,
+  activeCompositionPath: string,
+): string | null {
+  if (compFile) return compFile;
+  if (!rawSrc) return null;
+  return (
+    resolveMountCompositionPath(
+      rawSrc,
+      previewPrefixes,
+      projectDir,
+      activeCompositionPath,
+    ) ?? rawSrc
+  );
+}
+
 function collectDeclaredImageVariables(
   html: string,
-  previewBase: string,
+  previewPrefixes: readonly string[],
   projectDir?: string,
   activeCompositionPath = "index.html",
 ): DeclaredImageVariables {
   const rootImageIds = new Set<string>();
   const imageIdsByComp = new Map<string, Set<string>>();
-  const imageIdsBySrc = new Map<string, Set<string>>();
+  const imageIdsByMount = new Map<string, Set<string>>();
   const { document } = parseHTML(html);
 
   const rootCompId =
@@ -352,13 +399,15 @@ function collectDeclaredImageVariables(
       "[data-composition-file], [data-composition-src]",
     )) {
       const compId = host.getAttribute("data-composition-id")?.trim();
+      const compFile = host.getAttribute("data-composition-file")?.trim();
       const rawSrc = host.getAttribute("data-composition-src")?.trim();
       const composition =
-        host.getAttribute("data-composition-file")?.trim() ||
+        compFile ||
         (rawSrc
           ? resolveMountCompositionPath(
               rawSrc,
-              previewBase,
+              previewPrefixes,
+              projectDir,
               activeCompositionPath,
             )
           : null);
@@ -368,15 +417,15 @@ function collectDeclaredImageVariables(
             compId,
             host.getAttribute("data-hf-original-composition-id") ?? undefined,
           )
-        : undefined;
-      const key = JSON.stringify([composition, mountId ?? ""]);
+        : "";
+      const key = JSON.stringify([composition, mountId]);
       let ids = cache.get(key);
       if (!ids) {
-        ids = sceneImageIds(projectDir, composition, mountId);
+        ids = sceneImageIds(projectDir, composition, mountId || undefined);
         cache.set(key, ids);
       }
+      imageIdsByMount.set(key, new Set(ids));
       if (compId) imageIdsByComp.set(compId, new Set(ids));
-      if (rawSrc) imageIdsBySrc.set(rawSrc, new Set(ids));
     }
   }
 
@@ -385,6 +434,45 @@ function collectDeclaredImageVariables(
   )) {
     const raw = el.getAttribute(VARIABLES_DECLARATION_ATTR);
     if (!raw) continue;
+    const mount = el.closest("[data-composition-file], [data-composition-src]");
+    if (mount) {
+      const compId = mount.getAttribute("data-composition-id")?.trim();
+      const compFile = mount.getAttribute("data-composition-file")?.trim();
+      const rawSrc = mount.getAttribute("data-composition-src")?.trim();
+      const sourcePath = mountSourceKey(
+        compFile,
+        rawSrc,
+        previewPrefixes,
+        projectDir,
+        activeCompositionPath,
+      );
+      if (sourcePath) {
+        const mountId = compId
+          ? sceneMountId(
+              compId,
+              mount.getAttribute("data-hf-original-composition-id") ??
+                undefined,
+            )
+          : "";
+        const key = JSON.stringify([sourcePath, mountId]);
+        let set = imageIdsByMount.get(key);
+        if (!set) {
+          set = new Set<string>();
+          imageIdsByMount.set(key, set);
+        }
+        applyDeclaredImageIds(set, raw);
+      }
+      if (compId) {
+        let set = imageIdsByComp.get(compId);
+        if (!set) {
+          set = new Set<string>();
+          imageIdsByComp.set(compId, set);
+        }
+        applyDeclaredImageIds(set, raw);
+      }
+      continue;
+    }
+
     const owner = el.closest("[data-composition-id]");
     const compId = owner?.getAttribute("data-composition-id")?.trim();
     if (compId) {
@@ -410,7 +498,7 @@ function collectDeclaredImageVariables(
     }
   }
 
-  return { rootImageIds, imageIdsByComp, imageIdsBySrc };
+  return { rootImageIds, imageIdsByComp, imageIdsByMount };
 }
 
 function rewriteImportMap(
@@ -550,6 +638,11 @@ export function rewriteIsolatedPreviewUrls(
   const isolatedRuntimeUrl = `${prefix}runtime.js`;
   const isolatedVendorRoot = `${prefix}vendor/npm`;
   const isolatedVendorBase = `${isolatedVendorRoot}/`;
+  const previewPrefixes = [
+    previewBase,
+    isolatedPreviewBase,
+    `/api/projects/${encodeURIComponent(projectId)}/isolated-preview/`,
+  ];
 
   const rewritePreviewUrl = (raw: string): string => {
     const leading = raw.length - raw.trimStart().length;
@@ -594,7 +687,7 @@ export function rewriteIsolatedPreviewUrls(
       html.includes(VARIABLE_VALUES_ATTR))
       ? collectDeclaredImageVariables(
           html,
-          previewBase,
+          previewPrefixes,
           projectDir,
           activeCompositionPath,
         )
@@ -655,10 +748,53 @@ export function rewriteIsolatedPreviewUrls(
     "none";
   let scriptBuffer = "";
   let scriptChunked = false;
+  const mountStack: Array<ReadonlySet<string> | undefined> = [];
 
   return new HTMLRewriter()
     .on("*", {
       element(el) {
+        const rawCompFile = el.getAttribute("data-composition-file");
+        const rawCompSrc = el.getAttribute("data-composition-src");
+        const compFile = rawCompFile
+          ? (rawCompFile.includes("&")
+              ? decodeAuthoredAttribute(rawCompFile)
+              : rawCompFile
+            ).trim()
+          : undefined;
+        const rawSrc = rawCompSrc
+          ? (rawCompSrc.includes("&")
+              ? decodeAuthoredAttribute(rawCompSrc)
+              : rawCompSrc
+            ).trim()
+          : undefined;
+        const isMount = Boolean(compFile || rawSrc);
+        if (isMount) {
+          const compId = el.getAttribute("data-composition-id")?.trim();
+          const sourcePath = mountSourceKey(
+            compFile,
+            rawSrc,
+            previewPrefixes,
+            projectDir,
+            activeCompositionPath,
+          );
+          const mountId = compId
+            ? sceneMountId(
+                compId,
+                el.getAttribute("data-hf-original-composition-id") ?? undefined,
+              )
+            : "";
+          const mountImageIds = sourcePath
+            ? declaredImageVars?.imageIdsByMount.get(
+                JSON.stringify([sourcePath, mountId]),
+              )
+            : undefined;
+          mountStack.push(mountImageIds);
+          if (!el.selfClosing) {
+            el.onEndTag(() => {
+              mountStack.pop();
+            });
+          }
+        }
         if (
           el.tagName === "meta" &&
           el.getAttribute("name")?.toLowerCase() === GSAP_BASE_URL_META
@@ -708,15 +844,15 @@ export function rewriteIsolatedPreviewUrls(
               continue;
             }
             if (!isRecord(parsed)) continue;
-            const compId = el.getAttribute("data-composition-id")?.trim();
-            const rawSrc = el.getAttribute("data-composition-src")?.trim();
-            let imageIds: ReadonlySet<string> | undefined =
-              (compId
+            let imageIds: ReadonlySet<string> | undefined;
+            if (mountStack.length > 0) {
+              imageIds = mountStack.at(-1);
+            } else {
+              const compId = el.getAttribute("data-composition-id")?.trim();
+              imageIds = compId
                 ? declaredImageVars?.imageIdsByComp.get(compId)
-                : undefined) ??
-              (rawSrc
-                ? declaredImageVars?.imageIdsBySrc.get(rawSrc)
-                : undefined);
+                : undefined;
+            }
             if (!imageIds) {
               const ownDecl = el.getAttribute(VARIABLES_DECLARATION_ATTR);
               if (ownDecl !== null) {
@@ -733,6 +869,9 @@ export function rewriteIsolatedPreviewUrls(
               );
             }
           }
+        }
+        if (isMount && el.selfClosing) {
+          mountStack.pop();
         }
       },
     })

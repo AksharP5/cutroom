@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono } from "hono";
@@ -1020,6 +1020,231 @@ describe("rewriteIsolatedPreviewUrls", () => {
     expect(JSON.parse(attr(directHost!, "data-variable-values")!)).toEqual({
       picture: `${prefix}preview/override.png`,
       caption: `${previewBase}keep-caption.png`,
+    });
+  });
+
+  test("resolves nested parent mounts across rebased, root-relative, sibling, percent-encoded, and prefixed srcs", async () => {
+    const root = await mkdtemp(join(tmpdir(), "cutroom-nested-mounts-"));
+    cleanups.push(() => rm(root, { recursive: true, force: true }));
+    const store = await createProjectStore({ dataDir: root });
+    cleanups.push(() => store.close());
+    const review = createReviewService(store);
+    const app = new Hono();
+    app.route("/api", createHyperframesApi(store, review));
+
+    const project = await store.create({ name: "Nested parent mounts" });
+    const previewBase = `/api/projects/${encodeURIComponent(project.id)}/preview/`;
+    await mkdir(join(project.path, "nested"), { recursive: true });
+    await mkdir(join(project.path, "scenes"), { recursive: true });
+
+    const makeChild = (compId: string) =>
+      `<!doctype html><html data-composition-variables='${JSON.stringify([
+        { id: "hero", type: "image", label: "Hero", default: "a.png" },
+        { id: "note", type: "string", label: "Note", default: "text" },
+      ])}'><body><div data-composition-id="${compId}" data-width="320" data-height="180" data-duration="2" data-fps="30"><img data-var-src="hero" src="a.png"></div></body></html>`;
+
+    await writeFile(join(project.path, "a.png"), "a");
+    await writeFile(join(project.path, "override.png"), "b");
+    await writeFile(
+      join(project.path, "scenes", "child.html"),
+      makeChild("child"),
+    );
+    await writeFile(
+      join(project.path, "scenes", "my child.html"),
+      makeChild("spaced"),
+    );
+    await writeFile(
+      join(project.path, "nested", "sibling.html"),
+      makeChild("sibling"),
+    );
+    await writeFile(
+      join(project.path, "index.html"),
+      `<!doctype html><html><body><main data-composition-id="main" data-width="320" data-height="180" data-duration="2" data-fps="30">
+        <div data-composition-src="nested/parent.html" data-composition-id="parent" data-start="0" data-duration="2"></div>
+      </main></body></html>`,
+    );
+
+    const values = JSON.stringify({
+      hero: `${previewBase}override.png`,
+      note: `${previewBase}keep-note.png`,
+    });
+    await writeFile(
+      join(project.path, "nested", "parent.html"),
+      `<!doctype html><html><body><main data-composition-id="parent" data-width="320" data-height="180" data-duration="2" data-fps="30">
+        <div id="mount-parent-rel" data-composition-src="../scenes/child.html" data-composition-id="child" data-start="0" data-duration="2" data-variable-values='${values}'></div>
+        <div id="mount-root-rel" data-composition-src="/scenes/child.html" data-composition-id="child" data-start="0" data-duration="2" data-variable-values='${values}'></div>
+        <div id="mount-sibling" data-composition-src="sibling.html" data-composition-id="sibling" data-start="0" data-duration="2" data-variable-values='${values}'></div>
+        <div id="mount-encoded" data-composition-src="../scenes/my%20child.html" data-composition-id="spaced" data-start="0" data-duration="2" data-variable-values='${values}'></div>
+        <div id="mount-preview-prefixed" data-composition-src="${previewBase}scenes/my%20child.html?v=1#top" data-composition-id="spaced" data-start="0" data-duration="2" data-variable-values='${values}'></div>
+        <div id="mount-isolated-prefixed" data-composition-src="/api/projects/${encodeURIComponent(project.id)}/isolated-preview/scenes/child.html" data-composition-id="child" data-start="0" data-duration="2" data-variable-values='${values}'></div>
+      </main></body></html>`,
+    );
+
+    const isoRes = await app.request(
+      `/api/projects/${encodeURIComponent(project.id)}/isolated-preview?composition=${encodeURIComponent("nested/parent.html")}`,
+    );
+    expect(isoRes.status).toBe(302);
+    const location = isoRes.headers.get("location")!;
+    const htmlRes = await app.request(location);
+    expect(htmlRes.status).toBe(200);
+    const html = await htmlRes.text();
+    const prefix = new URL(location).pathname.slice(
+      0,
+      new URL(location).pathname.indexOf("preview/"),
+    );
+
+    const doc = parse(html);
+    const byId = new Map<string, DefaultTreeAdapterTypes.Element>();
+    walkElements(doc, (el) => {
+      const id = attr(el, "id");
+      if (id) byId.set(id, el);
+    });
+
+    for (const id of [
+      "mount-parent-rel",
+      "mount-root-rel",
+      "mount-sibling",
+      "mount-encoded",
+      "mount-preview-prefixed",
+      "mount-isolated-prefixed",
+    ]) {
+      expect(JSON.parse(attr(byId.get(id)!, "data-variable-values")!)).toEqual({
+        hero: `${prefix}preview/override.png`,
+        note: `${previewBase}keep-note.png`,
+      });
+    }
+
+    // Direct rewriter check with unrebased paths and isolated-prefix src.
+    const direct = rewriteIsolatedPreviewUrls(
+      `<!doctype html><html><body><main data-composition-id="parent">
+        <div id="direct-root-rel" data-composition-src="/scenes/child.html" data-composition-id="child" data-variable-values='${values}'></div>
+        <div id="direct-sibling" data-composition-src="sibling.html" data-composition-id="sibling" data-variable-values='${values}'></div>
+        <div id="direct-encoded" data-composition-src="scenes/my%20child.html" data-composition-id="spaced" data-variable-values='${values}'></div>
+        <div id="direct-iso-base" data-composition-src="${prefix}preview/scenes/child.html" data-composition-id="child" data-variable-values='${values}'></div>
+      </main></body></html>`,
+      project.id,
+      prefix,
+      project.path,
+      "nested/parent.html",
+    );
+    const directDoc = parse(direct);
+    const directById = new Map<string, DefaultTreeAdapterTypes.Element>();
+    walkElements(directDoc, (el) => {
+      const id = attr(el, "id");
+      if (id) directById.set(id, el);
+    });
+    for (const id of [
+      "direct-root-rel",
+      "direct-sibling",
+      "direct-encoded",
+      "direct-iso-base",
+    ]) {
+      expect(
+        JSON.parse(attr(directById.get(id)!, "data-variable-values")!),
+      ).toEqual({
+        hero: `${prefix}preview/override.png`,
+        note: `${previewBase}keep-note.png`,
+      });
+    }
+  });
+
+  test("keeps per-file variable types isolated when two child mounts share a composition id", async () => {
+    const projectDir = await mkdtemp(join(tmpdir(), "cutroom-shared-compid-"));
+    cleanups.push(() => rm(projectDir, { recursive: true, force: true }));
+    const projectId = "p1";
+    const previewBase = `/api/projects/${encodeURIComponent(projectId)}/preview/`;
+    const prefix = "/api/isolated/secret/";
+
+    await writeFile(
+      join(projectDir, "child-a.html"),
+      `<!doctype html><html data-composition-variables='${JSON.stringify([
+        { id: "hero", type: "image", label: "Hero", default: "a.png" },
+      ])}'><body><div data-composition-id="card" data-width="320" data-height="180" data-duration="2" data-fps="30"><img data-var-src="hero" src="a.png"></div></body></html>`,
+    );
+    await writeFile(
+      join(projectDir, "child-b.html"),
+      `<!doctype html><html data-composition-variables='${JSON.stringify([
+        { id: "hero", type: "string", label: "Hero", default: "text" },
+      ])}'><body><div data-composition-id="card" data-width="320" data-height="180" data-duration="2" data-fps="30"><p data-var="hero"></p></div></body></html>`,
+    );
+
+    const aValues = JSON.stringify({ hero: `${previewBase}a.png` });
+    const bValues = JSON.stringify({ hero: `${previewBase}b.png` });
+
+    // Runtime data-composition-src mounts sharing data-composition-id="card".
+    const runtimeHtml = `<!doctype html><html><body><main data-composition-id="main">
+      <div id="src-a" data-composition-id="card" data-composition-src="child-a.html" data-variable-values='${aValues}'></div>
+      <div id="src-b" data-composition-id="card" data-composition-src="child-b.html" data-variable-values='${bValues}'></div>
+    </main></body></html>`;
+
+    const runtimeOut = rewriteIsolatedPreviewUrls(
+      runtimeHtml,
+      projectId,
+      prefix,
+      projectDir,
+    );
+    const runtimeDoc = parse(runtimeOut);
+    const runtimeById = new Map<string, DefaultTreeAdapterTypes.Element>();
+    walkElements(runtimeDoc, (el) => {
+      const id = attr(el, "id");
+      if (id) runtimeById.set(id, el);
+    });
+    expect(
+      JSON.parse(attr(runtimeById.get("src-a")!, "data-variable-values")!),
+    ).toEqual({
+      hero: `${prefix}preview/a.png`,
+    });
+    expect(
+      JSON.parse(attr(runtimeById.get("src-b")!, "data-variable-values")!),
+    ).toEqual({
+      hero: `${previewBase}b.png`,
+    });
+
+    // Flattened data-composition-file mounts (and inner descendants) sharing data-composition-id="card".
+    const flattenedHtml = `<!doctype html><html><body><main data-composition-id="main">
+      <div id="flat-a" data-composition-id="card" data-composition-file="child-a.html" data-variable-values='${aValues}'>
+        <div data-hf-inner-root="true">
+          <div id="inner-a" data-variable-values='${aValues}'></div>
+        </div>
+      </div>
+      <div id="flat-b" data-composition-id="card" data-composition-file="child-b.html" data-variable-values='${bValues}'>
+        <div data-hf-inner-root="true">
+          <div id="inner-b" data-variable-values='${bValues}'></div>
+        </div>
+      </div>
+    </main></body></html>`;
+
+    const flattenedOut = rewriteIsolatedPreviewUrls(
+      flattenedHtml,
+      projectId,
+      prefix,
+      projectDir,
+    );
+    const flattenedDoc = parse(flattenedOut);
+    const flattenedById = new Map<string, DefaultTreeAdapterTypes.Element>();
+    walkElements(flattenedDoc, (el) => {
+      const id = attr(el, "id");
+      if (id) flattenedById.set(id, el);
+    });
+    expect(
+      JSON.parse(attr(flattenedById.get("flat-a")!, "data-variable-values")!),
+    ).toEqual({
+      hero: `${prefix}preview/a.png`,
+    });
+    expect(
+      JSON.parse(attr(flattenedById.get("inner-a")!, "data-variable-values")!),
+    ).toEqual({
+      hero: `${prefix}preview/a.png`,
+    });
+    expect(
+      JSON.parse(attr(flattenedById.get("flat-b")!, "data-variable-values")!),
+    ).toEqual({
+      hero: `${previewBase}b.png`,
+    });
+    expect(
+      JSON.parse(attr(flattenedById.get("inner-b")!, "data-variable-values")!),
+    ).toEqual({
+      hero: `${previewBase}b.png`,
     });
   });
 });
