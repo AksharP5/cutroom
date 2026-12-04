@@ -1784,3 +1784,85 @@ input.tl-track-gain {
 .tl-lanes[data-cursor="speedLine"] {
   cursor: ns-resize;
 }
+
+/* Ruler skim: 1px guide through ruler (paper 35%) and lanes (half strength), plus 128x72 preview card 6px above ruler. */
+.tl-skim-line {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: var(--z-range-lines);
+  width: var(--stroke-hair);
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity var(--duration-hud-out, 140ms) var(--ease-out);
+}
+.tl-skim-ruler-line {
+  bottom: calc(var(--stroke-hair) * -1);
+  background: color-mix(in srgb, var(--selection) 35%, transparent);
+}
+.tl-skim-lane-line {
+  bottom: 0;
+  background: color-mix(in srgb, var(--selection) 17.5%, transparent);
+}
+.tl-skim-line[data-visible] {
+  opacity: 1;
+  will-change: transform;
+  transition-duration: var(--duration-hud-in, 80ms);
+}
+.tl-skim-line[data-instant] {
+  transition-duration: 0ms;
+}
+.tl-skim-preview {
+  --preview-width: min(128px, var(--preview-room, 128px));
+  --preview-height: min(72px, calc(var(--preview-width) * 72 / 128));
+  --preview-in: var(--duration-hud-in, 80ms);
+  --preview-out: var(--duration-hud-out, 140ms);
+  --preview-scale: var(--hud-scale, 0.96);
+  --preview-caption-height: 22px;
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: var(--z-popover, 20);
+  width: var(--preview-width);
+  height: 0;
+  pointer-events: none;
+}
+.tl-skim-preview[data-visible] {
+  will-change: transform;
+}
+.tl-skim-preview .frame-preview-card {
+  inset: auto auto 0 0;
+  width: var(--preview-width);
+  height: calc(var(--preview-height) + var(--preview-caption-height) + 6px);
+}
+.tl-skim-preview[data-visible] .frame-preview-card {
+  opacity: 1;
+  scale: 1;
+  transition-duration: var(--preview-in);
+}
+.tl-skim-preview[data-instant] .frame-preview-card {
+  transition-duration: 0ms;
+}
+.tl-skim-preview .frame-preview-caption {
+  left: 0;
+  max-width: min(260px, var(--preview-room, 260px));
+  translate: clamp(
+      calc(-1 * var(--preview-left-room, 0px)),
+      calc(var(--preview-width) / 2 - 50%),
+      calc(var(--preview-width) + var(--preview-right-room, 0px) - 100%)
+    )
+    0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .tl-skim-preview {
+    --preview-in: var(--duration-hud-in, 60ms);
+    --preview-out: var(--duration-hud-out, 60ms);
+    --preview-scale: 1;
+  }
+}
+@media not ((hover: hover) and (pointer: fine)) {
+  .tl-skim-line,
+  .tl-skim-preview {
+    display: none;
+  }
+}

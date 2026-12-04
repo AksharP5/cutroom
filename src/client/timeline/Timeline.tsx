@@ -112,7 +112,16 @@ import { leavePlace, placeOf } from "./places";
 import { formatTimecode } from "../../shared/timeline/timecode";
 import { TimecodeText } from "../components/TimecodeText";
 import { hint, keymap, useKeymap } from "../keymap";
+import { FramePreview } from "../edit/FramePreview";
+import type { FramePreviewControl } from "../edit/FramePreview";
+import { useTimeline } from "../edit/timeline";
 import { MatteBars } from "./MatteBars";
+import {
+  SKIM_PREVIEW_HEIGHT,
+  SKIM_PREVIEW_WIDTH,
+  createSkimController,
+} from "./skim";
+import type { RulerGeometry, SkimController } from "./skim";
 import "./timeline.css";
 import "./feedback.css";
 
@@ -1125,6 +1134,12 @@ export function Timeline({
   const tickLabels = useRef<HTMLDivElement>(null);
   const bodies = useRef<Bodies | null>(null);
   const lanes = useRef<HTMLDivElement>(null);
+  const ruler = useRef<HTMLDivElement>(null);
+  const skimPreview = useRef<FramePreviewControl>(null);
+  const skimRulerLine = useRef<HTMLElement>(null);
+  const skimLaneLine = useRef<HTMLElement>(null);
+  const skimController = useRef<SkimController | null>(null);
+  const rulerGeom = useRef<RulerGeometry | null>(null);
   const viewport = useRef<TimelineViewport | null>(null);
   const scrubbing = useRef<{
     pointerId: number;
@@ -1137,6 +1152,128 @@ export function Timeline({
 
   const { fps } = timeline;
   const frames = timelineFrames(timeline);
+  const totalFramesRef = useRef(frames);
+  totalFramesRef.current = frames;
+  const reviewEntries = useTimeline((state) => state.view?.reviewEntries);
+  const agentChangeIds = useMemo(
+    () => (agentChanges?.size ? [...agentChanges] : undefined),
+    [agentChanges],
+  );
+  const readRulerGeometry = useCallback((): RulerGeometry | null => {
+    const scrollEl = scroller.current;
+    const headEl = header.current;
+    const rulerEl = ruler.current;
+    const view = viewport.current;
+    if (!scrollEl || !headEl || !rulerEl || !view) return null;
+    const scrollRect = scrollEl.getBoundingClientRect();
+    const headWidth = headEl.getBoundingClientRect().width;
+    const rulerTop = rulerEl.getBoundingClientRect().top;
+    const width = scrollEl.clientWidth - headWidth;
+    const { ppf } = view.state();
+    if (width <= 0 || ppf <= 0) return null;
+    const next: RulerGeometry = {
+      left: scrollRect.left + headWidth,
+      top: rulerTop,
+      width,
+      scrollLeft: scrollEl.scrollLeft,
+      ppf,
+    };
+    rulerGeom.current = next;
+    return next;
+  }, []);
+  const syncSkimLines = useCallback((_frame: number, x: number) => {
+    const transform = `translate3d(${x}px, 0, 0)`;
+    const rulerLine = skimRulerLine.current;
+    const laneLine = skimLaneLine.current;
+    if (rulerLine) {
+      rulerLine.style.transform = transform;
+      if (!rulerLine.hasAttribute("data-visible")) {
+        delete rulerLine.dataset.instant;
+        rulerLine.dataset.visible = "";
+      }
+    }
+    if (laneLine) {
+      laneLine.style.transform = transform;
+      if (!laneLine.hasAttribute("data-visible")) {
+        delete laneLine.dataset.instant;
+        laneLine.dataset.visible = "";
+      }
+    }
+  }, []);
+  const hideSkimLines = useCallback((immediately: boolean) => {
+    const rulerLine = skimRulerLine.current;
+    const laneLine = skimLaneLine.current;
+    if (rulerLine) {
+      rulerLine.toggleAttribute("data-instant", immediately);
+      delete rulerLine.dataset.visible;
+    }
+    if (laneLine) {
+      laneLine.toggleAttribute("data-instant", immediately);
+      delete laneLine.dataset.visible;
+    }
+  }, []);
+  useLayoutEffect(() => {
+    const controller = createSkimController({
+      onShow(pos) {
+        skimPreview.current?.point(pos.frame, pos.lineX, {
+          cardX: pos.cardX,
+          cardBottomY: pos.cardBottomY,
+          roomWidth: pos.roomWidth,
+          leftRoom: pos.leftRoom,
+          rightRoom: pos.rightRoom,
+          clamp: pos.clamp,
+        });
+      },
+      onHide(immediately) {
+        skimPreview.current?.hide(immediately);
+      },
+    });
+    skimController.current = controller;
+    const scrollEl = scroller.current;
+    const headEl = header.current;
+    const rulerEl = ruler.current;
+    const events = new AbortController();
+    const { signal } = events;
+    const dismiss = () => controller.dismiss(true);
+    window.addEventListener("keydown", dismiss, { capture: true, signal });
+    window.addEventListener("pointerdown", dismiss, { capture: true, signal });
+    window.addEventListener("dragstart", dismiss, { capture: true, signal });
+    window.addEventListener("blur", dismiss, { signal });
+    const onScroll = () => {
+      if (!rulerGeom.current || !scrollEl || !viewport.current) return;
+      const prev = rulerGeom.current;
+      const scrollLeft = scrollEl.scrollLeft;
+      const ppf = viewport.current.state().ppf;
+      const next: RulerGeometry = {
+        ...prev,
+        scrollLeft,
+        ppf,
+      };
+      rulerGeom.current = next;
+      if (scrollLeft !== prev.scrollLeft || ppf !== prev.ppf)
+        controller.dismiss(true);
+      controller.updateGeometry(next, totalFramesRef.current);
+    };
+    scrollEl?.addEventListener("scroll", onScroll, { passive: true, signal });
+    const resized = new ResizeObserver(() => {
+      if (!rulerGeom.current) return;
+      const next = readRulerGeometry();
+      if (next) controller.updateGeometry(next, totalFramesRef.current);
+    });
+    if (scrollEl) resized.observe(scrollEl);
+    if (headEl) resized.observe(headEl);
+    if (rulerEl) resized.observe(rulerEl);
+    return () => {
+      resized.disconnect();
+      events.abort();
+      controller.leave();
+      skimController.current = null;
+      rulerGeom.current = null;
+    };
+  }, [readRulerGeometry]);
+  useLayoutEffect(() => {
+    skimController.current?.updateTotalFrames(frames);
+  }, [frames]);
   const [trackDrag, setTrackDrag] = useState(false);
   const draggingMedia =
     useSyncExternalStore(subscribeMediaDrag, mediaDrag) !== null;
@@ -1518,8 +1655,25 @@ export function Timeline({
           });
         if (flush) flushSync(update);
         else update();
+        if (rulerGeom.current) {
+          const prev = rulerGeom.current;
+          const scrollLeft = Math.round(state.frames.from * state.ppf);
+          const moved =
+            scrollLeft !== prev.scrollLeft || state.ppf !== prev.ppf;
+          rulerGeom.current = {
+            ...prev,
+            scrollLeft,
+            ppf: state.ppf,
+          };
+          if (moved) skimController.current?.dismiss(true);
+          skimController.current?.updateGeometry(
+            rulerGeom.current,
+            totalFramesRef.current,
+          );
+        }
         refreshDrag.current();
       },
+      () => skimController.current?.dismiss(true),
     );
     viewport.current = created;
     return () => {
@@ -1795,8 +1949,37 @@ export function Timeline({
           </div>
           <div
             className="tl-ruler"
+            ref={ruler}
             title="Click or drag to move the playhead"
+            onPointerEnter={(event) => {
+              if (
+                event.pointerType === "touch" ||
+                scrubbing.current ||
+                event.buttons !== 0
+              )
+                return;
+              if (
+                !window.matchMedia("(hover: hover) and (pointer: fine)").matches
+              )
+                return;
+              const geom = readRulerGeometry();
+              if (geom)
+                skimController.current?.enter(event.clientX, geom, frames);
+            }}
+            onPointerMove={(event) => {
+              if (
+                event.pointerType === "touch" ||
+                scrubbing.current ||
+                event.buttons !== 0
+              )
+                return;
+              skimController.current?.move(event.clientX);
+            }}
+            onPointerLeave={() => {
+              skimController.current?.leave();
+            }}
             onPointerDown={(event) => {
+              skimController.current?.dismiss(true);
               if (
                 event.button !== 0 ||
                 scrubbing.current ||
@@ -1869,6 +2052,11 @@ export function Timeline({
                 describeSpan={describeSpan}
               />
             )}
+            <i
+              className="tl-skim-line tl-skim-ruler-line"
+              ref={skimRulerLine}
+              aria-hidden="true"
+            />
             <i className="tl-playhead-head" ref={playheadHead} data-unscaled />
           </div>
           <div
@@ -2331,6 +2519,11 @@ export function Timeline({
                   />
                 ),
             )}
+            <i
+              className="tl-skim-line tl-skim-lane-line"
+              ref={skimLaneLine}
+              aria-hidden="true"
+            />
             <i className="tl-playhead" ref={playhead} data-unscaled />
             <div className="tl-pieces" ref={gestures.marks.pieces} />
             <div className="tl-ghost" ref={gestures.marks.ghost} hidden />
@@ -2342,6 +2535,24 @@ export function Timeline({
         </div>
       </div>
       {mixer ?? <AudioMeters />}
+      <FramePreview
+        key={JSON.stringify([source.projectId, source.composition])}
+        control={skimPreview}
+        projectId={source.projectId}
+        composition={source.composition}
+        timeline={timeline}
+        agentChanges={agentChangeIds}
+        reviewEntries={reviewEntries}
+        width={SKIM_PREVIEW_WIDTH}
+        height={SKIM_PREVIEW_HEIGHT}
+        dwellMs={0}
+        portal
+        showPointer={false}
+        dismissOnKey={false}
+        positionClassName="tl-skim-preview"
+        onRender={syncSkimLines}
+        onHide={hideSkimLines}
+      />
     </div>
   );
 }
