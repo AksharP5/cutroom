@@ -28,7 +28,8 @@
 
 /* A drop the engine would refuse: the held clips' outline and the ghost turn to the error colour. */
 .tl-lanes[data-refused],
-.tl-lanes[data-refused] :is(.tl-clip, .tl-gain, .tl-fade-handle) {
+.tl-lanes[data-refused]
+  :is(.tl-clip, .tl-gain, .tl-fade-handle, .tl-volume-point) {
   cursor: not-allowed;
 }
 .tl-lanes[data-refused] :is(.tl-selected[data-held], .tl-ghost) {

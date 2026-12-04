@@ -1353,12 +1353,12 @@ input.tl-track-gain {
   pointer-events: none;
 }
 /* Hover fades the handles in; selection shows them at once. */
-.tl-mix[data-hover] .tl-fade-handle {
+.tl-mix:not(.locked)[data-hover] .tl-fade-handle {
   opacity: 1;
   pointer-events: auto;
   transition: opacity var(--duration-hover) var(--ease-out);
 }
-.tl-mix.selected .tl-fade-handle {
+.tl-mix:not(.locked).selected .tl-fade-handle {
   opacity: 1;
   pointer-events: auto;
   transition: none;
@@ -1383,7 +1383,9 @@ input.tl-track-gain {
     calc(100% - var(--handle-width) - var(--handle-inset))
   );
 }
-.tl-lanes[data-cursor="fade"] {
+.tl-lanes[data-cursor="fade"],
+.tl-lanes[data-cursor="fade"]
+  :is(.tl-clip, .tl-gain, .tl-fade-handle, .tl-volume-point) {
   cursor: ew-resize;
 }
 
@@ -1686,11 +1688,13 @@ input.tl-track-gain {
   cursor: move;
   pointer-events: none;
 }
-.tl-mix[data-hover] .tl-volume-point,
-.tl-mix.selected .tl-volume-point {
+.tl-mix:not(.locked)[data-hover] .tl-volume-point,
+.tl-mix:not(.locked).selected .tl-volume-point {
   pointer-events: auto;
 }
-.tl-lanes[data-cursor="point"] {
+.tl-lanes[data-cursor="point"],
+.tl-lanes[data-cursor="point"]
+  :is(.tl-clip, .tl-gain, .tl-fade-handle, .tl-volume-point) {
   cursor: move;
 }
 /* A track with effects says so in its header; a click opens them. */
@@ -1744,8 +1748,14 @@ input.tl-track-gain {
 .tl-speed.locked .tl-gain {
   pointer-events: none;
 }
-.tl-lanes[data-cursor="speed"] {
+.tl-lanes[data-cursor="speed"],
+.tl-lanes[data-cursor="speed"]
+  :is(.tl-clip, .tl-gain, .tl-fade-handle, .tl-volume-point) {
   cursor: move;
+}
+.tl-lanes[data-tool]:not([data-tool="pointer"])
+  :is(.tl-gain, .tl-fade-handle, .tl-volume-point) {
+  pointer-events: none;
 }
 
 /* Ruler skim: 1px guide through ruler (paper 35%) and lanes (half strength), plus 128x72 preview card 6px above ruler. */

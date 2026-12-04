@@ -53,13 +53,10 @@ async function openProject(page: Page, request: APIRequestContext) {
 }
 
 /** Parses a computed `cursor: url("data:image/svg+xml,...") x y, fallback` value and validates its 24x24 cased SVG. */
-async function expectSvgCursor(
-  locator: Locator,
+function assertSvgCursorValue(
+  value: string,
   expected: { hotspot: string; fallback: string; pathSnippet: string },
 ) {
-  const value = await locator.evaluate(
-    (element) => getComputedStyle(element).cursor,
-  );
   const match = value.match(
     /^url\("data:image\/svg\+xml,((?:\\"|[^"])+)"\)\s+(\d+\s+\d+),\s*([a-z-]+)$/,
   );
@@ -73,6 +70,16 @@ async function expectSvgCursor(
   expect(svg).toContain('stroke="black" stroke-width="4"');
   expect(svg).toContain('stroke="white" stroke-width="1.6"');
   expect(svg).toContain(expected.pathSnippet);
+}
+
+async function expectSvgCursor(
+  locator: Locator,
+  expected: { hotspot: string; fallback: string; pathSnippet: string },
+) {
+  const value = await locator.evaluate(
+    (element) => getComputedStyle(element).cursor,
+  );
+  assertSvgCursorValue(value, expected);
 }
 
 test("timeline and scrub surfaces show the exact cursor for every drag, tool, locked track and zero layout reads on hover", async ({
@@ -288,4 +295,149 @@ test("timeline and scrub surfaces show the exact cursor for every drag, tool, lo
     { a: boxA, b: boxB },
   );
   expect(layoutReads).toBe(0);
+});
+
+test("blade ignores empty pixel below clips, stationary hover clears on scroll/cancel/Shift, and audio controls never override cursor", async ({
+  page,
+  request,
+}) => {
+  await openProject(page, request);
+  const lanes = page.locator(".tl-lanes");
+  const clipA = page.locator("[data-clip='a']");
+  const clipB = page.locator("[data-clip='b']");
+  const music = page.locator("[data-clip='music']");
+  const boxA = (await clipA.boundingBox())!;
+  const boxB = (await clipB.boundingBox())!;
+  const boxMusic = (await music.boundingBox())!;
+
+  // 1. Blade clicking the empty 1 px below a clip must not split it or show blade cursor.
+  const clipCountBefore = await page.locator("[data-clip]").count();
+  await page.keyboard.press("b");
+  const belowX = boxA.x + boxA.width / 2;
+  const belowY = boxA.y + boxA.height + 0.5;
+  await page.mouse.move(belowX, belowY);
+  await expect(lanes).not.toHaveAttribute("data-cursor");
+  await page.mouse.click(belowX, belowY);
+  await expect(page.locator("[data-clip]")).toHaveCount(clipCountBefore);
+
+  // 2. Shift held over a clip edge clears trim/ripple cursor; releasing Shift restores it.
+  await page.keyboard.press("a");
+  await page.mouse.move(boxA.x + 2, boxA.y + boxA.height / 2);
+  await expect(lanes).toHaveAttribute("data-cursor", "trim-start");
+  await page.keyboard.down("Shift");
+  await expect(lanes).not.toHaveAttribute("data-cursor");
+  await page.keyboard.up("Shift");
+  await expect(lanes).toHaveAttribute("data-cursor", "trim-start");
+
+  await page.keyboard.press("t");
+  await page.mouse.move(boxB.x + boxB.width - 2, boxB.y + boxB.height / 2);
+  await expect(lanes).toHaveAttribute("data-cursor", "ripple-end");
+  await page.keyboard.down("Shift");
+  await expect(lanes).not.toHaveAttribute("data-cursor");
+  await page.keyboard.up("Shift");
+  await expect(lanes).toHaveAttribute("data-cursor", "ripple-end");
+
+  // 3. Canceling a drag over empty space clears the cursor.
+  await page.keyboard.press("a");
+  await page.mouse.move(boxA.x + 2, boxA.y + boxA.height / 2);
+  await expect(lanes).toHaveAttribute("data-cursor", "trim-start");
+  await page.mouse.down();
+  await page.mouse.move(boxB.x + boxB.width + 60, boxA.y + boxA.height / 2, {
+    steps: 4,
+  });
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await expect(lanes).not.toHaveAttribute("data-cursor");
+
+  // 4. Audio controls: Blade over a volume point shows blade cursor on the actual hit element,
+  //    and locked fade handles / volume points never re-enable pointer-events on hover.
+  const mixSvg = (await page
+    .locator("[data-clip-mix='music'] svg")
+    .boundingBox())!;
+  const gainX = boxMusic.x + boxMusic.width / 2;
+  const gainY = mixSvg.y + mixSvg.height / 2 - 3;
+  // Add a volume point on music via Alt+click on the gain line.
+  await page.mouse.move(gainX, gainY);
+  await expect(lanes).toHaveAttribute("data-cursor", "gain");
+  await page.keyboard.down("Alt");
+  await page.mouse.click(gainX, gainY);
+  await page.keyboard.up("Alt");
+  const volPoint = page.locator("[data-clip-mix='music'] .tl-volume-point");
+  await expect(volPoint).toHaveCount(1);
+  const pointBox = (await volPoint.boundingBox())!;
+  const pointX = pointBox.x + pointBox.width / 2;
+  const pointY = pointBox.y + pointBox.height / 2;
+
+  // With Blade armed, hovering the volume point resolves the blade cursor on elementFromPoint.
+  await page.keyboard.press("b");
+  await page.mouse.move(pointX, pointY);
+  await expect(lanes).toHaveAttribute("data-cursor", "blade");
+  const bladeUnderCursor = await page.evaluate(
+    ({ x, y }) => {
+      const el = document.elementFromPoint(x, y);
+      return el ? getComputedStyle(el).cursor : "";
+    },
+    { x: pointX, y: pointY },
+  );
+  assertSvgCursorValue(bladeUnderCursor, {
+    hotspot: "12 16",
+    fallback: "crosshair",
+    pathSnippet: "M12 9v13M9 2h6v5l-3 2-3-2z",
+  });
+
+  // Switch back to Select and record the fade handle position before locking A1.
+  await page.keyboard.press("a");
+  await page.mouse.move(boxMusic.x + 20, boxMusic.y + boxMusic.height / 2);
+  const fadeHandle = page
+    .locator("[data-clip-mix='music'] .tl-fade-handle[data-mix='fadeIn']")
+    .first();
+  await expect(fadeHandle).toBeVisible();
+  const fadeBox = (await fadeHandle.boundingBox())!;
+  const fadeX = fadeBox.x + fadeBox.width / 2;
+  const fadeY = fadeBox.y + fadeBox.height / 2;
+
+  // Lock A1: hovering the fade handle and volume point must not hit audio controls or advertise edits.
+  await page.getByRole("button", { name: "Lock A1", exact: true }).click();
+  for (const [x, y] of [
+    [fadeX, fadeY],
+    [pointX, pointY],
+  ] as const) {
+    await page.mouse.move(x, y);
+    await expect(lanes).not.toHaveAttribute("data-cursor");
+    const hit = await page.evaluate(
+      ({ x, y }) => {
+        const el = document.elementFromPoint(x, y);
+        return {
+          cursor: el ? getComputedStyle(el).cursor : "",
+          isControl: !!el?.closest(
+            ".tl-fade-handle, .tl-volume-point, .tl-gain",
+          ),
+        };
+      },
+      { x, y },
+    );
+    expect(hit.isControl).toBe(false);
+    expect(hit.cursor).not.toBe("ew-resize");
+    expect(hit.cursor).not.toBe("move");
+  }
+  await page.getByRole("button", { name: "Lock A1", exact: true }).click();
+
+  // 5. Scrolling a clip edge out from under a stationary pointer clears the edge cursor,
+  //    and switching tools while stationary over empty space does not restore a stale edge cursor.
+  await page.keyboard.press("a");
+  // Zoom in so the timeline can scroll horizontally.
+  for (let i = 0; i < 6; i++) await page.keyboard.press("=");
+  const zoomedB = (await clipB.boundingBox())!;
+  await page.mouse.move(
+    zoomedB.x + zoomedB.width - 2,
+    zoomedB.y + zoomedB.height / 2,
+  );
+  await expect(lanes).toHaveAttribute("data-cursor", "trim-end");
+  await page.evaluate(() => {
+    const scroller = document.querySelector<HTMLElement>(".tl-scroll");
+    if (scroller) scroller.scrollLeft += 400;
+  });
+  await expect(lanes).not.toHaveAttribute("data-cursor");
+  await page.keyboard.press("t");
+  await expect(lanes).not.toHaveAttribute("data-cursor");
 });
