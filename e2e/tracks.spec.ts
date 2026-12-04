@@ -529,10 +529,26 @@ test("audio track roles switch waveform shape from the track header menu, surviv
     "volume=0.35",
     join(project.path, "Bed.wav"),
   ]);
+  await exec("ffmpeg", [
+    "-v",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "color=c=black:s=160x90:r=30:d=2",
+    "-c:v",
+    "libx264",
+    "-pix_fmt",
+    "yuv420p",
+    join(project.path, "Pic.mp4"),
+  ]);
   await writeFile(
     join(project.path, "index.html"),
     `<!DOCTYPE html><html><body><main data-composition-id="main" data-width="320" data-height="180" data-fps="30" data-duration="2">
+      <video id="pic" src="Pic.mp4" data-start="0" data-duration="2" data-track-index="0" data-link="g1"></video>
       <audio id="bed" src="Bed.wav" data-start="0" data-duration="2" data-track-index="1"></audio>
+      <audio id="linked" src="Bed.wav" data-start="0" data-duration="2" data-track-index="2" data-link="g1"></audio>
+      <audio id="vo" data-voiceover="true" src="Bed.wav" data-start="0" data-duration="2" data-track-index="3"></audio>
     </main></body></html>`,
   );
   await page.goto(`/#project/${project.id}`);
@@ -658,27 +674,30 @@ test("audio track roles switch waveform shape from the track header menu, surviv
   expect(bodyColors.actual).toBe(bodyColors.speech);
   expect(bodyColors.actual).not.toBe(bodyColors.bed);
 
-  // Removing the source file marks the clip offline; offline colors must override track role.
+  // Removing the source file marks ordinary, linked, and voiceover clips offline;
+  // offline colors must override track roles, pictured links, and voiceover styling.
   await rm(join(project.path, "Bed.wav"));
   await page.reload();
-  const offlineClip = page.locator('[data-clip="bed"].offline');
-  await expect(offlineClip).toBeVisible();
-  const offlineColors = await offlineClip.evaluate((clip: HTMLElement) => {
-    const resolve = (token: string) => {
-      const probe = document.createElement("span");
-      probe.style.backgroundColor = `var(${token})`;
-      clip.parentElement?.appendChild(probe);
-      const color = getComputedStyle(probe).backgroundColor;
-      probe.remove();
-      return color;
-    };
-    return {
-      body: getComputedStyle(clip).backgroundColor,
-      offlineBody: resolve("--clip-offline-body"),
-      rail: getComputedStyle(clip).backgroundImage,
-      danger: resolve("--danger"),
-    };
-  });
-  expect(offlineColors.body).toBe(offlineColors.offlineBody);
-  expect(offlineColors.rail).toContain(offlineColors.danger);
+  for (const id of ["bed", "linked", "vo"]) {
+    const offlineClip = page.locator(`[data-clip="${id}"].offline`);
+    await expect(offlineClip).toBeVisible();
+    const offlineColors = await offlineClip.evaluate((clip: HTMLElement) => {
+      const resolve = (token: string) => {
+        const probe = document.createElement("span");
+        probe.style.backgroundColor = `var(${token})`;
+        clip.parentElement?.appendChild(probe);
+        const color = getComputedStyle(probe).backgroundColor;
+        probe.remove();
+        return color;
+      };
+      return {
+        body: getComputedStyle(clip).backgroundColor,
+        offlineBody: resolve("--clip-offline-body"),
+        rail: getComputedStyle(clip).backgroundImage,
+        danger: resolve("--danger"),
+      };
+    });
+    expect(offlineColors.body).toBe(offlineColors.offlineBody);
+    expect(offlineColors.rail).toContain(offlineColors.danger);
+  }
 });
