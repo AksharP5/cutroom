@@ -625,8 +625,10 @@ export function rewriteIsolatedPreviewUrls(
   activeCompositionPath = "index.html",
 ): string {
   const previewBase = `/api/projects/${encodeURIComponent(projectId)}/preview/`;
+  const legacyIsolatedBase = `/api/projects/${encodeURIComponent(projectId)}/isolated-preview/`;
   const hasTargetPrefix = (value: string): boolean =>
     value.includes(previewBase) ||
+    value.includes(legacyIsolatedBase) ||
     value.includes(RUNTIME_URL) ||
     value.includes(VENDOR_ROOT);
 
@@ -641,7 +643,7 @@ export function rewriteIsolatedPreviewUrls(
   const previewPrefixes = [
     previewBase,
     isolatedPreviewBase,
-    `/api/projects/${encodeURIComponent(projectId)}/isolated-preview/`,
+    legacyIsolatedBase,
   ];
 
   const rewritePreviewUrl = (raw: string): string => {
@@ -649,6 +651,9 @@ export function rewriteIsolatedPreviewUrls(
     const trimmed = raw.slice(leading);
     if (trimmed.startsWith(previewBase)) {
       return `${raw.slice(0, leading)}${isolatedPreviewBase}${trimmed.slice(previewBase.length)}`;
+    }
+    if (trimmed.startsWith(legacyIsolatedBase)) {
+      return `${raw.slice(0, leading)}${isolatedPreviewBase}${trimmed.slice(legacyIsolatedBase.length)}`;
     }
     return raw;
   };
@@ -658,6 +663,9 @@ export function rewriteIsolatedPreviewUrls(
     const trimmed = raw.slice(leading);
     if (trimmed.startsWith(previewBase)) {
       return `${raw.slice(0, leading)}${isolatedPreviewBase}${trimmed.slice(previewBase.length)}`;
+    }
+    if (trimmed.startsWith(legacyIsolatedBase)) {
+      return `${raw.slice(0, leading)}${isolatedPreviewBase}${trimmed.slice(legacyIsolatedBase.length)}`;
     }
     if (trimmed.startsWith(VENDOR_BASE)) {
       return `${raw.slice(0, leading)}${isolatedVendorBase}${trimmed.slice(VENDOR_BASE.length)}`;
@@ -768,6 +776,8 @@ export function rewriteIsolatedPreviewUrls(
             ).trim()
           : undefined;
         const isMount = Boolean(compFile || rawSrc);
+        let hasActiveMount = mountStack.length > 0;
+        let activeMountImageIds = mountStack.at(-1);
         if (isMount) {
           const compId = el.getAttribute("data-composition-id")?.trim();
           const sourcePath = mountSourceKey(
@@ -788,8 +798,10 @@ export function rewriteIsolatedPreviewUrls(
                 JSON.stringify([sourcePath, mountId]),
               )
             : undefined;
-          mountStack.push(mountImageIds);
-          if (!el.selfClosing) {
+          hasActiveMount = true;
+          activeMountImageIds = mountImageIds;
+          if (!el.selfClosing && el.canHaveContent) {
+            mountStack.push(mountImageIds);
             el.onEndTag(() => {
               mountStack.pop();
             });
@@ -825,7 +837,11 @@ export function rewriteIsolatedPreviewUrls(
               el.setAttribute("style", next.replaceAll("&", "&amp;"));
             }
           } else if (name === VARIABLES_DECLARATION_ATTR) {
-            if (!value.includes(previewBase)) continue;
+            if (
+              !value.includes(previewBase) &&
+              !value.includes(legacyIsolatedBase)
+            )
+              continue;
             const decoded = decodeAuthoredAttribute(value);
             const next = rewriteImageDeclarationUrls(
               decoded,
@@ -835,7 +851,11 @@ export function rewriteIsolatedPreviewUrls(
               el.setAttribute(name, next.replaceAll("&", "&amp;"));
             }
           } else if (name === VARIABLE_VALUES_ATTR) {
-            if (!value.includes(previewBase)) continue;
+            if (
+              !value.includes(previewBase) &&
+              !value.includes(legacyIsolatedBase)
+            )
+              continue;
             const decoded = decodeAuthoredAttribute(value);
             let parsed: unknown;
             try {
@@ -845,8 +865,8 @@ export function rewriteIsolatedPreviewUrls(
             }
             if (!isRecord(parsed)) continue;
             let imageIds: ReadonlySet<string> | undefined;
-            if (mountStack.length > 0) {
-              imageIds = mountStack.at(-1);
+            if (hasActiveMount) {
+              imageIds = activeMountImageIds;
             } else {
               const compId = el.getAttribute("data-composition-id")?.trim();
               imageIds = compId

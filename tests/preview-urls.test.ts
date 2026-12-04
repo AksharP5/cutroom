@@ -1113,6 +1113,43 @@ describe("rewriteIsolatedPreviewUrls", () => {
         note: `${previewBase}keep-note.png`,
       });
     }
+    expect(
+      attr(byId.get("mount-isolated-prefixed")!, "data-composition-src"),
+    ).toBe(`${prefix}preview/scenes/child.html`);
+
+    // Void element carrying data-composition-file (without trailing slash) must not throw
+    // HTMLRewriter "No end tag" and must not leak its mount context onto following siblings.
+    const voidHtml = rewriteIsolatedPreviewUrls(
+      `<!doctype html><html><body><main data-composition-id="parent" data-variables='[{"id":"hero","type":"string","default":"x"}]'>
+        <img id="void-mount" src="${previewBase}override.png" data-composition-file="scenes/child.html" data-composition-id="child" data-variable-values='${values}'>
+        <div id="after-void" data-composition-id="parent" data-variable-values='${values}'></div>
+      </main></body></html>`,
+      project.id,
+      prefix,
+      project.path,
+      "nested/parent.html",
+    );
+    const voidDoc = parse(voidHtml);
+    const voidById = new Map<string, DefaultTreeAdapterTypes.Element>();
+    walkElements(voidDoc, (el) => {
+      const id = attr(el, "id");
+      if (id) voidById.set(id, el);
+    });
+    expect(attr(voidById.get("void-mount")!, "src")).toBe(
+      `${prefix}preview/override.png`,
+    );
+    expect(
+      JSON.parse(attr(voidById.get("void-mount")!, "data-variable-values")!),
+    ).toEqual({
+      hero: `${prefix}preview/override.png`,
+      note: `${previewBase}keep-note.png`,
+    });
+    expect(
+      JSON.parse(attr(voidById.get("after-void")!, "data-variable-values")!),
+    ).toEqual({
+      hero: `${previewBase}override.png`,
+      note: `${previewBase}keep-note.png`,
+    });
 
     // Direct rewriter check with unrebased paths and isolated-prefix src.
     const direct = rewriteIsolatedPreviewUrls(
