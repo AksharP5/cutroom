@@ -16,12 +16,12 @@ import { sampleAutomationLane } from "@hyperframes/core/audio-automation";
 import { clipFades, volumePoints } from "../../shared/timeline/mix";
 import { isAudioKind } from "../../shared/timeline/schema";
 import {
-  hasRamp,
   speedAtFrame,
+  speedCurve,
   speedLevel,
   speedPoints,
 } from "../../shared/timeline/speed";
-import { speedLineTitle, speedPath, useSpeedShown } from "./ClipSpeed";
+import { speedLineTitle, speedPath } from "./ClipSpeed";
 import { transport } from "../edit/transport";
 import { useEffect, useLayoutEffect, useRef } from "react";
 import type { DragEvent, PointerEvent, RefObject } from "react";
@@ -759,13 +759,38 @@ export function useLaneGestures(options: LaneGestureOptions) {
       hovered.current === clip.id || selection.ids.has(clip.id);
     const clamp = (min: number, value: number, max: number) =>
       Math.max(min, Math.min(max, value));
+    const nearPolyline = (
+      points: readonly { x: number; y: number }[],
+      px: number,
+      py: number,
+      radius: number,
+    ) => {
+      const limit = radius * radius;
+      for (let index = 1; index < points.length; index++) {
+        const a = points[index - 1]!;
+        const b = points[index]!;
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const lengthSq = dx * dx + dy * dy;
+        const t =
+          lengthSq > 0
+            ? clamp(0, ((px - a.x) * dx + (py - a.y) * dy) / lengthSq, 1)
+            : 0;
+        const cx = a.x + t * dx;
+        const cy = a.y + t * dy;
+        const distSq = (px - cx) * (px - cx) + (py - cy) * (py - cy);
+        if (distSq <= limit) return true;
+      }
+      return false;
+    };
 
-    if (
-      !isAudioKind(clip.kind) &&
-      clip.mediaStart !== null &&
-      (hasRamp(clip) || useSpeedShown.getState().ids.has(clip.id))
-    ) {
-      if (interactive && width >= 28) {
+    const escapedId = CSS.escape(clip.id);
+    const speedEl =
+      !isAudioKind(clip.kind) && clip.mediaStart !== null
+        ? lanes.current?.querySelector(`[data-clip-speed="${escapedId}"]`)
+        : null;
+    if (speedEl) {
+      if (interactive && speedEl.querySelector("[data-speed-point]")) {
         const points = speedPoints(clip, timeline.fps);
         if (points) {
           for (let index = points.length - 1; index >= 0; index--) {
@@ -778,20 +803,22 @@ export function useLaneGestures(options: LaneGestureOptions) {
           }
         }
       }
-      if (x >= 0 && x <= width && bodyY >= -2 && bodyY <= body + 2) {
-        const frame = (x / width) * clip.duration;
-        const yAt = (at: number) =>
-          speedLevel(
-            speedAtFrame(clip, timeline.fps, clamp(0, at, clip.duration)),
-          ) * body;
-        const df = clip.duration / width;
-        const slope = (yAt(frame + df) - yAt(frame - df)) / 2;
-        if (Math.abs(bodyY - yAt(frame)) / Math.hypot(1, slope) <= 1.8)
+      if (x >= -2 && x <= width + 2 && bodyY >= -2 && bodyY <= body + 2) {
+        const polyline = speedCurve(clip, timeline.fps).map(
+          ({ frame, speed }) => ({
+            x: (frame / clip.duration) * width,
+            y: speedLevel(speed) * body,
+          }),
+        );
+        if (nearPolyline(polyline, x, bodyY, 1.8))
           return { ...hit, speed: "line" };
       }
     }
 
-    if (clip.hasAudio && width >= 28) {
+    const mixEl = clip.hasAudio
+      ? lanes.current?.querySelector(`[data-clip-mix="${escapedId}"]`)
+      : null;
+    if (mixEl) {
       const fades = clipFades(clip);
       const lane = volumeLane(clip);
       if (interactive) {
@@ -861,22 +888,31 @@ export function useLaneGestures(options: LaneGestureOptions) {
             return { ...hit, mix: { point: index } };
         }
       }
-      if (x >= 0 && x <= width && bodyY >= -2 && bodyY <= body + 2) {
-        const frame = (x / width) * clip.duration;
-        const yAt = (at: number) =>
-          (envelopeHeight(
-            clip,
-            timeline.fps,
-            clamp(0, at, clip.duration),
+      if (x >= -2 && x <= width + 2 && bodyY >= -2 && bodyY <= body + 2) {
+        const framesPerSecond = timeline.fps.num / timeline.fps.den;
+        const times = [
+          ...new Set([
+            ...(lane
+              ? Array.from(
+                  { length: 33 },
+                  (_, index) => (clip.duration * index) / 32,
+                )
+              : [0, clip.duration]),
+            fades.fadeIn,
+            clip.duration - fades.fadeOut,
+            ...(lane?.points.map((point) => point.t * framesPerSecond) ?? []),
+          ]),
+        ]
+          .filter((time) => time >= 0 && time <= clip.duration)
+          .sort((a, b) => a - b);
+        const polyline = times.map((time) => ({
+          x: (time / clip.duration) * width,
+          y:
+            (envelopeHeight(clip, timeline.fps, time, body, lane, fades) /
+              100) *
             body,
-            lane,
-            fades,
-          ) /
-            100) *
-          body;
-        const df = clip.duration / width;
-        const slope = (yAt(frame + df) - yAt(frame - df)) / 2;
-        if (Math.abs(bodyY - yAt(frame)) / Math.hypot(1, slope) <= 1.8)
+        }));
+        if (nearPolyline(polyline, x, bodyY, 1.8))
           return { ...hit, mix: "gain" };
       }
     }
