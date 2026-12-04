@@ -16,11 +16,12 @@ import { sampleAutomationLane } from "@hyperframes/core/audio-automation";
 import { clipFades, volumePoints } from "../../shared/timeline/mix";
 import { isAudioKind } from "../../shared/timeline/schema";
 import {
+  hasRamp,
   speedAtFrame,
   speedLevel,
   speedPoints,
 } from "../../shared/timeline/speed";
-import { speedLineTitle, speedPath } from "./ClipSpeed";
+import { speedLineTitle, speedPath, useSpeedShown } from "./ClipSpeed";
 import { transport } from "../edit/transport";
 import { useEffect, useLayoutEffect, useRef } from "react";
 import type { DragEvent, PointerEvent, RefObject } from "react";
@@ -735,6 +736,154 @@ export function useLaneGestures(options: LaneGestureOptions) {
     return bestHit;
   }
 
+  function hitControlAt(
+    hit: Hit & { canvasBox?: CanvasClipBox },
+    ly: number,
+  ): Hit & { canvasBox?: CanvasClipBox } {
+    const { tool, timeline, selection, lanes } = latest.current;
+    if (tool !== "pointer") return hit;
+    const row = rowOf(hit.clip.track);
+    if (!row || row.track.locked) return hit;
+    const width = hit.width;
+    const strip = nameStrip();
+    const body = mixBody(row.height);
+    if (width <= 0 || body <= 0 || hit.clip.duration <= 0) return hit;
+    const shift = clipOffset(lanes.current, hit.clip.id);
+    const clipTop = row.top + 1 + (shift?.y ?? 0);
+    const clipHeight = row.height - 2;
+    const yInClip = ly - clipTop;
+    const bodyY = yInClip - strip;
+    const x = hit.x;
+    const { clip } = hit;
+    const interactive =
+      hovered.current === clip.id || selection.ids.has(clip.id);
+    const clamp = (min: number, value: number, max: number) =>
+      Math.max(min, Math.min(max, value));
+
+    if (
+      !isAudioKind(clip.kind) &&
+      clip.mediaStart !== null &&
+      (hasRamp(clip) || useSpeedShown.getState().ids.has(clip.id))
+    ) {
+      if (interactive && width >= 28) {
+        const points = speedPoints(clip, timeline.fps);
+        if (points) {
+          for (let index = points.length - 1; index >= 0; index--) {
+            const point = points[index]!;
+            if (point.frame < 0 || point.frame > clip.duration) continue;
+            const px = (point.frame / clip.duration) * width;
+            const py = strip + speedLevel(point.speed) * body;
+            if (Math.abs(x - px) + Math.abs(yInClip - py) <= 5)
+              return { ...hit, speed: { point: index } };
+          }
+        }
+      }
+      if (x >= 0 && x <= width && bodyY >= -2 && bodyY <= body + 2) {
+        const frame = (x / width) * clip.duration;
+        const yAt = (at: number) =>
+          speedLevel(
+            speedAtFrame(clip, timeline.fps, clamp(0, at, clip.duration)),
+          ) * body;
+        const df = clip.duration / width;
+        const slope = (yAt(frame + df) - yAt(frame - df)) / 2;
+        if (Math.abs(bodyY - yAt(frame)) / Math.hypot(1, slope) <= 1.8)
+          return { ...hit, speed: "line" };
+      }
+    }
+
+    if (clip.hasAudio && width >= 28) {
+      const fades = clipFades(clip);
+      const lane = volumeLane(clip);
+      if (interactive) {
+        const handleW = Math.min(8, width);
+        const handleH = 9;
+        const inset = clamp(0, (width - handleW) / 2, 6);
+        const fadeOutRight = clamp(
+          inset,
+          (fades.fadeOut / clip.duration) * width - handleW,
+          width - handleW - inset,
+        );
+        const fadeOutLeft = width - fadeOutRight - handleW;
+        const fadeOutLevel = envelopeHeight(
+          clip,
+          timeline.fps,
+          clip.duration - fades.fadeOut,
+          body,
+          lane,
+          fades,
+        );
+        const fadeOutTop = clamp(
+          strip,
+          strip + (body * fadeOutLevel) / 100 - 4,
+          clipHeight - handleH,
+        );
+        if (
+          x >= fadeOutLeft &&
+          x <= fadeOutLeft + handleW &&
+          yInClip >= fadeOutTop &&
+          yInClip <= fadeOutTop + handleH
+        )
+          return { ...hit, mix: "fadeOut" };
+
+        const fadeInLeft = clamp(
+          inset,
+          (fades.fadeIn / clip.duration) * width - handleW,
+          width - handleW - inset,
+        );
+        const fadeInLevel = envelopeHeight(
+          clip,
+          timeline.fps,
+          fades.fadeIn,
+          body,
+          lane,
+          fades,
+        );
+        const fadeInTop = clamp(
+          strip,
+          strip + (body * fadeInLevel) / 100 - 4,
+          clipHeight - handleH,
+        );
+        if (
+          x >= fadeInLeft &&
+          x <= fadeInLeft + handleW &&
+          yInClip >= fadeInTop &&
+          yInClip <= fadeInTop + handleH
+        )
+          return { ...hit, mix: "fadeIn" };
+
+        const points = drawnPoints(clip, timeline.fps, body);
+        for (let index = points.length - 1; index >= 0; index--) {
+          const point = points[index]!;
+          if (point.hidden) continue;
+          const px = (point.at / 100) * width;
+          const py = strip + (body * point.level) / 100;
+          if (Math.abs(x - px) + Math.abs(yInClip - py) <= 5)
+            return { ...hit, mix: { point: index } };
+        }
+      }
+      if (x >= 0 && x <= width && bodyY >= -2 && bodyY <= body + 2) {
+        const frame = (x / width) * clip.duration;
+        const yAt = (at: number) =>
+          (envelopeHeight(
+            clip,
+            timeline.fps,
+            clamp(0, at, clip.duration),
+            body,
+            lane,
+            fades,
+          ) /
+            100) *
+          body;
+        const df = clip.duration / width;
+        const slope = (yAt(frame + df) - yAt(frame - df)) / 2;
+        if (Math.abs(bodyY - yAt(frame)) / Math.hypot(1, slope) <= 1.8)
+          return { ...hit, mix: "gain" };
+      }
+    }
+
+    return hit;
+  }
+
   function hitAtPoint(
     clientX: number,
     clientY: number,
@@ -786,11 +935,12 @@ export function useLaneGestures(options: LaneGestureOptions) {
       clientX,
       domClipHitAt(clientX, clientY, laneOrigin, ppf, false),
     );
-    if (direct) return direct;
-    return pickCanvas(
+    if (direct) return hitControlAt(direct, clientY - laneOrigin.top);
+    const seam = pickCanvas(
       clientX - 1,
       domClipHitAt(clientX, clientY, laneOrigin, ppf, true),
     );
+    return seam ? hitControlAt(seam, clientY - laneOrigin.top) : null;
   }
 
   function hitAt(

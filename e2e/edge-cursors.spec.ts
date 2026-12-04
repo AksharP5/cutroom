@@ -449,14 +449,62 @@ test("blade ignores empty pixel below clips, stationary hover clears on scroll/c
   await page.keyboard.up("Shift");
   await expect(lanes).toHaveAttribute("data-cursor", "point");
 
-  // 5. Scrolling a clip edge out from under a stationary pointer clears the edge cursor,
-  //    and switching tools while stationary over empty space does not restore a stale edge cursor.
+  // 4c. Alt+wheel zooming and horizontal scrolling over a gain curve keep the gain cursor
+  //     without requiring pointer movement.
+  const scrollGainX = boxMusic.x + boxMusic.width * 0.72;
+  await page.mouse.move(scrollGainX, gainY);
+  await expect(lanes).toHaveAttribute("data-cursor", "gain");
+  await page.keyboard.down("Alt");
+  await page.mouse.wheel(0, -120);
+  await page.keyboard.up("Alt");
+  await expect(lanes).toHaveAttribute("data-cursor", "gain");
+  expect(
+    await page.evaluate(
+      ({ x, y }) => {
+        const el = document.elementFromPoint(x, y);
+        return el ? getComputedStyle(el).cursor : "";
+      },
+      { x: scrollGainX, y: gainY },
+    ),
+  ).toContain("ns-resize");
+  const scrolledLeft = await page.evaluate(() => {
+    const scroller = document.querySelector<HTMLElement>(".tl-scroll");
+    if (!scroller) return 0;
+    scroller.scrollLeft += 40;
+    return scroller.scrollLeft;
+  });
+  expect(scrolledLeft).toBeGreaterThan(0);
+  await expect(lanes).toHaveAttribute("data-cursor", "gain");
+  expect(
+    await page.evaluate(
+      ({ x, y }) => {
+        const el = document.elementFromPoint(x, y);
+        return el ? getComputedStyle(el).cursor : "";
+      },
+      { x: scrollGainX, y: gainY },
+    ),
+  ).toContain("ns-resize");
+  await page.evaluate(() => {
+    const scroller = document.querySelector<HTMLElement>(".tl-scroll");
+    if (scroller) scroller.scrollLeft = 0;
+  });
+
+  // 5. Zooming a clip edge out from under a stationary pointer clears the edge cursor without
+  //    moving the pointer, Escape preserves live Shift state, and scrolling + switching tools
+  //    over empty space does not restore a stale edge cursor.
   await page.keyboard.press("a");
+  await page.keyboard.press("Shift+Z");
   const beforeZoomB = (await clipB.boundingBox())!;
-  // Zoom in with Ctrl+= so the timeline genuinely zooms and can scroll horizontally.
+  await page.mouse.move(
+    beforeZoomB.x + beforeZoomB.width - 2,
+    beforeZoomB.y + beforeZoomB.height / 2,
+  );
+  await expect(lanes).toHaveAttribute("data-cursor", "trim-end");
+  // Zoom in with Ctrl+= while stationary: clip widens past the pointer and clears trim-end immediately.
   for (let i = 0; i < 2; i++) await page.keyboard.press("Control+Equal");
   const zoomedB = (await clipB.boundingBox())!;
   expect(zoomedB.width).toBeGreaterThan(beforeZoomB.width);
+  await expect(lanes).not.toHaveAttribute("data-cursor");
   await page.mouse.move(
     zoomedB.x + zoomedB.width - 2,
     zoomedB.y + zoomedB.height / 2,
