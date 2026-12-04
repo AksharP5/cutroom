@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import type { CSSProperties, RefObject } from "react";
+import { createPortal } from "react-dom";
 import { resolveClip } from "../../shared/timeline/clipTiming";
 import { frames, sourceAt, sourceSeconds } from "../../shared/timeline/piece";
 import {
@@ -12,13 +13,52 @@ import { clipVisible, trackMix } from "../../shared/timeline/tracks";
 import { clipsByTrack, clipsInRange } from "../timeline/math";
 import { peekTimelineTile } from "../timeline/media";
 import { readReviewEntries } from "./timeline";
+import "./programme-rail.css";
 
 const DWELL_MS = 80;
-type Point = { frame: number; x: number };
+type ReviewResult = Awaited<ReturnType<typeof readReviewEntries>>;
+const reviewCache = new Map<string, Promise<ReviewResult>>();
+
+function cachedReviewEntries(
+  projectId: string,
+  composition: string,
+  reviewKey: string,
+): Promise<ReviewResult> {
+  const key = `${projectId}\0${composition}\0${reviewKey}`;
+  const existing = reviewCache.get(key);
+  if (existing) return existing;
+  if (reviewCache.size >= 8) {
+    const oldest = reviewCache.keys().next().value;
+    if (oldest !== undefined) reviewCache.delete(oldest);
+  }
+  const request = readReviewEntries(
+    projectId,
+    composition,
+    reviewKey.split("\0"),
+  ).catch((error: unknown) => {
+    reviewCache.delete(key);
+    throw error;
+  });
+  reviewCache.set(key, request);
+  return request;
+}
+
+export type FramePreviewPlacement = {
+  /** Fixed viewport X (px) of the card's left edge. */
+  cardX: number;
+  /** Fixed viewport Y (px) of the card's bottom edge. */
+  cardBottomY: number;
+  /** Available horizontal room (px) for the caption. */
+  roomWidth: number;
+  /** Edge clamp state so wider captions stay inside the viewport. */
+  clamp: "left" | "right" | "none";
+};
+
+type Point = { frame: number; x: number; placement?: FramePreviewPlacement };
 type AgentLabel = { at: string; text: string };
 
 export type FramePreviewControl = {
-  point(frame: number, x: number): void;
+  point(frame: number, x: number, placement?: FramePreviewPlacement): void;
   hide(immediately?: boolean): void;
 };
 
@@ -34,8 +74,16 @@ export function FramePreview({
   timeline,
   agentChanges,
   reviewEntries,
-  left,
-  stageWidth,
+  left = 0,
+  stageWidth = 0,
+  width = 176,
+  height = 99,
+  dwellMs = DWELL_MS,
+  portal = false,
+  showPointer = true,
+  positionClassName = "frame-preview-position",
+  onRender,
+  onHide,
 }: {
   control: RefObject<FramePreviewControl | null>;
   projectId: string;
@@ -43,8 +91,16 @@ export function FramePreview({
   timeline: Timeline;
   agentChanges: readonly string[] | undefined;
   reviewEntries: readonly string[] | undefined;
-  left: number;
-  stageWidth: number;
+  left?: number;
+  stageWidth?: number;
+  width?: number;
+  height?: number;
+  dwellMs?: number;
+  portal?: boolean;
+  showPointer?: boolean;
+  positionClassName?: string;
+  onRender?: (frame: number, x: number) => void;
+  onHide?: (immediately: boolean) => void;
 }) {
   const pointer = useRef<HTMLDivElement>(null);
   const position = useRef<HTMLDivElement>(null);
@@ -54,6 +110,10 @@ export function FramePreview({
   const label = useRef<HTMLSpanElement>(null);
   const labels = useRef(new Map<string, AgentLabel>());
   const refresh = useRef<(() => void) | null>(null);
+  const onRenderRef = useRef(onRender);
+  onRenderRef.current = onRender;
+  const onHideRef = useRef(onHide);
+  onHideRef.current = onHide;
   const pendingKey = agentChanges?.join("\0");
   const reviewKey = reviewEntries?.join("\0");
 
@@ -63,16 +123,11 @@ export function FramePreview({
       refresh.current?.();
       return;
     }
-    const abort = new AbortController();
+    let cancelled = false;
     const pending = new Set(pendingKey.split("\0"));
-    void readReviewEntries(
-      projectId,
-      composition,
-      reviewKey.split("\0"),
-      abort.signal,
-    )
+    void cachedReviewEntries(projectId, composition, reviewKey)
       .then(({ clipEdits }) => {
-        if (abort.signal.aborted) return;
+        if (cancelled) return;
         const next = new Map<string, AgentLabel>();
         const edits =
           clipEdits?.filter(
@@ -91,10 +146,11 @@ export function FramePreview({
         refresh.current?.();
       })
       .catch((error: unknown) => {
-        if (!abort.signal.aborted)
-          console.warn("Unable to read rail agent labels", error);
+        if (!cancelled) console.warn("Unable to read rail agent labels", error);
       });
-    return () => abort.abort();
+    return () => {
+      cancelled = true;
+    };
   }, [projectId, composition, pendingKey, reviewKey]);
 
   const tracks = useMemo(() => {
@@ -145,7 +201,15 @@ export function FramePreview({
     const quiet = lead.current;
     const digits = time.current;
     const caption = label.current;
-    if (!line || !card || !canvas || !context || !quiet || !digits || !caption)
+    if (
+      (showPointer && !line) ||
+      !card ||
+      !canvas ||
+      !context ||
+      !quiet ||
+      !digits ||
+      !caption
+    )
       return;
     const leadText = new Text();
     const timeText = new Text();
@@ -158,6 +222,8 @@ export function FramePreview({
     let source: ReturnType<typeof resolveClip> | undefined;
     let lastImage: ImageBitmap | undefined;
     let lastIndex = -1;
+    let lastRoomWidth = -1;
+    let lastClamp: FramePreviewPlacement["clamp"] | undefined;
     let latest: Point | undefined;
     let request = 0;
     let dwell: ReturnType<typeof setTimeout> | undefined;
@@ -166,11 +232,23 @@ export function FramePreview({
     const render = () => {
       request = 0;
       if (!latest || !open) return;
-      const { frame, x } = latest;
+      const { frame, x, placement } = latest;
       const { fps, tracks, chapters, pendingTracks, left, stageWidth } =
         current.current;
-      line.style.transform = `translateX(${x}px)`;
-      card.style.transform = `translateX(clamp(${12 - left}px, calc(${x}px - var(--preview-width) / 2), calc(${stageWidth - left - 12}px - var(--preview-width))))`;
+      if (placement) {
+        card.style.transform = `translate3d(${placement.cardX}px, ${placement.cardBottomY}px, 0)`;
+        if (placement.roomWidth !== lastRoomWidth) {
+          lastRoomWidth = placement.roomWidth;
+          card.style.setProperty("--preview-room", `${placement.roomWidth}px`);
+        }
+        if (placement.clamp !== lastClamp) {
+          lastClamp = placement.clamp;
+          card.dataset.clamp = placement.clamp;
+        }
+      } else {
+        if (line) line.style.transform = `translateX(${x}px)`;
+        card.style.transform = `translateX(clamp(${12 - left}px, calc(${x}px - var(--preview-width) / 2), calc(${stageWidth - left - 12}px - var(--preview-width))))`;
+      }
 
       let clip: Clip | undefined;
       for (const track of tracks) {
@@ -195,9 +273,9 @@ export function FramePreview({
           canvas.width / tile.width,
           canvas.height / tile.height,
         );
-        const width = tile.width * scale;
-        const height = tile.height * scale;
-        if (width < canvas.width || height < canvas.height)
+        const drawWidth = tile.width * scale;
+        const drawHeight = tile.height * scale;
+        if (drawWidth < canvas.width || drawHeight < canvas.height)
           context.clearRect(0, 0, canvas.width, canvas.height);
         context.drawImage(
           tile.image,
@@ -205,10 +283,10 @@ export function FramePreview({
           tile.y,
           tile.width,
           tile.height,
-          (canvas.width - width) / 2,
-          (canvas.height - height) / 2,
-          width,
-          height,
+          (canvas.width - drawWidth) / 2,
+          (canvas.height - drawHeight) / 2,
+          drawWidth,
+          drawHeight,
         );
         lastImage = tile.image;
         lastIndex = tile.index;
@@ -237,8 +315,9 @@ export function FramePreview({
       if (!card.hasAttribute("data-visible")) {
         delete card.dataset.instant;
         card.dataset.visible = "";
-        line.dataset.visible = "";
+        if (line) line.dataset.visible = "";
       }
+      onRenderRef.current?.(frame, x);
     };
 
     const schedule = () => {
@@ -253,17 +332,22 @@ export function FramePreview({
       request = 0;
       card.toggleAttribute("data-instant", immediately);
       delete card.dataset.visible;
-      delete line.dataset.visible;
+      if (line) delete line.dataset.visible;
+      onHideRef.current?.(immediately);
     };
     control.current = {
-      point(frame, x) {
-        latest = { frame, x };
-        if (!open && dwell === undefined) {
-          dwell = setTimeout(() => {
-            dwell = undefined;
+      point(frame, x, placement) {
+        latest = { frame, x, placement };
+        if (!open) {
+          if (dwellMs <= 0) {
             open = true;
-            schedule();
-          }, DWELL_MS);
+          } else if (dwell === undefined) {
+            dwell = setTimeout(() => {
+              dwell = undefined;
+              open = true;
+              schedule();
+            }, dwellMs);
+          }
         }
         schedule();
       },
@@ -278,38 +362,48 @@ export function FramePreview({
       refresh.current = null;
       hide(true);
     };
-  }, [control, projectId, composition]);
+  }, [control, projectId, composition, dwellMs, showPointer]);
+
+  const cardNode = (
+    <div
+      aria-hidden="true"
+      ref={position}
+      className={positionClassName}
+      style={
+        {
+          "--preview-room": `${Math.max(0, stageWidth - 24)}px`,
+        } as CSSProperties
+      }
+    >
+      <div className="frame-preview-card">
+        <canvas
+          ref={picture}
+          className="frame-preview-picture"
+          width={width}
+          height={height}
+          hidden
+        />
+        <div className="frame-preview-caption">
+          <span className="frame-preview-time">
+            <span ref={lead} className="timecode-quiet" />
+            <span ref={time} />
+          </span>
+          <span ref={label} className="frame-preview-label" />
+        </div>
+      </div>
+    </div>
+  );
 
   return (
     <>
-      <div aria-hidden="true" ref={pointer} className="frame-preview-pointer" />
-      <div
-        aria-hidden="true"
-        ref={position}
-        className="frame-preview-position"
-        style={
-          {
-            "--preview-room": `${Math.max(0, stageWidth - 24)}px`,
-          } as CSSProperties
-        }
-      >
-        <div className="frame-preview-card">
-          <canvas
-            ref={picture}
-            className="frame-preview-picture"
-            width={176}
-            height={99}
-            hidden
-          />
-          <div className="frame-preview-caption">
-            <span className="frame-preview-time">
-              <span ref={lead} className="timecode-quiet" />
-              <span ref={time} />
-            </span>
-            <span ref={label} className="frame-preview-label" />
-          </div>
-        </div>
-      </div>
+      {showPointer && (
+        <div
+          aria-hidden="true"
+          ref={pointer}
+          className="frame-preview-pointer"
+        />
+      )}
+      {portal ? createPortal(cardNode, document.body) : cardNode}
     </>
   );
 }
