@@ -632,4 +632,29 @@ test("audio track roles switch waveform shape from the track header menu, surviv
   // Undo restores Dialogue (floor waveform).
   await page.keyboard.press("Control+z");
   await expect.poll(async () => (await drawn("bed", 3)).alpha).toBe(255);
+
+  // Locking the Dialogue track switches the clip to the DOM renderer; its body tone must
+  // stay in the speech family (--clip-vo-body), not revert to the darker bed body.
+  await page.locator(".tl-head.audio").first().hover();
+  await page.getByRole("button", { name: "Lock A1", exact: true }).click();
+  const bodyColors = await page.evaluate(() => {
+    const clip = document.querySelector<HTMLElement>('[data-clip="bed"]')!;
+    const resolve = (token: string) => {
+      const probe = document.createElement("span");
+      probe.style.backgroundColor = `var(${token})`;
+      clip.parentElement?.appendChild(probe);
+      const color = getComputedStyle(probe).backgroundColor;
+      probe.remove();
+      return color;
+    };
+    return {
+      look: clip.dataset.look,
+      actual: getComputedStyle(clip).backgroundColor,
+      speech: resolve("--clip-vo-body"),
+      bed: resolve("--clip-audio-body"),
+    };
+  });
+  expect(bodyColors.look).toBe("voiceover");
+  expect(bodyColors.actual).toBe(bodyColors.speech);
+  expect(bodyColors.actual).not.toBe(bodyColors.bed);
 });

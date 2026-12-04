@@ -91,7 +91,7 @@ import type {
   RowSizes,
   TickStep,
 } from "./math";
-import { createBodies } from "./bodies";
+import { clipLook, createBodies } from "./bodies";
 import type { Bodies } from "./bodies";
 import type { Tool } from "./gesture";
 import { TransitionLength, TransitionMark } from "./TransitionMark";
@@ -294,10 +294,16 @@ const ClipBody = memo(function ClipBody({
   /** Its footage is being prepared: the slot of the timeline's variables holding how far. */
   preparing: number | undefined;
 }) {
+  const look = clipLook(
+    clip,
+    pictured,
+    row.track.kind === "audio" ? row.track.role : undefined,
+  );
   return (
     <div
       className={`tl-clip ${clip.kind} on-${row.track.kind}${pictured ? " pictured" : ""}${clip.title ? " titled" : ""}${gap ? "" : " notched"}${offline ? " offline" : ""}${row.track.locked ? " locked" : ""}${clip.enabled ? "" : " disabled"}${selected ? " selected" : ""}${preparing === undefined ? "" : " preparing"}`}
       data-clip={clip.id}
+      data-look={look}
       title={clip.label ?? clip.id}
       style={{
         ...spanBox(clip.start, clip.duration, gap),

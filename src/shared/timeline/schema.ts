@@ -1620,7 +1620,7 @@ export const TimelineSettingsSchema = z.object({
     }).transform(({ role, ...track }) => ({
       ...track,
       syncLock: track.syncLock ?? track.autoSelect,
-      ...(role ? { role } : {}),
+      ...(track.kind === "audio" && role ? { role } : {}),
     })),
   ),
   markers: z.array(

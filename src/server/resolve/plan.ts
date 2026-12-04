@@ -1058,7 +1058,8 @@ export function planResolveTimeline(input: PlanInput): Plan {
     effects: "effects",
   };
   const audioRoleOf = (clip: Clip) => {
-    const role = tracks.find((track) => track.index === clip.track)?.role;
+    const track = tracks.find((entry) => entry.index === clip.track);
+    const role = track?.kind === "audio" ? track.role : undefined;
     return role ? FCPXML_AUDIO_ROLES[role] : "dialogue";
   };
 

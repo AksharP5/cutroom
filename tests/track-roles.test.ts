@@ -47,13 +47,15 @@ test("audio track roles validate cleanly and normalize null in sidecar settings"
 
   const parsed = TimelineSettingsSchema.parse({
     tracks: [
-      { ...newTrack(0, "video") },
+      { ...newTrack(0, "video"), role: "effects" },
       { ...newTrack(1, "audio"), role: "dialogue" },
       { ...newTrack(2, "audio"), role: null },
     ],
     markers: [],
     range: { in: null, out: null },
   });
+  expect(parsed.tracks[0]?.role).toBeUndefined();
+  expect("role" in parsed.tracks[0]!).toBe(false);
   expect(parsed.tracks[1]?.role).toBe("dialogue");
   expect("role" in parsed.tracks[2]!).toBe(false);
 });
@@ -288,7 +290,7 @@ test("Resolve FCPXML export maps audio track roles and preserves dialogue fallba
   </main></body></html>`;
   const settings = TimelineSettingsSchema.parse({
     tracks: [
-      { ...newTrack(0, "video") },
+      { ...newTrack(0, "video"), role: "effects" },
       { ...newTrack(1, "audio"), role: "voiceover" },
       { ...newTrack(2, "audio"), role: "music" },
       { ...newTrack(3, "audio"), role: "effects" },
@@ -314,7 +316,7 @@ test("Resolve FCPXML export maps audio track roles and preserves dialogue fallba
       pictures: { origin: fraction(0n), rate: { num: 30, den: 1 }, count: 60n },
       timecode: 0,
     },
-    audio: null,
+    audio: { sampleRate: 48000, channels: 2, codec: "pcm_s16le" },
   });
   const plan = planResolveTimeline({
     name: "Roles",
@@ -328,6 +330,8 @@ test("Resolve FCPXML export maps audio track roles and preserves dialogue fallba
       ["auto-sound", { kind: "file", facts: audioFacts("/tmp/auto.wav") }],
     ]),
   });
+  // Video track roles in saved settings are stripped so embedded video audio defaults to "dialogue".
+  expect(plan.fcpxml).toMatch(/<audio ref="r3"[^>]*role="dialogue"/);
   // Linked sound uses <audio role="dialogue.voiceover">
   expect(plan.fcpxml).toContain('role="dialogue.voiceover"');
   // Loose sound clips use <asset-clip audioRole="...">
