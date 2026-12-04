@@ -803,14 +803,19 @@ export function useLaneGestures(options: LaneGestureOptions) {
           }
         }
       }
-      if (x >= -2 && x <= width + 2 && bodyY >= -2 && bodyY <= body + 2) {
+      if (
+        x >= -1.5 &&
+        x <= width + 1.5 &&
+        bodyY >= -1.5 &&
+        bodyY <= body + 1.5
+      ) {
         const polyline = speedCurve(clip, timeline.fps).map(
           ({ frame, speed }) => ({
             x: (frame / clip.duration) * width,
             y: speedLevel(speed) * body,
           }),
         );
-        if (nearPolyline(polyline, x, bodyY, 1.8))
+        if (nearPolyline(polyline, x, bodyY, 1.5))
           return { ...hit, speed: "line" };
       }
     }
@@ -888,7 +893,12 @@ export function useLaneGestures(options: LaneGestureOptions) {
             return { ...hit, mix: { point: index } };
         }
       }
-      if (x >= -2 && x <= width + 2 && bodyY >= -2 && bodyY <= body + 2) {
+      if (
+        x >= -1.5 &&
+        x <= width + 1.5 &&
+        bodyY >= -1.5 &&
+        bodyY <= body + 1.5
+      ) {
         const framesPerSecond = timeline.fps.num / timeline.fps.den;
         const times = [
           ...new Set([
@@ -912,7 +922,7 @@ export function useLaneGestures(options: LaneGestureOptions) {
               100) *
             body,
         }));
-        if (nearPolyline(polyline, x, bodyY, 1.8))
+        if (nearPolyline(polyline, x, bodyY, 1.5))
           return { ...hit, mix: "gain" };
       }
     }
