@@ -46,56 +46,34 @@
     ns-resize;
 }
 
-.tl-lanes[data-cursor="trim-start"],
-.tl-lanes[data-cursor="trim-start"]
-  :is(.tl-clip, .tl-gain, .tl-fade-handle, .tl-volume-point) {
+.tl-lanes[data-cursor="trim-start"] {
   cursor: var(--cursor-trim-start);
 }
-.tl-lanes[data-cursor="trim-end"],
-.tl-lanes[data-cursor="trim-end"]
-  :is(.tl-clip, .tl-gain, .tl-fade-handle, .tl-volume-point) {
+.tl-lanes[data-cursor="trim-end"] {
   cursor: var(--cursor-trim-end);
 }
-.tl-lanes[data-cursor="ripple-start"],
-.tl-lanes[data-cursor="ripple-start"]
-  :is(.tl-clip, .tl-gain, .tl-fade-handle, .tl-volume-point) {
+.tl-lanes[data-cursor="ripple-start"] {
   cursor: var(--cursor-ripple-start);
 }
-.tl-lanes[data-cursor="ripple-end"],
-.tl-lanes[data-cursor="ripple-end"]
-  :is(.tl-clip, .tl-gain, .tl-fade-handle, .tl-volume-point) {
+.tl-lanes[data-cursor="ripple-end"] {
   cursor: var(--cursor-ripple-end);
 }
-.tl-lanes[data-cursor="roll"],
-.tl-lanes[data-cursor="roll"]
-  :is(.tl-clip, .tl-gain, .tl-fade-handle, .tl-volume-point) {
+.tl-lanes[data-cursor="roll"] {
   cursor: var(--cursor-roll);
 }
-.tl-lanes[data-cursor="slip"],
-.tl-lanes[data-cursor="slip"]
-  :is(.tl-clip, .tl-gain, .tl-fade-handle, .tl-volume-point) {
+.tl-lanes[data-cursor="slip"] {
   cursor: var(--cursor-slip);
 }
-.tl-lanes[data-cursor="slide"],
-.tl-lanes[data-cursor="slide"]
-  :is(.tl-clip, .tl-gain, .tl-fade-handle, .tl-volume-point) {
+.tl-lanes[data-cursor="slide"] {
   cursor: var(--cursor-slide);
 }
-.tl-lanes[data-cursor="blade"],
-.tl-lanes[data-cursor="blade"]
-  :is(.tl-clip, .tl-gain, .tl-fade-handle, .tl-volume-point) {
+.tl-lanes[data-cursor="blade"] {
   cursor: var(--cursor-blade);
 }
 .tl-lanes[data-cursor="gain"],
-.tl-lanes[data-cursor="gain"]
-  :is(.tl-clip, .tl-gain, .tl-fade-handle, .tl-volume-point),
-.tl-lanes[data-cursor="speedLine"],
-.tl-lanes[data-cursor="speedLine"]
-  :is(.tl-clip, .tl-gain, .tl-fade-handle, .tl-volume-point) {
+.tl-lanes[data-cursor="speedLine"] {
   cursor: var(--cursor-gain);
 }
-.tl-lanes[data-cursor="move"],
-.tl-lanes[data-cursor="move"]
-  :is(.tl-clip, .tl-gain, .tl-fade-handle, .tl-volume-point) {
+.tl-lanes[data-cursor="move"] {
   cursor: grabbing;
 }

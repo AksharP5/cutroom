@@ -1092,7 +1092,13 @@ export function useLaneGestures(options: LaneGestureOptions) {
         canvasBox: box,
       };
     };
-    const direct = pick(clientX, element, native);
+    // A press during the zoom-out-of-Fit handoff can mount DOM boxes before this handler runs,
+    // leaving event.target on .tl-lane while canvasClips is already empty.
+    const direct =
+      pick(clientX, element, native) ??
+      (!native && laneOrigin && ppf
+        ? domClipHitAt(clientX, clientY, laneOrigin, ppf, false)
+        : null);
     if (direct || !retrySeam) return direct;
     // The box stops one pixel short of its slot. Pointer gestures also grab that seam.
     if (laneOrigin && ppf) {
@@ -1371,7 +1377,7 @@ export function useLaneGestures(options: LaneGestureOptions) {
   }
 
   function finish(outcome: Outcome) {
-    const { lanes, selection, timeline, rows, onSelect, linkedSelection } =
+    const { selection, timeline, rows, onSelect, linkedSelection } =
       latest.current;
     const active = drag.current;
     const bus = busDrop.current?.dataset.busDrop;
@@ -1383,7 +1389,6 @@ export function useLaneGestures(options: LaneGestureOptions) {
     drag.current = null;
     kept.current = null;
     pointClick.current = null;
-    lanes.current?.removeAttribute("data-cursor");
     latest.current.onGesture(false);
     latest.current.onTrackDrag(false);
 
@@ -1480,7 +1485,7 @@ export function useLaneGestures(options: LaneGestureOptions) {
         lanes.current,
         offsets,
         (slides, at) => bodies.current?.slide(slides, at),
-        () => rehover(true),
+        () => rehover(),
       );
   }
 
@@ -1643,7 +1648,7 @@ export function useLaneGestures(options: LaneGestureOptions) {
     applyHover(hitAt(event), pos, event.target);
   }
 
-  function rehover(allowDom = false) {
+  function rehover() {
     if (gesture.current.phase !== "idle") return;
     const root = latest.current.lanes.current;
     if (!root?.isConnected) return;
@@ -1663,16 +1668,7 @@ export function useLaneGestures(options: LaneGestureOptions) {
       clearHover();
       return;
     }
-    let hit: (Hit & { canvasBox?: CanvasClipBox }) | null = null;
-    let target: Element | null = null;
-    if (allowDom) {
-      target = document.elementFromPoint(pos.clientX, pos.clientY);
-      if (target && root.contains(target))
-        hit = hitAt({ target, clientX: pos.clientX, clientY: pos.clientY });
-    } else {
-      hit = hitAtPoint(pos.clientX, pos.clientY);
-    }
-    applyHover(hit, pos, target);
+    applyHover(hitAtPoint(pos.clientX, pos.clientY), pos);
   }
 
   function onPointerDown(event: PointerEvent<HTMLDivElement>) {
@@ -1779,7 +1775,11 @@ export function useLaneGestures(options: LaneGestureOptions) {
     }
     kept.current = keep && hit && selection.ids.size > 1 ? hit.clip.id : null;
     const cursor = cursorForIntent(intent);
-    if (cursor && cursor !== "move")
+    if (
+      cursor &&
+      cursor !== "move" &&
+      event.currentTarget.dataset.cursor !== cursor
+    )
       event.currentTarget.dataset.cursor = cursor;
     drag.current = beginDrag(
       timeline,
@@ -1987,7 +1987,7 @@ export function useLaneGestures(options: LaneGestureOptions) {
     gesture.current = next.gesture;
     if (next.outcome) {
       finish(next.outcome);
-      rehover(true);
+      rehover();
     }
   }
 
@@ -2007,7 +2007,7 @@ export function useLaneGestures(options: LaneGestureOptions) {
         };
       }
       if (gesture.current.phase === "idle") {
-        if (lastPointer.current && modifier) rehover(true);
+        if (lastPointer.current && modifier) rehover();
         return;
       }
       if (event.key === "Escape" && event.type === "keydown") {
@@ -2062,7 +2062,7 @@ export function useLaneGestures(options: LaneGestureOptions) {
   }, [options.timeline, options.snapping, options.rows]);
   // Tool switches, timeline edits, or row changes update the resting cursor without waiting for a move.
   useLayoutEffect(() => {
-    rehover(true);
+    if (lastPointer.current) rehover();
   }, [options.tool, options.timeline, options.rows]);
 
   /** Media over the lanes, as `dropPreview` reads it; null when the drag is not project media. */
@@ -2268,7 +2268,7 @@ export function useLaneGestures(options: LaneGestureOptions) {
     /** The view scrolled or zoomed: a drag or resting hover is updated from where the pointer is. */
     refresh() {
       if (gesture.current.phase === "idle") {
-        rehover(false);
+        rehover();
         return;
       }
       if (hovered.current)

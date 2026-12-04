@@ -1383,9 +1383,7 @@ input.tl-track-gain {
     calc(100% - var(--handle-width) - var(--handle-inset))
   );
 }
-.tl-lanes[data-cursor="fade"],
-.tl-lanes[data-cursor="fade"]
-  :is(.tl-clip, .tl-gain, .tl-fade-handle, .tl-volume-point) {
+.tl-lanes[data-cursor="fade"] {
   cursor: ew-resize;
 }
 
@@ -1692,9 +1690,7 @@ input.tl-track-gain {
 .tl-mix:not(.locked).selected .tl-volume-point {
   pointer-events: auto;
 }
-.tl-lanes[data-cursor="point"],
-.tl-lanes[data-cursor="point"]
-  :is(.tl-clip, .tl-gain, .tl-fade-handle, .tl-volume-point) {
+.tl-lanes[data-cursor="point"] {
   cursor: move;
 }
 /* A track with effects says so in its header; a click opens them. */
@@ -1748,9 +1744,7 @@ input.tl-track-gain {
 .tl-speed.locked .tl-gain {
   pointer-events: none;
 }
-.tl-lanes[data-cursor="speed"],
-.tl-lanes[data-cursor="speed"]
-  :is(.tl-clip, .tl-gain, .tl-fade-handle, .tl-volume-point) {
+.tl-lanes[data-cursor="speed"] {
   cursor: move;
 }
 .tl-lanes[data-tool]:not([data-tool="pointer"])
