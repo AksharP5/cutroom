@@ -126,7 +126,7 @@ kbd {
   .note-seek,
   .note-thumb,
   .chat-tool summary,
-  .chat-steps,
+  button.chat-steps,
   .project-row,
   .file-row,
   .skill-picker button,
@@ -1343,27 +1343,81 @@ option {
   line-height: var(--leading-body);
   overflow-wrap: anywhere;
 }
-/* Your words carry your rule and nothing else: no box. */
+/* Who spoke reads from side and surface: your words sit on a well at the right, the agent's lie flat on the panel. */
 .message-user {
-  padding: 1px 0 1px 12px;
-  box-shadow: inset var(--stroke-rail) 0 0 var(--human);
+  align-self: flex-end;
+  max-width: 92%;
+  padding: 7px 11px;
+  border-radius: var(--radius-float);
+  background: var(--surface-raised);
+  box-shadow: inset 0 0 0 var(--stroke-hair) var(--line-field);
+  color: var(--text-primary);
 }
-/* What the latest reply left for you: a quiet step to Review, never the agent's blue. */
+/* Inline code would vanish into the well it shares a colour with. */
+.message-user .markdown :not(pre) > code {
+  background: var(--surface-active);
+}
+/* What the latest reply left for you: a tactile secondary button to Review. */
 .chat-to-review {
-  align-self: flex-start;
-  margin-top: calc(-1 * var(--space-2));
-  padding: 0;
-  color: var(--text-tertiary);
-  font-size: var(--type-xs);
+  position: relative;
+  flex: none;
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: var(--space-8);
+  margin-inline: -6px;
+  padding: 0 10px 0 var(--space-3);
+  border-radius: var(--radius-control);
+  background: var(--surface-raised);
+  box-shadow: inset 0 0 0 var(--stroke-hair) var(--line-field);
+  color: var(--text-primary);
+  font-size: var(--type-sm);
+  font-weight: var(--weight-medium);
   line-height: var(--leading-tight);
+  text-align: left;
 }
-.chat-to-review:hover {
+.chat-to-review::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--overlay-hover);
+  opacity: 0;
+  transition: opacity var(--duration-hover) var(--ease-fade);
+  pointer-events: none;
+}
+.chat-to-review:hover::before {
+  opacity: 1;
+}
+.chat-to-review-mark {
+  flex: none;
+  width: var(--size-chat-mark);
+  height: var(--size-chat-mark);
+  border-radius: 1px;
+  background: var(--agent);
+}
+.chat-to-review-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-to-review-arrow {
+  flex: none;
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+  color: var(--text-tertiary);
+}
+.chat-to-review:hover .chat-to-review-arrow {
   color: var(--text-secondary);
 }
 .chat-worked {
   margin-top: calc(-1 * var(--space-2));
   color: var(--text-tertiary);
-  font-size: var(--type-2xs);
+  font-size: var(--type-xs);
+  font-variant-numeric: tabular-nums;
   line-height: var(--leading-tight);
 }
 .message-system {
@@ -1526,12 +1580,27 @@ option {
   color: inherit;
   white-space: nowrap;
   list-style: none;
+}
+button.chat-steps,
+.chat-tool summary {
   cursor: pointer;
 }
 .chat-steps {
   grid-template-columns: var(--icon-xs) minmax(0, 1fr);
   width: calc(100% + 8px);
   text-align: left;
+}
+.chat-steps[data-finished] {
+  display: inline-flex;
+  align-self: flex-start;
+  width: auto;
+  max-width: calc(100% + 8px);
+  gap: 6px;
+  color: var(--text-tertiary);
+  font-size: var(--type-xs);
+}
+button.chat-steps[data-finished]:hover {
+  color: var(--text-secondary);
 }
 .chat-steps-summary {
   overflow: hidden;
@@ -1848,15 +1917,16 @@ option {
   anchor-name: --chat-composer;
   flex: none;
   position: relative;
-  padding: 0 10px 10px;
+  padding: 0 var(--space-2) var(--space-2);
 }
+/* A well with no edge. Typing in it draws the paper ring; high contrast restores its hairline. */
 .composer {
-  border: var(--stroke-hair) solid var(--line);
   border-radius: var(--radius-float);
   background: var(--surface-raised);
+  box-shadow: inset 0 0 0 var(--stroke-hair) var(--line-field);
 }
-.composer:focus-within {
-  border-color: var(--line-strong);
+.composer:has(textarea:focus) {
+  box-shadow: 0 0 0 var(--focus-ring-width) var(--focus-ring-color);
 }
 .chat-review-notes {
   display: flex;
@@ -1915,19 +1985,19 @@ option {
   field-sizing: content;
   min-height: calc(var(--leading-chat) + var(--space-3));
   max-height: calc(var(--leading-chat) * 8 + var(--space-3));
-  padding: 9px 11px 3px;
+  padding: 10px 12px 3px;
   border: 0;
   background: none;
   font-size: var(--type-md);
   line-height: var(--leading-chat);
   resize: none;
 }
+/* The send button sits 10px from the well's right edge and the row 8px from its foot; the attach glyph lines up with the text above. */
 .composer-footer {
   display: flex;
   align-items: center;
   gap: 2px;
-  height: var(--size-panel-head);
-  padding: 0 var(--space-1);
+  padding: 1px 10px var(--space-2) 6px;
 }
 .composer-footer > div {
   flex: 1;

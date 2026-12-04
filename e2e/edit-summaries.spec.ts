@@ -60,6 +60,10 @@ test("Review and chat keep factual outcomes beside literal agent labels, one row
     await playSession(page, [turn.session([turn.ask, ...messages], "idle")]);
     await page.goto(`/#project/${project.id}`);
     await page.getByRole("button", { name: "Agent", exact: true }).click();
+    await page
+      .getByRole("group", { name: "Agent steps" })
+      .getByRole("button")
+      .click();
     await expect(page.locator(".chat-tool summary")).toHaveText([
       factual,
       factual,

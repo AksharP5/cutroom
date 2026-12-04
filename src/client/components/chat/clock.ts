@@ -2,6 +2,14 @@ export function chatClock(seconds: number) {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
+/** Elapsed turn duration for a finished summary ("41s", "1m 12s", "2m"). */
+export function chatDuration(seconds: number) {
+  const minutes = Math.floor(seconds / 60);
+  const rest = seconds % 60;
+  if (!minutes) return `${rest}s`;
+  return rest ? `${minutes}m ${rest}s` : `${minutes}m`;
+}
+
 const shortDate = new Intl.DateTimeFormat(undefined, {
   month: "short",
   day: "numeric",

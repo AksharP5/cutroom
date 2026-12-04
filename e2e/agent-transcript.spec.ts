@@ -125,9 +125,9 @@ test("a finished reply shows the turn time and its code can be copied with the k
   const chat = page.getByRole("complementary", { name: "Agent chat" });
   const copy = chat.getByRole("button", { name: "Copy code" });
   await expect(copy).toBeAttached();
-  await expect(chat.getByText("Worked 1:12")).toHaveCount(0);
+  await expect(chat.getByText("Worked for 1m 12s")).toHaveCount(0);
   await stream.advance();
-  await expect(chat.getByText("Worked 1:12")).toBeVisible();
+  await expect(chat.getByText("Worked for 1m 12s")).toBeVisible();
   await chat.getByRole("button", { name: "New chat" }).press("Tab");
   await expect(copy).toBeFocused();
   await copy.press("Enter");
@@ -151,7 +151,7 @@ const place = (page: Page) =>
     };
   });
 
-test("a formed group keeps its focused disclosure when running calls fail", async ({
+test("a formed group keeps its focused disclosure while running and moves focus to the first failed row if every call finishes failed", async ({
   page,
   request,
 }) => {
@@ -178,9 +178,8 @@ test("a formed group keeps its focused disclosure when running calls fail", asyn
     ),
   ]);
   await page.goto(`/#project/${project.id}`);
-  const summary = page
-    .getByRole("group", { name: "Agent steps" })
-    .getByRole("button");
+  const group = page.getByRole("group", { name: "Agent steps" });
+  const summary = group.getByRole("button");
   await expect(summary).toHaveText("Reading 2 files");
   await summary.evaluate((element) =>
     element.setAttribute("data-probe", "same-disclosure"),
@@ -194,13 +193,57 @@ test("a formed group keeps its focused disclosure when running calls fail", asyn
   await expect(summary).toHaveAttribute("data-probe", "same-disclosure");
   await expect(rows(page)).toHaveCount(2);
   await session.advance();
-  await expect(summary).toHaveText("2 steps");
-  await expect(summary).toBeFocused();
-  await expect(summary).toHaveAttribute("aria-expanded", "true");
-  await expect(summary).toHaveAttribute("data-probe", "same-disclosure");
-  await page.keyboard.press("Enter");
-  await expect(summary).toHaveAttribute("aria-expanded", "false");
+  // Once finished with every step already visible as a failure, the no-op button becomes plain text
+  // and focus moves cleanly to the first failed row instead of dropping to body.
+  await expect(summary).toHaveCount(0);
+  await expect(group.locator(".chat-steps")).toHaveText("2 steps");
   await expect(rows(page)).toHaveCount(2);
+  await expect(rows(page).first().locator("summary")).toBeFocused();
+});
+
+test("a live all-failed group finishing does not steal focus from the composer", async ({
+  page,
+  request,
+}) => {
+  const project = await createProject(request, "Group failure composer focus");
+  const turn = agentTurn(project.id);
+  const first = { ...turn.steps[3]!, status: "streaming" as const };
+  const second = { ...turn.steps[4]!, status: "streaming" as const };
+  const failed = {
+    ...second,
+    status: "failed" as const,
+    text: "Could not read the file",
+  };
+  const session = await playSession(page, [
+    turn.session([turn.ask, turn.plan, first, second], "running"),
+    turn.session([turn.ask, turn.plan, first, failed], "running"),
+    turn.session(
+      [
+        turn.ask,
+        turn.plan,
+        { ...first, status: "failed", text: "File missing" },
+        failed,
+      ],
+      "idle",
+    ),
+  ]);
+  await page.goto(`/#project/${project.id}`);
+  const group = page.getByRole("group", { name: "Agent steps" });
+  const summary = group.getByRole("button");
+  await expect(summary).toHaveText("Reading 2 files");
+  await summary.focus();
+  await page.keyboard.press("Enter");
+  await session.advance();
+  await expect(summary).toHaveText("Reading 1 file");
+  const composer = page.getByPlaceholder(
+    "Ask for an edit, or draw on the picture",
+  );
+  await composer.focus();
+  await page.keyboard.type("keep typing");
+  await session.advance();
+  await expect(summary).toHaveCount(0);
+  await expect(composer).toBeFocused();
+  await expect(composer).toHaveValue("keep typing");
 });
 
 test("a turn's tool calls fold into one step group that counts in place, with failures and edits kept in view", async ({
@@ -259,9 +302,13 @@ test("a turn's tool calls fold into one step group that counts in place, with fa
   await expect(line(page, 1)).toHaveText("Editing Lower third");
 
   await session.advance();
-  await expect(summary).toHaveText("Read 6 files, ran 2 commands, 7 more");
+  await expect(summary).toHaveText(`${turn.steps.length} steps`);
   expect(await place(page)).toEqual(before);
-  await expect(line(page, 1)).toHaveText("Edited Lower third");
+  // Once finished, edits fold into the quiet line while failures stay in view.
+  await expect(rows(page)).toHaveCount(1);
+  await expect(line(page, 0)).toHaveText(
+    "Ran npx --no-install hyperframes validate Failed",
+  );
   await expect(
     page.getByText("Applied the note. The lower third slides in twice as fast"),
   ).toBeVisible();
@@ -277,6 +324,7 @@ test("a turn's tool calls fold into one step group that counts in place, with fa
     "Started “Speed up the lower third's slide-in and hold it…”",
   );
   await expect(line(page, 3)).toHaveText("Read index.html");
+  await expect(line(page, 12)).toHaveText("Edited Lower third");
   // A row still opens to its full output.
   await line(page, 10).click();
   await expect(rows(page).nth(10).locator("pre")).toContainText(
@@ -285,7 +333,223 @@ test("a turn's tool calls fold into one step group that counts in place, with fa
   await summary.focus();
   await page.keyboard.press("Enter");
   await expect(summary).toHaveAttribute("aria-expanded", "false");
+  await expect(rows(page)).toHaveCount(1);
+});
+
+test("a finished turn folds its steps into one quiet worked line that expands on click", async ({
+  page,
+  request,
+}) => {
+  const project = await createProject(request, "Folded worked line");
+  const turn = agentTurn(project.id);
+  const doneAt = new Date(
+    Date.parse(turn.ask.createdAt) + 41_000,
+  ).toISOString();
+  const fiveSteps = [
+    turn.steps[2]!,
+    turn.steps[3]!,
+    turn.steps[4]!,
+    turn.steps[5]!,
+    turn.edit,
+  ];
+  const reply = { ...turn.reply, createdAt: doneAt };
+  await playSession(page, [
+    turn.session([turn.ask, ...fiveSteps, reply], "idle"),
+  ]);
+  await page.goto(`/#project/${project.id}`);
+
+  const summary = page
+    .getByRole("group", { name: "Agent steps" })
+    .getByRole("button");
+  await expect(summary).toHaveText("Worked for 41s · 5 steps");
+  await expect(summary).toHaveAttribute("aria-expanded", "false");
+  await expect(rows(page)).toHaveCount(0);
+  await summary.click();
+  await expect(summary).toHaveAttribute("aria-expanded", "true");
+  await expect(rows(page)).toHaveCount(5);
+  await expect(line(page, 4)).toHaveText("Edited Lower third");
+  await summary.click();
+  await expect(summary).toHaveAttribute("aria-expanded", "false");
+  await expect(rows(page)).toHaveCount(0);
+});
+
+test("finishing a turn keeps keyboard focus on a focused live edit row", async ({
+  page,
+  request,
+}) => {
+  const project = await createProject(request, "Edit row focus");
+  const turn = agentTurn(project.id);
+  const session = await playSession(page, [
+    turn.session(
+      [
+        turn.ask,
+        turn.plan,
+        ...turn.steps.slice(0, 12),
+        { ...turn.edit, status: "streaming" as const },
+      ],
+      "running",
+    ),
+    turn.session([turn.ask, turn.plan, ...turn.steps, turn.reply], "idle"),
+  ]);
+  await page.goto(`/#project/${project.id}`);
+
+  const editSummary = page.locator(
+    `.chat-step[data-step-id="${turn.edit.id}"] summary`,
+  );
+  await expect(editSummary).toHaveText("Editing Lower third");
+  await editSummary.focus();
+  await expect(editSummary).toBeFocused();
+
+  await session.advance();
+  await expect(editSummary).toHaveText("Edited Lower third");
+  await expect(editSummary).toBeFocused();
+  await expect(
+    page.getByRole("group", { name: "Agent steps" }).getByRole("button"),
+  ).toHaveAttribute("aria-expanded", "true");
+});
+
+test("a split turn labels each step group with its own count and shows the total duration once", async ({
+  page,
+  request,
+}) => {
+  const project = await createProject(request, "Split turn duration");
+  const turn = agentTurn(project.id);
+  const doneAt = new Date(
+    Date.parse(turn.ask.createdAt) + 41_000,
+  ).toISOString();
+  const reply = { ...turn.reply, createdAt: doneAt };
+  await playSession(page, [
+    turn.session(
+      [
+        turn.ask,
+        turn.steps[2]!,
+        turn.steps[3]!,
+        turn.plan,
+        turn.steps[4]!,
+        turn.steps[5]!,
+        turn.edit,
+        reply,
+      ],
+      "idle",
+    ),
+  ]);
+  await page.goto(`/#project/${project.id}`);
+
+  const groups = page.getByRole("group", { name: "Agent steps" });
+  await expect(groups).toHaveCount(2);
+  await expect(groups.nth(0).getByRole("button")).toHaveText("2 steps");
+  await expect(groups.nth(1).getByRole("button")).toHaveText("3 steps");
+  const worked = page.locator(".chat-worked");
+  await expect(worked).toHaveText("Worked for 41s");
+
+  const ys = await Promise.all([
+    groups.nth(0).boundingBox(),
+    page.getByText(turn.plan.text).boundingBox(),
+    groups.nth(1).boundingBox(),
+    page.getByText(/Applied the note\./).boundingBox(),
+    worked.boundingBox(),
+  ]);
+  for (let index = 1; index < ys.length; index++) {
+    expect(ys[index]?.y).toBeGreaterThan(ys[index - 1]?.y ?? 0);
+  }
+});
+
+test("a finished all-failed step group renders plain summary text instead of a no-op button", async ({
+  page,
+  request,
+}) => {
+  const project = await createProject(request, "All-failed steps");
+  const turn = agentTurn(project.id);
+  const doneAt = new Date(
+    Date.parse(turn.ask.createdAt) + 15_000,
+  ).toISOString();
+  await playSession(page, [
+    turn.session(
+      [
+        turn.ask,
+        { ...turn.steps[3]!, status: "failed", text: "Missing file A" },
+        { ...turn.steps[4]!, status: "failed", text: "Missing file B" },
+        { ...turn.reply, createdAt: doneAt },
+      ],
+      "idle",
+    ),
+  ]);
+  await page.goto(`/#project/${project.id}`);
+
+  const group = page.getByRole("group", { name: "Agent steps" });
+  await expect(group.getByRole("button")).toHaveCount(0);
+  await expect(group.locator("[aria-expanded]")).toHaveCount(0);
+  await expect(group.locator(".chat-steps")).toHaveText(
+    "Worked for 15s · 2 steps",
+  );
   await expect(rows(page)).toHaveCount(2);
+});
+
+test("a late review count scrolls the review button into view and pressing Enter moves focus to Review", async ({
+  page,
+  request,
+}) => {
+  await page.setViewportSize({ width: 1024, height: 640 });
+  const project = await createProject(request, "Late review button");
+  const turn = agentTurn(project.id);
+  const longReply = {
+    ...turn.reply,
+    text: Array.from(
+      { length: 18 },
+      (_, index) => `Updated clip ${index + 1} timing and curve.`,
+    ).join("\n\n"),
+  };
+  await playSession(page, [turn.session([turn.ask, longReply], "idle")]);
+  const releaseReview = Promise.withResolvers<void>();
+  await page.route(
+    `**/api/cutroom/projects/${project.id}/timeline/changes*`,
+    async (route) => {
+      const body = route.request().postDataJSON() as { view?: string } | null;
+      if (body?.view !== "review") {
+        await route.continue();
+        return;
+      }
+      await releaseReview.promise;
+      await route.fulfill({
+        json: { hasChanges: true, pending: 2, changes: [] },
+      });
+    },
+  );
+  await page.goto(`/#project/${project.id}`);
+
+  const chat = page.getByRole("complementary", { name: "Agent chat" });
+  const transcript = chat.locator(".chat-messages");
+  await expect(
+    chat.getByText("Updated clip 18 timing and curve."),
+  ).toBeVisible();
+  expect(
+    await transcript.evaluate((el) => el.scrollHeight > el.clientHeight),
+  ).toBe(true);
+  const toReview = chat.locator(".chat-to-review");
+  await expect(toReview).toHaveCount(0);
+
+  releaseReview.resolve();
+  await expect(toReview).toBeVisible();
+  await expect(toReview).toContainText("2 changes to review");
+  await expect
+    .poll(async () => {
+      const [listBox, buttonBox] = await Promise.all([
+        transcript.boundingBox(),
+        toReview.boundingBox(),
+      ]);
+      if (!listBox || !buttonBox) return false;
+      return (
+        buttonBox.y >= listBox.y - 1 &&
+        buttonBox.y + buttonBox.height <= listBox.y + listBox.height + 1
+      );
+    })
+    .toBe(true);
+
+  await toReview.focus();
+  await page.keyboard.press("Enter");
+  const reviewTab = page.getByRole("button", { name: "Review", exact: true });
+  await expect(reviewTab).toHaveAttribute("aria-pressed", "true");
+  await expect(reviewTab).toBeFocused();
 });
 
 test("a staged approval lists each command, keeps raw input collapsed, and answers from the keyboard", async ({
