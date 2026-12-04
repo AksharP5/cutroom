@@ -203,6 +203,7 @@ test("author undo and redo preserve migrated review marks, acceptance, and unrel
     expect((await read(true)).clipEdits).toContainEqual(edit);
 
     await page.getByRole("button", { name: "Review", exact: true }).click();
+    await page.locator('[data-clip="headline"]').click();
     const change = page
       .getByRole("complementary", { name: "Inspector" })
       .getByRole("button", { name: /^Set text to .*Codex opening/ });

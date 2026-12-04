@@ -79,7 +79,7 @@ test("footage being prepared shows how far on its file's row, and its clip, and 
   await expect(clip).not.toHaveClass(/\bpreparing\b/);
   await expect(page.locator(".tl-preparing")).toHaveCount(0);
   await expect(line).toHaveCount(0);
-  await expect(length).toHaveText("00:00:04:00");
+  await expect(length).toHaveText("0:04");
 });
 
 test("opening a timeline prepares only its own footage, not another timeline's", async ({
