@@ -6,7 +6,6 @@ import {
   useRef,
   useState,
 } from "react";
-import { FolderOpen, Plus } from "@phosphor-icons/react";
 import { z } from "zod";
 import { DuplicateJobSchema, ProjectSummarySchema } from "../../shared/project";
 import type {
@@ -135,11 +134,12 @@ function DuplicateTile({
   );
 }
 
-/** One project's row: its poster frame, name and folder, length, clips, and when it was last edited. */
+/** One project's row: its poster frame, name and length, waiting review count, and last edit. */
 function ProjectTile({
   project,
   now,
   tabbable,
+  showPath,
   onFocus,
   onOpen,
   onRename,
@@ -149,6 +149,8 @@ function ProjectTile({
   project: Project;
   now: number;
   tabbable: boolean;
+  /** Shown only when another project in the list shares the exact same name. */
+  showPath: boolean;
   onFocus: () => void;
   onOpen: () => void;
   onRename: (name: string) => Promise<void>;
@@ -240,45 +242,43 @@ function ProjectTile({
         </span>
       </span>
       <span className="home-title">
-        <span className="home-name-line">
-          {renaming ? (
-            <RenameField
-              project={project}
-              onRename={onRename}
-              onDone={() => {
-                refocus.current = true;
-                setRenaming(false);
-              }}
-            />
-          ) : (
-            <span className="home-name" id={name}>
-              {project.name}
-            </span>
-          )}
-          {!!summary?.toReview && (
-            <span className="home-review">{summary.toReview} to review</span>
-          )}
-        </span>
+        {renaming ? (
+          <RenameField
+            project={project}
+            onRename={onRename}
+            onDone={() => {
+              refocus.current = true;
+              setRenaming(false);
+            }}
+          />
+        ) : (
+          <span className="home-name" id={name}>
+            {project.name}
+          </span>
+        )}
         {unreadable ? (
           <span className="home-unreadable" title={unreadable}>
             {unreadable}
           </span>
         ) : (
-          <span className="home-path">{homePath(project.path)}</span>
+          <>
+            <span className="home-length mono">
+              {!!summary?.duration && durationLabel(summary.duration)}
+            </span>
+            {showPath && (
+              <span className="home-path">{homePath(project.path)}</span>
+            )}
+          </>
         )}
       </span>
-      <span className="home-meta" id={meta}>
-        <span className="home-length mono">
-          {!!summary?.duration && durationLabel(summary.duration)}
-        </span>
-        <span className="home-clips mono">
-          {!!summary?.duration && summary.clips.toLocaleString()}
-        </span>
-        <time dateTime={project.updatedAt}>
-          {editedLabel(project.updatedAt, now)}
-        </time>
-      </span>
-      <span className="home-selection" />
+      {summary?.toReview ? (
+        <span className="home-review">{summary.toReview} to review</span>
+      ) : (
+        <span className="home-review-empty" aria-hidden="true" />
+      )}
+      <time className="home-edited" id={meta} dateTime={project.updatedAt}>
+        {editedLabel(project.updatedAt, now)}
+      </time>
     </>
   );
   // A field cannot sit inside a button, so the tile stops being one while its name is typed.
@@ -438,27 +438,23 @@ export function ProjectsHome({
       )
       .catch(failed);
 
+  const nameCounts = new Map<string, number>();
+  for (const project of projects)
+    nameCounts.set(project.name, (nameCounts.get(project.name) ?? 0) + 1);
+
   return (
     <main className="home">
       <header className="home-head">
         <h1>Projects</h1>
         <div className="home-actions">
           <button className="secondary-button" onClick={onImport}>
-            <FolderOpen />
             Open folder
           </button>
           <button className="primary-button" onClick={onCreate}>
-            <Plus />
             New project
           </button>
         </div>
       </header>
-      <div className="home-columns" aria-hidden="true">
-        <span>Name</span>
-        <span>Length</span>
-        <span>Clips</span>
-        <span>Edited</span>
-      </div>
       <ul
         ref={grid}
         className="home-list"
@@ -489,6 +485,7 @@ export function ProjectsHome({
               project={project}
               now={now}
               tabbable={project.id === tabbable}
+              showPath={(nameCounts.get(project.name) ?? 0) > 1}
               onFocus={() => setActive(project.id)}
               onOpen={() => onOpen(project)}
               onRename={(name) => onRename(project, name)}

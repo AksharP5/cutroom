@@ -6,6 +6,12 @@
   min-width: 0;
   border-radius: var(--radius-control);
 }
+.select-trigger:not(.select-label) {
+  box-shadow: inset 0 0 0 var(--stroke-hair) var(--line-field);
+}
+.select-trigger:not(.select-label):hover:not(:disabled) {
+  box-shadow: inset 0 0 0 var(--stroke-hair) var(--line-strong);
+}
 .select-trigger > span {
   overflow: hidden;
   text-overflow: ellipsis;

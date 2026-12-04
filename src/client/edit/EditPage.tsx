@@ -78,7 +78,7 @@ import { createJog, jogKeyOf } from "./jog";
 import { showHudAction } from "./hud";
 import { CodePanel } from "./code/CodePanel";
 import { codeCanLeave, openFile, useCode } from "./code/code";
-import { TransportBar } from "./TransportBar";
+import { FullscreenControls, TransportBar } from "./TransportBar";
 import { transport, useTransport } from "./transport";
 import { startScrubAudio } from "../scrubAudio/engine";
 import type { SaveNote } from "./NoteLayer";
@@ -334,9 +334,9 @@ export function EditPage({
     const change = () => {
       const on = document.fullscreenElement === viewer.current;
       setFullscreen(on);
-      // Leaving takes the viewer's bar away; focus that was in it, or lost, goes to the button.
+      // Leaving takes the fullscreen controls away; focus that was in them, or lost, goes to the button.
       const focus = document.activeElement;
-      const bar = viewer.current?.querySelector(":scope > .shell-bar");
+      const bar = viewer.current?.querySelector(":scope > .fs-controls");
       if (!on && (focus === document.body || bar?.contains(focus)))
         fullscreenButton.current?.focus({ preventScroll: true });
     };
@@ -819,14 +819,25 @@ export function EditPage({
             change={previewChange}
             zoom={zoom}
             mode={mode}
+            fullscreen={fullscreen}
             notes={notes}
             onOpenNote={onOpenNote}
             onSaveNote={onSaveNote}
+            onToggleFullscreen={toggleFullscreen}
           />
         )}
-        <SourceViewer projectId={projectId} />
-        {/* Fullscreen shows only the viewer, so the bar goes with it. */}
-        {fullscreen && bar}
+        <SourceViewer
+          projectId={projectId}
+          onToggleFullscreen={toggleFullscreen}
+        />
+        {fullscreen && (
+          <FullscreenControls
+            player={player}
+            viewerRef={viewer}
+            sourceShown={sourceShown}
+            onExitFullscreen={toggleFullscreen}
+          />
+        )}
       </section>
       <Inspector projectId={projectId} projectName={projectName} />
       <Divider

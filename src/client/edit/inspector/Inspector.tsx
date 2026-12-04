@@ -13,7 +13,6 @@ import {
   CaretRight,
   SidebarSimple,
   Warning,
-  X,
 } from "@phosphor-icons/react";
 import { MAX_AUDIO_GAIN } from "@hyperframes/core/audio-gain";
 import { clearAudioAutomation, clipFades } from "../../../shared/timeline/mix";
@@ -1123,12 +1122,6 @@ export function Inspector({
     >
       <header>
         <strong>Inspector</strong>
-        <button
-          aria-label="Close inspector"
-          onClick={() => useWorkspace.setState({ inspector: false })}
-        >
-          <X size={14} />
-        </button>
       </header>
       {content}
     </aside>

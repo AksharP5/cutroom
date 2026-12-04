@@ -67,12 +67,14 @@ export const ViewerHud = memo(function ViewerHud({
 
 function hudContent(reading: HudReading) {
   switch (reading.kind) {
-    case "volume":
+    case "volume": {
+      const level = reading.muted ? 0 : Math.round(reading.volume * 100);
       return {
-        icon: reading.muted ? "muted" : "speaker",
-        text: reading.muted ? "0" : "100",
+        icon: level === 0 ? "muted" : "speaker",
+        text: String(level),
         symbol: "%",
       };
+    }
     case "shuttle":
     case "hold":
       return {

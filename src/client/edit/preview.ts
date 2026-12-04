@@ -658,6 +658,9 @@ export function connectPreview(
       muted = value;
       send("mute", { muted: muted || silenced });
     },
+    setVolume: (value) => {
+      send("volume", { volume: value });
+    },
   };
   const position = (draft: PositionDraft) => {
     send("position", draft);

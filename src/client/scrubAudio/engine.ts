@@ -27,6 +27,8 @@ export type ScrubAudioProbe = {
   context(): AudioContextState | null;
   /** The worklet's own counters, or null before it exists. */
   probe(): Promise<Probe | null>;
+  /** Current monitor gain applied to the scrub audio output, or null before it exists. */
+  gain(): number | null;
   /** When the latest shuttle, drag or step first sounded: page time the block was posted and heard. */
   sounded: { posted: number; heard: number; outputLatency: number } | null;
 };
@@ -51,6 +53,7 @@ export function startScrubAudio() {
   let audio: {
     context: AudioContext;
     node: AudioWorkletNode | null;
+    gain: GainNode | null;
     cache: ReturnType<typeof createChunkCache>;
   } | null = null;
   /** The segments that can sound and what they were built from. */
@@ -78,6 +81,7 @@ export function startScrubAudio() {
             post({ type: "probe" });
           })
         : Promise.resolve(null),
+    gain: () => audio?.gain?.gain.value ?? null,
     sounded: null,
   };
   window.cutroomScrubAudio = hook;
@@ -112,6 +116,11 @@ export function startScrubAudio() {
     );
   }
 
+  function monitorGain() {
+    const { muted, volume } = active().player.use.getState();
+    return muted ? 0 : Math.max(0, Math.min(1, volume));
+  }
+
   function create() {
     const context = new AudioContext({
       sampleRate: SAMPLE_RATE,
@@ -131,7 +140,7 @@ export function startScrubAudio() {
       drop: ({ source, index }) =>
         post({ type: "drop", source: sourceId(source), index }),
     });
-    audio = { context, node: null, cache };
+    audio = { context, node: null, gain: null, cache };
     const created = audio;
     void context.audioWorklet
       .addModule(workletUrl)
@@ -149,8 +158,12 @@ export function startScrubAudio() {
             outputLatency: context.outputLatency ?? 0,
           };
         };
-        node.connect(context.destination);
+        const gain = context.createGain();
+        gain.gain.value = monitorGain();
+        node.connect(gain);
+        gain.connect(context.destination);
         created.node = node;
+        created.gain = gain;
         centre = Number.NaN;
         anchor = null;
         sync();
@@ -256,7 +269,12 @@ export function startScrubAudio() {
 
   function sync() {
     const { player: transport } = active();
-    const { state, frame, fps, muted } = transport.use.getState();
+    const { state, frame, fps, muted, volume } = transport.use.getState();
+    if (audio?.gain) {
+      const targetGain = muted ? 0 : Math.max(0, Math.min(1, volume));
+      if (audio.gain.gain.value !== targetGain)
+        audio.gain.gain.value = targetGain;
+    }
     const scrubbing = useWorkspace.getState().audioScrubbing && !muted;
     const samplesPerFrame = (SAMPLE_RATE * fps.den) / fps.num;
     const position = frame * samplesPerFrame;
@@ -365,6 +383,7 @@ export function startScrubAudio() {
       } else if (
         now.state === before.state &&
         now.muted === before.muted &&
+        now.volume === before.volume &&
         now.state.kind !== "shuttle" &&
         now.state.kind !== "scrubbing" &&
         !audio?.node

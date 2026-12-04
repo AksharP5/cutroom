@@ -703,6 +703,23 @@ December 2, 2026, headless Chromium on the GPU at 1720x1050, against main `e8574
 
 The G1 maxima, 60 to 78 ms on both builds, come 20 to 40 frames after the key, when the server's answer lands. G4's input to paint is unchanged within its 8 ms steps (Shift+X 48 ms, Ctrl+Z 32 to 40 ms, zoom key 48 to 56 ms at the median), so the G4 budgets of 32 ms for edits and zoom keys are not met yet. `e2e/ripple-feedback.spec.ts` checks that the clip after the cut is in its final place on the first frame drawn after Delete and after Undo, and the seam's opacity at 0, 120 and 240 ms with and without reduced motion.
 
+## Input to paint at 1,000 clips
+
+`e2e/timeline-performance.spec.ts` presses Shift+X, Ctrl+=, Ctrl+- and starts a trim drag on `timelineWorkload(1000)` at a working zoom, six rounds, and counts the last five. Every input is asserted to take effect on the timeline (click selection before Shift+X, clip removal and undo on Shift+X, visible readout and held clip on trim drag start, and scale change on Ctrl+= and Ctrl+-). Click selection's zero-forced-layout press at 1,000 clips is gated separately in `e2e/timeline-fit.spec.ts`.
+
+For keys, input to paint is the Event Timing duration of the keydown, which Chromium reports in 8 ms steps from 16 ms; a press that reports nothing painted sooner and counts as 16. Because Event Timing does not report `pointermove`, trim drag start sends a single `pointermove` past snap reach, observes the held clip's first changed geometry (`data-held` and `transform`), and reads the following `requestAnimationFrame` callback timestamp as a presentation proxy. Dropped frames are refreshes in the next 600 ms that drew nothing new, against the median frame interval; a stall is two or more missed refreshes in a row. Each budget is on the median of the five presses. The GPU targets are 32 ms for keys and 16 ms for drag start with no dropped frame.
+
+December 4, 2026, headless Chromium at 1720x1050, three interleaved runs per build, one-minute load 2.4 to 4.2 for the keys. The CI column covers runs of this branch on the GitHub software runner (Shift+X measured 80 ms on one run and 112 ms on another), with the range of the five presses in brackets. Trim drag start (`pointermove` to first changed clip geometry, `requestAnimationFrame` presentation proxy) was measured after switching off `pointerdown`:
+
+| Input                 |              GPU, main | GPU, this change |         Software, main |  Software, this change |                                            CI |
+| --------------------- | ---------------------: | ---------------: | ---------------------: | ---------------------: | --------------------------------------------: |
+| Shift+X ripple delete | 32 to 40 ms, 0 dropped | 32 ms, 0 dropped |  56 ms, 0 to 1 dropped |  56 ms, 0 to 1 dropped | 80 to 112 ms (72 to 112), 6 dropped (4 to 10) |
+| Ctrl+= zoom           | 24 to 32 ms, 0 dropped | 24 ms, 0 dropped | 32 to 40 ms, 0 dropped | 32 to 40 ms, 0 dropped |                   48 ms (48 to 56), 0 dropped |
+| Ctrl+- zoom           |       24 ms, 0 dropped | 24 ms, 0 dropped | 32 to 40 ms, 0 dropped | 32 to 40 ms, 0 dropped |                   48 ms (40 to 64), 0 dropped |
+| Trim drag start       |                    n/a | 30 ms, 0 dropped |                    n/a |       31 ms, 0 dropped |                                           n/a |
+
+Because trim previews coalesce `pointermove` into `requestAnimationFrame`, the `requestAnimationFrame` presentation proxy includes up to one frame before the preview draws plus one frame until the next animation-frame callback (~30 ms at 60 Hz even with zero dropped frames), which is why it sits above the plan's 16 ms drag-start target. CI renders in software on a slower machine and its single dropped frames swing between runs of the same code, so the gate sets CI software ceilings on paint and stalls (logging every dropped frame): Shift+X 136 ms and at most 3 stalls (real GPU target remains 32 ms), the zoom keys 64 ms and 0 stalls, and trim drag start 48 ms and 0 stalls. The runner, not this change, sets Shift+X's number: the 400 and 500 clip ripple gates above measured the first frame after a ripple at 61 to 96 ms on main's CI run and 55 to 105 ms on this change's.
+
 ## Edit bursts at 1,000 clips
 
 The scale workflow schedules ten Shift+Right then W pairs, ten Undo presses, and ten Redo presses. The test runner schedules each burst at 120 ms intervals. Chromium receives real keyboard events while earlier edits are still processing. The test rejects a run if the runner misses a whole input interval. Each burst must record ten keydowns and ten successful write responses. It checks the saved history, clip durations, playhead and exact numbered frame in the viewer. Undo and Redo must restore the composition byte for byte.
@@ -763,6 +780,16 @@ Time from the key to the first changed pixels of the title's corner, read from s
 A title that needs a new track still reloads, because the track's stylesheet changes, and so does the first title in a document with none, because the title stylesheet arrives with it. One of the five 100-clip titles did (1.57 s) and is left out above. At 1,000 clips the compiler's timing snapshot can dominate the wait. Both paused viewers now give the timing update five seconds before falling back to a fresh document. The pipeline previously abandoned the update after two seconds, even when it could finish sooner than a reload. `e2e/scale-performance.spec.ts` requires all three titles at 1,000 clips to draw in the open document within 6 s apiece. `e2e/add-title.spec.ts` checks that a title added in place has the same opacity as a fresh load at eight frames through its fade.
 
 ## Trim preview
+
+A trim drag reads no layout after its press and draws once per animation frame. On December 4, 2026, a trace of 60 pointer moves trimming a clip at 1,000 clips, headless Chromium on the GPU, counted layout-reading calls (`getBoundingClientRect`, `offsetWidth` and the like) made while a pointermove was dispatched, and style or layout work inside that dispatch:
+
+|                                           |                  Main |      This change |
+| ----------------------------------------- | --------------------: | ---------------: |
+| Layout reads during pointermove           |                   420 |                0 |
+| Forced style or layout inside pointermove | 2 (one 6.4 ms layout) |                0 |
+| Pointermove dispatch, median and longest  |       5.0 ms, 10.9 ms | 0.16 ms, 0.38 ms |
+
+The work a move asks for now runs in the next animation frame, once per frame. G3's trim count of editor layouts fell from 42 to 44 to 9.
 
 The 400-clip roll check sends 540 pointer updates over 180 displayed frames per run, with all clips mounted at Fit. Each run must send more than ten seeks, send no more seeks than displayed frames, and keep at most one seek in flight. These assertions gate seek coalescing independently of runner speed.
 

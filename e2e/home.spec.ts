@@ -136,9 +136,21 @@ test("a poster is a placeholder until its frame has rendered", async ({
   });
   await page.goto("/");
   const portrait = tile(page, project.name);
-  // Length and clips do not wait for the picture.
+  // Length does not wait for the picture; clip counts and column heads stay off Home.
   await expect(portrait.locator(".home-length")).toHaveText("1:34");
-  await expect(portrait.locator(".home-clips")).toHaveText("3");
+  await expect(page.locator(".home-columns")).toHaveCount(0);
+  await expect(portrait.locator(".home-clips")).toHaveCount(0);
+  await expect(portrait.locator(".home-selection")).toHaveCount(0);
+  await expect(
+    page
+      .getByRole("button", { name: "Open folder", exact: true })
+      .locator("svg"),
+  ).toHaveCount(0);
+  await expect(
+    page
+      .getByRole("button", { name: "New project", exact: true })
+      .locator("svg"),
+  ).toHaveCount(0);
   await expect(portrait).toHaveAttribute("data-poster", "pending");
   await expect(portrait.locator("img")).toHaveCSS("opacity", "0");
   release();
@@ -203,9 +215,8 @@ test("an empty project has a black poster", async ({ page, request }) => {
   await page.goto("/");
   const poster = tile(page, project.name);
   await expect(poster).toHaveAttribute("data-poster", "empty");
-  // Nothing to count: Length and Clips stay blank rather than reading 0:00 and 0.
+  // Nothing to count: Length stays blank rather than reading 0:00.
   await expect(poster.locator(".home-length")).toHaveText("");
-  await expect(poster.locator(".home-clips")).toHaveText("");
   await expect(poster.locator(".home-frame img")).toHaveCount(0);
   await expect(poster.locator(".home-frame")).toHaveCSS(
     "background-color",
@@ -222,9 +233,23 @@ test("a project with agent work waiting says how many passes, and its folder", a
   await page.goto("/");
   const row = tile(page, project.name);
   await expect(row.locator(".home-review")).toHaveCount(0);
-  await expect(row.locator(".home-path")).toHaveText(
-    project.path.replace(/^\/home\/[^/]+/, "~"),
-  );
+  // Unique project names keep their folder path in the tooltip only.
+  await expect(row.locator(".home-path")).toHaveCount(0);
+  await expect(row).toHaveAttribute("title", project.path);
+  // A second project with the exact same name reveals disambiguating paths on both rows.
+  const duplicate = await create(request, { name: project.name });
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  const sameName = page.locator(".home-project").filter({
+    has: page.locator(".home-name").getByText(project.name, { exact: true }),
+  });
+  await expect(sameName).toHaveCount(2);
+  await expect(
+    page.locator(`.home-project[data-project="${project.id}"] .home-path`),
+  ).toHaveText(project.path.replace(/^\/home\/[^/]+/, "~"));
+  await expect(
+    page.locator(`.home-project[data-project="${duplicate.id}"] .home-path`),
+  ).toHaveText(duplicate.path.replace(/^\/home\/[^/]+/, "~"));
+  const targetRow = page.locator(`.home-project[data-project="${project.id}"]`);
   const path = `/api/cutroom/projects/${project.id}`;
   const { revision, timeline } = TimelineViewSchema.parse(
     await (await request.get(`${path}/timeline`)).json(),
@@ -254,5 +279,40 @@ test("a project with agent work waiting says how many passes, and its folder", a
     await client.close();
   }
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-  await expect(row.locator(".home-review")).toHaveText("1 to review");
+  await expect(targetRow.locator(".home-review")).toHaveText("1 to review");
+
+  // Keyboard Tab onto the active project row shows the shared 2px paper focus-visible ring.
+  await page.getByRole("button", { name: "New project", exact: true }).focus();
+  await page.keyboard.press("Tab");
+  const activeRow = page.locator(".home-project[data-selected]");
+  await expect(activeRow).toBeFocused();
+  await expect(activeRow).toHaveCSS("outline-width", "2px");
+  await expect(activeRow).toHaveCSS("outline-color", "rgb(237, 237, 237)");
+
+  // The poster ring is drawn inside the clipped frame bounds so 16:9 posters never clip it.
+  const ringShadow = await targetRow
+    .locator(".home-frame")
+    .evaluate((el) => getComputedStyle(el, "::after").boxShadow);
+  expect(ringShadow).toContain("inset");
+
+  // At narrow widths (<= 720px), rows with and without pending reviews align posters identically.
+  await page.setViewportSize({ width: 700, height: 900 });
+  const duplicateRow = page.locator(
+    `.home-project[data-project="${duplicate.id}"]`,
+  );
+  await expect(targetRow.locator(".home-review")).toBeHidden();
+  await expect(duplicateRow.locator(".home-review-empty")).toBeHidden();
+  const [withReviewOffset, withoutReviewOffset] = await Promise.all([
+    targetRow.evaluate(
+      (row) =>
+        row.querySelector(".home-well")!.getBoundingClientRect().top -
+        row.getBoundingClientRect().top,
+    ),
+    duplicateRow.evaluate(
+      (row) =>
+        row.querySelector(".home-well")!.getBoundingClientRect().top -
+        row.getBoundingClientRect().top,
+    ),
+  ]);
+  expect(Math.abs(withReviewOffset - withoutReviewOffset)).toBeLessThan(0.5);
 });

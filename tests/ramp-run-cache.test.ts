@@ -480,3 +480,46 @@ test.skipIf(!tools)(
   },
   60_000,
 );
+
+test.skipIf(!tools)(
+  "a covered ramp run stays immediately available while a longer extension for the same key is in flight",
+  async () => {
+    const dir = await mkdtemp(join(tmpdir(), "ramp-run-extend-"));
+    const media = createMediaService();
+    try {
+      await tone(join(dir, "tone.wav"), 20);
+      const { run } = runOf(0);
+      const first = await media.rampRun(
+        project(dir),
+        "tone.wav",
+        run,
+        2 * 48_000,
+      );
+      expect(await first.pending).toBe(true);
+
+      const extending = await media.rampRun(
+        project(dir),
+        "tone.wav",
+        run,
+        12 * 48_000,
+      );
+      expect(extending.available).toBe(false);
+      expect(extending.pending).toBeDefined();
+
+      const covered = await media.rampRun(
+        project(dir),
+        "tone.wav",
+        run,
+        2 * 48_000,
+      );
+      expect(covered.available).toBe(true);
+      expect(covered.pending).toBeUndefined();
+
+      expect(await extending.pending).toBe(true);
+    } finally {
+      await media.dispose();
+      await rm(dir, { recursive: true, force: true });
+    }
+  },
+  30_000,
+);

@@ -72,9 +72,11 @@ export function Viewer({
   change,
   zoom,
   mode,
+  fullscreen,
   notes,
   onOpenNote,
   onSaveNote,
+  onToggleFullscreen,
 }: {
   projectId: string;
   /** The composition to show: the project's root, or a sub-composition opened from it. */
@@ -83,9 +85,11 @@ export function Viewer({
   change: { revision: number; path: string };
   zoom: Zoom;
   mode: EditorMode;
+  fullscreen: boolean;
   notes: readonly ReviewItem[];
   onOpenNote(id: string): void;
   onSaveNote: SaveNote;
+  onToggleFullscreen(): void;
 }) {
   const documentId = useRef(crypto.randomUUID());
   const { revision } = change;
@@ -1214,11 +1218,13 @@ export function Viewer({
   const scale =
     zoom === "actual" && !reserveNote
       ? 1
-      : Math.min(
-          (stageSize.width - (reserveNote ? POPOVER_WIDTH + 48 : 24)) /
-            fit.width,
-          (stageSize.height - 12) / fit.height,
-        );
+      : fullscreen
+        ? Math.min(stageSize.width / fit.width, stageSize.height / fit.height)
+        : Math.min(
+            (stageSize.width - (reserveNote ? POPOVER_WIDTH + 48 : 24)) /
+              fit.width,
+            (stageSize.height - 12) / fit.height,
+          );
   const width = Math.max(0, Math.floor(fit.width * scale));
   const height = Math.max(0, Math.floor(fit.height * scale));
   useLayoutEffect(() => {
@@ -1227,8 +1233,13 @@ export function Viewer({
   const box = {
     width,
     height,
-    left: reserveNote ? 12 : Math.floor((stageSize.width - width) / 2),
-    top: Math.floor((stageSize.height - height + 12) / 2),
+    left:
+      reserveNote && !fullscreen
+        ? 12
+        : Math.floor((stageSize.width - width) / 2),
+    top: fullscreen
+      ? Math.floor((stageSize.height - height) / 2)
+      : Math.floor((stageSize.height - height + 12) / 2),
   };
   const railWidth = Math.min(
     Math.max(0, Math.floor(stageSize.width) - 24),
@@ -1247,19 +1258,49 @@ export function Viewer({
     ...new Set([handoff.confirmed?.gen, handoff.retiring ?? candidate?.gen]),
   ].filter((gen): gen is number => gen != null);
 
+  const handlePictureDoubleClick = (
+    event: React.MouseEvent<HTMLDivElement>,
+  ) => {
+    if (
+      event.button !== 0 ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.altKey ||
+      mode === "draw" ||
+      mode === "comment" ||
+      mode === "region"
+    )
+      return;
+    if (
+      event.target instanceof Element &&
+      event.target.closest(
+        'button, input, textarea, a, [role="slider"], [data-corner], .edit-note-pin, .edit-note-popover, .fs-controls',
+      )
+    )
+      return;
+    onToggleFullscreen();
+  };
+
   return (
     <div
       ref={stage}
-      className="edit-stage edit-stage-with-programme"
+      className={
+        fullscreen ? "edit-stage" : "edit-stage edit-stage-with-programme"
+      }
       data-handoff={handoff.kind}
       // A press on the stage around the picture selects nothing.
       onPointerDown={(event) => {
         if (
           mode === "select" &&
+          !fullscreen &&
           event.button === 0 &&
           event.target === event.currentTarget
         )
           useTimeline.setState({ selection: emptySelection });
+      }}
+      onDoubleClick={(event) => {
+        if (fullscreen && event.target === event.currentTarget)
+          handlePictureDoubleClick(event);
       }}
       data-preview-timing-ready={timingReady === live?.gen || undefined}
       data-pipeline={
@@ -1268,9 +1309,11 @@ export function Viewer({
     >
       <div
         className="edit-picture"
-        data-armed={armed || undefined}
+        data-armed={(armed && !fullscreen) || undefined}
         data-empty={!live || undefined}
+        data-fullscreen={fullscreen || undefined}
         style={box}
+        onDoubleClick={handlePictureDoubleClick}
       >
         <canvas
           ref={pipelineCanvas}
@@ -1337,37 +1380,42 @@ export function Viewer({
         </div>
         <ViewerHud player={transport} />
       </div>
-      <ProgrammeRail
-        top={Math.min(box.top + box.height, stageSize.height)}
-        left={railLeft}
-        width={railWidth}
-        stageWidth={stageSize.width}
-      />
+      {!fullscreen && (
+        <ProgrammeRail
+          top={Math.min(box.top + box.height, stageSize.height)}
+          left={railLeft}
+          width={railWidth}
+          stageWidth={stageSize.width}
+        />
+      )}
       {live && width > 0 && <ViewerGuides box={box} frame={live} />}
-      {live && width > 0 && (
+      {live && width > 0 && !fullscreen && (
         <PictureSelect
           projectId={projectId}
           box={box}
           frame={live}
           scale={{ x: width / live.width, y: height / live.height }}
           active={mode === "select"}
+          onToggleFullscreen={onToggleFullscreen}
         />
       )}
-      {live && width > 0 && mode === "region" && (
+      {live && width > 0 && !fullscreen && mode === "region" && (
         <RegionLayer projectId={projectId} box={box} frame={live} />
       )}
-      <NoteLayer
-        projectId={projectId}
-        stageSize={stageSize}
-        onNeedsRoom={() => {
-          if (draftId) setRoomFor(draftId);
-        }}
-        box={box}
-        mode={mode}
-        notes={notes}
-        onOpenNote={onOpenNote}
-        onSave={onSaveNote}
-      />
+      {!fullscreen && (
+        <NoteLayer
+          projectId={projectId}
+          stageSize={stageSize}
+          onNeedsRoom={() => {
+            if (draftId) setRoomFor(draftId);
+          }}
+          box={box}
+          mode={mode}
+          notes={notes}
+          onOpenNote={onOpenNote}
+          onSave={onSaveNote}
+        />
+      )}
     </div>
   );
 }

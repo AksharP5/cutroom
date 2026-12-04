@@ -70,7 +70,11 @@ export function createViewport(
   /** The offset zooming works from, with its fraction. See `settledScroll`. */
   let exact = 0;
   let headWidth = 0;
+  let headHeight = 0;
   let laneOrigin = 0;
+  let laneTop = 0;
+  let scrollerRight = Infinity;
+  let scrollerBottom = Infinity;
   let width = 0;
   let height = 0;
   let top = 0;
@@ -84,7 +88,13 @@ export function createViewport(
    */
   let owed: number | null = null;
 
-  const lanesLeft = () => scroller.getBoundingClientRect().left + headWidth;
+  const measureOrigin = () => {
+    const box = scroller.getBoundingClientRect();
+    laneOrigin = box.left + headWidth;
+    laneTop = box.top + headHeight;
+    scrollerRight = box.right;
+    scrollerBottom = box.bottom;
+  };
   const write = (next: number) => {
     if (next === fit) fittedScale = next;
     else if (next !== ppf) fittedScale = 0;
@@ -261,7 +271,7 @@ export function createViewport(
         event.target instanceof Node &&
         event.target.contains(scroller)
       )
-        laneOrigin = lanesLeft();
+        measureOrigin();
     },
     { capture: true, passive: true, signal },
   );
@@ -295,8 +305,10 @@ export function createViewport(
     // supplies the viewport geometry without laying out every clip during an edit.
     const measureSize = opened || resized || holding;
     if (measureSize) {
-      headWidth = header.getBoundingClientRect().width;
-      laneOrigin = lanesLeft();
+      const box = header.getBoundingClientRect();
+      headWidth = box.width;
+      headHeight = box.height;
+      measureOrigin();
     }
     if (measureSize || scroll || top) {
       width = scroller.clientWidth - headWidth;
@@ -369,6 +381,11 @@ export function createViewport(
     }),
     frameAtClient: (clientX: number) =>
       frameAt(clientX - laneOrigin, scroll, ppf),
+    /** Cached screen geometry of the lanes at scroll 0 and the scroller's bottom-right corner. */
+    bounds: () => ({
+      lanes: { left: laneOrigin, top: laneTop },
+      scroller: { right: scrollerRight, bottom: scrollerBottom },
+    }),
     /**
      * Keeps the playhead on screen. Playback pages as `pageTarget` decides, in one frame. With
      * playback stopped (direction 0), a seek that lands off screen is centred.

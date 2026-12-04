@@ -107,7 +107,7 @@ test("a keyboard user on Plate keeps focus and Space toggles it", async ({
   const { inspector, title, clock } = await openTitle(page, request);
   const plate = inspector.getByRole("checkbox", { name: "Plate" });
   // The bar, where the clock left focus, comes after the inspector, as it does on screen.
-  await inspector.getByRole("button", { name: "Close inspector" }).focus();
+  await inspector.locator("summary").first().focus();
   for (let tab = 0; tab < 80; tab++) {
     if (await plate.evaluate((element) => element === document.activeElement))
       break;

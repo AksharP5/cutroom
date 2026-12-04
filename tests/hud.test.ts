@@ -118,7 +118,10 @@ test(
     const half: HudReading = { kind: "shuttle", dir: "forward", speed: 0.5 };
     expect(readings).toEqual([half]);
     player.toggleMute();
-    expect(readings).toEqual([half, { kind: "volume", muted: true }]);
+    expect(readings).toEqual([
+      half,
+      { kind: "volume", muted: true, volume: 1 },
+    ]);
     await Bun.sleep(950);
     expect(readings.at(-1)).toEqual(half);
     jog.release("stop", performance.now());
@@ -183,5 +186,29 @@ test(
       clock.mockRestore();
       mock.timers.reset();
     }
+  }),
+);
+
+test(
+  "monitor volume changes report exact levels and mute at zero",
+  withHud((player, _jog, readings) => {
+    player.setVolume(0.65);
+    expect(readings.at(-1)).toEqual({
+      kind: "volume",
+      muted: false,
+      volume: 0.65,
+    });
+    player.setVolume(0);
+    expect(readings.at(-1)).toEqual({
+      kind: "volume",
+      muted: true,
+      volume: 0,
+    });
+    player.toggleMute();
+    expect(readings.at(-1)).toEqual({
+      kind: "volume",
+      muted: false,
+      volume: 0.65,
+    });
   }),
 );

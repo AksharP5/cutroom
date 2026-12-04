@@ -292,10 +292,34 @@ export function isUnplayable(el: HTMLMediaElement): boolean {
 }
 
 const lastRuntimeAppliedVolume = new WeakMap<HTMLMediaElement, number>();
+const lastRuntimeScriptVolume = new WeakMap<HTMLMediaElement, number>();
+const lastRuntimeFadedVolume = new WeakMap<HTMLMediaElement, number>();
 
 function clampVolume(volume: number): number {
   if (!Number.isFinite(volume)) return 1;
   return Math.max(0, Math.min(1, volume));
+}
+
+/**
+ * Apply the monitor/bridge user volume to a native (non-Web-Audio-routed) media
+ * element without letting `syncRuntimeMedia` mistake the write for an authored
+ * volume change on the next tick or seek.
+ */
+export function applyRuntimeUserVolume(el: HTMLMediaElement, userVolume: number): void {
+  const userVol = clampVolume(userVolume);
+  let faded = lastRuntimeFadedVolume.get(el);
+  if (faded === undefined) {
+    const parsed = parseFloat(el.dataset.volume ?? "");
+    const author = Number.isFinite(parsed)
+      ? clampAudioGain(parsed)
+      : clampVolume(el.volume);
+    if (el.dataset.volume === undefined) lastRuntimeScriptVolume.set(el, author);
+    lastRuntimeFadedVolume.set(el, author);
+    faded = author;
+  }
+  const applied = clampVolume(faded * userVol);
+  el.volume = applied;
+  lastRuntimeAppliedVolume.set(el, applied);
 }
 
 /**
@@ -308,13 +332,26 @@ function clampVolume(volume: number): number {
  * (mediaProxy.ts) right after an in-place `src` swap, which points the same
  * element at a different file without ever leaving its active window.
  */
-export function evictMediaSyncState(el: HTMLMediaElement): void {
+export function evictMediaSyncState(el: HTMLMediaElement, skipVolumeRestore = false): void {
   lastMoved.delete(el);
   lastOffset.delete(el);
   lastRelativeTime.delete(el);
   strictDriftSamples.delete(el);
   seekLoadRetried.delete(el);
-  lastRuntimeAppliedVolume.delete(el);
+  if (!skipVolumeRestore) {
+    if (lastRuntimeAppliedVolume.has(el)) {
+      // Restore the unfaded baseline on eviction so re-entering the window does not
+      // read a monitor-scaled or faded el.volume back as the authored baseline.
+      const parsed = parseFloat(el.dataset.volume ?? "");
+      const base = Number.isFinite(parsed)
+        ? clampAudioGain(parsed)
+        : (lastRuntimeScriptVolume.get(el) ?? 1);
+      el.volume = clampVolume(base);
+    }
+    lastRuntimeAppliedVolume.delete(el);
+    lastRuntimeScriptVolume.delete(el);
+    lastRuntimeFadedVolume.delete(el);
+  }
   forgetSteering(el);
   heldAhead.delete(el);
   forgetOutPoint(el);
@@ -640,6 +677,8 @@ export function syncRuntimeMedia(params: {
         // then jumped once the unchanged-since-last-tick branch below took over
         // — audible, and invisible to any test that ticks more than once.
         authorVolume = fallbackAuthorVolume > 1 ? fallbackAuthorVolume : currentElementVolume;
+        if (el.dataset.volume === undefined)
+          lastRuntimeScriptVolume.set(el, authorVolume);
       } else if (Math.abs(currentElementVolume - previousRuntimeVolume) > 0.0001) {
         // GSAP (or user code) changed el.volume between ticks — track it.
         //
@@ -650,9 +689,15 @@ export function syncRuntimeMedia(params: {
         // branch above, which carries the authored gain unclamped; this branch
         // is the fallback for elements no probe ran on.
         authorVolume = currentElementVolume;
+        if (el.dataset.volume === undefined)
+          lastRuntimeScriptVolume.set(el, authorVolume);
       } else {
-        // Volume unchanged since last tick — use data-volume as the baseline.
-        authorVolume = fallbackAuthorVolume;
+        // Volume unchanged since last tick — use data-volume when present, otherwise keep
+        // the cached script-authored baseline (never an automation lane's resolved level).
+        authorVolume =
+          el.dataset.volume !== undefined
+            ? fallbackAuthorVolume
+            : (lastRuntimeScriptVolume.get(el) ?? fallbackAuthorVolume);
       }
 
       // Clip-local fade on top of the resolved level, matching render's afade-after-volume.
@@ -677,8 +722,11 @@ export function syncRuntimeMedia(params: {
       const silencedByHidden =
         el.closest("[data-hidden]") !== null || isMemberGroupHidden(el.ownerDocument, el);
       const effectiveVolume = silencedByHidden ? 0 : clampVolume(authorVolume * userVol);
-      if (Math.abs(el.volume - effectiveVolume) > 1e-6) el.volume = effectiveVolume;
-      lastRuntimeAppliedVolume.set(el, effectiveVolume);
+      if (!routed) {
+        if (Math.abs(el.volume - effectiveVolume) > 1e-6) el.volume = effectiveVolume;
+        lastRuntimeAppliedVolume.set(el, effectiveVolume);
+      }
+      lastRuntimeFadedVolume.set(el, authorVolume);
       if (unfadedVolume === authorVolume)
         params.onElementVolume?.(el, effectiveVolume, authorVolume, preFxGain);
       else params.onElementVolume?.(el, effectiveVolume, authorVolume, preFxGain, unfadedVolume);
@@ -914,7 +962,7 @@ export function syncRuntimeMedia(params: {
     // and replay the tail. A real backward seek still decreases relTime, and a
     // true outside-window transition clears every baseline as before.
     const remainsInsideAuthoredWindow = isInClipWindow(params.timeSeconds, clip.start, clip.end);
-    evictMediaSyncState(el);
+    evictMediaSyncState(el, params.isWebAudioRouted?.(el) === true);
     if (remainsInsideAuthoredWindow) lastRelativeTime.set(el, relTime);
     if (!el.paused) el.pause();
     prepareUpcomingMedia(clip, params.timeSeconds, params.playing, params.playbackRate);

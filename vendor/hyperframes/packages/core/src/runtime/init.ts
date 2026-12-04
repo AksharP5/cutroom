@@ -105,6 +105,7 @@ import { createWaapiAdapter } from "./adapters/waapi";
 import {
   MEDIA_SYNC_TOLERANCE_SECONDS,
   MEDIA_HARD_SYNC_SECONDS,
+  applyRuntimeUserVolume,
   isUnplayable,
   mediaSourceTimeAt,
   primeMediaForLaterStarts,
@@ -207,7 +208,6 @@ import {
   readMasterFxChain,
 } from "../audioGroups";
 import { ensureColorGroupInertStyle } from "../colorGroups";
-import { clampNativeMediaVolume } from "../audioGain";
 import { quantizeTimeToFrame } from "../inline-scripts/parityContract";
 import { createManualEditGestureWatch } from "./manualEditGestureWatch";
 import type {
@@ -6651,18 +6651,10 @@ export function initSandboxRuntimeModular(): void {
       const mediaEls = document.querySelectorAll("video, audio");
       for (const el of mediaEls) {
         if (!isMediaElement(el)) continue;
-        const parsed = parseFloat(el.dataset.volume ?? "");
-        const clipVolume = Number.isFinite(parsed) ? parsed : 1;
-        // `data-volume` carries authored gain, which goes above unity now that
-        // the ceiling is 12 dB — and `el.volume` is spec-pinned to [0,1], so
-        // assigning the product raw THROWS IndexSizeError and takes the rest of
-        // the loop with it. The element carries the legal part; the boost above
-        // unity belongs to Web Audio, which already has it from `setVolume`.
-        //
-        // Through `clampNativeMediaVolume` rather than an inline clamp: that
-        // helper exists in `audioGain.ts` for exactly this bound and is what
-        // `withUnclampedVolume` uses, so the two cannot drift.
-        el.volume = clampNativeMediaVolume(clipVolume * volume);
+        // Web-Audio-routed elements receive monitor gain once on the master bus;
+        // scaling el.volume too would compound monitor attenuation before the graph.
+        if (webAudio.routesElement(el)) continue;
+        applyRuntimeUserVolume(el, volume);
       }
     },
     onSetMediaOutputMuted: (muted) => {

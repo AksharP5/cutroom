@@ -63,7 +63,15 @@
   --overlay-hover: rgb(255 255 255 / 0.07); /* drawn on a ::before, faded by opacity */
   --overlay-press: rgb(255 255 255 / 0.11);
   --scrim: rgb(0 0 0 / 0.6); /* behind a dialog; no backdrop-filter, the picture may be playing */
-  --stage-fade: linear-gradient(to top, rgb(0 0 0 / 0.78), rgb(0 0 0 / 0.32) 55%, rgb(0 0 0 / 0)); /* fullscreen transport only */
+  --stage-fade: linear-gradient(
+    to top,
+    rgb(0 0 0 / 0.88) 0%,
+    rgb(0 0 0 / 0.84) 36%,
+    rgb(0 0 0 / 0.8) 52%,
+    rgb(0 0 0 / 0.48) 74%,
+    rgb(0 0 0 / 0.16) 89%,
+    rgb(0 0 0 / 0) 100%
+  ); /* fullscreen transport only */
   --edge-catch: rgb(255 255 255 / 0.06); /* 1px top edge inside a floating surface: a black shadow cannot lift it off a black page */
   --shadow-float: 0 0 0 1px var(--line), inset 0 1px 0 var(--edge-catch), 0 12px 32px rgb(0 0 0 / 0.6); /* menu, popover, tooltip */
   --shadow-modal: 0 0 0 1px var(--line), inset 0 1px 0 var(--edge-catch), 0 28px 72px rgb(0 0 0 / 0.7);

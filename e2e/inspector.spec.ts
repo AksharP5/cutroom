@@ -711,6 +711,9 @@ test("with nothing selected the inspector shows the timeline, its markers and it
   await edit([{ type: "setClip", clipId: "outro", opacity: 0.5 }], true);
   await page.goto(`/#project/${project.id}`);
   const inspector = page.getByRole("complementary", { name: "Inspector" });
+  await expect(
+    inspector.getByRole("button", { name: "Close inspector" }),
+  ).toHaveCount(0);
   await expect(inspector.locator(".inspector-timeline")).toHaveText("Overview");
   const facts = inspector.locator(".inspector-facts");
   await expect(facts).toContainText("640 × 360");
@@ -731,6 +734,27 @@ test("with nothing selected the inspector shows the timeline, its markers and it
   await markers.filter({ hasText: "Ending" }).getByRole("button").click();
   await expect(clock).toHaveText("00:00:08:00");
 
+  // Project view shows Yours with m:ss times and does not duplicate pending agent review rows.
+  const historySummary = inspector.locator(".inspector-history > summary");
+  await expect(historySummary).toHaveText(/^Yours\s*\d+$/);
+  const caret = historySummary.locator("svg");
+  const count = historySummary.locator(".inspector-count");
+  await expect(caret).toHaveCSS("opacity", "0");
+  const countXBefore = await count.evaluate(
+    (el) => el.getBoundingClientRect().x,
+  );
+  await historySummary.hover();
+  await expect(caret).toHaveCSS("opacity", "1");
+  const countXHover = await count.evaluate(
+    (el) => el.getBoundingClientRect().x,
+  );
+  expect(countXHover).toBe(countXBefore);
+  await expect(
+    inspector
+      .locator(".inspector-changes li")
+      .filter({ hasText: "Set opacity to 50%" }),
+  ).toHaveCount(0);
+
   const batch = inspector
     .locator(".inspector-change")
     .filter({ hasText: "Renamed track to Interview A cameras" });
@@ -739,14 +763,21 @@ test("with nothing selected the inspector shows the timeline, its markers and it
     "title",
     /Renamed track to Archival images from the studio/,
   );
+  await expect(batch.locator("time")).toHaveText("0:00");
+  await batch.click();
+  await expect(clock).toHaveText("00:00:00:00");
+  await expect(inspector.locator(".inspector-clip strong")).toHaveText("Intro");
+  await expect(page.locator('[data-clip="intro"]')).toHaveClass(/selected/);
 
-  // The project's ledger: a click seeks to the changed clip and selects it.
+  // Pending agent work shows under To review when its clip is selected.
+  await page.locator('[data-clip="outro"]').click();
+  await expect(inspector.locator(".inspector-history > summary")).toHaveText(
+    /^To review\s*1$/,
+  );
   const change = inspector
     .locator(".inspector-changes li")
     .filter({ hasText: "Set opacity to 50%" });
   await expect(change).toHaveAttribute("data-pending", "true");
-  await change.locator(".inspector-change").click();
-  await expect(clock).toHaveText("00:00:06:00");
   await expect(inspector.locator(".inspector-clip strong")).toHaveText("Outro");
   await expect(batch).toHaveCount(0);
   await expect(page.locator("[data-clip].selected")).toHaveCount(1);

@@ -179,6 +179,7 @@ export function PictureSelect({
   frame,
   scale,
   active,
+  onToggleFullscreen,
 }: {
   projectId: string;
   /** The picture's place on the stage, in screen pixels. */
@@ -189,6 +190,7 @@ export function PictureSelect({
   scale: Offset;
   /** Only the Select tool takes presses and keys; the outline shows with every tool. */
   active: boolean;
+  onToggleFullscreen?: () => void;
 }) {
   const view = useTimeline((state) => state.view);
   const selection = useTimeline((state) => state.selection);
@@ -206,6 +208,8 @@ export function PictureSelect({
   const surface = useRef<HTMLDivElement>(null);
   const outline = useRef<HTMLDivElement>(null);
   const guides = useRef<HTMLDivElement>(null);
+  // Pointer capture retargets dblclick to the surface, so remember handle presses on pointerdown.
+  const handlePress = useRef(false);
   const hoverOutline = useRef<HTMLDivElement>(null);
   const press = useRef<Press | null>(null);
   const hover = useRef<Hover>({
@@ -702,12 +706,15 @@ export function PictureSelect({
       onPointerDown={(event) => {
         const view = useTimeline.getState().view;
         if (!active || !view || event.button !== 0 || press.current) return;
+        const hitHandle =
+          event.target instanceof Element &&
+          event.target.closest("[data-corner]") !== null;
+        handlePress.current = hitHandle;
         const { timeline } = view;
         const shown = pictureBox.current();
         // The handles show only on a grabbed, unlocked selection.
         if (
-          event.target instanceof Element &&
-          event.target.matches("[data-corner]") &&
+          hitHandle &&
           clip &&
           !locked &&
           !clip.sourceRestrictions?.transform &&
@@ -837,7 +844,10 @@ export function PictureSelect({
           event.button !== 0 ||
           event.ctrlKey ||
           event.metaKey ||
-          event.altKey
+          event.altKey ||
+          handlePress.current ||
+          (event.target instanceof Element &&
+            event.target.closest("[data-corner]") !== null)
         )
           return;
         const bounds = event.currentTarget.getBoundingClientRect();
@@ -851,14 +861,25 @@ export function PictureSelect({
             const selected = view
               ? inspectorSubject(view.timeline, selection)?.clip
               : null;
+            const matched = selected
+              ? hits.find((hit) => hit.clipId === selected.id)
+              : undefined;
+            if (selected && selected.text !== null && matched) {
+              useWorkspace.setState({ inspector: true });
+              useTextEdit.setState({ clipId: selected.id });
+              return;
+            }
+            // Positioned overlays keep selection; full-frame media or empty picture toggles fullscreen.
             if (
-              !selected ||
-              selected.text === null ||
-              !hits.some((hit) => hit.clipId === selected.id)
+              selected &&
+              matched?.box &&
+              selected.kind !== "video" &&
+              selected.kind !== "image" &&
+              (matched.box.width < frame.width - 1 ||
+                matched.box.height < frame.height - 1)
             )
               return;
-            useWorkspace.setState({ inspector: true });
-            useTextEdit.setState({ clipId: selected.id });
+            onToggleFullscreen?.();
           },
           // A preview replaced mid-click cannot say what was under it; the clicks still selected.
           () => {},

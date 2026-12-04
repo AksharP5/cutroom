@@ -14,16 +14,30 @@ export type TimelineErrorCode = (typeof timelineErrorCodes)[number];
 export const isTimelineErrorCode = (code?: string): code is TimelineErrorCode =>
   (timelineErrorCodes as readonly (string | undefined)[]).includes(code);
 
+export type TimelineErrorReason = "locked" | "min_duration";
+
 // Plain fields rather than parameter properties: export's Node worker strips types only.
 export class TimelineError extends Error {
   readonly code: TimelineErrorCode;
   /** Index of the failing command within its batch. */
   readonly command?: number;
+  /** Track index that refused the edit, when a lock or neighbour stopped it. */
+  readonly track?: number;
+  /** Specific cause when `code` stays broader (for instance a locked linked track during a ripple). */
+  readonly reason?: TimelineErrorReason;
 
-  constructor(code: TimelineErrorCode, message: string, command?: number) {
+  constructor(
+    code: TimelineErrorCode,
+    message: string,
+    command?: number,
+    track?: number,
+    reason?: TimelineErrorReason,
+  ) {
     super(message);
     this.name = "TimelineError";
     this.code = code;
     this.command = command;
+    this.track = track;
+    this.reason = reason;
   }
 }

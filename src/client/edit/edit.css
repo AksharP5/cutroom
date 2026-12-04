@@ -681,9 +681,13 @@ input.edit-now {
 .edit-source[hidden] {
   display: none;
 }
-/* In fullscreen the bar is inside the viewer, under the source. */
+/* In fullscreen the source fills the viewer cleanly; fullscreen controls overlay the bottom. */
 .edit-viewer:fullscreen > .edit-source {
-  bottom: var(--size-bar, 44px);
+  bottom: 0;
+}
+.edit-viewer:fullscreen > .edit-source > .edit-source-head,
+.edit-viewer:fullscreen > .edit-source > .edit-scrub {
+  display: none;
 }
 .edit-source-head {
   flex: none;
@@ -892,4 +896,206 @@ input.edit-now {
 .edit-note-mark[data-fading],
 .edit-note-pin[data-fading] {
   opacity: 0;
+}
+
+/* Fullscreen viewer: picture alone on black, controls overlaid on --stage-fade. */
+.edit-viewer:fullscreen {
+  background: var(--surface-ground);
+}
+.edit-viewer:fullscreen[data-fs-idle],
+.edit-viewer:fullscreen[data-fs-idle] * {
+  cursor: none;
+}
+.edit-viewer:fullscreen .edit-picture[data-fullscreen],
+.edit-viewer:focus-within .edit-stage .edit-picture[data-fullscreen] {
+  box-shadow: none;
+}
+
+.fs-controls {
+  --fs-in: var(--duration-fullscreen-in, 160ms);
+  --fs-out: var(--duration-fullscreen-out, 120ms);
+
+  position: absolute;
+  inset: auto 0 0 0;
+  z-index: var(--z-popover);
+  height: 132px;
+  display: flex;
+  align-items: flex-end;
+  padding: 0 28px 28px;
+  background: var(--stage-fade);
+  opacity: 0;
+  pointer-events: none;
+  will-change: opacity;
+  transition: opacity var(--fs-out) var(--ease-out);
+}
+.fs-controls[data-visible] {
+  opacity: 1;
+  transition-duration: var(--fs-in);
+}
+
+.fs-bar {
+  width: 100%;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  pointer-events: none;
+}
+.fs-bar .timecode-quiet {
+  color: var(--text-secondary);
+}
+.fs-controls[data-visible] .fs-bar {
+  pointer-events: auto;
+}
+
+.fs-btn {
+  position: relative;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-control);
+  color: var(--text-primary);
+  cursor: pointer;
+  transition:
+    color var(--duration-hover) var(--ease-fade),
+    transform var(--duration-press) var(--ease-out);
+}
+.fs-btn::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--overlay-hover);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--duration-hover) var(--ease-fade);
+}
+@media (hover: hover) and (pointer: fine) {
+  .fs-btn:hover::before {
+    opacity: 1;
+  }
+  .fs-btn:hover {
+    color: var(--text-primary);
+  }
+}
+.fs-btn:active {
+  transform: scale(var(--press-scale, 0.96));
+}
+.fs-btn svg {
+  width: var(--icon-lg);
+  height: var(--icon-lg);
+}
+.fs-play svg {
+  width: var(--icon-xl);
+  height: var(--icon-xl);
+}
+.fs-btn[aria-label="Loop"]:not([aria-pressed="true"]) {
+  color: var(--text-secondary);
+}
+.fs-btn[aria-label="Loop"][aria-pressed="true"] {
+  color: var(--text-primary);
+}
+
+.fs-volume {
+  position: relative;
+  flex: none;
+  display: flex;
+  align-items: center;
+}
+.fs-volume-popover {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 50%;
+  translate: -50% 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: 32px;
+  padding: 0 10px;
+  border-radius: var(--radius-float);
+  background: var(--surface-float);
+  box-shadow: var(--shadow-float);
+  white-space: nowrap;
+}
+/* Hover bridge so moving from the speaker button to the slider never drops hover. */
+.fs-volume-popover::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 100%;
+  height: 10px;
+}
+.fs-volume-slider {
+  appearance: none;
+  width: 84px;
+  height: 16px;
+  margin: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.fs-volume-slider::-webkit-slider-runnable-track {
+  height: 3px;
+  border-radius: 1.5px;
+  background: var(--line-strong);
+}
+.fs-volume-slider::-webkit-slider-thumb {
+  appearance: none;
+  width: 10px;
+  height: 10px;
+  margin-top: -3.5px;
+  border-radius: 50%;
+  background: var(--text-primary);
+}
+.fs-volume-readout {
+  min-width: 30px;
+  text-align: right;
+  font-family: var(--font-num, var(--font-mono));
+  font-size: var(--type-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}
+
+.fs-time,
+.fs-duration {
+  flex: none;
+  font-family: var(--font-num, var(--font-mono));
+  font-stretch: var(--stretch-mono);
+  font-size: var(--type-sm);
+  font-weight: var(--weight-medium);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.fs-time {
+  color: var(--text-primary);
+}
+.fs-duration {
+  color: var(--text-secondary);
+}
+
+.fs-rail {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+}
+.fs-rail > .edit-scrub {
+  width: 100%;
+}
+.fs-rail .programme-rail-inline {
+  position: relative;
+  width: 100%;
+}
+.fs-rail .frame-preview-position {
+  bottom: calc(var(--size-programme-zone, 24px) + 6px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fs-controls {
+    --fs-in: var(--duration-fullscreen-in, 80ms);
+    --fs-out: 80ms;
+  }
 }
