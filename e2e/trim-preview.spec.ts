@@ -440,3 +440,186 @@ for (const viewport of [
     });
   }
 }
+
+/**
+ * A minute of timeline at Fit, under a pixel a frame: `a` [0, 240) ends 60 frames before its
+ * 10 s source does, and `c` [600, 700) runs into `d` [700, 800). The playhead is at 270, 30
+ * frames after `a`.
+ */
+async function openTrimReadoutProject(page: Page, request: APIRequestContext) {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Trim readout", duration: 60 },
+      })
+    ).json(),
+  );
+  await promisify(execFile)("ffmpeg", [
+    "-v",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "testsrc2=s=320x180:r=30:d=10",
+    "-c:v",
+    "libx264",
+    "-preset",
+    "ultrafast",
+    "-g",
+    "30",
+    join(project.path, "Take.mp4"),
+  ]);
+  const clip = (id: string, start: number, duration: number) =>
+    `<video id="${id}" muted src="Take.mp4" data-track-index="0" data-start="${start / 30}" data-duration="${duration / 30}" data-media-start="0" style="position:absolute;inset:0;width:100%;height:100%"></video>`;
+  await writeFile(
+    join(project.path, "index.html"),
+    `<!doctype html><html><head><style>body{margin:0;background:black}main{position:relative;width:1920px;height:1080px}</style></head><body><main id="main" data-composition-id="main" data-width="1920" data-height="1080" data-duration="60" data-fps="30">
+    ${clip("a", 0, 240)}${clip("c", 600, 100)}${clip("d", 700, 100)}</main></body></html>`,
+  );
+  await page.goto(`/#project/${project.id}`);
+  await expect(page.locator('.tl-lanes [data-clip="a"]')).toBeVisible();
+  await page.getByRole("button", { name: /^Current time/ }).click();
+  await page.getByLabel("Go to time").pressSequentially("900");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("button", { name: /^Current time/ })).toHaveText(
+    "00:00:09:00",
+  );
+  const geometry = await page.locator(".tl-lanes").evaluate((lanes) => {
+    const ppf = Number(
+      lanes.closest<HTMLElement>(".tl-grid")!.style.getPropertyValue("--ppf"),
+    );
+    const box = lanes.getBoundingClientRect();
+    const row = lanes
+      .querySelector('.tl-lane[data-row="0"]')!
+      .getBoundingClientRect();
+    return { left: box.left, ppf, y: row.top + row.height / 2 + 6 };
+  });
+  expect(geometry.ppf, "a frame is under a pixel").toBeLessThan(1);
+  return {
+    ...geometry,
+    x: (frame: number) => geometry.left + frame * geometry.ppf,
+  };
+}
+
+const readout = (page: Page) => ({
+  delta: page.locator(".tl-readout .tl-readout-delta"),
+  name: page.locator(".tl-readout .tl-readout-name"),
+  box: page.locator(".tl-readout"),
+});
+
+test("a trim reads its travel, the clip's length, and what it snapped to or stopped at", async ({
+  page,
+  request,
+}) => {
+  const view = await openTrimReadoutProject(page, request);
+  const { delta, name, box } = readout(page);
+  const { y } = view;
+  // The pointer as far from where it pressed as the edge is from where it started.
+  const end = 240;
+  const grab = view.x(end) - 2;
+  const at = (frame: number, px = 0) => grab + view.x(frame) - view.x(end) + px;
+
+  // Select tool, in from the end: under a second in frames, then timecode with quiet zeros.
+  await page.mouse.move(grab, y);
+  await page.mouse.down();
+  await page.mouse.move(at(end - 20), y, { steps: 4 });
+  await expect(delta).toHaveText(/^-\d\df$/);
+  await expect(box).toContainText("00:00:07:");
+  await expect(name).toHaveCount(0);
+  await page.mouse.move(at(end - 60), y, { steps: 4 });
+  await expect(delta).toHaveText(/^-00:00:0[12]:\d\d$/);
+  await expect(delta.locator(".tl-readout-quiet")).toHaveText("00:00:");
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await expect(box).toBeHidden();
+
+  // Trim tool, out from the end towards the playhead 30 frames on.
+  await page.keyboard.press("t");
+  const ripple = view.x(end) - 5;
+  const out = (px: number) => ripple + view.x(270) - view.x(end) + px;
+  await page.mouse.move(ripple, y);
+  await page.mouse.down();
+  await page.mouse.move(out(-30), y, { steps: 4 });
+  await page.mouse.move(out(-9), y, { steps: 2 });
+  await expect(delta).toHaveText(/^\+\d\df$/);
+  await expect(name).toHaveCount(0);
+  await page.mouse.move(out(-4), y, { steps: 2 });
+  await expect(name).toHaveText("Playhead");
+  await expect(delta).toHaveText("+00:00:01:00");
+  await expect(page.locator(".tl-snap")).toBeVisible();
+  // Past the playhead it lets go and stops where the source ends, two seconds on.
+  await page.mouse.move(out(200), y, { steps: 8 });
+  await expect(name).toHaveText("End of media");
+  await expect(delta).toHaveText("+00:00:02:00");
+  await expect(box).toHaveAttribute("data-limit");
+  await expect(page.locator(".tl-snap")).toBeHidden();
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+
+  // Select tool: c's end runs into d and stops there.
+  await page.keyboard.press("a");
+  await expect(page.locator(".tl-lanes")).not.toHaveAttribute("data-sliding");
+  await page.mouse.move(view.x(700) - 2, y);
+  await page.mouse.down();
+  await page.mouse.move(view.x(700) + 40, y, { steps: 4 });
+  await expect(name).toHaveText("Clip on V1");
+  await expect(delta).toHaveText("0f");
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+});
+
+test("an edge held 9 px from the playhead with 1 px of jitter keeps its state for 60 frames", async ({
+  page,
+  request,
+}) => {
+  const view = await openTrimReadoutProject(page, request);
+  await page.keyboard.press("t");
+  const { y } = view;
+  const ripple = view.x(240) - 5;
+  // The pointer for an edge `px` short of the playhead.
+  const short = (px: number) => ripple + view.x(270) - view.x(240) - px;
+  /** Holds the pointer at each offset in turn, one per frame, and returns what the readout named. */
+  const hold = async (offsets: number[]) => {
+    const names = new Set<string>();
+    for (const px of offsets) {
+      await page.mouse.move(short(px), y);
+      names.add(
+        await page.evaluate(
+          () =>
+            new Promise<string>((resolve) =>
+              requestAnimationFrame(() =>
+                requestAnimationFrame(() =>
+                  resolve(
+                    document.querySelector(".tl-readout-name")?.textContent ??
+                      "",
+                  ),
+                ),
+              ),
+            ),
+        ),
+      );
+    }
+    return [...names];
+  };
+  const jitter = (around: number[]) =>
+    Array.from({ length: 60 }, (_, frame) => around[frame % around.length]!);
+
+  // Snapped, then held 9 px off with a pixel either way: it stays on the playhead.
+  await page.mouse.move(ripple, y);
+  await page.mouse.down();
+  await page.mouse.move(short(20), y, { steps: 4 });
+  await page.mouse.move(short(3), y, { steps: 2 });
+  await expect(readout(page).name).toHaveText("Playhead");
+  expect(await hold(jitter([9, 8, 9, 10]))).toEqual(["Playhead"]);
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+
+  // Never snapped, held 9 to 10 px off: it never takes the playhead.
+  await expect(page.locator(".tl-lanes")).not.toHaveAttribute("data-sliding");
+  await page.mouse.move(ripple, y);
+  await page.mouse.down();
+  await page.mouse.move(short(20), y, { steps: 4 });
+  expect(await hold(jitter([9, 10]))).toEqual([""]);
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+});

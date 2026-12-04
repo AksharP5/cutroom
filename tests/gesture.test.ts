@@ -664,33 +664,82 @@ test("a slide drag trims b's neighbours and stops at the next clip and a's last 
   expect(places(left.shown)).toMatchObject({ a: [0, 0, 1], b: [0, 1, 100] });
   // b's end snaps to the marker at 250.
   expect(dragPreview(slide, { frame: 197, track: 0, reach: 5 })).toMatchObject({
-    snap: 250,
+    snap: { frame: 250, name: "Marker 1" },
     delta: 50,
   });
 });
 
 test("edges snap to the nearest target in reach and to nothing beyond it", () => {
-  const targets = [0, 100, 250, 400];
-  expect(snap([96], targets, 5)).toEqual({ by: 4, at: 100 });
+  const targets = [0, 100, 250, 400].map((frame) => ({ frame, name: "Cut" }));
+  const at = (frame: number) => ({ frame, name: "Cut" });
+  expect(snap([96], targets, 5)).toEqual({ by: 4, at: at(100) });
   expect(snap([94], targets, 5)).toBeNull();
   // The closest pair wins across every dragged edge: an end 2 away beats a start 4 away.
-  expect(snap([104, 252], targets, 5)).toEqual({ by: -2, at: 250 });
+  expect(snap([104, 252], targets, 5)).toEqual({ by: -2, at: at(250) });
   expect(snap([500], targets, 5)).toBeNull();
   expect(snap([96], targets, 0)).toBeNull();
 });
 
+test("a snapped edge holds its target until it pulls half again the reach away", () => {
+  const targets = [100, 110].map((frame) => ({ frame, name: "Cut" }));
+  // Reach 8 takes an edge 8 away, and once taken lets it go only past 12.
+  expect(snap([91], targets, 8)).toBeNull();
+  expect(snap([92], targets, 8)?.at.frame).toBe(100);
+  for (const edge of [91, 92, 93, 89, 88])
+    expect(snap([edge], targets, 8, 100)?.at.frame).toBe(100);
+  expect(snap([87], targets, 8, 100)).toBeNull();
+  // A held target wins over a nearer one, so the edge does not hop between them.
+  expect(snap([106], targets, 8, 100)?.at.frame).toBe(100);
+  expect(snap([106], targets, 8)?.at.frame).toBe(110);
+  // A held frame that is no longer a target holds nothing.
+  expect(snap([95], targets, 8, 97)?.at.frame).toBe(100);
+});
+
 test("snap targets are the playhead, markers, in and out, and edges of clips that stay put", () => {
   const timeline = { ...sequence(), range: { in: 20, out: 380 } };
+  const frames = (targets: { frame: number }[]) =>
+    targets.map(({ frame }) => frame);
   expect(snapTargets(timeline, 150)).toEqual([
-    0, 20, 100, 150, 200, 250, 300, 380, 400,
+    { frame: 0, name: "Cut" },
+    { frame: 20, name: "In" },
+    { frame: 100, name: "Cut" },
+    { frame: 150, name: "Playhead" },
+    { frame: 200, name: "Cut" },
+    { frame: 250, name: "Marker 1" },
+    { frame: 300, name: "Cut" },
+    { frame: 380, name: "Out" },
+    { frame: 400, name: "Cut" },
   ]);
   // A moving clip is no target for itself, and a ripple leaves out what it is about to move.
-  expect(snapTargets(timeline, 150, new Set(["b"]))).toEqual([
+  expect(frames(snapTargets(timeline, 150, new Set(["b"])))).toEqual([
     0, 20, 100, 150, 250, 300, 380, 400,
   ]);
-  expect(snapTargets(timeline, 150, new Set(), 200)).toEqual([
+  expect(frames(snapTargets(timeline, 150, new Set(), 200))).toEqual([
     0, 20, 100, 150, 200, 250, 380,
   ]);
+  // Where targets share a frame the playhead names it, then in and out, then a marker.
+  const shared = {
+    ...timeline,
+    markers: [
+      ...timeline.markers,
+      {
+        id: "n",
+        frame: 300,
+        duration: 0,
+        name: "Chorus",
+        note: "",
+        color: "blue" as const,
+      },
+    ],
+  };
+  expect(snapTargets(shared, 100).find(({ frame }) => frame === 100)).toEqual({
+    frame: 100,
+    name: "Playhead",
+  });
+  expect(snapTargets(shared, 0).find(({ frame }) => frame === 300)).toEqual({
+    frame: 300,
+    name: "Chorus",
+  });
 });
 
 test("dragging a clip moves it and its linked partner; Alt moves it alone", () => {
@@ -740,7 +789,11 @@ test("a move snaps, stops at the timeline's start, and carries only its own kind
     drag({ kind: "move", clipId: "c", alone: false }, ["c"], 320),
     { frame: 223, track: 0, reach: 5 },
   );
-  expect(snapped).toMatchObject({ snap: 200, delta: -100, valid: true });
+  expect(snapped).toMatchObject({
+    snap: { frame: 200, name: "Cut" },
+    delta: -100,
+    valid: true,
+  });
   // With snapping off the same drop lands where the pointer left it.
   expect(
     dragPreview(drag({ kind: "move", clipId: "c", alone: false }, ["c"], 320), {
@@ -837,11 +890,18 @@ test("Select resizes an edge up to its neighbour and its source; Trim ripples it
     delta: -30,
   });
   // 50 frames of source remain after b's end: the edge stops there, short of c at 300.
-  expect(resize("end", 200, 290)).toMatchObject({ delta: 50, valid: true });
+  expect(resize("end", 200, 290)).toMatchObject({
+    delta: 50,
+    valid: true,
+    limit: "End of media",
+  });
+  expect(resize("end", 200, 250).limit).toBeUndefined();
   // The start cannot cross a, which ends where b begins.
   expect(resize("start", 100, 40).commands).toEqual([]);
-  // Nor can a clip be dragged shut: one frame stays.
+  expect(resize("start", 100, 40).limit).toBe("Clip on V1");
+  // Nor can a clip be dragged shut: one frame stays, which is no limit worth naming.
   expect(resize("end", 200, 20)).toMatchObject({ delta: -99 });
+  expect(resize("end", 200, 20).limit).toBeUndefined();
 
   const ripple = dragPreview(
     drag({ kind: "trim", clipId: "b", edge: "end", ripple: true }, ["b"], 200),
@@ -864,7 +924,7 @@ test("Select resizes an edge up to its neighbour and its source; Trim ripples it
       ),
       { frame: 247, track: 0, reach: 5 },
     ),
-  ).toMatchObject({ snap: 250, delta: 50 });
+  ).toMatchObject({ snap: { frame: 250, name: "Marker 1" }, delta: 50 });
 });
 
 test("a roll moves the cut and leaves both clips' far edges where they were", () => {
@@ -891,7 +951,14 @@ test("a roll moves the cut and leaves both clips' far edges where they were", ()
     c: [0, 300, 100],
   });
   // b has 50 frames of source before its start: the cut rolls back that far and stops.
-  expect(roll(10)).toMatchObject({ label: "Roll", delta: -50 });
+  expect(roll(10)).toMatchObject({
+    label: "Roll",
+    delta: -50,
+    limit: "Start of media",
+  });
+  // Rolled right, b shortens to one frame first.
+  expect(roll(250)).toMatchObject({ delta: 99 });
+  expect(roll(250).limit).toBeUndefined();
 });
 
 test("the blade cuts the clip under it at that frame, snapped only inside the clip", () => {
@@ -904,12 +971,13 @@ test("the blade cuts the clip under it at that frame, snapped only inside the cl
   });
   expect(cut.commands).toEqual([{ type: "split", at: 130, clipIds: ["b"] }]);
   expect(cut.label).toBe("Razor");
-  expect(bladePreview(timeline, b, 147, [150], 5)).toMatchObject({
+  const playhead = (frame: number) => [{ frame, name: "Playhead" }];
+  expect(bladePreview(timeline, b, 147, playhead(150), 5)).toMatchObject({
     at: 150,
-    snap: 150,
+    snap: { frame: 150, name: "Playhead" },
   });
   // The clip's own edge is in reach, but a cut there cuts nothing: the frame under the pointer stands.
-  expect(bladePreview(timeline, b, 103, [100], 5)).toMatchObject({
+  expect(bladePreview(timeline, b, 103, playhead(100), 5)).toMatchObject({
     at: 103,
     snap: null,
     valid: true,
@@ -935,7 +1003,7 @@ test("media drops overwrite by default, insert explicitly, and refuse the wrong 
   // Its end takes c's start when dropped a little short of it.
   expect(dropPreview(timeline, media, video, 238, 0, 5)).toMatchObject({
     at: 240,
-    snap: 300,
+    snap: { frame: 300, name: "Cut" },
   });
 
   // Overwrite leaves every other clip in place, including the linked sound.
