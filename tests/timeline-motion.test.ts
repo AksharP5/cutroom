@@ -5,6 +5,7 @@ import {
   clipOffset,
   clipOffsets,
   slideClips,
+  syncMotion,
   takeSlide,
 } from "../src/client/timeline/motion";
 import type { Slide } from "../src/client/timeline/bodies";
@@ -21,8 +22,9 @@ describe("cssEasing", () => {
     const ease = cssEasing(SPRING_SETTLE);
     expect(ease(0)).toBe(0);
     expect(ease(1)).toBe(1);
-    expect(ease(-0.5)).toBe(0);
-    expect(ease(1.5)).toBe(1);
+    // CSS Easing Level 2 extrapolates past the first and last stops using the edge segment slope.
+    expect(ease(-0.5)).toBeCloseTo(-0.5 * 16 * 0.0874, 6);
+    expect(ease(1.5)).toBeCloseTo(1 + 0.5 * 16 * (1 - 0.9947), 6);
 
     for (let i = 0; i < SPRING_STOPS.length; i++) {
       expect(ease(i / 16)).toBeCloseTo(SPRING_STOPS[i]!, 6);
@@ -63,12 +65,47 @@ describe("cssEasing", () => {
     expect(clamped(0.6)).toBeCloseTo(0.8, 6);
     expect(clamped(0.8)).toBeCloseTo(0.9, 6);
 
-    // Invalid strings fall back to identity.
+    // Extrapolation before the first stop and after the last stop per CSS Easing Level 2.
+    const inset = cssEasing("linear(0 25%, 1 75%)");
+    expect(inset(0)).toBeCloseTo(-0.5, 6);
+    expect(inset(0.25)).toBeCloseTo(0, 6);
+    expect(inset(0.5)).toBeCloseTo(0.5, 6);
+    expect(inset(0.75)).toBeCloseTo(1, 6);
+    expect(inset(1)).toBeCloseTo(1.5, 6);
+
+    // Duplicate input at the ends returns the boundary stop's output instead of dividing by zero.
+    const dupStart = cssEasing("linear(0 25% 25%, 1 75%)");
+    expect(dupStart(0)).toBe(0);
+    const dupEnd = cssEasing("linear(0 25%, 1 75% 75%)");
+    expect(dupEnd(1)).toBe(1);
+
+    // Percentage-first stop grammar (<percentage>{1,2} <number>).
+    const pctFirst = cssEasing("linear(25% 0, 75% 1)");
+    expect(pctFirst(0)).toBeCloseTo(-0.5, 6);
+    expect(pctFirst(0.5)).toBeCloseTo(0.5, 6);
+    expect(pctFirst(1)).toBeCloseTo(1.5, 6);
+
+    const pctFirstPlateau = cssEasing("linear(0, 25% 75% 0.5, 1)");
+    expect(pctFirstPlateau(0.25)).toBeCloseTo(0.5, 6);
+    expect(pctFirstPlateau(0.5)).toBeCloseTo(0.5, 6);
+    expect(pctFirstPlateau(0.75)).toBeCloseTo(0.5, 6);
+
+    // Overshoot values above 1 or below 0 are preserved.
+    const overshoot = cssEasing("linear(0, 1.2 50%, 1)");
+    expect(overshoot(0.5)).toBeCloseTo(1.2, 6);
+
+    // Invalid strings (including non-decimal numbers and split percentages) fall back to identity.
     for (const invalid of [
       "linear()",
       "linear(0)",
       "linear(0, nope, 1)",
       "linear(0, 0.5 20px, 1)",
+      "linear(0, 0x1, 1)",
+      "linear(0, 0b1, 1)",
+      "linear(0, 0o1, 1)",
+      "linear(0, Infinity, 1)",
+      "linear(0, NaN, 1)",
+      "linear(0, 25% 0.5 75%, 1)",
       "ease-out",
     ]) {
       const fallback = cssEasing(invalid);
@@ -204,6 +241,40 @@ describe("slideClips and takeSlide", () => {
     expect(takenB.has("b")).toBe(true);
     expect(root.hasAttribute("data-sliding")).toBe(false);
     expect(callbacks.size).toBe(0);
+  });
+
+  test("syncMotion attaches newly remounted DOM elements mid-slide and restores them on finish", () => {
+    const { document, root, stepFrame } = setupDom("300ms");
+    slideClips(root, new Map([["a", { x: 200, y: -40 }]]), () => {});
+    // Simulate virtualization unmounting clip `a` while scrolling away.
+    for (const el of [
+      ...root.querySelectorAll(
+        "[data-clip='a'], [data-clip-label='a'], [data-clip-outline='a'], [data-clip-mix='a'], [data-clip-speed='a']",
+      ),
+    ])
+      el.remove();
+    // Advance 75ms (4/16 -> stop 4 = 0.584, remaining = 0.416) while unmounted.
+    stepFrame(75);
+    expect(root.hasAttribute("data-sliding")).toBe(true);
+    const live = clipOffset(root, "a")!;
+    expect(live.x).toBeCloseTo(200 * (1 - 0.584), 3);
+    expect(live.y).toBeCloseTo(-40 * (1 - 0.584), 3);
+
+    // Remount clip `a` as the user scrolls back and sync before paint.
+    const remounted = document.createElement("div") as unknown as HTMLElement;
+    remounted.setAttribute("data-clip", "a");
+    root.appendChild(remounted);
+    syncMotion(root);
+    expect(remounted.style.translate).toBe(`${live.x}px ${live.y}px`);
+
+    // Subsequent frames keep animating the remounted node until finish clears it.
+    stepFrame(75);
+    const mid = clipOffset(root, "a")!;
+    expect(remounted.style.translate).toBe(`${mid.x}px ${mid.y}px`);
+
+    stepFrame(150);
+    expect(root.hasAttribute("data-sliding")).toBe(false);
+    expect(remounted.style.translate).toBe("");
   });
 
   test("prefers-reduced-motion (--duration-settle: 0ms) skips sliding immediately", () => {

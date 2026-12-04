@@ -169,6 +169,7 @@ export function createBodies(
   let resting: ReturnType<typeof setTimeout> | undefined;
   /** Clips an edit moved, drawn from where they were towards where they are, with their boxes. */
   let slides: (Slide & { at: number })[] = [];
+  let held: ReadonlyMap<string, { x: number; y: number }> | null = null;
   let sliding = 0;
   // A pick reads the same positions as the last presented canvas, including any edit slides.
   let displaced: CanvasClipBox[] = [];
@@ -271,6 +272,17 @@ export function createBodies(
         offset.y += slide.y * left;
       } else {
         offsets.set(slide.id, { x: slide.x * left, y: slide.y * left });
+      }
+    }
+    if (held) {
+      for (const [id, shift] of held) {
+        const offset = offsets.get(id);
+        if (offset) {
+          offset.x += shift.x;
+          offset.y += shift.y;
+        } else {
+          offsets.set(id, { x: shift.x, y: shift.y });
+        }
       }
     }
     media.beginPaint(settled);
@@ -837,6 +849,13 @@ export function createBodies(
         cancelAnimationFrame(sliding);
         sliding = 0;
       }
+      paint();
+    },
+    /** Holds clips at fixed pixel offsets (e.g. a caught mid-return clip while armed). */
+    hold(next: ReadonlyMap<string, { x: number; y: number }> | null) {
+      const active = next?.size ? next : null;
+      if (held === active) return;
+      held = active;
       paint();
     },
     /** The clips to draw. An edit made while the view rests asks for the frames it uncovers. */

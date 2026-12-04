@@ -25,6 +25,9 @@ export function waveformPeak(amplitude: number) {
 export const cssMilliseconds = (time: string) =>
   parseFloat(time) * (time.trim().endsWith("ms") ? 1 : 1000);
 
+const CSS_NUMBER = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i;
+const CSS_PERCENT = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)%$/i;
+
 /**
  * A CSS `cubic-bezier()` or `linear()` easing as a function from time to progress, both 0 to 1,
  * so the canvas and JS-driven clip slides move in step with the same easing token. Anything else
@@ -42,17 +45,29 @@ export function cssEasing(easing: string): (time: number) => number {
         valid = false;
         break;
       }
-      const output = Number(parts[0]);
+      let outputToken: string;
+      let percentTokens: string[];
+      if (CSS_NUMBER.test(parts[0]!)) {
+        outputToken = parts[0]!;
+        percentTokens = parts.slice(1);
+      } else if (parts.length >= 2 && CSS_NUMBER.test(parts.at(-1)!)) {
+        outputToken = parts.at(-1)!;
+        percentTokens = parts.slice(0, -1);
+      } else {
+        valid = false;
+        break;
+      }
+      const output = Number(outputToken);
       if (!Number.isFinite(output)) {
         valid = false;
         break;
       }
-      if (parts.length === 1) {
+      if (!percentTokens.length) {
         stops.push({ output, input: null });
         continue;
       }
-      for (const token of parts.slice(1)) {
-        const match = /^([+-]?(?:\d+\.?\d*|\.\d+))%$/.exec(token);
+      for (const token of percentTokens) {
+        const match = CSS_PERCENT.exec(token);
         if (!match) {
           valid = false;
           break;
@@ -83,10 +98,24 @@ export function cssEasing(easing: string): (time: number) => number {
         i = end;
       }
       const resolved = stops as { output: number; input: number }[];
+      const extrapolate = (
+        a: { output: number; input: number },
+        b: { output: number; input: number },
+        fallback: number,
+        time: number,
+      ) =>
+        b.input === a.input
+          ? fallback
+          : a.output +
+            ((time - a.input) / (b.input - a.input)) * (b.output - a.output);
       return (time) => {
-        if (time <= resolved[0]!.input) return resolved[0]!.output;
+        const first = resolved[0]!;
+        if (time < first.input)
+          return extrapolate(first, resolved[1]!, first.output, time);
         const tail = resolved.at(-1)!;
-        if (time >= tail.input) return tail.output;
+        if (time > tail.input)
+          return extrapolate(resolved.at(-2)!, tail, tail.output, time);
+        if (time === tail.input) return tail.output;
         let low = 0;
         let high = resolved.length - 1;
         while (low + 1 < high) {

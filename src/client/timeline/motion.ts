@@ -121,16 +121,45 @@ export function slideClips(
   slideBodies(slides, at);
 }
 
-function mountMotion(root: HTMLElement, motion: ClipMotion) {
-  for (const element of root.querySelectorAll<HTMLElement>(
-    "[data-clip], [data-clip-label], [data-clip-outline], [data-clip-mix], [data-clip-speed]",
-  )) {
-    const { clip, clipLabel, clipOutline, clipMix, clipSpeed } =
-      element.dataset;
-    const id = clip ?? clipLabel ?? clipOutline ?? clipMix ?? clipSpeed ?? "";
-    if (motion.slides.has(id) && !motion.elements.has(element))
+const SLIDE_TARGETS =
+  "[data-clip], [data-clip-label], [data-clip-outline], [data-clip-mix], [data-clip-speed]";
+
+function slideTargetId(element: HTMLElement) {
+  const { clip, clipLabel, clipOutline, clipMix, clipSpeed } = element.dataset;
+  return clip ?? clipLabel ?? clipOutline ?? clipMix ?? clipSpeed ?? "";
+}
+
+function attachMotionElements(root: HTMLElement, motion: ClipMotion) {
+  const added: HTMLElement[] = [];
+  for (const element of root.querySelectorAll<HTMLElement>(SLIDE_TARGETS)) {
+    const id = slideTargetId(element);
+    if (motion.slides.has(id) && !motion.elements.has(element)) {
       motion.elements.set(element, { id, translate: element.style.translate });
+      added.push(element);
+    }
   }
+  return added;
+}
+
+/**
+ * Attaches newly mounted DOM elements (after scroll virtualization or canvas-to-DOM promotion)
+ * to any active return slides on `root` and applies their current live translation before paint.
+ */
+export function syncMotion(root: HTMLElement | null) {
+  if (!root) return;
+  const motion = moving.get(root);
+  if (!motion || !motion.slides.size) return;
+  for (const element of attachMotionElements(root, motion)) {
+    const held = motion.elements.get(element);
+    const move = held && motion.positions.get(held.id);
+    if (!move) continue;
+    const scale = Number(element.style.getPropertyValue("--k")) || 1;
+    element.style.translate = `${move.x * scale}px ${move.y}px`;
+  }
+}
+
+function mountMotion(root: HTMLElement, motion: ClipMotion) {
+  attachMotionElements(root, motion);
   cancelAnimationFrame(motion.frame);
   drawMotion(root, motion, Number(document.timeline.currentTime));
 }
