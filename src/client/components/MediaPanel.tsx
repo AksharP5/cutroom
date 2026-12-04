@@ -18,9 +18,15 @@ import {
   needsVideoProxy,
   previewMediaPath,
 } from "../../shared/media";
+import type { MediaInfo } from "../../shared/media";
 import type { TimelineView } from "../../shared/timeline/schema";
 import { api, json, mediaUrl, reportCommittedEntry } from "../api";
-import { fetchMediaReady, mediaAssetUrl, useMediaProbe } from "../mediaAsset";
+import {
+  fetchMediaReady,
+  mediaAssetUrl,
+  resolveMediaProbe,
+  useMediaProbe,
+} from "../mediaAsset";
 import { useOfflineMedia } from "../edit/offlineMedia";
 import { usePreparation } from "../edit/preparation";
 import { newTimeline } from "../edit/compositions";
@@ -73,6 +79,7 @@ const uploadSchema = z.object({
 });
 
 const fileName = (path: string) => path.split("/").at(-1) ?? path;
+let openRequest = 0;
 
 function focusMediaRow(element: HTMLElement | null | undefined) {
   focusByKeyboard(element);
@@ -195,36 +202,77 @@ function MediaRow({
   const gone = offline || changed === null;
   const prepared = gone ? null : percent;
   useEffect(() => setAudioDuration(null), [changed]);
-  const probe = useMediaProbe(
-    seen && !gone && kind === "video"
+  const probeUrl =
+    !gone && kind === "video"
       ? mediaAssetUrl(projectId, "probe", path, changed)
-      : null,
-  );
+      : null;
+  const probe = useMediaProbe(seen ? probeUrl : null);
   const video = probe?.video;
   const duration = video?.duration ?? audioDuration;
   const src = mediaUrl(projectId, path, changed);
   const thumbnail = mediaAssetUrl(projectId, "thumbnail", path, changed);
   // Placement uses the original's length even while its picture is being made.
   const placeable = !gone && (kind === "image" || (duration ?? 0) > 0);
-  const dragged = (): MediaDrag => ({
-    kind,
-    path,
-    seconds: duration ?? STILL_SECONDS,
-    start: video?.start,
-    codec: video?.codec,
-    hasAudio: kind === "audio" || probe?.channels !== undefined,
-    format: ProjectFormatSchema.safeParse({
-      width: video?.width,
-      height: video?.height,
-      fps: video?.matchFps,
-    }).data,
-  });
+  const pendingProbe = !gone && kind === "video" && probe === undefined;
+  const dragFromProbe = (info: MediaInfo | null | undefined): MediaDrag => {
+    const probed = info?.video;
+    return {
+      kind,
+      path,
+      seconds: probed?.duration ?? audioDuration ?? STILL_SECONDS,
+      start: probed?.start,
+      codec: probed?.codec,
+      hasAudio: kind === "audio" || info?.channels !== undefined,
+      format: ProjectFormatSchema.safeParse({
+        width: probed?.width,
+        height: probed?.height,
+        fps: probed?.matchFps,
+      }).data,
+    };
+  };
+  const dragged = () => dragFromProbe(probe);
+  const resolveDragged = async (): Promise<MediaDrag | null> => {
+    if (placeable) return dragged();
+    if (!pendingProbe || !probeUrl) return null;
+    const info = await resolveMediaProbe(probeUrl);
+    if (!info?.video || !(info.video.duration > 0)) return null;
+    const timeline = useTimeline.getState();
+    if (
+      timeline.projectId !== projectId ||
+      !timeline.view ||
+      useWorkspace.getState().fileChanges[path] === null
+    )
+      return null;
+    return dragFromProbe(info);
+  };
   // The source viewer needs a timeline: its playhead counts the timeline's frames.
   const open = () => {
-    if (!placeable || !useTimeline.getState().view) return;
-    openSource(dragged());
-    // The transport keys go to the source now, not to moving through the list.
-    row.current?.blur();
+    const timeline = useTimeline.getState();
+    if (!timeline.view) return;
+    if (placeable) {
+      openRequest++;
+      openSource(dragged());
+      // The transport keys go to the source now, not to moving through the list.
+      row.current?.blur();
+      return;
+    }
+    if (!pendingProbe) return;
+    const request = ++openRequest;
+    const previousSource = useSource.getState().file;
+    const openingComposition = timeline.composition;
+    void resolveDragged().then((item) => {
+      if (!item || request !== openRequest) return;
+      const current = useTimeline.getState();
+      if (
+        current.projectId !== projectId ||
+        current.composition !== openingComposition ||
+        !current.view
+      )
+        return;
+      if (useSource.getState().file !== previousSource) return;
+      openSource(item);
+      row.current?.blur();
+    });
   };
   return (
     <li
@@ -272,9 +320,27 @@ function MediaRow({
             event.currentTarget,
           );
         // Needs the file's length and a timeline to put it on.
-        const unplaceable = !placeable || !useTimeline.getState().view;
-        const reveal = revealRows(`${projectPath}/${path}`);
         const state = useTimeline.getState();
+        const unplaceable = !(placeable || pendingProbe) || !state.view;
+        const place = (mode: "insert" | "overwrite") => {
+          if (placeable) {
+            void placeAtPlayhead(projectId, dragged(), mode);
+            return;
+          }
+          const openingComposition = state.composition;
+          void resolveDragged().then((item) => {
+            if (!item) return;
+            const current = useTimeline.getState();
+            if (
+              current.projectId !== projectId ||
+              current.composition !== openingComposition ||
+              !current.view
+            )
+              return;
+            void placeAtPlayhead(projectId, item, mode);
+          });
+        };
+        const reveal = revealRows(`${projectPath}/${path}`);
         const target = versionMediaTarget(state, kind);
         openContextMenu(
           event,
@@ -289,13 +355,12 @@ function MediaRow({
             {
               label: "Insert at playhead",
               disabled: unplaceable,
-              run: () => void placeAtPlayhead(projectId, dragged(), "insert"),
+              run: () => place("insert"),
             },
             {
               label: "Overwrite at playhead",
               disabled: unplaceable,
-              run: () =>
-                void placeAtPlayhead(projectId, dragged(), "overwrite"),
+              run: () => place("overwrite"),
             },
             "separator",
             ...(target && state.view

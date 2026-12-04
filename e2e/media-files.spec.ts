@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import {
+  copyFile,
   mkdir,
   readFile,
   readdir,
@@ -713,4 +714,100 @@ test("Escape twice in an empty Media bin clears the query first and then closes 
   await search.press("Escape");
   await expect(search).toHaveCount(0);
   await expect(searchButton).toBeFocused();
+});
+
+test("acting on a video row before its probe returns still opens or places it, while a failed probe disables placement", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: `Pending probe ${Date.now()}`, duration: 6 },
+      })
+    ).json(),
+  );
+  const assets = join(project.path, "assets");
+  await mkdir(assets, { recursive: true });
+  await exec("ffmpeg", [
+    "-v",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "testsrc2=s=320x180:r=30:d=3",
+    "-f",
+    "lavfi",
+    "-i",
+    "sine=frequency=440:duration=3",
+    "-c:v",
+    "libx264",
+    "-preset",
+    "ultrafast",
+    "-c:a",
+    "aac",
+    "-shortest",
+    join(assets, "talk.mp4"),
+  ]);
+  await copyFile(join(assets, "talk.mp4"), join(assets, "second.mp4"));
+  await writeFile(join(assets, "broken.mp4"), "");
+
+  const releaseTalk = Promise.withResolvers<void>();
+  const releaseSecond = Promise.withResolvers<void>();
+  const brokenProbed = Promise.withResolvers<void>();
+  await page.route("**/media/probe?*", async (route) => {
+    const path = new URL(route.request().url()).searchParams.get("path");
+    if (path === "assets/broken.mp4") {
+      await route.fulfill({ status: 404, body: "" });
+      brokenProbed.resolve();
+      return;
+    }
+    if (path === "assets/talk.mp4") await releaseTalk.promise;
+    if (path === "assets/second.mp4") await releaseSecond.promise;
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    await route.continue();
+  });
+
+  const media = page.getByRole("region", { name: "Media", exact: true });
+  const row = (name: string) =>
+    media.getByRole("listitem").filter({ hasText: name });
+  const timeline = page.getByRole("region", { name: "Timeline" });
+
+  try {
+    await page.goto(`/#project/${project.id}`);
+    await expect(timeline.locator("[data-clip]")).toHaveCount(3);
+    await expect(row("talk.mp4")).toBeVisible();
+    await expect(row("talk.mp4")).toHaveAttribute("draggable", "false");
+    await row("talk.mp4").dblclick();
+    releaseTalk.resolve();
+    await expect(page.locator(".edit-source-name")).toHaveText("talk.mp4");
+
+    await expect(row("second.mp4")).toHaveAttribute("draggable", "false");
+    await row("second.mp4").click({ button: "right" });
+    const secondMenu = page.getByRole("menu", { name: "assets/second.mp4" });
+    const overwrite = secondMenu.getByRole("menuitem", {
+      name: "Overwrite at playhead",
+    });
+    await expect(overwrite).toBeEnabled();
+    await overwrite.click();
+    releaseSecond.resolve();
+    await expect(
+      timeline.locator('.tl-clip.video[data-clip^="second"]'),
+    ).toBeVisible();
+
+    await brokenProbed.promise;
+    await row("broken.mp4").click({ button: "right" });
+    const brokenMenu = page.getByRole("menu", { name: "assets/broken.mp4" });
+    for (const label of [
+      "Open in source viewer",
+      "Insert at playhead",
+      "Overwrite at playhead",
+    ])
+      await expect(
+        brokenMenu.getByRole("menuitem", { name: label, exact: true }),
+      ).toBeDisabled();
+  } finally {
+    releaseTalk.resolve();
+    releaseSecond.resolve();
+  }
 });
