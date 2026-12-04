@@ -124,6 +124,7 @@ import {
 } from "./skim";
 import type { RulerGeometry, SkimController } from "./skim";
 import "./timeline.css";
+import "./cursors.css";
 import "./feedback.css";
 
 declare module "react" {

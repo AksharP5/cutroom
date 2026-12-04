@@ -210,7 +210,8 @@ test("the first drop offers a format match, then the viewer and export show all 
 
   await page.getByRole("button", { name: "Export", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Export", exact: true });
-  await expect(dialog).toContainText("640 × 360 · 60 fps");
+  await expect(dialog).toContainText("Project, 640 × 360");
+  await expect(dialog).toContainText("Project, 60 fps");
   const started = page.waitForResponse(
     (response) =>
       response.request().method() === "POST" &&

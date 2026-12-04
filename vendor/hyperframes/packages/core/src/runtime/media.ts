@@ -300,25 +300,51 @@ function clampVolume(volume: number): number {
   return Math.max(0, Math.min(1, volume));
 }
 
+function isSilencedByHidden(el: HTMLMediaElement): boolean {
+  return el.closest("[data-hidden]") !== null || isMemberGroupHidden(el.ownerDocument, el);
+}
+
 /**
- * Apply the monitor/bridge user volume to a native (non-Web-Audio-routed) media
- * element without letting `syncRuntimeMedia` mistake the write for an authored
- * volume change on the next tick or seek.
+ * Zero a media element silenced by `data-hidden` without losing its
+ * unrecorded script-authored volume baseline or letting the next sync
+ * mistake `0` for an authored edit.
+ */
+export function silenceRuntimeMedia(el: HTMLMediaElement): void {
+  if (
+    el.dataset.volume === undefined &&
+    !lastRuntimeScriptVolume.has(el) &&
+    !lastRuntimeAppliedVolume.has(el)
+  ) {
+    lastRuntimeScriptVolume.set(el, clampVolume(el.volume));
+  }
+  if (el.volume !== 0) el.volume = 0;
+  lastRuntimeAppliedVolume.set(el, 0);
+}
+
+/**
+ * Apply the monitor/bridge user volume to a native (non-Web-Audio-routed)
+ * media element without letting `syncRuntimeMedia` mistake the write for an
+ * authored volume change on the next tick or seek.
  */
 export function applyRuntimeUserVolume(el: HTMLMediaElement, userVolume: number): void {
+  if (isSilencedByHidden(el)) {
+    silenceRuntimeMedia(el);
+    return;
+  }
   const userVol = clampVolume(userVolume);
   let faded = lastRuntimeFadedVolume.get(el);
   if (faded === undefined) {
     const parsed = parseFloat(el.dataset.volume ?? "");
     const author = Number.isFinite(parsed)
       ? clampAudioGain(parsed)
-      : clampVolume(el.volume);
-    if (el.dataset.volume === undefined) lastRuntimeScriptVolume.set(el, author);
+      : (lastRuntimeScriptVolume.get(el) ?? clampVolume(el.volume));
+    if (el.dataset.volume === undefined && !lastRuntimeScriptVolume.has(el))
+      lastRuntimeScriptVolume.set(el, author);
     lastRuntimeFadedVolume.set(el, author);
     faded = author;
   }
   const applied = clampVolume(faded * userVol);
-  el.volume = applied;
+  if (Math.abs(el.volume - applied) > 1e-6) el.volume = applied;
   lastRuntimeAppliedVolume.set(el, applied);
 }
 
@@ -339,18 +365,22 @@ export function evictMediaSyncState(el: HTMLMediaElement, skipVolumeRestore = fa
   strictDriftSamples.delete(el);
   seekLoadRetried.delete(el);
   if (!skipVolumeRestore) {
-    if (lastRuntimeAppliedVolume.has(el)) {
-      // Restore the unfaded baseline on eviction so re-entering the window does not
-      // read a monitor-scaled or faded el.volume back as the authored baseline.
-      const parsed = parseFloat(el.dataset.volume ?? "");
-      const base = Number.isFinite(parsed)
-        ? clampAudioGain(parsed)
-        : (lastRuntimeScriptVolume.get(el) ?? 1);
-      el.volume = clampVolume(base);
+    if (isSilencedByHidden(el)) {
+      silenceRuntimeMedia(el);
+    } else {
+      if (lastRuntimeAppliedVolume.has(el)) {
+        // Restore the unfaded baseline on eviction so re-entering the window does not
+        // read a monitor-scaled or faded el.volume back as the authored baseline.
+        const parsed = parseFloat(el.dataset.volume ?? "");
+        const base = Number.isFinite(parsed)
+          ? clampAudioGain(parsed)
+          : (lastRuntimeScriptVolume.get(el) ?? 1);
+        el.volume = clampVolume(base);
+      }
+      lastRuntimeAppliedVolume.delete(el);
+      lastRuntimeScriptVolume.delete(el);
+      lastRuntimeFadedVolume.delete(el);
     }
-    lastRuntimeAppliedVolume.delete(el);
-    lastRuntimeScriptVolume.delete(el);
-    lastRuntimeFadedVolume.delete(el);
   }
   forgetSteering(el);
   heldAhead.delete(el);
@@ -557,9 +587,11 @@ export function syncRuntimeMedia(params: {
    *  plays it); not owned → leave audible (HTMLMedia fallback). Per-element, not a
    *  global flag, so a not-yet-claimed track isn't muted by other tracks. */
   isWebAudioOwned?: (el: HTMLMediaElement) => boolean;
-  /** Native media routed through WebAudio keeps its upstream element volume at
-   * unity; do not mistake that transport write for an authored volume edit. */
+  /** Whether this element is actively routed through WebAudio (buffer or media-element). */
   isWebAudioRouted?: (el: HTMLMediaElement) => boolean;
+  /** Whether this element's native audio output feeds a MediaElementAudioSourceNode,
+   *  where scaling el.volume would compound monitor attenuation upstream of the graph. */
+  isWebAudioMediaElement?: (el: HTMLMediaElement) => boolean;
   forceSync?: boolean;
   keepLateMedia?: boolean;
   /** False while the playhead is not moving (audio output has not started): a paused video waits for it. */
@@ -719,14 +751,17 @@ export function syncRuntimeMedia(params: {
       // muted BUS is invisible to `closest()`. The render drops such members
       // (`memberGroupHidden`), so without this the export was silent where the
       // fallback played at full level.
-      const silencedByHidden =
-        el.closest("[data-hidden]") !== null || isMemberGroupHidden(el.ownerDocument, el);
+      const silencedByHidden = isSilencedByHidden(el);
       const effectiveVolume = silencedByHidden ? 0 : clampVolume(authorVolume * userVol);
+      const mediaElementRouted =
+        params.isWebAudioMediaElement?.(el) ?? (routed && !params.isWebAudioOwned?.(el));
       if (!routed) {
         if (Math.abs(el.volume - effectiveVolume) > 1e-6) el.volume = effectiveVolume;
         lastRuntimeAppliedVolume.set(el, effectiveVolume);
+        lastRuntimeFadedVolume.set(el, authorVolume);
+      } else if (silencedByHidden && !mediaElementRouted) {
+        silenceRuntimeMedia(el);
       }
-      lastRuntimeFadedVolume.set(el, authorVolume);
       if (unfadedVolume === authorVolume)
         params.onElementVolume?.(el, effectiveVolume, authorVolume, preFxGain);
       else params.onElementVolume?.(el, effectiveVolume, authorVolume, preFxGain, unfadedVolume);
