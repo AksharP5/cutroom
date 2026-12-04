@@ -21,9 +21,11 @@ test("root clips measure dimensions after forcing position:absolute (inset clip 
       html, body { margin: 0; padding: 0; background: #000; }
       main { position: relative; width: 320px; height: 180px; }
       #inset-box { inset: 20px; background: #e11d48; }
+      #aspect-box { aspect-ratio: 2 / 1; background: #f59e0b; }
     </style></head><body>
       <main id="main" data-composition-id="main" data-no-timeline data-width="320" data-height="180" data-fps="30" data-duration="5">
         <div id="inset-box" class="clip" data-start="0" data-duration="5" data-track-index="0"></div>
+        <div id="aspect-box" class="clip" data-start="0" data-duration="5" data-track-index="1"></div>
       </main>
     </body></html>`,
   );
@@ -32,21 +34,35 @@ test("root clips measure dimensions after forcing position:absolute (inset clip 
   await waitForPreview(page);
 
   const main = page.frameLocator("iframe[data-live]").locator("#main");
-  const insetMetrics = await main.evaluate((root) => {
-    const el = root.querySelector("#inset-box") as HTMLElement;
-    const style = window.getComputedStyle(el);
+  const initialMetrics = await main.evaluate((root) => {
+    const read = (selector: string) => {
+      const el = root.querySelector(selector) as HTMLElement;
+      const style = window.getComputedStyle(el);
+      return {
+        position: style.position,
+        width: Math.round(el.offsetWidth),
+        height: Math.round(el.offsetHeight),
+        inlineHeight: el.style.height,
+      };
+    };
     return {
-      position: style.position,
-      width: Math.round(el.offsetWidth),
-      height: Math.round(el.offsetHeight),
-      inlineHeight: el.style.height,
+      inset: read("#inset-box"),
+      aspect: read("#aspect-box"),
     };
   });
-  expect(insetMetrics).toEqual({
-    position: "absolute",
-    width: 280,
-    height: 140,
-    inlineHeight: "",
+  expect(initialMetrics).toEqual({
+    inset: {
+      position: "absolute",
+      width: 280,
+      height: 140,
+      inlineHeight: "",
+    },
+    aspect: {
+      position: "absolute",
+      width: 320,
+      height: 160,
+      inlineHeight: "",
+    },
   });
 
   // Insert an empty background clip after preview startup and let the runtime lay it out.

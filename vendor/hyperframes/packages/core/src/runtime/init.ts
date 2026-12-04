@@ -1067,9 +1067,9 @@ export function initSandboxRuntimeModular(): void {
         }
       }
     }
-    // Two batched read-then-write passes so unpositioned clips share one style
-    // flush per pass instead of forcing a recalculation per clip, while still
-    // measuring width/height after `position: absolute` is applied.
+    // Three batched read-then-write passes (position -> width -> height) so
+    // unpositioned clips share one style flush per pass instead of forcing a
+    // recalculation per clip, while still honoring inset and aspect-ratio sizing.
     const toForceAbsolute: HTMLElement[] = [];
     for (const el of clips) {
       const position = window.getComputedStyle(el).position;
@@ -1083,33 +1083,45 @@ export function initSandboxRuntimeModular(): void {
     for (const el of toForceAbsolute) {
       el.style.position = "absolute";
     }
-    const measured: Array<{ el: HTMLElement; tag: string; width: string; height: string }> = [];
+    const visualClips: Array<{ el: HTMLElement; sizedByItsFile: boolean }> = [];
     for (const el of clips) {
       const tag = el.tagName.toLowerCase();
       if (tag === "audio") continue;
-      const computed = window.getComputedStyle(el);
-      measured.push({ el, tag, width: computed.width, height: computed.height });
+      visualClips.push({ el, sizedByItsFile: tag === "img" });
     }
-    for (const { el, tag, width, height } of measured) {
-      const sizedByItsFile = tag === "img";
+    const widthWrites: Array<{ el: HTMLElement; width: string }> = [];
+    for (const { el, sizedByItsFile } of visualClips) {
+      if (el.style.width) continue;
+      const width = window.getComputedStyle(el).width;
       const forcedWidth = parseDimensionPx(el.getAttribute("data-width"));
-      const forcedHeight = parseDimensionPx(el.getAttribute("data-height"));
       const hasMeaningfulComputedWidth = width !== "0px" && width !== "auto";
-      const hasMeaningfulComputedHeight = height !== "0px" && height !== "auto";
       if (forcedWidth) {
-        if (!el.style.width && !hasMeaningfulComputedWidth) {
-          el.style.width = forcedWidth;
+        if (!hasMeaningfulComputedWidth) {
+          widthWrites.push({ el, width: forcedWidth });
         }
-      } else if (!sizedByItsFile && !el.style.width && width === "0px") {
-        el.style.width = "100%";
+      } else if (!sizedByItsFile && width === "0px") {
+        widthWrites.push({ el, width: "100%" });
       }
+    }
+    for (const { el, width } of widthWrites) {
+      el.style.width = width;
+    }
+    const heightWrites: Array<{ el: HTMLElement; height: string }> = [];
+    for (const { el, sizedByItsFile } of visualClips) {
+      if (el.style.height) continue;
+      const height = window.getComputedStyle(el).height;
+      const forcedHeight = parseDimensionPx(el.getAttribute("data-height"));
+      const hasMeaningfulComputedHeight = height !== "0px" && height !== "auto";
       if (forcedHeight) {
-        if (!el.style.height && !hasMeaningfulComputedHeight) {
-          el.style.height = forcedHeight;
+        if (!hasMeaningfulComputedHeight) {
+          heightWrites.push({ el, height: forcedHeight });
         }
-      } else if (!sizedByItsFile && !el.style.height && height === "0px") {
-        el.style.height = "100%";
+      } else if (!sizedByItsFile && height === "0px") {
+        heightWrites.push({ el, height: "100%" });
       }
+    }
+    for (const { el, height } of heightWrites) {
+      el.style.height = height;
     }
     for (const { el, priority } of displayNoneLiftedToMeasureShown) {
       el.style.setProperty("display", "none", priority);
