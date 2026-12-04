@@ -1144,12 +1144,16 @@ test("Export suggested filename for a project named Final.mov matches what is di
   await page.goto(`/#project/${project.id}`);
   await expect(page.locator('[data-clip="picture"]')).toBeVisible();
 
+  const { promise: movDefaultsPending, resolve: movDefaultsRequested } =
+    Promise.withResolvers<void>();
   const { promise: movDefaultsGate, resolve: releaseMovDefaults } =
     Promise.withResolvers<void>();
   await page.route(
     `**/api/cutroom/projects/${project.id}/export*`,
     async (route) => {
-      if (route.request().url().includes("format=mov")) {
+      const url = new URL(route.request().url());
+      if (url.searchParams.get("filename") === "Final.mov.mov") {
+        movDefaultsRequested();
         await movDefaultsGate;
       }
       await route.continue();
@@ -1212,6 +1216,7 @@ test("Export suggested filename for a project named Final.mov matches what is di
   // Switching to MOV while destination defaults are still in flight must keep "Final.mov" without flashing ".mp4".
   await dialog.getByLabel("Format", { exact: true }).click();
   await dialog.getByRole("option", { name: /^MOV,/ }).click();
+  await movDefaultsPending;
   await expect(dialog.locator(".export-filename-ext")).toHaveText(".mov");
   await expect(filename).toHaveValue("Final.mov");
   releaseMovDefaults();
