@@ -616,8 +616,12 @@ console.log(JSON.stringify({ type: "done" }));
       await utimes(dirname(a), old, old);
 
       // Probe c.mp4 first so the thumbnail job starts immediately on the next request.
+      const probeDeadline = performance.now() + 5000;
       let probe = await media.request(project, "c.mp4", "probe");
       while (!probe.artifact) {
+        if (probe.state.status === "failed") throw new Error(probe.state.error);
+        if (performance.now() > probeDeadline)
+          throw new Error("Timed out waiting for c.mp4 probe");
         await Bun.sleep(5);
         probe = await media.request(project, "c.mp4", "probe");
       }
@@ -627,7 +631,12 @@ console.log(JSON.stringify({ type: "done" }));
       expect(started.artifact).toBeUndefined();
 
       // Wait until c.mp4 has been renamed into the cache and eviction of a.mp4 is paused mid-flight.
-      const evictedDir = await evictionStarted.promise;
+      const evictedDir = await Promise.race([
+        evictionStarted.promise,
+        Bun.sleep(5000).then(() => {
+          throw new Error("Timed out waiting for cache eviction to start");
+        }),
+      ]);
       expect(evictedDir).toBe(dirname(a));
 
       const midEviction = await media.request(project, "c.mp4", "thumbnail");
