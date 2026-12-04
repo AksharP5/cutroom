@@ -355,9 +355,11 @@ export async function exportProject(
       });
       return started.jobId;
     });
-    receiveExport(
-      await renderApi(`/render/${encodeURIComponent(jobId)}`, ExportJobSchema),
+    const latest = await renderApi(
+      `/render/${encodeURIComponent(jobId)}`,
+      ExportJobSchema,
     );
+    if (useExport.getState().job?.jobId === jobId) receiveExport(latest);
   } catch (error) {
     updateJob({
       status: "failed",

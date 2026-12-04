@@ -2990,11 +2990,6 @@ button.chat-steps[data-finished]:hover {
   gap: 8px;
   padding: 16px 20px 20px;
 }
-.modal .secondary-button {
-  background: var(--surface-raised);
-  box-shadow: inset 0 0 0 var(--stroke-hair) var(--line-field);
-  color: var(--text-primary);
-}
 .modal .primary-button {
   background: var(--selection);
   color: var(--on-selection);

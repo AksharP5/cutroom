@@ -474,10 +474,11 @@ test("a folder failure keeps the export settings and offers the original error",
       "This folder does not exist. Choose another location.",
     );
     await expect(location).toHaveAttribute("aria-invalid", "true");
-    const restShadow = await location.evaluate(
+    const folderWell = dialog.locator(".export-folder-well");
+    const restShadow = await folderWell.evaluate(
       (el) => getComputedStyle(el).boxShadow,
     );
-    const dangerColor = await location.evaluate((el) => {
+    const dangerColor = await folderWell.evaluate((el) => {
       const probe = document.createElement("span");
       probe.style.color = "var(--danger)";
       el.parentElement?.appendChild(probe);
@@ -487,7 +488,7 @@ test("a folder failure keeps the export settings and offers the original error",
     });
     expect(restShadow).toContain(dangerColor);
     await location.hover();
-    const hoverShadow = await location.evaluate(
+    const hoverShadow = await folderWell.evaluate(
       (el) => getComputedStyle(el).boxShadow,
     );
     expect(hoverShadow).toContain(dangerColor);

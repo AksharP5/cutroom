@@ -277,7 +277,12 @@ function ExportDialog({
   );
   const composition = useWorkspace((state) => state.composition);
   const current = useExport((state) => state.job);
-  const failed = current?.status === "failed" ? current.error : "";
+  const dismissedFailure = useRef<string | null>(null);
+  const failed =
+    current?.status === "failed" &&
+    (current.jobId === null || current.jobId !== dismissedFailure.current)
+      ? current.error
+      : "";
   const job = current?.status === "failed" ? null : current;
   const controlError = useExport((state) => state.controlError);
   const [choice, setChoice] = useState<"timeline" | "marks">(
@@ -492,6 +497,7 @@ function ExportDialog({
       return;
     }
     setError("");
+    dismissedFailure.current = null;
     if (!outputFps) return;
     setRenamed(
       filename === null && parsed.data.filename !== baseFilename
@@ -520,7 +526,14 @@ function ExportDialog({
         setFileError(error instanceof Error ? error.message : String(error)),
       );
   };
-  const rawFailure = failed || destinationError;
+  const changeDirectory = (next: string) => {
+    if (current?.status === "failed") {
+      dismissedFailure.current = current.jobId;
+      onSetup();
+    }
+    setDirectory(next);
+  };
+  const rawFailure = destinationError || failed;
   const failure = exportFailure(rawFailure);
   const destinationFailed = failure !== rawFailure;
   const savedAs =
@@ -825,10 +838,9 @@ function ExportDialog({
                         }
                         aria-invalid={destinationFailed || undefined}
                         disabled={!destination}
-                        onChange={(event) => {
-                          if (failed) onSetup();
-                          setDirectory(event.target.value);
-                        }}
+                        onChange={(event) =>
+                          changeDirectory(event.target.value)
+                        }
                         placeholder="Absolute folder path"
                         required
                       />
@@ -1101,8 +1113,7 @@ function ExportDialog({
           onClose={() => setPickingFolder(false)}
           onSelect={(path) => {
             setPickingFolder(false);
-            if (failed) onSetup();
-            setDirectory(path);
+            changeDirectory(path);
           }}
         />
       )}
