@@ -267,13 +267,15 @@ test("wells and secondary buttons sit borderless at rest, show edges under high 
   await page.getByRole("button", { name: "Export", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Export", exact: true });
   const file = dialog.getByLabel("File name", { exact: true });
+  const fileWell = dialog.locator(".export-filename-well");
   const quality = dialog.getByRole("combobox", {
     name: "Quality",
     exact: true,
   });
   await expect(file).toHaveCSS("border-top-width", "0px");
+  await expect(fileWell).toHaveCSS("border-top-width", "0px");
   await expect(quality).toHaveCSS("border-top-width", "0px");
-  await expect(file).toHaveCSS(
+  await expect(fileWell).toHaveCSS(
     "box-shadow",
     "rgba(255, 255, 255, 0) 0px 0px 0px 1px inset",
   );
@@ -282,7 +284,7 @@ test("wells and secondary buttons sit borderless at rest, show edges under high 
     "rgba(255, 255, 255, 0) 0px 0px 0px 1px inset",
   );
   await file.hover();
-  await expect(file).toHaveCSS(
+  await expect(fileWell).toHaveCSS(
     "box-shadow",
     "rgba(255, 255, 255, 0.2) 0px 0px 0px 1px inset",
   );
@@ -293,7 +295,7 @@ test("wells and secondary buttons sit borderless at rest, show edges under high 
   );
   await page.mouse.move(0, 0);
   await page.emulateMedia({ contrast: "more" });
-  await expect(file).toHaveCSS(
+  await expect(fileWell).toHaveCSS(
     "box-shadow",
     "rgba(255, 255, 255, 0.2) 0px 0px 0px 1px inset",
   );

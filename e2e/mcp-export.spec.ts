@@ -314,7 +314,8 @@ test("switching projects keeps export cancellation live and allows the next edit
     await page.getByRole("button", { name: "Export MP4", exact: true }).click();
     const next = Started.parse(await (await response).json());
     await page
-      .getByRole("button", { name: "Cancel export", exact: true })
+      .getByRole("dialog")
+      .getByRole("button", { name: "Stop", exact: true })
       .click();
     await expect(page.getByRole("dialog")).toContainText(
       "Export cancelled. Partial output removed.",
@@ -374,7 +375,8 @@ test("a reload in another project finds the running export and can cancel it", a
     await expect(page.getByRole("dialog")).toContainText(alpha.name);
     await expect(page.getByRole("dialog")).toContainText(started.outputPath);
     await page
-      .getByRole("button", { name: "Cancel export", exact: true })
+      .getByRole("dialog")
+      .getByRole("button", { name: "Stop", exact: true })
       .click();
     await expect(page.getByRole("dialog")).toContainText(
       "Export cancelled. Partial output removed.",

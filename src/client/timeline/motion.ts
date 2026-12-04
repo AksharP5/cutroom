@@ -15,9 +15,27 @@ interface SlideTiming {
 interface ClipMotion {
   frame: number;
   slides: Map<string, (Offset & { timing: SlideTiming })[]>;
+  positions: Map<string, Offset>;
   elements: Map<HTMLElement, { id: string; translate: string }>;
+  onFrame?: () => void;
 }
 const moving = new WeakMap<HTMLElement, ClipMotion>();
+
+/** Current rendered translation of a sliding clip, or null when it is at its layout position. */
+export function clipOffset(
+  root: HTMLElement | null,
+  id: string,
+): Offset | null {
+  return (root && moving.get(root)?.positions.get(id)) ?? null;
+}
+
+/** Active clip translations on `root`, or null when no clip is sliding. */
+export function clipOffsets(
+  root: HTMLElement | null,
+): ReadonlyMap<string, Offset> | null {
+  const positions = root ? moving.get(root)?.positions : undefined;
+  return positions?.size ? positions : null;
+}
 
 /** A shorter move lands at once: it does not read as travel. */
 const MIN_SLIDE = 4;
@@ -33,6 +51,7 @@ export function slideClips(
   root: HTMLElement,
   offsets: ReadonlyMap<string, Offset>,
   slideBodies: (slides: Slide[], at: number) => void,
+  onFrame?: () => void,
 ) {
   const style = getComputedStyle(root);
   const duration = cssMilliseconds(style.getPropertyValue("--duration-return"));
@@ -49,8 +68,10 @@ export function slideClips(
   const motion: ClipMotion = moving.get(root) ?? {
     frame: 0,
     slides: new Map(),
+    positions: new Map(),
     elements: new Map(),
   };
+  if (onFrame) motion.onFrame = onFrame;
   moving.set(root, motion);
   root.toggleAttribute("data-sliding", true);
   for (const { id, x, y } of slides) {
@@ -101,6 +122,7 @@ function drawMotion(root: HTMLElement, motion: ClipMotion, now: number) {
     }
     positions.set(id, { x, y });
   }
+  motion.positions = positions;
   for (const [element, held] of motion.elements) {
     const move = positions.get(held.id);
     if (!move || !element.isConnected) {
@@ -112,12 +134,14 @@ function drawMotion(root: HTMLElement, motion: ClipMotion, now: number) {
     const scale = Number(element.style.getPropertyValue("--k")) || 1;
     element.style.translate = `${move.x * scale}px ${move.y}px`;
   }
-  if (motion.slides.size)
+  if (motion.slides.size) {
+    motion.onFrame?.();
     motion.frame = requestAnimationFrame((now) =>
       drawMotion(root, motion, now),
     );
-  else {
+  } else {
     root.removeAttribute("data-sliding");
     moving.delete(root);
+    motion.onFrame?.();
   }
 }

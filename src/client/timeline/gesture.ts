@@ -269,6 +269,31 @@ export function intentAt(
   return { kind: "trim", clipId: clip.id, edge, ripple: true };
 }
 
+/** Values of `.tl-lanes[data-cursor]` that match a drag or hover intent. */
+export type LaneCursor =
+  | "trim-start"
+  | "trim-end"
+  | "ripple-start"
+  | "ripple-end"
+  | "roll"
+  | "slip"
+  | "slide"
+  | "blade"
+  | "gain"
+  | "fade"
+  | "point"
+  | "speed"
+  | "speedLine"
+  | "move";
+
+/** Cursor token for an intent, or undefined when the pointer keeps the default cursor. */
+export function cursorForIntent(intent: Intent | null): LaneCursor | undefined {
+  if (!intent || intent.kind === "marquee") return undefined;
+  if (intent.kind === "trim")
+    return `${intent.ripple ? "ripple" : "trim"}-${intent.edge}`;
+  return intent.kind;
+}
+
 /** A frame a dragged edge snaps to, and the name the trim readout gives it. */
 export interface SnapTarget {
   frame: number;

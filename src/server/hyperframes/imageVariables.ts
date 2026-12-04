@@ -88,7 +88,11 @@ export function rebaseSceneImageDeclarations(
   return end ? parts.join("") + html.slice(end) : html;
 }
 
-function sceneImageIds(dir: string, composition: string, mountId?: string) {
+export function sceneImageIds(
+  dir: string,
+  composition: string,
+  mountId?: string,
+) {
   const file = resolveWithinProject(dir, composition);
   if (!file) return [];
   const source = readProjectFile(file);
@@ -97,17 +101,19 @@ function sceneImageIds(dir: string, composition: string, mountId?: string) {
     return mountedSceneVariables(source.text, mountId)
       .declarations.filter(({ type }) => type === "image")
       .map(({ id }) => id);
-  return new Set(
-    scanHtmlOpeningTags(source.text).flatMap(({ attributes }) =>
-      attributes.flatMap((attr) =>
-        attr.kind === "value" && attr.name === declarationAttribute
-          ? parseDeclarations(decodeAuthoredAttribute(attr.value)).flatMap(
-              (variable) => (variable.type === "image" ? [variable.id] : []),
-            )
-          : [],
-      ),
-    ),
-  );
+  const ids = new Set<string>();
+  for (const { attributes } of scanHtmlOpeningTags(source.text)) {
+    for (const attr of attributes) {
+      if (attr.kind !== "value" || attr.name !== declarationAttribute) continue;
+      for (const variable of parseDeclarations(
+        decodeAuthoredAttribute(attr.value),
+      )) {
+        if (variable.type === "image") ids.add(variable.id);
+        else ids.delete(variable.id);
+      }
+    }
+  }
+  return ids;
 }
 
 const scopedVariablesPrefix =

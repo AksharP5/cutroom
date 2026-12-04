@@ -115,6 +115,7 @@ import {
   refreshRuntimeMediaCache,
   resolveNaturalMediaTimelineDuration,
   resolveRuntimeMediaClipDuration,
+  silenceRuntimeMedia,
   syncRuntimeMedia,
   MEDIA_PRESEEK_SECONDS,
   type RuntimeMediaClip,
@@ -3520,7 +3521,7 @@ export function initSandboxRuntimeModular(): void {
     if ((hiddenAudioDirty || groupNeedsCapture) && clock.isPlaying()) {
       webAudio.stopAll();
       for (const el of webAudioMediaIn(document)) {
-        if (isSilencedByHidden(el)) el.volume = 0;
+        if (isSilencedByHidden(el)) silenceRuntimeMedia(el);
       }
       scheduleWebAudioForActiveClips();
     }
@@ -3937,6 +3938,7 @@ export function initSandboxRuntimeModular(): void {
           webAudio.setElementVolume(el, authorVolume, clipGain, unfadedVolume),
         isWebAudioOwned: (el) => webAudio.ownsElement(el),
         isWebAudioRouted: (el) => webAudio.routesElement(el),
+        isWebAudioMediaElement: (el) => webAudio.routesMediaElement(el),
         seekUnderDip: (el, target) => webAudio.seekUnderDip(el, target),
         onAutoplayBlocked: () => {
           if (state.mediaAutoplayBlockedPosted) return;
@@ -6652,7 +6654,7 @@ export function initSandboxRuntimeModular(): void {
       for (const el of mediaEls) {
         if (!isMediaElement(el)) continue;
         // Web-Audio-routed elements receive monitor gain once on the master bus;
-        // scaling el.volume too would compound monitor attenuation before the graph.
+        // scaling el.volume too would compound attenuation or overwrite an uncached native baseline.
         if (webAudio.routesElement(el)) continue;
         applyRuntimeUserVolume(el, volume);
       }

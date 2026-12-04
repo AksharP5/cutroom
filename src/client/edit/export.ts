@@ -41,6 +41,7 @@ export interface ExportJob {
     | "cancelled";
   progress: number;
   stage: string;
+  stageProgress?: z.infer<typeof ExportJobSchema>["stageProgress"];
   estimate: z.infer<typeof ExportJobSchema>["estimate"];
   captureNotes?: z.infer<typeof ExportJobSchema>["captureNotes"];
   error: string;
@@ -232,6 +233,8 @@ export function exportForResolve(
   });
 }
 
+let latestExportRun = 0;
+
 /** Starts the existing Studio job after all edits already shown have settled. */
 export async function exportProject(
   projectId: string,
@@ -255,6 +258,15 @@ export async function exportProject(
   if (!shown) return;
   const { timeline, composition } = shown;
   const frames = exportRange(timeline, choice);
+  const run = ++latestExportRun;
+  let activeJobId: string | null = null;
+  const ownsJob = () => {
+    const current = useExport.getState().job;
+    if (!current || run !== latestExportRun) return false;
+    return activeJobId === null
+      ? current.jobId === null && current.status === "starting"
+      : current.jobId === activeJobId;
+  };
   useExport.setState({
     controlError: "",
     job: {
@@ -346,43 +358,53 @@ export async function exportProject(
           }),
         },
       );
-      updateJob({
-        jobId: started.jobId,
-        outputPath: started.outputPath,
-        status: "rendering",
-        stage: "Preparing",
-      });
+      if (ownsJob()) {
+        activeJobId = started.jobId;
+        updateJob({
+          jobId: started.jobId,
+          outputPath: started.outputPath,
+          status: "rendering",
+          stage: "Preparing",
+        });
+      }
       return started.jobId;
     });
-    receiveExport(
-      await renderApi(`/render/${encodeURIComponent(jobId)}`, ExportJobSchema),
+    const latest = await renderApi(
+      `/render/${encodeURIComponent(jobId)}`,
+      ExportJobSchema,
     );
+    if (ownsJob()) receiveExport(latest);
   } catch (error) {
-    updateJob({
-      status: "failed",
-      error: error instanceof Error ? error.message : String(error),
-      finishedAt: Date.now(),
-    });
+    if (ownsJob() && exportActive(useExport.getState().job)) {
+      updateJob({
+        status: "failed",
+        error: error instanceof Error ? error.message : String(error),
+        finishedAt: Date.now(),
+      });
+    }
   } finally {
-    useWorkspace.setState({
-      exporting: exportActive(useExport.getState().job),
-    });
+    if (run === latestExportRun) {
+      useWorkspace.setState({
+        exporting: exportActive(useExport.getState().job),
+      });
+    }
   }
 }
 
 export async function cancelExport() {
   const job = useExport.getState().job;
   if (!job?.jobId || !exportActive(job) || job.status === "cancelling") return;
+  const jobId = job.jobId;
   updateJob({ status: "cancelling" });
   try {
-    receiveExport(
-      await renderApi(
-        `/render/${encodeURIComponent(job.jobId)}/cancel`,
-        ExportJobSchema,
-        { method: "POST" },
-      ),
+    const cancelled = await renderApi(
+      `/render/${encodeURIComponent(jobId)}/cancel`,
+      ExportJobSchema,
+      { method: "POST" },
     );
+    if (useExport.getState().job?.jobId === jobId) receiveExport(cancelled);
   } catch (error) {
+    if (useExport.getState().job?.jobId !== jobId) return;
     useExport.setState({
       controlError: error instanceof Error ? error.message : String(error),
     });
