@@ -338,18 +338,20 @@ export function evictMediaSyncState(el: HTMLMediaElement, skipVolumeRestore = fa
   lastRelativeTime.delete(el);
   strictDriftSamples.delete(el);
   seekLoadRetried.delete(el);
-  if (!skipVolumeRestore && lastRuntimeAppliedVolume.has(el)) {
-    // Restore the unfaded baseline on eviction so re-entering the window does not
-    // read a monitor-scaled or faded el.volume back as the authored baseline.
-    const parsed = parseFloat(el.dataset.volume ?? "");
-    const base = Number.isFinite(parsed)
-      ? clampAudioGain(parsed)
-      : (lastRuntimeScriptVolume.get(el) ?? 1);
-    el.volume = clampVolume(base);
+  if (!skipVolumeRestore) {
+    if (lastRuntimeAppliedVolume.has(el)) {
+      // Restore the unfaded baseline on eviction so re-entering the window does not
+      // read a monitor-scaled or faded el.volume back as the authored baseline.
+      const parsed = parseFloat(el.dataset.volume ?? "");
+      const base = Number.isFinite(parsed)
+        ? clampAudioGain(parsed)
+        : (lastRuntimeScriptVolume.get(el) ?? 1);
+      el.volume = clampVolume(base);
+    }
+    lastRuntimeAppliedVolume.delete(el);
+    lastRuntimeScriptVolume.delete(el);
+    lastRuntimeFadedVolume.delete(el);
   }
-  lastRuntimeAppliedVolume.delete(el);
-  lastRuntimeScriptVolume.delete(el);
-  lastRuntimeFadedVolume.delete(el);
   forgetSteering(el);
   heldAhead.delete(el);
   forgetOutPoint(el);

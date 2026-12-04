@@ -219,26 +219,37 @@ test("fullscreen entry/exit, controls layout, auto-hide, key-hide, monitor gain,
   for (let i = 0; i < 5; i++) await page.keyboard.press("Shift+ArrowLeft");
   await expect.poll(() => previewVideoVolume(page)).toBeCloseTo(0.25, 3);
 
-  // Script-authored el.volume without data-volume must survive a bridge volume write + sync tick.
+  // Script-authored el.volume without data-volume must survive a bridge volume write + sync tick,
+  // Play -> Pause inside the clip, and Play past the clip's end -> Pause -> seek back.
   await writeFile(
     indexPath,
     `<!doctype html><html><head><style>
     body{margin:0;background:#000}main{position:relative;width:1280px;height:720px;overflow:hidden}
     video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
     </style></head><body><!-- script-authored --><main id="main" data-composition-id="main" data-width="1280" data-height="720" data-duration="10" data-fps="30">
-    <video id="clip-1" data-start="0" data-duration="10" data-track-index="0" src="clip.mp4"></video>
+    <video id="clip-1" data-start="0" data-duration="0.6" data-track-index="0" src="clip.mp4"></video>
     </main><script>document.getElementById("clip-1").volume = 0.4;</script></body></html>`,
   );
   await expect(
     page.locator('.edit-picture iframe[data-live="true"][src*="v=3"]'),
   ).toBeVisible();
+  await page.keyboard.press("Home");
   await expect.poll(() => previewVideoVolume(page)).toBeCloseTo(0.2, 3);
   await page.keyboard.press("ArrowRight");
   await expect.poll(() => previewVideoVolume(page)).toBeCloseTo(0.2, 3);
-  // Play then Pause on a script-authored clip must preserve 0.20 across the Web Audio handoff.
+  // Play then Pause inside the clip must preserve 0.20 across the Web Audio handoff.
   await page.keyboard.press("Space");
   await expect.poll(() => previewVideoVolume(page)).toBeCloseTo(1, 3);
   await page.keyboard.press("Space");
+  await expect.poll(() => previewVideoVolume(page)).toBeCloseTo(0.2, 3);
+  await page.keyboard.press("ArrowRight");
+  await expect.poll(() => previewVideoVolume(page)).toBeCloseTo(0.2, 3);
+  // Play past the 0.6 s end (routed eviction), Pause, then seek back: must still hold 0.20.
+  await page.keyboard.press("Space");
+  await expect.poll(() => previewVideoVolume(page)).toBeCloseTo(1, 3);
+  await page.waitForTimeout(900);
+  await page.keyboard.press("Space");
+  await page.keyboard.press("Home");
   await expect.poll(() => previewVideoVolume(page)).toBeCloseTo(0.2, 3);
   await page.keyboard.press("ArrowRight");
   await expect.poll(() => previewVideoVolume(page)).toBeCloseTo(0.2, 3);
