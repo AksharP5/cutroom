@@ -1518,12 +1518,12 @@ input.tl-track-gain {
   --head: var(--clip-vo-head);
   --body: var(--clip-vo-body);
 }
-.tl-clip.on-audio[data-look="voiceover"] {
+.tl-clip.on-audio[data-look="voiceover"]:not(.offline) {
   --rail: var(--clip-vo);
   --head: var(--clip-vo-head);
   --body: var(--clip-vo-body);
 }
-.tl-clip.on-audio[data-look="audio"] {
+.tl-clip.on-audio[data-look="audio"]:not(.offline) {
   --rail: var(--clip-audio);
   --head: var(--clip-audio-head);
   --body: var(--clip-audio-body);

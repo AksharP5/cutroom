@@ -1,7 +1,7 @@
 import { startMediaDrag } from "./media-drag";
 import { z } from "zod";
 import { execFile } from "node:child_process";
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import type { Page } from "@playwright/test";
@@ -657,4 +657,28 @@ test("audio track roles switch waveform shape from the track header menu, surviv
   expect(bodyColors.look).toBe("voiceover");
   expect(bodyColors.actual).toBe(bodyColors.speech);
   expect(bodyColors.actual).not.toBe(bodyColors.bed);
+
+  // Removing the source file marks the clip offline; offline colors must override track role.
+  await rm(join(project.path, "Bed.wav"));
+  await page.reload();
+  const offlineClip = page.locator('[data-clip="bed"].offline');
+  await expect(offlineClip).toBeVisible();
+  const offlineColors = await offlineClip.evaluate((clip: HTMLElement) => {
+    const resolve = (token: string) => {
+      const probe = document.createElement("span");
+      probe.style.backgroundColor = `var(${token})`;
+      clip.parentElement?.appendChild(probe);
+      const color = getComputedStyle(probe).backgroundColor;
+      probe.remove();
+      return color;
+    };
+    return {
+      body: getComputedStyle(clip).backgroundColor,
+      offlineBody: resolve("--clip-offline-body"),
+      rail: getComputedStyle(clip).backgroundImage,
+      danger: resolve("--danger"),
+    };
+  });
+  expect(offlineColors.body).toBe(offlineColors.offlineBody);
+  expect(offlineColors.rail).toContain(offlineColors.danger);
 });
