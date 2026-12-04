@@ -137,6 +137,9 @@ describe("rewriteIsolatedPreviewUrls", () => {
         gsap: `${prefix}vendor/npm/gsap@3.15.0/dist/gsap.min.js`,
       },
       scopes: {
+        [`${previewBase}sub/`]: {
+          "./a.js": `${prefix}preview/sub/a.js`,
+        },
         [`${prefix}preview/sub/`]: {
           "./a.js": `${prefix}preview/sub/a.js`,
         },
@@ -395,7 +398,7 @@ describe("rewriteIsolatedPreviewUrls", () => {
         picture: `${previewBase}host.png`,
         caption: `${previewBase}host.png`,
       },
-    )}'></div>
+    )}'><section data-hf-inner-root="true" data-composition-variables='${JSON.stringify(declarations)}'></section></div>
   </main>
 </body>
 </html>`;
@@ -526,6 +529,265 @@ describe("rewriteIsolatedPreviewUrls", () => {
     );
     expect(attr(byId.get("comma")!, "srcset")).toBe(
       `${prefix}preview/a,b.png 1x, ${prefix}preview/c.png 2x`,
+    );
+  });
+
+  test("scopes variable type resolution per composition when root and mounted scenes reuse a variable id", () => {
+    const projectId = "p1";
+    const previewBase = `/api/projects/${projectId}/preview/`;
+    const prefix = "/api/isolated/secret/";
+
+    // Direction 1: string in root, same-named image in mounted scene.
+    const rootStringInput = `<!doctype html>
+<html data-composition-variables='${JSON.stringify([
+      {
+        id: "foo",
+        type: "string",
+        label: "Foo",
+        default: `${previewBase}root-default.png`,
+      },
+    ])}'>
+<head>
+  <script data-hf-preview-variables>window.__hfVariables=${JSON.stringify({
+    foo: `${previewBase}root-override.png`,
+  })};</script>
+  <script>window.__hfVariablesByComp = Object.assign({}, window.__hfVariablesByComp || {}, ${JSON.stringify(
+    {
+      main: { foo: `${previewBase}main-scoped.png` },
+      card: { foo: `${previewBase}card-scoped.png` },
+    },
+  )});</script>
+</head>
+<body>
+  <main data-composition-id="main">
+    <div id="host" data-composition-id="card" data-variable-values='${JSON.stringify(
+      { foo: `${previewBase}card-host.png` },
+    )}'>
+      <section data-hf-inner-root="true" data-composition-variables='${JSON.stringify(
+        [
+          {
+            id: "foo",
+            type: "image",
+            label: "Foo",
+            default: `${previewBase}card-default.png`,
+          },
+        ],
+      )}'></section>
+    </div>
+  </main>
+</body>
+</html>`;
+
+    const rootStringOutput = rewriteIsolatedPreviewUrls(
+      rootStringInput,
+      projectId,
+      prefix,
+    );
+    const rootStringDoc = parse(rootStringOutput);
+    let rootVars = "";
+    let scopedVars = "";
+    let hostEl: DefaultTreeAdapterTypes.Element | undefined;
+    walkElements(rootStringDoc, (el) => {
+      if (attr(el, "id") === "host") hostEl = el;
+      if (el.tagName === "script") {
+        if (attr(el, "data-hf-preview-variables") !== undefined) {
+          rootVars = textContent(el);
+        } else if (textContent(el).includes("__hfVariablesByComp")) {
+          scopedVars = textContent(el);
+        }
+      }
+    });
+
+    const scopedPrefix =
+      "window.__hfVariablesByComp = Object.assign({}, window.__hfVariablesByComp || {}, ";
+    expect(
+      JSON.parse(rootVars.slice("window.__hfVariables=".length, -1)),
+    ).toEqual({
+      foo: `${previewBase}root-override.png`,
+    });
+    expect(JSON.parse(scopedVars.slice(scopedPrefix.length, -2))).toEqual({
+      main: { foo: `${previewBase}main-scoped.png` },
+      card: { foo: `${prefix}preview/card-scoped.png` },
+    });
+    expect(JSON.parse(attr(hostEl!, "data-variable-values")!)).toEqual({
+      foo: `${prefix}preview/card-host.png`,
+    });
+
+    // Direction 2: image in root, same-named string in mounted scene.
+    const rootImageInput = `<!doctype html>
+<html>
+<head>
+  <script data-hf-preview-variables>window.__hfVariables=${JSON.stringify({
+    foo: `${previewBase}root-override.png`,
+  })};</script>
+  <script>window.__hfVariablesByComp = Object.assign({}, window.__hfVariablesByComp || {}, ${JSON.stringify(
+    {
+      main: { foo: `${previewBase}main-scoped.png` },
+      card: { foo: `${previewBase}card-scoped.png` },
+    },
+  )});</script>
+</head>
+<body>
+  <main data-composition-id="main" data-composition-variables='${JSON.stringify(
+    [
+      {
+        id: "foo",
+        type: "image",
+        label: "Foo",
+        default: `${previewBase}root-default.png`,
+      },
+    ],
+  )}'>
+    <div id="host" data-composition-id="card" data-composition-variables='${JSON.stringify(
+      [
+        {
+          id: "foo",
+          type: "string",
+          label: "Foo",
+          default: `${previewBase}card-default.png`,
+        },
+      ],
+    )}' data-variable-values='${JSON.stringify({
+      foo: `${previewBase}card-host.png`,
+    })}'></div>
+  </main>
+</body>
+</html>`;
+
+    const rootImageOutput = rewriteIsolatedPreviewUrls(
+      rootImageInput,
+      projectId,
+      prefix,
+    );
+    const rootImageDoc = parse(rootImageOutput);
+    let rootImageVars = "";
+    let scopedImageVars = "";
+    let imageHostEl: DefaultTreeAdapterTypes.Element | undefined;
+    walkElements(rootImageDoc, (el) => {
+      if (attr(el, "id") === "host") imageHostEl = el;
+      if (el.tagName === "script") {
+        if (attr(el, "data-hf-preview-variables") !== undefined) {
+          rootImageVars = textContent(el);
+        } else if (textContent(el).includes("__hfVariablesByComp")) {
+          scopedImageVars = textContent(el);
+        }
+      }
+    });
+
+    expect(
+      JSON.parse(rootImageVars.slice("window.__hfVariables=".length, -1)),
+    ).toEqual({
+      foo: `${prefix}preview/root-override.png`,
+    });
+    expect(JSON.parse(scopedImageVars.slice(scopedPrefix.length, -2))).toEqual({
+      main: { foo: `${prefix}preview/main-scoped.png` },
+      card: { foo: `${previewBase}card-scoped.png` },
+    });
+    expect(JSON.parse(attr(imageHostEl!, "data-variable-values")!)).toEqual({
+      foo: `${previewBase}card-host.png`,
+    });
+  });
+
+  test("preserves both original and isolated keys for custom exact importmap entries and scopes", () => {
+    const projectId = "p1";
+    const previewBase = `/api/projects/${projectId}/preview/`;
+    const prefix = "/api/isolated/secret/";
+    const input = `<!doctype html>
+<html>
+<head>
+  <script type="importmap">${JSON.stringify({
+    imports: {
+      [`${previewBase}alias.js`]: `${previewBase}real.js`,
+      [`${previewBase}explicit.js`]: `${previewBase}from-original.js`,
+      [`${prefix}preview/explicit.js`]: `${prefix}preview/keep-explicit.js`,
+    },
+    scopes: {
+      [`${previewBase}sub/`]: {
+        [`${previewBase}sub/a.js`]: `${previewBase}sub/b.js`,
+      },
+    },
+  })}</script>
+</head>
+<body></body>
+</html>`;
+
+    const output = rewriteIsolatedPreviewUrls(input, projectId, prefix);
+    const doc = parse(output);
+    let importMapText = "";
+    walkElements(doc, (el) => {
+      if (el.tagName === "script" && attr(el, "type") === "importmap") {
+        importMapText = textContent(el);
+      }
+    });
+
+    const parsed = JSON.parse(importMapText) as {
+      imports: Record<string, string>;
+      scopes: Record<string, Record<string, string>>;
+    };
+    expect(parsed.imports[`${previewBase}alias.js`]).toBe(
+      `${prefix}preview/real.js`,
+    );
+    expect(parsed.imports[`${prefix}preview/alias.js`]).toBe(
+      `${prefix}preview/real.js`,
+    );
+    expect(parsed.imports[`${previewBase}explicit.js`]).toBe(
+      `${prefix}preview/from-original.js`,
+    );
+    expect(parsed.imports[`${prefix}preview/explicit.js`]).toBe(
+      `${prefix}preview/keep-explicit.js`,
+    );
+    expect(parsed.scopes[`${previewBase}sub/`]).toEqual({
+      [`${previewBase}sub/a.js`]: `${prefix}preview/sub/b.js`,
+      [`${prefix}preview/sub/a.js`]: `${prefix}preview/sub/b.js`,
+    });
+    expect(parsed.scopes[`${prefix}preview/sub/`]).toEqual({
+      [`${previewBase}sub/a.js`]: `${prefix}preview/sub/b.js`,
+      [`${prefix}preview/sub/a.js`]: `${prefix}preview/sub/b.js`,
+    });
+  });
+
+  test("rewrites quoted and url() candidates inside CSS image-set() without touching type() or content strings", () => {
+    const projectId = "p1";
+    const previewBase = `/api/projects/${projectId}/preview/`;
+    const prefix = "/api/isolated/secret/";
+    const input = `<!doctype html>
+<html>
+<head>
+  <style>
+    .hero { background-image: image-set("${previewBase}a.png" 1x, "${previewBase}b.png" type("image/png") 2x); }
+    .mixed { background-image: image-set(url("${previewBase}u.png") 1x, '${previewBase}q.png' type("${previewBase}not-a-url") 2x); }
+    .webkit { background-image: -webkit-image-set('${previewBase}w1.png' 1x, "${previewBase}w2.png" 2x); }
+    .literal::before { content: 'image-set("${previewBase}a.png" 1x)'; }
+  </style>
+</head>
+<body>
+  <div id="inline-set" style='background-image: image-set("${previewBase}inline.png" 1x)'></div>
+</body>
+</html>`;
+
+    const output = rewriteIsolatedPreviewUrls(input, projectId, prefix);
+    const doc = parse(output);
+    let styleText = "";
+    let inlineSet: DefaultTreeAdapterTypes.Element | undefined;
+    walkElements(doc, (el) => {
+      if (el.tagName === "style") styleText = textContent(el);
+      if (attr(el, "id") === "inline-set") inlineSet = el;
+    });
+
+    expect(styleText).toContain(
+      `image-set("${prefix}preview/a.png" 1x, "${prefix}preview/b.png" type("image/png") 2x)`,
+    );
+    expect(styleText).toContain(
+      `image-set(url("${prefix}preview/u.png") 1x, '${prefix}preview/q.png' type("${previewBase}not-a-url") 2x)`,
+    );
+    expect(styleText).toContain(
+      `-webkit-image-set('${prefix}preview/w1.png' 1x, "${prefix}preview/w2.png" 2x)`,
+    );
+    expect(styleText).toContain(
+      `content: 'image-set("${previewBase}a.png" 1x)';`,
+    );
+    expect(attr(inlineSet!, "style")).toBe(
+      `background-image: image-set("${prefix}preview/inline.png" 1x)`,
     );
   });
 });

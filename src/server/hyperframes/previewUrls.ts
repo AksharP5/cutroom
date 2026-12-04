@@ -1,8 +1,6 @@
+import { parseHTML } from "linkedom";
 import { buildVariablesByCompScript } from "@hyperframes/core/compiler";
-import {
-  decodeAuthoredAttribute,
-  scanHtmlOpeningTags,
-} from "@hyperframes/parsers";
+import { decodeAuthoredAttribute } from "@hyperframes/parsers";
 import { rewriteSrcsetUrls } from "@hyperframes/parsers/asset-paths";
 import {
   parseDeclarations,
@@ -97,6 +95,77 @@ function readCssString(
   return { end: css.length, closed: false };
 }
 
+function isCssUrlFunction(css: string, i: number): boolean {
+  const code = css.charCodeAt(i);
+  return (
+    (code === 117 || code === 85) &&
+    (i === 0 || !isCssIdentChar(css.charCodeAt(i - 1))) &&
+    css.slice(i, i + 4).toLowerCase() === "url("
+  );
+}
+
+function matchImageSetFunction(css: string, i: number): number {
+  if (i > 0 && isCssIdentChar(css.charCodeAt(i - 1))) return 0;
+  const code = css.charCodeAt(i);
+  if (
+    (code === 105 || code === 73) &&
+    css.slice(i, i + 10).toLowerCase() === "image-set("
+  ) {
+    return 10;
+  }
+  if (
+    code === 45 &&
+    css.slice(i, i + 18).toLowerCase() === "-webkit-image-set("
+  ) {
+    return 18;
+  }
+  return 0;
+}
+
+function rewriteCssUrlCall(
+  css: string,
+  start: number,
+  written: number,
+  rewriteUrl: (value: string) => string,
+  parts: string[],
+): { nextIndex: number; nextWritten: number } {
+  let j = start + 4;
+  while (j < css.length && isCssWhitespace(css.charCodeAt(j))) j++;
+  const argCode = css.charCodeAt(j);
+  if (argCode === 34 || argCode === 39) {
+    const { end, closed } = readCssString(css, j);
+    if (closed) {
+      const url = css.slice(j + 1, end);
+      const rewritten = rewriteUrl(url);
+      if (rewritten !== url) {
+        parts.push(css.slice(written, j + 1), rewritten);
+        return { nextIndex: end + 1, nextWritten: end };
+      }
+      return { nextIndex: end + 1, nextWritten: written };
+    }
+    return { nextIndex: end, nextWritten: written };
+  }
+  let end = j;
+  while (end < css.length) {
+    const c = css.charCodeAt(end);
+    if (c === 92 && end + 1 < css.length) {
+      end += 2;
+      continue;
+    }
+    if (isCssWhitespace(c) || c === 41 || c === 34 || c === 39) break;
+    end++;
+  }
+  if (end > j) {
+    const url = css.slice(j, end);
+    const rewritten = rewriteUrl(url);
+    if (rewritten !== url) {
+      parts.push(css.slice(written, j), rewritten);
+      return { nextIndex: end, nextWritten: end };
+    }
+  }
+  return { nextIndex: end, nextWritten: written };
+}
+
 function rewriteCssUrls(
   css: string,
   rewriteUrl: (value: string) => string,
@@ -146,48 +215,61 @@ function rewriteCssUrls(
       continue;
     }
 
-    if (
-      (code === 117 || code === 85) &&
-      (i === 0 || !isCssIdentChar(css.charCodeAt(i - 1))) &&
-      css.slice(i, i + 4).toLowerCase() === "url("
-    ) {
-      let j = i + 4;
-      while (j < css.length && isCssWhitespace(css.charCodeAt(j))) j++;
-      const argCode = css.charCodeAt(j);
-      if (argCode === 34 || argCode === 39) {
-        const { end, closed } = readCssString(css, j);
-        if (closed) {
-          const url = css.slice(j + 1, end);
-          const rewritten = rewriteUrl(url);
-          if (rewritten !== url) {
-            parts.push(css.slice(written, j + 1), rewritten);
-            written = end;
+    const imageSetLen = matchImageSetFunction(css, i);
+    if (imageSetLen > 0) {
+      let j = i + imageSetLen;
+      let depth = 1;
+      while (j < css.length && depth > 0) {
+        const c = css.charCodeAt(j);
+        if (c === 47 && css.charCodeAt(j + 1) === 42) {
+          const end = css.indexOf("*/", j + 2);
+          j = end === -1 ? css.length : end + 2;
+          continue;
+        }
+        if (c === 34 || c === 39) {
+          const { end, closed } = readCssString(css, j);
+          if (closed) {
+            if (depth === 1) {
+              const url = css.slice(j + 1, end);
+              const rewritten = rewriteUrl(url);
+              if (rewritten !== url) {
+                parts.push(css.slice(written, j + 1), rewritten);
+                written = end;
+              }
+            }
+            j = end + 1;
+          } else {
+            j = end;
           }
-          i = end + 1;
           continue;
         }
-        i = end;
-        continue;
-      }
-      let end = j;
-      while (end < css.length) {
-        const c = css.charCodeAt(end);
-        if (c === 92 && end + 1 < css.length) {
-          end += 2;
+        if (isCssUrlFunction(css, j)) {
+          depth++;
+          const result = rewriteCssUrlCall(css, j, written, rewriteUrl, parts);
+          j = result.nextIndex;
+          written = result.nextWritten;
           continue;
         }
-        if (isCssWhitespace(c) || c === 41 || c === 34 || c === 39) break;
-        end++;
-      }
-      if (end > j) {
-        const url = css.slice(j, end);
-        const rewritten = rewriteUrl(url);
-        if (rewritten !== url) {
-          parts.push(css.slice(written, j), rewritten);
-          written = end;
+        if (c === 40) {
+          depth++;
+          j++;
+          continue;
         }
+        if (c === 41) {
+          depth--;
+          j++;
+          continue;
+        }
+        j++;
       }
-      i = end;
+      i = j;
+      continue;
+    }
+
+    if (isCssUrlFunction(css, i)) {
+      const result = rewriteCssUrlCall(css, i, written, rewriteUrl, parts);
+      i = result.nextIndex;
+      written = result.nextWritten;
       continue;
     }
 
@@ -197,43 +279,59 @@ function rewriteCssUrls(
   return parts.length > 0 ? parts.join("") + css.slice(written) : css;
 }
 
-interface DeclaredVariableTypes {
-  imageIds: Set<string>;
-  nonImageIds: Set<string>;
-  byComp: Map<string, Map<string, "image" | "other">>;
+interface DeclaredImageVariables {
+  rootImageIds: Set<string>;
+  imageIdsByComp: Map<string, Set<string>>;
 }
 
-function collectDeclaredVariableTypes(html: string): DeclaredVariableTypes {
-  const imageIds = new Set<string>();
-  const nonImageIds = new Set<string>();
-  const byComp = new Map<string, Map<string, "image" | "other">>();
-  for (const { attributes } of scanHtmlOpeningTags(html)) {
-    const declAttr = attributes.find(
-      (attr) =>
-        attr.kind === "value" && attr.name === VARIABLES_DECLARATION_ATTR,
-    );
-    if (!declAttr || declAttr.kind !== "value") continue;
-    const compAttr = attributes.find(
-      (attr) => attr.kind === "value" && attr.name === "data-composition-id",
-    );
-    const compId =
-      compAttr && compAttr.kind === "value"
-        ? decodeAuthoredAttribute(compAttr.value)
-        : undefined;
-    const compMap = compId
-      ? (byComp.get(compId) ?? new Map<string, "image" | "other">())
-      : undefined;
-    if (compId && compMap && !byComp.has(compId)) byComp.set(compId, compMap);
-    for (const variable of parseDeclarations(
-      decodeAuthoredAttribute(declAttr.value),
-    )) {
-      const kind = variable.type === "image" ? "image" : "other";
-      if (kind === "image") imageIds.add(variable.id);
-      else nonImageIds.add(variable.id);
-      compMap?.set(variable.id, kind);
+function addDeclaredImageIds(target: Set<string>, raw: string): void {
+  for (const variable of parseDeclarations(raw)) {
+    if (variable.type === "image") target.add(variable.id);
+  }
+}
+
+function collectDeclaredImageVariables(html: string): DeclaredImageVariables {
+  const rootImageIds = new Set<string>();
+  const imageIdsByComp = new Map<string, Set<string>>();
+  const { document } = parseHTML(html);
+
+  const rootCompId =
+    document
+      .querySelector("[data-composition-id]:not([data-composition-src])")
+      ?.getAttribute("data-composition-id")
+      ?.trim() || undefined;
+
+  for (const el of document.querySelectorAll(
+    `[${VARIABLES_DECLARATION_ATTR}]`,
+  )) {
+    const raw = el.getAttribute(VARIABLES_DECLARATION_ATTR);
+    if (!raw) continue;
+    const owner = el.closest("[data-composition-id]");
+    const compId = owner?.getAttribute("data-composition-id")?.trim();
+    if (compId) {
+      let set = imageIdsByComp.get(compId);
+      if (!set) {
+        set = new Set<string>();
+        imageIdsByComp.set(compId, set);
+      }
+      addDeclaredImageIds(set, raw);
+      if (compId === rootCompId) {
+        addDeclaredImageIds(rootImageIds, raw);
+      }
+    } else {
+      addDeclaredImageIds(rootImageIds, raw);
+      if (rootCompId) {
+        let set = imageIdsByComp.get(rootCompId);
+        if (!set) {
+          set = new Set<string>();
+          imageIdsByComp.set(rootCompId, set);
+        }
+        addDeclaredImageIds(set, raw);
+      }
     }
   }
-  return { imageIds, nonImageIds, byComp };
+
+  return { rootImageIds, imageIdsByComp };
 }
 
 function rewriteImportMap(
@@ -257,7 +355,10 @@ function rewriteImportMap(
       const nextTarget =
         typeof target === "string" ? rewriteUrl(target) : target;
       if (nextKey !== key || nextTarget !== target) changed = true;
-      next[nextKey] = nextTarget;
+      next[key] = nextTarget;
+      if (nextKey !== key && !Object.hasOwn(value, nextKey)) {
+        next[nextKey] = nextTarget;
+      }
     }
     return next;
   };
@@ -278,8 +379,12 @@ function rewriteImportMap(
     const nextScopes: Record<string, unknown> = {};
     for (const [scope, entries] of Object.entries(parsed.scopes)) {
       const nextScope = rewriteUrl(scope);
+      const nextEntries = rewriteEntries(entries);
       if (nextScope !== scope) changed = true;
-      nextScopes[nextScope] = rewriteEntries(entries);
+      nextScopes[scope] = nextEntries;
+      if (nextScope !== scope && !Object.hasOwn(parsed.scopes, nextScope)) {
+        nextScopes[nextScope] = nextEntries;
+      }
     }
     nextMap.scopes = nextScopes;
   }
@@ -398,32 +503,23 @@ export function rewriteIsolatedPreviewUrls(
   const rewriteCss = (css: string): string =>
     hasTargetPrefix(css) ? rewriteCssUrls(css, rewriteUrl) : css;
 
-  const declaredTypes =
+  const declaredImageVars =
     html.includes(VARIABLES_DECLARATION_ATTR) &&
     (html.includes(PREVIEW_VARIABLES_ATTR) ||
       html.includes(SCOPED_VARIABLES_PREFIX) ||
       html.includes(VARIABLE_VALUES_ATTR))
-      ? collectDeclaredVariableTypes(html)
+      ? collectDeclaredImageVariables(html)
       : null;
 
-  const isKnownNonImageVariable = (key: string, compId?: string): boolean => {
-    if (!declaredTypes) return false;
-    const scoped = compId
-      ? declaredTypes.byComp.get(compId)?.get(key)
-      : undefined;
-    if (scoped !== undefined) return scoped !== "image";
-    if (declaredTypes.imageIds.has(key)) return false;
-    return declaredTypes.nonImageIds.has(key);
-  };
-
-  const rewriteVariableValues = (
+  const rewriteVariableValuesWithImageIds = (
     values: Record<string, unknown>,
-    compId?: string,
+    imageIds: ReadonlySet<string> | undefined,
   ): Record<string, unknown> | null => {
+    if (!imageIds || imageIds.size === 0) return null;
     let changed = false;
     const next: Record<string, unknown> = { ...values };
     for (const [key, value] of Object.entries(values)) {
-      if (isKnownNonImageVariable(key, compId)) continue;
+      if (!imageIds.has(key)) continue;
       if (typeof value === "string") {
         const rewritten = rewritePreviewUrl(value);
         if (rewritten !== value) {
@@ -440,6 +536,20 @@ export function rewriteIsolatedPreviewUrls(
     }
     return changed ? next : null;
   };
+
+  const rewriteRootVariableValues = (
+    values: Record<string, unknown>,
+  ): Record<string, unknown> | null =>
+    rewriteVariableValuesWithImageIds(values, declaredImageVars?.rootImageIds);
+
+  const rewriteScopedVariableValues = (
+    values: Record<string, unknown>,
+    compId: string,
+  ): Record<string, unknown> | null =>
+    rewriteVariableValuesWithImageIds(
+      values,
+      declaredImageVars?.imageIdsByComp.get(compId),
+    );
 
   const importMapAliases: ReadonlyArray<readonly [string, string]> = [
     [previewBase, isolatedPreviewBase],
@@ -509,8 +619,19 @@ export function rewriteIsolatedPreviewUrls(
               continue;
             }
             if (!isRecord(parsed)) continue;
-            const compId = el.getAttribute("data-composition-id") ?? undefined;
-            const next = rewriteVariableValues(parsed, compId);
+            const ownDecl = el.getAttribute(VARIABLES_DECLARATION_ATTR);
+            let imageIds: ReadonlySet<string> | undefined;
+            if (ownDecl !== null) {
+              const ownSet = new Set<string>();
+              addDeclaredImageIds(ownSet, decodeAuthoredAttribute(ownDecl));
+              imageIds = ownSet;
+            } else {
+              const compId = el.getAttribute("data-composition-id")?.trim();
+              if (compId) {
+                imageIds = declaredImageVars?.imageIdsByComp.get(compId);
+              }
+            }
+            const next = rewriteVariableValuesWithImageIds(parsed, imageIds);
             if (next) {
               el.setAttribute(
                 name,
@@ -575,7 +696,7 @@ export function rewriteIsolatedPreviewUrls(
           if (scriptBuffer.includes(previewBase)) {
             next = rewritePreviewVariablesScript(
               scriptBuffer,
-              rewriteVariableValues,
+              rewriteRootVariableValues,
             );
           }
         } else if (scriptBuffer.startsWith(EARLY_ERRORS_PREFIX)) {
@@ -589,7 +710,7 @@ export function rewriteIsolatedPreviewUrls(
         ) {
           next = rewriteScopedVariablesScript(
             scriptBuffer,
-            rewriteVariableValues,
+            rewriteScopedVariableValues,
           );
         }
         if (scriptChunked || next !== scriptBuffer) {
