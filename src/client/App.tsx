@@ -56,7 +56,7 @@ import { focusPanel, keymap, runAction, useKeymap } from "./keymap";
 import { MenuButton } from "./components/MenuButton";
 import type { MenuItem } from "./components/menu";
 import { useProblems } from "./lint";
-import { useTimeline } from "./edit/timeline";
+import { ROOT_COMPOSITION, useTimeline } from "./edit/timeline";
 import { useHoldShuttle } from "./edit/holdKey";
 import { usePipeline } from "./pipeline/setting";
 import "./edit/shell.css";
@@ -351,6 +351,18 @@ export function App() {
         if (payload.timelineSaveEcho && isProjectMetadataAtomicTemp) return;
         if (/\.html?$/i.test(payload.changed)) {
           if (scriptVisibleRef.current) setSourceRevision((value) => value + 1);
+          if (
+            payload.changed !== ROOT_COMPOSITION &&
+            !payload.timelineSaveEcho
+          ) {
+            useWorkspace.setState((state) => ({
+              mediaRevision: state.mediaRevision + 1,
+              fileChanges: {
+                ...state.fileChanges,
+                [payload.changed]: payload.version,
+              },
+            }));
+          }
         } else if (
           payload.changed !== "cutroom.json" &&
           payload.changed !== REVIEW_STATE_PATH &&
