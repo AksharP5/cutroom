@@ -687,6 +687,8 @@ test("snap at the original edge holds, ripple-start readout follows the snap lin
   await page.mouse.up();
 
   // Near the right edge of the scroller, the readout flips to the left of the held edge and stays inside.
+  // Let the cancelled ripple's neighboring clip return before grabbing the shared edge.
+  await expect(page.locator(".tl-lanes")).not.toHaveAttribute("data-sliding");
   await page.keyboard.press("a");
   for (let step = 0; step < 5; step++)
     await page.keyboard.press("Control+Equal");
