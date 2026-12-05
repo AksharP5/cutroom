@@ -24,6 +24,12 @@ import { showToast } from "../workspace";
 
 export type SourcePlacement = "insert" | "overwrite" | "replace" | "top";
 
+export function playheadPlacementFrame() {
+  const { frame, duration } = useTransport.getState();
+  // The playhead stops on the last frame, so from there the clip goes after it, at the end.
+  return duration > 0 && frame === duration - 1 ? duration : frame;
+}
+
 /**
  * Places media at the playhead on the destination tracks the headers show: picture on the video
  * destination, sound on the audio one, a video's own sound included. A locked destination
@@ -37,11 +43,11 @@ export function placeAtPlayhead(
   /** Runs with the accepted preview, before the server replies. */
   onPlace?: () => void,
   sourceTime?: ExactTime,
+  at?: number,
 ) {
-  const { frame, duration } = useTransport.getState();
-  // The playhead stops on the last frame, so from there the clip goes after it, at the end.
-  const at = duration > 0 && frame === duration - 1 ? duration : frame;
-  let end = at;
+  const { frame } = useTransport.getState();
+  const targetAt = at ?? playheadPlacementFrame();
+  let end = targetAt;
   let saved = () => {};
   return editTimeline(
     projectId,
@@ -60,7 +66,7 @@ export function placeAtPlayhead(
         timeline.fps,
         useTimeline.getState().composition,
       );
-      end = at + placed.frames;
+      end = targetAt + placed.frames;
       const picture = !isAudioKind(media.kind) && videoEnabled;
       const sound =
         audioEnabled &&
@@ -149,7 +155,7 @@ export function placeAtPlayhead(
         const { track, create } = higherPlacementTrack(
           timeline,
           destination,
-          at,
+          targetAt,
           placed.frames,
         );
         return dropPreview(
@@ -160,8 +166,8 @@ export function placeAtPlayhead(
             hasAudio: sound,
           },
           track,
-          at,
-          at,
+          targetAt,
+          targetAt,
           0,
           create,
         ).commands;
@@ -171,8 +177,8 @@ export function placeAtPlayhead(
           timeline,
           { ...placed, kind: "audio" },
           audio,
-          at,
-          at,
+          targetAt,
+          targetAt,
           0,
           [],
           mode,
@@ -183,8 +189,8 @@ export function placeAtPlayhead(
         timeline,
         { ...placed, hasAudio: sound },
         video,
-        at,
-        at,
+        targetAt,
+        targetAt,
         0,
         missing ? [audio] : [],
         mode,

@@ -419,6 +419,11 @@ const project = (projectId: string) =>
 
 let queue = Promise.resolve();
 let compositionRequest = 0;
+
+/** Monotonic count of timeline and composition opens, so async work from an earlier visit drops. */
+export function currentCompositionEpoch() {
+  return compositionRequest;
+}
 /** The engine's last answer for the open composition, which the shown view starts from. */
 let confirmed: { projectId: string; view: TimelineView } | null = null;
 /** Each composition's last answer in the open project, so returning to one shows it at once. */

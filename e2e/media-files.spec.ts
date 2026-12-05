@@ -811,3 +811,362 @@ test("acting on a video row before its probe returns still opens or places it, w
     releaseSecond.resolve();
   }
 });
+
+test("pending probe placement snapshots the click frame, discards replaced files, and ignores stale 404 menus", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: `Pending probe guards ${Date.now()}`, duration: 6 },
+      })
+    ).json(),
+  );
+  const assets = join(project.path, "assets");
+  await mkdir(assets, { recursive: true });
+  await exec("ffmpeg", [
+    "-v",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "testsrc2=s=320x180:r=30:d=3",
+    "-f",
+    "lavfi",
+    "-i",
+    "sine=frequency=440:duration=3",
+    "-c:v",
+    "libx264",
+    "-preset",
+    "ultrafast",
+    "-c:a",
+    "aac",
+    "-shortest",
+    join(assets, "frame-snap.mp4"),
+  ]);
+  await copyFile(join(assets, "frame-snap.mp4"), join(assets, "replaced.mp4"));
+  await writeFile(join(assets, "stale-404.mp4"), "");
+
+  const releaseSnap = Promise.withResolvers<void>();
+  const releaseReplacedFirst = Promise.withResolvers<void>();
+  const secondReplacedSeen = Promise.withResolvers<void>();
+  const releaseBroken = Promise.withResolvers<void>();
+  const brokenSettled = Promise.withResolvers<void>();
+  let firstReplacedVersion: string | null = null;
+  let brokenRequests = 0;
+
+  await page.route("**/media/probe?*", async (route) => {
+    const url = new URL(route.request().url());
+    const path = url.searchParams.get("path");
+    const version = url.searchParams.get("v");
+    if (path === "assets/frame-snap.mp4") {
+      await releaseSnap.promise;
+      await route.continue();
+      return;
+    }
+    if (path === "assets/replaced.mp4") {
+      if (firstReplacedVersion === null) {
+        firstReplacedVersion = version ?? "";
+        await releaseReplacedFirst.promise;
+      } else if (version !== firstReplacedVersion) {
+        secondReplacedSeen.resolve();
+      }
+      await route.continue();
+      return;
+    }
+    if (path === "assets/stale-404.mp4") {
+      brokenRequests++;
+      await releaseBroken.promise;
+      await route.fulfill({ status: 404, body: "" });
+      brokenSettled.resolve();
+      return;
+    }
+    await route.continue();
+  });
+
+  const media = page.getByRole("region", { name: "Media", exact: true });
+  const row = (name: string) =>
+    media.getByRole("listitem").filter({ hasText: name });
+  const timeline = page.getByRole("region", { name: "Timeline" });
+  const readClips = async () =>
+    TimelineViewSchema.parse(
+      await (
+        await request.get(`/api/cutroom/projects/${project.id}/timeline`)
+      ).json(),
+    ).timeline.clips;
+
+  try {
+    await page.goto(`/#project/${project.id}`);
+    await expect(timeline.locator("[data-clip]")).toHaveCount(3);
+
+    // 1. Overwrite clicked at 00:00:00:00, playhead moved to 00:00:04:00 before probe releases -> lands at frame 0.
+    await expect(row("frame-snap.mp4")).toHaveAttribute("draggable", "false");
+    await row("frame-snap.mp4").click({ button: "right" });
+    await page
+      .getByRole("menu", { name: "assets/frame-snap.mp4" })
+      .getByRole("menuitem", { name: "Overwrite at playhead" })
+      .click();
+    await seekFrame(page, 120);
+    releaseSnap.resolve();
+    await expect(
+      timeline.locator('.tl-clip.video[data-clip^="frame-snap"]'),
+    ).toBeVisible();
+    await expect
+      .poll(
+        async () =>
+          (await readClips()).find(
+            (clip) =>
+              clip.kind === "video" && clip.src === "assets/frame-snap.mp4",
+          )?.start,
+      )
+      .toBe(0);
+
+    // 2. File replaced at the same path while probe is in flight -> stale placement is discarded.
+    await expect(row("replaced.mp4")).toHaveAttribute("draggable", "false");
+    await row("replaced.mp4").click({ button: "right" });
+    await page
+      .getByRole("menu", { name: "assets/replaced.mp4" })
+      .getByRole("menuitem", { name: "Overwrite at playhead" })
+      .click();
+    await exec("ffmpeg", [
+      "-y",
+      "-v",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      "color=red:s=320x180:r=30:d=1",
+      "-c:v",
+      "libx264",
+      "-preset",
+      "ultrafast",
+      join(assets, "replaced.mp4"),
+    ]);
+    await secondReplacedSeen.promise;
+    await expect(row("replaced.mp4")).toHaveAttribute("draggable", "true");
+    releaseReplacedFirst.resolve();
+    await page.waitForTimeout(200);
+    expect(
+      (await readClips()).some((clip) => clip.src === "assets/replaced.mp4"),
+    ).toBe(false);
+
+    // 3. Menu opened while pending, probe fails 404 while menu stays open -> clicking Overwrite does not retry or place.
+    await expect(row("stale-404.mp4")).toHaveAttribute("draggable", "false");
+    await row("stale-404.mp4").click({ button: "right" });
+    const staleMenu = page.getByRole("menu", { name: "assets/stale-404.mp4" });
+    const overwriteStale = staleMenu.getByRole("menuitem", {
+      name: "Overwrite at playhead",
+    });
+    await expect(overwriteStale).toBeEnabled();
+    releaseBroken.resolve();
+    await brokenSettled.promise;
+    await page.waitForTimeout(100);
+    await overwriteStale.click();
+    await page.waitForTimeout(200);
+    expect(brokenRequests).toBe(1);
+    expect(
+      (await readClips()).some((clip) => clip.src === "assets/stale-404.mp4"),
+    ).toBe(false);
+  } finally {
+    releaseSnap.resolve();
+    releaseReplacedFirst.resolve();
+    releaseBroken.resolve();
+  }
+});
+
+test("pending probe source open respects source session epoch in both directions", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: `Pending source epoch ${Date.now()}`, duration: 6 },
+      })
+    ).json(),
+  );
+  const assets = join(project.path, "assets");
+  await mkdir(assets, { recursive: true });
+  await exec("ffmpeg", [
+    "-v",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "testsrc2=s=320x180:r=30:d=3",
+    "-f",
+    "lavfi",
+    "-i",
+    "sine=frequency=440:duration=3",
+    "-c:v",
+    "libx264",
+    "-preset",
+    "ultrafast",
+    "-c:a",
+    "aac",
+    "-shortest",
+    join(assets, "talk.mp4"),
+  ]);
+  await copyFile(join(assets, "talk.mp4"), join(assets, "delayed-a.mp4"));
+  await copyFile(join(assets, "talk.mp4"), join(assets, "delayed-b.mp4"));
+  const index = join(project.path, "index.html");
+  await writeFile(
+    index,
+    (await readFile(index, "utf8")).replace(
+      /<main([^>]*)>[\s\S]*<\/main>/,
+      `<main$1>
+    <video src="assets/talk.mp4" muted id="picture" class="clip" data-start="0" data-duration="3" data-track-index="0" data-link="pair"></video>
+    <audio src="assets/talk.mp4" id="sound" class="clip" data-start="0" data-duration="3" data-track-index="1" data-link="pair"></audio>
+    </main>`,
+    ),
+  );
+
+  const releaseTalk = Promise.withResolvers<void>();
+  const releaseA = Promise.withResolvers<void>();
+  const releaseB = Promise.withResolvers<void>();
+  await page.route("**/media/probe?*", async (route) => {
+    const path = new URL(route.request().url()).searchParams.get("path");
+    if (path === "assets/talk.mp4") await releaseTalk.promise;
+    if (path === "assets/delayed-a.mp4") await releaseA.promise;
+    if (path === "assets/delayed-b.mp4") await releaseB.promise;
+    await route.continue();
+  });
+
+  const media = page.getByRole("region", { name: "Media", exact: true });
+  const row = (name: string) =>
+    media.getByRole("listitem").filter({ hasText: name });
+  const timeline = page.getByRole("region", { name: "Timeline" });
+  const source = page.getByRole("group", { name: "Source", exact: true });
+
+  try {
+    await page.goto(`/#project/${project.id}`);
+    await expect(timeline.locator("[data-clip]")).toHaveCount(2);
+    await expect(row("delayed-a.mp4")).toHaveAttribute("draggable", "false");
+
+    // Direction (a): Match Frame + close Source while delayed double-click is in flight -> stays closed.
+    await row("delayed-a.mp4").dblclick();
+    await page.keyboard.press("Control+5");
+    await page.keyboard.press("f");
+    await expect(source.locator(".edit-source-name")).toHaveText("talk.mp4");
+    await source.getByRole("button", { name: "Close source" }).click();
+    await expect(page.locator(".edit-source")).toHaveCount(0);
+    releaseA.resolve();
+    await expect(row("delayed-a.mp4")).toHaveAttribute("draggable", "true");
+    await page.waitForTimeout(150);
+    await expect(page.locator(".edit-source")).toHaveCount(0);
+
+    // Direction (b): Timing update on currently loaded Source clip does not drop latest double-click.
+    await page.keyboard.press("Control+5");
+    await page.keyboard.press("f");
+    await expect(source.locator(".edit-source-name")).toHaveText("talk.mp4");
+    await expect(row("delayed-b.mp4")).toHaveAttribute("draggable", "false");
+    await row("delayed-b.mp4").dblclick();
+    // Releasing talk.mp4 triggers setSourceVideoTiming on the already-open Source clip.
+    releaseTalk.resolve();
+    await expect(row("talk.mp4")).toHaveAttribute("draggable", "true");
+    await page.waitForTimeout(100);
+    releaseB.resolve();
+    await expect(source.locator(".edit-source-name")).toHaveText(
+      "delayed-b.mp4",
+    );
+  } finally {
+    releaseTalk.resolve();
+    releaseA.resolve();
+    releaseB.resolve();
+  }
+});
+
+test("leaving and returning to a composition cancels queued pending probe placement", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: `Pending nav epoch ${Date.now()}`, duration: 6 },
+      })
+    ).json(),
+  );
+  const assets = join(project.path, "assets");
+  await mkdir(assets, { recursive: true });
+  await mkdir(join(project.path, "compositions"), { recursive: true });
+  await exec("ffmpeg", [
+    "-v",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "testsrc2=s=320x180:r=30:d=2",
+    "-c:v",
+    "libx264",
+    "-preset",
+    "ultrafast",
+    join(assets, "queued.mp4"),
+  ]);
+  await writeFile(
+    join(project.path, "compositions", "intro.html"),
+    `<!doctype html>
+<html lang="en">
+<body>
+  <div id="intro-root" data-composition-id="intro" data-start="0" data-duration="4" data-width="1920" data-height="1080">
+    <div id="intro-title" class="clip" data-start="0" data-duration="4" data-track-index="0">Intro</div>
+  </div>
+</body>
+</html>`,
+  );
+  const index = join(project.path, "index.html");
+  await writeFile(
+    index,
+    (await readFile(index, "utf8")).replace(
+      /<main([^>]*)>[\s\S]*<\/main>/,
+      `<main$1>
+    <div id="intro" class="clip" data-composition-id="intro" data-composition-src="compositions/intro.html" data-start="0" data-duration="4" data-track-index="0" data-width="1920" data-height="1080" data-label="Intro scene"></div>
+    </main>`,
+    ),
+  );
+
+  const releaseQueued = Promise.withResolvers<void>();
+  await page.route("**/media/probe?*", async (route) => {
+    const path = new URL(route.request().url()).searchParams.get("path");
+    if (path === "assets/queued.mp4") await releaseQueued.promise;
+    await route.continue();
+  });
+
+  const media = page.getByRole("region", { name: "Media", exact: true });
+  const row = (name: string) =>
+    media.getByRole("listitem").filter({ hasText: name });
+  const timeline = page.getByRole("region", { name: "Timeline" });
+  const breadcrumb = page.getByRole("navigation", { name: "Composition" });
+
+  try {
+    await page.goto(`/#project/${project.id}`);
+    await expect(timeline.locator('[data-clip="intro"]')).toBeVisible();
+    await expect(row("queued.mp4")).toHaveAttribute("draggable", "false");
+
+    await row("queued.mp4").click({ button: "right" });
+    await page
+      .getByRole("menu", { name: "assets/queued.mp4" })
+      .getByRole("menuitem", { name: "Overwrite at playhead" })
+      .click();
+
+    // Leave root into subcomposition, then return to root while probe is still in flight.
+    await timeline.locator('[data-clip="intro"]').dblclick();
+    await expect(timeline.locator('[data-clip="intro-title"]')).toBeVisible();
+    await breadcrumb.getByRole("button").first().click();
+    await expect(breadcrumb).toHaveCount(0);
+    await expect(timeline.locator('[data-clip="intro"]')).toBeVisible();
+
+    releaseQueued.resolve();
+    await expect(row("queued.mp4")).toHaveAttribute("draggable", "true");
+    await page.waitForTimeout(200);
+    const clips = TimelineViewSchema.parse(
+      await (
+        await request.get(`/api/cutroom/projects/${project.id}/timeline`)
+      ).json(),
+    ).timeline.clips;
+    expect(clips.some((clip) => clip.src === "assets/queued.mp4")).toBe(false);
+  } finally {
+    releaseQueued.resolve();
+  }
+});

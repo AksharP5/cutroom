@@ -40,9 +40,17 @@ type ProbeEntry = {
 };
 
 const inFlightProbes = new Map<string, ProbeEntry>();
+const failedProbes = new Set<string>();
+
+function rememberFailedProbe(url: string) {
+  failedProbes.add(url);
+  if (failedProbes.size > 200)
+    failedProbes.delete(failedProbes.values().next().value!);
+}
 
 export async function fetchMediaProbe(url: string, signal?: AbortSignal) {
   signal?.throwIfAborted();
+  if (failedProbes.has(url)) return null;
   let entry = inFlightProbes.get(url);
   if (!entry) {
     const controller = new AbortController();
@@ -53,9 +61,13 @@ export async function fetchMediaProbe(url: string, signal?: AbortSignal) {
       promise: Promise.resolve(null),
     };
     created.promise = fetchMediaReady(url, controller.signal, 50, "GET", 1000)
-      .then(async (response) =>
-        response ? MediaInfoSchema.parse(await response.json()) : null,
-      )
+      .then(async (response) => {
+        if (!response) {
+          rememberFailedProbe(url);
+          return null;
+        }
+        return MediaInfoSchema.parse(await response.json());
+      })
       .finally(() => {
         created.done = true;
         if (inFlightProbes.get(url) === created) inFlightProbes.delete(url);

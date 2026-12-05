@@ -30,11 +30,20 @@ import {
 import { useOfflineMedia } from "../edit/offlineMedia";
 import { usePreparation } from "../edit/preparation";
 import { newTimeline } from "../edit/compositions";
-import { placeAtPlayhead } from "../edit/placeMedia";
+import { placeAtPlayhead, playheadPlacementFrame } from "../edit/placeMedia";
 import { addMediaVersion, versionMediaTarget } from "../edit/versions";
 import { clipName } from "../../shared/timeline/labels";
-import { closeSource, openSource, useSource } from "../edit/source";
-import { stepHistory, useTimeline } from "../edit/timeline";
+import {
+  closeSource,
+  currentSourceEpoch,
+  openSource,
+  useSource,
+} from "../edit/source";
+import {
+  currentCompositionEpoch,
+  stepHistory,
+  useTimeline,
+} from "../edit/timeline";
 import { durationLabel, listStep } from "../home";
 import {
   actionFor,
@@ -207,6 +216,10 @@ function MediaRow({
       ? mediaAssetUrl(projectId, "probe", path, changed)
       : null;
   const probe = useMediaProbe(seen ? probeUrl : null);
+  const probeRef = useRef(probe);
+  probeRef.current = probe;
+  const goneRef = useRef(gone);
+  goneRef.current = gone;
   const video = probe?.video;
   const duration = video?.duration ?? audioDuration;
   const src = mediaUrl(projectId, path, changed);
@@ -232,15 +245,25 @@ function MediaRow({
   };
   const dragged = () => dragFromProbe(probe);
   const resolveDragged = async (): Promise<MediaDrag | null> => {
+    if (goneRef.current) return null;
+    const fileVersion = useWorkspace.getState().fileChanges[path];
+    if (fileVersion === null || fileVersion !== changed) return null;
     if (placeable) return dragged();
+    if (probeRef.current === null) return null;
+    if (probeRef.current !== undefined) {
+      return probeRef.current.video && probeRef.current.video.duration > 0
+        ? dragFromProbe(probeRef.current)
+        : null;
+    }
     if (!pendingProbe || !probeUrl) return null;
     const info = await resolveMediaProbe(probeUrl);
     if (!info?.video || !(info.video.duration > 0)) return null;
     const timeline = useTimeline.getState();
     if (
+      goneRef.current ||
       timeline.projectId !== projectId ||
       !timeline.view ||
-      useWorkspace.getState().fileChanges[path] === null
+      useWorkspace.getState().fileChanges[path] !== fileVersion
     )
       return null;
     return dragFromProbe(info);
@@ -250,6 +273,11 @@ function MediaRow({
     const timeline = useTimeline.getState();
     if (!timeline.view) return;
     if (placeable) {
+      if (
+        goneRef.current ||
+        useWorkspace.getState().fileChanges[path] !== changed
+      )
+        return;
       openRequest++;
       openSource(dragged());
       // The transport keys go to the source now, not to moving through the list.
@@ -258,18 +286,18 @@ function MediaRow({
     }
     if (!pendingProbe) return;
     const request = ++openRequest;
-    const previousSource = useSource.getState().file;
-    const openingComposition = timeline.composition;
+    const sourceEpoch = currentSourceEpoch();
+    const navEpoch = currentCompositionEpoch();
     void resolveDragged().then((item) => {
       if (!item || request !== openRequest) return;
       const current = useTimeline.getState();
       if (
         current.projectId !== projectId ||
-        current.composition !== openingComposition ||
+        currentCompositionEpoch() !== navEpoch ||
         !current.view
       )
         return;
-      if (useSource.getState().file !== previousSource) return;
+      if (currentSourceEpoch() !== sourceEpoch) return;
       openSource(item);
       row.current?.blur();
     });
@@ -323,21 +351,41 @@ function MediaRow({
         const state = useTimeline.getState();
         const unplaceable = !(placeable || pendingProbe) || !state.view;
         const place = (mode: "insert" | "overwrite") => {
+          const at = playheadPlacementFrame();
           if (placeable) {
-            void placeAtPlayhead(projectId, dragged(), mode);
+            if (
+              goneRef.current ||
+              useWorkspace.getState().fileChanges[path] !== changed
+            )
+              return;
+            void placeAtPlayhead(
+              projectId,
+              dragged(),
+              mode,
+              undefined,
+              undefined,
+              at,
+            );
             return;
           }
-          const openingComposition = state.composition;
+          const navEpoch = currentCompositionEpoch();
           void resolveDragged().then((item) => {
             if (!item) return;
             const current = useTimeline.getState();
             if (
               current.projectId !== projectId ||
-              current.composition !== openingComposition ||
+              currentCompositionEpoch() !== navEpoch ||
               !current.view
             )
               return;
-            void placeAtPlayhead(projectId, item, mode);
+            void placeAtPlayhead(
+              projectId,
+              item,
+              mode,
+              undefined,
+              undefined,
+              at,
+            );
           });
         };
         const reveal = revealRows(`${projectPath}/${path}`);
