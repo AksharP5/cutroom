@@ -58,6 +58,20 @@ import { isTimelinePath } from "../../shared/sourcePaths";
 import { ReviewItemSchema } from "../../shared/review";
 import { seamsOf, showSeams } from "../timeline/seams";
 import {
+  clearRefusalMarks,
+  refusalTargets,
+  showRefusalMarks,
+} from "../timeline/refusals";
+import type { RefusalTargetInput } from "../timeline/refusals";
+import {
+  bumpRefusalEpoch,
+  clearHudRefusal,
+  currentRefusalEpoch,
+  heldKeyEpoch,
+  showHudRefusal,
+} from "./hud";
+import { transport } from "./transport";
+import {
   dismissAnimationFeedback,
   showAnimationFeedback,
 } from "./animationFeedback";
@@ -398,6 +412,8 @@ interface Edit {
   held?: boolean;
   /** Made by a key, so it and its Undo and Redo mark the lanes they changed. */
   keyed?: boolean;
+  /** Refusal epoch of the key press (or latest dropped dependent key press) that owns this edit. */
+  epoch?: number;
   grouped?: boolean;
   failure: string | null;
   /** Resolves when this save has left the queue, including when it was refused. */
@@ -569,17 +585,22 @@ function clearOutsideNotice() {
 let refusedAt = 0;
 let refused = "";
 
-/**
- * A refused key answers in one neutral sentence that the next key clears. Anything else failed:
- * it shows red and stays until something replaces it.
- */
-function showRefusal(error?: unknown) {
-  const refusal =
+function isRefusal(error?: unknown) {
+  return (
     error === undefined ||
     error instanceof TimelineError ||
     (error instanceof ApiError &&
       error.status === 422 &&
-      isTimelineErrorCode(error.code));
+      isTimelineErrorCode(error.code))
+  );
+}
+
+/**
+ * A refused non-keyboard edit answers in one neutral sentence that the next key clears. Anything
+ * else failed: it shows red and stays until something replaces it.
+ */
+function showRefusal(error?: unknown) {
+  const refusal = isRefusal(error);
   refusedAt = performance.now();
   refused = refusal ? lastToast : "";
   showToast(lastToast, null, { tone: refusal ? "info" : "error" });
@@ -594,11 +615,77 @@ export function clearRefusal(event: Event) {
   if (toast && toast === refused && refusedAt < event.timeStamp) showToast("");
 }
 
+function canShowKeyRefusal(
+  projectId: string,
+  composition: string | undefined,
+  epoch: number,
+) {
+  if (epoch !== currentRefusalEpoch()) return false;
+  const current = useTimeline.getState();
+  if (current.projectId !== projectId) return false;
+  if (composition !== undefined && current.view?.composition !== composition)
+    return false;
+  if (typeof document !== "undefined") {
+    if (document.querySelector("dialog[open]")) return false;
+    if (
+      document.activeElement instanceof Element &&
+      document.activeElement.closest(
+        "input, textarea, select, [contenteditable]:not([contenteditable=false]), dialog, [role=dialog]",
+      )
+    )
+      return false;
+  }
+  return true;
+}
+
+/**
+ * Shows a keyboard refusal in the viewer HUD and marks its target clips/edges (or clears any
+ * previous refusal marks when targetless), discarding stale async refusals silently.
+ */
+export function showKeyRefusal(
+  projectId: string,
+  composition: string | undefined,
+  message: string,
+  options?: {
+    epoch?: number;
+    timeline?: Timeline;
+    target?: RefusalTargetInput;
+  },
+): boolean {
+  const epoch = options?.epoch ?? currentRefusalEpoch();
+  if (!canShowKeyRefusal(projectId, composition, epoch)) return false;
+  if (!showHudRefusal(transport, message, epoch)) return false;
+  bumpRefusalEpoch();
+  if (composition !== undefined && options?.timeline && options.target) {
+    showRefusalMarks(
+      projectId,
+      composition,
+      refusalTargets(options.timeline, options.target),
+    );
+  } else {
+    clearRefusalMarks();
+  }
+  return true;
+}
+
 const heldEditRefusal = "An agent changed those clips first.";
 
 function invalidateHeldEdit(hold: HeldEdit | null) {
   if (!hold) return;
   hold.invalidated = true;
+  if (hold.edit.keyed) {
+    showKeyRefusal(
+      hold.edit.projectId,
+      hold.edit.composition,
+      heldEditRefusal,
+      {
+        epoch: hold.edit.epoch,
+        timeline: hold.before,
+        target: { commands: hold.edit.commands },
+      },
+    );
+    return;
+  }
   lastToast = heldEditRefusal;
   showRefusal();
 }
@@ -742,6 +829,9 @@ export function openTimeline(
   compositionRequest++;
   pendingNavigation = null;
   dismissAnimationFeedback();
+  bumpRefusalEpoch();
+  clearRefusalMarks();
+  clearHudRefusal(transport);
   confirmed = null;
   answers.clear();
   historyPictures.clear();
@@ -1141,6 +1231,7 @@ export function showComposition(
   selection: Selection,
 ) {
   const request = ++compositionRequest;
+  bumpRefusalEpoch();
   const current = () =>
     request === compositionRequest &&
     useTimeline.getState().projectId === projectId;
@@ -1148,6 +1239,9 @@ export function showComposition(
     if (!current()) return;
     if (pendingNavigation?.request === request) pendingNavigation = null;
     confirmed = view ? { projectId, view } : null;
+    bumpRefusalEpoch();
+    clearRefusalMarks();
+    clearHudRefusal(transport);
     dismissRipple();
     rippleRevision = null;
     useTimeline.setState({
@@ -1365,6 +1459,11 @@ function dropDependents(refused: Edit) {
     if (edit === refused || ![...edit.uses].some((id) => gone.has(id)))
       continue;
     edit.dropped = true;
+    if (
+      edit.epoch !== undefined &&
+      (refused.epoch === undefined || edit.epoch > refused.epoch)
+    )
+      refused.epoch = edit.epoch;
     for (const id of edit.creates) gone.add(id);
   }
   pending = pending.filter((edit) => edit !== refused && !edit.dropped);
@@ -1519,10 +1618,13 @@ export async function editTimeline(
   /** Runs with the accepted optimistic edit, before another key can act on it. */
   onApply?: OnEditApplied,
   onCommit?: (view: TimelineView) => void,
-  /** The edit came from a key: it marks the lanes it changed. `held` joins a repeated key. */
-  key?: { held?: HeldKey },
+  /** The edit came from a key: it marks the lanes it changed, and refusals go to the HUD. `held` joins a repeated key. */
+  key?: { held?: HeldKey; target?: RefusalTargetInput; epoch?: number },
 ) {
   const heldKey = key?.held;
+  const epoch =
+    key?.epoch ??
+    (heldKey?.repeat ? (heldKeyEpoch(heldKey) ?? -1) : currentRefusalEpoch());
   const { view, projectId: open } = useTimeline.getState();
   if (!view || open !== projectId) return false;
   if (
@@ -1535,6 +1637,7 @@ export async function editTimeline(
   const followed = lastToast;
   let edit: Edit | null = null;
   let draft: HeldEdit | undefined;
+  let builtCommands: Command[] | undefined;
   let accepted = false;
   const saved = Promise.withResolvers<void>();
   const outcome = heldKey ? Promise.withResolvers<boolean>() : null;
@@ -1547,6 +1650,7 @@ export async function editTimeline(
       );
     const input = z.array(CommandSchema).parse(build(from));
     if (!input.length) return false;
+    builtCommands = input;
     let removed: RemovedClips = new Map();
     const named = name(
       input,
@@ -1629,6 +1733,7 @@ export async function editTimeline(
       gesture: basis !== undefined,
       held: repetition !== undefined,
       keyed: !!key,
+      ...(key && { epoch }),
       failure: null,
       saved: saved.promise,
       onScreen: afterPaint(),
@@ -1794,10 +1899,28 @@ export async function editTimeline(
     });
     // The owner already took it back with Undo.
     if (edit?.undoneBy !== undefined) return accepted;
-    lastToast = humanReason(
+    const reason = humanReason(
       error instanceof Error ? error.message : String(error),
       view.timeline,
     );
+    if (key && isRefusal(error)) {
+      if (!draft?.invalidated) {
+        const clipIds =
+          error instanceof TimelineError ? error.clipIds : undefined;
+        showKeyRefusal(projectId, view.composition, reason, {
+          epoch: edit?.epoch ?? epoch,
+          timeline: shownView?.timeline ?? view.timeline,
+          target: {
+            ...key.target,
+            ...(clipIds !== undefined && { clipIds }),
+            commands: builtCommands,
+          },
+        });
+      }
+      if (!pending.length) tellBurst(projectId);
+      return accepted;
+    }
+    lastToast = reason;
     if (!draft?.invalidated || useWorkspace.getState().toast !== lastToast)
       showRefusal(error);
     if (!pending.length) tellBurst(projectId);
@@ -2198,6 +2321,8 @@ export function clipboardEdit(
   onCopied?: (count: number) => void,
 ) {
   const { selection, view } = useTimeline.getState();
+  const epoch = currentRefusalEpoch();
+  const composition = view?.composition;
   const clipIds = [...selection.ids];
   const seen = view?.timeline;
   clipboardTask = clipboardTask
@@ -2205,7 +2330,13 @@ export function clipboardEdit(
       if (action === "copy" || action === "cut" || action === "rippleCut") {
         if (!seen) return;
         if (!clipIds.length) {
-          if (action === "rippleCut") showToast("Select clips to ripple cut.");
+          if (action === "rippleCut")
+            showKeyRefusal(
+              projectId,
+              composition,
+              "Select clips to ripple cut.",
+              { epoch },
+            );
           return;
         }
         const targets = copyClips(seen, clipIds);
@@ -2214,8 +2345,13 @@ export function clipboardEdit(
           if (
             anchorsChanged({ clips: targets, destinations: [] }, view.timeline)
           )
-            throw new Error(
+            throw new TimelineError(
+              "unsupported",
               "An agent changed those clips first. Copy them again.",
+              undefined,
+              undefined,
+              undefined,
+              clipIds,
             );
           return api(
             `${project(projectId)}/timeline/copy`,
@@ -2245,12 +2381,17 @@ export function clipboardEdit(
             action === "cut" ? "Cut clips" : "Ripple cut clips",
             () => [{ type: "remove", clipIds, ripple: action === "rippleCut" }],
             seen,
+            undefined,
+            undefined,
+            { epoch, target: { selection: selection.ids, frame: at } },
           );
         return;
       }
       const clipboardId = clipboardIds.get(projectId);
       if (!clipboardId) {
-        showToast("Copy clips before pasting.");
+        showKeyRefusal(projectId, composition, "Copy clips before pasting.", {
+          epoch,
+        });
         return;
       }
       if (action === "attributes") {
@@ -2272,6 +2413,10 @@ export function clipboardEdit(
               throw new TimelineError(
                 "unsupported",
                 "Paste requires timelines with the same frame rate.",
+                undefined,
+                undefined,
+                undefined,
+                [],
               );
             const result = pasteAttributes(
               timeline,
@@ -2283,6 +2428,10 @@ export function clipboardEdit(
             noChanges = result.commands.length === 0;
             return result.commands;
           },
+          undefined,
+          undefined,
+          undefined,
+          { epoch, target: { selection: selection.ids, frame: at } },
         );
         if (skippedSpeed && (accepted || noChanges))
           showToast(
@@ -2308,10 +2457,36 @@ export function clipboardEdit(
             selection: { ids, anchor: [...ids][0] ?? null },
           });
         },
+        undefined,
+        { epoch, target: { frame: at } },
       );
     })
     .catch((error: unknown) => {
-      showToast(error instanceof Error ? error.message : String(error));
+      const message = error instanceof Error ? error.message : String(error);
+      if (
+        isRefusal(error) ||
+        (error instanceof ApiError && error.status === 422)
+      ) {
+        const targetIds =
+          error instanceof TimelineError ? error.clipIds : undefined;
+        showKeyRefusal(
+          projectId,
+          composition,
+          seen ? humanReason(message, seen) : message,
+          {
+            epoch,
+            timeline: seen,
+            target:
+              targetIds !== undefined
+                ? { clipIds: targetIds }
+                : action === "overwrite" || action === "insert"
+                  ? { clipIds: [] }
+                  : { selection: selection.ids },
+          },
+        );
+        return;
+      }
+      showToast(message);
     });
 }
 

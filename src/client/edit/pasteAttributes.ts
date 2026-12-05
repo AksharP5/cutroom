@@ -20,11 +20,19 @@ export function pasteAttributes(
     throw new TimelineError(
       "not_found",
       "Copy a clip before pasting its attributes.",
+      undefined,
+      undefined,
+      undefined,
+      [],
     );
   if (!selected.size)
     throw new TimelineError(
       "not_found",
       "Select clips to paste the attributes onto.",
+      undefined,
+      undefined,
+      undefined,
+      [],
     );
   const group = source.link
     ? copied.filter(({ link }) => link === source.link)
@@ -111,6 +119,10 @@ export function pasteAttributes(
     throw new TimelineError(
       "unsupported",
       "The selected clips have no compatible attributes to paste.",
+      undefined,
+      undefined,
+      undefined,
+      [...selected],
     );
   return { commands, skippedSpeed };
 }
