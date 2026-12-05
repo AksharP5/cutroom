@@ -890,11 +890,18 @@ test("sound linked to a picture is its speech, other sound is not", () => {
 });
 
 test("viewport zoom skips duplicate scroll notifications while preserving anchor and follow updates", () => {
-  const prevWindow = globalThis.window;
-  const prevDocument = globalThis.document;
-  const prevResizeObserver = globalThis.ResizeObserver;
-  const prevRaf = globalThis.requestAnimationFrame;
-  const prevCancelRaf = globalThis.cancelAnimationFrame;
+  const globals = globalThis as Record<string, unknown>;
+  const saved = [
+    "window",
+    "document",
+    "ResizeObserver",
+    "requestAnimationFrame",
+    "cancelAnimationFrame",
+  ].map((key) => ({
+    key,
+    had: Object.prototype.hasOwnProperty.call(globals, key),
+    value: globals[key],
+  }));
 
   const listeners = new Map<string, Set<(event: unknown) => void>>();
   const on = (type: string, fn: (event: unknown) => void) => {
@@ -1024,12 +1031,9 @@ test("viewport zoom skips duplicate scroll notifications while preserving anchor
 
     view.destroy();
   } finally {
-    Object.assign(globalThis, {
-      window: prevWindow,
-      document: prevDocument,
-      ResizeObserver: prevResizeObserver,
-      requestAnimationFrame: prevRaf,
-      cancelAnimationFrame: prevCancelRaf,
-    });
+    for (const { key, had, value } of saved) {
+      if (had) globals[key] = value;
+      else delete globals[key];
+    }
   }
 });
