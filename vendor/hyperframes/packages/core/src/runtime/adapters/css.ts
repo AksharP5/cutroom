@@ -263,8 +263,9 @@ export function createCssAdapter(params?: {
       const toPause: Array<{ entry: (typeof entries)[number]; animations: Animation[] }> = [];
       for (const entry of entries) {
         if (!entry.el.isConnected) continue;
-        const animations = live.get(entry.el);
-        if (!animations) continue;
+        const animations = keepHandles(entry.handles, live.get(entry.el));
+        entry.handles = animations;
+        if (animations.length === 0) continue;
         toPause.push({
           entry,
           animations: animations.filter(
