@@ -304,3 +304,139 @@ test("wells and secondary buttons sit borderless at rest, show edges under high 
     "rgba(255, 255, 255, 0.2) 0px 0px 0px 1px inset",
   );
 });
+
+test("export dialog stays steady while GPU capability resolves and reuses the cached result", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Steady export", duration: 1 },
+      })
+    ).json(),
+  );
+  let gpuRequests = 0;
+  let releaseGpu!: () => void;
+  const gpuGate = new Promise<void>((resolve) => {
+    releaseGpu = resolve;
+  });
+  await page.route("**/api/export-gpu", async (route) => {
+    gpuRequests++;
+    await gpuGate;
+    await route.fulfill({ json: { available: true } });
+  });
+
+  await page.goto(`/#project/${project.id}`);
+  await page.getByRole("button", { name: "Export", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Export", exact: true });
+  const submit = dialog.getByRole("button", {
+    name: "Export MP4",
+    exact: true,
+  });
+  await expect(submit).toBeVisible();
+  await expect(
+    dialog.getByRole("combobox", { name: "Size", exact: true }),
+  ).toBeVisible();
+  await expect(
+    dialog.getByRole("checkbox", { name: "Encode on the GPU", exact: true }),
+  ).toHaveCount(0);
+  // Wait for the modal's open scale transition to settle before measuring geometry.
+  await expect
+    .poll(() => dialog.evaluate((el) => el.getAnimations().length))
+    .toBe(0);
+
+  const beforeDialog = (await dialog.boundingBox())!;
+  const beforeSubmit = (await submit.boundingBox())!;
+
+  releaseGpu();
+  await expect(
+    dialog.getByRole("checkbox", { name: "Encode on the GPU", exact: true }),
+  ).toBeVisible();
+
+  const afterDialog = (await dialog.boundingBox())!;
+  const afterSubmit = (await submit.boundingBox())!;
+  expect(afterDialog.height).toBe(beforeDialog.height);
+  expect(afterDialog.y).toBe(beforeDialog.y);
+  expect(afterSubmit.y).toBe(beforeSubmit.y);
+  expect(gpuRequests).toBe(1);
+
+  // Reopening Export reuses the cached GPU capability without another fetch.
+  await dialog
+    .getByRole("button", { name: "Close dialog", exact: true })
+    .click();
+  await expect(dialog).toBeHidden();
+  await page.getByRole("button", { name: "Export", exact: true }).click();
+  await expect(
+    dialog.getByRole("checkbox", { name: "Encode on the GPU", exact: true }),
+  ).toBeVisible();
+  expect(gpuRequests).toBe(1);
+});
+
+test("export dialog stays steady when GPU is unavailable and omits the slot on reopen", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Steady export no GPU", duration: 1 },
+      })
+    ).json(),
+  );
+  let gpuRequests = 0;
+  let releaseGpu!: () => void;
+  const gpuGate = new Promise<void>((resolve) => {
+    releaseGpu = resolve;
+  });
+  await page.route("**/api/export-gpu", async (route) => {
+    gpuRequests++;
+    await gpuGate;
+    await route.fulfill({ json: { available: false } });
+  });
+
+  await page.goto(`/#project/${project.id}`);
+  await page.getByRole("button", { name: "Export", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Export", exact: true });
+  const submit = dialog.getByRole("button", {
+    name: "Export MP4",
+    exact: true,
+  });
+  await expect(submit).toBeVisible();
+  await expect(
+    dialog.getByRole("combobox", { name: "Size", exact: true }),
+  ).toBeVisible();
+  await expect
+    .poll(() => dialog.evaluate((el) => el.getAnimations().length))
+    .toBe(0);
+
+  const beforeDialog = (await dialog.boundingBox())!;
+  const beforeSubmit = (await submit.boundingBox())!;
+
+  const gpuResponse = page.waitForResponse("**/api/export-gpu");
+  releaseGpu();
+  await gpuResponse;
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      ),
+  );
+
+  const afterDialog = (await dialog.boundingBox())!;
+  const afterSubmit = (await submit.boundingBox())!;
+  expect(afterDialog.height).toBe(beforeDialog.height);
+  expect(afterDialog.y).toBe(beforeDialog.y);
+  expect(afterSubmit.y).toBe(beforeSubmit.y);
+  expect(gpuRequests).toBe(1);
+
+  // Reopening Export omits the reserved slot cleanly once unavailable is cached.
+  await dialog
+    .getByRole("button", { name: "Close dialog", exact: true })
+    .click();
+  await expect(dialog).toBeHidden();
+  await page.getByRole("button", { name: "Export", exact: true }).click();
+  await expect(submit).toBeVisible();
+  await expect(dialog.locator(".export-check-slot")).toHaveCount(0);
+  expect(gpuRequests).toBe(1);
+});

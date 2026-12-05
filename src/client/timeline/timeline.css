@@ -813,6 +813,43 @@ input.tl-track-gain {
 .tl-label.selected:not(.tag, .titled) > .tl-name {
   background: var(--selection);
 }
+/* Full-bleed filmstrips can be pure white, so picture durations sit on a dark pill like the name. */
+.tl-label:is([data-kind="video"], [data-kind="image"]):not(
+    .tag,
+    .titled,
+    [data-held]
+  )
+  > .tl-length {
+  border-radius: 0 0 0 var(--radius-clip);
+  padding: 0 clamp(0px, (100% - 189px) * 9999, 4px);
+  line-height: var(--size-clip-name);
+}
+.tl-label:is([data-kind="video"], [data-kind="image"]):not(
+    .tag,
+    .titled,
+    [data-held]
+  )
+  > .tl-length.tl-preparing {
+  padding: 0 clamp(0px, (100% - 129px) * 9999, 4px);
+}
+.tl-label:is([data-kind="video"], [data-kind="image"]):not(
+    .tag,
+    .titled,
+    .selected,
+    [data-held]
+  )
+  > .tl-length {
+  --text-quiet: var(--text-tertiary);
+  background: var(--surface-hud);
+}
+.tl-label.selected:is([data-kind="video"], [data-kind="image"]):not(
+    .tag,
+    .titled,
+    [data-held]
+  )
+  > .tl-length {
+  background: var(--selection);
+}
 .tl-count {
   margin-left: 6px;
   color: var(--clip-head-meta);
@@ -982,11 +1019,16 @@ input.tl-track-gain {
 .tl-name {
   position: sticky;
   left: calc(var(--size-track-head) + var(--clip-label-inset));
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
   max-width: clamp(0px, (100% - 16px) * 9999, 100%);
   overflow: hidden;
   padding: 1px 0;
   text-overflow: ellipsis;
+}
+/* Keep the sticky name above the fading duration pill on scroll, never over a live trim readout. */
+.tl-label:not([data-held]) > .tl-name {
+  z-index: 1;
 }
 /* Linked picture and sound that drifted apart, by how many frames, as Resolve marks them. */
 .tl-sync {
@@ -1017,13 +1059,14 @@ input.tl-track-gain {
 /*
   The duration shows on clips at least 200px wide. As a clip scrolls out on the left its stuck
   name closes in on the duration, so the duration fades out before they meet: scroll-driven,
-  opacity only, between 190px and 150px of the clip left in view.
+  opacity only, staying clear of the sticky name even on 200–230px clips.
 */
 .tl-label.timed {
   view-timeline: --tl-clip inline;
   view-timeline-inset: var(--size-track-head) 0px;
 }
 .tl-length {
+  flex: none;
   max-width: max(0px, (100% - 189px) * 9999);
   margin-left: auto;
   overflow: hidden;
@@ -1032,7 +1075,7 @@ input.tl-track-gain {
   font-variant-numeric: tabular-nums;
   animation: tl-length-leave linear both;
   animation-timeline: --tl-clip;
-  animation-range: exit calc(100% - 190px) exit calc(100% - 150px);
+  animation-range: exit max(0px, 100% - 235px) exit max(16px, 100% - 200px);
 }
 @keyframes tl-length-leave {
   to {
@@ -1821,8 +1864,10 @@ input.tl-track-gain {
   transition-duration: 0ms;
 }
 .tl-skim-preview .frame-preview-caption {
-  left: 0;
+  inset: auto auto 0 0;
+  width: max-content;
   max-width: min(260px, var(--preview-room, 260px));
+  contain: layout style paint;
   translate: clamp(
       calc(-1 * var(--preview-left-room, 0px)),
       calc(var(--preview-width) / 2 - 50%),

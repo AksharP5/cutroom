@@ -131,3 +131,204 @@ test("sound under its own picture goes unnamed, titles show their words, missing
   await (await menuRow(page, "More", "Compact tracks")).click();
   await expect(height).toHaveAttribute("aria-valuenow", "32");
 });
+
+test("video clip duration sits on a dark pill over white footage and turns paper when selected", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: {
+          name: "White clip duration",
+          width: 320,
+          height: 240,
+          duration: 4,
+        },
+      })
+    ).json(),
+  );
+  media(join(project.path, "white.mp4"), "white", 440);
+  await writeFile(
+    join(project.path, "index.html"),
+    `<!doctype html><html><head><style>html,body{margin:0;background:#000}video{position:absolute;inset:0;width:320px;height:240px}</style></head><body><main data-composition-id="main" data-width="320" data-height="240" data-fps="30" data-duration="4" style="position:relative;width:320px;height:240px">
+<video id="w" muted src="white.mp4" data-start="0" data-duration="4" data-media-start="0" data-track-index="0"></video>
+</main></body></html>`,
+  );
+  await page.goto(`/#project/${project.id}`);
+  const length = page.locator('[data-clip-label="w"] .tl-length');
+  await expect(length).toBeVisible();
+  await expect(length).toHaveText("00:00:04:00");
+
+  const measureContrast = () =>
+    length.evaluate((el) => {
+      const parseRgba = (color: string) => {
+        const m = /rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/.exec(
+          color,
+        );
+        if (!m) throw new Error(`Unparsed color: ${color}`);
+        return [
+          Number(m[1]),
+          Number(m[2]),
+          Number(m[3]),
+          m[4] === undefined ? 1 : Number(m[4]),
+        ] as const;
+      };
+      const over = (
+        fg: readonly [number, number, number, number],
+        bg: readonly [number, number, number],
+      ) =>
+        [0, 1, 2].map((i) =>
+          Math.round(fg[i]! * fg[3] + bg[i]! * (1 - fg[3])),
+        ) as [number, number, number];
+      const lum = ([r, g, b]: readonly [number, number, number]) => {
+        const lin = (c: number) => {
+          const n = c / 255;
+          return n <= 0.04045 ? n / 12.92 : ((n + 0.055) / 1.055) ** 2.4;
+        };
+        return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+      };
+      const ratio = (
+        a: readonly [number, number, number],
+        b: readonly [number, number, number],
+      ) => {
+        const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x);
+        return (hi! + 0.05) / (lo! + 0.05);
+      };
+      const style = getComputedStyle(el);
+      const quiet = el.querySelector<HTMLElement>(".timecode-quiet");
+      const bgRgba = parseRgba(style.backgroundColor);
+      const bgOverWhite = over(bgRgba, [255, 255, 255]);
+      const textRgb = over(parseRgba(style.color), bgOverWhite);
+      const quietRgb = quiet
+        ? over(parseRgba(getComputedStyle(quiet).color), bgOverWhite)
+        : null;
+      return {
+        bgAlpha: bgRgba[3],
+        bgOverWhite,
+        textContrast: ratio(textRgb, bgOverWhite),
+        quietContrast: quietRgb ? ratio(quietRgb, bgOverWhite) : null,
+      };
+    });
+
+  const unselected = await measureContrast();
+  expect(unselected.bgAlpha).toBeGreaterThanOrEqual(0.9);
+  expect(unselected.textContrast).toBeGreaterThanOrEqual(4.5);
+  expect(unselected.quietContrast).not.toBeNull();
+  expect(unselected.quietContrast!).toBeGreaterThanOrEqual(4.5);
+
+  await page.locator('[data-clip="w"]').click();
+  await expect(page.locator('[data-clip-label="w"]')).toHaveCSS(
+    "background-color",
+    "rgb(237, 237, 237)",
+  );
+  await expect(length).toHaveCSS("color", "rgb(61, 61, 61)");
+
+  // On a 220px clip with a long name, the duration pill stays unclipped while the name truncates.
+  await page.locator('[data-clip="w"]').evaluate((clip) => {
+    const label = document.querySelector<HTMLElement>('[data-clip-label="w"]')!;
+    const name = label.querySelector<HTMLElement>(".tl-name")!;
+    label.style.width = "220px";
+    name.textContent = "Detailed production shot wide angle";
+  });
+  const fit = await length.evaluate((el) => {
+    const label = el.closest<HTMLElement>(".tl-label")!;
+    const name = label.querySelector<HTMLElement>(".tl-name")!;
+    return {
+      lengthScroll: el.scrollWidth,
+      lengthClient: el.clientWidth,
+      nameScroll: name.scrollWidth,
+      nameClient: name.clientWidth,
+    };
+  });
+  expect(fit.lengthScroll).toBeLessThanOrEqual(fit.lengthClient);
+  expect(fit.nameScroll).toBeGreaterThan(fit.nameClient);
+});
+
+test("scrolled 220px image clip fades its duration pill before covering the sticky name", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: {
+          name: "Scrolled image duration",
+          width: 320,
+          height: 240,
+          duration: 30,
+        },
+      })
+    ).json(),
+  );
+  // 1x1 white PNG (separate files so the two clips do not merge into one run)
+  const whitePng = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4//8/AAX+Av4N70a4AAAAAElFTkSuQmCC",
+    "base64",
+  );
+  await writeFile(join(project.path, "still.png"), whitePng);
+  await writeFile(join(project.path, "tail.png"), whitePng);
+  await writeFile(
+    join(project.path, "index.html"),
+    `<!doctype html><html><head><style>html,body{margin:0;background:#000}img{position:absolute;inset:0;width:320px;height:240px}</style></head><body><main data-composition-id="main" data-width="320" data-height="240" data-fps="30" data-duration="30" style="position:relative;width:320px;height:240px">
+<img id="still" class="clip" src="still.png" data-label="Detailed production shot" data-start="0" data-duration="2.6" data-track-index="0">
+<img id="tail" class="clip" src="tail.png" data-label="Tail" data-start="2.6" data-duration="27.4" data-track-index="0">
+</main></body></html>`,
+  );
+  await page.goto(`/#project/${project.id}`);
+  const clip = page.locator('[data-clip="still"]');
+  const label = page.locator('[data-clip-label="still"]');
+  const length = label.locator(".tl-length");
+  await expect(clip).toBeVisible();
+
+  // Zoom until the 2.6s clip is ~220px wide (within 210–235px) and the timeline scrolls horizontally.
+  await expect(async () => {
+    const width = (await clip.boundingBox())?.width ?? 0;
+    if (width < 210) await page.keyboard.press("Control+=");
+    else if (width > 235) await page.keyboard.press("Control+-");
+    const next = (await clip.boundingBox())?.width ?? 0;
+    expect(next).toBeGreaterThanOrEqual(210);
+    expect(next).toBeLessThanOrEqual(235);
+  }).toPass();
+  await expect(length).toBeVisible();
+
+  // At rest, both name and full unclipped duration are visible.
+  const atRest = await length.evaluate((el) => ({
+    opacity: Number(getComputedStyle(el).opacity),
+    scrollWidth: el.scrollWidth,
+    clientWidth: el.clientWidth,
+  }));
+  expect(atRest.opacity).toBeCloseTo(1, 2);
+  expect(atRest.scrollWidth).toBeLessThanOrEqual(atRest.clientWidth);
+
+  // Scroll 25px past the clip's start: the duration pill must already have faded out
+  // and the sticky name must paint above it rather than being covered.
+  await page.locator(".tl-scroll").evaluate((scroller) => {
+    scroller.scrollLeft = 25;
+  });
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      ),
+  );
+  const scrolled = await page.evaluate(() => {
+    const labelEl = document.querySelector<HTMLElement>(
+      '[data-clip-label="still"]',
+    )!;
+    const nameEl = labelEl.querySelector<HTMLElement>(".tl-name")!;
+    const lengthEl = labelEl.querySelector<HTMLElement>(".tl-length")!;
+    const restZIndex = getComputedStyle(nameEl).zIndex;
+    labelEl.setAttribute("data-held", "");
+    const heldZIndex = getComputedStyle(nameEl).zIndex;
+    labelEl.removeAttribute("data-held");
+    return {
+      lengthOpacity: Number(getComputedStyle(lengthEl).opacity),
+      restZIndex,
+      heldZIndex,
+    };
+  });
+  expect(scrolled.restZIndex).toBe("1");
+  expect(scrolled.heldZIndex).toBe("auto");
+  expect(scrolled.lengthOpacity).toBe(0);
+});

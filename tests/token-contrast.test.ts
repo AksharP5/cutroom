@@ -201,6 +201,7 @@ const pairs: Pair[] = [
   ]),
   ...on("--text-secondary", TEXT, ["the HUD over a white frame"]),
   ...on("--text-tertiary", TEXT, ["the HUD over a white frame"]),
+  ["--clip-head-meta", "the HUD over a white frame", TEXT],
   ...on("--text-quiet", MARK, ["the HUD over a white frame"]),
   ...on("--danger", TEXT, ["the HUD over a white frame"]),
   ...on("--agent", TEXT, ["the HUD over a white frame"]),

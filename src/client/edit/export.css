@@ -191,6 +191,9 @@
   font-size: var(--type-sm);
   cursor: pointer;
 }
+.export-check-slot {
+  min-height: 36px;
+}
 .export-summary {
   display: grid;
   grid-template-columns: 96px 1fr;

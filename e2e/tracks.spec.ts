@@ -623,13 +623,22 @@ test("audio track roles switch waveform shape from the track header menu, surviv
   await expect(dialogueItem).toBeFocused();
   await page.keyboard.press("Enter");
 
-  // Dialogue stands on the floor of its lane.
+  // Dialogue stands on the floor of its lane, and the unnamed header shows its role.
   await expect.poll(async () => (await drawn("bed", 3)).alpha).toBe(255);
+  await expect(
+    page.getByRole("group", { name: "A1: Dialogue", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("textbox", { name: "Name A1", exact: true }),
+  ).toHaveAttribute("placeholder", "Dialogue");
 
   // Reload and confirm role persists on disk and in the UI.
   await page.reload();
   await expect(page.locator('[data-clip="bed"]')).toBeVisible();
   await expect.poll(async () => (await drawn("bed", 3)).alpha).toBe(255);
+  await expect(
+    page.getByRole("group", { name: "A1: Dialogue", exact: true }),
+  ).toBeVisible();
   await page.locator(".tl-head.audio").first().click({ button: "right" });
   await expect(
     page
@@ -637,17 +646,37 @@ test("audio track roles switch waveform shape from the track header menu, surviv
       .getByRole("menuitemradio", { name: "Dialogue", exact: true }),
   ).toHaveAttribute("aria-checked", "true");
 
-  // Switch to Music: waveform returns to centred.
+  // Switch to Music: waveform returns to centred and header label updates to Music.
   await page
     .getByRole("menu")
     .getByRole("menuitemradio", { name: "Music", exact: true })
     .click();
   await expect.poll(async () => (await drawn("bed", 3)).alpha).toBe(0);
   await expect.poll(async () => (await drawn("bed", middle)).alpha).toBe(255);
+  await expect(
+    page.getByRole("group", { name: "A1: Music", exact: true }),
+  ).toBeVisible();
+
+  // Naming the track keeps the custom name visible while exposing the role in aria-label.
+  const a1Name = page.getByRole("textbox", { name: "Name A1", exact: true });
+  await a1Name.fill("Temp score");
+  await a1Name.press("Enter");
+  await expect(a1Name).toHaveValue("Temp score");
+  await expect(
+    page.getByRole("group", { name: "A1: Temp score, Music", exact: true }),
+  ).toBeVisible();
+  await page.keyboard.press("Control+z");
+  await expect(a1Name).toHaveValue("");
+  await expect(
+    page.getByRole("group", { name: "A1: Music", exact: true }),
+  ).toBeVisible();
 
   // Undo restores Dialogue (floor waveform).
   await page.keyboard.press("Control+z");
   await expect.poll(async () => (await drawn("bed", 3)).alpha).toBe(255);
+  await expect(
+    page.getByRole("group", { name: "A1: Dialogue", exact: true }),
+  ).toBeVisible();
 
   // Locking the Dialogue track switches the clip to the DOM renderer; its body tone must
   // stay in the speech family (--clip-vo-body), not revert to the darker bed body.

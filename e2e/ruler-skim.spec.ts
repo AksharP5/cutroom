@@ -65,7 +65,7 @@ test("ruler skim waits 120ms, borrows cached tiles, clamps the card, and hides o
       expectedRevision: (await read()).revision,
       commands: [
         { type: "setMarker", frame: 0, name: longOpening },
-        { type: "setMarker", frame: 1200, name: "Cutaway" },
+        { type: "setMarker", frame: 1200, name: "First pass" },
         { type: "setMarker", frame: 1800, name: longOutro },
       ],
     },
@@ -172,6 +172,31 @@ test("ruler skim waits 120ms, borrows cached tiles, clamps the card, and hides o
       "",
     );
     await expect(canvas).toBeHidden();
+  });
+
+  await test.step("short chapter caption expands beyond the 128px thumbnail instead of truncating", async () => {
+    const markerBox = (await page
+      .locator(".tl-marker", { hasText: "First pass" })
+      .boundingBox())!;
+    await page.mouse.move(markerBox.x + 20, y);
+    const label = card.locator(".frame-preview-label");
+    await expect(label).toHaveText("First pass");
+    const metrics = await card
+      .locator(".frame-preview-caption")
+      .evaluate((caption) => {
+        const labelEl = caption.querySelector<HTMLElement>(
+          ".frame-preview-label",
+        )!;
+        return {
+          captionWidth: caption.getBoundingClientRect().width,
+          labelScrollWidth: labelEl.scrollWidth,
+          labelClientWidth: labelEl.clientWidth,
+        };
+      });
+    expect(metrics.captionWidth).toBeGreaterThan(128);
+    expect(metrics.labelScrollWidth).toBeLessThanOrEqual(
+      metrics.labelClientWidth,
+    );
   });
 
   await test.step("long chapter and agent captions stay inside both edges, even before the 128px thumbnail clamps", async () => {
