@@ -1464,15 +1464,25 @@ export function Timeline({
     [variables],
   );
   // As a string, so a file change that leaves the same clips offline renders nothing.
-  const offlineIds = useWorkspace(({ fileChanges }) =>
-    timeline.clips
-      .filter((clip) => {
-        const image = clip.variableBindings?.image;
-        const src = (image ? imageSources.get(image) : undefined) ?? clip.src;
-        return offlineMediaPath(fileChanges, source.composition, src);
-      })
-      .map((clip) => clip.id)
-      .join("\n"),
+  const offlineIds = useWorkspace(
+    ({ fileChanges, fileListingCompositions }) => {
+      const listingLoaded = Boolean(
+        fileListingCompositions[source.composition],
+      );
+      return timeline.clips
+        .filter((clip) => {
+          const image = clip.variableBindings?.image;
+          const src = (image ? imageSources.get(image) : undefined) ?? clip.src;
+          return offlineMediaPath(
+            fileChanges,
+            source.composition,
+            src,
+            listingLoaded,
+          );
+        })
+        .map((clip) => clip.id)
+        .join("\n");
+    },
   );
   const offline = useMemo(() => new Set(offlineIds.split("\n")), [offlineIds]);
   const speedShown = useSpeedShown((state) => state.ids);

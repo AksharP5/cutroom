@@ -569,3 +569,77 @@ test("a pass made for a note counts as the note while it is in play, and on its 
   await expect(count).toHaveAttribute("data-tone", "agent");
   await expect(changes.getByRole("listitem")).toHaveCount(1);
 });
+
+test("parent Review updates live on child composition agent edits and clears on Accept all", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Child review sync", duration: 6 },
+      })
+    ).json(),
+  );
+  const base = `/api/cutroom/projects/${project.id}`;
+  await mkdir(join(project.path, "compositions"), { recursive: true });
+  const sceneHtml = `<template>
+  <div id="scene-root" data-composition-id="scene" data-width="1920" data-height="1080" data-duration="6" style="position:absolute;inset:0;background:#1b2a3a">
+    <div id="scene-title" class="clip" style="position:absolute;left:160px;top:420px;font-size:120px;color:#fff" data-start="0" data-duration="6" data-track-index="0">Original scene</div>
+  </div>
+</template>
+`;
+  await writeFile(join(project.path, "compositions", "scene.html"), sceneHtml);
+  const indexSource = SourceSchema.parse(
+    await (await request.get(`${base}/source`)).json(),
+  );
+  const indexUpdated = await request.put(`${base}/source`, {
+    data: {
+      path: "index.html",
+      expectedVersion: indexSource.version,
+      content: indexSource.content.replace(
+        /(<main[^>]*>)[\s\S]*<\/main>/,
+        `$1
+<div id="scene" class="clip" data-composition-id="scene" data-composition-src="compositions/scene.html" data-start="0" data-duration="6" data-track-index="0" data-width="1920" data-height="1080" data-label="Scene"></div>
+</main>`,
+      ),
+    },
+  });
+  expect(indexUpdated.ok(), await indexUpdated.text()).toBe(true);
+
+  await page.goto(`/#project/${project.id}`);
+  await page.getByRole("button", { name: "Review", exact: true }).click();
+  const count = page
+    .getByRole("button", { name: "Review", exact: true })
+    .locator(".note-count");
+  const changes = page.getByRole("list", { name: "Agent changes" });
+  const acceptAll = page.getByRole("button", {
+    name: "Accept all agent changes",
+  });
+  await expect(changes).toHaveCount(0);
+  await expect(count).toHaveCount(0);
+
+  // Agent edits the child composition while the parent stays open (no reload).
+  const sceneSource = SourceSchema.parse(
+    await (
+      await request.get(`${base}/source?path=compositions%2Fscene.html`)
+    ).json(),
+  );
+  const edited = await request.put(`${base}/source`, {
+    headers: { "x-cutroom-agent": "external" },
+    data: {
+      path: "compositions/scene.html",
+      expectedVersion: sceneSource.version,
+      content: sceneSource.content.replace("Original scene", "Updated scene"),
+    },
+  });
+  expect(edited.ok(), await edited.text()).toBe(true);
+
+  await expect(count).toHaveText("1");
+  await expect(changes).toContainText("Edited compositions/scene.html");
+  await expect(acceptAll).toBeVisible();
+
+  await acceptAll.click();
+  await expect(changes).toHaveCount(0);
+  await expect(count).toHaveCount(0);
+});

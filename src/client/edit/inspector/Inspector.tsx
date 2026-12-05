@@ -302,6 +302,9 @@ export function Inspector({
   const selection = useDeferredValue(currentSelection);
   const selectionPending = selection !== currentSelection;
   const fileChanges = useWorkspace((state) => state.fileChanges);
+  const fileListingLoaded = useWorkspace((state) =>
+    Boolean(view && state.fileListingCompositions[view.composition]),
+  );
   const root = useRef<HTMLElement>(null);
   // Keep Changes rows steady while the inspector is in use.
   // A scrub or drag anywhere holds the list until release.
@@ -882,6 +885,7 @@ export function Inspector({
                       fileChanges,
                       view!.composition,
                       clip.src,
+                      fileListingLoaded,
                     ) !== null
                   }
                 />

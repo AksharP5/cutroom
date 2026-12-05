@@ -709,7 +709,7 @@ export function MediaPanel({
     loaded.current = true;
     // A file that left the listing is gone, as the watcher will say. Saying so here keeps a
     // clip that still names it from asking the server for it before the timeline catches up.
-    useWorkspace.setState(({ fileChanges }) => ({
+    useWorkspace.setState(({ fileChanges, fileListingCompositions }) => ({
       fileChanges: {
         ...Object.fromEntries(
           [
@@ -725,6 +725,9 @@ export function MediaPanel({
         ),
         ...fileVersions,
       },
+      fileListingCompositions: fileListingCompositions[composition]
+        ? fileListingCompositions
+        : { ...fileListingCompositions, [composition]: true },
     }));
     listed.current = { projectUrl, files };
     const source = useSource.getState().file;
