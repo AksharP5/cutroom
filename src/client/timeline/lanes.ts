@@ -79,7 +79,7 @@ import type { Row, RowLayout, TrackClips } from "./math";
 import { addFromLibrary } from "../edit/library";
 import { clipEnd, toFrames } from "../../shared/timeline/apply";
 import { MEDIA_DRAG_TYPE, mediaDrag } from "./mediaDrag";
-import { clipOffset, clipOffsets, slideClips } from "./motion";
+import { clipOffset, clipOffsets, slideClips, takeSlide } from "./motion";
 import type { Offset } from "./motion";
 import {
   clickSelection,
@@ -375,6 +375,33 @@ export function useLaneGestures(options: LaneGestureOptions) {
   }
 
   /**
+   * Holds caught mid-return clips at their live pixel offsets while armed, before drag preview
+   * runs or when React promotes a caught canvas clip into DOM elements.
+   */
+  function holdOffsets(offsets: ReadonlyMap<string, Offset>) {
+    const { lanes, bodies } = latest.current;
+    const root = lanes.current;
+    placed.current = offsets;
+    bodies.current?.hold(offsets);
+    if (!root || !offsets.size) return;
+    for (const element of root.querySelectorAll<HTMLElement>(
+      "[data-clip], [data-clip-label], [data-clip-outline], [data-clip-mix], [data-clip-speed]",
+    )) {
+      const { clip, clipLabel, clipOutline, clipMix, clipSpeed } =
+        element.dataset;
+      const id = clip ?? clipLabel ?? clipOutline ?? clipMix ?? clipSpeed ?? "";
+      const at = offsets.get(id);
+      if (!at) continue;
+      const move = `translate(${at.x}px, ${at.y}px)`;
+      if ((written.current.get(element) ?? "") === move) continue;
+      written.current.set(element, move);
+      element.style.transform = move;
+      element.toggleAttribute("data-held", true);
+      if (clipLabel === undefined) element.style.setProperty("--k", "1");
+    }
+  }
+
+  /**
    * Holds the mounted clips where `shown` puts them: a transform on each box, name and outline
    * that `base` lays out elsewhere, and the canvas drawn from `shown`. A clip whose length
    * changed is scaled, its name left unscaled.
@@ -388,6 +415,7 @@ export function useLaneGestures(options: LaneGestureOptions) {
     const root = lanes.current;
     const ppf = view()?.ppf;
     if (!root || !ppf) return;
+    bodies.current?.hold(null);
     const shownRows = destinationRow.current
       ? [...rows, destinationRow.current].toSorted((a, b) => a.top - b.top)
       : rows;
@@ -422,10 +450,12 @@ export function useLaneGestures(options: LaneGestureOptions) {
       }
     if (shown !== base || next.size || placed.current.size || preview.current)
       for (const element of root.querySelectorAll<HTMLElement>(
-        "[data-clip], [data-clip-label], [data-clip-outline], [data-clip-mix]",
+        "[data-clip], [data-clip-label], [data-clip-outline], [data-clip-mix], [data-clip-speed]",
       )) {
-        const { clip, clipLabel, clipOutline, clipMix } = element.dataset;
-        const id = clip ?? clipLabel ?? clipOutline ?? clipMix ?? "";
+        const { clip, clipLabel, clipOutline, clipMix, clipSpeed } =
+          element.dataset;
+        const id =
+          clip ?? clipLabel ?? clipOutline ?? clipMix ?? clipSpeed ?? "";
         element.hidden = !surviving.has(id);
         const at = next.get(id);
         const move = at ? `translate(${at.x}px, ${at.y}px)` : "";
@@ -657,7 +687,8 @@ export function useLaneGestures(options: LaneGestureOptions) {
     clearEditFrame();
     const { timeline, lanes } = latest.current;
     const offsets = placed.current;
-    if (preview.current) place(timeline, timeline);
+    if (preview.current || placed.current.size) place(timeline, timeline);
+    else latest.current.bodies.current?.hold(null);
     for (const element of [
       snapLine.current,
       bladeLine.current,
@@ -1479,7 +1510,7 @@ export function useLaneGestures(options: LaneGestureOptions) {
       return;
     }
     if (outcome === "click" && active.intent.kind !== "blade") {
-      clear();
+      const offsets = clear();
       if (alone)
         onSelect(
           clickSelection(
@@ -1490,6 +1521,14 @@ export function useLaneGestures(options: LaneGestureOptions) {
             { toggle: false, range: false, alone: false },
             linkedSelection,
           ),
+        );
+      const root = latest.current.lanes.current;
+      if (offsets.size && root)
+        slideClips(
+          root,
+          offsets,
+          (slides, at) => latest.current.bodies.current?.slide(slides, at),
+          () => rehover(),
         );
       return;
     }
@@ -1605,10 +1644,14 @@ export function useLaneGestures(options: LaneGestureOptions) {
       } else delete tag.dataset.clipTag;
     }
     if (!clip || !row || !ppf) return;
+    const shift = clipOffset(latest.current.lanes.current, clip.id);
     if (tag && bare)
-      tag.style.transform = `translate(${clip.start * ppf}px, ${row.top}px)`;
-    const { left, width } = canvasBox ?? clipBox(clip, ppf);
-    const top = canvasBox?.top ?? row.top + 1;
+      tag.style.transform = `translate(${clip.start * ppf + (shift?.x ?? 0)}px, ${row.top + (shift?.y ?? 0)}px)`;
+    const box = canvasBox ?? clipBox(clip, ppf);
+    const left = box.left + (canvasBox ? 0 : (shift?.x ?? 0));
+    const top =
+      (canvasBox?.top ?? row.top + 1) + (canvasBox ? 0 : (shift?.y ?? 0));
+    const width = box.width;
     const height = canvasBox?.height ?? row.height - 2;
     const transform = `translate(${left}px, ${top}px) scale(${width}, ${height})`;
     if (hoverTransform.current !== transform) {
@@ -1625,6 +1668,26 @@ export function useLaneGestures(options: LaneGestureOptions) {
     latest.current.lanes.current?.removeAttribute("data-cursor");
     mark(bladeLine.current, null);
     mark(snapLine.current, null);
+  }
+
+  /**
+   * In Pointer tool, a clip mid-return is caught as a move wherever it is grabbed (including near
+   * its visible edge), so catching a flying clip never jumps it home to start an edge trim.
+   */
+  function intentFor(
+    tool: Tool,
+    timeline: Timeline,
+    hit: Hit | null,
+    alone = false,
+  ): Intent | null {
+    if (
+      tool === "pointer" &&
+      hit &&
+      clipOffset(latest.current.lanes.current, hit.clip.id) &&
+      !timeline.tracks.find((track) => track.index === hit.clip.track)?.locked
+    )
+      return { kind: "move", clipId: hit.clip.id, alone };
+    return intentAt(tool, timeline, hit, alone);
   }
 
   function applyHover(
@@ -1668,7 +1731,7 @@ export function useLaneGestures(options: LaneGestureOptions) {
       hoveredMix.current = mix || null;
       hoveredMix.current?.setAttribute("data-hover", "");
     }
-    const intent = intentAt(tool, timeline, hit);
+    const intent = intentFor(tool, timeline, hit);
     const eligible = canStart(tool, hit, intent, pos) ? intent : null;
     // The pointer and an empty lane keep the default cursor.
     const cursor =
@@ -1775,18 +1838,18 @@ export function useLaneGestures(options: LaneGestureOptions) {
     const onLine =
       tool === "pointer" &&
       (hit?.mix === "gain" || typeof hit?.mix === "object") &&
-      intentAt(tool, timeline, hit) !== null;
+      intentFor(tool, timeline, hit) !== null;
     if (onLine && toggle) return editPoint(hit!, event.clientX);
     const onSpeed =
       tool === "pointer" &&
       hit?.speed !== undefined &&
-      intentAt(tool, timeline, hit) !== null;
+      intentFor(tool, timeline, hit) !== null;
     if (onSpeed && (toggle || event.altKey))
       return editSpeedPoint(hit!, event.clientX);
     // Alt still drags a clip without its partners; only an Alt-click edits points.
     pointClick.current =
       onLine && event.altKey ? { hit: hit!, x: event.clientX } : null;
-    const intent = intentAt(
+    const intent = intentFor(
       tool,
       timeline,
       hit,
@@ -1867,6 +1930,27 @@ export function useLaneGestures(options: LaneGestureOptions) {
       exactFrameAt(event.clientX),
       playhead(),
     );
+    const heldIds =
+      intent.kind === "move" || intent.kind === "slide"
+        ? drag.current.carried.map((clip) => clip.id)
+        : intent.kind === "roll"
+          ? [intent.left, intent.right]
+          : [intent.clipId];
+    const caught = takeSlide(latest.current.lanes.current, heldIds, (ids) =>
+      latest.current.bodies.current?.cancelSlide(ids),
+    );
+    if (caught.size) {
+      if (intent.kind === "move") {
+        const offset = caught.get(intent.clipId);
+        const ppf = view()?.ppf;
+        if (offset && ppf)
+          drag.current = {
+            ...drag.current,
+            origin: drag.current.origin - offset.x / ppf,
+          };
+      }
+      holdOffsets(caught);
+    }
     if (intent.kind === "gain" && hit)
       holdGain(hit.clip, timeline.fps, event.shiftKey);
     if ((intent.kind === "speed" || intent.kind === "speedLine") && hit) {
@@ -2135,10 +2219,15 @@ export function useLaneGestures(options: LaneGestureOptions) {
     return () => observer.disconnect();
   }, []);
   // Server answers may replace the timeline, but never the gesture's starting point or commands.
+  // Also re-applies held offsets when a caught canvas clip is promoted to DOM on pointerdown.
   useLayoutEffect(() => {
+    if (gesture.current.phase === "armed" && placed.current.size) {
+      holdOffsets(placed.current);
+      return;
+    }
     drawn.current = "";
     update();
-  }, [options.timeline, options.snapping, options.rows]);
+  }, [options.timeline, options.snapping, options.rows, options.canvasClips]);
   // Tool switches, timeline edits, or row changes update the resting cursor without waiting for a move.
   useLayoutEffect(() => {
     if (lastPointer.current) rehover();

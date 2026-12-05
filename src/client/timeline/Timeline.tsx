@@ -98,6 +98,7 @@ import { TransitionLength, TransitionMark } from "./TransitionMark";
 import { KeyframeMarks } from "./KeyframeMarks";
 import { useLaneGestures } from "./lanes";
 import { mediaDrag, subscribeMediaDrag } from "./mediaDrag";
+import { syncMotion } from "./motion";
 import type { LaneGestureOptions } from "./lanes";
 import { selectedEditEdges } from "./selection";
 import type { Selection } from "./selection";
@@ -1635,6 +1636,9 @@ export function Timeline({
     canvasClips,
     trackDrag,
   ]);
+  useLayoutEffect(() => {
+    syncMotion(lanes.current);
+  }, [mounted, canvasClips, layout.rows, timeline, speedShown]);
 
   // The timeline shown, and where it was left when another project, a reload or a hidden window
   // takes it away. Declared before the viewport so its cleanup runs while the viewport exists.
