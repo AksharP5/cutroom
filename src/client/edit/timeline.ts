@@ -435,6 +435,21 @@ const project = (projectId: string) =>
 
 let queue = Promise.resolve();
 let compositionRequest = 0;
+let pendingNavigation: { request: number; projectId: string } | null = null;
+
+/** Monotonic count of timeline and composition opens, so async work from an earlier visit drops. */
+export function currentCompositionEpoch() {
+  return compositionRequest;
+}
+
+/** True while a navigation to an uncached composition is still loading and not yet shown. */
+export function isNavigatingComposition(projectId: string) {
+  return (
+    pendingNavigation !== null &&
+    pendingNavigation.request === compositionRequest &&
+    pendingNavigation.projectId === projectId
+  );
+}
 /** The engine's last answer for the open composition, which the shown view starts from. */
 let confirmed: { projectId: string; view: TimelineView } | null = null;
 /** Each composition's last answer in the open project, so returning to one shows it at once. */
@@ -812,6 +827,7 @@ export function openTimeline(
   composition = ROOT_COMPOSITION,
 ) {
   compositionRequest++;
+  pendingNavigation = null;
   dismissAnimationFeedback();
   bumpRefusalEpoch();
   clearRefusalMarks();
@@ -1221,6 +1237,7 @@ export function showComposition(
     useTimeline.getState().projectId === projectId;
   const show = (view: TimelineView | null) => {
     if (!current()) return;
+    if (pendingNavigation?.request === request) pendingNavigation = null;
     confirmed = view ? { projectId, view } : null;
     bumpRefusalEpoch();
     clearRefusalMarks();
@@ -1237,9 +1254,13 @@ export function showComposition(
     if (view) reportEditorError("timeline", null);
   };
   const known = answers.get(composition);
+  pendingNavigation = known ? null : { request, projectId };
   if (known) show(known);
   return enqueue(async () => {
-    if (!current()) return;
+    if (!current()) {
+      if (pendingNavigation?.request === request) pendingNavigation = null;
+      return;
+    }
     try {
       await read(
         projectId,
@@ -1252,6 +1273,8 @@ export function showComposition(
       if (!current()) return;
       if (!(error instanceof ApiError && error.status === 422)) throw error;
       reportEditorError("timeline", error);
+    } finally {
+      if (pendingNavigation?.request === request) pendingNavigation = null;
     }
   });
 }
