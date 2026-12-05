@@ -13,8 +13,6 @@ export function createWaapiAdapter(params?: {
 }): RuntimeDeterministicAdapter {
   let didDiscover = false;
   let lastSeekTimeMs = 0;
-  let lastSeekPageAnimations: (() => Animation[]) | undefined;
-  let hasPendingPause = false;
   let animateHookInstalled = false;
   let hookedPrototype:
     | (Element & {
@@ -126,7 +124,6 @@ export function createWaapiAdapter(params?: {
       const wrappedAnimate = function (this: Element, ...args: Parameters<Element["animate"]>) {
         const animation = original.apply(this, args);
         trackAnimation(animation, lastSeekTimeMs);
-        hasPendingPause = true;
         return animation;
       };
       proto.animate = wrappedAnimate;
@@ -166,8 +163,6 @@ export function createWaapiAdapter(params?: {
   return {
     name: "waapi",
     discover: () => {
-      lastSeekPageAnimations = undefined;
-      hasPendingPause = false;
       installAnimateHook();
       trackAnimations(snapshotAnimations(), lastSeekTimeMs);
       didDiscover = true;
@@ -213,17 +208,8 @@ export function createWaapiAdapter(params?: {
           paused,
         );
       }
-      lastSeekPageAnimations = ctx.pageAnimations;
-      hasPendingPause = false;
     },
     pause: (ctx) => {
-      if (
-        ctx?.pageAnimations &&
-        ctx.pageAnimations === lastSeekPageAnimations &&
-        !hasPendingPause
-      ) {
-        return;
-      }
       if (!didDiscover) {
         trackAnimations(snapshotAnimations(ctx?.pageAnimations), lastSeekTimeMs);
       }
@@ -245,15 +231,12 @@ export function createWaapiAdapter(params?: {
           swallow("runtime.adapters.waapi.site3", err);
         }
       }
-      hasPendingPause = false;
     },
     revert: () => {
       animations.clear();
       baselines = new WeakMap();
       didDiscover = false;
       lastSeekTimeMs = 0;
-      lastSeekPageAnimations = undefined;
-      hasPendingPause = false;
       if (
         hookedPrototype &&
         originalAnimate &&

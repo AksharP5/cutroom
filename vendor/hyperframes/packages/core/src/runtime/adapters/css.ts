@@ -19,7 +19,6 @@ export function createCssAdapter(params?: {
     handles?: Animation[];
   }> = [];
   let entryElements = new Set<Element>();
-  let lastSeekPageAnimations: (() => Animation[]) | undefined;
 
   const safeGetAnimations = (
     source: Document | HTMLElement,
@@ -161,7 +160,6 @@ export function createCssAdapter(params?: {
       const known = new Map(entries.map((entry) => [entry.el, entry.handles]));
       entries = [];
       entryElements = new Set<Element>();
-      lastSeekPageAnimations = undefined;
       const all = document.querySelectorAll("*");
       for (const rawEl of all) {
         if (!isHtmlElement(rawEl)) continue;
@@ -259,11 +257,8 @@ export function createCssAdapter(params?: {
           entry.el.style.animationDelay = nextDelay;
         }
       }
-      lastSeekPageAnimations = ctx.pageAnimations;
     },
     pause: (ctx) => {
-      // seek() just held every live CSSAnimation paused in this same synchronous pass.
-      if (ctx?.pageAnimations && ctx.pageAnimations === lastSeekPageAnimations) return;
       const live = readLiveAnimations(ctx?.pageAnimations);
       const toPause: Array<{ entry: (typeof entries)[number]; animations: Animation[] }> = [];
       for (const entry of entries) {
@@ -283,7 +278,6 @@ export function createCssAdapter(params?: {
       }
     },
     play: () => {
-      lastSeekPageAnimations = undefined;
       const live = readLiveAnimations();
       for (const entry of entries) {
         if (!entry.el.isConnected) continue;
@@ -294,7 +288,6 @@ export function createCssAdapter(params?: {
     revert: () => {
       entries = [];
       entryElements = new Set<Element>();
-      lastSeekPageAnimations = undefined;
     },
   };
 }
