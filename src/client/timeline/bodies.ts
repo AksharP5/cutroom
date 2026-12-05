@@ -3,7 +3,7 @@ import {
   readClipSource,
 } from "../../shared/timeline/clipTiming";
 import { mediaSettings, peakLevels } from "../../shared/media";
-import type { Clip, Fps } from "../../shared/timeline/schema";
+import type { AudioTrackRole, Clip, Fps } from "../../shared/timeline/schema";
 import { clipEnd } from "../../shared/timeline/apply";
 import {
   CLIP_GAP_MIN_WIDTH,
@@ -96,6 +96,17 @@ const BAND_SCRIM = 0.82;
 const NO_FADES = { fadeIn: 0, fadeOut: 0 };
 const bucketSeconds = (level: number) =>
   peakLevels[level]! / mediaSettings.peakSampleRate;
+
+/** The colour family a clip draws in: an audio track's role wins over clip-kind inference. */
+export function clipLook(
+  clip: Pick<Clip, "kind">,
+  pictured: boolean,
+  role?: AudioTrackRole | null,
+): Clip["kind"] {
+  if (role === "dialogue" || role === "voiceover") return "voiceover";
+  if (role === "music" || role === "effects") return "audio";
+  return pictured ? "voiceover" : clip.kind;
+}
 
 /**
  * Draws what is inside clip bodies, filmstrips and waveforms, on one canvas over the lanes. The
@@ -286,9 +297,8 @@ export function createBodies(
       }
     }
     media.beginPaint(settled);
-    /** The colour family a clip draws in: sound recorded with a picture is speech. */
-    const look = (clip: Clip) =>
-      pictured.has(clip.id) ? "voiceover" : clip.kind;
+    const look = (clip: Clip, role?: AudioTrackRole | null): Clip["kind"] =>
+      clipLook(clip, pictured.has(clip.id), role);
     /** A row's waveform columns by colour, filled once per row. */
     let waves = paths();
 
@@ -305,6 +315,7 @@ export function createBodies(
       y0: number,
       y1: number,
       strip: boolean,
+      role?: AudioTrackRole | null,
       from = x0,
     ) {
       const xa = Math.max(from, 0);
@@ -347,8 +358,10 @@ export function createBodies(
             loaded(other, false),
           );
       if (level === undefined) return false;
-      const voiceover = clip.kind === "voiceover";
-      const dialogue = clip.kind === "video" || pictured.has(clip.id);
+      const voiceover = role ? role === "voiceover" : clip.kind === "voiceover";
+      const dialogue = role
+        ? role === "dialogue"
+        : clip.kind === "video" || pictured.has(clip.id);
       const tone = voiceover ? "voiceover" : dialogue ? "video" : "audio";
       const floor = strip || voiceover || dialogue;
       // The wave grows and shrinks with the gain line, down to a floor, and tapers under a fade.
@@ -569,6 +582,7 @@ export function createBodies(
     for (const row of rowsBetween(scene.rows, top, bottom)) {
       const track = scene.tracks.get(row.track.index);
       if (!track) continue;
+      const rowRole = row.track.kind === "audio" ? row.track.role : undefined;
       const under = (strip: number) =>
         Math.round((row.top + 1 + strip) * dpr) - originY;
       const bare = under(tokens.rail);
@@ -612,11 +626,12 @@ export function createBodies(
           const h =
             Math.round((placed.top + placed.height) * dpr) - originY - y;
           const radius = Math.min(tokens.radius * dpr, w / 2, h / 2);
-          const path = backs.get(look(clip)) ?? {
+          const family = look(clip, rowRole);
+          const path = backs.get(family) ?? {
             body: new Path2D(),
             rail: new Path2D(),
           };
-          backs.set(look(clip), path);
+          backs.set(family, path);
           path.body.roundRect(x, y, w, h, radius);
           const notch =
             clip.duration * ppf < CLIP_GAP_MIN_WIDTH
@@ -653,7 +668,7 @@ export function createBodies(
         const boxes = parts.map(box);
         dim(!clipVisible(first, scene.mix));
         // The seams between the boxes take the body's colour: one body under a rail of cuts.
-        ctx.fillStyle = tokens.body[look(first)];
+        ctx.fillStyle = tokens.body[look(first, rowRole)];
         for (const [index, { x0 }] of boxes.entries()) {
           joined.add(parts[index]!);
           const previous = boxes[index - 1];
@@ -682,6 +697,7 @@ export function createBodies(
             pictured ? y1 - Math.round(BAND * dpr) : bare,
             y1,
             pictured,
+            rowRole,
             boxes[index - 1]?.x1,
           );
           if (floor && index === 0) leftFloor = true;
@@ -726,6 +742,7 @@ export function createBodies(
             pictured ? clipBottom - Math.round(BAND * dpr) : clipTop,
             clipBottom,
             pictured,
+            rowRole,
           );
         if (pictured || floor)
           corners.push([x0, clipBottom], [x1 - hair, clipBottom]);

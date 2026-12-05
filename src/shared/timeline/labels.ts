@@ -7,6 +7,7 @@ import { gapAt, toFrames } from "./apply";
 import { SPEED_PRESETS } from "./speed";
 import { firstTextLine, isAudioKind } from "./schema";
 import type { Clip, Command, Timeline } from "./schema";
+import { audioTrackRoleLabels } from "./tracks";
 import { formatTimecode } from "./timecode";
 import { TRANSITION_NAMES } from "./transition";
 import { ElementStyleSchema, styleDeclarations } from "./elementStyle";
@@ -558,6 +559,12 @@ export function editLabel(
                 ? `${pending ? "Clear" : "Cleared"} track name`
                 : `${pending ? "Rename" : "Renamed"} track to ${command.name}`,
             );
+          if (command.role !== undefined)
+            parts.push(
+              command.role === null
+                ? `${pending ? "Clear" : "Cleared"} track role`
+                : `Set track role to ${audioTrackRoleLabels[command.role]}`,
+            );
           if (command.locked !== undefined)
             parts.push(
               command.locked
@@ -606,7 +613,7 @@ export function editLabel(
           return (
             (parts.join("; ") || fallback) +
             (named && command.volume === undefined && trackName(command.index)
-              ? `${parts.length === 1 && command.syncLock !== undefined ? " on" : ""} ${trackName(command.index)}`
+              ? `${parts.length === 1 && (command.syncLock !== undefined || command.role !== undefined) ? " on" : ""} ${trackName(command.index)}`
               : "")
           );
         }

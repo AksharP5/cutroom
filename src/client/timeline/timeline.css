@@ -688,7 +688,7 @@ input.tl-track-gain {
   --body: var(--clip-audio-body);
 }
 /* Sound recorded with a picture is speech: green, standing on the floor, like voiceover. */
-.tl-clip.audio.pictured {
+.tl-clip.audio.pictured:not(.offline) {
   --rail: var(--clip-vo);
   --body: var(--clip-vo-body);
 }
@@ -1478,11 +1478,21 @@ input.tl-track-gain {
   color: var(--text-primary);
 }
 
-.tl-clip.voiceover,
-.tl-label[data-kind="voiceover"] {
+.tl-clip.voiceover:not(.offline),
+.tl-label[data-kind="voiceover"]:not(.offline) {
   --rail: var(--clip-vo);
   --head: var(--clip-vo-head);
   --body: var(--clip-vo-body);
+}
+.tl-clip.on-audio[data-look="voiceover"]:not(.offline) {
+  --rail: var(--clip-vo);
+  --head: var(--clip-vo-head);
+  --body: var(--clip-vo-body);
+}
+.tl-clip.on-audio[data-look="audio"]:not(.offline) {
+  --rail: var(--clip-audio);
+  --head: var(--clip-audio-head);
+  --body: var(--clip-audio-body);
 }
 
 .tl-meters.tl-meters-compact {
