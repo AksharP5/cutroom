@@ -15,6 +15,7 @@ import { ProjectSchema } from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import { seekFrame } from "./position-helpers";
 import { expect, test } from "./fixtures";
+import { menuRow } from "./menus";
 
 const run = promisify(execFile);
 const takes = [
@@ -809,89 +810,101 @@ for (const mode of playbackModes)
     }
   });
 
-test("a cold native hover shows an alternate on a two-frame clip", async ({
-  page,
-  request,
-}) => {
-  const project = ProjectSchema.parse(
-    await (
-      await request.post("/api/cutroom/projects", {
-        data: { name: "Short take", width: 640, height: 360, duration: 1 },
-      })
-    ).json(),
-  );
-  for (const [file, color] of [
-    ["first.mp4", "red"],
-    ["alternate.mp4", "blue"],
-  ] as const) {
-    await run("ffmpeg", [
-      "-v",
-      "error",
-      "-f",
-      "lavfi",
-      "-i",
-      `color=${color}:s=640x360:r=30:d=1`,
-      "-c:v",
-      "libx264",
-      "-threads",
-      "2",
-      "-preset",
-      "ultrafast",
-      join(project.path, file),
+for (const playing of [false, true])
+  test(`a cold native hover shows an alternate on a two-frame clip (${playing ? "playing" : "paused"})`, async ({
+    page,
+    request,
+  }) => {
+    const project = ProjectSchema.parse(
+      await (
+        await request.post("/api/cutroom/projects", {
+          data: { name: "Short take", width: 640, height: 360, duration: 1 },
+        })
+      ).json(),
+    );
+    for (const [file, color] of [
+      ["first.mp4", "red"],
+      ["alternate.mp4", "blue"],
+    ] as const) {
+      await run("ffmpeg", [
+        "-v",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        `color=${color}:s=640x360:r=30:d=1`,
+        "-c:v",
+        "libx264",
+        "-threads",
+        "2",
+        "-preset",
+        "ultrafast",
+        join(project.path, file),
+      ]);
+    }
+    const versions = JSON.stringify([
+      { name: "First", src: "first.mp4", sourceIn: 0 },
+      { name: "Alternate", src: "alternate.mp4", sourceIn: 0 },
     ]);
-  }
-  const versions = JSON.stringify([
-    { name: "First", src: "first.mp4", sourceIn: 0 },
-    { name: "Alternate", src: "alternate.mp4", sourceIn: 0 },
-  ]);
-  const index = join(project.path, "index.html");
-  const authored = `<!doctype html><html><body>
+    const index = join(project.path, "index.html");
+    const authored = `<!doctype html><html><body>
     <main data-composition-id="main" data-width="640" data-height="360" data-duration="1" data-fps="30">
       <video id="shot" src="first.mp4" muted data-start="0.3" data-duration="0.06666666666666667" data-track-index="0" data-cutroom-versions='${versions}' data-cutroom-version-index="0" style="position:absolute;inset:0;width:100%;height:100%"></video>
     </main></body></html>`;
-  await writeFile(index, authored);
-  await page.addInitScript(() => {
-    if (window === window.top)
-      localStorage.setItem("cutroom.footagePipeline", "false");
-  });
-  const cold = Promise.withResolvers<void>();
-  await page.route("**/isolated-preview?*", async (route) => {
-    if (
-      new URL(route.request().url()).searchParams.get("cutroom-audition") ===
-      "shot"
-    )
-      await cold.promise;
-    await route.continue();
-  });
-  try {
-    await page.goto(`/#project/${project.id}`);
-    await seekFrame(page, 10);
-    const stage = page.locator(".edit-stage");
-    const play = page.getByRole("button", { name: "Play", exact: true });
-    const badge = page.getByRole("button", { name: "2 versions", exact: true });
-    const alternate = page.getByRole("menuitemradio", { name: /Alternate/ });
-    const timecode = page.getByRole("button", { name: /^Current time/ });
-    await expect.poll(() => stageColour(page, stage)).toBe("red");
-    await badge.click();
-    await alternate.hover();
-    await page.keyboard.press("Escape");
-    await expect(timecode).toHaveText("00:00:00:10");
-    await expect(play).toHaveAttribute("aria-pressed", "false");
+    await writeFile(index, authored);
+    await page.addInitScript(() => {
+      if (window === window.top)
+        localStorage.setItem("cutroom.footagePipeline", "false");
+    });
+    const cold = Promise.withResolvers<void>();
+    await page.route("**/isolated-preview?*", async (route) => {
+      if (
+        new URL(route.request().url()).searchParams.get("cutroom-audition") ===
+        "shot"
+      )
+        await cold.promise;
+      await route.continue();
+    });
+    try {
+      await page.goto(`/#project/${project.id}`);
+      await seekFrame(page, 10);
+      const stage = page.locator(".edit-stage");
+      const play = page.getByRole("button", { name: "Play", exact: true });
+      const badge = page.getByRole("button", {
+        name: "2 versions",
+        exact: true,
+      });
+      const alternate = page.getByRole("menuitemradio", { name: /Alternate/ });
+      const timecode = page.getByRole("button", { name: /^Current time/ });
+      await expect.poll(() => stageColour(page, stage)).toBe("red");
+      if (playing) {
+        // Loop at the original frame so the incoming hover sees a running transport.
+        await page.keyboard.press("i");
+        await page.keyboard.press("o");
+        await (await menuRow(page, "More", "Loop")).click();
+        await play.click();
+        await expect(play).toHaveAttribute("aria-pressed", "true");
+      }
+      await badge.click();
+      await alternate.hover();
+      await page.keyboard.press("Escape");
+      await expect(timecode).toHaveText("00:00:00:10");
+      await expect(play).toHaveAttribute("aria-pressed", String(playing));
 
-    await badge.click();
-    await alternate.hover();
-    cold.resolve();
-    await expect.poll(() => stageColour(page, stage)).toBe("blue");
-    await expect(play).toHaveAttribute("aria-pressed", "true");
-    await page.keyboard.press("Escape");
-    await expect.poll(() => stageColour(page, stage)).toBe("red");
-    await expect(timecode).toHaveText("00:00:00:10");
-    await expect(play).toHaveAttribute("aria-pressed", "false");
-    expect(await readFile(index, "utf8")).toBe(authored);
-  } finally {
-    cold.resolve();
-  }
-});
+      await badge.click();
+      await alternate.hover();
+      cold.resolve();
+      await expect.poll(() => stageColour(page, stage)).toBe("blue");
+      await expect(play).toHaveAttribute("aria-pressed", "true");
+      await page.keyboard.press("Escape");
+      await expect.poll(() => stageColour(page, stage)).toBe("red");
+      await expect(timecode).toHaveText("00:00:00:10");
+      await expect(play).toHaveAttribute("aria-pressed", String(playing));
+      expect(await readFile(index, "utf8")).toBe(authored);
+    } finally {
+      cold.resolve();
+    }
+  });
 
 test("a GPU hover draws the take's source frame before the original index arrives", async ({
   page,

@@ -46,7 +46,12 @@ import {
 } from "./preview";
 import { previewRefresh } from "./previewRefresh";
 import { previewVariablesQuery, useVariables } from "./variables";
-import { auditionClip, auditionQuery, useVersions } from "./versions";
+import {
+  auditionClip,
+  auditionQuery,
+  startReadyAudition,
+  useVersions,
+} from "./versions";
 import {
   createViewerWait,
   paintViewerWait,
@@ -648,7 +653,9 @@ export function Viewer({
     useVersions.setState({
       loaded: live && clipId ? { clipId, gen: live.gen } : null,
     });
-  }, [live]);
+    if (live && live.gen === handoff.confirmed?.gen)
+      startReadyAudition(clipId ?? null);
+  }, [live, handoff.confirmed]);
   // Opening a composition loads its document over the last picture, as an edit's reload does.
   const opened = useRef(composition);
   useLayoutEffect(() => {

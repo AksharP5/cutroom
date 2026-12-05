@@ -147,14 +147,24 @@ function showVersion() {
   if (key === shown) return;
   shown = key;
   auditionPicture(index, listed);
-  if (listed && hovered !== null && returnTo?.waitingFor === clip.id) {
-    delete returnTo.waitingFor;
-    if (useTransport.getState().state.kind === "stopped")
-      transport.dispatch({ type: "toggle" });
-  }
 }
 useVersions.subscribe(showVersion);
 useTimeline.subscribe(showVersion);
+
+/** Starts a cold audition once its shown preview also owns playback. */
+export function startReadyAudition(clipId: string | null) {
+  const { open, hovered } = useVersions.getState();
+  if (
+    !returnTo ||
+    returnTo.waitingFor !== clipId ||
+    open !== clipId ||
+    hovered === null
+  )
+    return;
+  delete returnTo.waitingFor;
+  if (useTransport.getState().state.kind === "stopped")
+    transport.dispatch({ type: "toggle" });
+}
 
 function stopAudition() {
   useVersions.setState({ hovered: null });
@@ -164,11 +174,7 @@ function stopAudition() {
   transport.loopSpan(null);
   if (!prior.playing) transport.dispatch({ type: "stop" });
   transport.seek(prior.frame);
-  if (
-    prior.waitingFor &&
-    prior.playing &&
-    useTransport.getState().state.kind === "stopped"
-  )
+  if (prior.playing && useTransport.getState().state.kind === "stopped")
     transport.dispatch({ type: "toggle" });
 }
 
@@ -187,13 +193,10 @@ export function hoverVersion(clip: Clip, index: number | null) {
   const waitForPreview =
     useVersions.getState().loaded?.clipId !== clip.id &&
     frameTime(clip.duration - 1, fps) <= PLAYBACK_START_LEAD_SECONDS;
-  if (waitForPreview) {
-    returnTo.waitingFor = clip.id;
-    if (returnTo.playing) transport.dispatch({ type: "stop" });
-  }
+  if (waitForPreview) returnTo.waitingFor = clip.id;
   transport.loopSpan({ first: clip.start, end: clip.start + clip.duration });
   transport.seek(clip.start);
-  if (!waitForPreview && !returnTo.playing)
+  if (!waitForPreview && useTransport.getState().state.kind === "stopped")
     transport.dispatch({ type: "toggle" });
 }
 
