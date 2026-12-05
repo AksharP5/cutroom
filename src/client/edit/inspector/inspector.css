@@ -45,7 +45,7 @@
   visibility: hidden;
 }
 .clip-inspector header {
-  min-height: var(--size-tool-row);
+  min-height: 32px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -59,7 +59,7 @@
   color: var(--text-primary);
   border-radius: var(--radius-control);
   padding-inline: var(--space-1);
-  min-height: var(--size-tool-button);
+  min-height: var(--size-field);
 }
 /* Standard buttons already draw their feedback in the shared control styles. */
 .clip-inspector

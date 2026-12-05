@@ -385,7 +385,7 @@
   --marker: var(--marker-rose);
 }
 .tl-marker.yellow {
-  --marker: var(--marker-sand);
+  --marker: var(--marker-teal);
 }
 .tl-pin {
   position: absolute;
@@ -620,7 +620,7 @@ input.tl-track-gain {
 .tl-lanes {
   position: relative;
   /* Layout containment above also keeps the playhead stem under the ruler when tracks scroll. */
-  background: var(--surface-lane);
+  background: var(--surface-ground);
 }
 .tl-lane {
   position: absolute;
@@ -629,7 +629,7 @@ input.tl-track-gain {
   border-bottom: var(--stroke-hair) solid var(--line-lane);
 }
 .tl-lane.video {
-  background: var(--surface-lane-video);
+  background: var(--surface-ground);
 }
 .tl-lane.audio {
 }
@@ -650,7 +650,7 @@ input.tl-track-gain {
   background:
     linear-gradient(
         to left,
-        var(--surface-lane) var(--clip-notch, 0px),
+        var(--surface-ground) var(--clip-notch, 0px),
         var(--rail) 0
       )
       top / 100% var(--stroke-rail) no-repeat,
@@ -722,7 +722,7 @@ input.tl-track-gain {
         to right,
         var(--rail) 0 calc(var(--prepared, 0) * (100% - var(--clip-notch, 0px))),
         var(--rail-pending) 0 calc(100% - var(--clip-notch, 0px)),
-        var(--surface-lane) 0
+        var(--surface-ground) 0
       )
       top / 100% var(--stroke-rail) no-repeat,
     var(--body);
@@ -807,9 +807,6 @@ input.tl-track-gain {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.tl-label.run .tl-count {
-  font: inherit;
-}
 .tl-label.selected:not(.tag, .titled) > .tl-name {
   background: var(--selection);
 }
@@ -853,7 +850,10 @@ input.tl-track-gain {
 .tl-count {
   margin-left: 6px;
   color: var(--clip-head-meta);
-  font: var(--type-2xs) / 1 var(--font-num);
+  font: inherit;
+}
+.tl-count-num {
+  font-family: var(--font-num);
   font-variant-numeric: tabular-nums;
 }
 /*

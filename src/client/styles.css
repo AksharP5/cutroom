@@ -316,7 +316,7 @@ kbd {
   font-weight: var(--weight-medium);
 }
 .select-label {
-  height: var(--size-tool-button);
+  height: var(--size-field);
   padding: 0 var(--space-1);
   color: var(--text-secondary);
   font-size: var(--type-xs);
@@ -383,7 +383,7 @@ option {
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
   /* The seam under the header is its own bottom edge, in the 1px the workspace's gap used to take. */
-  height: calc(var(--size-header) + var(--stroke-hair));
+  height: calc(40px + var(--stroke-hair));
   padding: 0 8px 0 10px;
   border-bottom: var(--stroke-hair) solid var(--line-subtle);
   background: var(--surface-panel);
@@ -744,7 +744,7 @@ option {
   height: var(--media-thumb-height);
   overflow: hidden;
   border-radius: var(--radius-clip);
-  background: var(--surface-lane);
+  background: var(--surface-ground);
   color: var(--wave-audio);
 }
 .media-row[data-offline] .media-thumb {
@@ -1042,13 +1042,13 @@ option {
   display: flex;
   align-items: center;
   gap: calc(var(--space-1) / 2);
-  height: var(--size-tool-row);
+  height: 32px;
   padding: 0 var(--chat-list-inset);
   border-bottom: var(--stroke-hair) solid var(--line-subtle);
 }
 .chat-toolbar .chat-title {
   flex: 0 1 auto;
-  height: var(--size-tool-button);
+  height: var(--size-field);
   padding-inline: var(--chat-list-inset);
   color: var(--text-primary);
   font-size: var(--type-sm);
@@ -1083,7 +1083,7 @@ option {
     calc(var(--size-row) * 10 + var(--space-2)),
     calc(
       anchor-size(--chat-panel height) - anchor-size(--chat-composer height) -
-        var(--size-tool-row) - var(--space-2)
+        32px - var(--space-2)
     )
   );
   margin: calc(var(--space-1) / 2) 0 0;
@@ -1295,7 +1295,7 @@ option {
 .chat-recent > div {
   display: flex;
   align-items: center;
-  height: var(--size-tool-button);
+  height: var(--size-field);
   padding-inline: var(--space-2);
   color: var(--text-tertiary);
   font-size: var(--type-xs);
@@ -1496,7 +1496,7 @@ option {
   padding: var(--space-2) 10px;
   border: var(--stroke-hair) solid var(--line-subtle);
   border-radius: var(--radius-control);
-  background: var(--surface-lane);
+  background: var(--surface-ground);
   white-space: pre;
   overflow-wrap: normal;
   font: var(--type-xs) / var(--leading-code) var(--font-code);
@@ -1705,7 +1705,7 @@ button.chat-steps[data-finished]:hover {
   overflow: auto;
   padding: 6px 8px;
   border-radius: var(--radius-control);
-  background: var(--surface-lane);
+  background: var(--surface-ground);
   color: var(--text-secondary);
   font-family: var(--font-code);
   font-stretch: var(--stretch-code);
@@ -1771,7 +1771,7 @@ button.chat-steps[data-finished]:hover {
   gap: var(--space-1);
 }
 .agent-request-actions .agent-request-allow {
-  height: var(--size-tool-button);
+  height: var(--size-field);
   padding-inline: 10px;
   background: var(--selection);
   color: var(--on-selection);
@@ -1972,7 +1972,7 @@ button.chat-steps[data-finished]:hover {
   height: var(--size-queue-thumb-h);
   border: var(--stroke-hair) solid var(--line);
   border-radius: var(--radius-clip);
-  background: var(--surface-lane);
+  background: var(--surface-ground);
   color: var(--text-tertiary);
 }
 .chat-review-thumb svg {
@@ -2163,8 +2163,8 @@ button.chat-steps[data-finished]:hover {
   flex: none;
   display: grid;
   place-items: center;
-  width: var(--size-tool-button);
-  height: var(--size-tool-button);
+  width: var(--size-field);
+  height: var(--size-field);
   border-radius: var(--radius-control);
 }
 .send-button {
@@ -2578,7 +2578,7 @@ button.chat-steps[data-finished]:hover {
   margin-top: 2px;
   overflow: hidden;
   border-radius: var(--radius-clip);
-  background: var(--surface-lane);
+  background: var(--surface-ground);
   color: var(--text-tertiary);
 }
 .note-thumb > * {

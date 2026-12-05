@@ -216,7 +216,7 @@
 
 .frame-preview-time {
   flex: none;
-  font-family: var(--font-num, var(--font-mono));
+  font-family: var(--font-num);
   color: var(--text-primary, #ededed);
   font-variant-numeric: tabular-nums;
 }
