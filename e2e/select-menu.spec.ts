@@ -336,6 +336,9 @@ test("export dialog stays steady while GPU capability resolves and reuses the ca
   });
   await expect(submit).toBeVisible();
   await expect(
+    dialog.getByRole("combobox", { name: "Size", exact: true }),
+  ).toBeVisible();
+  await expect(
     dialog.getByRole("checkbox", { name: "Encode on the GPU", exact: true }),
   ).toHaveCount(0);
   // Wait for the modal's open scale transition to settle before measuring geometry.
@@ -400,6 +403,9 @@ test("export dialog stays steady when GPU is unavailable and omits the slot on r
     exact: true,
   });
   await expect(submit).toBeVisible();
+  await expect(
+    dialog.getByRole("combobox", { name: "Size", exact: true }),
+  ).toBeVisible();
   await expect
     .poll(() => dialog.evaluate((el) => el.getAnimations().length))
     .toBe(0);
@@ -407,8 +413,15 @@ test("export dialog stays steady when GPU is unavailable and omits the slot on r
   const beforeDialog = (await dialog.boundingBox())!;
   const beforeSubmit = (await submit.boundingBox())!;
 
+  const gpuResponse = page.waitForResponse("**/api/export-gpu");
   releaseGpu();
-  await page.waitForTimeout(150);
+  await gpuResponse;
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      ),
+  );
 
   const afterDialog = (await dialog.boundingBox())!;
   const afterSubmit = (await submit.boundingBox())!;

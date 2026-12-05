@@ -244,3 +244,97 @@ test("video clip duration sits on a dark pill over white footage and turns paper
   expect(fit.lengthScroll).toBeLessThanOrEqual(fit.lengthClient);
   expect(fit.nameScroll).toBeGreaterThan(fit.nameClient);
 });
+
+test("scrolled 220px image clip fades its duration pill before covering the sticky name", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: {
+          name: "Scrolled image duration",
+          width: 320,
+          height: 240,
+          duration: 30,
+        },
+      })
+    ).json(),
+  );
+  // 1x1 white PNG (separate files so the two clips do not merge into one run)
+  const whitePng = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4//8/AAX+Av4N70a4AAAAAElFTkSuQmCC",
+    "base64",
+  );
+  await writeFile(join(project.path, "still.png"), whitePng);
+  await writeFile(join(project.path, "tail.png"), whitePng);
+  await writeFile(
+    join(project.path, "index.html"),
+    `<!doctype html><html><head><style>html,body{margin:0;background:#000}img{position:absolute;inset:0;width:320px;height:240px}</style></head><body><main data-composition-id="main" data-width="320" data-height="240" data-fps="30" data-duration="30" style="position:relative;width:320px;height:240px">
+<img id="still" class="clip" src="still.png" data-label="Detailed production shot" data-start="0" data-duration="2.6" data-track-index="0">
+<img id="tail" class="clip" src="tail.png" data-label="Tail" data-start="2.6" data-duration="27.4" data-track-index="0">
+</main></body></html>`,
+  );
+  await page.goto(`/#project/${project.id}`);
+  const clip = page.locator('[data-clip="still"]');
+  const label = page.locator('[data-clip-label="still"]');
+  const length = label.locator(".tl-length");
+  await expect(clip).toBeVisible();
+
+  // Zoom until the 2.6s clip is ~220px wide (within 210–235px) and the timeline scrolls horizontally.
+  await expect(async () => {
+    const width = (await clip.boundingBox())?.width ?? 0;
+    if (width < 210) await page.keyboard.press("Control+=");
+    else if (width > 235) await page.keyboard.press("Control+-");
+    const next = (await clip.boundingBox())?.width ?? 0;
+    expect(next).toBeGreaterThanOrEqual(210);
+    expect(next).toBeLessThanOrEqual(235);
+  }).toPass();
+  await expect(length).toBeVisible();
+
+  // At rest, both name and full unclipped duration are visible.
+  const atRest = await length.evaluate((el) => ({
+    opacity: Number(getComputedStyle(el).opacity),
+    scrollWidth: el.scrollWidth,
+    clientWidth: el.clientWidth,
+  }));
+  expect(atRest.opacity).toBeCloseTo(1, 2);
+  expect(atRest.scrollWidth).toBeLessThanOrEqual(atRest.clientWidth);
+
+  // Scroll 25px past the clip's start: the duration pill must already have faded out
+  // and the sticky name must paint above it rather than being covered.
+  await page.locator(".tl-scroll").evaluate((scroller) => {
+    scroller.scrollLeft = 25;
+  });
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      ),
+  );
+  const scrolled = await page.evaluate(() => {
+    const labelEl = document.querySelector<HTMLElement>(
+      '[data-clip-label="still"]',
+    )!;
+    const nameEl = labelEl.querySelector<HTMLElement>(".tl-name")!;
+    const lengthEl = labelEl.querySelector<HTMLElement>(".tl-length")!;
+    const nameBox = nameEl.getBoundingClientRect();
+    const lengthBox = lengthEl.getBoundingClientRect();
+    const overlapX =
+      Math.min(nameBox.right, lengthBox.right) -
+      Math.max(nameBox.left, lengthBox.left);
+    const hitAtNameRight = document.elementFromPoint(
+      nameBox.right - 2,
+      nameBox.top + nameBox.height / 2,
+    );
+    return {
+      lengthOpacity: Number(getComputedStyle(lengthEl).opacity),
+      nameZIndex: getComputedStyle(nameEl).zIndex,
+      overlapX,
+      coveredByLength: Boolean(hitAtNameRight?.closest(".tl-length")),
+    };
+  });
+  expect(scrolled.nameZIndex).toBe("1");
+  expect(scrolled.coveredByLength).toBe(false);
+  expect(scrolled.lengthOpacity).toBe(0);
+});

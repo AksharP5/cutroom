@@ -1019,6 +1019,7 @@ input.tl-track-gain {
 .tl-name {
   position: sticky;
   left: calc(var(--size-track-head) + var(--clip-label-inset));
+  z-index: 1;
   flex: 0 1 auto;
   min-width: 0;
   max-width: clamp(0px, (100% - 16px) * 9999, 100%);
@@ -1055,7 +1056,7 @@ input.tl-track-gain {
 /*
   The duration shows on clips at least 200px wide. As a clip scrolls out on the left its stuck
   name closes in on the duration, so the duration fades out before they meet: scroll-driven,
-  opacity only, between 190px and 150px of the clip left in view.
+  opacity only, staying clear of the sticky name even on 200–230px clips.
 */
 .tl-label.timed {
   view-timeline: --tl-clip inline;
@@ -1071,7 +1072,7 @@ input.tl-track-gain {
   font-variant-numeric: tabular-nums;
   animation: tl-length-leave linear both;
   animation-timeline: --tl-clip;
-  animation-range: exit calc(100% - 190px) exit calc(100% - 150px);
+  animation-range: exit max(0px, 100% - 235px) exit max(16px, 100% - 200px);
 }
 @keyframes tl-length-leave {
   to {
