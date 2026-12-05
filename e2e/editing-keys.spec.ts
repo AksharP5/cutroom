@@ -340,9 +340,10 @@ for (const [key, at] of [
       },
     ]);
     release();
-    await expect(page.locator(".toast")).toContainText(
-      "An agent changed those clips first.",
-    );
+    await expect(
+      page.locator(".viewer-hud[data-visible][data-refusal]"),
+    ).toContainText("An agent changed those clips first");
+    await expect(page.locator(".toast")).toHaveCount(0);
     expect(await clips()).toEqual(
       after.map(({ id, start, duration }) => [id, start, duration]),
     );
@@ -473,7 +474,11 @@ for (const seekAgain of [false, true]) {
     page,
     request,
   }) => {
-    const { clips, seek } = await open(page, request, "Refused Q playhead");
+    const { timeline, clips, seek } = await open(
+      page,
+      request,
+      "Refused Q playhead",
+    );
     const initial = await clips();
     let release = () => {};
     const gate = new Promise<void>((resolve) => (release = resolve));
@@ -491,7 +496,20 @@ for (const seekAgain of [false, true]) {
     ).toHaveText("00:00:03:00");
     if (seekAgain) await seek("0600");
     release();
-    await expect(page.locator(".toast")).toContainText("V1 is locked.");
+    await expect
+      .poll(
+        async () =>
+          (await shownFrames(timeline.locator('[data-clip="shot-2"]')))
+            .duration,
+      )
+      .toBe(90);
+    const refusalHud = page.locator(".viewer-hud[data-visible][data-refusal]");
+    if (seekAgain) {
+      await expect(refusalHud).toHaveCount(0);
+    } else {
+      await expect(refusalHud).toContainText("V1 is locked");
+    }
+    await expect(page.locator(".toast")).toHaveCount(0);
     await expect(
       page.getByRole("button", { name: /^Current time/ }),
     ).toHaveText(seekAgain ? "00:00:06:00" : "00:00:04:15");
@@ -521,31 +539,36 @@ test("a server-refused W on the last clip puts the playhead back where it was", 
     "00:00:10:14",
   );
   release();
-  await expect(page.locator(".toast")).toContainText("V1 is locked.");
+  await expect(
+    page.locator(".viewer-hud[data-visible][data-refusal]"),
+  ).toContainText("V1 is locked");
+  await expect(page.locator(".toast")).toHaveCount(0);
   await expect(page.getByRole("button", { name: /^Current time/ })).toHaveText(
     "00:00:10:15",
   );
   expect(await clips()).toEqual(initial);
 });
 
-test("a refused edit is taken back and the header shows the engine's reason", async ({
+test("a refused edit is taken back and the HUD shows the engine's reason", async ({
   page,
   request,
 }) => {
   const { timeline, clips, seek } = await open(page, request, "Refusals");
+  const refusalHud = page.locator(".viewer-hud[data-visible][data-refusal]");
 
   // The shared engine refuses before anything is sent.
   await timeline.getByRole("button", { name: "Auto-select V1" }).click();
   await expect.poll(async () => (await clips()).length).toBe(4);
   await seek("0100");
   await page.keyboard.press("e");
-  await expect(page.locator(".toast span")).toHaveText(
-    "No clip on an unlocked auto-select track spans 00:00:01:00.",
+  await expect(refusalHud).toHaveText(
+    "No clip on an unlocked auto-select track spans 00:00:01:00",
+    { useInnerText: true },
   );
-  await page.getByRole("button", { name: "Dismiss" }).click();
+  await expect(page.locator(".toast")).toHaveCount(0);
 
   // The server refuses after the timeline already showed the lift. Nobody else edited, so the
-  // header gives the engine's reason in timeline terms.
+  // HUD gives the engine's reason in timeline terms.
   await page.route("**/api/cutroom/projects/*/commands", async (route) => {
     await new Promise((resolve) => setTimeout(resolve, 400));
     await route.fulfill({
@@ -562,14 +585,17 @@ test("a refused edit is taken back and the header shows the engine's reason", as
   await page.keyboard.press("x");
   await expect(timeline.locator('[data-clip="shot-2"]')).toHaveCount(0);
   await expect(timeline.locator('[data-clip="shot-2"]')).toHaveCount(1);
-  await expect(page.locator(".toast span")).toHaveText(
-    "Clip shot-2 would overlap shot-3 on V1.",
+  await expect(refusalHud).toHaveText(
+    "Clip shot-2 would overlap shot-3 on V1",
+    { useInnerText: true },
   );
+  await expect(page.locator(".toast")).toHaveCount(0);
   expect(await clips()).toHaveLength(4);
 
-  // The next edit that lands clears the refusal. X twice, faster than the first lands, is one lift.
+  // The next click or key clears the refusal. X twice, faster than the first lands, is one lift.
   await page.unroute("**/api/cutroom/projects/*/commands");
   await timeline.locator('[data-clip="shot-2"]').click();
+  await expect(refusalHud).toHaveCount(0);
   await page.keyboard.press("x");
   await page.keyboard.press("x");
   await expect.poll(clips).toEqual([
@@ -641,9 +667,12 @@ test("X on a clip an agent deleted is refused, even after the agent cuts where i
     .poll(clips)
     .toEqual(after.map((clip) => [clip.id, clip.start, clip.duration]));
   expect(after.map((clip) => clip.start)).toEqual([0, 90, 150, 180]);
-  await expect(page.locator(".toast span")).toHaveText(
-    "An agent changed those clips first. Press it again.",
-  );
+  await expect(
+    page.locator(".viewer-hud[data-visible][data-refusal]"),
+  ).toHaveText("An agent changed those clips first. Press it again", {
+    useInnerText: true,
+  });
+  await expect(page.locator(".toast")).toHaveCount(0);
 });
 
 test("X never lifts an agent's piece over the same frames as the editor's refused cut", async ({
@@ -667,9 +696,12 @@ test("X never lifts an agent's piece over the same frames as the editor's refuse
   ).find((clip) => clip.start === 45)!.id;
   release();
   // Shot 1 changed under the razor, so the razor and the X on its piece are taken back.
-  await expect(page.locator(".toast span")).toHaveText(
-    "An agent changed those clips first. Press it again.",
-  );
+  await expect(
+    page.locator(".viewer-hud[data-visible][data-refusal]"),
+  ).toHaveText("An agent changed those clips first. Press it again", {
+    useInnerText: true,
+  });
+  await expect(page.locator(".toast")).toHaveCount(0);
   await expect.poll(clips).toEqual([
     ["shot-1", 0, 45],
     [theirs, 45, 45],
@@ -758,9 +790,12 @@ test("when a cut is refused, a queued X on its piece is taken back too", async (
   release();
 
   // The cut is refused because the id is taken, and the X that named its piece never runs.
-  await expect(page.locator(".toast span")).toHaveText(
-    "An agent changed those clips first. Press it again.",
-  );
+  await expect(
+    page.locator(".viewer-hud[data-visible][data-refusal]"),
+  ).toHaveText("An agent changed those clips first. Press it again", {
+    useInnerText: true,
+  });
+  await expect(page.locator(".toast")).toHaveCount(0);
   await expect.poll(clips).toEqual([
     ["shot-1", 0, 90],
     ["shot-2", 90, 90],
@@ -827,9 +862,12 @@ test("Q and E pressed on a selected shot act on that shot only, even after an ag
   release();
 
   // Neither key falls back to shot 3 or to every track: both are refused, and nothing changes.
-  await expect(page.locator(".toast span")).toHaveText(
-    "An agent changed those clips first. Press it again.",
-  );
+  await expect(
+    page.locator(".viewer-hud[data-visible][data-refusal]"),
+  ).toHaveText("An agent changed those clips first. Press it again", {
+    useInnerText: true,
+  });
+  await expect(page.locator(".toast")).toHaveCount(0);
   await expect
     .poll(clips)
     .toEqual(after.map((clip) => [clip.id, clip.start, clip.duration]));
@@ -864,9 +902,12 @@ test("an X on a shortened title is refused when the ripple is refused", async ({
   const after = await agent([{ type: "remove", clipIds: ["shot-4"] }]);
   release();
 
-  await expect(page.locator(".toast span")).toHaveText(
-    "An agent changed those clips first. Press it again.",
-  );
+  await expect(
+    page.locator(".viewer-hud[data-visible][data-refusal]"),
+  ).toHaveText("An agent changed those clips first. Press it again", {
+    useInnerText: true,
+  });
+  await expect(page.locator(".toast")).toHaveCount(0);
   // The original title stays whole because X cannot lift the shorter version it saw.
   await expect
     .poll(clips)
@@ -905,9 +946,12 @@ for (const [name, change] of [
     release();
 
     // The same frames would now cut shot 2 somewhere else, so neither key is sent.
-    await expect(page.locator(".toast span")).toHaveText(
-      "An agent changed those clips first. Press it again.",
-    );
+    await expect(
+      page.locator(".viewer-hud[data-visible][data-refusal]"),
+    ).toHaveText("An agent changed those clips first. Press it again", {
+      useInnerText: true,
+    });
+    await expect(page.locator(".toast")).toHaveCount(0);
     await expect
       .poll(clips)
       .toEqual(after.map((clip) => [clip.id, clip.start, clip.duration]));
@@ -1012,14 +1056,17 @@ test("Q and W at a cut preserve the incoming clip and the rest of the film, incl
   await page.screenshot({ path: testInfo.outputPath("parked.png") });
   await page.keyboard.press("w");
   await page.screenshot({ path: testInfo.outputPath("after-w.png") });
-  // A refused key is one neutral sentence; red is for failures.
-  await expect(page.locator('.toast[data-tone="info"] span')).toHaveText(
-    "Nothing to trim at a clip's first frame. Step in, or ripple delete the clip.",
+  // A refused key shows in the HUD in danger with a danger bracket on the clip, and no header notice.
+  const refusalHud = page.locator(".viewer-hud[data-visible][data-refusal]");
+  await expect(refusalHud).toHaveText(
+    "Nothing to trim at a clip's first frame. Step in, or ripple delete the clip",
+    { useInnerText: true },
   );
+  await expect(page.locator(".toast")).toHaveCount(0);
   expect(await clips()).toEqual(initial);
   // The next shortcut answers for itself, so the refusal does not linger over it.
   await page.keyboard.press("Shift+Z");
-  await expect(page.locator(".toast")).toHaveCount(0);
+  await expect(refusalHud).toHaveCount(0);
   await page.keyboard.press("q");
   expect(await clips()).toEqual(initial);
   await page.keyboard.press("Shift+V");
@@ -1061,4 +1108,424 @@ test("Q and W at a cut preserve the incoming clip and the rest of the film, incl
   } finally {
     await client.close();
   }
+});
+
+test("refused keyboard edits show a danger bracket and HUD reason without header notices or layout reads", async ({
+  page,
+  request,
+}) => {
+  const { timeline, seek, agent } = await open(
+    page,
+    request,
+    "Refusal feedback",
+  );
+  const refusalHud = page.locator(".viewer-hud[data-visible][data-refusal]");
+
+  // Park on shot-2's first frame and measure layout reads during keydown refusal.
+  await seek("0300");
+  const layoutReads = await page.evaluate(() => {
+    let reads = 0;
+    const origRect = Element.prototype.getBoundingClientRect;
+    const widthDesc = Object.getOwnPropertyDescriptor(
+      HTMLElement.prototype,
+      "offsetWidth",
+    );
+    const heightDesc = Object.getOwnPropertyDescriptor(
+      HTMLElement.prototype,
+      "offsetHeight",
+    );
+    Element.prototype.getBoundingClientRect = function (...args) {
+      reads++;
+      return origRect.apply(this, args);
+    };
+    if (widthDesc?.get)
+      Object.defineProperty(HTMLElement.prototype, "offsetWidth", {
+        ...widthDesc,
+        get() {
+          reads++;
+          return widthDesc.get!.call(this);
+        },
+      });
+    if (heightDesc?.get)
+      Object.defineProperty(HTMLElement.prototype, "offsetHeight", {
+        ...heightDesc,
+        get() {
+          reads++;
+          return heightDesc.get!.call(this);
+        },
+      });
+    try {
+      document.body.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "w",
+          code: "KeyW",
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+      return reads;
+    } finally {
+      Element.prototype.getBoundingClientRect = origRect;
+      if (widthDesc)
+        Object.defineProperty(HTMLElement.prototype, "offsetWidth", widthDesc);
+      if (heightDesc)
+        Object.defineProperty(
+          HTMLElement.prototype,
+          "offsetHeight",
+          heightDesc,
+        );
+    }
+  });
+  expect(layoutReads).toBe(0);
+
+  // Danger bracket appears immediately on shot-2 with no shake, holds 400 ms, fades by ~650 ms.
+  const bracket = timeline.locator('[data-refused-clip="shot-2"]');
+  await expect(bracket).toHaveCount(1);
+  const initialStyle = await bracket.evaluate((el) => {
+    const style = getComputedStyle(el);
+    return { opacity: style.opacity, transform: style.transform };
+  });
+  expect(Number(initialStyle.opacity)).toBeCloseTo(1, 1);
+  expect(initialStyle.transform).toBe("none");
+
+  // HUD shows the reason in --danger without a trailing period, and no header notice appears.
+  await expect(refusalHud).toHaveText(
+    "Nothing to trim at a clip's first frame. Step in, or ripple delete the clip",
+    { useInnerText: true },
+  );
+  await expect(page.locator(".toast")).toHaveCount(0);
+
+  // Bracket is gone after hold + fade (~600 ms), while HUD stays past 1.5 s.
+  await expect(bracket).toHaveCount(0, { timeout: 1500 });
+  await page.waitForTimeout(1000);
+  await expect(refusalHud).toHaveCount(1);
+
+  // Next pointer click clears the HUD refusal cleanly.
+  await page.getByRole("region", { name: "Viewer" }).click();
+  await expect(refusalHud).toHaveCount(0);
+
+  // Lift shot-2 to make a gap, then press Alt+\ in the gap: HUD refusal with no bogus bracket.
+  await timeline.locator('[data-clip="shot-2"]').click();
+  await page.keyboard.press("x");
+  await expect(timeline.locator('[data-clip="shot-2"]')).toHaveCount(0);
+  await seek("0400");
+  await page.keyboard.press("Alt+\\");
+  await expect(refusalHud).toHaveText(
+    "Nothing to join. Select a cut between two pieces of a clip, or put the playhead on it",
+    { useInnerText: true },
+  );
+  await expect(timeline.locator("[data-refused-clip]")).toHaveCount(0);
+  await expect(page.locator(".toast")).toHaveCount(0);
+  await page.waitForTimeout(1500);
+  await expect(refusalHud).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await expect(refusalHud).toHaveCount(0);
+
+  // Non-keyboard / agent notices still use the header notice.
+  await agent([{ type: "setTrack", index: 0, locked: true }]);
+  await expect(page.locator(".toast")).toBeVisible();
+});
+
+test("refusal targets the actual edit clip, marks audio-only transitions on audio, and clears brackets on empty paste", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Refusal targets" },
+      })
+    ).json(),
+  );
+  const audioFile = join(project.path, "assets", "tone.wav");
+  await promisify(execFile)("ffmpeg", [
+    "-y",
+    "-f",
+    "lavfi",
+    "-i",
+    "anullsrc=r=48000:cl=stereo",
+    "-t",
+    "3",
+    audioFile,
+  ]);
+  const index = join(project.path, "index.html");
+  await writeFile(
+    index,
+    (await readFile(index, "utf8")).replace(
+      /<main([^>]*)data-duration="12"([^>]*)>[\s\S]*<\/main>/,
+      `<main$1data-duration="6"$2>
+<div id="shot-1" class="clip" data-start="0" data-duration="3" data-track-index="0">Shot 1</div>
+<div id="shot-2" class="clip" data-start="3" data-duration="3" data-track-index="0">Shot 2</div>
+<audio id="a1" class="clip" src="assets/tone.wav" data-start="0" data-duration="3" data-media-start="0" data-track-index="1"></audio>
+<audio id="a2" class="clip" src="assets/tone.wav" data-start="3" data-duration="3" data-media-start="0" data-track-index="1"></audio>
+</main>`,
+    ),
+  );
+  await page.goto(`/#project/${project.id}`);
+  const timeline = page.getByRole("region", { name: "Timeline" });
+  await expect(timeline.locator("[data-clip]")).toHaveCount(4);
+  const refusalHud = page.locator(".viewer-hud[data-visible][data-refusal]");
+
+  // Outgoing clip selected + W at the cut -> refuses against incoming shot-2, not outgoing shot-1.
+  await timeline.locator('[data-clip="shot-1"]').click();
+  await page.getByRole("button", { name: /^Current time/ }).click();
+  await page.getByLabel("Go to time").pressSequentially("0300");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("w");
+  await expect(timeline.locator('[data-refused-clip="shot-2"]')).toHaveCount(1);
+  await expect(timeline.locator('[data-refused-clip="shot-1"]')).toHaveCount(0);
+
+  // Empty paste right after a clip refusal clears the previous refusal brackets immediately.
+  await page.keyboard.press("Control+v");
+  await expect(refusalHud).toHaveText("Copy clips before pasting", {
+    useInnerText: true,
+  });
+  await expect(timeline.locator("[data-refused-clip]")).toHaveCount(0);
+
+  // Audio-only transition refusal (Shift+T) marks the audio cut clips (a1, a2), not video.
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Shift+T");
+  await expect(refusalHud).toContainText("No transition fits at this cut");
+  await expect(timeline.locator('[data-refused-clip="a1"]')).toHaveCount(1);
+  await expect(timeline.locator('[data-refused-clip="a2"]')).toHaveCount(1);
+  await expect(timeline.locator('[data-refused-clip="shot-1"]')).toHaveCount(0);
+  await expect(timeline.locator('[data-refused-clip="shot-2"]')).toHaveCount(0);
+});
+
+test("stale async refusals never appear after focusing and closing Go to time, a newer refusal, opening Export, or switching project", async ({
+  page,
+  request,
+}) => {
+  const { timeline, seek } = await open(page, request, "Stale refusal A", {
+    count: 2,
+  });
+  const refusalHud = page.locator(".viewer-hud[data-visible][data-refusal]");
+
+  // 1. Delayed X refusal stays discarded even after Go to time opens AND closes before the response arrives.
+  let releaseGoTo = () => {};
+  const goToGate = new Promise<void>((resolve) => (releaseGoTo = resolve));
+  let caughtGoTo = false;
+  await page.route("**/api/cutroom/projects/*/commands", async (route) => {
+    if (caughtGoTo) return route.continue();
+    caughtGoTo = true;
+    await goToGate;
+    await route.fulfill({
+      status: 422,
+      contentType: "application/json",
+      body: JSON.stringify({ code: "locked", error: "V1 is locked." }),
+    });
+  });
+  await timeline.locator('[data-clip="shot-1"]').click();
+  await page.keyboard.press("x");
+  await page.getByRole("button", { name: /^Current time/ }).click();
+  await expect(page.getByLabel("Go to time")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(page.getByLabel("Go to time")).toHaveCount(0);
+  releaseGoTo();
+  await page.waitForTimeout(200);
+  await expect(refusalHud).toHaveCount(0);
+  await expect(timeline.locator("[data-refused-clip]")).toHaveCount(0);
+  await page.unroute("**/api/cutroom/projects/*/commands");
+
+  // 2. Delayed earlier X refusal cannot replace a newer W refusal that already surfaced.
+  await seek("0300");
+  let releaseEarlier = () => {};
+  const earlierGate = new Promise<void>(
+    (resolve) => (releaseEarlier = resolve),
+  );
+  let caughtEarlier = false;
+  await page.route("**/api/cutroom/projects/*/commands", async (route) => {
+    if (caughtEarlier) return route.continue();
+    caughtEarlier = true;
+    await earlierGate;
+    await route.fulfill({
+      status: 422,
+      contentType: "application/json",
+      body: JSON.stringify({ code: "locked", error: "V1 is locked." }),
+    });
+  });
+  await timeline.locator('[data-clip="shot-1"]').click();
+  await page.keyboard.press("x");
+  await page.keyboard.press("w");
+  await expect(refusalHud).toHaveText(
+    "Nothing to trim at a clip's first frame. Step in, or ripple delete the clip",
+    { useInnerText: true },
+  );
+  releaseEarlier();
+  await page.waitForTimeout(200);
+  await expect(refusalHud).toHaveText(
+    "Nothing to trim at a clip's first frame. Step in, or ripple delete the clip",
+    { useInnerText: true },
+  );
+  await page.keyboard.press("Escape");
+  await page.unroute("**/api/cutroom/projects/*/commands");
+
+  // 3. Delayed X refusal discarded once Export dialog opens.
+  let releaseExport = () => {};
+  const exportGate = new Promise<void>((resolve) => (releaseExport = resolve));
+  let caughtExport = false;
+  await page.route("**/api/cutroom/projects/*/commands", async (route) => {
+    if (caughtExport) return route.continue();
+    caughtExport = true;
+    await exportGate;
+    await route.fulfill({
+      status: 422,
+      contentType: "application/json",
+      body: JSON.stringify({ code: "locked", error: "V1 is locked." }),
+    });
+  });
+  await timeline.locator('[data-clip="shot-2"]').click();
+  await page.keyboard.press("x");
+  await page.getByRole("button", { name: "Export" }).click();
+  await expect(page.getByRole("dialog", { name: /Export/i })).toBeVisible();
+  releaseExport();
+  await page.waitForTimeout(200);
+  await expect(refusalHud).toHaveCount(0);
+  await expect(timeline.locator("[data-refused-clip]")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await page.unroute("**/api/cutroom/projects/*/commands");
+
+  // 4. Held nudge released while Export is open stays discarded after Cancel closes Export.
+  let releaseHeld = () => {};
+  const heldGate = new Promise<void>((resolve) => (releaseHeld = resolve));
+  let caughtHeld = false;
+  let heldRequestArrived = () => {};
+  const heldRequested = new Promise<void>(
+    (resolve) => (heldRequestArrived = resolve),
+  );
+  await page.route("**/api/cutroom/projects/*/commands", async (route) => {
+    if (caughtHeld) return route.continue();
+    caughtHeld = true;
+    heldRequestArrived();
+    await heldGate;
+    await route.fulfill({
+      status: 422,
+      contentType: "application/json",
+      body: JSON.stringify({
+        code: "unsupported",
+        error: "An agent changed those clips first.",
+      }),
+    });
+  });
+  await timeline.locator('[data-clip="shot-2"]').click();
+  await page.keyboard.down("Period");
+  await page.getByRole("button", { name: "Export" }).click();
+  const exportDialog = page.getByRole("dialog", { name: /Export/i });
+  await expect(exportDialog).toBeVisible();
+  const cancelBtn = exportDialog.getByRole("button", { name: "Close dialog" });
+  const cancelBox = (await cancelBtn.boundingBox())!;
+  await page.mouse.move(
+    cancelBox.x + cancelBox.width / 2,
+    cancelBox.y + cancelBox.height / 2,
+  );
+  await page.mouse.down();
+  await page.mouse.up();
+  await expect(exportDialog).toHaveCount(0);
+  // Even an auto-repeat after Export closes must not revive the stale held refusal.
+  await page.evaluate(() => {
+    window.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: ".",
+        code: "Period",
+        repeat: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  });
+  await page.keyboard.up("Period");
+  await heldRequested;
+  releaseHeld();
+  await page.waitForTimeout(200);
+  await expect(refusalHud).toHaveCount(0);
+  await expect(timeline.locator("[data-refused-clip]")).toHaveCount(0);
+  await page.unroute("**/api/cutroom/projects/*/commands");
+
+  // 5. Delayed Copy refusal from one project discarded after switching to another project.
+  const other = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Stale refusal B" },
+      })
+    ).json(),
+  );
+  let releaseCopy = () => {};
+  const copyGate = new Promise<void>((resolve) => (releaseCopy = resolve));
+  await page.route("**/api/cutroom/projects/*/timeline/copy", async (route) => {
+    await copyGate;
+    await route.fulfill({
+      status: 422,
+      contentType: "application/json",
+      body: JSON.stringify({
+        code: "unsupported",
+        error: "An agent changed those clips first. Copy them again.",
+      }),
+    });
+  });
+  await timeline.locator('[data-clip="shot-1"]').click();
+  await page.keyboard.press("Control+c");
+  await page.goto(`/#project/${other.id}`);
+  await expect(page.getByRole("region", { name: "Timeline" })).toBeVisible();
+  releaseCopy();
+  await page.waitForTimeout(200);
+  await expect(refusalHud).toHaveCount(0);
+  await page.unroute("**/api/cutroom/projects/*/timeline/copy");
+});
+
+test("narrow 9:16 picture keeps refusal HUD strictly inside picture bounds and announces status", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Narrow 9x16 refusal", width: 1080, height: 1920 },
+      })
+    ).json(),
+  );
+  const index = join(project.path, "index.html");
+  await writeFile(
+    index,
+    (await readFile(index, "utf8")).replace(
+      /<main([^>]*)data-duration="12"([^>]*)>[\s\S]*<\/main>/,
+      `<main$1data-duration="6"$2>
+<div id="shot-1" class="clip" data-start="0" data-duration="3" data-track-index="0">Shot 1</div>
+<div id="shot-2" class="clip" data-start="3" data-duration="3" data-track-index="0">Shot 2</div>
+</main>`,
+    ),
+  );
+  await page.goto(`/#project/${project.id}`);
+  const timeline = page.getByRole("region", { name: "Timeline" });
+  await expect(timeline.locator("[data-clip]")).toHaveCount(2);
+  await expect(page.locator(".edit-picture:not([data-empty])")).toBeVisible();
+  await page.getByRole("region", { name: "Viewer" }).click();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("w");
+
+  const refusalHud = page.locator(".viewer-hud[data-visible][data-refusal]");
+  await expect(refusalHud).toHaveText(
+    "Nothing to trim at a clip's first frame. Step in, or ripple delete the clip",
+    { useInnerText: true },
+  );
+  // Accessible live status region.
+  await expect(refusalHud).toHaveAttribute("role", "status");
+  await expect(refusalHud).toHaveAttribute("aria-live", "polite");
+  await expect(
+    page.getByRole("status").filter({
+      hasText: "Nothing to trim at a clip's first frame",
+    }),
+  ).toBeVisible();
+
+  // Strictly inside the narrow 9:16 .edit-picture with at least 11 px breathing room on each side.
+  const pictureBox = await page.locator(".edit-picture").boundingBox();
+  const hudBox = await refusalHud.boundingBox();
+  expect(pictureBox).not.toBeNull();
+  expect(hudBox).not.toBeNull();
+  expect(pictureBox!.width).toBeLessThan(400);
+  expect(hudBox!.x).toBeGreaterThanOrEqual(pictureBox!.x + 11);
+  expect(hudBox!.x + hudBox!.width).toBeLessThanOrEqual(
+    pictureBox!.x + pictureBox!.width - 11,
+  );
+  // Wrapped multi-line pill is taller than the 30 px single-line pill.
+  expect(hudBox!.height).toBeGreaterThan(36);
 });

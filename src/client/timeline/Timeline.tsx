@@ -103,6 +103,7 @@ import { selectedEditEdges } from "./selection";
 import type { Selection } from "./selection";
 import { createViewport } from "./view";
 import { endSeams, useSeams } from "./seams";
+import { endRefusal, useRefusals } from "./refusals";
 import {
   programmeViewport,
   publishProgrammeViewport,
@@ -515,6 +516,71 @@ const SeamMarks = memo(function SeamMarks({
           onAnimationEnd={() => endSeams(edit)}
         />
       )
+    );
+  });
+});
+
+/**
+ * A 1 px danger outline with 2 px bracket ends on the clip or edge a refused key acted on.
+ * On at once, held 400 ms, faded over 200 ms (600 ms / 100 ms with reduced motion). No shake.
+ */
+const RefusalMarks = memo(function RefusalMarks({
+  projectId,
+  composition,
+  rows,
+  zoom,
+}: {
+  projectId: string;
+  composition: string;
+  rows: readonly Row[];
+  zoom: number;
+}) {
+  const refusal = useRefusals((state) => state.refusal);
+  const shown =
+    refusal?.projectId === projectId && refusal.composition === composition;
+  useEffect(() => {
+    if (refusal && !shown) endRefusal(refusal.id);
+  }, [refusal, shown]);
+  useEffect(
+    () => () => {
+      const left = useRefusals.getState().refusal;
+      if (left) endRefusal(left.id);
+    },
+    [],
+  );
+  if (!refusal || !shown) return null;
+  const { id, marks } = refusal;
+  return marks.map((mark) => {
+    const row = rows.find((item) => item.track.index === mark.track);
+    if (!row) return null;
+    if (mark.kind === "edge")
+      return (
+        <i
+          key={`${id}:edge:${mark.id}:${mark.edge}`}
+          className={`tl-edit-edge ${mark.edge} tl-refused-edge`}
+          data-refused-edge={`${mark.id}:${mark.edge}`}
+          aria-hidden
+          style={{
+            "--s": mark.frame,
+            top: row.top + 1,
+            height: row.height - 2,
+          }}
+          onAnimationEnd={() => endRefusal(id)}
+        />
+      );
+    return (
+      <i
+        key={`${id}:${mark.clipId}`}
+        className="tl-selected tl-refused"
+        data-refused-clip={mark.clipId}
+        aria-hidden
+        style={{
+          ...spanBox(mark.start, mark.duration, clipGap(mark.duration, zoom)),
+          top: row.top,
+          height: row.height - 2,
+        }}
+        onAnimationEnd={() => endRefusal(id)}
+      />
     );
   });
 });
@@ -2363,6 +2429,12 @@ export function Timeline({
                   projectId={source.projectId}
                   composition={source.composition}
                   rows={rows}
+                />
+                <RefusalMarks
+                  projectId={source.projectId}
+                  composition={source.composition}
+                  rows={rows}
+                  zoom={zoom}
                 />
               </div>
               <div className="tl-names">

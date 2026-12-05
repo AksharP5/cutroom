@@ -211,7 +211,15 @@ export function ProjectTimeline({
             parked = Math.min(frame, next.duration - 1);
           },
           undefined,
-          { held: heldKey },
+          {
+            held: heldKey,
+            target: {
+              selection: target.selection,
+              editPoint: target.editPoint,
+              linked: target.linked,
+              frame: target.frame,
+            },
+          },
         ).then((accepted) => {
           saved();
           if (accepted && note)
@@ -252,6 +260,8 @@ export function ProjectTimeline({
         useWorkspace.setState({ inspector: true });
         useTextEdit.setState({ clipId: id });
       },
+      undefined,
+      { target: { frame: at } },
     );
   };
   const addAdjustment = (track?: Track) => {
@@ -289,12 +299,20 @@ export function ProjectTimeline({
     };
     let note: string | null = null;
     let noChanges = false;
-    void editTimeline(projectId, "Add transition", (current) => {
-      const added = addTransition(current, target, scope);
-      note = added.note;
-      noChanges = added.commands.length === 0;
-      return added.commands;
-    }).then((accepted) => {
+    void editTimeline(
+      projectId,
+      "Add transition",
+      (current) => {
+        const added = addTransition(current, target, scope);
+        note = added.note;
+        noChanges = added.commands.length === 0;
+        return added.commands;
+      },
+      undefined,
+      undefined,
+      undefined,
+      { target: { selection: target.selection, frame: target.frame } },
+    ).then((accepted) => {
       if ((accepted || noChanges) && note)
         showToast(note, null, { tone: "info", transient: true });
     });

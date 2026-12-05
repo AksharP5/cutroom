@@ -84,8 +84,16 @@ const stop = (player: typeof transport) => {
     player.dispatch({ type: "stop" });
 };
 
+/** Monotonic count of source view transitions, ignoring metadata updates to an open clip. */
+let sourceSessionEpoch = 0;
+
+export function currentSourceEpoch() {
+  return sourceSessionEpoch;
+}
+
 /** Loads a file and shows it, at `frame` when given. The same file otherwise keeps its place. */
 export function openSource(file: MediaDrag, frame?: number) {
+  sourceSessionEpoch++;
   stop(transport);
   const previous = useSource.getState().file;
   const loaded = previous?.path === file.path;
@@ -154,12 +162,14 @@ export function setSourceVideoTiming(video: NonNullable<MediaInfo["video"]>) {
 
 /** Switches the viewer between the loaded source and the timeline; only one of them plays. */
 export function showSource(shown: boolean) {
+  sourceSessionEpoch++;
   if (!useSource.getState().file) return;
   stop(shown ? transport : sourcePlayer);
   useSource.setState({ shown });
 }
 
 export function closeSource() {
+  sourceSessionEpoch++;
   stop(sourcePlayer);
   useSource.setState({ file: null, shown: false });
 }

@@ -114,9 +114,10 @@ test("Alt+Up and Alt+Down move the selected clip between video tracks and say wh
   // The card is on the top video track already. A refusal is the engine's reason, as W's is.
   await select("card");
   await page.keyboard.press("Alt+ArrowUp");
-  await expect(page.getByRole("status")).toContainText(
-    "No track above the selected clips.",
-  );
+  await expect(
+    page.locator(".viewer-hud[data-visible][data-refusal]"),
+  ).toHaveText("No track above the selected clips", { useInnerText: true });
+  await expect(page.locator(".toast")).toHaveCount(0);
   await select("shot-1");
   await page.keyboard.press("Alt+ArrowUp");
   await expect.poll(() => clip("shot-1")).toEqual([1, 0, 90]);
@@ -140,8 +141,11 @@ test("a refusal shown while an earlier edit is saving stays after that edit land
   // While the move is saving, the card cannot go up: it is on the top video track.
   await select("card");
   await page.keyboard.press("Alt+ArrowUp");
-  const refusal = page.getByRole("status");
-  await expect(refusal).toContainText("No track above the selected clips.");
+  const refusal = page.locator(".viewer-hud[data-visible][data-refusal]");
+  await expect(refusal).toHaveText("No track above the selected clips", {
+    useInnerText: true,
+  });
+  await expect(page.locator(".toast")).toHaveCount(0);
   // The move's reply is followed by a history read; the refusal must outlive both.
   const settled = page.waitForResponse(
     (response) =>
@@ -157,7 +161,9 @@ test("a refusal shown while an earlier edit is saving stays after that edit land
         requestAnimationFrame(() => requestAnimationFrame(done)),
       ),
   );
-  await expect(refusal).toContainText("No track above the selected clips.");
+  await expect(refusal).toHaveText("No track above the selected clips", {
+    useInnerText: true,
+  });
 });
 
 test("Shift+Up and Shift+Down go to the previous and next marker", async ({
