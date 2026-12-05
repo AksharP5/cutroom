@@ -1019,13 +1019,16 @@ input.tl-track-gain {
 .tl-name {
   position: sticky;
   left: calc(var(--size-track-head) + var(--clip-label-inset));
-  z-index: 1;
   flex: 0 1 auto;
   min-width: 0;
   max-width: clamp(0px, (100% - 16px) * 9999, 100%);
   overflow: hidden;
   padding: 1px 0;
   text-overflow: ellipsis;
+}
+/* Keep the sticky name above the fading duration pill on scroll, never over a live trim readout. */
+.tl-label:not([data-held]) > .tl-name {
+  z-index: 1;
 }
 /* Linked picture and sound that drifted apart, by how many frames, as Resolve marks them. */
 .tl-sync {

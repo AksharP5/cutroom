@@ -318,23 +318,17 @@ test("scrolled 220px image clip fades its duration pill before covering the stic
     )!;
     const nameEl = labelEl.querySelector<HTMLElement>(".tl-name")!;
     const lengthEl = labelEl.querySelector<HTMLElement>(".tl-length")!;
-    const nameBox = nameEl.getBoundingClientRect();
-    const lengthBox = lengthEl.getBoundingClientRect();
-    const overlapX =
-      Math.min(nameBox.right, lengthBox.right) -
-      Math.max(nameBox.left, lengthBox.left);
-    const hitAtNameRight = document.elementFromPoint(
-      nameBox.right - 2,
-      nameBox.top + nameBox.height / 2,
-    );
+    const restZIndex = getComputedStyle(nameEl).zIndex;
+    labelEl.setAttribute("data-held", "");
+    const heldZIndex = getComputedStyle(nameEl).zIndex;
+    labelEl.removeAttribute("data-held");
     return {
       lengthOpacity: Number(getComputedStyle(lengthEl).opacity),
-      nameZIndex: getComputedStyle(nameEl).zIndex,
-      overlapX,
-      coveredByLength: Boolean(hitAtNameRight?.closest(".tl-length")),
+      restZIndex,
+      heldZIndex,
     };
   });
-  expect(scrolled.nameZIndex).toBe("1");
-  expect(scrolled.coveredByLength).toBe(false);
+  expect(scrolled.restZIndex).toBe("1");
+  expect(scrolled.heldZIndex).toBe("auto");
   expect(scrolled.lengthOpacity).toBe(0);
 });
