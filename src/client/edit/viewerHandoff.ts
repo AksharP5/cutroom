@@ -15,6 +15,7 @@ interface Candidate {
 }
 
 const RETRY_BACKOFF = [1_000, 2_000];
+export const PLAYBACK_START_LEAD_SECONDS = 0.065;
 
 export type Handoff = (
   | { kind: "showing"; confirmed: Picture | null }

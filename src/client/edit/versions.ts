@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { mediaKind, sourceUrl } from "../../shared/media";
 import { clipName } from "../../shared/timeline/labels";
 import type { Clip } from "../../shared/timeline/schema";
+import { frameTime } from "../../shared/timeline/time";
 import {
   activeVersion,
   canAddVersion,
@@ -12,6 +13,7 @@ import {
 import { auditionPicture } from "./preview";
 import { editTimeline, useTimeline } from "./timeline";
 import { transport, useTransport } from "./transport";
+import { PLAYBACK_START_LEAD_SECONDS } from "./viewerHandoff";
 import { api } from "../api";
 import { SourceViewSchema } from "../../shared/timeline/view";
 import { showToast } from "../workspace";
@@ -130,6 +132,9 @@ export function auditionClip(): string | null {
 export const auditionQuery = (clipId: string | null) =>
   clipId === null ? "" : `&cutroom-audition=${encodeURIComponent(clipId)}`;
 
+/** Where the playhead was before the list started playing a clip, to return to. */
+let returnTo: { frame: number; playing: boolean; waitingFor?: string } | null =
+  null;
 let shown: string | null = null;
 /** Shows the hovered version, or the active one, in a document that carries them. */
 function showVersion() {
@@ -146,8 +151,20 @@ function showVersion() {
 useVersions.subscribe(showVersion);
 useTimeline.subscribe(showVersion);
 
-/** Where the playhead was before the list started playing a clip, to return to. */
-let returnTo: { frame: number; playing: boolean } | null = null;
+/** Starts a cold audition once its shown preview also owns playback. */
+export function startReadyAudition(clipId: string | null) {
+  const { open, hovered } = useVersions.getState();
+  if (
+    !returnTo ||
+    returnTo.waitingFor !== clipId ||
+    open !== clipId ||
+    hovered === null
+  )
+    return;
+  delete returnTo.waitingFor;
+  if (useTransport.getState().state.kind === "stopped")
+    transport.dispatch({ type: "toggle" });
+}
 
 function stopAudition() {
   useVersions.setState({ hovered: null });
@@ -157,6 +174,8 @@ function stopAudition() {
   transport.loopSpan(null);
   if (!prior.playing) transport.dispatch({ type: "stop" });
   transport.seek(prior.frame);
+  if (prior.playing && useTransport.getState().state.kind === "stopped")
+    transport.dispatch({ type: "toggle" });
 }
 
 /** Plays `clip` in a loop showing version `index`, or with null stops and returns. */
@@ -167,11 +186,18 @@ export function hoverVersion(clip: Clip, index: number | null) {
   }
   useVersions.setState({ hovered: index });
   if (returnTo !== null) return;
-  const { frame, state } = useTransport.getState();
+  const { frame, state, fps } = useTransport.getState();
   returnTo = { frame, playing: state.kind === "playing" };
+  // A cold preview cannot join a loop shorter than the playing handoff lead.
+  // Park at the first frame and start the loop when the preview with the take is shown.
+  const waitForPreview =
+    useVersions.getState().loaded?.clipId !== clip.id &&
+    frameTime(clip.duration - 1, fps) <= PLAYBACK_START_LEAD_SECONDS;
+  if (waitForPreview) returnTo.waitingFor = clip.id;
   transport.loopSpan({ first: clip.start, end: clip.start + clip.duration });
   transport.seek(clip.start);
-  if (!returnTo.playing) transport.dispatch({ type: "toggle" });
+  if (!waitForPreview && useTransport.getState().state.kind === "stopped")
+    transport.dispatch({ type: "toggle" });
 }
 
 let priming: ReturnType<typeof setTimeout> | undefined;
