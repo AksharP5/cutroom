@@ -117,6 +117,10 @@ const trimToPlayhead =
       throw new TimelineError(
         "out_of_bounds",
         "Nothing to trim at a clip's first frame. Step in, or ripple delete the clip.",
+        undefined,
+        undefined,
+        undefined,
+        [clip.id],
       );
     return clip
       ? [
@@ -166,11 +170,16 @@ export const freezeAt = (
 const swapWith =
   (direction: "before" | "after") =>
   (timeline: Timeline, target: EditTarget): CommandInput[] => {
-    const [clip, ...others] = onePerLink(selectedIn(timeline, target));
+    const selected = selectedIn(timeline, target);
+    const [clip, ...others] = onePerLink(selected);
     if (!clip || others.length)
       throw new TimelineError(
         "unsupported",
         "Select one clip to swap with its neighbour.",
+        undefined,
+        undefined,
+        undefined,
+        selected.map((item) => item.id),
       );
     const neighbour = timeline.clips.find(
       (item) =>
@@ -183,6 +192,10 @@ const swapWith =
       throw new TimelineError(
         "not_found",
         `No clip meets the selected clip ${direction === "after" ? "on the right" : "on the left"}.`,
+        undefined,
+        undefined,
+        undefined,
+        [clip.id],
       );
     const [from, to] =
       direction === "after" ? [clip, neighbour] : [neighbour, clip];
@@ -211,6 +224,10 @@ function trimEditPoint(
     throw new TimelineError(
       "not_found",
       "The selected edit point has changed. Press V to select it again.",
+      undefined,
+      undefined,
+      undefined,
+      [],
     );
   const to = (point.mode === "start" ? clip.start : clipEnd(clip)) + by;
   if (to < 0)
@@ -317,9 +334,23 @@ const removeSelection =
     const { in: from, out: to } = timeline.range;
     if (from === null && to === null) return [];
     if (to === null)
-      throw new TimelineError("unsupported", "Mark an Out point.");
+      throw new TimelineError(
+        "unsupported",
+        "Mark an Out point.",
+        undefined,
+        undefined,
+        undefined,
+        [],
+      );
     if (from === null)
-      throw new TimelineError("unsupported", "Mark an In point.");
+      throw new TimelineError(
+        "unsupported",
+        "Mark an In point.",
+        undefined,
+        undefined,
+        undefined,
+        [],
+      );
     return [
       { type: "removeRange", from, to, ripple },
       { type: "setRange", in: null, out: null },
@@ -399,7 +430,14 @@ const toggleLink = (timeline: Timeline, target: EditTarget): CommandInput[] => {
   if (clips.some((clip) => clip.link !== null))
     return [{ type: "unlink", clipIds }];
   if (clipIds.length < 2)
-    throw new TimelineError("unsupported", "Select two or more clips to link.");
+    throw new TimelineError(
+      "unsupported",
+      "Select two or more clips to link.",
+      undefined,
+      undefined,
+      undefined,
+      clipIds,
+    );
   return [{ type: "link", clipIds }];
 };
 
@@ -432,6 +470,10 @@ const moveTrack =
       throw new TimelineError(
         "out_of_bounds",
         `No track ${up ? "above" : "below"} the selected clips.`,
+        undefined,
+        undefined,
+        undefined,
+        [...groups.values()].flat(),
       );
     return moves
       .toSorted((a, b) => b.order - a.order)
@@ -454,6 +496,13 @@ export function addTransition(
   target: EditTarget,
   scope: "both" | "video" | "audio",
 ): { commands: CommandInput[]; note: string | null } {
+  const scopedSelected = () =>
+    selectedIn(timeline, target)
+      .filter(
+        (clip) =>
+          scope === "both" || (scope === "audio") === isAudioKind(clip.kind),
+      )
+      .map((clip) => clip.id);
   if (onePerLink(selectedIn(timeline, target)).length > 1) {
     const { cuts, kept, skipped, shortened } = planBatchTransitions(
       timeline,
@@ -464,11 +513,19 @@ export function addTransition(
       throw new TimelineError(
         "not_found",
         "No cuts between selected clips on the requested tracks.",
+        undefined,
+        undefined,
+        undefined,
+        scopedSelected(),
       );
     if (!cuts.length && !kept)
       throw new TimelineError(
         "out_of_bounds",
         `${skipped} selected ${skipped === 1 ? "cut had" : "cuts had"} too little media for a transition.`,
+        undefined,
+        undefined,
+        undefined,
+        scopedSelected(),
       );
     const note = [
       kept &&
@@ -514,6 +571,10 @@ export function addTransition(
     throw new TimelineError(
       "not_found",
       `No cut between two ${scope === "audio" ? "sound clips" : scope === "video" ? "picture clips" : "clips"} to put a transition on${target.selection.size ? " at the selected clips" : ""}.`,
+      undefined,
+      undefined,
+      undefined,
+      scopedSelected(),
     );
   const linked = scope === "both";
   const room = cutRoom(timeline, cut.from, cut.to, "center", linked);
@@ -521,6 +582,10 @@ export function addTransition(
     throw new TimelineError(
       "out_of_bounds",
       `No transition fits at this cut: ${room.reason}.`,
+      undefined,
+      undefined,
+      undefined,
+      [cut.from.id, cut.to.id],
     );
   const second = toFrames(1, timeline.fps);
   const duration = Math.min(second, room.frames);
@@ -674,6 +739,10 @@ const join = (
     throw new TimelineError(
       "not_found",
       "Nothing to join. Select a cut between two pieces of a clip, or put the playhead on it.",
+      undefined,
+      undefined,
+      undefined,
+      [],
     );
   let joined = timeline;
   const refusals: TimelineError[] = [];
@@ -687,7 +756,17 @@ const join = (
       return false;
     }
   });
-  if (!joins.length) throw refusals[0]!;
+  if (!joins.length) {
+    const first = refusals[0]!;
+    throw new TimelineError(
+      first.code,
+      first.message,
+      first.command,
+      first.track,
+      first.reason,
+      commands.flatMap(({ from, to }) => [from, to]),
+    );
+  }
   if (refusals.length)
     note?.(refusals.map((refusal) => refusal.message).join(" "));
   return joins.length > 1
@@ -722,6 +801,10 @@ export const editKeys = {
         throw new TimelineError(
           "not_found",
           "Move the playhead inside a video clip to freeze a frame.",
+          undefined,
+          undefined,
+          undefined,
+          [],
         );
       return [freezeAt(clip, target.frame, "replace")];
     },

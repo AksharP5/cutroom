@@ -286,6 +286,21 @@ test("Resolve's keyframe keys add, hold, step between and delete keyframes, and 
   await page.goto(`/#project/${project.id}`);
   await page.locator('[data-clip="box"]').click();
 
+  // [ and ] on a selected clip with no keyframes route through the HUD + danger bracket, not a header toast.
+  const refusalHud = page.locator(".viewer-hud[data-visible][data-refusal]");
+  await page.keyboard.press("BracketRight");
+  await expect(refusalHud).toHaveText("No keyframes yet", {
+    useInnerText: true,
+  });
+  await expect(page.locator('[data-refused-clip="box"]')).toHaveCount(1);
+  await expect(page.locator(".toast")).toHaveCount(0);
+  await page.keyboard.press("BracketLeft");
+  await expect(refusalHud).toHaveText("No keyframes yet", {
+    useInnerText: true,
+  });
+  await expect(page.locator('[data-refused-clip="box"]')).toHaveCount(1);
+  await expect(page.locator(".toast")).toHaveCount(0);
+
   // Ctrl+[ keys every transform property on a clip with none; its opacity stays the page's.
   await seekFrame(page, 10);
   await page.keyboard.press("Control+BracketLeft");
@@ -326,4 +341,31 @@ test("Resolve's keyframe keys add, hold, step between and delete keyframes, and 
   await expect
     .poll(async () => (await keyframes())?.position?.map(({ frame }) => frame))
     .toEqual([40]);
+
+  // Deleting a missing keyframe on a selected clip routes through the HUD + danger bracket, not a header toast.
+  await page.keyboard.press("Alt+BracketRight");
+  await expect(refusalHud).toHaveText(
+    "No keyframe at the playhead on this clip",
+    { useInnerText: true },
+  );
+  await expect(page.locator('[data-refused-clip="box"]')).toHaveCount(1);
+  await expect(page.locator(".toast")).toHaveCount(0);
+
+  // Stepping past the first/last keyframe also routes through the HUD + danger bracket.
+  await page.keyboard.press("BracketLeft");
+  await expect(refusalHud).toHaveText("No keyframe before the playhead", {
+    useInnerText: true,
+  });
+  await expect(page.locator('[data-refused-clip="box"]')).toHaveCount(1);
+  await expect(page.locator(".toast")).toHaveCount(0);
+
+  // Adding a keyframe without a selected clip routes through the HUD (targetless), clearing any prior bracket.
+  await page.keyboard.press("Escape");
+  await expect(page.locator('[data-clip="box"]')).not.toHaveClass(/selected/);
+  await page.keyboard.press("Control+BracketLeft");
+  await expect(refusalHud).toHaveText("Select a clip to keyframe it", {
+    useInnerText: true,
+  });
+  await expect(page.locator("[data-refused-clip]")).toHaveCount(0);
+  await expect(page.locator(".toast")).toHaveCount(0);
 });

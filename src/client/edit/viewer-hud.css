@@ -7,6 +7,8 @@
   position: absolute;
   inset-block-start: var(--hud-inset, 24px);
   inset-inline-start: 50%;
+  box-sizing: border-box;
+  max-width: calc(100% - 24px);
   height: var(--size-hud, 30px);
   padding-inline: var(--space-3, 12px);
   border-radius: var(--radius-chip, 8px);
@@ -54,9 +56,22 @@
   display: inline;
 }
 
-.viewer-hud[data-confirmation] {
+.viewer-hud[data-confirmation],
+.viewer-hud[data-refusal] {
   font-family: var(--font-sans);
   font-weight: var(--weight-medium, 500);
+}
+
+.viewer-hud[data-refusal] {
+  color: var(--danger);
+  width: max-content;
+  min-height: var(--size-hud, 30px);
+  height: auto;
+  padding: 6px var(--space-3, 12px);
+  white-space: normal;
+  text-align: center;
+  line-height: 1.35;
+  overflow-wrap: break-word;
 }
 
 .viewer-hud[data-icon="none"] .viewer-hud-glyph,
