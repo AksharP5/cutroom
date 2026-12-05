@@ -1,4 +1,5 @@
 import { waveformPeak } from "../src/client/timeline/math";
+import { createViewport } from "../src/client/timeline/view";
 import {
   rampSourceSeconds,
   resolveClip,
@@ -886,4 +887,139 @@ test("sound linked to a picture is its speech, other sound is not", () => {
     clip("voice", 3, 0, 30, { kind: "voiceover", link: "take-link" }),
   ];
   expect([...pictureSound(clips)]).toEqual(["take-sound"]);
+});
+
+test("viewport zoom skips duplicate scroll notifications while preserving anchor and follow updates", () => {
+  const prevWindow = globalThis.window;
+  const prevDocument = globalThis.document;
+  const prevResizeObserver = globalThis.ResizeObserver;
+  const prevRaf = globalThis.requestAnimationFrame;
+  const prevCancelRaf = globalThis.cancelAnimationFrame;
+
+  const listeners = new Map<string, Set<(event: unknown) => void>>();
+  const on = (type: string, fn: (event: unknown) => void) => {
+    const set = listeners.get(type) ?? new Set();
+    set.add(fn);
+    listeners.set(type, set);
+  };
+  const emit = (type: string, event: unknown = {}) => {
+    for (const fn of listeners.get(type) ?? []) fn(event);
+  };
+
+  let rawScrollLeft = 0;
+  let maxScroll = 0;
+  const props = new Map<string, string>();
+  const scroller = {
+    clientWidth: 1120,
+    clientHeight: 300,
+    scrollTop: 0,
+    get scrollLeft() {
+      return rawScrollLeft;
+    },
+    set scrollLeft(value: number) {
+      rawScrollLeft = Math.max(0, Math.min(maxScroll, Math.round(value)));
+    },
+    getBoundingClientRect: () => ({
+      left: 0,
+      top: 0,
+      right: 1120,
+      bottom: 300,
+      width: 1120,
+      height: 300,
+    }),
+    addEventListener: on,
+  } as unknown as HTMLElement;
+  const grid = {
+    style: {
+      setProperty: (name: string, value: string) => {
+        props.set(name, value);
+        if (name === "--ppf") {
+          maxScroll = Math.max(0, Math.round(18_000 * Number(value) - 1000));
+        }
+      },
+    },
+    toggleAttribute: () => {},
+  } as unknown as HTMLElement;
+  const header = {
+    getBoundingClientRect: () => ({
+      left: 0,
+      top: 0,
+      right: 120,
+      bottom: 24,
+      width: 120,
+      height: 24,
+    }),
+  } as unknown as HTMLElement;
+
+  const stubTarget = { addEventListener: () => {} };
+  Object.assign(globalThis, {
+    window: stubTarget,
+    document: stubTarget,
+    ResizeObserver: class {
+      observe() {}
+      disconnect() {}
+    },
+    requestAnimationFrame: () => 1,
+    cancelAnimationFrame: () => {},
+  });
+
+  try {
+    let changes = 0;
+    const view = createViewport(scroller, grid, header, () => {
+      changes++;
+    });
+    view.measure({ frames: 18_000, fps: fps30 });
+    expect(changes).toBe(1);
+
+    // Zooming in around x=400 keeps that frame pinned and ignores the browser's matching scroll event.
+    const anchor = 400;
+    const anchorFrame = view.frameAtClient(120 + anchor);
+    changes = 0;
+    for (let step = 0; step < 6; step++) {
+      view.zoomBy(1.27, anchor);
+      emit("scroll");
+    }
+    expect(changes).toBe(6);
+    // Whole-pixel scrollLeft holds the anchor within half a pixel, while exact placement holds it exactly.
+    const afterZoom = view.state();
+    expect(
+      Math.abs(
+        (view.placement().scroll + anchor) / afterZoom.ppf -
+          anchor / fitPpf(18_000, 1000, fps30),
+      ),
+    ).toBeLessThan(1e-6);
+    expect(
+      Math.abs(
+        (view.frameAtClient(120 + anchor) - anchorFrame) * afterZoom.ppf,
+      ),
+    ).toBeLessThan(1);
+
+    // Zooming back out to Fit lands at scroll 0 without duplicate notifications.
+    changes = 0;
+    for (let step = 0; step < 8; step++) {
+      view.zoomBy(1 / 1.27, anchor);
+      emit("scroll");
+    }
+    expect(view.state().frames.from).toBe(0);
+    expect(changes).toBeLessThanOrEqual(6);
+
+    // Zoom in again and verify follow() still notifies when its scroll event arrives.
+    view.zoomBy(4, anchor);
+    emit("scroll");
+    changes = 0;
+    view.follow(12_000, 0);
+    expect(changes).toBe(0);
+    emit("scroll");
+    expect(changes).toBe(1);
+
+    view.destroy();
+  } finally {
+    Object.assign(globalThis, {
+      window: prevWindow,
+      document: prevDocument,
+      ResizeObserver: prevResizeObserver,
+      requestAnimationFrame: prevRaf,
+      cancelAnimationFrame: prevCancelRaf,
+    });
+  }
 });

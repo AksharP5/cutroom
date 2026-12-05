@@ -7,9 +7,12 @@ const isBrowserCreatedCss = (animation: Animation): boolean =>
   (typeof CSSAnimation !== "undefined" && animation instanceof CSSAnimation) ||
   (typeof CSSTransition !== "undefined" && animation instanceof CSSTransition);
 
-export function createWaapiAdapter(): RuntimeDeterministicAdapter {
+export function createWaapiAdapter(params?: {
+  isOwnedByCssAdapter?: (animation: Animation) => boolean;
+}): RuntimeDeterministicAdapter {
   let didDiscover = false;
   let lastSeekTimeMs = 0;
+  let lastSeekPageAnimations: (() => Animation[]) | undefined;
   let animateHookInstalled = false;
   let hookedPrototype:
     | (Element & {
@@ -82,6 +85,7 @@ export function createWaapiAdapter(): RuntimeDeterministicAdapter {
   };
 
   const trackAnimation = (animation: Animation, compositionTimeMs: number) => {
+    if (params?.isOwnedByCssAdapter?.(animation)) return;
     if (!animations.has(animation)) {
       animations.add(animation);
       const stopTracking = () => {
@@ -159,6 +163,7 @@ export function createWaapiAdapter(): RuntimeDeterministicAdapter {
   return {
     name: "waapi",
     discover: () => {
+      lastSeekPageAnimations = undefined;
       installAnimateHook();
       trackAnimations(snapshotAnimations(), lastSeekTimeMs);
       didDiscover = true;
@@ -173,8 +178,15 @@ export function createWaapiAdapter(): RuntimeDeterministicAdapter {
       if (!didDiscover || animations.size > 0) {
         trackAnimations(snapshotAnimations(ctx.pageAnimations), didDiscover ? timeMs : 0);
       }
+      // All playState/currentTime reads before any write: each read flushes the style a write dirties.
+      const toSeek: Array<{ animation: Animation; localTimeMs: number; paused: boolean }> = [];
       for (const animation of animations) {
-        if (animation.playState === "idle" && isBrowserCreatedCss(animation)) {
+        if (params?.isOwnedByCssAdapter?.(animation)) {
+          animations.delete(animation);
+          continue;
+        }
+        const playState = animation.playState;
+        if (playState === "idle" && isBrowserCreatedCss(animation)) {
           animations.delete(animation);
           continue;
         }
@@ -183,19 +195,37 @@ export function createWaapiAdapter(): RuntimeDeterministicAdapter {
           : ensureBaseline(animation, 0);
         const localTimeMs =
           baseline.animationTimeMs + Math.max(0, timeMs - baseline.compositionTimeMs);
+        const paused = playState === "paused" && !animation.pending;
+        if (paused && Number(animation.currentTime) === localTimeMs) continue;
+        toSeek.push({ animation, localTimeMs, paused });
+      }
+      for (const { animation, localTimeMs, paused } of toSeek) {
         holdAnimationAt(
           animation,
           localTimeMs,
           "runtime.adapters.waapi.site1",
           "runtime.adapters.waapi.site2",
+          paused,
         );
       }
+      lastSeekPageAnimations = ctx.pageAnimations;
     },
     pause: (ctx) => {
+      if (ctx?.pageAnimations && ctx.pageAnimations === lastSeekPageAnimations) return;
       if (!didDiscover) {
         trackAnimations(snapshotAnimations(ctx?.pageAnimations), lastSeekTimeMs);
       }
+      const toPause: Animation[] = [];
       for (const animation of animations) {
+        if (params?.isOwnedByCssAdapter?.(animation)) {
+          animations.delete(animation);
+          continue;
+        }
+        if (animation.playState !== "paused" || animation.pending) {
+          toPause.push(animation);
+        }
+      }
+      for (const animation of toPause) {
         try {
           animation.pause();
         } catch (err) {
@@ -209,6 +239,7 @@ export function createWaapiAdapter(): RuntimeDeterministicAdapter {
       baselines = new WeakMap();
       didDiscover = false;
       lastSeekTimeMs = 0;
+      lastSeekPageAnimations = undefined;
       if (
         hookedPrototype &&
         originalAnimate &&

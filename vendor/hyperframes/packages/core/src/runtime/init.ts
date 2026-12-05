@@ -928,15 +928,26 @@ export function initSandboxRuntimeModular(): void {
     return el;
   };
 
+  const setStyleIfChanged = (
+    el: HTMLElement,
+    prop: "position" | "overflow" | "width" | "height",
+    value: string,
+  ) => {
+    if (el.style[prop] !== value) el.style[prop] = value;
+  };
+  const setCssVarIfChanged = (el: HTMLElement, prop: string, value: string) => {
+    if (el.style.getPropertyValue(prop) !== value) el.style.setProperty(prop, value);
+  };
+
   const applyCompositionSizing = () => {
     const rootEl = resolveRootCompositionElement();
     if (!rootEl) return;
     const forcedWidth = parseDimensionPx(rootEl.getAttribute("data-width"));
     const forcedHeight = parseDimensionPx(rootEl.getAttribute("data-height"));
-    if (forcedWidth) rootEl.style.width = forcedWidth;
-    if (forcedHeight) rootEl.style.height = forcedHeight;
-    if (forcedWidth) rootEl.style.setProperty("--comp-width", forcedWidth);
-    if (forcedHeight) rootEl.style.setProperty("--comp-height", forcedHeight);
+    if (forcedWidth) setStyleIfChanged(rootEl, "width", forcedWidth);
+    if (forcedHeight) setStyleIfChanged(rootEl, "height", forcedHeight);
+    if (forcedWidth) setCssVarIfChanged(rootEl, "--comp-width", forcedWidth);
+    if (forcedHeight) setCssVarIfChanged(rootEl, "--comp-height", forcedHeight);
     // A scaffolded project's `html, body` CSS is fixed at init time to whatever
     // resolution the template shipped with. An agent that edits ONLY the root's
     // data-width/data-height (without `hyperframes init --resolution`, which
@@ -952,10 +963,10 @@ export function initSandboxRuntimeModular(): void {
     // structural guarantee — this only ever affects a document whose author
     // marked a NESTED composition `data-root="true"` too, which nothing in
     // this runtime currently validates.
-    if (forcedWidth) document.documentElement.style.width = forcedWidth;
-    if (forcedHeight) document.documentElement.style.height = forcedHeight;
-    if (forcedWidth) document.body.style.width = forcedWidth;
-    if (forcedHeight) document.body.style.height = forcedHeight;
+    if (forcedWidth) setStyleIfChanged(document.documentElement, "width", forcedWidth);
+    if (forcedHeight) setStyleIfChanged(document.documentElement, "height", forcedHeight);
+    if (forcedWidth) setStyleIfChanged(document.body, "width", forcedWidth);
+    if (forcedHeight) setStyleIfChanged(document.body, "height", forcedHeight);
   };
 
   const sanitizeCompositionDurationAttributes = () => {
@@ -986,6 +997,15 @@ export function initSandboxRuntimeModular(): void {
     }
   };
 
+  const hasLegacyCenteringLayout = (el: HTMLElement) =>
+    (el.style.top === "0px" || el.style.top === "0") &&
+    (el.style.left === "0px" || el.style.left === "0") &&
+    el.style.width === "100%" &&
+    el.style.height === "100%" &&
+    !el.hasAttribute("data-width") &&
+    !el.hasAttribute("data-height") &&
+    /translate\(\s*-50%\s*,\s*-50%\s*\)/.test(el.style.transform);
+
   const clipLayoutInputs = new WeakMap<Element, string>();
   const clipLayoutKey = (el: HTMLElement) =>
     [
@@ -995,7 +1015,7 @@ export function initSandboxRuntimeModular(): void {
       el.style.left,
       el.style.width,
       el.style.height,
-      el.style.transform,
+      hasLegacyCenteringLayout(el) ? "1" : "0",
       el.getAttribute("data-width"),
       el.getAttribute("data-height"),
     ].join("|");
@@ -1006,11 +1026,11 @@ export function initSandboxRuntimeModular(): void {
     if (!rootEl.style.position) {
       rootEl.style.position = "relative";
     }
-    rootEl.style.overflow = "hidden";
+    setStyleIfChanged(rootEl, "overflow", "hidden");
     const rootWidth = parseDimensionPx(rootEl.getAttribute("data-width"));
     const rootHeight = parseDimensionPx(rootEl.getAttribute("data-height"));
-    if (rootWidth) rootEl.style.width = rootWidth;
-    if (rootHeight) rootEl.style.height = rootHeight;
+    if (rootWidth) setStyleIfChanged(rootEl, "width", rootWidth);
+    if (rootHeight) setStyleIfChanged(rootEl, "height", rootHeight);
     const clips = (Array.from(rootEl.children) as HTMLElement[]).filter((el) => {
       const tag = el.tagName.toLowerCase();
       if (tag === "script" || tag === "style" || tag === "link" || tag === "meta") return false;
@@ -1026,23 +1046,13 @@ export function initSandboxRuntimeModular(): void {
       if (el.hasAttribute(RUNTIME_STAMPED_ATTR)) return false;
       return clipLayoutInputs.get(el) !== clipLayoutKey(el);
     });
+    if (clips.length === 0) return;
     const displayNoneLiftedToMeasureShown = clips
       .filter((el) => el.style.getPropertyValue("display") === "none")
       .map((el) => ({ el, priority: el.style.getPropertyPriority("display") }));
     for (const { el } of displayNoneLiftedToMeasureShown) el.style.removeProperty("display");
     for (const el of clips) {
-      const hasLegacyAnchoredDefaults =
-        (el.style.top === "0px" || el.style.top === "0") &&
-        (el.style.left === "0px" || el.style.left === "0") &&
-        el.style.width === "100%" &&
-        el.style.height === "100%";
-      const hasCenteringTransform = /translate\(\s*-50%\s*,\s*-50%\s*\)/.test(el.style.transform);
-      if (
-        hasLegacyAnchoredDefaults &&
-        hasCenteringTransform &&
-        !el.hasAttribute("data-width") &&
-        !el.hasAttribute("data-height")
-      ) {
+      if (hasLegacyCenteringLayout(el)) {
         const previousTop = el.style.top;
         const previousLeft = el.style.left;
         const previousWidth = el.style.width;
@@ -5480,6 +5490,9 @@ export function initSandboxRuntimeModular(): void {
     compositionId: findRootCompositionElement()?.getAttribute("data-composition-id") ?? null,
   });
 
+  const cssAdapter = createCssAdapter({
+    resolveStartSeconds: (element) => resolveStartForElement(element, 0),
+  });
   state.deterministicAdapters = [
     createFrameSourceAdapter({
       start: (element) => resolveStartForElement(element, 0),
@@ -5487,10 +5500,8 @@ export function initSandboxRuntimeModular(): void {
       compositionDuration: () => getSafeTimelineDurationSeconds(state.capturedTimeline, 0),
       canonicalFps: () => state.canonicalFps,
     }),
-    createWaapiAdapter(),
-    createCssAdapter({
-      resolveStartSeconds: (element) => resolveStartForElement(element, 0),
-    }),
+    createWaapiAdapter({ isOwnedByCssAdapter: cssAdapter.ownsAnimation }),
+    cssAdapter,
     createAnimeJsAdapter(),
     createLottieAdapter({
       resolveStartSeconds: (element) => resolveStartForElement(element, 0),

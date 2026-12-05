@@ -5,14 +5,17 @@ export function holdAnimationAt(
   timeMs: number,
   currentTimeSite: string,
   pauseSite: string,
+  alreadyPaused = false,
 ): void {
   let pauseFailed = false;
   // Pause first so the pending pause holds the seek time, not the next frame's time.
-  try {
-    animation.pause();
-  } catch (err) {
-    pauseFailed = true;
-    swallow(pauseSite, err);
+  if (!alreadyPaused) {
+    try {
+      animation.pause();
+    } catch (err) {
+      pauseFailed = true;
+      swallow(pauseSite, err);
+    }
   }
   try {
     animation.currentTime = timeMs;
