@@ -25,13 +25,119 @@ export function waveformPeak(amplitude: number) {
 export const cssMilliseconds = (time: string) =>
   parseFloat(time) * (time.trim().endsWith("ms") ? 1 : 1000);
 
+const CSS_NUMBER = /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?$/i;
+const CSS_PERCENT = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?)%$/i;
+
 /**
- * A CSS `cubic-bezier()` as a function from time to progress, both 0 to 1, so the canvas can move
- * what it draws in step with an element animated by the same easing. Anything else is linear.
+ * A CSS `cubic-bezier()` or `linear()` easing as a function from time to progress, both 0 to 1,
+ * so the canvas and JS-driven clip slides move in step with the same easing token. Anything else
+ * is linear.
  */
 export function cssEasing(easing: string): (time: number) => number {
+  const trimmed = easing.trim();
+  const linear = /^linear\(([^)]*)\)$/i.exec(trimmed)?.[1];
+  if (linear !== undefined) {
+    const entries = linear.split(",");
+    const stops: { output: number; input: number | null }[] = [];
+    let valid = entries.length >= 2;
+    for (const raw of entries) {
+      if (!valid) break;
+      const parts = raw.trim().split(/\s+/).filter(Boolean);
+      if (parts.length < 1 || parts.length > 3) {
+        valid = false;
+        break;
+      }
+      let outputToken: string;
+      let percentTokens: string[];
+      if (CSS_NUMBER.test(parts[0]!)) {
+        outputToken = parts[0]!;
+        percentTokens = parts.slice(1);
+      } else if (parts.length >= 2 && CSS_NUMBER.test(parts.at(-1)!)) {
+        outputToken = parts.at(-1)!;
+        percentTokens = parts.slice(0, -1);
+      } else {
+        valid = false;
+        break;
+      }
+      const output = Number(outputToken);
+      if (!Number.isFinite(output)) {
+        valid = false;
+        break;
+      }
+      if (!percentTokens.length) {
+        stops.push({ output, input: null });
+        continue;
+      }
+      for (const token of percentTokens) {
+        const match = CSS_PERCENT.exec(token);
+        if (!match) {
+          valid = false;
+          break;
+        }
+        stops.push({ output, input: Number(match[1]) / 100 });
+      }
+      if (!valid) break;
+    }
+    if (valid && stops.length >= 2) {
+      if (stops[0]!.input === null) stops[0]!.input = 0;
+      const last = stops.at(-1)!;
+      if (last.input === null) last.input = 1;
+      let max = -Infinity;
+      for (const stop of stops) {
+        if (stop.input === null) continue;
+        if (stop.input < max) stop.input = max;
+        else max = stop.input;
+      }
+      for (let i = 0; i < stops.length; i++) {
+        if (stops[i]!.input !== null) continue;
+        let end = i + 1;
+        while (end < stops.length && stops[end]!.input === null) end++;
+        const from = stops[i - 1]!.input!;
+        const to = stops[end]!.input!;
+        const span = end - (i - 1);
+        for (let k = i; k < end; k++)
+          stops[k]!.input = from + ((to - from) * (k - (i - 1))) / span;
+        i = end;
+      }
+      const resolved = stops as { output: number; input: number }[];
+      const extrapolate = (
+        a: { output: number; input: number },
+        b: { output: number; input: number },
+        fallback: number,
+        time: number,
+      ) =>
+        b.input === a.input
+          ? fallback
+          : a.output +
+            ((time - a.input) / (b.input - a.input)) * (b.output - a.output);
+      return (time) => {
+        const first = resolved[0]!;
+        if (time < first.input)
+          return extrapolate(first, resolved[1]!, first.output, time);
+        const tail = resolved.at(-1)!;
+        if (time > tail.input)
+          return extrapolate(resolved.at(-2)!, tail, tail.output, time);
+        if (time === tail.input) return tail.output;
+        let low = 0;
+        let high = resolved.length - 1;
+        while (low + 1 < high) {
+          const mid = (low + high) >> 1;
+          if (resolved[mid]!.input <= time) low = mid;
+          else high = mid;
+        }
+        const a = resolved[low]!;
+        const b = resolved[low + 1]!;
+        if (b.input === a.input) return b.output;
+        return (
+          a.output +
+          ((time - a.input) / (b.input - a.input)) * (b.output - a.output)
+        );
+      };
+    }
+    return (time) => time;
+  }
   const points = /^cubic-bezier\(([^)]*)\)$/
-    .exec(easing.trim())?.[1]
+    .exec(trimmed)?.[1]
     ?.split(",")
     .map(Number);
   if (points?.length !== 4 || points.some((value) => !Number.isFinite(value)))

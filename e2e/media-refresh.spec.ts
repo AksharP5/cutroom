@@ -250,3 +250,37 @@ for (const video of [false, true]) {
     }
   });
 }
+
+test("moving a user media folder named sound.hfa.tmp updates Media and removes the stale entry", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Temp-named folder" },
+      })
+    ).json(),
+  );
+  const folder = join(project.path, "sound.hfa.tmp");
+  await mkdir(folder, { recursive: true });
+  await promisify(execFile)("ffmpeg", [
+    "-v",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "sine=frequency=440:duration=1",
+    "-y",
+    join(folder, "tone.wav"),
+  ]);
+
+  await page.goto(`/#project/${project.id}`);
+  const oldRow = page.locator('.media-row[data-path="sound.hfa.tmp/tone.wav"]');
+  const newRow = page.locator('.media-row[data-path="audio/tone.wav"]');
+  await expect(oldRow).toBeVisible();
+
+  await rename(folder, join(project.path, "audio"));
+  await expect(oldRow).toHaveCount(0);
+  await expect(newRow).toBeVisible();
+});

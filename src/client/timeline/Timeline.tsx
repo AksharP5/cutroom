@@ -98,6 +98,7 @@ import { TransitionLength, TransitionMark } from "./TransitionMark";
 import { KeyframeMarks } from "./KeyframeMarks";
 import { useLaneGestures } from "./lanes";
 import { mediaDrag, subscribeMediaDrag } from "./mediaDrag";
+import { syncMotion } from "./motion";
 import type { LaneGestureOptions } from "./lanes";
 import { selectedEditEdges } from "./selection";
 import type { Selection } from "./selection";
@@ -1469,15 +1470,25 @@ export function Timeline({
     [variables],
   );
   // As a string, so a file change that leaves the same clips offline renders nothing.
-  const offlineIds = useWorkspace(({ fileChanges }) =>
-    timeline.clips
-      .filter((clip) => {
-        const image = clip.variableBindings?.image;
-        const src = (image ? imageSources.get(image) : undefined) ?? clip.src;
-        return offlineMediaPath(fileChanges, source.composition, src);
-      })
-      .map((clip) => clip.id)
-      .join("\n"),
+  const offlineIds = useWorkspace(
+    ({ fileChanges, fileListingCompositions }) => {
+      const listingLoaded = Boolean(
+        fileListingCompositions[source.composition],
+      );
+      return timeline.clips
+        .filter((clip) => {
+          const image = clip.variableBindings?.image;
+          const src = (image ? imageSources.get(image) : undefined) ?? clip.src;
+          return offlineMediaPath(
+            fileChanges,
+            source.composition,
+            src,
+            listingLoaded,
+          );
+        })
+        .map((clip) => clip.id)
+        .join("\n");
+    },
   );
   const offline = useMemo(() => new Set(offlineIds.split("\n")), [offlineIds]);
   const speedShown = useSpeedShown((state) => state.ids);
@@ -1641,6 +1652,9 @@ export function Timeline({
     canvasClips,
     trackDrag,
   ]);
+  useLayoutEffect(() => {
+    syncMotion(lanes.current);
+  }, [mounted, canvasClips, layout.rows, timeline, speedShown]);
 
   // The timeline shown, and where it was left when another project, a reload or a hidden window
   // takes it away. Declared before the viewport so its cleanup runs while the viewport exists.

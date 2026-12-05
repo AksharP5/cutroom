@@ -56,7 +56,7 @@ import { focusPanel, keymap, runAction, useKeymap } from "./keymap";
 import { MenuButton } from "./components/MenuButton";
 import type { MenuItem } from "./components/menu";
 import { useProblems } from "./lint";
-import { useTimeline } from "./edit/timeline";
+import { ROOT_COMPOSITION, useTimeline } from "./edit/timeline";
 import { useHoldShuttle } from "./edit/holdKey";
 import { usePipeline } from "./pipeline/setting";
 import "./edit/shell.css";
@@ -170,6 +170,8 @@ export function App() {
   const [workPanel, setWorkPanel] = useState<"agent" | "notebook">("agent");
   const chatVisible = workPanel === "agent";
   const notebookVisible = workPanel === "notebook";
+  const scriptVisibleRef = useRef(false);
+  scriptVisibleRef.current = panel === "script" && notebookVisible;
   const footagePipeline = usePipeline((state) => state.enabled);
   const holdShuttle = useHoldShuttle((state) => state.enabled);
   const audioScrubbing = useWorkspace((state) => state.audioScrubbing);
@@ -260,7 +262,12 @@ export function App() {
       return null;
     });
     if (result && !signal.aborted && request === documentRequest.current)
-      setDocumentState({ projectId, document: result });
+      setDocumentState((current) =>
+        current?.projectId === projectId &&
+        JSON.stringify(current.document) === JSON.stringify(result)
+          ? current
+          : { projectId, document: result },
+      );
   }, [projectId]);
 
   // Agents create projects while the page is open, so the list reloads whenever the link
@@ -318,21 +325,49 @@ export function App() {
     void refreshDocument().catch((error: unknown) =>
       showToast(error instanceof Error ? error.message : String(error)),
     );
-    useWorkspace.setState({ fileChanges: {} });
+    useWorkspace.setState({ fileChanges: {}, fileListingCompositions: {} });
     if (!projectId) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let deadline = 0;
     const stop = subscribeProjectEvents(projectId, "message", (event) => {
       try {
         const payload = z
-          .object({ changed: z.string(), version: z.string().nullable() })
+          .object({
+            changed: z.string(),
+            version: z.string().nullable(),
+            timelineSaveEcho: z.literal(true).optional(),
+          })
           .parse(JSON.parse(event.data));
-        if (/\.html?$/i.test(payload.changed))
-          setSourceRevision((value) => value + 1);
-        else if (
+        const atomicTarget = payload.changed.replace(
+          /\.hf[0-9a-f]{6}\.tmp$/,
+          "",
+        );
+        const isProjectMetadataAtomicTemp =
+          atomicTarget !== payload.changed &&
+          (/\.html?$/i.test(atomicTarget) ||
+            atomicTarget === "cutroom.json" ||
+            atomicTarget === REVIEW_STATE_PATH ||
+            atomicTarget === REVIEW_LEDGER_PATH);
+        if (payload.timelineSaveEcho && isProjectMetadataAtomicTemp) return;
+        if (/\.html?$/i.test(payload.changed)) {
+          if (scriptVisibleRef.current) setSourceRevision((value) => value + 1);
+          if (
+            payload.changed !== ROOT_COMPOSITION &&
+            !payload.timelineSaveEcho
+          ) {
+            useWorkspace.setState((state) => ({
+              mediaRevision: state.mediaRevision + 1,
+              fileChanges: {
+                ...state.fileChanges,
+                [payload.changed]: payload.version,
+              },
+            }));
+          }
+        } else if (
           payload.changed !== "cutroom.json" &&
           payload.changed !== REVIEW_STATE_PATH &&
-          payload.changed !== REVIEW_LEDGER_PATH
+          payload.changed !== REVIEW_LEDGER_PATH &&
+          !isProjectMetadataAtomicTemp
         ) {
           useWorkspace.setState((state) => ({
             mediaRevision: state.mediaRevision + 1,

@@ -158,9 +158,10 @@ export function ProjectTimeline({
   const timeline = view?.timeline;
   useEffect(() => {
     if (timeline)
-      useTimeline.setState(({ selection: current }) => ({
-        selection: pruneSelection(timeline, current),
-      }));
+      useTimeline.setState((state) => {
+        const next = pruneSelection(timeline, state.selection);
+        return next === state.selection ? state : { selection: next };
+      });
   }, [timeline]);
   useEffect(() => {
     const release = (event: KeyboardEvent) => finishHeldEdit(event);
