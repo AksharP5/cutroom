@@ -78,6 +78,14 @@ export function createViewport(
   let width = 0;
   let height = 0;
   let top = 0;
+  /** The scroll offsets last published to `onChange`, so matching browser scroll events do not re-notify. */
+  let publishedScroll = 0;
+  let publishedTop = 0;
+  const notify = (flush: boolean, keyed?: boolean) => {
+    publishedScroll = scroll;
+    publishedTop = top;
+    onChange(flush, keyed);
+  };
   let wheel: { factor: number; x: number } | null = null;
   /** The zoom Shift+Z left, to return to on the next press. */
   let beforeFit: number | null = null;
@@ -116,7 +124,7 @@ export function createViewport(
       handoff = requestAnimationFrame(() => {
         handoff = 0;
         leftFit = 0;
-        onChange(false);
+        notify(false);
       });
     });
   };
@@ -149,7 +157,7 @@ export function createViewport(
       scroll = at;
       exact = at;
     } else scrollTo(left);
-    onChange(false, keyed);
+    notify(false, keyed);
   }
 
   /** Brings a frame to the middle of the view, or as near as the timeline's length allows. */
@@ -189,10 +197,13 @@ export function createViewport(
     });
   }
   function onScroll() {
-    scroll = scroller.scrollLeft;
-    top = scroller.scrollTop;
+    const nextScroll = scroller.scrollLeft;
+    const nextTop = scroller.scrollTop;
+    scroll = nextScroll;
+    top = nextTop;
     exact = settledScroll(exact, scroll);
-    onChange(false);
+    if (nextScroll === publishedScroll && nextTop === publishedTop) return;
+    notify(false);
   }
 
   /**
@@ -207,7 +218,7 @@ export function createViewport(
     if (!active) return;
     wheel = null;
     // A press hits clip boxes, so they mount at once.
-    if (release()) onChange(false);
+    if (release()) notify(false);
   }
 
   let pointer: number | null = null;
@@ -325,7 +336,7 @@ export function createViewport(
     holding = false;
     if (!sameLength) release();
     if (owed !== null && !sameLength) centre(owed);
-    onChange(false);
+    notify(false);
   }
 
   return {
@@ -366,7 +377,7 @@ export function createViewport(
         scrollTo(placement.scroll);
       }
       fitted = ppf === fit;
-      onChange(true);
+      notify(true);
     },
     fittedScale: () => fittedScale || leftFit,
     state: (): ViewState => ({

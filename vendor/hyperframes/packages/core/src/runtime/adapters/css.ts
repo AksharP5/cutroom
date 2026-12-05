@@ -6,7 +6,10 @@ import { holdAnimationAt } from "./_holdAnimationAt";
 
 export function createCssAdapter(params?: {
   resolveStartSeconds?: (element: Element) => number;
-}): RuntimeDeterministicAdapter {
+}): RuntimeDeterministicAdapter & {
+  ownsAnimation: (animation: Animation) => boolean;
+  hasEntries: () => boolean;
+} {
   let entries: Array<{
     el: HTMLElement;
     baseDelay: string;
@@ -15,6 +18,7 @@ export function createCssAdapter(params?: {
     delays: number[];
     handles?: Animation[];
   }> = [];
+  let entryElements = new Set<Element>();
 
   const safeGetAnimations = (
     source: Document | HTMLElement,
@@ -101,17 +105,6 @@ export function createCssAdapter(params?: {
     return { endSeconds: startSeconds + endTimeMs / 1000 };
   };
 
-  const seekAnimations = (animations: Animation[], timeMs: number) => {
-    for (const animation of animations) {
-      holdAnimationAt(
-        animation,
-        timeMs,
-        "runtime.adapters.css.site1",
-        "runtime.adapters.css.site2",
-      );
-    }
-  };
-
   const playAnimations = (animations: Animation[]) => {
     for (const animation of animations) {
       try {
@@ -136,29 +129,43 @@ export function createCssAdapter(params?: {
 
   const restoreInlineStyles = (entry: (typeof entries)[number]) => {
     if (entry.baseDelay) {
-      entry.el.style.animationDelay = entry.baseDelay;
-    } else {
+      if (entry.el.style.animationDelay !== entry.baseDelay) {
+        entry.el.style.animationDelay = entry.baseDelay;
+      }
+    } else if (entry.el.style.animationDelay) {
       entry.el.style.removeProperty("animation-delay");
     }
     if (entry.basePlayState) {
-      entry.el.style.animationPlayState = entry.basePlayState;
-    } else {
+      if (entry.el.style.animationPlayState !== entry.basePlayState) {
+        entry.el.style.animationPlayState = entry.basePlayState;
+      }
+    } else if (entry.el.style.animationPlayState) {
       entry.el.style.removeProperty("animation-play-state");
     }
   };
 
+  const ownsAnimation = (animation: Animation) => {
+    if (typeof CSSAnimation === "undefined" || !(animation instanceof CSSAnimation)) return false;
+    const effect = animation.effect as KeyframeEffect | null;
+    return !!effect?.target && !effect.pseudoElement && entryElements.has(effect.target);
+  };
+
   return {
     name: "css",
+    ownsAnimation,
+    hasEntries: () => entries.length > 0,
     discover: () => {
       // A fallback seek's inline delay must not be read back as the authored one.
       for (const entry of entries) restoreInlineStyles(entry);
       const known = new Map(entries.map((entry) => [entry.el, entry.handles]));
       entries = [];
+      entryElements = new Set<Element>();
       const all = document.querySelectorAll("*");
       for (const rawEl of all) {
         if (!isHtmlElement(rawEl)) continue;
         const style = window.getComputedStyle(rawEl);
         if (!style.animationName || style.animationName === "none") continue;
+        entryElements.add(rawEl);
         entries.push({
           el: rawEl,
           baseDelay: rawEl.style.animationDelay || "",
@@ -197,32 +204,77 @@ export function createCssAdapter(params?: {
     seek: (ctx) => {
       const time = Number(ctx.time) || 0;
       const live = readLiveAnimations(ctx.pageAnimations);
-      // All playState reads before any write: each read flushes the style a write dirties.
-      for (const entry of entries) entry.handles = keepHandles(entry.handles, live.get(entry.el));
+      // All playState/currentTime reads before any write: each read flushes the style a write dirties.
+      const toSeek: Array<{
+        entry: (typeof entries)[number];
+        localTimeMs: number;
+        handlesToUpdate: Array<{ animation: Animation; paused: boolean }>;
+      }> = [];
       for (const entry of entries) {
+        entry.handles = keepHandles(entry.handles, live.get(entry.el));
         if (!entry.el.isConnected) continue;
         const start = resolveEntryStartSeconds(entry.el);
         const localTimeMs = Math.max(0, time - start) * 1000;
         if (entry.handles?.length) {
+          const handlesToUpdate: Array<{ animation: Animation; paused: boolean }> = [];
+          for (const animation of entry.handles) {
+            const paused = animation.playState === "paused" && !animation.pending;
+            const current = Number(animation.currentTime);
+            if (!paused || current !== localTimeMs) {
+              handlesToUpdate.push({ animation, paused });
+            }
+          }
+          if (handlesToUpdate.length > 0 || entry.el.style.animationDelay !== entry.baseDelay) {
+            toSeek.push({ entry, localTimeMs, handlesToUpdate });
+          }
+          continue;
+        }
+        toSeek.push({ entry, localTimeMs, handlesToUpdate: [] });
+      }
+      for (const { entry, localTimeMs, handlesToUpdate } of toSeek) {
+        if (entry.handles?.length) {
           if (entry.el.style.animationDelay !== entry.baseDelay) restoreInlineStyles(entry);
-          seekAnimations(entry.handles, localTimeMs);
+          for (const { animation, paused } of handlesToUpdate) {
+            holdAnimationAt(
+              animation,
+              localTimeMs,
+              "runtime.adapters.css.site1",
+              "runtime.adapters.css.site2",
+              paused,
+            );
+          }
           continue;
         }
 
         // No live CSSAnimation (no WAAPI, a hidden clip): pause keeps this pose for the next one.
-        entry.el.style.animationPlayState = "paused";
-        entry.el.style.animationDelay = entry.delays
+        if (entry.el.style.animationPlayState !== "paused") {
+          entry.el.style.animationPlayState = "paused";
+        }
+        const nextDelay = entry.delays
           .map((delay) => `${Number((delay - localTimeMs / 1000).toFixed(3))}s`)
           .join(", ");
+        if (entry.el.style.animationDelay !== nextDelay) {
+          entry.el.style.animationDelay = nextDelay;
+        }
       }
     },
     pause: (ctx) => {
       const live = readLiveAnimations(ctx?.pageAnimations);
+      const toPause: Array<{ entry: (typeof entries)[number]; animations: Animation[] }> = [];
       for (const entry of entries) {
         if (!entry.el.isConnected) continue;
-        const animations = live.get(entry.el);
-        if (!animations) continue;
-        pauseAnimations(animations);
+        const animations = keepHandles(entry.handles, live.get(entry.el));
+        entry.handles = animations;
+        if (animations.length === 0) continue;
+        toPause.push({
+          entry,
+          animations: animations.filter(
+            (animation) => animation.playState !== "paused" || animation.pending,
+          ),
+        });
+      }
+      for (const { entry, animations } of toPause) {
+        if (animations.length > 0) pauseAnimations(animations);
         restoreInlineStyles(entry);
       }
     },
@@ -236,6 +288,7 @@ export function createCssAdapter(params?: {
     },
     revert: () => {
       entries = [];
+      entryElements = new Set<Element>();
     },
   };
 }
