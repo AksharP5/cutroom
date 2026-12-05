@@ -1019,7 +1019,8 @@ input.tl-track-gain {
 .tl-name {
   position: sticky;
   left: calc(var(--size-track-head) + var(--clip-label-inset));
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
   max-width: clamp(0px, (100% - 16px) * 9999, 100%);
   overflow: hidden;
   padding: 1px 0;
@@ -1061,6 +1062,7 @@ input.tl-track-gain {
   view-timeline-inset: var(--size-track-head) 0px;
 }
 .tl-length {
+  flex: none;
   max-width: max(0px, (100% - 189px) * 9999);
   margin-left: auto;
   overflow: hidden;

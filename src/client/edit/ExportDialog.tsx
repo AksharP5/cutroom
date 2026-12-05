@@ -310,6 +310,9 @@ function ExportDialog({
   const [gpuAvailable, setGpuAvailable] = useState<boolean | null>(
     cachedExportGpuAvailable,
   );
+  const [gpuSlotReserved] = useState(
+    () => cachedExportGpuAvailable() !== false,
+  );
   const [pickingFolder, setPickingFolder] = useState(false);
   useEffect(() => {
     if (gpuAvailable !== null) return;
@@ -789,7 +792,6 @@ function ExportDialog({
                   )}
                   {!forResolve &&
                     format === "mp4" &&
-                    gpuAvailable !== false &&
                     (gpuAvailable ? (
                       <label className="export-check">
                         <input
@@ -800,7 +802,9 @@ function ExportDialog({
                         Encode on the GPU
                       </label>
                     ) : (
-                      <div className="export-check-slot" aria-hidden="true" />
+                      gpuSlotReserved && (
+                        <div className="export-check-slot" aria-hidden="true" />
+                      )
                     ))}
                 </div>
                 <ExportVariables

@@ -369,3 +369,61 @@ test("export dialog stays steady while GPU capability resolves and reuses the ca
   ).toBeVisible();
   expect(gpuRequests).toBe(1);
 });
+
+test("export dialog stays steady when GPU is unavailable and omits the slot on reopen", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Steady export no GPU", duration: 1 },
+      })
+    ).json(),
+  );
+  let gpuRequests = 0;
+  let releaseGpu!: () => void;
+  const gpuGate = new Promise<void>((resolve) => {
+    releaseGpu = resolve;
+  });
+  await page.route("**/api/export-gpu", async (route) => {
+    gpuRequests++;
+    await gpuGate;
+    await route.fulfill({ json: { available: false } });
+  });
+
+  await page.goto(`/#project/${project.id}`);
+  await page.getByRole("button", { name: "Export", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Export", exact: true });
+  const submit = dialog.getByRole("button", {
+    name: "Export MP4",
+    exact: true,
+  });
+  await expect(submit).toBeVisible();
+  await expect
+    .poll(() => dialog.evaluate((el) => el.getAnimations().length))
+    .toBe(0);
+
+  const beforeDialog = (await dialog.boundingBox())!;
+  const beforeSubmit = (await submit.boundingBox())!;
+
+  releaseGpu();
+  await page.waitForTimeout(150);
+
+  const afterDialog = (await dialog.boundingBox())!;
+  const afterSubmit = (await submit.boundingBox())!;
+  expect(afterDialog.height).toBe(beforeDialog.height);
+  expect(afterDialog.y).toBe(beforeDialog.y);
+  expect(afterSubmit.y).toBe(beforeSubmit.y);
+  expect(gpuRequests).toBe(1);
+
+  // Reopening Export omits the reserved slot cleanly once unavailable is cached.
+  await dialog
+    .getByRole("button", { name: "Close dialog", exact: true })
+    .click();
+  await expect(dialog).toBeHidden();
+  await page.getByRole("button", { name: "Export", exact: true }).click();
+  await expect(submit).toBeVisible();
+  await expect(dialog.locator(".export-check-slot")).toHaveCount(0);
+  expect(gpuRequests).toBe(1);
+});

@@ -223,4 +223,24 @@ test("video clip duration sits on a dark pill over white footage and turns paper
     "rgb(237, 237, 237)",
   );
   await expect(length).toHaveCSS("color", "rgb(61, 61, 61)");
+
+  // On a 220px clip with a long name, the duration pill stays unclipped while the name truncates.
+  await page.locator('[data-clip="w"]').evaluate((clip) => {
+    const label = document.querySelector<HTMLElement>('[data-clip-label="w"]')!;
+    const name = label.querySelector<HTMLElement>(".tl-name")!;
+    label.style.width = "220px";
+    name.textContent = "Detailed production shot wide angle";
+  });
+  const fit = await length.evaluate((el) => {
+    const label = el.closest<HTMLElement>(".tl-label")!;
+    const name = label.querySelector<HTMLElement>(".tl-name")!;
+    return {
+      lengthScroll: el.scrollWidth,
+      lengthClient: el.clientWidth,
+      nameScroll: name.scrollWidth,
+      nameClient: name.clientWidth,
+    };
+  });
+  expect(fit.lengthScroll).toBeLessThanOrEqual(fit.lengthClient);
+  expect(fit.nameScroll).toBeGreaterThan(fit.nameClient);
 });
