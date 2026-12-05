@@ -50,6 +50,7 @@ import { auditionClip, auditionQuery, useVersions } from "./versions";
 import {
   createViewerWait,
   paintViewerWait,
+  PLAYBACK_START_LEAD_SECONDS,
   transitionHandoff,
 } from "./viewerHandoff";
 import { editPicture, followEditPicture } from "./editFrame";
@@ -1057,7 +1058,7 @@ export function Viewer({
             requestAnimationFrame(() => resolve()),
           );
         let missedLead = 0;
-        let startupLead = 0.065;
+        let startupLead = PLAYBACK_START_LEAD_SECONDS;
         while (warming() && useTransport.getState().state.kind === "playing") {
           if (editPicture()) {
             await nextFrame();
