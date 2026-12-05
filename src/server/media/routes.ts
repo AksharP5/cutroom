@@ -14,7 +14,8 @@ import { piecePlaylist } from "./pieces";
 import { pictureSourceWire, sourcePictures } from "./pictureIndex";
 import type { SourcePictures } from "./pictureIndex";
 import { mediaFileDetails } from "../timeline/media";
-import { isMediaItem, mediaKind } from "../../shared/media";
+import { fileFingerprint, isMediaItem, mediaKind } from "../../shared/media";
+import { mediaCacheKey, mediaFingerprint } from "./cacheKeys";
 
 const PathSchema = z.string().min(1).max(4096);
 const KeySchema = z.string().regex(/^[a-f0-9]{64}$/);
@@ -169,6 +170,32 @@ export function createMediaRoutes(
         signal: c.req.raw.signal,
       })) ?? new Response(null, { status: 422 })
     );
+  });
+  // Lightweight stat-only version check so a pending probe never commits stale metadata.
+  api.get("/projects/:id/media/version", async (c) => {
+    c.header("cache-control", "no-store");
+    const project = await store.get(c.req.param("id"));
+    const path = PathSchema.parse(c.req.query("path"));
+    let absolute: string;
+    try {
+      absolute = await projectPath(project, path);
+    } catch {
+      return c.json({ version: null, probeEtag: null });
+    }
+    try {
+      const [plainInfo, bigIntInfo] = await Promise.all([
+        stat(absolute),
+        stat(absolute, { bigint: true }),
+      ]);
+      if (!plainInfo.isFile())
+        return c.json({ version: null, probeEtag: null });
+      return c.json({
+        version: fileFingerprint(path, plainInfo),
+        probeEtag: `"${mediaCacheKey("probe", mediaFingerprint(absolute, bigIntInfo))}"`,
+      });
+    } catch {
+      return c.json({ version: null, probeEtag: null });
+    }
   });
   // Length, size, picture and sound of one media file, so an agent can plan a cut without probing it.
   api.get("/projects/:id/media/details", async (c) => {

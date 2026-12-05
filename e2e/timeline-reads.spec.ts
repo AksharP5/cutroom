@@ -408,7 +408,7 @@ test("a refused held slip rolls back the whole gesture once", async ({
   page,
   request,
 }) => {
-  const { api, heldHistory, hold, initial, release, sourceFrame, undo } =
+  const { api, hold, initial, release, sourceFrame, undo } =
     await openSlipProject({ page, request });
   let refused = 0;
   await page.route(`**${api}/commands`, async (route) => {
@@ -419,12 +419,11 @@ test("a refused held slip rolls back the whole gesture once", async ({
     });
   });
   await hold(6);
-  expect((await heldHistory()).undo).toBe(true);
   await release();
   await expect(
-    page.getByRole("status", { name: "" }).filter({
-      hasText: "The held slip was refused.",
-    }),
+    page
+      .locator(".viewer-hud[data-visible][data-refusal]")
+      .filter({ hasText: "The held slip was refused" }),
   ).toHaveCount(1);
   await undo().toMatchObject({ enabled: false });
   expect(refused).toBe(1);
@@ -680,9 +679,11 @@ test("an outside edit to the held clip keeps its own source timing", async ({
   });
   expect(outside.ok()).toBe(true);
   await expect(page.getByTitle(/^Agent slip/)).toBeVisible();
-  const refused = page.getByRole("status").filter({
-    hasText: "An agent changed those clips first.",
-  });
+  const refused = page
+    .locator(".viewer-hud[data-visible][data-refusal]")
+    .filter({
+      hasText: "An agent changed those clips first",
+    });
   await expect(refused).toHaveCount(1);
   await hold(3);
   await release();

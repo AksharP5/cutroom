@@ -334,18 +334,18 @@ test("a failed save stays red as an alert after the next key, while a refusal cl
   await page.keyboard.press("ArrowRight");
   await page.keyboard.press("ArrowLeft");
   await expect(failure).toBeVisible();
-  // A refusal is a neutral status that the next key takes away.
+  // A refused key shows in the HUD in danger until the next key, with no header notice.
   await seek("3000");
   await page.keyboard.press("w");
-  const refusal = page
-    .getByRole("status")
-    .filter({ hasText: "Nothing to trim at a clip's first frame." });
-  await expect(refusal).toBeVisible();
+  const refusal = page.locator(".viewer-hud[data-visible][data-refusal]");
+  await expect(refusal).toContainText(
+    "Nothing to trim at a clip's first frame",
+  );
   await page.keyboard.press("ArrowRight");
   await expect(refusal).toHaveCount(0);
 });
 
-test("an agent's edit getting there first is a neutral refusal, not a failure", async ({
+test("an agent's edit getting there first is a HUD refusal, not a failure", async ({
   page,
   request,
 }) => {
@@ -358,10 +358,11 @@ test("an agent's edit getting there first is a neutral refusal, not a failure", 
   );
   await seek("0100");
   await page.keyboard.press("q");
-  const refusal = page
-    .getByRole("status")
-    .filter({ hasText: "An agent edited first. Press it again." });
-  await expect(refusal).toBeVisible();
+  const refusal = page.locator(".viewer-hud[data-visible][data-refusal]");
+  await expect(refusal).toHaveText("An agent edited first. Press it again", {
+    useInnerText: true,
+  });
+  await expect(page.locator(".toast")).toHaveCount(0);
   await page.unroute(`**${base}/commands`);
   await page.keyboard.press("ArrowRight");
   await expect(refusal).toHaveCount(0);
@@ -442,9 +443,11 @@ test("a refusal during a burst keeps the removal notice and carries it", async (
   await seek("0000");
   await page.keyboard.press("w");
   await expect(
+    page.locator(".viewer-hud[data-visible][data-refusal]"),
+  ).toContainText("Nothing to trim at a clip's first frame");
+  await expect(
     page.getByRole("status").filter({
-      hasText:
-        "Nothing to trim at a clip's first frame. Step in, or ripple delete the clip. Also removed 2 clips on V2, V3.",
+      hasText: "Also removed 2 clips on V2, V3.",
     }),
   ).toBeVisible({ timeout: 8000 });
   await expect(page.locator(".toast")).toHaveAttribute("data-tone", "info");

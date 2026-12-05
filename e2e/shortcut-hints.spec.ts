@@ -184,4 +184,29 @@ test("the viewer adds up keyboard moves and confirms a successful copy", async (
   await page.keyboard.press("Control+c");
   await expect(activeHud).toHaveText("Copied 3 clips", { useInnerText: true });
   await expect(activeHud).toHaveCount(0);
+
+  // A refused key shows in --danger without a trailing period, persists past 1.5 s,
+  // and swaps cleanly when the next key produces another HUD reading.
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Alt+\\");
+  const refusalHud = page.locator(".viewer-hud[data-visible][data-refusal]");
+  await expect(refusalHud).toHaveText(
+    "Nothing to join. Select a cut between two pieces of a clip, or put the playhead on it",
+    { useInnerText: true },
+  );
+  await expect(page.locator(".toast")).toHaveCount(0);
+  const colors = await refusalHud.evaluate((el) => {
+    const probe = document.createElement("span");
+    probe.style.color = "var(--danger)";
+    document.body.append(probe);
+    const danger = getComputedStyle(probe).color;
+    probe.remove();
+    return { actual: getComputedStyle(el).color, danger };
+  });
+  expect(colors.actual).toBe(colors.danger);
+  await page.waitForTimeout(1500);
+  await expect(refusalHud).toHaveCount(1);
+  await page.keyboard.press("Shift+ArrowLeft");
+  await expect(refusalHud).toHaveCount(0);
+  await expect(activeHud).toHaveText("-1s", { useInnerText: true });
 });
