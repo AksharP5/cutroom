@@ -9,10 +9,12 @@ const isBrowserCreatedCss = (animation: Animation): boolean =>
 
 export function createWaapiAdapter(params?: {
   isOwnedByCssAdapter?: (animation: Animation) => boolean;
+  hasCssAnimations?: () => boolean;
 }): RuntimeDeterministicAdapter {
   let didDiscover = false;
   let lastSeekTimeMs = 0;
   let lastSeekPageAnimations: (() => Animation[]) | undefined;
+  let hasPendingPause = false;
   let animateHookInstalled = false;
   let hookedPrototype:
     | (Element & {
@@ -124,6 +126,7 @@ export function createWaapiAdapter(params?: {
       const wrappedAnimate = function (this: Element, ...args: Parameters<Element["animate"]>) {
         const animation = original.apply(this, args);
         trackAnimation(animation, lastSeekTimeMs);
+        hasPendingPause = true;
         return animation;
       };
       proto.animate = wrappedAnimate;
@@ -164,6 +167,7 @@ export function createWaapiAdapter(params?: {
     name: "waapi",
     discover: () => {
       lastSeekPageAnimations = undefined;
+      hasPendingPause = false;
       installAnimateHook();
       trackAnimations(snapshotAnimations(), lastSeekTimeMs);
       didDiscover = true;
@@ -174,8 +178,9 @@ export function createWaapiAdapter(params?: {
       // document.getAnimations() is surprisingly expensive in Chromium even
       // when it returns [], and renderSeek calls this adapter once per frame.
       // After an empty discover, skip the per-frame global scan until authored
-      // code creates a WAAPI animation via Element.animate (hooked above).
-      if (!didDiscover || animations.size > 0) {
+      // code creates a WAAPI animation via Element.animate (hooked above),
+      // unless the CSS adapter already shares a page snapshot on this pass.
+      if (!didDiscover || animations.size > 0 || params?.hasCssAnimations?.()) {
         trackAnimations(snapshotAnimations(ctx.pageAnimations), didDiscover ? timeMs : 0);
       }
       // All playState/currentTime reads before any write: each read flushes the style a write dirties.
@@ -209,9 +214,16 @@ export function createWaapiAdapter(params?: {
         );
       }
       lastSeekPageAnimations = ctx.pageAnimations;
+      hasPendingPause = false;
     },
     pause: (ctx) => {
-      if (ctx?.pageAnimations && ctx.pageAnimations === lastSeekPageAnimations) return;
+      if (
+        ctx?.pageAnimations &&
+        ctx.pageAnimations === lastSeekPageAnimations &&
+        !hasPendingPause
+      ) {
+        return;
+      }
       if (!didDiscover) {
         trackAnimations(snapshotAnimations(ctx?.pageAnimations), lastSeekTimeMs);
       }
@@ -233,6 +245,7 @@ export function createWaapiAdapter(params?: {
           swallow("runtime.adapters.waapi.site3", err);
         }
       }
+      hasPendingPause = false;
     },
     revert: () => {
       animations.clear();
@@ -240,6 +253,7 @@ export function createWaapiAdapter(params?: {
       didDiscover = false;
       lastSeekTimeMs = 0;
       lastSeekPageAnimations = undefined;
+      hasPendingPause = false;
       if (
         hookedPrototype &&
         originalAnimate &&

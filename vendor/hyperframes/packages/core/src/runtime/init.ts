@@ -5500,7 +5500,10 @@ export function initSandboxRuntimeModular(): void {
       compositionDuration: () => getSafeTimelineDurationSeconds(state.capturedTimeline, 0),
       canonicalFps: () => state.canonicalFps,
     }),
-    createWaapiAdapter({ isOwnedByCssAdapter: cssAdapter.ownsAnimation }),
+    createWaapiAdapter({
+      isOwnedByCssAdapter: cssAdapter.ownsAnimation,
+      hasCssAnimations: cssAdapter.hasEntries,
+    }),
     cssAdapter,
     createAnimeJsAdapter(),
     createLottieAdapter({

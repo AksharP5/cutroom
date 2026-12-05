@@ -6,7 +6,10 @@ import { holdAnimationAt } from "./_holdAnimationAt";
 
 export function createCssAdapter(params?: {
   resolveStartSeconds?: (element: Element) => number;
-}): RuntimeDeterministicAdapter & { ownsAnimation: (animation: Animation) => boolean } {
+}): RuntimeDeterministicAdapter & {
+  ownsAnimation: (animation: Animation) => boolean;
+  hasEntries: () => boolean;
+} {
   let entries: Array<{
     el: HTMLElement;
     baseDelay: string;
@@ -142,13 +145,16 @@ export function createCssAdapter(params?: {
     }
   };
 
+  const ownsAnimation = (animation: Animation) => {
+    if (typeof CSSAnimation === "undefined" || !(animation instanceof CSSAnimation)) return false;
+    const effect = animation.effect as KeyframeEffect | null;
+    return !!effect?.target && !effect.pseudoElement && entryElements.has(effect.target);
+  };
+
   return {
     name: "css",
-    ownsAnimation: (animation: Animation) => {
-      if (typeof CSSAnimation === "undefined" || !(animation instanceof CSSAnimation)) return false;
-      const effect = animation.effect as KeyframeEffect | null;
-      return !!effect?.target && !effect.pseudoElement && entryElements.has(effect.target);
-    },
+    ownsAnimation,
+    hasEntries: () => entries.length > 0,
     discover: () => {
       // A fallback seek's inline delay must not be read back as the authored one.
       for (const entry of entries) restoreInlineStyles(entry);

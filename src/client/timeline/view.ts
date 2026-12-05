@@ -199,10 +199,10 @@ export function createViewport(
   function onScroll() {
     const nextScroll = scroller.scrollLeft;
     const nextTop = scroller.scrollTop;
-    if (nextScroll === publishedScroll && nextTop === publishedTop) return;
     scroll = nextScroll;
     top = nextTop;
     exact = settledScroll(exact, scroll);
+    if (nextScroll === publishedScroll && nextTop === publishedTop) return;
     notify(false);
   }
 

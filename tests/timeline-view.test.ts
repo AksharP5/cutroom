@@ -1006,7 +1006,17 @@ test("viewport zoom skips duplicate scroll notifications while preserving anchor
     // Zoom in again and verify follow() still notifies when its scroll event arrives.
     view.zoomBy(4, anchor);
     emit("scroll");
+    const publishedAt = scroller.scrollLeft;
     changes = 0;
+    view.follow(12_000, 0);
+    expect(changes).toBe(0);
+    // If the browser returns scrollLeft to the last published offset before emitting scroll,
+    // onScroll reconciles the cached viewport offset even when notification is skipped.
+    scroller.scrollLeft = publishedAt;
+    emit("scroll");
+    expect(view.placement().scroll).toBe(publishedAt);
+    expect(changes).toBe(0);
+
     view.follow(12_000, 0);
     expect(changes).toBe(0);
     emit("scroll");
