@@ -317,7 +317,7 @@
   --programme-hover-scale: 1.667;
   --size-programme-gap: 2px; /* between chapters */
   --size-programme-min: 480px; /* the rail is as wide as the picture, and never narrower than this */
-  --size-preview-w: 176px; /* the frame under the pointer on the rail and the ruler */
+  --size-preview-w: 176px; /* the frame under the pointer on the programme rail */
   --size-preview-h: 99px;
   --size-hud: 30px;
   --hud-inset: 24px; /* from the top of the picture rect, not the stage */

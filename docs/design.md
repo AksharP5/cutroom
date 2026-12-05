@@ -6,7 +6,7 @@ Three signals carry all chrome state. Paper (`#ededed`) is you: selection, marks
 
 ## Where values live
 
-[tokens.css](../src/client/tokens.css) holds every colour, font, size, radius, stroke, layer, and timing value. Component styles and canvas drawing code read those tokens instead of hard-coding values. [styles.css](../src/client/styles.css) loads the tokens over a reset and defines shared controls. Area stylesheets cover [select menus](../src/client/components/select-menu.css), [the editor shell](../src/client/edit/edit.css), [the programme rail](../src/client/edit/programme-rail.css), [the inspector](../src/client/edit/inspector/inspector.css), and [the timeline](../src/client/timeline/timeline.css).
+[tokens.css](../src/client/tokens.css) holds the shared colour, font, size, radius, stroke, layer, and timing values. Component styles and canvas drawing code read those tokens, keeping only single-purpose local dimensions (such as 32px or 40px component heights) at their call sites. [styles.css](../src/client/styles.css) loads the tokens over a reset and defines shared controls. Area stylesheets cover [select menus](../src/client/components/select-menu.css), [the editor shell](../src/client/edit/edit.css), [the programme rail](../src/client/edit/programme-rail.css), [the inspector](../src/client/edit/inspector/inspector.css), and [the timeline](../src/client/timeline/timeline.css).
 
 Use `@custom-media` aliases in CSS. [Vite](../vite.config.ts) expands them with Lightning CSS. Media queries cannot read custom properties, so script reads the mirrored `--breakpoint-*` tokens. Change both together in `tokens.css`.
 
@@ -20,7 +20,7 @@ Reuse tokens by role, not by pixel value. A radius token is never a gap, and an 
 
 ## Surfaces and lines
 
-Cutroom is dark only. Panels sit on the black ground, 6px apart (`--gap-panel`), each framed by a 1px `--panel-ring` (`rgb(255 255 255 / 0.06)`). The focused panel lifts its ring to `--panel-ring-focus` (`rgb(255 255 255 / 0.36)`, 3.2:1 on the ground).
+Cutroom is dark only. Panels sit on the black ground, 6px apart (`--gap-panel`), each framed by a 1px `--panel-ring` (`rgb(255 255 255 / 0.06)`). Side panels and the viewer lift their ring to `--panel-ring-focus` (`rgb(255 255 255 / 0.36)`, 3.2:1 on the ground) when focused; the timeline is the default key target and only brightens its ring under `prefers-contrast: more`.
 
 | Token              | Value               | Use                                                                                           |
 | ------------------ | ------------------- | --------------------------------------------------------------------------------------------- |
@@ -84,8 +84,8 @@ Radii scale at roughly a quarter of element height: `--radius-clip` 2px, `--radi
 Layers from back to front are `--z-clip` 1, `--z-clip-selected` 2, `--z-range-lines` 3, `--z-playhead` 4, `--z-track-heads` 5, `--z-workspace-divider` 10, `--z-popover` 20, `--z-toast` 30, and `--z-modal` 41.
 
 - **Track roles and waveforms.** Sound tracks carry explicit roles shown in track headers. Dialogue and Voiceover waveforms rise from the lane floor (`--wave-vo` on `--clip-vo-body`). Music and Effects waveforms stay centred (`--wave-audio` on `--clip-audio-body`).
-- **Clip runs and edges.** Picture fills the clip under its 2px rail. Cuts draw a 1px notch below 16px wide and a 1px gap above. Runs averaging under 6px per clip draw as one continuous strip with a shared name and count. Hovering a clip edge switches to a dedicated trim or roll edge cursor.
-- **Trim readout and ruler skim.** Dragging a cut places the trim readout directly beside the held edge. Dwelling on the ruler (`--delay-skim` 120ms) or programme rail (80ms) opens a `--size-preview-w` by `--size-preview-h` (176x99) frame preview without moving the playhead.
+- **Clip runs and edges.** Picture fills the clip under its 2px rail. Cuts draw a 1px notch below 16px wide and a 1px gap above. Eligible same-source clips averaging under 6px per clip share one body. A run needs at least 60px total to show a label, and its count hides when the filename needs the space. Hovering a clip edge switches to a dedicated trim or roll edge cursor.
+- **Trim readout and ruler skim.** Dragging a cut places the trim readout directly beside the held edge. Dwelling on the ruler (`--delay-skim` 120ms) opens a 128x72 frame preview, and dwelling on the programme rail (80ms) opens a `--size-preview-w` by `--size-preview-h` (176x99 when space allows) frame preview without moving the playhead.
 - **Refusals and return motion.** A refused keyboard edit flashes a `--danger` bracket on the blocked cut (`--duration-refuse-hold` 400ms, then `--duration-refuse` 200ms fade) and names the reason in the viewer HUD. A refused drag slides held clips back over `--duration-settle` (300ms) using `--spring-settle`. Ordinary edits, zoom keys, Fit, and paging land in one frame (`--duration-instant` 0ms).
 - **Fullscreen viewer.** Fullscreen transport sits over `--stage-fade` at the bottom of the stage and fades out on idle (`--duration-fullscreen-in` 160ms, `--duration-fullscreen-out` 120ms).
 
@@ -93,11 +93,11 @@ Layers from back to front are `--z-clip` 1, `--z-clip-selected` 2, `--z-range-li
 
 - **Agent chat.** User messages sit in flat `--surface-raised` wells with a 2px `--human` rule. Consecutive tool calls fold into collapsible step groups. Pending agent edits surface through the Review tab handoff, linked to blue spans in the ruler.
 - **Sheets and dialogs.** Export, Settings, and Keyboard Shortcuts open as black-room dialogs on `--surface-float` over `--scrim`, restoring focus to their trigger on close through [Modal.tsx](../src/client/components/Modal.tsx).
-- **Wells and buttons.** Inputs, secondary buttons, and notices use flat borderless `--surface-raised` fills. Hover adds a 7% white `--overlay-hover` layer on a `::before` pseudo-element; press scales to `--press-scale` (0.96) over `--duration-press` (90ms). Primary buttons use `--selection` paper with `--on-selection` ink.
+- **Wells and buttons.** Inputs, secondary buttons, and notices use flat borderless `--surface-raised` fills. Text inputs and secondary buttons gain a 1px `--line-strong` inset edge on hover, and interactive controls add a 7% white `--overlay-hover` layer on a `::before` pseudo-element; press scales to `--press-scale` (0.96) over `--duration-press` (90ms). Shared `.primary-button` controls use `--text-primary` background with `--surface-ground` ink.
 
 ## Invariants
 
-- **Contrast floor.** [tests/token-contrast.test.ts](../tests/token-contrast.test.ts) parses `tokens.css` directly and enforces WCAG 2.x contrast on every foreground and surface pair: at least 4.5:1 for text, at least 3:1 for UI marks and focus rings, and CIEDE2000 deltaE greater than 22 between `--agent` blue and every lane mark, clip rail, body, strip, wave, and marker.
-- **Keyboard focus.** Every focusable control shows a paper focus ring (`--focus-ring-color`, 2px width, 1px offset) via `:focus-visible`. Panels show `--panel-ring-focus` when active.
+- **Contrast floor.** [tests/token-contrast.test.ts](../tests/token-contrast.test.ts) parses `tokens.css` directly and enforces WCAG 2.x contrast on an explicit list of foreground and surface pairs: at least 4.5:1 for regular text, at least 3:1 for UI marks, focus rings, and quiet timecode zeros (`--text-quiet`, `--on-selection-quiet`), and CIEDE2000 deltaE greater than 22 between `--agent` blue and every lane mark, clip rail, body, strip, wave, and marker.
+- **Keyboard focus.** Every focusable control shows a paper focus ring (`--focus-ring-color`, 2px width, 1px offset) via `:focus-visible`, with track resize handles and pins using an inset `-1px` offset so the outline is not clipped. Side panels and the viewer show `--panel-ring-focus` when focused; the timeline panel ring brightens only under `prefers-contrast: more`.
 - **Zero perpetual CSS animations.** Animate `transform` and `opacity` only, in response to user action. Never ship spinners, pulses, shimmers, or skeleton sweeps. Under `prefers-reduced-motion: reduce`, remove translation and scaling, zero `--duration-settle` and other move timings, and keep remaining opacity fades short.
 - **No `backdrop-filter` over playing video.** HUD chips, readouts, tooltips, scrims, and fullscreen controls use solid or translucent dark fills (`--surface-hud`, `--scrim`, `--stage-fade`), never backdrop blur.
