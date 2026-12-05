@@ -4,6 +4,7 @@ import {
   mkdir,
   readFile,
   readdir,
+  rename,
   stat,
   symlink,
   writeFile,
@@ -1618,21 +1619,21 @@ test("replacing a file on disk before watcher SSE arrives cancels stale pending 
   }
 });
 
-test("transient 503 on probe does not permanently disable a healthy file across project reopens", async ({
+test("transient 503 recovers in place and temporary 422 recovers across project reopens", async ({
   page,
   request,
 }) => {
   const projectA = ProjectSchema.parse(
     await (
       await request.post("/api/cutroom/projects", {
-        data: { name: `Transient 503 A ${Date.now()}`, duration: 6 },
+        data: { name: `Transient probe A ${Date.now()}`, duration: 6 },
       })
     ).json(),
   );
   const projectB = ProjectSchema.parse(
     await (
       await request.post("/api/cutroom/projects", {
-        data: { name: `Transient 503 B ${Date.now()}`, duration: 6 },
+        data: { name: `Transient probe B ${Date.now()}`, duration: 6 },
       })
     ).json(),
   );
@@ -1651,14 +1652,22 @@ test("transient 503 on probe does not permanently disable a healthy file across 
     "ultrafast",
     join(assets, "healthy.mp4"),
   ]);
+  await copyFile(join(assets, "healthy.mp4"), join(assets, "retry422.mp4"));
 
-  let probeCalls = 0;
+  let healthyCalls = 0;
+  let retry422Calls = 0;
   const first503 = Promise.withResolvers<void>();
+  const first422 = Promise.withResolvers<void>();
   await page.route("**/media/probe?*", async (route) => {
     const path = new URL(route.request().url()).searchParams.get("path");
-    if (path === "assets/healthy.mp4" && ++probeCalls === 1) {
+    if (path === "assets/healthy.mp4" && ++healthyCalls === 1) {
       await route.fulfill({ status: 503, body: "" });
       first503.resolve();
+      return;
+    }
+    if (path === "assets/retry422.mp4" && ++retry422Calls === 1) {
+      await route.fulfill({ status: 422, body: "" });
+      first422.resolve();
       return;
     }
     await route.continue();
@@ -1670,19 +1679,25 @@ test("transient 503 on probe does not permanently disable a healthy file across 
 
   await page.goto(`/#project/${projectA.id}`);
   await first503.promise;
-  await expect(row("healthy.mp4")).toBeVisible();
-  await expect(row("healthy.mp4")).toHaveAttribute("draggable", "false");
-
-  // Switch to another project and return: the healthy file must probe 200 and enable cleanly.
-  await page.goto(`/#project/${projectB.id}`);
-  await expect(media.getByText("Drop footage here.")).toBeVisible();
-
-  await page.goto(`/#project/${projectA.id}`);
+  await first422.promise;
+  // Single transient 503 recovers automatically without needing a remount.
   await expect(row("healthy.mp4")).toHaveAttribute("draggable", "true");
   await expect(row("healthy.mp4").locator(".media-duration")).toHaveText(
     "0:02",
   );
-  expect(probeCalls).toBeGreaterThanOrEqual(2);
+  expect(healthyCalls).toBeGreaterThanOrEqual(2);
+  // Temporary 422 stays disabled on this mount, then recovers cleanly after reopening the project.
+  await expect(row("retry422.mp4")).toHaveAttribute("draggable", "false");
+
+  await page.goto(`/#project/${projectB.id}`);
+  await expect(media.getByText("Drop footage here.")).toBeVisible();
+
+  await page.goto(`/#project/${projectA.id}`);
+  await expect(row("retry422.mp4")).toHaveAttribute("draggable", "true");
+  await expect(row("retry422.mp4").locator(".media-duration")).toHaveText(
+    "0:02",
+  );
+  expect(retry422Calls).toBeGreaterThanOrEqual(2);
 });
 
 test("pressing Ctrl+5 after double-clicking a pending video keeps Timeline active when its probe finishes", async ({
@@ -1758,5 +1773,95 @@ test("pressing Ctrl+5 after double-clicking a pending video keeps Timeline activ
     await expect(source.locator(".edit-source-name")).toHaveText("ready.mp4");
   } finally {
     releasePending.resolve();
+  }
+});
+
+test("menu resolved while open still checks file version after replacement before watcher SSE", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: `Menu resolve version ${Date.now()}`, duration: 6 },
+      })
+    ).json(),
+  );
+  const assets = join(project.path, "assets");
+  await mkdir(assets, { recursive: true });
+  const targetPath = join(assets, "swap.mp4");
+  const replacementPath = join(project.path, ".four-sec.mp4");
+  await exec("ffmpeg", [
+    "-v",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "color=teal:s=320x180:r=30:d=2",
+    "-c:v",
+    "libx264",
+    "-preset",
+    "ultrafast",
+    targetPath,
+  ]);
+  await exec("ffmpeg", [
+    "-v",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "color=orange:s=320x180:r=30:d=4",
+    "-c:v",
+    "libx264",
+    "-preset",
+    "ultrafast",
+    replacementPath,
+  ]);
+
+  const releaseProbe = Promise.withResolvers<void>();
+  let versionChecks = 0;
+  await page.route("**/media/probe?*", async (route) => {
+    const path = new URL(route.request().url()).searchParams.get("path");
+    if (path === "assets/swap.mp4") await releaseProbe.promise;
+    await route.continue();
+  });
+  await page.route("**/media/version?*", async (route) => {
+    versionChecks++;
+    await route.continue();
+  });
+
+  const media = page.getByRole("region", { name: "Media", exact: true });
+  const row = (name: string) =>
+    media.getByRole("listitem").filter({ hasText: name });
+  const timeline = page.getByRole("region", { name: "Timeline" });
+
+  try {
+    await page.goto(`/#project/${project.id}`);
+    await expect(timeline.locator("[data-clip]")).toHaveCount(3);
+    await expect(row("swap.mp4")).toHaveAttribute("draggable", "false");
+
+    // Open menu while probe is pending, then let the 2s probe resolve while the menu stays open.
+    await row("swap.mp4").click({ button: "right" });
+    const menu = page.getByRole("menu", { name: "assets/swap.mp4" });
+    await expect(
+      menu.getByRole("menuitem", { name: "Overwrite at playhead" }),
+    ).toBeEnabled();
+    releaseProbe.resolve();
+    await expect(row("swap.mp4")).toHaveAttribute("draggable", "true");
+
+    // Replace the 2s file with the 4s file and click Overwrite immediately before watcher SSE lands.
+    await rename(replacementPath, targetPath);
+    await menu.getByRole("menuitem", { name: "Overwrite at playhead" }).click();
+    await page.waitForTimeout(250);
+
+    expect(versionChecks).toBeGreaterThanOrEqual(1);
+    const clips = TimelineViewSchema.parse(
+      await (
+        await request.get(`/api/cutroom/projects/${project.id}/timeline`)
+      ).json(),
+    ).timeline.clips;
+    expect(clips.some((clip) => clip.src === "assets/swap.mp4")).toBe(false);
+  } finally {
+    releaseProbe.resolve();
   }
 });

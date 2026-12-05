@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { z } from "zod";
 import { MediaInfoSchema } from "../shared/media";
 import type { MediaInfo } from "../shared/media";
@@ -15,20 +15,47 @@ export function mediaAssetUrl(
   return `/api/cutroom/projects/${encodeURIComponent(projectId)}/media/${kind}?${query}`;
 }
 
+function waitForRetry(ms: number, signal: AbortSignal) {
+  return new Promise<void>((resolve, reject) => {
+    if (signal.aborted) return reject(signal.reason);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal.reason);
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
 async function fetchMediaReadyResponse(
   url: string,
   signal: AbortSignal,
   pollMs: number,
   method: "GET" | "HEAD" = "GET",
   maxPollMs = pollMs,
+  transientRetries = 0,
 ) {
+  let retryMs = 150;
+  let retries = 0;
   for (;;) {
     const response = await fetch(url, { signal, method });
-    if (response.status !== 202) return response;
-    await response.body?.cancel();
-    await new Promise((resolve) => setTimeout(resolve, pollMs));
-    signal.throwIfAborted();
-    pollMs = Math.min(pollMs * 2, maxPollMs);
+    if (response.status === 202) {
+      await response.body?.cancel();
+      await waitForRetry(pollMs, signal);
+      pollMs = Math.min(pollMs * 2, maxPollMs);
+      continue;
+    }
+    if (response.status === 503 && retries < transientRetries) {
+      retries++;
+      await response.body?.cancel();
+      await waitForRetry(retryMs, signal);
+      retryMs *= 2;
+      continue;
+    }
+    return response;
   }
 }
 
@@ -62,22 +89,14 @@ type ProbeEntry = {
   promise: Promise<ResolvedMediaProbe | null>;
 };
 
-const PERMANENT_PROBE_FAILURES = new Set([404, 410, 415, 422]);
+const MAX_TRANSIENT_PROBE_RETRIES = 2;
 const inFlightProbes = new Map<string, ProbeEntry>();
-const failedProbes = new Set<string>();
-
-function rememberFailedProbe(url: string) {
-  failedProbes.add(url);
-  if (failedProbes.size > 200)
-    failedProbes.delete(failedProbes.values().next().value!);
-}
 
 async function fetchMediaProbeEntry(
   url: string,
   signal?: AbortSignal,
 ): Promise<ResolvedMediaProbe | null> {
   signal?.throwIfAborted();
-  if (failedProbes.has(url)) return null;
   let entry = inFlightProbes.get(url);
   if (!entry) {
     const controller = new AbortController();
@@ -93,13 +112,10 @@ async function fetchMediaProbeEntry(
       50,
       "GET",
       1000,
+      MAX_TRANSIENT_PROBE_RETRIES,
     )
       .then(async (response) => {
-        if (!response.ok) {
-          if (PERMANENT_PROBE_FAILURES.has(response.status))
-            rememberFailedProbe(url);
-          return null;
-        }
+        if (!response.ok) return null;
         return {
           info: MediaInfoSchema.parse(await response.json()),
           etag: response.headers.get("etag"),
@@ -188,21 +204,44 @@ export async function fetchPictureSource(url: string, signal: AbortSignal) {
 }
 
 /** Undefined while loading, null if the file could not be probed. */
-export function useMediaProbe(url: string | null) {
-  const [probe, setProbe] = useState<{ url: string; info: MediaInfo | null }>();
+export function useMediaProbeEntry(url: string | null) {
+  const [probe, setProbe] = useState<{
+    url: string;
+    entry: ResolvedMediaProbe | null;
+  }>();
+  const latestRef = useRef<{
+    url: string | null;
+    entry: ResolvedMediaProbe | null | undefined;
+  }>({ url, entry: undefined });
+  if (latestRef.current.url !== url) {
+    latestRef.current = {
+      url,
+      entry: probe?.url === url ? probe.entry : undefined,
+    };
+  }
   useEffect(() => {
     if (!url) return;
     const controller = new AbortController();
     const { signal } = controller;
-    void fetchMediaProbe(url, signal)
+    void fetchMediaProbeEntry(url, signal)
       .catch((error: unknown) => {
         if (!signal.aborted) console.warn("Media probe failed", error);
         return null;
       })
-      .then((info) => {
-        if (!signal.aborted) setProbe({ url, info });
+      .then((entry) => {
+        if (!signal.aborted) {
+          latestRef.current = { url, entry };
+          setProbe({ url, entry });
+        }
       });
     return () => controller.abort();
   }, [url]);
-  return probe?.url === url ? probe.info : undefined;
+  const current = probe?.url === url ? probe.entry : undefined;
+  return { current, latestRef };
+}
+
+/** Undefined while loading, null if the file could not be probed. */
+export function useMediaProbe(url: string | null) {
+  const { current } = useMediaProbeEntry(url);
+  return current === undefined ? undefined : (current?.info ?? null);
 }

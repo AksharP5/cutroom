@@ -26,7 +26,7 @@ import {
   fetchMediaVersion,
   mediaAssetUrl,
   resolveMediaProbe,
-  useMediaProbe,
+  useMediaProbeEntry,
 } from "../mediaAsset";
 import { useOfflineMedia } from "../edit/offlineMedia";
 import { usePreparation } from "../edit/preparation";
@@ -42,6 +42,7 @@ import {
 } from "../edit/source";
 import {
   currentCompositionEpoch,
+  isNavigatingComposition,
   stepHistory,
   useTimeline,
 } from "../edit/timeline";
@@ -91,7 +92,7 @@ const uploadSchema = z.object({
 
 const fileName = (path: string) => path.split("/").at(-1) ?? path;
 let openRequest = 0;
-let placementEpoch = -1;
+let placementScope = "";
 let placementQueue = Promise.resolve();
 let queuedPlacements = 0;
 
@@ -232,9 +233,11 @@ function MediaRow({
     !gone && kind === "video"
       ? mediaAssetUrl(projectId, "probe", path, changed)
       : null;
-  const probe = useMediaProbe(seen ? probeUrl : null);
-  const probeRef = useRef(probe);
-  probeRef.current = probe;
+  const { current: probeEntry, latestRef: probeEntryRef } = useMediaProbeEntry(
+    seen ? probeUrl : null,
+  );
+  const probe =
+    probeEntry === undefined ? undefined : (probeEntry?.info ?? null);
   const goneRef = useRef(gone);
   goneRef.current = gone;
   const video = probe?.video;
@@ -265,26 +268,27 @@ function MediaRow({
     item: MediaDrag;
     fileVersion: string | null | undefined;
     probeEtag: string | null;
-    probedAsync: boolean;
   } | null> => {
     if (goneRef.current) return null;
     const fileVersion = useWorkspace.getState().fileChanges[path];
     if (fileVersion === null || fileVersion !== changed) return null;
+    const latestProbe =
+      probeUrl && probeEntryRef.current.url === probeUrl
+        ? probeEntryRef.current.entry
+        : undefined;
     if (placeable)
       return {
         item: dragged(),
         fileVersion,
-        probeEtag: null,
-        probedAsync: false,
+        probeEtag: latestProbe?.etag ?? null,
       };
-    if (probeRef.current === null) return null;
-    if (probeRef.current !== undefined) {
-      return probeRef.current.video && probeRef.current.video.duration > 0
+    if (latestProbe === null) return null;
+    if (latestProbe !== undefined) {
+      return latestProbe.info.video && latestProbe.info.video.duration > 0
         ? {
-            item: dragFromProbe(probeRef.current),
+            item: dragFromProbe(latestProbe.info),
             fileVersion,
-            probeEtag: null,
-            probedAsync: false,
+            probeEtag: latestProbe.etag,
           }
         : null;
     }
@@ -303,13 +307,12 @@ function MediaRow({
       item: dragFromProbe(probed.info),
       fileVersion,
       probeEtag: probed.etag,
-      probedAsync: true,
     };
   };
   // The source viewer needs a timeline: its playhead counts the timeline's frames.
   const open = () => {
     const timeline = useTimeline.getState();
-    if (!timeline.view) return;
+    if (!timeline.view || isNavigatingComposition(projectId)) return;
     if (placeable) {
       if (
         goneRef.current ||
@@ -333,6 +336,7 @@ function MediaRow({
         if (
           request !== openRequest ||
           goneRef.current ||
+          isNavigatingComposition(projectId) ||
           useWorkspace.getState().fileChanges[path] !== resolved.fileVersion ||
           currentSourceEpoch() !== sourceEpoch
         )
@@ -346,12 +350,10 @@ function MediaRow({
         );
       };
       if (!isLive()) return;
-      if (resolved.probedAsync) {
-        const version = await fetchMediaVersion(projectId, path);
-        if (!isFreshVersion(version, resolved.fileVersion, resolved.probeEtag))
-          return;
-        if (!isLive()) return;
-      }
+      const version = await fetchMediaVersion(projectId, path);
+      if (!isFreshVersion(version, resolved.fileVersion, resolved.probeEtag))
+        return;
+      if (!isLive()) return;
       openSource(resolved.item);
       row.current?.blur();
     });
@@ -406,13 +408,14 @@ function MediaRow({
         const unplaceable = !(placeable || pendingProbe) || !state.view;
         const place = (mode: "insert" | "overwrite") => {
           const timeline = useTimeline.getState();
-          if (!timeline.view) return;
+          if (!timeline.view || isNavigatingComposition(projectId)) return;
           const at = playheadPlacementFrame();
           const destinations = useViewSettings.getState().destinations;
           const navEpoch = currentCompositionEpoch();
           const composition = timeline.view.composition;
-          if (navEpoch !== placementEpoch) {
-            placementEpoch = navEpoch;
+          const scope = `${projectId}:${navEpoch}:${composition}`;
+          if (scope !== placementScope) {
+            placementScope = scope;
             placementQueue = Promise.resolve();
             queuedPlacements = 0;
           }
@@ -441,6 +444,7 @@ function MediaRow({
               const isLive = () => {
                 if (
                   goneRef.current ||
+                  isNavigatingComposition(projectId) ||
                   useWorkspace.getState().fileChanges[path] !==
                     resolved.fileVersion
                 )
@@ -454,18 +458,16 @@ function MediaRow({
                 );
               };
               if (!isLive()) return;
-              if (resolved.probedAsync) {
-                const version = await fetchMediaVersion(projectId, path);
-                if (
-                  !isFreshVersion(
-                    version,
-                    resolved.fileVersion,
-                    resolved.probeEtag,
-                  )
+              const version = await fetchMediaVersion(projectId, path);
+              if (
+                !isFreshVersion(
+                  version,
+                  resolved.fileVersion,
+                  resolved.probeEtag,
                 )
-                  return;
-                if (!isLive()) return;
-              }
+              )
+                return;
+              if (!isLive()) return;
               await placeAtPlayhead(
                 projectId,
                 resolved.item,
@@ -479,7 +481,7 @@ function MediaRow({
               console.warn("Media placement failed", error);
             })
             .finally(() => {
-              if (placementEpoch === navEpoch) queuedPlacements--;
+              if (placementScope === scope) queuedPlacements--;
             });
         };
         const reveal = revealRows(`${projectPath}/${path}`);
