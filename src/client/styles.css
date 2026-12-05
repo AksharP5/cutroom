@@ -3193,7 +3193,7 @@ button.chat-steps[data-finished]:hover {
   flex: none;
   width: var(--size-chat-mark);
   height: var(--size-chat-mark);
-  background: var(--agent);
+  background: var(--text-primary);
 }
 .settings-agent-mark[data-available="false"] {
   background: var(--glyph);

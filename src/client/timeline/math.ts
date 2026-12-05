@@ -2,6 +2,7 @@ import { mediaSettings, peakLevels } from "../../shared/media";
 import { clipEnd } from "../../shared/timeline/apply";
 import type { Clip, Fps, Timeline, Track } from "../../shared/timeline/schema";
 import {
+  audioTrackRoleLabels,
   newTrack,
   nextTrackIndex,
   shownTracks,
@@ -322,9 +323,12 @@ export interface Row {
   top: number;
   height: number;
 }
-/** A track's name on its head, or its kind and number until it has one. */
+/** A track's name on its head, its audio role, or its kind and number until it has one. */
 export const trackName = ({ track, id }: Row) =>
-  track.name ?? `${track.kind === "video" ? "Video" : "Audio"} ${id.slice(1)}`;
+  track.name ??
+  (track.kind === "audio" && track.role
+    ? audioTrackRoleLabels[track.role]
+    : `${track.kind === "video" ? "Video" : "Audio"} ${id.slice(1)}`);
 
 const MIN_PRIMARY_LANE_HEIGHT = 48;
 const MAX_DIALOGUE_LANE_HEIGHT = 88;

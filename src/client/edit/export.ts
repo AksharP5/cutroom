@@ -191,13 +191,32 @@ export const deleteRender = (projectId: string, path: string) =>
     { method: "DELETE", body: JSON.stringify({ path }) },
   );
 
+let cachedExportGpu: boolean | null = null;
+let exportGpuProbe: Promise<boolean> | null = null;
+
+/** Cached GPU export capability once probed, or null while unresolved. */
+export const cachedExportGpuAvailable = () => cachedExportGpu;
+
 /** Whether exports drawn from their sources can encode on the GPU. */
-export const exportGpuAvailable = () =>
-  renderApi("/export-gpu", z.object({ available: z.boolean() })).then(
-    ({ available }) => available,
-    // Without an answer the dialog offers no GPU choice, and exports keep the server's default.
-    () => false,
-  );
+export const exportGpuAvailable = (): Promise<boolean> => {
+  if (cachedExportGpu !== null) return Promise.resolve(cachedExportGpu);
+  if (!exportGpuProbe) {
+    exportGpuProbe = renderApi(
+      "/export-gpu",
+      z.object({ available: z.boolean() }),
+    )
+      .then(({ available }) => {
+        cachedExportGpu = available;
+        return available;
+      })
+      // Without an answer the dialog offers no GPU choice, and exports keep the server's default.
+      .catch(() => false)
+      .finally(() => {
+        exportGpuProbe = null;
+      });
+  }
+  return exportGpuProbe;
+};
 
 /**
  * Writes a DaVinci Resolve folder of the composition the editor shows, once the edits already

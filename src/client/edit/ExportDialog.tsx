@@ -31,6 +31,7 @@ import { SelectMenu } from "../components/SelectMenu";
 import { hint, useKeymap } from "../keymap";
 import { useWorkspace } from "../workspace";
 import {
+  cachedExportGpuAvailable,
   cancelExport,
   exportActive,
   exportForResolve,
@@ -183,6 +184,9 @@ export function ExportControl({
   useEffect(() => {
     if (observedProject) return observeExports(observedProject);
   }, [observedProject]);
+  useEffect(() => {
+    void exportGpuAvailable();
+  }, []);
   const show = () => setDialog("open");
   const capture = () => void captureFrame(projectId);
   const percent = Math.floor(job?.progress ?? 0);
@@ -303,9 +307,12 @@ function ExportDialog({
   const [rate, setRate] = useState<RateChoice>("project");
   const [gpu, setGpu] = useState(true);
   const [variableDrafts, setVariableDrafts] = useState(previewDrafts);
-  const [gpuAvailable, setGpuAvailable] = useState(false);
+  const [gpuAvailable, setGpuAvailable] = useState<boolean | null>(
+    cachedExportGpuAvailable,
+  );
   const [pickingFolder, setPickingFolder] = useState(false);
   useEffect(() => {
+    if (gpuAvailable !== null) return;
     let current = true;
     void exportGpuAvailable().then((available) => {
       if (current) setGpuAvailable(available);
@@ -313,7 +320,7 @@ function ExportDialog({
     return () => {
       current = false;
     };
-  }, []);
+  }, [gpuAvailable]);
   const baseFilename = exportFilename(name, format);
   const [filename, setFilename] = useState<{
     value: string;
@@ -780,16 +787,21 @@ function ExportDialog({
                       </p>
                     </>
                   )}
-                  {!forResolve && gpuAvailable && format === "mp4" && (
-                    <label className="export-check">
-                      <input
-                        type="checkbox"
-                        checked={gpu}
-                        onChange={(event) => setGpu(event.target.checked)}
-                      />
-                      Encode on the GPU
-                    </label>
-                  )}
+                  {!forResolve &&
+                    format === "mp4" &&
+                    gpuAvailable !== false &&
+                    (gpuAvailable ? (
+                      <label className="export-check">
+                        <input
+                          type="checkbox"
+                          checked={gpu}
+                          onChange={(event) => setGpu(event.target.checked)}
+                        />
+                        Encode on the GPU
+                      </label>
+                    ) : (
+                      <div className="export-check-slot" aria-hidden="true" />
+                    ))}
                 </div>
                 <ExportVariables
                   drafts={variableDrafts}

@@ -49,7 +49,11 @@ import type {
   Timeline as TimelineData,
   Track,
 } from "../../shared/timeline/schema";
-import { clipVisible, trackMix } from "../../shared/timeline/tracks";
+import {
+  audioTrackRoleLabels,
+  clipVisible,
+  trackMix,
+} from "../../shared/timeline/tracks";
 import { rangeTracks } from "../../shared/timeline/apply";
 import {
   FULL_HEADER_HEIGHT,
@@ -904,7 +908,20 @@ const TrackHeads = memo(function TrackHeads({
   const flashing = useSwitchFlash(rows);
   return rows.map((row) => {
     const { track, id, top, height } = row;
+    const roleLabel =
+      track.kind === "audio" && track.role
+        ? audioTrackRoleLabels[track.role]
+        : null;
     const name = trackName(row);
+    const fallbackName =
+      roleLabel ??
+      `${track.kind === "video" ? "Video" : "Audio"} ${id.slice(1)}`;
+    const headLabel =
+      track.name &&
+      roleLabel &&
+      track.name.toLowerCase() !== roleLabel.toLowerCase()
+        ? `${id}: ${name}, ${roleLabel}`
+        : `${id}: ${name}`;
     const destination = destinations[track.kind] === track.index;
     const bypassed = track.fx.every((node) => !node.enabled);
     const compact = height < FULL_HEADER_HEIGHT;
@@ -913,7 +930,7 @@ const TrackHeads = memo(function TrackHeads({
         key={track.index}
         className={`tl-head ${track.kind}`}
         role="group"
-        aria-label={`${id}: ${name}`}
+        aria-label={headLabel}
         data-row={track.index}
         data-compact={compact ? "" : undefined}
         style={{ top, height: height + 1 }}
@@ -936,7 +953,7 @@ const TrackHeads = memo(function TrackHeads({
               title="Rename track"
               maxLength={200}
               defaultValue={track.name ?? ""}
-              placeholder={`${track.kind === "video" ? "Video" : "Audio"} ${id.slice(1)}`}
+              placeholder={fallbackName}
               onFocus={(event) => event.currentTarget.select()}
               onBlur={(event) => {
                 const name = event.currentTarget.value.trim();

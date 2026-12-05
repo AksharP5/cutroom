@@ -131,3 +131,96 @@ test("sound under its own picture goes unnamed, titles show their words, missing
   await (await menuRow(page, "More", "Compact tracks")).click();
   await expect(height).toHaveAttribute("aria-valuenow", "32");
 });
+
+test("video clip duration sits on a dark pill over white footage and turns paper when selected", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: {
+          name: "White clip duration",
+          width: 320,
+          height: 240,
+          duration: 4,
+        },
+      })
+    ).json(),
+  );
+  media(join(project.path, "white.mp4"), "white", 440);
+  await writeFile(
+    join(project.path, "index.html"),
+    `<!doctype html><html><head><style>html,body{margin:0;background:#000}video{position:absolute;inset:0;width:320px;height:240px}</style></head><body><main data-composition-id="main" data-width="320" data-height="240" data-fps="30" data-duration="4" style="position:relative;width:320px;height:240px">
+<video id="w" muted src="white.mp4" data-start="0" data-duration="4" data-media-start="0" data-track-index="0"></video>
+</main></body></html>`,
+  );
+  await page.goto(`/#project/${project.id}`);
+  const length = page.locator('[data-clip-label="w"] .tl-length');
+  await expect(length).toBeVisible();
+  await expect(length).toHaveText("00:00:04:00");
+
+  const measureContrast = () =>
+    length.evaluate((el) => {
+      const parseRgba = (color: string) => {
+        const m = /rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/.exec(
+          color,
+        );
+        if (!m) throw new Error(`Unparsed color: ${color}`);
+        return [
+          Number(m[1]),
+          Number(m[2]),
+          Number(m[3]),
+          m[4] === undefined ? 1 : Number(m[4]),
+        ] as const;
+      };
+      const over = (
+        fg: readonly [number, number, number, number],
+        bg: readonly [number, number, number],
+      ) =>
+        [0, 1, 2].map((i) =>
+          Math.round(fg[i]! * fg[3] + bg[i]! * (1 - fg[3])),
+        ) as [number, number, number];
+      const lum = ([r, g, b]: readonly [number, number, number]) => {
+        const lin = (c: number) => {
+          const n = c / 255;
+          return n <= 0.04045 ? n / 12.92 : ((n + 0.055) / 1.055) ** 2.4;
+        };
+        return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+      };
+      const ratio = (
+        a: readonly [number, number, number],
+        b: readonly [number, number, number],
+      ) => {
+        const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x);
+        return (hi! + 0.05) / (lo! + 0.05);
+      };
+      const style = getComputedStyle(el);
+      const quiet = el.querySelector<HTMLElement>(".timecode-quiet");
+      const bgRgba = parseRgba(style.backgroundColor);
+      const bgOverWhite = over(bgRgba, [255, 255, 255]);
+      const textRgb = over(parseRgba(style.color), bgOverWhite);
+      const quietRgb = quiet
+        ? over(parseRgba(getComputedStyle(quiet).color), bgOverWhite)
+        : null;
+      return {
+        bgAlpha: bgRgba[3],
+        bgOverWhite,
+        textContrast: ratio(textRgb, bgOverWhite),
+        quietContrast: quietRgb ? ratio(quietRgb, bgOverWhite) : null,
+      };
+    });
+
+  const unselected = await measureContrast();
+  expect(unselected.bgAlpha).toBeGreaterThanOrEqual(0.9);
+  expect(unselected.textContrast).toBeGreaterThanOrEqual(4.5);
+  expect(unselected.quietContrast).not.toBeNull();
+  expect(unselected.quietContrast!).toBeGreaterThanOrEqual(4.5);
+
+  await page.locator('[data-clip="w"]').click();
+  await expect(page.locator('[data-clip-label="w"]')).toHaveCSS(
+    "background-color",
+    "rgb(237, 237, 237)",
+  );
+  await expect(length).toHaveCSS("color", "rgb(61, 61, 61)");
+});

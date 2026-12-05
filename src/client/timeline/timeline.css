@@ -813,6 +813,43 @@ input.tl-track-gain {
 .tl-label.selected:not(.tag, .titled) > .tl-name {
   background: var(--selection);
 }
+/* Full-bleed filmstrips can be pure white, so picture durations sit on a dark pill like the name. */
+.tl-label:is([data-kind="video"], [data-kind="image"]):not(
+    .tag,
+    .titled,
+    [data-held]
+  )
+  > .tl-length {
+  border-radius: 0 0 0 var(--radius-clip);
+  padding: 0 clamp(0px, (100% - 189px) * 9999, 4px);
+  line-height: var(--size-clip-name);
+}
+.tl-label:is([data-kind="video"], [data-kind="image"]):not(
+    .tag,
+    .titled,
+    [data-held]
+  )
+  > .tl-length.tl-preparing {
+  padding: 0 clamp(0px, (100% - 129px) * 9999, 4px);
+}
+.tl-label:is([data-kind="video"], [data-kind="image"]):not(
+    .tag,
+    .titled,
+    .selected,
+    [data-held]
+  )
+  > .tl-length {
+  --text-quiet: var(--text-tertiary);
+  background: var(--surface-hud);
+}
+.tl-label.selected:is([data-kind="video"], [data-kind="image"]):not(
+    .tag,
+    .titled,
+    [data-held]
+  )
+  > .tl-length {
+  background: var(--selection);
+}
 .tl-count {
   margin-left: 6px;
   color: var(--clip-head-meta);
@@ -1821,8 +1858,10 @@ input.tl-track-gain {
   transition-duration: 0ms;
 }
 .tl-skim-preview .frame-preview-caption {
-  left: 0;
+  inset: auto auto 0 0;
+  width: max-content;
   max-width: min(260px, var(--preview-room, 260px));
+  contain: layout style paint;
   translate: clamp(
       calc(-1 * var(--preview-left-room, 0px)),
       calc(var(--preview-width) / 2 - 50%),
