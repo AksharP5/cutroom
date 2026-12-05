@@ -482,7 +482,7 @@ test("grabbing a deselected canvas clip mid-return at Fit zoom preserves live po
   await lockTrack(request, project.id, 1);
   await expect(timeline.locator('[data-clip="title"]')).toHaveClass(/locked/);
   await page.addStyleTag({
-    content: ".tl-lanes { --duration-settle: 5000ms; }",
+    content: ".tl-lanes { --duration-settle: 8000ms; }",
   });
 
   // At Fit zoom, v-2 and a-2 are narrow same-source run clips drawn on the canvas (no DOM clip box).
@@ -522,11 +522,11 @@ test("grabbing a deselected canvas clip mid-return at Fit zoom preserves live po
   await expect(timeline.locator('[data-clip="a-2"]')).toHaveCount(0);
   await expect(lanes).toHaveAttribute("data-sliding", "");
 
-  // Scan 2px steps along the return path from beforeEscape until .tl-hover lights up on the canvas clip.
+  // Scan 1.5px steps along the return path from beforeEscape toward home until .tl-hover lights up.
   const dy = beforeEscape.y - (v1Lane.y + 1);
   const dx = beforeEscape.x - homeX;
   let hitPoint: { x: number; y: number } | null = null;
-  for (let shift = 0; shift <= 60; shift += 2) {
+  for (let shift = 0; shift <= Math.max(60, dx - 10); shift += 1.5) {
     const px = beforeEscape.x + beforeEscape.width / 2 - shift;
     const py =
       beforeEscape.y + beforeEscape.height / 2 - (dx ? (dy * shift) / dx : 0);
@@ -662,7 +662,7 @@ test("DOM hover outline tracks a returning clip at its live position", async ({
   await lockTrack(request, project.id, 1);
   await expect(timeline.locator('[data-clip="title"]')).toHaveClass(/locked/);
   await page.addStyleTag({
-    content: ".tl-lanes { --duration-settle: 5000ms; }",
+    content: ".tl-lanes { --duration-settle: 8000ms; }",
   });
 
   const clip = timeline.locator('[data-clip="shot-4"]');
