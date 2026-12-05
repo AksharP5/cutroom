@@ -117,7 +117,7 @@
 }
 :is(.code-save, .code-outside button) {
   flex: none;
-  height: var(--size-tool-button);
+  height: var(--size-field);
   padding: 0 9px;
   border-radius: var(--radius-control);
   background: var(--surface-raised);

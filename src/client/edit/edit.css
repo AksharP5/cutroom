@@ -45,7 +45,7 @@
 }
 
 .edit-tool {
-  height: var(--size-tool-button);
+  height: var(--size-field);
   gap: 6px;
   padding: 0 var(--space-2);
   font-weight: var(--weight-medium);
@@ -134,7 +134,7 @@
   background: var(--overlay-hover-paper);
 }
 .edit-zoom {
-  height: var(--size-tool-button);
+  height: var(--size-field);
   gap: var(--space-1);
   padding: 0 var(--space-2);
   font-weight: var(--weight-medium);
@@ -515,8 +515,8 @@ button.edit-note-pin {
   padding-right: var(--space-1);
 }
 .edit-note-foot .icon-button {
-  width: var(--size-tool-button);
-  height: var(--size-tool-button);
+  width: var(--size-field);
+  height: var(--size-field);
 }
 .edit-note-foot .icon-button svg {
   width: var(--icon-md);
@@ -524,7 +524,7 @@ button.edit-note-pin {
 }
 .edit-note-end.text-button,
 .edit-note-foot .primary-button {
-  height: var(--size-tool-button);
+  height: var(--size-field);
   padding: 0 var(--space-2);
   font-size: var(--type-xs);
 }
@@ -698,8 +698,8 @@ input.edit-now {
   padding: 0 6px 0 var(--space-3);
 }
 .edit-source-head .edit-icon {
-  width: var(--size-tool-button);
-  height: var(--size-tool-button);
+  width: var(--size-field);
+  height: var(--size-field);
 }
 /* The placement buttons keep their labels on one line; the title and description give way. */
 .edit-source-head .edit-tool {
@@ -743,7 +743,7 @@ input.edit-now {
   container-type: inline-size;
   width: 100cqw;
   height: min(100cqh, 160px);
-  background: var(--surface-lane);
+  background: var(--surface-ground);
   color: var(--wave-audio);
 }
 .edit-source-wave {
@@ -853,7 +853,7 @@ input.edit-now {
   display: flex;
   align-items: center;
   gap: 2px;
-  height: var(--size-tool-button);
+  height: var(--size-field);
   padding: 0 var(--space-1);
   border-bottom: var(--stroke-hair) solid var(--line-subtle);
   font-size: var(--type-xs);
@@ -866,7 +866,7 @@ input.edit-now {
   overflow: hidden;
   text-overflow: ellipsis;
   padding: 0 6px;
-  line-height: calc(var(--size-tool-button) - 6px);
+  line-height: calc(var(--size-field) - 6px);
   border-radius: var(--radius-control);
 }
 .edit-path-step {
@@ -1053,7 +1053,7 @@ input.edit-now {
 .fs-volume-readout {
   min-width: 30px;
   text-align: right;
-  font-family: var(--font-num, var(--font-mono));
+  font-family: var(--font-num);
   font-size: var(--type-xs);
   font-variant-numeric: tabular-nums;
   color: var(--text-secondary);
@@ -1062,7 +1062,7 @@ input.edit-now {
 .fs-time,
 .fs-duration {
   flex: none;
-  font-family: var(--font-num, var(--font-mono));
+  font-family: var(--font-num);
   font-stretch: var(--stretch-mono);
   font-size: var(--type-sm);
   font-weight: var(--weight-medium);

@@ -2,16 +2,14 @@
   Cutroom design tokens. The only place colours, type, sizes and timings live.
   Dark only. Components read these names; never hard-code a value elsewhere.
 
-  Direction v2 (2026-12-02): black, white and one blue. No yellow anywhere.
+  Direction: black, white and one blue. No yellow anywhere.
   Paper is you. Blue is an agent. Red is now. Everything else is grey.
-  Drop-in for src/client/tokens.css: every name the app reads today, and every name the
-  v1 token PR (#562) adds, is still defined. Retired names sit in the block at the end.
 
   Fonts (OFL 1.1, one variable woff2 per family):
     fonts/InterVariable.woff2      wght 100..900, opsz 14..32 (Inter 4.1; the interface uses 400, 500, 600)
     fonts/MartianMono-var.woff2    wght 300..600, wdth 75..112.5 (code, paths and commands only)
 
-  Contrast is measured (WCAG 2.x) by scripts/contrast.mjs and listed in contrast.md.
+  Contrast is measured (WCAG 2.x) by tests/token-contrast.test.ts.
   "hover" means the 7% white overlay composited on the surface.
 
   Breakpoints are @custom-media (Media Queries 5). Bun's CSS bundler (Lightning CSS)
@@ -77,7 +75,6 @@
   --shadow-modal: 0 0 0 1px var(--line), inset 0 1px 0 var(--edge-catch), 0 28px 72px rgb(0 0 0 / 0.7);
   --panel-ring: rgb(255 255 255 / 0.06); /* the 1px edge of a panel, drawn inside it (#1c1c1c on a panel) */
   --panel-ring-focus: rgb(255 255 255 / 0.36); /* the panel that has the keys. 3.2 on the ground, so focus is never colour alone */
-  --shadow-panel: inset 0 0 0 1px var(--panel-ring); /* a panel has no drop shadow: it does not float */
   --picture-ring: 0 0 0 1px rgb(255 255 255 / 0.07); /* so a black frame still has an edge */
 
   /* Lines: white at an alpha, so one token reads the same on every surface it sits on. */
@@ -162,7 +159,6 @@
   --marker-violet: #a994dc;
   --marker-rose: #d68aa2;
   --marker-teal: #6dbdb5;
-  --marker-sand: #6dbdb5; /* teal. The name is retired with the block at the end; read --marker-teal */
 
   /* Pencil marks on the picture. Casing keeps them legible on any footage. */
   --pencil-casing: rgb(0 0 0 / 0.7);
@@ -230,7 +226,6 @@
   --weight-regular: 400;
   --weight-medium: 500;
   --weight-semibold: 600;
-  --weight-bold: 700; /* unused by the interface; the wordmark is paths */
 
   --type-2xs: 11px; /* ruler labels, marker names, clip names, track ids, meter scale. Weight 500. Nothing in the interface is smaller */
   --type-xs: 12px; /* meta, lengths, key names, a tab's count */
@@ -263,7 +258,6 @@
 
   /* The shell: panels on the ground */
   --gap-panel: 6px; /* between panels, and from the window edge */
-  --pad-panel: 12px; /* a panel's own side padding */
 
   /* Fixed sizes */
   --size-bar: 44px; /* the header, and the bar between the viewer and the timeline */
@@ -309,7 +303,6 @@
   --size-source-strip: 52px; /* a source's filmstrip and sound under its picture */
   --size-source-wave: 16px;
   --size-meter: 39px;
-  --size-queue-row-max: 72px;
   --size-chat-mark: 7px; /* agent presence, live status and running steps: a square, static */
   --size-queue-thumb-w: 48px;
   --size-queue-thumb-h: 27px;
@@ -381,11 +374,9 @@
   --z-range-lines: 3;
   --z-playhead: 4;
   --z-track-heads: 5;
-  --z-readout: 6; /* trim readout, seam mark, refusal bracket */
   --z-workspace-divider: 10;
   --z-popover: 20;
   --z-toast: 30;
-  --z-scrim: 40;
   --z-modal: 41;
 
   /* Motion: transform and opacity only. Nothing loops. The timeline never moves on a clock:
@@ -420,17 +411,14 @@
   --duration-indicator: 220ms;
   --duration-seam: 240ms; /* the seam mark fading where a keyboard edit landed */
   --duration-settle: 300ms; /* with --spring-settle: a refused drop returning, a divider released near a stop */
-  --duration-return: 220ms; /* clips a refused drag held slide back (timeline/motion.ts); edits, zoom and paging land at once */
 
   --duration-refuse-hold: 400ms;
-  --duration-hud-hold: 900ms; /* a transient HUD value, after the last input that changed it */
   --duration-confirm-hold: 1200ms; /* "Copied 3 clips" */
   --duration-toast-hold: 4000ms;
   --delay-skim: 120ms; /* dwell on the ruler before its frame preview; the rail uses 80ms */
   --delay-wait: 300ms; /* before any waiting text appears; the last frame holds until then */
   --delay-hold-key: 400ms; /* L or J held this long is momentary and returns on release */
   --delay-tooltip: 500ms; /* the first tooltip; the next within 300ms opens at once */
-  --delay-fullscreen-hide: 2000ms;
 
   --press-scale: 0.96;
   --hud-scale: 0.96;
@@ -440,17 +428,6 @@
   --toast-offset: -8px; /* the notice enters downward from the header edge and leaves the way it came */
   --seam-opacity: 0.7;
   --snap-rest-opacity: 0.7;
-
-  /* Retired names, kept so this file drops in before their last reader is gone.
-     The final PR of the redesign deletes this block. */
-  --surface-lane: var(--surface-ground);
-  --surface-lane-video: var(--surface-ground);
-  --size-header: 40px;
-  --size-tool-row: 32px;
-  --size-tool-button: 24px;
-  --size-transport: 40px;
-  --size-status: 24px;
-  --size-filmstrip: 40px; /* the filmstrip takes the whole clip under its rail once names leave the clips */
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -468,7 +445,6 @@
     --duration-programme: 0ms;
     --duration-window: 0ms;
     --duration-settle: 0ms;
-    --duration-return: 0ms;
     --duration-refuse-hold: 600ms;
     --duration-refuse: 100ms;
     --press-scale: 1;

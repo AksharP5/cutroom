@@ -622,7 +622,7 @@ const RunLabel = memo(function RunLabel({
           <span className="tl-count">Offline</span>
         ) : showCount && run.clips.length > 1 ? (
           <span className="tl-count tl-run-count">
-            {run.clips.length} clips
+            <span className="tl-count-num">{run.clips.length}</span> clips
           </span>
         ) : null}
         {preparing !== undefined && (

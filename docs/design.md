@@ -1,205 +1,103 @@
 # Design system
 
-Cutroom is a black room with the picture as the only thing lit.
-Its surfaces have zero chroma so footage supplies the colour. Clips keep DaVinci Resolve's colour families, tuned for the black: blue is picture, green is sound, violet is anything generated.
-Three signals, one meaning each. Paper is you: what you hold, what you marked, what you wrote, and the one button that commits. Blue is an agent, until you accept its work. Red is now: the playhead, and errors. Nothing in the interface is yellow.
-Flat panels meet at 1px seams without cards, pills, panel shadows, or decorative gradients.
-Selection is paper with bracket ends, and numbers are mono and tabular, with quiet leading zeros in timecode.
-The interface shows state first, so default controls stay quiet and secondary actions can appear on approach.
+Cutroom is a black room where the picture is the only thing lit. Every surface is neutral grey (`R=G=B`), so nothing tints footage. Clips keep DaVinci Resolve's colour families on the black: slate blue for picture, green for sound, violet for generated media.
+
+Three signals carry all chrome state. Paper (`#ededed`) is you: selection, marks, In and Out, and the primary commit button. Electric blue (`#42baff`) is unaccepted agent work. Red (`#ff4f3a` for playhead and meter clip, `#ff7a6b` for `--danger`) is now or an error. Nothing in the chrome is yellow.
 
 ## Where values live
 
-[Tokens](../src/client/tokens.css) are the source of truth for colour, type, space, size, radius, stroke, layer, and motion.
-Read the tokens in component CSS and in code that draws UI. Keep fixed colours, sizes, durations, and z-index values out of components.
-[Shared styles](../src/client/styles.css) import the tokens over a base reset and define the common controls.
-[Menu styles](../src/client/components/select-menu.css), [editor styles](../src/client/edit/edit.css), [inspector styles](../src/client/edit/inspector/inspector.css), and [timeline styles](../src/client/timeline/timeline.css) cover their own areas.
+[tokens.css](../src/client/tokens.css) holds every colour, font, size, radius, stroke, layer, and timing value. Component styles and canvas drawing code read those tokens instead of hard-coding values. [styles.css](../src/client/styles.css) loads the tokens over a reset and defines shared controls. Area stylesheets cover [select menus](../src/client/components/select-menu.css), [the editor shell](../src/client/edit/edit.css), [the programme rail](../src/client/edit/programme-rail.css), [the inspector](../src/client/edit/inspector/inspector.css), and [the timeline](../src/client/timeline/timeline.css).
 
-Use the `@custom-media` aliases in CSS. [Vite](../vite.config.ts) expands them with Lightning CSS.
-Media queries cannot read custom properties, so script uses the mirrored `--breakpoint-*` properties where it needs the same threshold.
-Update both declarations together in `tokens.css`.
+Use `@custom-media` aliases in CSS. [Vite](../vite.config.ts) expands them with Lightning CSS. Media queries cannot read custom properties, so script reads the mirrored `--breakpoint-*` tokens. Change both together in `tokens.css`.
 
 | CSS alias  | Script threshold                         | What changes                                      |
 | ---------- | ---------------------------------------- | ------------------------------------------------- |
 | `--drawer` | `--breakpoint-drawer`, below 1304px wide | Inspector becomes a drawer and starts closed.     |
-| `--rail`   | `--breakpoint-rail`, below 1024px wide   | The left column narrows to its minimum width.     |
+| `--rail`   | `--breakpoint-rail`, below 1024px wide   | Left column narrows to its minimum width.         |
 | `--short`  | `--breakpoint-short`, below 960px tall   | Media shows six rows and Timing starts collapsed. |
 
-Reuse the closest token first, by meaning and not by number: a radius token is never a gap, and an icon size is never a padding. Space inside a component uses the `--space-*` scale where a step fits and a plain pixel value where the layout needs one in between, as the shared styles already do. If a new value is needed more than once, extend the nearest scale with a name that describes its role and can be reused.
-Measure WCAG contrast for each new foreground and background pair, including interactive overlays where they apply, and record the ratios in the token comment. Keep one-off values out of the scale.
+Reuse tokens by role, not by pixel value. A radius token is never a gap, and an icon size is never padding.
 
-## Colour
+## Surfaces and lines
 
-Cutroom is dark only by design. The picture is the one light in the room, so every surface is neutral and the darkest plane is the one the picture sits in.
+Cutroom is dark only. Panels sit on the black ground, 6px apart (`--gap-panel`), each framed by a 1px `--panel-ring` (`rgb(255 255 255 / 0.06)`). The focused panel lifts its ring to `--panel-ring-focus` (`rgb(255 255 255 / 0.36)`, 3.2:1 on the ground).
 
-| Surface            | Use                                                                                         |
-| ------------------ | ------------------------------------------------------------------------------------------- |
-| `--surface-ground` | The window: the stage around the picture, the ruler, the lanes, and Home.                   |
-| `--surface-panel`  | Panels, bars, the inspector, and track heads.                                               |
-| `--surface-raised` | Wells: fields, the composer, a secondary button, and the header notice. No outline at rest. |
-| `--surface-float`  | Menus, popovers, tooltips, toasts, and dialogs.                                             |
-| `--surface-active` | Static backing for armed tools and active segments.                                         |
-| `--surface-hud`    | Anything drawn over the picture. It is never blurred, because the picture may be playing.   |
+| Token              | Value               | Use                                                                                           |
+| ------------------ | ------------------- | --------------------------------------------------------------------------------------------- |
+| `--surface-ground` | `#050505`           | Window ground, viewer stage, ruler, timeline lanes, Home.                                     |
+| `--surface-panel`  | `#0e0e0e`           | Panels, top and viewer bars, inspector, track heads, meters.                                  |
+| `--surface-raised` | `#191919`           | Flat borderless wells: fields, composer, user chat message, secondary buttons, header notice. |
+| `--surface-float`  | `#1c1c1c`           | Menus, popovers, tooltips, dialogs.                                                           |
+| `--surface-active` | `#2a2a2a`           | Static backing for active segments and toggled switches.                                      |
+| `--surface-hud`    | `rgb(8 8 8 / 0.92)` | Overlays on top of picture: HUD, readouts, captions, tight clip names. Never blurred.         |
 
-Lines are white at an alpha, so one token reads the same on every surface. Use `--line-lane` between timeline lanes, `--line-subtle` for hairlines in and between panels, `--line-field` for a well's edge at rest (transparent: the fill is the edge, and `prefers-contrast: more` brings it back), `--line` for separators and the ring on a float, and `--line-strong` for a hovered edge. Floats and dialogs also take a 1px `--edge-catch` along their top, from `--shadow-float` and `--shadow-modal`, because a black shadow cannot lift them off a near-black page.
-Set a readable foreground directly. Never fade a row to make its contents secondary. The timeline dims locked lane content and desaturates and dims disabled clips to show that they are inactive.
+Lines use white at an alpha so one token reads the same on every surface: `--line-lane` between timeline lanes, `--line-subtle` for internal hairlines, `--line-field` for wells at rest (transparent, restored to `--line-strong` under `prefers-contrast: more`), `--line` for separators and float rings, and `--line-strong` for hovered wells and dividers.
 
-The contrast ratios below are measured from `tokens.css` by [tests/token-contrast.test.ts](../tests/token-contrast.test.ts), which fails a text pair under 4.5:1 and a mark under 3:1. Hover and press are measured over the panel.
+Floats and dialogs take a 1px `--edge-catch` top highlight through `--shadow-float` and `--shadow-modal`, because dark shadows disappear on `#050505`. Dialog scrims use `--scrim` (`rgb(0 0 0 / 0.6)`) with no `backdrop-filter`.
 
-| Foreground         | Use                                | Well | Panel | Raised | Float | Hover | Press |
-| ------------------ | ---------------------------------- | ---: | ----: | -----: | ----: | ----: | ----: |
-| `--text-primary`   | Labels, body, and current values   | 17.4 |  16.5 |   15.0 |  14.6 |  14.1 |  12.4 |
-| `--text-secondary` | Supporting text and quiet controls |  8.6 |   8.1 |    7.4 |   7.2 |   6.9 |   6.1 |
-| `--text-tertiary`  | Hints and low-priority metadata    |  5.9 |   5.6 |    5.1 |   4.9 |       |       |
-| `--text-quiet`     | Quiet timecode groups only         |  3.8 |   3.6 |    3.3 |   3.1 |       |       |
-| `--glyph`          | Idle icons, major ticks, unchecked |  4.1 |   3.9 |    3.6 |   3.4 |   3.3 |       |
+## Signals and colour
 
-Tertiary text becomes secondary on a hovered, pressed, or active backing, so it is never measured there.
-Reserve `--glyph-faint` for decoration that carries no meaning, such as minor ticks, grips, and the mark in an empty project’s poster.
+Chrome uses no yellow anywhere. The only RGB spectrum in the app lives inside the Color Grading wheel (`--grade-wheel-hues` and `--curve-*`) and the HSL secondary tool, where colour is the subject being edited.
 
-| Signal        | Meaning and use                                                                                                                                                                                                                                                   |
-| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--human`     | Paper, as `--selection`: your marks, including notes, In and Out, your pencil on the picture, the message rule, and the caret. Use `--on-human` for ink on paper.                                                                                                 |
-| `--agent`     | Blue marks active or unaccepted agent work, including the presence square and the span over pending agent edits in the ruler (`--agent-band` fills it). Use `--on-agent` for ink on blue. Nothing on a lane is electric blue, and an agent never draws on a lane. |
-| `--playhead`  | Red for the playhead and the meter's clipping indication.                                                                                                                                                                                                         |
-| `--danger`    | Red for errors and destructive actions, including missing media.                                                                                                                                                                                                  |
-| `--selection` | Paper for selection, brackets, and armed tools. Use `--on-selection` and `--on-selection-meta` for text and metadata on paper.                                                                                                                                    |
-| `--accepted`  | Neutral tertiary tone. Accepted notes use hollow pins and struck text, and accepted edits lose their blue span.                                                                                                                                                   |
+| Signal                   | Value     | Meaning and use                                                                                                                                                                                                                                  |
+| ------------------------ | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `--selection`, `--human` | `#ededed` | Paper. Selection outlines, brackets, armed tools, selected clip strips, In and Out, pencil marks, caret, primary button. Ink uses `--on-selection` (`#111111`), `--on-selection-meta` (`#3d3d3d`), and `--on-selection-quiet` (`#7a7a7a`).       |
+| `--agent`                | `#42baff` | Electric blue. Active or unaccepted agent work only: presence square, pending ruler span (`--agent-band`, `--agent-band-shown`), working pin hatch (`--agent-hatch`, static). Ink uses `--on-agent` (`#04131f`). Never drawn on a timeline lane. |
+| `--accepted`             | `#8a8a8a` | Accepted agent work turns neutral tertiary.                                                                                                                                                                                                      |
+| `--playhead`             | `#ff4f3a` | Playhead head and stem, and audio meter clip.                                                                                                                                                                                                    |
+| `--danger`               | `#ff7a6b` | Errors, refused-edit brackets, destructive actions, and offline media.                                                                                                                                                                           |
 
-Clips use Resolve's families so an editor moving from Resolve reads the timeline at once: picture and stills blue, all sound green (the sound recorded with a picture included), titles, generators and compositions violet. A clip is a 2px `--clip-*` rail in its family's mid tone, a `--clip-*-body` and a `--clip-*-head` name strip in the same hue taken down to near black, and its picture or its wave; the rail is the only saturated part. Speech stands on the lane floor and a music bed is centred, one step darker. A name over a filmstrip or a wave sits on its family's strip tone. Picture is a slate blue, half the chroma of the agent's electric blue, and the contrast test keeps the agent more than 22 (CIEDE2000) from paper, red and every rail, body, strip, wave and marker; the closest are the video rail at 23.0 and teal at 22.8.
-Keep clip colours out of action, selection, and status cues.
+Clips follow Resolve's families: slate blue for picture and stills (`--clip-video` `#5578c8`), green for all sound (`--clip-audio` `#3f9a63`), and violet for titles, generators, compositions, and adjustment clips (`--clip-comp` `#a078d2`). Each clip draws a 2px rail in its family's mid tone, a near-black body (`--clip-*-body`), and a dark name strip (`--clip-*-head`). Offline clips switch to `--clip-offline-body` with a `--danger` rail and label.
 
-Marker flags use grey, green, violet, rose, or teal; their names are secondary text. A stored `yellow` marker shows as teal, so no project changes. Keep those colours for markers, and reserve paper, the agent blue, and the error and playhead reds for their own signals.
-Wherever source is shown, in the code editor or in a code block in chat, use `--code-keyword`, `--code-name`, `--code-attribute`, `--code-string`, and `--code-number` for syntax. Keep that palette out of everything else.
+Marker flags use grey, green, violet, rose, or teal (`--marker-teal` `#6dbdb5`). Legacy projects with a stored `yellow` marker key render as teal without altering project data.
 
-## Type
+Code syntax in the code editor and chat code blocks uses `--code-keyword`, `--code-name`, `--code-attribute`, `--code-string`, and `--code-number` (teal). Keep that palette out of UI controls.
 
-Inter is the reading face, with `--font-features` (`calt`, `ss03`) on the root: a colon sits centred between digits and quotes are round.
-Numbers use `--font-num`, the same Inter file declared again as "Inter Tabular" with tabular figures, so a value keeps its width as it changes. Use it, or `.mono`, for timecode, lengths, gains, counts and field values.
-Never set tabular figures on the root: Inter's `tnum` also widens the hyphen, colon and point, so names spread (`talking-head-take-3.mkv` grows 7 px at 12 px). Fixed scales whose labels never change, like the meter's and the mixer's dB marks, use the reading face, because a tabular minus is a figure wide and would push "-48" out of its slot.
-Code, file paths and commands use `--font-code`, Martian Mono at `--stretch-code`. Keys in `<kbd>` are words and use the reading face.
-Use regular 400 for body, medium 500 for controls and values, and semibold 600 for titles and tabs. Nothing in the interface is smaller than 11px.
+## Typography and icons
 
-| Token          | Size / line | Use                                                                     |
-| -------------- | ----------: | ----------------------------------------------------------------------- |
-| `--type-2xs`   |        11px | Ruler labels, marker names, clip names, track IDs, meter scale, counts. |
-| `--type-xs`    |        12px | Metadata, lengths, key names, status, and inspector labels.             |
-| `--type-sm`    | 13px / 18px | Rows, controls, tabs, section heads, and every field.                   |
-| `--type-md`    | 13px / 19px | Chat, dialog body, project names, and the HUD.                          |
-| `--type-lg`    |        15px | Dialog titles.                                                          |
-| `--type-clock` |        18px | Current time in the transport.                                          |
+Inter (`--font-sans`) is the interface face, with `--font-features` (`calt`, `ss03`) on `:root` so colons centre between digits and quotes are round. The interface uses 13px (`--type-sm` and `--type-md`), weights 400, 500, and 600, and nothing smaller than 11px (`--type-2xs`).
 
-Display timeline timecode as `HH:MM:SS:FF`. Put [TimecodeText](../src/client/components/TimecodeText.tsx) inside a `--font-num` parent for readouts.
-It keeps the whole value in the text and quiets leading zero groups. Use its `trailing` option where the ruler recesses a zero frames group.
-The selection styles provide `--on-selection-quiet` for those zeros on paper.
+Tabular figures (`--font-num`, declared as `"Inter Tabular"` over the same variable font file) belong only on numbers: timecode, durations, gains, counts, and numeric fields. Never enable `tnum` on `:root`, because Inter's tabular figures also widen hyphens, colons, and periods in filenames. Fixed dB scales on meters and mixer strips stay in `--font-sans`. Words beside digits (such as `clips` or `Offline` in `.tl-count`) stay in Inter while the digits use `--font-num`.
 
-Use [Phosphor](../src/client/main.tsx) through `@phosphor-icons/react`. Regular is the default. Toggles such as the editor tools and loop switch to Fill to show state without spending a signal colour.
-The icon sizes are `--icon-xs` 10px, `--icon-sm` 12px, `--icon-md` 14px, and `--icon-lg` 16px.
+Martian Mono (`--font-code` at `--stretch-code: 87.5%`) belongs only on code, file paths, and commands. Keyboard shortcuts in `<kbd>` use `--font-sans`.
 
-## Space, shape, and layers
+| Token            | Size | Use                                                                         |
+| ---------------- | ---: | --------------------------------------------------------------------------- |
+| `--type-2xs`     | 11px | Ruler labels, marker names, clip names, track IDs, meter scale, run counts. |
+| `--type-xs`      | 12px | Metadata, durations, key names, inspector labels, code blocks.              |
+| `--type-sm`      | 13px | Rows, controls, tabs, section heads, fields (18px line height).             |
+| `--type-md`      | 13px | Chat body, dialog body, project names, HUD (19px line height).              |
+| `--type-lg`      | 15px | Dialog titles, Projects heading on Home.                                    |
+| `--type-clock`   | 18px | Transport timecode.                                                         |
+| `--type-display` | 20px | Home display heading.                                                       |
 
-Use the 4px spacing unit and its `--space-*` scale. Match shared row heights so edges line up across panels.
+Timecode renders as `HH:MM:SS:FF` through [TimecodeText.tsx](../src/client/components/TimecodeText.tsx) inside a `--font-num` parent, quieting leading zero groups with `--text-quiet` (or `--on-selection-quiet` on paper).
 
-| Element                               | Token and size                                                        |
-| ------------------------------------- | --------------------------------------------------------------------- |
-| Header and workspace tabs             | `--size-header` 40px, `--size-tab-row` 36px                           |
-| Panel head and inspector section head | `--size-panel-head` 34px, `--size-section-head` 30px                  |
-| Standard, media, and ledger rows      | `--size-row` 28px, `--size-media-row` 30px, `--size-ledger-row` 24px  |
-| Inspector row and field               | `--size-inspector-row` 26px, `--size-field` 22px                      |
-| Tool row, transport, and status       | `--size-tool-row` 32px, `--size-transport` 40px, `--size-status` 24px |
+Icons come from `@phosphor-icons/react` in Regular weight, switching to Fill for active toggles. Sizes are `--icon-xs` 10px, `--icon-sm` 12px, `--icon-md` 14px, `--icon-lg` 16px, and `--icon-xl` 18px.
 
-Radii are about a quarter of the height: `--radius-clip` 2px for clips and thumbnails, `--radius-control` 6px for controls and fields, `--radius-chip` 8px for readouts over the picture, `--radius-float` 10px for floating UI, and `--radius-modal` 14px for dialogs. A part inside a control uses `--radius-inner` 4px so the corners stay concentric. The picture is square.
-Hairlines, selection outlines, and the playhead stem use 1px. Bracket ends, clip rails, agent and tab underlines, and the human message rule use 2px.
-Drawing on the picture uses `--stroke-pencil` 3px on `--stroke-pencil-casing` 7px so the mark reads over footage.
+## Timeline, viewer, and feedback
 
-From back to front, the layer tokens are clip 1, selected clip 2, range lines 3, playhead 4, track heads 5, popover 20, toast 30, scrim 40, and modal 41.
-Use the existing layer by role. Shared menus and dialogs use the browser's top layer via popover and dialog, respectively.
+Shared heights keep panel edges aligned: `--size-bar` 44px for the editor bar, `--size-tab-row` 38px, `--size-panel-head` 34px, `--size-section-head` 30px, `--size-inspector-head` 44px, `--size-inspector-row` 28px, `--size-field` 24px, `--size-row` 28px, `--size-media-row` 30px, `--size-ledger-row` 24px, and `--size-ruler` 32px.
 
-### Timeline clip detail
+Radii scale at roughly a quarter of element height: `--radius-clip` 2px, `--radius-inner` 4px, `--radius-control` 6px, `--radius-chip` 8px, `--radius-panel` 10px, `--radius-float` 10px, and `--radius-modal` 14px. The picture frame is square.
 
-Picture fills the clip under its rail. Narrower than 48 px, a picture uses one tile cropped around
-the centre of its source frame. Audio fills the same space with its waveform.
-Linked dialogue and voiceover rise from the bottom of the body. Music and effects stay centred.
+Layers from back to front are `--z-clip` 1, `--z-clip-selected` 2, `--z-range-lines` 3, `--z-playhead` 4, `--z-track-heads` 5, `--z-workspace-divider` 10, `--z-popover` 20, `--z-toast` 30, and `--z-modal` 41.
 
-Adjacent clips from one source share a name at the visible left edge of their run. The label shows
-from 60 px. It adds a count when the cuts are close together and the count fits. Point at or select
-a clip to read its own name and duration. A cut leaves a notch in the rail below 16 px and a one-pixel gap above that. When clips
-average under 6 px across a run, the filmstrip or waveform continues across its cuts. Each clip can
-still be selected and edited on its own.
+- **Track roles and waveforms.** Sound tracks carry explicit roles shown in track headers. Dialogue and Voiceover waveforms rise from the lane floor (`--wave-vo` on `--clip-vo-body`). Music and Effects waveforms stay centred (`--wave-audio` on `--clip-audio-body`).
+- **Clip runs and edges.** Picture fills the clip under its 2px rail. Cuts draw a 1px notch below 16px wide and a 1px gap above. Runs averaging under 6px per clip draw as one continuous strip with a shared name and count. Hovering a clip edge switches to a dedicated trim or roll edge cursor.
+- **Trim readout and ruler skim.** Dragging a cut places the trim readout directly beside the held edge. Dwelling on the ruler (`--delay-skim` 120ms) or programme rail (80ms) opens a `--size-preview-w` by `--size-preview-h` (176x99) frame preview without moving the playhead.
+- **Refusals and return motion.** A refused keyboard edit flashes a `--danger` bracket on the blocked cut (`--duration-refuse-hold` 400ms, then `--duration-refuse` 200ms fade) and names the reason in the viewer HUD. A refused drag slides held clips back over `--duration-settle` (300ms) using `--spring-settle`. Ordinary edits, zoom keys, Fit, and paging land in one frame (`--duration-instant` 0ms).
+- **Fullscreen viewer.** Fullscreen transport sits over `--stage-fade` at the bottom of the stage and fades out on idle (`--duration-fullscreen-in` 160ms, `--duration-fullscreen-out` 120ms).
 
-## Motion
+## Panels and sheets
 
-Motion confirms an action or shows a completed edit. Animate transform and opacity only. Use shorter exits than entrances. `--ease-exit` is the ease-out curve, so an exit starts moving at once.
-Selection, tool arming, and keyboard feedback are instant. A keyboard edit can still show what moved after it lands.
-Avoid spinners, pulses, shimmer, and skeleton sweeps. Agent presence uses a static mark and elapsed clock. A working review pin can use `--agent-hatch` in a small layer with no text on the hatch.
+- **Agent chat.** User messages sit in flat `--surface-raised` wells with a 2px `--human` rule. Consecutive tool calls fold into collapsible step groups. Pending agent edits surface through the Review tab handoff, linked to blue spans in the ruler.
+- **Sheets and dialogs.** Export, Settings, and Keyboard Shortcuts open as black-room dialogs on `--surface-float` over `--scrim`, restoring focus to their trigger on close through [Modal.tsx](../src/client/components/Modal.tsx).
+- **Wells and buttons.** Inputs, secondary buttons, and notices use flat borderless `--surface-raised` fills. Hover adds a 7% white `--overlay-hover` layer on a `::before` pseudo-element; press scales to `--press-scale` (0.96) over `--duration-press` (90ms). Primary buttons use `--selection` paper with `--on-selection` ink.
 
-| Feedback                      | Duration tokens                                                                           | Easing                                                 |
-| ----------------------------- | ----------------------------------------------------------------------------------------- | ------------------------------------------------------ |
-| Selection and arming          | `--duration-instant` 0ms                                                                  | None                                                   |
-| Hover and press               | `--duration-hover` 120ms, `--duration-press` 90ms                                         | `--ease-fade` for hover, `--ease-out` for press        |
-| Panel and menu entry and exit | `--duration-panel-in` 140ms, `--duration-panel-out` 100ms                                 | `--ease-out` in, `--ease-exit` out                     |
-| Edits, zoom keys, Fit, paging | None: the timeline lands in the frame of the key                                          | None                                                   |
-| Seam mark after a key's edit  | `--duration-seam` 240ms, at `--seam-opacity` 0.7                                          | `--ease-out`, opacity of one 3 px line per lane it cut |
-| A refused drop returning      | `--duration-return` 220ms                                                                 | `--ease-in-out` for things already on screen           |
-| Short fades and note overlays | `--duration-fade` 160ms, `--duration-note-fade` 200ms                                     | `--ease-fade` for generic opacity changes              |
-| Toast entry, exit, and hold   | `--duration-toast-in` 180ms, `--duration-toast-out` 120ms, `--duration-toast-hold` 4000ms | `--ease-out` in, `--ease-exit` out                     |
-| Dialog entry                  | `--duration-modal-in` 200ms                                                               | `--ease-out`                                           |
+## Invariants
 
-Under `prefers-reduced-motion`, the tokens remove entry offsets and scale changes, zero the refused drop's return, indicator, and strike durations, hold the seam mark without a fade, and shorten panel, toast, and dialog entrances to 80ms.
-Follow that policy for new controls. Remove translation and scaling and keep any remaining fade short.
-
-## Components
-
-Start with the shared classes in `styles.css`. Use the component when it owns behaviour such as keyboard navigation or focus restoration.
-
-| Building block          | Class or component                                                                                       | Use for                                                                                                                  | Avoid for                                                                |
-| ----------------------- | -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------ |
-| Icon button             | `.icon-button`                                                                                           | Compact, familiar action or toggle with an accessible name.                                                              | Actions that need a visible verb.                                        |
-| Text button             | `.text-button`, `.text-button.quiet`                                                                     | Inline actions such as a row decision.                                                                                   | The main confirmation in a dialog.                                       |
-| Secondary button        | `.secondary-button`                                                                                      | Bordered alternate action, such as Cancel.                                                                               | Every action in a dense list.                                            |
-| Primary button          | `.primary-button`                                                                                        | Main action or confirmation, with a paper fill and a specific verb.                                                      | Default tool toggles or a row of equal options.                          |
-| Field                   | `input`, `textarea`, `.field-label`, `.inspector-field`                                                  | Labelled text entry or an inspector value. Use `.composer` for chat.                                                     | Display-only metadata.                                                   |
-| Select menu             | [SelectMenu.tsx](../src/client/components/SelectMenu.tsx), `.select-trigger`                             | Choosing one value from a labelled listbox.                                                                              | A list of commands.                                                      |
-| Context menu            | [ContextMenu.tsx](../src/client/components/ContextMenu.tsx), [menu.ts](../src/client/components/menu.ts) | Commands for the target under the pointer or keyboard. Use a keymap action for a shared label and shortcut.              | A value field or a required step hidden behind right-click.              |
-| Dialog                  | [Modal.tsx](../src/client/components/Modal.tsx), `.modal-actions`                                        | Focused forms and confirmations. Give it a title and choose initial focus where needed. It restores focus to its opener. | Status updates and ordinary inline edits.                                |
-| Toast                   | `.toast-slot`, `.toast` in [App.tsx](../src/client/App.tsx)                                              | Brief feedback in the header centre. Errors stay until dismissed, and a refused edit until the next press.               | Persistent status or errors that belong beside a field.                  |
-| Tabs                    | `.workspace-tabs`                                                                                        | Peer work panels as words; the current one is bold and bright, with no underline.                                        | Actions and independent toggles.                                         |
-| Panel and section heads | `.panel-header`, `.inspector-section summary`                                                            | A panel title or a collapsible group of related fields.                                                                  | Decorative headings above a label that already names the group.          |
-| Rows                    | `.media-row`, `.review-row`, `.file-row`                                                                 | Repeated items. Review actions appear on hover or focus within.                                                          | A stack of cards or a row whose only action is inaccessible by keyboard. |
-| Empty state             | [EmptyState.tsx](../src/client/components/EmptyState.tsx), `.small-empty`                                | First-run project actions, or compact in-panel guidance when there is a next step.                                       | A placeholder for every empty list.                                      |
-| Timecode                | [TimecodeText.tsx](../src/client/components/TimecodeText.tsx), `.mono`                                   | A frame time with quiet zeros.                                                                                           | Counts and other values that are not timecodes.                          |
-| Tooltip                 | [ToolButtons.tsx](../src/client/edit/ToolButtons.tsx), native `title`                                    | Tool name and shortcut, or supplementary detail such as an untruncated path. Give the trigger its own accessible name.   | Essential instructions available only on hover.                          |
-| Scrollbar               | Shared scrollbar rules in `styles.css`                                                                   | Use the 8px scrollbar, transparent track, and neutral thumb tokens.                                                      | A separate scroll treatment for one panel.                               |
-
-Define the states below before shipping a control. Mark states that do not apply.
-
-| State             | What to define                                                                                                                                                                  |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Rest              | Readable label, quiet default, and the normal action.                                                                                                                           |
-| Hover             | Reveal secondary actions on approach and on focus within. Shared controls fade a `--overlay-hover` pseudo-element, a 7% white layer, through opacity.                           |
-| Press             | Reuse the shared button treatment. It scales to `--press-scale` at 0.96 while pressed.                                                                                          |
-| Focus-visible     | Use the paper `--focus-ring-color`, `--focus-ring-width` 2px, and `--focus-ring-offset` 1px. Keep it visible inside scroll areas. Fields can show the outline on their wrapper. |
-| Selected or armed | Show the state immediately with paper, a static active backing, or a filled icon as appropriate. Expose the state to assistive technology.                                      |
-| Editing           | Show what will change and how to commit or cancel. Scope input shortcuts to the field or dialog.                                                                                |
-| Disabled          | Prevent activation and show the disabled state. Explain a blocker where the next action depends on it.                                                                          |
-| Busy              | Use a static mark, progress text or elapsed time, and a stop action when available.                                                                                             |
-| Error             | Show a readable error beside its source, with a way to act or dismiss it.                                                                                                       |
-| Empty             | Give a useful next step when one exists. Leave an obvious empty list quiet.                                                                                                     |
-
-## Copy and performance
-
-Use plain words and sentence case. Say what happened and what to do next. Errors name the thing that failed and the fix, with the raw message available on demand.
-Skip eyebrows, subheads that repeat a heading, helper text that repeats a label, and empty states that explain the obvious.
-Use mono for numbers and shortcuts. Keep em dashes and emojis out of UI copy.
-
-Follow the [keyboard rules](keyboard.md) for focus, menus, and shortcuts.
-Keep streaming updates scoped to the changed content and keep layout reads and writes out of the streaming and scrubbing paths.
-Avoid perpetual motion and continuously repainting effects. Use the relevant [performance gates](performance.md) before and after the change, with the same project, viewport, and action.
-
-## Before you open a UI PR
-
-- [ ] All fixed design values come from tokens.
-- [ ] Applicable states are defined and reachable, with visible keyboard focus.
-- [ ] Reduced motion removes movement.
-- [ ] Contrast is measured for any new foreground and background pair.
-- [ ] Before and after screenshots use the same viewport and scenario.
-- [ ] The relevant performance gate ran for changes to the timeline, viewer, or a hot list.
+- **Contrast floor.** [tests/token-contrast.test.ts](../tests/token-contrast.test.ts) parses `tokens.css` directly and enforces WCAG 2.x contrast on every foreground and surface pair: at least 4.5:1 for text, at least 3:1 for UI marks and focus rings, and CIEDE2000 deltaE greater than 22 between `--agent` blue and every lane mark, clip rail, body, strip, wave, and marker.
+- **Keyboard focus.** Every focusable control shows a paper focus ring (`--focus-ring-color`, 2px width, 1px offset) via `:focus-visible`. Panels show `--panel-ring-focus` when active.
+- **Zero perpetual CSS animations.** Animate `transform` and `opacity` only, in response to user action. Never ship spinners, pulses, shimmers, or skeleton sweeps. Under `prefers-reduced-motion: reduce`, remove translation and scaling, zero `--duration-settle` and other move timings, and keep remaining opacity fades short.
+- **No `backdrop-filter` over playing video.** HUD chips, readouts, tooltips, scrims, and fullscreen controls use solid or translucent dark fills (`--surface-hud`, `--scrim`, `--stage-fade`), never backdrop blur.
