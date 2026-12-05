@@ -84,7 +84,7 @@ const stop = (player: typeof transport) => {
     player.dispatch({ type: "stop" });
 };
 
-/** Monotonic count of source open/close transitions, ignoring metadata updates to an open clip. */
+/** Monotonic count of source view transitions, ignoring metadata updates to an open clip. */
 let sourceSessionEpoch = 0;
 
 export function currentSourceEpoch() {
@@ -162,6 +162,7 @@ export function setSourceVideoTiming(video: NonNullable<MediaInfo["video"]>) {
 
 /** Switches the viewer between the loaded source and the timeline; only one of them plays. */
 export function showSource(shown: boolean) {
+  sourceSessionEpoch++;
   if (!useSource.getState().file) return;
   stop(shown ? transport : sourcePlayer);
   useSource.setState({ shown });

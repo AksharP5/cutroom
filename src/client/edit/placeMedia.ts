@@ -43,10 +43,13 @@ export function placeAtPlayhead(
   /** Runs with the accepted preview, before the server replies. */
   onPlace?: () => void,
   sourceTime?: ExactTime,
-  at?: number,
+  options?: {
+    at?: number;
+    destinations?: ReturnType<typeof useViewSettings.getState>["destinations"];
+  },
 ) {
   const { frame } = useTransport.getState();
-  const targetAt = at ?? playheadPlacementFrame();
+  const targetAt = options?.at ?? playheadPlacementFrame();
   let end = targetAt;
   let saved = () => {};
   return editTimeline(
@@ -59,7 +62,7 @@ export function placeAtPlayhead(
     (timeline) => {
       const { video, audio, videoEnabled, audioEnabled } = destinationTracks(
         timeline.tracks,
-        useViewSettings.getState().destinations,
+        options?.destinations ?? useViewSettings.getState().destinations,
       );
       const placed = placedMedia(
         media,

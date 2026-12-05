@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { z } from "zod";
 import { MediaInfoSchema } from "../shared/media";
 import type { MediaInfo } from "../shared/media";
 import { readPictureSource } from "../shared/timeline/pictureSource";
@@ -14,8 +15,7 @@ export function mediaAssetUrl(
   return `/api/cutroom/projects/${encodeURIComponent(projectId)}/media/${kind}?${query}`;
 }
 
-/** Media jobs answer 202 until the requested asset is ready to read. */
-export async function fetchMediaReady(
+async function fetchMediaReadyResponse(
   url: string,
   signal: AbortSignal,
   pollMs: number,
@@ -24,7 +24,7 @@ export async function fetchMediaReady(
 ) {
   for (;;) {
     const response = await fetch(url, { signal, method });
-    if (response.status !== 202) return response.ok ? response : null;
+    if (response.status !== 202) return response;
     await response.body?.cancel();
     await new Promise((resolve) => setTimeout(resolve, pollMs));
     signal.throwIfAborted();
@@ -32,13 +32,37 @@ export async function fetchMediaReady(
   }
 }
 
+/** Media jobs answer 202 until the requested asset is ready to read. */
+export async function fetchMediaReady(
+  url: string,
+  signal: AbortSignal,
+  pollMs: number,
+  method: "GET" | "HEAD" = "GET",
+  maxPollMs = pollMs,
+) {
+  const response = await fetchMediaReadyResponse(
+    url,
+    signal,
+    pollMs,
+    method,
+    maxPollMs,
+  );
+  return response.ok ? response : null;
+}
+
+export type ResolvedMediaProbe = {
+  info: MediaInfo;
+  etag: string | null;
+};
+
 type ProbeEntry = {
   controller: AbortController;
   done: boolean;
   waiters: number;
-  promise: Promise<MediaInfo | null>;
+  promise: Promise<ResolvedMediaProbe | null>;
 };
 
+const PERMANENT_PROBE_FAILURES = new Set([404, 410, 415, 422]);
 const inFlightProbes = new Map<string, ProbeEntry>();
 const failedProbes = new Set<string>();
 
@@ -48,7 +72,10 @@ function rememberFailedProbe(url: string) {
     failedProbes.delete(failedProbes.values().next().value!);
 }
 
-export async function fetchMediaProbe(url: string, signal?: AbortSignal) {
+async function fetchMediaProbeEntry(
+  url: string,
+  signal?: AbortSignal,
+): Promise<ResolvedMediaProbe | null> {
   signal?.throwIfAborted();
   if (failedProbes.has(url)) return null;
   let entry = inFlightProbes.get(url);
@@ -60,13 +87,23 @@ export async function fetchMediaProbe(url: string, signal?: AbortSignal) {
       waiters: 0,
       promise: Promise.resolve(null),
     };
-    created.promise = fetchMediaReady(url, controller.signal, 50, "GET", 1000)
+    created.promise = fetchMediaReadyResponse(
+      url,
+      controller.signal,
+      50,
+      "GET",
+      1000,
+    )
       .then(async (response) => {
-        if (!response) {
-          rememberFailedProbe(url);
+        if (!response.ok) {
+          if (PERMANENT_PROBE_FAILURES.has(response.status))
+            rememberFailedProbe(url);
           return null;
         }
-        return MediaInfoSchema.parse(await response.json());
+        return {
+          info: MediaInfoSchema.parse(await response.json()),
+          etag: response.headers.get("etag"),
+        };
       })
       .finally(() => {
         created.done = true;
@@ -82,7 +119,7 @@ export async function fetchMediaProbe(url: string, signal?: AbortSignal) {
       active.waiters--;
     });
   }
-  return new Promise<MediaInfo | null>((resolve, reject) => {
+  return new Promise<ResolvedMediaProbe | null>((resolve, reject) => {
     let settled = false;
     const release = () => {
       if (settled) return;
@@ -99,9 +136,9 @@ export async function fetchMediaProbe(url: string, signal?: AbortSignal) {
     };
     signal.addEventListener("abort", onAbort, { once: true });
     active.promise.then(
-      (info) => {
+      (result) => {
         release();
-        resolve(info);
+        resolve(result);
       },
       (error: unknown) => {
         release();
@@ -111,11 +148,34 @@ export async function fetchMediaProbe(url: string, signal?: AbortSignal) {
   });
 }
 
+export async function fetchMediaProbe(url: string, signal?: AbortSignal) {
+  const result = await fetchMediaProbeEntry(url, signal);
+  return result?.info ?? null;
+}
+
 export function resolveMediaProbe(url: string) {
-  return fetchMediaProbe(url).catch((error: unknown) => {
+  return fetchMediaProbeEntry(url).catch((error: unknown) => {
     console.warn("Media probe failed", error);
     return null;
   });
+}
+
+const MediaVersionSchema = z.object({
+  version: z.string().nullable(),
+  probeEtag: z.string().nullable(),
+});
+
+export async function fetchMediaVersion(projectId: string, path: string) {
+  try {
+    const response = await fetch(
+      `/api/cutroom/projects/${encodeURIComponent(projectId)}/media/version?${new URLSearchParams({ path })}`,
+      { cache: "no-store" },
+    );
+    if (!response.ok) return null;
+    return MediaVersionSchema.parse(await response.json());
+  } catch {
+    return null;
+  }
 }
 
 /** An unavailable index leaves the video on its own presentation clock. */
