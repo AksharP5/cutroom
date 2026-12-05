@@ -13,14 +13,14 @@ export function compositionFps(value: string | null | undefined) {
 
 /**
  * Whether a project file is gone. The watcher reports a removed file as null. A file already
- * missing when the project opened is one the Media listing lacks: the listing holds every project
- * file, the open composition among them, so it has loaded once it holds that.
+ * missing when the project opened is one the Media listing lacks, once that composition's listing
+ * has loaded.
  */
 export const fileMissing = (
   files: Readonly<Record<string, string | null>>,
-  composition: string,
   path: string,
-) => files[path] === null || (composition in files && !(path in files));
+  listingLoaded: boolean,
+) => files[path] === null || (listingLoaded && !(path in files));
 
 /** Editor state the shell and the editor share. */
 export const useWorkspace = create(() => ({
@@ -44,6 +44,8 @@ export const useWorkspace = create(() => ({
   mediaRevision: 0,
   /** The stat version of each project file, so a replaced file loads afresh. */
   fileChanges: {} as Record<string, string | null>,
+  /** Compositions whose Media file listing has completed for the open project. */
+  fileListingCompositions: {} as Record<string, true>,
   /** Read from the open composition's root once its preview loads. */
   composition: null as {
     fps: number;

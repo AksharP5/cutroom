@@ -325,7 +325,7 @@ export function App() {
     void refreshDocument().catch((error: unknown) =>
       showToast(error instanceof Error ? error.message : String(error)),
     );
-    useWorkspace.setState({ fileChanges: {} });
+    useWorkspace.setState({ fileChanges: {}, fileListingCompositions: {} });
     if (!projectId) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let deadline = 0;
