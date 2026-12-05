@@ -109,9 +109,10 @@ test("E cuts video under an id-animated title, reports the skip, and undoes in o
     .toEqual(before.timeline);
   await page.locator('[data-clip="lower"]').click();
   await page.keyboard.press("e");
-  await expect(page.getByRole("status")).toContainText(
-    "Edit it in the source instead.",
-  );
+  await expect(
+    page.locator(".viewer-hud[data-visible][data-refusal]"),
+  ).toContainText("Edit it in the source instead");
+  await expect(page.locator(".toast")).toHaveCount(0);
   expect((await read()).timeline).toEqual(before.timeline);
   expect(batches).toHaveLength(1);
 });

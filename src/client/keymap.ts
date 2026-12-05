@@ -889,7 +889,9 @@ export const keymapAreas = () =>
   }));
 
 /** Repeatable keyboard bindings carry the physical key through to its release. */
-export type HeldKey = Pick<KeyboardEvent, "code" | "key">;
+export type HeldKey = Pick<KeyboardEvent, "code" | "key"> & {
+  repeat?: boolean;
+};
 
 export function sameHeldKey(held: HeldKey, event: HeldKey) {
   if (held.code && event.code) return held.code === event.code;
@@ -936,7 +938,9 @@ export function useKeymap(handlers: Handlers) {
       const { keys, repeat }: Binding = keymap[action];
       handler(
         keys.indexOf(comboOf(event) ?? ""),
-        repeat ? { code: event.code, key: event.key } : undefined,
+        repeat
+          ? { code: event.code, key: event.key, repeat: event.repeat }
+          : undefined,
       );
     };
     window.addEventListener("keydown", press);
