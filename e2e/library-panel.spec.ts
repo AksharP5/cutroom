@@ -553,21 +553,69 @@ test("@performance the Library opens within 100 ms, loads posters for rows in vi
     };
   });
 
-  // Search filters 448 items within a frame.
-  const keystroke = await page.evaluate(async () => {
-    const input = document.querySelector<HTMLInputElement>(
-      'input[aria-label="Search library"]',
-    )!;
-    const setter = Object.getOwnPropertyDescriptor(
-      HTMLInputElement.prototype,
-      "value",
-    )!.set!;
-    const start = performance.now();
-    setter.call(input, "synthetic 4");
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-    await new Promise(requestAnimationFrame);
-    return performance.now() - start;
-  });
+  const matchingTitles = Array.from(
+    { length: LIBRARY_SIZE - 3 },
+    (_, index) => `Synthetic ${index + 1}`,
+  ).filter((title) => title.includes("4"));
+  const searchBudgetMs = 16;
+  // Measure when the matching rows commit, since the next rAF can still be
+  // nearly a refresh away after the search work is done.
+  const searchCommitMs = await page.evaluate(
+    async ({ matchingTitles, searchBudgetMs }) => {
+      const panel = document.querySelector(".library-body")!;
+      const input = panel.querySelector<HTMLInputElement>(
+        'input[aria-label="Search library"]',
+      )!;
+      const setter = Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )!.set!;
+      const { promise, resolve, reject } = Promise.withResolvers<number>();
+      const readCommit = () => {
+        const elapsed = performance.now() - start;
+        const titles = panel.querySelectorAll(
+          '[aria-label="Library"] .media-name',
+        );
+        return titles.length === matchingTitles.length &&
+          matchingTitles.every(
+            (title, index) => titles[index]!.textContent === title,
+          )
+          ? elapsed
+          : null;
+      };
+      const observer = new MutationObserver(() => {
+        const elapsed = readCommit();
+        if (elapsed !== null) resolve(elapsed);
+      });
+      observer.observe(panel, {
+        childList: true,
+        subtree: true,
+        characterData: true,
+      });
+      let timer: number | undefined;
+      const start = performance.now();
+      try {
+        setter.call(input, "synthetic 4");
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+        const committed = readCommit();
+        if (committed !== null) return committed;
+        timer = window.setTimeout(
+          () =>
+            reject(
+              new Error(
+                "The Library did not commit the expected search rows within the budget.",
+              ),
+            ),
+          Math.max(0, searchBudgetMs - (performance.now() - start)),
+        );
+        return await promise;
+      } finally {
+        observer.disconnect();
+        window.clearTimeout(timer);
+      }
+    },
+    { matchingTitles, searchBudgetMs },
+  );
 
   // Closed, the tab makes no requests and keeps no timers running.
   await page.getByRole("button", { name: /^Media( \d+)?$/ }).click();
@@ -584,7 +632,7 @@ test("@performance the Library opens within 100 ms, loads posters for rows in vi
     postersAfterOpen: firstPosters,
     postersAfterScroll: before,
     scroll: frames,
-    keystrokeMs: Math.round(keystroke * 10) / 10,
+    searchCommitMs: Math.round(searchCommitMs * 10) / 10,
     requestsWhileClosed: quiet.length,
   };
   await testInfo.attach("library performance", {
@@ -595,6 +643,6 @@ test("@performance the Library opens within 100 ms, loads posters for rows in vi
   expect(opened).toBeLessThan(100);
   expect(firstPosters).toBeLessThanOrEqual(visible + 2);
   expect(frames.p95).toBeLessThan(34);
-  expect(keystroke).toBeLessThan(16);
+  expect(searchCommitMs).toBeLessThan(searchBudgetMs);
   expect(quiet).toEqual([]);
 });
