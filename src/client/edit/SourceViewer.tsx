@@ -1,5 +1,5 @@
 import { canAddVersion } from "../../shared/timeline/versions";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { MouseEvent } from "react";
 import { X } from "@phosphor-icons/react";
 import { z } from "zod";
@@ -493,6 +493,15 @@ const RuntimeReadySchema = z.object({
   type: z.enum(["ready", "state"]),
 });
 
+const LIBRARY_READY_TIMEOUT = 15_000;
+
+function failLibraryPreview(name: string, reason: string) {
+  const item = useSource.getState().file?.library;
+  if (item?.name !== name) return;
+  closeSource();
+  showToast(`${libraryTitle(item.title)} could not be opened. ${reason}`);
+}
+
 /**
  * A library item's preview frame as the transport plays it, through the HyperFrames runtime's
  * own control messages. Between the runtime's reports the time runs on the page clock.
@@ -557,17 +566,19 @@ function LibrarySource({
     width: 1920,
     height: 1080,
   };
-  const [src, setSrc] = useState<string | null>(null);
   const box = useRef<HTMLDivElement>(null);
   const frame = useRef<HTMLIFrameElement>(null);
-  const title = libraryTitle(item.title);
+  const { name } = item;
+  const request = `/api/cutroom/library/${encodeURIComponent(name)}/preview?width=${size.width}&height=${size.height}`;
+  const [preview, setPreview] = useState<{
+    request: string;
+    url: string;
+  } | null>(null);
+  const src = preview?.request === request ? preview.url : null;
   // Building the preview can download the item; a failure closes the source with its reason.
   useEffect(() => {
     const closing = new AbortController();
-    fetch(
-      `/api/cutroom/library/${encodeURIComponent(item.name)}/preview?width=${size.width}&height=${size.height}`,
-      { signal: closing.signal },
-    )
+    fetch(request, { signal: closing.signal })
       .then(async (response) => {
         if (!response.ok)
           throw new Error(
@@ -575,17 +586,17 @@ function LibrarySource({
               .data?.error ?? `The preview failed (${response.status}).`,
           );
         await response.body?.cancel();
-        setSrc(response.url);
+        if (!closing.signal.aborted) setPreview({ request, url: response.url });
       })
       .catch((error: unknown) => {
         if (closing.signal.aborted) return;
-        closeSource();
-        showToast(
-          `${title} could not be opened. ${error instanceof Error ? error.message : String(error)}`,
+        failLibraryPreview(
+          name,
+          error instanceof Error ? error.message : String(error),
         );
       });
     return () => closing.abort();
-  }, [item.name, size.width, size.height, title]);
+  }, [name, request]);
   // The frame draws at the project's size and scales to the stage.
   useEffect(() => {
     const element = box.current;
@@ -599,30 +610,36 @@ function LibrarySource({
     observer.observe(element);
     return () => observer.disconnect();
   }, [size.width]);
-  // The runtime takes control messages once its bridge is up.
-  useEffect(() => {
+  // Listen before a cached frame can announce readiness. The download has already finished.
+  useLayoutEffect(() => {
     const element = frame.current;
     if (!src || !element) return;
     const player = libraryPlayer(element);
-    let attached = false;
     const ready = (event: MessageEvent<unknown>) => {
       if (
-        attached ||
+        useSource.getState().file?.library?.name !== name ||
         event.source !== element.contentWindow ||
         !RuntimeReadySchema.safeParse(event.data).success
       )
         return;
-      attached = true;
+      window.clearTimeout(deadline);
+      window.removeEventListener("message", ready);
       sourcePlayer.attach(player);
     };
+    const deadline = window.setTimeout(() => {
+      window.removeEventListener("message", ready);
+      failLibraryPreview(name, "The preview did not finish loading.");
+    }, LIBRARY_READY_TIMEOUT);
     window.addEventListener("message", ready);
     return () => {
+      window.clearTimeout(deadline);
       window.removeEventListener("message", ready);
       sourcePlayer.attach(null);
       player.dispose();
     };
-  }, [src]);
+  }, [name, src]);
   const shape = size.width / size.height;
+  const title = libraryTitle(item.title);
   return (
     <>
       <div
@@ -650,6 +667,7 @@ function LibrarySource({
       >
         {src && (
           <iframe
+            key={src}
             ref={frame}
             src={src}
             title={title}
