@@ -854,6 +854,9 @@ option {
   display: flex;
   flex-direction: column;
 }
+.library-body .media-row {
+  content-visibility: auto;
+}
 .library-filter {
   display: flex;
   gap: var(--space-1);
