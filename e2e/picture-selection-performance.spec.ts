@@ -68,13 +68,16 @@ test(
         .frameLocator("iframe[data-live]")
         .locator("#title-0")
         .evaluateHandle(() => {
-          const durations: number[] = [];
+          const timings: { at: number; duration: number }[] = [];
           new PerformanceObserver((list) => {
             for (const entry of list.getEntries())
               if (entry.name === "cutroom:picture-hit")
-                durations.push(entry.duration);
+                timings.push({
+                  at: performance.timeOrigin + entry.startTime,
+                  duration: entry.duration,
+                });
           }).observe({ type: "measure" });
-          return durations;
+          return timings;
         });
       const paints = await page
         .locator(".edit-select")
@@ -85,21 +88,51 @@ test(
             outlined: number;
             duration: number;
             clipId: string;
+            movedAt: number;
+            pressedAt: number;
+            hoverSettled: boolean;
           }[] = [];
           const outline = surface.querySelector<HTMLElement>(
             ".edit-select-outline",
           )!;
-          let pending: { start: number; clipId: string } | null = null;
+          const hover =
+            surface.querySelector<HTMLElement>(".edit-select-hover")!;
+          let pointer = { x: NaN, y: NaN, movedAt: NaN };
+          let pending: {
+            start: number;
+            clipId: string;
+            movedAt: number;
+            pressedAt: number;
+            hoverSettled: boolean;
+          } | null = null;
           let scheduled = false;
+          surface.addEventListener(
+            "pointermove",
+            (event) => {
+              const { clientX: x, clientY: y } = event as PointerEvent;
+              if (x !== pointer.x || y !== pointer.y)
+                pointer = {
+                  x,
+                  y,
+                  movedAt: performance.timeOrigin + performance.now(),
+                };
+            },
+            { capture: true, passive: true },
+          );
           surface.addEventListener(
             "pointerdown",
             (event) => {
+              const clipId = samples.length % 2 === 0 ? "talk-0" : "title-0";
               pending = {
-                start: (event as PointerEvent).timeStamp,
-                clipId: samples.length % 2 === 0 ? "talk-0" : "title-0",
+                start: event.timeStamp,
+                clipId,
+                movedAt: pointer.movedAt,
+                pressedAt: performance.timeOrigin + performance.now(),
+                hoverSettled:
+                  !hover.hidden && hover.dataset.outlined === clipId,
               };
             },
-            true,
+            { capture: true, passive: true },
           );
           new MutationObserver(() => {
             if (
@@ -115,12 +148,15 @@ test(
             // real callback clock so queueing, bridge, React, geometry and paint delays all count.
             requestAnimationFrame(() =>
               setTimeout(() => {
+                scheduled = false;
+                // If this attempt lost the outline, let its next mutation re-arm the
+                // recorder with the same press timestamp.
                 if (
                   !pending ||
                   outline.hidden ||
                   outline.dataset.outlined !== pending.clipId
                 )
-                  throw new Error("Selection disappeared before paint");
+                  return;
                 const painted = performance.now();
                 samples.push({
                   pointerDown: pending.start,
@@ -128,9 +164,11 @@ test(
                   painted,
                   duration: painted - pending.start,
                   clipId: pending.clipId,
+                  movedAt: pending.movedAt,
+                  pressedAt: pending.pressedAt,
+                  hoverSettled: pending.hoverSettled,
                 });
                 pending = null;
-                scheduled = false;
               }, 0),
             );
           }).observe(outline, { attributes: true, subtree: true });
@@ -155,13 +193,24 @@ test(
       }
       await waitFrames(page, 2);
       const samples = await paints.jsonValue();
-      const hitDurations = await hits.jsonValue();
+      const hitTimings = await hits.jsonValue();
       runs.push({
         run,
         coldClick: samples[0],
         samples,
         max: Math.max(...samples.map((sample) => sample.duration)),
-        hitDurations,
+        hitDurations: hitTimings.map(({ duration }) => duration),
+        hitsBeforeFirstMove: hitTimings.filter(
+          ({ at }) => at < samples[0]!.movedAt,
+        ).length,
+        hitsPerPress: samples.map(({ movedAt, pressedAt }, index) => {
+          const nextMove = samples[index + 1]?.movedAt ?? Infinity;
+          const press = hitTimings.filter(
+            ({ at }) => at >= movedAt && at < nextMove,
+          );
+          const beforeDown = press.filter(({ at }) => at <= pressedAt).length;
+          return { beforeDown, afterDown: press.length - beforeDown };
+        }),
       });
       await paints.dispose();
       await hits.dispose();
@@ -213,10 +262,22 @@ test(
         },
       }),
     );
-    // One hit per press, and at most one more for the pointer coming to rest before it.
+    // A hover still in flight doubles as the press hit. If it already showed its outline,
+    // the press asks again. Either way releasing restores one hover for the resting pointer.
     for (const run of runs) {
-      expect(run.hitDurations.length).toBeGreaterThanOrEqual(clicksPerRun);
-      expect(run.hitDurations.length).toBeLessThanOrEqual(2 * clicksPerRun);
+      for (const [
+        index,
+        { beforeDown, afterDown },
+      ] of run.hitsPerPress.entries()) {
+        const { hoverSettled } = run.samples[index]!;
+        const label = `run ${run.run + 1}, press ${index + 1}`;
+        expect(beforeDown, label).toBeLessThanOrEqual(1);
+        expect(afterDown, label).toBeLessThanOrEqual(2);
+        if (hoverSettled) expect(beforeDown, label).toBe(1);
+        const total = beforeDown + afterDown;
+        expect(total, label).toBeGreaterThanOrEqual(1);
+        expect(total, label).toBeLessThanOrEqual(hoverSettled ? 3 : 2);
+      }
     }
     // Give the first click four frames at 60 Hz. Keep three frames for 95% of
     // all clicks, with a separate ceiling for an isolated stall.
