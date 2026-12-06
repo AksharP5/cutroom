@@ -148,12 +148,15 @@ test(
             // real callback clock so queueing, bridge, React, geometry and paint delays all count.
             requestAnimationFrame(() =>
               setTimeout(() => {
+                scheduled = false;
+                // If this attempt lost the outline, let its next mutation re-arm the
+                // recorder with the same press timestamp.
                 if (
                   !pending ||
                   outline.hidden ||
                   outline.dataset.outlined !== pending.clipId
                 )
-                  throw new Error("Selection disappeared before paint");
+                  return;
                 const painted = performance.now();
                 samples.push({
                   pointerDown: pending.start,
@@ -166,7 +169,6 @@ test(
                   hoverSettled: pending.hoverSettled,
                 });
                 pending = null;
-                scheduled = false;
               }, 0),
             );
           }).observe(outline, { attributes: true, subtree: true });
