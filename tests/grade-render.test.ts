@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { Hono } from "hono";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -100,6 +101,60 @@ function lookCube() {
       }
   return `${lines.join("\n")}\n`;
 }
+
+test.skipIf(!browserExecutable())(
+  "a graded still stops drawing when its parent hides and draws again when shown",
+  async () => {
+    const { default: puppeteer } = await import("puppeteer-core");
+    const browser = await puppeteer.launch({
+      executablePath: browserExecutable(),
+      headless: true,
+      args: ["--no-sandbox", "--mute-audio", "--enable-unsafe-swiftshader"],
+    });
+    try {
+      const page = await browser.newPage();
+      const still = encodeURIComponent(
+        '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" fill="grey"/></svg>',
+      );
+      await page.setContent(`<!doctype html>
+<main data-composition-id="main" data-no-timeline data-width="320" data-height="240" data-duration="1">
+  <div id="shot"><img src="data:image/svg+xml,${still}" data-color-grading='{"adjust":{"exposure":0.8}}'></div>
+</main>`);
+      const runtime = new URL(
+        "hyperframe.runtime.iife.js",
+        import.meta.resolve("@hyperframes/producer"),
+      );
+      await page.addScriptTag({ path: fileURLToPath(runtime) });
+      await page.waitForSelector("[data-hf-color-grading-canvas]", {
+        visible: true,
+      });
+      const paints = await page.$eval("div#shot", (shot) => {
+        const { __hf } = window as Window & {
+          __hf?: { colorGrading: { redraw(): number } };
+        };
+        const canvas = shot.querySelector<HTMLCanvasElement>("canvas");
+        if (!canvas || !__hf) throw new Error("The grade did not start.");
+        const paint = () => [
+          __hf.colorGrading.redraw(),
+          canvas.style.visibility,
+        ];
+        const before = paint();
+        shot.style.visibility = "hidden";
+        const hidden = paint();
+        shot.style.visibility = "visible";
+        return [before, hidden, paint()];
+      });
+      expect(paints).toEqual([
+        [1, "visible"],
+        [0, "hidden"],
+        [1, "visible"],
+      ]);
+    } finally {
+      await browser.close();
+    }
+  },
+  15_000,
+);
 
 test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
   "a grade set over MCP draws the same picture in the preview and the direct export, and its baked LUT draws it again",
