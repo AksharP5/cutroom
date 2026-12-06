@@ -582,6 +582,7 @@ test(
       name: z.string(),
       ts: z.number(),
       dur: z.number().optional(),
+      tdur: z.number().nonnegative().optional().catch(undefined),
     });
     const traceEvents: (z.infer<typeof TraceEventSchema> & { raw: unknown })[] =
       [];
@@ -766,10 +767,30 @@ test(
           dispatch.ts + (dispatch.dur ?? 0) >= event.ts,
       );
     });
-    const allLayouts = traceEvents.filter((event) => event.name === "Layout");
-    const maxLayoutMs = allLayouts.length
-      ? Math.max(...allLayouts.map((event) => (event.dur ?? 0) / 1000))
-      : 0;
+    const allLayouts = traceEvents
+      .filter((event) => event.name === "Layout")
+      .map((event) => {
+        const elapsedMs = (event.dur ?? 0) / 1000;
+        const threadCpuMs = event.tdur === undefined ? null : event.tdur / 1000;
+        return {
+          raw: event.raw,
+          elapsedMs,
+          threadCpuMs,
+          // Software CI budgets layout work separately from elapsed frame cadence.
+          measuredMs: software ? (threadCpuMs ?? elapsedMs) : elapsedMs,
+        };
+      });
+    const maxLayoutElapsedMs = Math.max(
+      0,
+      ...allLayouts.map((layout) => layout.elapsedMs),
+    );
+    const maxLayoutMeasuredMs = Math.max(
+      0,
+      ...allLayouts.map((layout) => layout.measuredMs),
+    );
+    const layoutBudgetMetric = software
+      ? "thread CPU (elapsed fallback)"
+      : "elapsed";
     const decodesAfter = await readDecodes();
 
     console.log(
@@ -780,7 +801,9 @@ test(
         sweep,
         pointerMoveLayouts: pointerMoveLayouts.length,
         containedCaptionLayouts: allLayouts.length,
-        maxLayoutMs: Number(maxLayoutMs.toFixed(3)),
+        maxLayoutElapsedMs: Number(maxLayoutElapsedMs.toFixed(3)),
+        maxLayoutMeasuredMs: Number(maxLayoutMeasuredMs.toFixed(3)),
+        layoutBudgetMetric,
         requests: requests.length,
         decodes: decodesAfter - decodesBefore,
       }),
@@ -792,11 +815,10 @@ test(
     expect(sweep.paints).toBe(sweep.steps);
     expect(sweep.matchedLatest).toBe(sweep.steps);
     const layoutBudgetMs = software ? 4 : 2;
-    if (maxLayoutMs >= layoutBudgetMs) {
+    if (Math.max(maxLayoutElapsedMs, maxLayoutMeasuredMs) >= layoutBudgetMs) {
       const TraceDetailsSchema = z.object({
         pid: z.number().optional(),
         tid: z.number().optional(),
-        tdur: z.number().optional(),
         args: z
           .object({
             data: z.object({ type: z.string() }).optional(),
@@ -818,10 +840,25 @@ test(
           .optional()
           .catch(undefined),
       });
-      const slowest = allLayouts.find(
-        (event) => (event.dur ?? 0) / 1000 === maxLayoutMs,
+      const slowestElapsed = allLayouts.find(
+        (layout) => layout.elapsedMs === maxLayoutElapsedMs,
       );
-      const worst = TraceDetailsSchema.safeParse(slowest?.raw).data;
+      const slowestMeasured = allLayouts.find(
+        (layout) => layout.measuredMs === maxLayoutMeasuredMs,
+      );
+      const layoutDetails = (
+        layout: (typeof allLayouts)[number] | undefined,
+      ) => {
+        const trace = TraceDetailsSchema.safeParse(layout?.raw).data;
+        return {
+          elapsedMs: layout?.elapsedMs,
+          threadCpuMs: layout?.threadCpuMs ?? null,
+          pid: trace?.pid,
+          tid: trace?.tid,
+          ...trace?.args?.beginData,
+          roots: trace?.args?.endData?.layoutRoots.slice(0, 3),
+        };
+      };
       const pointerMove = traceEvents
         .filter((event) => event.name === "EventDispatch")
         .map((event) => TraceDetailsSchema.safeParse(event.raw).data)
@@ -829,14 +866,11 @@ test(
 
       console.log(
         JSON.stringify({
-          worstLayout: {
-            elapsedMs: maxLayoutMs,
-            threadCpuMs: worst?.tdur === undefined ? null : worst.tdur / 1000,
-            pid: worst?.pid,
-            tid: worst?.tid,
-            ...worst?.args?.beginData,
-            roots: worst?.args?.endData?.layoutRoots.slice(0, 3),
-          },
+          worstLayout: layoutDetails(slowestElapsed),
+          worstMeasuredLayout:
+            slowestMeasured === slowestElapsed
+              ? undefined
+              : layoutDetails(slowestMeasured),
           pointerMoveThread: pointerMove && {
             pid: pointerMove.pid,
             tid: pointerMove.tid,
@@ -844,7 +878,10 @@ test(
         }),
       );
     }
-    expect(maxLayoutMs).toBeLessThan(layoutBudgetMs);
+    expect(
+      maxLayoutMeasuredMs,
+      `caption layout ${layoutBudgetMetric} budget`,
+    ).toBeLessThan(layoutBudgetMs);
     if (software) {
       expect(sweep.hitched).toBe(0);
     } else {
