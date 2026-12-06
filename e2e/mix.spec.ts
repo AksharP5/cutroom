@@ -1867,3 +1867,92 @@ test("Duck under voice lowers a music bed only while the voice speaks, Normalize
     ),
   );
 });
+
+test("clip normalization exports mono and stereo clips at -16 LUFS", async ({
+  page,
+  request,
+}, info) => {
+  test.setTimeout(120_000);
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Mono and stereo", width: 320, height: 240, duration: 6 },
+      })
+    ).json(),
+  );
+  const clips = [
+    {
+      id: "mono",
+      start: 0,
+      // The loud part spans the source trim from 1 to 4 seconds.
+      tone: "0.125*sin(2*PI*440*t)*(0.25+0.75*between(t,1,4))",
+    },
+    {
+      id: "stereo",
+      start: 3,
+      tone: "0.125*sin(2*PI*440*t)|0.0625*sin(2*PI*880*t)",
+    },
+  ];
+  for (const { id, tone } of clips)
+    await exec("ffmpeg", [
+      "-v",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      `aevalsrc='${tone}':d=5:s=48000`,
+      join(project.path, `${id}.wav`),
+    ]);
+  const audio = clips
+    .map(
+      ({ id, start }) =>
+        `<audio id="${id}" src="${id}.wav" data-start="${start}" data-duration="3" data-media-start="1" data-track-index="1"></audio>`,
+    )
+    .join("");
+  await writeFile(
+    join(project.path, "index.html"),
+    `<!doctype html><html><body><main data-composition-id="main" data-width="320" data-height="240" data-duration="6" data-fps="30">${audio}</main></body></html>`,
+  );
+  const api = `/api/cutroom/projects/${project.id}`;
+  await defaultAudioRows(request, api);
+  await page.goto(`/#project/${project.id}`);
+  await expect(page.locator("iframe[data-live]")).toBeVisible();
+  for (const { id } of clips) {
+    await page
+      .locator(`[data-clip="${id}"]`)
+      .click({ button: "right", position: { x: 40, y: 7 } });
+    await page
+      .getByRole("menuitem", { name: "Normalize loudness to -16 LUFS" })
+      .click();
+    await expect
+      .poll(async () => {
+        const { timeline } = TimelineViewSchema.parse(
+          await (await request.get(`${api}/timeline`)).json(),
+        );
+        return timeline.clips.find((clip) => clip.id === id)!.volume;
+      })
+      .not.toBeNull();
+  }
+  const output = await exportTimeline(page, request, info);
+  for (const { id, start } of clips) {
+    const { stderr } = await exec("ffmpeg", [
+      "-hide_banner",
+      "-nostats",
+      "-ss",
+      String(start + 0.25),
+      "-t",
+      "2.5",
+      "-i",
+      output,
+      "-vn",
+      "-af",
+      "ebur128",
+      "-f",
+      "null",
+      "-",
+    ]);
+    const summary = stderr.slice(stderr.lastIndexOf("Summary:"));
+    const lufs = Number(/I:\s+(-?[\d.]+) LUFS/.exec(summary)?.[1]);
+    expect(lufs, `${id} clip in the exported MP4`).toBeCloseTo(-16, 0);
+  }
+});
