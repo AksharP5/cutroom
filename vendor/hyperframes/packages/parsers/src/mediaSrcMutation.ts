@@ -1,3 +1,4 @@
+// Modified by Cutroom. See THIRD_PARTY_NOTICES.md.
 import * as acorn from "acorn";
 import * as acornWalk from "acorn-walk";
 
@@ -179,18 +180,17 @@ function collectBindings(
   return scopeAt;
 }
 
-function lookupSelector(
+function traceTarget(
   node: acorn.Expression | acorn.Super | null | undefined,
   scope: Scope,
   seen = new Set<Binding>(),
-): string | undefined {
-  if (node?.type === "Identifier") {
-    const binding = lookupBinding(node.name, scope);
-    if (!binding || seen.has(binding)) return undefined;
-    seen.add(binding);
-    return lookupSelector(binding.initializer, binding.scope, seen);
-  }
-  return selectorFromDomLookup(node);
+): { node: acorn.Expression | acorn.Super; scope: Scope } | undefined {
+  if (!node) return undefined;
+  if (node.type !== "Identifier") return { node, scope };
+  const binding = lookupBinding(node.name, scope);
+  if (!binding || seen.has(binding)) return undefined;
+  seen.add(binding);
+  return traceTarget(binding.initializer, binding.scope, seen);
 }
 
 function selectorFromDomLookup(
@@ -206,12 +206,51 @@ function selectorFromDomLookup(
   return method === "getElementById" ? `#${value}` : value;
 }
 
-/** Find literal source writes whose target is a statically resolvable DOM lookup. */
-export function extractMediaSrcMutations(script: string): MediaSrcMutation[] {
+function isKnownNonMediaTarget(node: acorn.Expression | acorn.Super, scope: Scope): boolean {
+  if (node.type === "NewExpression") {
+    return (
+      node.callee.type === "Identifier" &&
+      node.callee.name === "Image" &&
+      !lookupBinding("Image", scope)
+    );
+  }
+  if (
+    node.type !== "CallExpression" ||
+    node.callee.type !== "MemberExpression" ||
+    memberName(node.callee) !== "createElement" ||
+    node.callee.object.type !== "Identifier" ||
+    node.callee.object.name !== "document" ||
+    lookupBinding("document", scope)
+  ) {
+    return false;
+  }
+  const tag = literalString(node.arguments[0])?.toLowerCase();
+  return tag !== undefined && !["video", "audio", "source"].includes(tag);
+}
+
+export function analyzeMediaSrcMutations(script: string): {
+  mutations: MediaSrcMutation[];
+  hasUntracedWrite: boolean;
+} {
+  const mutations: MediaSrcMutation[] = [];
+  let hasUntracedWrite = false;
   try {
     const ast = parseProgram(script);
     const scopeAt = collectBindings(ast);
-    const mutations: MediaSrcMutation[] = [];
+    function recordMutation(
+      node: acorn.AssignmentExpression | acorn.CallExpression,
+      receiver: acorn.Expression | acorn.Super,
+      operation: MediaSrcMutation["operation"],
+      ancestors: readonly acorn.AnyNode[],
+    ): void {
+      const target = traceTarget(receiver, scopeAt(ancestors));
+      const selector = selectorFromDomLookup(target?.node);
+      if (selector) {
+        mutations.push({ selector, operation, raw: script.slice(node.start, node.end) });
+        return;
+      }
+      hasUntracedWrite ||= !target || !isKnownNonMediaTarget(target.node, target.scope);
+    }
     acornWalk.ancestor(ast, {
       AssignmentExpression(node, _state, ancestors) {
         if (
@@ -220,29 +259,22 @@ export function extractMediaSrcMutations(script: string): MediaSrcMutation[] {
           memberName(node.left) !== "src"
         )
           return;
-        const selector = lookupSelector(node.left.object, scopeAt(ancestors));
-        if (!selector) return;
-        mutations.push({
-          selector,
-          operation: "src_assignment",
-          raw: script.slice(node.start, node.end),
-        });
+        recordMutation(node, node.left.object, "src_assignment", ancestors);
       },
       CallExpression(node, _state, ancestors) {
         if (node.callee.type !== "MemberExpression" || memberName(node.callee) !== "setAttribute")
           return;
         if (literalString(node.arguments[0])?.toLowerCase() !== "src") return;
-        const selector = lookupSelector(node.callee.object, scopeAt(ancestors));
-        if (!selector) return;
-        mutations.push({
-          selector,
-          operation: "set_attribute",
-          raw: script.slice(node.start, node.end),
-        });
+        recordMutation(node, node.callee.object, "set_attribute", ancestors);
       },
     });
-    return mutations;
+    return { mutations, hasUntracedWrite };
   } catch {
-    return [];
+    return { mutations: [], hasUntracedWrite: false };
   }
+}
+
+/** Find literal source writes whose target is a statically resolvable DOM lookup. */
+export function extractMediaSrcMutations(script: string): MediaSrcMutation[] {
+  return analyzeMediaSrcMutations(script).mutations;
 }
