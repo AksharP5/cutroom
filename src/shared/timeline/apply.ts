@@ -2520,7 +2520,13 @@ function settle(before: Timeline, after: Timeline): Timeline {
         `Clip ${clip.id} would start before its source media.`,
       );
     const old = previous.get(clip.id);
-    if (old === clip || (old && JSON.stringify(old) === JSON.stringify(clip)))
+    if (old === clip) continue;
+    const placementChanged =
+      !old ||
+      old.start !== clip.start ||
+      old.duration !== clip.duration ||
+      old.track !== clip.track;
+    if (!placementChanged && JSON.stringify(old) === JSON.stringify(clip))
       continue;
     if (
       clip.sourceDuration !== null &&
@@ -2542,13 +2548,7 @@ function settle(before: Timeline, after: Timeline): Timeline {
         track,
       );
     }
-    if (
-      !old ||
-      old.start !== clip.start ||
-      old.duration !== clip.duration ||
-      old.track !== clip.track
-    )
-      moved.add(clip.id);
+    if (placementChanged) moved.add(clip.id);
   }
   for (const clip of before.clips)
     if (!current.has(clip.id) && locked.has(clip.track))
