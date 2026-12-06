@@ -730,7 +730,13 @@ test(
         // Drop the first frame delta (startup boundary).
         const steady = gaps.slice(1);
         const dropped = steady.filter((ms) => ms > 33.4).length;
-        const hitched = steady.filter((ms) => ms > 50).length;
+        // Three 60 Hz intervals can read 100 µs longer when Blink coarsens each timestamp.
+        const softwareHitchBudgetUs = 50_000;
+        const timestampBinUs = 100;
+        const hitched = steady.filter(
+          (ms) =>
+            Math.round(ms * 1_000) > softwareHitchBudgetUs + timestampBinUs,
+        ).length;
         const maxGap = steady.length ? Math.max(...steady) : 0;
         return {
           frames: steady.length,
