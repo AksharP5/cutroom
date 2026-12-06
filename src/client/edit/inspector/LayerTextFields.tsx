@@ -50,14 +50,18 @@ export function LayerTextFields({
     if (!active) return;
     const controller = new AbortController();
     setError("");
-    void afterTimelineEdits(projectId, () => {
-      controller.signal.throwIfAborted();
-      return api(
-        `${path}?${new URLSearchParams({ composition, clipId })}`,
-        LayerTextSnapshotSchema,
-        { signal: controller.signal },
-      );
-    })
+    void afterTimelineEdits(
+      projectId,
+      () => {
+        controller.signal.throwIfAborted();
+        return api(
+          `${path}?${new URLSearchParams({ composition, clipId })}`,
+          LayerTextSnapshotSchema,
+          { signal: controller.signal },
+        );
+      },
+      { waitForRelease: true },
+    )
       .then((snapshot) => {
         if (!controller.signal.aborted) setLoaded({ revision, snapshot });
       })

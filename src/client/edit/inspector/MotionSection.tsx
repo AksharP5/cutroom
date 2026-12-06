@@ -79,14 +79,18 @@ export function MotionSection({
     if (!open) return;
     const closing = new AbortController();
     setError("");
-    void afterTimelineEdits(projectId, async () => {
-      closing.signal.throwIfAborted();
-      return api(
-        `${path}?${new URLSearchParams({ composition, clipId })}`,
-        MotionSnapshotSchema,
-        { signal: closing.signal },
-      );
-    })
+    void afterTimelineEdits(
+      projectId,
+      async () => {
+        closing.signal.throwIfAborted();
+        return api(
+          `${path}?${new URLSearchParams({ composition, clipId })}`,
+          MotionSnapshotSchema,
+          { signal: closing.signal },
+        );
+      },
+      { waitForRelease: true },
+    )
       .then((snapshot) => {
         if (closing.signal.aborted) return;
         const ownEdit = snapshot.version === editedVersion.current;

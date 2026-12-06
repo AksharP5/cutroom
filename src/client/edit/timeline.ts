@@ -931,18 +931,25 @@ export async function afterEditBurst(projectId: string, composition: string) {
   }
 }
 
-/** Runs a source operation or export only after the edits shown before it have landed. */
+/** Runs a source operation or export after the timeline edits already on screen have landed. */
 export function afterTimelineEdits<T>(
   projectId: string,
   start: () => Promise<T>,
+  { waitForRelease = false } = {},
 ) {
   const edits = pending.filter((edit) => edit.projectId === projectId);
-  return enqueue(async () => {
+  const run = async () => {
     if (useTimeline.getState().projectId !== projectId)
       throw new Error("The open project changed. Try again.");
     for (const edit of edits) if (edit.failure) throw new Error(edit.failure);
     return start();
-  });
+  };
+  if (!waitForRelease) return enqueue(run);
+  // A passive inspector read must leave the hold alone. Wait outside the queue so the
+  // eventual keyup can enqueue the save the read needs.
+  return Promise.all(edits.map((edit) => edit.saved)).then(() =>
+    serialize(run),
+  );
 }
 
 /** A source inspector edit shares queue order and history refresh with timeline edits and Undo. */

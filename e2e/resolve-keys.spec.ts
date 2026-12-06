@@ -32,16 +32,16 @@ async function open(page: Page, request: APIRequestContext) {
     TimelineViewSchema.parse(
       await (await request.get(`${api}/timeline`)).json(),
     );
-  const response = await request.post(`${api}/commands`, {
-    data: {
-      expectedRevision: (await read()).revision,
-      commands: [
-        { type: "setMarker", frame: 30, name: "One" },
-        { type: "setMarker", frame: 150, name: "Five" },
-      ],
-    },
-  });
-  expect(response.status(), await response.text()).toBe(200);
+  const mark = async (...markers: { frame: number; name: string }[]) => {
+    const response = await request.post(`${api}/commands`, {
+      data: {
+        expectedRevision: (await read()).revision,
+        commands: markers.map((marker) => ({ ...marker, type: "setMarker" })),
+      },
+    });
+    expect(response.status(), await response.text()).toBe(200);
+  };
+  await mark({ frame: 30, name: "One" }, { frame: 150, name: "Five" });
   await page.goto(`/#project/${project.id}`);
   const timeline = page.getByRole("region", { name: "Timeline" });
   await expect(timeline.locator("[data-clip]")).toHaveCount(4);
@@ -51,6 +51,7 @@ async function open(page: Page, request: APIRequestContext) {
   };
   return {
     clip,
+    mark,
     select: (id: string) =>
       timeline
         .locator(`[data-clip="${id}"]`)
@@ -86,15 +87,29 @@ test("a held nudge saves after a keyup without a code when Shift already ended",
   page,
   request,
 }) => {
-  const { clip, select } = await open(page, request);
+  const { clip, mark, select } = await open(page, request);
+  const readMotion = () =>
+    page.waitForResponse(
+      (response) => response.url().includes("/motion?") && response.ok(),
+    );
+  const initialMotion = readMotion();
   await select("shot-2");
+  await initialMotion;
   const saved = page.waitForRequest(
     (event) => event.method() === "POST" && event.url().endsWith("/commands"),
   );
   await page.keyboard.down("Shift");
-  for (let n = 0; n < 3; n++) await page.keyboard.down("Period");
+  await page.keyboard.down("Period");
+  // A file change updates the Inspector while the user's key is still held.
+  await mark({ frame: 45, name: "Outside" });
+  await expect(
+    page.getByRole("button", { name: "Marker Outside" }),
+  ).toBeVisible();
+  await page.keyboard.down("Period");
+  await page.keyboard.down("Period");
   await page.keyboard.up("Shift");
   expect(await clip("shot-2")).toEqual([0, 90, 90]);
+  const refreshedMotion = readMotion();
   await page.evaluate(() =>
     window.dispatchEvent(new KeyboardEvent("keyup", { key: "." })),
   );
@@ -103,6 +118,7 @@ test("a held nudge saves after a keyup without a code when Shift already ended",
     commands: [{ type: "move", by: 15 }],
   });
   await expect.poll(() => clip("shot-2")).toEqual([0, 105, 90]);
+  await refreshedMotion;
   await page.keyboard.up("Period");
 });
 
