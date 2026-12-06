@@ -415,6 +415,86 @@ test("K settles where the playing picture is, not on a clock message the gap lef
   }
 });
 
+test("K and Space settle a marked loop before Out when the clock runs ahead", () => {
+  const globals = globalThis as Record<string, unknown>;
+  const saved = [globals.requestAnimationFrame, globals.cancelAnimationFrame];
+  globals.requestAnimationFrame = () => 1;
+  globals.cancelAnimationFrame = () => {};
+  let seconds = 0;
+  const transport = createTransport();
+  const timeline = { fps: { num: 30, den: 1 }, duration: 60 };
+  try {
+    transport.setTimeline({ ...timeline, range: { in: 10, out: 11 } });
+    transport.attach({
+      play() {},
+      pause() {},
+      seek: (at) => (seconds = at),
+      time: () => seconds,
+      clock: () => null,
+      playing: () => true,
+      setMuted() {},
+    });
+    transport.toggleLoop();
+    for (const event of [{ type: "stop" }, { type: "toggle" }] as const) {
+      transport.dispatch({ type: "toggle" });
+      // The playback tick has not wrapped yet, but the runtime clock is already at Out.
+      seconds = 11 / 30;
+      transport.dispatch(event);
+      expect(transport.use.getState()).toMatchObject({
+        state: { kind: "stopped" },
+        frame: 10,
+      });
+      expect(seconds).toBe(10 / 30);
+    }
+
+    transport.seek(20);
+    transport.dispatch({ type: "stop" });
+    expect(transport.use.getState().frame).toBe(20);
+
+    transport.setTimeline({ ...timeline, range: { in: 10, out: 15 } });
+    transport.dispatch({ type: "toggle" });
+    seconds = 13 / 30;
+    transport.dispatch({ type: "stop" });
+    expect(transport.use.getState().frame).toBe(13);
+
+    transport.dispatch({ type: "toggle" });
+    seconds = 16 / 30;
+    transport.dispatch({ type: "stop" });
+    expect(transport.use.getState().frame).toBe(14);
+
+    transport.playAround(17, 24);
+    seconds = 18 / 30;
+    transport.dispatch({ type: "stop" });
+    expect(transport.use.getState().frame).toBe(18);
+
+    transport.loopSpan({ first: 24, end: 29 });
+    transport.dispatch({ type: "toggle" });
+    seconds = 26 / 30;
+    transport.dispatch({ type: "stop" });
+    expect(transport.use.getState().frame).toBe(26);
+
+    transport.loopSpan(null);
+    transport.toggleLoop();
+    transport.dispatch({ type: "toggle" });
+    seconds = 29 / 30;
+    transport.dispatch({ type: "stop" });
+    expect(transport.use.getState().frame).toBe(29);
+
+    transport.toggleLoop();
+    transport.dispatch({ type: "toggle" });
+    transport.setTimeline({
+      ...timeline,
+      duration: 22,
+      range: { in: 24, out: null },
+    });
+    seconds = 23 / 30;
+    transport.dispatch({ type: "stop" });
+    expect(transport.use.getState().frame).toBe(21);
+  } finally {
+    [globals.requestAnimationFrame, globals.cancelAnimationFrame] = saved;
+  }
+});
+
 test("/ plays from the pre-roll to the post-roll once and returns the playhead; K stops it there", () => {
   const globals = globalThis as Record<string, unknown>;
   const saved = [globals.requestAnimationFrame, globals.cancelAnimationFrame];
