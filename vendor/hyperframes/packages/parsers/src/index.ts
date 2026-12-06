@@ -1,3 +1,4 @@
+// Modified by Cutroom. See THIRD_PARTY_NOTICES.md.
 export * from "./types.js";
 export * from "./gsapParserExports.js";
 export * from "./htmlParser.js";
@@ -19,7 +20,11 @@ export * from "./compositionDuration.js";
 // browser-safe.
 export { decodeUrlPathVariants, decodedUrlPath, encodeUrlPath } from "./utils/urlPath.js";
 export { scanVariableUsage, type VariableUsageScan } from "./variableUsage.js";
-export { extractMediaSrcMutations, type MediaSrcMutation } from "./mediaSrcMutation.js";
+export {
+  analyzeMediaSrcMutations,
+  extractMediaSrcMutations,
+  type MediaSrcMutation,
+} from "./mediaSrcMutation.js";
 export {
   FONT_ALIAS_MAP,
   FONT_ALIAS_KEYS,

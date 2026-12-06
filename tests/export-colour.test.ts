@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createRenderWorkers } from "../src/server/hyperframes/jobs";
@@ -263,4 +263,86 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
     }
   },
   60_000,
+);
+
+test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
+  "MP4 export draws the video source assigned at initialization",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "export-scripted-source-"));
+    const project = join(root, "project");
+    const workers = createRenderWorkers({ scratchDir: join(root, "scratch") });
+    const scripts = {
+      authored: "",
+      selector: 'document.getElementById("picture").src = "blue.mp4";',
+      assignment:
+        'for (const el of document.querySelectorAll("video")) el.src = "blue.mp4";',
+      attribute:
+        'document.querySelectorAll("video").forEach((el) => el.setAttribute("src", "blue.mp4"));',
+    };
+    try {
+      await mkdir(project);
+      for (const name of ["red", "blue"]) {
+        await command([
+          "ffmpeg",
+          ...["-v", "error", "-f", "lavfi", "-i"],
+          `color=${name}:s=320x180:r=30:d=1`,
+          ...["-c:v", "libx264", "-pix_fmt", "yuv420p"],
+          join(project, `${name}.mp4`),
+        ]);
+      }
+      for (const [name, script] of Object.entries(scripts)) {
+        await writeFile(
+          join(project, "index.html"),
+          `<!doctype html><html><head><style>html, body { margin:0;width:100%;height:100%;overflow:hidden }</style></head><body>
+          <main data-composition-id="main" data-width="320" data-height="180" data-duration="1">
+            <video id="picture" src="red.mp4" muted data-start="0" data-duration="1" data-track-index="0"
+              style="position:absolute;inset:0;width:100%;height:100%"></video>
+          </main>${script ? `<script>${script}</script>` : ""}</body></html>`,
+        );
+        const filename = `${name}.mp4`;
+        const outputPath = join(root, filename);
+        const state = workers.start(
+          {
+            project: { id: name, dir: project },
+            outputPath,
+            format: "mp4",
+            fps: { num: 30, den: 1 },
+            quality: "high",
+            jobId: name,
+          },
+          { filename, directory: root, range: null, gpu: false },
+        );
+        const deadline = Date.now() + 20_000;
+        while (state.status === "rendering" && Date.now() < deadline)
+          await Bun.sleep(25);
+        expect(state.error, name).toBeUndefined();
+        expect(state.status, name).toBe("complete");
+        expect(state.renderer, name).toBe(script ? "capture" : "direct");
+        const rgb = await command([
+          "ffmpeg",
+          ...["-v", "error", "-i", outputPath],
+          ...["-vf", "crop=4:4:158:88,format=rgb24"],
+          ...["-f", "rawvideo", "pipe:1"],
+        ]);
+        const frameBytes = 4 * 4 * 3;
+        const colour = script ? [24, 33, 252] : [248, 35, 0];
+        expect(rgb.length / frameBytes, name).toBe(30);
+        for (let frame = 0; frame < 30; frame++) {
+          const at = frame * frameBytes;
+          const pixel = [...rgb.subarray(at, at + 3)];
+          const error = Math.max(
+            ...colour.map((value, i) => Math.abs(value - pixel[i]!)),
+          );
+          expect(
+            error,
+            `${name} drew ${pixel} on frame ${frame}`,
+          ).toBeLessThanOrEqual(tolerance);
+        }
+      }
+    } finally {
+      await workers.cancelAll();
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+  90_000,
 );
