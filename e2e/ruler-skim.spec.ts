@@ -583,7 +583,8 @@ test(
       ts: z.number(),
       dur: z.number().optional(),
     });
-    const traceEvents: z.infer<typeof TraceEventSchema>[] = [];
+    const traceEvents: (z.infer<typeof TraceEventSchema> & { raw: unknown })[] =
+      [];
     cdp.on("Tracing.dataCollected", ({ value }) => {
       for (const raw of value) {
         const parsed = TraceEventSchema.safeParse(raw);
@@ -592,7 +593,7 @@ test(
           (parsed.data.name === "Layout" ||
             parsed.data.name === "EventDispatch")
         )
-          traceEvents.push(parsed.data);
+          traceEvents.push({ ...parsed.data, raw });
       }
     });
     const traceComplete = new Promise<void>((resolve) =>
@@ -784,7 +785,60 @@ test(
     expect(sweep.dispatchedMoves).toBe(sweep.steps * sweep.burstSize);
     expect(sweep.paints).toBe(sweep.steps);
     expect(sweep.matchedLatest).toBe(sweep.steps);
-    expect(maxLayoutMs).toBeLessThan(software ? 4 : 2);
+    const layoutBudgetMs = software ? 4 : 2;
+    if (maxLayoutMs >= layoutBudgetMs) {
+      const TraceDetailsSchema = z.object({
+        pid: z.number().optional(),
+        tid: z.number().optional(),
+        tdur: z.number().optional(),
+        args: z
+          .object({
+            data: z.object({ type: z.string() }).optional(),
+            beginData: z
+              .object({
+                dirtyObjects: z.number(),
+                totalObjects: z.number(),
+                partialLayout: z.boolean(),
+              })
+              .optional(),
+            endData: z
+              .object({
+                layoutRoots: z.array(
+                  z.object({ nodeId: z.number(), nodeName: z.string() }),
+                ),
+              })
+              .optional(),
+          })
+          .optional()
+          .catch(undefined),
+      });
+      const slowest = allLayouts.find(
+        (event) => (event.dur ?? 0) / 1000 === maxLayoutMs,
+      );
+      const worst = TraceDetailsSchema.safeParse(slowest?.raw).data;
+      const pointerMove = traceEvents
+        .filter((event) => event.name === "EventDispatch")
+        .map((event) => TraceDetailsSchema.safeParse(event.raw).data)
+        .find((event) => event?.args?.data?.type === "pointermove");
+
+      console.log(
+        JSON.stringify({
+          worstLayout: {
+            elapsedMs: maxLayoutMs,
+            threadCpuMs: worst?.tdur === undefined ? null : worst.tdur / 1000,
+            pid: worst?.pid,
+            tid: worst?.tid,
+            ...worst?.args?.beginData,
+            roots: worst?.args?.endData?.layoutRoots.slice(0, 3),
+          },
+          pointerMoveThread: pointerMove && {
+            pid: pointerMove.pid,
+            tid: pointerMove.tid,
+          },
+        }),
+      );
+    }
+    expect(maxLayoutMs).toBeLessThan(layoutBudgetMs);
     if (software) {
       expect(sweep.hitched).toBe(0);
     } else {
