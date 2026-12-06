@@ -732,6 +732,8 @@ Undo and Redo each allow at most five timeline GETs and five history GETs from t
 
 In matched local Chromium 155 runs with GPU playback on and off, the build before #491 (`5a530bf5`) made five to seven requests per endpoint during each replay burst. Main (`dcfb5a20`) made zero to two. Earlier runs of the numbered fixture reached five requests after the duplicate-read fix, so the gate allows that variation.
 
+The viewer waits for queued timeline saves before starting another preview refresh. In a local Chromium 155 pair with GPU footage playback off, the control started a replacement request before the ten W trims finished. With the wait, the first replacement request started after the last response. Time from the last key to that response fell from 1,306 to 411 ms. The numbered picture was verified 3,619 and 2,952 ms after the last key respectively. Both runs saved all 30 edits and restored the exact HTML on Undo and Redo. These are individual samples.
+
 To run both playback modes against the production build, use a fresh local test directory.
 
 ```sh
