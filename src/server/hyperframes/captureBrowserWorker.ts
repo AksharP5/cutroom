@@ -1,9 +1,13 @@
 import { readFile, rm } from "node:fs/promises";
-import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import puppeteer from "puppeteer-core";
 import type { Browser } from "puppeteer-core";
 import { z } from "zod";
-import { browserTempRoot, createOwnedDirectory } from "./ownedDirectories";
+import {
+  chromiumSocketPathFits,
+  createOwnedDirectory,
+} from "./ownedDirectories";
 import { browserExecutable } from "./render";
 import { captureBrowserArgs } from "./captureBrowserArgs";
 
@@ -51,14 +55,21 @@ try {
     throw new Error(
       "Chromium is required for frame captures. Set HYPERFRAMES_BROWSER_PATH to the Chromium executable.",
     );
-  const temporaryRoot = browserTempRoot();
+  const browserPath = resolve(executablePath);
+  const temporaryRoot = resolve(tmpdir());
   profile = await createOwnedDirectory(temporaryRoot, "cutroom-capture");
+  // Chromium inherits this dedicated worker's cwd, giving its Linux socket a short path.
+  const shortTempPath = !chromiumSocketPathFits(temporaryRoot);
+  if (shortTempPath) process.chdir(temporaryRoot);
   browser = await puppeteer.launch({
     headless: true,
     pipe: true,
-    executablePath,
+    executablePath: browserPath,
     userDataDir: profile,
-    env: { ...process.env, TMPDIR: temporaryRoot },
+    env: {
+      ...process.env,
+      TMPDIR: shortTempPath ? "/proc/self/cwd" : temporaryRoot,
+    },
     handleSIGINT: false,
     handleSIGTERM: false,
     handleSIGHUP: false,
