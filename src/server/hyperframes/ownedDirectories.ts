@@ -1,5 +1,4 @@
 import { lstat, mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 /**
@@ -62,9 +61,4 @@ export function chromiumSocketPathFits(root: string) {
   if (process.platform !== "linux") return true;
   const socket = join(root, "org.chromium.Chromium.XXXXXX", "SingletonSocket");
   return Buffer.byteLength(socket) < 108;
-}
-
-export function browserTempRoot() {
-  const root = tmpdir();
-  return chromiumSocketPathFits(root) ? root : "/tmp";
 }

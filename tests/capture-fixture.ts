@@ -1,5 +1,5 @@
 import { expect } from "bun:test";
-import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
@@ -17,8 +17,10 @@ async function waitForCaptureState(
 }
 
 /** Linux process tests match only the profile inside their own temporary directory. */
-export async function captureFixture() {
-  const root = await mkdtemp(join(tmpdir(), "cap-"));
+export async function captureFixture({ longTemp = false } = {}) {
+  const directory = await mkdtemp(join(tmpdir(), "cap-"));
+  const root = longTemp ? join(directory, "temporary-".repeat(8)) : directory;
+  if (longTemp) await mkdir(root);
   const probe = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -131,7 +133,7 @@ export async function captureFixture() {
             throw error;
         }
       }
-      await rm(root, { recursive: true, force: true });
+      await rm(directory, { recursive: true, force: true });
     },
   };
 }

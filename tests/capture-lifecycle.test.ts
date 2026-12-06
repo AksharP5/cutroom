@@ -142,16 +142,17 @@ test.skipIf(!supported)(
   30_000,
 );
 
-for (const { signal, paused } of [
-  { signal: "SIGTERM", paused: false },
-  { signal: "SIGINT", paused: false },
-  { signal: "SIGKILL", paused: false },
-  { signal: "SIGTERM", paused: true },
+for (const { signal, paused, longTemp } of [
+  { signal: "SIGTERM", paused: false, longTemp: false },
+  { signal: "SIGINT", paused: false, longTemp: false },
+  { signal: "SIGKILL", paused: false, longTemp: false },
+  { signal: "SIGTERM", paused: true, longTemp: false },
+  { signal: "SIGTERM", paused: false, longTemp: true },
 ] as const) {
   test.skipIf(!supported)(
-    `${signal} of a server after a real capture leaves no ${paused ? "unresponsive " : ""}Chromium or profile`,
+    `${signal} of a server after a real capture${longTemp ? " with a long TMPDIR" : ""} leaves no ${paused ? "unresponsive " : ""}Chromium or profile`,
     async () => {
-      const fixture = await captureFixture();
+      const fixture = await captureFixture({ longTemp });
       const server = Bun.spawn([process.execPath, "src/server/index.ts"], {
         cwd: root,
         env: fixture.env,
