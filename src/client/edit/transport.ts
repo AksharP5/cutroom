@@ -218,17 +218,22 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
     tick = requestAnimationFrame(advance);
   }
 
-  function run(next: TransportState) {
-    if (!get().duration) return;
-    const previous = get().state;
-    // The runtime's clock runs between frames at 1x; settle on the frame it reached, exactly.
-    // Read it before pausing: a paused player reports its last clock message, which can trail
-    // the picture by up to a second while a document loads behind the preview. Never settle
-    // behind the frame already on screen.
-    const frame =
-      previous.kind === "playing" && player
-        ? clamp(Math.max(get().frame, frameAt(player.time(performance.now()))))
-        : get().frame;
+  function run(
+    next: TransportState,
+    settleWithin?: { first: number; end: number },
+  ) {
+    const { state: previous, duration, frame: shown } = get();
+    if (!duration) return;
+    // Read the runtime before pausing: its last clock message can trail the picture.
+    let frame = shown;
+    if (previous.kind === "playing" && player) {
+      frame = Math.max(shown, frameAt(player.time(performance.now())));
+      // The clock can cross the exclusive Out mark before the next playback tick wraps it.
+      frame =
+        settleWithin && settleWithin.first < settleWithin.end
+          ? Math.max(settleWithin.first, Math.min(settleWithin.end - 1, frame))
+          : clamp(frame);
+    }
     cancelAnimationFrame(tick);
     player?.pause();
     set({ state: next, frame, held: false, momentary: false });
@@ -268,8 +273,19 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
       );
     },
     dispatch(event: TransportEvent) {
+      const { state, loop, range, span } = get();
+      const next = transition(state, event);
+      const settlingMarkedLoop =
+        state.kind === "playing" &&
+        next.kind === "stopped" &&
+        loop &&
+        !around &&
+        !span &&
+        (range.in !== null || range.out !== null)
+          ? bounds()
+          : undefined;
       around = null;
-      run(transition(get().state, event));
+      run(next, settlingMarkedLoop);
     },
     setMomentary(momentary: boolean) {
       if (get().momentary !== momentary) set({ momentary });
