@@ -3,6 +3,7 @@ import {
   copyFile,
   mkdir,
   mkdtemp,
+  readFile,
   readdir,
   rename,
   rm,
@@ -1013,10 +1014,42 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
     const root = await mkdtemp(join(tmpdir(), "export-adjustment-"));
     const scratchDir = `${root}-scratch`;
     const direct = createRenderWorkers({ scratchDir });
-    const capture = createRenderWorkers({ scratchDir, directExport: false });
+    const browserPath =
+      process.platform === "linux" ? browserExecutable() : undefined;
+    const workerPath = browserPath
+      ? join(scratchDir, "capture-worker.mjs")
+      : undefined;
+    const launchLog = join(scratchDir, "browser-args");
+    const capture = createRenderWorkers({
+      scratchDir,
+      directExport: false,
+      workerPath,
+    });
     const fps = { num: 30, den: 1 };
     const range = { start: 12, end: 18 };
     try {
+      if (browserPath && workerPath) {
+        await mkdir(scratchDir, { recursive: true });
+        const launcher = join(scratchDir, "record-chromium");
+        await writeFile(
+          launcher,
+          `#!/bin/sh
+printf '%s\\n' "$@" >> "$CUTROOM_TEST_LAUNCH_LOG"
+exec "$CUTROOM_TEST_CHROMIUM" "$@"
+`,
+          { mode: 0o700 },
+        );
+        // Record the real browser's first launch flags, before capability fallback can hide them.
+        await writeFile(
+          workerPath,
+          `process.env.CUTROOM_TEST_LAUNCH_LOG = ${JSON.stringify(launchLog)};
+process.env.CUTROOM_TEST_CHROMIUM = ${JSON.stringify(browserPath)};
+process.env.HYPERFRAMES_BROWSER_PATH = ${JSON.stringify(launcher)};
+process.env.PRODUCER_HEADLESS_SHELL_PATH = ${JSON.stringify(launcher)};
+process.env.PRODUCER_LOW_MEMORY_MODE = "false";
+await import(${JSON.stringify(new URL("../src/server/hyperframes/renderWorker.ts", import.meta.url).href)});`,
+        );
+      }
       // Each pair of source columns averages to a gradient. A nonlinear LUT applied
       // before that average produces a different picture from grading after resize.
       const luma = "95+75*X/W+12*Y/H+if(mod(X,2),22,-22)";
@@ -1088,6 +1121,12 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
         expect(state.error).toBeUndefined();
         expect(state.renderer).toBe(name);
         outputs.push(state.outputPath);
+      }
+      if (workerPath) {
+        const args = (await readFile(launchLog, "utf8")).split("\n");
+        expect(args).toContain("--mute-audio");
+        expect(args).not.toContain("--enable-begin-frame-control");
+        expect(args).not.toContain("--deterministic-mode");
       }
       const [fast, browser] = await Promise.all(outputs.map(decode));
 

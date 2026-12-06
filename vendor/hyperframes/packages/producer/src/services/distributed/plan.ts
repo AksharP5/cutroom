@@ -1088,15 +1088,17 @@ function resolveNonMp4EncoderTriple(
 
 /** Test-visible construction of the engine config used by distributed planning. */
 export function resolveDistributedEngineConfig(config: DistributedRenderConfig): EngineConfig {
+  const requestedConfig = config.producerConfig ?? config.engineConfig;
+  const forceScreenshot =
+    renderHost().span !== undefined && requestedConfig?.forceScreenshot === true;
   return {
-    ...(config.producerConfig ?? config.engineConfig ?? resolveConfig()),
+    ...(requestedConfig ?? resolveConfig()),
     browserGpuMode: "software",
-    forceScreenshot: false,
+    forceScreenshot,
     // Distributed rendering deliberately opts into deterministic BeginFrame
     // on Linux SwiftShader. Preserve the provenance bit consumed by the
-    // engine's software-GPU screenshot clamp; assigning the boolean alone
-    // loses the distinction between a default false and this explicit opt-out.
-    forceScreenshotExplicitlyOptedOut: true,
+    // engine's software-GPU screenshot clamp unless the local span requested screenshots.
+    forceScreenshotExplicitlyOptedOut: !forceScreenshot,
   };
 }
 

@@ -321,7 +321,12 @@ try {
         entryFile: options.entryFile,
         variables: options.variables,
         pageMotionBlur: options.pageMotionBlur,
-        engineConfig: options.engineConfig,
+        engineConfig: {
+          ...options.engineConfig,
+          // The span keeps its BeginFrame default unless screenshots were requested explicitly.
+          forceScreenshot:
+            adjustment || process.env.PRODUCER_FORCE_SCREENSHOT === "true",
+        },
         logger,
         abortSignal: abort.signal,
         maxParallelChunks: 1,
