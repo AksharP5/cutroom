@@ -822,20 +822,33 @@ export function createDuplicateRoutes(
         view.projectId = copy.id;
         machine.transition({ status: "done", progress: 1 });
       } catch (error) {
-        const { progress } = machine.state;
+        const { status, progress } = machine.state;
         const failure = publicError(error);
-        if (machine.state.status === "cancelling")
-          machine.transition({ status: "cancelled", progress });
-        else
+        if (status !== "cancelling")
           machine.transition({
             status: "failed",
             progress,
             error: failure instanceof Error ? failure.message : String(failure),
           });
       } finally {
-        await cleanup().catch((error: unknown) =>
-          console.warn(`Could not remove ${staging}:`, error),
+        const cleaned = await cleanup().then(
+          () => true,
+          (error: unknown) => {
+            console.warn(`Could not remove ${staging}:`, error);
+            return false;
+          },
         );
+        const { status, progress } = machine.state;
+        if (status === "cancelling")
+          machine.transition(
+            cleaned
+              ? { status: "cancelled", progress }
+              : {
+                  status: "failed",
+                  progress,
+                  error: "The unfinished copy could not be removed.",
+                },
+          );
         finished.resolve();
       }
     })();
