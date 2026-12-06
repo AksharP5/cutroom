@@ -135,6 +135,12 @@ export const auditionQuery = (clipId: string | null) =>
 /** Where the playhead was before the list started playing a clip, to return to. */
 let returnTo: { frame: number; playing: boolean; waitingFor?: string } | null =
   null;
+
+/** An audition uses the playhead temporarily, without moving the timeline under its menu. */
+export function isAuditioning() {
+  return returnTo !== null;
+}
+
 let shown: string | null = null;
 /** Shows the hovered version, or the active one, in a document that carries them. */
 function showVersion() {
@@ -170,12 +176,12 @@ function stopAudition() {
   useVersions.setState({ hovered: null });
   if (!returnTo) return;
   const prior = returnTo;
-  returnTo = null;
   transport.loopSpan(null);
   if (!prior.playing) transport.dispatch({ type: "stop" });
   transport.seek(prior.frame);
   if (prior.playing && useTransport.getState().state.kind === "stopped")
     transport.dispatch({ type: "toggle" });
+  returnTo = null;
 }
 
 /** Plays `clip` in a loop showing version `index`, or with null stops and returns. */

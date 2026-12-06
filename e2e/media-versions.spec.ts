@@ -486,6 +486,20 @@ for (const mode of playbackModes)
         for (let i = 0; i < 12 && !(await badge.count()); i++) await zoom();
       }
       await expect(badge).toHaveText(count);
+      const scroller = page.locator(".tl-scroll");
+      let scrollBeforeAudition = 0;
+      if (!measure) {
+        for (let step = 0; step < 2; step++)
+          await page.keyboard.press("Control+Equal");
+        // The clip head is offscreen, but its versions badge and parked playhead are visible.
+        scrollBeforeAudition = await scroller.evaluate((element) => {
+          const grid = element.querySelector<HTMLElement>(".tl-grid")!;
+          const ppf = Number(grid.style.getPropertyValue("--ppf"));
+          element.scrollLeft = 30 * ppf + 24;
+          return element.scrollLeft;
+        });
+        expect(scrollBeforeAudition).toBeGreaterThan(0);
+      }
       const baseline = measure ? await browserMemory(browser) : 0;
       const decoderCounts = async () => {
         const counts = await page
@@ -640,6 +654,20 @@ for (const mode of playbackModes)
       }
       await second.hover();
       await expect.poll(picture).toBe("lime");
+      expect(await scroller.evaluate((element) => element.scrollLeft)).toBe(
+        scrollBeforeAudition,
+      );
+      await page.keyboard.press("Escape");
+      await expect(menu).toBeHidden();
+      await expect(
+        page.getByRole("button", { name: /^Current time/ }),
+      ).toHaveText("00:00:01:20");
+      expect(await scroller.evaluate((element) => element.scrollLeft)).toBe(
+        scrollBeforeAudition,
+      );
+      await expect.poll(picture).toBe("red");
+      await badge.click();
+      await second.hover();
       await expect(
         preview.locator('audio[data-cutroom-version="1"][data-cutroom-shown]'),
       ).toHaveCount(1);
