@@ -76,6 +76,7 @@ test.skipIf(process.env.CUTROOM_TEST_DESKTOP !== "1")(
     await probe.stop(true);
     const { _electron } = await import("@playwright/test");
     const packaged = process.env.CUTROOM_TEST_PACKAGE;
+    const noSandbox = process.env.CUTROOM_TEST_NO_SANDBOX === "1";
     const launchEnv = Object.fromEntries(
       Object.entries(process.env).filter(
         (entry): entry is [string, string] => typeof entry[1] === "string",
@@ -88,6 +89,7 @@ test.skipIf(process.env.CUTROOM_TEST_DESKTOP !== "1")(
       CUTROOM_DATA_DIR: join(data, "data"),
       CUTROOM_PROJECTS_DIR: join(data, "projects"),
     });
+    delete launchEnv.CUTROOM_NO_SANDBOX;
     delete launchEnv.CUTROOM_ROOT;
     delete launchEnv.CUTROOM_BUN_PATH;
     if (!packaged) {
@@ -95,15 +97,14 @@ test.skipIf(process.env.CUTROOM_TEST_DESKTOP !== "1")(
       launchEnv.CUTROOM_BUN_PATH = process.execPath;
     }
     const application = await _electron.launch({
+      chromiumSandbox: !noSandbox,
       executablePath: packaged
         ? join(packaged, "cutroom")
         : join(root, "node_modules/electron/dist/electron"),
       args: [
         "--ozone-platform=headless",
         "--use-fake-device-for-media-stream",
-        ...(process.env.CUTROOM_TEST_NO_SANDBOX === "1"
-          ? ["--no-sandbox"]
-          : []),
+        ...(noSandbox ? ["--no-sandbox"] : []),
         ...(packaged ? [] : [join(root, "dist-desktop/main.cjs")]),
       ],
       env: launchEnv,
@@ -136,9 +137,10 @@ test.skipIf(process.env.CUTROOM_TEST_DESKTOP !== "1")(
             sandbox: z.boolean(),
           }),
           muted: z.boolean(),
+          noSandbox: z.boolean(),
         })
         .parse(
-          await application.evaluate(({ BrowserWindow }) => {
+          await application.evaluate(({ app, BrowserWindow }) => {
             const window = BrowserWindow.getAllWindows()[0];
             if (!window) throw new Error("The desktop window is missing.");
             const readPreferences: unknown = Reflect.get(
@@ -152,7 +154,11 @@ test.skipIf(process.env.CUTROOM_TEST_DESKTOP !== "1")(
             const preferences: unknown = readPreferences.call(
               window.webContents,
             );
-            return { preferences, muted: window.webContents.isAudioMuted() };
+            return {
+              preferences,
+              muted: window.webContents.isAudioMuted(),
+              noSandbox: app.commandLine.hasSwitch("no-sandbox"),
+            };
           }),
         );
       expect(state).toEqual({
@@ -162,6 +168,7 @@ test.skipIf(process.env.CUTROOM_TEST_DESKTOP !== "1")(
           sandbox: true,
         },
         muted: true,
+        noSandbox,
       });
       expect(
         await page.evaluate(() => typeof Reflect.get(globalThis, "require")),
