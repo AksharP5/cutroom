@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import {
   constants,
   copyFileSync,
+  existsSync,
   mkdtempSync,
   rmSync,
   writeFileSync,
@@ -565,6 +566,47 @@ describe.each(disks)("on $base", ({ base, clones }) => {
     expect(error).toContain("not valid UTF-8");
     expect(error).not.toContain("/proc/");
     expect(await staging()).toEqual([]);
+  });
+
+  test("cancelling a duplicate in the copy queue waits for staging cleanup", async () => {
+    const original = await runtime.projects.create({ name: "Cancelled copy" });
+    await addStarterClips(original);
+    await Promise.all(
+      Array.from({ length: 192 }, (_, index) =>
+        writeFile(
+          join(original.path, "assets", `asset-${index}.txt`),
+          "original",
+        ),
+      ),
+    );
+    const gate = Promise.withResolvers<void>();
+    const held = onCopyQueue(() => gate.promise);
+    try {
+      const job = await begin(original);
+      const [folder] = await staging();
+      if (!folder) throw new Error("The duplicate has no staging folder");
+      const stagedPath = join(root, "projects", folder);
+      const jobPath = `/duplicates/${job.id}`;
+      const response = await request(`${jobPath}/cancel`, "POST");
+      expect(response.status).toBe(200);
+      let current = DuplicateJobSchema.parse(await response.json());
+      expect(current.state.status).toBe("cancelling");
+      expect(existsSync(stagedPath)).toBe(true);
+
+      gate.resolve();
+      while (current.state.status === "cancelling") {
+        await Bun.sleep(0);
+        current = DuplicateJobSchema.parse(
+          await (await request(jobPath)).json(),
+        );
+      }
+      expect(current.state.status).toBe("cancelled");
+      expect(existsSync(stagedPath)).toBe(false);
+      expect(await listed()).toEqual([original.id]);
+    } finally {
+      gate.resolve();
+      await held;
+    }
   });
 
   test.skipIf(clones)(
