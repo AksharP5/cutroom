@@ -1,3 +1,4 @@
+// Cutroom awaits asynchronous proxy copy-lock cleanup, backported from HyperFrames #9344.
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
@@ -973,8 +974,11 @@ async function transcodeToCache(
     } finally {
       // No partial files: if anything above threw, remove whatever ffmpeg
       // may have partially written under the temp name.
-      if (existsSync(tempPath)) unlinkSync(tempPath);
-      release();
+      try {
+        if (existsSync(tempPath)) unlinkSync(tempPath);
+      } finally {
+        await release();
+      }
     }
   } finally {
     releaseSlot();
