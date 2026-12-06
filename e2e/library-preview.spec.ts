@@ -263,6 +263,41 @@ test("a preview that cannot be built says so and closes the source", async ({
   await expect(page.getByRole("group", { name: "Source" })).toHaveCount(0);
 });
 
+test("a library preview that never becomes ready closes and shows the timeline", async ({
+  page,
+  request,
+}, testInfo) => {
+  await openProject(page, request, "Library preview stalled");
+  const timelinePreview = page.locator(".edit-stage[data-preview-ready]");
+  await expect(timelinePreview).toBeVisible();
+  const release = Promise.withResolvers<void>();
+  const blocked = Promise.withResolvers<void>();
+  await page.route("**/runtime.js", async (route) => {
+    if (!route.request().frame().url().includes("/lt-fixture/"))
+      return route.continue();
+    blocked.resolve();
+    await release.promise;
+    await route.abort().catch(() => {});
+  });
+  try {
+    await openLibraryItem(page, "Lower Third, Fixture");
+    const source = page.getByRole("group", { name: "Source" });
+    await expect(source).toBeVisible();
+    await blocked.promise;
+    await expect(page.locator(".toast")).toContainText(
+      "Lower Third, Fixture could not be opened. The preview did not finish loading.",
+      { timeout: 18_000 },
+    );
+    await expect(source).toHaveCount(0);
+    await expect(timelinePreview).toBeVisible();
+    await page.screenshot({
+      path: testInfo.outputPath("timeline-restored.png"),
+    });
+  } finally {
+    release.resolve();
+  }
+});
+
 test("@performance a library row's first frame shows within 500 ms from the cache", async ({
   page,
   request,
