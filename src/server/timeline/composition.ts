@@ -2400,7 +2400,7 @@ export function mixCompositionInstances(
 ) {
   const canonical = (path: string) =>
     posix.normalize(path.replaceAll("\\", "/")).replace(/^\/+/, "");
-  const elements = scopeElements(parseElements(html).roots, "document");
+  const elements = compositionMarkup(html).all;
   const root =
     elements.find(
       ({ attrs }) =>
