@@ -526,6 +526,33 @@ const ROWS: Row[] = [
     },
     check: [...range(98, 160)],
   },
+  ...(["inline", "file"] as const).map<Row>((mount) => ({
+    name: `P16 relative starts inside a scene mounted ${mount === "file" ? "from a file" : "inline"}`,
+    fps: thirty,
+    frames: 126,
+    async setup(dir) {
+      const children = `<div id="anchor" data-duration="0.5"></div>
+        <div id="following" data-start="anchor + 0.2" data-duration="0.7" style="position:absolute;left:0;top:0;width:40px;height:36px;background:white"></div>
+        <div id="overlap" data-start="following - 0.2" data-duration="0.6" style="position:absolute;left:40px;top:0;width:40px;height:36px;background:white"></div>`;
+      if (mount === "file")
+        await writeFile(
+          join(dir, "relative-scene.html"),
+          `<template><div data-composition-id="relative" data-width="${WIDTH}" data-height="${HEIGHT}">${children}</div></template>`,
+        );
+      return composition(
+        thirty,
+        126,
+        `<div id="mount" data-composition-id="relative" data-start="1" data-duration="3" data-track-index="0" data-width="${WIDTH}" data-height="${HEIGHT}" style="position:absolute;inset:0"${
+          mount === "file"
+            ? ' data-composition-src="relative-scene.html"></div>'
+            : `>${children}</div>`
+        }`,
+      );
+    },
+    check: [29, 30, 50, 51, 64, 66, 71, 72, 83, 84, 119],
+    expected: (frame) =>
+      (frame >= 51 && frame < 72 ? 1 : 0) + (frame >= 66 && frame < 84 ? 2 : 0),
+  })),
 ];
 
 async function exportedLabels(
