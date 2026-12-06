@@ -11,6 +11,7 @@ export const usePipeline = create(() => ({
   active: false,
   drawn: [] as readonly string[],
   native: [] as readonly string[],
+  sourceRefusals: {} as Readonly<Record<string, string>>,
 }));
 usePipeline.subscribe(({ enabled }, previous) => {
   if (enabled !== previous.enabled)

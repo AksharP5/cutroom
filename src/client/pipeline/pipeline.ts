@@ -11,7 +11,7 @@ import {
   versionSourceAt,
 } from "../../shared/timeline/versions";
 import { framesBefore } from "../../shared/timeline/transition";
-import { useVersions } from "../edit/versions";
+import { startReadyAudition, useVersions } from "../edit/versions";
 import { localMediaPath } from "../../shared/media";
 import { isTimelinePath } from "../../shared/sourcePaths";
 import { useGradeBypass, usePreviewGrade } from "../edit/preview";
@@ -176,7 +176,6 @@ export function attachPipeline(
   );
   let plan: Plan | null = null;
   const sourceColours = new Map<string, FootageColour>();
-  let sourceRefusals: Record<string, string> = {};
   const explained = new Set<string>();
   let stopped: string | null = null;
   const stop = (reason: string) => {
@@ -450,6 +449,7 @@ export function attachPipeline(
     playing: boolean,
   ) {
     const { open, hovered } = useVersions.getState();
+    const { sourceRefusals } = usePipeline.getState();
     const clip = open
       ? view.timeline.clips.find(({ id }) => id === open)
       : undefined;
@@ -977,6 +977,13 @@ export function attachPipeline(
       stopped = null;
       if (!usePipeline.getState().active)
         usePipeline.setState({ active: true });
+      if (
+        state.kind === "stopped" &&
+        auditionAtDraw.hovered !== null &&
+        alternate &&
+        layers!.some(({ clip }) => clip.id === alternate.clip.id)
+      )
+        startReadyAudition(alternate.clip.id, auditionAtDraw.hovered);
     };
     const settle = async <T extends Picture>(requests: Promise<T>[]) => {
       const frames = await Promise.allSettled(requests);
@@ -1164,16 +1171,19 @@ export function attachPipeline(
       const path = localMediaPath(view.composition, src);
       if (path !== null) sourceColours.set(path, colour);
     }
-    sourceRefusals = refusals;
     plan = next;
     const drawn = Object.keys(next.drawable);
     const native = Object.keys(next.hyperframes);
     const previous = usePipeline.getState();
-    if (
-      drawn.join("\n") !== previous.drawn.join("\n") ||
-      native.join("\n") !== previous.native.join("\n")
-    )
-      usePipeline.setState({ drawn, native });
+    usePipeline.setState({
+      drawn:
+        drawn.join("\n") === previous.drawn.join("\n") ? previous.drawn : drawn,
+      native:
+        native.join("\n") === previous.native.join("\n")
+          ? previous.native
+          : native,
+      sourceRefusals: refusals,
+    });
     media.forgetFailures();
     sources.forgetFailures();
     // Read the index now: opening one mid-playback costs the clock a few frames.

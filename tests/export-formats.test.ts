@@ -1,5 +1,10 @@
 import { expect, test } from "bun:test";
-import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import {
+  encodeFramesFromDir,
+  getEncoderPreset,
+  spawnStreamingEncoder,
+} from "@hyperframes/engine";
+import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
@@ -97,12 +102,23 @@ const Streams = z.object({
       codec_name: z.string(),
       profile: z.string().optional(),
       pix_fmt: z.string().optional(),
+      color_space: z.string().optional(),
+      color_transfer: z.string().optional(),
+      color_primaries: z.string().optional(),
+      color_range: z.string().optional(),
       width: z.number().optional(),
       height: z.number().optional(),
       tags: z.record(z.string(), z.string()).optional(),
     }),
   ),
 });
+const webmColor = {
+  color_space: "bt709",
+  color_transfer: "iec61966-2-1",
+  color_primaries: "bt709",
+  color_range: "tv",
+};
+
 const probe = async (path: string) =>
   Streams.parse(
     JSON.parse(
@@ -123,9 +139,20 @@ async function frames(path: string, width = WIDTH, height = HEIGHT) {
     "error",
     // FFmpeg's own VP9 decoder drops the alpha layer; libvpx reads it.
     ...(path.endsWith(".webm") ? ["-c:v", "libvpx-vp9"] : []),
-    ...["-i", path, "-f", "rawvideo", "-pix_fmt", "rgba", "-"],
+    "-i",
+    path,
+    // Decode WebM as BT.709 even when its tags are missing.
+    ...(path.endsWith(".webm")
+      ? ["-vf", "scale=in_color_matrix=bt709:in_range=tv"]
+      : []),
+    "-f",
+    "rawvideo",
+    "-pix_fmt",
+    "rgba",
+    "-",
   ]);
   const size = width * height * 4;
+  expect(bytes.length % size).toBe(0);
   return Array.from({ length: bytes.length / size }, (_, index) => {
     const frame = bytes.subarray(index * size, (index + 1) * size);
     return {
@@ -153,6 +180,99 @@ const near = (actual: number[], expected: number[], tolerance: number) =>
   actual.every(
     (value, index) => Math.abs(value - expected[index]!) <= tolerance,
   );
+
+test.skipIf(!Bun.which("ffmpeg"))(
+  "WebM file and streaming encoders convert SDR frames to BT.709 and preserve alpha",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "webm-encoder-color-"));
+    const width = 32;
+    const height = 32;
+    const options = {
+      ...getEncoderPreset("standard", "webm"),
+      fps: { num: 30, den: 1 },
+      width,
+      height,
+    };
+    async function checkColor(path: string, alpha: number) {
+      expect((await probe(path))[0], path).toMatchObject(webmColor);
+      const decoded = await frames(path, width, height);
+      expect(decoded).toHaveLength(1);
+      const rgba = decoded[0]!.at(16, 16);
+      expect(near(rgba, [200, 60, 40, alpha], 3), JSON.stringify(rgba)).toBe(
+        true,
+      );
+    }
+
+    const framesToEncode = [
+      { extension: "png", pixelFormat: "rgba", imageFormat: "png", alpha: 128 },
+      {
+        extension: "jpg",
+        pixelFormat: "yuvj420p",
+        imageFormat: "jpeg",
+        alpha: 255,
+      },
+      {
+        extension: "raw",
+        pixelFormat: "rgb48le",
+        imageFormat: undefined,
+        alpha: 255,
+      },
+    ] as const;
+    try {
+      for (const {
+        extension,
+        pixelFormat,
+        imageFormat,
+        alpha,
+      } of framesToEncode) {
+        const directory = join(root, extension);
+        await mkdir(directory);
+        const input = join(directory, `0000.${extension}`);
+        await command([
+          "ffmpeg",
+          "-v",
+          "error",
+          "-f",
+          "lavfi",
+          "-i",
+          `color=c=0xc83c28@0.5:s=${width}x${height},format=${pixelFormat}`,
+          "-frames:v",
+          "1",
+          ...(imageFormat ? [] : ["-f", "rawvideo"]),
+          input,
+        ]);
+
+        if (imageFormat) {
+          const outputPath = join(root, `files-${extension}.webm`);
+          const result = await encodeFramesFromDir(
+            directory,
+            `%04d.${extension}`,
+            outputPath,
+            options,
+          );
+          expect(result.success, result.error).toBe(true);
+          await checkColor(outputPath, alpha);
+        }
+        const outputPath = join(root, `stream-${extension}.webm`);
+        const stream = await spawnStreamingEncoder(outputPath, {
+          ...options,
+          ...(pixelFormat === "rgb48le"
+            ? { rawInputFormat: pixelFormat }
+            : { imageFormat }),
+        });
+        await stream.writeFrame(
+          Buffer.from(await Bun.file(input).arrayBuffer()),
+        );
+        const result = await stream.close();
+        expect(result.success, result.error).toBe(true);
+        await checkColor(outputPath, alpha);
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+  30_000,
+);
 
 const ready = browserExecutable() && Bun.which("ffmpeg");
 
@@ -286,7 +406,7 @@ test.skipIf(!ready)(
             expect(video?.pix_fmt).toStartWith("yuva444p");
             expect(audio?.codec_name).toBe("aac");
           } else {
-            expect(video?.codec_name).toBe("vp9");
+            expect(video).toMatchObject({ codec_name: "vp9", ...webmColor });
             expect(video?.tags?.ALPHA_MODE).toBe("1");
             expect(audio?.codec_name).toBe("opus");
           }
