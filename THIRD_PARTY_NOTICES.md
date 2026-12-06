@@ -28,6 +28,8 @@ Cutroom modified the vendored standalone entry so a scene exported or bundled on
 
 Cutroom adapted the [upstream WebM color fix](https://github.com/heygen-com/hyperframes/pull/9362) in the vendored file and streaming encoders. WebM uses a BT.709 matrix and primaries, limited range, and the sRGB transfer of the captured frames. The conversion keeps transparency.
 
+Cutroom adapted the [upstream media source detection fix](https://github.com/heygen-com/hyperframes/commit/f3257c08f37c9bd09f90f7f81d4a197dfbe0bacd) in the vendored parser and producer. Export checks timed audio and video in the browser when a script writes a source through a target it cannot trace.
+
 Cutroom does not ship the `@hyperframes/studio` editor. Capture and rendering adapters build on the public Studio server and CLI implementations.
 
 Cutroom does not include code or assets extracted from the proprietary HyperFrames desktop application. HyperFrames and HeyGen names describe dependency provenance, not affiliation or endorsement.

@@ -924,7 +924,9 @@ export function useLaneGestures(options: LaneGestureOptions) {
           yInClip <= fadeInTop + handleH
         )
           return { ...hit, mix: "fadeIn" };
+      }
 
+      if (lane) {
         const points = drawnPoints(clip, timeline.fps, body);
         for (let index = points.length - 1; index >= 0; index--) {
           const point = points[index]!;

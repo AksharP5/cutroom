@@ -397,7 +397,9 @@ test("blade ignores empty pixel below clips, stationary hover clears on scroll/c
   const fadeY = fadeBox.y + fadeBox.height / 2;
 
   // Lock A1: hovering the fade handle and volume point must not hit audio controls or advertise edits.
-  await page.getByRole("button", { name: "Lock A1", exact: true }).click();
+  const lockA1 = page.getByRole("button", { name: "Lock A1", exact: true });
+  await lockA1.click();
+  await expect(lockA1).toHaveAttribute("aria-pressed", "true");
   for (const [x, y] of [
     [fadeX, fadeY],
     [pointX, pointY],
@@ -420,9 +422,16 @@ test("blade ignores empty pixel below clips, stationary hover clears on scroll/c
     expect(hit.cursor).not.toBe("ew-resize");
     expect(hit.cursor).not.toBe("move");
   }
-  await page.getByRole("button", { name: "Lock A1", exact: true }).click();
+  await lockA1.click();
+  await expect(lockA1).toHaveAttribute("aria-pressed", "false");
 
-  // 4b. Holding Shift over an audio volume point clears the move cursor on the point itself.
+  // 4b. The unlocked point is already a hit target before the pointer returns to it.
+  expect(
+    await volPoint.evaluate(
+      (point, { x, y }) => document.elementFromPoint(x, y) === point,
+      { x: pointX, y: pointY },
+    ),
+  ).toBe(true);
   await page.keyboard.press("a");
   await page.mouse.move(pointX, pointY);
   await expect(lanes).toHaveAttribute("data-cursor", "point");
@@ -435,6 +444,7 @@ test("blade ignores empty pixel below clips, stationary hover clears on scroll/c
       { x: pointX, y: pointY },
     ),
   ).toBe("move");
+  // Shift clears the move cursor on the point itself.
   await page.keyboard.down("Shift");
   await expect(lanes).not.toHaveAttribute("data-cursor");
   expect(

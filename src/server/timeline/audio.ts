@@ -234,7 +234,7 @@ async function decodeClips(
   return pieces.map(({ sound }, index) => ({ sound, samples: samples[index] }));
 }
 
-/** Integrated loudness and true peak of a file, or of the part of it a clip plays. */
+/** Integrated loudness and true peak of a file, or of a clip played into the stereo mix. */
 export async function measureLoudness(
   path: string,
   part?: { clip: Clip; fps: Timeline["fps"] },
@@ -242,6 +242,8 @@ export async function measureLoudness(
   const sound = part && soundWindow(part.clip, part.fps);
   const read =
     sound && exactAudioRead(sound.from, sound.seconds, await probe(path));
+  // Preview and export play mono clips at unity in both channels. Meter finished files as stored.
+  const meter = part ? "ebur128=peak=true:dualmono=true" : "ebur128=peak=true";
   const { stderr } = await run(
     [
       "-hide_banner",
@@ -252,7 +254,7 @@ export async function measureLoudness(
       path,
       "-vn",
       "-af",
-      [read?.filter, "ebur128=peak=true"].filter(Boolean).join(","),
+      [read?.filter, meter].filter(Boolean).join(","),
       "-f",
       "null",
       "-",

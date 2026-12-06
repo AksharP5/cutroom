@@ -59,7 +59,7 @@ import {
   timeAtSourceTime,
 } from "@hyperframes/core";
 import { parseHostVariableValues, readDeclaredDefaults } from "@hyperframes/core/compiler";
-import { extractMediaSrcMutations } from "@hyperframes/parsers";
+import { analyzeMediaSrcMutations } from "@hyperframes/parsers";
 import type { BrowserMediaElement, CompiledComposition } from "../../htmlCompiler.js";
 import {
   discoverMediaFromBrowser,
@@ -268,10 +268,9 @@ function reconcileBrowserMediaEnd(
 }
 
 /**
- * Runtime-created media does not exist when the static compiler scans the HTML.
- * Launch a browser probe so discoverMediaFromBrowser can reconcile it before
- * extraction, even when the root duration is already known. External script
- * sources have no inline text to inspect and remain a known heuristic gap.
+ * The static compiler can miss media created by a script or source changes made
+ * during initialization. Probe those cases before extraction even when the root
+ * duration is known. This scan sees inline scripts only.
  */
 function hasRuntimeMediaChanges(html: string): boolean {
   const { document } = parseHTML(html);
@@ -286,13 +285,19 @@ function hasRuntimeMediaChanges(html: string): boolean {
   );
   if (insertedMedia) return true;
 
+  const media = [...document.querySelectorAll("video, audio")];
+  if (media.length === 0) return false;
+  // Browser discovery reconciles timed video and audio elements.
+  const hasTimedMedia = media.some((element) => element.hasAttribute("data-start"));
   const isManagedMedia = (element: Element): boolean => {
     const name = element.tagName.toLowerCase();
     if (name === "video" || name === "audio") return true;
     return name === "source" && element.closest("video, audio") !== null;
   };
   for (const script of scriptBodies) {
-    for (const mutation of extractMediaSrcMutations(script)) {
+    const { mutations, hasUntracedWrite } = analyzeMediaSrcMutations(script);
+    if (hasTimedMedia && hasUntracedWrite) return true;
+    for (const mutation of mutations) {
       try {
         const id = /^#[A-Za-z_][\w-]*$/.test(mutation.selector) ? mutation.selector.slice(1) : null;
         const idTarget = id ? document.getElementById(id) : null;
