@@ -3578,6 +3578,10 @@ function drawEntry(entry: ColorGradingEntry): boolean {
   const injectedFrameSource = isRenderFrameImage(source);
   if (injectedFrameSource) keepCanvasAboveSource(entry, source);
   syncSourceAppearance(entry, source, injectedFrameSource);
+  if (!entry.sourceVisibleForCanvas) {
+    entry.canvas.style.visibility = "hidden";
+    return false;
+  }
   const placed = placeCanvas(entry, source, sourceSize);
   if (!placed) return false;
   const { layout, uv } = placed;
