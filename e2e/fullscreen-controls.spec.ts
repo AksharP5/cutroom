@@ -437,9 +437,9 @@ test("fullscreen keyboard focus retention and volume slider arrow keys", async (
   await expect(page.locator(".edit-stage[data-preview-ready]")).toBeVisible();
 
   await page.keyboard.press("KeyP");
-  await expect
-    .poll(() => page.evaluate(() => document.fullscreenElement !== null))
-    .toBe(true);
+  await expect(page.locator(".edit-viewer:fullscreen")).toHaveAttribute(
+    "data-fs-idle",
+  );
 
   const controls = page.locator(".edit-viewer > .fs-controls");
   const bar = controls.locator(".fs-bar");
@@ -514,9 +514,9 @@ test("exiting Source fullscreen mid-scrub releases transport so Play works on fi
   await expect(page.locator(".edit-source-media")).toBeVisible();
 
   await page.keyboard.press("KeyP");
-  await expect
-    .poll(() => page.evaluate(() => document.fullscreenElement !== null))
-    .toBe(true);
+  await expect(page.locator(".edit-viewer:fullscreen")).toHaveAttribute(
+    "data-fs-idle",
+  );
   await page.mouse.move(720, 450);
   const controls = page.locator(".edit-viewer > .fs-controls");
   await expect(controls).toHaveAttribute("data-visible");
@@ -555,9 +555,9 @@ test("fullscreen controls meet WCAG contrast over pure white footage", async ({
   await expect(page.locator(".edit-stage[data-preview-ready]")).toBeVisible();
 
   await page.keyboard.press("KeyP");
-  await expect
-    .poll(() => page.evaluate(() => document.fullscreenElement !== null))
-    .toBe(true);
+  await expect(page.locator(".edit-viewer:fullscreen")).toHaveAttribute(
+    "data-fs-idle",
+  );
   await page.mouse.move(640, 360);
   const controls = page.locator(".edit-viewer > .fs-controls");
   await expect(controls).toHaveAttribute("data-visible");
