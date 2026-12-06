@@ -16,6 +16,7 @@ import {
   EDIT_HISTORY_HEADER,
   GROUPED_EDIT_HEADER,
   TAB_ORIGIN_HEADER,
+  TIMELINE_SAVE_ECHO_HEADER,
   CommandSchema,
   ClipboardSchema,
   TimelineViewSchema,
@@ -1427,6 +1428,9 @@ async function send(edit: Edit) {
           headers: {
             [TAB_ORIGIN_HEADER]: tabOrigin,
             ...(edit.grouped && { [GROUPED_EDIT_HEADER]: "1" }),
+            ...(base.composition === ROOT_COMPOSITION && {
+              [TIMELINE_SAVE_ECHO_HEADER]: "1",
+            }),
           },
           readAfter: edit.onScreen,
         },

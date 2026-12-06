@@ -1561,6 +1561,8 @@ export const ClipEditSchema = z.object({
 
 export const TAB_ORIGIN_HEADER = "x-cutroom-tab-origin";
 export const GROUPED_EDIT_HEADER = "x-cutroom-grouped-edit";
+/** Marks a root command whose caller reads the saved timeline if it loses the response. */
+export const TIMELINE_SAVE_ECHO_HEADER = "x-cutroom-timeline-save-echo";
 /** On a command batch's answer: what the edit did, naming its clips, URI-encoded. */
 export const EDIT_SUMMARY_HEADER = "x-cutroom-edit-summary";
 export const EDIT_WARNING_HEADER = "x-cutroom-edit-warning";

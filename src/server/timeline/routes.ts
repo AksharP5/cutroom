@@ -52,6 +52,7 @@ import {
   GROUPED_EDIT_HEADER,
   EDIT_SUMMARY_HEADER,
   TAB_ORIGIN_HEADER,
+  TIMELINE_SAVE_ECHO_HEADER,
   TabOriginSchema,
   CommandBatchSchema,
   CopyClipsSchema,
@@ -1306,10 +1307,11 @@ export function createTimelineRoutes(
           TabOriginSchema.optional(),
           c.req.header(TAB_ORIGIN_HEADER),
         ) ?? null;
-      const echoOrigin =
-        c.req.header(GROUPED_EDIT_HEADER) === "1"
-          ? (origin ?? undefined)
-          : undefined;
+      const echoes =
+        c.req.header(GROUPED_EDIT_HEADER) === "1" ||
+        (composition === "index.html" &&
+          c.req.header(TIMELINE_SAVE_ECHO_HEADER) === "1");
+      const echoOrigin = echoes ? (origin ?? undefined) : undefined;
       const {
         view: { detectAnimation, ...result },
         encodedSummary,
