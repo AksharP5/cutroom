@@ -1,4 +1,5 @@
 // Cutroom awaits asynchronous proxy copy-lock cleanup, backported from HyperFrames #9344.
+// Cutroom protects resolved proxy paths through the preview stream handoff.
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
@@ -17,7 +18,7 @@ import { findFfBinary } from "@hyperframes/parsers/ff-binaries";
 import { alphaDecoderFor } from "@hyperframes/parsers/media-alpha";
 import { ffmpegHasHdrFilters } from "./hdrFilters.js";
 import { probeFirstFrameColour, probeMediaMetadata } from "./mediaMetadata.js";
-import { cleanupProxyCache } from "./proxyCache.js";
+import { cleanupProxyCache, type ProxyCacheRead } from "./proxyCache.js";
 import {
   contentCopyKey,
   contentIndexPath,
@@ -256,6 +257,7 @@ interface ProxyJob {
   /** Set while the job waits for a slot. */
   queued?: { start: () => void; drop: () => void };
   abandoned: AbortController;
+  reads: Set<ProxyCacheRead>;
   progress: Set<(progress: ProxyProgress) => void>;
   lastProgress?: ProxyProgress;
 }
@@ -349,15 +351,25 @@ function forget(job: ProxyJob): void {
   if (inFlight.get(job.cachePath)?.job === job) inFlight.delete(job.cachePath);
 }
 
-function maintainProxyCache(cacheDir: string, staleTempMs?: number): void {
+function maintainProxyCache(
+  cacheDir: string,
+  { staleTempMs, usedPath }: { staleTempMs?: number; usedPath?: string } = {},
+): void {
   try {
-    cleanupProxyCache(cacheDir, { protectedPaths: new Set(inFlight.keys()), staleTempMs });
+    const protectedPaths = new Set(inFlight.keys());
+    if (usedPath) protectedPaths.add(usedPath);
+    cleanupProxyCache(cacheDir, { protectedPaths, staleTempMs });
   } catch (error) {
     // Cache maintenance must never turn a playable preview into an error.
     console.warn(
       `[media-proxy] cache cleanup failed: ${error instanceof Error ? error.message : String(error)}`,
     );
   }
+}
+
+function handOffProxyPath(job: ProxyJob, path: string): string {
+  for (const read of job.reads) read.protect(path);
+  return path;
 }
 
 function markCacheEntryUsed(cachePath: string): void {
@@ -921,7 +933,7 @@ async function transcodeToCache(
   await acquireSlot(job);
   try {
     // Another caller may have finished (or a pre-warm beat us) while queued.
-    if (existsSync(cachePath)) return cachePath;
+    if (existsSync(cachePath)) return handOffProxyPath(job, cachePath);
 
     const cacheDir = dirname(cachePath);
     mkdirWithinProject(projectDir, cacheDir);
@@ -938,7 +950,7 @@ async function transcodeToCache(
     const sameContent = readCopyIndex(contentIndex);
     if (sameContent) {
       writeCopyIndex(fastIndexPath(cachePath), sameContent);
-      return sameContent;
+      return handOffProxyPath(job, sameContent);
     }
     const release = await acquireCopyLock(
       cachePath,
@@ -949,7 +961,7 @@ async function transcodeToCache(
         ? new ProxyTranscodeError(error.message, null, "")
         : error;
     });
-    if (!release) return cachePath;
+    if (!release) return handOffProxyPath(job, cachePath);
     const tempPath = join(cacheDir, `.tmp-${randomUUID()}-${basename(cachePath)}`);
     try {
       const chunkPrefix = join(
@@ -969,6 +981,7 @@ async function transcodeToCache(
       );
       renameSync(tempPath, cachePath);
       writeCopyIndex(contentIndex, cachePath);
+      handOffProxyPath(job, cachePath);
       maintainProxyCache(cacheDir);
       return cachePath;
     } finally {
@@ -1041,8 +1054,9 @@ export async function resolveProxy(
   const source = canonicalizeProxySource(projectDir, absoluteSourcePath);
   const cachePath = getCanonicalProxyCachePath(source, variant, box, options.limitSeconds);
   if (existsSync(cachePath)) {
+    options.read?.protect(cachePath);
     markCacheEntryUsed(cachePath);
-    maintainProxyCache(dirname(cachePath));
+    maintainProxyCache(dirname(cachePath), { usedPath: cachePath });
     return cachePath;
   }
 
@@ -1064,6 +1078,7 @@ export async function resolveProxy(
       background: options.background === true,
       callers: 0,
       abandoned: new AbortController(),
+      reads: new Set(),
       progress: new Set(),
     };
     const promise = transcodeToCache(
@@ -1088,6 +1103,7 @@ export async function resolveProxy(
     entry = { promise, job };
     inFlight.set(cachePath, entry);
   }
+  options.read?.waitFor(entry.job.reads);
   if (options.priority) prioritize(entry.job);
   const listener = options.onProgress;
   const joined = joinJob(entry.promise, entry.job, options.signal);
@@ -1117,13 +1133,12 @@ export async function resolveProxies(
 ): Promise<PromiseSettledResult<string>[]> {
   const first = sources[0];
   if (first) {
-    maintainProxyCache(
-      dirname(getProxyCachePath(projectDir, first.sourcePath, first.variant)),
-      Math.min(
+    maintainProxyCache(dirname(getProxyCachePath(projectDir, first.sourcePath, first.variant)), {
+      staleTempMs: Math.min(
         Number(process.env.HYPERFRAMES_PROXY_CACHE_STALE_TEMP_MS) || UNTOUCHED_TEMP_IS_DEAD_MS,
         UNTOUCHED_TEMP_IS_DEAD_MS,
       ),
-    );
+    });
   }
   const results: PromiseSettledResult<string>[] = [];
   let next = 0;
@@ -1202,6 +1217,7 @@ export interface ResolveProxyOptions {
   priority?: boolean;
   background?: boolean;
   signal?: AbortSignal;
+  read?: ProxyCacheRead;
   /** Hears how far the shared copy has got, from the first caller's start to the copy's end. */
   onProgress?: (progress: ProxyProgress) => void;
 }
