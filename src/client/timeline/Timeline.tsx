@@ -7,6 +7,7 @@ import { useWorkspace } from "../workspace";
 import { offlineMediaPath } from "../edit/offlineMedia";
 import { clipVideoPath, usePreparation } from "../edit/preparation";
 import { previewImageSources, useVariables } from "../edit/variables";
+import { isAuditioning } from "../edit/versions";
 import { isAudioKind } from "../../shared/timeline/schema";
 import { voiceoverTrack } from "../../shared/voiceover";
 import { ClipMix, mixBody } from "./mix";
@@ -1856,7 +1857,7 @@ export function Timeline({
       playhead.current?.style.setProperty("--f", String(frame));
       playheadHead.current?.style.setProperty("--f", String(frame));
       markSpeedPlayhead(frame);
-      if (!scrubbing.current)
+      if (!scrubbing.current && !isAuditioning())
         viewport.current?.follow(frame, clock.direction());
     };
     write();
