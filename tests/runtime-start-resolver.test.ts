@@ -24,33 +24,57 @@ test("a caller fallback does not become a clip or composition start", () => {
   expect(resolveStartForElement(document.getElementById("a")!)).toBe(0);
 });
 
-test("a nested reference follows the target's effective end in its time basis", () => {
+test("an implicit reference target starts at local zero in its own scene", () => {
   const { document } = parseHTML(`<!doctype html><html><body>
     <main data-composition-id="main" data-start="0">
-      <section data-composition-id="scene" data-start="5">
-        <audio id="local" data-start="1" data-end="3"></audio>
-        <div id="after-local" data-start="local"></div>
-        <video id="global" data-start="7" data-end="9" data-hf-media-start-basis="global"></video>
-        <div id="after-global" data-start="global"></div>
-        <div id="inherited" data-end="9"></div>
-        <div id="after-inherited" data-start="inherited"></div>
+      <div id="anchor" data-start="10" data-duration="2"></div>
+      <section data-composition-id="trimmed" data-start="2" data-playback-start="4">
+        <div id="anchor" data-duration="1"></div>
+        <div id="after-trimmed" data-start="anchor" data-duration="1"></div>
+      </section>
+      <section data-composition-id="later" data-start="5">
+        <div id="anchor" data-duration="2"></div>
+        <div id="after-later" data-start="anchor" data-duration="1"></div>
       </section>
     </main>
   </body></html>`);
-  const { resolveDurationForElement, resolveStartForElement } =
-    createRuntimeStartTimeResolver({ documentRef: document });
+  const { resolveStartForElement } = createRuntimeStartTimeResolver({
+    documentRef: document,
+  });
 
-  expect(resolveStartForElement(document.getElementById("after-local")!)).toBe(
-    8,
+  expect(
+    resolveStartForElement(document.getElementById("after-trimmed")!),
+  ).toBe(-1);
+  expect(resolveStartForElement(document.getElementById("after-later")!)).toBe(
+    7,
   );
-  expect(resolveDurationForElement(document.getElementById("global")!)).toBe(2);
-  expect(resolveStartForElement(document.getElementById("after-global")!)).toBe(
-    9,
-  );
-  expect(resolveDurationForElement(document.getElementById("inherited")!)).toBe(
-    4,
+});
+
+test("explicit media starts and their local references keep their own bases", () => {
+  const { document } = parseHTML(`<!doctype html><html><body>
+    <main data-composition-id="main" data-start="0">
+      <section data-composition-id="scene" data-start="5">
+        <audio id="local" data-start="1" data-duration="2"></audio>
+        <audio id="after-local" data-start="local" data-duration="1"></audio>
+        <audio id="global" data-start="7" data-duration="2" data-hf-media-start-basis="global"></audio>
+        <audio id="after-global" data-start="global" data-duration="1"></audio>
+      </section>
+    </main>
+  </body></html>`);
+  const { resolveMediaStartForElement } = createRuntimeStartTimeResolver({
+    documentRef: document,
+  });
+
+  expect(resolveMediaStartForElement(document.getElementById("local")!)).toBe(
+    6,
   );
   expect(
-    resolveStartForElement(document.getElementById("after-inherited")!),
-  ).toBe(9);
+    resolveMediaStartForElement(document.getElementById("after-local")!),
+  ).toBe(8);
+  expect(resolveMediaStartForElement(document.getElementById("global")!)).toBe(
+    7,
+  );
+  expect(
+    resolveMediaStartForElement(document.getElementById("after-global")!),
+  ).toBe(14);
 });

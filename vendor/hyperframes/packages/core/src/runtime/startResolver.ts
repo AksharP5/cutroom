@@ -18,7 +18,6 @@ import {
   type HostSlot,
   isRootGlobalMediaStart,
   MEDIA_START_BASIS_ATTR,
-  readMediaStartBasis,
   resolveMediaStartSeconds,
   type MediaStartInput,
 } from "../mediaTiming";
@@ -72,43 +71,18 @@ export function createRuntimeStartTimeResolver(params: {
   const authoredAttr = (element: Element, name: string) =>
     includeAuthoredTimingAttrs ? element.getAttribute(name) : null;
 
-  const resolveInheritedHostStart = (element: Element): number => {
-    const compositionRoot = compositionScopeOf(element);
-    return compositionRoot ? Math.max(0, resolveStartForElementInternal(compositionRoot, 0)) : 0;
-  };
-
-  const resolveEffectiveTargetStart = (element: Element): number =>
-    isMediaElement(element)
-      ? resolveMediaStartForElement(element)
-      : resolveStartForElementInternal(element, resolveInheritedHostStart(element));
-
-  const resolveAuthoredDuration = (element: Element): number | null => {
-    const explicit = resolveAuthoredTimingWindow({
+  const resolveAuthoredDuration = (element: Element): number | null =>
+    resolveAuthoredTimingWindow({
       start: 0,
       duration: element.getAttribute("data-duration"),
       authoredDuration: authoredAttr(element, "data-hf-authored-duration"),
-    })?.duration;
-    if (explicit != null) return explicit;
-    const end = element.getAttribute("data-end");
-    const authoredEnd = authoredAttr(element, "data-hf-authored-end");
-    if (end == null && authoredEnd == null) return null;
-    // Local-basis media `data-end` is scene-local (matching renderMediaCollector);
-    // global-basis media and non-media elements measure `data-end` in root time (matching timeline.ts).
-    const isGlobalBasis =
-      readMediaStartBasis(element.getAttribute(MEDIA_START_BASIS_ATTR)) === "global";
-    const start = isMediaElement(element)
-      ? isGlobalBasis
-        ? resolveMediaStartForElement(element)
-        : resolveMediaStartForElement(element) - resolveHostOffsetForElement(element)
-      : resolveEffectiveTargetStart(element);
-    return (
-      resolveAuthoredTimingWindow({
-        start,
-        end,
-        authoredEnd,
-      })?.duration ?? null
-    );
-  };
+    })?.duration ??
+    resolveAuthoredTimingWindow({
+      start: resolveStartForElementInternal(element, 0),
+      end: element.getAttribute("data-end"),
+      authoredEnd: authoredAttr(element, "data-hf-authored-end"),
+    })?.duration ??
+    null;
 
   const positive = (value: number | null | undefined): number | null =>
     value != null && Number.isFinite(value) && value > 0 ? value : null;
@@ -172,7 +146,8 @@ export function createRuntimeStartTimeResolver(params: {
     }
     const target = findReferenceTarget(expression.refId, element);
     if (!target) return null;
-    const targetStart = resolveEffectiveTargetStart(target);
+    // An implicit start is local zero. A host in-point cuts that time rather than moving it.
+    const targetStart = resolveStartForElementRaw(target) ?? resolveHostOffsetForElement(target);
     const targetDuration = resolveDurationForElement(target) ?? 0;
     // Clamped at local 0, as a numeric start is, once an in-point puts local 0 before 0.
     const floor = Math.min(0, resolveHostOffsetForElement(element));
@@ -211,12 +186,15 @@ export function createRuntimeStartTimeResolver(params: {
    * cache, WebAudio scheduling — must come through here, or the timeline the
    * editor draws stops matching the timeline that plays.
    */
-  const mediaStartInput = (element: Element): MediaStartInput => ({
-    authoredStart: parseStrictFiniteTimingNumber(element.getAttribute("data-start")),
-    hostStart: resolveHostOffsetForElement(element),
-    hasAutoStart: element.hasAttribute("data-hf-auto-start"),
-    basis: element.getAttribute(MEDIA_START_BASIS_ATTR),
-  });
+  const mediaStartInput = (element: Element): MediaStartInput => {
+    const compositionRoot = element.closest("[data-composition-id]");
+    return {
+      authoredStart: parseStrictFiniteTimingNumber(element.getAttribute("data-start")),
+      hostStart: compositionRoot ? resolveCompositionOrigin(compositionRoot) : 0,
+      hasAutoStart: element.hasAttribute("data-hf-auto-start"),
+      basis: element.getAttribute(MEDIA_START_BASIS_ATTR),
+    };
+  };
 
   const resolveMediaStartForElement = (element: Element): number => {
     const input = mediaStartInput(element);
