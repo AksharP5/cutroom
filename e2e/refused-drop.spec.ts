@@ -445,7 +445,7 @@ test("DOM linked clip mid-return grab preserves vertical position and trim edge 
   await expect(lanes).not.toHaveAttribute("data-sliding");
 });
 
-test("grabbing a deselected canvas clip mid-return at Fit zoom preserves live position on click and drag", async ({
+test("grabbing a deselected canvas clip mid-return at Fit zoom preserves its position", async ({
   page,
   request,
 }) => {
@@ -482,7 +482,11 @@ test("grabbing a deselected canvas clip mid-return at Fit zoom preserves live po
   await lockTrack(request, project.id, 1);
   await expect(timeline.locator('[data-clip="title"]')).toHaveClass(/locked/);
   await page.addStyleTag({
-    content: ".tl-lanes { --duration-settle: 8000ms; }",
+    // Give the real pointer time to catch the narrow canvas clip halfway back.
+    content: `.tl-lanes {
+      --duration-settle: 3200ms;
+      --spring-settle: linear(0, 0 20%, 0.5 35%, 0.5 70%, 1);
+    }`,
   });
 
   // At Fit zoom, v-2 and a-2 are narrow same-source run clips drawn on the canvas (no DOM clip box).
@@ -522,29 +526,37 @@ test("grabbing a deselected canvas clip mid-return at Fit zoom preserves live po
   await expect(timeline.locator('[data-clip="a-2"]')).toHaveCount(0);
   await expect(lanes).toHaveAttribute("data-sliding", "");
 
-  // Scan 1.5px steps along the return path from beforeEscape toward home until .tl-hover lights up.
-  const dy = beforeEscape.y - (v1Lane.y + 1);
-  const dx = beforeEscape.x - homeX;
-  let hitPoint: { x: number; y: number } | null = null;
-  for (let shift = 0; shift <= Math.max(60, dx - 10); shift += 1.5) {
-    const px = beforeEscape.x + beforeEscape.width / 2 - shift;
-    const py =
-      beforeEscape.y + beforeEscape.height / 2 - (dx ? (dy * shift) / dx : 0);
-    await page.mouse.move(px, py);
-    const hovered = await timeline
-      .locator(".tl-hover")
-      .evaluate((el) => el.hasAttribute("data-hover"));
-    if (hovered) {
-      hitPoint = { x: px, y: py };
-      break;
-    }
-  }
-  expect(hitPoint).not.toBeNull();
-
-  // Grab the returning canvas clip at the left edge of its live hover box (since it is sliding left).
-  const hoverBox = (await timeline.locator(".tl-hover").boundingBox())!;
-  await page.mouse.move(hoverBox.x, hoverBox.y + hoverBox.height / 2);
+  const beforeGrab = page.evaluate(
+    () =>
+      new Promise<{ id: string | null; x: number; y: number }>((resolve) => {
+        window.addEventListener(
+          "pointerdown",
+          (event) => {
+            const lanes = document.querySelector(".tl-lanes")!;
+            const hover = lanes.querySelector(".tl-hover[data-hover]");
+            const rect = hover?.getBoundingClientRect();
+            resolve({
+              id: event.isTrusted && rect ? lanes.getAttribute("title") : null,
+              x: rect?.x ?? NaN,
+              y: rect?.y ?? NaN,
+            });
+          },
+          { capture: true, once: true },
+        );
+      }),
+  );
+  const releasedCenterX = beforeEscape.x + beforeEscape.width / 2;
+  const releasedCenterY = beforeEscape.y + beforeEscape.height / 2;
+  await page.mouse.move(
+    (releasedCenterX + homeCenterX) / 2,
+    (releasedCenterY + homeCenterY) / 2,
+  );
+  await expect(lanes).toHaveAttribute("title", "v-2");
   await page.mouse.down();
+  const caught = await beforeGrab;
+  expect(caught.id).toBe("v-2");
+  expect(caught.x).toBeGreaterThan(homeX + 20);
+  expect(caught.x).toBeLessThan(beforeEscape.x - 20);
   await expect(timeline.locator('[data-clip="v-2"]')).toHaveCount(1);
   await expect(timeline.locator('[data-clip="a-2"]')).toHaveCount(1);
   await expect(lanes).not.toHaveAttribute("data-sliding");
@@ -554,18 +566,22 @@ test("grabbing a deselected canvas clip mid-return at Fit zoom preserves live po
   const promotedA = (await timeline
     .locator('[data-clip="a-2"]')
     .boundingBox())!;
-  expect(promotedV.x).toBeGreaterThan(homeX + 20);
-  expect(promotedA.x).toBeGreaterThan(homeX + 20);
+  expect(Math.abs(promotedV.x - caught.x)).toBeLessThan(1.5);
+  expect(Math.abs(promotedV.y - caught.y)).toBeLessThan(1.5);
   expect(Math.abs(promotedV.x - promotedA.x)).toBeLessThan(3);
 
   // Releasing without drag must resume the return from that live position without jumping home.
   await page.mouse.up();
   await expect(lanes).toHaveAttribute("data-sliding", "");
   const resumedV = (await timeline.locator('[data-clip="v-2"]').boundingBox())!;
-  expect(resumedV.x).toBeGreaterThan(homeX + 10);
+  expect(Math.abs(resumedV.x - promotedV.x)).toBeLessThan(1.5);
+  expect(Math.abs(resumedV.y - promotedV.y)).toBeLessThan(1.5);
   await expect(lanes).not.toHaveAttribute("data-sliding");
   const settledV = (await timeline.locator('[data-clip="v-2"]').boundingBox())!;
   expect(settledV.x).toBeCloseTo(homeX, 1);
+  expect(Math.abs(settledV.y + settledV.height / 2 - homeCenterY)).toBeLessThan(
+    1.5,
+  );
 });
 
 test("scrolling away and back mid-return continues the active slide on remounted DOM elements", async ({
