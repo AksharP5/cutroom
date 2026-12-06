@@ -68,6 +68,7 @@ function installAudition(
     __cutroomShowAudition?: (
       video: HTMLVideoElement,
       show: () => boolean,
+      current: () => boolean,
     ) => void;
   };
   win.__cutroomAuditionGains = new WeakMap();
@@ -139,8 +140,9 @@ function installAudition(
     listed = data.listed === true;
     refresh();
     const mine = ++request;
+    const current = () => request === mine;
     const show = () => {
-      if (request !== mine) return false;
+      if (!current()) return false;
       for (const host of hosts) {
         const shown = host.dataset.cutroomVersion === index;
         if (host instanceof HTMLMediaElement) {
@@ -183,7 +185,7 @@ function installAudition(
         host.dataset.cutroomVersion === index,
     );
     if (video && win.__cutroomShowAudition)
-      win.__cutroomShowAudition(video, show);
+      win.__cutroomShowAudition(video, show, current);
     else show();
   });
 }

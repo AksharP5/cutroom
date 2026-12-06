@@ -1591,6 +1591,8 @@ Loading that document when a clip with versions is selected, before its list ope
 
 The numbered-frame test holds the alternate's original range request while its prepared proxy draws source frame 24 on a 30 fps timeline. Moving back to the saved row interrupts the wait for the original. Escape restores timeline frame 50, which shows numbered source frame 20. The test reads that number from the canvas before and after releasing the delayed request.
 
+Native audition can also look up the hovered take's scrub proxy without waiting for discovery to reach that file. With an earlier lookup and the alternate's original read both held, the native regression test reads source frame 24 from the visible proxy and returns to source frame 20 on Escape. This still requires the native audition document to be ready.
+
 The headed Chromium 155 retest of the same 100-cut sample measured 219.7 ms for cold Wide at a menu age of 63.3 ms. Nine forward hovers had a 37.1 ms median (25.3–128.7 ms) and nine reverse hovers had a 41.5 ms median (33.5–79.2 ms). The first opening still depends on original range reads when the scrub proxy is being made. These timings use Chromium's composited screencast samples. The 50 ms cold and 15–20 ms warm budgets remain open. Each of the three reopen cycles went from nine configured WebCodecs decoders to seven. Chromium PSS was 1,032 MiB before opening, 1,156 MiB with the list open and 1,190 MiB after the cycles.
 
 The 100-cut headed comparison used `e95f5eba` as the baseline. The menu was open on the first clip while playing an alternate. PSS is in MiB. The closed figure was sampled 300 ms after the audition preview was replaced.

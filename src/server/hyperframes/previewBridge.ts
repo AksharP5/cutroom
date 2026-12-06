@@ -115,6 +115,7 @@ interface PreviewWindow extends DiagnosticWindow {
   __cutroomShowAudition?: (
     video: HTMLVideoElement,
     show: () => boolean,
+    current: () => boolean,
   ) => void;
   __player?: {
     play(): void;
@@ -2848,10 +2849,23 @@ function installPreviewBridge(
   // draws until the source decodes the exact frame. Paths are the project's, as the media
   // service names them; the capability prefix is this document's.
   const capability = /^\/api\/isolated\/[^/]+\//.exec(location.pathname)?.[0];
-  const scrubSources = new Map<
-    string,
-    { key?: string; failed?: boolean; proxy?: HTMLVideoElement; used: number }
-  >();
+  type ScrubSource = {
+    key?: string;
+    failed?: boolean;
+    proxy?: HTMLVideoElement;
+    lookup?: Promise<boolean>;
+    retryAfter?: number;
+    used: number;
+  };
+  const scrubSources = new Map<string, ScrubSource>();
+  const scrubSource = (path: string) => {
+    let source = scrubSources.get(path);
+    if (!source) {
+      source = { used: 0 };
+      scrubSources.set(path, source);
+    }
+    return source;
+  };
   const scrubPath = (video: HTMLVideoElement) => {
     if (!capability) return null;
     const url = new URL(
@@ -2869,6 +2883,39 @@ function installPreviewBridge(
       return null;
     }
   };
+  const SCRUB_RETRY_MS = 2000;
+  // True means the proxy is being made and discovery should check it again.
+  const lookupScrub = (path: string, source: ScrubSource) => {
+    if (source.key || source.failed || retired) return false;
+    if (source.retryAfter && performance.now() < source.retryAfter) return true;
+    source.lookup ??= (async () => {
+      const response = await fetch(
+        `${capability}scrub?path=${encodeURIComponent(path)}`,
+      );
+      if (response.status === 202) {
+        source.retryAfter = performance.now() + SCRUB_RETRY_MS;
+        return true;
+      }
+      const body: unknown =
+        response.status === 200 ? await response.json() : null;
+      if (
+        body &&
+        typeof body === "object" &&
+        "key" in body &&
+        typeof body.key === "string" &&
+        /^[a-f0-9]{64}$/.test(body.key)
+      )
+        source.key = body.key;
+      else source.failed = true;
+      return false;
+    })()
+      .catch(() => {
+        source.failed = true;
+        return false;
+      })
+      .finally(() => delete source.lookup);
+    return source.lookup;
+  };
   let discovering = false;
   /** Asks for every source's proxy, which also starts making the missing ones. */
   const discoverScrubs = () => {
@@ -2884,27 +2931,12 @@ function installPreviewBridge(
             const path = scrubPath(video);
             if (!path || checked.has(path)) continue;
             checked.add(path);
-            const source = scrubSources.get(path) ?? { used: 0 };
-            scrubSources.set(path, source);
+            const source = scrubSource(path);
             if (source.key || source.failed) continue;
-            const response = await fetch(
-              `${capability}scrub?path=${encodeURIComponent(path)}`,
-            ).catch(() => null);
-            const body: unknown =
-              response?.status === 200 ? await response.json() : null;
-            if (
-              body &&
-              typeof body === "object" &&
-              "key" in body &&
-              typeof body.key === "string" &&
-              /^[a-f0-9]{64}$/.test(body.key)
-            )
-              source.key = body.key;
-            else if (response?.status === 202) pending = true;
-            else source.failed = true;
+            if (await lookupScrub(path, source)) pending = true;
           }
           if (pending)
-            await new Promise((resolve) => setTimeout(resolve, 2000));
+            await new Promise((resolve) => setTimeout(resolve, SCRUB_RETRY_MS));
         }
       } finally {
         discovering = false;
@@ -2917,11 +2949,19 @@ function installPreviewBridge(
     delete source.proxy;
   };
   /** A loaded proxy for a source, or null when it is unknown, missing or slow to load. */
-  const proxyFor = async (video: HTMLVideoElement) => {
+  const proxyFor = async (
+    video: HTMLVideoElement,
+    auditionNeedsProxy?: () => boolean,
+  ) => {
     const path = scrubPath(video);
-    const source = path ? scrubSources.get(path) : undefined;
-    if (path && !source) discoverScrubs();
-    if (!source?.key) return null;
+    if (!path) return null;
+    let source = scrubSources.get(path);
+    if (auditionNeedsProxy && !source?.key) {
+      source ??= scrubSource(path);
+      await lookupScrub(path, source);
+    } else if (!source) discoverScrubs();
+    if (!source?.key || retired || auditionNeedsProxy?.() === false)
+      return null;
     source.used = performance.now();
     if (source.proxy?.error) {
       releaseProxy(source);
@@ -3660,7 +3700,7 @@ function installPreviewBridge(
    * A warm decoder can show immediately. While a new decoder seeks, the first picture of
    * the slot can come from the same all-intra proxy that scrubbing uses.
    */
-  win.__cutroomShowAudition = (video, show) => {
+  win.__cutroomShowAudition = (video, show, current) => {
     const ready = () => video.readyState >= 2 && !video.seeking;
     if (retired || drawAuditionWithoutHold(video)) {
       show();
@@ -3686,14 +3726,17 @@ function installPreviewBridge(
     video.addEventListener("seeked", exact);
     video.addEventListener("loadeddata", exact);
     video.addEventListener("error", reveal, { once: true });
-    void proxyFor(video)
+    const waiting = () => !retired && !shown && current();
+    void proxyFor(video, () => waiting() && !ready() && !parked.has(video))
       .then((proxy) => {
-        if (!proxy || retired || shown) return;
+        if (!proxy || !waiting()) return;
         const start = Number(video.getAttribute("data-media-start") ?? "0");
         const at = framePosition(video, start + 1e-5);
+        const atTarget = () => Math.abs(proxy.currentTime - at) <= 1e-4;
         const draw = () => {
+          if (!waiting()) return;
           if (ready()) return exact();
-          if (proxy.error || retired || shown) return;
+          if (proxy.error || proxy.seeking || !atTarget()) return;
           try {
             if (reveal()) {
               showHold(video, new VideoFrame(proxy), true);
@@ -3701,10 +3744,10 @@ function installPreviewBridge(
             }
           } catch {}
         };
-        if (Math.abs(proxy.currentTime - at) <= 1e-4) draw();
+        if (atTarget() && !proxy.seeking) draw();
         else {
           proxy.addEventListener("seeked", draw, { once: true });
-          proxy.currentTime = at;
+          if (!atTarget()) proxy.currentTime = at;
         }
       })
       .catch(() => {});

@@ -1,6 +1,11 @@
 import { execFile } from "node:child_process";
 import { link, mkdir, readFile, writeFile } from "node:fs/promises";
-import type { Browser, Locator, Page } from "@playwright/test";
+import type {
+  APIRequestContext,
+  Browser,
+  Locator,
+  Page,
+} from "@playwright/test";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -906,10 +911,10 @@ for (const playing of [false, true])
     }
   });
 
-test("a GPU hover draws the take's source frame before the original index arrives", async ({
-  page,
-  request,
-}, testInfo) => {
+async function prepareNumberedTakes(
+  request: APIRequestContext,
+  alternateInPoints: number[] = [24],
+) {
   const project = ProjectSchema.parse(
     await (
       await request.post("/api/cutroom/projects", {
@@ -948,13 +953,18 @@ test("a GPU hover draws the take's source frame before the original index arrive
   }
   const versions = JSON.stringify([
     { name: "First", src: "first.mp4", sourceIn: 0 },
-    { name: "Alternate", src: "alternate.mp4", sourceIn: 24, sourceFps: 24 },
+    ...alternateInPoints.map((sourceIn) => ({
+      name: `Alternate at ${sourceIn}`,
+      src: "alternate.mp4",
+      sourceIn,
+      sourceFps: 24,
+    })),
   ]);
   await writeFile(
     join(project.path, "index.html"),
     `<!doctype html><html><head></head><body><main data-composition-id="main" data-width="640" data-height="360" data-duration="4" data-fps="30"><video id="shot" src="first.mp4" muted data-start="1" data-duration="2" data-track-index="0" data-cutroom-versions='${versions}' data-cutroom-version-index="0" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover"></video></main></body></html>`,
   );
-  // Have the existing proxy on disk while holding the original's browser range requests.
+  // Put the proxy on disk before opening the editor.
   await expect
     .poll(async () => {
       const response = await request.get(
@@ -963,6 +973,43 @@ test("a GPU hover draws the take's source frame before the original index arrive
       return response.status();
     })
     .toBe(200);
+  return project;
+}
+
+async function numberOnPicture(page: Page, picture: Locator, path: string) {
+  const png = await picture.screenshot({
+    path,
+  });
+  return page.evaluate(async (base64) => {
+    const image = new Image();
+    image.src = `data:image/png;base64,${base64}`;
+    await image.decode();
+    const ctx = new OffscreenCanvas(8, 1).getContext("2d")!;
+    for (let bit = 0; bit < 8; bit++)
+      ctx.drawImage(
+        image,
+        Math.floor(((bit + 0.5) * image.width) / 8),
+        Math.floor(image.height / 2),
+        1,
+        1,
+        bit,
+        0,
+        1,
+        1,
+      );
+    const pixels = ctx.getImageData(0, 0, 8, 1).data;
+    let frame = 0;
+    for (let bit = 0; bit < 8; bit++)
+      if (pixels[bit * 4 + 1]! > 128) frame |= 1 << bit;
+    return frame;
+  }, png.toString("base64"));
+}
+
+test("a GPU hover draws the take's source frame before the original index arrives", async ({
+  page,
+  request,
+}, testInfo) => {
+  const project = await prepareNumberedTakes(request);
   const original = Promise.withResolvers<void>();
   let originalRequested = false;
   await page.route("**/media/source?path=alternate.mp4", async (route) => {
@@ -987,49 +1034,160 @@ test("a GPU hover draws the take's source frame before the original index arrive
     await expect.poll(() => originalRequested).toBe(true);
     await expect(canvas).toHaveAttribute("data-standin", "true");
     await expect(canvas).toHaveAttribute("data-frame", "30");
-    const numberOnScreen = async (filename: string) => {
-      const png = await canvas.screenshot({
-        path: testInfo.outputPath(filename),
-      });
-      return page.evaluate(async (base64) => {
-        const image = new Image();
-        image.src = `data:image/png;base64,${base64}`;
-        await image.decode();
-        const ctx = new OffscreenCanvas(8, 1).getContext("2d")!;
-        for (let bit = 0; bit < 8; bit++)
-          ctx.drawImage(
-            image,
-            Math.floor(((bit + 0.5) * image.width) / 8),
-            Math.floor(image.height / 2),
-            1,
-            1,
-            bit,
-            0,
-            1,
-            1,
-          );
-        const pixels = ctx.getImageData(0, 0, 8, 1).data;
-        let frame = 0;
-        for (let bit = 0; bit < 8; bit++)
-          if (pixels[bit * 4 + 1]! > 128) frame |= 1 << bit;
-        return frame;
-      }, png.toString("base64"));
-    };
-    expect(await numberOnScreen("source-frame-24.png")).toBe(24);
+    expect(
+      await numberOnPicture(
+        page,
+        canvas,
+        testInfo.outputPath("source-frame-24.png"),
+      ),
+    ).toBe(24);
     // The original range is still held as the user moves back and closes the menu.
     await rows.first().hover();
     await expect(canvas).toHaveAttribute("data-standin", "false");
     await page.keyboard.press("Escape");
     await expect(canvas).toHaveAttribute("data-frame", "50");
-    expect(await numberOnScreen("saved-frame-20.png")).toBe(20);
+    expect(
+      await numberOnPicture(
+        page,
+        canvas,
+        testInfo.outputPath("saved-frame-20.png"),
+      ),
+    ).toBe(20);
     const finished = page.waitForEvent("requestfinished", (request) =>
       request.url().includes("/media/source?path=alternate.mp4"),
     );
     original.resolve();
     await finished;
-    expect(await numberOnScreen("after-original-range.png")).toBe(20);
+    expect(
+      await numberOnPicture(
+        page,
+        canvas,
+        testInfo.outputPath("after-original-range.png"),
+      ),
+    ).toBe(20);
   } finally {
     original.resolve();
+  }
+});
+
+test("a native hover draws a ready scrub while discovery and the original wait", async ({
+  page,
+  request,
+}, testInfo) => {
+  const project = await prepareNumberedTakes(request, [24, 48]);
+  const original = Promise.withResolvers<void>();
+  const discovery = Promise.withResolvers<void>();
+  const alternateLookup = Promise.withResolvers<void>();
+  let originalRequested = false;
+  let discoveryRequested = false;
+  let alternateLookups = 0;
+  await page.route(
+    (url) =>
+      /^\/api\/isolated\/[^/]+\/scrub$/.test(url.pathname) &&
+      url.searchParams.get("path") === "first.mp4",
+    async (route) => {
+      discoveryRequested = true;
+      await discovery.promise;
+      await route.continue();
+    },
+  );
+  await page.route(
+    (url) =>
+      /^\/api\/isolated\/[^/]+\/scrub$/.test(url.pathname) &&
+      url.searchParams.get("path") === "alternate.mp4",
+    async (route) => {
+      alternateLookups += 1;
+      await alternateLookup.promise;
+      await route.continue();
+    },
+  );
+  await page.route(
+    (url) =>
+      /^\/api\/isolated\/[^/]+\/preview\/alternate\.mp4$/.test(url.pathname),
+    async (route) => {
+      originalRequested = true;
+      await original.promise;
+      await route.continue();
+    },
+  );
+  try {
+    await page.addInitScript(() => {
+      if (window === window.top)
+        localStorage.setItem("cutroom.footagePipeline", "false");
+    });
+    await page.goto(`/#project/${project.id}`);
+    await seekFrame(page, 50);
+    const stage = page.locator(".edit-stage");
+    const picture = stage.locator(".edit-picture");
+    await expect(stage).not.toHaveAttribute("data-pipeline", "on");
+    await page.locator(".tl-versions").click();
+    const rows = page.getByRole("menuitemradio");
+    await expect(rows).toHaveText([
+      /First/,
+      /Alternate at 24/,
+      /Alternate at 48/,
+    ]);
+    await expect(stage.locator("iframe[data-live]")).toHaveAttribute(
+      "src",
+      /cutroom-audition=shot/,
+    );
+    await expect(stage).toHaveAttribute("data-handoff", "showing");
+    await expect.poll(() => discoveryRequested).toBe(true);
+    await rows.nth(1).hover();
+    await expect.poll(() => originalRequested).toBe(true);
+    await expect.poll(() => alternateLookups, { timeout: 4000 }).toBe(1);
+    await rows.nth(2).hover();
+    await expect(rows.nth(2)).toHaveAttribute("data-hovered");
+    alternateLookup.resolve();
+    const preview = stage.frameLocator("iframe[data-live]");
+    const proxy = preview.locator(
+      "canvas[data-cutroom-video-hold][data-cutroom-proxy]",
+    );
+    await expect(proxy).toBeVisible({ timeout: 4000 });
+    expect(alternateLookups).toBe(1);
+    expect(
+      await numberOnPicture(
+        page,
+        picture,
+        testInfo.outputPath("source-frame-48.png"),
+      ),
+    ).toBe(48);
+    await rows.nth(1).hover();
+    await expect(
+      preview.locator(
+        'video[data-cutroom-version="1"] + canvas[data-cutroom-proxy]',
+      ),
+    ).toBeVisible();
+    expect(
+      await numberOnPicture(
+        page,
+        picture,
+        testInfo.outputPath("source-frame-24.png"),
+      ),
+    ).toBe(24);
+    await rows.first().hover();
+    const shown = preview.locator("video[data-cutroom-shown]");
+    await expect(shown).toHaveAttribute("data-cutroom-version", "0");
+    original.resolve();
+    discovery.resolve();
+    await expect
+      .poll(() =>
+        preview
+          .locator('video[data-cutroom-version="1"]')
+          .evaluate((video: HTMLVideoElement) => video.readyState),
+      )
+      .toBeGreaterThanOrEqual(2);
+    await expect(shown).toHaveAttribute("data-cutroom-version", "0");
+    await page.keyboard.press("Escape");
+    await expect
+      .poll(() =>
+        numberOnPicture(page, picture, testInfo.outputPath("parked.png")),
+      )
+      .toBe(20);
+  } finally {
+    original.resolve();
+    discovery.resolve();
+    alternateLookup.resolve();
   }
 });
 
