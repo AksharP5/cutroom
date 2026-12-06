@@ -15,6 +15,7 @@ Cutroom modified the vendored frame capture, parallel capture coordinator and br
 Cutroom modified the vendored video frame extractor so its render host can plan the source pictures each clip draws and decode each one once, match the SDR colours Chrome draws, keep full chroma in intermediate JPEG frames, cache a marked export's frames under the project's own file, and prune the extraction cache itself.
 Cutroom modified the vendored runtime's initialization to expose the adapter discovery a scene swap runs, so its live preview can add an animated title in place.
 Cutroom modified the vendored runtime's media preload and proxy handling so editing proxies follow the preload window, are requested without a size box, and skip media its footage pipeline parked. Passed clips always release their buffered media.
+Cutroom modified the vendored runtime's native video seek to release canvas backing pixels when it removes a held picture.
 Cutroom modified the vendored runtime's duration inference and media discovery to read page animations and the composition length once per pass, and to give a looping clip its whole window.
 Cutroom modified the vendored runtime's colour grading to skip parked media, regrade one clip per draft, redraw a playing video once per frame, and read a captured video's opacity from the video.
 Cutroom modified the vendored runtime's Web Audio transport and audio FX so its mixer moves faders live, meters clips entering a bus, auditions media versions after their effects, and refreshes a static fader's gain.

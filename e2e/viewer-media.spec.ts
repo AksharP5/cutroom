@@ -1259,6 +1259,59 @@ test("paused holds match native object-fit, transforms, opacity and stacking, th
   await expect(page.locator(".editor-error")).toHaveCount(0);
 });
 
+test("native seek holds release their canvas pixels when removed", async ({
+  page,
+  request,
+}) => {
+  await page.addInitScript(() => {
+    if (window === window.top)
+      localStorage.setItem("cutroom.footagePipeline", "false");
+  });
+  const { seek } = await openMedia(page, request);
+  await seek("0103");
+  const live = page.frameLocator("iframe[data-live]");
+  await expect(live.locator("[data-cutroom-video-hold]")).toHaveCount(1);
+  const retired = await live.locator("body").evaluateHandle((body) => {
+    const bridge: number[][] = [];
+    const runtime: number[][] = [];
+    new MutationObserver((records) => {
+      for (const record of records) {
+        for (const node of record.removedNodes) {
+          if (!(node instanceof HTMLCanvasElement) || node.isConnected)
+            continue;
+          const dimensions = [node.width, node.height];
+          if (node.hasAttribute("data-cutroom-video-hold"))
+            bridge.push(dimensions);
+          else if (node.matches('[data-layout-ignore][aria-hidden="true"]'))
+            runtime.push(dimensions);
+        }
+      }
+    }).observe(body, { childList: true, subtree: true });
+    return { bridge, runtime };
+  });
+  await page.keyboard.press("Space");
+  await expect(live.locator("[data-cutroom-video-hold]")).toHaveCount(0);
+  // Seek without the bridge's paused picture so the runtime holds the visible video.
+  await live.locator("body").evaluate(() => {
+    const player = Reflect.get(window, "__player");
+    return player.seek(8);
+  });
+  await expect
+    .poll(() =>
+      retired.evaluate(({ bridge, runtime }) => [
+        bridge.length > 0,
+        runtime.length > 0,
+      ]),
+    )
+    .toEqual([true, true]);
+  const { bridge, runtime } = await retired.jsonValue();
+  for (const dimensions of bridge)
+    expect(dimensions, "bridge canvas").toEqual([0, 0]);
+  for (const dimensions of runtime)
+    expect(dimensions, "runtime canvas").toEqual([0, 0]);
+  await retired.dispose();
+});
+
 test("a late native playback frame clears the preview warning", async ({
   page,
   request,

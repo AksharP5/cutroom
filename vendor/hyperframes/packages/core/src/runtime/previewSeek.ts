@@ -1,3 +1,4 @@
+// Modified by Cutroom to release canvas backing pixels when a native seek hold is removed.
 import { PREVIEW_SEEK_HOLD_ATTR } from "../studioPreviewMark";
 import { isUnplayable, mediaSourceTimeAt } from "./media";
 import type { RuntimeMediaClip } from "./types";
@@ -30,6 +31,8 @@ function holdVideoFrame(video: HTMLVideoElement): (() => void) | undefined {
   return () => {
     video.removeAttribute(HELD_VIDEO_ATTR);
     canvas.remove();
+    canvas.width = 0;
+    canvas.height = 0;
   };
 }
 
