@@ -913,18 +913,21 @@ function serialize<T>(step: () => Promise<T>) {
 }
 
 /** A preview of an intermediate save would compete with the remaining writes in a burst. */
-export function afterEditBurst(projectId: string, composition: string) {
-  const saves = pending.filter(
-    (edit) =>
-      edit !== heldEdit?.edit &&
-      edit.projectId === projectId &&
-      edit.composition === composition,
-  );
-  const history = pendingHistory.get(projectId);
-  const writes: Promise<void>[] = [];
-  if (saves.length > 1) writes.push(...saves.map((edit) => edit.saved));
-  if (history && history.size > 1) writes.push(...history);
-  return Promise.allSettled(writes);
+export async function afterEditBurst(projectId: string, composition: string) {
+  for (;;) {
+    const writes = pending
+      .filter(
+        (edit) =>
+          edit !== heldEdit?.edit &&
+          edit.projectId === projectId &&
+          edit.composition === composition,
+      )
+      .map((edit) => edit.saved);
+    const history = pendingHistory.get(projectId);
+    if (history && history.size > 1) writes.push(...history);
+    if (!writes.length) return;
+    await Promise.allSettled(writes);
+  }
 }
 
 /** Runs a source operation or export only after the edits shown before it have landed. */

@@ -1495,6 +1495,78 @@ for (const scripted of [false, true])
     if (scripted) expect(timingWork).toBe(0);
   });
 
+test("a source change waits for a queued write before replacing the preview", async ({
+  page,
+  request,
+}) => {
+  const { project, read } = await fixture(
+    request,
+    page,
+    '<script>window.authored=true</script><link rel="stylesheet" href="look.css">',
+  );
+  const initial = (await read()).timeline.clips.find(
+    (clip) => clip.id === "title",
+  )!.start;
+  const before = await live(page);
+  await page.locator('[data-clip="title"]').click({ force: true });
+
+  const write = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  await page.route(`**/projects/${project.id}/commands`, async (route) => {
+    write.resolve();
+    await release.promise;
+    await route.continue();
+  });
+  const previewRequests: string[] = [];
+  page.on("request", (request) => {
+    const { pathname, searchParams } = new URL(request.url());
+    if (pathname.endsWith("/isolated-preview") && searchParams.has("v"))
+      previewRequests.push(
+        searchParams.has("cutroom-mix") ? "mix check" : "navigation",
+      );
+  });
+  const title = page
+    .locator("iframe[data-live]")
+    .contentFrame()
+    .locator("#title");
+
+  try {
+    const start = page.getByLabel("Start", { exact: true });
+    await start.press("ArrowUp");
+    await start.press("Enter");
+    await write.promise;
+
+    const heard = page.waitForRequest((request) =>
+      new URL(request.url()).pathname.endsWith(`/${project.id}/lint`),
+    );
+    const css = join(project.path, "look.css");
+    await writeFile(css, "#title { color: yellow !important }");
+    await heard;
+    await expect(page.locator(".edit-stage")).not.toHaveAttribute(
+      "data-preview-ready",
+      /./,
+    );
+    expect(await live(page)).toBe(before);
+    expect(previewRequests).toEqual([]);
+  } finally {
+    release.resolve();
+  }
+
+  await expect(title).toHaveAttribute(
+    "data-start",
+    String(((initial + 1) * 1001) / 30000),
+  );
+  await expect(title).toHaveCSS("color", "rgb(255, 255, 0)");
+  await waitForPreview(page);
+  await page.getByRole("region", { name: "Viewer", exact: true }).click();
+  await page.keyboard.press("Control+z");
+  await expect(title).toHaveAttribute(
+    "data-start",
+    String((initial * 1001) / 30000),
+  );
+  await expect(title).toHaveCSS("color", "rgb(255, 255, 0)");
+});
+
 test("an unavailable fingerprint keeps the canonical full preview usable and ineligible for live timing", async ({
   page,
   request,
