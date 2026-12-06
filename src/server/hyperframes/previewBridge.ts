@@ -2199,8 +2199,13 @@ function installPreviewBridge(
   const removeHold = (video: HTMLVideoElement) => {
     cancelRelease(video);
     const hold = holds.get(video);
-    hold?.canvas.remove();
-    hold?.frame.close();
+    if (hold) {
+      hold.canvas.remove();
+      // Detached canvases can still retain their backing pixels.
+      hold.canvas.width = 0;
+      hold.canvas.height = 0;
+      hold.frame.close();
+    }
     holds.delete(video);
     video.removeAttribute("data-cutroom-held");
     video.removeAttribute("data-cutroom-flow");
