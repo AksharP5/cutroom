@@ -68,6 +68,14 @@ test("the Library tab browses, filters and adds items as clips, and Undo takes t
   await expect(
     rows.filter({ hasText: "Fixture Word" }).locator(".media-duration"),
   ).toHaveCount(0);
+
+  await page.keyboard.press("End");
+  const last = rows.last();
+  await expect(last).toBeFocused();
+  await expect(last.locator(".media-name")).toBeInViewport();
+  await expect(last.locator("img")).toBeInViewport();
+  await page.keyboard.press("Home");
+  await expect(rows.first()).toBeFocused();
   await page.screenshot({ path: testInfo.outputPath("browse.png") });
 
   const search = page.getByRole("searchbox", { name: "Search library" });
