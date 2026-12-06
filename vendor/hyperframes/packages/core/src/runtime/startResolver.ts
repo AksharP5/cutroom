@@ -1,3 +1,4 @@
+// Cutroom backport: resolve authored timing independently of a caller fallback.
 import type { RuntimeTimelineLike } from "./types";
 import { readTimelineDurationSeconds } from "./timelineDuration";
 import { resolveAuthoredTimingWindow } from "./authoredTiming";
@@ -122,55 +123,57 @@ export function createRuntimeStartTimeResolver(params: {
     return element.parentElement?.closest(`[data-start], ${COMPOSITION_HOST_SELECTOR}`) ?? null;
   };
 
-  const resolveCompositionOrigin = (compositionRoot: Element, fallback: number): number =>
+  const resolveCompositionOrigin = (compositionRoot: Element): number =>
     compositionOriginSeconds(
-      resolveStartForElementInternal(compositionRoot, fallback),
+      resolveStartForElementInternal(compositionRoot, 0),
       inheritedTimingHost(compositionRoot) ?? compositionRoot,
     );
 
-  const resolveHostOffsetForElement = (element: Element, fallback: number): number => {
-    const compositionRoot = element.hasAttribute("data-composition-id")
-      ? element.parentElement?.closest("[data-composition-id]")
-      : element.closest("[data-composition-id]");
-    return compositionRoot ? resolveCompositionOrigin(compositionRoot, fallback) : 0;
+  const resolveHostOffsetForElement = (element: Element): number => {
+    const compositionRoot = compositionScopeOf(element);
+    return compositionRoot ? resolveCompositionOrigin(compositionRoot) : 0;
   };
 
-  const computeStart = (element: Element, fallback: number): number => {
+  const computeStart = (element: Element): number | null => {
     const expression = parseStartExpression(element.getAttribute("data-start"));
     if (!expression) {
       const host = inheritedTimingHost(element);
-      return host ? resolveStartForElementInternal(host, fallback) : fallback;
+      return host ? resolveStartForElementRaw(host) : null;
     }
     if (expression.kind === "absolute") {
       // Negative when a host's in-point is past its start; the host's slot cuts that part.
-      return resolveHostOffsetForElement(element, fallback) + Math.max(0, expression.value);
+      return resolveHostOffsetForElement(element) + Math.max(0, expression.value);
     }
     const target = findReferenceTarget(expression.refId, element);
-    if (!target) return fallback;
-    const targetStart = resolveStartForElementInternal(target, 0);
+    if (!target) return null;
+    // An implicit start is local zero. A host in-point cuts that time rather than moving it.
+    const targetStart = resolveStartForElementRaw(target) ?? resolveHostOffsetForElement(target);
     const targetDuration = resolveDurationForElement(target) ?? 0;
     // Clamped at local 0, as a numeric start is, once an in-point puts local 0 before 0.
-    const floor = Math.min(0, resolveHostOffsetForElement(element, 0));
+    const floor = Math.min(0, resolveHostOffsetForElement(element));
     return Math.max(floor, targetStart + targetDuration + expression.offset);
   };
 
-  const resolveStartForElementInternal = (element: Element, fallback: number): number => {
+  const resolveStartForElementRaw = (element: Element): number | null => {
     const cached = startCache.get(element);
     if (cached !== undefined) {
-      return cached == null ? fallback : cached;
+      return cached;
     }
     if (visiting.has(element)) {
-      return fallback;
+      return null;
     }
     visiting.add(element);
     try {
-      const resolved = computeStart(element, fallback);
+      const resolved = computeStart(element);
       startCache.set(element, resolved);
       return resolved;
     } finally {
       visiting.delete(element);
     }
   };
+
+  const resolveStartForElementInternal = (element: Element, fallback: number): number =>
+    resolveStartForElementRaw(element) ?? fallback;
 
   /**
    * The ONE owner of "when does this media element start on the root timeline".
@@ -187,7 +190,7 @@ export function createRuntimeStartTimeResolver(params: {
     const compositionRoot = element.closest("[data-composition-id]");
     return {
       authoredStart: parseStrictFiniteTimingNumber(element.getAttribute("data-start")),
-      hostStart: compositionRoot ? resolveCompositionOrigin(compositionRoot, 0) : 0,
+      hostStart: compositionRoot ? resolveCompositionOrigin(compositionRoot) : 0,
       hasAutoStart: element.hasAttribute("data-hf-auto-start"),
       basis: element.getAttribute(MEDIA_START_BASIS_ATTR),
     };
@@ -222,7 +225,7 @@ export function createRuntimeStartTimeResolver(params: {
       resolveStartForElementInternal(element, Math.max(0, fallback)),
     resolveDurationForElement: (element: Element) => resolveDurationForElement(element),
     resolveMediaStartForElement,
-    resolveHostStartForElement: (element: Element) => resolveHostOffsetForElement(element, 0),
+    resolveHostStartForElement: (element: Element) => resolveHostOffsetForElement(element),
     resolveHostSlotsForElement,
     isRootGlobalMediaStartForElement,
   };

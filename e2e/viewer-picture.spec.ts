@@ -526,6 +526,33 @@ const ROWS: Row[] = [
     },
     check: [...range(98, 160)],
   },
+  ...(["inline", "file"] as const).map<Row>((mount) => ({
+    name: `P16 relative starts inside a scene mounted ${mount === "file" ? "from a file" : "inline"}`,
+    fps: thirty,
+    frames: 126,
+    async setup(dir) {
+      const children = `<div id="anchor" data-duration="0.5"></div>
+        <div id="following" data-start="anchor + 0.2" data-duration="0.7" style="position:absolute;left:0;top:0;width:40px;height:36px;background:white"></div>
+        <div id="overlap" data-start="following - 0.2" data-duration="0.6" style="position:absolute;left:40px;top:0;width:40px;height:36px;background:white"></div>`;
+      if (mount === "file")
+        await writeFile(
+          join(dir, "relative-scene.html"),
+          `<template><div data-composition-id="relative" data-width="${WIDTH}" data-height="${HEIGHT}">${children}</div></template>`,
+        );
+      return composition(
+        thirty,
+        126,
+        `<div id="mount" data-composition-id="relative" data-start="1" data-duration="3" data-track-index="0" data-width="${WIDTH}" data-height="${HEIGHT}" style="position:absolute;inset:0"${
+          mount === "file"
+            ? ' data-composition-src="relative-scene.html"></div>'
+            : `>${children}</div>`
+        }`,
+      );
+    },
+    check: [29, 30, 50, 51, 64, 66, 71, 72, 83, 84, 119],
+    expected: (frame) =>
+      (frame >= 51 && frame < 72 ? 1 : 0) + (frame >= 66 && frame < 84 ? 2 : 0),
+  })),
 ];
 
 async function exportedLabels(
@@ -763,6 +790,101 @@ for (const row of ROWS)
       expect(shown).toEqual(frames.map((frame) => exported[frame]));
       await expect(page.locator(".editor-error")).toHaveCount(0);
     });
+
+test("a scene in-point cuts a referenced picture and its sound together", async ({
+  page,
+  request,
+}, info) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Trimmed relative starts", width: WIDTH, height: HEIGHT },
+      })
+    ).json(),
+  );
+  await run("ffmpeg", [
+    "-v",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "sine=frequency=1000:sample_rate=48000:duration=2",
+    "-c:a",
+    "pcm_s16le",
+    join(project.path, "tone.wav"),
+  ]);
+  const scene = (id: string, start: number, inPoint: number, x: number) =>
+    `<section data-composition-id="${id}" data-start="${start}" data-playback-start="${inPoint}" data-duration="2" data-track-index="0" style="position:absolute;inset:0">
+      <div id="${id}-anchor" data-duration="1"></div>
+      <div id="${id}-mark" data-start="${id}-anchor" data-duration="1" style="position:absolute;left:${x}px;top:0;width:40px;height:36px;background:white"></div>
+      <audio id="${id}-tone" src="tone.wav" data-start="${id}-anchor" data-duration="1"></audio>
+    </section>`;
+  await writeFile(
+    join(project.path, "index.html"),
+    composition(
+      thirty,
+      210,
+      scene("full", 1, 2, 0) + scene("partial", 4, 1.5, 40),
+    ),
+  );
+  await page.goto(`/#project/${project.id}`);
+  await expect(page.locator(".edit-stage")).toHaveAttribute(
+    "data-preview-ready",
+  );
+  const output = info.outputPath("export.mp4");
+  const exported = await exportedLabels(page, request, output);
+  for (const [frame, label] of [
+    [60, 0],
+    [75, 0],
+    [119, 0],
+    [120, 2],
+    [125, 2],
+    [134, 2],
+    [135, 0],
+    [150, 0],
+  ] as const) {
+    await goTo(page, frame, thirty);
+    await expect
+      .poll(() => shownLabel(page), { message: `viewer frame ${frame}` })
+      .toBe(label);
+    expect(exported[frame], `export frame ${frame}`).toBe(label);
+  }
+
+  const { stdout: pcm } = await run(
+    "ffmpeg",
+    [
+      "-v",
+      "error",
+      "-i",
+      output,
+      "-map",
+      "0:a:0",
+      "-ac",
+      "1",
+      "-ar",
+      "48000",
+      "-f",
+      "f32le",
+      "pipe:1",
+    ],
+    { encoding: "buffer", maxBuffer: 2 ** 21 },
+  );
+  const rmsAt = (frame: number) => {
+    const samplesPerFrame = 48_000 / 30;
+    let squares = 0;
+    for (
+      let sample = frame * samplesPerFrame;
+      sample < (frame + 1) * samplesPerFrame;
+      sample++
+    )
+      squares += pcm.readFloatLE(sample * 4) ** 2;
+    return Math.sqrt(squares / samplesPerFrame);
+  };
+  expect(rmsAt(72)).toBeLessThan(0.005);
+  expect(rmsAt(114)).toBeLessThan(0.005);
+  expect(rmsAt(126)).toBeGreaterThan(0.05);
+  expect(rmsAt(141)).toBeLessThan(0.005);
+});
 
 test("a resting picture Chromium decodes wrong is sought once more, then reported", async ({
   page,
