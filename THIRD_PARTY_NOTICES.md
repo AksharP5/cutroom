@@ -47,6 +47,8 @@ Cutroom modified the vendored producer to take the effective entry and scene sou
 
 The producer carries picture slots through the local range plan. The render host supplies the exact frame rate, selects the project files and capture runs, publishes progress, and mixes and aligns the marked range's audio. MP4, MOV and WebM ranges use the producer's existing chunk encoders. Direct exports use its audio stage too. The producer also touches a reused GIF transcode so Cutroom's cache sweep keeps it. Cutroom's own GIF encoder in `src/server/hyperframes/gif.ts` follows the producer's palette and frame-clearing stages, building the palette from every pixel.
 
+Cutroom's local marked export plan keeps the screenshot capture mode requested for adjustment layers and records it in the same encoder settings the renderer uses.
+
 `src/server/hyperframes/puppeteerLaunch.ts` applies two version-checked loading transforms to Apache-2.0 `@puppeteer/browsers` 3.2.2 in the render worker: browsers stay in the worker's process group so stopping an export also stops its browsers, and long Linux scratch paths are passed to Chromium through `/proc/self/cwd`. Dependency files remain unchanged.
 
 Cutroom modified the vendored audio automation and speed ramp sources to extend rate lanes with a signed clock offset, so trims and splits keep the authored curve, and to give points named eases. They reuse HyperFrames' rate sampler and integration grid.
