@@ -1,3 +1,4 @@
+// Cutroom holds a resolved proxy in the cache until the request starts streaming it.
 import type { Hono } from "hono";
 import { parseHTML } from "linkedom";
 import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";
@@ -64,6 +65,7 @@ import {
   STUDIO_MOTION_PATH,
 } from "../helpers/studioMotionRenderScript.js";
 import { ensureHfIds } from "@hyperframes/parsers/hf-ids";
+import { ProxyCacheRead } from "../helpers/proxyCache.js";
 import { settledFileTag } from "../helpers/fileVersion.js";
 import {
   recordPreviewBuilt,
@@ -791,97 +793,107 @@ export function registerPreviewRoutes(api: Hono, adapter: PreviewApiAdapter): vo
     // Resolve to the cached proxy (transcoding on miss) only after the 404/304
     // shortcuts above — the source's own mtime+size already salts the etag,
     // so a 304 never needs to await a transcode at all.
-    let servedPath = file;
-    let servedContentType = contentType;
-    if (proxyVariant !== undefined) {
-      try {
-        // A cached copy settles before any timer; a transcode never holds one of
-        // the browser's few connections to this host. 202 until the copy lands.
-        if (c.req.query(PREVIEW_PROXY_RETRY_PARAM) !== undefined) {
-          retryProxyCopy(project.dir, file, proxyVariant, proxyBox);
+    const read = proxyVariant === undefined ? undefined : new ProxyCacheRead();
+    try {
+      let servedPath = file;
+      let servedContentType = contentType;
+      if (proxyVariant !== undefined) {
+        try {
+          // A cached copy settles before any timer; a transcode never holds one of
+          // the browser's few connections to this host. 202 until the copy lands.
+          if (c.req.query(PREVIEW_PROXY_RETRY_PARAM) !== undefined) {
+            retryProxyCopy(project.dir, file, proxyVariant, proxyBox);
+          }
+          const asked = c.req.header(PREVIEW_PROXY_PRIORITY_HEADER);
+          const urgency = asked === "0" ? { background: true } : { priority: asked === "1" };
+          servedPath = await waitForProxy(
+            resolveProxy(project.dir, file, proxyVariant, proxyBox, { ...urgency, read }),
+            0,
+          );
+        } catch (err) {
+          if (err instanceof ProxyWaitTimeoutError) {
+            const progress = proxyCopyProgress(project.dir, file, proxyVariant, proxyBox);
+            return c.text("media proxy is being made", 202, {
+              "Retry-After":
+                progress === undefined ? String(PROXY_PENDING_RETRY_AFTER_SECONDS) : "1",
+              "Cache-Control": "no-store",
+              ...(progress !== undefined && {
+                [PREVIEW_PROXY_PROGRESS_HEADER]: progress.toFixed(3),
+              }),
+            });
+          }
+          if (err instanceof ProxyCapacityError) {
+            return c.text(err.message, 503, { "Retry-After": "5" });
+          }
+          if (isProjectRootMissing(err)) throw err;
+          const message =
+            err instanceof ProxyTranscodeError ? err.message : "proxy transcode failed";
+          return c.text(message, 502);
         }
-        const asked = c.req.header(PREVIEW_PROXY_PRIORITY_HEADER);
-        const urgency = asked === "0" ? { background: true } : { priority: asked === "1" };
-        servedPath = await waitForProxy(
-          resolveProxy(project.dir, file, proxyVariant, proxyBox, urgency),
-          0,
-        );
-      } catch (err) {
-        if (err instanceof ProxyWaitTimeoutError) {
-          const progress = proxyCopyProgress(project.dir, file, proxyVariant, proxyBox);
-          return c.text("media proxy is being made", 202, {
-            "Retry-After": progress === undefined ? String(PROXY_PENDING_RETRY_AFTER_SECONDS) : "1",
-            "Cache-Control": "no-store",
-            ...(progress !== undefined && { [PREVIEW_PROXY_PROGRESS_HEADER]: progress.toFixed(3) }),
+        // After the wait, not at the eligibility gate: one count per served proxy shares
+        // a unit with `prewarmsRequested`; a 304, a 202 or a failure serves none.
+        recordProxyRequest();
+        servedContentType = PROXY_VARIANT_CONFIG[proxyVariant].contentType;
+      }
+
+      // Text is small and keeps its utf-8 round trip in memory. Binary media
+      // streams only the requested window: Chrome refills a playing <video> or
+      // <audio> with a fresh Range request every few hundred milliseconds, and a
+      // 1KB slice of a multi-hundred-MB source must not readFileSync the whole
+      // file on each one. The full read also blocked the event loop, so every
+      // other Studio request (SSE, saves, the voice track) waited behind it.
+      const textBuffer = isText ? Buffer.from(readFileSync(file, "utf-8"), "utf-8") : null;
+      const heldBuffer =
+        textBuffer ??
+        (contentType === "image/png" ? stripSdrPngColourTags(readFileSync(file)) : null);
+      const totalSize = heldBuffer ? heldBuffer.length : statSync(servedPath).size;
+      const head = c.req.method === "HEAD";
+      const bodyFor = (start: number, end: number): BodyInit =>
+        heldBuffer
+          ? new Uint8Array(heldBuffer.subarray(start, end + 1))
+          : // Node's web stream type and the DOM one do not overlap for tsc on
+            // every platform's lib set; the double cast is the documented bridge.
+            (Readable.toWeb(
+              serveWhileOpen(servedPath, createReadStream(servedPath, { start, end })),
+            ) as unknown as ReadableStream);
+
+      // Support byte-range requests so browsers can seek audio/video elements.
+      const rangeHeader = c.req.header("Range");
+      const match = rangeHeader ? /bytes=(\d+)-(\d*)/.exec(rangeHeader) : null;
+      if (match) {
+        const start = parseInt(match[1]!, 10);
+        const end = match[2]
+          ? parseInt(match[2], 10)
+          : openRangeEnd(start, totalSize - 1, servedContentType);
+        const safeEnd = Math.min(end, totalSize - 1);
+        if (start > safeEnd) {
+          return new Response(null, {
+            status: 416,
+            headers: { ...cacheHeaders, "Content-Range": `bytes */${totalSize}` },
           });
         }
-        if (err instanceof ProxyCapacityError) {
-          return c.text(err.message, 503, { "Retry-After": "5" });
-        }
-        if (isProjectRootMissing(err)) throw err;
-        const message = err instanceof ProxyTranscodeError ? err.message : "proxy transcode failed";
-        return c.text(message, 502);
-      }
-      // After the wait, not at the eligibility gate: one count per served proxy shares
-      // a unit with `prewarmsRequested`; a 304, a 202 or a failure serves none.
-      recordProxyRequest();
-      servedContentType = PROXY_VARIANT_CONFIG[proxyVariant].contentType;
-    }
-
-    // Text is small and keeps its utf-8 round trip in memory. Binary media
-    // streams only the requested window: Chrome refills a playing <video> or
-    // <audio> with a fresh Range request every few hundred milliseconds, and a
-    // 1KB slice of a multi-hundred-MB source must not readFileSync the whole
-    // file on each one. The full read also blocked the event loop, so every
-    // other Studio request (SSE, saves, the voice track) waited behind it.
-    const textBuffer = isText ? Buffer.from(readFileSync(file, "utf-8"), "utf-8") : null;
-    const heldBuffer =
-      textBuffer ??
-      (contentType === "image/png" ? stripSdrPngColourTags(readFileSync(file)) : null);
-    const totalSize = heldBuffer ? heldBuffer.length : statSync(servedPath).size;
-    const bodyFor = (start: number, end: number): BodyInit =>
-      heldBuffer
-        ? new Uint8Array(heldBuffer.subarray(start, end + 1))
-        : // Node's web stream type and the DOM one do not overlap for tsc on
-          // every platform's lib set; the double cast is the documented bridge.
-          (Readable.toWeb(
-            serveWhileOpen(servedPath, createReadStream(servedPath, { start, end })),
-          ) as unknown as ReadableStream);
-
-    // Support byte-range requests so browsers can seek audio/video elements.
-    const rangeHeader = c.req.header("Range");
-    const match = rangeHeader ? /bytes=(\d+)-(\d*)/.exec(rangeHeader) : null;
-    if (match) {
-      const start = parseInt(match[1]!, 10);
-      const end = match[2]
-        ? parseInt(match[2], 10)
-        : openRangeEnd(start, totalSize - 1, servedContentType);
-      const safeEnd = Math.min(end, totalSize - 1);
-      if (start > safeEnd) {
-        return new Response(null, {
-          status: 416,
-          headers: { ...cacheHeaders, "Content-Range": `bytes */${totalSize}` },
+        return new Response(head ? null : bodyFor(start, safeEnd), {
+          status: 206,
+          headers: {
+            ...cacheHeaders,
+            "Content-Type": servedContentType,
+            "Content-Range": `bytes ${start}-${safeEnd}/${totalSize}`,
+            "Accept-Ranges": "bytes",
+            "Content-Length": String(safeEnd - start + 1),
+          },
         });
       }
-      return new Response(bodyFor(start, safeEnd), {
-        status: 206,
+
+      return new Response(!head && totalSize > 0 ? bodyFor(0, totalSize - 1) : null, {
         headers: {
           ...cacheHeaders,
           "Content-Type": servedContentType,
-          "Content-Range": `bytes ${start}-${safeEnd}/${totalSize}`,
           "Accept-Ranges": "bytes",
-          "Content-Length": String(safeEnd - start + 1),
+          "Content-Length": String(totalSize),
         },
       });
+    } finally {
+      read?.release();
     }
-
-    return new Response(totalSize > 0 ? bodyFor(0, totalSize - 1) : null, {
-      headers: {
-        ...cacheHeaders,
-        "Content-Type": servedContentType,
-        "Accept-Ranges": "bytes",
-        "Content-Length": String(totalSize),
-      },
-    });
   });
 }

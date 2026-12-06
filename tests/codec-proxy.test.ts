@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { getProxyCachePath } from "@hyperframes/studio-server/proxy-transcoder";
 import { Hono } from "hono";
 import { z } from "zod";
 import { createHyperframesApi } from "../src/server/hyperframes/api";
@@ -96,6 +97,110 @@ async function ready(request: () => Promise<Response> | Response) {
     await Bun.sleep(50);
   }
 }
+
+test.skipIf(!tools)(
+  "the Source Viewer can read a warm alpha proxy while the cache is over budget",
+  async () => {
+    const fixture = await projectFixture();
+    const api = createHyperframesApi(fixture.store, fixture.review);
+    fixture.app.route("/api", api);
+    const limit = process.env.HYPERFRAMES_PROXY_CACHE_MAX_BYTES;
+    const interval = process.env.HYPERFRAMES_PROXY_CACHE_SWEEP_INTERVAL_MS;
+    process.env.HYPERFRAMES_PROXY_CACHE_MAX_BYTES = "100";
+    process.env.HYPERFRAMES_PROXY_CACHE_SWEEP_INTERVAL_MS = "1";
+    try {
+      const project = await fixture.store.create({
+        name: "Cached alpha proxy",
+      });
+      const source = join(project.path, "alpha.mov");
+      const made = Bun.spawnSync([
+        "ffmpeg",
+        "-v",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        "color=c=red@0.65:s=160x96:r=12:d=2,format=rgba",
+        "-threads",
+        "1",
+        "-c:v",
+        "prores_ks",
+        "-profile:v",
+        "4",
+        "-pix_fmt",
+        "yuva444p10le",
+        source,
+      ]);
+      if (made.exitCode !== 0) throw new Error(made.stderr.toString());
+      const redirect = await fixture.app.request(
+        `/api/projects/${project.id}/isolated-preview?source=alpha.mov`,
+      );
+      expect(redirect.status).toBe(302);
+      const asset = redirect.headers.get("location")!;
+      const head = () => fixture.app.request(asset, { method: "HEAD" });
+      expect((await head()).status).toBe(202);
+      const warm = await ready(head);
+      expect(warm.status).toBe(200);
+      expect(warm.body).toBeNull();
+      const cachePath = getProxyCachePath(project.path, source, "vp8");
+      const bytes = await Bun.file(cachePath).bytes();
+      expect(bytes.byteLength).toBeGreaterThan(100);
+      expect(warm.headers.get("content-length")).toBe(String(bytes.byteLength));
+
+      const range = await fixture.app.request(asset, {
+        headers: { range: "bytes=0-31" },
+      });
+      expect(range.status).toBe(206);
+      expect(range.headers.get("content-type")).toBe("video/webm");
+      expect(range.headers.get("content-range")).toBe(
+        `bytes 0-31/${bytes.byteLength}`,
+      );
+      expect(await range.bytes()).toEqual(bytes.subarray(0, 32));
+      const invalid = await fixture.app.request(asset, {
+        headers: { range: `bytes=${bytes.byteLength}-` },
+      });
+      expect(invalid.status).toBe(416);
+
+      // Keep the response open with more bytes than the stream buffers before a read.
+      await truncate(cachePath, 8 * 1024 * 1024);
+      const open = await fixture.app.request(asset);
+      expect(open.status).toBe(200);
+      const reader = open.body!.getReader();
+      const other = () =>
+        fixture.app.request(`${asset}&hf-proxy-box=256x256`, {
+          method: "HEAD",
+        });
+      try {
+        const start = await reader.read();
+        expect(start.value?.subarray(0, 32)).toEqual(bytes.subarray(0, 32));
+        expect((await ready(other)).status).toBe(200);
+        expect(await Bun.file(cachePath).exists()).toBe(true);
+      } finally {
+        await reader.cancel();
+      }
+      // A later sweep can evict the entry once its response has closed.
+      for (
+        let attempt = 0;
+        attempt < 50 && (await Bun.file(cachePath).exists());
+        attempt++
+      ) {
+        await Bun.sleep(5);
+        expect((await other()).status).toBe(200);
+      }
+      expect(await Bun.file(cachePath).exists()).toBe(false);
+    } finally {
+      if (limit === undefined)
+        delete process.env.HYPERFRAMES_PROXY_CACHE_MAX_BYTES;
+      else process.env.HYPERFRAMES_PROXY_CACHE_MAX_BYTES = limit;
+      if (interval === undefined)
+        delete process.env.HYPERFRAMES_PROXY_CACHE_SWEEP_INTERVAL_MS;
+      else process.env.HYPERFRAMES_PROXY_CACHE_SWEEP_INTERVAL_MS = interval;
+      await api.dispose();
+      await fixture.close();
+    }
+  },
+  30_000,
+);
 
 test.skipIf(!tools)(
   "a video the browser cannot decode gets an H.264 editing proxy with every frame at its source time, tagged as Chrome draws the source; one it decodes gets none",

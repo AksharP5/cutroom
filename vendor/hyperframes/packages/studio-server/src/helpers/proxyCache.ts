@@ -1,6 +1,8 @@
+// Cutroom protects proxy entries while preview requests and their streams use them.
 import { existsSync, readdirSync, statSync, unlinkSync } from "node:fs";
 import { extname, join } from "node:path";
 import { PROXY_STILL_EXTENSION, PROXY_VARIANT_CONFIG } from "./mediaCodecMap.js";
+import { isServingFile } from "./servedFiles.js";
 
 const DEFAULT_MAX_BYTES = 10 * 1024 * 1024 * 1024;
 const DEFAULT_STALE_TEMP_MS = 60 * 60 * 1000;
@@ -39,6 +41,36 @@ interface CacheEntry {
 }
 
 const lastSweepAt = new Map<string, number>();
+const activeReads = new Map<string, number>();
+
+/** Protects a resolved path until a request hands it to a stream or returns without one. */
+export class ProxyCacheRead {
+  #pending: Set<ProxyCacheRead> | undefined;
+  #path: string | undefined;
+
+  waitFor(reads: Set<ProxyCacheRead>): void {
+    reads.add(this);
+    this.#pending = reads;
+  }
+
+  protect(path: string): void {
+    this.#pending?.delete(this);
+    this.#pending = undefined;
+    this.#path = path;
+    activeReads.set(path, (activeReads.get(path) ?? 0) + 1);
+  }
+
+  release(): void {
+    this.#pending?.delete(this);
+    this.#pending = undefined;
+    const path = this.#path;
+    if (!path) return;
+    this.#path = undefined;
+    const reads = activeReads.get(path) ?? 0;
+    if (reads > 1) activeReads.set(path, reads - 1);
+    else activeReads.delete(path);
+  }
+}
 
 function positiveEnvNumber(name: string, fallback: number): number {
   const parsed = Number(process.env[name]);
@@ -100,7 +132,7 @@ function readCacheInventory(
       path,
       size: stat.size,
       modifiedAt: stat.mtimeMs,
-      protected: protectedPaths.has(path),
+      protected: protectedPaths.has(path) || activeReads.has(path) || isServingFile(path),
     };
     if (isLeftoverName(dirent.name)) {
       if (leftoverIsDead(cacheDir, dirent.name, stat.mtimeMs, protectedPaths, now, staleTempMs)) {

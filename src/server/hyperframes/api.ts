@@ -1648,6 +1648,9 @@ export function createHyperframesApi(
       const forward = () =>
         api.request(`${url.origin}${target}${url.search}`, {
           headers: c.req.raw.headers,
+          ...(path.startsWith("preview/") && url.searchParams.has("hf-proxy")
+            ? { method: c.req.method }
+            : {}),
         });
       response = await (timingRead
         ? timingBuild.run(timingRead, forward)

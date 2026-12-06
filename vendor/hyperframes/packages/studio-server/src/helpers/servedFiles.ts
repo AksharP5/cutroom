@@ -1,9 +1,14 @@
+// Cutroom lets proxy cache cleanup see streams that are still serving a file.
 import type { ReadStream } from "node:fs";
 import { resolve } from "node:path";
 
 const serving = new Map<string, Set<ReadStream>>();
 const keyOf = (path: string) =>
   process.platform === "win32" ? resolve(path).toLowerCase() : resolve(path);
+
+export function isServingFile(path: string): boolean {
+  return serving.has(keyOf(path));
+}
 
 export function serveWhileOpen(path: string, stream: ReadStream): ReadStream {
   const key = keyOf(path);
