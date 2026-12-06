@@ -10,6 +10,7 @@ import {
   versionOwner,
   versionPartners,
 } from "../../shared/timeline/versions";
+import { usePipeline } from "../pipeline/setting";
 import { auditionPicture } from "./preview";
 import { editTimeline, useTimeline } from "./timeline";
 import { transport, useTransport } from "./transport";
@@ -133,8 +134,11 @@ export const auditionQuery = (clipId: string | null) =>
   clipId === null ? "" : `&cutroom-audition=${encodeURIComponent(clipId)}`;
 
 /** Where the playhead was before the list started playing a clip, to return to. */
-let returnTo: { frame: number; playing: boolean; waitingFor?: string } | null =
-  null;
+let returnTo: {
+  frame: number;
+  playing: boolean;
+  waitingFor?: { clipId: string; shortLoop: boolean };
+} | null = null;
 
 /** An audition uses the playhead temporarily, without moving the timeline under its menu. */
 export function isAuditioning() {
@@ -157,14 +161,21 @@ function showVersion() {
 useVersions.subscribe(showVersion);
 useTimeline.subscribe(showVersion);
 
-/** Starts a cold audition once its shown preview also owns playback. */
-export function startReadyAudition(clipId: string | null) {
+/** Starts a cold audition when the preview owns playback or the GPU paints the current take. */
+export function startReadyAudition(
+  clipId: string | null,
+  paintedTake?: number,
+) {
   const { open, hovered } = useVersions.getState();
+  const waiting = returnTo?.waitingFor;
   if (
     !returnTo ||
-    returnTo.waitingFor !== clipId ||
+    !waiting ||
+    waiting.clipId !== clipId ||
     open !== clipId ||
-    hovered === null
+    hovered === null ||
+    (paintedTake !== undefined &&
+      (waiting.shortLoop || hovered !== paintedTake))
   )
     return;
   delete returnTo.waitingFor;
@@ -194,12 +205,21 @@ export function hoverVersion(clip: Clip, index: number | null) {
   if (returnTo !== null) return;
   const { frame, state, fps } = useTransport.getState();
   returnTo = { frame, playing: state.kind === "playing" };
-  // A cold preview cannot join a loop shorter than the playing handoff lead.
-  // Park at the first frame and start the loop when the preview with the take is shown.
+  const { active, drawn, sourceRefusals } = usePipeline.getState();
+  const source = clip.versions?.[index]?.src;
+  const pipelineDrawsTake =
+    active &&
+    drawn.includes(clip.id) &&
+    source !== undefined &&
+    !sourceRefusals[source];
+  // When paused, a cold native take can wait without starting the outgoing preview.
+  // A loaded footage pipeline can draw a supported take immediately.
+  const shortLoop =
+    frameTime(clip.duration - 1, fps) <= PLAYBACK_START_LEAD_SECONDS;
   const waitForPreview =
     useVersions.getState().loaded?.clipId !== clip.id &&
-    frameTime(clip.duration - 1, fps) <= PLAYBACK_START_LEAD_SECONDS;
-  if (waitForPreview) returnTo.waitingFor = clip.id;
+    ((state.kind === "stopped" && !pipelineDrawsTake) || shortLoop);
+  if (waitForPreview) returnTo.waitingFor = { clipId: clip.id, shortLoop };
   transport.loopSpan({ first: clip.start, end: clip.start + clip.duration });
   transport.seek(clip.start);
   if (!waitForPreview && useTransport.getState().state.kind === "stopped")

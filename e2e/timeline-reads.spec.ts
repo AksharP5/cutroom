@@ -78,10 +78,10 @@ test("file events make one read and outside edits still show", async ({
       .locator("[data-clip]");
     await expect(otherClips).toHaveCount(4);
     await page.bringToFront();
-    // The edit reads its history. The file notifications share one read.
+    // The saving tab uses the returned timeline and reads history once.
     expect(await readsFor(() => page.keyboard.press("e"), 5)).toEqual({
-      timeline: 1,
-      history: 2,
+      timeline: 0,
+      history: 1,
     });
     await expect(otherClips).toHaveCount(5);
   } finally {
@@ -155,6 +155,53 @@ test("file events make one read and outside edits still show", async ({
   } finally {
     await writes;
   }
+});
+
+test("a root command whose response is lost still shows the saved edit and can be undone", async ({
+  page,
+  request,
+}) => {
+  const { project, api, index } = await makeReadProject(request);
+  await page.goto(`/#project/${project.id}`);
+  const clips = page
+    .getByRole("region", { name: "Timeline" })
+    .locator("[data-clip]");
+  await expect(clips).toHaveCount(4);
+  await seekFrame(page, 30);
+  await page.getByRole("region", { name: "Viewer" }).click();
+  const before = await readFile(index, "utf8");
+  let savedRevision: string | undefined;
+  await page.route(
+    `**${api}/commands`,
+    async (route) => {
+      const response = await route.fetch();
+      expect(response.ok()).toBe(true);
+      savedRevision = TimelineViewSchema.parse(await response.json()).revision;
+      await route.abort("failed");
+    },
+    { times: 1 },
+  );
+  const recovered = page.waitForResponse((response) =>
+    response.url().endsWith(`${api}/timeline`),
+  );
+  await page.keyboard.press("e");
+  const saved = TimelineViewSchema.parse(await (await recovered).json());
+  expect(saved.revision).toBe(savedRevision);
+  expect(saved.timeline.clips).toHaveLength(5);
+  expect(await readFile(index, "utf8")).not.toBe(before);
+  await expect(page.getByRole("alert")).toBeVisible();
+  await expect(clips).toHaveCount(5);
+  await expect
+    .poll(() => readRow(page, "Project", /^Undo/))
+    .toMatchObject({ enabled: true });
+
+  const undo = page.waitForResponse((response) =>
+    response.url().endsWith(`${api}/history/undo`),
+  );
+  await page.keyboard.press("Control+z");
+  expect((await undo).ok()).toBe(true);
+  await expect(clips).toHaveCount(4);
+  expect(await readFile(index, "utf8")).toBe(before);
 });
 
 test("Undo and Redo skip their own timeline read and keep another writer's change", async ({

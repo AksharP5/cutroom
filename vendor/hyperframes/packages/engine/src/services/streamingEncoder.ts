@@ -1,3 +1,4 @@
+// Modified by Cutroom to write WebM with tagged BT.709 capture colors.
 // fallow-ignore-file unused-type code-duplication complexity
 /**
  * Streaming Encoder Service
@@ -42,6 +43,7 @@ import { getHdrEncoderColorParams, hdrFrameTagsFilter } from "../utils/hdr.js";
 import { withEvenDimensionPad } from "../utils/evenDimensions.js";
 import {
   SDR_CAPTURE_TO_BT709_FILTER,
+  SDR_CAPTURE_TO_WEBM_FILTER,
   SDR_RGB_TO_TAGGED_BT709_FILTER,
 } from "../utils/sdrCaptureColor.js";
 import { DEFAULT_CONFIG, type EngineConfig } from "../config.js";
@@ -409,6 +411,9 @@ export function buildStreamingArgs(
     args.push("-deadline", preset === "ultrafast" ? "realtime" : "good");
     args.push("-row-mt", "1");
     appendVp9CpuUsedArg(args, vp9CpuUsed);
+    if (!options.hdr) {
+      args.push("-vf", SDR_CAPTURE_TO_WEBM_FILTER);
+    }
     if (pixelFormat === "yuva420p") {
       args.push("-auto-alt-ref", "0");
       args.push("-metadata:s:v:0", "alpha_mode=1");

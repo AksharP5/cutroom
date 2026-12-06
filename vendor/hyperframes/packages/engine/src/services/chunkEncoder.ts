@@ -1,3 +1,4 @@
+// Modified by Cutroom to write WebM with tagged BT.709 capture colors.
 // fallow-ignore-file code-duplication complexity
 /**
  * Chunk Encoder Service
@@ -35,6 +36,7 @@ import { type HdrTransfer, getHdrEncoderColorParams, hdrFrameTagsFilter } from "
 import { withEvenDimensionPad } from "../utils/evenDimensions.js";
 import {
   SDR_CAPTURE_TO_BT709_FILTER,
+  SDR_CAPTURE_TO_WEBM_FILTER,
   SDR_RGB_TO_TAGGED_BT709_FILTER,
 } from "../utils/sdrCaptureColor.js";
 import {
@@ -444,6 +446,9 @@ export function buildEncoderArgs(
     args.push("-deadline", preset === "ultrafast" ? "realtime" : "good");
     args.push("-row-mt", "1");
     appendVp9CpuUsedArg(args, vp9CpuUsed);
+    if (!options.hdr) {
+      args.push("-vf", SDR_CAPTURE_TO_WEBM_FILTER);
+    }
 
     // `-auto-alt-ref 0` is mandatory for chunk concat-copy: libvpx-vp9's
     // alt-ref frames can reference frames in either direction inside a

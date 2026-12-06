@@ -288,7 +288,7 @@ export function createWorkspaceRoutes(options: {
                     });
                 const file = await resolveFile(path);
                 // A temp sibling is an echo only when its published file still
-                // matches a grouped edit from this tab.
+                // matches the tracked write from this tab.
                 const published =
                   origin && isAtomicTempPath(path)
                     ? await resolveFile(path.slice(0, path.lastIndexOf(".hf")))
