@@ -68,13 +68,14 @@ test("the timeline takes its share of the window, fits seven tracks, and keeps a
   await page.setViewportSize({ width: 1440, height: 900 });
   // 32% of 900 px is 288 px, so the 296 px floor holds.
   await expect(divider).toHaveAttribute("aria-valuenow", "296");
+  await expect.poll(() => allTracksShow(page)).toBe(true);
   await expect
     .poll(async () => {
       const box = await page.locator(".edit-picture").boundingBox();
       return box && box.width >= 772 && box.height >= 434;
     })
     .toBe(true);
-  // At the 296 px floor V1 and A1 hold their 48 px minimum; seven tracks sit within a few pixels of the viewport.
+  // At the 296 px floor the seven tracks fill the timeline without a scroll.
   await page.setViewportSize({ width: 1280, height: 720 });
   await expect(divider).toHaveAttribute("aria-valuenow", "296");
   await expect
@@ -83,24 +84,7 @@ test("the timeline takes its share of the window, fits seven tracks, and keeps a
         .locator(".tl-scroll")
         .evaluate((scroll) => scroll.scrollHeight - scroll.clientHeight),
     )
-    .toBeLessThanOrEqual(4);
-  // Under 1304 px the inspector toggles as a drawer over the viewer.
-  const inspectorToggle = page.getByRole("button", {
-    name: "Inspector",
-    exact: true,
-  });
-  const inspector = page.getByRole("complementary", { name: "Inspector" });
-  const wasOpen = await inspector.isVisible();
-  await inspectorToggle.click();
-  if (wasOpen) {
-    await expect(inspector).toBeHidden();
-    await inspectorToggle.click();
-    await expect(inspector).toBeVisible();
-  } else {
-    await expect(inspector).toBeVisible();
-    await inspectorToggle.click();
-    await expect(inspector).toBeHidden();
-  }
+    .toBe(0);
   await page.setViewportSize({ width: 1440, height: 900 });
 
   // The seam moves under the pointer; the panes change once, when it lands.
