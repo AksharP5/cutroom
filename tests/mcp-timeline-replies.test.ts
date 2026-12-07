@@ -1092,3 +1092,29 @@ test("media_list groups 1,000 clip uses by file and returns a page", async () =>
     await mcp.close();
   }
 });
+
+test("timeline_edit refuses a ripple delete that would remove unselected clips and says where", async () => {
+  const mcp = await connect();
+  try {
+    await writeFile(
+      join(mcp.project.path, "index.html"),
+      `<main data-composition-id="main" data-duration="3"><video id="a" src="a.mp4" data-start="0" data-duration="1" data-track-index="0"></video><video id="b" src="b.mp4" data-start="1" data-duration="1" data-track-index="0"></video><audio id="music" src="music.wav" data-start="0" data-duration="2" data-track-index="1"></audio></main>`,
+    );
+    const before = await mcp.read();
+    const refused = await mcp.client.callTool({
+      name: "timeline_edit",
+      arguments: {
+        projectId: mcp.project.id,
+        expectedRevision: before.revision,
+        commands: [{ type: "remove", clipIds: ["a", "music"], ripple: true }],
+      },
+    });
+    expect(refused.isError).toBe(true);
+    expect(JSON.stringify(refused.content)).toContain(
+      "Would also remove 1 clip on V1. Select it too, or lift with X.",
+    );
+    expect(await mcp.read()).toEqual(before);
+  } finally {
+    await mcp.close();
+  }
+});
