@@ -5122,11 +5122,12 @@ export function initSandboxRuntimeModular(): void {
   // few whose window is near it, and only those are read fresh, as the media sync reads them.
   const previewVideoClipsAt = (time: number) =>
     withTimingResolver(() => {
-      const duration = getSafeTimelineDurationSeconds(state.capturedTimeline, 0);
+      const revision = readCompositionTimingRevision();
+      const duration = getSafeTimelineDurationSeconds(state.capturedTimeline, 0, revision);
       const visibleAt = timedVisibilityAt();
       const root = resolveRootCompositionElement();
       const margin = 2 * instantTolerance(Math.abs(time));
-      const near = resolveMediaClipIndex()
+      const near = resolveMediaClipIndex(revision)
         .clips.filter((clip) => isClipVisibleAt(time, clip.start - margin, clip.end + margin, duration))
         .map(({ el }) => el);
       return (transportMovableClips(buildRuntimeMediaCache(near).mediaClips) ?? []).filter(
