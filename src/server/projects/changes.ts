@@ -17,26 +17,16 @@ import { resolveProjectPath, unavailableProjectFile } from "./path";
 import { freezeExportSource } from "../hyperframes/freezeSources";
 
 export type ClipVersions = Map<string | null, string>;
-export type ClipPlacement = {
-  start: number | null;
-  duration: number | null;
-  content: string;
-};
-export type ClipPlacements = Map<string, ClipPlacement>;
+export type ClipContentVersions = Map<string, string>;
 export const missingSignature = "v3:missing";
 const signature = (content: string) =>
   `v3:${createHash("sha256").update(content).digest("hex")}`;
-const numericAttr = (value: string | undefined) => {
-  if (value === undefined) return null;
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : null;
-};
 
 type SourceVersions = {
   source: string;
   scope: CompositionScope;
   versions: ClipVersions;
-  placements: ClipPlacements;
+  contentVersions: ClipContentVersions;
   urls: Map<string | null, Set<string>>;
 };
 // Reads dominate edits. Retain only the latest parse for eight compositions.
@@ -57,7 +47,7 @@ function sourceVersions(source: string, composition: string, cacheKey: string) {
   const previous = cache.get(cacheKey);
   if (previous?.source === source && previous.scope === scope) return previous;
   const versions: ClipVersions = new Map();
-  const placements: ClipPlacements = new Map();
+  const contentVersions: ClipContentVersions = new Map();
   const media = new Map<string | null, Set<string>>();
   const add = (id: string | null, value: string) => {
     const url = value.trim();
@@ -125,13 +115,12 @@ function sourceVersions(source: string, composition: string, cacheKey: string) {
       const openWithoutStart = source
         .slice(element.start, element.openEnd)
         .replace(/\s+data-start=(?:"[^"]*"|'[^']*'|[^\s>]+)/i, "");
-      placements.set(id, {
-        start: numericAttr(element.attrs["data-start"]),
-        duration: numericAttr(element.attrs["data-duration"]),
-        content: signature(
+      contentVersions.set(
+        id,
+        signature(
           openWithoutStart + source.slice(element.openEnd, element.end),
         ),
-      });
+      );
       rest.push(source.slice(end, element.start), [id]);
       end = element.end;
     }
@@ -142,7 +131,7 @@ function sourceVersions(source: string, composition: string, cacheKey: string) {
     versions.set(null, signature(source));
     for (const url of references(source)) add(null, url);
   }
-  const result = { source, scope, versions, placements, urls: media };
+  const result = { source, scope, versions, contentVersions, urls: media };
   cache.delete(cacheKey);
   cache.set(cacheKey, result);
   if (cache.size > 8) cache.delete(cache.keys().next().value!);
@@ -288,9 +277,7 @@ export async function compositionVersions(
     }
   }
   const versions = new Map(parsed.versions);
-  const placements: ClipPlacements = new Map(
-    [...parsed.placements].map(([id, placement]) => [id, { ...placement }]),
-  );
+  const contentVersions = new Map(parsed.contentVersions);
   const mediaFiles = new Map<string, string>();
   await Promise.all(
     [...paths].map(async ([id, refs]) => {
@@ -308,13 +295,11 @@ export async function compositionVersions(
       if (!fingerprints.length) return;
       const media = JSON.stringify(fingerprints);
       versions.set(id, signature(JSON.stringify([versions.get(id), media])));
-      if (id !== null) {
-        const placement = placements.get(id);
-        if (placement)
-          placement.content = signature(
-            JSON.stringify([placement.content, media]),
-          );
-      }
+      if (id !== null && contentVersions.has(id))
+        contentVersions.set(
+          id,
+          signature(JSON.stringify([contentVersions.get(id), media])),
+        );
     }),
   );
   // Mount overrides use the project root even when the owner has a sibling asset.
@@ -337,7 +322,7 @@ export async function compositionVersions(
   }
   return {
     versions,
-    placements,
+    contentVersions,
     mediaFiles,
     canonicalMedia,
     references: paths,

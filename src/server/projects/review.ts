@@ -963,6 +963,7 @@ export function createReviewService(store: ProjectStore) {
         batchLabels?: (result: T) => string[] | undefined;
         frame?: (result: T) => number | undefined;
         ripple?: boolean;
+        namedClipIds?: ReadonlySet<string>;
         origin?: string;
       } = {},
     ) =>
@@ -975,14 +976,12 @@ export function createReviewService(store: ProjectStore) {
         let review: Awaited<ReturnType<typeof reconcileState>>;
         let before: {
           versions: ClipVersions;
-          placements: Awaited<
-            ReturnType<typeof compositionVersions>
-          >["placements"];
+          contentVersions: Map<string, string>;
         };
         try {
           review = await reconcileState(project);
           before = options.create
-            ? { versions: new Map(), placements: new Map() }
+            ? { versions: new Map(), contentVersions: new Map() }
             : await compositionVersions(project, composition);
         } catch (error) {
           // Broken review metadata cannot stop repairing source or using the timeline.
@@ -1030,29 +1029,13 @@ export function createReviewService(store: ProjectStore) {
               (id) => before.versions.get(id) !== after.versions.get(id),
             ),
           );
-          const isRipple =
-            options.ripple === true ||
-            [...changed].some(
-              (id) =>
-                id !== null &&
-                (!before.versions.has(id) ||
-                  !after.versions.has(id) ||
-                  before.placements.get(id)?.duration !==
-                    after.placements.get(id)?.duration),
-            );
-          if (isRipple) {
-            // Clips whose own fields (content, in/out, length) are unchanged only shifted with the ripple.
+          if (options.ripple) {
+            // In a ripple batch, clips not named by any command whose own fields are unchanged only shifted.
             for (const id of [...changed]) {
-              if (id === null) continue;
-              const prev = before.placements.get(id);
-              const next = after.placements.get(id);
-              if (
-                prev &&
-                next &&
-                prev.content === next.content &&
-                prev.start !== next.start
-              )
-                changed.delete(id);
+              if (id === null || options.namedClipIds?.has(id)) continue;
+              const prev = before.contentVersions.get(id);
+              const next = after.contentVersions.get(id);
+              if (prev !== undefined && prev === next) changed.delete(id);
             }
           }
           if (!changed.size) return value;

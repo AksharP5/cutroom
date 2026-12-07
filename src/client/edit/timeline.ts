@@ -572,6 +572,7 @@ let rippleHistory: string | undefined;
 let outsideTimer: ReturnType<typeof setTimeout> | undefined;
 let outsideStarted = 0;
 let outsideClips = new Map<string, string>();
+let outsideFrames = new Set<number>();
 let outsideActors = new Set<string>();
 let outsideTarget: string | null | undefined;
 let outsideTargetAuthor: string | undefined;
@@ -580,6 +581,7 @@ function clearOutsideNotice() {
   clearTimeout(outsideTimer);
   outsideStarted = 0;
   outsideClips = new Map();
+  outsideFrames = new Set();
   outsideActors = new Set();
   outsideTarget = undefined;
   outsideTargetAuthor = undefined;
@@ -721,6 +723,12 @@ async function noticeOutside(
   if (!change.timelineChanged) return;
   if (!outsideStarted) outsideStarted = Date.now();
   for (const [id, kind] of change.changes) outsideClips.set(id, kind);
+  const priorFrames = new Set(before.agentFrames);
+  for (const at of after.agentFrames ?? [])
+    if (!priorFrames.has(at)) outsideFrames.add(at);
+  for (const edit of details?.clipEdits ?? [])
+    if (edit.by === "agent" && edit.frame !== undefined)
+      outsideFrames.add(edit.frame);
   outsideActors.add(change.actor);
   const added = new Map(
     details?.clipEdits
@@ -742,7 +750,8 @@ async function noticeOutside(
       const id = outsideTarget;
       const author = outsideTargetAuthor;
       const changed = new Set(outsideClips.keys());
-      // The first span of agent work waiting for review that this notice's clips are in.
+      const frames = new Set(outsideFrames);
+      // The first span of agent work waiting for review that this notice's clips or cut frames are in.
       const span = () => {
         const view = useTimeline.getState().view;
         if (!view) return undefined;
@@ -753,7 +762,7 @@ async function noticeOutside(
         );
         return (
           all.find(({ clips }) => clips.some((clip) => changed.has(clip))) ??
-          all.find(({ clips }) => clips.length === 0)
+          all.find(({ clips, from }) => clips.length === 0 && frames.has(from))
         );
       };
       dismissOutside = showToast(

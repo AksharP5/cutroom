@@ -467,11 +467,12 @@ test("agent ripple deletes exclude shifted downstream clips, record the cut fram
     expect(afterAccept.agentChanges).toEqual([]);
     expect(afterAccept.agentFrames).toEqual([]);
 
-    // A deliberate non-ripple move still marks the moved clip as changed.
-    const afterMove = await agentCommand("Move f later", [
-      { type: "move", clipIds: ["f"], by: 150 },
+    // A deliberate non-ripple move still marks the moved clip as changed, including an overwrite move that trims the clip it lands on.
+    const afterMove = await agentCommand("Move f earlier over e", [
+      { type: "move", clipIds: ["f"], by: -75 },
     ]);
     expect(afterMove.agentChanges).toContain("f");
+    expect(afterMove.agentChanges).toContain("e");
   } finally {
     await fixture.close();
   }

@@ -1368,6 +1368,22 @@ export function createTimelineRoutes(
               command.type === "closeGap" ||
               ("ripple" in command && command.ripple === true),
           ),
+          namedClipIds: new Set(
+            batch.commands.flatMap((command) => {
+              const ids: string[] = [];
+              if ("clipId" in command && typeof command.clipId === "string")
+                ids.push(command.clipId);
+              if ("clipIds" in command && Array.isArray(command.clipIds))
+                ids.push(...command.clipIds);
+              if (
+                "trackClipIds" in command &&
+                Array.isArray(command.trackClipIds)
+              )
+                ids.push(...command.trackClipIds);
+              if (command.type === "join") ids.push(command.from, command.to);
+              return ids;
+            }),
+          ),
           origin: echoOrigin,
         },
       );
