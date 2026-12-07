@@ -128,11 +128,11 @@ function JobProgress({ job }: { job: ExportJob }) {
     <div className="export-progress">
       <div className="export-progress-label">
         <span className="export-progress-stage">
-          <span role={job.status === "complete" ? "status" : undefined}>
+          <span>
             {job.status === "cancelling"
               ? "Stopping and removing partial output"
               : job.status === "complete"
-                ? "Export complete."
+                ? "Finished"
                 : job.stage}
           </span>
           {stageFrames && (

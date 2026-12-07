@@ -88,7 +88,7 @@ async function exportAudio(page: Page, path: string, notice?: string) {
   const { jobId } = z
     .object({ jobId: z.string() })
     .parse(await (await started).json());
-  await expect(page.getByRole("dialog")).toContainText("Export complete.", {
+  await expect(page.getByRole("dialog")).toContainText("Finished", {
     timeout: 45_000,
   });
   if (notice) {

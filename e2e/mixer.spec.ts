@@ -179,7 +179,7 @@ test("bus solo and Main gain are saved, named in the export notice and heard in 
     .parse(await (await started).json());
   const dialog = page.getByRole("dialog", { name: "Export" });
   await expect(dialog).toContainText("Voices soloed, other audio is silent.");
-  await expect(dialog).toContainText("Export complete.", { timeout: 40_000 });
+  await expect(dialog).toContainText("Finished", { timeout: 40_000 });
   // A1 plays on a track only the solo silences; B plays through Voices and Main at -6 dB.
   expect(await encodedPeak(outputPath, 0.5)).toBeLessThan(0.001);
   const db = 20 * Math.log10((await encodedPeak(outputPath, 2.5)) / amplitude);

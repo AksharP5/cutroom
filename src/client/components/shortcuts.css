@@ -20,14 +20,7 @@
 .shortcut-scroll {
   min-height: 0;
   overflow-y: auto;
-  padding: 0 var(--space-4) var(--space-4);
-}
-.shortcut-scroll[data-more] {
-  mask-image: linear-gradient(
-    to bottom,
-    #000 calc(100% - var(--space-6)),
-    transparent 100%
-  );
+  padding: 0 var(--space-4) var(--space-2);
 }
 .shortcut-scroll > p {
   margin: 0 0 var(--space-2);

@@ -221,7 +221,7 @@ test("a track's gain turns a split music bed down once, and preview, meters and 
   const { jobId } = z
     .object({ jobId: z.string() })
     .parse(await (await started).json());
-  await expect(dialog).toContainText("Export complete.", { timeout: 90_000 });
+  await expect(dialog).toContainText("Finished", { timeout: 90_000 });
   const output = info.outputPath("track-gain.mp4");
   const exported = await request.get(`/api/render/${jobId}/download`);
   expect(exported.ok()).toBeTruthy();
@@ -475,7 +475,7 @@ test("GSAP silence and independent boosted stages agree in preview meters and ex
   const { jobId } = z
     .object({ jobId: z.string() })
     .parse(await (await started).json());
-  await expect(dialog).toContainText("Export complete.", { timeout: 90_000 });
+  await expect(dialog).toContainText("Finished", { timeout: 90_000 });
   const output = info.outputPath("independent-stages.mp4");
   await writeFile(
     output,

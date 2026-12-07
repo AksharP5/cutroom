@@ -164,7 +164,7 @@ test("an image variable changes the actual viewer and MP4 picture", async ({
   const { outputPath } = z
     .object({ outputPath: z.string() })
     .parse(await (await answered).json());
-  await expect(dialog).toContainText("Export complete.", { timeout: 60_000 });
+  await expect(dialog).toContainText("Finished", { timeout: 60_000 });
   const [red, green, blue] = await pixel(outputPath, 160, 120);
   expect(red).toBeLessThan(20);
   expect(green).toBeLessThan(20);
@@ -275,7 +275,7 @@ test("turn a timeline image into a variable and bind the same source to another 
   const { outputPath } = z
     .object({ outputPath: z.string() })
     .parse(await (await started).json());
-  await expect(dialog).toContainText("Export complete.", { timeout: 60_000 });
+  await expect(dialog).toContainText("Finished", { timeout: 60_000 });
   const [red, green, blue] = await pixel(outputPath, 240, 120);
   expect(red).toBeGreaterThan(230);
   expect(green).toBeLessThan(20);
@@ -377,7 +377,7 @@ test("a mounted scene resolves its image default and exports its own override", 
     const { outputPath } = z
       .object({ outputPath: z.string() })
       .parse(await (await sent).json());
-    await expect(dialog).toContainText("Export complete.", { timeout: 45_000 });
+    await expect(dialog).toContainText("Finished", { timeout: 45_000 });
     for (const [column, channel] of channels.entries())
       expectColor(await pixel(outputPath, 160 + column * 320, 120), channel);
     await dialog
@@ -674,7 +674,7 @@ test("variables preview live from the inspector and an agent, become defaults in
   const { outputPath } = z
     .object({ outputPath: z.string() })
     .parse(await (await answered).json());
-  await expect(dialog).toContainText("Export complete.", { timeout: 60_000 });
+  await expect(dialog).toContainText("Finished", { timeout: 60_000 });
   // Inside the badge's 320 pixels, its override colour; past them, the page.
   const [red, green, blue] = await pixel(outputPath, 300, 50);
   expect(red).toBeGreaterThan(230);

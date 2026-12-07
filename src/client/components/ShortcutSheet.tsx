@@ -15,26 +15,9 @@ function shownKeys(action: Action) {
 /** Every shortcut in the keymap, by area, with a search over names and keys. */
 export function ShortcutSheet({ onClose }: { onClose: () => void }) {
   const [query, setQuery] = useState("");
-  const [more, setMore] = useState(false);
   const search = useRef<HTMLInputElement>(null);
-  const scroll = useRef<HTMLDivElement>(null);
   // The dialog opens in the modal's effect, which runs before this one.
   useEffect(() => search.current?.focus(), []);
-  const syncMore = () => {
-    const element = scroll.current;
-    if (!element) return;
-    setMore(
-      element.scrollTop + element.clientHeight < element.scrollHeight - 1,
-    );
-  };
-  useEffect(() => {
-    syncMore();
-    const element = scroll.current;
-    if (!element) return;
-    const observer = new ResizeObserver(syncMore);
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [query]);
   const words = query.toLocaleLowerCase().split(/\s+/).filter(Boolean);
   const areas = keymapAreas()
     .map(({ area, actions }) => ({
@@ -58,12 +41,7 @@ export function ShortcutSheet({ onClose }: { onClose: () => void }) {
           value={query}
           onChange={(event) => setQuery(event.target.value)}
         />
-        <div
-          ref={scroll}
-          className="shortcut-scroll"
-          data-more={more || undefined}
-          onScroll={syncMore}
-        >
+        <div className="shortcut-scroll">
           <div className="shortcut-areas">
             {areas.map(({ area, actions }) => (
               <section key={area} aria-label={area}>

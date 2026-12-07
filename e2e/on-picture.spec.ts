@@ -1447,7 +1447,7 @@ test("pointer-events stays authored in editor, thumbnail, timeline_view and MP4"
   const { jobId } = z
     .object({ jobId: z.string() })
     .parse(await (await started).json());
-  await expect(dialog).toContainText("Export complete.", { timeout: 90_000 });
+  await expect(dialog).toContainText("Finished", { timeout: 90_000 });
   const mp4 = info.outputPath("export.mp4");
   await writeFile(
     mp4,
