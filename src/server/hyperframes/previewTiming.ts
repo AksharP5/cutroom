@@ -570,6 +570,7 @@ function servedPiece(
     !served.html ||
     !piece.html ||
     authored.title ||
+    served.title ||
     document.includes(hfId)
   )
     return null;
@@ -580,7 +581,9 @@ function servedPiece(
   const source = element(authored.html);
   const node = element(served.html);
   const own = element(piece.html);
-  if (!source || !node || !own) return null;
+  // The piece takes its twin's compiled children, so the compiler must have left them alone.
+  if (!source || !node || !own || serialize(source) !== serialize(node))
+    return null;
   const written = new Map(source.attrs.map(({ name, value }) => [name, value]));
   if (
     node.attrs.some(
@@ -646,6 +649,7 @@ export function updatePreviewSourceTiming(
   const indices = new Map(before.clips.map(({ id }, index) => [id, index]));
   const clips: PreviewTiming["clips"] = [];
   let last = -1;
+  const minted = new Set<string>();
   for (const next of timing.clips) {
     const piece = after.pieces.get(next.id);
     const index = indices.get(piece?.of ?? next.id);
@@ -663,6 +667,9 @@ export function updatePreviewSourceTiming(
     )
       return null;
     if (piece) {
+      // The compiler would mint two equal HF ids differently.
+      if (minted.has(piece.hfId)) return null;
+      minted.add(piece.hfId);
       const cut = servedPiece(old, source, next, piece.hfId, served);
       if (!cut) return null;
       clips.push(cut);

@@ -1047,9 +1047,7 @@ ${clips.join("\n")}
       expect(attributes(piece(live))).toEqual(attributes(piece(fresh)));
     }
     // The resting picture of the new piece is the one a fresh preview shows.
-    expect(live.pictures.videos["a-1-p4x2"]).toEqual(
-      fresh.pictures.videos["a-1-p4x2"]!,
-    );
+    expect(live.pictures.videos).toEqual(fresh.pictures.videos);
 
     // Shift+X on the middle pair closes 3 s through the music, which splits in two.
     await writeFile(
@@ -1068,8 +1066,12 @@ ${clips.join("\n")}
       ]),
     );
     const rippled = await expectFresh(loaded, "cut-timing-ripple");
-    for (const [id, picture] of Object.entries(rippled.fresh.pictures.videos))
-      expect(rippled.live.pictures.videos[id]).toEqual(picture);
+    expect(rippled.live.pictures.videos).toEqual(rippled.fresh.pictures.videos);
+
+    // Undo brings the deleted pair back in place, beside its neighbours.
+    await writeFile(path, razor);
+    const undone = await expectFresh(loaded, "cut-timing-undo");
+    expect(undone.live.pictures.videos).toEqual(undone.fresh.pictures.videos);
   } finally {
     signature.mockRestore();
     await editor.dispose();

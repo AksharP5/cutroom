@@ -625,6 +625,39 @@ test("an undo that starts an animation on another clip reloads and matches a fre
   await matchesFresh(page, project.id, [40, 60], "undo");
 });
 
+test("a title that animates a pseudo-element reloads when it moves and matches a fresh document", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(150000);
+  const { project, edit } = await fixture(
+    request,
+    page,
+    "",
+    "#late::before{content:'> ';animation:grow 20s linear both}@keyframes grow{to{letter-spacing:40px}}",
+  );
+  let previous = await token(page);
+  await edit([
+    {
+      type: "insert",
+      track: 2,
+      at: 150,
+      clip: { kind: "title", id: "late", text: "Later", duration: 90 },
+    },
+  ]);
+  await waitForPreview(page, { after: previous });
+  await waitForPreview(page, { timing: true });
+  await seek(page, 200);
+  // Retiming a title recreates its animations, which cannot reach its pseudo-elements.
+  const loaded = await live(page);
+  previous = await token(page);
+  await edit([{ type: "move", clipIds: ["late"], by: 15, mode: "overwrite" }]);
+  await waitForPreview(page, { after: previous });
+  await waitForPreview(page);
+  expect(await live(page)).not.toBe(loaded);
+  await matchesFresh(page, project.id, [200, 230], "pseudo");
+});
+
 for (const pipeline of [false, true]) {
   const editName = pipeline ? "pipeline title move" : "native ripple";
   test(`${editName} waits for a slow timing response and keeps the loaded preview`, async ({

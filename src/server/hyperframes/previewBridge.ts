@@ -4681,12 +4681,9 @@ function installPreviewBridge(
               const of = new Map<Element, Animation[]>();
               for (const animation of document.getAnimations()) {
                 const effect = animation.effect;
-                // As element.getAnimations() has them: the element's own, not its pseudo-elements'.
-                if (
-                  !(effect instanceof KeyframeEffect) ||
-                  !effect.target ||
-                  effect.pseudoElement
-                )
+                // Keyed by the element a pseudo-element belongs to, so the check below sees it;
+                // element.getAnimations() leaves pseudo-elements out.
+                if (!(effect instanceof KeyframeEffect) || !effect.target)
                   continue;
                 of.set(effect.target, [
                   ...(of.get(effect.target) ?? []),
@@ -5450,20 +5447,34 @@ export function livePictureTable(
   const elements = new Map(
     Array.from(
       document.querySelectorAll("[data-hf-cutroom-clip-id]"),
-      (element) => [element.getAttribute("data-hf-cutroom-clip-id"), element],
+      (element) => [element.getAttribute("data-hf-cutroom-clip-id")!, element],
     ),
   );
-  // A piece cut in place joins the document beside its neighbour, as it does in the preview.
+  // A clip the update removed leaves the document; it comes back as a piece if undone.
+  const ids = new Set(timing.clips.map(({ id }) => id));
+  const root = timing.clips
+    .map(({ id }) => elements.get(id)?.parentElement)
+    .find(Boolean);
+  for (const [id, element] of elements)
+    if (!ids.has(id) && element.parentElement === root) {
+      element.remove();
+      elements.delete(id);
+    }
+  // A piece cut in place joins the document beside its nearest neighbour, as in the preview.
   for (const [index, { id, html }] of timing.clips.entries()) {
     if (elements.has(id) || !html) continue;
     const template = document.createElement("template");
     template.innerHTML = html;
     const added = template.content.firstElementChild;
-    const before = elements.get(timing.clips[index - 1]?.id ?? null);
-    const after = elements.get(timing.clips[index + 1]?.id ?? null);
+    const before = timing.clips
+      .slice(0, index)
+      .findLast((clip) => elements.has(clip.id));
+    const after = timing.clips
+      .slice(index + 1)
+      .find((clip) => elements.has(clip.id));
     if (!added || !(before || after)) continue;
-    if (before) before.after(added);
-    else after!.before(added);
+    if (before) elements.get(before.id)!.after(added);
+    else elements.get(after!.id)!.before(added);
     elements.set(id, added);
   }
   for (const { id, values } of timing.clips) {
