@@ -203,3 +203,44 @@ test("a clip's prepared opening outlasts the frames playback has already shown",
     codecs.restore();
   }
 });
+
+test("a source not asked for lately gives up its frames before the playing lane's lookahead", async () => {
+  const codecs = fakeCodecs();
+  const limit = frameBudget.limit;
+  frameBudget.limit = 128 * 10;
+  const create = track(90, 30);
+  const passed = create();
+  const playing = create();
+  try {
+    // A clip already played past: its decoder stays open, holding the frames around its end.
+    for (let frame = 0; frame < 12; frame++)
+      (await passed.frame(frame, true)).close();
+    await Bun.sleep(1100);
+    for (let frame = 30; frame < 40; frame++) {
+      (await playing.frame(frame, true)).close();
+      playing.prefetch(frame + 1, frame + 8);
+    }
+    await until(() => playing.has(47));
+    expect(
+      [40, 41, 42, 43, 44, 45, 46, 47].filter((frame) => playing.has(frame)),
+    ).toEqual([40, 41, 42, 43, 44, 45, 46, 47]);
+  } finally {
+    passed.close();
+    playing.close();
+    frameBudget.limit = limit;
+    codecs.restore();
+  }
+});
+
+test("a scrub decoder decodes only the frame it is asked for", async () => {
+  const codecs = fakeCodecs();
+  const decoder = track(90, 1)("scrub");
+  try {
+    (await decoder.frame(10)).close();
+    await Bun.sleep(20);
+    expect(codecs.decoded).toEqual([10]);
+  } finally {
+    decoder.close();
+    codecs.restore();
+  }
+});

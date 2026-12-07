@@ -260,6 +260,7 @@ export class SourceDecoder {
     while (this.#missing.has(index)) index--;
     this.#drawn = index;
     this.#asked = index;
+    lastAsked.set(this, performance.now());
     const cached = this.#touch(index);
     if (cached) return Promise.resolve(cached.clone());
     // A run on its way to a later frame puts this one out first: wait for it there rather than
@@ -298,7 +299,9 @@ export class SourceDecoder {
     });
   }
 
+  /** Whether the frame is decoded. Asking counts as using the source, as `frame` and `prefetch` do. */
   has(index: number) {
+    lastAsked.set(this, performance.now());
     return this.#frames.has(index);
   }
 
@@ -339,7 +342,6 @@ export class SourceDecoder {
     // Map order is recency: the oldest drawn frame is evicted first.
     this.#frames.delete(index);
     this.#frames.set(index, frame);
-    lastUsed.set(this, performance.now());
     return frame;
   }
 
@@ -423,6 +425,8 @@ export class SourceDecoder {
       // ends the run, and the next frame would be decoded again from the keyframe. A frame the
       // preceding request already sent often arrives without more input. Feeding more for each
       // of those frames builds a backlog and can force a flush.
+      // A low-latency decoder puts each frame out as it decodes: feeding past it is wasted work.
+      const step = this.#config.optimizeForLatency ? 1 : 4;
       if (this.#next > target)
         await Promise.race([arrived, this.#drained(decoder)]);
       while (!landed() && !this.#frames.has(index) && !this.#error) {
@@ -431,7 +435,9 @@ export class SourceDecoder {
           await flush();
           break;
         }
-        await send(Math.min(samples.length, Math.max(this.#next, target) + 4));
+        await send(
+          Math.min(samples.length, Math.max(this.#next, target) + step),
+        );
         await Promise.race([arrived, this.#drained(decoder)]);
       }
     } catch (error) {
@@ -483,6 +489,7 @@ export class SourceDecoder {
     from = Math.max(0, from);
     to = Math.min(to, this.frameCount - 1);
     if (from > to) return;
+    lastAsked.set(this, performance.now());
     this.#ahead = { from, next: from, to };
     if (this.#prefetching) return;
     this.#prefetching = true;
@@ -555,36 +562,48 @@ export class SourceDecoder {
 }
 
 const sources = new Set<SourceDecoder>();
-const lastUsed = new WeakMap<SourceDecoder, number>();
+/** When the pipeline last asked each source for a frame. */
+const lastAsked = new WeakMap<SourceDecoder, number>();
+/** A source not asked for this long, such as a clip already played past, is idle. */
+const IDLE = 1000;
 /**
- * Over budget, the frame furthest from where its decoder is wanted goes first, in any source.
- * Frames a lane has prepared, such as the next step's or a clip's opening, outlast frames another
+ * Over budget, idle sources give up their frames first, the longest idle first, even the last
+ * one drawn. Then the frame furthest from where its decoder is wanted goes, in any source, so
+ * frames a lane has prepared, such as the next step's or a clip's opening, outlast frames another
  * lane passed through on its way from a keyframe or has already shown. The frame just decoded
  * stays: a request may be waiting for it.
  */
 function evict(from: SourceDecoder, keep: VideoFrame) {
   sources.add(from);
-  lastUsed.set(from, lastUsed.get(from) ?? performance.now());
+  const now = performance.now();
+  if (!lastAsked.has(from)) lastAsked.set(from, now);
+  const idleFor = (source: SourceDecoder) => now - (lastAsked.get(source) ?? 0);
   while (frameBudget.used > frameBudget.limit) {
     let victim: {
       source: SourceDecoder;
       index: number;
-      distance: number;
+      rank: [number, number];
     } | null = null;
     for (const source of sources) {
-      const found = source.furthest(keep);
-      if (found && (!victim || found.distance > victim.distance))
-        victim = { source, ...found };
+      const idle = idleFor(source);
+      const found = source.furthest(keep, idle <= IDLE);
+      if (!found) continue;
+      const rank: [number, number] =
+        idle > IDLE ? [1, idle] : [0, found.distance];
+      if (
+        !victim ||
+        rank[0] > victim.rank[0] ||
+        (rank[0] === victim.rank[0] && rank[1] > victim.rank[1])
+      )
+        victim = { source, index: found.index, rank };
     }
     if (!victim) break;
     victim.source.release(victim.index);
   }
   // One last picture per lane can exceed the budget on projects with many
   // files. Keep those pictures only while there is room for them, the
-  // source drawn least recently giving its up first.
-  const order = [...sources].sort(
-    (a, b) => (lastUsed.get(a) ?? 0) - (lastUsed.get(b) ?? 0),
-  );
+  // source asked for least recently giving its up first.
+  const order = [...sources].sort((a, b) => idleFor(b) - idleFor(a));
   for (const victim of order) {
     if (frameBudget.used <= frameBudget.limit) break;
     victim.evictOldest(keep, false);
