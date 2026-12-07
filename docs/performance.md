@@ -720,6 +720,19 @@ December 4, 2026, headless Chromium at 1720x1050, three interleaved runs per bui
 
 Because trim previews coalesce `pointermove` into `requestAnimationFrame`, the `requestAnimationFrame` presentation proxy includes up to one frame before the preview draws plus one frame until the next animation-frame callback (~30 ms at 60 Hz even with zero dropped frames), which is why it sits above the plan's 16 ms drag-start target. CI renders in software on a slower machine and its single dropped frames swing between runs of the same code, so the gate sets CI software ceilings on paint and stalls (logging every dropped frame): Shift+X 136 ms and at most 3 stalls (real GPU target remains 32 ms), the zoom keys 64 ms and 0 stalls, and trim drag start 48 ms and 0 stalls. The runner, not this change, sets Shift+X's number: the 400 and 500 clip ripple gates above measured the first frame after a ripple at 61 to 96 ms on main's CI run and 55 to 105 ms on this change's.
 
+### Ripple keys before the viewer
+
+A ripple used to finish two extra jobs before the frame that shows it. The engine checked that every clip it moved still fit inside its source, about 3.4 ms at 1,000 clips, although sliding a clip slides its source with it. The viewer also drew the edit's picture in the same frame, and that GPU work held back the timeline's paint. Now the source check covers only clips whose span of source changed, and the viewer draws an edit once the timeline has shown it, one frame later.
+
+December 7, 2026, headless Chromium with the GPU at 1720x1050, `timelineWorkload(1000)` at the working zoom, six interleaved blocks of five presses per build (30 each), one-minute load 1.5 to 4.6. Input to paint is the Event Timing duration in 8 ms steps; handler is its processing time:
+
+| Key     | main: median, p95, max | this change: median, p95, max | Presses at 32 ms or less | Handler median | Dropped frames |
+| ------- | ---------------------: | ----------------------------: | -----------------------: | -------------: | -------------: |
+| W       |          32, 48, 48 ms |                 32, 40, 40 ms |            18 → 26 of 30 |  12.4 → 8.4 ms |          0 → 0 |
+| Shift+X |          32, 40, 40 ms |                 24, 40, 48 ms |            26 → 23 of 30 |  11.8 → 9.7 ms |          4 → 0 |
+
+With 1.6x CPU throttling as a stand-in for a busy machine, four blocks of five: W 48 → 40 ms and Shift+X 48 → 32 ms at the median, so W still misses 32 ms there. The rest of a ripple's frame is spread over the visible clip boxes' style, layout and paint, the GPU raster of the lanes, and a dozen passes over every clip that each take under a millisecond.
+
 ## Edit bursts at 1,000 clips
 
 The scale workflow schedules ten Shift+Right then W pairs, ten Undo presses, and ten Redo presses. The test runner schedules each burst at 120 ms intervals. Chromium receives real keyboard events while earlier edits are still processing. The test rejects a run if the runner misses a whole input interval. Each burst must record ten keydowns and ten successful write responses. It checks the saved history, clip durations, playhead and exact numbered frame in the viewer. Undo and Redo must restore the composition byte for byte.
