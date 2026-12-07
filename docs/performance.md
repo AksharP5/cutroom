@@ -1258,6 +1258,23 @@ The same Linux machine rendered 60 frames of 1080p60 synthetic `testsrc2` footag
 
 On the 12-frame loop, the switch cut export time from 19.30 s to 1.48 s and median screenshot time from 1,993 ms to 12 ms. Electron took 1.45 s, and the shell took 1.57 s with screenshots or 1.21 s with explicit `BeginFrame` capture. All three browsers returned the expected source frame numbers. The before-and-after MP4s were byte-identical on the loop and all three system Chromium 1080p pairs.
 
+## Seeking at 1,000 clips
+
+A ruler click or a frame step at rest seeks HyperFrames' runtime in the preview, on both viewer paths: the native path waits for it before it holds the new picture, and the footage pipeline draws the video beneath it. The runtime used to read the timing of every media element on each paused seek and again on every frame the seek waited for its picture, and to visit every media element each time a clip near the playhead loaded its metadata. At 1,000 clips that was about 36 ms of the preview's main thread per frame step, plus about 30 ms for each neighbouring clip that loaded after a click. The paused seek now takes its candidates from the clip index the runtime's media sync already keeps, reading fresh values only for clips whose window is near the playhead, and a metadata event visits only the clips in the window. `e2e/seek-work-performance.spec.ts` counts the preview's attribute reads per paused frame step at 1,000 clips: about 38,000 now, against 396,000 before, and 800 at rest in the same time.
+
+Measured on December 7, 2026 on a talking-head timeline of 490 linked 3 s cuts and 20 titles over a synthetic 25-minute 1080p30 H.264 take (High profile, 7.7 Mbit/s, two B-frames, a 2 s GOP) whose frames carry their number in 16 blocks along the top. Headless installed Chromium 155 on the RTX 5060 (`--use-angle=gl`), 1720x1050, muted, the scrub proxy already made. Two rounds per viewer path alternated `main` and the change, at a one-minute load of 0.6 to 2.3. Time runs from the `pointerdown` or `keydown` to the first CDP screencast frame showing the expected source frame number. Clicks hold the button 90 ms, at 20 places across the ruler at Fit, then the same 20 again; steps are 24 frames forward and back, and one-second steps are 12 each way. Every round-one picture at rest was compared with the frame FFmpeg extracts from the source, and matched it rather than its neighbours.
+
+| Median / p95 / max, ms   |  Native, `main` |  Native, change | Pipeline, `main` | Pipeline, change |
+| ------------------------ | --------------: | --------------: | ---------------: | ---------------: |
+| Ruler click, first visit | 199 / 260 / 272 | 132 / 260 / 275 |     40 / 44 / 44 |     42 / 49 / 55 |
+| Ruler click, revisit     | 200 / 209 / 223 | 139 / 167 / 182 |     40 / 51 / 54 |     42 / 45 / 46 |
+| Frame step, first visit  | 125 / 138 / 144 |  88 / 104 / 108 |     20 / 26 / 29 |     19 / 29 / 31 |
+| Frame step, revisit      | 124 / 140 / 142 |  88 / 104 / 109 |    24 / 38 / 156 |    21 / 40 / 157 |
+| One second, first visit  | 132 / 159 / 165 |  99 / 123 / 135 |     59 / 65 / 80 |    59 / 82 / 161 |
+| One second, revisit      | 135 / 158 / 162 | 100 / 125 / 131 |     43 / 57 / 59 |     39 / 61 / 62 |
+
+The pipeline draws footage from its own decoders, so its times do not depend on the runtime's seek; each build has one step near 155 ms, the same in both. Two of the change's 96 pipeline steps are left out: the screencast sent no frame for them, and their pictures at rest were correct. What remains on the native path is the browser's own seek: a step decodes from the keyframe before the frame (about 40 ms on this GOP), and a click first waits for the newly visible clip's video element to load before its scrub proxy can stand in.
+
 ## Scrubbing
 
 A ruler drag asks for a new frame on every pointer move. [Scrub proxies](architecture.md#scrub-proxies) answer those seeks from an all-intra 540-line copy of each video and show the exact frame once the pointer rests. On November 15, 2026 the same drag ran against `main` and this change: 3 s across 900 px of ruler at Fit, about 60 pointer moves a second, headless installed Chromium 155 at 1720x1050, alternating the two builds. A CDP screencast recorded every composited frame, and each frame's number was read back from blocks burned into the footage, so a picture counts only when the viewer showed a new source frame. The interview is a 90 s 1080p30 H.264 file (8 Mbit/s, 1 s GOP) with a title; the 300-clip timeline is `timelineWorkload` over a 720p copy, with each 2.5 s clip its own element.
