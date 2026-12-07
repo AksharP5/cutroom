@@ -371,7 +371,10 @@ export function ProjectsHome({
     ? active
     : projects[0]?.id;
   // The most recent project is one Enter away.
-  useEffect(() => grid.current?.querySelector("button")?.focus(), []);
+  useEffect(
+    () => grid.current?.querySelector("button")?.focus({ focusVisible: false }),
+    [],
+  );
   // A removed tile hands focus to the one that takes its place.
   const refocus = useRef<number | null>(null);
   // A new copy takes the selection, as a duplicated clip does.

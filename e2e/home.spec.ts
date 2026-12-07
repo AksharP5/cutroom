@@ -91,8 +91,10 @@ test("the keyboard walks the list and opens a project", async ({
   const [third, second, first] = projects;
   await page.goto("/");
   await expect(tile(page, first!.name)).toBeFocused();
+  await expect(tile(page, first!.name)).toHaveCSS("outline-style", "none");
   await page.keyboard.press("ArrowDown");
   await expect(tile(page, second!.name)).toBeFocused();
+  await expect(tile(page, second!.name)).toHaveCSS("outline-style", "solid");
   await page.keyboard.press("ArrowUp");
   await expect(tile(page, first!.name)).toBeFocused();
   await page.keyboard.press("ArrowDown");

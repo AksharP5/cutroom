@@ -720,6 +720,19 @@ December 4, 2026, headless Chromium at 1720x1050, three interleaved runs per bui
 
 Because trim previews coalesce `pointermove` into `requestAnimationFrame`, the `requestAnimationFrame` presentation proxy includes up to one frame before the preview draws plus one frame until the next animation-frame callback (~30 ms at 60 Hz even with zero dropped frames), which is why it sits above the plan's 16 ms drag-start target. CI renders in software on a slower machine and its single dropped frames swing between runs of the same code, so the gate sets CI software ceilings on paint and stalls (logging every dropped frame): Shift+X 136 ms and at most 3 stalls (real GPU target remains 32 ms), the zoom keys 64 ms and 0 stalls, and trim drag start 48 ms and 0 stalls. The runner, not this change, sets Shift+X's number: the 400 and 500 clip ripple gates above measured the first frame after a ripple at 61 to 96 ms on main's CI run and 55 to 105 ms on this change's.
 
+### Ripple keys before the viewer
+
+A ripple used to finish two extra jobs before the frame that shows it. The engine checked that every clip it moved still fit inside its source, about 3.4 ms at 1,000 clips, although sliding a clip slides its source with it. The viewer also drew the edit's picture in the same frame, and that GPU work held back the timeline's paint. Now the source check covers only clips whose span of source changed, and the viewer draws an edit once the timeline has shown it, one frame later.
+
+December 7, 2026, headless Chromium with the GPU at 1720x1050, `timelineWorkload(1000)` at the working zoom, six interleaved blocks of five presses per build (30 each), one-minute load 1.5 to 4.6. Input to paint is the Event Timing duration in 8 ms steps; handler is its processing time:
+
+| Key     | main: median, p95, max | this change: median, p95, max | Presses at 32 ms or less | Handler median | Dropped frames |
+| ------- | ---------------------: | ----------------------------: | -----------------------: | -------------: | -------------: |
+| W       |          32, 48, 48 ms |                 32, 40, 40 ms |            18 → 26 of 30 |  12.4 → 8.4 ms |          0 → 0 |
+| Shift+X |          32, 40, 40 ms |                 24, 40, 48 ms |            26 → 23 of 30 |  11.8 → 9.7 ms |          4 → 0 |
+
+With 1.6x CPU throttling as a stand-in for a busy machine, four blocks of five: W 48 → 40 ms and Shift+X 48 → 32 ms at the median, so W still misses 32 ms there. The rest of a ripple's frame is spread over the visible clip boxes' style, layout and paint, the GPU raster of the lanes, and a dozen passes over every clip that each take under a millisecond.
+
 ## Edit bursts at 1,000 clips
 
 The scale workflow schedules ten Shift+Right then W pairs, ten Undo presses, and ten Redo presses. The test runner schedules each burst at 120 ms intervals. Chromium receives real keyboard events while earlier edits are still processing. The test rejects a run if the runner misses a whole input interval. Each burst must record ten keydowns and ten successful write responses. It checks the saved history, clip durations, playhead and exact numbered frame in the viewer. Undo and Redo must restore the composition byte for byte.
@@ -1244,6 +1257,23 @@ The same Linux machine rendered 60 frames of 1080p60 synthetic `testsrc2` footag
 | Headless Electron 45 (Chromium 156), legacy screenshot |        13.7 |             53 |            6.43 |
 
 On the 12-frame loop, the switch cut export time from 19.30 s to 1.48 s and median screenshot time from 1,993 ms to 12 ms. Electron took 1.45 s, and the shell took 1.57 s with screenshots or 1.21 s with explicit `BeginFrame` capture. All three browsers returned the expected source frame numbers. The before-and-after MP4s were byte-identical on the loop and all three system Chromium 1080p pairs.
+
+## Seeking at 1,000 clips
+
+A ruler click or a frame step at rest seeks HyperFrames' runtime in the preview, on both viewer paths: the native path waits for it before it holds the new picture, and the footage pipeline draws the video beneath it. The runtime used to read the timing of every media element on each paused seek and again on every frame the seek waited for its picture, and to visit every media element each time a clip near the playhead loaded its metadata. At 1,000 clips that was about 36 ms of the preview's main thread per frame step, plus about 30 ms for each neighbouring clip that loaded after a click. The paused seek now takes its candidates from the clip index the runtime's media sync already keeps, reading fresh values only for clips whose window is near the playhead, and a metadata event visits only the clips in the window. `e2e/seek-work-performance.spec.ts` counts the preview's attribute reads per paused frame step at 1,000 clips: about 38,000 now, against 396,000 before, and 800 at rest in the same time.
+
+Measured on December 7, 2026 on a talking-head timeline of 490 linked 3 s cuts and 20 titles over a synthetic 25-minute 1080p30 H.264 take (High profile, 7.7 Mbit/s, two B-frames, a 2 s GOP) whose frames carry their number in 16 blocks along the top. Headless installed Chromium 155 on the RTX 5060 (`--use-angle=gl`), 1720x1050, muted, the scrub proxy already made. Two rounds per viewer path alternated `main` and the change, at a one-minute load of 0.6 to 2.3. Time runs from the `pointerdown` or `keydown` to the first CDP screencast frame showing the expected source frame number. Clicks hold the button 90 ms, at 20 places across the ruler at Fit, then the same 20 again; steps are 24 frames forward and back, and one-second steps are 12 each way. Every round-one picture at rest was compared with the frame FFmpeg extracts from the source, and matched it rather than its neighbours.
+
+| Median / p95 / max, ms   |  Native, `main` |  Native, change | Pipeline, `main` | Pipeline, change |
+| ------------------------ | --------------: | --------------: | ---------------: | ---------------: |
+| Ruler click, first visit | 199 / 260 / 272 | 132 / 260 / 275 |     40 / 44 / 44 |     42 / 49 / 55 |
+| Ruler click, revisit     | 200 / 209 / 223 | 139 / 167 / 182 |     40 / 51 / 54 |     42 / 45 / 46 |
+| Frame step, first visit  | 125 / 138 / 144 |  88 / 104 / 108 |     20 / 26 / 29 |     19 / 29 / 31 |
+| Frame step, revisit      | 124 / 140 / 142 |  88 / 104 / 109 |    24 / 38 / 156 |    21 / 40 / 157 |
+| One second, first visit  | 132 / 159 / 165 |  99 / 123 / 135 |     59 / 65 / 80 |    59 / 82 / 161 |
+| One second, revisit      | 135 / 158 / 162 | 100 / 125 / 131 |     43 / 57 / 59 |     39 / 61 / 62 |
+
+The pipeline draws footage from its own decoders, so its times do not depend on the runtime's seek; each build has one step near 155 ms, the same in both. Two of the change's 96 pipeline steps are left out: the screencast sent no frame for them, and their pictures at rest were correct. What remains on the native path is the browser's own seek: a step decodes from the keyframe before the frame (about 40 ms on this GOP), and a click first waits for the newly visible clip's video element to load before its scrub proxy can stand in.
 
 ## Scrubbing
 

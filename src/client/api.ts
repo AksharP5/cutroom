@@ -118,10 +118,19 @@ export async function api<T>(
       value,
     );
   }
-  const data = schema.parse(value);
+  const parsed = schema.safeParse(value);
+  if (!parsed.success) {
+    console.error(`Invalid API response from ${path}:`, parsed.error.issues);
+    throw new ApiError(
+      response.status,
+      `Cutroom could not read the answer from ${path}.`,
+      "invalid_response",
+      value,
+    );
+  }
   reportCommittedEntry(path, response.headers);
   onHeaders?.(response.headers);
-  return data;
+  return parsed.data;
 }
 
 export function json(

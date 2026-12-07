@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { Hono } from "hono";
 import { serveStatic } from "hono/bun";
 import { z } from "zod";
+import { formatValidationError } from "../shared/validationError";
 import { HttpError } from "../shared/errors";
 import { version } from "../shared/version";
 import { createAgentRoutes, createAgentService } from "./agents";
@@ -131,10 +132,7 @@ export async function createApp(
     if (error instanceof HttpError)
       return c.json({ error: error.message }, error.status);
     if (error instanceof z.ZodError)
-      return c.json(
-        { error: error.issues.map((issue) => issue.message).join(" ") },
-        400,
-      );
+      return c.json({ error: formatValidationError(error) }, 400);
     if (error instanceof SyntaxError)
       return c.json({ error: "The request body is not valid JSON." }, 400);
     console.error(error);

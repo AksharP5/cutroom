@@ -2,7 +2,8 @@
 // Modified by Cutroom to let its live preview rediscover adapter animations after adding clips,
 // leave proxy decisions to the preload pass, keep media its footage pipeline parked, and read
 // page animations and the composition length once per pass instead of once per element, and play
-// a looping clip for its whole window. Its live mixer and media versions use the Web Audio graph.
+// a looping clip for its whole window. A paused seek and a metadata event visit only the clips
+// near the playhead. Its live mixer and media versions use the Web Audio graph.
 import { wallClearTimeout, wallSetTimeout } from "./wallClock";
 import { setPreviewRasterScale } from "./previewRasterHints";
 import { createFarSceneSkip } from "./farScenes";
@@ -2767,7 +2768,9 @@ export function initSandboxRuntimeModular(): void {
       isRenderMode(el)
     )
       return;
-    lastSyncedMediaTimeSeconds = null;
+    // No full sweep: a clip whose window this metadata moves changes the timing revision, which
+    // reseeds the sweep, and one in the window is already visited. Neighbours preload while the
+    // playhead rests, and visiting every clip for each one cost 30 ms at 1,000 clips.
     state.mediaForceSyncNextTick = true;
     syncMediaForCurrentState();
   };
@@ -5115,12 +5118,19 @@ export function initSandboxRuntimeModular(): void {
     postState(true);
   };
 
+  // A paused seek asks which clips show at a time on every frame it waits. The index names the
+  // few whose window is near it, and only those are read fresh, as the media sync reads them.
   const previewVideoClipsAt = (time: number) =>
     withTimingResolver(() => {
-      const duration = getSafeTimelineDurationSeconds(state.capturedTimeline, 0);
+      const revision = readCompositionTimingRevision();
+      const duration = getSafeTimelineDurationSeconds(state.capturedTimeline, 0, revision);
       const visibleAt = timedVisibilityAt();
       const root = resolveRootCompositionElement();
-      return (transportMovableClips(buildRuntimeMediaCache().mediaClips) ?? []).filter(
+      const margin = 2 * instantTolerance(Math.abs(time));
+      const near = resolveMediaClipIndex(revision)
+        .clips.filter((clip) => isClipVisibleAt(time, clip.start - margin, clip.end + margin, duration))
+        .map(({ el }) => el);
+      return (transportMovableClips(buildRuntimeMediaCache(near).mediaClips) ?? []).filter(
         (clip) =>
           isVideoElement(clip.el) &&
           !(clip.el.readyState >= 1 && clip.el.videoWidth === 0) &&
@@ -5181,7 +5191,7 @@ export function initSandboxRuntimeModular(): void {
     },
     videosToHold: () =>
       withTimingResolver(() =>
-        (transportMovableClips(buildRuntimeMediaCache().mediaClips) ?? [])
+        (transportMovableClips(resolveMediaClipIndex().clips) ?? [])
           .map(({ el }) => el)
           .filter(isVideoElement),
       ),
@@ -5253,7 +5263,7 @@ export function initSandboxRuntimeModular(): void {
     bufferingFor = [];
     pauseTimelineIfPossible(state.capturedTimeline);
     runAdapters("pause");
-    const clips = withTimingResolver(() => buildRuntimeMediaCache().mediaClips);
+    const clips = withTimingResolver(() => resolveMediaClipIndex().clips);
     for (const { el } of transportMovableClips(clips) ?? []) {
       if (!el.paused) el.pause();
     }

@@ -343,9 +343,9 @@
   --width-code-min: 320px;
   --width-code-tree: 152px;
   --width-dialog: 480px;
-  /* 42% of the window and never under 337px, so a session's usual three picture and four sound
-     tracks fit; the viewer is sized from it, so a taller ruler takes from the tracks */
-  --timeline-height: max(337px, 42vh);
+  /* 32% of the window and never under 296px, sized for the compact default lanes so the viewer
+     keeps its share of the window */
+  --timeline-height: max(296px, 32vh);
   --timeline-height-min: 120px; /* the ruler and a few compact tracks */
   --viewer-room-min: 200px; /* the bar and a picture, above a dragged timeline */
 

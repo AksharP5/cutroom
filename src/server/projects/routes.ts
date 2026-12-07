@@ -9,6 +9,7 @@ import type { Context } from "hono";
 import { mkdir, realpath, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute } from "node:path";
 import { z } from "zod";
+import { formatValidationError } from "../../shared/validationError";
 import { fileContentVersion } from "@hyperframes/studio-server";
 import { historyActor } from "./historyActor";
 import type { createTimelineRoutes } from "../timeline/routes";
@@ -77,12 +78,7 @@ export function parseInput<T extends z.ZodType>(
 ): z.output<T> {
   const parsed = schema.safeParse(input);
   if (!parsed.success)
-    throw new HttpError(
-      400,
-      parsed.error.issues
-        .map((issue) => `${issue.path.join(".") || "input"}: ${issue.message}`)
-        .join("; "),
-    );
+    throw new HttpError(400, formatValidationError(parsed.error));
   return parsed.data;
 }
 

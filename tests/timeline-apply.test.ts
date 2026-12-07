@@ -2360,6 +2360,19 @@ test("closeGap refuses what Resolve refuses: a clip in the gap, a locked track, 
   );
 });
 
+test("a ripple moves a later clip whose source has since become shorter than it", () => {
+  // talk.mp4 was replaced by a one-second file, under a two-second clip.
+  const state = timeline([
+    clip("a", 0, 0, 30),
+    clip("b", 0, 30, 60, { sourceDuration: 1 }),
+  ]);
+  const rippled = run(state, { type: "remove", clipIds: ["a"], ripple: true });
+  expect(positions(rippled)).toEqual({ b: [0, 0, 60] });
+  expect(() =>
+    run(state, { type: "trim", clipId: "b", edge: "end", to: 100 }),
+  ).toThrow("Clip b would run past the end of its source media.");
+});
+
 test("slip changes the source of a clip and its sound, never its place, and stops at the source's ends", () => {
   const state = timeline(talk("a", 30, 60, 1), avTracks);
   const slipped = run(state, { type: "slip", clipId: "a", by: 15 });
