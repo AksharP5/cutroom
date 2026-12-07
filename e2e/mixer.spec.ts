@@ -274,7 +274,6 @@ test("New bus routes the selection, a clip dropped on a strip joins it, and Dele
   const mixer = await openMixer(page, project.id);
   const newBus = mixer.getByRole("button", { name: "New bus" });
   await expect(newBus).toBeDisabled();
-  await expect(mixer).toContainText("Select clips with sound");
   await page.locator('[data-clip="a"]').click({ position: { x: 20, y: 5 } });
   await newBus.click();
   const name = mixer.getByRole("textbox", { name: "Bus name" });

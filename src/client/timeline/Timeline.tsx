@@ -791,34 +791,42 @@ const Ruler = memo(function Ruler({
       )}
       {markers
         .filter((marker) => shown(marker.frame))
-        .map((marker) => (
-          <button
-            key={marker.id}
-            className={`tl-marker ${marker.color}`}
-            data-unscaled
-            style={{
-              "--f": marker.frame,
-              "--next": stops.find((frame) => frame > marker.frame) ?? end * 2,
-            }}
-            title={[marker.name, marker.note, "Double-click to edit"]
-              .filter(Boolean)
-              .join("\n")}
-            aria-label={`Marker ${marker.name || formatTimecode(marker.frame, fps)}`}
-            onClick={() => onSeek(marker.frame)}
-            onDoubleClick={(event) => {
-              const box = event.currentTarget.getBoundingClientRect();
-              onOpenMarker?.(marker, { x: box.left, y: box.bottom });
-            }}
-            onKeyDown={(event) => {
-              if (event.key !== "Enter") return;
-              event.preventDefault();
-              const box = event.currentTarget.getBoundingClientRect();
-              onOpenMarker?.(marker, { x: box.left, y: box.bottom });
-            }}
-          >
-            {marker.name && <span>{marker.name}</span>}
-          </button>
-        ))}
+        .map((marker) => {
+          const underRange =
+            range.in !== null &&
+            range.out !== null &&
+            marker.frame >= range.out &&
+            (marker.frame - range.out) * ppf < 72;
+          return (
+            <button
+              key={marker.id}
+              className={`tl-marker ${marker.color}${underRange ? " under-range" : ""}`}
+              data-unscaled
+              style={{
+                "--f": marker.frame,
+                "--next":
+                  stops.find((frame) => frame > marker.frame) ?? end * 2,
+              }}
+              title={[marker.name, marker.note, "Double-click to edit"]
+                .filter(Boolean)
+                .join("\n")}
+              aria-label={`Marker ${marker.name || formatTimecode(marker.frame, fps)}`}
+              onClick={() => onSeek(marker.frame)}
+              onDoubleClick={(event) => {
+                const box = event.currentTarget.getBoundingClientRect();
+                onOpenMarker?.(marker, { x: box.left, y: box.bottom });
+              }}
+              onKeyDown={(event) => {
+                if (event.key !== "Enter") return;
+                event.preventDefault();
+                const box = event.currentTarget.getBoundingClientRect();
+                onOpenMarker?.(marker, { x: box.left, y: box.bottom });
+              }}
+            >
+              {marker.name && <span>{marker.name}</span>}
+            </button>
+          );
+        })}
       {inView
         .filter((span) => !wide(span))
         .map((span) => spanButton(span, true))}
