@@ -862,13 +862,13 @@ export function useLaneGestures(options: LaneGestureOptions) {
         ? lanes.current?.querySelector(`[data-clip-mix="${escapedId}"]`)
         : null;
     if (mixEl) {
+      if (!mixEl.hasAttribute("data-handles")) return hit;
       const fades = clipFades(clip);
       const lane = volumeLane(clip);
       const interactive =
-        mixEl.hasAttribute("data-handles") &&
-        (hoveredMix.current === mixEl ||
-          hovered.current === clip.id ||
-          selection.ids.has(clip.id));
+        hoveredMix.current === mixEl ||
+        hovered.current === clip.id ||
+        selection.ids.has(clip.id);
       if (interactive) {
         const handleW = Math.min(8, width);
         const handleH = 9;
