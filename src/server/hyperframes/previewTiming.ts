@@ -2,7 +2,8 @@ import { STUDIO_SIGNATURE_MANIFEST_PATHS } from "@hyperframes/studio-server";
 import { lstat, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
-import { parse, serialize, serializeOuter } from "parse5";
+import { ensureHfIds } from "@hyperframes/parsers/hf-ids";
+import { parse, parseFragment, serialize, serializeOuter } from "parse5";
 import type { DefaultTreeAdapterTypes } from "parse5";
 import { parseFpsWithDefault } from "@hyperframes/core";
 import {
@@ -424,13 +425,49 @@ export function snappedPreviewWindow(
 }
 
 /**
+ * What a compile adds to a clip from its id, track, media and document, never from its timing.
+ * A clip cut from another gets the same, with its own id.
+ */
+const compiledContext = new Set([
+  "id",
+  "data-hf-cutroom-clip-id",
+  "data-hf-render-id",
+  "data-hf-id",
+  "data-has-audio",
+  "data-audio-group",
+  "crossorigin",
+  "preload",
+]);
+const identities = ["id", "data-hf-cutroom-clip-id", "data-hf-render-id"];
+/** A cut gives each linked group's right halves their own; neither compile nor runtime reads them. */
+const labels = ["data-link", "data-sync-origin"];
+const isTiming = (name: string) =>
+  timingAttributes.some((attribute) => attribute === name);
+
+/** A clip's authored markup without its id, labels and timing: equal for a clip and the pieces cut from it. */
+function shapeOf(node: DefaultTreeAdapterTypes.Element) {
+  return serializeOuter({
+    ...node,
+    attrs: node.attrs
+      .filter(
+        ({ name }) =>
+          name !== "id" && !labels.includes(name) && !isTiming(name),
+      )
+      .sort((a, b) => a.name.localeCompare(b.name)),
+  });
+}
+
+/**
  * An optional faster read for a single authored root with explicit clip IDs. Use the
  * same structural comparison as compiled timing, but mask only the clips the compiler
- * identified in the already approved preview.
+ * identified in the already approved preview, and the new clips cut from one of them:
+ * a razor's piece, or the tail of a clip a ripple delete closes through.
  */
 export function previewSourceTiming(
   html: string,
   clipIds: ReadonlySet<string>,
+  /** The approved preview's clips by their shape, to recognize pieces cut from them. */
+  cutFrom: ReadonlyMap<string, string> = new Map(),
 ) {
   if (/\bdata-hf-id\s*=/i.test(html)) return null;
   const document = parse(html);
@@ -449,6 +486,9 @@ export function previewSourceTiming(
   const rate = parseFpsWithDefault(attribute(root, "data-fps")?.value);
   if (!rate.ok) return null;
   const fps = rate.value;
+  const shapes = new Map<string, string>();
+  /** Each new clip's source clip, and the HF id a compile would give it. */
+  const pieces = new Map<string, { of: string; hfId: string }>();
   for (const node of children(root)) {
     const id = attribute(node, "id")?.value;
     if (
@@ -456,7 +496,24 @@ export function previewSourceTiming(
       attribute(node, "data-composition-id")
     )
       return null;
-    if (!id || !clipIds.has(id)) continue;
+    if (!id) continue;
+    const shape = shapeOf(node);
+    if (clipIds.has(id)) {
+      if (!shapes.has(shape)) shapes.set(shape, id);
+    } else {
+      const of = cutFrom.get(shape);
+      // A piece with nested elements would share their HF ids with its source.
+      if (
+        of === undefined ||
+        node.childNodes.some((child) => "tagName" in child)
+      )
+        continue;
+      const hfId = /\sdata-hf-id="([^"]+)"/.exec(
+        ensureHfIds(serializeOuter(node)),
+      )?.[1];
+      if (!hfId) continue;
+      pieces.set(id, { of, hfId });
+    }
     // Relative starts and inferred spans can change when a neighbour moves.
     const start = attribute(node, "data-start");
     const duration = attribute(node, "data-duration");
@@ -489,48 +546,144 @@ export function previewSourceTiming(
       attribute(node, name)!.value = String(value);
     node.attrs.push({ name: "data-hf-cutroom-clip-id", value: id });
   }
-  return timingOf(document, html, "");
+  return { timing: timingOf(document, html, ""), shapes, pieces };
+}
+export type SourceTimingRead = NonNullable<
+  ReturnType<typeof previewSourceTiming>
+>;
+type TimingClip = PreviewTiming["clips"][number];
+
+/**
+ * The served clip a piece cut from `source` would compile to: the source's served markup with
+ * the piece's id, timing and HF id. Null unless the compile added only context to the source.
+ */
+function servedPiece(
+  authored: TimingClip,
+  served: TimingClip,
+  piece: TimingClip,
+  hfId: string,
+  document: string,
+): TimingClip | null {
+  // A referenced HF id would make the piece's markup significant to the document.
+  if (
+    !authored.html ||
+    !served.html ||
+    !piece.html ||
+    authored.title ||
+    document.includes(hfId)
+  )
+    return null;
+  const element = (html: string) => {
+    const [node, ...rest] = parseFragment(html).childNodes;
+    return node && "tagName" in node && !rest.length ? node : null;
+  };
+  const source = element(authored.html);
+  const node = element(served.html);
+  const own = element(piece.html);
+  if (!source || !node || !own) return null;
+  const written = new Map(source.attrs.map(({ name, value }) => [name, value]));
+  if (
+    node.attrs.some(
+      ({ name, value }) =>
+        !isTiming(name) &&
+        written.get(name) !== value &&
+        !compiledContext.has(name),
+    ) ||
+    [...written.keys()].some(
+      (name) => !node.attrs.some((attribute) => attribute.name === name),
+    ) ||
+    node.attrs.some(
+      ({ name, value }) => identities.includes(name) && value !== served.id,
+    )
+  )
+    return null;
+  node.attrs = node.attrs.flatMap(({ name, value }) => {
+    if (labels.includes(name)) return [];
+    if (name === "data-hf-id") return [{ name, value: hfId }];
+    if (identities.includes(name)) return [{ name, value: piece.id }];
+    if (!isTiming(name)) return [{ name, value }];
+    const next = piece.values[name as keyof TimingClip["values"]];
+    return next === null || next === undefined ? [] : [{ name, value: next }];
+  });
+  for (const name of timingAttributes) {
+    const value = piece.values[name];
+    if (
+      value != null &&
+      !node.attrs.some((attribute) => attribute.name === name)
+    )
+      node.attrs.push({ name, value });
+  }
+  node.attrs.push(...own.attrs.filter(({ name }) => labels.includes(name)));
+  // The same masking a compiled document gets, so the piece's body matches a fresh preview's.
+  const [compiled] = previewTiming(
+    `<main data-composition-id="piece">${serializeOuter(node)}</main>`,
+  ).clips;
+  if (!compiled?.body || compiled.id !== piece.id) return null;
+  return {
+    ...served,
+    id: piece.id,
+    values: piece.values,
+    body: compiled.body,
+    html: compiled.html,
+  };
 }
 
 export function updatePreviewSourceTiming(
   before: PreviewTiming,
-  after: PreviewTiming,
+  after: SourceTimingRead,
   compiled: PreviewTiming,
+  /** The approved preview's served document. */
+  served: string,
 ): PreviewTiming | null {
+  const { timing } = after;
   if (
-    before.structure !== after.structure ||
-    before.titleStyle !== after.titleStyle ||
+    before.structure !== timing.structure ||
+    before.titleStyle !== timing.titleStyle ||
     before.duration !== compiled.duration ||
     before.clips.length !== compiled.clips.length
   )
     return null;
+  const indices = new Map(before.clips.map(({ id }, index) => [id, index]));
   const clips: PreviewTiming["clips"] = [];
-  for (const [index, old] of before.clips.entries()) {
-    const next = after.clips[clips.length];
-    if (!next || old.id !== next.id) continue;
-    const served = compiled.clips[index];
+  let last = -1;
+  for (const next of timing.clips) {
+    const piece = after.pieces.get(next.id);
+    const index = indices.get(piece?.of ?? next.id);
+    const old = index === undefined ? undefined : before.clips[index];
+    const source = index === undefined ? undefined : compiled.clips[index];
     if (
-      !served ||
-      old.id !== served.id ||
-      old.body !== next.body ||
+      !old ||
+      !source ||
+      old.id !== source.id ||
       old.slot !== next.slot ||
       old.space !== next.space ||
-      JSON.stringify(old.title) !== JSON.stringify(next.title) ||
       !timingAttributes.every(
-        (name) => old.values[name] === served.values[name],
+        (name) => old.values[name] === source.values[name],
       )
     )
       return null;
-    clips.push({ ...served, values: next.values });
+    if (piece) {
+      const cut = servedPiece(old, source, next, piece.hfId, served);
+      if (!cut) return null;
+      clips.push(cut);
+      continue;
+    }
+    if (
+      index! <= last ||
+      old.body !== next.body ||
+      JSON.stringify(old.title) !== JSON.stringify(next.title)
+    )
+      return null;
+    last = index!;
+    clips.push({ ...source, values: next.values });
   }
-  if (clips.length !== after.clips.length) return null;
-  if (before.revision === after.revision) return compiled;
+  if (before.revision === timing.revision) return compiled;
   return {
     ...compiled,
-    duration: after.duration,
+    duration: timing.duration,
     clips,
     revision: createHash("sha256")
-      .update(compiled.structure + after.revision)
+      .update(compiled.structure + timing.revision)
       .digest("hex"),
   };
 }

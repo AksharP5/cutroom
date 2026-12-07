@@ -4675,7 +4675,28 @@ function installPreviewBridge(
             // effects, so merely setting new attributes can leave two entrances composed.
             const canceled: Promise<void>[] = [];
             const retiredAnimations: Animation[] = [];
-            for (const element of changedTitles) {
+            // Each step runs for every title at once: one layout and one animation query
+            // each, rather than one per title, which at a thousand clips cost a frame or more.
+            const animationsOf = () => {
+              const of = new Map<Element, Animation[]>();
+              for (const animation of document.getAnimations()) {
+                const effect = animation.effect;
+                // As element.getAnimations() has them: the element's own, not its pseudo-elements'.
+                if (
+                  !(effect instanceof KeyframeEffect) ||
+                  !effect.target ||
+                  effect.pseudoElement
+                )
+                  continue;
+                of.set(effect.target, [
+                  ...(of.get(effect.target) ?? []),
+                  animation,
+                ]);
+              }
+              return of;
+            };
+            const current = animationsOf();
+            const refreshed = [...changedTitles].map((element) => {
               if (!(
                 element instanceof HTMLElement || element instanceof SVGElement
               ))
@@ -4684,7 +4705,7 @@ function installPreviewBridge(
               const animations = [
                 ...new Set([
                   ...(titleAnimations.get(clipId) ?? []),
-                  ...element.getAnimations(),
+                  ...(current.get(element) ?? []),
                 ]),
               ].filter((animation) => animation.playState !== "idle");
               if (
@@ -4710,20 +4731,31 @@ function installPreviewBridge(
                   ),
                 );
               }
-              const style = element.getAttribute("style");
+              return {
+                element,
+                clipId,
+                animations,
+                style: element.getAttribute("style"),
+              };
+            });
+            for (const { element } of refreshed)
               element.style.setProperty("animation-name", "none", "important");
-              element.getBoundingClientRect();
+            document.documentElement.getBoundingClientRect();
+            const disabled = animationsOf();
+            for (const { element, animations, style } of refreshed) {
               for (const animation of [
                 ...animations,
-                ...element.getAnimations(),
+                ...(disabled.get(element) ?? []),
               ])
                 animation.cancel();
               if (style === null) element.removeAttribute("style");
               else element.setAttribute("style", style);
-              // Flush the replacement animations before the runtime seeks them.
-              element.getBoundingClientRect();
-              titleAnimations.set(clipId, new Set(element.getAnimations()));
             }
+            // Flush the replacement animations before the runtime seeks them.
+            document.documentElement.getBoundingClientRect();
+            const replaced = animationsOf();
+            for (const { element, clipId } of refreshed)
+              titleAnimations.set(clipId, new Set(replaced.get(element)));
             // The WAAPI adapter drops cached handles on the browser's cancel event,
             // which arrives after microtasks. Seeking earlier can revive the old effects.
             await Promise.all(canceled);
@@ -5421,6 +5453,19 @@ export function livePictureTable(
       (element) => [element.getAttribute("data-hf-cutroom-clip-id"), element],
     ),
   );
+  // A piece cut in place joins the document beside its neighbour, as it does in the preview.
+  for (const [index, { id, html }] of timing.clips.entries()) {
+    if (elements.has(id) || !html) continue;
+    const template = document.createElement("template");
+    template.innerHTML = html;
+    const added = template.content.firstElementChild;
+    const before = elements.get(timing.clips[index - 1]?.id ?? null);
+    const after = elements.get(timing.clips[index + 1]?.id ?? null);
+    if (!added || !(before || after)) continue;
+    if (before) before.after(added);
+    else after!.before(added);
+    elements.set(id, added);
+  }
   for (const { id, values } of timing.clips) {
     const element = elements.get(id);
     if (!element) continue;
