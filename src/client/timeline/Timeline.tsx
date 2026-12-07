@@ -173,6 +173,7 @@ export interface TimelineProps {
   pins: readonly TimelinePin[];
   /** Clips with agent edits awaiting review, drawn as spans on the ruler. */
   agentChanges?: ReadonlySet<string>;
+  agentFrames?: readonly number[];
   /** An agent span was clicked: select its clips so Changes lists the work. */
   onOpenAgentSpan?(span: AgentSpan): void;
   /** What the agent said of a span's work, for its tooltip. */
@@ -687,15 +688,17 @@ const Ruler = memo(function Ruler({
     setFlash(reveal);
   }
   const inView = spans.filter(
-    (span) => span.to > frames.from && span.from < frames.to,
+    (span) => span.to >= frames.from && span.from <= frames.to,
   );
   const wide = (span: AgentSpan) =>
     (span.to - span.from) * ppf >= SPAN_TICK_WIDTH;
+  const spanKey = (span: AgentSpan) =>
+    span.clips.length ? span.clips.join(" ") : `frame:${span.from}`;
   const spanButton = (span: AgentSpan, tick: boolean) => (
     <button
-      key={span.from}
+      key={spanKey(span)}
       className={`tl-agent-span${tick ? " tick" : ""}${flash?.from === span.from ? " shown" : ""}`}
-      data-agent-span={span.clips.join(" ")}
+      data-agent-span={spanKey(span)}
       data-unscaled={tick || undefined}
       style={
         tick
@@ -705,7 +708,9 @@ const Ruler = memo(function Ruler({
       title={
         described?.span === span
           ? described.title
-          : `${span.clips.length} clip${span.clips.length === 1 ? "" : "s"}`
+          : span.clips.length
+            ? `${span.clips.length} clip${span.clips.length === 1 ? "" : "s"}`
+            : "Agent edit"
       }
       onPointerEnter={() => {
         if (described?.span !== span)
@@ -1132,6 +1137,7 @@ export function Timeline({
   clock,
   pins,
   agentChanges,
+  agentFrames,
   onOpenAgentSpan,
   agentSpanLabel,
   reveal,
@@ -1396,8 +1402,11 @@ export function Timeline({
   );
   const tracks = useMemo(() => clipsByTrack(timeline.clips), [timeline.clips]);
   const spans = useMemo(
-    () => (agentChanges?.size ? agentSpans(timeline.clips, agentChanges) : []),
-    [timeline.clips, agentChanges],
+    () =>
+      agentChanges?.size || agentFrames?.length
+        ? agentSpans(timeline.clips, agentChanges ?? new Set(), agentFrames)
+        : [],
+    [timeline.clips, agentChanges, agentFrames],
   );
   // Which videos are being prepared changes rarely, so clips render again only then. How far
   // each has come changes every second and goes to the grid's variables, which clips read.
@@ -1827,7 +1836,9 @@ export function Timeline({
           .filter(({ track }) => onTracks.has(track.index))
           .map(trackName)
           .join(", "),
-        `${span.clips.length} clip${span.clips.length === 1 ? "" : "s"}`,
+        span.clips.length
+          ? `${span.clips.length} clip${span.clips.length === 1 ? "" : "s"}`
+          : null,
       ]
         .filter(Boolean)
         .join(". ");
@@ -2096,7 +2107,10 @@ export function Timeline({
                 event.target.closest<HTMLElement>("[data-agent-span]")?.dataset
                   .agentSpan;
               const span = spans.find(
-                ({ clips }) => clips.join(" ") === pressed,
+                (item) =>
+                  (item.clips.length
+                    ? item.clips.join(" ")
+                    : `frame:${item.from}`) === pressed,
               );
               const { currentTarget: ruler, pointerId } = event;
               ruler.setPointerCapture(pointerId);

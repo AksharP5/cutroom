@@ -772,6 +772,7 @@ export function createReviewService(store: ProjectStore) {
       }
       const versions = await versionsFor(project, paths);
       const agentChanges = new Set<string>();
+      const agentFrames = new Set<number>();
       const reviewEntries: string[] = [];
       const clipEdits: ReturnType<typeof describeMember>[] = [];
       const latest = new Map<
@@ -800,8 +801,8 @@ export function createReviewService(store: ProjectStore) {
           if (
             !detail &&
             (composition !== path ||
-              clipId === null ||
-              agentChanges.has(clipId))
+              (clipId === null && entry.frame === undefined) ||
+              (clipId !== null && agentChanges.has(clipId)))
           )
             continue;
           const unresolved = pending(member);
@@ -809,8 +810,10 @@ export function createReviewService(store: ProjectStore) {
             unresolved &&
             sourceResolved(member, versions.get(composition)?.get(clipId));
           if (composition === path) {
-            if (unresolved && !resolved && clipId !== null)
-              agentChanges.add(clipId);
+            if (unresolved && !resolved) {
+              if (clipId !== null) agentChanges.add(clipId);
+              if (entry.frame !== undefined) agentFrames.add(entry.frame);
+            }
             if (detail) clipEdits.push(describeMember(member, resolved));
             continue;
           }
@@ -836,6 +839,7 @@ export function createReviewService(store: ProjectStore) {
       }
       return {
         agentChanges: [...agentChanges],
+        agentFrames: [...agentFrames],
         reviewEntries,
         ...(detail && {
           clipEdits: keys
@@ -847,6 +851,7 @@ export function createReviewService(store: ProjectStore) {
       if (error instanceof ReviewFileError)
         return {
           agentChanges: [],
+          agentFrames: [],
           reviewEntries: [],
           ...(detail && { clipEdits: [] }),
         };
@@ -957,6 +962,7 @@ export function createReviewService(store: ProjectStore) {
         label?: string | ((result: T) => string);
         batchLabels?: (result: T) => string[] | undefined;
         frame?: (result: T) => number | undefined;
+        ripple?: boolean;
         origin?: string;
       } = {},
     ) =>
@@ -967,12 +973,17 @@ export function createReviewService(store: ProjectStore) {
         });
         composition = posix.normalize(composition.replaceAll("\\", "/"));
         let review: Awaited<ReturnType<typeof reconcileState>>;
-        let before: ClipVersions;
+        let before: {
+          versions: ClipVersions;
+          placements: Awaited<
+            ReturnType<typeof compositionVersions>
+          >["placements"];
+        };
         try {
           review = await reconcileState(project);
           before = options.create
-            ? new Map()
-            : await clipVersions(project, composition);
+            ? { versions: new Map(), placements: new Map() }
+            : await compositionVersions(project, composition);
         } catch (error) {
           // Broken review metadata cannot stop repairing source or using the timeline.
           if (
@@ -1008,22 +1019,55 @@ export function createReviewService(store: ProjectStore) {
               state.ledger,
               (await readLedger(project, state.ledger)).entries,
               composition,
-              before,
+              before.versions,
             )
           : new Map<string | null, string>();
         const { value, entry } = await work();
         try {
-          const after = await clipVersions(project, composition);
+          const after = await compositionVersions(project, composition);
           const changed = new Set(
-            [...before.keys(), ...after.keys()].filter(
-              (id) => before.get(id) !== after.get(id),
+            [...before.versions.keys(), ...after.versions.keys()].filter(
+              (id) => before.versions.get(id) !== after.versions.get(id),
             ),
           );
+          const isRipple =
+            options.ripple === true ||
+            [...changed].some(
+              (id) =>
+                id !== null &&
+                (!before.versions.has(id) ||
+                  !after.versions.has(id) ||
+                  before.placements.get(id)?.duration !==
+                    after.placements.get(id)?.duration),
+            );
+          if (isRipple) {
+            // Clips whose own fields (content, in/out, length) are unchanged only shifted with the ripple.
+            for (const id of [...changed]) {
+              if (id === null) continue;
+              const prev = before.placements.get(id);
+              const next = after.placements.get(id);
+              if (
+                prev &&
+                next &&
+                prev.content === next.content &&
+                prev.start !== next.start
+              )
+                changed.delete(id);
+            }
+          }
           if (!changed.size) return value;
           await recordEdits(
             project,
             state,
-            [{ composition, before, after, changed, baselines }],
+            [
+              {
+                composition,
+                before: before.versions,
+                after: after.versions,
+                changed,
+                baselines,
+              },
+            ],
             actor,
             noteIds,
             entry,

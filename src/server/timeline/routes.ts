@@ -704,9 +704,21 @@ export function createTimelineRoutes(
       summary,
       encodedSummary,
       formatPreview: plan?.preview,
-      // A range delete's row sits at its In point, where the cut is.
-      frame: batch.commands.find((command) => command.type === "removeRange")
-        ?.from,
+      // A range or clip removal's row and cut tick sit where the cut lands.
+      frame: (() => {
+        for (const command of batch.commands) {
+          if (command.type === "removeRange") return command.from;
+          if (command.type === "remove") {
+            const ids = new Set(command.clipIds);
+            const starts = current.parsed.timeline.clips
+              .filter((clip) => ids.has(clip.id))
+              .map((clip) => clip.start);
+            if (starts.length) return Math.min(...starts);
+          }
+          if (command.type === "closeGap") return command.at;
+        }
+        return undefined;
+      })(),
       batchLabels:
         cutSuffix ||
         summaries.length > 1 ||
@@ -1351,6 +1363,11 @@ export function createTimelineRoutes(
           label: (result) => result.summary,
           batchLabels: (result) => result.batchLabels,
           frame: (result) => result.frame,
+          ripple: batch.commands.some(
+            (command) =>
+              command.type === "closeGap" ||
+              ("ripple" in command && command.ripple === true),
+          ),
           origin: echoOrigin,
         },
       );

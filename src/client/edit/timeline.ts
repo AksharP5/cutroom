@@ -745,11 +745,16 @@ async function noticeOutside(
       // The first span of agent work waiting for review that this notice's clips are in.
       const span = () => {
         const view = useTimeline.getState().view;
-        return view
-          ? agentSpans(view.timeline.clips, new Set(view.agentChanges)).find(
-              ({ clips }) => clips.some((clip) => changed.has(clip)),
-            )
-          : undefined;
+        if (!view) return undefined;
+        const all = agentSpans(
+          view.timeline.clips,
+          new Set(view.agentChanges),
+          view.agentFrames,
+        );
+        return (
+          all.find(({ clips }) => clips.some((clip) => changed.has(clip))) ??
+          all.find(({ clips }) => clips.length === 0)
+        );
       };
       dismissOutside = showToast(
         outsideMessage(outsideClips, outsideActors),

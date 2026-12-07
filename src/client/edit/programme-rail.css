@@ -71,6 +71,7 @@
 .programme-agent {
   top: calc((100% - var(--programme-line)) / 2 - var(--space-1, 4px));
   height: var(--stroke-rail, 2px);
+  min-width: var(--stroke-rail, 2px);
   background: var(--agent, #42baff);
 }
 
