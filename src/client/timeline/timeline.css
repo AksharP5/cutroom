@@ -1338,7 +1338,8 @@ input.tl-track-gain {
 .tl-mix.locked {
   opacity: var(--track-locked-opacity);
 }
-.tl-mix.locked :is(.tl-gain, .tl-fade-handle, .tl-volume-point) {
+.tl-mix:is(.locked, [data-clip-mix]:not([data-handles]))
+  :is(.tl-gain, .tl-fade-handle, .tl-volume-point) {
   pointer-events: none;
 }
 .tl-fade-curve {

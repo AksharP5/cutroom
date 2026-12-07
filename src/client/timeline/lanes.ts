@@ -862,6 +862,7 @@ export function useLaneGestures(options: LaneGestureOptions) {
         ? lanes.current?.querySelector(`[data-clip-mix="${escapedId}"]`)
         : null;
     if (mixEl) {
+      if (!mixEl.hasAttribute("data-handles")) return hit;
       const fades = clipFades(clip);
       const lane = volumeLane(clip);
       const interactive =

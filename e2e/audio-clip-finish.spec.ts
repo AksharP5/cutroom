@@ -148,3 +148,94 @@ test("five tracks fit, fade handles spare labels and follow a held roll, and edg
     .toBe(10 ** (-4 / 20));
   expect((await read()).clips.find((c) => c.id === "music")!.start).toBe(0);
 });
+
+test("narrow audio clips (16-27 px) draw their gain line without blocking move or trim", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Narrow audio gain line", duration: 120 },
+      })
+    ).json(),
+  );
+  await promisify(execFile)("ffmpeg", [
+    "-v",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "sine=frequency=220:duration=10",
+    join(project.path, "Dialogue.wav"),
+  ]);
+  const automation = JSON.stringify({
+    version: 1,
+    lanes: [
+      {
+        target: "volume",
+        points: [
+          { t: 0, v: 1 },
+          { t: 1, v: 0.5 },
+          { t: 2, v: 1 },
+        ],
+      },
+    ],
+  });
+  await writeFile(
+    join(project.path, "index.html"),
+    `<!doctype html><html><body><main data-composition-id="main" data-width="320" data-height="180" data-duration="120" data-fps="30" data-no-timeline>
+    <div id="picture" class="clip" data-start="0" data-duration="120" data-track-index="0">Picture</div>
+    <audio id="short" src="Dialogue.wav" data-start="10" data-duration="2" data-media-start="2" data-track-index="1" data-automation='${automation}'></audio>
+  </main></body></html>`,
+  );
+  const readShort = async () =>
+    TimelineViewSchema.parse(
+      await (
+        await request.get(`/api/cutroom/projects/${project.id}/timeline`)
+      ).json(),
+    ).timeline.clips.find((clip) => clip.id === "short")!;
+
+  await page.goto(`/#project/${project.id}`);
+  const mix = page.locator('[data-clip-mix="short"]');
+  await expect(mix).toBeVisible();
+  const box = (await mix.boundingBox())!;
+  expect(box.width).toBeGreaterThanOrEqual(16);
+  expect(box.width).toBeLessThan(28);
+  await expect(mix).not.toHaveAttribute("data-handles");
+  await expect(mix.locator(".tl-fade-handle")).toHaveCount(0);
+  await expect(mix.locator(".tl-volume-point")).toHaveCount(0);
+
+  const initial = await readShort();
+  const svg = (await mix.locator("svg").boundingBox())!;
+  // Dragging directly on the hidden volume point's position moves the clip instead of editing volume.
+  const midX = box.x + box.width / 2;
+  const pointY = svg.y + svg.height * 0.65;
+  await page.mouse.move(midX, pointY);
+  await page.mouse.down();
+  await page.mouse.move(midX + 60, pointY, { steps: 6 });
+  await page.mouse.up();
+  await expect
+    .poll(async () => (await readShort()).start)
+    .toBeGreaterThan(initial.start);
+  expect((await readShort()).automation).toEqual(initial.automation);
+
+  // Undo back, then drag the right edge to verify trim wins on a narrow clip.
+  await page.keyboard.press("Control+z");
+  await expect.poll(async () => (await readShort()).start).toBe(initial.start);
+  const restored = (await mix.boundingBox())!;
+  const edgeX = restored.x + restored.width - 1;
+  const gainY = svg.y + svg.height / 2 - 3;
+  await page.mouse.move(edgeX, gainY);
+  await expect(page.locator(".tl-lanes")).toHaveAttribute(
+    "data-cursor",
+    "trim-end",
+  );
+  await page.mouse.down();
+  await page.mouse.move(edgeX + 40, gainY, { steps: 6 });
+  await page.mouse.up();
+  await expect
+    .poll(async () => (await readShort()).duration)
+    .toBeGreaterThan(initial.duration);
+  expect((await readShort()).start).toBe(initial.start);
+});
