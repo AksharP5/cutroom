@@ -3,7 +3,6 @@ import {
   EDIT_HISTORY_HEADER,
   EDIT_WARNING_HEADER,
 } from "../shared/timeline/schema";
-import { formatZodError } from "../shared/zodError";
 
 /** Fresh for each page, including a duplicated tab; never stored with project data. */
 export const tabOrigin = crypto.randomUUID();
@@ -120,13 +119,15 @@ export async function api<T>(
     );
   }
   const parsed = schema.safeParse(value);
-  if (!parsed.success)
+  if (!parsed.success) {
+    console.error(`Invalid API response from ${path}:`, parsed.error.issues);
     throw new ApiError(
       response.status,
-      formatZodError(parsed.error),
+      `Cutroom could not read the answer from ${path}.`,
       "invalid_response",
       value,
     );
+  }
   reportCommittedEntry(path, response.headers);
   onHeaders?.(response.headers);
   return parsed.data;

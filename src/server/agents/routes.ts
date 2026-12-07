@@ -2,7 +2,7 @@ import { AGENT_HEADER } from "../../shared/review";
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import { z } from "zod";
-import { formatZodError } from "../../shared/zodError";
+import { formatValidationError } from "../../shared/validationError";
 import {
   agentPermissionsSchema,
   agentProviderSchema,
@@ -41,7 +41,7 @@ export function createAgentRoutes(service: AgentService) {
       return c.json({ error: message }, error.status);
     }
     if (error instanceof z.ZodError)
-      return c.json({ error: formatZodError(error) }, 400);
+      return c.json({ error: formatValidationError(error) }, 400);
     if (error instanceof SyntaxError)
       return c.json({ error: "The request body is not valid JSON." }, 400);
     console.error("Agent request failed:", error);
