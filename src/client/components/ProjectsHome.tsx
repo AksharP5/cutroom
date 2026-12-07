@@ -367,12 +367,14 @@ export function ProjectsHome({
   // One row is in the tab order; arrow keys move between rows.
   const grid = useRef<HTMLUListElement>(null);
   const [active, setActive] = useState<string>();
-  const [initialFocus, setInitialFocus] = useState(true);
   const tabbable = projects.some((project) => project.id === active)
     ? active
     : projects[0]?.id;
   // The most recent project is one Enter away.
-  useEffect(() => grid.current?.querySelector("button")?.focus(), []);
+  useEffect(
+    () => grid.current?.querySelector("button")?.focus({ focusVisible: false }),
+    [],
+  );
   // A removed tile hands focus to the one that takes its place.
   const refocus = useRef<number | null>(null);
   // A new copy takes the selection, as a duplicated clip does.
@@ -460,11 +462,7 @@ export function ProjectsHome({
         ref={grid}
         className="home-list"
         aria-label="Projects"
-        data-initial-focus={initialFocus || undefined}
-        onPointerDown={() => setInitialFocus(false)}
-        onBlur={() => setInitialFocus(false)}
         onKeyDown={(event) => {
-          setInitialFocus(false);
           if (event.metaKey || event.ctrlKey || event.altKey) return;
           const tiles = [
             ...event.currentTarget.querySelectorAll<HTMLButtonElement>(
