@@ -311,11 +311,14 @@ export const ClipMix = memo(function ClipMix({
   row,
   fps,
   selected,
+  handles = true,
 }: {
   clip: Clip;
   row: Row;
   fps: Fps;
   selected: boolean;
+  /** Narrow clips (16-27 px) draw the gain line without fade handles so move and trim stay clear. */
+  handles?: boolean;
 }) {
   const body = mixBody(row.height);
   const path = fadePath(clip, fps, body);
@@ -324,6 +327,7 @@ export const ClipMix = memo(function ClipMix({
     <div
       className={`tl-mix on-${row.track.kind}${row.track.locked ? " locked" : ""}${selected ? " selected" : ""}`}
       data-clip-mix={clip.id}
+      data-handles={handles || undefined}
       style={{ ...spanBox(clip.start, clip.duration, 1), top: 0 }}
     >
       <svg
@@ -340,40 +344,45 @@ export const ClipMix = memo(function ClipMix({
           </title>
         </path>
       </svg>
-      {drawnPoints(clip, fps, body).map(({ at, level, hidden }, index) => (
-        <i
-          key={index}
-          className="tl-volume-point"
-          data-mix="point"
-          data-point={index}
-          hidden={hidden}
-          title="Volume point. Drag to move it, Alt-click to delete it."
-          style={{ "--at": `${at}%`, "--level": level }}
-        />
-      ))}
-      <i
-        className="tl-fade-handle"
-        data-mix="fadeIn"
-        title={`Fade in: ${clip.fadeIn} authored frames`}
-        style={{
-          "--fade": `${(fades.fadeIn / clip.duration) * 100}%`,
-          "--level": envelopeHeight(clip, fps, fades.fadeIn, body),
-        }}
-      />
-      <i
-        className="tl-fade-handle"
-        data-mix="fadeOut"
-        title={`Fade out: ${clip.fadeOut} authored frames`}
-        style={{
-          "--fade": `${(fades.fadeOut / clip.duration) * 100}%`,
-          "--level": envelopeHeight(
-            clip,
-            fps,
-            clip.duration - fades.fadeOut,
-            body,
-          ),
-        }}
-      />
+      {handles &&
+        drawnPoints(clip, fps, body).map(({ at, level, hidden }, index) => (
+          <i
+            key={index}
+            className="tl-volume-point"
+            data-mix="point"
+            data-point={index}
+            hidden={hidden}
+            title="Volume point. Drag to move it, Alt-click to delete it."
+            style={{ "--at": `${at}%`, "--level": level }}
+          />
+        ))}
+      {handles && (
+        <>
+          <i
+            className="tl-fade-handle"
+            data-mix="fadeIn"
+            title={`Fade in: ${clip.fadeIn} authored frames`}
+            style={{
+              "--fade": `${(fades.fadeIn / clip.duration) * 100}%`,
+              "--level": envelopeHeight(clip, fps, fades.fadeIn, body),
+            }}
+          />
+          <i
+            className="tl-fade-handle"
+            data-mix="fadeOut"
+            title={`Fade out: ${clip.fadeOut} authored frames`}
+            style={{
+              "--fade": `${(fades.fadeOut / clip.duration) * 100}%`,
+              "--level": envelopeHeight(
+                clip,
+                fps,
+                clip.duration - fades.fadeOut,
+                body,
+              ),
+            }}
+          />
+        </>
+      )}
     </div>
   );
 });

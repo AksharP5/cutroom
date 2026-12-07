@@ -238,7 +238,7 @@ const pinLabels = {
   accepted: "accepted",
 } as const satisfies Record<TimelinePin["state"], string>;
 
-/** A clip's gain line, speed points and keyframes show once it is this wide. */
+/** A clip's fade handles, speed points and keyframes show once it is this wide. */
 const MARKS_MIN_WIDTH = 28;
 /** Narrower agent spans draw as a tick, since their bracket ends would meet. */
 const SPAN_TICK_WIDTH = 10;
@@ -2354,7 +2354,8 @@ export function Timeline({
                           ({ clip }) =>
                             clip.hasAudio &&
                             mounted &&
-                            clip.duration * mounted.marksPpf >= MARKS_MIN_WIDTH,
+                            clip.duration * mounted.marksPpf >=
+                              CLIP_GAP_MIN_WIDTH,
                         )
                         .map(({ clip, row }) => (
                           <ClipMix
@@ -2363,6 +2364,10 @@ export function Timeline({
                             row={row}
                             fps={timeline.fps}
                             selected={selection.ids.has(clip.id)}
+                            handles={
+                              clip.duration * mounted!.marksPpf >=
+                              MARKS_MIN_WIDTH
+                            }
                           />
                         ))}
                       {rowClips

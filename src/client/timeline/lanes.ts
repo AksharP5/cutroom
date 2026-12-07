@@ -865,9 +865,10 @@ export function useLaneGestures(options: LaneGestureOptions) {
       const fades = clipFades(clip);
       const lane = volumeLane(clip);
       const interactive =
-        hoveredMix.current === mixEl ||
-        hovered.current === clip.id ||
-        selection.ids.has(clip.id);
+        mixEl.hasAttribute("data-handles") &&
+        (hoveredMix.current === mixEl ||
+          hovered.current === clip.id ||
+          selection.ids.has(clip.id));
       if (interactive) {
         const handleW = Math.min(8, width);
         const handleH = 9;
