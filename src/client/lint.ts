@@ -8,8 +8,9 @@ import { subscribeProjectEvents } from "./api";
 type Lint = ReturnType<typeof compactLint>;
 
 const fileChangeSchema = z.object({ affectsPreview: z.boolean() });
-/** Saves arrive in bursts; one lint after the last is enough. */
-const SETTLE_MS = 400;
+/** Timeline switches settle briefly; edits wait until editing pauses so lint stays off the edit path. */
+const OPEN_SETTLE_MS = 400;
+const EDIT_SETTLE_MS = 2_000;
 
 /** The open project's HyperFrames lint, shared by everything that shows it. */
 const useLintState = create<{
@@ -72,7 +73,7 @@ function watch(projectId: string) {
         const change = fileChangeSchema.safeParse(JSON.parse(event.data));
         if (!change.success || !change.data.affectsPreview) return;
         clearTimeout(timer);
-        timer = setTimeout(() => void check(), SETTLE_MS);
+        timer = setTimeout(() => void check(), EDIT_SETTLE_MS);
       },
     );
     // The open timeline is linted in full, so switching timelines lints again, once the switch
@@ -85,7 +86,7 @@ function watch(projectId: string) {
             (previous.parents[0] ?? previous.composition))
       ) {
         clearTimeout(timer);
-        timer = setTimeout(() => void check(), SETTLE_MS);
+        timer = setTimeout(() => void check(), OPEN_SETTLE_MS);
       }
     });
     watchers.set(projectId, {

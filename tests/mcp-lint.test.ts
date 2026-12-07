@@ -150,6 +150,48 @@ test("MCP and editor lint include root timeline warnings alongside HyperFrames f
   }
 });
 
+test("editor lint caches unchanged revisions and invalidates when the composition changes", async () => {
+  const project = await projectFixture();
+  const editor = createHyperframesApi(project.store, project.review);
+  project.app.route("/api", editor);
+  try {
+    const created = await project.store.create({ name: "Lint cache" });
+    const index = join(created.path, "index.html");
+    const broken = `<!doctype html><html><body><main data-composition-id="main" data-fps="30" data-width="1920" data-height="1080" data-duration="8" data-no-timeline>
+<video id="broll" class="clip" data-start="0" data-duration="3" data-track-index="0" src="assets/broll.mp4"></video>
+</main></body></html>`;
+    const fixed = broken.replace(
+      'src="assets/broll.mp4">',
+      'src="assets/broll.mp4" muted>',
+    );
+    const codes = async () => {
+      const response = await project.app.request(
+        `/api/projects/${created.id}/lint?composition=index.html`,
+      );
+      expect(response.ok).toBe(true);
+      return LintReportSchema.parse(await response.json()).findings.map(
+        ({ code }) => code,
+      );
+    };
+
+    await writeFile(index, broken);
+    const first = await codes();
+    expect(first).toContain("video_missing_muted");
+    expect(await codes()).toEqual(first);
+
+    await writeFile(index, fixed);
+    const afterFix = await codes();
+    expect(afterFix).not.toContain("video_missing_muted");
+    expect(await codes()).toEqual(afterFix);
+
+    await writeFile(index, broken);
+    expect(await codes()).toEqual(first);
+  } finally {
+    await editor.dispose();
+    await project.close();
+  }
+});
+
 test("lint worker and MCP project_lint downgrade code-authoring lints on managed root timelines to info", async () => {
   const project = await projectFixture();
   const editor = createHyperframesApi(project.store, project.review);

@@ -488,6 +488,27 @@ export function createHyperframesApi(
     string,
     { hash: string; result: Awaited<ReturnType<typeof lintHyperframeHtml>> }
   >();
+  type ProjectLintResults = Awaited<
+    ReturnType<typeof linter.project>
+  >["results"];
+  const fullLints = new Map<string, Promise<ProjectLintResults>>();
+  const FULL_LINT_CACHE_LIMIT = 32;
+  const getProjectSignature = async (dir: string) => {
+    // Closed projects have no watcher to invalidate cached signatures.
+    const watched = watchers.has(dir);
+    let signature = watched ? signatures.get(dir) : undefined;
+    if (!signature) {
+      signature = createProjectSignatureAsync(dir).catch((error: unknown) => {
+        signatures.delete(dir);
+        throw error;
+      });
+      if (watched) signatures.set(dir, signature);
+    }
+    const value = await signature;
+    const build = timingBuild.getStore();
+    if (build) build.signature = value;
+    return value;
+  };
   /** One timeline's own lint as an entry, kept until its bytes change. */
   const lintTimelineFile = async (dir: string, file: string) => {
     const html = await readFile(join(dir, file), "utf8");
@@ -1235,22 +1256,7 @@ export function createHyperframesApi(
         ),
       );
     },
-    async getProjectSignature(dir) {
-      // Closed projects have no watcher to invalidate cached signatures.
-      const watched = watchers.has(dir);
-      let signature = watched ? signatures.get(dir) : undefined;
-      if (!signature) {
-        signature = createProjectSignatureAsync(dir).catch((error: unknown) => {
-          signatures.delete(dir);
-          throw error;
-        });
-        if (watched) signatures.set(dir, signature);
-      }
-      const value = await signature;
-      const build = timingBuild.getStore();
-      if (build) build.signature = value;
-      return value;
-    },
+    getProjectSignature,
     invalidateProjectSignature: (dir) => {
       signatures.delete(dir);
     },
@@ -1258,15 +1264,35 @@ export function createHyperframesApi(
     // Every root timeline is an entry Cutroom renders on its own, never one HyperFrames discovers,
     // so several are not a fault. A timeline linted in full gets HyperFrames' project checks from
     // it as the entry, such as missing media and scenes; the editor asks that only for the open
-    // one, and lints the others file by file, again only when their bytes change.
+    // one, and lints the others file by file, again only when their bytes change. Full project
+    // lints are cached by project signature so an unchanged revision is never re-linted.
     lintProject: async (dir) => {
       const open = lintScope.getStore();
-      const full = (file: string) =>
-        linter
+      const signature = await getProjectSignature(dir);
+      const full = (file: string) => {
+        const key = `${dir}\0${file}\0${signature}`;
+        const cached = fullLints.get(key);
+        if (cached) {
+          fullLints.delete(key);
+          fullLints.set(key, cached);
+          return cached;
+        }
+        const pending = linter
           .project(dir, file === "index.html" ? undefined : join(dir, file), {
             host: "studio",
           })
-          .then(({ results }) => results);
+          .then(({ results }) => results)
+          .catch((error: unknown) => {
+            fullLints.delete(key);
+            throw error;
+          });
+        fullLints.set(key, pending);
+        if (fullLints.size > FULL_LINT_CACHE_LIMIT) {
+          const oldest = fullLints.keys().next().value;
+          if (oldest !== undefined) fullLints.delete(oldest);
+        }
+        return pending;
+      };
       const results = await Promise.all(
         (await listTimelines({ path: dir })).map((file) =>
           open === undefined || open === file
@@ -2177,6 +2203,8 @@ export function createHyperframesApi(
         if (--shared.users) return;
         watchers.delete(project.path);
         signatures.delete(project.path);
+        for (const key of fullLints.keys())
+          if (key.startsWith(`${project.path}\0`)) fullLints.delete(key);
         for (const [key, cancel] of pendingSettles) {
           if (!key.startsWith(`${projectId}\0`)) continue;
           cancel();
