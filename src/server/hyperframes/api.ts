@@ -491,24 +491,10 @@ export function createHyperframesApi(
   type ProjectLintResults = Awaited<
     ReturnType<typeof linter.project>
   >["results"];
-  const fullLints = new Map<string, Promise<ProjectLintResults>>();
-  const FULL_LINT_CACHE_LIMIT = 32;
-  const getProjectSignature = async (dir: string) => {
-    // Closed projects have no watcher to invalidate cached signatures.
-    const watched = watchers.has(dir);
-    let signature = watched ? signatures.get(dir) : undefined;
-    if (!signature) {
-      signature = createProjectSignatureAsync(dir).catch((error: unknown) => {
-        signatures.delete(dir);
-        throw error;
-      });
-      if (watched) signatures.set(dir, signature);
-    }
-    const value = await signature;
-    const build = timingBuild.getStore();
-    if (build) build.signature = value;
-    return value;
-  };
+  const fullLints = new Map<
+    string,
+    { signature: string; promise: Promise<ProjectLintResults> }
+  >();
   /** One timeline's own lint as an entry, kept until its bytes change. */
   const lintTimelineFile = async (dir: string, file: string) => {
     const html = await readFile(join(dir, file), "utf8");
@@ -1256,7 +1242,22 @@ export function createHyperframesApi(
         ),
       );
     },
-    getProjectSignature,
+    async getProjectSignature(dir) {
+      // Closed projects have no watcher to invalidate cached signatures.
+      const watched = watchers.has(dir);
+      let signature = watched ? signatures.get(dir) : undefined;
+      if (!signature) {
+        signature = createProjectSignatureAsync(dir).catch((error: unknown) => {
+          signatures.delete(dir);
+          throw error;
+        });
+        if (watched) signatures.set(dir, signature);
+      }
+      const value = await signature;
+      const build = timingBuild.getStore();
+      if (build) build.signature = value;
+      return value;
+    },
     invalidateProjectSignature: (dir) => {
       signatures.delete(dir);
     },
@@ -1265,33 +1266,26 @@ export function createHyperframesApi(
     // so several are not a fault. A timeline linted in full gets HyperFrames' project checks from
     // it as the entry, such as missing media and scenes; the editor asks that only for the open
     // one, and lints the others file by file, again only when their bytes change. Full project
-    // lints are cached by project signature so an unchanged revision is never re-linted.
+    // lints are cached by live project signature so an unchanged revision is never re-linted,
+    // while an immediate edit invalidates the cache without waiting for the file watcher.
     lintProject: async (dir) => {
       const open = lintScope.getStore();
-      const signature = await getProjectSignature(dir);
+      const signature = await createProjectSignatureAsync(dir);
       const full = (file: string) => {
-        const key = `${dir}\0${file}\0${signature}`;
-        const cached = fullLints.get(key);
-        if (cached) {
-          fullLints.delete(key);
-          fullLints.set(key, cached);
-          return cached;
-        }
-        const pending = linter
+        const key = `${dir}\0${file}`;
+        const known = fullLints.get(key);
+        if (known?.signature === signature) return known.promise;
+        const promise = linter
           .project(dir, file === "index.html" ? undefined : join(dir, file), {
             host: "studio",
           })
           .then(({ results }) => results)
           .catch((error: unknown) => {
-            fullLints.delete(key);
+            if (fullLints.get(key)?.promise === promise) fullLints.delete(key);
             throw error;
           });
-        fullLints.set(key, pending);
-        if (fullLints.size > FULL_LINT_CACHE_LIMIT) {
-          const oldest = fullLints.keys().next().value;
-          if (oldest !== undefined) fullLints.delete(oldest);
-        }
-        return pending;
+        fullLints.set(key, { signature, promise });
+        return promise;
       };
       const results = await Promise.all(
         (await listTimelines({ path: dir })).map((file) =>

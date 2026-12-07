@@ -192,6 +192,81 @@ test("editor lint caches unchanged revisions and invalidates when the compositio
   }
 });
 
+test("an agent edit followed immediately by project_lint returns fresh results even while watched", async () => {
+  const project = await projectFixture();
+  const editor = createHyperframesApi(project.store, project.review);
+  project.app.route("/api", editor);
+  const server = createMcpServer({
+    fetch: (url, init) => project.app.request(url, init),
+  });
+  const client = new Client({ name: "lint-fresh-test", version: "1" });
+  const [local, remote] = InMemoryTransport.createLinkedPair();
+  let unsubscribe: (() => void) | undefined;
+  try {
+    await server.connect(remote);
+    await client.connect(local);
+    const created = await project.store.create({ name: "Watched agent lint" });
+    await writeFile(
+      join(created.path, "index.html"),
+      `<!doctype html><html><body><main data-composition-id="main" data-fps="30" data-width="1920" data-height="1080" data-duration="8" data-no-timeline>
+<video id="broll" class="clip" data-start="0" data-duration="3" data-track-index="0" src="assets/broll.mp4"></video>
+</main></body></html>`,
+    );
+    // Keep a watcher active so adapter.getProjectSignature would cache a stale signature.
+    unsubscribe = await editor.subscribe(created.id, () => {});
+
+    const readLintCodes = async () => {
+      const answer = await client.callTool({
+        name: "project_lint",
+        arguments: { projectId: created.id },
+      });
+      expect(answer.isError, JSON.stringify(answer)).not.toBe(true);
+      return z
+        .object({
+          structuredContent: z.object({
+            result: LintReportSchema,
+          }),
+        })
+        .parse(answer)
+        .structuredContent.result.findings.map(({ code }) => code);
+    };
+
+    expect(await readLintCodes()).toContain("video_missing_muted");
+
+    const source = await (
+      await project.app.request(`/api/cutroom/projects/${created.id}/source`)
+    ).json();
+    const edit = await project.app.request(
+      `/api/cutroom/projects/${created.id}/source`,
+      {
+        method: "PUT",
+        headers: {
+          "content-type": "application/json",
+          "x-cutroom-agent": "external",
+        },
+        body: JSON.stringify({
+          path: "index.html",
+          expectedVersion: source.version,
+          content: (source.content as string).replace(
+            'src="assets/broll.mp4">',
+            'src="assets/broll.mp4" muted>',
+          ),
+        }),
+      },
+    );
+    expect(edit.ok, await edit.clone().text()).toBe(true);
+
+    // Immediately lint without waiting for the filesystem watcher.
+    expect(await readLintCodes()).not.toContain("video_missing_muted");
+  } finally {
+    unsubscribe?.();
+    await client.close();
+    await server.close();
+    await editor.dispose();
+    await project.close();
+  }
+});
+
 test("lint worker and MCP project_lint downgrade code-authoring lints on managed root timelines to info", async () => {
   const project = await projectFixture();
   const editor = createHyperframesApi(project.store, project.review);
