@@ -56,6 +56,7 @@ import { Hono } from "hono";
 import type { MiddlewareHandler } from "hono";
 import { streamSSE } from "hono/streaming";
 import { z } from "zod";
+import { formatValidationError } from "../../shared/validationError";
 import { bundleToSingleHtml } from "@hyperframes/core/compiler";
 import { injectDeterministicFontFaces } from "@hyperframes/core/fonts/embed";
 import { getHyperframeRuntimeScript } from "@hyperframes/core/runtime-script";
@@ -877,12 +878,7 @@ export function createHyperframesApi(
       .object({ variables: VariableValuesSchema.optional() })
       .safeParse(body);
     if (!overrides.success)
-      throw new HttpError(
-        400,
-        overrides.error.issues
-          .map((issue) => `${issue.path.join(".")}: ${issue.message}`)
-          .join("; "),
-      );
+      throw new HttpError(400, formatValidationError(overrides.error));
     const values = await variables(overrides.data.variables);
     const imageSources = new Map<string, string>();
     if (timeline.clips.some((clip) => clip.variableBindings?.image))
