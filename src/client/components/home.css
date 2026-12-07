@@ -72,6 +72,10 @@
 .home-project[data-selected] {
   background: var(--surface-panel);
 }
+/* Programmatic focus on mount arms Enter and the arrows without drawing a keyboard ring. */
+.home-list[data-initial-focus] .home-project:focus-visible {
+  outline: none;
+}
 
 /* Every poster is a 16:9 well; a frame of another shape sits inside it at its own. Black until its picture arrives. */
 .home-well {

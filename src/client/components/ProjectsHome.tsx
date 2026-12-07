@@ -367,6 +367,7 @@ export function ProjectsHome({
   // One row is in the tab order; arrow keys move between rows.
   const grid = useRef<HTMLUListElement>(null);
   const [active, setActive] = useState<string>();
+  const [initialFocus, setInitialFocus] = useState(true);
   const tabbable = projects.some((project) => project.id === active)
     ? active
     : projects[0]?.id;
@@ -459,7 +460,11 @@ export function ProjectsHome({
         ref={grid}
         className="home-list"
         aria-label="Projects"
+        data-initial-focus={initialFocus || undefined}
+        onPointerDown={() => setInitialFocus(false)}
+        onBlur={() => setInitialFocus(false)}
         onKeyDown={(event) => {
+          setInitialFocus(false);
           if (event.metaKey || event.ctrlKey || event.altKey) return;
           const tiles = [
             ...event.currentTarget.querySelectorAll<HTMLButtonElement>(
