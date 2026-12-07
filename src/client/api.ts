@@ -3,6 +3,7 @@ import {
   EDIT_HISTORY_HEADER,
   EDIT_WARNING_HEADER,
 } from "../shared/timeline/schema";
+import { formatZodError } from "../shared/zodError";
 
 /** Fresh for each page, including a duplicated tab; never stored with project data. */
 export const tabOrigin = crypto.randomUUID();
@@ -118,10 +119,17 @@ export async function api<T>(
       value,
     );
   }
-  const data = schema.parse(value);
+  const parsed = schema.safeParse(value);
+  if (!parsed.success)
+    throw new ApiError(
+      response.status,
+      formatZodError(parsed.error),
+      "invalid_response",
+      value,
+    );
   reportCommittedEntry(path, response.headers);
   onHeaders?.(response.headers);
-  return data;
+  return parsed.data;
 }
 
 export function json(
