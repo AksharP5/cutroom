@@ -126,7 +126,7 @@ test("code-authoring lints on a managed root timeline are downgraded to info so 
   ).join("\n");
   await writeFile(
     join(project.path, "index.html"),
-    `<!doctype html><html><body><main data-composition-id="main" data-fps="30" data-width="1920" data-height="1080" data-duration="420">\n${clips}\n</main></body></html>`,
+    `<!doctype html><html><body><main data-composition-id="main" data-fps="30" data-width="1920" data-height="1080" data-duration="420" data-no-timeline>\n${clips}\n</main></body></html>`,
   );
   await page.goto(`/#project/${project.id}`);
   const switcher = page.locator(".project-switcher");
