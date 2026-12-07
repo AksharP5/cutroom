@@ -164,10 +164,43 @@
   color: var(--text-tertiary);
   font-size: var(--type-xs);
 }
-.export-field .export-location {
+.export-field .export-location,
+.export-location-display {
   font-family: var(--font-code);
   font-size: var(--type-2xs);
   font-stretch: var(--stretch-code);
+}
+.export-folder-field {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  align-items: center;
+}
+.export-folder-field input {
+  width: 100%;
+}
+.export-location-display {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  direction: rtl;
+  text-align: left;
+  line-height: 28px;
+  pointer-events: none;
+  color: var(--text-primary);
+}
+.export-folder-field:has(input:disabled) .export-location-display {
+  color: var(--text-tertiary);
+}
+.export-folder-field:has(input:not(:focus)) input:not(:placeholder-shown) {
+  color: transparent;
+}
+.export-folder-field:has(input:focus) .export-location-display {
+  display: none;
 }
 .export-folder-change {
   flex: none;
