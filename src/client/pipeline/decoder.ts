@@ -418,29 +418,21 @@ export class SourceDecoder {
       );
     };
     try {
-      if (sequential) {
-        // Playback: frame threading holds a few frames, so keep feeding until it lands, on into
-        // the next GOP, which starts with its own keyframe. Only the file's end needs a flush.
-        // A frame the preceding request already sent often arrives without more input.
-        // Feeding more for each of those frames builds a backlog and can force a flush.
-        if (this.#next > target)
-          await Promise.race([arrived, this.#drained(decoder)]);
-        while (!landed() && !this.#frames.has(index) && !this.#error) {
-          // Long past the frame without it: it was dropped, so decode it again from its keyframe.
-          if (this.#next >= samples.length || this.#next > target + PAST) {
-            await flush();
-            break;
-          }
-          await send(
-            Math.min(samples.length, Math.max(this.#next, target) + 4),
-          );
-          await Promise.race([arrived, this.#drained(decoder)]);
-        }
-      } else {
-        // A seek wants this one frame as soon as possible: send up to it and flush it out.
-        await send(target + 1);
+      // Frame threading holds a few frames, so keep feeding until it lands, on into the next
+      // GOP, which starts with its own keyframe. Only the file's end needs a flush: a flush
+      // ends the run, and the next frame would be decoded again from the keyframe. A frame the
+      // preceding request already sent often arrives without more input. Feeding more for each
+      // of those frames builds a backlog and can force a flush.
+      if (this.#next > target)
         await Promise.race([arrived, this.#drained(decoder)]);
-        if (!landed() && !this.#frames.has(index)) await flush();
+      while (!landed() && !this.#frames.has(index) && !this.#error) {
+        // Long past the frame without it: it was dropped, so decode it again from its keyframe.
+        if (this.#next >= samples.length || this.#next > target + PAST) {
+          await flush();
+          break;
+        }
+        await send(Math.min(samples.length, Math.max(this.#next, target) + 4));
+        await Promise.race([arrived, this.#drained(decoder)]);
       }
     } catch (error) {
       landed()?.close();
@@ -521,27 +513,32 @@ export class SourceDecoder {
   }
 
   /**
-   * Releases the cached frame furthest from the last one asked for, other than `keep`. Frames
-   * behind it go first, since playback and steps mostly move forward. False when none is left.
+   * The cached frame furthest from where this decoder is wanted, other than `keep`, and how far.
+   * Frames behind count double, since playback and steps mostly move forward.
    */
-  evictOldest(keep: VideoFrame, preserveDrawn = true) {
-    let victim: number | undefined;
-    let distance = -1;
+  furthest(keep: VideoFrame, preserveDrawn = true) {
+    let found: { index: number; distance: number } | null = null;
     for (const [index, frame] of this.#frames) {
       if (frame === keep || (preserveDrawn && index === this.#drawn)) continue;
-      const away =
+      const distance =
         index < this.#asked ? (this.#asked - index) * 2 : index - this.#asked;
-      if (away > distance) {
-        distance = away;
-        victim = index;
-      }
+      if (!found || distance > found.distance) found = { index, distance };
     }
-    if (victim === undefined) return false;
-    const frame = this.#frames.get(victim)!;
-    this.#frames.delete(victim);
+    return found;
+  }
+
+  release(index: number) {
+    const frame = this.#frames.get(index)!;
+    this.#frames.delete(index);
     frameBudget.used -= frame.allocationSize();
     frame.close();
-    return true;
+  }
+
+  /** Releases the cached frame furthest from where it is wanted. False when none is left. */
+  evictOldest(keep: VideoFrame, preserveDrawn = true) {
+    const found = this.furthest(keep, preserveDrawn);
+    if (found) this.release(found.index);
+    return found !== null;
   }
 
   close() {
@@ -560,20 +557,34 @@ export class SourceDecoder {
 const sources = new Set<SourceDecoder>();
 const lastUsed = new WeakMap<SourceDecoder, number>();
 /**
- * Over budget, sources give up their oldest frames, the source drawn least recently first. The
- * frame just decoded stays: a request may be waiting for it.
+ * Over budget, the frame furthest from where its decoder is wanted goes first, in any source.
+ * Frames a lane has prepared, such as the next step's or a clip's opening, outlast frames another
+ * lane passed through on its way from a keyframe or has already shown. The frame just decoded
+ * stays: a request may be waiting for it.
  */
 function evict(from: SourceDecoder, keep: VideoFrame) {
   sources.add(from);
   lastUsed.set(from, lastUsed.get(from) ?? performance.now());
-  if (frameBudget.used <= frameBudget.limit) return;
+  while (frameBudget.used > frameBudget.limit) {
+    let victim: {
+      source: SourceDecoder;
+      index: number;
+      distance: number;
+    } | null = null;
+    for (const source of sources) {
+      const found = source.furthest(keep);
+      if (found && (!victim || found.distance > victim.distance))
+        victim = { source, ...found };
+    }
+    if (!victim) break;
+    victim.source.release(victim.index);
+  }
+  // One last picture per lane can exceed the budget on projects with many
+  // files. Keep those pictures only while there is room for them, the
+  // source drawn least recently giving its up first.
   const order = [...sources].sort(
     (a, b) => (lastUsed.get(a) ?? 0) - (lastUsed.get(b) ?? 0),
   );
-  for (const victim of order)
-    while (frameBudget.used > frameBudget.limit && victim.evictOldest(keep));
-  // One last picture per lane can exceed the budget on projects with many
-  // files. Keep those pictures only while there is room for them.
   for (const victim of order) {
     if (frameBudget.used <= frameBudget.limit) break;
     victim.evictOldest(keep, false);

@@ -1,33 +1,34 @@
 import { expect, test } from "bun:test";
-import { SourceDecoder } from "../src/client/pipeline/decoder";
+import { SourceDecoder, frameBudget } from "../src/client/pipeline/decoder";
 import type { VideoTrack } from "../src/client/pipeline/mp4";
 
-test("a picture request runs before the rest of an already-running lookahead", async () => {
-  const nativeDecoder = Object.getOwnPropertyDescriptor(
-    globalThis,
-    "VideoDecoder",
-  );
-  const nativeChunk = Object.getOwnPropertyDescriptor(
-    globalThis,
-    "EncodedVideoChunk",
-  );
-  const started = Promise.withResolvers<void>();
-  const outputs: number[] = [];
-  class Frame {
-    readonly colorSpace = { primaries: null, transfer: null };
-    constructor(readonly timestamp: number) {}
-    allocationSize() {
-      return 128;
-    }
-    clone() {
-      return new Frame(this.timestamp);
-    }
-    close() {}
+const RATE = 60;
+const frameOf = (timestamp: number) => Math.round((timestamp * RATE) / 1e6);
+
+class Frame {
+  readonly colorSpace = { primaries: null, transfer: null };
+  constructor(readonly timestamp: number) {}
+  allocationSize() {
+    return 128;
   }
+  clone() {
+    return new Frame(this.timestamp);
+  }
+  close() {}
+}
+
+/**
+ * A stand-in for WebCodecs' decoder. With `held` above zero it behaves like frame threading:
+ * a frame comes out only once that many later samples were sent, or on a flush.
+ */
+function fakeCodecs(held = 0) {
+  const decoded: number[] = [];
+  const started = Promise.withResolvers<void>();
   class Decoder extends EventTarget {
     state: CodecState = "unconfigured";
     decodeQueueSize = 0;
     #pending = Promise.resolve();
+    #holding: number[] = [];
     constructor(readonly callbacks: VideoDecoderInit) {
       super();
     }
@@ -41,15 +42,19 @@ test("a picture request runs before the rest of an already-running lookahead", a
         await Bun.sleep(2);
         if (this.state === "closed") return;
         this.decodeQueueSize--;
+        decoded.push(frameOf(chunk.timestamp));
+        this.#holding.push(chunk.timestamp);
         this.dispatchEvent(new Event("dequeue"));
-        outputs.push(Math.round((chunk.timestamp * 60) / 1e6));
-        this.callbacks.output(
-          new Frame(chunk.timestamp) as unknown as VideoFrame,
-        );
+        while (this.#holding.length > held) this.#emit();
       });
     }
-    flush() {
-      return this.#pending;
+    #emit() {
+      const timestamp = this.#holding.shift()!;
+      this.callbacks.output(new Frame(timestamp) as unknown as VideoFrame);
+    }
+    async flush() {
+      await this.#pending;
+      while (this.#holding.length) this.#emit();
     }
     close() {
       this.state = "closed";
@@ -61,8 +66,29 @@ test("a picture request runs before the rest of an already-running lookahead", a
       this.timestamp = timestamp;
     }
   }
-  const shown = Array.from({ length: 90 }, (_, index) => index);
-  const track: VideoTrack = {
+  const native = ["VideoDecoder", "EncodedVideoChunk"].map(
+    (name) =>
+      [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const,
+  );
+  Object.assign(globalThis, {
+    VideoDecoder: Decoder,
+    EncodedVideoChunk: Chunk,
+  });
+  return {
+    decoded,
+    started: started.promise,
+    restore() {
+      for (const [name, descriptor] of native)
+        if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+        else Reflect.deleteProperty(globalThis, name);
+    },
+  };
+}
+
+/** A track of `count` frames at 60 fps with a keyframe every `gop`, in presentation order. */
+function track(count: number, gop: number) {
+  const shown = Array.from({ length: count }, (_, index) => index);
+  const value: VideoTrack = {
     width: 16,
     height: 16,
     rotation: 0,
@@ -72,39 +98,108 @@ test("a picture request runs before the rest of an already-running lookahead", a
     samples: shown.map((offset) => ({
       offset,
       size: 1,
-      time: offset / 60,
-      key: true,
+      time: offset / RATE,
+      key: offset % gop === 0,
     })),
     shown,
   };
-  const create = SourceDecoder.forTrack(
-    track,
-    async () => new Uint8Array(90),
-    90,
+  return SourceDecoder.forTrack(
+    value,
+    async () => new Uint8Array(1),
+    count,
     {},
   );
-  Object.assign(globalThis, {
-    VideoDecoder: Decoder,
-    EncodedVideoChunk: Chunk,
-  });
-  const decoder = create();
+}
+
+const until = async (done: () => boolean) => {
+  while (!done()) await Bun.sleep(1);
+};
+
+test("a picture request runs before the rest of an already-running lookahead", async () => {
+  const codecs = fakeCodecs();
+  const decoder = track(90, 1)();
   try {
     decoder.prefetch(0, 12);
-    await started.promise;
+    await codecs.started;
     const frame = await decoder.frame(50, true);
     try {
       expect(frame.timestamp).toBe(833333);
-      expect(outputs.slice(0, outputs.indexOf(50))).toEqual([0, 1, 2, 3]);
+      expect(codecs.decoded.slice(0, codecs.decoded.indexOf(50))).toEqual([
+        0, 1, 2, 3,
+      ]);
     } finally {
       frame.close();
     }
   } finally {
     decoder.close();
-    if (nativeDecoder)
-      Object.defineProperty(globalThis, "VideoDecoder", nativeDecoder);
-    else Reflect.deleteProperty(globalThis, "VideoDecoder");
-    if (nativeChunk)
-      Object.defineProperty(globalThis, "EncodedVideoChunk", nativeChunk);
-    else Reflect.deleteProperty(globalThis, "EncodedVideoChunk");
+    codecs.restore();
+  }
+});
+
+test("the frame after a parked one decodes on from it, not again from the keyframe", async () => {
+  const codecs = fakeCodecs(3);
+  const decoder = track(90, 30)();
+  try {
+    (await decoder.frame(20)).close();
+    (await decoder.frame(21)).close();
+    expect(codecs.decoded.filter((frame) => frame === 0)).toHaveLength(1);
+  } finally {
+    decoder.close();
+    codecs.restore();
+  }
+});
+
+test("a lane preparing another opening leaves the drawn lane its next frames", async () => {
+  const codecs = fakeCodecs();
+  const limit = frameBudget.limit;
+  frameBudget.limit = 128 * 16;
+  const create = track(90, 30);
+  const drawn = create();
+  const spare = create();
+  try {
+    (await drawn.frame(10)).close();
+    drawn.prefetch(11, 13);
+    await until(() => drawn.has(13));
+    // Long GOPs make the spare lane pass through many frames on its way to the opening.
+    spare.prefetch(58, 60);
+    await until(() => spare.has(60));
+    expect([11, 12, 13].filter((frame) => drawn.has(frame))).toEqual([
+      11, 12, 13,
+    ]);
+  } finally {
+    drawn.close();
+    spare.close();
+    frameBudget.limit = limit;
+    codecs.restore();
+  }
+});
+
+test("a clip's prepared opening outlasts the frames playback has already shown", async () => {
+  const codecs = fakeCodecs();
+  const limit = frameBudget.limit;
+  frameBudget.limit = 128 * 16;
+  const create = track(90, 30);
+  const playing = create();
+  const spare = create();
+  try {
+    // Playback draws each frame and reads on ahead of it, as the pipeline does.
+    const play = async (from: number, to: number) => {
+      for (let frame = from; frame < to; frame++) {
+        (await playing.frame(frame, true)).close();
+        playing.prefetch(frame + 1, frame + 4);
+      }
+    };
+    await play(30, 50);
+    spare.prefetch(0, 5);
+    await until(() => spare.has(5));
+    await play(50, 60);
+    expect([0, 1, 2, 3, 4, 5].filter((frame) => spare.has(frame))).toEqual([
+      0, 1, 2, 3, 4, 5,
+    ]);
+  } finally {
+    playing.close();
+    spare.close();
+    frameBudget.limit = limit;
+    codecs.restore();
   }
 });

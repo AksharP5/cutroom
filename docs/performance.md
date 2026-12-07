@@ -1585,6 +1585,27 @@ The CPU reduction did not establish a general picture-latency improvement. Media
 
 This improves synchronous lookahead work when the footage pipeline is on. It does not establish a playback-rate or memory improvement, and does not change the setting's default, classification, decoders, clock or HyperFrames confirmation. To reproduce the interaction manually, enable the footage pipeline, open the same generated workload, type `00:01:40:00`, and alternate 16 Right and 16 Left inputs at eight inputs per second. The cut-crossing variant starts at `00:01:42:10`.
 
+## Frames in hand after a click
+
+On long-GOP footage the first step after a ruler click could take as long as the click itself. Two things threw away frames the pipeline had already decoded. A parked frame was flushed out of its decoder, which ended the run, so the frames after it were decoded again from the keyframe. And over the shared frame budget, the lane drawn from least recently gave up all its frames first, even the next step's, while the other lane passed through hundreds of frames of the same GOP to prepare the next cut's opening. A decoder now feeds on until its frame comes out and keeps its run, and the budget drops the frame furthest from where any lane is wanted.
+
+Measured December 7, 2026 on `4be8bcbc` and the change, production builds in headless Chromium on the RTX 5060 (`--use-angle=gl`), 1720x1050, muted, footage pipeline on, at a 1-minute load under 3. The timeline has 1,000 clips: 470 linked cuts of a 25-minute 1080p30 H.264 take (7.4 Mbit/s, three B-frames, a keyframe every 10 s or, as a control, every 2 s), 30 four-second B-roll overlaps, eight music beds and 22 titles, with the scrub proxies made. Each run clicks the ruler at 12 places (held 90 ms), steps Right three times, Shift+Right, Left, then clicks nearby and steps Right 150 ms after its exact frame. Builds were interleaved, three runs each on the 10 s GOP and two on the 2 s GOP. Times are from the input to the exact frame's paint on the pipeline canvas; the screencast's settled picture follows 15 to 30 ms later in both builds. Median / p95 / max, ms:
+
+| GOP  | Input                     |          Before |           After |
+| ---- | ------------------------- | --------------: | --------------: |
+| 10 s | Click                     | 394 / 609 / 620 | 395 / 634 / 642 |
+| 10 s | First step after a click  |   3 / 424 / 430 |       2 / 3 / 3 |
+| 10 s | Later steps               |   2 / 428 / 437 |       2 / 3 / 9 |
+| 10 s | Step back                 |   2 / 486 / 504 |       2 / 3 / 3 |
+| 10 s | Step 150 ms after a click |   8 / 366 / 369 |       2 / 4 / 4 |
+| 2 s  | Click                     | 174 / 216 / 216 | 179 / 216 / 216 |
+| 2 s  | First step after a click  |  42 / 104 / 109 |       2 / 3 / 4 |
+| 2 s  | Step 150 ms after a click |  38 / 116 / 122 |       2 / 3 / 4 |
+
+The click itself still decodes from the keyframe: about 2 ms a frame for this 1080p take in Chrome's software decoder, so up to 300 frames on the 10 s GOP. Until then the scrub proxy's frame stands in, about 45 ms after the press. Pictures at rest are unchanged: screenshots of six parked frames deep in their GOP were byte-identical in both builds.
+
+Playing 10 s from three places, nine plays per build on the 10 s GOP, the pipeline painted 30 frames a second in both. Main held the picture 54 to 90 ms at five of the B-roll exits it crossed: the A-roll frames prepared for where V1 shows again were evicted before the exit, so the lane decoded them again from the keyframe. The change held none. The screencast's distinct pictures per second stayed at 20 to 29 in both builds, and on the 2 s GOP too, while every frame was painted on the canvas on time. That points at headless capture rather than decoding; it was not checked headed.
+
 ## Clip versions
 
 Switching a clip's versions in the viewer posts one message to the shown document, which toggles which version's host is marked shown and answers after its next frame. The time is from the pointer entering a row in the versions list to that answer, on November 18, 2026, with four GSAP scene versions of one title, Chromium 155 on the shared Intel Core i5-14400F with 32 GB RAM:
