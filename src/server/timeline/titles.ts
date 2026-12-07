@@ -30,6 +30,7 @@ const TITLE_RULES = [
   "@keyframes cutroom-title-wipe-out{from{clip-path:inset(var(--cutroom-title-reach))}to{clip-path:inset(var(--cutroom-title-reach) var(--cutroom-title-reach) var(--cutroom-title-reach) calc(100% - var(--cutroom-title-reach)))}}",
   `[${TITLE_ATTRIBUTE}]{` +
     "position:absolute;margin:0;width:fit-content;max-width:88%;line-height:1.15;" +
+    'font-family:var(--cutroom-title-font,"Instrument Sans",system-ui,sans-serif);' +
     "font-size:attr(data-title-size type(<length>),64px);" +
     "font-weight:attr(data-title-weight type(<number>),600);" +
     "color:attr(data-title-color type(<color>),#fff);" +

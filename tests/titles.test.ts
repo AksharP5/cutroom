@@ -734,3 +734,16 @@ test("an MCP agent adds a title in one call, an undeclared font is refused, and 
     await fixture.close();
   }
 });
+
+test("default titles declare a sans-serif fallback font stack without overriding explicit title fonts", () => {
+  const css = titleStyle(["Oswald"]);
+  expect(css).toContain(
+    'font-family:var(--cutroom-title-font,"Instrument Sans",system-ui,sans-serif);',
+  );
+  const baseIndex = css.indexOf("[data-cutroom-title]{");
+  const explicitIndex = css.indexOf(
+    '[data-title-font="Oswald"]{font-family:"Oswald",sans-serif}',
+  );
+  expect(baseIndex).toBeGreaterThan(-1);
+  expect(explicitIndex).toBeGreaterThan(baseIndex);
+});
