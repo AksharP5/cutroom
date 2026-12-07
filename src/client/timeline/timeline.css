@@ -274,6 +274,9 @@
   position: absolute;
   top: var(--ruler-flag-top);
   left: calc(var(--f) * var(--ppf) * 1px + var(--space-2));
+  z-index: 1;
+  padding-inline: 2px;
+  background: var(--surface-ground);
   color: var(--human);
   font: var(--type-2xs) / 10px var(--font-num);
   font-variant-numeric: tabular-nums;
@@ -318,7 +321,7 @@
 }
 /* A name cut short by the next marker shows whole while its marker is hovered or focused. */
 .tl-marker:is(:hover, :focus-visible) {
-  z-index: 1;
+  z-index: 2;
 }
 .tl-marker:is(:hover, :focus-visible) span {
   max-width: none;
