@@ -1124,9 +1124,6 @@ export function Inspector({
       onFocus={(event) => setFieldFocused(isField(event.target))}
       onBlur={(event) => setFieldFocused(isField(event.relatedTarget))}
     >
-      <header>
-        <strong>Inspector</strong>
-      </header>
       {content}
     </aside>
   );
