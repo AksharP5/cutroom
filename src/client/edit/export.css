@@ -164,7 +164,8 @@
   color: var(--text-tertiary);
   font-size: var(--type-xs);
 }
-.export-field .export-location {
+.export-field .export-location,
+.export-location-display {
   font-family: var(--font-code);
   font-size: var(--type-2xs);
   font-stretch: var(--stretch-code);
@@ -190,10 +191,10 @@
   text-align: left;
   line-height: 28px;
   pointer-events: none;
-  font-family: var(--font-code);
-  font-size: var(--type-2xs);
-  font-stretch: var(--stretch-code);
   color: var(--text-primary);
+}
+.export-folder-field:has(input:disabled) .export-location-display {
+  color: var(--text-tertiary);
 }
 .export-folder-field:has(input:not(:focus)) input:not(:placeholder-shown) {
   color: transparent;

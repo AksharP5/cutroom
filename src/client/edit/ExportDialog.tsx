@@ -897,7 +897,7 @@ function ExportDialog({
                             className="export-location-display"
                             aria-hidden="true"
                           >
-                            <bdi>{outputFolder}</bdi>
+                            <bdi dir="ltr">{outputFolder}</bdi>
                           </span>
                         )}
                       </div>
