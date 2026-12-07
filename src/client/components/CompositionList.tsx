@@ -16,7 +16,6 @@ import {
   compositionName,
   useTimeline,
 } from "../edit/timeline";
-import { isManagedTimelineAuthoringLint } from "../../shared/lint";
 import { useLint } from "../lint";
 import { MEDIA_DRAG_TYPE, setMediaDrag } from "../timeline/mediaDrag";
 import type { MediaDrag } from "../timeline/mediaDrag";
@@ -264,10 +263,7 @@ export function CompositionList({
         const { seconds, version } = length(path);
         const findings =
           lint?.findings.filter(
-            (finding) =>
-              finding.file === path &&
-              finding.severity !== "info" &&
-              !isManagedTimelineAuthoringLint(finding),
+            (finding) => finding.file === path && finding.severity !== "info",
           ) ?? [];
         const errors = findings.some((finding) => finding.severity === "error");
         // A composition cannot play itself, and the root plays every scene.

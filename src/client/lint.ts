@@ -1,11 +1,7 @@
 import { useEffect } from "react";
 import { z } from "zod";
 import { create } from "zustand";
-import {
-  compactLint,
-  isManagedTimelineAuthoringLint,
-  summarizeLint,
-} from "../shared/lint";
+import { compactLint } from "../shared/lint";
 import { useTimeline } from "./edit/timeline";
 import { subscribeProjectEvents } from "./api";
 
@@ -123,19 +119,8 @@ const plural = (count: number, word: string) =>
   `${count} ${word}${count === 1 ? "" : "s"}`;
 
 /** Errors and warnings counted and in a few words; info findings alone are advice, not problems. */
-export function useProblems(
-  projectId: string,
-  { includeAuthoringLints = false }: { includeAuthoringLints?: boolean } = {},
-) {
-  const { lint: rawLint, failure } = useLint(projectId);
-  const lint =
-    rawLint && !includeAuthoringLints
-      ? summarizeLint(
-          rawLint.findings.filter(
-            (finding) => !isManagedTimelineAuthoringLint(finding),
-          ),
-        )
-      : rawLint;
+export function useProblems(projectId: string) {
+  const { lint, failure } = useLint(projectId);
   const count = (lint?.errors ?? 0) + (lint?.warnings ?? 0);
   const summary = [
     lint?.errors && plural(lint.errors, "error"),

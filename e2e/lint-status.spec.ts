@@ -108,7 +108,7 @@ test("an authored timeline still seeks while lint warns about root script and CS
   expect(await readFile(index, "utf8")).toBe(authored);
 });
 
-test("code-authoring lints on a managed root timeline do not show a badge on the project button, but remain visible in Code", async ({
+test("code-authoring lints on a managed root timeline are downgraded to info so the project button shows no badge while Code still lists them", async ({
   page,
   request,
 }) => {
@@ -119,31 +119,14 @@ test("code-authoring lints on a managed root timeline do not show a badge on the
       })
     ).json(),
   );
-  await page.route(`**/api/projects/${project.id}/lint*`, (route) =>
-    route.fulfill({
-      json: {
-        findings: [
-          {
-            code: "composition_file_too_large",
-            severity: "warning",
-            message: "Composition file is 1014 lines",
-            file: "index.html",
-          },
-          {
-            code: "timeline_track_too_dense",
-            severity: "warning",
-            message: "Track has 490 clips",
-            file: "index.html",
-          },
-          {
-            code: "missing_timeline_registry",
-            severity: "error",
-            message: "No window.__timelines registry found",
-            file: "index.html",
-          },
-        ],
-      },
-    }),
+  const clips = Array.from(
+    { length: 420 },
+    (_, index) =>
+      `<div id="clip-${index}" class="clip" data-start="${index}" data-duration="1" data-track-index="0">Clip ${index}</div>`,
+  ).join("\n");
+  await writeFile(
+    join(project.path, "index.html"),
+    `<!doctype html><html><body><main data-composition-id="main" data-fps="30" data-width="1920" data-height="1080" data-duration="420">\n${clips}\n</main></body></html>`,
   );
   await page.goto(`/#project/${project.id}`);
   const switcher = page.locator(".project-switcher");
@@ -152,6 +135,9 @@ test("code-authoring lints on a managed root timeline do not show a badge on the
 
   await (await menuRow(page, "Project", "Code")).click();
   const findings = page.getByRole("region", { name: "Lint findings" });
-  await expect(findings.getByRole("heading")).toHaveText("1 error, 2 warnings");
-  await expect(findings.getByRole("button")).toHaveCount(3);
+  await expect(findings.getByRole("heading")).toContainText("note");
+  await expect(findings.getByRole("button").first()).toHaveAttribute(
+    "data-severity",
+    "info",
+  );
 });

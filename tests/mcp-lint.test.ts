@@ -149,3 +149,78 @@ test("MCP and editor lint include root timeline warnings alongside HyperFrames f
     await project.close();
   }
 });
+
+test("lint worker and MCP project_lint downgrade code-authoring lints on managed root timelines to info", async () => {
+  const project = await projectFixture();
+  const editor = createHyperframesApi(project.store, project.review);
+  project.app.route("/api", editor);
+  const server = createMcpServer({
+    fetch: (url, init) => project.app.request(url, init),
+  });
+  const client = new Client({ name: "lint-managed-test", version: "1" });
+  const [local, remote] = InMemoryTransport.createLinkedPair();
+  try {
+    await server.connect(remote);
+    await client.connect(local);
+    const created = await project.store.create({ name: "Large managed root" });
+    const clips = Array.from(
+      { length: 420 },
+      (_, index) =>
+        `<div id="clip-${index}" class="clip" data-start="${index}" data-duration="1" data-track-index="0">Clip ${index}</div>`,
+    ).join("\n");
+    await writeFile(
+      join(created.path, "index.html"),
+      `<!doctype html><html><body><main data-composition-id="main" data-fps="30" data-width="1920" data-height="1080" data-duration="420">\n${clips}\n</main></body></html>`,
+    );
+
+    const editorResponse = await project.app.request(
+      `/api/projects/${created.id}/lint?composition=index.html`,
+    );
+    expect(editorResponse.ok).toBe(true);
+    const editorReport = LintReportSchema.parse(await editorResponse.json());
+    const downgraded = editorReport.findings.filter((f) =>
+      [
+        "composition_file_too_large",
+        "timeline_track_too_dense",
+        "missing_timeline_registry",
+      ].includes(f.code),
+    );
+    expect(downgraded.length).toBeGreaterThan(0);
+    expect(downgraded.every((f) => f.severity === "info")).toBe(true);
+
+    const mcpAnswer = await client.callTool({
+      name: "project_lint",
+      arguments: { projectId: created.id },
+    });
+    expect(mcpAnswer.isError, JSON.stringify(mcpAnswer)).not.toBe(true);
+    const mcpLint = z
+      .object({
+        structuredContent: z.object({
+          result: z.object({
+            errors: z.number(),
+            warnings: z.number(),
+            ...LintReportSchema.shape,
+          }),
+        }),
+      })
+      .parse(mcpAnswer).structuredContent.result;
+    expect(mcpLint.errors).toBe(0);
+    expect(mcpLint.warnings).toBe(0);
+    expect(
+      mcpLint.findings
+        .filter((f) =>
+          [
+            "composition_file_too_large",
+            "timeline_track_too_dense",
+            "missing_timeline_registry",
+          ].includes(f.code),
+        )
+        .every((f) => f.severity === "info"),
+    ).toBe(true);
+  } finally {
+    await client.close();
+    await server.close();
+    await editor.dispose();
+    await project.close();
+  }
+});
