@@ -107,3 +107,51 @@ test("an authored timeline still seeks while lint warns about root script and CS
   );
   expect(await readFile(index, "utf8")).toBe(authored);
 });
+
+test("code-authoring lints on a managed root timeline do not show a badge on the project button, but remain visible in Code", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Large managed timeline" },
+      })
+    ).json(),
+  );
+  await page.route(`**/api/projects/${project.id}/lint*`, (route) =>
+    route.fulfill({
+      json: {
+        findings: [
+          {
+            code: "composition_file_too_large",
+            severity: "warning",
+            message: "Composition file is 1014 lines",
+            file: "index.html",
+          },
+          {
+            code: "timeline_track_too_dense",
+            severity: "warning",
+            message: "Track has 490 clips",
+            file: "index.html",
+          },
+          {
+            code: "missing_timeline_registry",
+            severity: "error",
+            message: "No window.__timelines registry found",
+            file: "index.html",
+          },
+        ],
+      },
+    }),
+  );
+  await page.goto(`/#project/${project.id}`);
+  const switcher = page.locator(".project-switcher");
+  await expect(switcher).toBeVisible();
+  await expect(switcher.locator(".project-lint-count")).toHaveCount(0);
+
+  await (await menuRow(page, "Project", "Code")).click();
+  const findings = page.getByRole("region", { name: "Lint findings" });
+  await expect(findings.getByRole("heading")).toHaveText("1 error, 2 warnings");
+  await expect(findings.getByRole("button")).toHaveCount(3);
+});
