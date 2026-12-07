@@ -44,14 +44,6 @@
 .clip-inspector[data-open="false"] {
   visibility: hidden;
 }
-.clip-inspector header {
-  min-height: 32px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding-inline: var(--space-3);
-  border-bottom: var(--stroke-hair) solid var(--line-subtle);
-}
 .clip-inspector strong {
   font-weight: var(--weight-semibold);
 }
