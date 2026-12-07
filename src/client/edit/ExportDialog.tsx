@@ -871,26 +871,36 @@ function ExportDialog({
                       Folder
                     </label>
                     <div className="export-folder-well">
-                      <input
-                        id="export-folder"
-                        ref={location}
-                        value={outputFolder}
-                        dir="ltr"
-                        className="export-location"
-                        title={outputFolder}
-                        onBlur={({ currentTarget }) =>
-                          requestAnimationFrame(() =>
-                            showLocationEnd(currentTarget),
-                          )
-                        }
-                        aria-invalid={destinationFailed || undefined}
-                        disabled={!destination}
-                        onChange={(event) =>
-                          changeDirectory(event.target.value)
-                        }
-                        placeholder="Absolute folder path"
-                        required
-                      />
+                      <div className="export-folder-field">
+                        <input
+                          id="export-folder"
+                          ref={location}
+                          value={outputFolder}
+                          dir="ltr"
+                          className="export-location"
+                          title={outputFolder}
+                          onBlur={({ currentTarget }) =>
+                            requestAnimationFrame(() =>
+                              showLocationEnd(currentTarget),
+                            )
+                          }
+                          aria-invalid={destinationFailed || undefined}
+                          disabled={!destination}
+                          onChange={(event) =>
+                            changeDirectory(event.target.value)
+                          }
+                          placeholder="Absolute folder path"
+                          required
+                        />
+                        {outputFolder && (
+                          <span
+                            className="export-location-display"
+                            aria-hidden="true"
+                          >
+                            <bdi>{outputFolder}</bdi>
+                          </span>
+                        )}
+                      </div>
                       <button
                         type="button"
                         className="text-button export-folder-change"
