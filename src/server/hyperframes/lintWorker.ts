@@ -10,15 +10,43 @@ export type LintTask =
   | { task: "html"; args: Parameters<typeof lintHyperframeHtml> };
 export type LintRequest = LintTask & { id: number };
 
-function addRootWarnings(
+/** HyperFrames code-authoring lints that are expected on a Cutroom-managed root timeline. */
+const MANAGED_TIMELINE_AUTHORING_LINTS: ReadonlySet<string> = new Set([
+  "composition_file_too_large",
+  "timeline_track_too_dense",
+  "missing_timeline_registry",
+]);
+
+function applyRootTimelinePolicy(
   result: Awaited<ReturnType<typeof lintHyperframeHtml>>,
   html: string,
   file: string,
 ) {
+  let errorsDelta = 0;
+  let warningsDelta = 0;
+  if (isTimelinePath(file)) {
+    for (const finding of result.findings) {
+      if (
+        !MANAGED_TIMELINE_AUTHORING_LINTS.has(finding.code) ||
+        finding.severity === "info"
+      )
+        continue;
+      if (finding.severity === "error") {
+        result.errorCount = Math.max(0, result.errorCount - 1);
+        errorsDelta--;
+      } else if (finding.severity === "warning") {
+        result.warningCount = Math.max(0, result.warningCount - 1);
+        warningsDelta--;
+      }
+      finding.severity = "info";
+      result.infoCount++;
+    }
+  }
   const warnings = lintRootTimeline(html, file);
   for (const warning of warnings) result.findings.push(warning);
   result.warningCount += warnings.length;
-  return warnings.length;
+  warningsDelta += warnings.length;
+  return { errorsDelta, warningsDelta };
 }
 
 async function lintTimelineProject(...args: Parameters<typeof lintProject>) {
@@ -27,8 +55,15 @@ async function lintTimelineProject(...args: Parameters<typeof lintProject>) {
   const html = isTimelinePath(file) ? readTextFile(entry) : undefined;
   const project = await lintProject(...args);
   const root = project.results.find((result) => result.file === file);
-  if (root && html !== undefined)
-    project.totalWarnings += addRootWarnings(root.result, html, file);
+  if (root && html !== undefined) {
+    const { errorsDelta, warningsDelta } = applyRootTimelinePolicy(
+      root.result,
+      html,
+      file,
+    );
+    project.totalErrors = Math.max(0, project.totalErrors + errorsDelta);
+    project.totalWarnings = Math.max(0, project.totalWarnings + warningsDelta);
+  }
   return project;
 }
 
@@ -37,7 +72,8 @@ async function lintTimelineHtml(
 ) {
   const [html, options] = args;
   const result = await lintHyperframeHtml(...args);
-  if (options?.compSrcPath) addRootWarnings(result, html, options.compSrcPath);
+  if (options?.compSrcPath)
+    applyRootTimelinePolicy(result, html, options.compSrcPath);
   return result;
 }
 

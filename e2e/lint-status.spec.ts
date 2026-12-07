@@ -107,3 +107,37 @@ test("an authored timeline still seeks while lint warns about root script and CS
   );
   expect(await readFile(index, "utf8")).toBe(authored);
 });
+
+test("code-authoring lints on a managed root timeline are downgraded to info so the project button shows no badge while Code still lists them", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Large managed timeline" },
+      })
+    ).json(),
+  );
+  const clips = Array.from(
+    { length: 420 },
+    (_, index) =>
+      `<div id="clip-${index}" class="clip" data-start="${index}" data-duration="1" data-track-index="0">Clip ${index}</div>`,
+  ).join("\n");
+  await writeFile(
+    join(project.path, "index.html"),
+    `<!doctype html><html><body><main data-composition-id="main" data-fps="30" data-width="1920" data-height="1080" data-duration="420" data-no-timeline>\n${clips}\n</main></body></html>`,
+  );
+  await page.goto(`/#project/${project.id}`);
+  const switcher = page.locator(".project-switcher");
+  await expect(switcher).toBeVisible();
+  await expect(switcher.locator(".project-lint-count")).toHaveCount(0);
+
+  await (await menuRow(page, "Project", "Code")).click();
+  const findings = page.getByRole("region", { name: "Lint findings" });
+  await expect(findings.getByRole("heading")).toContainText("note");
+  await expect(findings.getByRole("button").first()).toHaveAttribute(
+    "data-severity",
+    "info",
+  );
+});

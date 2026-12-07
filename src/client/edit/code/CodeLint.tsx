@@ -42,10 +42,13 @@ export function LintFindings({ projectId }: { projectId: string }) {
         </h3>
       </section>
     );
-  if (!summary || !lint) return null;
+  if (!lint || (!summary && !lint.findings.length)) return null;
+  const heading =
+    summary ||
+    `${lint.findings.length} ${lint.findings.length === 1 ? "note" : "notes"}`;
   return (
     <section className="code-lint" aria-label="Lint findings">
-      <h3>{summary}</h3>
+      <h3>{heading}</h3>
       <ul>
         {lint.findings.map((finding, index) => (
           <li key={index}>
