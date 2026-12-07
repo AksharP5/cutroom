@@ -94,7 +94,7 @@ async function start() {
       contextIsolation: true,
       sandbox: true,
       webSecurity: true,
-      autoplayPolicy: "user-gesture-required",
+      autoplayPolicy: "document-user-activation-required",
     },
   });
   const fromCutroom = (event: IpcMainInvokeEvent) =>
