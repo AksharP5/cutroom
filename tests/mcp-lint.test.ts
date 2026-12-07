@@ -170,7 +170,7 @@ test("lint worker and MCP project_lint downgrade code-authoring lints on managed
     ).join("\n");
     await writeFile(
       join(created.path, "index.html"),
-      `<!doctype html><html><body><main data-composition-id="main" data-fps="30" data-width="1920" data-height="1080" data-duration="420">\n${clips}\n</main></body></html>`,
+      `<!doctype html><html><body><main data-composition-id="main" data-fps="30" data-width="1920" data-height="1080" data-duration="420" data-no-timeline>\n${clips}\n</main></body></html>`,
     );
 
     const editorResponse = await project.app.request(
