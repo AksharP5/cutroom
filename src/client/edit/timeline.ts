@@ -883,7 +883,7 @@ export function openTimeline(
  * which draws nothing. A key's save is sent at once and its answer read after this, so reading
  * it never delays the frame that shows the edit.
  */
-const afterPaint = () =>
+export const afterPaint = () =>
   new Promise<void>((resolve) => {
     const done = () => {
       document.removeEventListener("visibilitychange", done);

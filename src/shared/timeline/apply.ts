@@ -2485,6 +2485,15 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
   }
 }
 
+/** The clip plays the same stretch of its source, wherever it sits on the timeline. */
+const sameSourceSpan = (a: Clip, b: Clip) =>
+  a.duration === b.duration &&
+  a.mediaStart === b.mediaStart &&
+  a.playbackRate === b.playbackRate &&
+  a.automation === b.automation &&
+  a.sourceDuration === b.sourceDuration &&
+  a.versionSilent === b.versionSilent;
+
 /** Validates the result of a command and settles derived state: references, duration, and order. */
 function settle(before: Timeline, after: Timeline): Timeline {
   const previous = new Map(before.clips.map((clip) => [clip.id, clip]));
@@ -2532,6 +2541,8 @@ function settle(before: Timeline, after: Timeline): Timeline {
       clip.sourceDuration !== null &&
       clip.mediaStart !== null &&
       !clip.versionSilent &&
+      // A ripple shifts every clip after the edit; sliding a clip slides its source with it.
+      !(old && sameSourceSpan(old, clip)) &&
       // The frames the runtime shows before the source runs out.
       framesAfterOut(clip, after.fps) < 0
     )

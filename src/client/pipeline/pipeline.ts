@@ -17,7 +17,7 @@ import { isTimelinePath } from "../../shared/sourcePaths";
 import { useGradeBypass, usePreviewGrade } from "../edit/preview";
 import { acquireGrades } from "./grades";
 import type { GradeTexture } from "./grades";
-import { useTimeline } from "../edit/timeline";
+import { afterPaint, useTimeline } from "../edit/timeline";
 import { useTransport } from "../edit/transport";
 import { createCompositor } from "./compositor";
 import type { Layer } from "./compositor";
@@ -1226,8 +1226,9 @@ export function attachPipeline(
     }),
     useTimeline.subscribe((state, previous) => {
       if (state.view === previous.view) return;
-      // The shown view already holds the edit: draw it now, and let the server's plan follow.
-      void draw();
+      // The shown view already holds the edit: draw it once the timeline has shown it, and let
+      // the server's plan follow.
+      void afterPaint().then(draw);
       if (
         state.view?.revision !== previous.view?.revision ||
         state.view?.composition !== previous.view?.composition
