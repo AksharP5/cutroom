@@ -56,15 +56,28 @@ test("the timeline takes its share of the window, fits seven tracks, and keeps a
   const timeline = page.getByRole("region", { name: "Timeline" });
   const divider = page.getByRole("separator", { name: "Resize timeline" });
   await expect(page.locator(".tl-heads .tl-head")).toHaveCount(7);
-  // 42% of 1,050 px.
-  await expect(divider).toHaveAttribute("aria-valuenow", "441");
+  // 32% of 1,050 px.
+  await expect(divider).toHaveAttribute("aria-valuenow", "336");
   await expect.poll(() => allTracksShow(page)).toBe(true);
+  await expect
+    .poll(async () => {
+      const box = await page.locator(".edit-picture").boundingBox();
+      return box && box.width >= 1010 && box.height >= 568;
+    })
+    .toBe(true);
   await page.setViewportSize({ width: 1440, height: 900 });
-  await expect(divider).toHaveAttribute("aria-valuenow", "378");
+  // 32% of 900 px is 288 px, so the 296 px floor holds.
+  await expect(divider).toHaveAttribute("aria-valuenow", "296");
   await expect.poll(() => allTracksShow(page)).toBe(true);
-  // At the 337 px floor the seven tracks fill the timeline without a scroll.
+  await expect
+    .poll(async () => {
+      const box = await page.locator(".edit-picture").boundingBox();
+      return box && box.width >= 772 && box.height >= 434;
+    })
+    .toBe(true);
+  // At the 296 px floor the seven tracks fill the timeline without a scroll.
   await page.setViewportSize({ width: 1280, height: 720 });
-  await expect(divider).toHaveAttribute("aria-valuenow", "337");
+  await expect(divider).toHaveAttribute("aria-valuenow", "296");
   await expect
     .poll(() =>
       page
@@ -84,15 +97,15 @@ test("the timeline takes its share of the window, fits seven tracks, and keeps a
   await expect
     .poll(() => divider.boundingBox().then((box) => box!.y))
     .toBeLessThan(seam.y - 90);
-  expect((await timeline.boundingBox())!.height).toBe(378);
+  expect((await timeline.boundingBox())!.height).toBe(296);
   await page.mouse.up();
-  await expect(divider).toHaveAttribute("aria-valuenow", "478");
-  expect((await timeline.boundingBox())!.height).toBe(478);
+  await expect(divider).toHaveAttribute("aria-valuenow", "396");
+  expect((await timeline.boundingBox())!.height).toBe(396);
 
   await divider.press("ArrowDown");
-  await expect(divider).toHaveAttribute("aria-valuenow", "462");
+  await expect(divider).toHaveAttribute("aria-valuenow", "380");
   await page.reload();
-  await expect(divider).toHaveAttribute("aria-valuenow", "462");
+  await expect(divider).toHaveAttribute("aria-valuenow", "380");
   await divider.dblclick();
-  await expect(divider).toHaveAttribute("aria-valuenow", "378");
+  await expect(divider).toHaveAttribute("aria-valuenow", "296");
 });

@@ -330,7 +330,7 @@ export const trackName = ({ track, id }: Row) =>
     ? audioTrackRoleLabels[track.role]
     : `${track.kind === "video" ? "Video" : "Audio"} ${id.slice(1)}`);
 
-const MIN_PRIMARY_LANE_HEIGHT = 48;
+const MIN_PRIMARY_LANE_HEIGHT = 46;
 const MAX_DIALOGUE_LANE_HEIGHT = 88;
 const PREFERRED_DIALOGUE_LANE_HEIGHT = 56;
 

@@ -362,9 +362,10 @@ test("normal density leaves 32px lanes around V1 and A1 and keeps a stored heigh
     }).rows.map((row) => row.height);
   expect(heights(144)).toEqual([32, 32, 56, 88, 32, 32, 32]);
   expect(heights(104)).toEqual([32, 32, 48, 56, 32, 32, 32]);
+  expect(heights(94)).toEqual([32, 32, 46, 48, 32, 32, 32]);
   expect(heights(144, { 0: 72 })).toEqual([32, 32, 72, 72, 32, 32, 32]);
   expect(heights(144, { 2: 51 })).toEqual([32, 51, 56, 69, 32, 32, 32]);
-  expect(heights(104, { 1: 72 })).toEqual([32, 32, 48, 72, 32, 32, 32]);
+  expect(heights(104, { 1: 72 })).toEqual([32, 32, 46, 72, 32, 32, 32]);
 });
 
 test("new-track bands use the same row geometry as the created tracks", () => {
