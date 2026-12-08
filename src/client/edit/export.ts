@@ -30,6 +30,8 @@ export interface ExportJob {
   size: { width: number; height: number } | null;
   /** Null for a whole-timeline export of a project that is not open. */
   frames: { start: number; end: number } | null;
+  /** In the export's own frames; null for a whole-timeline export. */
+  range: z.infer<typeof ExportJobSchema>["range"];
   quality: ExportQuality;
   format: ExportFormat;
   status:
@@ -296,6 +298,10 @@ export async function exportProject(
       fps: output.fps,
       size: output.size,
       frames: retimeFrames(frames, timeline.fps, output.fps),
+      range:
+        choice === "marks"
+          ? retimeFrames(frames, timeline.fps, output.fps)
+          : null,
       quality: output.quality,
       format: output.format,
       status: "starting",
