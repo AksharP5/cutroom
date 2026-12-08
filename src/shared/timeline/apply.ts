@@ -451,6 +451,7 @@ export function applyAll(
         index,
         error.track,
         error.reason,
+        error.clipIds,
       );
     }
   }, observed);
@@ -958,7 +959,7 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
       // Close the selected intervals once on every participating track. Working right to left
       // keeps earlier ranges in the original timeline's coordinates.
       let next = remaining;
-      const whole = new Map<number, number>();
+      const whole = new Map<number, Clip[]>();
       for (const [from, to] of ranges.toReversed()) {
         // Linked partners leave with their targets; only other clips count as cuts.
         reportRemovedTime(
@@ -1048,11 +1049,16 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
       );
       assertRippleSync(timeline, next, tracks, copies);
       // The range is what the owner marked on auto-select tracks; a track that only follows
-      // through sync lock keeps its whole clips.
+      // through sync lock keeps its whole clips. Lifting is offered only when the lift would run.
+      const own = rangeTracks(timeline, false);
+      const lifts = withPartners(
+        clips,
+        cut.filter((clip) => own.has(clip.track)),
+      ).every((clip) => own.has(clip.track));
       refuseWholeRemovals(
         timeline,
         new Map([...whole].filter(([index]) => !trackAt(index)?.autoSelect)),
-        "range",
+        lifts ? "range" : "linkedRange",
       );
       return { ...timeline, clips: next };
     }
@@ -1902,7 +1908,7 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
               report,
               fixed,
             )
-          : new Map<number, number>();
+          : new Map<number, Clip[]>();
       const next =
         change < 0
           ? removeTime(
@@ -3056,8 +3062,8 @@ function rippleObserver(
 
 /**
  * Reports the time removed on each track, where a place is one interval on a track, including when
- * it crosses an existing edit point. Returns `whole`, counting by track the clips the time takes off
- * whole; pass the same map to count across several calls.
+ * it crosses an existing edit point. Returns `whole`, the clips the time takes off whole by track;
+ * pass the same map to collect across several calls.
  */
 function reportRemovedTime(
   clips: Clip[],
@@ -3066,7 +3072,7 @@ function reportRemovedTime(
   duration: number,
   report?: ReportCut,
   fixed?: ReadonlySet<string>,
-  whole = new Map<number, number>(),
+  whole = new Map<number, Clip[]>(),
 ) {
   const removed = new Map<number, [number, number][]>();
   for (const clip of clips) {
@@ -3079,7 +3085,7 @@ function reportRemovedTime(
     if (intervals) intervals.push([first, last]);
     else removed.set(clip.track, [[first, last]]);
     if (first === clip.start && last === clipEnd(clip))
-      whole.set(clip.track, (whole.get(clip.track) ?? 0) + 1);
+      whole.set(clip.track, [...(whole.get(clip.track) ?? []), clip]);
   }
   if (report)
     for (const [track, intervals] of removed)
@@ -3089,7 +3095,7 @@ function reportRemovedTime(
           (sum, [start, end]) => sum + end - start,
           0,
         ),
-        whole.get(track),
+        whole.get(track)?.length,
       );
   return whole;
 }
@@ -3100,16 +3106,19 @@ const removalAdvice = {
   trim: (them: string) =>
     `Lift ${them} with X first, or move ${them} out of the way.`,
   range: () => "Turn on auto select there, or lift with X.",
+  /** A lift refuses too while a range clip's linked partner is on such a track. */
+  linkedRange: () => "Turn on auto select there.",
 };
 
 /**
  * A ripple never takes a whole clip off a track unless that clip was what it was asked to remove:
- * `whole` counts the others by track, and any refuses the edit, naming them. Clips the ripple only
- * splits or shortens are cut as before.
+ * `whole` holds the others by track, and any refuses the edit, naming their tracks and carrying
+ * their ids, so the editor marks them and an agent can act on them. Clips the ripple only splits or
+ * shortens are cut as before.
  */
 function refuseWholeRemovals(
   timeline: Timeline,
-  whole: ReadonlyMap<number, number>,
+  whole: ReadonlyMap<number, readonly Clip[]>,
   advice: keyof typeof removalAdvice,
 ) {
   if (!whole.size) return;
@@ -3119,13 +3128,15 @@ function refuseWholeRemovals(
   const names = [...whole.keys()]
     .toSorted((a, b) => audio(a) - audio(b) || a - b)
     .map((index) => track(index)?.name || trackLabel(timeline, index));
-  const count = [...whole.values()].reduce((sum, n) => sum + n, 0);
+  const ids = [...whole.values()].flat().map((clip) => clip.id);
+  const count = ids.length;
   throw new TimelineError(
     "unsupported",
     `Would also remove ${count} clip${count === 1 ? "" : "s"} on ${names.join(", ")}. ${removalAdvice[advice](count === 1 ? "it" : "them")}`,
     undefined,
     undefined,
     "removes_clips",
+    ids,
   );
 }
 
@@ -3493,7 +3504,7 @@ function rippleTrim(
       );
   }
   let next = clips;
-  const whole = new Map<number, number>();
+  const whole = new Map<number, Clip[]>();
   for (const [change, group] of groups) {
     if (change === 0) continue;
     const participating = mixed ? group : tracks;

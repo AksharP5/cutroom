@@ -1819,7 +1819,7 @@ test("cursorForIntent names the exact edge, ripple, roll, slip, slide, blade and
   ).toBeUndefined();
 });
 
-test("a ripple trim drag that would take a whole title off V2 follows the pointer and is refused", () => {
+test("a ripple trim drag that would take a whole title off V2 is not clamped and shows as refused", () => {
   const timeline = {
     ...sequence(),
     clips: [

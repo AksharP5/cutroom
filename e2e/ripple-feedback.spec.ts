@@ -418,7 +418,7 @@ test("a burst tells its removals once, merged, with Undo only for a single top e
   const { base, seek, read } = await open(page, request, burstTitles);
   await markRange(page, seek, read, "0000", "0700");
   // I and O save between the two deletes, unheld.
-  await holdSaves(page, base, [300, 0, 0, 1200]);
+  await holdSaves(page, base, [1500, 0, 0, 1200]);
   // 0:00 to 0:07 takes Burst 1 and 2; 0:00 to 0:05 then takes Burst 3, which moved to 2 s.
   await page.keyboard.press("Shift+X");
   await seek("0000");
@@ -820,7 +820,9 @@ test("Shift+X under a selected music bed refuses to remove the unselected dialog
   ).toContainText(
     "Would also remove 10 clips on V1, A1. Select them too, or lift with X",
   );
-  await expect(page.locator("[data-refused-clip]")).toHaveCount(3);
+  await expect(page.locator("[data-refused-clip]")).toHaveCount(10);
+  await expect(page.locator('[data-refused-clip="line-1"]')).toHaveCount(1);
+  await expect(page.locator('[data-refused-clip="line-0"]')).toHaveCount(0);
   expect((await read()).timeline.clips).toEqual(before.timeline.clips);
 
   for (let n = 1; n < 6; n++)
@@ -850,7 +852,8 @@ test("Shift+X on a shot refuses to remove the title above it, and removes both o
   ).toContainText(
     "Would also remove 1 clip on V2. Select it too, or lift with X",
   );
-  await expect(page.locator('[data-refused-clip="shot"]')).toHaveCount(1);
+  await expect(page.locator("[data-refused-clip]")).toHaveCount(1);
+  await expect(page.locator('[data-refused-clip="title"]')).toHaveCount(1);
   expect((await read()).timeline.clips).toEqual(before.timeline.clips);
 
   await page.locator('[data-clip="title"]').click({ modifiers: ["Control"] });
@@ -879,7 +882,8 @@ test("W refuses to take a whole title off V2, and works once the title is lifted
   ).toContainText(
     "Would also remove 1 clip on V2. Lift it with X first, or move it out of the way",
   );
-  await expect(page.locator('[data-refused-clip="shot"]')).toHaveCount(1);
+  await expect(page.locator("[data-refused-clip]")).toHaveCount(1);
+  await expect(page.locator('[data-refused-clip="title"]')).toHaveCount(1);
   expect((await read()).timeline).toEqual(before);
 
   await page.locator('[data-clip="title"]').click();

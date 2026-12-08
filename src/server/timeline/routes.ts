@@ -138,7 +138,12 @@ const revisionOf = (sourceVersion: string, settings: TimelineSettings) =>
 const refused = (c: Context, error: unknown) => {
   if (!(error instanceof TimelineError)) throw error;
   return c.json(
-    { error: error.message, code: error.code, command: error.command },
+    {
+      error: error.message,
+      code: error.code,
+      command: error.command,
+      clipIds: error.clipIds,
+    },
     422,
   );
 };

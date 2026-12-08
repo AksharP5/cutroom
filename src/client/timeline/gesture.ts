@@ -984,7 +984,7 @@ export function dragPreview(drag: Drag, input: DragInput): Preview {
       });
       const wanted = Math.max(0, Math.round(from + travel + (hit?.by ?? 0)));
       // An edge stops at its media or a neighbour. A ripple that would take a whole clip off
-      // another track follows the pointer and refuses on release instead, so nothing clamps it.
+      // another track isn't clamped: the edit shows as refused while held and on release.
       const to = furthest(from, wanted, (frame) => {
         const error = refusal(timeline, [command(frame)]);
         return !error || error.reason === "removes_clips";

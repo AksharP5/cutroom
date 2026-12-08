@@ -101,6 +101,10 @@ test("a ripple delete refuses to remove a title above the shot unless it is sele
   expect(() => remove(["shot"])).toThrow(
     "Would also remove 1 clip on V2. Select it too, or lift with X.",
   );
+  // The refusal names the clip in the way, so the editor marks it and an agent can add it.
+  expect(() => remove(["shot"])).toThrow(
+    expect.objectContaining({ clipIds: ["title"] }),
+  );
   expect(remove(["shot", "title"]).clips.map(({ id }) => id)).toEqual(["next"]);
   expect(
     notice(before, [
@@ -610,4 +614,20 @@ test("a ripple range delete refuses only for whole clips on tracks that follow w
   expect(
     notice(marked, [{ type: "removeRange", from: 30, to: 60, ripple: true }]),
   ).toBe("Also removed 1 clip on V2.");
+  // When the shot's sound is on a track with auto-select off too, X would refuse as well, so the
+  // advice stops at auto select.
+  const linked = applyAll(
+    parsed(
+      talk.replace('id="talk"', 'id="talk" data-link="lk"') +
+        '<audio id="talk-sound" src="talk.mp4" data-link="lk" data-start="0" data-duration="4" data-track-index="2"></audio>',
+    ),
+    [
+      CommandSchema.parse({ type: "setTrack", index: 1, autoSelect: false }),
+      CommandSchema.parse({ type: "setTrack", index: 2, autoSelect: false }),
+    ],
+  );
+  expect(() => range(linked, false)).toThrow("Can't lift the range");
+  expect(() => range(linked, true)).toThrow(
+    /^Command 1 \(removeRange\): Would also remove 1 clip on V2\. Turn on auto select there\.$/,
+  );
 });

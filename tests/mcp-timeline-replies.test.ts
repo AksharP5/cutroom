@@ -1113,6 +1113,9 @@ test("timeline_edit refuses a ripple delete that would remove unselected clips a
     expect(JSON.stringify(refused.content)).toContain(
       "Would also remove 1 clip on V1. Select it too, or lift with X.",
     );
+    expect(JSON.stringify(refused.content)).toContain(
+      String.raw`\"clipIds\":[\"b\"]`,
+    );
     expect(await mcp.read()).toEqual(before);
     // A ripple trim of the bed would take b off V1 whole.
     const trim = await mcp.client.callTool({
