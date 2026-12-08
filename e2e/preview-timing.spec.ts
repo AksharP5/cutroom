@@ -625,38 +625,48 @@ test("an undo that starts an animation on another clip reloads and matches a fre
   await matchesFresh(page, project.id, [40, 60], "undo");
 });
 
-test("a title that animates a pseudo-element reloads when it moves and matches a fresh document", async ({
-  page,
-  request,
-}) => {
-  test.setTimeout(150000);
-  const { project, edit } = await fixture(
-    request,
+// The runtime seeks CSS animations on the composition clock, so moving a title leaves its
+// pseudo-element's animation where it was. One still listed reloads, because recreating the
+// title's animations cannot reach it; one that finished before the playhead is no longer
+// listed, and the in-place picture must still match a fresh load.
+for (const [timing, reloads] of [
+  // Whole-second steps, so a seek a microsecond apart cannot shift the text a fraction of a pixel.
+  ["20s steps(20) both", true],
+  ["1s linear", false],
+] as const)
+  test(`a title that animates a pseudo-element for ${timing} matches a fresh document after it moves`, async ({
     page,
-    "",
-    "#late::before{content:'> ';animation:grow 20s linear both}@keyframes grow{to{letter-spacing:40px}}",
-  );
-  let previous = await token(page);
-  await edit([
-    {
-      type: "insert",
-      track: 2,
-      at: 150,
-      clip: { kind: "title", id: "late", text: "Later", duration: 90 },
-    },
-  ]);
-  await waitForPreview(page, { after: previous });
-  await waitForPreview(page, { timing: true });
-  await seek(page, 200);
-  // Retiming a title recreates its animations, which cannot reach its pseudo-elements.
-  const loaded = await live(page);
-  previous = await token(page);
-  await edit([{ type: "move", clipIds: ["late"], by: 15, mode: "overwrite" }]);
-  await waitForPreview(page, { after: previous });
-  await waitForPreview(page);
-  expect(await live(page)).not.toBe(loaded);
-  await matchesFresh(page, project.id, [200, 230], "pseudo");
-});
+    request,
+  }) => {
+    test.setTimeout(150000);
+    const { project, edit } = await fixture(
+      request,
+      page,
+      "",
+      `#late::before{content:'> ';animation:grow ${timing}}@keyframes grow{to{letter-spacing:40px}}`,
+    );
+    let previous = await token(page);
+    await edit([
+      {
+        type: "insert",
+        track: 2,
+        at: 150,
+        clip: { kind: "title", id: "late", text: "Later", duration: 90 },
+      },
+    ]);
+    await waitForPreview(page, { after: previous });
+    await waitForPreview(page, { timing: true });
+    await seek(page, 200);
+    const loaded = await live(page);
+    previous = await token(page);
+    await edit([
+      { type: "move", clipIds: ["late"], by: 15, mode: "overwrite" },
+    ]);
+    await waitForPreview(page, { after: previous });
+    await waitForPreview(page);
+    expect((await live(page)) !== loaded).toBe(reloads);
+    await matchesFresh(page, project.id, [200, 230], "pseudo");
+  });
 
 for (const pipeline of [false, true]) {
   const editName = pipeline ? "pipeline title move" : "native ripple";

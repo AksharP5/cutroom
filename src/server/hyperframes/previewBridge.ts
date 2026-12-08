@@ -5452,9 +5452,7 @@ export function livePictureTable(
   );
   // A clip the update removed leaves the document; it comes back as a piece if undone.
   const ids = new Set(timing.clips.map(({ id }) => id));
-  const root = timing.clips
-    .map(({ id }) => elements.get(id)?.parentElement)
-    .find(Boolean);
+  const root = document.querySelector("[data-composition-id]");
   for (const [id, element] of elements)
     if (!ids.has(id) && element.parentElement === root) {
       element.remove();
