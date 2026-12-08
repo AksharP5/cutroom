@@ -270,12 +270,16 @@ const deliveryMatrix =
 const deliveryFormat = "format=yuv420p";
 const deliveryTags =
   "setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv";
+const delivered = [deliveryMatrix, deliveryFormat, deliveryTags];
 
 /**
  * The filter graph that draws a placed picture as the browser composites it: cropped in its box,
  * scaled, rotated and moved about the frame's centre, faded by its opacity, over the page colour
- * beneath it. It works in RGB, as the browser does, and leaves tagged BT.709 limited-range frames
- * like the plain parts. Only numbers and validated colours reach the graph.
+ * beneath it. It works in RGB, as the browser does; `after` continues from the composited RGB
+ * frame, so it delivers it like the plain parts or composites more over it. The graph ends
+ * unlabelled, for the caller to name. An ungraded picture reaches RGB as a graded one does, rounded
+ * and with chroma interpolated as the browser decodes it. Only numbers and validated colours reach
+ * the graph.
  */
 function placed(
   index: number,
@@ -340,7 +344,9 @@ function placed(
   const beneath = (placement.beneath ?? "#000000").replace("#", "0x");
   const picturePart = [
     ...before,
-    ...grading,
+    ...(grading.length
+      ? grading
+      : ["scale=flags=accurate_rnd+full_chroma_int"]),
     "format=gbrap",
     ...(crop.x ||
     crop.y ||
@@ -364,13 +370,7 @@ function placed(
   return [
     `[${index}:${stream}]${picturePart.join(",")}[q${index}]`,
     `color=c=${beneath}:s=${frame.width}x${frame.height}:r=${rate},format=gbrp[b${index}]`,
-    `[b${index}][q${index}]${[
-      "overlay=format=gbrp:shortest=1",
-      deliveryMatrix,
-      deliveryFormat,
-      deliveryTags,
-      ...after,
-    ].join(",")}[p${index}]`,
+    `[b${index}][q${index}]${["overlay=format=gbrp:shortest=1", ...after].join(",")}`,
   ].join(";");
 }
 
@@ -519,6 +519,7 @@ async function encodePartAttempt(
           frame,
           rate,
           [
+            ...delivered,
             "trim=end_frame=1",
             `loop=loop=${frames - 1}:size=1:start=0`,
             "setpts=N/FRAME_RATE/TB",
@@ -526,7 +527,7 @@ async function encodePartAttempt(
           [],
           grade,
           adjustments,
-        ),
+        ) + `[p${index}]`,
       );
       continue;
     }
@@ -608,48 +609,47 @@ async function encodePartAttempt(
     const delivery = adjustments.length
       ? [...composite, deliveryMatrix, deliveryFormat]
       : [deliveryMatrix, ...format];
-    if (piece.foreground) {
-      const overlayInput = pieces.length + overlays.length;
-      overlays.push(piece.foreground.path);
-      const offset = piece.start - piece.foreground.start;
-      const title = `[${overlayInput}:v]trim=start_frame=${offset}:end_frame=${offset + frames},settb=1/${fps.num},setpts=N*${fps.den}`;
-      const overTitle = piece.overTitleCubes ?? [];
-      // Grades above the title see the footage and title together, so they composite in RGB, as
-      // the browser does and as an untitled frame grades. The title layer is limited-range
-      // BT.709; naming it keeps the conversion from depending on how FFmpeg carries the tag.
-      if (overTitle.length)
-        chains.push(
-          `[${index}:${source.stream}]${[...layer, ...grade, ...composite, ...trim].join(",")}[base${index}]`,
-          `${title},scale=in_color_matrix=bt709:in_range=tv:flags=accurate_rnd,format=gbrap[title${index}]`,
-          `[base${index}][title${index}]${["overlay=shortest=1:format=gbrp:alpha=straight", ...overTitle.map(gradeLookup), deliveryMatrix, deliveryFormat, deliveryTags].join(",")}[p${index}]`,
-        );
-      // Otherwise blend in matching BT.709 YUV so fully clear title pixels leave the normalized
-      // source samples alone. Keep alpha straight through ProRes.
-      else
-        chains.push(
-          `[${index}:${source.stream}]${[...layer, ...grade, ...delivery, ...trim].join(",")}[base${index}]`,
-          `${title},${deliveryMatrix},format=yuva420p[title${index}]`,
-          `[base${index}][title${index}]overlay=shortest=1:format=yuv420:alpha=straight,${deliveryTags}[p${index}]`,
-        );
+    // Grades above a title see the footage and title together, so they composite in RGB, as
+    // the browser does and as an untitled frame grades. Otherwise a title blends in matching
+    // BT.709 YUV so fully clear title pixels leave the normalized source samples alone.
+    const overTitle = piece.overTitleCubes ?? [];
+    const rgb = !!piece.foreground && overTitle.length > 0;
+    const base = piece.placement
+      ? placed(
+          index,
+          "fill",
+          frame,
+          piece.placement,
+          frame,
+          rate,
+          rgb ? trim : [...delivered, ...trim],
+          layer,
+          grade,
+          adjustments,
+          source.stream,
+        )
+      : `[${index}:${source.stream}]${[...layer, ...grade, ...(rgb ? composite : [...delivery, deliveryTags]), ...trim].join(",")}`;
+    if (!piece.foreground) {
+      chains.push(`${base}[p${index}]`);
       continue;
     }
-    chains.push(
-      piece.placement
-        ? placed(
-            index,
-            "fill",
-            frame,
-            piece.placement,
-            frame,
-            rate,
-            trim,
-            layer,
-            grade,
-            adjustments,
-            source.stream,
-          )
-        : `[${index}:${source.stream}]${[...layer, ...grade, ...delivery, deliveryTags, ...trim].join(",")}[p${index}]`,
-    );
+    const overlayInput = pieces.length + overlays.length;
+    overlays.push(piece.foreground.path);
+    const offset = piece.start - piece.foreground.start;
+    const title = `[${overlayInput}:v]trim=start_frame=${offset}:end_frame=${offset + frames},settb=1/${fps.num},setpts=N*${fps.den}`;
+    chains.push(`${base}[base${index}]`);
+    // The title layer is limited-range BT.709 with straight alpha; naming the matrix keeps the
+    // conversion from depending on how FFmpeg carries the tag.
+    if (rgb)
+      chains.push(
+        `${title},scale=in_color_matrix=bt709:in_range=tv:flags=accurate_rnd,format=gbrap[title${index}]`,
+        `[base${index}][title${index}]${["overlay=shortest=1:format=gbrp:alpha=straight", ...overTitle.map(gradeLookup), ...delivered].join(",")}[p${index}]`,
+      );
+    else
+      chains.push(
+        `${title},${deliveryMatrix},format=yuva420p[title${index}]`,
+        `[base${index}][title${index}]overlay=shortest=1:format=yuv420:alpha=straight,${deliveryTags}[p${index}]`,
+      );
   }
   for (const path of overlays) inputs.push("-i", path);
   const total = pieces.reduce((sum, piece) => sum + piece.end - piece.start, 0);

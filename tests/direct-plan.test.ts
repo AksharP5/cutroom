@@ -179,15 +179,16 @@ test("a title over graded footage or b-roll keeps every frame on the source, swi
     [60, 75, "talk.mp4", "name", true],
     [75, 90, "talk.mp4", null, true],
   ]);
-  // A punched-in b-roll is placed, which the title layer cannot sit on.
-  expect(
+  // A punched-in b-roll still covers the frame; a faded one shows the footage through it.
+  const broll = (style: string) =>
     runs(
       html.replace(
         'object-fit:cover"></video><div',
-        'object-fit:cover;scale:1.2"></video><div',
+        `object-fit:cover;${style}"></video><div`,
       ),
-    )[2],
-  ).toEqual([
+    )[2];
+  expect(broll("scale:1.2")).toEqual([30, 60, "broll.mp4", "name", false]);
+  expect(broll("opacity:0.5")).toEqual([
     30,
     60,
     '"name" needs the whole frame because it does not sit over a full-frame video',
