@@ -18,6 +18,7 @@ import { fileURLToPath } from "node:url";
 import { createRenderWorkers } from "../src/server/hyperframes/jobs";
 import { browserExecutable } from "../src/server/hyperframes/render";
 import { probeNvenc } from "../src/server/hyperframes/nvenc";
+import type { Grade } from "../src/shared/timeline/grade";
 import type { Fps } from "../src/shared/timeline/schema";
 import { defaultTitle } from "../src/shared/timeline/title";
 import { titleAttributes, titleStyle } from "../src/server/timeline/titles";
@@ -126,21 +127,29 @@ type Clip = { src: string; start: number; frames: number; mediaStart: number };
 
 /**
  * The document Cutroom writes for linked cuts over a music bed, at the given rate, with optional
- * picture-only b-roll on the track above and a title on the track above that.
+ * picture-only b-roll on the track above and a title on the track above that. A grade applies to
+ * the cuts.
  */
 function project(
   fps: Fps,
   clips: Clip[],
-  extras: { broll?: Clip; titles?: { start: number; frames: number }[] } = {},
+  extras: {
+    broll?: Clip;
+    titles?: { start: number; frames: number }[];
+    grade?: Grade;
+  } = {},
 ) {
   const seconds = (frames: number) =>
     String(Math.round(((frames * fps.den) / fps.num) * 1e6) / 1e6);
   const end = Math.max(...clips.map((clip) => clip.start + clip.frames));
   const timing = (clip: Clip) =>
     `data-start="${seconds(clip.start)}" data-duration="${seconds(clip.frames)}" data-media-start="${clip.mediaStart}"`;
+  const grade = extras.grade
+    ? ` data-color-grading="${JSON.stringify(extras.grade).replaceAll('"', "&quot;")}"`
+    : "";
   const pictures = clips.map(
     (clip, index) =>
-      `<video id="v${index}" src="${clip.src}" style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain" ${timing(clip)} data-track-index="0" muted></video>`,
+      `<video id="v${index}" src="${clip.src}" style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain" ${timing(clip)} data-track-index="0"${grade} muted></video>`,
   );
   const voice = clips[0]!;
   if (extras.broll)
@@ -448,15 +457,17 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
           renderer: "direct",
         },
         {
-          // B-roll and footage under both titles draw from source. Chromium captures the titles.
+          // Graded footage and b-roll under both titles draw from source, the first title
+          // running from the b-roll onto the footage. Chromium captures the titles.
           fps: { num: 30000, den: 1001 },
           clips: [
             { src: "ntsc.mp4", start: 0, frames: 40, mediaStart: 1.2 },
             { src: "sd.mp4", start: 40, frames: 35, mediaStart: 0.52 },
           ],
           broll: { src: "hd.mp4", start: 10, frames: 15, mediaStart: 3 },
+          grade: { adjust: { exposure: 0.2, contrast: 0.1 } },
           titles: [
-            { start: 28, frames: 17 },
+            { start: 20, frames: 17 },
             { start: 50, frames: 15 },
           ],
           ranges: [null, { start: 5, end: 60 }],
@@ -484,6 +495,7 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
         const html = project(fps, [...clips], {
           broll: "broll" in testCase ? testCase.broll : undefined,
           titles: "titles" in testCase ? [...testCase.titles] : undefined,
+          grade: "grade" in testCase ? testCase.grade : undefined,
         });
         await writeFile(
           join(root, "index.html"),

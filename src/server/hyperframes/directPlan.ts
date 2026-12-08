@@ -743,6 +743,11 @@ export function planDirectExport(
   // could reorder them, so frames with more than one clip then go to the browser.
   const level = (clip: Clip) =>
     stacking.trackZ.get(attribute(clip.element, "data-track-index") ?? "") ?? 0;
+  const topmost = (clips: Clip[]) =>
+    clips.reduce<Clip | undefined>(
+      (above, clip) => (above && level(above) > level(clip) ? above : clip),
+      undefined,
+    );
   const boundaries = [
     ...new Set([
       frames.start,
@@ -762,20 +767,16 @@ export function planDirectExport(
     const showing = visual.filter(
       (clip) => clip.start <= start && start < clip.end,
     );
-    const top = showing.reduce<Clip | undefined>(
-      (above, clip) => (above && level(above) > level(clip) ? above : clip),
-      undefined,
-    );
+    const top = topmost(showing);
     const activeAdjustments = adjustments.filter(
       (layer) => layer.start <= start && start < layer.end,
     );
     const title = titleCandidates.size
       ? showing.find(({ element }) => titleCandidates.has(element))
       : undefined;
+    // A title paints over the highest clip beneath it, which must hide every lower one.
     const underneath =
-      title && showing.length === 2
-        ? showing.find((clip) => clip !== title)
-        : undefined;
+      title && topmost(showing.filter((clip) => clip !== title));
     const track = Number(top && attribute(top.element, "data-track-index"));
     const effect = effects.find(
       (span) => span.start <= start && start < span.end,
@@ -821,12 +822,8 @@ export function planDirectExport(
         (activeAdjustments.length
           ? "a colour adjustment overlaps it"
           : undefined) ??
-        (top !== title ||
-        !base ||
-        "reason" in base ||
-        base.placement ||
-        base.grade
-          ? "it does not sit over a single plain, full-frame video"
+        (top !== title || !base || "reason" in base || base.placement
+          ? "it does not sit over a full-frame video"
           : undefined);
       if (unsupported || !base || !underneath)
         drawn = {

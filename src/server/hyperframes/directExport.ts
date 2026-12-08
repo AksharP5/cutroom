@@ -610,7 +610,7 @@ async function encodePartAttempt(
       // Blend in matching BT.709 YUV so fully clear title pixels leave the
       // normalized source samples alone. Keep alpha straight through ProRes.
       chains.push(
-        `[${index}:${source.stream}]${[...layer, ...delivery, ...trim].join(",")}[base${index}]`,
+        `[${index}:${source.stream}]${[...layer, ...grade, ...delivery, ...trim].join(",")}[base${index}]`,
         `[${overlayInput}:v]trim=start_frame=${offset}:end_frame=${offset + frames},settb=1/${fps.num},setpts=N*${fps.den},${deliveryMatrix},format=yuva420p[title${index}]`,
         `[base${index}][title${index}]overlay=shortest=1:format=yuv420:alpha=straight,${deliveryTags}[p${index}]`,
       );
