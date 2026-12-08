@@ -725,6 +725,9 @@ export function EditPage({
       if (range.out !== null) player.seek(range.out - 1);
     },
     controlLoop: () => player.toggleLoop(),
+    cutroomToggleMute: () => player.toggleMute(),
+    workspacePrimaryWorkspaceAudio: () =>
+      useWorkspace.setState({ mixer: !useWorkspace.getState().mixer }),
     editInsertOverwriteActionInsert: () => placeSource(projectId, "insert"),
     editInsertOverwriteActionOverwrite: () =>
       placeSource(projectId, "overwrite"),

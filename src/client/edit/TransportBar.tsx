@@ -279,7 +279,12 @@ export function TransportBar({
         checked: loop,
         run: () => player.toggleLoop(),
       },
-      { label: "Mute", checked: muted, run: () => player.toggleMute() },
+      {
+        label: keymap.cutroomToggleMute.label,
+        keys: keymap.cutroomToggleMute.keys[0],
+        checked: muted,
+        run: () => player.toggleMute(),
+      },
       {
         label: keymap.editScrubAudio.label,
         keys: keymap.editScrubAudio.keys[0],
@@ -306,6 +311,7 @@ export function TransportBar({
       "separator",
       {
         label: "Mixer",
+        keys: keymap.workspacePrimaryWorkspaceAudio.keys[0],
         checked: mixer,
         run: () => useWorkspace.setState({ mixer: !mixer }),
       },
