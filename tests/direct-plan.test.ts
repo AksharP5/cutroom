@@ -313,6 +313,43 @@ test("a cross dissolve blends the cut it reveals from the source, each side grad
   ).toEqual([53, 68, 'The dissolve on "b" needs the whole frame']);
 });
 
+test("a dissolve into or out of a still plans the still for the server to size", () => {
+  const video = (id: string, start: number) =>
+    `<video id="${id}" src="${id}.mp4" muted data-start="${start}" data-duration="2" data-media-start="1" data-track-index="0" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover"></video>`;
+  const still = (id: string, start: number) =>
+    `<img id="${id}" class="clip" src="${id}.png" data-start="${start}" data-duration="2" data-track-index="0" style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain">`;
+  const dissolve = (body: string) => {
+    const html = edit(
+      page({ body }).replace(
+        'data-duration="2" class',
+        'data-duration="4" class',
+      ),
+      [
+        {
+          type: "setTransition",
+          from: "a",
+          to: "b",
+          transition: { duration: 15 },
+        },
+      ],
+    );
+    const plan = planDirectExport(html, fps, null);
+    if ("reason" in plan) throw new Error(plan.reason);
+    return plan.segments.find((run) => run.kind === "source" && run.dissolve);
+  };
+  // Revealed by the video fading in over it.
+  expect(dissolve(still("a", 0) + video("b", 2))).toMatchObject({
+    src: "b.mp4",
+    dissolve: { under: { src: "a.png", still: { fit: "contain" } } },
+  });
+  // Fading in over the video.
+  expect(dissolve(video("a", 0) + still("b", 2))).toMatchObject({
+    src: "b.png",
+    still: { fit: "contain" },
+    dissolve: { under: { src: "a.mp4" } },
+  });
+});
+
 test("a plain clip at 30000/1001 plans its source time from its own start", () => {
   const html = page({
     body: `<video id="v" src="v.mp4" muted data-start="0.033367" data-duration="1.001" data-media-start="1.25" data-track-index="0" style="position:absolute;inset:0;width:100%;height:100%"></video>`,

@@ -510,7 +510,7 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
           join(root, "dark.mp4"),
           "640x360",
           "30000/1001",
-          `drawbox=x=0:y=${BAND}:w=${WIDTH}:h=${HEIGHT - BAND}:color=black@0.4:t=fill,${BT709}`,
+          `drawbox=x=0:y=${BAND}:w=${WIDTH}:h=${HEIGHT - BAND}:color=black@0.15:t=fill,${BT709}`,
         ),
         command([
           "ffmpeg",
@@ -570,8 +570,9 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
         {
           // A dissolve from a graded punch-in into a darker, graded punch-in, under a look. Each
           // side keeps its own grade and placement, and the look grades the blend. The darker
-          // cut is 40% dimmer below its frame number, so a ramp a frame off misses the gate by
-          // more than double. The second range starts inside the dissolve.
+          // cut is 15% dimmer below its frame number, so a ramp a frame off differs by about
+          // 7/255. Darker, frame capture's own bias under the look neared 1.5/255 with CI's
+          // FFmpeg. The second range starts inside the dissolve.
           fps: { num: 30000, den: 1001 },
           clips: [
             { src: "ntsc.mp4", start: 0, frames: 41, mediaStart: 1.2 },
