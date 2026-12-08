@@ -478,6 +478,60 @@ test("agent ripple deletes exclude shifted downstream clips, record the cut fram
   }
 });
 
+test("an agent ripple under a music bed marks the cut, not the bed's whole length", async () => {
+  const fixture = await projectFixture();
+  const { app, store } = fixture;
+  app.route("/api/cutroom", createTimelineRoutes(store, fixture.review));
+  const project = await store.create({ name: "Ripple under a bed" });
+  const shots = ["a", "b", "c", "d"].map(
+    (id, index) =>
+      `<div id="${id}" class="clip" data-start="${index * 5}" data-duration="5" data-track-index="0">${id}</div>`,
+  );
+  await writeFile(
+    join(project.path, "index.html"),
+    `<!doctype html><html><body><main data-composition-id="main" data-fps="30" data-duration="20">${shots.join("")}` +
+      `<audio id="bed" src="bed.wav" data-start="0" data-duration="20" data-track-index="1"></audio></main></body></html>`,
+  );
+  const path = `/api/cutroom/projects/${project.id}`;
+  try {
+    const before = TimelineViewSchema.parse(
+      await (await app.request(`${path}/timeline`)).json(),
+    );
+    const response = await app.request(`${path}/commands`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        [AGENT_HEADER]: "external",
+      },
+      body: JSON.stringify({
+        expectedRevision: before.revision,
+        commands: [{ type: "remove", clipIds: ["b"], ripple: true }],
+      }),
+    });
+    expect(response.status, await response.clone().text()).toBe(200);
+    const after = TimelineViewSchema.parse(
+      await (await app.request(`${path}/timeline?clipEdits=1`)).json(),
+    );
+    const beds = after.timeline.clips.filter(({ track }) => track === 1);
+    expect(beds.map(({ start, duration }) => [start, duration])).toEqual([
+      [0, 150],
+      [150, 300],
+    ]);
+    // The bed's two pieces would make the span cover the whole timeline; the tick at the cut
+    // marks them instead. They stay in the edit for review. b is gone, so it draws nothing.
+    expect(after.agentChanges).toEqual(["b"]);
+    expect(after.agentFrames).toEqual([150]);
+    expect(
+      after.clipEdits
+        ?.filter((edit) => edit.by === "agent")
+        .flatMap(({ clipId }) => clipId ?? [])
+        .toSorted(),
+    ).toEqual(["b", ...beds.map(({ id }) => id)].toSorted());
+  } finally {
+    await fixture.close();
+  }
+});
+
 test("closeGap records the gap start frame rather than an arbitrary frame inside the gap", async () => {
   const fixture = await projectFixture();
   const { app, store } = fixture;

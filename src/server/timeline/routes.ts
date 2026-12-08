@@ -805,6 +805,13 @@ export function createTimelineRoutes(
       shiftedClipIds: diff.shiftedClipIds.size
         ? diff.shiftedClipIds
         : undefined,
+      // Clips no command named on a track the ripple cut, such as a bed or a grade across the cut:
+      // the cut frame marks them, so their whole length stays out of the agent's span.
+      cutClipIds: new Set(
+        timeline.clips
+          .filter((clip) => cuts.has(clip.track) && !namedClipIds.has(clip.id))
+          .map((clip) => clip.id),
+      ),
       batchLabels:
         cutSuffix ||
         summaries.length > 1 ||
@@ -1442,6 +1449,7 @@ export function createTimelineRoutes(
               frame: prepared.frame,
               frames: prepared.frames,
               shiftedClipIds: prepared.shiftedClipIds,
+              cutClipIds: prepared.cutClipIds,
             },
           };
         },
@@ -1452,6 +1460,7 @@ export function createTimelineRoutes(
           frame: (result) => result.frame,
           frames: (result) => result.frames,
           shiftedClipIds: (result) => result.shiftedClipIds,
+          cutClipIds: (result) => result.cutClipIds,
           origin: echoOrigin,
         },
       );

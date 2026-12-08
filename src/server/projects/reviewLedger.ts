@@ -32,6 +32,8 @@ const entrySchema = ClipEditSchema.pick({
   frame: true,
 }).extend({
   frames: z.array(index).optional(),
+  // Members a ripple only cut, outside the clips the edit named.
+  cut: z.array(z.string()).optional(),
   noteIds: z.array(z.string()),
   // Ordered catalog indexes. A pair denotes an inclusive run of adjacent indexes.
   touched: z.array(z.union([index, z.tuple([index, index])])),
