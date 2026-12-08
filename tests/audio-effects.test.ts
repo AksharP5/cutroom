@@ -22,6 +22,7 @@ import {
   duckPoints,
   normalizedGain,
 } from "../src/server/timeline/audio";
+import { withVolumePoints } from "../src/shared/timeline/mix";
 import { countingIds } from "./clip-ids";
 
 const mediaLengths = new Map([["voice.wav", 20]]);
@@ -176,6 +177,37 @@ test("track effects ride the track's bus, which processes every clip on it", () 
     { type: "compressor", params: { threshold: -20, ratio: 6 } },
   ]);
   expect(output).toMatch(/<audio id="voice"[^>]*data-audio-group="/);
+});
+
+test("a pause a hair longer than attack plus release gives its frame one point", () => {
+  const fps = { num: 30, den: 1 };
+  const bed = parseComposition(voice(), emptyTimelineSettings(), {
+    mediaLengths,
+  }).timeline.clips[0]!;
+  // Measured speech times carry rounding error, so the release's end and the next attack's start
+  // can fall a few nanoseconds apart, on one frame.
+  const points = duckPoints(
+    { ...bed, automation: null },
+    fps,
+    [
+      { start: 2, end: 3 },
+      { start: 4.5 + 1e-9, end: 6 },
+    ],
+    { depth: -10, attack: 0.5, release: 1 },
+  );
+  const floor = Math.round(10 ** (-10 / 20) * 1e6) / 1e6;
+  expect(points).toEqual([
+    { frame: 0, gain: 1 },
+    { frame: 45, gain: 1 },
+    { frame: 60, gain: floor },
+    { frame: 90, gain: floor },
+    { frame: 120, gain: 1 },
+    { frame: 135, gain: floor },
+    { frame: 180, gain: floor },
+    { frame: 210, gain: 1 },
+    { frame: 300, gain: 1 },
+  ]);
+  expect(() => withVolumePoints(null, points, fps)).not.toThrow();
 });
 
 test("a duck comes down over its attack before speech, holds through short pauses, comes back over its release, and multiplies the bed's own points", () => {

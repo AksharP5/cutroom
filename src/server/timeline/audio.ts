@@ -415,10 +415,15 @@ export function duckPoints(
   const edges = [0, ...times, length].filter(
     (time, index, all) => all.indexOf(time) === index,
   );
-  const points = edges.map((time) => ({
-    frame: Math.round(((time * fps.num) / fps.den) * 1e3) / 1e3,
-    gain: Math.round(own(time) * duck(time) * 1e6) / 1e6,
-  }));
+  // Times a rounding error apart land on one frame, which holds one point: the quieter.
+  const points: { frame: number; gain: number }[] = [];
+  for (const time of edges) {
+    const frame = Math.round(((time * fps.num) / fps.den) * 1e3) / 1e3;
+    const gain = Math.round(own(time) * duck(time) * 1e6) / 1e6;
+    const last = points.at(-1);
+    if (last?.frame === frame) last.gain = Math.min(last.gain, gain);
+    else points.push({ frame, gain });
+  }
   // Neighbours at one level make a run; only its ends are needed.
   return points.filter(
     (point, index) =>
