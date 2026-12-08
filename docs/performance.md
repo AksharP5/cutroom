@@ -1307,6 +1307,19 @@ The workload is the 3:00 cut from the dissolve section with one zoom punch-in, w
 
 The peak split into Chromium 1.24 GB, the source parts' FFmpeg processes 2.27 GB together, the captured frames' encoder 1.04 GB and the render worker 0.52 GB. The estimate for the encoders it chose, about 3.75 GB beside the 2 GB reserve, is within 3% of the measured peak, so the per-part estimates stay as they were: most of the gap review 7 saw is the reserve.
 
+### Titles while the footage encodes
+
+Title layers captured one after another before any footage encoded: in a run of the cut above with stage timings, the six titles took 58 s, about 9.5 s each, of a 177 s export. Now, when no frame needs whole-frame capture and memory allows both, the titles capture while the untitled parts encode, and each titled part waits for its layer ([architecture](architecture.md#export-dialog)).
+
+The workload is the cut from the dissolve section above, exported whole at Standard quality on December 8, 2026, alternating #678 (`adfaee3`) and this change, under the same conditions, without lowering the memory reserve.
+
+| Export             | Before         | After          | CPU, before / after       | Peak memory, before / after | Encoder |
+| ------------------ | -------------- | -------------- | ------------------------- | --------------------------- | ------- |
+| Whole 3:00         | 136.3, 137.5 s | 111.2, 114.3 s | 1536, 1569 / 1598, 1646 s | 2.9 to 3.2 / 4.1 to 4.2 GB  | NVENC   |
+| Whole 3:00, no GPU | 179.0 s        | 148.9 s        | 2248 / 2212 s             | 4.4 / 5.8 GB                | libx264 |
+
+The titles share the CPU with the encode, so the 58 s they took alone shortens the export by 23 to 30 s. Memory rises by the title browsers: the memory check asks for about 7.2 GB free to overlap them, and with less it captures the titles first, as before, needing about 4 GB. The libx264 output is byte-identical to the previous change's, and every NVENC frame is identical.
+
 ### Formats, sizes and rates
 
 MOV, WebM, GIF, another size and another frame rate are captured in the browser ([architecture](architecture.md#export-dialog)). On November 16, 2026, each case below exported the whole of a five-second 1080p30 composition, a title over a 640 x 360 picture-in-picture video, at Standard quality through the render workers, one at a time on a machine shared with other agents (13 to 14 GiB free). Two browsers captured each export. Peak memory is the summed PSS of the export's processes.

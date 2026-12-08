@@ -803,6 +803,94 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
 );
 
 test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
+  "a title that fails to capture beside the encode falls back to frame capture",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "export-title-failure-"));
+    const scratchDir = `${root}-scratch`;
+    const workers = createRenderWorkers({
+      scratchDir,
+      workerPath: join(import.meta.dir, "fixtures/broken-title-worker.ts"),
+    });
+    const fps = { num: 30, den: 1 };
+    const filename = "export.mp4";
+    try {
+      await command([
+        "ffmpeg",
+        "-v",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        `color=white:size=${WIDTH}x${HEIGHT}:rate=30`,
+        "-frames:v",
+        "40",
+        "-c:v",
+        "libx264",
+        "-pix_fmt",
+        "yuv420p",
+        join(root, "picture.mp4"),
+      ]);
+      await command([
+        "ffmpeg",
+        "-v",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        "anullsrc",
+        "-t",
+        "2",
+        join(root, "bed.wav"),
+      ]);
+      const html = project(
+        fps,
+        [{ src: "picture.mp4", start: 0, frames: 40, mediaStart: 0 }],
+        {
+          titles: [
+            { start: 5, frames: 6 },
+            { start: 25, frames: 6 },
+          ],
+        },
+      ).replace(/<audio id="voice"[^>]*><\/audio>/, "");
+      await writeFile(join(root, "index.html"), html);
+      const state = workers.start(
+        {
+          project: { id: "title-failure", dir: root },
+          outputPath: join(root, filename),
+          format: "mp4",
+          fps,
+          quality: "high",
+          jobId: filename,
+        },
+        { filename, directory: root, range: null },
+      );
+      const deadline = Date.now() + 90_000;
+      while (state.status === "rendering" && Date.now() < deadline)
+        await Bun.sleep(50);
+      expect(state.error).toBeUndefined();
+      expect(state.status).toBe("complete");
+      expect(state.renderer).toBe("capture");
+      expect(state.captureNotes).toEqual([
+        {
+          start: 0,
+          end: 40,
+          reason: expect.stringMatching(
+            /^Could not capture ".+" on a transparent layer$/,
+          ),
+        },
+      ]);
+      const decoded = await decode(state.outputPath);
+      expect(decoded.length).toBe(WIDTH * HEIGHT * 3 * 40);
+    } finally {
+      await workers.cancelAll();
+      await rm(root, { recursive: true, force: true });
+      await rm(scratchDir, { recursive: true, force: true });
+    }
+  },
+  120_000,
+);
+
+test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
   "zoom, blur and highlight still capture the whole frame, and a graded dissolve draws from the source",
   async () => {
     const root = await mkdtemp(join(tmpdir(), "export-effects-"));

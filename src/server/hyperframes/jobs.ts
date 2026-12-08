@@ -604,17 +604,27 @@ export function createRenderWorkers(configuration: {
                 direct.plan.width * direct.plan.height,
               )
             : fallback;
-        const layerPlan =
-          direct && titleRuns.length
-            ? planCaptureBrowsers({
-                available,
-                mediaClips: 0,
-                frames: Math.max(
-                  ...titleRuns.map(({ start, end }) => end - start),
-                ),
-                outputPixels: direct.plan.width * direct.plan.height,
-                prores: true,
-              })
+        const titlePlan = (sourcePixels?: number) =>
+          direct &&
+          planCaptureBrowsers({
+            available,
+            mediaClips: 0,
+            frames: Math.max(...titleRuns.map(({ start, end }) => end - start)),
+            sourcePixels,
+            outputPixels: direct.plan.width * direct.plan.height,
+            prores: true,
+          });
+        // Without whole-frame capture, titles capture while the footage encodes if memory
+        // allows both, and otherwise first.
+        const overlapPlan =
+          direct && titleRuns.length && !runs.length
+            ? titlePlan(direct.plan.width * direct.plan.height)
+            : undefined;
+        const overlap = !!overlapPlan && "browsers" in overlapPlan;
+        const layerPlan = overlap
+          ? overlapPlan
+          : titleRuns.length
+            ? titlePlan()
             : undefined;
         if (layerPlan && "refusal" in layerPlan)
           throw new Error(layerPlan.refusal);
@@ -757,6 +767,7 @@ export function createRenderWorkers(configuration: {
                 layerPlan && {
                   documents: layers,
                   browsers: layerPlan.browsers,
+                  overlap,
                 },
               captureSource: runs.length ? captureSource : undefined,
               ...(runs.length > 0 &&

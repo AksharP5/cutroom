@@ -18,8 +18,8 @@ const Event = z.discriminatedUnion("type", [
 ]);
 type Progress = Extract<z.infer<typeof Event>, { type: "progress" }>;
 
-/** The span renderer's capture hooks are process-local. Run the transparent
- * Resolve-style span to completion before starting the delivery capture or encoders. */
+/** The span renderer's capture hooks are process-local, so the transparent Resolve-style span
+ * renders in its own process, beside the source encoders or before frame capture. */
 export async function renderForeground(input: {
   html: string;
   start: number;
