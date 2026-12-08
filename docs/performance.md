@@ -1649,18 +1649,29 @@ Measured December 7, 2026 on `4be8bcbc` and the change, production builds in hea
 
 | GOP  | Input                     |          Before |           After |
 | ---- | ------------------------- | --------------: | --------------: |
-| 10 s | Click                     | 436 / 652 / 708 | 423 / 649 / 704 |
+| 10 s | Click, full resolution    | 436 / 652 / 708 | 423 / 649 / 704 |
 | 10 s | First step after a click  |   3 / 442 / 472 |       2 / 3 / 4 |
 | 10 s | Later steps               |     2 / 15 / 34 |       2 / 3 / 4 |
 | 10 s | Step back                 |       2 / 3 / 3 |       2 / 3 / 5 |
 | 10 s | Step 150 ms after a click |  39 / 261 / 307 |       3 / 6 / 9 |
-| 2 s  | Click                     | 174 / 216 / 216 | 179 / 216 / 216 |
+| 2 s  | Click, full resolution    | 174 / 216 / 216 | 179 / 216 / 216 |
 | 2 s  | First step after a click  |  42 / 104 / 109 |       2 / 3 / 4 |
 | 2 s  | Step 150 ms after a click |  38 / 116 / 122 |       2 / 3 / 4 |
 
 The click itself still decodes from the keyframe: about 2 ms a frame for this 1080p take in Chrome's software decoder, so up to 300 frames on the 10 s GOP. Until then the scrub proxy's frame stands in, about 45 ms after the press. Each run's click median ranged from 405 to 448 ms on main and from 389 to 431 ms with the change. Pictures at rest are unchanged: screenshots of five parked frames deep in their GOP were byte-identical in both builds.
 
 Playing 10 s from three places, nine plays per build on the 10 s GOP, the pipeline painted 30 frames a second in both. Main held the picture 55 to 97 ms at the same B-roll exit in three of the plays: the A-roll frames prepared for where V1 shows again were evicted before the exit, so the lane decoded them again from the keyframe. It held 13 more times in one play while the machine's load neared 5. The change held none. The screencast's distinct pictures per second stayed at 20 to 29 in both builds, and on the 2 s GOP too, while every frame was painted on the canvas on time. That points at headless capture rather than decoding; it was not checked headed.
+
+### The right frame on screen after a click
+
+A click's latency is the time until the right frame is on screen, with the time to full resolution beside it. On long-GOP footage the two differ by about 400 ms, and only the first is a wait the editor sees: the scrub proxy's picture of the same frame stands in while the source decodes from its keyframe. The proxy keeps every frame as a keyframe at 540 lines, about the size the viewer draws a 1080p picture at 1720x1050, so the step up to full resolution is hard to see.
+
+On December 8, 2026, on `d09ed6e2` and the 10 s GOP timeline above, nine ruler clicks that changed the picture were read from their CDP screencast frames. The burned-in timecode in the first new picture after each click, drawn while the canvas reported a stand-in for that frame, equals the timecode in the frame at rest. Two runs of the 12 clicks, at a one-minute load of 4.3 to 5.9, median / p95 / max in ms:
+
+| 10 s GOP, ruler click |      Run 1      |      Run 2      |
+| --------------------- | :-------------: | :-------------: |
+| Right frame on screen |  44 / 50 / 50   |  44 / 53 / 53   |
+| Full resolution       | 443 / 688 / 688 | 463 / 673 / 673 |
 
 ## Clip versions
 

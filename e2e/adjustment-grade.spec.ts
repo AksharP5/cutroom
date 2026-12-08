@@ -365,7 +365,7 @@ test("a grade in a mounted scene composes with a parent grade", async ({
   expect(Math.max(...errors)).toBeLessThanOrEqual(6);
 });
 
-test("explains the unavailable preview and still opens the layer's Colour controls", async ({
+test("says in the layer's Colour section when the preview shows its frame ungraded", async ({
   page,
   request,
 }) => {
@@ -373,18 +373,21 @@ test("explains the unavailable preview and still opens the layer's Colour contro
   await page.addInitScript(disableNativeAdjustment);
   await page.goto("/#project/" + project.id);
   await waitForPreview(page, { timing: true });
+  // The title beneath the adjustment keeps this frame with HyperFrames, which cannot grade it here.
   await seekFrame(page, at);
-  await expect(
-    page.getByText(
-      "This adjustment layer's grade appears in export and in the desktop app.",
-    ),
-  ).toBeVisible();
   await page.locator('.tl-lanes [data-clip="look"]').click();
   const inspector = page.getByRole("complementary", { name: "Inspector" });
   await inspector.locator("summary", { hasText: /^Colour/ }).click();
+  const line = inspector.getByText(
+    "This frame shows ungraded here. Export grades it.",
+  );
+  await expect(line).toBeVisible();
   await expect(
     inspector.getByRole("slider", { name: "Exposure" }),
   ).toBeEnabled();
+  // Before the layer starts, the line goes.
+  await seekFrame(page, 5);
+  await expect(line).toBeHidden();
 });
 
 test("grades lower footage in the GPU pipeline without HTML-in-Canvas", async ({
