@@ -47,20 +47,34 @@ const notice = (
 const report = (body: string, input: CommandInput[]) =>
   notice(parsed(body), input);
 
-test("a ripple names only clips it took whole off other tracks", () => {
+test("a ripple trim names clips it took whole off other tracks", () => {
   // The title on V2 sits inside the removed time.
   expect(
     report(shot + title + follower, [
       { type: "trim", clipId: "shot", edge: "start", to: 827, ripple: true },
     ]),
   ).toBe("Also removed 1 clip on V2.");
-  expect(
-    report(shot + title, [{ type: "remove", clipIds: ["shot"], ripple: true }]),
-  ).toBe("Also removed 1 clip on V2.");
   // Followers that only move were not cut.
   expect(
     report(shot + follower, [
       { type: "remove", clipIds: ["shot"], ripple: true },
+    ]),
+  ).toBe("");
+});
+
+test("a ripple delete refuses to remove a title above the shot unless it is selected too", () => {
+  const before = parsed(shot + title + follower);
+  const remove = (clipIds: string[]) =>
+    applyAll(before, [
+      CommandSchema.parse({ type: "remove", clipIds, ripple: true }),
+    ]);
+  expect(() => remove(["shot"])).toThrow(
+    "Would also remove 1 clip on V2. Select it too, or lift with X.",
+  );
+  expect(remove(["shot", "title"]).clips.map(({ id }) => id)).toEqual(["next"]);
+  expect(
+    notice(before, [
+      { type: "remove", clipIds: ["shot", "title"], ripple: true },
     ]),
   ).toBe("");
 });
@@ -85,9 +99,9 @@ test("a sync-locked music bed that is only shortened or split stays silent", () 
       { type: "trim", clipId: "talk", edge: "end", to: 30, ripple: true },
     ]),
   ).toBe("");
-  // A sound effect entirely inside the removed time is gone, so it is named.
-  expect(report(talk + music + sting, remove)).toBe(
-    "Also removed 1 clip on A3.",
+  // A sound effect entirely inside the removed time would be gone, so the delete refuses.
+  expect(() => report(talk + music + sting, remove)).toThrow(
+    "Would also remove 1 clip on A3. Select it too, or lift with X.",
   );
 });
 
@@ -461,4 +475,46 @@ test("a range delete says when it removed or shortened a transition", () => {
   };
   expect(notice(55, 75)).toBe("Removed a transition.");
   expect(notice(0, 10)).toBe("");
+});
+
+test("a ripple delete under a selected music bed refuses to take unselected clips off any track", () => {
+  // Three linked dialogue shots on V1 and A1 under one music bed on A2, and a title on V2.
+  const shots = [0, 1, 2]
+    .map(
+      (n) =>
+        `<video id="talk-${n}" src="talk.mp4" data-link="l${n}" data-start="${n}" data-duration="1" data-track-index="0"></video>` +
+        `<audio id="voice-${n}" src="talk.mp4" data-link="l${n}" data-start="${n}" data-duration="1" data-track-index="2"></audio>`,
+    )
+    .join("");
+  const music =
+    '<audio id="music" src="music.wav" data-start="0" data-duration="3" data-track-index="3"></audio>' +
+    '<div id="title" data-start="1.5" data-duration="1" data-track-index="1">Title</div>';
+  const before = parsed(shots + music);
+  const remove = (clipIds: string[], ripple = true) =>
+    applyAll(before, [
+      CommandSchema.parse({ type: "remove", clipIds, ripple }),
+    ]);
+  // The bed stretches the closed time over two shots and a title nobody selected. A linked
+  // partner leaves with its clip, so voice-1 takes talk-1 along.
+  expect(() => remove(["talk-0", "music"])).toThrow(
+    "Would also remove 5 clips on V1, V2, A1. Select them too, or lift with X.",
+  );
+  expect(() => remove(["talk-0", "voice-1", "music"])).toThrow(
+    "Would also remove 3 clips on V1, V2, A1. Select them too, or lift with X.",
+  );
+  // Lifting leaves gaps, so it removes only the selection.
+  expect(
+    remove(["talk-0", "music"], false)
+      .clips.map(({ id }) => id)
+      .toSorted(),
+  ).toEqual(["talk-1", "talk-2", "title", "voice-1", "voice-2"]);
+  // With every clip in the closed time selected, the ripple runs and has nothing else to name.
+  const all = ["talk-0", "talk-1", "talk-2", "music", "title"];
+  expect(remove(all).clips).toEqual([]);
+  expect(notice(before, [{ type: "remove", clipIds: all, ripple: true }])).toBe(
+    "",
+  );
+  // A shot alone closes only its own time, cutting a second out of the bed.
+  const bed = remove(["talk-1"]).clips.filter(({ track }) => track === 3);
+  expect(bed.reduce((sum, { duration }) => sum + duration, 0)).toBe(60);
 });

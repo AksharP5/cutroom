@@ -754,3 +754,86 @@ test("title text uses its first line at normal and compact heights and refreshes
   );
   await expect(text).toHaveCount(0);
 });
+
+test("Shift+X under a selected music bed refuses to remove the unselected dialogue, and works once it is selected", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Ripple refusal" },
+      })
+    ).json(),
+  );
+  const lines = Array.from(
+    { length: 6 },
+    (_, n) =>
+      `<div id="line-${n}" class="clip" data-label="Line ${n + 1}" data-start="${n * 2}" data-duration="2" data-track-index="0">Line ${n + 1}</div>` +
+      `<audio id="voice-${n}" src="voice.wav" data-start="${n * 2}" data-duration="2" data-track-index="1"></audio>`,
+  ).join("");
+  await writeFile(
+    join(project.path, "index.html"),
+    `<!doctype html><html><body><main data-composition-id="main" data-width="1920" data-height="1080" data-duration="12" data-fps="30">${lines}<audio id="music" src="music.wav" data-start="0" data-duration="12" data-track-index="2"></audio></main></body></html>`,
+  );
+  const read = async () =>
+    TimelineViewSchema.parse(
+      await (
+        await request.get(`/api/cutroom/projects/${project.id}/timeline`)
+      ).json(),
+    );
+  const before = await read();
+  await page.goto(`/#project/${project.id}`);
+  await expect(page.locator('[data-clip="line-0"]')).toBeVisible();
+  await page.getByRole("button", { name: /^Current time/ }).click();
+  await page.getByLabel("Go to time").pressSequentially("0110");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Shift+V");
+  await expect(page.locator(".tl-selected")).toHaveCount(3);
+  await page.keyboard.press("Shift+X");
+  await expect(
+    page.locator(".viewer-hud[data-visible][data-refusal]"),
+  ).toContainText(
+    "Would also remove 10 clips on V1, A1. Select them too, or lift with X",
+  );
+  await expect(page.locator("[data-refused-clip]")).toHaveCount(3);
+  expect((await read()).timeline.clips).toEqual(before.timeline.clips);
+
+  for (let n = 1; n < 6; n++)
+    for (const id of [`line-${n}`, `voice-${n}`])
+      await page
+        .locator(`[data-clip="${id}"]`)
+        .click({ modifiers: ["Control"] });
+  await expect(page.locator(".tl-selected")).toHaveCount(13);
+  await page.keyboard.press("Shift+X");
+  await expect.poll(async () => (await read()).timeline.clips).toEqual([]);
+});
+
+test("Shift+X on a shot refuses to remove the title above it, and removes both once the title is selected", async ({
+  page,
+  request,
+}) => {
+  const { read } = await open(
+    page,
+    request,
+    '<div id="title" class="clip" data-label="Lower third" data-start="2" data-duration="2" data-track-index="1">Name</div>',
+  );
+  const before = await read();
+  await page.locator('[data-clip="shot"]').click();
+  await page.keyboard.press("Shift+X");
+  await expect(
+    page.locator(".viewer-hud[data-visible][data-refusal]"),
+  ).toContainText(
+    "Would also remove 1 clip on V2. Select it too, or lift with X",
+  );
+  await expect(page.locator('[data-refused-clip="shot"]')).toHaveCount(1);
+  expect((await read()).timeline.clips).toEqual(before.timeline.clips);
+
+  await page.locator('[data-clip="title"]').click({ modifiers: ["Control"] });
+  await page.keyboard.press("Shift+X");
+  await expect
+    .poll(async () =>
+      (await read()).timeline.clips.map(({ id, start }) => [id, start]),
+    )
+    .toEqual([["after", 0]]);
+});

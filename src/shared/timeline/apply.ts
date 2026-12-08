@@ -947,6 +947,9 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
         timeline,
         named.map((clip) => clip.track),
       );
+      const ranges = mergeRanges(
+        removing.map((clip) => [clip.start, clipEnd(clip)] as const),
+      );
       const report = rippleObserver(
         timeline,
         named.map((clip) => clip.track),
@@ -955,14 +958,13 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
       // Close the selected intervals once on every participating track. Working right to left
       // keeps earlier ranges in the original timeline's coordinates.
       let next = remaining;
-      for (const [from, to] of mergeRanges(
-        removing.map((clip) => [clip.start, clipEnd(clip)] as const),
-      ).toReversed()) {
+      for (const [from, to] of ranges.toReversed()) {
         // Linked partners leave with their targets; only other clips count as cuts.
         reportRemovedTime(clips, tracks, () => from, to - from, report, ids);
         next = removeTime(next, tracks, () => from, to - from, timeline, mint);
       }
       assertRippleSync(timeline, next, tracks, copies);
+      refuseUnselectedRemovals(timeline, ids, tracks, ranges);
       return { ...timeline, clips: next };
     }
     case "removeRange": {
@@ -3364,6 +3366,39 @@ function refuseRippleCut(
   throw new TimelineError(
     "unsupported",
     `${name} on ${track} can't be cut here. Turn off ${edit === "lift" ? "auto-select" : "sync lock"} on ${track} to ${edit} without it.`,
+  );
+}
+
+/**
+ * A ripple delete closes the union of the removed clips' time on every participating track, so a
+ * whole clip inside that time that is not being removed, on any track, refuses the edit. Clips the
+ * union only splits or shortens are cut as before.
+ */
+function refuseUnselectedRemovals(
+  timeline: Timeline,
+  ids: ReadonlySet<string>,
+  tracks: ReadonlySet<number>,
+  ranges: readonly (readonly [number, number])[],
+) {
+  const counts = new Map<number, number>();
+  for (const clip of timeline.clips)
+    if (
+      !ids.has(clip.id) &&
+      tracks.has(clip.track) &&
+      ranges.some(([from, to]) => clip.start >= from && clipEnd(clip) <= to)
+    )
+      counts.set(clip.track, (counts.get(clip.track) ?? 0) + 1);
+  if (!counts.size) return;
+  const track = (index: number) =>
+    timeline.tracks.find((track) => track.index === index);
+  const audio = (index: number) => Number(track(index)?.kind === "audio");
+  const names = [...counts.keys()]
+    .toSorted((a, b) => audio(a) - audio(b) || a - b)
+    .map((index) => track(index)?.name || trackLabel(timeline, index));
+  const count = [...counts.values()].reduce((sum, n) => sum + n, 0);
+  throw new TimelineError(
+    "unsupported",
+    `Would also remove ${count} clip${count === 1 ? "" : "s"} on ${names.join(", ")}. Select ${count === 1 ? "it" : "them"} too, or lift with X.`,
   );
 }
 

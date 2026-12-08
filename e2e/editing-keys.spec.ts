@@ -382,6 +382,37 @@ test("Ctrl+Shift+X ripple cuts a shot for pasting, and Ctrl+Alt+' finds the gap 
   );
 });
 
+test("a refused Ctrl+Shift+X keeps what was copied before", async ({
+  page,
+  request,
+}) => {
+  const { timeline, read, seek } = await open(page, request, "Refused cut", {
+    extra: [
+      '<div id="title" class="clip" data-start="3.5" data-duration="1" data-track-index="1">Name</div>',
+      '<div id="sting" class="clip" data-start="10" data-duration="1" data-track-index="2">Sting</div>',
+    ],
+  });
+  await timeline.locator('[data-clip="sting"]').click();
+  await page.keyboard.press("Control+C");
+  // The title above shot 2 isn't selected, so the ripple cut refuses.
+  await timeline.locator('[data-clip="shot-2"]').click();
+  await page.keyboard.press("Control+Shift+X");
+  await expect(
+    page.locator(".viewer-hud[data-visible][data-refusal]"),
+  ).toContainText("Would also remove 1 clip on V2");
+  const before = (await read()).timeline.clips;
+  expect(before.map(({ id }) => id)).toContain("shot-2");
+  await seek("0000");
+  await page.keyboard.press("Control+V");
+  await expect
+    .poll(async () =>
+      (await read()).timeline.clips
+        .filter(({ id }) => !before.some((clip) => clip.id === id))
+        .map(({ track, start, duration }) => [track, start, duration]),
+    )
+    .toEqual([[2, 0, 30]]);
+});
+
 test("Join keeps an authored outline and joins the unchanged audio cut at the same frame", async ({
   page,
   request,

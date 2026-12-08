@@ -2385,6 +2385,31 @@ export function clipboardEdit(
           return;
         }
         const targets = copyClips(seen, clipIds);
+        const remove = {
+          type: "remove",
+          clipIds,
+          ripple: action === "rippleCut",
+        } as const;
+        const cut = () =>
+          editTimeline(
+            projectId,
+            action === "cut" ? "Cut clips" : "Ripple cut clips",
+            () => [remove],
+            seen,
+            undefined,
+            undefined,
+            { epoch, target: { selection: selection.ids, frame: at } },
+          );
+        // A cut the engine refuses answers as that refused key and leaves the clipboard as it was.
+        if (action !== "copy") {
+          try {
+            apply(seen, CommandSchema.parse(remove));
+          } catch (error) {
+            if (!(error instanceof TimelineError)) throw error;
+            await cut();
+            return;
+          }
+        }
         const copied = await enqueue(async () => {
           const view = await read(projectId);
           if (
@@ -2408,28 +2433,25 @@ export function clipboardEdit(
             }),
           );
         });
-        clipboards.set(copied.id, copied.clips);
-        clipboardIds.set(projectId, copied.id);
-        clipboardSources.set(copied.id, {
-          id:
-            selection.anchor && selection.ids.has(selection.anchor)
-              ? selection.anchor
-              : clipIds[0]!,
-          fps: seen.fps,
-        });
+        const keep = () => {
+          clipboards.set(copied.id, copied.clips);
+          clipboardIds.set(projectId, copied.id);
+          clipboardSources.set(copied.id, {
+            id:
+              selection.anchor && selection.ids.has(selection.anchor)
+                ? selection.anchor
+                : clipIds[0]!,
+            fps: seen.fps,
+          });
+        };
         if (action === "copy") {
+          keep();
           if (useTimeline.getState().projectId === projectId)
             onCopied?.(copied.clips.length);
-        } else
-          await editTimeline(
-            projectId,
-            action === "cut" ? "Cut clips" : "Ripple cut clips",
-            () => [{ type: "remove", clipIds, ripple: action === "rippleCut" }],
-            seen,
-            undefined,
-            undefined,
-            { epoch, target: { selection: selection.ids, frame: at } },
-          );
+          return;
+        }
+        // A cut the server refuses, say after an agent's edit, keeps the earlier clipboard too.
+        if (await cut()) keep();
         return;
       }
       const clipboardId = clipboardIds.get(projectId);
