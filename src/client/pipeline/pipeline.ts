@@ -183,6 +183,8 @@ export function attachPipeline(
     { signal: closing.signal },
   );
   let plan: Plan | null = null;
+  /** The saved source the plan was read from, and the timeline revision it describes. */
+  let planned: { source: string; timeline: string } | null = null;
   const sourceColours = new Map<string, FootageColour>();
   const explained = new Set<string>();
   let stopped: string | null = null;
@@ -741,6 +743,7 @@ export function attachPipeline(
     const { view, selection } = useTimeline.getState();
     const { frame, state } = useTransport.getState();
     if (!view || !isTimelinePath(view.composition)) return;
+    const saved = planned;
     nextDraw();
     const auditionAtDraw = useVersions.getState();
     const alternate = prepareAudition(view, frame, state.kind === "playing");
@@ -985,6 +988,9 @@ export function attachPipeline(
       if (!canPaint()) return;
       canvas.dataset.standin = String(standIn);
       canvas.dataset.frame = String(frame);
+      // Which saved source this picture shows, when its plan describes the timeline drawn.
+      canvas.dataset.source =
+        view.revision === saved?.timeline ? saved.source : "";
       stopped = null;
       if (!usePipeline.getState().active)
         usePipeline.setState({ active: true });
@@ -1184,6 +1190,10 @@ export function attachPipeline(
       if (path !== null) sourceColours.set(path, colour);
     }
     plan = next;
+    planned = {
+      source: response.revision,
+      timeline: response.timelineRevision,
+    };
     const drawn = Object.keys(next.drawable);
     const native = Object.keys(next.hyperframes);
     const previous = usePipeline.getState();
