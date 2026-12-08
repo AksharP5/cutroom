@@ -22,6 +22,7 @@ import type { CommandInput } from "../src/shared/timeline/schema";
 import { titleAttributes, titleStyle } from "../src/server/timeline/titles";
 import { defaultTitle } from "../src/shared/timeline/title";
 import { expect, test } from "./fixtures";
+import { readTimeline, timelinePick } from "./timeline-picks";
 
 test.use({ trace: "off" });
 
@@ -788,6 +789,102 @@ test("an edit or a jump at rest shows the right frame at once and settles on Hyp
   } finally {
     await context.close();
   }
+});
+
+test("after an edit the viewer stops waiting once the canvas draws the saved edit, never while it shows the frame from before", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(120_000);
+  const created = await project(
+    request,
+    { num: 30, den: 1 },
+    (seconds) =>
+      [
+        `<video id="v0" src="a.mp4" muted data-start="0" data-duration="${seconds(60)}" data-media-start="0" data-track-index="0" style="${fill}"></video>`,
+        `<video id="v1" src="a.mp4" muted data-start="${seconds(60)}" data-duration="${seconds(60)}" data-media-start="2" data-track-index="0" style="${fill}"></video>`,
+        `<video id="v2" src="a.mp4" muted data-start="${seconds(120)}" data-duration="${seconds(30)}" data-media-start="4" data-track-index="0" style="${fill}"></video>`,
+      ].join("\n"),
+    "",
+    150,
+  );
+  await numbered(join(created.path, "a.mp4"), "30");
+  const base = `/api/cutroom/projects/${created.id}`;
+  // Holds the preview's confirmation of an edit and, separately, the editor's read of the timeline.
+  const holding = { preview: false, timeline: false };
+  const held: (() => void)[] = [];
+  await page.route(
+    (url) =>
+      (holding.preview && /cutroom-(timing|mix)=1/.test(url.search)) ||
+      (holding.timeline && url.pathname === `${base}/timeline`),
+    async (route) => {
+      await new Promise<void>((resolve) => held.push(resolve));
+      await route.continue();
+    },
+  );
+  const release = () => {
+    holding.preview = holding.timeline = false;
+    for (const resolve of held.splice(0)) resolve();
+  };
+  await page.addInitScript(() => {
+    if (window === window.top)
+      localStorage.setItem("cutroom.footagePipeline", "true");
+  });
+  await page.goto(`/#project/${created.id}`);
+  const stage = page.locator(".edit-stage");
+  const canvas = page.locator('.edit-pipeline[data-standin="false"]');
+  const wait = page.locator(".viewer-wait");
+  await expect(stage).toHaveAttribute("data-pipeline", "on");
+  await typeFrame(page, 20, 30);
+  await expect(canvas).toHaveAttribute("data-frame", "20");
+  await expect(stage).toHaveAttribute("data-preview-ready");
+  const shown = async () => {
+    const shot = (await page.locator(".edit-picture").screenshot()).toString(
+      "base64",
+    );
+    return (await compare(page, [shot], [shot]))[0]!.numbers[0];
+  };
+  await expect.poll(shown).toBe(20);
+
+  // The editor's own ripple delete brings v1's frame 80 under the playhead. The preview cannot
+  // confirm it, yet the canvas holds the saved edit, so nothing waits.
+  const v0 = (await readTimeline(request, created.id)).clips.find(
+    (clip) => clip.id === "v0",
+  )!;
+  const { x, y } = await timelinePick(page, v0);
+  await page.mouse.click(x, y);
+  holding.preview = true;
+  await page.keyboard.press("Delete");
+  await expect.poll(shown).toBe(80);
+  await expect(stage).not.toHaveAttribute("data-preview-ready");
+  for (let sample = 0; sample < 8; sample++) {
+    await expect(wait).toBeHidden();
+    await page.waitForTimeout(150);
+  }
+  release();
+  await expect(stage).toHaveAttribute("data-preview-ready");
+
+  // An outside edit reaches the preview before the editor reads it. Until the editor's timeline
+  // has it, the canvas still shows frame 80 from before the edit, which must not count.
+  holding.preview = holding.timeline = true;
+  const view = TimelineViewSchema.parse(
+    await (await request.get(`${base}/timeline`)).json(),
+  );
+  const removed = await request.post(`${base}/commands`, {
+    data: {
+      composition: "index.html",
+      expectedRevision: view.revision,
+      label: "Outside ripple",
+      commands: [{ type: "remove", clipIds: ["v1"], ripple: true }],
+    },
+  });
+  expect(removed.ok(), await removed.text()).toBe(true);
+  await expect(wait).toBeVisible();
+  expect(await shown()).toBe(80);
+  release();
+  await expect.poll(shown).toBe(140);
+  await expect(wait).toBeHidden();
+  await expect(stage).toHaveAttribute("data-preview-ready");
 });
 
 test("a ripple delete keeps the new footage visible while the old preview is retained", async ({
