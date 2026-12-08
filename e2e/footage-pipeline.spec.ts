@@ -751,6 +751,76 @@ test("the footage pipeline draws punch-ins as HyperFrames does, through their ra
   await parity(browser, created, 30, [0, 7, 25, 45, 50, 60, 73, 85, 95, 105]);
 });
 
+test("the footage pipeline draws punch-ins as HyperFrames does across a cut, without a ramp and stacked", async ({
+  browser,
+  request,
+}) => {
+  test.setTimeout(240_000);
+  const fps = { num: 30, den: 1 };
+  const created = await project(request, fps, (seconds) =>
+    [
+      `<video id="a" src="a.mp4" muted data-start="0" data-duration="${seconds(55)}" data-media-start="0" data-track-index="0" style="${fill}"></video>`,
+      `<video id="b" src="a.mp4" muted data-start="${seconds(55)}" data-duration="${seconds(55)}" data-media-start="2" data-track-index="0" style="${fill}"></video>`,
+    ].join("\n"),
+  );
+  await numbered(join(created.path, "a.mp4"), "30", "1280x720");
+  // The top band stays in every box, so the frame number stays readable.
+  await edit(request, created, [
+    {
+      type: "setClip",
+      clipId: "a",
+      region: {
+        effect: "zoom",
+        box: { x: 0.1, y: 0, width: 0.8, height: 0.8 },
+        in: 0,
+        out: 0,
+      },
+    },
+    // A layer's zoom from inside a, across the cut into b.
+    {
+      type: "insert",
+      track: 1,
+      at: 45,
+      clip: {
+        kind: "adjustment",
+        duration: 20,
+        region: {
+          effect: "zoom",
+          box: { x: 0.4, y: 0, width: 0.6, height: 0.6 },
+          in: 10,
+          out: 10,
+          ease: "ease-in-out",
+        },
+      },
+    },
+    // A second layer over the first, with no ramp in.
+    {
+      type: "insert",
+      track: 2,
+      at: 50,
+      clip: {
+        kind: "adjustment",
+        duration: 30,
+        region: {
+          effect: "zoom",
+          box: { x: 0, y: 0, width: 0.5, height: 0.5 },
+          in: 0,
+          out: 10,
+          ease: "ease-in-out",
+        },
+      },
+    },
+  ]);
+  // a's own zoom held from its first frame; the first layer's ramp; both layers over a, then over b
+  // on each side of the cut; the second layer alone and ramping out; b after both.
+  await parity(
+    browser,
+    created,
+    30,
+    [0, 20, 44, 45, 49, 50, 54, 55, 60, 64, 65, 72, 79, 80],
+  );
+});
+
 test("an edit or a jump at rest shows the right frame at once and settles on HyperFrames' picture", async ({
   browser,
   request,

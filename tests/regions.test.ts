@@ -293,3 +293,46 @@ test("frames under a blur or highlight go to HyperFrames, and the rest stay on t
   expect(frameLayersAt(timeline, plan, 89)).toBeNull();
   expect(frameLayersAt(timeline, plan, 90)?.pictures[0]?.zoom).toBeNull();
 });
+
+test("regions on hidden tracks leave the pipeline and the export on their sources", () => {
+  const { html, timeline } = edit(
+    page([video("a", 0, 3), video("c", 3, 3), video("b", 3, 2, 1)].join("\n")),
+    [
+      {
+        type: "setClip",
+        clipId: "a",
+        region: {
+          effect: "zoom",
+          box: { x: 0.25, y: 0.25, width: 0.5, height: 0.5 },
+        },
+      },
+      {
+        type: "setClip",
+        clipId: "b",
+        region: {
+          effect: "zoom",
+          box: { x: 0, y: 0, width: 0.5, height: 0.5 },
+        },
+      },
+      {
+        type: "insert",
+        track: 2,
+        at: 120,
+        clip: { kind: "adjustment", duration: 30, region: { effect: "blur" } },
+      },
+      { type: "setTrack", index: 1, enabled: false },
+      { type: "setTrack", index: 2, enabled: false },
+    ],
+  );
+  expect(html).toContain("data-cutroom-track-hidden");
+  const plan = planPreviewPipeline(html, fps);
+  if ("reason" in plan) throw new Error(plan.reason);
+  expect(frameLayersAt(timeline, plan, 30)?.pictures[0]?.zoom).not.toBeNull();
+  // The hidden blur reads nothing, so its frames stay on the pipeline, with c unzoomed.
+  const under = frameLayersAt(timeline, plan, 130)!.pictures;
+  expect(under.map(({ clip }) => clip.id)).toEqual(["c"]);
+  expect(under[0]!.zoom).toBeNull();
+  expect(
+    planDirectExport(html, fps, { start: 90, end: 180 }),
+  ).not.toHaveProperty("reason");
+});

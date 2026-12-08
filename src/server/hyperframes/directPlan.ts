@@ -382,12 +382,28 @@ export function regionFrames(
   };
   if (!uniqueIds(root)) return null;
   try {
-    const { timeline } = parseComposition(html, emptyTimelineSettings());
+    const parsed = parseComposition(html, emptyTimelineSettings());
+    // The saved sheet leaves out regions on hidden tracks. The document marks a visual clip on a
+    // hidden track, and only those, with `data-cutroom-track-hidden`.
+    const hidden = new Set(
+      parsed.timeline.clips.flatMap((clip) =>
+        parsed.elements.get(clip.id)?.attrs["data-cutroom-track-hidden"] !==
+        undefined
+          ? [clip.track]
+          : [],
+      ),
+    );
+    const timeline = {
+      ...parsed.timeline,
+      tracks: parsed.timeline.tracks.map((track) =>
+        hidden.has(track.index) ? { ...track, enabled: false } : track,
+      ),
+    };
     if (timeline.fps.num * fps.den !== fps.num * timeline.fps.den) return null;
     if (regionStyle(timeline, { width, height })?.css !== css) return null;
     return timeline.clips.flatMap(
-      ({ id, label, enabled, start, duration, region }) =>
-        enabled && region
+      ({ id, label, enabled, track, start, duration, region }) =>
+        enabled && !hidden.has(track) && region
           ? [
               {
                 start,
