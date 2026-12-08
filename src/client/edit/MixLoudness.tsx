@@ -33,7 +33,7 @@ export function MixLoudness({
       signal: controller.signal,
     })
       .then(async (response) =>
-        // A range export or a missing FFmpeg has no mix to measure; the row stays away.
+        // Without FFmpeg there is no mix to measure; the row stays away.
         response.ok ? LoudnessSchema.parse(await response.json()) : null,
       )
       .then(setMeasured)
