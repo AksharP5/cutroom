@@ -816,11 +816,12 @@ test("an approved root resumes fast timing after a compiled structural edit", as
     expect((await readTiming()).structure).not.toBe(applied.structure);
     expect(signature).toHaveBeenCalled();
 
+    // A clip that was not cut from another needs the compiler.
     const split = edited
       .replace("color:red", "color:blue")
       .replace(
         'data-duration="2">Words</div>',
-        'data-duration="1">Words</div><div id="right" class="clip" data-start="2" data-duration="1">Words</div>',
+        'data-duration="1">Words</div><div id="right" class="clip" data-start="2" data-duration="1">More words</div>',
       );
     await writeFile(path, split);
     signature.mockClear();
@@ -919,6 +920,158 @@ test("authored timing reads agree with a fresh compile on media windows", async 
     expect(fast.clips.map(({ id, values }) => ({ id, values }))).toEqual(
       fresh.clips.map(({ id, values }) => ({ id, values })),
     );
+  } finally {
+    signature.mockRestore();
+    await editor.dispose();
+    await store.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a razor and a ripple delete through a clip update in place exactly as a fresh preview has them", async () => {
+  const root = await mkdtemp(join(tmpdir(), "cutroom-cut-timing-"));
+  const store = await createProjectStore({
+    dataDir: root,
+    projectsDir: join(root, "projects"),
+  });
+  const editor = createHyperframesApi(store, createReviewService(store));
+  const app = new Hono().route("/api", editor);
+  const signature = spyOn(hyperframes, "createProjectSignatureAsync");
+  try {
+    const project = await store.create({
+      name: "Cut timing",
+      width: 320,
+      height: 240,
+      duration: 9,
+    });
+    execFileSync("ffmpeg", [
+      "-v",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      "color=black:size=16x16:rate=30",
+      "-f",
+      "lavfi",
+      "-i",
+      "sine=frequency=330:sample_rate=48000",
+      "-t",
+      "12",
+      "-c:v",
+      "libx264",
+      "-c:a",
+      "aac",
+      join(project.path, "media.mp4"),
+    ]);
+    const path = join(project.path, "index.html");
+    const style =
+      'style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover"';
+    const pair = (n: number, start: string, duration: string, link: string) =>
+      `<video id="a-${n}" src="media.mp4" muted data-link="${link}" data-start="${start}" data-duration="${duration}" data-media-start="${start}" data-track-index="0" ${style}></video>
+<audio id="voice-${n}" src="media.mp4" data-link="${link}" data-start="${start}" data-duration="${duration}" data-media-start="${start}" data-track-index="1"></audio>`;
+    const music = (id: string, start: string, duration: string) =>
+      `<audio id="${id}" src="media.mp4" data-start="${start}" data-duration="${duration}" data-media-start="${start}" data-track-index="2" data-volume="0.3"></audio>`;
+    const composition = (duration: string, clips: string[]) =>
+      `<!doctype html><html><body><main id="main" data-composition-id="main" data-width="320" data-height="240" data-fps="30" data-duration="${duration}">
+${clips.join("\n")}
+</main></body></html>`;
+    const load = async (document: string) => {
+      const redirect = await app.request(
+        `/api/projects/${project.id}/isolated-preview?document=${document}`,
+      );
+      const url = redirect.headers.get("location")!;
+      const response = await app.request(url, {
+        headers: {
+          "sec-fetch-dest": "iframe",
+          "sec-fetch-site": "same-origin",
+        },
+      });
+      expect(response.status).toBe(200);
+      return url;
+    };
+    const Snapshot = z.object({
+      timing: PreviewTimingSchema,
+      pictures: z.object({ videos: z.record(z.string(), z.unknown()) }),
+    });
+    const read = async (url: string) => {
+      const response = await app.request(`${url}&cutroom-timing=1`);
+      expect(response.status).toBe(200);
+      return Snapshot.parse(await response.json());
+    };
+    const attributes = (html: string | null) =>
+      [...(html ?? "").matchAll(/\s([\w-]+)="([^"]*)"/g)]
+        .map(([, name, value]) => `${name}=${value}`)
+        .sort();
+    const expectFresh = async (loaded: string, name: string) => {
+      signature.mockClear();
+      const live = await read(loaded);
+      expect(signature).not.toHaveBeenCalled();
+      const fresh = await read(await load(name));
+      const shape = ({ html, ...clip }: (typeof fresh.timing.clips)[number]) =>
+        clip;
+      expect(live.timing.structure).toBe(fresh.timing.structure);
+      expect(live.timing.duration).toBe(fresh.timing.duration);
+      expect(live.timing.clips.map(shape)).toEqual(
+        fresh.timing.clips.map(shape),
+      );
+      return { live, fresh };
+    };
+
+    await writeFile(
+      path,
+      composition("9", [
+        pair(1, "0", "3", "lk-1"),
+        pair(2, "3", "3", "lk-2"),
+        pair(3, "6", "3", "lk-3"),
+        music("music", "0", "9"),
+      ]),
+    );
+    const loaded = await load("cut-timing");
+
+    // E at 1.5 s, as the timeline writes it: the right halves get new ids and a new link.
+    const razor = composition("9", [
+      pair(1, "0", "1.5", "lk-1"),
+      pair(1, "1.5", "1.5", "lk-4")
+        .replace('id="a-1"', 'id="a-1-p4x2"')
+        .replace('id="voice-1"', 'id="voice-1-k9q1"'),
+      pair(2, "3", "3", "lk-2"),
+      pair(3, "6", "3", "lk-3"),
+      music("music", "0", "1.5"),
+      music("music-r7d3", "1.5", "7.5"),
+    ]);
+    await writeFile(path, razor);
+    const { live, fresh } = await expectFresh(loaded, "cut-timing-razor");
+    for (const id of ["a-1-p4x2", "voice-1-k9q1", "music-r7d3"]) {
+      const piece = (snapshot: typeof live) =>
+        snapshot.timing.clips.find((clip) => clip.id === id)?.html ?? null;
+      expect(attributes(piece(live))).toEqual(attributes(piece(fresh)));
+    }
+    // The resting picture of the new piece is the one a fresh preview shows.
+    expect(live.pictures.videos).toEqual(fresh.pictures.videos);
+
+    // Shift+X on the middle pair closes 3 s through the music, which splits in two.
+    await writeFile(
+      path,
+      composition("6", [
+        pair(1, "0", "3", "lk-1"),
+        pair(3, "3", "3", "lk-3").replaceAll(
+          'data-media-start="3"',
+          'data-media-start="6"',
+        ),
+        music("music", "0", "3"),
+        music("music-t2b8", "3", "3").replace(
+          'data-media-start="3"',
+          'data-media-start="6"',
+        ),
+      ]),
+    );
+    const rippled = await expectFresh(loaded, "cut-timing-ripple");
+    expect(rippled.live.pictures.videos).toEqual(rippled.fresh.pictures.videos);
+
+    // Undo brings the deleted pair back in place, beside its neighbours.
+    await writeFile(path, razor);
+    const undone = await expectFresh(loaded, "cut-timing-undo");
+    expect(undone.live.pictures.videos).toEqual(undone.fresh.pictures.videos);
   } finally {
     signature.mockRestore();
     await editor.dispose();

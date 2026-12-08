@@ -121,6 +121,7 @@ import {
   previewSourceTiming,
   updatePreviewSourceTiming,
 } from "./previewTiming";
+import type { SourceTimingRead } from "./previewTiming";
 import type { PreviewTiming, TrackGainPreview } from "../../shared/preview";
 import {
   livePictureTable,
@@ -287,7 +288,7 @@ export function createHyperframesApi(
     ids: ReadonlySet<string>;
     dependencies: string;
     mixStamp: string;
-    authored: PreviewTiming;
+    authored: SourceTimingRead;
     compiled: PreviewTiming;
     mix: TrackGainPreview;
     /** The served document, to place its videos again after an update. */
@@ -1581,10 +1582,19 @@ export function createHyperframesApi(
       dependenciesBefore === prior.dependencies &&
       mixStampBefore === prior.mixStamp
     ) {
-      const authored = previewSourceTiming(sourceBefore.content, prior.ids);
+      const authored = previewSourceTiming(
+        sourceBefore.content,
+        prior.ids,
+        prior.authored.shapes,
+      );
       const timing =
         authored &&
-        updatePreviewSourceTiming(prior.authored, authored, prior.compiled);
+        updatePreviewSourceTiming(
+          prior.authored.timing,
+          authored,
+          prior.compiled,
+          prior.served.html,
+        );
       if (timing) {
         const [source, dependencies, mixStamp] = await Promise.all([
           readEntry(),
@@ -1774,7 +1784,7 @@ export function createHyperframesApi(
         return;
       const ids = new Set(compiled.clips.map(({ id }) => id));
       const authored = previewSourceTiming(sourceBefore.content, ids);
-      if (authored?.clips.length !== ids.size) return;
+      if (authored?.timing.clips.length !== ids.size) return;
       return {
         ids,
         dependencies,
