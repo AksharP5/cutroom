@@ -523,6 +523,21 @@ test("a marquee selects what it touches, plus linked partners, and adds to a hel
   expect(ids(marqueeSelection(edit, [2], { from: 0, to: 100 }))).toEqual([]);
 });
 
+test("Shift+V selects the shot under the playhead and what sits within it, leaving out clips that reach past it", () => {
+  const unlocked = timeline(edit.clips, [
+    track(0),
+    track(1, { kind: "audio" }),
+    track(2),
+    track(3, { kind: "audio" }),
+  ]);
+  // v2 runs 100 to 200: the title inside it comes along, the bed under all three shots does not.
+  expect(ids(selectionAtPlayhead(unlocked, 130))).toEqual(["t1", "v2"]);
+  // a2 starts inside v2 but runs on to 250, so Shift+X cuts it at the range instead.
+  expect(ids(selectionAtPlayhead(unlocked, 160))).toEqual(["v2"]);
+  // The shot's linked sound defines the span with it.
+  expect(ids(selectionAtPlayhead(unlocked, 50))).toEqual(["a1", "v1"]);
+});
+
 test("Shift+V skips tracks with auto-select off", () => {
   const off = timeline(
     edit.clips.filter((item) => item.track !== 3),

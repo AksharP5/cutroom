@@ -19,7 +19,7 @@ import type {
 } from "../../shared/timeline/schema";
 import type { Action } from "../keymap";
 import type { MediaDrag } from "../timeline/mediaDrag";
-import { clipsAtEditPoint } from "../timeline/selection";
+import { autoSelectAt, clipsAtEditPoint } from "../timeline/selection";
 import type { EditPoint, Gap } from "../timeline/selection";
 import { showHudAction } from "./hud";
 import type { Transport } from "./transport";
@@ -86,22 +86,6 @@ function underPlayhead(timeline: Timeline, target: EditTarget) {
   );
   if (selected.length) return selected;
   return autoSelectAt(timeline, frame);
-}
-
-/** The enabled auto-select tracks with clips under the playhead, picture first. */
-function autoSelectAt(timeline: Timeline, frame: number) {
-  const editable = new Set(
-    timeline.tracks
-      .filter((track) => track.autoSelect && !track.locked)
-      .map((track) => track.index),
-  );
-  return timeline.clips
-    .filter((clip) => editable.has(clip.track) && spans(clip, frame))
-    .toSorted(
-      (a, b) =>
-        Number(isAudioKind(a.kind)) - Number(isAudioKind(b.kind)) ||
-        a.track - b.track,
-    );
 }
 
 /**

@@ -36,6 +36,7 @@ import {
   versionsAtEdge,
 } from "./versions";
 import { firstTextLine, isAudioKind, MAX_VERSIONS } from "./schema";
+import { clipName as shownName } from "./labels";
 import type {
   Clip,
   Command,
@@ -974,7 +975,12 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
         next = removeTime(next, tracks, () => from, to - from, timeline, mint);
       }
       assertRippleSync(timeline, next, tracks, copies);
-      refuseWholeRemovals(timeline, whole, "remove");
+      refuseWholeRemovals(
+        timeline,
+        whole,
+        "remove",
+        longSelected(clips, named, whole),
+      );
       return { ...timeline, clips: next };
     }
     case "removeRange": {
@@ -3111,15 +3117,59 @@ const removalAdvice = {
 };
 
 /**
+ * The selected clips, each with its linked partners, that a ripple delete removes other clips for:
+ * a music bed or an adjustment layer over many shots, selected with a shorter clip. One is long
+ * when an unselected clip it would remove lies within its span and outside the time the selected
+ * clips that remove nothing on their own cover. Empty unless the selection also holds such a clip.
+ */
+function longSelected(
+  clips: Clip[],
+  named: readonly Clip[],
+  whole: ReadonlyMap<number, readonly Clip[]>,
+): Clip[][] {
+  const removed = [...whole.values()].flat();
+  const groups = [
+    ...new Map(
+      named.map((clip) => [
+        clip.link ?? clip.id,
+        [
+          clip,
+          ...withPartners(clips, [clip]).filter((other) => other !== clip),
+        ],
+      ]),
+    ).values(),
+  ].map((members) => ({
+    members,
+    from: Math.min(...members.map((clip) => clip.start)),
+    to: Math.max(...members.map(clipEnd)),
+  }));
+  const within = (clip: Clip, [from, to]: readonly [number, number]) =>
+    from <= clip.start && clipEnd(clip) <= to;
+  const holds = (group: (typeof groups)[number]) =>
+    removed.filter((clip) => within(clip, [group.from, group.to]));
+  const short = mergeRanges(
+    groups
+      .filter((group) => !holds(group).length)
+      .map(({ from, to }) => [from, to] as const),
+  );
+  const long = groups.filter((group) =>
+    holds(group).some((clip) => !short.some((range) => within(clip, range))),
+  );
+  return long.length < groups.length ? long.map(({ members }) => members) : [];
+}
+
+/**
  * A ripple never takes a whole clip off a track unless that clip was what it was asked to remove:
  * `whole` holds the others by track, and any refuses the edit, naming their tracks and carrying
  * their ids, so the editor marks them and an agent can act on them. Clips the ripple only splits or
- * shortens are cut as before.
+ * shortens are cut as before. When `long` selected clips are why, the refusal names and marks those
+ * instead, since deselecting them is the fix.
  */
 function refuseWholeRemovals(
   timeline: Timeline,
   whole: ReadonlyMap<number, readonly Clip[]>,
   advice: keyof typeof removalAdvice,
+  long: readonly (readonly Clip[])[] = [],
 ) {
   if (!whole.size) return;
   const track = (index: number) =>
@@ -3128,15 +3178,25 @@ function refuseWholeRemovals(
   const names = [...whole.keys()]
     .toSorted((a, b) => audio(a) - audio(b) || a - b)
     .map((index) => track(index)?.name || trackLabel(timeline, index));
-  const ids = [...whole.values()].flat().map((clip) => clip.id);
-  const count = ids.length;
+  const count = [...whole.values()].flat().length;
+  const removes = `Would also remove ${count} clip${count === 1 ? "" : "s"} on ${names.join(", ")}`;
+  const [first, second, third] = long.map(([clip]) => shownName(clip!));
+  const because = third
+    ? `${long.length} long clips are selected`
+    : second
+      ? `${first} and ${second} are selected`
+      : `${first} is selected`;
   throw new TimelineError(
     "unsupported",
-    `Would also remove ${count} clip${count === 1 ? "" : "s"} on ${names.join(", ")}. ${removalAdvice[advice](count === 1 ? "it" : "them")}`,
+    long.length
+      ? `${removes}, because ${because}. Deselect ${long.length === 1 ? "it" : "them"} to ripple delete the rest.`
+      : `${removes}. ${removalAdvice[advice](count === 1 ? "it" : "them")}`,
     undefined,
     undefined,
     "removes_clips",
-    ids,
+    (long.length ? long.flat() : [...whole.values()].flat()).map(
+      (clip) => clip.id,
+    ),
   );
 }
 
