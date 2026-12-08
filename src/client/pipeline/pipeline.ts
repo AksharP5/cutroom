@@ -21,7 +21,7 @@ import { afterPaint, useTimeline } from "../edit/timeline";
 import { useTransport } from "../edit/transport";
 import { createCompositor } from "./compositor";
 import type { Layer } from "./compositor";
-import { SourceDecoder } from "./decoder";
+import { SourceDecoder, nextDraw } from "./decoder";
 import { openRanges, readVideoTrack } from "./mp4";
 import { appearances, coversFrame, frameLayersAt } from "./layers";
 import type { Appearance, Shown } from "./layers";
@@ -392,7 +392,7 @@ export function attachPipeline(
       const at = decoder.indexAt(
         decoder.firstTime + (index + 0.25) / entry.rate,
       );
-      const frame = decoder.frame(at, playing);
+      const frame = decoder.frame(at);
       // Playing reads on, as the source's lanes do, so no matte frame waits on the decoder.
       if (playing) decoder.prefetch(at + 1, at + decoder.room(8));
       return frame;
@@ -731,6 +731,7 @@ export function attachPipeline(
     const { view, selection } = useTimeline.getState();
     const { frame, state } = useTransport.getState();
     if (!view || !isTimelinePath(view.composition)) return;
+    nextDraw();
     const auditionAtDraw = useVersions.getState();
     const alternate = prepareAudition(view, frame, state.kind === "playing");
     const { draft } = usePreviewGrade.getState();
@@ -845,7 +846,7 @@ export function attachPipeline(
         };
         return {
           ...original,
-          request: decoder.frame(index, playing),
+          request: decoder.frame(index),
         };
       });
       const exact = requested.then(
@@ -1056,8 +1057,8 @@ export function attachPipeline(
     for (const { found, lane, index } of frames) {
       if (moving) continue;
       if (found) found.playing = lane;
-      // A parked frame was flushed out of the decoder, which ends its run. Decode on from it now,
-      // so Play and repeated keyboard trims start from frames in hand, not from the keyframe.
+      // Decode on from the frame shown, so Play and repeated keyboard trims start from frames in
+      // hand, not from the keyframe.
       lane.prefetch(index + 1, index + lane.room(8));
     }
     if (playing) prepare(view, frame, LOOKAHEAD, OPENING);
@@ -1123,6 +1124,7 @@ export function attachPipeline(
           const index = indexAt(found, layer.time, layer.source());
           // The playing lane may hold it now, but drops it as the playhead moves on.
           const spare = found.lanes.find((lane) => lane !== found.playing)!;
+          spare.use();
           if (!spare.has(index) && !spare.reaches(index))
             spare.prefetch(index, index + spare.room(count) - 1);
         })
