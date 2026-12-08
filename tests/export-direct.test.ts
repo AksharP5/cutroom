@@ -110,16 +110,23 @@ const sound = async (path: string) => {
 };
 /** Where a point of the source picture lands in the output frame. */
 type Drawn = (x: number, y: number) => [number, number];
-/** The number burned into the frame's band; cells drawn outside the frame read as zero. */
+/**
+ * The number burned into the frame's band; cells drawn outside the frame read as zero. Too few
+ * cells in frame would read the same on any frame, so that throws.
+ */
 const frameNumber = (frame: Uint8Array, drawn: Drawn = (x, y) => [x, y]) => {
   let value = 0;
+  let seen = 0;
   for (let bit = 0; bit < 16; bit++) {
     const [x, y] = drawn((bit + 0.5) * (WIDTH / 16), BAND / 2).map(Math.round);
     if (x! < 0 || y! < 0 || x! >= WIDTH || y! >= HEIGHT) continue;
+    seen++;
     const at = (y! * WIDTH + x!) * 3;
     if (frame[at]! + frame[at + 1]! + frame[at + 2]! > 3 * 128)
       value |= 1 << bit;
   }
+  if (seen < 8)
+    throw new Error(`Only ${seen} frame-number cells are in frame.`);
   return value;
 };
 
@@ -130,8 +137,8 @@ const TITLE_BOX = { left: 36, top: 252, right: 368, bottom: 320 };
 /**
  * The document Cutroom writes for linked cuts over a music bed, at the given rate, with optional
  * picture-only b-roll on the track above and a title on the track above that. A grade applies to
- * the cuts, and a look is an adjustment layer over everything. A punch-in scales one cut about the
- * frame's centre.
+ * the cuts, and a look is an adjustment layer over everything until `lookEnd`. A punch-in scales
+ * one cut about the frame's centre and moves it by `x` and `y` pixels.
  */
 function project(
   fps: Fps,
@@ -141,7 +148,8 @@ function project(
     titles?: { start: number; frames: number }[];
     grade?: Grade;
     look?: Grade;
-    punch?: { clip: number; scale: number };
+    lookEnd?: number;
+    punch?: { clip: number; scale: number; x: number; y: number };
   } = {},
 ) {
   const seconds = (frames: number) =>
@@ -154,7 +162,7 @@ function project(
     : "";
   const pictures = clips.map(
     (clip, index) =>
-      `<video id="v${index}" src="${clip.src}" style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain${extras.punch?.clip === index ? `;scale:${extras.punch.scale}` : ""}" ${timing(clip)} data-track-index="0"${grade} muted></video>`,
+      `<video id="v${index}" src="${clip.src}" style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain${extras.punch?.clip === index ? `;scale:${extras.punch.scale}" data-x="${extras.punch.x}" data-y="${extras.punch.y}" data-hf-edit-base-x="0" data-hf-edit-base-y="0` : ""}" ${timing(clip)} data-track-index="0"${grade} muted></video>`,
   );
   const voice = clips[0]!;
   if (extras.broll)
@@ -172,7 +180,7 @@ function project(
     );
   if (extras.look)
     pictures.push(
-      `<div id="look" class="clip" data-start="0" data-duration="${seconds(end)}" data-track-index="3" data-cutroom-adjustment data-color-grading="${JSON.stringify(extras.look).replaceAll('"', "&quot;")}"></div>`,
+      `<div id="look" class="clip" data-start="0" data-duration="${seconds(extras.lookEnd ?? end)}" data-track-index="3" data-cutroom-adjustment data-color-grading="${JSON.stringify(extras.look).replaceAll('"', "&quot;")}"></div>`,
     );
   return `<!doctype html>
 <html lang="en"><head><meta charset="UTF-8">
@@ -502,11 +510,16 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
           ],
           broll: { src: "hd.mp4", start: 10, frames: 15, mediaStart: 3 },
           grade: { adjust: { exposure: 0.2, contrast: 0.1 } },
-          // A stop down greys the white title, so a title the look missed stands out.
+          // Half a stop down greys the white title, so a title the look missed stands out, and
+          // leaves the frame number's white cells bright enough to read.
           look: {
-            adjust: { exposure: -1, temperature: 0.3, saturation: -0.2 },
+            adjust: { exposure: -0.5, temperature: 0.3, saturation: -0.2 },
           },
-          punch: { clip: 1, scale: 1.15 },
+          // The look ends partway through the second title, so its later frames lay the title
+          // over the footage without a grade above it.
+          lookEnd: 57,
+          // Moved so the scaled frame number, lowest bit included, stays in frame.
+          punch: { clip: 1, scale: 1.15, x: 30, y: 20 },
           titles: [
             { start: 20, frames: 17 },
             { start: 50, frames: 15 },
@@ -538,8 +551,19 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
           titles: "titles" in testCase ? [...testCase.titles] : undefined,
           grade: "grade" in testCase ? testCase.grade : undefined,
           look: "look" in testCase ? testCase.look : undefined,
+          lookEnd: "lookEnd" in testCase ? testCase.lookEnd : undefined,
           punch: "punch" in testCase ? testCase.punch : undefined,
         });
+        if (testCase.renderer === "layered") {
+          // Both ways of laying a title over its footage: under a look and without one.
+          const plan = planDirectExport(html, fps, null);
+          if ("reason" in plan) throw new Error(plan.reason);
+          const titled = plan.segments.flatMap((run) =>
+            run.kind === "source" && run.title ? [!!run.overTitle] : [],
+          );
+          expect(titled).toContain(true);
+          expect(titled).toContain(false);
+        }
         await writeFile(
           join(root, "index.html"),
           testCase.renderer === "layered"
@@ -586,8 +610,8 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
           const scaled: Drawn | undefined =
             punch &&
             ((x, y) => [
-              WIDTH / 2 + punch.scale * (x - WIDTH / 2),
-              HEIGHT / 2 + punch.scale * (y - HEIGHT / 2),
+              WIDTH / 2 + punch.scale * (x - WIDTH / 2) + punch.x,
+              HEIGHT / 2 + punch.scale * (y - HEIGHT / 2) + punch.y,
             ]);
           for (const output of outputs.slice(1))
             await expectParity(
