@@ -124,11 +124,13 @@ const frameNumber = (frame: Uint8Array, drawn: Drawn = (x, y) => [x, y]) => {
 };
 
 type Clip = { src: string; start: number; frames: number; mediaStart: number };
+/** Where a lower-left title of one 64 px line draws: 6% from the left, 10% from the bottom. */
+const TITLE_BOX = { left: 36, top: 252, right: 368, bottom: 320 };
 
 /**
  * The document Cutroom writes for linked cuts over a music bed, at the given rate, with optional
  * picture-only b-roll on the track above and a title on the track above that. A grade applies to
- * the cuts.
+ * the cuts, and a look is an adjustment layer over everything.
  */
 function project(
   fps: Fps,
@@ -137,6 +139,7 @@ function project(
     broll?: Clip;
     titles?: { start: number; frames: number }[];
     grade?: Grade;
+    look?: Grade;
   } = {},
 ) {
   const seconds = (frames: number) =>
@@ -165,6 +168,10 @@ function project(
         .map(([name, value]) => (value === null ? "" : ` ${name}="${value}"`))
         .join("")}>Alex Rivera</div>`,
     );
+  if (extras.look)
+    pictures.push(
+      `<div id="look" class="clip" data-start="0" data-duration="${seconds(end)}" data-track-index="3" data-cutroom-adjustment data-color-grading="${JSON.stringify(extras.look).replaceAll('"', "&quot;")}"></div>`,
+    );
   return `<!doctype html>
 <html lang="en"><head><meta charset="UTF-8">
 <style>* { box-sizing: border-box; } html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; } body { background: #111111; } .stage { position: relative; width: 100%; height: 100%; overflow: hidden; }</style>${extras.titles ? titleStyle([]) : ""}</head>
@@ -189,6 +196,7 @@ async function expectParity(
   capture: string,
   frames: number,
   drawn: (frame: number) => Drawn | undefined = () => undefined,
+  titled: (frame: number) => boolean = () => false,
 ) {
   const [a, b] = await Promise.all([decode(direct), decode(capture)]);
   const size = WIDTH * HEIGHT * 3;
@@ -212,6 +220,31 @@ async function expectParity(
         Math.abs(channel / (size / 3)),
         `frame ${frame} bias`,
       ).toBeLessThan(1.5);
+    if (!titled(frame)) continue;
+    // The title is a small part of the frame, so its box gets limits of its own: a title
+    // a stop off moves the box by about 14/255, and capture's noise by less than 3/255.
+    const box = [0, 0, 0];
+    let boxDifference = 0;
+    for (let row = TITLE_BOX.top; row < TITLE_BOX.bottom; row++)
+      for (
+        let i = (row * WIDTH + TITLE_BOX.left) * 3;
+        i < (row * WIDTH + TITLE_BOX.right) * 3;
+        i++
+      ) {
+        box[i % 3]! += x[i]! - y[i]!;
+        boxDifference += Math.abs(x[i]! - y[i]!);
+      }
+    const samples =
+      (TITLE_BOX.right - TITLE_BOX.left) * (TITLE_BOX.bottom - TITLE_BOX.top);
+    expect(
+      boxDifference / (3 * samples),
+      `frame ${frame} title difference`,
+    ).toBeLessThan(5);
+    for (const channel of box)
+      expect(
+        Math.abs(channel / samples),
+        `frame ${frame} title bias`,
+      ).toBeLessThan(2.5);
   }
   const [heard, reference] = await Promise.all([sound(direct), sound(capture)]);
   expect(heard.length).toBe(reference.length);
@@ -458,7 +491,8 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
         },
         {
           // Graded footage and b-roll under both titles draw from source, the first title
-          // running from the b-roll onto the footage. Chromium captures the titles.
+          // running from the b-roll onto the footage, and a look over everything grades the
+          // titles with them. Chromium captures the titles.
           fps: { num: 30000, den: 1001 },
           clips: [
             { src: "ntsc.mp4", start: 0, frames: 40, mediaStart: 1.2 },
@@ -466,6 +500,10 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
           ],
           broll: { src: "hd.mp4", start: 10, frames: 15, mediaStart: 3 },
           grade: { adjust: { exposure: 0.2, contrast: 0.1 } },
+          // A stop down greys the white title, so a title the look missed stands out.
+          look: {
+            adjust: { exposure: -1, temperature: 0.3, saturation: -0.2 },
+          },
           titles: [
             { start: 20, frames: 17 },
             { start: 50, frames: 15 },
@@ -496,6 +534,7 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
           broll: "broll" in testCase ? testCase.broll : undefined,
           titles: "titles" in testCase ? [...testCase.titles] : undefined,
           grade: "grade" in testCase ? testCase.grade : undefined,
+          look: "look" in testCase ? testCase.look : undefined,
         });
         await writeFile(
           join(root, "index.html"),
@@ -536,11 +575,20 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
           const end = Math.max(
             ...clips.map((clip) => clip.start + clip.frames),
           );
+          const titles = "titles" in testCase ? testCase.titles : [];
           for (const output of outputs.slice(1))
             await expectParity(
               output,
               outputs[0]!,
               range ? range.end - range.start : end,
+              undefined,
+              (frame) => {
+                const at = frame + (range?.start ?? 0);
+                return titles.some(
+                  (title) =>
+                    at >= title.start && at < title.start + title.frames,
+                );
+              },
             );
         }
       }

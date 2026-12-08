@@ -778,6 +778,9 @@ export function planDirectExport(
     const underneath =
       title && topmost(showing.filter((clip) => clip !== title));
     const track = Number(top && attribute(top.element, "data-track-index"));
+    const underneathTrack = Number(
+      underneath && attribute(underneath.element, "data-track-index"),
+    );
     const effect = effects.find(
       (span) => span.start <= start && start < span.end,
     );
@@ -807,7 +810,8 @@ export function planDirectExport(
       drawn = {
         reason: `${showing.map(({ element }) => `"${attribute(element, "id") ?? element.tagName}"`).join(", ")} have authored layer order`,
       };
-    else if (title) {
+    // A title under an opaque full-frame clip is hidden, like any other lower clip.
+    else if (title && top === title) {
       const label =
         attribute(title.element, "data-timeline-label") ??
         attribute(title.element, "id") ??
@@ -819,11 +823,11 @@ export function planDirectExport(
         (!hasTitleSheet || !title.title
           ? "its title markup or stylesheet is customized"
           : undefined) ??
-        (activeAdjustments.length
-          ? "a colour adjustment overlaps it"
-          : undefined) ??
-        (top !== title || !base || "reason" in base || base.placement
+        (!base || "reason" in base || base.placement
           ? "it does not sit over a full-frame video"
+          : undefined) ??
+        (activeAdjustments.length && !Number.isInteger(underneathTrack)
+          ? "a colour adjustment has authored layer order"
           : undefined);
       if (unsupported || !base || !underneath)
         drawn = {
@@ -849,14 +853,18 @@ export function planDirectExport(
     const mediaStart = seconds(
       attribute(picture.element, "data-media-start") ?? "0",
     )!;
-    // A fully covering top picture hides every lower grade. The eligible
-    // source run represents the whole visible lower composite for the grades above it.
-    const byTrack = new Map<number, Grade>();
-    for (const layer of activeAdjustments)
-      if (layer.track > track) byTrack.set(layer.track, layer.grade);
-    const grades = [...byTrack]
-      .sort(([a], [b]) => a - b)
-      .map(([, grade]) => grade);
+    // A fully covering picture hides every lower grade, so the grades between it and the title,
+    // or above it when there is none, see only that picture. Grades above a title see both.
+    const gradesBetween = (floor: number, ceiling: number) => {
+      const byTrack = new Map<number, Grade>();
+      for (const layer of activeAdjustments)
+        if (layer.track > floor && layer.track < ceiling)
+          byTrack.set(layer.track, layer.grade);
+      return [...byTrack].sort(([a], [b]) => a - b).map(([, grade]) => grade);
+    };
+    const pictureTrack = overlay ? underneathTrack : track;
+    const grades = gradesBetween(pictureTrack, overlay ? track : Infinity);
+    const overTitle = overlay ? gradesBetween(track, Infinity) : [];
     segments.push({
       kind: "source",
       start,
@@ -867,6 +875,7 @@ export function planDirectExport(
       ...(overlay && { title: overlay }),
       ...drawn,
       ...(grades.length && { adjustments: grades }),
+      ...(overTitle.length && { overTitle }),
     });
   }
   if (!segments.some((segment) => segment.kind === "source"))

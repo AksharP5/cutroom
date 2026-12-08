@@ -194,6 +194,43 @@ test("a title over graded footage or b-roll keeps every frame on the source, swi
   ]);
 });
 
+test("a look above a title grades the title with its footage, and one below grades only the footage", () => {
+  const look = (track: number) =>
+    `<div id="look${track}" class="clip" data-start="0" data-duration="2" data-track-index="${track}" data-cutroom-adjustment data-color-grading="{&quot;adjust&quot;:{&quot;temperature&quot;:${track / 10}}}"></div>`;
+  const title = titleAttributes(defaultTitle(fps), fps)
+    .map(([name, value]) => (value === null ? "" : ` ${name}="${value}"`))
+    .join("");
+  const html = (clips: string, tracks: number[]) =>
+    `<!doctype html><html><head>${trackStackingStyle("main", tracks)}${titleStyle([])}</head><body><main id="main" data-composition-id="main" data-width="640" data-height="360" data-duration="2"><video id="talk" src="talk.mp4" muted data-start="0" data-duration="2" data-media-start="0" data-track-index="0" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover"></video><div id="name" class="clip" data-start="1" data-duration="1" data-track-index="2"${title}>Name</div>${clips}</main></body></html>`;
+  const grades = (clips: string, tracks = [0, 1, 2, 3]) => {
+    const plan = planDirectExport(html(clips, tracks), fps, null);
+    if ("reason" in plan) throw new Error(plan.reason);
+    return plan.segments.map((run) =>
+      run.kind === "source"
+        ? [
+            run.title ?? null,
+            run.adjustments?.map(({ adjust }) => adjust?.temperature) ?? [],
+            run.overTitle?.map(({ adjust }) => adjust?.temperature) ?? [],
+          ]
+        : run.reason,
+    );
+  };
+  expect(grades(look(1) + look(3))).toEqual([
+    [null, [0.1, 0.3], []],
+    ["name", [0.1], [0.3]],
+  ]);
+  // A full-frame clip above the title hides it, so the title is not the top picture.
+  expect(
+    grades(
+      '<video id="cover" src="cover.mp4" muted data-start="1" data-duration="1" data-media-start="0" data-track-index="3" style="position:absolute;inset:0;width:100%;height:100%"></video>',
+      [0, 2, 3],
+    ),
+  ).toEqual([
+    [null, [], []],
+    [null, [], []],
+  ]);
+});
+
 const video = (attributes = "", style = "") =>
   `<video id="v" src="v.mp4" muted data-start="0" data-duration="2" data-media-start="1" data-track-index="0" style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain${style}"${attributes}></video>`;
 const page = ({

@@ -821,7 +821,7 @@ The previous single-run ceiling of less than 50 ms would reject all three conten
 
 A temporary negative control removed the seek queue's in-flight guard. The roll reached three pending seeks and failed the one-pending assertion, even with p95 at 34.2 ms. The guard was restored before final validation. Frame pacing alone cannot detect that backlog; the functional seek assertions remain the gate on every run.
 
-The frame-accuracy fixture encodes source frame numbers in binary `drawbox` squares. It needs neither `drawtext` nor a system font; CI's static FFmpeg 6.1.1 reports `No such filter: 'drawtext'`. Local FFmpeg 9.0.2 marks `drawbox` with timeline support, and the browser cases generate and decode the fixture without text.
+The frame-accuracy fixture encodes source frame numbers in binary `drawbox` squares. It needs neither `drawtext` nor a system font; CI's static FFmpeg 7.0.2 (from the `b6.1.1` release of ffmpeg-static) reports `No such filter: 'drawtext'`. Local FFmpeg 9.0.2 marks `drawbox` with timeline support, and the browser cases generate and decode the fixture without text.
 
 ## Position preview
 
@@ -1206,6 +1206,18 @@ The workload is 3:00 of synthetic 1080p30: 70 jump cuts of a graded (temperature
 | Whole 3:00 | 253.6, 255.1 s | 0.71x, 0.71x  | 81.0, 84.1 s | 2.22x, 2.14x    | 2317, 2385 s | 780, 849 s | 41 to 43 / 17 to 19      |
 
 Main captured the 720 titled frames in the browser (212 s with the source parts encoding beside it); the change captures the six title layers in 36 s, one after another, then encodes every frame from the sources with NVENC in 38 s. Against main's output with the same encoder (libx264), the frames without a title are identical, the title switches on and off at the same frames, the titled frames differ by 1.4 to 1.8/255 on average with at most 1.3/255 bias (the grade's LUT against the browser's shader, as in [colour grading](architecture.md#colour-grading)), and the sound is sample-identical.
+
+### Titles under adjustment grades
+
+A timeline-wide adjustment grade sent every titled frame to whole-frame capture, which made the export a mixed one. Its graded adjustment also makes the browser screenshot every frame it captures. Now the title layer is laid over the footage with the grades between them applied first, and grades above the title applied to both, compositing in RGB as the browser does ([architecture](architecture.md#export-dialog)).
+
+The workload is 3:00 of synthetic 1080p30: 56 jump cuts of a graded talking head (noisy test pattern at 31 Mbit/s) with linked sound, a punch-in (115%, moved) on every fourth cut, two 20-frame dissolves, eight 4-second picture-only b-roll inserts, six 4-second lower thirds and a music bed, under one adjustment grade on the top track. It was exported whole at Standard quality through the export route on December 8, 2026, alternating main `c1a21e2` and this change, each run starting at a 1-minute load of 8 or less with 9 GB or more free, on an RTX 5060 and an Intel Core i5-14400F shared with other agents. Both builds ran with the memory check's 2 GB reserve lowered to 0.5 GB, which main needed to start at all on that machine. CPU is the machine's busy time over the export; memory is the peak summed PSS of the export's processes.
+
+| Export     | Main           | Change         | Main CPU     | Change CPU   | Peak memory, main / change | Captured frames |
+| ---------- | -------------- | -------------- | ------------ | ------------ | -------------------------- | --------------: |
+| Whole 3:00 | 367.0, 436.4 s | 206.1, 224.8 s | 4725, 4916 s | 2679, 3057 s | 6.5 to 7.9 / 7.0 to 7.1 GB |        760 / 87 |
+
+The 87 frames still captured are the two dissolves and the titles that land on punch-ins, so both builds stay mixed exports with libx264. Without the adjustment layer main took 161.2 s for the same cut, and 151.7 s with NVENC and nothing captured; the browser's frames, not the CPU encoder, were the cost. Against main's output, all 4,680 frames without a title are identical, each title starts and ends on the same frame, the titled frames differ by 0.1 to 1.5/255 on average with at most 1.03/255 bias, and the sound is sample-identical.
 
 ### Formats, sizes and rates
 

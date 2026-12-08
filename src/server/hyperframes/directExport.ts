@@ -68,6 +68,7 @@ type Piece = SourceSegment &
     cube?: string;
     foreground?: { path: string; start: number };
     adjustmentCubes?: string[];
+    overTitleCubes?: string[];
   };
 /** An encoded run of frames, in the export's frame numbers. */
 export type EncodedPart = { start: number; end: number; path: string };
@@ -184,9 +185,10 @@ export async function prepareDirectExport(
   }
   // One bake per distinct grade, at 65 points, written where every part's FFmpeg reads it.
   const cubes = new Map<string, string>();
-  const grades = segments.flatMap(({ grade, adjustments }) => [
+  const grades = segments.flatMap(({ grade, adjustments, overTitle }) => [
     ...(grade ? [grade] : []),
     ...(adjustments ?? []),
+    ...(overTitle ?? []),
   ]);
   for (const grade of grades) {
     const key = JSON.stringify(grade);
@@ -209,6 +211,9 @@ export async function prepareDirectExport(
       ...sources.get(segment.src)!,
       ...(segment.grade && { cube: cubes.get(JSON.stringify(segment.grade)) }),
       adjustmentCubes: (segment.adjustments ?? []).map((grade) =>
+        cubes.get(JSON.stringify(grade))!,
+      ),
+      overTitleCubes: (segment.overTitle ?? []).map((grade) =>
         cubes.get(JSON.stringify(grade))!,
       ),
     })),
@@ -592,28 +597,40 @@ async function encodePartAttempt(
         ? ["format=yuv444p", resize, deliveryFormat]
         : [deliveryFormat, ...(resize ? [resize] : [])];
     const trim = [`trim=end_frame=${frames}`, "setpts=PTS-STARTPTS"];
+    // The graded picture in RGB at the frame's size, under the lower composite's grades.
+    const composite = [
+      ...(!grade.length
+        ? ["scale=flags=accurate_rnd+full_chroma_int", "format=gbrp"]
+        : []),
+      ...(resize ? [resize] : []),
+      ...adjustments,
+    ];
     const delivery = adjustments.length
-      ? [
-          ...(!grade.length
-            ? ["scale=flags=accurate_rnd+full_chroma_int", "format=gbrp"]
-            : []),
-          ...(resize ? [resize] : []),
-          ...adjustments,
-          deliveryMatrix,
-          deliveryFormat,
-        ]
+      ? [...composite, deliveryMatrix, deliveryFormat]
       : [deliveryMatrix, ...format];
     if (piece.foreground) {
       const overlayInput = pieces.length + overlays.length;
       overlays.push(piece.foreground.path);
       const offset = piece.start - piece.foreground.start;
-      // Blend in matching BT.709 YUV so fully clear title pixels leave the
-      // normalized source samples alone. Keep alpha straight through ProRes.
-      chains.push(
-        `[${index}:${source.stream}]${[...layer, ...grade, ...delivery, ...trim].join(",")}[base${index}]`,
-        `[${overlayInput}:v]trim=start_frame=${offset}:end_frame=${offset + frames},settb=1/${fps.num},setpts=N*${fps.den},${deliveryMatrix},format=yuva420p[title${index}]`,
-        `[base${index}][title${index}]overlay=shortest=1:format=yuv420:alpha=straight,${deliveryTags}[p${index}]`,
-      );
+      const title = `[${overlayInput}:v]trim=start_frame=${offset}:end_frame=${offset + frames},settb=1/${fps.num},setpts=N*${fps.den}`;
+      const overTitle = piece.overTitleCubes ?? [];
+      // Grades above the title see the footage and title together, so they composite in RGB, as
+      // the browser does and as an untitled frame grades. The title layer is limited-range
+      // BT.709; naming it keeps the conversion from depending on how FFmpeg carries the tag.
+      if (overTitle.length)
+        chains.push(
+          `[${index}:${source.stream}]${[...layer, ...grade, ...composite, ...trim].join(",")}[base${index}]`,
+          `${title},scale=in_color_matrix=bt709:in_range=tv:flags=accurate_rnd,format=gbrap[title${index}]`,
+          `[base${index}][title${index}]${["overlay=shortest=1:format=gbrp:alpha=straight", ...overTitle.map(gradeLookup), deliveryMatrix, deliveryFormat, deliveryTags].join(",")}[p${index}]`,
+        );
+      // Otherwise blend in matching BT.709 YUV so fully clear title pixels leave the normalized
+      // source samples alone. Keep alpha straight through ProRes.
+      else
+        chains.push(
+          `[${index}:${source.stream}]${[...layer, ...grade, ...delivery, ...trim].join(",")}[base${index}]`,
+          `${title},${deliveryMatrix},format=yuva420p[title${index}]`,
+          `[base${index}][title${index}]overlay=shortest=1:format=yuv420:alpha=straight,${deliveryTags}[p${index}]`,
+        );
       continue;
     }
     chains.push(
