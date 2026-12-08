@@ -821,7 +821,7 @@ The previous single-run ceiling of less than 50 ms would reject all three conten
 
 A temporary negative control removed the seek queue's in-flight guard. The roll reached three pending seeks and failed the one-pending assertion, even with p95 at 34.2 ms. The guard was restored before final validation. Frame pacing alone cannot detect that backlog; the functional seek assertions remain the gate on every run.
 
-The frame-accuracy fixture encodes source frame numbers in binary `drawbox` squares. It needs neither `drawtext` nor a system font; CI's static FFmpeg 6.1.1 reports `No such filter: 'drawtext'`. Local FFmpeg 9.0.2 marks `drawbox` with timeline support, and the browser cases generate and decode the fixture without text.
+The frame-accuracy fixture encodes source frame numbers in binary `drawbox` squares. It needs neither `drawtext` nor a system font; CI's static FFmpeg 7.0.2 (from the `b6.1.1` release of ffmpeg-static) reports `No such filter: 'drawtext'`. Local FFmpeg 9.0.2 marks `drawbox` with timeline support, and the browser cases generate and decode the fixture without text.
 
 ## Position preview
 
@@ -1209,7 +1209,7 @@ Main captured the 720 titled frames in the browser (212 s with the source parts 
 
 ### Titles under adjustment grades
 
-A timeline-wide adjustment grade sent every titled frame to whole-frame capture, which made the export a mixed one. Its graded adjustment also makes the browser screenshot every frame it captures. Now the title layer is laid over the footage with the grades between them applied first, and grades above the title applied to both ([architecture](architecture.md#export-dialog)).
+A timeline-wide adjustment grade sent every titled frame to whole-frame capture, which made the export a mixed one. Its graded adjustment also makes the browser screenshot every frame it captures. Now the title layer is laid over the footage with the grades between them applied first, and grades above the title applied to both, compositing in RGB as the browser does ([architecture](architecture.md#export-dialog)).
 
 The workload is 3:00 of synthetic 1080p30: 56 jump cuts of a graded talking head (noisy test pattern at 31 Mbit/s) with linked sound, a punch-in (115%, moved) on every fourth cut, two 20-frame dissolves, eight 4-second picture-only b-roll inserts, six 4-second lower thirds and a music bed, under one adjustment grade on the top track. It was exported whole at Standard quality through the export route on December 8, 2026, alternating main `c1a21e2` and this change, each run starting at a 1-minute load of 8 or less with 9 GB or more free, on an RTX 5060 and an Intel Core i5-14400F shared with other agents. Both builds ran with the memory check's 2 GB reserve lowered to 0.5 GB, which main needed to start at all on that machine. CPU is the machine's busy time over the export; memory is the peak summed PSS of the export's processes.
 

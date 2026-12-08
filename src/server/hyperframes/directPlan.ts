@@ -778,6 +778,9 @@ export function planDirectExport(
     const underneath =
       title && topmost(showing.filter((clip) => clip !== title));
     const track = Number(top && attribute(top.element, "data-track-index"));
+    const underneathTrack = Number(
+      underneath && attribute(underneath.element, "data-track-index"),
+    );
     const effect = effects.find(
       (span) => span.start <= start && start < span.end,
     );
@@ -823,12 +826,7 @@ export function planDirectExport(
         (!base || "reason" in base || base.placement
           ? "it does not sit over a full-frame video"
           : undefined) ??
-        (activeAdjustments.length &&
-        !Number.isInteger(
-          Number(
-            underneath && attribute(underneath.element, "data-track-index"),
-          ),
-        )
+        (activeAdjustments.length && !Number.isInteger(underneathTrack)
           ? "a colour adjustment has authored layer order"
           : undefined);
       if (unsupported || !base || !underneath)
@@ -864,7 +862,7 @@ export function planDirectExport(
           byTrack.set(layer.track, layer.grade);
       return [...byTrack].sort(([a], [b]) => a - b).map(([, grade]) => grade);
     };
-    const pictureTrack = Number(attribute(picture.element, "data-track-index"));
+    const pictureTrack = overlay ? underneathTrack : track;
     const grades = gradesBetween(pictureTrack, overlay ? track : Infinity);
     const overTitle = overlay ? gradesBetween(track, Infinity) : [];
     segments.push({
