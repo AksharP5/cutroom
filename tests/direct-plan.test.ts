@@ -11,7 +11,10 @@ import type { CommandInput } from "../src/shared/timeline/schema";
 import {
   parseComposition,
   patchComposition,
+  trackStackingStyle,
 } from "../src/server/timeline/composition";
+import { titleAttributes, titleStyle } from "../src/server/timeline/titles";
+import { defaultTitle } from "../src/shared/timeline/title";
 import {
   LIBRARY_SCRIPTS,
   planDirectExport,
@@ -150,6 +153,45 @@ test("Cutroom's own cuts and b-roll export from the source, and a managed title 
   } finally {
     await fixture.close();
   }
+});
+
+test("a title over graded footage or b-roll keeps every frame on the source, switching at the title's edges", () => {
+  const footage = (id: string, from: number, to: number, track: number) =>
+    `<video id="${id}" src="${id}.mp4" muted data-start="${from / 30}" data-duration="${(to - from) / 30}" data-media-start="0" data-track-index="${track}" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover"></video>`;
+  const title = titleAttributes(defaultTitle(fps), fps)
+    .map(([name, value]) => (value === null ? "" : ` ${name}="${value}"`))
+    .join("");
+  // Graded talking head on V1 for 3 s, b-roll on V2 from 1 s to 2 s, a title on V3 from 0.5 s to 2.5 s.
+  const html = `<!doctype html><html><head>${trackStackingStyle("main", [0, 1, 2])}${titleStyle([])}</head><body><main id="main" data-composition-id="main" data-width="640" data-height="360" data-duration="3">${footage("talk", 0, 90, 0).replace("<video", `<video data-color-grading="{&quot;adjust&quot;:{&quot;contrast&quot;:0.2}}"`)}${footage("broll", 30, 60, 1)}<div id="name" class="clip" data-start="0.5" data-duration="2" data-track-index="2"${title}>Name</div></main></body></html>`;
+  const runs = (html: string) => {
+    const plan = planDirectExport(html, fps, null);
+    if ("reason" in plan) throw new Error(plan.reason);
+    return plan.segments.map((run) =>
+      run.kind === "source"
+        ? [run.start, run.end, run.src, run.title ?? null, !!run.grade]
+        : [run.start, run.end, run.reason],
+    );
+  };
+  expect(runs(html)).toEqual([
+    [0, 15, "talk.mp4", null, true],
+    [15, 30, "talk.mp4", "name", true],
+    [30, 60, "broll.mp4", "name", false],
+    [60, 75, "talk.mp4", "name", true],
+    [75, 90, "talk.mp4", null, true],
+  ]);
+  // A punched-in b-roll is placed, which the title layer cannot sit on.
+  expect(
+    runs(
+      html.replace(
+        'object-fit:cover"></video><div',
+        'object-fit:cover;scale:1.2"></video><div',
+      ),
+    )[2],
+  ).toEqual([
+    30,
+    60,
+    '"name" needs the whole frame because it does not sit over a full-frame video',
+  ]);
 });
 
 const video = (attributes = "", style = "") =>

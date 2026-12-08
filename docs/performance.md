@@ -1195,6 +1195,18 @@ NVENC's settings for each tier were chosen against libx264's on four 10-second c
 
 The screen recording is the one clip where Standard NVENC trails, by 0.25 dB and 0.09 VMAF, at a 160 KB file. NVENC keeps to the H.264 level it signals, 4.0 at 1080p30, so grain at High stops near 16 Mbit/s, where libx264 writes 93 Mbit/s under the same level; its PSNR is 1.6 dB lower there and its VMAF higher. Spatial and temporal AQ, P7 and P6 lowered PSNR and VMAF or cost time without a gain. Encoding the camera clip took NVENC 1.4 s of wall time against libx264's 5.6 s, most of NVENC's CPU being the decoder. Comparing frames with different colour tags makes FFmpeg convert one side first, which cost 16 dB on these measurements before both sides were tagged alike.
 
+### Titles over graded footage and b-roll
+
+A lower third used to stay off the source path unless exactly one plain, ungraded video lay under it. A graded talking head or a b-roll insert sent its frames to whole-frame capture, which made the whole export a mixed one, so every source part fell back to libx264 beside the capture browsers. The title layer now sits on the highest clip beneath it when that clip is full-frame opaque video, graded or not ([architecture](architecture.md#export-dialog)).
+
+The workload is 3:00 of synthetic 1080p30: 70 jump cuts of a graded (temperature and contrast) talking head with linked sound, eight 4-second picture-only b-roll inserts, six 4-second lower thirds (one over a b-roll insert) and a music bed. It was exported whole at Standard quality through the export route on December 7, 2026, alternating main `26db10a` and this change, each run starting at a 1-minute load of 8 or less, on an RTX 5060 (driver 615.78) and an Intel Core i5-14400F shared with other agents. Main needed 7.9 GB free to start its capture browsers, more than the machine had, so both builds ran with the memory check's 2 GB reserve lowered to 0.5 GB; main then started one browser. CPU is the machine's busy time over the export.
+
+| Export     | Main time      | Main realtime | Change time  | Change realtime | Main CPU     | Change CPU | Peak load, main / change |
+| ---------- | -------------- | ------------- | ------------ | --------------- | ------------ | ---------- | ------------------------ |
+| Whole 3:00 | 253.6, 255.1 s | 0.71x, 0.71x  | 81.0, 84.1 s | 2.22x, 2.14x    | 2317, 2385 s | 780, 849 s | 41 to 43 / 17 to 19      |
+
+Main captured the 720 titled frames in the browser (212 s with the source parts encoding beside it); the change captures the six title layers in 36 s, one after another, then encodes every frame from the sources with NVENC in 38 s. Against main's output with the same encoder (libx264), the frames without a title are identical, the title switches on and off at the same frames, the titled frames differ by 1.4 to 1.8/255 on average with at most 1.3/255 bias (the grade's LUT against the browser's shader, as in [colour grading](architecture.md#colour-grading)), and the sound is sample-identical.
+
 ### Formats, sizes and rates
 
 MOV, WebM, GIF, another size and another frame rate are captured in the browser ([architecture](architecture.md#export-dialog)). On November 16, 2026, each case below exported the whole of a five-second 1080p30 composition, a title over a 640 x 360 picture-in-picture video, at Standard quality through the render workers, one at a time on a machine shared with other agents (13 to 14 GiB free). Two browsers captured each export. Peak memory is the summed PSS of the export's processes.
