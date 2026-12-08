@@ -60,6 +60,7 @@ import {
   emptyTimelineSettings,
 } from "../../shared/timeline/schema";
 import type {
+  Clip,
   Command,
   CommandBatch,
   CommandInput,
@@ -148,16 +149,69 @@ const refused = (c: Context, error: unknown) => {
   );
 };
 
+/** The fields a split or trim rewrites on the piece it leaves; the rest stay the clip's own. */
+const CUT_FIELDS = [
+  "start",
+  "duration",
+  "mediaStart",
+  "fadeIn",
+  "fadeOut",
+  "automation",
+  "keyframes",
+  "transitionIn",
+  "transitionOut",
+  "versions",
+  "speedSpan",
+  "startRef",
+  "title",
+] as const satisfies readonly (keyof Clip)[];
+
 /**
  * Generic before/after diff for a command batch: identifies clips that only shifted in start time
- * (not named by any command, all other fields unchanged) and derives the post-edit cut frames.
+ * (not named by any command, all other fields unchanged), clips a ripple only cut on a track
+ * outside the edit's targets, and derives the post-edit cut frames.
+ *
+ * Only cut means no command named the clip, it sits on a cut track, and it either existed before
+ * and changed only in what a cut rewrites, or is a piece split off such a clip. Clips the batch
+ * inserted, pasted or froze never are.
  */
 function rippleDiff(
   before: Timeline,
   after: Timeline,
   namedClipIds: ReadonlySet<string>,
-): { shiftedClipIds: Set<string>; frames: number[] } {
+  origins: ReadonlyMap<string, ClipOrigin>,
+  cutTracks: ReadonlySet<number>,
+): { shiftedClipIds: Set<string>; cutClipIds: Set<string>; frames: number[] } {
   const afterById = new Map(after.clips.map((clip) => [clip.id, clip]));
+  const beforeById = new Map(before.clips.map((clip) => [clip.id, clip]));
+  const uncut = (clip: Clip) => {
+    const rest: Partial<Clip> = { ...clip };
+    for (const field of CUT_FIELDS) delete rest[field];
+    return rest;
+  };
+  const onlyCut = (id: string): boolean => {
+    const prev = beforeById.get(id);
+    const next = afterById.get(id);
+    return (
+      !!prev &&
+      !!next &&
+      !namedClipIds.has(id) &&
+      cutTracks.has(prev.track) &&
+      next.track === prev.track &&
+      Bun.deepEquals(uncut(prev), uncut(next))
+    );
+  };
+  const cutClipIds = new Set(
+    after.clips
+      .filter(({ id, track }) => {
+        if (!cutTracks.size || namedClipIds.has(id) || !cutTracks.has(track))
+          return false;
+        if (beforeById.has(id)) return onlyCut(id);
+        const origin = origins.get(id);
+        return !!origin && "copyOf" in origin && onlyCut(origin.copyOf);
+      })
+      .map(({ id }) => id),
+  );
   const shiftedClipIds = new Set<string>();
   const shiftedByDelta = new Map<number, number>();
   const survivingByTrack = new Map<
@@ -216,6 +270,7 @@ function rippleDiff(
 
   return {
     shiftedClipIds,
+    cutClipIds,
     frames: [...cutFrames].sort((a, b) => a - b),
   };
 }
@@ -785,7 +840,13 @@ export function createTimelineRoutes(
         return ids;
       }),
     );
-    const diff = rippleDiff(current.parsed.timeline, timeline, namedClipIds);
+    const diff = rippleDiff(
+      current.parsed.timeline,
+      timeline,
+      namedClipIds,
+      origins,
+      new Set(cuts.keys()),
+    );
     return {
       label,
       history: {
@@ -805,13 +866,8 @@ export function createTimelineRoutes(
       shiftedClipIds: diff.shiftedClipIds.size
         ? diff.shiftedClipIds
         : undefined,
-      // Clips no command named on a track the ripple cut, such as a bed or a grade across the cut:
-      // the cut frame marks them, so their whole length stays out of the agent's span.
-      cutClipIds: new Set(
-        timeline.clips
-          .filter((clip) => cuts.has(clip.track) && !namedClipIds.has(clip.id))
-          .map((clip) => clip.id),
-      ),
+      // A bed or grade the ripple only cut is marked by its cut frame, not its whole length.
+      cutClipIds: diff.cutClipIds,
       batchLabels:
         cutSuffix ||
         summaries.length > 1 ||

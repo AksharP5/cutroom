@@ -532,6 +532,111 @@ test("an agent ripple under a music bed marks the cut, not the bed's whole lengt
   }
 });
 
+test("clips an agent adds after its ripple keep their marks on the tracks it cut", async () => {
+  const fixture = await projectFixture();
+  const { app, store } = fixture;
+  app.route("/api/cutroom", createTimelineRoutes(store, fixture.review));
+  const project = await store.create({ name: "Add after a ripple" });
+  const media = Bun.spawnSync(
+    [
+      "ffmpeg",
+      "-v",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      "color=c=blue:s=64x36:r=30:d=2",
+      "-f",
+      "lavfi",
+      "-i",
+      "sine=frequency=440:duration=2",
+      "-shortest",
+      join(project.path, "broll.mp4"),
+    ],
+    { stderr: "pipe" },
+  );
+  expect(media.exitCode).toBe(0);
+  const shots = ["a", "b", "c", "d"].map(
+    (id, index) =>
+      `<div id="${id}" class="clip" data-start="${index * 5}" data-duration="5" data-track-index="0">${id}</div>`,
+  );
+  await writeFile(
+    join(project.path, "index.html"),
+    `<!doctype html><html><body><main data-composition-id="main" data-fps="30" data-duration="20">${shots.join("")}` +
+      `<div id="t0" class="clip" data-start="0" data-duration="19" data-track-index="1">Chapter</div>` +
+      `<div id="label" class="clip" data-start="19" data-duration="1" data-track-index="1">Label</div>` +
+      `<audio id="bed" src="bed.wav" data-start="0" data-duration="20" data-track-index="2"></audio></main></body></html>`,
+  );
+  const path = `/api/cutroom/projects/${project.id}`;
+  const headers = {
+    "content-type": "application/json",
+    [AGENT_HEADER]: "external",
+  };
+  try {
+    const before = TimelineViewSchema.parse(
+      await (await app.request(`${path}/timeline`)).json(),
+    );
+    const copy = await app.request(`${path}/timeline/copy`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        clipIds: ["label"],
+        expectedRevision: before.revision,
+      }),
+    });
+    expect(copy.status, await copy.clone().text()).toBe(200);
+    const { id: clipboardId } = await copy.json();
+    const response = await app.request(`${path}/commands`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        expectedRevision: before.revision,
+        commands: [
+          { type: "remove", clipIds: ["b"], ripple: true },
+          // After the ripple V2 and A1 end at 15 s: everything below lands after them.
+          {
+            type: "insert",
+            track: 1,
+            at: 450,
+            clip: { id: "newtitle", kind: "title", text: "End", duration: 30 },
+          },
+          { type: "paste", clipboardId, at: 480 },
+          {
+            type: "insert",
+            track: 0,
+            at: 450,
+            clip: {
+              id: "broll",
+              kind: "video",
+              src: "broll.mp4",
+              duration: 60,
+            },
+            linkedAudio: { id: "broll-sound", track: 2 },
+          },
+        ],
+      }),
+    });
+    expect(response.status, await response.clone().text()).toBe(200);
+    const after = TimelineViewSchema.parse(
+      await (await app.request(`${path}/timeline`)).json(),
+    );
+    const pasted = after.timeline.clips.find(
+      ({ track, start }) => track === 1 && start === 480,
+    );
+    expect(pasted?.id).toBeDefined();
+    expect(
+      after.timeline.clips.find(({ id }) => id === "broll-sound")?.track,
+    ).toBe(2);
+    // The title and bed the ripple cut are marked by the cut; what the agent added is marked whole.
+    expect(after.agentChanges?.toSorted()).toEqual(
+      ["b", "broll", "broll-sound", "newtitle", pasted!.id].toSorted(),
+    );
+    expect(after.agentFrames).toContain(150);
+  } finally {
+    await fixture.close();
+  }
+});
+
 test("closeGap records the gap start frame rather than an arbitrary frame inside the gap", async () => {
   const fixture = await projectFixture();
   const { app, store } = fixture;

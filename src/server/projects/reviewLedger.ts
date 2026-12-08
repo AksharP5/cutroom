@@ -368,6 +368,18 @@ export function appendEdit(
     const index = addTarget(ledger, indexes, composition, clipId);
     return recorded.has(index) ? [] : [{ ...row, index }];
   });
+  // A clip the turn cut earlier and has now edited counts as edited.
+  const edited = new Set(
+    rows.flatMap(({ clipId }) =>
+      clipId !== null && !metadata.cut?.includes(clipId) ? [clipId] : [],
+    ),
+  );
+  if (metadata.historyId !== undefined && edited.size)
+    for (const edit of ledger.edits)
+      if (edit.historyId === metadata.historyId && edit.cut) {
+        const cut = edit.cut.filter((clipId) => !edited.has(clipId));
+        edit.cut = cut.length ? cut : undefined;
+      }
   const last = added.at(-1);
   if (last) {
     last.batchLabels = batchLabels;
