@@ -56,6 +56,8 @@ const SourceSegmentSchema = z.object({
   grade: GradeSchema.optional(),
   /** Lower-track composite grades, applied after placement, in track order. */
   adjustments: z.array(GradeSchema).optional(),
+  /** Grades on tracks above the title, applied to the footage and title together, in track order. */
+  overTitle: z.array(GradeSchema).optional(),
 });
 /** A run of frames the browser draws. */
 const CaptureSegmentSchema = ExportCaptureNoteSchema.extend({

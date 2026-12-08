@@ -128,7 +128,7 @@ type Clip = { src: string; start: number; frames: number; mediaStart: number };
 /**
  * The document Cutroom writes for linked cuts over a music bed, at the given rate, with optional
  * picture-only b-roll on the track above and a title on the track above that. A grade applies to
- * the cuts.
+ * the cuts, and a look is an adjustment layer over everything.
  */
 function project(
   fps: Fps,
@@ -137,6 +137,7 @@ function project(
     broll?: Clip;
     titles?: { start: number; frames: number }[];
     grade?: Grade;
+    look?: Grade;
   } = {},
 ) {
   const seconds = (frames: number) =>
@@ -164,6 +165,10 @@ function project(
       )
         .map(([name, value]) => (value === null ? "" : ` ${name}="${value}"`))
         .join("")}>Alex Rivera</div>`,
+    );
+  if (extras.look)
+    pictures.push(
+      `<div id="look" class="clip" data-start="0" data-duration="${seconds(end)}" data-track-index="3" data-cutroom-adjustment data-color-grading="${JSON.stringify(extras.look).replaceAll('"', "&quot;")}"></div>`,
     );
   return `<!doctype html>
 <html lang="en"><head><meta charset="UTF-8">
@@ -458,7 +463,8 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
         },
         {
           // Graded footage and b-roll under both titles draw from source, the first title
-          // running from the b-roll onto the footage. Chromium captures the titles.
+          // running from the b-roll onto the footage, and a look over everything grades the
+          // titles with them. Chromium captures the titles.
           fps: { num: 30000, den: 1001 },
           clips: [
             { src: "ntsc.mp4", start: 0, frames: 40, mediaStart: 1.2 },
@@ -466,6 +472,7 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
           ],
           broll: { src: "hd.mp4", start: 10, frames: 15, mediaStart: 3 },
           grade: { adjust: { exposure: 0.2, contrast: 0.1 } },
+          look: { adjust: { temperature: 0.3, saturation: -0.2 } },
           titles: [
             { start: 20, frames: 17 },
             { start: 50, frames: 15 },
@@ -496,6 +503,7 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
           broll: "broll" in testCase ? testCase.broll : undefined,
           titles: "titles" in testCase ? [...testCase.titles] : undefined,
           grade: "grade" in testCase ? testCase.grade : undefined,
+          look: "look" in testCase ? testCase.look : undefined,
         });
         await writeFile(
           join(root, "index.html"),

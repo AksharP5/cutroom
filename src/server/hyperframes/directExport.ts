@@ -68,6 +68,7 @@ type Piece = SourceSegment &
     cube?: string;
     foreground?: { path: string; start: number };
     adjustmentCubes?: string[];
+    overTitleCubes?: string[];
   };
 /** An encoded run of frames, in the export's frame numbers. */
 export type EncodedPart = { start: number; end: number; path: string };
@@ -184,9 +185,10 @@ export async function prepareDirectExport(
   }
   // One bake per distinct grade, at 65 points, written where every part's FFmpeg reads it.
   const cubes = new Map<string, string>();
-  const grades = segments.flatMap(({ grade, adjustments }) => [
+  const grades = segments.flatMap(({ grade, adjustments, overTitle }) => [
     ...(grade ? [grade] : []),
     ...(adjustments ?? []),
+    ...(overTitle ?? []),
   ]);
   for (const grade of grades) {
     const key = JSON.stringify(grade);
@@ -209,6 +211,9 @@ export async function prepareDirectExport(
       ...sources.get(segment.src)!,
       ...(segment.grade && { cube: cubes.get(JSON.stringify(segment.grade)) }),
       adjustmentCubes: (segment.adjustments ?? []).map((grade) =>
+        cubes.get(JSON.stringify(grade))!,
+      ),
+      overTitleCubes: (segment.overTitle ?? []).map((grade) =>
         cubes.get(JSON.stringify(grade))!,
       ),
     })),
@@ -609,10 +614,19 @@ async function encodePartAttempt(
       const offset = piece.start - piece.foreground.start;
       // Blend in matching BT.709 YUV so fully clear title pixels leave the
       // normalized source samples alone. Keep alpha straight through ProRes.
+      // Grades above the title then see the footage and title together.
+      const overTitle = piece.overTitleCubes?.length
+        ? [
+            ...gradeFilters(piece.overTitleCubes[0]),
+            ...piece.overTitleCubes.slice(1).map(gradeLookup),
+            deliveryMatrix,
+            deliveryFormat,
+          ]
+        : [];
       chains.push(
         `[${index}:${source.stream}]${[...layer, ...grade, ...delivery, ...trim].join(",")}[base${index}]`,
         `[${overlayInput}:v]trim=start_frame=${offset}:end_frame=${offset + frames},settb=1/${fps.num},setpts=N*${fps.den},${deliveryMatrix},format=yuva420p[title${index}]`,
-        `[base${index}][title${index}]overlay=shortest=1:format=yuv420:alpha=straight,${deliveryTags}[p${index}]`,
+        `[base${index}][title${index}]${["overlay=shortest=1:format=yuv420:alpha=straight", ...overTitle, deliveryTags].join(",")}[p${index}]`,
       );
       continue;
     }
