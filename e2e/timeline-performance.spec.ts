@@ -198,12 +198,16 @@ for (const count of [400, 500] as const)
     },
   );
 
+/** What an input changes first: clip boxes for an edit, the scale for a zoom, or the held clip. */
+type PaintWatch = "edit" | "zoom" | { held: string };
+
 declare global {
   interface Window {
     inputToPaint: {
-      arm(clipId?: string): void;
-      read(event?: "keydown" | "pointermove"): {
+      arm(watch: PaintWatch): void;
+      read(): {
         paint: number;
+        eventTiming: number | null;
         dropped: number;
         stalls: number;
         frames: number;
@@ -213,124 +217,145 @@ declare global {
   }
 }
 
+const gpu = process.env.CUTROOM_E2E_GPU === "1";
+
 /**
  * Input to paint and stalls for the inputs an editor repeats all day, at 1,000 clips and a
- * working zoom: a keyboard edit, a zoom key, and the start of a trim. Each is the median of five
- * presses after one warm-up round, so one slow frame on a shared runner does not fail the gate.
- * Click selection is asserted before Shift+X and its zero-forced-layout press is gated in
+ * working zoom: the keyboard edits, the zoom keys, and the start of a trim. Each is the median of
+ * five presses after one warm-up round, so one slow frame does not fail the gate.
+ * Click selection is asserted before Shift+X and X and its zero-forced-layout press is gated in
  * `e2e/timeline-fit.spec.ts`.
  *
- * A stall is two or more refreshes in a row that drew nothing new. The GPU targets are 32 ms for
- * keys and 16 ms for drag start with no dropped frame. Because Event Timing does not report
- * `pointermove`, trim drag start sends a single move past snap reach, observes the held clip's
- * first changed geometry (`data-held` + `transform`), and reads the next `requestAnimationFrame`
- * timestamp as a presentation proxy (~30 ms at 60 Hz with zero dropped frames because
- * `pointermove` coalesces into `requestAnimationFrame`). CI's software renderer misses the GPU
- * targets (Shift+X measured 80 to 112 ms across runs on GitHub software runners) and single
- * dropped frames swing between runs of the same code, so these budgets are CI software ceilings
- * and gate stalls; the log keeps every dropped frame. docs/performance.md has the GPU, local
- * software, and CI numbers.
+ * Paint runs from the input's event timestamp to a message posted from the first animation frame
+ * after the timeline changes, so it ends once that frame's style, layout and paint are done. The
+ * budgets are on its median. Event Timing's duration is logged beside it and not gated: it
+ * reports in 8 ms steps, too coarse to tell a 34 ms press from a 32 ms one, and either lands on
+ * the second or third 60 Hz frame after a discrete press. With the GPU (`CUTROOM_E2E_GPU=1`) the
+ * budgets are 32 ms for E, X, W and drag start and 40 ms for Shift+X and the zoom keys; reopen
+ * those two if they pass 50 ms. CI's software renderer misses the GPU budgets (Shift+X measured
+ * 80 to 112 ms on GitHub software runners), so there they are ceilings that catch a large
+ * regression. A stall is two or more refreshes in a row that drew nothing new; single dropped
+ * frames swing between runs of the same code, so the log keeps every one and the gate counts
+ * stalls. An edit commits with about three stalls on GitHub's software runner, and W with four,
+ * so there the ceiling is five; with the GPU it stays three. docs/performance.md has the numbers.
  */
+const editStalls = gpu ? 3 : 5;
 const paintBudgets = {
-  "Shift+X ripple delete": { paint: 136, stalls: 3 },
-  "Ctrl+= zoom": { paint: 64, stalls: 0 },
-  "Ctrl+- zoom": { paint: 64, stalls: 0 },
-  "trim drag start": { paint: 48, stalls: 0 },
+  "E razor": { paint: gpu ? 32 : 136, stalls: editStalls },
+  "X lift": { paint: gpu ? 32 : 136, stalls: editStalls },
+  "W ripple trim": { paint: gpu ? 32 : 136, stalls: editStalls },
+  "Shift+X ripple delete": { paint: gpu ? 40 : 136, stalls: editStalls },
+  "Ctrl+= zoom": { paint: gpu ? 40 : 64, stalls: 0 },
+  "Ctrl+- zoom": { paint: gpu ? 40 : 64, stalls: 0 },
+  "trim drag start": { paint: gpu ? 32 : 48, stalls: 0 },
 };
 
 test(
-  "1,000 clips paint a keyboard edit, a zoom key and a drag start inside their budgets",
+  "1,000 clips paint keyboard edits, zoom keys and a drag start inside their budgets",
   { tag: "@performance" },
   async ({ page, request }) => {
-    test.setTimeout(240_000);
+    test.setTimeout(300_000);
     await page.addInitScript(() => {
       if (window !== top) return;
       // Event Timing reports an input's time to the next paint, in steps of 8 ms, once it
       // reaches 16 ms. An input that reports nothing painted sooner.
-      const events: { name: string; start: number; duration: number }[] = [];
+      const events: { start: number; duration: number }[] = [];
       // A variable, as the DOM library has no type for Event Timing's threshold yet.
       const timing = { type: "event", durationThreshold: 16, buffered: true };
       new PerformanceObserver((list) => {
         for (const entry of list.getEntries())
-          if (entry.name === "keydown" || entry.name === "pointerdown")
+          if (entry.name === "keydown")
             events.push({
-              name: entry.name,
               start: entry.startTime,
               duration: entry.duration,
             });
       }).observe(timing);
       let frames: number[] = [];
       let armed = 0;
-      let moveAt = 0;
-      let trimPaint: number | null = null;
-      let watchingTrim: MutationObserver | null = null;
-      document.addEventListener(
-        "pointermove",
-        (event) => {
-          if (armed && trimPaint === null) moveAt = event.timeStamp;
-        },
-        true,
-      );
+      let inputAt = 0;
+      let paint: number | null = null;
+      // A drag's pointermove has no Event Timing entry; keys report theirs.
+      let key = true;
+      let watching: MutationObserver | null = null;
+      for (const type of ["keydown", "pointermove"])
+        document.addEventListener(
+          type,
+          (event) => {
+            if (armed && !inputAt) inputAt = event.timeStamp;
+          },
+          true,
+        );
       const loop = (time: number) => {
         if (armed) frames.push(time);
         requestAnimationFrame(loop);
       };
       requestAnimationFrame(loop);
       window.inputToPaint = {
-        arm(clipId?: string) {
-          watchingTrim?.disconnect();
-          watchingTrim = null;
+        arm(watch: PaintWatch) {
+          watching?.disconnect();
           armed = performance.now();
           frames = [];
-          moveAt = 0;
-          trimPaint = null;
-          const target = clipId
-            ? document.querySelector<HTMLElement>(
-                `[data-clip="${CSS.escape(clipId)}"]`,
-              )
-            : null;
-          if (target) {
-            const initialTransform = target.style.transform;
-            const observer = new MutationObserver(() => {
-              if (
-                !moveAt ||
-                trimPaint !== null ||
-                !target.hasAttribute("data-held") ||
-                target.style.transform === initialTransform
-              )
-                return;
-              const start = moveAt;
-              observer.disconnect();
-              watchingTrim = null;
-              requestAnimationFrame((presented) => {
-                trimPaint = Math.round(presented - start);
-              });
+          inputAt = 0;
+          paint = null;
+          key = typeof watch !== "object";
+          const grid = document.querySelector<HTMLElement>(".tl-grid")!;
+          const held =
+            typeof watch === "object"
+              ? document.querySelector<HTMLElement>(
+                  `[data-clip="${CSS.escape(watch.held)}"]`,
+                )
+              : null;
+          const initialTransform = held?.style.transform;
+          const isClip = (node: Node) =>
+            node instanceof HTMLElement && node.matches(".tl-clip[data-clip]");
+          // Only the input's own change ends the time, not a filmstrip tile or a playhead move.
+          const shows = (record: MutationRecord) => {
+            if (held)
+              return (
+                held.hasAttribute("data-held") &&
+                held.style.transform !== initialTransform
+              );
+            if (watch === "zoom")
+              return record.target === grid && record.attributeName === "style";
+            return record.type === "childList"
+              ? [...record.addedNodes, ...record.removedNodes].some(isClip)
+              : record.attributeName === "style" && isClip(record.target);
+          };
+          const observer = new MutationObserver((records) => {
+            if (!inputAt || !records.some(shows)) return;
+            const start = inputAt;
+            observer.disconnect();
+            requestAnimationFrame(() => {
+              const channel = new MessageChannel();
+              channel.port1.onmessage = () => {
+                paint = performance.now() - start;
+              };
+              channel.port2.postMessage(null);
             });
-            observer.observe(target, {
-              attributes: true,
-              attributeFilter: ["data-held", "style"],
-            });
-            watchingTrim = observer;
-          }
+          });
+          observer.observe(held ?? grid, {
+            subtree: !held,
+            childList: !held,
+            attributes: true,
+            ...(held && { attributeFilter: ["data-held", "style"] }),
+          });
+          watching = observer;
         },
-        read(event = "keydown") {
-          watchingTrim?.disconnect();
-          watchingTrim = null;
+        read() {
+          watching?.disconnect();
+          watching = null;
           const since = armed;
           armed = 0;
           const gaps = frames
             .slice(1)
             .map((time, index) => time - frames[index]!);
           const interval = [...gaps].sort((a, b) => a - b)[gaps.length >> 1]!;
-          const timed = events.filter(
-            (entry) => entry.name === event && entry.start >= since,
-          );
-          const paint =
-            event === "pointermove"
-              ? (trimPaint ?? Number.NaN)
-              : Math.max(16, ...timed.map((entry) => entry.duration));
+          const timed = events.filter((entry) => entry.start >= since);
           return {
-            paint,
+            paint: paint === null ? Number.NaN : Math.round(paint * 10) / 10,
+            eventTiming: key
+              ? Math.max(16, ...timed.map((entry) => entry.duration))
+              : null,
             // Refreshes the display had that drew nothing new, counting from the typical interval.
             dropped: gaps.reduce(
               (sum, gap) => sum + Math.max(0, Math.round(gap / interval) - 1),
@@ -367,23 +392,43 @@ test(
       grid.evaluate((element: HTMLElement) =>
         Number(element.style.getPropertyValue("--ppf")),
       );
+    // Where every drawn clip sits, to see that an edit took effect and that Undo restored it.
+    const lanes = () =>
+      page.evaluate(() =>
+        [
+          ...document.querySelectorAll<HTMLElement>(
+            ".tl-lanes .tl-clip[data-clip]",
+          ),
+        ]
+          .map(
+            (element) =>
+              `${element.dataset.clip} ${element.style.left} ${element.style.width}`,
+          )
+          .sort()
+          .join("\n"),
+      );
+    const ruler = (await page.locator(".tl-ruler").boundingBox())!;
     // The first round warms the editor up and is not counted.
     let warm = false;
     const measure = async (
       name: keyof typeof paintBudgets,
       input: () => Promise<void>,
-      event: "keydown" | "pointermove" = "keydown",
-      settle = 600,
-      clipId?: string,
+      watch: PaintWatch = "edit",
     ) => {
-      await page.evaluate((id) => window.inputToPaint.arm(id), clipId);
+      await page.evaluate((watch) => window.inputToPaint.arm(watch), watch);
       await input();
-      await page.waitForTimeout(settle);
-      const sample = await page.evaluate(
-        (event) => window.inputToPaint.read(event),
-        event,
-      );
+      await page.waitForTimeout(600);
+      const sample = await page.evaluate(() => window.inputToPaint.read());
       if (warm) samples[name].push(sample);
+    };
+    // An edit key, checked to change the timeline and undone.
+    const edit = async (name: keyof typeof paintBudgets, key: string) => {
+      const before = await lanes();
+      await measure(name, () => page.keyboard.press(key));
+      expect(await lanes(), `${name} changes the timeline`).not.toBe(before);
+      await page.keyboard.press("Control+z");
+      await expect.poll(lanes).toBe(before);
+      await page.waitForTimeout(800);
     };
     for (let run = 0; run < 6; run++) {
       warm = run > 0;
@@ -409,19 +454,26 @@ test(
           width: picked.box.width,
         };
       }, run);
-      await page.mouse.click(clip.x + 12, clip.y);
-      await expect(
-        page.locator(`[data-clip-outline="${clip.id}"]`),
-      ).toBeVisible();
-      await page.waitForTimeout(400);
-      await measure("Shift+X ripple delete", () =>
-        page.keyboard.press("Shift+X"),
+      for (const [name, key] of [
+        ["Shift+X ripple delete", "Shift+X"],
+        ["X lift", "x"],
+      ] as const) {
+        await page.mouse.click(clip.x + 12, clip.y);
+        await expect(
+          page.locator(`[data-clip-outline="${clip.id}"]`),
+        ).toBeVisible();
+        await page.waitForTimeout(400);
+        await edit(name, key);
+        await page.keyboard.press("Escape");
+      }
+      // The playhead inside the clip, for the razor and the trim to it.
+      await page.mouse.click(
+        clip.x + clip.width / 2,
+        ruler.y + ruler.height / 2,
       );
-      await expect(page.locator(`[data-clip="${clip.id}"]`)).toHaveCount(0);
-      await page.keyboard.press("Control+z");
-      await expect(page.locator(`[data-clip="${clip.id}"]`)).toBeVisible();
-      await page.waitForTimeout(800);
-      await page.keyboard.press("Escape");
+      await page.waitForTimeout(400);
+      await edit("E razor", "e");
+      await edit("W ripple trim", "w");
       await page.mouse.move(clip.right - 2, clip.y);
       await page.waitForTimeout(120);
       await page.mouse.down();
@@ -429,9 +481,7 @@ test(
       await measure(
         "trim drag start",
         () => page.mouse.move(clip.right - 22, clip.y),
-        "pointermove",
-        600,
-        clip.id,
+        { held: clip.id },
       );
       await expect(page.locator(".tl-readout")).toBeVisible();
       const heldClip = page.locator(`[data-clip="${clip.id}"][data-held]`);
@@ -442,10 +492,18 @@ test(
       await page.mouse.up();
       await page.waitForTimeout(500);
       const beforeZoomIn = await scale();
-      await measure("Ctrl+= zoom", () => page.keyboard.press("Control+Equal"));
+      await measure(
+        "Ctrl+= zoom",
+        () => page.keyboard.press("Control+Equal"),
+        "zoom",
+      );
       expect(await scale()).toBeGreaterThan(beforeZoomIn);
       const beforeZoomOut = await scale();
-      await measure("Ctrl+- zoom", () => page.keyboard.press("Control+Minus"));
+      await measure(
+        "Ctrl+- zoom",
+        () => page.keyboard.press("Control+Minus"),
+        "zoom",
+      );
       expect(await scale()).toBeLessThan(beforeZoomOut);
     }
     const median = (values: number[]) =>
@@ -455,13 +513,14 @@ test(
         name,
         {
           paint: median(runs.map((run) => run.paint)),
+          eventTiming: median(runs.map((run) => run.eventTiming ?? 0)),
           dropped: median(runs.map((run) => run.dropped)),
           stalls: median(runs.map((run) => run.stalls)),
           runs,
         },
       ]),
     );
-    console.log(JSON.stringify({ inputToPaint: summary }));
+    console.log(JSON.stringify({ gpu, inputToPaint: summary }));
     for (const [name, budget] of Object.entries(paintBudgets)) {
       const { paint, stalls } = summary[name]!;
       expect(paint, `${name}: median input to paint, ms`).toBeLessThanOrEqual(
