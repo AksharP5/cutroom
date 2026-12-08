@@ -99,6 +99,7 @@ export class SourceDecoder {
   /** Newer lookahead replaces the remaining frames in this range. */
   #ahead: { from: number; next: number; to: number } | null = null;
   #prefetching = false;
+  #requests = 0;
   /** Frames the current run has put out, so a sent frame is known to be in flight or gone. */
   readonly #produced = new Set<number>();
   readonly #frames = new Map<number, VideoFrame>();
@@ -273,9 +274,17 @@ export class SourceDecoder {
   }
 
   #enqueue(index: number, sequential: boolean) {
-    const run = this.#queue.then(() => this.#decode(index, sequential));
+    this.#requests++;
+    const run = this.#queue
+      .then(() => this.#decode(index, sequential))
+      .finally(() => this.#requests--);
     this.#queue = run.catch(() => {});
     return run;
+  }
+
+  /** Whether a frame request or a prefetch is still being decoded. */
+  get busy() {
+    return this.#requests > 0 || this.#prefetching;
   }
 
   /** The frame as the current run puts it out, or null when the run ends without it. */
@@ -564,20 +573,21 @@ export class SourceDecoder {
 const sources = new Set<SourceDecoder>();
 /** When the pipeline last asked each source for a frame. */
 const lastAsked = new WeakMap<SourceDecoder, number>();
-/** A source not asked for this long, such as a clip already played past, is idle. */
+/** A source not asked for this long and decoding nothing, such as a clip played past, is idle. */
 const IDLE = 1000;
 /**
- * Over budget, idle sources give up their frames first, the longest idle first, even the last
- * one drawn. Then the frame furthest from where its decoder is wanted goes, in any source, so
- * frames a lane has prepared, such as the next step's or a clip's opening, outlast frames another
- * lane passed through on its way from a keyframe or has already shown. The frame just decoded
- * stays: a request may be waiting for it.
+ * Over budget, idle sources give up their frames first, the longest idle first. Then the frame
+ * furthest from where its decoder is wanted goes, in any source, so frames a lane has prepared,
+ * such as the next step's or a clip's opening, outlast frames another lane passed through on its
+ * way from a keyframe or has already shown. Each lane's last drawn picture goes last, and the
+ * frame just decoded stays: a request may be waiting for it.
  */
 function evict(from: SourceDecoder, keep: VideoFrame) {
   sources.add(from);
   const now = performance.now();
   if (!lastAsked.has(from)) lastAsked.set(from, now);
-  const idleFor = (source: SourceDecoder) => now - (lastAsked.get(source) ?? 0);
+  const idleFor = (source: SourceDecoder) =>
+    source.busy ? 0 : now - (lastAsked.get(source) ?? 0);
   while (frameBudget.used > frameBudget.limit) {
     let victim: {
       source: SourceDecoder;
@@ -585,9 +595,9 @@ function evict(from: SourceDecoder, keep: VideoFrame) {
       rank: [number, number];
     } | null = null;
     for (const source of sources) {
-      const idle = idleFor(source);
-      const found = source.furthest(keep, idle <= IDLE);
+      const found = source.furthest(keep);
       if (!found) continue;
+      const idle = idleFor(source);
       const rank: [number, number] =
         idle > IDLE ? [1, idle] : [0, found.distance];
       if (
@@ -600,9 +610,9 @@ function evict(from: SourceDecoder, keep: VideoFrame) {
     if (!victim) break;
     victim.source.release(victim.index);
   }
-  // One last picture per lane can exceed the budget on projects with many
-  // files. Keep those pictures only while there is room for them, the
-  // source asked for least recently giving its up first.
+  // A lane's last drawn picture can still be on screen, so it goes last. One
+  // per lane can exceed the budget on projects with many files: keep them only
+  // while there is room, the source asked for least recently giving its up first.
   const order = [...sources].sort((a, b) => idleFor(b) - idleFor(a));
   for (const victim of order) {
     if (frameBudget.used <= frameBudget.limit) break;

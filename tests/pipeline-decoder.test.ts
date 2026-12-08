@@ -207,7 +207,7 @@ test("a clip's prepared opening outlasts the frames playback has already shown",
 test("a source not asked for lately gives up its frames before the playing lane's lookahead", async () => {
   const codecs = fakeCodecs();
   const limit = frameBudget.limit;
-  frameBudget.limit = 128 * 10;
+  frameBudget.limit = 128 * 11;
   const create = track(90, 30);
   const passed = create();
   const playing = create();
@@ -241,6 +241,58 @@ test("a scrub decoder decodes only the frame it is asked for", async () => {
     expect(codecs.decoded).toEqual([10]);
   } finally {
     decoder.close();
+    codecs.restore();
+  }
+});
+
+test("a lane still walking to its frame after a second keeps that frame", async () => {
+  const codecs = fakeCodecs();
+  const limit = frameBudget.limit;
+  frameBudget.limit = 128 * 18;
+  const create = track(700, 700);
+  const shown = create();
+  const spare = create();
+  try {
+    for (let frame = 0; frame < 16; frame++)
+      (await shown.frame(frame, true)).close();
+    // The viewer keeps drawing the shown lane while the spare walks a long GOP.
+    const drawing = setInterval(
+      () => void shown.frame(15).then((frame) => frame.close()),
+      50,
+    );
+    const target = 600;
+    spare.prefetch(target, target + 2);
+    await until(() => codecs.decoded.includes(target + 2));
+    clearInterval(drawing);
+    await Bun.sleep(20);
+    expect(
+      [target, target + 1, target + 2].filter((frame) => spare.has(frame)),
+    ).toEqual([target, target + 1, target + 2]);
+  } finally {
+    shown.close();
+    spare.close();
+    frameBudget.limit = limit;
+    codecs.restore();
+  }
+}, 10000);
+
+test("a paused clip's picture outlasts the frames another lane passes through", async () => {
+  const codecs = fakeCodecs();
+  const limit = frameBudget.limit;
+  frameBudget.limit = 128 * 10;
+  const create = track(90, 30);
+  const paused = create();
+  const warming = create();
+  try {
+    (await paused.frame(10)).close();
+    await Bun.sleep(1100);
+    // Another lane starts from its keyframe, passing through frames nobody will draw.
+    (await warming.frame(50)).close();
+    expect(paused.has(10)).toBe(true);
+  } finally {
+    paused.close();
+    warming.close();
+    frameBudget.limit = limit;
     codecs.restore();
   }
 });
