@@ -925,7 +925,7 @@ export const CommandSchema = z.discriminatedUnion("type", [
         .boolean()
         .default(false)
         .describe(
-          "Remove the selected time ranges across participating tracks, cutting overlapping clips and closing the full gap",
+          "Remove the selected time ranges across participating tracks, cutting overlapping clips and closing the full gap. Refused when that would remove a whole clip not in clipIds; add it to clipIds, or lift with ripple: false",
         ),
       ids: pieceIds,
     })
