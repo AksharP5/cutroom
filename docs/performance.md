@@ -1017,6 +1017,19 @@ On November 15, 2026 the interview above (seeking to frame 90, the title stylesh
 
 Two things reloaded it on main. The runtime positions a clip it has not laid out on its next layout pass, at most three times a second, so in a burst that pass changed an added clip's style after the update had confirmed the document, and the next comparison refused it. And the viewer abandoned an update the page had started; the page finished it but refused the next one, and the reload it fell back to could come up ineligible for live updates. An update that adds clips now waits for that layout pass, which costs nothing when the last pass is older than a third of a second and up to a third of a second in a burst.
 
+### Razor and ripple delete at 1,000 clips
+
+On December 7, 2026 a 1,000-clip project (linked picture and sound pairs, a music bed under all of them, 22 titles) took 20 E presses and 20 Shift+X presses on a selected picture clip per build, interleaved between main and this change in one headless Chromium with hardware ANGLE, 1-minute load 1.5 to 1.7. The time is keydown to the viewer showing the edited revision's frame. Every press updated the document in place on both builds.
+
+| Key     | Build       | Median |      Range | "Loading frame" shown |
+| ------- | ----------- | -----: | ---------: | --------------------: |
+| E       | main        | 777 ms | 730 to 879 |              20 of 20 |
+| E       | this change | 364 ms | 346 to 847 |               2 of 20 |
+| Shift+X | main        | 903 ms | 837 to 955 |              20 of 20 |
+| Shift+X | this change | 396 ms | 367 to 426 |               0 of 20 |
+
+On main both keys added clips the timing snapshot did not have: E's two halves, and the music bed's tail after a ripple delete through it. The server compiled the whole document for them, 400 to 540 ms at this size, before the page could update. A piece of a clip now takes its twin's compiled markup, and the timing request takes 30 to 50 ms. Shift+X also retimed every title after the cut, and refreshing their animations queried the document's animations and forced a layout once per title, about 80 ms for 22 titles; it now does each once, about 6 ms. The E samples that showed the label were the first press and one press that took 847 ms.
+
 ## Paused title edits
 
 The paused timing operation also carries existing Cutroom titles' validated attributes and plain text. It confirms the saved revision after seeking and painting, as timing does. Source and dependency revisions, parent-held eligibility and the live DOM comparison still gate it. [The architecture](architecture.md#cutrooms-own-editor) describes the title contract and reload rules.
