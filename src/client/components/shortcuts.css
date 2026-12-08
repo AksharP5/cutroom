@@ -20,7 +20,7 @@
 .shortcut-scroll {
   min-height: 0;
   overflow-y: auto;
-  padding: 0 var(--space-4) var(--space-2);
+  padding: 0 var(--space-4) var(--space-4);
 }
 .shortcut-scroll > p {
   margin: 0 0 var(--space-2);
