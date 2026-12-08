@@ -152,6 +152,8 @@ export async function listMedia(project: Project): Promise<MediaClip[]> {
     }
     for (let index = 0; index < elements.length; index++) {
       const element = elements[index]!;
+      // A clip linked to a transcript's clip is cut with it and shows through it.
+      if (element.hasAttribute("data-cutroom-partner")) continue;
       if (
         element.hasAttribute("data-cutroom-transcript") &&
         element.id.includes("-cut-")

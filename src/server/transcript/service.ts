@@ -327,7 +327,7 @@ export function createTranscriptService(
             ),
           ].map((element) => element.id),
         ]);
-        const after = applyTranscriptCuts(
+        const { html: after, partners } = applyTranscriptCuts(
           source.content,
           transcript,
           nextIds,
@@ -341,6 +341,7 @@ export function createTranscriptService(
         // The original piece and every old piece leave the file, so their ids are spent too.
         await recordClipIds(project, used);
         transcript.cutWordIds = nextIds;
+        if (partners.length) transcript.original.partners = partners;
         // Captions of these words follow the cut in the same undo step.
         const captions = await followTranscript(
           project,

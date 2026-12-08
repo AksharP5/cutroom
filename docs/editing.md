@@ -270,9 +270,9 @@ Add a video or audio clip to the timeline, then choose it in Script to transcrib
 
 Word times refer to original media. The displayed timeline time is derived from the current media source, including cuts and moved clips.
 
-A direct cut removes the selected words' source intervals, splits the media element into kept pieces, and ripples subsequent clips on that lane. Other lanes keep their timing. Restoring words rebuilds the kept intervals. Both HTML and script metadata change in one history window.
+A direct cut removes the selected words' source intervals, splits the media element into kept pieces, and ripples subsequent clips on that lane. A clip linked to it, such as the sound F9 places under a video, is cut at the same frames and its lane ripples by the same amount, so picture and sound stay in sync; each kept stretch links its own picture and sound, as a razor does. Other lanes keep their timing. Restoring words rebuilds the kept intervals on every lane. Both HTML and script metadata change in one history window.
 
-Direct script edits currently require a local, independently timed media element. Nested timed scenes, linked media, independently changed split pieces, and media-specific scripted animation are refused rather than rewritten ambiguously. Use the agent handoff for those edits.
+Direct script edits currently require a local media element. A linked clip must cover the same stretch of the timeline at the same rate; unlink one that does not. Nested timed scenes, independently changed split pieces, and media-specific scripted animation are refused rather than rewritten ambiguously. Use the agent handoff for those edits.
 
 ### Captions
 

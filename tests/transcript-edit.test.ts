@@ -875,7 +875,7 @@ test("script cuts recheck links and animation added after transcript import", as
         wordIds: ["three"],
         action: "cut",
       }),
-    ).rejects.toThrow("linked media");
+    ).rejects.toThrow("covers a different part of the timeline");
     expect(await readFile(join(project.path, "index.html"), "utf8")).toBe(
       linked,
     );
@@ -893,6 +893,83 @@ test("script cuts recheck links and animation added after transcript import", as
     expect(await readFile(join(project.path, "index.html"), "utf8")).toBe(
       animated,
     );
+  } finally {
+    await service.dispose();
+    await fixture.close();
+  }
+});
+
+test("a script cut ripples a linked picture and its sound together, and restoring a word restores both", async () => {
+  const fixture = await projectFixture();
+  const service = createTranscriptService(fixture.store);
+  try {
+    const project = await fixture.store.create({ name: "Linked talking head" });
+    const index = join(project.path, "index.html");
+    const pair = (id: string, start: number, duration: number, link: string) =>
+      `<video id="${id}" class="clip" src="footage.mp4" muted data-start="${start}" data-duration="${duration}" data-track-index="0" data-media-start="${start + 2}" data-link="${link}"></video>` +
+      `<audio id="${id}-sound" src="footage.mp4" data-start="${start}" data-duration="${duration}" data-track-index="1" data-media-start="${start + 2}" data-link="${link}"></audio>`;
+    const linked = `<!doctype html><html><body><main data-composition-id="main" data-width="1920" data-height="1080" data-duration="14">${pair("talk", 0, 10, "lk-1")}${pair("next", 10, 4, "lk-2")}<div id="cutroom-look" data-cutroom-adjustment data-cutroom-look data-start="0" data-duration="14" data-track-index="2"></div></main></body></html>`;
+    await writeFile(index, linked);
+    await writeFile(join(project.path, "footage.mp4"), "media");
+    // The sound names the transcript as well as the picture does.
+    const transcript = await service.importTranscript(project, {
+      sourceFile: "index.html",
+      mediaPath: "footage.mp4",
+      elementId: "talk-sound",
+      language: "en",
+      words,
+    });
+    const clips = async () => {
+      const { document } = parseSourceDocument(await readFile(index, "utf8"));
+      const timing = (selector: string) =>
+        [...document.querySelectorAll(selector)].map((element) =>
+          [
+            "data-start",
+            "data-duration",
+            "data-media-start",
+            "data-track-index",
+            "data-link",
+          ]
+            .map((name) => element.getAttribute(name))
+            .join(" "),
+        );
+      return {
+        picture: timing("video"),
+        sound: timing("audio"),
+        root: document
+          .querySelector("[data-composition-id]")
+          ?.getAttribute("data-duration"),
+        look: document
+          .querySelector("#cutroom-look")
+          ?.getAttribute("data-duration"),
+      };
+    };
+    const edit = (action: "cut" | "restore", ...wordIds: string[]) =>
+      service.cutWords(project, transcript.id, { action, wordIds });
+
+    const { value: cut } = await edit("cut", "three", "four");
+    expect(cut.duration).toBe(8);
+    expect(await clips()).toEqual({
+      picture: ["0 2 2 0 lk-1", "2 6 6 0 lk-3", "8 4 12 0 lk-2"],
+      sound: ["0 2 2 1 lk-1", "2 6 6 1 lk-3", "8 4 12 1 lk-2"],
+      root: "12",
+      look: "12",
+    });
+    // A later cut finds the sound's pieces again.
+    await edit("cut", "one");
+    expect((await clips()).sound).toEqual([
+      "0 1 3 1 lk-1",
+      "1 6 6 1 lk-3",
+      "7 4 12 1 lk-2",
+    ]);
+
+    await edit("restore", "one", "three", "four");
+    expect(await clips()).toEqual({
+      picture: ["0 10 2 0 lk-1", "10 4 12 0 lk-2"],
+      sound: ["0 10 2 1 lk-1", "10 4 12 1 lk-2"],
+      root: "14",
+      look: "14",
+    });
   } finally {
     await service.dispose();
     await fixture.close();

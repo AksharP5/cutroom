@@ -62,6 +62,10 @@ const ClipOriginalSchema = z.object({
   duration: z.number().positive(),
   mediaStart: z.number().nonnegative(),
   playbackRate: z.number().positive(),
+  /** Clips linked to the transcript's clip when it was first cut, which Script cuts with it. */
+  partners: z
+    .array(z.object({ elementId: z.string(), html: z.string() }))
+    .optional(),
 });
 export const TranscriptSchema = z.object({
   id: z.string(),

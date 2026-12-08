@@ -13,6 +13,7 @@ import {
   SourceSchema,
   TranscriptViewSchema,
 } from "../src/shared/project";
+import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import { expect, test } from "./fixtures";
 
 const FPS = 30;
@@ -34,7 +35,12 @@ const SRT = [
 const BAND = "crop=iw*1536/1920:ih*160/1080:iw*192/1920:ih*820/1080";
 
 /** A project whose root plays an 8 s clip with sound, ready for a transcript. */
-async function footageProject(request: APIRequestContext, name: string) {
+async function footageProject(
+  request: APIRequestContext,
+  name: string,
+  /** Places the clip as F9 does: muted picture on V1 linked to its sound on A1. */
+  linked = false,
+) {
   const project = ProjectSchema.parse(
     await (
       await request.post("/api/cutroom/projects", {
@@ -73,7 +79,9 @@ async function footageProject(request: APIRequestContext, name: string) {
     .replace(/<div id="(headline|caption)"[^\n]*<\/div>\n/g, "")
     .replace(
       "</main>",
-      '<video id="talk" class="clip" src="talk.mp4" style="position:absolute;inset:0;width:100%;height:100%" data-start="0" data-duration="8" data-track-index="1" data-has-audio="true"></video>\n</main>',
+      linked
+        ? '<video id="talk" class="clip" src="talk.mp4" style="position:absolute;inset:0;width:100%;height:100%" data-start="0" data-duration="8" data-track-index="0" data-link="talk" muted></video>\n<audio id="talk-audio" src="talk.mp4" data-start="0" data-duration="8" data-track-index="1" data-link="talk"></audio>\n</main>'
+        : '<video id="talk" class="clip" src="talk.mp4" style="position:absolute;inset:0;width:100%;height:100%" data-start="0" data-duration="8" data-track-index="1" data-has-audio="true"></video>\n</main>',
     );
   const written = await request.put(
     `/api/cutroom/projects/${project.id}/source`,
@@ -333,6 +341,60 @@ async function highlightCentre(path: string, frame = 0) {
   expect(count).toBeGreaterThan(10);
   return { x: (x * 4) / count, y: (y * 4) / count };
 }
+
+test("a script cut takes a linked picture and its sound out together, and undo puts both back", async ({
+  page,
+  request,
+}) => {
+  const project = await footageProject(request, "Linked script cut", true);
+  const lanes = async () => {
+    const { timeline } = TimelineViewSchema.parse(
+      await (
+        await request.get(`/api/cutroom/projects/${project.id}/timeline`)
+      ).json(),
+    );
+    return (["video", "audio"] as const).map((kind) =>
+      timeline.clips
+        .filter((clip) => clip.kind === kind && clip.src === "talk.mp4")
+        .sort((a, b) => a.start - b.start)
+        .map((clip) => [clip.start, clip.duration, clip.link]),
+    );
+  };
+  await page.goto(`/#project/${project.id}`);
+  await page.getByRole("button", { name: "Script", exact: true }).click();
+  await expect(page.getByLabel("Footage", { exact: true })).toHaveText(
+    "talk.mp4",
+  );
+  await page.locator('.script-panel input[type="file"]').setInputFiles({
+    name: "talk.srt",
+    mimeType: "text/plain",
+    buffer: Buffer.from(SRT),
+  });
+  await expect(page.locator(".transcript-words")).toHaveText(
+    /Make room for this Cut these words Keep the ending/,
+  );
+  await page.locator(".transcript-words button", { hasText: /^Cut/ }).click();
+  await page
+    .locator(".transcript-words button", { hasText: /^words/ })
+    .click({ modifiers: ["Shift"] });
+  await page.keyboard.press("Delete");
+  // "Cut these words" spans 2.5 s to 4 s: both lanes lose those 45 frames at the same cut.
+  await expect.poll(lanes).toEqual([
+    [
+      [0, 75, "talk"],
+      [75, 120, expect.any(String)],
+    ],
+    [
+      [0, 75, "talk"],
+      [75, 120, expect.any(String)],
+    ],
+  ]);
+  const [picture, sound] = await lanes();
+  expect(picture![1]![2]).toBe(sound![1]![2]);
+  expect(picture![1]![2]).not.toBe("talk");
+  await page.keyboard.press("Control+z");
+  await expect.poll(lanes).toEqual([[[0, 240, "talk"]], [[0, 240, "talk"]]]);
+});
 
 test("an agent's captions render the same in the export as in the preview, and export as SRT", async ({
   baseURL,
