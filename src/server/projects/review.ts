@@ -968,8 +968,7 @@ export function createReviewService(store: ProjectStore) {
         batchLabels?: (result: T) => string[] | undefined;
         frame?: (result: T) => number | undefined;
         frames?: (result: T) => number[] | undefined;
-        ripple?: boolean;
-        namedClipIds?: ReadonlySet<string>;
+        shiftedClipIds?: (result: T) => ReadonlySet<string> | undefined;
         origin?: string;
       } = {},
     ) =>
@@ -980,15 +979,12 @@ export function createReviewService(store: ProjectStore) {
         });
         composition = posix.normalize(composition.replaceAll("\\", "/"));
         let review: Awaited<ReturnType<typeof reconcileState>>;
-        let before: {
-          versions: ClipVersions;
-          contentVersions: Map<string, string>;
-        };
+        let before: ClipVersions;
         try {
           review = await reconcileState(project);
           before = options.create
-            ? { versions: new Map(), contentVersions: new Map() }
-            : await compositionVersions(project, composition);
+            ? new Map()
+            : await clipVersions(project, composition);
         } catch (error) {
           // Broken review metadata cannot stop repairing source or using the timeline.
           if (
@@ -1024,39 +1020,24 @@ export function createReviewService(store: ProjectStore) {
               state.ledger,
               (await readLedger(project, state.ledger)).entries,
               composition,
-              before.versions,
+              before,
             )
           : new Map<string | null, string>();
         const { value, entry } = await work();
         try {
-          const after = await compositionVersions(project, composition);
+          const after = await clipVersions(project, composition);
           const changed = new Set(
-            [...before.versions.keys(), ...after.versions.keys()].filter(
-              (id) => before.versions.get(id) !== after.versions.get(id),
+            [...before.keys(), ...after.keys()].filter(
+              (id) => before.get(id) !== after.get(id),
             ),
           );
-          if (options.ripple) {
-            // In a ripple batch, clips not named by any command whose own fields are unchanged only shifted.
-            for (const id of [...changed]) {
-              if (id === null || options.namedClipIds?.has(id)) continue;
-              const prev = before.contentVersions.get(id);
-              const next = after.contentVersions.get(id);
-              if (prev !== undefined && prev === next) changed.delete(id);
-            }
-          }
+          for (const id of options.shiftedClipIds?.(value) ?? [])
+            changed.delete(id);
           if (!changed.size) return value;
           await recordEdits(
             project,
             state,
-            [
-              {
-                composition,
-                before: before.versions,
-                after: after.versions,
-                changed,
-                baselines,
-              },
-            ],
+            [{ composition, before, after, changed, baselines }],
             actor,
             noteIds,
             entry,

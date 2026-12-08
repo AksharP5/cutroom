@@ -586,7 +586,7 @@ test("non-adjacent ripple deletes record every post-ripple cut frame, and swap o
     expect(afterInsert.agentChanges).toContain("intro");
     expect(afterInsert.agentChanges).not.toContain("x");
     expect(afterInsert.agentChanges).not.toContain("f");
-    expect(afterInsert.agentFrames).toContain(150);
+    expect(afterInsert.agentFrames).toEqual([240]);
 
     await review.acceptChanges(project);
 

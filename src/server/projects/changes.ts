@@ -17,7 +17,6 @@ import { resolveProjectPath, unavailableProjectFile } from "./path";
 import { freezeExportSource } from "../hyperframes/freezeSources";
 
 export type ClipVersions = Map<string | null, string>;
-export type ClipContentVersions = Map<string, string>;
 export const missingSignature = "v3:missing";
 const signature = (content: string) =>
   `v3:${createHash("sha256").update(content).digest("hex")}`;
@@ -26,7 +25,6 @@ type SourceVersions = {
   source: string;
   scope: CompositionScope;
   versions: ClipVersions;
-  contentVersions: ClipContentVersions;
   urls: Map<string | null, Set<string>>;
 };
 // Reads dominate edits. Retain only the latest parse for eight compositions.
@@ -47,7 +45,6 @@ function sourceVersions(source: string, composition: string, cacheKey: string) {
   const previous = cache.get(cacheKey);
   if (previous?.source === source && previous.scope === scope) return previous;
   const versions: ClipVersions = new Map();
-  const contentVersions: ClipContentVersions = new Map();
   const media = new Map<string | null, Set<string>>();
   const add = (id: string | null, value: string) => {
     const url = value.trim();
@@ -112,15 +109,6 @@ function sourceVersions(source: string, composition: string, cacheKey: string) {
     let end = 0;
     for (const { id, element } of clips) {
       versions.set(id, signature(source.slice(element.start, element.end)));
-      const openWithoutStart = source
-        .slice(element.start, element.openEnd)
-        .replace(/\s+data-start=(?:"[^"]*"|'[^']*'|[^\s>]+)/i, "");
-      contentVersions.set(
-        id,
-        signature(
-          openWithoutStart + source.slice(element.openEnd, element.end),
-        ),
-      );
       rest.push(source.slice(end, element.start), [id]);
       end = element.end;
     }
@@ -131,7 +119,7 @@ function sourceVersions(source: string, composition: string, cacheKey: string) {
     versions.set(null, signature(source));
     for (const url of references(source)) add(null, url);
   }
-  const result = { source, scope, versions, contentVersions, urls: media };
+  const result = { source, scope, versions, urls: media };
   cache.delete(cacheKey);
   cache.set(cacheKey, result);
   if (cache.size > 8) cache.delete(cache.keys().next().value!);
@@ -277,7 +265,6 @@ export async function compositionVersions(
     }
   }
   const versions = new Map(parsed.versions);
-  const contentVersions = new Map(parsed.contentVersions);
   const mediaFiles = new Map<string, string>();
   await Promise.all(
     [...paths].map(async ([id, refs]) => {
@@ -295,11 +282,6 @@ export async function compositionVersions(
       if (!fingerprints.length) return;
       const media = JSON.stringify(fingerprints);
       versions.set(id, signature(JSON.stringify([versions.get(id), media])));
-      if (id !== null && contentVersions.has(id))
-        contentVersions.set(
-          id,
-          signature(JSON.stringify([contentVersions.get(id), media])),
-        );
     }),
   );
   // Mount overrides use the project root even when the owner has a sibling asset.
@@ -322,7 +304,6 @@ export async function compositionVersions(
   }
   return {
     versions,
-    contentVersions,
     mediaFiles,
     canonicalMedia,
     references: paths,
