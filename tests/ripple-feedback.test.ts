@@ -3,6 +3,7 @@ import { parseComposition } from "../src/server/timeline/composition";
 import { readSource } from "../src/server/projects/store";
 import { projectFixture } from "./project-fixture";
 import { applyAll } from "../src/shared/timeline/apply";
+import { TimelineError } from "../src/shared/timeline/errors";
 import {
   CommandSchema,
   emptyTimelineSettings,
@@ -528,13 +529,69 @@ test("a ripple delete under a selected music bed refuses to take unselected clip
     applyAll(before, [
       CommandSchema.parse({ type: "remove", clipIds, ripple }),
     ]);
-  // The bed stretches the closed time over two shots and a title nobody selected. A linked
-  // partner leaves with its clip, so voice-1 takes talk-1 along.
-  expect(() => remove(["talk-0", "music"])).toThrow(
-    "Would also remove 5 clips on V1, V2, A1. Select them too, or lift with X.",
+  const refusal = (clipIds: string[], timeline = before) => {
+    try {
+      applyAll(timeline, [
+        CommandSchema.parse({ type: "remove", clipIds, ripple: true }),
+      ]);
+    } catch (error) {
+      if (error instanceof TimelineError)
+        return {
+          message: error.message,
+          ids: error.clipIds,
+          ...(error.reason === "long_selected" && { long: true }),
+        };
+    }
+    throw new Error("The ripple delete ran");
+  };
+  // The bed stretches the closed time over two shots and a title nobody selected, so it is the
+  // clip to deselect, and the red bracket marks it. A linked partner leaves with its clip, so
+  // voice-1 takes talk-1 along.
+  expect(refusal(["talk-0", "music"])).toEqual({
+    message:
+      "Command 1 (remove): Would also remove 5 clips on V1, V2, A1, because music.wav is selected. Deselect it to ripple delete the rest.",
+    ids: ["music"],
+    long: true,
+  });
+  expect(refusal(["talk-0", "voice-1", "music"]).message).toEndWith(
+    "Would also remove 3 clips on V1, V2, A1, because music.wav is selected. Deselect it to ripple delete the rest.",
   );
-  expect(() => remove(["talk-0", "voice-1", "music"])).toThrow(
+  // The title crosses the cut between the two selected shots, so deselecting the bed would still
+  // be refused: the advice stays.
+  expect(refusal(["talk-1", "talk-2", "music"]).message).toEndWith(
     "Would also remove 3 clips on V1, V2, A1. Select them too, or lift with X.",
+  );
+  // Selected alone, the bed has nothing to be deselected for, and the advice stays.
+  expect(refusal(["music"])).toEqual({
+    message:
+      "Command 1 (remove): Would also remove 7 clips on V1, V2, A1. Select them too, or lift with X.",
+    ids: [
+      "talk-0",
+      "talk-1",
+      "talk-2",
+      "title",
+      "voice-0",
+      "voice-1",
+      "voice-2",
+    ],
+  });
+  // Two long clips are named; three or more are counted.
+  const graded = parsed(
+    shots +
+      music +
+      '<div id="grade" data-cutroom-adjustment data-start="0" data-duration="3" data-track-index="4"></div>' +
+      '<audio id="room" src="room.wav" data-start="0" data-duration="3" data-track-index="5"></audio>',
+  );
+  expect(refusal(["talk-0", "music", "grade"], graded)).toEqual({
+    message:
+      "Command 1 (remove): Would also remove 6 clips on V1, V2, A1, A3, because music.wav and Adjustment layer are selected. Deselect them to ripple delete the rest.",
+    ids: ["music", "grade"],
+    long: true,
+  });
+  expect(
+    refusal(["talk-0", "music", "grade", "room"], graded).message,
+  ).toEndWith(
+    "Would also remove 5 clips on V1, V2, A1, because 3 long clips are selected. Deselect them to ripple delete the rest.",
   );
   // Lifting leaves gaps, so it removes only the selection.
   expect(

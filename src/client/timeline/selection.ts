@@ -1,4 +1,5 @@
 import { clipEnd, gapAt } from "../../shared/timeline/apply";
+import { isAudioKind } from "../../shared/timeline/schema";
 import type { Clip, Timeline } from "../../shared/timeline/schema";
 import { destinationTracks } from "../../shared/timeline/tracks";
 import type { TimelineViewSettings } from "../../shared/timeline/view";
@@ -273,25 +274,67 @@ export function selectAll(timeline: Timeline): Selection {
   };
 }
 
-/** Shift+V: the clips under the playhead on unlocked tracks with auto-select on. */
-export function selectionAtPlayhead(
-  timeline: Timeline,
-  frame: number,
-): Selection {
-  const tracks = new Set(
+const autoSelectTracks = (timeline: Timeline) =>
+  new Set(
     timeline.tracks
       .filter((track) => track.autoSelect && !track.locked)
       .map((track) => track.index),
   );
+
+/**
+ * The clips under the playhead on unlocked tracks with auto-select on: picture from V1 up, then
+ * audio, then adjustment layers from the lowest track up. An adjustment layer has no picture of
+ * its own, so it is first only when nothing else is there. Q, W and E act on the first of them
+ * when nothing is selected there.
+ */
+export function autoSelectAt(timeline: Timeline, frame: number) {
+  const editable = autoSelectTracks(timeline);
+  return timeline.clips
+    .filter(
+      (clip) =>
+        editable.has(clip.track) &&
+        touches(clip, { from: frame, to: frame + 1 }),
+    )
+    .toSorted(
+      (a, b) =>
+        Number(a.adjustment) - Number(b.adjustment) ||
+        Number(isAudioKind(a.kind)) - Number(isAudioKind(b.kind)) ||
+        a.track - b.track,
+    );
+}
+
+/**
+ * Shift+V: the clip Q and W would act on, with its linked partners, and every other clip under the
+ * playhead whose linked group starts and ends within their span, with that group. A clip reaching
+ * past it, such as a music bed or an adjustment layer over several shots, stays out, and so does a
+ * clip whose linked sound runs past it, so Shift+X cuts them at the range as W does.
+ */
+export function selectionAtPlayhead(
+  timeline: Timeline,
+  frame: number,
+): Selection {
+  const under = autoSelectAt(timeline, frame);
+  const [primary] = under;
+  if (!primary) return emptySelection;
+  const tracks = autoSelectTracks(timeline);
+  const clips = timeline.clips.filter((clip) => tracks.has(clip.track));
+  const group = (clip: Clip) => {
+    const ids = new Set(withLinked(clips, [clip]));
+    return clips.filter(({ id }) => ids.has(id));
+  };
+  const members = group(primary);
+  const from = Math.min(...members.map((clip) => clip.start));
+  const to = Math.max(...members.map(clipEnd));
   return {
     ids: new Set(
-      timeline.clips
-        .filter(
-          (clip) =>
-            tracks.has(clip.track) &&
-            touches(clip, { from: frame, to: frame + 1 }),
+      under.flatMap((clip) => {
+        const linked = group(clip);
+        return linked.every(
+          (member) => member.start >= from && clipEnd(member) <= to,
         )
-        .map((clip) => clip.id),
+          ? linked.map(({ id }) => id)
+          : [];
+      }),
     ),
     anchor: null,
   };

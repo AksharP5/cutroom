@@ -47,9 +47,11 @@ import {
   marqueeSelection,
   pruneSelection,
   selectionAtPlayhead,
+  autoSelectAt,
   selectionFromPlayhead,
   selectedSpan,
 } from "../src/client/timeline/selection";
+import { editKeys } from "../src/client/edit/keys";
 
 const fps30 = { num: 30, den: 1 };
 const ntsc = { num: 30_000, den: 1001 };
@@ -521,6 +523,80 @@ test("a marquee selects what it touches, plus linked partners, and adds to a hel
     ids(marqueeSelection(edit, [2], { from: 100.5, to: 125.2 }, held)),
   ).toEqual(["t1", "v3"]);
   expect(ids(marqueeSelection(edit, [2], { from: 0, to: 100 }))).toEqual([]);
+});
+
+test("Shift+V selects the shot under the playhead and what sits within it, leaving out clips that reach past it", () => {
+  const unlocked = timeline(edit.clips, [
+    track(0),
+    track(1, { kind: "audio" }),
+    track(2),
+    track(3, { kind: "audio" }),
+  ]);
+  // v2 runs 100 to 200: the title inside it comes along, the bed under all three shots does not.
+  expect(ids(selectionAtPlayhead(unlocked, 130))).toEqual(["t1", "v2"]);
+  // a2 starts inside v2 but runs on to 250, so Shift+X cuts it at the range instead.
+  expect(ids(selectionAtPlayhead(unlocked, 160))).toEqual(["v2"]);
+  // The shot's linked sound defines the span with it.
+  expect(ids(selectionAtPlayhead(unlocked, 50))).toEqual(["a1", "v1"]);
+});
+
+test("Shift+V leaves out a clip whose linked sound runs past the shot", () => {
+  // Shot and voice 0 to 10 s; B-roll on V2 4 to 8 s, its natural sound 4 to 13 s.
+  const probe = timeline(
+    [
+      clip("a", 0, 0, 300, { link: "a" }),
+      clip("a-voice", 1, 0, 300, { kind: "audio", link: "a" }),
+      clip("broll", 2, 120, 120, { link: "b" }),
+      clip("nat", 3, 120, 270, { kind: "audio", link: "b" }),
+    ],
+    [
+      track(0),
+      track(1, { kind: "audio" }),
+      track(2),
+      track(3, { kind: "audio" }),
+    ],
+  );
+  // Taking the B-roll would close 0 to 13 s, cutting 3 s off the next shot.
+  expect(ids(selectionAtPlayhead(probe, 150))).toEqual(["a", "a-voice"]);
+});
+
+test("in a picture gap, Shift+V and Q take the voice, not the grade or bed over it", () => {
+  const gap = timeline(
+    [
+      clip("shot", 0, 0, 100),
+      clip("voice", 1, 120, 60, { kind: "audio" }),
+      clip("bed", 2, 0, 900, { kind: "audio" }),
+      clip("grade", 3, 0, 900, {
+        kind: "element",
+        src: null,
+        adjustment: true,
+      }),
+    ],
+    [
+      track(0),
+      track(1, { kind: "audio" }),
+      track(2, { kind: "audio" }),
+      track(3),
+    ],
+  );
+  expect(autoSelectAt(gap, 150).map(({ id }) => id)).toEqual([
+    "voice",
+    "bed",
+    "grade",
+  ]);
+  expect(ids(selectionAtPlayhead(gap, 150))).toEqual(["voice"]);
+  expect(
+    editKeys.trimRippleStartToPlayhead.commands(gap, {
+      selection: new Set(),
+      frame: 150,
+    }),
+  ).toMatchObject([{ type: "trim", clipId: "voice", edge: "start" }]);
+  // With nothing else under the playhead, the grade is the target.
+  const alone = timeline(
+    gap.clips.filter(({ id }) => id === "grade"),
+    gap.tracks,
+  );
+  expect(ids(selectionAtPlayhead(alone, 150))).toEqual(["grade"]);
 });
 
 test("Shift+V skips tracks with auto-select off", () => {

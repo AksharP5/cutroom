@@ -779,7 +779,7 @@ test("title text uses its first line at normal and compact heights and refreshes
   await expect(text).toHaveCount(0);
 });
 
-test("Shift+X under a selected music bed refuses to remove the unselected dialogue, and works once it is selected", async ({
+test("Shift+V leaves out a music bed that runs past the shot; with the bed selected too, Shift+X refuses to remove the unselected dialogue, and works once it is selected", async ({
   page,
   request,
 }) => {
@@ -813,16 +813,20 @@ test("Shift+X under a selected music bed refuses to remove the unselected dialog
   await page.getByLabel("Go to time").pressSequentially("0110");
   await page.keyboard.press("Enter");
   await page.keyboard.press("Shift+V");
+  // The bed under the playhead runs past the shot, so Shift+V takes only the line and its voice.
+  await expect(page.locator(".tl-selected")).toHaveCount(2);
+  await expect(page.locator('[data-clip="music"].tl-selected')).toHaveCount(0);
+  await page.locator('[data-clip="music"]').click({ modifiers: ["Control"] });
   await expect(page.locator(".tl-selected")).toHaveCount(3);
   await page.keyboard.press("Shift+X");
+  // The selected bed is why the ripple would take the other lines, so the refusal names and marks it.
   await expect(
     page.locator(".viewer-hud[data-visible][data-refusal]"),
   ).toContainText(
-    "Would also remove 10 clips on V1, A1. Select them too, or lift with X",
+    "Would also remove 10 clips on V1, A1, because music.wav is selected. Deselect it to ripple delete the rest",
   );
-  await expect(page.locator("[data-refused-clip]")).toHaveCount(10);
-  await expect(page.locator('[data-refused-clip="line-1"]')).toHaveCount(1);
-  await expect(page.locator('[data-refused-clip="line-0"]')).toHaveCount(0);
+  await expect(page.locator("[data-refused-clip]")).toHaveCount(1);
+  await expect(page.locator('[data-refused-clip="music"]')).toHaveCount(1);
   expect((await read()).timeline.clips).toEqual(before.timeline.clips);
 
   for (let n = 1; n < 6; n++)
