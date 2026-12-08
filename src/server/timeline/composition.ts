@@ -2295,6 +2295,8 @@ export function sourceVariables(html: string, scope: CompositionScope) {
 export function applyTrackMix(
   parsed: ParsedComposition,
   plain: ReadonlyMap<string, readonly ("in" | "out")[]> = new Map(),
+  /** Leaves the timeline's look out, for a render of part of the picture that is graded elsewhere. */
+  withoutLook = false,
 ): string {
   const { html, timeline } = parsed;
   const spans = new Map(
@@ -2400,6 +2402,7 @@ export function applyTrackMix(
       ...attributeEdits(openingTag(spans, element, clip.id), html, changes),
     );
   }
+  if (withoutLook) edits.push(...lookRemoval(parsed));
   return applyEdits(html, edits);
 }
 
@@ -2732,6 +2735,24 @@ function adjustmentMarkup(clip: Clip, fps: Fps, mix: TrackMix): string {
   ])}></div>`;
 }
 
+/** Takes the look's element out of the source, with its line. */
+function lookRemoval({
+  html,
+  lookElement: element,
+}: ParsedComposition): Edit[] {
+  if (!element) return [];
+  const lineStart = html.lastIndexOf("\n", element.start - 1);
+  const ownLine =
+    lineStart >= 0 && /^[\t ]*$/.test(html.slice(lineStart + 1, element.start));
+  return [
+    {
+      start: ownLine ? lineStart : element.start,
+      end: Math.max(element.openEnd, element.end),
+      text: "",
+    },
+  ];
+}
+
 /**
  * Keeps the look's adjustment layer above every track for the timeline's whole length, so no edit
  * ever cuts it; writes it with the first look, after the last clip, and removes it with the look.
@@ -2744,21 +2765,8 @@ function lookEdits(
   lastClip: readonly [string, SourceElement] | undefined,
 ): Edit[] {
   const { html, lookElement: element, timeline: before } = parsed;
-  if (!after.look) {
-    // A look the parser could not read stays as written.
-    if (!element || !before.look) return [];
-    const lineStart = html.lastIndexOf("\n", element.start - 1);
-    const ownLine =
-      lineStart >= 0 &&
-      /^[\t ]*$/.test(html.slice(lineStart + 1, element.start));
-    return [
-      {
-        start: ownLine ? lineStart : element.start,
-        end: Math.max(element.openEnd, element.end),
-        text: "",
-      },
-    ];
-  }
+  // A look the parser could not read stays as written.
+  if (!after.look) return before.look ? lookRemoval(parsed) : [];
   const placement = [
     ["data-start", "0"],
     ["data-duration", String(toSeconds(after.duration, after.fps))],

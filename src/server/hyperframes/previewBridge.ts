@@ -31,7 +31,6 @@ import {
   startAtPlayed,
 } from "../../shared/timeline/placedMedia";
 import { pictureTable } from "../../shared/timeline/pictureSource";
-import { isTimelinePath } from "../../shared/sourcePaths";
 import type { viewerPictures } from "../../shared/timeline/pictureSource";
 import type {
   PictureSource,
@@ -405,6 +404,8 @@ function installPreviewBridge(
         gradeSaved.delete(element);
         continue;
       }
+      // The first look's stand-in is left out of the copy altogether.
+      if (element === lookStandIn) continue;
       const clone = clones.get(element)!;
       if (saved === null) clone.removeAttribute(GRADE_ATTRIBUTE);
       else clone.setAttribute(GRADE_ATTRIBUTE, saved);
@@ -5303,8 +5304,6 @@ export function previewDocument(
       }
     }
   };
-  const maybeAdjustment = html.includes("data-cutroom-adjustment");
-  let hasAdjustment = false;
   // The opaque frame needs CORS media for Web Audio, including gain above unity and its level tap.
   // Only the served preview changes; project source and its producer input stay untouched.
   const visit = (
@@ -5322,8 +5321,6 @@ export function previewDocument(
         trimmed ||
         (node.attrs.some(({ name }) => HOST_ATTRIBUTES.includes(name)) &&
           hostInPointSeconds({ getAttribute }) > 0);
-      hasAdjustment ||=
-        maybeAdjustment && timing.has("data-cutroom-adjustment");
       const id = timing.get("data-hf-cutroom-clip-id");
       if (id && timing.has("data-start")) {
         const text = node.childNodes
@@ -5450,11 +5447,8 @@ export function previewDocument(
     PREVIEW_FRAME_TIMEOUT,
     capture,
   ]).replaceAll("<", "\\u003c");
-  // A timeline's first look is drafted before it is saved, so its preview always has the controller.
-  const createAdjustment =
-    hasAdjustment || isTimelinePath(composition)
-      ? `() => (${adjustmentCapture.toString()})(${spanIndex.toString()})`
-      : "null";
+  // Every composition's first look is drafted before it is saved, so every preview has the controller.
+  const createAdjustment = `() => (${adjustmentCapture.toString()})(${spanIndex.toString()})`;
   const bridge = `${mixSignature ? `<meta name="cutroom-mix-signature" content="${mixSignature}">` : ""}${compositionDiagnosticsScript(composition, sources)}<script>${pictureScript};(${installPreviewBridge.toString()})(${liveUpdatePlan.toString()}, ${PICTURES}, ${createAdjustment}, ${JSON.stringify([MIN_PLAYBACK_RATE, MAX_PLAYBACK_RATE, MAX_AUDIO_GAIN])}, ...${args});</script>`;
   // All normalization edits are in the body or attributes after the head's opening tag.
   const insertion = location?.startTag ? offset : normalized.length;

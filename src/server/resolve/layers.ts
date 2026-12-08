@@ -173,6 +173,8 @@ export function layerHtml(parsed: ParsedComposition, layer: LayerTrack) {
       },
     },
     layer.handles,
+    // Resolve grades the whole timeline itself, so a layer never carries the look.
+    true,
   );
   return /<\/head>/i.test(html)
     ? html.replace(/<\/head>/i, () => `${clear}</head>`)
