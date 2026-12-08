@@ -98,6 +98,8 @@ import type { Zoom } from "./Viewer";
 const previewChangeSchema = z.object({
   projectId: z.string(),
   path: z.string(),
+  /** The file's content version after the change; null when it was removed. */
+  version: z.string().nullable(),
   affectsPreview: z.boolean(),
   affectedCompositions: z.array(z.string()).nullable(),
 });
@@ -190,10 +192,11 @@ export function EditPage({
   const fullscreenButton = useRef<HTMLButtonElement>(null);
   const [zoomSlot, setZoomSlot] = useState<HTMLElement | null>(null);
   const timelinePanel = useRef<HTMLElement>(null);
-  const [previewChange, setPreviewChange] = useState({
-    revision: 0,
-    path: "",
-  });
+  const [previewChange, setPreviewChange] = useState<{
+    revision: number;
+    path: string;
+    version: string | null;
+  }>({ revision: 0, path: "", version: null });
   const [zoom, setZoom] = useState<Zoom>("fit");
   const [fullscreen, setFullscreen] = useState(false);
   const historyUnavailable = useTimeline(
@@ -309,6 +312,7 @@ export function EditPage({
           setPreviewChange((value) => ({
             revision: value.revision + 1,
             path: change.data.path,
+            version: change.data.version,
           }));
       },
     );

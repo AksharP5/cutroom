@@ -45,6 +45,8 @@ export type FootageColour = z.infer<typeof FootageColourSchema>;
 export const PipelineResponseSchema = z.object({
   /** The entry composition's source version the plan was read from. */
   revision: z.string(),
+  /** The timeline view revision of that source: the plan describes the view with this revision. */
+  timelineRevision: z.string(),
   plan: PipelinePlanSchema,
   colours: z.record(z.string(), FootageColourSchema).default({}),
   /** Sources the pipeline cannot draw, including alternates not mounted in the composition. */
