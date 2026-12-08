@@ -31,17 +31,12 @@ const PlacementSchema = z.object({
     .regex(/^#[0-9a-f]{6}$/)
     .nullable(),
 });
-/** A run drawn from one source, optionally with a managed title over it. */
-const SourceSegmentSchema = z.object({
-  kind: z.literal("source"),
-  start: frame,
-  end: frame,
+/** One clip's picture: its source, in-point, fit, placement and grade. */
+const SourceLayerSchema = z.object({
   /** Project-relative source path, as the clip's `src` names it. */
   src: z.string().min(1),
   /** The authored in-point and its timeline anchor, even when a range starts later. */
   mediaStart: z.number().nonnegative(),
-  title: z.string().optional(),
-  clipStart: frame.optional(),
   /** A still image's fit and pixel size, which the server reads from the file once planned. */
   still: z
     .object({
@@ -54,6 +49,28 @@ const SourceSegmentSchema = z.object({
   placement: PlacementSchema.optional(),
   /** The clip's colour grade, drawn as a 3D LUT baked from it before placement. */
   grade: GradeSchema.optional(),
+});
+/** A run drawn from one source, optionally with a managed title over it. */
+const SourceSegmentSchema = SourceLayerSchema.extend({
+  kind: z.literal("source"),
+  start: frame,
+  end: frame,
+  title: z.string().optional(),
+  clipStart: frame.optional(),
+  /**
+   * A cross dissolve between this picture and the covering clip beneath it, drawn as the browser
+   * draws it: this picture's opacity runs linearly from 0 at `start` to 1 across `frames` frames
+   * (`in`), or from 1 at `start` to 0 (`out`), over the one beneath. Each keeps its own grade and
+   * placement; the adjustments grade the blend.
+   */
+  dissolve: z
+    .object({
+      under: SourceLayerSchema.extend({ clipStart: frame }),
+      start: frame,
+      frames: z.number().int().positive(),
+      edge: z.enum(["in", "out"]),
+    })
+    .optional(),
   /** Lower-track composite grades, applied after placement, in track order. */
   adjustments: z.array(GradeSchema).optional(),
   /** Grades on tracks above the title, applied to the footage and title together, in track order. */
@@ -77,6 +94,7 @@ export const DirectPlanSchema = z.object({
     .min(1),
 });
 export type SourceSegment = z.infer<typeof SourceSegmentSchema>;
+export type SourceLayer = z.infer<typeof SourceLayerSchema>;
 export type Placement = z.infer<typeof PlacementSchema>;
 export type DirectPlan = z.infer<typeof DirectPlanSchema>;
 

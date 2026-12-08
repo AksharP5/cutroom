@@ -69,6 +69,8 @@ type Piece = SourceSegment &
     foreground?: { path: string; start: number };
     adjustmentCubes?: string[];
     overTitleCubes?: string[];
+    /** The covering picture a dissolve fades this one over. */
+    under?: Piece;
   };
 /** An encoded run of frames, in the export's frame numbers. */
 export type EncodedPart = { start: number; end: number; path: string };
@@ -81,11 +83,13 @@ function partition(pieces: Piece[]) {
   const parts: Piece[][] = [];
   let part: Piece[] = [];
   let frames = 0;
+  let inputs = 0;
   for (const piece of pieces)
     for (let start = piece.start; start < piece.end;) {
+      const opens = piece.under ? 2 : 1;
       if (
         frames === PART_FRAMES ||
-        part.length === PART_INPUTS ||
+        inputs + opens > PART_INPUTS ||
         (part.length &&
           (part.at(-1)!.end !== start ||
             piece.foreground ||
@@ -94,6 +98,7 @@ function partition(pieces: Piece[]) {
         parts.push(part);
         part = [];
         frames = 0;
+        inputs = 0;
       }
       const end = Math.min(piece.end, start + PART_FRAMES - frames);
       part.push({
@@ -101,8 +106,10 @@ function partition(pieces: Piece[]) {
         start,
         end,
         clipStart: piece.clipStart ?? piece.start,
+        ...(piece.under && { under: { ...piece.under, start, end } }),
       });
       frames += end - start;
+      inputs += opens;
       start = end;
     }
   if (part.length) parts.push(part);
@@ -128,8 +135,19 @@ export async function prepareDirectExport(
   const cacheSources = new Set(
     cacheEnabled ? segments.filter(plainVideo).map(({ src }) => src) : [],
   );
+  // A dissolve's covering picture draws over the same frames as the run that fades over it.
+  const beneath = ({
+    start,
+    end,
+    dissolve,
+  }: SourceSegment): SourceSegment | undefined =>
+    dissolve && { kind: "source", start, end, ...dissolve.under };
+  const layers = segments.flatMap((segment) => {
+    const under = beneath(segment);
+    return under ? [segment, under] : [segment];
+  });
   const sources = new Map<string, MediaInput>();
-  for (const { src, still } of segments) {
+  for (const { src, still } of layers) {
     if (sources.has(src)) continue;
     // The browser asks the capture server for the decoded path, which this same boundary checks.
     const path = await Promise.resolve()
@@ -169,7 +187,7 @@ export async function prepareDirectExport(
         : undefined;
     sources.set(src, { path, video: { metadata, source, revision } });
   }
-  for (const segment of segments) {
+  for (const segment of layers) {
     const video = sources.get(segment.src)?.video;
     if (!video) continue;
     const piece = directPiece(segment, fps, video.source);
@@ -185,7 +203,7 @@ export async function prepareDirectExport(
   }
   // One bake per distinct grade, at 65 points, written where every part's FFmpeg reads it.
   const cubes = new Map<string, string>();
-  const grades = segments.flatMap(({ grade, adjustments, overTitle }) => [
+  const grades = layers.flatMap(({ grade, adjustments, overTitle }) => [
     ...(grade ? [grade] : []),
     ...(adjustments ?? []),
     ...(overTitle ?? []),
@@ -205,18 +223,22 @@ export async function prepareDirectExport(
     await writeBakedGrade(cube, baked);
     cubes.set(key, cube);
   }
+  const piece = (segment: SourceSegment): Piece => ({
+    ...segment,
+    ...sources.get(segment.src)!,
+    ...(segment.grade && { cube: cubes.get(JSON.stringify(segment.grade)) }),
+    adjustmentCubes: (segment.adjustments ?? []).map((grade) =>
+      cubes.get(JSON.stringify(grade))!,
+    ),
+    overTitleCubes: (segment.overTitle ?? []).map((grade) =>
+      cubes.get(JSON.stringify(grade))!,
+    ),
+  });
   return {
-    pieces: segments.map((segment) => ({
-      ...segment,
-      ...sources.get(segment.src)!,
-      ...(segment.grade && { cube: cubes.get(JSON.stringify(segment.grade)) }),
-      adjustmentCubes: (segment.adjustments ?? []).map((grade) =>
-        cubes.get(JSON.stringify(grade))!,
-      ),
-      overTitleCubes: (segment.overTitle ?? []).map((grade) =>
-        cubes.get(JSON.stringify(grade))!,
-      ),
-    })),
+    pieces: segments.map((segment) => {
+      const under = beneath(segment);
+      return { ...piece(segment), ...(under && { under: piece(under) }) };
+    }),
   };
 }
 
@@ -456,7 +478,8 @@ function plainVideo(piece: SourceSegment) {
     !piece.still &&
     !piece.placement &&
     !piece.grade &&
-    !piece.adjustments?.length
+    !piece.adjustments?.length &&
+    !piece.dissolve
   );
 }
 
@@ -474,16 +497,16 @@ async function encodePart(input: EncodePart) {
   };
   const first = await encodePartAttempt(input, new Set(), report);
   if (!first.size) return;
-  for (const [index, ordinal] of first)
+  for (const { ordinal, src } of first.values())
     console.warn(
-      `Picture ${ordinal} of ${input.pieces[index]!.src} did not verify after its seek, so its part decodes again from ${RETRY_KEYFRAMES} keyframes earlier.`,
+      `Picture ${ordinal} of ${src} did not verify after its seek, so its part decodes again from ${RETRY_KEYFRAMES} keyframes earlier.`,
     );
   const second = await encodePartAttempt(input, new Set(first.keys()), report);
-  const missed = second.entries().next().value;
+  const missed = second.values().next().value;
   if (missed) {
-    const [index, ordinal] = missed;
+    const { ordinal, src } = missed;
     throw new Error(
-      `Could not verify picture ${ordinal} in ${input.pieces[index]!.src} after decoding again from ${RETRY_KEYFRAMES} keyframes earlier.`,
+      `Could not verify picture ${ordinal} in ${src} after decoding again from ${RETRY_KEYFRAMES} keyframes earlier.`,
     );
   }
 }
@@ -494,42 +517,52 @@ async function encodePartAttempt(
   report: (frames: number) => void,
 ) {
   const { fps, width, height, pieces } = input;
-  const inputs = ["-loglevel", "info", "-copyts"];
+  // Each picture opens its own input: the pieces in order, then the pictures a dissolve reveals
+  // and the title layers, as they come.
+  const inputs: string[][] = [];
+  const sources: string[] = [];
   const chains: string[] = [];
-  const overlays: string[] = [];
   const checks = new Map<number, ReturnType<typeof ordinalDecode>>();
   const rate = `${fps.num}/${fps.den}`;
-  for (const [index, piece] of pieces.entries()) {
+  const frame = { width, height };
+  let opened = pieces.length;
+  /**
+   * One picture's run from input `index`, graded, resized and placed, then the lower composite's
+   * `adjustments`, unlabelled: in RGB for more compositing, or delivered.
+   */
+  const draw = (
+    piece: Piece,
+    index: number,
+    adjustments: string[],
+    rgb: boolean,
+  ) => {
     const frames = piece.end - piece.start;
-    const frame = { width, height };
     const grade = gradeFilters(piece.cube);
-    const adjustments = piece.adjustmentCubes?.map(gradeLookup) ?? [];
+    const finish = rgb ? [] : delivered;
+    sources[index] = piece.src;
     if (piece.still) {
       const { still, placement } = piece;
       if (!placement || !still.width || !still.height)
         throw new Error(`${piece.src} was planned without its size.`);
-      inputs.push("-framerate", rate, "-i", piece.path);
+      inputs[index] = ["-framerate", rate, "-i", piece.path];
       // A still is drawn once, then held for the run.
-      chains.push(
-        placed(
-          index,
-          still.fit,
-          { width: still.width, height: still.height },
-          placement,
-          frame,
-          rate,
-          [
-            ...delivered,
-            "trim=end_frame=1",
-            `loop=loop=${frames - 1}:size=1:start=0`,
-            "setpts=N/FRAME_RATE/TB",
-          ],
-          [],
-          grade,
-          adjustments,
-        ) + `[p${index}]`,
+      return placed(
+        index,
+        still.fit,
+        { width: still.width, height: still.height },
+        placement,
+        frame,
+        rate,
+        [
+          ...finish,
+          "trim=end_frame=1",
+          `loop=loop=${frames - 1}:size=1:start=0`,
+          "setpts=N/FRAME_RATE/TB",
+        ],
+        [],
+        grade,
+        adjustments,
       );
-      continue;
     }
     // Resizing first can make older FFmpeg versions infer a different source matrix.
     // For plain footage, do the colour conversion at source size and resize afterwards.
@@ -562,7 +595,12 @@ async function encodePartAttempt(
       retry.has(index) ? RETRY_KEYFRAMES : 0,
     );
     checks.set(index, decode);
-    inputs.push(...localMediaInputOptions, ...decode.args, "-i", piece.path);
+    inputs[index] = [
+      ...localMediaInputOptions,
+      ...decode.args,
+      "-i",
+      piece.path,
+    ];
     // Set each selected ordinal on its first output slot. The extra EOF frame gives
     // the fps filter a definite end, even when the final picture spans many slots.
     starts.push(frames);
@@ -609,34 +647,51 @@ async function encodePartAttempt(
     const delivery = adjustments.length
       ? [...composite, deliveryMatrix, deliveryFormat]
       : [deliveryMatrix, ...format];
+    if (piece.placement)
+      return placed(
+        index,
+        "fill",
+        frame,
+        piece.placement,
+        frame,
+        rate,
+        [...finish, ...trim],
+        layer,
+        grade,
+        adjustments,
+        source.stream,
+      );
+    return `[${index}:${source.stream}]${[...layer, ...grade, ...(rgb ? composite : [...delivery, deliveryTags]), ...trim].join(",")}`;
+  };
+  for (const [index, piece] of pieces.entries()) {
+    const adjustments = piece.adjustmentCubes?.map(gradeLookup) ?? [];
+    if (piece.dissolve && piece.under) {
+      // The browser fades the picture on top with a linear opacity ramp over the one beneath, in
+      // RGB, then grades the blend. blend's T counts this run's frames from 0 on every FFmpeg.
+      const { start, frames, edge } = piece.dissolve;
+      const ramp = `(${piece.start - start}+floor(T*${fps.num}/${fps.den}+0.5))/${frames}`;
+      const opacity = edge === "in" ? ramp : `(1-${ramp})`;
+      chains.push(
+        `${draw(piece, index, [], true)}[a${index}]`,
+        `${draw(piece.under, opened++, [], true)}[u${index}]`,
+        `[a${index}][u${index}]${[`blend=all_expr=A*${opacity}+B*(1-${opacity})+0.5`, ...adjustments, ...delivered].join(",")}[p${index}]`,
+      );
+      continue;
+    }
     // Grades above a title see the footage and title together, so they composite in RGB, as
     // the browser does and as an untitled frame grades. Otherwise a title blends in matching
     // BT.709 YUV so fully clear title pixels leave the normalized source samples alone.
     const overTitle = piece.overTitleCubes ?? [];
     const rgb = !!piece.foreground && overTitle.length > 0;
-    const base = piece.placement
-      ? placed(
-          index,
-          "fill",
-          frame,
-          piece.placement,
-          frame,
-          rate,
-          rgb ? trim : [...delivered, ...trim],
-          layer,
-          grade,
-          adjustments,
-          source.stream,
-        )
-      : `[${index}:${source.stream}]${[...layer, ...grade, ...(rgb ? composite : [...delivery, deliveryTags]), ...trim].join(",")}`;
+    const base = draw(piece, index, adjustments, rgb);
     if (!piece.foreground) {
       chains.push(`${base}[p${index}]`);
       continue;
     }
-    const overlayInput = pieces.length + overlays.length;
-    overlays.push(piece.foreground.path);
+    const layer = opened++;
+    inputs[layer] = ["-i", piece.foreground.path];
     const offset = piece.start - piece.foreground.start;
-    const title = `[${overlayInput}:v]trim=start_frame=${offset}:end_frame=${offset + frames},settb=1/${fps.num},setpts=N*${fps.den}`;
+    const title = `[${layer}:v]trim=start_frame=${offset}:end_frame=${offset + piece.end - piece.start},settb=1/${fps.num},setpts=N*${fps.den}`;
     chains.push(`${base}[base${index}]`);
     // The title layer is limited-range BT.709 with straight alpha; naming the matrix keeps the
     // conversion from depending on how FFmpeg carries the tag.
@@ -651,14 +706,17 @@ async function encodePartAttempt(
         `[base${index}][title${index}]overlay=shortest=1:format=yuv420:alpha=straight,${deliveryTags}[p${index}]`,
       );
   }
-  for (const path of overlays) inputs.push("-i", path);
   const total = pieces.reduce((sum, piece) => sum + piece.end - piece.start, 0);
   // Each piece is tagged BT.709 limited-range 4:2:0, as the capture path writes.
   const graph = `${chains.join(";")};${pieces.map((_, index) => `[p${index}]`).join("")}concat=n=${pieces.length}:v=1:a=0[v]`;
   const args = partEncoderArgs(
     input.encoder,
     total,
-    [...inputs, "-filter_complex", graph, "-map", "[v]"],
+    [
+      ...["-loglevel", "info", "-copyts"],
+      ...inputs.flat(),
+      ...["-filter_complex", graph, "-map", "[v]"],
+    ],
     input.outputPath,
   );
   const cached =
@@ -699,7 +757,7 @@ async function encodePartAttempt(
     input.signal.throwIfAborted();
     if (restored) {
       report(total);
-      return new Map<number, number>();
+      return new Map<number, { ordinal: number; src: string }>();
     }
     // Unlink rejected hits and partial copies before FFmpeg can overwrite the cached inode.
     await rm(input.outputPath, { force: true });
@@ -722,7 +780,9 @@ async function encodePartAttempt(
   const mismatches = new Map(
     [...checks].flatMap(([index, decode]) => {
       const ordinal = decode.unverified();
-      return ordinal === undefined ? [] : [[index, ordinal] as const];
+      return ordinal === undefined
+        ? []
+        : [[index, { ordinal, src: sources[index]! }] as const];
     }),
   );
   const empty = /nothing was written|output file is empty/i.test(result.stderr);
