@@ -18,7 +18,7 @@ import type { StudioApiAdapter } from "@hyperframes/studio-server";
 import type { RenderRequestOptions } from "@hyperframes/producer";
 import { browserExecutable } from "./render";
 import { renderFailure } from "./renderFailure";
-import { planCaptureBrowsers } from "./exportMemory";
+import { planCaptureBrowsers, planTitleCapture } from "./exportMemory";
 import { captureDocument, countCaptureMedia } from "./captureWorkload";
 import type { CaptureWorkload } from "./captureWorkload";
 import { frameTime } from "../../shared/timeline/time";
@@ -610,28 +610,22 @@ export function createRenderWorkers(configuration: {
                 direct.plan.width * direct.plan.height,
               )
             : fallback;
-        const titlePlan = (sourcePixels?: number) =>
-          direct &&
-          planCaptureBrowsers({
-            available,
-            mediaClips: 0,
-            frames: Math.max(...titleRuns.map(({ start, end }) => end - start)),
-            sourcePixels,
-            outputPixels: direct.plan.width * direct.plan.height,
-            prores: true,
-          });
-        // Without whole-frame capture, titles capture while the footage encodes if memory
-        // allows both, and otherwise first.
-        const overlapPlan =
-          direct && titleRuns.length && !runs.length
-            ? titlePlan(direct.plan.width * direct.plan.height)
+        // Without whole-frame capture, titles may capture while the footage encodes.
+        const layerPlan =
+          direct && titleRuns.length
+            ? planTitleCapture({
+                available,
+                frames: Math.max(
+                  ...titleRuns.map(({ start, end }) => end - start),
+                ),
+                pixels: direct.plan.width * direct.plan.height,
+              })
             : undefined;
-        const overlap = !!overlapPlan && "browsers" in overlapPlan;
-        const layerPlan = overlap
-          ? overlapPlan
-          : titleRuns.length
-            ? titlePlan()
-            : undefined;
+        const overlap =
+          !runs.length &&
+          !!layerPlan &&
+          "overlap" in layerPlan &&
+          layerPlan.overlap;
         if (layerPlan && "refusal" in layerPlan)
           throw new Error(layerPlan.refusal);
         const layers =

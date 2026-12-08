@@ -1318,7 +1318,9 @@ The workload is the cut from the dissolve section above, exported whole at Stand
 | Whole 3:00         | 136.3, 137.5 s | 111.2, 114.3 s | 1536, 1569 / 1598, 1646 s | 2.9 to 3.2 / 4.1 to 4.2 GB  | NVENC   |
 | Whole 3:00, no GPU | 179.0 s        | 148.9 s        | 2248 / 2212 s             | 4.4 / 5.8 GB                | libx264 |
 
-The titles share the CPU with the encode, so the 58 s they took alone shortens the export by 23 to 30 s. Memory rises by the title browsers: the memory check asks for about 7.2 GB free to overlap them, and with less it captures the titles first, as before, needing about 4 GB. The libx264 output is byte-identical to the previous change's, and every NVENC frame is identical.
+The titles share the CPU with the encode, so the 58 s they took alone shortens the export by 23 to 30 s. Memory rises by the title browsers: two browsers for a 4 s title beside the encoders need about 8.7 GB free, and with less the titles capture first, as before.
+
+A title that runs most of the cut is the opposite case. Nearly every part waits for it, so there is little to encode meanwhile, and beside the encoders it gets about two browsers fewer. With one title from 5 s to 5 s before the end and no dissolves (a dissolve under a title goes to frame capture), the export took 501.9 s beside the encode against 386.9 s with the title first, at 9 GB free. So titles capture beside the encode only when memory gives them as many browsers there as alone, which a title that long never gets. The libx264 output is byte-identical to the previous change's, and every NVENC frame is identical.
 
 ### Formats, sizes and rates
 

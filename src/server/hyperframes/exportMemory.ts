@@ -97,3 +97,36 @@ export function planCaptureBrowsers({
     encoders,
   };
 }
+
+/**
+ * Browsers for an export's transparent title layers, and whether they capture while the source
+ * parts encode rather than first. Beside the encode only when that costs them no browsers: a title
+ * long enough to want more browsers than the encoders leave memory for captures faster first, with
+ * nothing to encode meanwhile. One 170 s title took 502 s beside the encode and 387 s first.
+ */
+export function planTitleCapture({
+  available,
+  frames,
+  pixels,
+}: {
+  available: number;
+  /** The longest title's frames. */
+  frames: number;
+  /** The frame size, which the title layers and the source parts share. */
+  pixels: number;
+}): { browsers: number; overlap: boolean } | { refusal: string } {
+  const plan = {
+    available,
+    mediaClips: 0,
+    frames,
+    outputPixels: pixels,
+    prores: true,
+  };
+  const first = planCaptureBrowsers(plan);
+  if ("refusal" in first) return first;
+  const beside = planCaptureBrowsers({ ...plan, sourcePixels: pixels });
+  return {
+    browsers: first.browsers,
+    overlap: "browsers" in beside && beside.browsers === first.browsers,
+  };
+}
