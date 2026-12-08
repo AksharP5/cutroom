@@ -983,6 +983,7 @@ function ExportDialog({
                 <p className="export-path">{job.outputPath}</p>
                 {job.status === "complete" &&
                   job.jobId &&
+                  !job.range &&
                   job.projectId === projectId && (
                     <MixLoudness projectId={projectId} jobId={job.jobId} />
                   )}
