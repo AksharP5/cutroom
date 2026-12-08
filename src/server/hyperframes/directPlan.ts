@@ -573,6 +573,8 @@ export function planDirectExport(
 
   type Clip = { element: Element; start: number; end: number; title?: string };
   const visual: Clip[] = [];
+  const dissolves: (Frames &
+    Refusal & { element: Element; edge: "in" | "out" })[] = [];
   const adjustments: (Frames & { track: number; grade: Grade })[] = [];
   const pictures: Element[] = [];
   const ids = new Set([attribute(root, "id")]);
@@ -681,12 +683,14 @@ export function planDirectExport(
         const reason = `The ${kind} on "${id ?? "a clip"}" needs the whole frame`;
         if (count === null || count > last - first)
           effects.push({ start: first, end: last, reason });
-        else if (count > 0)
-          effects.push(
+        else if (count > 0) {
+          const span =
             edge === "in"
               ? { start: first, end: first + count, reason }
-              : { start: last - count, end: last, reason },
-          );
+              : { start: last - count, end: last, reason };
+          if (kind === "dissolve") dissolves.push({ ...span, element, edge });
+          else effects.push(span);
+        }
       }
     }
     try {
@@ -755,7 +759,7 @@ export function planDirectExport(
       ...visual
         .flatMap((clip) => [clip.start, clip.end])
         .filter((at) => at > frames.start && at < frames.end),
-      ...[...effects, ...adjustments]
+      ...[...effects, ...adjustments, ...dissolves]
         .flatMap(({ start, end }) => [start, end])
         .filter((at) => at > frames.start && at < frames.end),
     ]),
@@ -784,6 +788,11 @@ export function planDirectExport(
     const effect = effects.find(
       (span) => span.start <= start && start < span.end,
     );
+    const fading = dissolves.filter(
+      (span) => span.start <= start && start < span.end,
+    );
+    // A dissolve on a clip that something opaque covers changes nothing that shows.
+    const dissolve = fading.find((span) => span.element === top?.element);
     const place = (clip: Clip) =>
       placedClip(
         {
@@ -799,6 +808,7 @@ export function planDirectExport(
     let picture = top;
     let overlay: string | undefined;
     let drawn: ReturnType<typeof place>;
+    let blend: SourceSegment["dissolve"];
     if (effect) drawn = effect;
     else if (
       activeAdjustments.length > 0 &&
@@ -829,7 +839,11 @@ export function planDirectExport(
         (activeAdjustments.length && !Number.isInteger(underneathTrack)
           ? "a colour adjustment has authored layer order"
           : undefined);
-      if (unsupported || !base || !underneath)
+      const blended = fading.find(
+        (span) => span.element === underneath?.element,
+      );
+      if (blended) drawn = blended;
+      else if (unsupported || !base || !underneath)
         drawn = {
           reason: `"${label}" needs the whole frame because ${unsupported}`,
         };
@@ -837,6 +851,43 @@ export function planDirectExport(
         picture = underneath;
         overlay = title.title;
         drawn = base;
+      }
+    } else if (dissolve) {
+      // The fading picture shows the highest clip beneath it, which must hide every lower one.
+      // A grade between the two would see only the lower picture, so the browser draws that.
+      const under = topmost(showing.filter((clip) => clip !== top));
+      const beneath = under && place(under);
+      const underTrack = Number(
+        under && attribute(under.element, "data-track-index"),
+      );
+      const shown = place(top);
+      if (
+        fading.length > 1 ||
+        "reason" in shown ||
+        !under ||
+        !beneath ||
+        "reason" in beneath ||
+        (activeAdjustments.length > 0 && !Number.isInteger(underTrack)) ||
+        activeAdjustments.some(
+          (layer) => layer.track > underTrack && layer.track < track,
+        )
+      )
+        drawn = dissolve;
+      else {
+        drawn = shown;
+        blend = {
+          under: {
+            src: attribute(under.element, "src")!,
+            mediaStart: seconds(
+              attribute(under.element, "data-media-start") ?? "0",
+            )!,
+            clipStart: under.start,
+            ...beneath,
+          },
+          start: dissolve.start,
+          frames: dissolve.end - dissolve.start,
+          edge: dissolve.edge,
+        };
       }
     } else drawn = place(top);
     const previous = segments.at(-1);
@@ -874,6 +925,7 @@ export function planDirectExport(
       ...(picture.start !== start && { clipStart: picture.start }),
       ...(overlay && { title: overlay }),
       ...drawn,
+      ...(blend && { dissolve: blend }),
       ...(grades.length && { adjustments: grades }),
       ...(overTitle.length && { overTitle }),
     });

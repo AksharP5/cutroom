@@ -22,6 +22,10 @@ import type { Grade } from "../src/shared/timeline/grade";
 import type { Fps } from "../src/shared/timeline/schema";
 import { defaultTitle } from "../src/shared/timeline/title";
 import { titleAttributes, titleStyle } from "../src/server/timeline/titles";
+import {
+  transitionAttributes,
+  transitionStyle,
+} from "../src/server/timeline/transitions";
 import { planDirectExport } from "../src/server/hyperframes/directPlan";
 import { captureDocument } from "../src/server/hyperframes/captureWorkload";
 import {
@@ -138,7 +142,8 @@ const TITLE_BOX = { left: 36, top: 252, right: 368, bottom: 320 };
  * The document Cutroom writes for linked cuts over a music bed, at the given rate, with optional
  * picture-only b-roll on the track above and a title on the track above that. A grade applies to
  * the cuts, and a look is an adjustment layer over everything until `lookEnd`. A punch-in scales
- * one cut about the frame's centre and moves it by `x` and `y` pixels.
+ * a cut about the frame's centre and moves it by `x` and `y` pixels, and a dissolve brings a cut
+ * in over the one before it, which it overlaps.
  */
 function project(
   fps: Fps,
@@ -149,7 +154,8 @@ function project(
     grade?: Grade;
     look?: Grade;
     lookEnd?: number;
-    punch?: { clip: number; scale: number; x: number; y: number };
+    punch?: Partial<Record<number, { scale: number; x: number; y: number }>>;
+    dissolve?: { clip: number; frames: number };
   } = {},
 ) {
   const seconds = (frames: number) =>
@@ -160,10 +166,28 @@ function project(
   const grade = extras.grade
     ? ` data-color-grading="${JSON.stringify(extras.grade).replaceAll('"', "&quot;")}"`
     : "";
-  const pictures = clips.map(
-    (clip, index) =>
-      `<video id="v${index}" src="${clip.src}" style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain${extras.punch?.clip === index ? `;scale:${extras.punch.scale}" data-x="${extras.punch.x}" data-y="${extras.punch.y}" data-hf-edit-base-x="0" data-hf-edit-base-y="0` : ""}" ${timing(clip)} data-track-index="0"${grade} muted></video>`,
-  );
+  const transition = (index: number) => {
+    const { dissolve } = extras;
+    const edge =
+      dissolve?.clip === index
+        ? "in"
+        : dissolve?.clip === index + 1
+          ? "out"
+          : null;
+    if (!dissolve || !edge) return "";
+    return transitionAttributes(
+      edge,
+      { kind: "dissolve", duration: dissolve.frames, alignment: "center" },
+      edge === "out",
+      fps,
+    )
+      .map(([name, value]) => (value === null ? "" : ` ${name}="${value}"`))
+      .join("");
+  };
+  const pictures = clips.map((clip, index) => {
+    const punch = extras.punch?.[index];
+    return `<video id="v${index}" src="${clip.src}" style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain${punch ? `;scale:${punch.scale}" data-x="${punch.x}" data-y="${punch.y}" data-hf-edit-base-x="0" data-hf-edit-base-y="0` : ""}" ${timing(clip)} data-track-index="0"${grade}${transition(index)} muted></video>`;
+  });
   const voice = clips[0]!;
   if (extras.broll)
     pictures.push(
@@ -184,7 +208,7 @@ function project(
     );
   return `<!doctype html>
 <html lang="en"><head><meta charset="UTF-8">
-<style>* { box-sizing: border-box; } html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; } body { background: #111111; } .stage { position: relative; width: 100%; height: 100%; overflow: hidden; }</style>${extras.titles ? titleStyle([]) : ""}</head>
+<style>* { box-sizing: border-box; } html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; } body { background: #111111; } .stage { position: relative; width: 100%; height: 100%; overflow: hidden; }</style>${extras.titles ? titleStyle([]) : ""}${extras.dissolve ? transitionStyle() : ""}</head>
 <body><main id="main" data-composition-id="main" data-no-timeline data-width="${WIDTH}" data-height="${HEIGHT}" data-duration="0" class="stage">
 ${pictures.join("\n")}
 <audio id="voice" src="${voice.src}" ${timing(voice)} data-track-index="1"></audio>
@@ -481,6 +505,13 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
         source(join(root, "hd.mp4"), "1280x720", "60000/1001", BT709),
         // 23.976 untagged at half the size.
         source(join(root, "small.mp4"), "320x180", "24000/1001", UNTAGGED),
+        // 29.97 BT.709, darkened below its frame number.
+        source(
+          join(root, "dark.mp4"),
+          "640x360",
+          "30000/1001",
+          `drawbox=x=0:y=${BAND}:w=${WIDTH}:h=${HEIGHT - BAND}:color=black@0.4:t=fill,${BT709}`,
+        ),
         command([
           "ffmpeg",
           ...["-v", "error", "-f", "lavfi", "-i"],
@@ -519,7 +550,7 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
           // over the footage without a grade above it.
           lookEnd: 57,
           // Moved so the scaled frame number, lowest bit included, stays in frame.
-          punch: { clip: 1, scale: 1.15, x: 30, y: 20 },
+          punch: { 1: { scale: 1.15, x: 30, y: 20 } },
           titles: [
             { start: 20, frames: 17 },
             { start: 50, frames: 15 },
@@ -534,6 +565,26 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
             { src: "small.mp4", start: 36, frames: 36, mediaStart: 1 },
           ],
           ranges: [null],
+          renderer: "direct",
+        },
+        {
+          // A dissolve from a graded punch-in into a darker, graded punch-in, under a look. Each
+          // side keeps its own grade and placement, and the look grades the blend. The darker
+          // cut is 40% dimmer below its frame number, so a ramp a frame off misses the gate by
+          // more than double. The second range starts inside the dissolve.
+          fps: { num: 30000, den: 1001 },
+          clips: [
+            { src: "ntsc.mp4", start: 0, frames: 41, mediaStart: 1.2 },
+            { src: "dark.mp4", start: 32, frames: 43, mediaStart: 0.5 },
+          ],
+          grade: { adjust: { exposure: 0.2, contrast: 0.1 } },
+          look: { adjust: { temperature: 0.3, saturation: -0.2 } },
+          punch: {
+            0: { scale: 1.1, x: 16, y: 12 },
+            1: { scale: 1.2, x: 48, y: 28 },
+          },
+          dissolve: { clip: 1, frames: 9 },
+          ranges: [null, { start: 36, end: 60 }],
           renderer: "direct",
         },
       ] as const;
@@ -553,6 +604,7 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
           look: "look" in testCase ? testCase.look : undefined,
           lookEnd: "lookEnd" in testCase ? testCase.lookEnd : undefined,
           punch: "punch" in testCase ? testCase.punch : undefined,
+          dissolve: "dissolve" in testCase ? testCase.dissolve : undefined,
         });
         if (testCase.renderer === "layered") {
           // Both ways of laying a title over its footage: under a look and without one.
@@ -604,27 +656,35 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
             ...clips.map((clip) => clip.start + clip.frames),
           );
           const titles = "titles" in testCase ? testCase.titles : [];
-          // Read the punched-in cut's frame number where its scale moved the counter.
-          const punch = "punch" in testCase ? testCase.punch : undefined;
-          const punched = punch && clips[punch.clip];
-          const scaled: Drawn | undefined =
-            punch &&
-            ((x, y) => [
-              WIDTH / 2 + punch.scale * (x - WIDTH / 2) + punch.x,
-              HEIGHT / 2 + punch.scale * (y - HEIGHT / 2) + punch.y,
-            ]);
+          const punch: Partial<
+            Record<number, { scale: number; x: number; y: number }>
+          > = "punch" in testCase ? testCase.punch : {};
+          const dissolve = "dissolve" in testCase ? testCase.dissolve : null;
+          // The cut whose frame number a frame shows: the one on top, or the one more than half
+          // opaque in a dissolve, whose odd length keeps every cell clear of the threshold.
+          const shown = (at: number) => {
+            const top = clips.findLastIndex(
+              (clip) => at >= clip.start && at < clip.start + clip.frames,
+            );
+            const fading = at - (clips[top]?.start ?? 0);
+            return dissolve?.clip === top && 2 * fading < dissolve.frames
+              ? top - 1
+              : top;
+          };
           for (const output of outputs.slice(1))
             await expectParity(
               output,
               outputs[0]!,
               range ? range.end - range.start : end,
               (frame) => {
-                const at = frame + (range?.start ?? 0);
-                return punched &&
-                  at >= punched.start &&
-                  at < punched.start + punched.frames
-                  ? scaled
-                  : undefined;
+                // Read a punched-in cut's frame number where its scale moved the counter.
+                const moved = punch[shown(frame + (range?.start ?? 0))];
+                return moved === undefined
+                  ? undefined
+                  : (x, y) => [
+                      WIDTH / 2 + moved.scale * (x - WIDTH / 2) + moved.x,
+                      HEIGHT / 2 + moved.scale * (y - HEIGHT / 2) + moved.y,
+                    ];
               },
               (frame) => {
                 const at = frame + (range?.start ?? 0);
@@ -646,8 +706,8 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
       await rm(scratchDir, { recursive: true, force: true });
     }
   },
-  // Fifteen exports, five of them capturing up to 105 frames in Chromium.
-  300_000,
+  // Twenty-one exports, seven of them capturing up to 105 frames in Chromium.
+  420_000,
 );
 
 test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
@@ -742,7 +802,7 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
 );
 
 test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
-  "zoom, blur, highlight and a graded dissolve still capture the whole frame",
+  "zoom, blur and highlight still capture the whole frame, and a graded dissolve draws from the source",
   async () => {
     const root = await mkdtemp(join(tmpdir(), "export-effects-"));
     const scratchDir = `${root}-scratch`;
@@ -863,13 +923,16 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
           end: 95,
           reason: 'Highlight on "highlight" affects underlying footage',
         },
-        {
-          kind: "capture",
-          start: 108,
-          end: 132,
-          reason: 'The dissolve on "v1" needs the whole frame',
-        },
       ]);
+      expect(plan.segments.find(({ start }) => start === 108)).toMatchObject({
+        end: 132,
+        src: "b.mp4",
+        dissolve: {
+          under: { src: "a.mp4", grade: {} },
+          start: 108,
+          frames: 24,
+        },
+      });
       expect(
         planDirectExport(
           html.replace("perspective:1000px", "perspective:900px"),

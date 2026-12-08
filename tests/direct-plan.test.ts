@@ -240,6 +240,79 @@ const page = ({
 }: { head?: string; body?: string } = {}) =>
   `<!doctype html><html lang="en"><head><meta charset="UTF-8"><style>html,body{margin:0;background:#111}</style>${head}</head><body><main id="main" data-composition-id="main" data-width="640" data-height="360" data-duration="2" class="stage">${body}</main></body></html>`;
 
+test("a cross dissolve blends the cut it reveals from the source, each side graded and placed, under the look", () => {
+  const cut = (id: string, start: number) =>
+    `<video id="${id}" src="${id}.mp4" muted data-start="${start}" data-duration="2" data-media-start="1" data-track-index="0" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover"></video>`;
+  const html = (commands: CommandInput[]) =>
+    edit(
+      page({ body: cut("a", 0) + cut("b", 2) }).replace(
+        'data-duration="2" class',
+        'data-duration="4" class',
+      ),
+      [
+        { type: "setClip", clipId: "a", grade: { adjust: { contrast: 0.2 } } },
+        { type: "setClip", clipId: "b", scaleX: 1.2, scaleY: 1.2 },
+        {
+          type: "setTransition",
+          from: "a",
+          to: "b",
+          transition: { duration: 15 },
+        },
+        {
+          type: "insert",
+          track: 2,
+          at: 0,
+          clip: { kind: "adjustment", id: "look", duration: 120 },
+        },
+        {
+          type: "setClip",
+          clipId: "look",
+          grade: { adjust: { saturation: 0.2 } },
+        },
+        ...commands,
+      ],
+    );
+  const runs = (html: string) => {
+    const plan = planDirectExport(html, fps, null);
+    if ("reason" in plan) throw new Error(plan.reason);
+    return plan.segments.map((run) =>
+      run.kind === "source"
+        ? [
+            run.start,
+            run.end,
+            run.src,
+            run.placement?.scaleX ?? 1,
+            run.dissolve ?? null,
+            run.adjustments?.length ?? 0,
+          ]
+        : [run.start, run.end, run.reason],
+    );
+  };
+  const contrast = { adjust: { contrast: 0.2 } };
+  // A centred 15-frame dissolve brings "b" in over "a" from 7 frames before the cut.
+  expect(runs(html([]))).toEqual([
+    [0, 53, "a.mp4", 1, null, 1],
+    [
+      53,
+      68,
+      "b.mp4",
+      1.2,
+      {
+        under: { src: "a.mp4", mediaStart: 1, clipStart: 0, grade: contrast },
+        start: 53,
+        frames: 15,
+        edge: "in",
+      },
+      1,
+    ],
+    [68, 120, "b.mp4", 1.2, null, 1],
+  ]);
+  // A faded cut beneath shows what lies under it, so the browser draws the dissolve.
+  expect(
+    runs(html([{ type: "setClip", clipId: "a", opacity: 0.5 }]))[1],
+  ).toEqual([53, 68, 'The dissolve on "b" needs the whole frame']);
+});
+
 test("a plain clip at 30000/1001 plans its source time from its own start", () => {
   const html = page({
     body: `<video id="v" src="v.mp4" muted data-start="0.033367" data-duration="1.001" data-media-start="1.25" data-track-index="0" style="position:absolute;inset:0;width:100%;height:100%"></video>`,
