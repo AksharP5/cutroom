@@ -101,6 +101,8 @@ export class SourceDecoder {
   /** Newer lookahead replaces the remaining frames in this range. */
   #ahead: { from: number; next: number; to: number } | null = null;
   #prefetching = false;
+  /** Frame requests queued or decoding. */
+  #requests = 0;
   /** Frames the current run has put out, so a sent frame is known to be in flight or gone. */
   readonly #produced = new Set<number>();
   readonly #frames = new Map<number, VideoFrame>();
@@ -281,9 +283,17 @@ export class SourceDecoder {
   }
 
   #enqueue(index: number) {
-    const run = this.#queue.then(() => this.#decode(index));
+    this.#requests++;
+    const run = this.#queue
+      .then(() => this.#decode(index))
+      .finally(() => this.#requests--);
     this.#queue = run.catch(() => {});
     return run;
+  }
+
+  /** Whether a request would wait behind a frame request or a prefetch this decoder is working on. */
+  get busy() {
+    return this.#requests > 0 || this.#prefetching;
   }
 
   /** Marks the source as in use by the current draw, so its frames are not idle. */

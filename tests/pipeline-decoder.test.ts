@@ -366,3 +366,19 @@ test("a click on a P-frame feeds past the B-frames shown before it in one go", a
     codecs.restore();
   }
 });
+
+test("a lane walking a GOP to an opening is busy until the walk is done", async () => {
+  const codecs = fakeCodecs();
+  const lane = track(90, 90)();
+  try {
+    expect(lane.busy).toBe(false);
+    lane.prefetch(60, 62);
+    // A click routed here would wait behind the whole walk from the keyframe.
+    expect(lane.busy).toBe(true);
+    await until(() => !lane.busy);
+    expect(codecs.decoded).toContain(62);
+  } finally {
+    lane.close();
+    codecs.restore();
+  }
+});
