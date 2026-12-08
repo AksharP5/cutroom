@@ -488,6 +488,13 @@ export function createHyperframesApi(
     string,
     { hash: string; result: Awaited<ReturnType<typeof lintHyperframeHtml>> }
   >();
+  type ProjectLintResults = Awaited<
+    ReturnType<typeof linter.project>
+  >["results"];
+  const fullLints = new Map<
+    string,
+    { signature: string; promise: Promise<ProjectLintResults> }
+  >();
   /** One timeline's own lint as an entry, kept until its bytes change. */
   const lintTimelineFile = async (dir: string, file: string) => {
     const html = await readFile(join(dir, file), "utf8");
@@ -1258,15 +1265,28 @@ export function createHyperframesApi(
     // Every root timeline is an entry Cutroom renders on its own, never one HyperFrames discovers,
     // so several are not a fault. A timeline linted in full gets HyperFrames' project checks from
     // it as the entry, such as missing media and scenes; the editor asks that only for the open
-    // one, and lints the others file by file, again only when their bytes change.
+    // one, and lints the others file by file, again only when their bytes change. Full project
+    // lints are cached by live project signature so an unchanged revision is never re-linted,
+    // while an immediate edit invalidates the cache without waiting for the file watcher.
     lintProject: async (dir) => {
       const open = lintScope.getStore();
-      const full = (file: string) =>
-        linter
+      const signature = await createProjectSignatureAsync(dir);
+      const full = (file: string) => {
+        const key = `${dir}\0${file}`;
+        const known = fullLints.get(key);
+        if (known?.signature === signature) return known.promise;
+        const promise = linter
           .project(dir, file === "index.html" ? undefined : join(dir, file), {
             host: "studio",
           })
-          .then(({ results }) => results);
+          .then(({ results }) => results)
+          .catch((error: unknown) => {
+            if (fullLints.get(key)?.promise === promise) fullLints.delete(key);
+            throw error;
+          });
+        fullLints.set(key, { signature, promise });
+        return promise;
+      };
       const results = await Promise.all(
         (await listTimelines({ path: dir })).map((file) =>
           open === undefined || open === file
@@ -2177,6 +2197,8 @@ export function createHyperframesApi(
         if (--shared.users) return;
         watchers.delete(project.path);
         signatures.delete(project.path);
+        for (const key of fullLints.keys())
+          if (key.startsWith(`${project.path}\0`)) fullLints.delete(key);
         for (const [key, cancel] of pendingSettles) {
           if (!key.startsWith(`${projectId}\0`)) continue;
           cancel();
