@@ -1268,6 +1268,19 @@ The workload is the cut above without its two dissolves, so the titles on punch-
 
 With nothing captured, the export no longer starts a browser for the footage, encodes on the GPU, and needs about 4 GB free to start instead of about 8. With the dissolves, both builds stay mixed and take the same time. Against the previous change's output, both with libx264, every frame except the 47 titled punch-in frames is identical, those differ by 0.93 to 1.15/255 on average with at most 0.29/255 bias, and the sound is sample-identical.
 
+### Dissolves on the source path
+
+Any cross dissolve sent its frames to whole-frame capture, which made the export a mixed one with every source part on libx264 beside a capture browser, and the memory check asked for about 8 GB free to start. That held even when b-roll covered the dissolve. Now FFmpeg blends the two cuts with the browser's linear opacity ramp, each with its own grade and placement, and grades above them apply to the blend ([architecture](architecture.md#export-dialog)).
+
+The workload is the cut above with its two 20-frame dissolves moved to the first cuts clear of b-roll and titles, one of them out of a punch-in. Nothing else in it is captured. It was exported whole at Standard quality on December 8, 2026, alternating #676 (`45b5107`) and this change, under the same conditions and memory reserve. This change also ran with GPU encoding turned off, to compare frames on one encoder.
+
+| Export             | Before         | After          | CPU, before / after       | Peak memory, before / after | Encoder, before / after |
+| ------------------ | -------------- | -------------- | ------------------------- | --------------------------- | ----------------------- |
+| Whole 3:00         | 182.8, 203.5 s | 137.6, 139.6 s | 2320, 2790 / 1551, 1618 s | 6.0 / 3.1 GB                | libx264 / NVENC         |
+| Whole 3:00, no GPU | 182.8, 203.5 s | 214.7, 171.2 s | 2320, 2790 / 3028, 2124 s | 6.0 / 4.5 GB                | libx264 / libx264       |
+
+On libx264 alone the change is no faster, so the time comes from encoding on the GPU; memory falls either way because no browser starts for the footage. Against the previous change's output, both with libx264, 4,428 of 5,400 frames are identical. The 40 dissolve frames differ from the browser's by 0.73 to 0.98/255 on average with at most 0.49/255 bias. The other 932 differing frames lie in the two parts that held a dissolve: the old export split those parts at the captured run, so its keyframes moved, and they differ by at most 1.32/255 on average and 0.49/255 bias. The sound is sample-identical.
+
 ### Formats, sizes and rates
 
 MOV, WebM, GIF, another size and another frame rate are captured in the browser ([architecture](architecture.md#export-dialog)). On November 16, 2026, each case below exported the whole of a five-second 1080p30 composition, a title over a 640 x 360 picture-in-picture video, at Standard quality through the render workers, one at a time on a machine shared with other agents (13 to 14 GiB free). Two browsers captured each export. Peak memory is the summed PSS of the export's processes.
