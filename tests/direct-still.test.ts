@@ -120,3 +120,83 @@ test.skipIf(!Bun.which("ffmpeg"))(
     }
   },
 );
+
+test.skipIf(!Bun.which("ffmpeg"))(
+  "a still on either side of a dissolve is sized, and one beneath that would show black goes to the browser",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "direct-still-"));
+    try {
+      const make = (name: string, size: string) =>
+        Bun.spawn([
+          "ffmpeg",
+          ...["-v", "error", "-f", "lavfi", "-i", `testsrc2=size=${size}`],
+          ...["-frames:v", "1", join(root, name)],
+        ]).exited;
+      const untagged =
+        "setparams=color_primaries=unknown:color_trc=unknown:colorspace=unknown";
+      await Promise.all([
+        make("wide.png", `640x360,format=rgb24,${untagged}`),
+        make(
+          "clear.png",
+          `640x360,format=rgba,colorchannelmixer=aa=0.5,${untagged}`,
+        ),
+        make("photo.jpg", "480x360"),
+      ]);
+      const layer = (src: string) =>
+        src.endsWith(".mp4")
+          ? { src, mediaStart: 0 }
+          : {
+              src,
+              mediaStart: 0,
+              still: { fit: "contain" as const },
+              placement,
+            };
+      const dissolve = (top: string, under: string): DirectPlan => ({
+        width: 640,
+        height: 360,
+        durationFrames: 10,
+        frames: { start: 0, end: 10 },
+        segments: [
+          {
+            kind: "source",
+            start: 0,
+            end: 10,
+            ...layer(top),
+            dissolve: {
+              under: { ...layer(under), clipStart: 0 },
+              start: 0,
+              frames: 10,
+              edge: "in",
+            },
+          },
+        ],
+      });
+      expect(
+        await placeStills(dissolve("wide.png", "a.mp4"), root),
+      ).toMatchObject({
+        segments: [{ kind: "source", still: { width: 640, height: 360 } }],
+      });
+      expect(
+        await placeStills(dissolve("a.mp4", "wide.png"), root),
+      ).toMatchObject({
+        segments: [
+          {
+            kind: "source",
+            dissolve: { under: { still: { width: 640, height: 360 } } },
+          },
+        ],
+      });
+      // Letterboxed or see-through, the still beneath would show black where the browser shows
+      // the page through it.
+      for (const under of ["photo.jpg", "clear.png"])
+        expect(await placeStills(dissolve("a.mp4", under), root)).toMatchObject(
+          {
+            reason: "No frame shows a clip FFmpeg can draw",
+            captures: [{ kind: "capture", start: 0, end: 10 }],
+          },
+        );
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);

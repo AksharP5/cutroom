@@ -1,7 +1,11 @@
 import { readFile } from "node:fs/promises";
 import { projectPath } from "../projects/path.ts";
 import { contentRect, coversFrame, visibleRect } from "./directPlacement.ts";
-import type { DirectPlan, DirectPlanRefusal } from "./directSchema.ts";
+import type {
+  DirectPlan,
+  DirectPlanRefusal,
+  SourceLayer,
+} from "./directSchema.ts";
 
 type Still = { width: number; height: number; translucent: boolean };
 
@@ -106,9 +110,9 @@ async function readStill(path: string): Promise<Still | string> {
 }
 
 /**
- * Reads each still the plan draws and gives it its size. A still FFmpeg cannot draw as the browser
- * does, or that would show what lies beneath it when nothing known lies there, goes to the browser,
- * and the server log says why.
+ * Reads each still the plan draws, on top or revealed by a dissolve, and gives it its size. A
+ * still FFmpeg cannot draw as the browser does, or that would show what lies beneath it when
+ * nothing known lies there, goes to the browser, and the server log says why.
  */
 export async function placeStills(
   plan: DirectPlan,
@@ -117,57 +121,61 @@ export async function placeStills(
   const stills = new Map<string, Still | string>();
   const segments: DirectPlan["segments"] = [];
   const frame = { width: plan.width, height: plan.height };
+  const size = async <Layer extends SourceLayer>(
+    layer: Layer,
+  ): Promise<Layer | string> => {
+    if (!layer.still || !layer.placement) return layer;
+    let still = stills.get(layer.src);
+    if (still === undefined) {
+      // The browser asks the capture server for the decoded path, which this same boundary checks.
+      still = await projectPath(
+        { path: projectDir },
+        decodeURIComponent(layer.src),
+      )
+        .then(readStill)
+        .catch(() => "it is not a readable file in the project");
+      stills.set(layer.src, still);
+    }
+    const { placement } = layer;
+    if (typeof still === "string") return `${layer.src}: ${still}`;
+    const content = contentRect(layer.still.fit, still, frame);
+    const shown = visibleRect(content, placement.crop, frame);
+    if (!shown) return `${layer.src} is cropped away`;
+    // Cropping the picture to what shows must land on its own pixels.
+    const exact = [
+      ((shown.left - content.left) * still.width) /
+        (content.right - content.left),
+      ((shown.top - content.top) * still.height) /
+        (content.bottom - content.top),
+      ((shown.right - content.left) * still.width) /
+        (content.right - content.left),
+      ((shown.bottom - content.top) * still.height) /
+        (content.bottom - content.top),
+    ].every((edge) => Math.abs(edge - Math.round(edge)) < 1e-6);
+    if (!exact) return `${layer.src} is cropped between its pixels`;
+    if (
+      !placement.beneath &&
+      (still.translucent || !coversFrame(placement, shown, frame))
+    )
+      return `${layer.src} shows what lies beneath it`;
+    return {
+      ...layer,
+      still: { ...layer.still, width: still.width, height: still.height },
+    };
+  };
   for (const segment of plan.segments) {
     let refusal: string | undefined;
     let placed = segment;
-    if (segment.kind === "source" && segment.still && segment.placement) {
-      let still = stills.get(segment.src);
-      if (still === undefined) {
-        // The browser asks the capture server for the decoded path, which this same boundary checks.
-        still = await projectPath(
-          { path: projectDir },
-          decodeURIComponent(segment.src),
-        )
-          .then(readStill)
-          .catch(() => "it is not a readable file in the project");
-        stills.set(segment.src, still);
-      }
-      const { placement } = segment;
-      if (typeof still === "string") refusal = `${segment.src}: ${still}`;
-      else {
-        const content = contentRect(segment.still.fit, still, frame);
-        const shown = visibleRect(content, placement.crop, frame);
-        // Cropping the picture to what shows must land on its own pixels.
-        const exact =
-          shown &&
-          [
-            ((shown.left - content.left) * still.width) /
-              (content.right - content.left),
-            ((shown.top - content.top) * still.height) /
-              (content.bottom - content.top),
-            ((shown.right - content.left) * still.width) /
-              (content.right - content.left),
-            ((shown.bottom - content.top) * still.height) /
-              (content.bottom - content.top),
-          ].every((edge) => Math.abs(edge - Math.round(edge)) < 1e-6);
-        if (!shown) refusal = `${segment.src} is cropped away`;
-        else if (!exact)
-          refusal = `${segment.src} is cropped between its pixels`;
-        else if (
-          !placement.beneath &&
-          (still.translucent || !coversFrame(placement, shown, frame))
-        )
-          refusal = `${segment.src} shows what lies beneath it`;
-        else
-          placed = {
-            ...segment,
-            still: {
-              ...segment.still,
-              width: still.width,
-              height: still.height,
-            },
-          };
-      }
+    if (segment.kind === "source") {
+      const top = await size(segment);
+      const under = segment.dissolve && (await size(segment.dissolve.under));
+      if (typeof top === "string") refusal = top;
+      else if (typeof under === "string") refusal = under;
+      else
+        placed =
+          top.dissolve && under
+            ? { ...top, dissolve: { ...top.dissolve, under } }
+            : top;
     }
     if (refusal)
       console.info(
