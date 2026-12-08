@@ -950,7 +950,6 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
       const ranges = mergeRanges(
         removing.map((clip) => [clip.start, clipEnd(clip)] as const),
       );
-      refuseUnselectedRemovals(timeline, removing, ids, tracks, ranges);
       const report = rippleObserver(
         timeline,
         named.map((clip) => clip.track),
@@ -965,6 +964,7 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
         next = removeTime(next, tracks, () => from, to - from, timeline, mint);
       }
       assertRippleSync(timeline, next, tracks, copies);
+      refuseUnselectedRemovals(timeline, ids, tracks, ranges);
       return { ...timeline, clips: next };
     }
     case "removeRange": {
@@ -3370,24 +3370,20 @@ function refuseRippleCut(
 }
 
 /**
- * A ripple delete closes the union of the removed clips' time on every participating track. On a
- * track that holds a removed clip, the removed clips are what the owner chose there, so a whole
- * clip the union would also take off that track, because a longer clip elsewhere stretched it,
- * refuses the edit. Sync-locked tracks without a removed clip follow the union as before.
+ * A ripple delete closes the union of the removed clips' time on every participating track, so a
+ * whole clip inside that time that is not being removed, on any track, refuses the edit. Clips the
+ * union only splits or shortens are cut as before.
  */
 function refuseUnselectedRemovals(
   timeline: Timeline,
-  removing: readonly Clip[],
   ids: ReadonlySet<string>,
   tracks: ReadonlySet<number>,
   ranges: readonly (readonly [number, number])[],
 ) {
-  const chosen = new Set(removing.map((clip) => clip.track));
   const counts = new Map<number, number>();
   for (const clip of timeline.clips)
     if (
       !ids.has(clip.id) &&
-      chosen.has(clip.track) &&
       tracks.has(clip.track) &&
       ranges.some(([from, to]) => clip.start >= from && clipEnd(clip) <= to)
     )

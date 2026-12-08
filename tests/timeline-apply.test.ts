@@ -622,7 +622,17 @@ for (const [name, command, target] of [
       clip("after", 6, 60, 30),
       clip("exact", 7, 30, 30),
     ]);
-    const result = run(state, command);
+    // A ripple delete takes nothing whole that it wasn't given; a trim still may.
+    if (command.type === "remove")
+      expect(() => run(state, command)).toThrow(
+        "Would also remove 2 clips on V5, V8. Select them too, or lift with X.",
+      );
+    const result = run(
+      state,
+      command.type === "remove"
+        ? { ...command, clipIds: ["edit", "inside", "exact"] }
+        : command,
+    );
     expect(positions(result)).toEqual({
       ...(name === "Q"
         ? { edit: [0, 30, 30] }
@@ -1002,14 +1012,24 @@ test("linked interval sweep lifts only surviving overlapping partners after Q, W
     for (const [aStart, aEnd] of intervals) {
       if (Math.max(vStart, aStart) >= Math.min(vEnd, aEnd)) continue;
       for (const [target, command] of edits) {
-        const result = run(
-          timeline([
-            clip("v", 0, vStart, vEnd - vStart, { link: "av" }),
-            clip("a", 1, aStart, aEnd - aStart, { kind: "audio", link: "av" }),
-            target,
-          ]),
-          command,
-        );
+        const state = timeline([
+          clip("v", 0, vStart, vEnd - vStart, { link: "av" }),
+          clip("a", 1, aStart, aEnd - aStart, { kind: "audio", link: "av" }),
+          target,
+        ]);
+        // A ripple delete refuses to take the unselected pair's clips off whole.
+        if (
+          command.type === "remove" &&
+          [
+            [vStart, vEnd],
+            [aStart, aEnd],
+          ].some(([start, end]) => start >= 30 && end <= 60)
+        ) {
+          expect(() => run(state, command)).toThrow("Would also remove");
+          cases++;
+          continue;
+        }
+        const result = run(state, command);
         const survivors = result.clips.filter((item) => item.track !== 2);
         for (const item of survivors) {
           const partners = survivors.filter(
