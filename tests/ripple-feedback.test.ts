@@ -536,7 +536,11 @@ test("a ripple delete under a selected music bed refuses to take unselected clip
       ]);
     } catch (error) {
       if (error instanceof TimelineError)
-        return { message: error.message, ids: error.clipIds };
+        return {
+          message: error.message,
+          ids: error.clipIds,
+          ...(error.reason === "long_selected" && { long: true }),
+        };
     }
     throw new Error("The ripple delete ran");
   };
@@ -547,9 +551,15 @@ test("a ripple delete under a selected music bed refuses to take unselected clip
     message:
       "Command 1 (remove): Would also remove 5 clips on V1, V2, A1, because music.wav is selected. Deselect it to ripple delete the rest.",
     ids: ["music"],
+    long: true,
   });
   expect(refusal(["talk-0", "voice-1", "music"]).message).toEndWith(
     "Would also remove 3 clips on V1, V2, A1, because music.wav is selected. Deselect it to ripple delete the rest.",
+  );
+  // The title crosses the cut between the two selected shots, so deselecting the bed would still
+  // be refused: the advice stays.
+  expect(refusal(["talk-1", "talk-2", "music"]).message).toEndWith(
+    "Would also remove 3 clips on V1, V2, A1. Select them too, or lift with X.",
   );
   // Selected alone, the bed has nothing to be deselected for, and the advice stays.
   expect(refusal(["music"])).toEqual({
@@ -576,6 +586,7 @@ test("a ripple delete under a selected music bed refuses to take unselected clip
     message:
       "Command 1 (remove): Would also remove 6 clips on V1, V2, A1, A3, because music.wav and Adjustment layer are selected. Deselect them to ripple delete the rest.",
     ids: ["music", "grade"],
+    long: true,
   });
   expect(
     refusal(["talk-0", "music", "grade", "room"], graded).message,

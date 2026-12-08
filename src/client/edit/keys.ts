@@ -77,7 +77,7 @@ const selectedIn = (timeline: Timeline, { selection }: EditTarget) =>
 
 /**
  * The clips Q, W and E act on, as in Resolve: the selected clips under the playhead, or when none
- * is, the clips under it on unlocked tracks with auto-select on. Video first, from V1 up, then audio.
+ * is, the clips under it on unlocked tracks with auto-select on, ordered as autoSelectAt orders them.
  */
 function underPlayhead(timeline: Timeline, target: EditTarget) {
   const { frame } = target;

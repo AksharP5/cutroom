@@ -282,8 +282,10 @@ const autoSelectTracks = (timeline: Timeline) =>
   );
 
 /**
- * The clips under the playhead on unlocked tracks with auto-select on, picture first: from V1 up,
- * then audio. Q, W and E act on the first of them when nothing is selected there.
+ * The clips under the playhead on unlocked tracks with auto-select on: picture from V1 up, then
+ * audio, then adjustment layers from the lowest track up. An adjustment layer has no picture of
+ * its own, so it is first only when nothing else is there. Q, W and E act on the first of them
+ * when nothing is selected there.
  */
 export function autoSelectAt(timeline: Timeline, frame: number) {
   const editable = autoSelectTracks(timeline);
@@ -295,6 +297,7 @@ export function autoSelectAt(timeline: Timeline, frame: number) {
     )
     .toSorted(
       (a, b) =>
+        Number(a.adjustment) - Number(b.adjustment) ||
         Number(isAudioKind(a.kind)) - Number(isAudioKind(b.kind)) ||
         a.track - b.track,
     );
@@ -302,8 +305,9 @@ export function autoSelectAt(timeline: Timeline, frame: number) {
 
 /**
  * Shift+V: the clip Q and W would act on, with its linked partners, and every other clip under the
- * playhead that starts and ends within their span. A clip reaching past it, such as a music bed or
- * an adjustment layer over several shots, stays out, so Shift+X cuts it at the range as W does.
+ * playhead whose linked group starts and ends within their span, with that group. A clip reaching
+ * past it, such as a music bed or an adjustment layer over several shots, stays out, and so does a
+ * clip whose linked sound runs past it, so Shift+X cuts them at the range as W does.
  */
 export function selectionAtPlayhead(
   timeline: Timeline,
@@ -314,17 +318,24 @@ export function selectionAtPlayhead(
   if (!primary) return emptySelection;
   const tracks = autoSelectTracks(timeline);
   const clips = timeline.clips.filter((clip) => tracks.has(clip.track));
-  const group = new Set(withLinked(clips, [primary]));
-  const members = clips.filter((clip) => group.has(clip.id));
+  const group = (clip: Clip) => {
+    const ids = new Set(withLinked(clips, [clip]));
+    return clips.filter(({ id }) => ids.has(id));
+  };
+  const members = group(primary);
   const from = Math.min(...members.map((clip) => clip.start));
   const to = Math.max(...members.map(clipEnd));
   return {
-    ids: new Set([
-      ...group,
-      ...under
-        .filter((clip) => clip.start >= from && clipEnd(clip) <= to)
-        .map((clip) => clip.id),
-    ]),
+    ids: new Set(
+      under.flatMap((clip) => {
+        const linked = group(clip);
+        return linked.every(
+          (member) => member.start >= from && clipEnd(member) <= to,
+        )
+          ? linked.map(({ id }) => id)
+          : [];
+      }),
+    ),
     anchor: null,
   };
 }

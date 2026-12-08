@@ -3120,7 +3120,8 @@ const removalAdvice = {
  * The selected clips, each with its linked partners, that a ripple delete removes other clips for:
  * a music bed or an adjustment layer over many shots, selected with a shorter clip. One is long
  * when an unselected clip it would remove lies within its span and outside the time the selected
- * clips that remove nothing on their own cover. Empty unless the selection also holds such a clip.
+ * clips that remove nothing on their own cover. Empty unless the selection also holds such a clip,
+ * and empty when a clip in the way lies within that time, since deselecting would not clear it.
  */
 function longSelected(
   clips: Clip[],
@@ -3152,6 +3153,9 @@ function longSelected(
       .filter((group) => !holds(group).length)
       .map(({ from, to }) => [from, to] as const),
   );
+  // Deselecting the long clips would still be refused for a clip in the way within the rest.
+  if (removed.some((clip) => short.some((range) => within(clip, range))))
+    return [];
   const long = groups.filter((group) =>
     holds(group).some((clip) => !short.some((range) => within(clip, range))),
   );
@@ -3193,7 +3197,7 @@ function refuseWholeRemovals(
       : `${removes}. ${removalAdvice[advice](count === 1 ? "it" : "them")}`,
     undefined,
     undefined,
-    "removes_clips",
+    long.length ? "long_selected" : "removes_clips",
     (long.length ? long.flat() : [...whole.values()].flat()).map(
       (clip) => clip.id,
     ),

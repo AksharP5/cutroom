@@ -142,6 +142,7 @@ const refused = (c: Context, error: unknown) => {
     {
       error: error.message,
       code: error.code,
+      reason: error.reason,
       command: error.command,
       clipIds: error.clipIds,
     },
