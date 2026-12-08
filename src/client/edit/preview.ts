@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { ZOOMS_ASIDE } from "../../shared/timeline/regionStyle";
 import { reportEditorError, showToast } from "../workspace";
 import { audioLevels } from "./levels";
 import {
@@ -251,8 +252,21 @@ export async function commitKeyframePreview(commit: () => Promise<boolean>) {
 type RegionDraft = { css: string | null; seek: boolean };
 const regionTargets = new Set<(draft: RegionDraft) => void>();
 let regionDraft: RegionDraft = { css: null, seek: false };
+/** Whether every zoom is set aside, which the footage pipeline follows as the preview does. */
+export const usePreviewRegion = create<{ zoomsAside: boolean }>(() => ({
+  zoomsAside: false,
+}));
 /** `seek` redraws the frame, for a change to which zooms run. */
-export function previewRegion(css: string | null, seek = false) {
+export function previewRegion(
+  draft: { zoomsAside: boolean; look: string | null } | null,
+  seek = false,
+) {
+  const zoomsAside = draft?.zoomsAside ?? false;
+  if (usePreviewRegion.getState().zoomsAside !== zoomsAside)
+    usePreviewRegion.setState({ zoomsAside });
+  const css =
+    [zoomsAside ? ZOOMS_ASIDE : null, draft?.look].filter(Boolean).join("\n") ||
+    null;
   if (css === regionDraft.css) return;
   regionDraft = { css, seek };
   for (const target of regionTargets) target(regionDraft);

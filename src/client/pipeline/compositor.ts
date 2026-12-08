@@ -17,6 +17,8 @@ export interface Layer {
   /** Degrees, clockwise. */
   rotation: number;
   crop: { top: number; right: number; bottom: number; left: number };
+  /** A region zoom over the placed picture: a scale about the frame's top left, then a move. */
+  zoom: { scale: number; x: number; y: number } | null;
   opacity: number;
   /** A dip's `brightness()` filter. */
   brightness: number;
@@ -695,7 +697,15 @@ export function createCompositor(canvas: HTMLCanvasElement) {
     const d = cos * layer.scaleY;
     const tx = ox + layer.x - (a * ox + c * oy);
     const ty = oy + layer.y - (b2 * ox + d * oy);
-    gl.uniformMatrix3fv(place, false, [a, b2, 0, c, d, 0, tx, ty, 1]);
+    // A zoom then scales the placed picture about the frame's top left and moves it.
+    const zoom = layer.zoom ?? { scale: 1, x: 0, y: 0 };
+    const z = zoom.scale;
+    gl.uniformMatrix3fv(place, false, [
+      ...[a, b2, 0, c, d, 0].map((value) => z * value),
+      z * tx + zoom.x,
+      z * ty + zoom.y,
+      1,
+    ]);
     gl.uniform1f(opacity, layer.opacity);
     gl.uniform1f(brightness, layer.brightness);
     if (copied) {

@@ -597,6 +597,7 @@ export function createReviewService(store: ProjectStore) {
     origin?: string,
     frame?: number,
     frames?: number[],
+    cut: string[] = [],
   ) => {
     const ledger = writableLedger(state.ledger);
     const entryFrames = frames?.length ? frames : undefined;
@@ -607,6 +608,7 @@ export function createReviewService(store: ProjectStore) {
         label: entry?.label ?? "Edited source",
         frame: entryFrames?.[0] ?? frame,
         frames: entryFrames,
+        cut: cut.length ? cut : undefined,
         at: new Date().toISOString(),
         by: actor ? "agent" : "human",
         agentName: actor
@@ -816,7 +818,9 @@ export function createReviewService(store: ProjectStore) {
             sourceResolved(member, versions.get(composition)?.get(clipId));
           if (composition === path) {
             if (unresolved && !resolved) {
-              if (clipId !== null) agentChanges.add(clipId);
+              // A clip the ripple only cut is marked by its cut frame, not its length.
+              if (clipId !== null && !entry.cut?.includes(clipId))
+                agentChanges.add(clipId);
               for (const at of entryFrames) agentFrames.add(at);
             }
             if (detail) clipEdits.push(describeMember(member, resolved));
@@ -969,6 +973,7 @@ export function createReviewService(store: ProjectStore) {
         frame?: (result: T) => number | undefined;
         frames?: (result: T) => number[] | undefined;
         shiftedClipIds?: (result: T) => ReadonlySet<string> | undefined;
+        cutClipIds?: (result: T) => ReadonlySet<string>;
         origin?: string;
       } = {},
     ) =>
@@ -1034,6 +1039,10 @@ export function createReviewService(store: ProjectStore) {
           for (const id of options.shiftedClipIds?.(value) ?? [])
             changed.delete(id);
           if (!changed.size) return value;
+          const cutClipIds = options.cutClipIds?.(value);
+          const cut = [...changed].filter(
+            (id): id is string => id !== null && !!cutClipIds?.has(id),
+          );
           await recordEdits(
             project,
             state,
@@ -1048,6 +1057,7 @@ export function createReviewService(store: ProjectStore) {
             options.origin,
             options.frame?.(value),
             options.frames?.(value),
+            cut,
           );
         } catch (error) {
           reportEditWarning(

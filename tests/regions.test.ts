@@ -15,6 +15,7 @@ import {
 import { readRegion } from "../src/server/timeline/regions";
 import { planPreviewPipeline } from "../src/server/hyperframes/pipelinePlan";
 import { planDirectExport } from "../src/server/hyperframes/directPlan";
+import { frameLayersAt } from "../src/client/pipeline/layers";
 import { countingIds } from "./clip-ids";
 
 const fps = { num: 30, den: 1 };
@@ -226,18 +227,112 @@ test("only validated numbers and names reach the stylesheet", () => {
   expect(style).not.toContain("<script>");
 });
 
-test("a zoomed video leaves the footage pipeline and the direct export for HyperFrames, which draws it", () => {
+test("the footage pipeline draws a punch-in as a crop of its box scaled to fill the frame", () => {
   const plain = page(video("a", 0, 6));
-  const { html } = edit(plain, [
-    { type: "setClip", clipId: "a", region: { effect: "zoom" } },
+  const { html, timeline } = edit(plain, [
+    {
+      type: "setClip",
+      clipId: "a",
+      region: {
+        effect: "zoom",
+        box: { x: 0.25, y: 0.125, width: 0.5, height: 0.5 },
+        in: 15,
+        out: 0,
+      },
+    },
   ]);
-  for (const [document, zoomed] of [
-    [plain, false],
-    [html, true],
-  ] as const) {
-    expect("reason" in planPreviewPipeline(document, fps)).toBe(zoomed);
-    expect(
-      "reason" in planDirectExport(document, fps, { start: 0, end: 120 }),
-    ).toBe(zoomed);
+  const plan = planPreviewPipeline(html, fps);
+  if ("reason" in plan) throw new Error(plan.reason);
+  expect(plan.drawable).toEqual({ a: "fill" });
+  // The export still leaves zoomed frames to HyperFrames.
+  expect("reason" in planDirectExport(html, fps, { start: 0, end: 180 })).toBe(
+    true,
+  );
+  const zoom = (frame: number) =>
+    frameLayersAt(timeline, plan, frame)!.pictures[0]!.zoom!;
+  // Where a point of the source picture lands in the frame.
+  const at = (frame: number, x: number, y: number) => {
+    const { scale, x: dx, y: dy } = zoom(frame);
+    return [scale * x + dx, scale * y + dy].map(
+      (value) => Math.round(value * 1000) / 1000,
+    );
+  };
+  expect(at(0, 0, 0)).toEqual([0, 0]);
+  expect(at(0, 1920, 1080)).toEqual([1920, 1080]);
+  // Past the ramp, the box's corners are the frame's.
+  for (const frame of [15, 100, 179]) {
+    expect(at(frame, 480, 135)).toEqual([0, 0]);
+    expect(at(frame, 1440, 675)).toEqual([1920, 1080]);
   }
+  // Halfway in, the picture is magnified and still covers the frame.
+  expect(zoom(7).scale).toBeGreaterThan(1.1);
+  expect(zoom(7).scale).toBeLessThan(1.9);
+  expect(at(7, 0, 0).every((value) => value <= 0)).toBe(true);
+  expect(at(7, 1920, 1080)[0]).toBeGreaterThanOrEqual(1920);
+  expect(at(7, 1920, 1080)[1]).toBeGreaterThanOrEqual(1080);
+
+  // A region sheet the timeline would not write could do anything, so it keeps the pipeline off.
+  const altered = html.replace(/perspective:1000px/, "perspective:900px");
+  expect(altered).not.toBe(html);
+  expect(planPreviewPipeline(altered, fps)).toHaveProperty("reason");
+});
+
+test("frames under a blur or highlight go to HyperFrames, and the rest stay on the pipeline", () => {
+  const { html, timeline } = edit(page(video("a", 0, 6)), [
+    {
+      type: "insert",
+      track: 1,
+      at: 60,
+      clip: { kind: "adjustment", duration: 30, region: { effect: "blur" } },
+    },
+  ]);
+  const plan = planPreviewPipeline(html, fps);
+  if ("reason" in plan) throw new Error(plan.reason);
+  expect(frameLayersAt(timeline, plan, 59)?.pictures[0]?.clip.id).toBe("a");
+  expect(frameLayersAt(timeline, plan, 60)).toBeNull();
+  expect(frameLayersAt(timeline, plan, 89)).toBeNull();
+  expect(frameLayersAt(timeline, plan, 90)?.pictures[0]?.zoom).toBeNull();
+});
+
+test("regions on hidden tracks leave the pipeline and the export on their sources", () => {
+  const { html, timeline } = edit(
+    page([video("a", 0, 3), video("c", 3, 3), video("b", 3, 2, 1)].join("\n")),
+    [
+      {
+        type: "setClip",
+        clipId: "a",
+        region: {
+          effect: "zoom",
+          box: { x: 0.25, y: 0.25, width: 0.5, height: 0.5 },
+        },
+      },
+      {
+        type: "setClip",
+        clipId: "b",
+        region: {
+          effect: "zoom",
+          box: { x: 0, y: 0, width: 0.5, height: 0.5 },
+        },
+      },
+      {
+        type: "insert",
+        track: 2,
+        at: 120,
+        clip: { kind: "adjustment", duration: 30, region: { effect: "blur" } },
+      },
+      { type: "setTrack", index: 1, enabled: false },
+      { type: "setTrack", index: 2, enabled: false },
+    ],
+  );
+  expect(html).toContain("data-cutroom-track-hidden");
+  const plan = planPreviewPipeline(html, fps);
+  if ("reason" in plan) throw new Error(plan.reason);
+  expect(frameLayersAt(timeline, plan, 30)?.pictures[0]?.zoom).not.toBeNull();
+  // The hidden blur reads nothing, so its frames stay on the pipeline, with c unzoomed.
+  const under = frameLayersAt(timeline, plan, 130)!.pictures;
+  expect(under.map(({ clip }) => clip.id)).toEqual(["c"]);
+  expect(under[0]!.zoom).toBeNull();
+  expect(
+    planDirectExport(html, fps, { start: 90, end: 180 }),
+  ).not.toHaveProperty("reason");
 });

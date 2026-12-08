@@ -1,4 +1,8 @@
 import { BACKGROUND_ATTRIBUTE } from "../../shared/timeline/background.ts";
+import {
+  REGION_ATTRIBUTE,
+  REGION_STYLE_ATTRIBUTE,
+} from "../../shared/timeline/regionStyle.ts";
 import { transform } from "lightningcss";
 import type { Declaration } from "lightningcss";
 import { defaultTreeAdapter, parse } from "parse5";
@@ -23,6 +27,7 @@ import {
   key,
   pageColour,
   placedClip,
+  regionFrames,
   seconds,
 } from "./directPlan.ts";
 import type { Stacking } from "./directPlan.ts";
@@ -151,6 +156,7 @@ export function planPreviewPipeline(
 
   const styles: string[] = [];
   let transitionSheet = false;
+  let regions = false;
   for (const element of elements(head)) {
     if (element.tagName === "meta" || element.tagName === "title") continue;
     if (element.tagName === "style") {
@@ -160,6 +166,18 @@ export function planPreviewPipeline(
         text(element).trim() === TRANSITION_RULES
       ) {
         transitionSheet = true;
+        continue;
+      }
+      // Cutroom's region sheet, as the timeline writes it: the pipeline draws its zooms and
+      // leaves the frames under a blur or highlight to HyperFrames.
+      const [marker] = element.attrs;
+      if (
+        element.attrs.length === 1 &&
+        marker?.name === REGION_STYLE_ATTRIBUTE &&
+        marker.value === "1" &&
+        regionFrames(html, text(element).trim(), root, fps, width, height)
+      ) {
+        regions = true;
         continue;
       }
       styles.push(text(element));
@@ -260,8 +278,9 @@ export function planPreviewPipeline(
         attrs: element.attrs.filter(
           (entry) =>
             !TRANSITION_ATTRIBUTE.test(entry.name) &&
-            // The pipeline draws the cutout itself.
+            // The pipeline draws the cutout and the zoom itself.
             entry.name !== BACKGROUND_ATTRIBUTE &&
+            !(regions && entry.name === REGION_ATTRIBUTE) &&
             !(entry.name === "class" && entry.value.trim() === "clip"),
         ),
       },
@@ -308,7 +327,13 @@ export function planPreviewPipeline(
   for (const css of styles) {
     const blend = blendInStylesheet(css);
     if (blend) return { reason: `a stylesheet sets ${blend}` };
-    const refusal = checkStylesheet(css, protectedElements, stacking, pinned);
+    const refusal = checkStylesheet(
+      css,
+      protectedElements,
+      stacking,
+      pinned,
+      regions,
+    );
     if (refusal) return { reason: refusal };
   }
   if (stacking.authored)
