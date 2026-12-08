@@ -312,6 +312,20 @@ export function Inspector({
   const [fieldFocused, setFieldFocused] = useState(false);
   const gesture = useWorkspace((state) => state.gesture);
   const holdChanges = pointerInside || fieldFocused || gesture;
+  useEffect(() => {
+    // Native listeners, since React derives enter and leave from over and out. When the hovered
+    // control is removed (an accepted row's button) and the pointer leaves before the next frame,
+    // the out event targets the removed node, React never sees it, and the hold would stick.
+    const inspector = root.current!;
+    const enter = () => setPointerInside(true);
+    const leave = () => setPointerInside(false);
+    inspector.addEventListener("pointerenter", enter);
+    inspector.addEventListener("pointerleave", leave);
+    return () => {
+      inspector.removeEventListener("pointerenter", enter);
+      inspector.removeEventListener("pointerleave", leave);
+    };
+  }, []);
   // Its panel key opens it first. Focus waits for that render, since a closed inspector is inert.
   const [focusRequests, setFocusRequests] = useState(0);
   useKeymap({
@@ -1119,8 +1133,6 @@ export function Inspector({
       data-open={open}
       inert={!open}
       onClick={returnPointerFocus}
-      onPointerEnter={() => setPointerInside(true)}
-      onPointerLeave={() => setPointerInside(false)}
       onFocus={(event) => setFieldFocused(isField(event.target))}
       onBlur={(event) => setFieldFocused(isField(event.relatedTarget))}
     >

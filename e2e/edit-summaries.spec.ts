@@ -160,14 +160,33 @@ test("an agent's change row leads the inspector under its own label and keeps th
   await expect(
     inspector.locator(".inspector-content > .inspector-section").first(),
   ).toHaveClass(/inspector-history/);
-  await row.getByRole("button", { name: "Accept", exact: true }).click();
+  // The pointer leaves the moment the hovered Accept button disappears, before the browser
+  // re-hovers what replaced it. A missed leave here once kept history pinned above the fields.
+  const left = Promise.withResolvers<void>();
+  await page.exposeBinding("acceptGone", () =>
+    page.mouse.move(10, 10).then(left.resolve),
+  );
+  const accept = row.getByRole("button", { name: "Accept", exact: true });
+  await accept.evaluate((button) => {
+    new MutationObserver((_, observer) => {
+      if (button.isConnected) return;
+      observer.disconnect();
+      void (
+        window as unknown as { acceptGone: () => Promise<void> }
+      ).acceptGone();
+      // Busy the main thread so the move arrives before the next frame's hover update.
+      const until = performance.now() + 150;
+      while (performance.now() < until);
+    }).observe(document.body, { childList: true, subtree: true });
+  });
+  await accept.click();
   await expect(row).not.toHaveAttribute("data-pending");
   await expect(row.getByRole("button", { name: "Accept" })).toHaveCount(0);
   await expect(row.locator(".inspector-change-detail")).toHaveText(
     /^Checkpoint: Shortened Card/,
   );
+  await left.promise;
   // Reviewed history goes back to the end once the pointer leaves the inspector.
-  await page.mouse.move(10, 10);
   await expect(
     inspector.locator(".inspector-content > .inspector-section").last(),
   ).toHaveClass(/inspector-history/);
