@@ -1114,6 +1114,28 @@ test("timeline_edit refuses a ripple delete that would remove unselected clips a
       "Would also remove 1 clip on V1. Select it too, or lift with X.",
     );
     expect(await mcp.read()).toEqual(before);
+    // A ripple trim of the bed would take b off V1 whole.
+    const trim = await mcp.client.callTool({
+      name: "timeline_edit",
+      arguments: {
+        projectId: mcp.project.id,
+        expectedRevision: before.revision,
+        commands: [
+          {
+            type: "trim",
+            clipId: "music",
+            edge: "end",
+            to: 25,
+            ripple: true,
+          },
+        ],
+      },
+    });
+    expect(trim.isError).toBe(true);
+    expect(JSON.stringify(trim.content)).toContain(
+      "Would also remove 1 clip on V1. Lift it with X first, or move it out of the way.",
+    );
+    expect(await mcp.read()).toEqual(before);
   } finally {
     await mcp.close();
   }

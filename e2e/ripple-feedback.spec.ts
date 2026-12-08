@@ -44,6 +44,26 @@ const otherTracks = Array.from(
 ).join("");
 
 /**
+ * Marks In at `from` and Out at `to` with I and O and waits for both to save, so a later Shift+X
+ * takes that range off every auto-select track, the edit that still names whole clips it removes.
+ */
+async function markRange(
+  page: Page,
+  seek: (digits: string) => Promise<void>,
+  read: () => Promise<{ timeline: { range: { out: number | null } } }>,
+  from: string,
+  to: string,
+) {
+  await seek(from);
+  await page.keyboard.press("i");
+  await seek(to);
+  await page.keyboard.press("o");
+  await expect
+    .poll(async () => (await read()).timeline.range.out)
+    .not.toBeNull();
+}
+
+/**
  * What the first frame drawn after the next key shows: where `id` is and the seam marks. Call
  * before the key; the returned function waits for that frame.
  */
@@ -251,15 +271,15 @@ test("a seam stays with its project: another project opened at once shows none, 
   await expect(page.locator(".tl-seam")).toHaveCount(0);
 });
 
-test("a Q that removes clips on other tracks names them, and its Undo restores the edit", async ({
+test("a range delete that removes clips on other tracks names them, and its Undo restores the edit", async ({
   page,
   request,
 }, info) => {
   const { read, seek } = await open(page, request, otherTracks);
+  await markRange(page, seek, read, "0000", "2717");
   const before = (await read()).timeline;
   await page.screenshot({ path: info.outputPath("before-ripple.png") });
-  await seek("2717");
-  await page.keyboard.press("q");
+  await page.keyboard.press("Shift+X");
   const notice = page
     .getByRole("status")
     .filter({ hasText: "Also removed 5 clips on V2, V3, V4, V5, V6." });
@@ -278,8 +298,8 @@ test("later history removes the ripple Undo even when the timeline is unchanged"
   request,
 }) => {
   const { base, seek, read } = await open(page, request, otherTracks);
-  await seek("2717");
-  await page.keyboard.press("q");
+  await markRange(page, seek, read, "0000", "2717");
+  await page.keyboard.press("Shift+X");
   const notice = page
     .getByRole("status")
     .filter({ hasText: "Also removed 5 clips on V2" });
@@ -395,13 +415,17 @@ test("a burst tells its removals once, merged, with Undo only for a single top e
   page,
   request,
 }) => {
-  const { base, seek } = await open(page, request, burstTitles);
-  await holdSaves(page, base, [300, 1200]);
-  // Q at 7 s takes Burst 1 and 2; Q at 5 s then takes Burst 3, which moved to 2 s.
-  await seek("0700");
-  await page.keyboard.press("q");
+  const { base, seek, read } = await open(page, request, burstTitles);
+  await markRange(page, seek, read, "0000", "0700");
+  // I and O save between the two deletes, unheld.
+  await holdSaves(page, base, [300, 0, 0, 1200]);
+  // 0:00 to 0:07 takes Burst 1 and 2; 0:00 to 0:05 then takes Burst 3, which moved to 2 s.
+  await page.keyboard.press("Shift+X");
+  await seek("0000");
+  await page.keyboard.press("i");
   await seek("0500");
-  await page.keyboard.press("q");
+  await page.keyboard.press("o");
+  await page.keyboard.press("Shift+X");
   const merged = page
     .getByRole("status")
     .filter({ hasText: "Also removed 3 clips on V2, V3, V4." });
@@ -418,9 +442,9 @@ test("a removal followed in the same burst by another edit loses its Undo", asyn
   request,
 }) => {
   const { base, seek, read } = await open(page, request, burstTitles);
+  await markRange(page, seek, read, "0000", "0700");
   await holdSaves(page, base, [300, 1200]);
-  await seek("0700");
-  await page.keyboard.press("q");
+  await page.keyboard.press("Shift+X");
   await page.keyboard.press("m");
   const notice = page
     .getByRole("status")
@@ -434,10 +458,10 @@ test("a refusal during a burst keeps the removal notice and carries it", async (
   page,
   request,
 }) => {
-  const { base, seek } = await open(page, request, burstTitles);
+  const { base, seek, read } = await open(page, request, burstTitles);
+  await markRange(page, seek, read, "0000", "0700");
   await holdSaves(page, base, [300, 4000]);
-  await seek("0700");
-  await page.keyboard.press("q");
+  await page.keyboard.press("Shift+X");
   await page.keyboard.press("m");
   await page.waitForTimeout(1500);
   await seek("0000");
@@ -460,14 +484,14 @@ test("a failed save during a burst says what the burst removed in its red alert"
   page,
   request,
 }) => {
-  const { base, seek } = await open(page, request, burstTitles);
+  const { base, seek, read } = await open(page, request, burstTitles);
+  await markRange(page, seek, read, "0000", "0700");
   await holdSaves(page, base, [300, 1200], (save) =>
     save === 1
       ? { status: 500, json: { error: "The disk is full." } }
       : undefined,
   );
-  await seek("0700");
-  await page.keyboard.press("q");
+  await page.keyboard.press("Shift+X");
   await page.keyboard.press("m");
   const failure = page.getByRole("alert").filter({
     hasText: "The disk is full. Also removed 2 clips on V2, V3.",
@@ -502,7 +526,7 @@ test("an outside notice waits behind ripple Undo without resetting its hold", as
   request,
 }) => {
   const { project, read, seek } = await open(page, request, otherTracks);
-  await seek("2717");
+  await markRange(page, seek, read, "0000", "2717");
   await page.clock.install();
   const index = join(project.path, "index.html");
   await writeFile(
@@ -516,7 +540,7 @@ test("an outside notice waits behind ripple Undo without resetting its hold", as
     "Changed on disk",
   );
   const before = (await read()).timeline;
-  await page.keyboard.press("q");
+  await page.keyboard.press("Shift+X");
   const ripple = page
     .getByRole("status")
     .filter({ hasText: "Also removed 5 clips on V2" });
@@ -543,8 +567,8 @@ test("a plain notice waits behind a toast with an action instead of replacing it
   page,
   request,
 }) => {
-  const { seek } = await open(page, request, otherTracks);
-  await seek("2717");
+  const { seek, read } = await open(page, request, otherTracks);
+  await markRange(page, seek, read, "0000", "2717");
   await page.clock.install();
   const status = (text: string) =>
     page.getByRole("status").filter({ hasText: text });
@@ -554,7 +578,7 @@ test("a plain notice waits behind a toast with an action instead of replacing it
   await page.keyboard.press("Control+3");
   await expect(seen).toBeVisible();
   await page.clock.fastForward(2500);
-  await page.keyboard.press("q");
+  await page.keyboard.press("Shift+X");
   const undo = status("Also removed 5 clips on V2").getByRole("button", {
     name: "Undo",
     exact: true,
@@ -836,4 +860,45 @@ test("Shift+X on a shot refuses to remove the title above it, and removes both o
       (await read()).timeline.clips.map(({ id, start }) => [id, start]),
     )
     .toEqual([["after", 0]]);
+});
+
+test("W refuses to take a whole title off V2, and works once the title is lifted", async ({
+  page,
+  request,
+}) => {
+  const { read, seek } = await open(
+    page,
+    request,
+    '<div id="title" class="clip" data-label="Lower third" data-start="25" data-duration="2" data-track-index="1">Name</div>',
+  );
+  const before = (await read()).timeline;
+  await seek("2400");
+  await page.keyboard.press("w");
+  await expect(
+    page.locator(".viewer-hud[data-visible][data-refusal]"),
+  ).toContainText(
+    "Would also remove 1 clip on V2. Lift it with X first, or move it out of the way",
+  );
+  await expect(page.locator('[data-refused-clip="shot"]')).toHaveCount(1);
+  expect((await read()).timeline).toEqual(before);
+
+  await page.locator('[data-clip="title"]').click();
+  await page.keyboard.press("x");
+  await expect
+    .poll(async () => (await read()).timeline.clips.map(({ id }) => id))
+    .toEqual(["shot", "after"]);
+  await seek("2400");
+  await page.keyboard.press("w");
+  await expect
+    .poll(async () =>
+      (await read()).timeline.clips.map(({ id, start, duration }) => [
+        id,
+        start,
+        duration,
+      ]),
+    )
+    .toEqual([
+      ["shot", 0, 720],
+      ["after", 720, 300],
+    ]);
 });

@@ -1818,3 +1818,34 @@ test("cursorForIntent names the exact edge, ripple, roll, slip, slide, blade and
     cursorForIntent(intentAt("pointer", locked, { clip: a, x: 2, width: 80 })),
   ).toBeUndefined();
 });
+
+test("a ripple trim drag that would take a whole title off V2 follows the pointer and is refused", () => {
+  const timeline = {
+    ...sequence(),
+    clips: [
+      ...sequence().clips,
+      clip("title", 1, 340, 20, { kind: "element", mediaStart: null }),
+    ],
+  };
+  const trim = drag(
+    { kind: "trim", clipId: "c", edge: "end", ripple: true },
+    [],
+    400,
+    timeline,
+  );
+  // Short of the title, the trim only shortens it.
+  expect(dragPreview(trim, { frame: 350, track: 0, reach: 0 })).toMatchObject({
+    valid: true,
+    delta: -50,
+  });
+  // Past its start the edge does not stop at the title: the edit is refused, and releasing it
+  // changes nothing.
+  const past = dragPreview(trim, { frame: 330, track: 0, reach: 0 });
+  expect(past).toMatchObject({
+    valid: false,
+    delta: -70,
+    commands: [{ type: "trim", clipId: "c", edge: "end", to: 330 }],
+    shown: timeline,
+  });
+  expect(past.limit).toBeUndefined();
+});
