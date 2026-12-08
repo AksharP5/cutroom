@@ -442,6 +442,125 @@ export function createTimelineRoutes(
       );
     }
     // Each command reads and writes the source map at the clip’s current frame.
+    const editFrames: number[] = [];
+    const shiftEditFrames = (at: number, delta: number) => {
+      if (!delta) return;
+      for (let i = 0; i < editFrames.length; i++) {
+        const currentFrame = editFrames[i]!;
+        if (currentFrame < at) continue;
+        editFrames[i] =
+          delta < 0 ? Math.max(at, currentFrame + delta) : currentFrame + delta;
+      }
+    };
+    const recordCutFrames = (
+      before: Timeline,
+      after: Timeline,
+      command: (typeof batch.commands)[number],
+    ) => {
+      if (command.type === "removeRange") {
+        if (command.ripple)
+          shiftEditFrames(command.from, -(command.to - command.from));
+        editFrames.push(command.from);
+        return;
+      }
+      if (command.type === "closeGap") {
+        const onTrack = before.clips.filter(
+          (clip) => clip.track === command.track,
+        );
+        const gapStart = onTrack.reduce((latest, clip) => {
+          const end = clip.start + clip.duration;
+          return end <= command.at ? Math.max(latest, end) : latest;
+        }, 0);
+        const nextStart = onTrack
+          .filter((clip) => clip.start >= command.at)
+          .reduce<number | undefined>(
+            (earliest, clip) =>
+              earliest === undefined
+                ? clip.start
+                : Math.min(earliest, clip.start),
+            undefined,
+          );
+        if (nextStart !== undefined && nextStart > gapStart)
+          shiftEditFrames(gapStart, -(nextStart - gapStart));
+        editFrames.push(gapStart);
+        return;
+      }
+      if (command.type === "remove") {
+        const ids = new Set(command.clipIds);
+        const links = new Set(
+          before.clips
+            .filter((clip) => ids.has(clip.id) && clip.link)
+            .map((clip) => clip.link!),
+        );
+        const spans = before.clips
+          .filter(
+            (clip) =>
+              ids.has(clip.id) || (clip.link != null && links.has(clip.link)),
+          )
+          .map((clip) => ({ from: clip.start, to: clip.start + clip.duration }))
+          .sort((a, b) => a.from - b.from || a.to - b.to);
+        const merged: Array<{ from: number; to: number }> = [];
+        for (const span of spans) {
+          const last = merged.at(-1);
+          if (last && span.from <= last.to)
+            last.to = Math.max(last.to, span.to);
+          else merged.push({ ...span });
+        }
+        if (command.ripple) {
+          let closed = 0;
+          for (const { from, to } of merged) {
+            const cutAt = from - closed;
+            const length = to - from;
+            shiftEditFrames(cutAt, -length);
+            editFrames.push(cutAt);
+            closed += length;
+          }
+        } else {
+          for (const { from } of merged) editFrames.push(from);
+        }
+        return;
+      }
+      if (
+        (command.type === "insert" ||
+          command.type === "paste" ||
+          command.type === "freeze") &&
+        command.mode === "insert"
+      ) {
+        const delta = Math.max(0, after.duration - before.duration);
+        if (delta > 0) shiftEditFrames(command.at, delta);
+        editFrames.push(command.at);
+        return;
+      }
+      if (command.type === "setTiming" || command.type === "setSpeed") {
+        const beforeClip = before.clips.find(
+          (clip) => clip.id === command.clipId,
+        );
+        const afterClip = after.clips.find(
+          (clip) => clip.id === command.clipId,
+        );
+        if (beforeClip && afterClip) {
+          const delta = afterClip.duration - beforeClip.duration;
+          if (delta !== 0)
+            shiftEditFrames(beforeClip.start + beforeClip.duration, delta);
+          editFrames.push(afterClip.start);
+        }
+        return;
+      }
+      if (
+        (command.type === "trim" || command.type === "trimPlayhead") &&
+        command.ripple
+      ) {
+        const delta = after.duration - before.duration;
+        if (delta !== 0) {
+          const edge =
+            command.type === "trimPlayhead"
+              ? command.at
+              : (before.clips.find((clip) => clip.id === command.clipId)
+                  ?.start ?? 0);
+          shiftEditFrames(edge, delta);
+        }
+      }
+    };
     const timeline = canonicalTimeline(
       plan?.timeline ??
         applyAll(current.parsed.timeline, batch.commands, {
@@ -475,6 +594,7 @@ export function createTimelineRoutes(
               summaries.splice(-2);
             }
             applied.push(command);
+            recordCutFrames(before, after, command);
             if (ridesAlong(command, batch.commands)) return;
             labels.push(editLabel([command], before, "Edited timeline"));
             summaries.push(
@@ -704,21 +824,10 @@ export function createTimelineRoutes(
       summary,
       encodedSummary,
       formatPreview: plan?.preview,
-      // A range or clip removal's row and cut tick sit where the cut lands.
-      frame: (() => {
-        for (const command of batch.commands) {
-          if (command.type === "removeRange") return command.from;
-          if (command.type === "remove") {
-            const ids = new Set(command.clipIds);
-            const starts = current.parsed.timeline.clips
-              .filter((clip) => ids.has(clip.id))
-              .map((clip) => clip.start);
-            if (starts.length) return Math.min(...starts);
-          }
-          if (command.type === "closeGap") return command.at;
-        }
-        return undefined;
-      })(),
+      // Cut points for ripple/removal edits, adjusted for earlier ripples in the batch.
+      frames: editFrames.length
+        ? [...new Set(editFrames)].sort((a, b) => a - b)
+        : undefined,
       batchLabels:
         cutSuffix ||
         summaries.length > 1 ||
@@ -1354,7 +1463,7 @@ export function createTimelineRoutes(
               summary: prepared.summary,
               encodedSummary: prepared.encodedSummary,
               batchLabels: prepared.batchLabels,
-              frame: prepared.frame,
+              frames: prepared.frames,
             },
           };
         },
@@ -1362,10 +1471,15 @@ export function createTimelineRoutes(
         {
           label: (result) => result.summary,
           batchLabels: (result) => result.batchLabels,
-          frame: (result) => result.frame,
+          frames: (result) => result.frames,
           ripple: batch.commands.some(
             (command) =>
               command.type === "closeGap" ||
+              command.type === "setTiming" ||
+              command.type === "setSpeed" ||
+              (command.type === "insert" && command.mode === "insert") ||
+              (command.type === "paste" && command.mode === "insert") ||
+              (command.type === "freeze" && command.mode === "insert") ||
               ("ripple" in command && command.ripple === true),
           ),
           namedClipIds: new Set(
@@ -1380,7 +1494,10 @@ export function createTimelineRoutes(
                 Array.isArray(command.trackClipIds)
               )
                 ids.push(...command.trackClipIds);
-              if (command.type === "join") ids.push(command.from, command.to);
+              if ("from" in command && typeof command.from === "string")
+                ids.push(command.from);
+              if ("to" in command && typeof command.to === "string")
+                ids.push(command.to);
               return ids;
             }),
           ),

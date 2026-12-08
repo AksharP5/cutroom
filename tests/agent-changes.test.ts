@@ -477,3 +477,130 @@ test("agent ripple deletes exclude shifted downstream clips, record the cut fram
     await fixture.close();
   }
 });
+
+test("closeGap records the gap start frame rather than an arbitrary frame inside the gap", async () => {
+  const fixture = await projectFixture();
+  const { app, store } = fixture;
+  app.route("/api/cutroom", createTimelineRoutes(store, fixture.review));
+  const project = await store.create({ name: "Close gap tick" });
+  await writeFile(
+    join(project.path, "index.html"),
+    `<!doctype html><html><body><main data-composition-id="main" data-fps="30" data-duration="20">` +
+      `<div id="a" class="clip" data-start="0" data-duration="5" data-track-index="0">a</div>` +
+      `<div id="b" class="clip" data-start="10" data-duration="5" data-track-index="0">b</div>` +
+      `<div id="d" class="clip" data-start="15" data-duration="5" data-track-index="0">d</div>` +
+      `</main></body></html>`,
+  );
+  try {
+    const before = TimelineViewSchema.parse(
+      await (
+        await app.request(`/api/cutroom/projects/${project.id}/timeline`)
+      ).json(),
+    );
+    const response = await app.request(
+      `/api/cutroom/projects/${project.id}/commands`,
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          [AGENT_HEADER]: "external",
+        },
+        body: JSON.stringify({
+          expectedRevision: before.revision,
+          label: "Close gap",
+          commands: [{ type: "closeGap", track: 0, at: 210 }],
+        }),
+      },
+    );
+    expect(response.status, await response.clone().text()).toBe(200);
+    const after = TimelineViewSchema.parse(await response.json());
+    expect(after.agentFrames).toEqual([150]);
+    expect(after.agentChanges).not.toContain("b");
+    expect(after.agentChanges).not.toContain("d");
+  } finally {
+    await fixture.close();
+  }
+});
+
+test("non-adjacent ripple deletes record every post-ripple cut frame, and swap or insert-mode insert keeps its clips", async () => {
+  const fixture = await projectFixture();
+  const { app, store, review } = fixture;
+  app.route("/api/cutroom", createTimelineRoutes(store, review));
+  const project = await store.create({ name: "Multi-cut ripple and insert" });
+  const cards = ["a", "b", "x", "e", "f"].map(
+    (id, index) =>
+      `<div id="${id}" class="clip" data-start="${index * 5}" data-duration="5" data-track-index="0">${id}</div>`,
+  );
+  await writeFile(
+    join(project.path, "index.html"),
+    `<!doctype html><html><body><main data-composition-id="main" data-fps="30" data-duration="25">${cards.join("")}</main></body></html>`,
+  );
+  const path = `/projects/${project.id}`;
+  const read = async () =>
+    TimelineViewSchema.parse(
+      await (await app.request(`/api/cutroom${path}/timeline`)).json(),
+    );
+  const agentCommand = async (label: string, commands: unknown[]) => {
+    const current = await read();
+    const response = await app.request(`/api/cutroom${path}/commands`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        [AGENT_HEADER]: "external",
+      },
+      body: JSON.stringify({
+        expectedRevision: current.revision,
+        label,
+        commands,
+      }),
+    });
+    expect(response.status, await response.clone().text()).toBe(200);
+    return TimelineViewSchema.parse(await response.json());
+  };
+  try {
+    // Non-adjacent ripple delete: b (150-300) and e (450-600) -> cuts land at 150 and 300.
+    const afterTwoCuts = await agentCommand("Ripple delete b and e", [
+      { type: "remove", clipIds: ["b", "e"], ripple: true },
+    ]);
+    expect(afterTwoCuts.agentFrames).toEqual([150, 300]);
+    expect(afterTwoCuts.agentChanges).not.toContain("x");
+    expect(afterTwoCuts.agentChanges).not.toContain("f");
+
+    await review.acceptChanges(project);
+
+    // Insert-mode insert ripples downstream clips without marking them, while keeping the new clip.
+    const afterInsert = await agentCommand("Insert title at 150", [
+      {
+        type: "insert",
+        mode: "insert",
+        track: 0,
+        at: 150,
+        clip: {
+          kind: "title",
+          id: "intro",
+          duration: 90,
+          text: "Intro",
+        },
+      },
+    ]);
+    expect(afterInsert.agentChanges).toContain("intro");
+    expect(afterInsert.agentChanges).not.toContain("x");
+    expect(afterInsert.agentChanges).not.toContain("f");
+    expect(afterInsert.agentFrames).toContain(150);
+
+    await review.acceptChanges(project);
+
+    // A swap combined with a ripple command still keeps both swapped clips in agentChanges.
+    const afterSwap = await agentCommand(
+      "Ripple remove intro and swap x and f",
+      [
+        { type: "remove", clipIds: ["intro"], ripple: true },
+        { type: "swap", from: "x", to: "f" },
+      ],
+    );
+    expect(afterSwap.agentChanges).toContain("x");
+    expect(afterSwap.agentChanges).toContain("f");
+  } finally {
+    await fixture.close();
+  }
+});

@@ -596,14 +596,17 @@ export function createReviewService(store: ProjectStore) {
     batchLabels?: string[],
     origin?: string,
     frame?: number,
+    frames?: number[],
   ) => {
     const ledger = writableLedger(state.ledger);
+    const entryFrames = frames?.length ? frames : undefined;
     appendEdit(
       ledger,
       {
         historyId: entry?.id,
         label: entry?.label ?? "Edited source",
-        frame,
+        frame: entryFrames?.[0] ?? frame,
+        frames: entryFrames,
         at: new Date().toISOString(),
         by: actor ? "agent" : "human",
         agentName: actor
@@ -791,6 +794,8 @@ export function createReviewService(store: ProjectStore) {
           (!local || entry.by !== "agent" || entry.accepted === true)
         )
           continue;
+        const entryFrames =
+          entry.frames ?? (entry.frame !== undefined ? [entry.frame] : []);
         for (const member of members(ledger, entry)) {
           const { composition, clipId } = member.target;
           if (keys) {
@@ -801,7 +806,7 @@ export function createReviewService(store: ProjectStore) {
           if (
             !detail &&
             (composition !== path ||
-              (clipId === null && entry.frame === undefined) ||
+              (clipId === null && entryFrames.length === 0) ||
               (clipId !== null && agentChanges.has(clipId)))
           )
             continue;
@@ -812,7 +817,7 @@ export function createReviewService(store: ProjectStore) {
           if (composition === path) {
             if (unresolved && !resolved) {
               if (clipId !== null) agentChanges.add(clipId);
-              if (entry.frame !== undefined) agentFrames.add(entry.frame);
+              for (const at of entryFrames) agentFrames.add(at);
             }
             if (detail) clipEdits.push(describeMember(member, resolved));
             continue;
@@ -962,6 +967,7 @@ export function createReviewService(store: ProjectStore) {
         label?: string | ((result: T) => string);
         batchLabels?: (result: T) => string[] | undefined;
         frame?: (result: T) => number | undefined;
+        frames?: (result: T) => number[] | undefined;
         ripple?: boolean;
         namedClipIds?: ReadonlySet<string>;
         origin?: string;
@@ -1060,6 +1066,7 @@ export function createReviewService(store: ProjectStore) {
             options.batchLabels?.(value),
             options.origin,
             options.frame?.(value),
+            options.frames?.(value),
           );
         } catch (error) {
           reportEditWarning(

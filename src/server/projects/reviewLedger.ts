@@ -31,6 +31,7 @@ const entrySchema = ClipEditSchema.pick({
   label: true,
   frame: true,
 }).extend({
+  frames: z.array(index).optional(),
   noteIds: z.array(z.string()),
   // Ordered catalog indexes. A pair denotes an inclusive run of adjacent indexes.
   touched: z.array(z.union([index, z.tuple([index, index])])),
