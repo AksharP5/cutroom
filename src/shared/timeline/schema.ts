@@ -837,7 +837,7 @@ export const CommandSchema = z.discriminatedUnion("type", [
         .boolean()
         .default(false)
         .describe(
-          "Keep the clip's start; cut and ripple participating tracks by the exact length change",
+          "Keep the clip's start; cut and ripple participating tracks by the exact length change. Refused when shortening would remove a whole clip on any track; lift or remove it first, or send ripple: false",
         ),
       linked: z.boolean().default(true),
       ids: pieceIds,
@@ -856,7 +856,7 @@ export const CommandSchema = z.discriminatedUnion("type", [
       ids: pieceIds,
     })
     .describe(
-      "Trim one edge of each named clip at the playhead. Equal ripple trims close time on participating tracks.",
+      "Trim one edge of each named clip at the playhead. Equal ripple trims close time on participating tracks, and refuse to remove a whole clip on any track; lift or remove it first, or send ripple: false.",
     ),
   z
     .object({
@@ -1266,7 +1266,7 @@ export const CommandSchema = z.discriminatedUnion("type", [
         .describe("false leaves linked partners as they are"),
     })
     .describe(
-      "Set the constant speed or source in (seconds) of a clip and its linked partners. Speed preserves the source span to the nearest timeline frame, resizes the clips, and ripples following time on participating tracks. A source in edit alone keeps duration. A speed ramp takes setSpeed. Refuses non-media clips or insufficient source media.",
+      "Set the constant speed or source in (seconds) of a clip and its linked partners. Speed preserves the source span to the nearest timeline frame, resizes the clips, and ripples following time on participating tracks; a faster speed that would remove a whole clip on any track is refused, so lift or remove it first. A source in edit alone keeps duration. A speed ramp takes setSpeed. Refuses non-media clips or insufficient source media.",
     ),
   z
     .object({
