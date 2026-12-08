@@ -177,6 +177,12 @@ export const keymap = {
   controlGotoIn: { area: "Playhead", label: "Go to in", keys: ["Shift+I"] },
   controlGotoOut: { area: "Playhead", label: "Go to out", keys: ["Shift+O"] },
   controlLoop: { area: "Playback", label: "Loop", keys: ["Ctrl+/"] },
+  // Unbound in the owner's Resolve preset, which keeps M, Shift+M, Alt+M and Ctrl+M for markers.
+  cutroomToggleMute: {
+    area: "Playback",
+    label: "Mute",
+    keys: ["Ctrl+Shift+M"],
+  },
   editCopy: { area: "Edit", label: "Copy clips", keys: ["Ctrl+C"] },
   editCut: {
     area: "Edit",
@@ -313,6 +319,12 @@ export const keymap = {
     label: "Focus the inspector",
     keys: ["Ctrl+9"],
     fields: true,
+  },
+  // Resolve's key for the Fairlight page, where its mixer lives.
+  workspacePrimaryWorkspaceAudio: {
+    area: "Panels",
+    label: "Show or hide the mixer",
+    keys: ["Shift+7"],
   },
   // Unbound in every page of the owner's Resolve preset.
   cutroomToggleCode: {
