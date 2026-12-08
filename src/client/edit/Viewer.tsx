@@ -17,7 +17,6 @@ import type { EditorMode } from "../../shared/editor";
 import type { ReviewItem } from "../../shared/review";
 import { frameTime } from "../../shared/timeline/apply";
 import { formatTimecode } from "../../shared/timeline/timecode";
-import { spanIndex } from "../../shared/timeline/spanIndex";
 import {
   compositionFps,
   NO_COMPOSITION_ROOT,
@@ -38,12 +37,7 @@ import { emptySelection } from "../timeline/selection";
 import type { SaveNote } from "./NoteLayer";
 import { transport, useTransport } from "./transport";
 import { preparedAt, usePreparation } from "./preparation";
-import {
-  connectPreview,
-  useGradeBypass,
-  usePreparing,
-  usePreviewGrade,
-} from "./preview";
+import { connectPreview, usePreparing } from "./preview";
 import { previewRefresh } from "./previewRefresh";
 import { previewVariablesQuery, useVariables } from "./variables";
 import {
@@ -1376,14 +1370,6 @@ export function Viewer({
           );
         })}
         <canvas ref={pipelineAbove} className="edit-pipeline-above" hidden />
-        {live?.adjustment &&
-          !pipelineActive &&
-          (typeof Reflect.get(
-            CanvasRenderingContext2D.prototype,
-            "drawElementImage",
-          ) !== "function" ||
-            typeof Reflect.get(HTMLCanvasElement.prototype, "requestPaint") !==
-              "function") && <AdjustmentGradeNotice />}
         <div
           ref={waitLabel}
           className="edit-preparing viewer-wait"
@@ -1438,38 +1424,4 @@ export function Viewer({
       )}
     </div>
   );
-}
-
-/** Observe only whether the playhead is inside a grade this browser cannot draw. */
-function AdjustmentGradeNotice() {
-  const timeline = useTimeline((state) => state.view?.timeline);
-  const draft = usePreviewGrade((state) => state.draft);
-  const bypass = useGradeBypass((state) => state.bypass);
-  const active = useMemo(() => {
-    const tracks = new Set(
-      timeline?.tracks
-        .filter((track) => track.enabled)
-        .map(({ index }) => index),
-    );
-    return spanIndex(
-      timeline?.clips.flatMap((clip) =>
-        clip.adjustment &&
-        clip.enabled &&
-        tracks.has(clip.track) &&
-        (draft?.clipId === clip.id ? draft.grade : clip.grade)
-          ? [{ start: clip.start, end: clip.start + clip.duration }]
-          : [],
-      ) ?? [],
-    );
-  }, [timeline, draft]);
-  const showing = useTransport(
-    ({ frame }) => !bypass && active(frame).length > 0,
-  );
-  return showing ? (
-    <div className="edit-adjustment-notice" role="status">
-      {window.cutroomDesktop
-        ? "This adjustment layer's grade appears in export."
-        : "This adjustment layer's grade appears in export and in the desktop app."}
-    </div>
-  ) : null;
 }
