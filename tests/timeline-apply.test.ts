@@ -458,13 +458,21 @@ test("Q and W trim to the playhead and ripple the rest of the edit", () => {
     title: [1, 15, 30],
   });
   expect(q.clips[0]!.mediaStart).toBe(2);
-  const w = run(talk, {
+  const trimEnd = {
     type: "trim",
     clipId: "talk",
     edge: "end",
     to: 45,
     ripple: true,
-  });
+  } as const;
+  // W would take the title off whole, so it refuses until the title is out of the way.
+  expect(() => run(talk, trimEnd)).toThrow(
+    "Would also remove 1 clip on V2. Lift it with X first, or move it out of the way.",
+  );
+  const w = run(
+    { ...talk, clips: talk.clips.filter(({ id }) => id !== "title") },
+    trimEnd,
+  );
   expect(positions(w)).toEqual({
     talk: [0, 0, 45],
     next: [0, 45, 60],
@@ -622,16 +630,22 @@ for (const [name, command, target] of [
       clip("after", 6, 60, 30),
       clip("exact", 7, 30, 30),
     ]);
-    // A ripple delete takes nothing whole that it wasn't given; a trim still may.
-    if (command.type === "remove")
-      expect(() => run(state, command)).toThrow(
-        "Would also remove 2 clips on V5, V8. Select them too, or lift with X.",
-      );
+    // A ripple takes nothing whole that it wasn't given.
+    expect(() => run(state, command)).toThrow(
+      `Would also remove 2 clips on V5, V8. ${
+        command.type === "remove"
+          ? "Select them too, or lift with X."
+          : "Lift them with X first, or move them out of the way."
+      }`,
+    );
     const result = run(
-      state,
-      command.type === "remove"
-        ? { ...command, clipIds: ["edit", "inside", "exact"] }
-        : command,
+      {
+        ...state,
+        clips: state.clips.filter(
+          ({ id }) => id !== "inside" && id !== "exact",
+        ),
+      },
+      command,
     );
     expect(positions(result)).toEqual({
       ...(name === "Q"
@@ -1017,9 +1031,8 @@ test("linked interval sweep lifts only surviving overlapping partners after Q, W
           clip("a", 1, aStart, aEnd - aStart, { kind: "audio", link: "av" }),
           target,
         ]);
-        // A ripple delete refuses to take the unselected pair's clips off whole.
+        // Each edit removes [30, 60), and refuses to take the pair's clips off whole.
         if (
-          command.type === "remove" &&
           [
             [vStart, vEnd],
             [aStart, aEnd],

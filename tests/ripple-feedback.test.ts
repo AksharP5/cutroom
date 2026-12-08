@@ -47,13 +47,43 @@ const notice = (
 const report = (body: string, input: CommandInput[]) =>
   notice(parsed(body), input);
 
-test("a ripple trim names clips it took whole off other tracks", () => {
+test("a ripple trim refuses to take a whole clip off another track, and only shortening one is fine", () => {
   // The title on V2 sits inside the removed time.
+  const trim = (body: string, to: number) =>
+    applyAll(parsed(body), [
+      CommandSchema.parse({
+        type: "trim",
+        clipId: "shot",
+        edge: "start",
+        to,
+        ripple: true,
+      }),
+    ]);
+  expect(() => trim(shot + title + follower, 827)).toThrow(
+    "Would also remove 1 clip on V2. Lift it with X first, or move it out of the way.",
+  );
+  // Removing 0:00 to 0:03 only shortens the title, which runs to 0:04.
   expect(
-    report(shot + title + follower, [
-      { type: "trim", clipId: "shot", edge: "start", to: 827, ripple: true },
+    trim(shot + title + follower, 90).clips.find(({ id }) => id === "title")
+      ?.duration,
+  ).toBe(30);
+  expect(
+    notice(parsed(shot + title + follower), [
+      { type: "trim", clipId: "shot", edge: "start", to: 90, ripple: true },
     ]),
-  ).toBe("Also removed 1 clip on V2.");
+  ).toBe("");
+  // Extending opens time, so it never refuses.
+  expect(
+    applyAll(parsed(shot + title + follower), [
+      CommandSchema.parse({
+        type: "trim",
+        clipId: "shot",
+        edge: "end",
+        to: 1200,
+        ripple: true,
+      }),
+    ]).clips.find(({ id }) => id === "next")?.start,
+  ).toBe(1200);
   // Followers that only move were not cut.
   expect(
     report(shot + follower, [
@@ -70,6 +100,10 @@ test("a ripple delete refuses to remove a title above the shot unless it is sele
     ]);
   expect(() => remove(["shot"])).toThrow(
     "Would also remove 1 clip on V2. Select it too, or lift with X.",
+  );
+  // The refusal names the clip in the way, so the editor marks it and an agent can add it.
+  expect(() => remove(["shot"])).toThrow(
+    expect.objectContaining({ clipIds: ["title"] }),
   );
   expect(remove(["shot", "title"]).clips.map(({ id }) => id)).toEqual(["next"]);
   expect(
@@ -517,4 +551,83 @@ test("a ripple delete under a selected music bed refuses to take unselected clip
   // A shot alone closes only its own time, cutting a second out of the bed.
   const bed = remove(["talk-1"]).clips.filter(({ track }) => track === 3);
   expect(bed.reduce((sum, { duration }) => sum + duration, 0)).toBe(60);
+});
+
+test("Shift+] and a faster speed refuse to take a whole title off the track above", () => {
+  const talk =
+    '<video id="talk" src="talk.mp4" data-start="0" data-duration="2" data-track-index="0"></video>' +
+    '<video id="next" src="next.mp4" data-start="2" data-duration="2" data-track-index="0"></video>' +
+    '<div id="title" data-start="1.2" data-duration="0.5" data-track-index="1">Name</div>';
+  const before = parsed(talk);
+  const edit = (input: CommandInput) =>
+    applyAll(before, [CommandSchema.parse(input)]);
+  const refusal =
+    "Would also remove 1 clip on V2. Lift it with X first, or move it out of the way.";
+  expect(() =>
+    edit({
+      type: "trimPlayhead",
+      clipIds: ["talk"],
+      edge: "end",
+      at: 30,
+      ripple: true,
+    }),
+  ).toThrow(refusal);
+  // Twice the speed halves the clip, so the time from 0:01 to 0:02 goes on every track.
+  expect(() =>
+    edit({ type: "setTiming", clipId: "talk", playbackRate: 2 }),
+  ).toThrow(refusal);
+  expect(() => edit({ type: "setSpeed", clipId: "talk", speed: 2 })).toThrow(
+    refusal,
+  );
+  // At 0:01.20 the trim only shortens the title.
+  const title = edit({
+    type: "trimPlayhead",
+    clipIds: ["talk"],
+    edge: "end",
+    at: 45,
+    ripple: true,
+  }).clips.find(({ id }) => id === "title");
+  expect([title?.start, title?.duration]).toEqual([36, 9]);
+});
+
+test("a ripple range delete refuses only for whole clips on tracks that follow with auto-select off", () => {
+  const talk =
+    '<video id="talk" src="talk.mp4" data-start="0" data-duration="4" data-track-index="0"></video>' +
+    '<div id="title" data-start="1.2" data-duration="0.5" data-track-index="1">Name</div>';
+  const following = applyAll(parsed(talk), [
+    CommandSchema.parse({ type: "setTrack", index: 1, autoSelect: false }),
+  ]);
+  const range = (timeline: typeof following, ripple: boolean) =>
+    applyAll(timeline, [
+      CommandSchema.parse({ type: "removeRange", from: 30, to: 60, ripple }),
+    ]);
+  expect(() => range(following, true)).toThrow(
+    "Would also remove 1 clip on V2. Turn on auto select there, or lift with X.",
+  );
+  // A lift never touches that track.
+  expect(
+    range(following, false).clips.find(({ id }) => id === "title")?.start,
+  ).toBe(36);
+  // With auto-select on, the range is what was marked there: it goes, and the header says so.
+  const marked = parsed(talk);
+  expect(range(marked, true).clips.map(({ id }) => id)).not.toContain("title");
+  expect(
+    notice(marked, [{ type: "removeRange", from: 30, to: 60, ripple: true }]),
+  ).toBe("Also removed 1 clip on V2.");
+  // When the shot's sound is on a track with auto-select off too, X would refuse as well, so the
+  // advice stops at auto select.
+  const linked = applyAll(
+    parsed(
+      talk.replace('id="talk"', 'id="talk" data-link="lk"') +
+        '<audio id="talk-sound" src="talk.mp4" data-link="lk" data-start="0" data-duration="4" data-track-index="2"></audio>',
+    ),
+    [
+      CommandSchema.parse({ type: "setTrack", index: 1, autoSelect: false }),
+      CommandSchema.parse({ type: "setTrack", index: 2, autoSelect: false }),
+    ],
+  );
+  expect(() => range(linked, false)).toThrow("Can't lift the range");
+  expect(() => range(linked, true)).toThrow(
+    /^Command 1 \(removeRange\): Would also remove 1 clip on V2\. Turn on auto select there\.$/,
+  );
 });

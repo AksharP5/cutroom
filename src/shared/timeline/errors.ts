@@ -14,7 +14,8 @@ export type TimelineErrorCode = (typeof timelineErrorCodes)[number];
 export const isTimelineErrorCode = (code?: string): code is TimelineErrorCode =>
   (timelineErrorCodes as readonly (string | undefined)[]).includes(code);
 
-export type TimelineErrorReason = "locked" | "min_duration";
+/** `removes_clips`: a ripple would take a whole clip off that it was not asked to remove. */
+export type TimelineErrorReason = "locked" | "min_duration" | "removes_clips";
 
 // Plain fields rather than parameter properties: export's Node worker strips types only.
 export class TimelineError extends Error {
