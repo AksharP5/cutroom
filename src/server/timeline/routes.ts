@@ -1113,10 +1113,8 @@ export function createTimelineRoutes(
           400,
           "Only a timeline plays through the footage pipeline.",
         );
-      const { source, parsed, footageRefusals, footageColours } = await read(
-        project,
-        composition,
-      );
+      const { source, parsed, footageRefusals, footageColours, revision } =
+        await read(project, composition);
       const libraries = new Set<string>();
       await Promise.all(
         ["assets/vendor/gsap.min.js", "gsap.min.js"].map(async (path) => {
@@ -1128,6 +1126,7 @@ export function createTimelineRoutes(
       );
       return c.json({
         revision: source.version,
+        timelineRevision: revision,
         colours: Object.fromEntries(footageColours),
         sourceRefusals: Object.fromEntries(footageRefusals),
         plan: planPreviewPipeline(

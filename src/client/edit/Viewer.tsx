@@ -88,7 +88,7 @@ export function Viewer({
   /** The composition to show: the project's root, or a sub-composition opened from it. */
   composition: string;
   /** The preview watcher owns invalidation, including edits from other tabs and disk. */
-  change: { revision: number; path: string };
+  change: { revision: number; path: string; version: string | null };
   zoom: Zoom;
   mode: EditorMode;
   fullscreen: boolean;
@@ -229,6 +229,9 @@ export function Viewer({
       const { frame, state, fps } = useTransport.getState();
       const preview = element.querySelector("iframe[data-live]");
       const canvas = pipelineCanvas.current;
+      const canvasShows =
+        canvas?.dataset.frame === String(frame) &&
+        canvas.dataset.standin === "false";
       const ready =
         handoff.kind === "showing" &&
         (handoff.confirmed?.revision === revision ||
@@ -236,11 +239,18 @@ export function Viewer({
         preview !== null &&
         !preview.hasAttribute("data-seek-pending") &&
         preview.getAttribute("data-standin") !== "true" &&
-        (!pipelineActive ||
-          state.kind !== "stopped" ||
-          (canvas?.dataset.frame === String(frame) &&
-            canvas.dataset.standin === "false"));
-      if (ready) showWait(null);
+        (!pipelineActive || state.kind !== "stopped" || canvasShows);
+      // The preview confirms an edit's document a few hundred milliseconds after the canvas
+      // draws it. A canvas drawn from the composition's latest saved bytes already holds the edit;
+      // one from before it, such as an agent's edit the timeline has not read yet, does not.
+      const canvasCurrent =
+        pipelineActive &&
+        state.kind === "stopped" &&
+        canvasShows &&
+        change.path === composition &&
+        change.version !== null &&
+        canvas.dataset.source === change.version;
+      if (ready || canvasCurrent) showWait(null);
       else if (preparationMessage) showWait(preparationMessage, true);
       else if (
         state.kind === "stopped" &&
@@ -266,6 +276,7 @@ export function Viewer({
         "data-seek-pending",
         "data-frame",
         "data-standin",
+        "data-source",
         "data-live",
       ],
     });
@@ -277,7 +288,8 @@ export function Viewer({
     };
   }, [
     handoff,
-    revision,
+    change,
+    composition,
     mixedRevision,
     pipelineActive,
     preparationMessage,

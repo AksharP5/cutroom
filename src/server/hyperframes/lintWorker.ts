@@ -2,7 +2,10 @@ import { parentPort } from "node:worker_threads";
 import { relative, resolve } from "node:path";
 import { lintHyperframeHtml, lintProject } from "@hyperframes/core/lint";
 import { readTextFile } from "@hyperframes/parsers/asset-resolution";
+import { defaultTreeAdapter, parse } from "parse5";
+import type { DefaultTreeAdapterTypes } from "parse5";
 import { isTimelinePath } from "../../shared/sourcePaths";
+import { ADJUSTMENT_ATTRIBUTE } from "../../shared/timeline/regionStyle";
 import { lintRootTimeline } from "./rootTimelineLint";
 
 export type LintTask =
@@ -17,6 +20,22 @@ const MANAGED_TIMELINE_AUTHORING_LINTS: ReadonlySet<string> = new Set([
   "missing_timeline_registry",
 ]);
 
+/** Ids of Cutroom's adjustment layers, whose grade applies to the tracks beneath them. */
+function adjustmentIds(html: string) {
+  const ids = new Set<string>();
+  const visit = (parent: DefaultTreeAdapterTypes.ParentNode) => {
+    for (const node of parent.childNodes) {
+      if (!defaultTreeAdapter.isElementNode(node)) continue;
+      const id = node.attrs.find(({ name }) => name === "id")?.value;
+      if (id && node.attrs.some(({ name }) => name === ADJUSTMENT_ATTRIBUTE))
+        ids.add(id);
+      visit(node);
+    }
+  };
+  visit(parse(html));
+  return ids;
+}
+
 function applyRootTimelinePolicy(
   result: Awaited<ReturnType<typeof lintHyperframeHtml>>,
   html: string,
@@ -24,6 +43,15 @@ function applyRootTimelinePolicy(
 ) {
   let errorsDelta = 0;
   let warningsDelta = 0;
+  const uncount = ({ severity }: (typeof result.findings)[number]) => {
+    if (severity === "error") {
+      result.errorCount = Math.max(0, result.errorCount - 1);
+      errorsDelta--;
+    } else if (severity === "warning") {
+      result.warningCount = Math.max(0, result.warningCount - 1);
+      warningsDelta--;
+    }
+  };
   if (isTimelinePath(file)) {
     for (const finding of result.findings) {
       if (
@@ -31,16 +59,20 @@ function applyRootTimelinePolicy(
         finding.severity === "info"
       )
         continue;
-      if (finding.severity === "error") {
-        result.errorCount = Math.max(0, result.errorCount - 1);
-        errorsDelta--;
-      } else if (finding.severity === "warning") {
-        result.warningCount = Math.max(0, result.warningCount - 1);
-        warningsDelta--;
-      }
+      uncount(finding);
       finding.severity = "info";
       result.infoCount++;
     }
+    // HyperFrames grades only media, but Cutroom draws an adjustment layer's grade itself.
+    let adjustments: Set<string> | undefined;
+    result.findings = result.findings.filter((finding) => {
+      if (finding.code !== "color_grading_non_media" || !finding.elementId)
+        return true;
+      adjustments ??= adjustmentIds(html);
+      if (!adjustments.has(finding.elementId)) return true;
+      uncount(finding);
+      return false;
+    });
   }
   const warnings = lintRootTimeline(html, file);
   for (const warning of warnings) result.findings.push(warning);
