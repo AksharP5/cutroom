@@ -4,7 +4,6 @@ import {
   ArrowUp,
   ArrowDown,
   ArrowUpRight,
-  ChatTeardropText,
   ImageSquare,
   Queue,
   Trash,
@@ -582,12 +581,7 @@ export function ReviewPanel({
       )}
       {items.length === accepted.length && !hasChanges && !reviewError && (
         <div className="small-empty">
-          <ChatTeardropText size={25} weight="light" />
-          <h3>Start with what you see.</h3>
-          <p>
-            Draw on the picture or pin a comment. Each note stays in the queue
-            until it is done or withdrawn.
-          </p>
+          <p>Nothing to review</p>
         </div>
       )}
       {groups.map(([title, statuses]) => {

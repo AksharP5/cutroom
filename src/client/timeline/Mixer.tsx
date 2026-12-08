@@ -424,7 +424,6 @@ export function Mixer({
           >
             New bus
           </button>
-          {!usable.length && <p>Select clips with sound</p>}
         </div>
       </div>
       {strip(master)}
