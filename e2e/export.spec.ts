@@ -126,7 +126,7 @@ test("the dialog and MCP set the loop count in the exported GIF", async ({
   const { outputPath } = z
     .object({ outputPath: z.string() })
     .parse(await (await started).json());
-  await expect(dialog).toContainText("Export complete.", { timeout: 40_000 });
+  await expect(dialog).toContainText("Finished", { timeout: 40_000 });
   expect(await fileLoop(outputPath)).toBe(3);
 
   const origin = z.url().parse(baseURL);
@@ -289,7 +289,7 @@ test("Export waits for edits, continues when hidden and opens the completed MP4"
   await page
     .getByRole("button", { name: "Export complete", exact: true })
     .click();
-  await expect(page.getByRole("dialog")).toContainText("Export complete.");
+  await expect(page.getByRole("dialog")).toContainText("Finished");
   const popup = page.waitForEvent("popup");
   await page.getByRole("link", { name: "Open", exact: true }).click();
   const video = await popup;
@@ -343,7 +343,7 @@ test("two default exports choose distinct names, show size and keep the tool row
     paths.push(outputPath);
     await expect(dialog).toContainText(
       filename === "Export proof.mp4"
-        ? "Export complete."
+        ? "Finished"
         : "Saved as Export proof 2.mp4 because Export proof.mp4 already exists.",
       { timeout: 45_000 },
     );
@@ -567,7 +567,7 @@ test("Shift+8 defaults to marked frames and exports their exact duration", async
   const { jobId } = z
     .object({ jobId: z.string() })
     .parse(await (await started).json());
-  await expect(dialog).toContainText("Export complete.", { timeout: 45_000 });
+  await expect(dialog).toContainText("Finished", { timeout: 45_000 });
   const result = await request.get(`/api/render/${jobId}/download`);
   const path = testInfo.outputPath("marked.mp4");
   await writeFile(path, await result.body());
@@ -617,7 +617,7 @@ test("the dialog exports marked frames as a ProRes 4444 MOV at another frame rat
   const { jobId } = z
     .object({ jobId: z.string() })
     .parse(await (await started).json());
-  await expect(dialog).toContainText("Export complete.", { timeout: 45_000 });
+  await expect(dialog).toContainText("Finished", { timeout: 45_000 });
   const result = await request.get(`/api/render/${jobId}/download`);
   const path = testInfo.outputPath("Overlay.mov");
   await writeFile(path, await result.body());
@@ -652,7 +652,7 @@ test("the dialog lists past renders and deletes one only after confirming", asyn
   // A project that has never exported shows no list.
   await expect(renders).toHaveCount(0);
   await dialog.getByRole("button", { name: "Export MP4", exact: true }).click();
-  await expect(dialog).toContainText("Export complete.", { timeout: 45_000 });
+  await expect(dialog).toContainText("Finished", { timeout: 45_000 });
   await dialog.getByRole("button", { name: "New export", exact: true }).click();
   await expect(renders.getByRole("listitem")).toHaveCount(1);
   await expect(renders).toContainText("Export proof.mp4");
@@ -772,7 +772,7 @@ test("Shift+8 then Enter starts Export instead of closing, including slow defaul
   release();
   await expect(button).toBeEnabled();
   await page.keyboard.press("Enter");
-  await expect(dialog).toContainText("Export complete", { timeout: 40_000 });
+  await expect(dialog).toContainText("Finished", { timeout: 40_000 });
   await page.screenshot({ path: testInfo.outputPath("export-complete.png") });
   await dialog.getByRole("button", { name: "New export", exact: true }).click();
   await expect(filename).toBeFocused();
@@ -840,7 +840,7 @@ test("MP4 export names the frames where a Blur adjustment needs the whole pictur
   await expect(dialog).toContainText(
     'Whole-frame capture at 00:00:00:08 to 00:00:00:19. Blur on "Soft background" reads underlying footage.',
   );
-  await expect(dialog).toContainText("Export complete.", { timeout: 45_000 });
+  await expect(dialog).toContainText("Finished", { timeout: 45_000 });
 });
 
 test("A stale status error from an earlier export does not interrupt a retry", async ({

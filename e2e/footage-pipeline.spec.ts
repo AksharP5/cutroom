@@ -1176,7 +1176,7 @@ test("the original benchmark markup draws graded cuts under two GSAP scene mount
   const { jobId } = z
     .object({ jobId: z.string() })
     .parse(await (await started).json());
-  await expect(dialog).toContainText("Export complete.", { timeout: 90_000 });
+  await expect(dialog).toContainText("Finished", { timeout: 90_000 });
   const output = info.outputPath("pictures");
   await mkdir(output, { recursive: true });
   const path = join(output, "export.mp4");

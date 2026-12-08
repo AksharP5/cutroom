@@ -348,7 +348,7 @@ test("inspector commits, scrubs, cancels, accepts real MCP edits and exports the
   const { jobId } = z
     .object({ jobId: z.string() })
     .parse(await (await started).json());
-  await expect(dialog).toContainText("Export complete.", { timeout: 45_000 });
+  await expect(dialog).toContainText("Finished", { timeout: 45_000 });
   const file = info.outputPath("inspector.mp4");
   const exported = await request.get(`/api/render/${jobId}/download`);
   expect(exported.ok()).toBeTruthy();

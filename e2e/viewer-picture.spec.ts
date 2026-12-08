@@ -571,7 +571,7 @@ async function exportedLabels(
   const { jobId } = z
     .object({ jobId: z.string() })
     .parse(await (await started).json());
-  await expect(dialog).toContainText("Export complete.", { timeout: 240_000 });
+  await expect(dialog).toContainText("Finished", { timeout: 240_000 });
   await writeFile(
     path,
     await (await request.get(`/api/render/${jobId}/download`)).body(),

@@ -215,7 +215,7 @@ test("drag clip gain and fades in single undo steps, then match stereo preview l
   const { jobId } = z
     .object({ jobId: z.string() })
     .parse(await (await started).json());
-  await expect(dialog).toContainText("Export complete.", { timeout: 90_000 });
+  await expect(dialog).toContainText("Finished", { timeout: 90_000 });
   const output = info.outputPath("mix.mp4");
   const exported = await request.get(`/api/render/${jobId}/download`);
   expect(exported.ok()).toBeTruthy();
@@ -998,7 +998,7 @@ async function exportTimeline(
   const { jobId } = z
     .object({ jobId: z.string() })
     .parse(await (await started).json());
-  await expect(dialog).toContainText("Export complete.", { timeout: 90_000 });
+  await expect(dialog).toContainText("Finished", { timeout: 90_000 });
   const output = info.outputPath(`export-${jobId}.mp4`);
   await writeFile(
     output,

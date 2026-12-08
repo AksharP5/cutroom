@@ -504,7 +504,7 @@ test("fake microphone records over the cut, preserves audio, undoes once, and ex
   const { jobId } = z
     .object({ jobId: z.string() })
     .parse(await (await started).json());
-  await expect(dialog).toContainText("Export complete.", { timeout: 60_000 });
+  await expect(dialog).toContainText("Finished", { timeout: 60_000 });
   const exported = info.outputPath("voiceover.mp4");
   const download = await request.get(`/api/render/${jobId}/download`);
   expect(download.ok()).toBeTruthy();
