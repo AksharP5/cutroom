@@ -65,6 +65,7 @@ import {
   REGION_STYLE_ATTRIBUTE,
   regionStyle,
 } from "../../shared/timeline/regionStyle";
+import { LOOK_ATTRIBUTE, LOOK_ID, lookTrack } from "../../shared/timeline/look";
 import { readRegion, regionAttribute } from "./regions";
 import {
   CUTROOM_AUDIO_GROUP_PREFIX,
@@ -219,6 +220,8 @@ export interface ParsedComposition {
    * table merges into the text before it, so that text node's range spans the table's tags.
    */
   owned: OwnedBytes[];
+  /** The adjustment layer the timeline's look is written as, outside clips and tracks. */
+  lookElement?: SourceElement;
 }
 
 /**
@@ -709,7 +712,11 @@ function projectComposition(
   const anonymous = new Set<string>();
   let synthetic = 0;
   for (const element of topLevelElements(root)) {
-    if (element.attrs["data-start"] === undefined) continue;
+    if (
+      element.attrs["data-start"] === undefined ||
+      element.attrs[LOOK_ATTRIBUTE] !== undefined
+    )
+      continue;
     const read = timing(element);
     if (read.trackIndex < 0)
       throw new TimelineError(
@@ -1348,6 +1355,10 @@ function projectMarkup(
 
   const rootDuration = parseNumeric(root.attrs["data-duration"]);
   const rootDurationAuthored = rootDuration !== null && rootDuration > 0;
+  const lookElement = topLevelElements(root).find(
+    (element) => element.attrs[LOOK_ATTRIBUTE] !== undefined,
+  );
+  const look = lookElement && readableGrade(lookElement.attrs[GRADE_ATTRIBUTE]);
   const main = readMain(
     root.attrs["data-fx-chain"],
     root.attrs[MAIN_GAIN_ATTRIBUTE],
@@ -1383,6 +1394,7 @@ function projectMarkup(
     },
     ...(authoredAudioGroups.length && { authoredAudioGroups }),
     ...(main && { main }),
+    ...(look && { look }),
   });
   const parsed: ParsedComposition = {
     html,
@@ -1397,6 +1409,7 @@ function projectMarkup(
     ids: new Set(byId.keys()),
     nodes,
     owned,
+    lookElement,
     scripts: all
       .filter((element) => element.tag === "script")
       .map((element) => html.slice(element.openEnd, element.end)),
@@ -2282,6 +2295,8 @@ export function sourceVariables(html: string, scope: CompositionScope) {
 export function applyTrackMix(
   parsed: ParsedComposition,
   plain: ReadonlyMap<string, readonly ("in" | "out")[]> = new Map(),
+  /** Leaves the timeline's look out, for a render of part of the picture that is graded elsewhere. */
+  withoutLook = false,
 ): string {
   const { html, timeline } = parsed;
   const spans = new Map(
@@ -2387,6 +2402,7 @@ export function applyTrackMix(
       ...attributeEdits(openingTag(spans, element, clip.id), html, changes),
     );
   }
+  if (withoutLook) edits.push(...lookRemoval(parsed));
   return applyEdits(html, edits);
 }
 
@@ -2719,6 +2735,78 @@ function adjustmentMarkup(clip: Clip, fps: Fps, mix: TrackMix): string {
   ])}></div>`;
 }
 
+/** Takes the look's element out of the source, with its line. */
+function lookRemoval({
+  html,
+  lookElement: element,
+}: ParsedComposition): Edit[] {
+  if (!element) return [];
+  const lineStart = html.lastIndexOf("\n", element.start - 1);
+  const ownLine =
+    lineStart >= 0 && /^[\t ]*$/.test(html.slice(lineStart + 1, element.start));
+  return [
+    {
+      start: ownLine ? lineStart : element.start,
+      end: Math.max(element.openEnd, element.end),
+      text: "",
+    },
+  ];
+}
+
+/**
+ * Keeps the look's adjustment layer above every track for the timeline's whole length, so no edit
+ * ever cuts it; writes it with the first look, after the last clip, and removes it with the look.
+ */
+function lookEdits(
+  parsed: ParsedComposition,
+  after: Timeline,
+  spans: ReadonlyMap<number, ReturnType<typeof scanHtmlOpeningTags>[number]>,
+  inserts: Map<number, string[]>,
+  lastClip: readonly [string, SourceElement] | undefined,
+): Edit[] {
+  const { html, lookElement: element, timeline: before } = parsed;
+  // A look the parser could not read stays as written.
+  if (!after.look) return before.look ? lookRemoval(parsed) : [];
+  const placement = [
+    ["data-start", "0"],
+    ["data-duration", String(toSeconds(after.duration, after.fps))],
+    ["data-track-index", String(lookTrack(after))],
+  ] as const;
+  const grade = [GRADE_ATTRIBUTE, writeGrade(after.look)!] as const;
+  if (!element) {
+    if (parsed.ids.has(LOOK_ID))
+      throw new TimelineError(
+        "duplicate_id",
+        `Another element already has id ${LOOK_ID}.`,
+      );
+    const at = lastClip
+      ? elementEnd(parsed, lastClip[1], lastClip[0])
+      : parsed.root.openEnd;
+    const indent = lastClip ? indentOf(html, lastClip[1].start) : "";
+    const markup = `<div${attributeMarkup([
+      ["id", LOOK_ID],
+      ["class", "clip"],
+      [ADJUSTMENT_ATTRIBUTE, ""],
+      [LOOK_ATTRIBUTE, ""],
+      ...placement,
+      grade,
+    ])}></div>`;
+    inserts.set(at, [...(inserts.get(at) ?? []), `\n${indent}${markup}`]);
+    return [];
+  }
+  const changes: AttributeChange[] = [
+    ...placement.filter(([name, value]) => element.attrs[name] !== value),
+    ...(Bun.deepEquals(before.look, after.look) ? [] : [grade]),
+  ];
+  return changes.length
+    ? attributeEdits(
+        openingTag(spans, element, element.attrs.id ?? LOOK_ID),
+        html,
+        changes,
+      )
+    : [];
+}
+
 /** What a host needs from the composition it plays: the root's id and declared size. */
 export interface HostedComposition {
   id: string;
@@ -2973,14 +3061,18 @@ function stackingEdits(
       prior.duration !== clip.duration
     );
   });
-  if (!blocks.length && !placed) return null;
+  const lookAt = (timeline: Timeline) =>
+    timeline.look ? lookTrack(timeline) : null;
+  const look = lookAt(after);
+  if (!blocks.length && !placed && look === lookAt(parsed.timeline))
+    return null;
 
-  const text = trackStackingStyle(
-    compositionId,
-    after.clips
+  const text = trackStackingStyle(compositionId, [
+    ...after.clips
       .filter((clip) => !isAudioKind(clip.kind))
       .map((clip) => clip.track),
-  );
+    ...(look === null ? [] : [look]),
+  ]);
   const { at, needsHead } = stylesheetLocation(parsed.roots, parsed.scope);
   if (blocks.length === 1 && blocks[0]!.start === at && !needsHead)
     return html.slice(at, blocks[0]!.end) === text
@@ -3348,6 +3440,7 @@ export function patchComposition(
       `\n${indentOf(html, element.start)}${copyMarkup(parsed, template, clip, stacking !== null, mix, under(clip.id), hostedComposition)}`,
     ]);
   }
+  edits.push(...lookEdits(parsed, after, spans, inserts, lastClip));
   for (const [at, texts] of inserts)
     edits.push({ start: at, end: at, text: texts.join("") });
 

@@ -395,7 +395,8 @@ function installPreviewBridge(
       [document.documentElement, root],
     ]);
     for (const [index, element] of originals.entries())
-      if (gradeSaved.has(element) || seekAttributes.has(element))
+      if (element === lookStandIn) copies[index]!.remove();
+      else if (gradeSaved.has(element) || seekAttributes.has(element))
         clones.set(element, copies[index]!);
     // A grade draft shows in the page but is not saved yet: compare the saved grade.
     for (const [element, saved] of gradeSaved) {
@@ -403,6 +404,8 @@ function installPreviewBridge(
         gradeSaved.delete(element);
         continue;
       }
+      // The first look's stand-in is left out of the copy altogether.
+      if (element === lookStandIn) continue;
       const clone = clones.get(element)!;
       if (saved === null) clone.removeAttribute(GRADE_ATTRIBUTE);
       else clone.setAttribute(GRADE_ATTRIBUTE, saved);
@@ -479,6 +482,32 @@ function installPreviewBridge(
   };
   const clipElement = (id: string) =>
     document.querySelector(`[data-hf-cutroom-clip-id="${CSS.escape(id)}"]`);
+  /**
+   * The look is lifted out of clips, so it has no clip marker. Before the first look is saved, its
+   * draft grades a stand-in layer above every track that the saved document replaces.
+   */
+  let lookStandIn: HTMLElement | null = null;
+  const gradeElement = (clipId: string, create = false) => {
+    if (clipId !== "cutroom-look") return clipElement(clipId);
+    const look = document.querySelector("[data-cutroom-look]");
+    const root = document.querySelector("[data-composition-id]");
+    if (look || !create || !root) return look;
+    const tracks = [...root.querySelectorAll("[data-track-index]")].map(
+      (element) => Number(element.getAttribute("data-track-index")) || 0,
+    );
+    lookStandIn = document.createElement("div");
+    for (const [name, value] of [
+      ["data-cutroom-adjustment", ""],
+      ["data-cutroom-look", ""],
+      ["data-start", "0"],
+      ["data-duration", root.getAttribute("data-duration") ?? "0"],
+      ["data-track-index", String(Math.max(-1, ...tracks) + 1)],
+    ])
+      lookStandIn.setAttribute(name, value);
+    lookStandIn.style.cssText = "position:absolute;inset:0;pointer-events:none";
+    root.append(lookStandIn);
+    return lookStandIn;
+  };
   /** Resolves every fader in this document, or null when the set differs. */
   const trackGains = (gains: unknown) => {
     if (!Array.isArray(gains)) return null;
@@ -753,8 +782,14 @@ function installPreviewBridge(
     attribute: string | null,
     restore: boolean,
   ) => {
-    const element = clipElement(clipId);
+    const element = gradeElement(clipId, !restore);
     if (!element) return;
+    if (restore && element === lookStandIn) {
+      gradeSaved.delete(element);
+      element.remove();
+      lookStandIn = null;
+      return;
+    }
     if (!gradeSaved.has(element)) {
       if (restore) return;
       gradeSaved.set(element, element.getAttribute(GRADE_ATTRIBUTE));
@@ -4070,9 +4105,14 @@ function installPreviewBridge(
             typeof data.restore !== "boolean"
           )
             return;
+          const target = gradeElement(data.clipId);
           writeGradeDraft(data.clipId, data.attribute, data.restore);
-          const target = clipElement(data.clipId);
-          if (adjustment && target?.hasAttribute("data-cutroom-adjustment"))
+          if (
+            adjustment &&
+            (target ?? gradeElement(data.clipId))?.hasAttribute(
+              "data-cutroom-adjustment",
+            )
+          )
             adjustment.changed();
           if (target instanceof HTMLVideoElement && parked.has(target)) return;
           if (gradeBypass) writeGradeBypass();
@@ -5264,8 +5304,6 @@ export function previewDocument(
       }
     }
   };
-  const maybeAdjustment = html.includes("data-cutroom-adjustment");
-  let hasAdjustment = false;
   // The opaque frame needs CORS media for Web Audio, including gain above unity and its level tap.
   // Only the served preview changes; project source and its producer input stay untouched.
   const visit = (
@@ -5283,8 +5321,6 @@ export function previewDocument(
         trimmed ||
         (node.attrs.some(({ name }) => HOST_ATTRIBUTES.includes(name)) &&
           hostInPointSeconds({ getAttribute }) > 0);
-      hasAdjustment ||=
-        maybeAdjustment && timing.has("data-cutroom-adjustment");
       const id = timing.get("data-hf-cutroom-clip-id");
       if (id && timing.has("data-start")) {
         const text = node.childNodes
@@ -5411,9 +5447,8 @@ export function previewDocument(
     PREVIEW_FRAME_TIMEOUT,
     capture,
   ]).replaceAll("<", "\\u003c");
-  const createAdjustment = hasAdjustment
-    ? `() => (${adjustmentCapture.toString()})(${spanIndex.toString()})`
-    : "null";
+  // Every composition's first look is drafted before it is saved, so every preview has the controller.
+  const createAdjustment = `() => (${adjustmentCapture.toString()})(${spanIndex.toString()})`;
   const bridge = `${mixSignature ? `<meta name="cutroom-mix-signature" content="${mixSignature}">` : ""}${compositionDiagnosticsScript(composition, sources)}<script>${pictureScript};(${installPreviewBridge.toString()})(${liveUpdatePlan.toString()}, ${PICTURES}, ${createAdjustment}, ${JSON.stringify([MIN_PLAYBACK_RATE, MAX_PLAYBACK_RATE, MAX_AUDIO_GAIN])}, ...${args});</script>`;
   // All normalization edits are in the body or attributes after the head's opening tag.
   const insertion = location?.startTag ? offset : normalized.length;

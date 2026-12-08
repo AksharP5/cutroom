@@ -160,6 +160,23 @@ test("a title on a graded adjustment's track keeps transparency", () => {
   expect(lettering).toContain("background:transparent!important");
 });
 
+test("a layer render leaves out the timeline's look, which Resolve grades itself", () => {
+  const html = `<!doctype html><html><head></head><body>
+<main data-composition-id="main" data-width="320" data-height="240" data-duration="3">
+  <video id="shot" src="shot.mp4" data-start="0" data-duration="3" data-track-index="0"></video>
+  <div id="title" class="clip" data-start="1" data-duration="2" data-track-index="1">Title</div>
+  <div id="cutroom-look" data-cutroom-adjustment data-cutroom-look data-start="0" data-duration="3" data-track-index="2" data-color-grading='{"adjust":{"exposure":-1}}'></div>
+</main></body></html>`;
+  const parsed = parseComposition(html, emptyTimelineSettings());
+  expect(parsed.timeline.look).toEqual({ adjust: { exposure: -1 } });
+  const [title] = layerTracks(parsed.timeline, new Set(["shot"]));
+  const drawn = layerHtml(parsed, title!);
+  expect(drawn).toMatch(/id="title"(?![^>]*data-hidden)/);
+  // Nothing in the render grades the title.
+  expect(drawn).not.toContain("data-cutroom-look");
+  expect(drawn).not.toContain("data-color-grading");
+});
+
 test.skipIf(!Bun.which("ffmpeg"))(
   "layer clips are cuts of their track's render",
   async () => {

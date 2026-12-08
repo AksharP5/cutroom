@@ -665,6 +665,9 @@ export const TimelineSchema = z.object({
   main: MainSchema.optional().describe(
     "The master bus over the whole mix, after every track and bus: its gain and effect chain. Omitted at unity with no effects. Change it with setMaster",
   ),
+  look: GradeSchema.optional().describe(
+    "The timeline's look: one colour grade over every frame of the whole timeline, titles included, applied after every track and clip grade, the picture's counterpart of main. Edits never split or shorten it. Omitted when the timeline has none. Change it with setLook",
+  ),
   /** Projected by the parser from the project's `@font-face` rules, never written back. */
   fonts: z
     .array(z.string())
@@ -756,7 +759,7 @@ export const InsertAdjustmentSchema = z.object({
   })
     .optional()
     .describe(
-      "A region effect to add to the layer. Omit region to insert an empty adjustment layer for grading. A zoom defaults to a 0.5 s ease-in-out ramp at each end; blur and highlight show at full strength from the first frame to the last.",
+      "A region effect to add to the layer. Omit region to insert an empty adjustment layer for grading part of the timeline; grade the whole timeline with setLook. A zoom defaults to a 0.5 s ease-in-out ramp at each end; blur and highlight show at full strength from the first frame to the last.",
     ),
   label: label.optional(),
 });
@@ -1426,6 +1429,16 @@ export const CommandSchema = z.discriminatedUnion("type", [
       ),
     })
     .describe("Set the master bus's gain or effects"),
+  z
+    .object({
+      type: z.literal("setLook"),
+      grade: GradeEditSchema.nullable().describe(
+        "Change the timeline's look, as setClip.grade changes a clip's grade: fields left out keep their values; null removes the look. Check the picture with timeline_view.",
+      ),
+    })
+    .describe(
+      "Grade the whole timeline, titles included, after every track: the look always covers every frame, however clips are cut, moved or added. Use it rather than an adjustment layer for a grade over the whole timeline",
+    ),
   z
     .object({
       type: z.literal("removeTrack"),

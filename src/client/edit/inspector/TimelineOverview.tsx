@@ -1,7 +1,7 @@
 import type { TimelineView } from "../../../shared/timeline/schema";
 import { formatTimecode } from "../../../shared/timeline/timecode";
 import { TimecodeText } from "../../components/TimecodeText";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { defaultFormat, rateLabel } from "../../../shared/projectFormat";
 import { FormatDialog } from "./FormatDialog";
 import { showSource } from "../source";
@@ -10,6 +10,9 @@ import { transport } from "../transport";
 import { ChangeList } from "./ChangeList";
 import type { InspectorChange } from "../../../shared/timeline/reviewChanges";
 import { VariablesSection } from "./VariablesSection";
+import { ColorSection } from "./ColorSection";
+import { lookClip } from "../../../shared/timeline/look";
+import { useWorkspace } from "../../workspace";
 
 /** With nothing selected, the inspector describes the timeline: its format, markers and history. */
 export function TimelineOverview({
@@ -29,6 +32,9 @@ export function TimelineOverview({
   const { timeline } = view;
   const { width, height } = view.size ?? defaultFormat;
   const [editing, setEditing] = useState<TimelineView | null>(null);
+  const [lookOpen, setLookOpen] = useState(false);
+  const visible = useWorkspace((state) => state.inspector);
+  const look = useMemo(() => lookClip(timeline), [timeline]);
   const { fps, duration, range, markers } = timeline;
   const time = (frame: number) => (
     <TimecodeText timecode={formatTimecode(frame, fps)} />
@@ -77,6 +83,16 @@ export function TimelineOverview({
           )}
         </dl>
       </section>
+      <ColorSection
+        projectId={projectId}
+        composition={view.composition}
+        clip={look}
+        fps={fps}
+        disabled={false}
+        open={lookOpen}
+        visible={visible}
+        onToggle={setLookOpen}
+      />
       {editing && (
         <FormatDialog
           projectId={projectId}

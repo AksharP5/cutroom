@@ -631,3 +631,43 @@ test.skipIf(!Bun.which("ffmpeg"))(
   },
   30_000,
 );
+
+test.skipIf(!Bun.which("ffmpeg"))(
+  "a Resolve export says the timeline's look is left out",
+  async () => {
+    const f = await projectFixture();
+    f.app.route("/api", createHyperframesApi(f.store, f.review));
+    try {
+      const project = await f.store.create({ name: "Graded", duration: 1 });
+      await run([
+        "ffmpeg",
+        ...["-v", "error", "-f", "lavfi", "-i", "sine=f=440:d=1:r=48000"],
+        ...["-c:a", "pcm_s24le", join(project.path, "mic.wav")],
+      ]);
+      await writeFile(
+        join(project.path, "index.html"),
+        `<main data-composition-id="main" data-width="320" data-height="240" data-fps="24" data-duration="1">
+          <audio id="mic" src="mic.wav" data-start="0" data-duration="1" data-track-index="0"></audio>
+          <div id="cutroom-look" data-cutroom-adjustment data-cutroom-look data-start="0" data-duration="1" data-track-index="1" data-color-grading='{"adjust":{"exposure":-1}}'></div>
+        </main>`,
+      );
+      const response = await f.app.request(
+        `/api/projects/${project.id}/export`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ format: "resolve" }),
+        },
+      );
+      const body: unknown = await response.json();
+      expect(response.ok, JSON.stringify(body)).toBe(true);
+      const { notes, summary } = ResolveExportSchema.parse(body);
+      const note =
+        "The timeline's look is not in this export. Grade the whole timeline in Resolve.";
+      expect(notes).toContain(note);
+      expect(await readFile(summary, "utf8")).toContain(note);
+    } finally {
+      await f.close();
+    }
+  },
+);
