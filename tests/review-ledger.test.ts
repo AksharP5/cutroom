@@ -115,3 +115,31 @@ test("a pending row keeps its id when compaction renumbers the clips before it",
   expect(after!.index).not.toBe(before!.index);
   expect(memberId(after!)).toBe(memberId(before!));
 });
+
+test("a clip a ripple only cut and a later edit in the same turn named stays marked", () => {
+  const ledger: Ledger = { targets: [], edits: [] };
+  const turn = (cut: string[] | undefined, clipIds: string[], step: number) =>
+    appendEdit(
+      ledger,
+      {
+        historyId: "turn",
+        label: "Edit",
+        at: "",
+        by: "agent",
+        agentName: "Agent",
+        noteIds: [],
+        cut,
+      },
+      clipIds.map((clipId) => ({
+        composition: "index.html",
+        clipId,
+        before: signature(clipId),
+        after: signature(clipId, step),
+        accepted: false,
+      })),
+    );
+  // The ripple cuts the bed, then the turn's next edit turns the bed down.
+  turn(["bed"], ["shot", "bed"], 1);
+  turn(undefined, ["bed"], 2);
+  expect(ledger.edits.flatMap((entry) => entry.cut ?? [])).toEqual([]);
+});
