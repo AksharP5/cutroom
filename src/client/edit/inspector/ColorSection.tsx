@@ -9,6 +9,11 @@ import {
 } from "../../../shared/timeline/grade";
 import type { Grade, GradeEdit, LutInfo } from "../../../shared/timeline/grade";
 import type { Clip, Fps } from "../../../shared/timeline/schema";
+import {
+  LOOK_ID,
+  gradeCommand,
+  savedGrade,
+} from "../../../shared/timeline/look";
 import { ApiError, api } from "../../api";
 import { SelectMenu } from "../../components/SelectMenu";
 import { showToast } from "../../workspace";
@@ -359,10 +364,10 @@ export function ColorSection({
   const hue = HUE_CURVES[hueCurve];
   const file = useRef<HTMLInputElement>(null);
 
+  // The timeline's look is graded with the same controls, saved as the timeline's own.
+  const look = clip.id === LOOK_ID;
   const save = (label: string, change: GradeEdit | null) =>
-    editTimeline(projectId, label, () => [
-      { type: "setClip", clipId: clip.id, grade: change },
-    ]);
+    editTimeline(projectId, label, () => [gradeCommand(clip.id, change)]);
   const draft = (change: GradeEdit) => {
     const next = editGrade(grade, change);
     if ("grade" in next) previewGrade(clip.id, next.grade);
@@ -389,13 +394,13 @@ export function ColorSection({
   ) =>
     void commitGradePreview(() =>
       editTimeline(projectId, label, (timeline) => {
-        const current = timeline.clips.find(({ id }) => id === clip.id);
+        const current = savedGrade(timeline, clip.id);
         if (
-          !current ||
-          JSON.stringify(read(current.grade)) !== JSON.stringify(read(grade))
+          current === undefined ||
+          JSON.stringify(read(current)) !== JSON.stringify(read(grade))
         )
           return [];
-        return [{ type: "setClip", clipId: clip.id, grade: change }];
+        return [gradeCommand(clip.id, change)];
       }),
     );
   const lutPath = (src: string) =>
@@ -447,7 +452,7 @@ export function ColorSection({
     >
       <summary>
         <CaretRight size={10} aria-hidden />
-        Colour
+        {look ? "Look" : "Colour"}
         {bypass && <span className="inspector-color-bypass">Bypassed</span>}
       </summary>
       <button
@@ -462,9 +467,9 @@ export function ColorSection({
       </button>
       {restriction && <p className="inspector-color-note">{restriction}</p>}
       {clip.adjustment && <UngradedHere clip={clip} />}
-      <Row label="Look">
+      <Row label={look ? "LUT" : "Look"}>
         <SelectMenu
-          label="Look"
+          label={look ? "LUT" : "Look"}
           value={current}
           disabled={locked}
           options={[
@@ -611,16 +616,16 @@ export function ColorSection({
           onCommit={(value) =>
             void commitGradePreview(() =>
               editTimeline(projectId, `Set ${wheel} wheel`, (timeline) => {
-                const current = timeline.clips.find(({ id }) => id === clip.id);
-                if (!current) return [];
-                const change = wheelChange(current.grade, value);
-                const edited = editGrade(current.grade, change);
+                const current = savedGrade(timeline, clip.id);
+                if (current === undefined) return [];
+                const change = wheelChange(current, value);
+                const edited = editGrade(current, change);
                 if (
                   "grade" in edited &&
-                  writeGrade(edited.grade) === writeGrade(current.grade)
+                  writeGrade(edited.grade) === writeGrade(current)
                 )
                   return [];
-                return [{ type: "setClip", clipId: clip.id, grade: change }];
+                return [gradeCommand(clip.id, change)];
               }),
             )
           }

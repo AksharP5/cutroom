@@ -16,6 +16,7 @@ import {
   previewGrade,
 } from "../preview";
 import { editTimeline } from "../timeline";
+import { gradeCommand, savedGrade } from "../../../shared/timeline/look";
 import { FieldRow, ValueCell, ValueField } from "./ValueField";
 
 type Secondary = NonNullable<Grade["secondaries"]>[number];
@@ -78,19 +79,13 @@ export function HslSecondaries({
     expected = version,
   ) =>
     editTimeline(projectId, label, (timeline) => {
-      const current = timeline.clips.find(({ id }) => id === clip.id);
-      if (!current) return [];
-      const entries = current.grade?.secondaries ?? [];
+      const current = savedGrade(timeline, clip.id);
+      if (current === undefined) return [];
+      const entries = current?.secondaries ?? [];
       // Secondary slots have no IDs. A changed list may put a different key at this index.
       if (JSON.stringify(entries) !== expected)
         throw new Error("The HSL selections changed. Try the edit again.");
-      return [
-        {
-          type: "setClip",
-          clipId: clip.id,
-          grade: { secondaries: change(entries) },
-        },
-      ];
+      return [gradeCommand(clip.id, { secondaries: change(entries) })];
     });
 
   const field = (

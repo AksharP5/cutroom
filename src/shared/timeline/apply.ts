@@ -2439,6 +2439,16 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
       const { main: _, ...rest } = timeline;
       return main.volume === 1 && !main.fx.length ? rest : { ...rest, main };
     }
+    case "setLook": {
+      const edited =
+        command.grade === null
+          ? { grade: null }
+          : editGrade(timeline.look ?? null, command.grade);
+      if ("refusal" in edited)
+        throw new TimelineError("unsupported", edited.refusal);
+      const { look: _, ...rest } = timeline;
+      return edited.grade ? { ...rest, look: edited.grade } : rest;
+    }
     case "removeTrack": {
       const track = timeline.tracks.find(
         (track) => track.index === command.index,

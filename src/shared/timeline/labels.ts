@@ -7,6 +7,7 @@ import { gapAt, toFrames } from "./apply";
 import { SPEED_PRESETS } from "./speed";
 import { firstTextLine, isAudioKind } from "./schema";
 import type { Clip, Command, Timeline } from "./schema";
+import type { GradeEdit } from "./grade";
 import { audioTrackRoleLabels } from "./tracks";
 import { formatTimecode } from "./timecode";
 import { TRANSITION_NAMES } from "./transition";
@@ -33,6 +34,37 @@ const STYLE_NAMES = new Map<string, string>(
     objectFit: "fit",
   } satisfies Record<StyleField, string>),
 );
+
+/** What a grade edit changes, in the inspector's words, as setClip and setLook name it. */
+function gradeParts(
+  { adjust, lut, intensity, ...stages }: GradeEdit,
+  pending: boolean,
+) {
+  const parts = [
+    ...Object.entries(adjust ?? {}).map(([control, value]) =>
+      value ? `Set ${control} to ${value}` : `Reset ${control}`,
+    ),
+    ...Object.entries({
+      wheels: "colour wheels",
+      curves: "curves",
+      hueCurves: "hue curves",
+      secondaries: "secondaries",
+    } as const).flatMap(([stage, name]) =>
+      stages[stage as keyof typeof stages] === undefined ? [] : [`Set ${name}`],
+    ),
+    ...(lut === undefined
+      ? []
+      : [
+          lut === null
+            ? `${pending ? "Remove" : "Removed"} look LUT`
+            : `Set look LUT to ${lut.src.split("/").at(-1)}`,
+        ]),
+    ...(intensity === undefined
+      ? []
+      : [`Set grade intensity to ${formatPercent(intensity)}`]),
+  ];
+  return parts.length > 3 ? [`Set ${parts.length} grade controls`] : parts;
+}
 
 /** What the editor calls each region effect. */
 export const REGION_NAMES = {
@@ -416,39 +448,8 @@ export function editLabel(
           }
           if (command.grade === null)
             parts.push(`${pending ? "Remove" : "Removed"} grade`);
-          else if (command.grade) {
-            const { adjust, lut, intensity, ...stages } = command.grade;
-            const grade = [
-              ...Object.entries(adjust ?? {}).map(([control, value]) =>
-                value ? `Set ${control} to ${value}` : `Reset ${control}`,
-              ),
-              ...Object.entries({
-                wheels: "colour wheels",
-                curves: "curves",
-                hueCurves: "hue curves",
-                secondaries: "secondaries",
-              } as const).flatMap(([stage, name]) =>
-                stages[stage as keyof typeof stages] === undefined
-                  ? []
-                  : [`Set ${name}`],
-              ),
-              ...(lut === undefined
-                ? []
-                : [
-                    lut === null
-                      ? `${pending ? "Remove" : "Removed"} look LUT`
-                      : `Set look LUT to ${lut.src.split("/").at(-1)}`,
-                  ]),
-              ...(intensity === undefined
-                ? []
-                : [`Set grade intensity to ${formatPercent(intensity)}`]),
-            ];
-            parts.push(
-              ...(grade.length > 3
-                ? [`Set ${grade.length} grade controls`]
-                : grade),
-            );
-          }
+          else if (command.grade)
+            parts.push(...gradeParts(command.grade, pending));
           if (command.opacity !== undefined)
             parts.push(
               `Set opacity to ${command.opacity === null ? "Auto" : formatPercent(command.opacity)}`,
@@ -653,6 +654,14 @@ export function editLabel(
                       ? `${pending ? "Change" : "Changed"} ${name} effects`
                       : `${pending ? "Clear" : "Cleared"} ${name} automation`;
           return change;
+        }
+        case "setLook": {
+          if (command.grade === null)
+            return `${pending ? "Remove" : "Removed"} the look`;
+          const parts = gradeParts(command.grade, pending);
+          return parts.length
+            ? `${parts.join("; ")} for the look`
+            : `${pending ? "Change" : "Changed"} the look`;
         }
         case "setMaster":
           return command.volume !== undefined && command.fx === undefined
