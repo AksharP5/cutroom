@@ -219,11 +219,15 @@ try {
         fps: input.options.fps,
         browsers: layers.browsers,
         signal: AbortSignal.any([abort.signal, titlesStop.signal]),
-        // Beside the encode, its progress stands for both.
-        progress: layers.overlap
-          ? () => {}
-          : (event) =>
-              send({ ...event, progress: 0, stage: `Title · ${event.stage}` }),
+        // Beside the encode, the encode's progress stands for both; the title's still reaches the
+        // job's browser startup limit.
+        progress: (event) =>
+          send({
+            ...event,
+            progress: 0,
+            stage: `Title · ${event.stage}`,
+            ...(layers.overlap && { lane: "title" }),
+          }),
       }).catch((error: unknown) => {
         abort.signal.throwIfAborted();
         throw new TitleCaptureError(title, error);
@@ -232,9 +236,9 @@ try {
     }
     return found;
   };
-  let titles = spans.length ? captureTitles() : undefined;
-  if (titles && !layers?.overlap) {
-    const found = await titles.catch((error: unknown) => {
+  let titles: Promise<TitleLayer[]> | undefined;
+  if (spans.length && !layers?.overlap) {
+    const found = await captureTitles().catch((error: unknown) => {
       if (!(error instanceof TitleCaptureError)) throw error;
       titleFallback(error);
       return undefined;
@@ -242,11 +246,6 @@ try {
     titles = found && Promise.resolve(found);
     if (!found) pieces = undefined;
   }
-  titles?.catch((error: unknown) => {
-    if (!(error instanceof TitleCaptureError)) return;
-    titleFailure = error;
-    encodeStop.abort();
-  });
   if (pieces && input.direct?.captureSource !== undefined)
     input.sources[entryPath] = input.direct.captureSource;
   const browsers = pieces && capture?.length && input.direct?.captureBrowsers;
@@ -287,6 +286,16 @@ try {
   const logger = createConsoleLogger("warn");
   let audioLoweredDb: number | undefined;
   let encoder: VideoEncoder | undefined;
+  // Beside the encode, titles start only once nothing else stands between them and the encode,
+  // whose failure stops them.
+  if (spans.length && layers?.overlap) {
+    titles = captureTitles();
+    titles.catch((error: unknown) => {
+      if (!(error instanceof TitleCaptureError)) return;
+      titleFailure = error;
+      encodeStop.abort();
+    });
+  }
   let encoding = input.direct &&
     pieces && {
       plan: input.direct.plan,

@@ -802,6 +802,49 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
   60_000,
 );
 
+/** A 40-frame white clip with titles at frames 5 and 25 and no voice, written into `root`. */
+async function titledProject(root: string, fps: Fps) {
+  await command([
+    "ffmpeg",
+    "-v",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    `color=white:size=${WIDTH}x${HEIGHT}:rate=30`,
+    "-frames:v",
+    "40",
+    "-c:v",
+    "libx264",
+    "-pix_fmt",
+    "yuv420p",
+    join(root, "picture.mp4"),
+  ]);
+  await command([
+    "ffmpeg",
+    "-v",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "anullsrc",
+    "-t",
+    "2",
+    join(root, "bed.wav"),
+  ]);
+  const html = project(
+    fps,
+    [{ src: "picture.mp4", start: 0, frames: 40, mediaStart: 0 }],
+    {
+      titles: [
+        { start: 5, frames: 6 },
+        { start: 25, frames: 6 },
+      ],
+    },
+  ).replace(/<audio id="voice"[^>]*><\/audio>/, "");
+  await writeFile(join(root, "index.html"), html);
+}
+
 test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
   "a title that fails to capture beside the encode falls back to frame capture",
   async () => {
@@ -814,45 +857,7 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
     const fps = { num: 30, den: 1 };
     const filename = "export.mp4";
     try {
-      await command([
-        "ffmpeg",
-        "-v",
-        "error",
-        "-f",
-        "lavfi",
-        "-i",
-        `color=white:size=${WIDTH}x${HEIGHT}:rate=30`,
-        "-frames:v",
-        "40",
-        "-c:v",
-        "libx264",
-        "-pix_fmt",
-        "yuv420p",
-        join(root, "picture.mp4"),
-      ]);
-      await command([
-        "ffmpeg",
-        "-v",
-        "error",
-        "-f",
-        "lavfi",
-        "-i",
-        "anullsrc",
-        "-t",
-        "2",
-        join(root, "bed.wav"),
-      ]);
-      const html = project(
-        fps,
-        [{ src: "picture.mp4", start: 0, frames: 40, mediaStart: 0 }],
-        {
-          titles: [
-            { start: 5, frames: 6 },
-            { start: 25, frames: 6 },
-          ],
-        },
-      ).replace(/<audio id="voice"[^>]*><\/audio>/, "");
-      await writeFile(join(root, "index.html"), html);
+      await titledProject(root, fps);
       const state = workers.start(
         {
           project: { id: "title-failure", dir: root },
@@ -888,6 +893,46 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
     }
   },
   120_000,
+);
+
+test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
+  "a title browser that stalls starting beside the encode fails the export as it would alone",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "export-title-stall-"));
+    const scratchDir = `${root}-scratch`;
+    const workers = createRenderWorkers({
+      scratchDir,
+      workerPath: join(import.meta.dir, "fixtures/stalled-title-worker.ts"),
+      startupTimeoutMs: 3_000,
+    });
+    const fps = { num: 30, den: 1 };
+    const filename = "export.mp4";
+    try {
+      await titledProject(root, fps);
+      const state = workers.start(
+        {
+          project: { id: "title-stall", dir: root },
+          outputPath: join(root, filename),
+          format: "mp4",
+          fps,
+          quality: "high",
+          jobId: filename,
+        },
+        { filename, directory: root, range: null },
+      );
+      // The untitled parts encode, then the titled ones wait on a title that never starts.
+      const deadline = Date.now() + 60_000;
+      while (state.status === "rendering" && Date.now() < deadline)
+        await Bun.sleep(50);
+      expect(state.status).toBe("failed");
+      expect(state.error).toContain("browsers made no progress starting");
+    } finally {
+      await workers.cancelAll();
+      await rm(root, { recursive: true, force: true });
+      await rm(scratchDir, { recursive: true, force: true });
+    }
+  },
+  90_000,
 );
 
 test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
