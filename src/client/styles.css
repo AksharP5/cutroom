@@ -2377,8 +2377,8 @@ button.chat-steps[data-finished]:hover {
 .review-panel .review-changes .inspector-change {
   padding-left: 14px;
 }
-/* The panel is narrower than its words: the detail wraps instead of cutting what it touched. */
-.review-changes .inspector-change-detail {
+/* The panel is narrower than its words: a row wraps instead of cutting what it touched. */
+.review-changes :is(.inspector-change-text, .inspector-change-detail) {
   white-space: normal;
 }
 .review-group-head {
