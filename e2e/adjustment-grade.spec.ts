@@ -561,3 +561,82 @@ test("keeps a mounted scene graded over the GPU footage pipeline", async ({
   await page.keyboard.press("Shift+d");
   await expect.poll(() => viewerPixels(page, sample)).toEqual([[144, 208, 48]]);
 });
+
+for (const native of [true, false])
+  test(`Look sliders draw the grade while they move${native ? "" : " in the GPU pipeline without HTML-in-Canvas"}, from the first look`, async ({
+    page,
+    request,
+  }) => {
+    const project = await projectWithAdjustment(request, false, false);
+    const file = join(project.path, "index.html");
+    await writeFile(
+      file,
+      (await readFile(file, "utf8")).replace(
+        /<div id="(look|upper)"[^>]*>[^<]*<\/div>/g,
+        "",
+      ),
+    );
+    if (native)
+      await page.addInitScript(() => {
+        if (self === top)
+          localStorage.setItem("cutroom.footagePipeline", "false");
+      });
+    else await page.addInitScript(disableNativeAdjustment);
+    await page.goto("/#project/" + project.id);
+    await waitForPreview(page, { timing: true });
+    await seekFrame(page, 25);
+    if (!native)
+      await expect(page.locator(".edit-stage")).toHaveAttribute(
+        "data-pipeline",
+        "on",
+      );
+    const red = async () => (await viewerPixels(page, [[0.5, 0.5]]))[0]![0]!;
+    const route = "/api/cutroom/projects/" + project.id;
+    const look = async () =>
+      TimelineViewSchema.parse(
+        await (await request.get(route + "/timeline")).json(),
+      ).timeline.look?.adjust?.exposure;
+    const plain = await red();
+    const section = page.locator("details.inspector-color", {
+      has: page.locator("summary", { hasText: /^Look$/ }),
+    });
+    await section.locator("summary").click();
+    const exposure = section.locator("label", { hasText: /^Exposure$/ });
+    const drag = async (by: number) => {
+      const { x, y, width, height } = (await exposure.boundingBox())!;
+      await page.mouse.move(x + width / 2, y + height / 2);
+      await page.mouse.down();
+      await page.mouse.move(x + width / 2 + by, y + height / 2, { steps: 8 });
+    };
+
+    // No look is saved yet: the draft still draws, and Escape takes it away.
+    await drag(-20);
+    await expect.poll(red).toBeLessThan(plain - 40);
+    await page.keyboard.press("Escape");
+    await page.mouse.up();
+    await expect.poll(red).toBe(plain);
+    expect(await look()).toBeUndefined();
+
+    // Letting go saves the first look.
+    await drag(-20);
+    await expect.poll(red).toBeLessThan(plain - 40);
+    await page.mouse.up();
+    await expect.poll(look).toBeLessThan(0);
+    // Wait for the saved document to be on screen before measuring it.
+    if (native)
+      await expect(
+        page.frameLocator("iframe[data-live]").locator("#cutroom-look"),
+      ).toHaveCount(1);
+    await expect.poll(red).toBeGreaterThan(0);
+    const graded = await red();
+    expect(graded).toBeLessThan(plain - 40);
+
+    // With a look saved, a drag draws before it saves.
+    const saved = await look();
+    await drag(10);
+    await expect.poll(red).toBeGreaterThan(graded + 10);
+    expect(await look()).toBe(saved);
+    await page.keyboard.press("Escape");
+    await page.mouse.up();
+    await expect.poll(red).toBe(graded);
+  });

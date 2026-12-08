@@ -10,6 +10,7 @@ import type { Fps } from "../../shared/timeline/schema.ts";
 import { emptyTimelineSettings } from "../../shared/timeline/schema.ts";
 import { GRADE_ATTRIBUTE, readGrade } from "../../shared/timeline/grade.ts";
 import type { Grade } from "../../shared/timeline/grade.ts";
+import { LOOK_ATTRIBUTE } from "../../shared/timeline/look.ts";
 import {
   ADJUSTMENT_ATTRIBUTE,
   REGION_ATTRIBUTE,
@@ -421,7 +422,7 @@ export function regionFrames(
   }
 }
 
-/** The empty markup Cutroom writes for a colour-only adjustment. */
+/** The empty markup Cutroom writes for a colour-only adjustment, the timeline's look included. */
 const ADJUSTMENT_ATTRIBUTES = new Set([
   "id",
   "class",
@@ -431,6 +432,7 @@ const ADJUSTMENT_ATTRIBUTES = new Set([
   "data-timeline-label",
   ADJUSTMENT_ATTRIBUTE,
   GRADE_ATTRIBUTE,
+  LOOK_ATTRIBUTE,
 ]);
 
 /**

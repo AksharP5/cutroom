@@ -17,10 +17,33 @@
   margin: var(--space-3) var(--space-4);
   height: var(--size-row);
 }
+/* While more rows sit below, the list fades out at the bottom instead of cutting a row. */
+@property --shortcut-fade {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
 .shortcut-scroll {
   min-height: 0;
   overflow-y: auto;
   padding: 0 var(--space-4) var(--space-4);
+  mask-image: linear-gradient(
+    to bottom,
+    #000 calc(100% - var(--shortcut-fade)),
+    transparent
+  );
+  /* A list that fits has no scroll timeline, so it keeps no fade. */
+  animation: shortcut-fade linear both;
+  animation-timeline: scroll(self);
+}
+@keyframes shortcut-fade {
+  from,
+  95% {
+    --shortcut-fade: var(--space-8);
+  }
+  to {
+    --shortcut-fade: 0px;
+  }
 }
 .shortcut-scroll > p {
   margin: 0 0 var(--space-2);

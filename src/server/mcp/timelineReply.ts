@@ -341,6 +341,9 @@ export function editReply(
     ...(JSON.stringify(old.main) !== JSON.stringify(timeline.main) && {
       main: timeline.main ?? null,
     }),
+    ...(JSON.stringify(old.look) !== JSON.stringify(timeline.look) && {
+      look: timeline.look ?? null,
+    }),
     ...(JSON.stringify(old.fps) !== JSON.stringify(timeline.fps) && {
       fps: timeline.fps,
     }),
