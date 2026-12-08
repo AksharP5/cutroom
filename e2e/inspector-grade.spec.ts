@@ -401,12 +401,18 @@ test("a video grade and a clip zoom compose while dragging and switching between
   await at(0.6, 0.2);
   await page.mouse.down();
   await at(0.85, 0.45);
+  const beforeZoomSave = await page
+    .locator(".edit-stage")
+    .getAttribute("data-preview-ready");
   await page.mouse.up();
   await expect(page.locator(".edit-region-box")).toBeVisible();
   await page.getByRole("radio", { name: "Result" }).click();
   await expect
     .poll(async () => (await centrePixel(page)).green)
     .toBeGreaterThan(200);
+  // The footage pipeline draws the zoom from the editor's timeline at once; the preview takes
+  // the saved zoom a moment later, and the drag below must start from that document.
+  await waitForPreview(page, { after: beforeZoomSave });
 
   const history = await steps();
   const frame = page.locator("iframe[data-live]");

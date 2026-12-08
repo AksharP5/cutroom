@@ -1,6 +1,6 @@
 import { isAudioKind } from "./schema";
 import type { Clip, Fps, Timeline } from "./schema";
-import { KEYFRAME_ANIMATION } from "./keyframes";
+import { KEYFRAME_ANIMATION, cubicBezier } from "./keyframes";
 import { REGION_EASE_CURVES } from "./region";
 import type { Region } from "./region";
 import { framesAfter, framesBefore, takesTransition } from "./transition";
@@ -34,9 +34,12 @@ export const REGION_ANIMATION = {
   composition: "replace,add",
 };
 
-const number = (value: number) => String(Number(value.toFixed(6)) + 0);
-const seconds = (frames: number, fps: Fps) =>
-  `${number((frames * fps.den) / fps.num)}s`;
+const rounded = (value: number) => Number(value.toFixed(6)) + 0;
+const number = (value: number) => String(rounded(value));
+/** A frame count in seconds as the stylesheet writes it, rounded to six decimals. */
+const secondsOf = (frames: number, fps: Fps) =>
+  rounded((frames * fps.den) / fps.num);
+const seconds = (frames: number, fps: Fps) => `${secondsOf(frames, fps)}s`;
 
 /** A CSS string; `<` is escaped too, so an id can never close the style element. */
 const cssString = (value: string) =>
@@ -75,42 +78,49 @@ interface Segment {
   end: number;
   region: Region;
 }
-interface Key {
+/** How a keyframe eases to the next: straight, held until the next, or along an ease's curve. */
+type Timing = "linear" | "step" | (typeof REGION_EASE_CURVES)[Region["ease"]];
+interface Key<Value> {
   frame: number;
-  value: string;
-  timing: string;
+  value: Value;
+  timing: Timing;
 }
 
-const easing = (region: Region) =>
-  `cubic-bezier(${REGION_EASE_CURVES[region.ease].join(",")})`;
+const easing = (region: Region) => REGION_EASE_CURVES[region.ease];
+const cssTiming = (timing: Timing) =>
+  timing === "linear"
+    ? "linear"
+    : timing === "step"
+      ? "steps(1,end)"
+      : `cubic-bezier(${timing.join(",")})`;
 
 /**
  * Keyframes that show `on` through each segment, eased in over its first `in` frames and out over
  * its last `out`, and `off` elsewhere. Where a ramp is 0 the value changes on that frame, and the
  * frame before holds the old one. Where two segments overlap, the later one takes over at its start.
  */
-function piecewise(
+function piecewise<Value>(
   segments: Segment[],
-  off: string,
-  on: (region: Region) => string,
-): Key[] {
-  const keys: Key[] = [{ frame: 0, value: off, timing: "linear" }];
+  off: Value,
+  on: (region: Region) => Value,
+): Key<Value>[] {
+  const keys: Key<Value>[] = [{ frame: 0, value: off, timing: "linear" }];
   const last = () => keys.at(-1)!;
   const hold = (frame: number) => {
     if (frame > last().frame)
       keys.push({ frame, value: last().value, timing: "linear" });
   };
-  const ramp = (frame: number, value: string, timing: string) => {
+  const ramp = (frame: number, value: Value, timing: Timing) => {
     last().timing = timing;
     keys.push({ frame, value, timing: "linear" });
   };
-  const jump = (frame: number, value: string) => {
+  const jump = (frame: number, value: Value) => {
     if (frame <= last().frame) {
       last().value = value;
       return;
     }
     hold(frame - 1);
-    last().timing = "steps(1,end)";
+    last().timing = "step";
     keys.push({ frame, value, timing: "linear" });
   };
   const sorted = segments.toSorted((a, b) => a.start - b.start);
@@ -137,27 +147,38 @@ function piecewise(
   return keys;
 }
 
-function keyframes(prefix: string, keys: Key[], property: string) {
+/** Where a keyframe sits in its animation, as the stylesheet writes it: a rounded percentage. */
+const percent = (frame: number, length: number) =>
+  rounded((frame / length) * 100);
+
+function keyframes(prefix: string, keys: Key<string>[], property: string) {
   const length = keys.at(-1)!.frame || 1;
   const body = keys
     .map(
       (key) =>
-        `${number((key.frame / length) * 100)}%{${property}:${key.value};animation-timing-function:${key.timing}}`,
+        `${percent(key.frame, length)}%{${property}:${key.value};animation-timing-function:${cssTiming(key.timing)}}`,
     )
     .join("");
   const name = `${prefix}-${hash(body)}`;
   return { name, length, rule: `@keyframes ${name}{${body}}` };
 }
 
+type Translate = readonly [x: number, y: number, z: number];
+
 /** The `translate` that zooms a picture so the region's box fills a frame of this size. */
 function zoomTranslate(
   region: Region,
   size: { width: number; height: number },
-) {
+): Translate {
   const { x, y, width } = region.box;
   const share = 1 - width;
-  return `${number((size.width / 2) * share - x * size.width)}px ${number((size.height / 2) * share - y * size.height)}px ${number(PERSPECTIVE * share)}px`;
+  return [
+    rounded((size.width / 2) * share - x * size.width),
+    rounded((size.height / 2) * share - y * size.height),
+    rounded(PERSPECTIVE * share),
+  ];
 }
+const cssTranslate = ([x, y, z]: Translate) => `${x}px ${y}px ${z}px`;
 
 const px = (value: number) => `${number(value)}px`;
 
@@ -238,44 +259,26 @@ const shown = (clip: Clip, timeline: Pick<Timeline, "tracks">) =>
   timeline.tracks.find((track) => track.index === clip.track)?.enabled !==
     false;
 
-/**
- * The stylesheet that draws every region on the timeline, or null when it has none. Every value
- * in it is a number from a validated region, an ease's curve, or an escaped clip id.
- */
-export function regionStyle(
-  timeline: Pick<Timeline, "clips" | "tracks" | "fps">,
+/** One picture's zoom: its `translate` keyframes, which run from `first` frames into its element. */
+export interface Zoom {
+  keys: Key<Translate>[];
+  first: number;
+  /** Frames in one iteration of the animation. */
+  length: number;
+  /** The share of that iteration that runs before the element ends. */
+  iterations: number;
+}
+
+/** Every picture a zoom magnifies, its own or an adjustment layer's above it, with its animation. */
+export function regionZooms(
+  timeline: Pick<Timeline, "clips" | "tracks">,
   size: { width: number; height: number },
-): { css: string; clips: string[] } | null {
-  const { clips, fps } = timeline;
-  const visible = clips.filter((clip) => shown(clip, timeline));
-  const zooms = new Map<Clip, Segment[]>();
-  const rules: string[] = [];
-  const animated: Clip[] = [];
+): Map<Clip, Zoom> {
+  const visible = timeline.clips.filter((clip) => shown(clip, timeline));
+  const segmentsOf = new Map<Clip, Segment[]>();
   for (const source of visible) {
     const { region } = source;
-    if (!region) continue;
-    if (region.effect !== "zoom") {
-      if (!source.adjustment) continue;
-      const fade =
-        region.in || region.out
-          ? keyframes(
-              "cutroom-fade",
-              piecewise(
-                [{ start: 0, end: source.duration, region }],
-                "0",
-                () => "1",
-              ),
-              "opacity",
-            )
-          : null;
-      if (fade) rules.push(fade.rule);
-      rules.push(
-        `${byId(source.id)}{${regionLook(region, size)}${fade ? `;--cutroom-fade:${fade.name};--cutroom-fade-duration:${seconds(fade.length, fps)}` : ""}}`,
-      );
-      animated.push(source);
-      continue;
-    }
-    if (region.box.width >= 1) continue;
+    if (region?.effect !== "zoom" || region.box.width >= 1) continue;
     const range = { start: source.start, end: source.start + source.duration };
     const targets = source.adjustment
       ? visible.filter((clip) => {
@@ -289,8 +292,8 @@ export function regionStyle(
       : [source];
     for (const target of targets) {
       const span = elementSpan(target);
-      zooms.set(target, [
-        ...(zooms.get(target) ?? []),
+      segmentsOf.set(target, [
+        ...(segmentsOf.get(target) ?? []),
         {
           start: range.start - span.start,
           end: range.end - span.start,
@@ -299,31 +302,121 @@ export function regionStyle(
       ]);
     }
   }
-  for (const [target, segments] of zooms) {
+  const zooms = new Map<Clip, Zoom>();
+  for (const [target, segments] of segmentsOf) {
     // One animation per picture, over all its zooms, delayed to the first: it may start before
     // the clip does, and its iterations stop at the clip's end, so it never lengthens the composition.
     const first = Math.min(...segments.map((segment) => segment.start));
-    const zoom = keyframes(
-      "cutroom-zoom",
-      piecewise(
-        segments.map((segment) => ({
-          ...segment,
-          start: segment.start - first,
-          end: segment.end - first,
-        })),
-        "0px 0px 0px",
-        (region) => zoomTranslate(region, size),
-      ),
-      "translate",
+    const keys = piecewise(
+      segments.map((segment) => ({
+        ...segment,
+        start: segment.start - first,
+        end: segment.end - first,
+      })),
+      [0, 0, 0] as Translate,
+      (region) => zoomTranslate(region, size),
     );
+    const length = keys.at(-1)!.frame || 1;
     const span = elementSpan(target);
     const iterations = Math.min(
       1,
-      Math.max(0, (span.end - span.start - first) / zoom.length),
+      Math.max(0, (span.end - span.start - first) / length),
+    );
+    zooms.set(target, { keys, first, length, iterations });
+  }
+  return zooms;
+}
+
+/**
+ * Where a zoom puts its picture at `local` seconds into the picture's element, as the browser runs
+ * the stylesheet's animation and projects the picture through its parent's perspective: scaled by
+ * `scale` about the top left of the frame, then moved by `x` and `y`. A crop of the box, scaled to
+ * fill the frame, once a ramp completes.
+ */
+export function zoomAt(
+  zoom: Zoom,
+  local: number,
+  fps: Fps,
+  size: { width: number; height: number },
+) {
+  const { keys, length } = zoom;
+  const duration = secondsOf(length, fps);
+  // The fill mode is both: the first key holds before the delay, the last reached one after the end.
+  const progress =
+    Math.min(
+      Math.max(local - secondsOf(zoom.first, fps), 0),
+      duration * rounded(zoom.iterations),
+    ) / duration;
+  const offset = (key: Key<Translate>) => percent(key.frame, length) / 100;
+  const after = keys.findIndex(
+    (key, index) => index > 0 && offset(key) > progress,
+  );
+  const to = keys[after === -1 ? keys.length - 1 : after]!;
+  const from = keys[Math.max(0, keys.indexOf(to) - 1)]!;
+  const span = offset(to) - offset(from);
+  const part = span > 0 ? (progress - offset(from)) / span : 1;
+  const eased =
+    from.timing === "linear"
+      ? part
+      : from.timing === "step"
+        ? part >= 1
+          ? 1
+          : 0
+        : cubicBezier(from.timing, part);
+  const [x, y, z] = from.value.map(
+    (value, axis) => value + (to.value[axis]! - value) * eased,
+  ) as [number, number, number];
+  const scale = PERSPECTIVE / (PERSPECTIVE - z);
+  return {
+    scale,
+    x: (size.width / 2) * (1 - scale) + scale * x,
+    y: (size.height / 2) * (1 - scale) + scale * y,
+  };
+}
+
+/**
+ * The stylesheet that draws every region on the timeline, or null when it has none. Every value
+ * in it is a number from a validated region, an ease's curve, or an escaped clip id.
+ */
+export function regionStyle(
+  timeline: Pick<Timeline, "clips" | "tracks" | "fps">,
+  size: { width: number; height: number },
+): { css: string; clips: string[] } | null {
+  const { clips, fps } = timeline;
+  const visible = clips.filter((clip) => shown(clip, timeline));
+  const rules: string[] = [];
+  const animated: Clip[] = [];
+  for (const source of visible) {
+    const { region } = source;
+    if (!region || region.effect === "zoom" || !source.adjustment) continue;
+    const fade =
+      region.in || region.out
+        ? keyframes(
+            "cutroom-fade",
+            piecewise(
+              [{ start: 0, end: source.duration, region }],
+              "0",
+              () => "1",
+            ),
+            "opacity",
+          )
+        : null;
+    if (fade) rules.push(fade.rule);
+    rules.push(
+      `${byId(source.id)}{${regionLook(region, size)}${fade ? `;--cutroom-fade:${fade.name};--cutroom-fade-duration:${seconds(fade.length, fps)}` : ""}}`,
+    );
+    animated.push(source);
+  }
+  const zooms = regionZooms(timeline, size);
+  for (const [target, { keys, first, length, iterations }] of zooms) {
+    const zoom = keyframes(
+      "cutroom-zoom",
+      keys.map((key) => ({ ...key, value: cssTranslate(key.value) })),
+      "translate",
     );
     rules.push(
       zoom.rule,
-      `${byId(target.id)}{--cutroom-zoom:${zoom.name};--cutroom-zoom-duration:${seconds(zoom.length, fps)};--cutroom-zoom-delay:${seconds(first, fps)};--cutroom-zoom-iterations:${number(iterations)}}`,
+      `${byId(target.id)}{--cutroom-zoom:${zoom.name};--cutroom-zoom-duration:${seconds(length, fps)};--cutroom-zoom-delay:${seconds(first, fps)};--cutroom-zoom-iterations:${number(iterations)}}`,
     );
     animated.push(target);
   }

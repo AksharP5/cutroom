@@ -3,6 +3,12 @@ import { frames, sourceAt, sourceSeconds } from "../../shared/timeline/piece";
 import type { Piece, SourceTime } from "../../shared/timeline/piece";
 import { frameTime, toSeconds } from "../../shared/timeline/apply";
 import { framesAfter, framesBefore } from "../../shared/timeline/transition";
+import {
+  elementSpan,
+  regionZooms,
+  zoomAt,
+} from "../../shared/timeline/regionStyle";
+import type { Zoom } from "../../shared/timeline/regionStyle";
 import { isAudioKind } from "../../shared/timeline/schema";
 import type { Clip, Timeline } from "../../shared/timeline/schema";
 import type { PipelinePlan } from "../../shared/pipeline";
@@ -23,6 +29,8 @@ export interface Shown {
   /** The clip's own opacity as its transitions animate it. */
   opacity: number;
   brightness: number;
+  /** A zoom on the picture at the frame, as `zoomAt` places it; null when nothing zooms it. */
+  zoom: ReturnType<typeof zoomAt> | null;
 }
 
 type ShownAdjustment = {
@@ -33,6 +41,20 @@ type ShownAdjustment = {
 
 /** Clips are immutable snapshots, so each resolves once per timeline. */
 const pieces = new WeakMap<Clip, Piece>();
+const zoomsOf = new WeakMap<
+  Timeline,
+  { plan: Plan; byId: Map<string, Zoom> }
+>();
+/** Each picture's zoom by clip id, as the timeline's region stylesheet animates it. */
+function timelineZooms(timeline: Timeline, plan: Plan) {
+  const kept = zoomsOf.get(timeline);
+  if (kept?.plan === plan) return kept.byId;
+  const byId = new Map(
+    [...regionZooms(timeline, plan)].map(([clip, zoom]) => [clip.id, zoom]),
+  );
+  zoomsOf.set(timeline, { plan, byId });
+  return byId;
+}
 function clipPiece(clip: Clip, fps: Timeline["fps"]) {
   let piece = pieces.get(clip);
   if (!piece) pieces.set(clip, (piece = resolveClip(clip, fps)));
@@ -67,6 +89,7 @@ function layerQuery(
   draftClip?: string,
 ) {
   const { fps } = timeline;
+  const zooms = timelineZooms(timeline, plan);
   const fractional = new Set(plan.fractional);
   const order = new Map(plan.order.map((id, index) => [id, index]));
   const off = new Set(
@@ -133,6 +156,8 @@ function layerQuery(
     const hyperframes: { level: number; index: number; track: number }[] = [];
     for (const { clip, first, end } of candidates) {
       if (frame < first || frame >= end) continue;
+      // A blur or highlight reads the pictures beneath it, which only HyperFrames composites.
+      if (clip.adjustment && clip.region?.effect !== "zoom") return null;
       const level = plan.trackZ[String(clip.track)] ?? 0;
       const index = order.get(clip.id) ?? Infinity;
       const fit = clip.kind === "video" ? ownerOf(clip) : "hyperframes";
@@ -191,6 +216,7 @@ function layerQuery(
       let exact: SourceTime | undefined;
       const source = () =>
         (exact ??= sourceAt(clipPiece(clip, fps), frames(frame, fps)));
+      const zoom = zooms.get(clip.id);
       shown.push({
         clip,
         fit,
@@ -201,6 +227,18 @@ function layerQuery(
         source,
         opacity,
         brightness,
+        // The runtime runs a clip's animations from its element's start, never before it.
+        zoom: zoom
+          ? zoomAt(
+              zoom,
+              Math.max(
+                0,
+                frameTime(frame, fps) - toSeconds(elementSpan(clip).start, fps),
+              ),
+              fps,
+              plan,
+            )
+          : null,
         level,
         index,
       });
