@@ -469,6 +469,22 @@ Pointer movement renders no React components and sends no edit request while the
 
 Shuttle and scrubbing are slow on this composition because of the preview, not the timeline. With 480 media elements in the page the HyperFrames runtime does heavy work on every frame it is asked to show: main-thread script is about 30 ms per frame at 8x and 20 to 25 ms while scrubbing. The `seek()` call itself is the smaller part, about 4 to 5 ms at the median in review and about 14 ms while scrubbing; the rest is the runtime's own per-frame work. The timeline's script is 0.1 to 0.2 ms per frame in those rows, and hiding it changes nothing. At 1x the runtime plays its media itself, so playback holds the display rate.
 
+### Ruler skim at 1,000 clips
+
+`e2e/ruler-skim.spec.ts` sweeps the pointer 600 px across the ruler in 30 frames, four moves each, and checks that the skim line follows every frame without reading layout or decoding. On a real GPU it fails on any frame interval over 33.4 ms. CI runs Chromium on SwiftShader, where the display compositor draws each frame on the CPU. On a runner short of cores, that drawing sets the frame interval while the page's main thread waits. Pinned to two cores, frames took 50 to 133 ms while no main-thread task used more than 7 ms of CPU. With the GPU on the same two cores, frames held at 16.7 ms. A 50 ms frame-interval check failed main twice in December 2026 on a single 67 ms frame, and it never caught the stalls below.
+
+On software the check is the main thread's CPU time during the frame after each step's task starts, below one 60 Hz frame. It counts the app's work and leaves out the runner's rasterizer. Taking one frame of wall time keeps out tasks that only share a frame because the software compositor stretched it. Runs on December 8, 2026, used the 1,000-clip sweep with system Chromium on SwiftShader, at a 1-minute load of 8 or below:
+
+| Build and cores                           | Old check failed | New check failed | Worst frame CPU |
+| ----------------------------------------- | ---------------: | ---------------: | --------------: |
+| main, 4 cores                             |          0 of 20 |          0 of 20 |          8.9 ms |
+| main, 2 cores                             |         10 of 18 |          0 of 20 |         13.2 ms |
+| 20 ms stall on one move, 4 cores          |          0 of 10 |          9 of 10 | 16.3 to 22.8 ms |
+| 5 ms stall on every move, 4 cores         |          0 of 10 |         10 of 10 | 23.8 to 25.2 ms |
+| 15 ms timer task after each step, 4 cores |          0 of 10 |         10 of 10 | 18.5 to 21.1 ms |
+
+Two more old-check runs on two cores timed out loading the project, before the sweep. The injected stalls wait on the clock, so a stall preempted under load spends less CPU than its length; the one 20 ms stall that passed spent 16.3 ms. A regression that adds work spends all of it.
+
 ### Zoom and ripple edits
 
 A change to the timeline length at the scroll origin uses the viewport dimensions already measured by the resize observer. Mounting, resizing, and edits while scrolled still read the current dimensions and offsets. Fit and edits keep their existing zoom and scroll behavior.

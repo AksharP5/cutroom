@@ -583,6 +583,12 @@ test(
       ts: z.number(),
       dur: z.number().optional(),
       tdur: z.number().nonnegative().optional().catch(undefined),
+      pid: z.number().optional(),
+      tid: z.number().optional(),
+      args: z
+        .object({ data: z.object({ type: z.string() }).optional() })
+        .optional()
+        .catch(undefined),
     });
     const traceEvents: (z.infer<typeof TraceEventSchema> & { raw: unknown })[] =
       [];
@@ -592,7 +598,8 @@ test(
         if (
           parsed.success &&
           (parsed.data.name === "Layout" ||
-            parsed.data.name === "EventDispatch")
+            parsed.data.name === "EventDispatch" ||
+            parsed.data.name === "RunTask")
         )
           traceEvents.push({ ...parsed.data, raw });
       }
@@ -602,7 +609,11 @@ test(
     );
     await cdp.send("Tracing.start", {
       traceConfig: {
-        includedCategories: ["devtools.timeline", "blink.user_timing"],
+        includedCategories: [
+          "devtools.timeline",
+          "disabled-by-default-devtools.timeline",
+          "blink.user_timing",
+        ],
       },
     });
 
@@ -731,18 +742,10 @@ test(
         // Drop the first frame delta (startup boundary).
         const steady = gaps.slice(1);
         const dropped = steady.filter((ms) => ms > 33.4).length;
-        // Three 60 Hz intervals can read 100 µs longer when Blink coarsens each timestamp.
-        const softwareHitchBudgetUs = 50_000;
-        const timestampBinUs = 100;
-        const hitched = steady.filter(
-          (ms) =>
-            Math.round(ms * 1_000) > softwareHitchBudgetUs + timestampBinUs,
-        ).length;
         const maxGap = steady.length ? Math.max(...steady) : 0;
         return {
           frames: steady.length,
           dropped,
-          hitched,
           maxGap,
           geometryReads,
           dispatchedMoves,
@@ -791,6 +794,45 @@ test(
     const layoutBudgetMetric = software
       ? "thread CPU (elapsed fallback)"
       : "elapsed";
+    // Each sweep step sends its moves from one task. The main thread's CPU in the frame after that
+    // task starts is what the app spends on the step. On a software compositor the interval
+    // between frames mostly measures the runner's rasterizer, which stretches it while this
+    // thread waits; a window of one 60 Hz frame keeps unrelated tasks in a stretched interval out.
+    const moves = traceEvents.filter(
+      (event) =>
+        event.name === "EventDispatch" &&
+        event.args?.data?.type === "pointermove",
+    );
+    const mainTasks = traceEvents
+      .filter(
+        (task) =>
+          task.name === "RunTask" &&
+          task.pid === moves[0]?.pid &&
+          task.tid === moves[0]?.tid,
+      )
+      .sort((a, b) => a.ts - b.ts);
+    const stepTasks = mainTasks.filter((task) =>
+      moves.some(
+        (move) => move.ts >= task.ts && move.ts <= task.ts + (task.dur ?? 0),
+      ),
+    );
+    const frameUs = 1_000_000 / 60;
+    const frameCpuMs = stepTasks.map((step, index) => {
+      const end = Math.min(
+        stepTasks[index + 1]?.ts ?? Infinity,
+        step.ts + frameUs,
+      );
+      return (
+        mainTasks
+          .filter((task) => task.ts >= step.ts && task.ts < end)
+          .reduce(
+            (sum, task) =>
+              sum + ((software ? task.tdur : undefined) ?? task.dur ?? 0),
+            0,
+          ) / 1000
+      );
+    });
+    const maxFrameCpuMs = Math.max(0, ...frameCpuMs);
     const decodesAfter = await readDecodes();
 
     console.log(
@@ -800,6 +842,8 @@ test(
         software,
         sweep,
         pointerMoveLayouts: pointerMoveLayouts.length,
+        stepTasks: stepTasks.length,
+        maxFrameCpuMs: Number(maxFrameCpuMs.toFixed(3)),
         containedCaptionLayouts: allLayouts.length,
         maxLayoutElapsedMs: Number(maxLayoutElapsedMs.toFixed(3)),
         maxLayoutMeasuredMs: Number(maxLayoutMeasuredMs.toFixed(3)),
@@ -821,7 +865,6 @@ test(
         tid: z.number().optional(),
         args: z
           .object({
-            data: z.object({ type: z.string() }).optional(),
             beginData: z
               .object({
                 dirtyObjects: z.number(),
@@ -859,11 +902,6 @@ test(
           roots: trace?.args?.endData?.layoutRoots.slice(0, 3),
         };
       };
-      const pointerMove = traceEvents
-        .filter((event) => event.name === "EventDispatch")
-        .map((event) => TraceDetailsSchema.safeParse(event.raw).data)
-        .find((event) => event?.args?.data?.type === "pointermove");
-
       console.log(
         JSON.stringify({
           worstLayout: layoutDetails(slowestElapsed),
@@ -871,9 +909,9 @@ test(
             slowestMeasured === slowestElapsed
               ? undefined
               : layoutDetails(slowestMeasured),
-          pointerMoveThread: pointerMove && {
-            pid: pointerMove.pid,
-            tid: pointerMove.tid,
+          pointerMoveThread: moves[0] && {
+            pid: moves[0].pid,
+            tid: moves[0].tid,
           },
         }),
       );
@@ -883,7 +921,10 @@ test(
       `caption layout ${layoutBudgetMetric} budget`,
     ).toBeLessThan(layoutBudgetMs);
     if (software) {
-      expect(sweep.hitched).toBe(0);
+      expect(stepTasks.length).toBe(sweep.steps);
+      expect(maxFrameCpuMs, "main-thread CPU in one sweep frame").toBeLessThan(
+        frameUs / 1000,
+      );
     } else {
       expect(sweep.dropped).toBe(0);
     }
