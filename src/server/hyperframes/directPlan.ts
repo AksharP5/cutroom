@@ -365,7 +365,7 @@ const TRANSITION_ATTRIBUTE =
   /^data-transition-(in|out)(-duration|-align|-under)?$/;
 
 /** Accept the generated region sheet only when its inputs still match the saved document. */
-function regionFrames(
+export function regionFrames(
   html: string,
   css: string,
   root: Element,

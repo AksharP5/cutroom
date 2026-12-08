@@ -77,6 +77,7 @@ test.skipIf(!browserExecutable() || !Bun.which("node"))(
           scaleY: 1,
           rotation: 0,
           crop: { top: 0, right: 0, bottom: 0, left: 0 },
+          zoom: null,
           opacity: 1,
           brightness: 1,
           grade: null,

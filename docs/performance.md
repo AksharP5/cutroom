@@ -1626,6 +1626,21 @@ The CPU reduction did not establish a general picture-latency improvement. Media
 
 This improves synchronous lookahead work when the footage pipeline is on. It does not establish a playback-rate or memory improvement, and does not change the setting's default, classification, decoders, clock or HyperFrames confirmation. To reproduce the interaction manually, enable the footage pipeline, open the same generated workload, type `00:01:40:00`, and alternate 16 Right and 16 Left inputs at eight inputs per second. The cut-crossing variant starts at `00:01:42:10`.
 
+## Punch-ins on the footage pipeline
+
+A punch-in's stylesheet sets `perspective` on `<html>`, which the pipeline used to refuse for the whole timeline, so one punch-in sent every frame back to HyperFrames. The pipeline now accepts the region sheet that matches the saved clips and draws each zoom on the canvas as a crop of its box scaled to fill the frame ([architecture](architecture.md#footage-pipeline)).
+
+Measured December 8, 2026 on `d09ed6e2` and the change, production builds in headless Chromium on the RTX 5060 (`--use-angle=gl`), 1720x1050, muted. The timeline is the 1,000-clip one in [Frames in hand after a click](#frames-in-hand-after-a-click), on the 10 s GOP with its scrub proxies made, plus one punch-in. Each run clicks the ruler at 12 places, steps Right three times and Shift+Right once after each click; two interleaved runs per build, each starting and ending at a one-minute load of 8 or less. Times are from the input to the screencast picture, as the two runs' medians and, in brackets, their 95th percentiles, ms:
+
+| Input                    |    Before: pipeline off |            After: pipeline on |
+| ------------------------ | ----------------------: | ----------------------------: |
+| Click, first new picture | 353 to 354 (526 to 529) | 44 to 45 (52 to 54), stand-in |
+| Click, exact frame       | 353 to 354 (526 to 529) |       433 to 446 (670 to 675) |
+| Frame step               | 292 to 299 (524 to 545) |           21 to 23 (28 to 33) |
+| One-second step          | 326 to 327 (520 to 534) |           75 to 86 (86 to 91) |
+
+The exact frame after a click comes about 85 ms later on the pipeline, which decodes from the keyframe, while the stand-in shows the frame at once. Screenshots of a frame inside the punch-in differ from HyperFrames' picture by 0.15/255 on average.
+
 ## Frames in hand after a click
 
 On long-GOP footage the first step after a ruler click could take as long as the click itself. Two things threw away frames the pipeline had already decoded. A parked frame was flushed out of its decoder, which ended the run, so the frames after it were decoded again from the keyframe. And over the shared frame budget, the lane drawn from least recently gave up all its frames first, even the next step's, while the other lane passed through hundreds of frames of the same GOP to prepare the next cut's opening. A decoder now feeds on until its frame comes out and keeps its run. Over budget, sources no recent draw used give up their frames first, then the frame furthest from where any lane is wanted goes.

@@ -14,7 +14,11 @@ import { framesBefore } from "../../shared/timeline/transition";
 import { startReadyAudition, useVersions } from "../edit/versions";
 import { localMediaPath } from "../../shared/media";
 import { isTimelinePath } from "../../shared/sourcePaths";
-import { useGradeBypass, usePreviewGrade } from "../edit/preview";
+import {
+  useGradeBypass,
+  usePreviewGrade,
+  usePreviewRegion,
+} from "../edit/preview";
 import { acquireGrades } from "./grades";
 import type { GradeTexture } from "./grades";
 import { afterPaint, useTimeline } from "../edit/timeline";
@@ -720,6 +724,8 @@ export function attachPipeline(
       scaleY: clip.scaleY ?? 1,
       rotation: clip.rotation ?? 0,
       crop: clip.crop ?? { top: 0, right: 0, bottom: 0, left: 0 },
+      // The region tool sets every zoom aside while a box is aimed.
+      zoom: usePreviewRegion.getState().zoomsAside ? null : layer.zoom,
       opacity: layer.opacity,
       brightness: layer.brightness,
       grade,
@@ -1213,6 +1219,7 @@ export function attachPipeline(
       }
     }),
     usePreviewGrade.subscribe(() => void draw()),
+    usePreviewRegion.subscribe(() => void draw()),
     useMatteView.subscribe(() => void draw()),
     // A matte that becomes ready, or goes, changes the picture; progress alone does not.
     useMattes.subscribe((state, previous) => {

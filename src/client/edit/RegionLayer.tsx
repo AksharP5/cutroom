@@ -7,10 +7,7 @@ import type {
   RegionBox,
   RegionEffect,
 } from "../../shared/timeline/region";
-import {
-  ZOOMS_ASIDE,
-  regionDraftRule,
-} from "../../shared/timeline/regionStyle";
+import { regionDraftRule } from "../../shared/timeline/regionStyle";
 import { REGION_NAMES } from "../../shared/timeline/labels";
 import { destinationTracks } from "../../shared/timeline/tracks";
 import { isAudioKind } from "../../shared/timeline/schema";
@@ -172,7 +169,7 @@ export function RegionLayer({
    * drawn from the editor's own timeline, at the box being dragged or the saved one. Drawing the
    * saved look too keeps an undone or just-committed box in place before the preview reloads.
    */
-  const regionCss = (next: RegionBox | null) => {
+  const regionLook = (next: RegionBox | null) => {
     const current = latest.current.target;
     const look =
       current && current.region.effect !== "zoom"
@@ -182,11 +179,7 @@ export function RegionLayer({
             frame,
           )
         : null;
-    return (
-      [latest.current.aiming ? ZOOMS_ASIDE : null, look]
-        .filter(Boolean)
-        .join("\n") || null
-    );
+    return { zoomsAside: latest.current.aiming, look };
   };
 
   /** Places the box and its readout outside React, so a drag repaints only them. */
@@ -231,7 +224,7 @@ export function RegionLayer({
     if (frameRequest.current) return;
     frameRequest.current = requestAnimationFrame(() => {
       frameRequest.current = 0;
-      previewRegion(regionCss(draft.current));
+      previewRegion(regionLook(draft.current));
     });
   };
 
@@ -240,11 +233,11 @@ export function RegionLayer({
   });
   // The whole frame shows while aiming; leaving the tool or previewing brings zooms back.
   useEffect(() => {
-    previewRegion(regionCss(null), true);
+    previewRegion(regionLook(null), true);
   }, [aiming]);
   const look = target && JSON.stringify([target.id, target.region]);
   useEffect(() => {
-    if (!gesture.current && !wheel.current) previewRegion(regionCss(null));
+    if (!gesture.current && !wheel.current) previewRegion(regionLook(null));
   }, [look]);
   useEffect(
     () => () => {
