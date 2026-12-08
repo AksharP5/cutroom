@@ -412,7 +412,7 @@ async function exportMp4(page: Page) {
     .object({ outputPath: z.string() })
     .parse(await (await started).json());
   await expect(page.getByRole("dialog", { name: "Export" })).toContainText(
-    "Export complete.",
+    "Finished",
     { timeout: 40_000 },
   );
   return outputPath;

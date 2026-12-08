@@ -323,7 +323,7 @@ test("Position fields and MCP retain media offsets and GSAP motion in export wit
     const { jobId } = z
       .object({ jobId: z.string() })
       .parse(await (await started).json());
-    await expect(dialog).toContainText("Export complete.", { timeout: 90_000 });
+    await expect(dialog).toContainText("Finished", { timeout: 90_000 });
     const file = info.outputPath("position.mp4");
     await writeFile(
       file,

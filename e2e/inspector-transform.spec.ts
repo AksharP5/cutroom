@@ -364,7 +364,7 @@ test("an export draws scale, rotation, crop and position where the preview does"
   const dialog = page.getByRole("dialog", { name: "Export", exact: true });
   await dialog.getByRole("button", { name: "Export MP4" }).click();
   const { jobId } = (await (await started).json()) as { jobId: string };
-  await expect(dialog).toContainText("Export complete.", { timeout: 60_000 });
+  await expect(dialog).toContainText("Finished", { timeout: 60_000 });
   const file = info.outputPath("transform.mp4");
   await writeFile(
     file,

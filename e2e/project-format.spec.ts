@@ -221,7 +221,7 @@ test("the first drop offers a format match, then the viewer and export show all 
   const { outputPath } = z
     .object({ outputPath: z.string() })
     .parse(await (await started).json());
-  await expect(dialog).toContainText("Export complete.", { timeout: 45_000 });
+  await expect(dialog).toContainText("Finished", { timeout: 45_000 });
   const { stdout: rate } = await run("ffprobe", [
     "-v",
     "error",

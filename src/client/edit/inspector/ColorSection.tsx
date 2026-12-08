@@ -259,8 +259,18 @@ export function GradeSlider({
       onBlur={settle}
       // The slider's own keys stay with it; Shift+D and the editor's other keys pass through.
       onKeyDown={(event) => {
-        if (SLIDER_KEYS.has(event.key) && !event.ctrlKey && !event.altKey)
+        if (
+          (SLIDER_KEYS.has(event.key) ||
+            event.key === "Enter" ||
+            event.key === " ") &&
+          !event.ctrlKey &&
+          !event.altKey &&
+          !event.metaKey
+        ) {
           event.stopPropagation();
+          if (event.key === "Enter" || event.key === " ")
+            event.preventDefault();
+        }
       }}
       onDoubleClick={onReset}
     />

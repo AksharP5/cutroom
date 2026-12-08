@@ -236,7 +236,7 @@ for (const { codec, pipeline, delayed } of [
     const { jobId } = z
       .object({ jobId: z.string() })
       .parse(await (await started).json());
-    await expect(dialog).toContainText("Export complete.", { timeout: 60_000 });
+    await expect(dialog).toContainText("Finished", { timeout: 60_000 });
     const path = testInfo.outputPath("export.mp4");
     await writeFile(
       path,

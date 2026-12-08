@@ -152,7 +152,11 @@ function JobProgress({ job }: { job: ExportJob }) {
         <span style={{ transform: `scaleX(${percent / 100})` }} />
       </div>
       <div className="export-clock mono">
-        <span>{humanDuration(elapsed)} so far</span>
+        <span>
+          {job.status === "complete"
+            ? `Took ${humanDuration(elapsed)}`
+            : `${humanDuration(elapsed)} so far`}
+        </span>
         {active && (
           <span>
             {remaining === null
@@ -987,12 +991,11 @@ function ExportDialog({
                 ) : null}
                 {job.status !== "rendering" &&
                   job.status !== "starting" &&
-                  job.status !== "cancelling" && (
+                  job.status !== "cancelling" &&
+                  (job.status !== "complete" || savedAs) && (
                     <div role="status" className="export-result">
                       {job.status === "complete"
-                        ? ["Export complete.", savedAs]
-                            .filter(Boolean)
-                            .join(" ")
+                        ? savedAs
                         : "Export cancelled. Partial output removed."}
                     </div>
                   )}

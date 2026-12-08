@@ -256,7 +256,7 @@ test("an unreadable review file shows its error without the empty state", async 
   await page.getByRole("button", { name: "Review", exact: true }).click();
   const panel = page.getByRole("region", { name: "Review notes" });
   await expect(panel.getByRole("alert")).toContainText("is unreadable");
-  await expect(panel.getByText("Start with what you see.")).toHaveCount(0);
+  await expect(panel.getByText("Nothing to review")).toHaveCount(0);
 });
 
 test("the owner can return a stuck claim to the queue", async ({
