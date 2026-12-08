@@ -88,12 +88,13 @@ export function ProgrammeRail({
   );
   const clips = timeline?.clips;
   const agentChanges = useTimeline((state) => state.view?.agentChanges);
+  const agentFrames = useTimeline((state) => state.view?.agentFrames);
   const spans = useMemo(
     () =>
-      clips && agentChanges?.length
-        ? agentSpans(clips, new Set(agentChanges))
+      clips && (agentChanges?.length || agentFrames?.length)
+        ? agentSpans(clips, new Set(agentChanges), agentFrames)
         : [],
-    [clips, agentChanges],
+    [clips, agentChanges, agentFrames],
   );
   const played = useRef<HTMLSpanElement>(null);
   const tick = useRef<HTMLSpanElement>(null);

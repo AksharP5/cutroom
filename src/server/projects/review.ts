@@ -596,14 +596,17 @@ export function createReviewService(store: ProjectStore) {
     batchLabels?: string[],
     origin?: string,
     frame?: number,
+    frames?: number[],
   ) => {
     const ledger = writableLedger(state.ledger);
+    const entryFrames = frames?.length ? frames : undefined;
     appendEdit(
       ledger,
       {
         historyId: entry?.id,
         label: entry?.label ?? "Edited source",
-        frame,
+        frame: entryFrames?.[0] ?? frame,
+        frames: entryFrames,
         at: new Date().toISOString(),
         by: actor ? "agent" : "human",
         agentName: actor
@@ -772,6 +775,7 @@ export function createReviewService(store: ProjectStore) {
       }
       const versions = await versionsFor(project, paths);
       const agentChanges = new Set<string>();
+      const agentFrames = new Set<number>();
       const reviewEntries: string[] = [];
       const clipEdits: ReturnType<typeof describeMember>[] = [];
       const latest = new Map<
@@ -790,6 +794,8 @@ export function createReviewService(store: ProjectStore) {
           (!local || entry.by !== "agent" || entry.accepted === true)
         )
           continue;
+        const entryFrames =
+          entry.frames ?? (entry.frame !== undefined ? [entry.frame] : []);
         for (const member of members(ledger, entry)) {
           const { composition, clipId } = member.target;
           if (keys) {
@@ -800,8 +806,8 @@ export function createReviewService(store: ProjectStore) {
           if (
             !detail &&
             (composition !== path ||
-              clipId === null ||
-              agentChanges.has(clipId))
+              (clipId === null && entryFrames.length === 0) ||
+              (clipId !== null && agentChanges.has(clipId)))
           )
             continue;
           const unresolved = pending(member);
@@ -809,8 +815,10 @@ export function createReviewService(store: ProjectStore) {
             unresolved &&
             sourceResolved(member, versions.get(composition)?.get(clipId));
           if (composition === path) {
-            if (unresolved && !resolved && clipId !== null)
-              agentChanges.add(clipId);
+            if (unresolved && !resolved) {
+              if (clipId !== null) agentChanges.add(clipId);
+              for (const at of entryFrames) agentFrames.add(at);
+            }
             if (detail) clipEdits.push(describeMember(member, resolved));
             continue;
           }
@@ -836,6 +844,7 @@ export function createReviewService(store: ProjectStore) {
       }
       return {
         agentChanges: [...agentChanges],
+        agentFrames: [...agentFrames],
         reviewEntries,
         ...(detail && {
           clipEdits: keys
@@ -847,6 +856,7 @@ export function createReviewService(store: ProjectStore) {
       if (error instanceof ReviewFileError)
         return {
           agentChanges: [],
+          agentFrames: [],
           reviewEntries: [],
           ...(detail && { clipEdits: [] }),
         };
@@ -957,6 +967,8 @@ export function createReviewService(store: ProjectStore) {
         label?: string | ((result: T) => string);
         batchLabels?: (result: T) => string[] | undefined;
         frame?: (result: T) => number | undefined;
+        frames?: (result: T) => number[] | undefined;
+        shiftedClipIds?: (result: T) => ReadonlySet<string> | undefined;
         origin?: string;
       } = {},
     ) =>
@@ -1019,6 +1031,8 @@ export function createReviewService(store: ProjectStore) {
               (id) => before.get(id) !== after.get(id),
             ),
           );
+          for (const id of options.shiftedClipIds?.(value) ?? [])
+            changed.delete(id);
           if (!changed.size) return value;
           await recordEdits(
             project,
@@ -1033,6 +1047,7 @@ export function createReviewService(store: ProjectStore) {
             options.batchLabels?.(value),
             options.origin,
             options.frame?.(value),
+            options.frames?.(value),
           );
         } catch (error) {
           reportEditWarning(

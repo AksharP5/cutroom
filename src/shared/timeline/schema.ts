@@ -1600,6 +1600,7 @@ export const TimelineViewSchema = z.object({
     .array(z.object({ clipId, label: label.nullable(), reason: z.string() }))
     .optional(),
   agentChanges: z.array(z.string()).optional(),
+  agentFrames: z.array(frame).optional(),
   clipEdits: z.array(ClipEditSchema).optional(),
   /** Active review entry keys for attributing outside edits without the full ledger. */
   reviewEntries: z.array(z.string()).optional(),

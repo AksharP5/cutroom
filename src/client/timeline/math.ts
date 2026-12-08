@@ -624,6 +624,7 @@ export interface AgentSpan {
 export function agentSpans(
   clips: readonly Clip[],
   changed: ReadonlySet<string>,
+  frames?: readonly number[],
 ): AgentSpan[] {
   const spans: AgentSpan[] = [];
   for (const clip of clips
@@ -635,6 +636,16 @@ export function agentSpans(
       last.clips.push(clip.id);
     } else
       spans.push({ from: clip.start, to: clipEnd(clip), clips: [clip.id] });
+  }
+  if (frames?.length) {
+    const seen = new Set<number>();
+    for (const at of frames) {
+      if (seen.has(at)) continue;
+      seen.add(at);
+      if (spans.some((span) => span.from <= at && at <= span.to)) continue;
+      spans.push({ from: at, to: at, clips: [] });
+    }
+    spans.sort((a, b) => a.from - b.from);
   }
   return spans;
 }

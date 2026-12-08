@@ -158,3 +158,42 @@ test("a span too narrow for its brackets is a tick, and a drag from it scrubs wi
     "Retitle the cards",
   );
 });
+
+test("an agent ripple delete marks a single tick at the cut point instead of spanning every shifted clip", async ({
+  page,
+  request,
+  baseURL,
+}) => {
+  const { project, read } = await cardProject(
+    request,
+    ["a", "b", "c", "d", "e", "f", "g", "h"].map((id, index) => [
+      id,
+      index * 10,
+      10,
+    ]),
+  );
+  await page.goto(`/#project/${project.id}`);
+  await expect(page.locator('[data-clip="a"]')).toBeVisible();
+
+  const before = await read();
+  const response = await request.post(
+    `/api/cutroom/projects/${project.id}/commands`,
+    {
+      headers: {
+        "x-cutroom-agent": "external",
+        origin: baseURL!,
+      },
+      data: {
+        expectedRevision: before.revision,
+        label: "Ripple delete b, c, d",
+        commands: [{ type: "remove", clipIds: ["b", "c", "d"], ripple: true }],
+      },
+    },
+  );
+  expect(response.ok()).toBe(true);
+
+  const tick = page.locator('[data-agent-span="frame:300"]');
+  await expect(tick).toBeVisible();
+  await expect(tick).toHaveClass(/\btick\b/);
+  await expect(page.locator("[data-agent-span]")).toHaveCount(1);
+});

@@ -143,6 +143,78 @@ const refused = (c: Context, error: unknown) => {
   );
 };
 
+/**
+ * Generic before/after diff for a command batch: identifies clips that only shifted in start time
+ * (not named by any command, all other fields unchanged) and derives the post-edit cut frames.
+ */
+function rippleDiff(
+  before: Timeline,
+  after: Timeline,
+  namedClipIds: ReadonlySet<string>,
+): { shiftedClipIds: Set<string>; frames: number[] } {
+  const afterById = new Map(after.clips.map((clip) => [clip.id, clip]));
+  const shiftedClipIds = new Set<string>();
+  const shiftedByDelta = new Map<number, number>();
+  const survivingByTrack = new Map<
+    number,
+    Array<{ beforeStart: number; delta: number }>
+  >();
+  const removedByTrack = new Map<number, Array<{ from: number; to: number }>>();
+
+  for (const prev of before.clips) {
+    const next = afterById.get(prev.id);
+    if (!next) {
+      const list = removedByTrack.get(prev.track) ?? [];
+      list.push({ from: prev.start, to: prev.start + prev.duration });
+      removedByTrack.set(prev.track, list);
+      continue;
+    }
+    const delta = next.start - prev.start;
+    if (next.track === prev.track) {
+      const list = survivingByTrack.get(prev.track) ?? [];
+      list.push({ beforeStart: prev.start, delta });
+      survivingByTrack.set(prev.track, list);
+    }
+    if (
+      delta !== 0 &&
+      !namedClipIds.has(prev.id) &&
+      Bun.deepEquals({ ...prev, start: 0 }, { ...next, start: 0 })
+    ) {
+      shiftedClipIds.add(prev.id);
+      const earliest = shiftedByDelta.get(delta);
+      if (earliest === undefined || next.start < earliest)
+        shiftedByDelta.set(delta, next.start);
+    }
+  }
+
+  const cutFrames = new Set<number>(shiftedByDelta.values());
+  for (const [track, spans] of removedByTrack) {
+    spans.sort((a, b) => a.from - b.from || a.to - b.to);
+    const merged: Array<{ from: number; to: number }> = [];
+    for (const span of spans) {
+      const last = merged.at(-1);
+      if (last && span.from <= last.to) last.to = Math.max(last.to, span.to);
+      else merged.push({ ...span });
+    }
+    const surviving = (survivingByTrack.get(track) ?? []).sort(
+      (a, b) => a.beforeStart - b.beforeStart,
+    );
+    for (const { from } of merged) {
+      let delta = 0;
+      for (const clip of surviving) {
+        if (clip.beforeStart >= from) break;
+        delta = clip.delta;
+      }
+      cutFrames.add(Math.max(0, from + delta));
+    }
+  }
+
+  return {
+    shiftedClipIds,
+    frames: [...cutFrames].sort((a, b) => a - b),
+  };
+}
+
 export function createTimelineRoutes(
   store: ProjectStore,
   reviews: ReviewService,
@@ -692,6 +764,23 @@ export function createTimelineRoutes(
           (!command.title ||
             Object.keys(command.title).every((field) => field === "text")),
       );
+    const namedClipIds = new Set(
+      batch.commands.flatMap((command) => {
+        const ids: string[] = [];
+        if ("clipId" in command && typeof command.clipId === "string")
+          ids.push(command.clipId);
+        if ("clipIds" in command && Array.isArray(command.clipIds))
+          ids.push(...command.clipIds);
+        if ("trackClipIds" in command && Array.isArray(command.trackClipIds))
+          ids.push(...command.trackClipIds);
+        if ("from" in command && typeof command.from === "string")
+          ids.push(command.from);
+        if ("to" in command && typeof command.to === "string")
+          ids.push(command.to);
+        return ids;
+      }),
+    );
+    const diff = rippleDiff(current.parsed.timeline, timeline, namedClipIds);
     return {
       label,
       history: {
@@ -704,9 +793,13 @@ export function createTimelineRoutes(
       summary,
       encodedSummary,
       formatPreview: plan?.preview,
-      // A range delete's row sits at its In point, where the cut is.
+      // A range delete's row sits at its In point even when it only splits a single clip.
       frame: batch.commands.find((command) => command.type === "removeRange")
         ?.from,
+      frames: diff.frames.length ? diff.frames : undefined,
+      shiftedClipIds: diff.shiftedClipIds.size
+        ? diff.shiftedClipIds
+        : undefined,
       batchLabels:
         cutSuffix ||
         summaries.length > 1 ||
@@ -1343,6 +1436,8 @@ export function createTimelineRoutes(
               encodedSummary: prepared.encodedSummary,
               batchLabels: prepared.batchLabels,
               frame: prepared.frame,
+              frames: prepared.frames,
+              shiftedClipIds: prepared.shiftedClipIds,
             },
           };
         },
@@ -1351,6 +1446,8 @@ export function createTimelineRoutes(
           label: (result) => result.summary,
           batchLabels: (result) => result.batchLabels,
           frame: (result) => result.frame,
+          frames: (result) => result.frames,
+          shiftedClipIds: (result) => result.shiftedClipIds,
           origin: echoOrigin,
         },
       );
