@@ -10,7 +10,7 @@ import {
 } from "../../shared/timeline/regionStyle";
 import type { Zoom } from "../../shared/timeline/regionStyle";
 import { isAudioKind } from "../../shared/timeline/schema";
-import { lookLayer } from "../../shared/timeline/look";
+import { LOOK_ID, lookClip, lookLayer } from "../../shared/timeline/look";
 import type { Clip, Timeline } from "../../shared/timeline/schema";
 import type { PipelinePlan } from "../../shared/pipeline";
 
@@ -152,8 +152,9 @@ function layerQuery(
     }
     candidates.push({ clip, first, end });
   }
-  // The look grades like an adjustment layer above every track, over the whole timeline.
-  const look = lookLayer(timeline);
+  // The look grades like an adjustment layer above every track, over the whole timeline. While its
+  // grade is drafted it draws even before the first look is saved.
+  const look = draftClip === LOOK_ID ? lookClip(timeline) : lookLayer(timeline);
   if (look && look.duration > from)
     (adjustmentCandidates ??= []).push({
       clip: look,

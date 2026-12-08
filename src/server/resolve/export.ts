@@ -655,6 +655,11 @@ async function writePackage(
           `Sound from ${decoded.join(", ")} uses WAV copies in the Sound folder. Keep it with the timeline. Video clips still link to their original picture.`,
         ]
       : []),
+    ...(source.timeline.look
+      ? [
+          "The timeline's look is not in this export. Grade the whole timeline in Resolve.",
+        ]
+      : []),
     ...plan.notes,
   ].map(oneLine);
   const timeline = join(folder, `${stem}.fcpxml`);

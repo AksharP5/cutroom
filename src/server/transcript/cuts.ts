@@ -9,6 +9,7 @@ import type {
   TranscriptWord,
 } from "../../shared/project";
 import { HttpError } from "../../shared/errors";
+import { LOOK_ATTRIBUTE } from "../../shared/timeline/look";
 
 interface Range {
   start: number;
@@ -533,11 +534,13 @@ export function applyTranscriptCuts(
   );
   const delta = round(newDuration - oldDuration);
   const oldEnd = round(currentStart + oldDuration);
+  // The look spans whatever the clips span, so it never counts toward the end; it is fitted below.
   const maxEnd = (doc: Document) =>
     Math.max(
       0,
       ...[...doc.querySelectorAll("[data-start][data-duration]")]
         .filter((element) => !element.hasAttribute("data-composition-id"))
+        .filter((element) => !element.hasAttribute(LOOK_ATTRIBUTE))
         .filter((element) => !nestedTiming(element))
         .map(
           (element) =>
@@ -649,10 +652,14 @@ export function applyTranscriptCuts(
     cursor += duration;
   }
   const root = finalDocument.querySelector("[data-composition-id]");
-  if (root && Number.isFinite(rootDuration))
-    root.setAttribute(
-      "data-duration",
-      String(Math.max(0.001, round(maxEnd(finalDocument) + tail))),
+  if (root && Number.isFinite(rootDuration)) {
+    const duration = String(
+      Math.max(0.001, round(maxEnd(finalDocument) + tail)),
     );
+    root.setAttribute("data-duration", duration);
+    finalDocument
+      .querySelector(`[${LOOK_ATTRIBUTE}]`)
+      ?.setAttribute("data-duration", duration);
+  }
   return finalDocument.toString();
 }

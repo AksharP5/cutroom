@@ -1,4 +1,6 @@
 import { expect, test } from "bun:test";
+import { readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { applyAll, canonicalTimeline } from "../src/shared/timeline/apply";
 import type { ClipOrigin } from "../src/shared/timeline/apply";
 import {
@@ -11,8 +13,12 @@ import {
   patchComposition,
 } from "../src/server/timeline/composition";
 import { planPreviewPipeline } from "../src/server/hyperframes/pipelinePlan";
+import { planDirectExport } from "../src/server/hyperframes/directPlan";
+import { createTranscriptService } from "../src/server/transcript/service";
+import { projectFixture } from "./project-fixture";
 import { frameLayersAt } from "../src/client/pipeline/layers";
 import { editLabel } from "../src/shared/timeline/labels";
+import { editReply } from "../src/server/mcp/timelineReply";
 import { countingIds } from "./clip-ids";
 
 const fps = { num: 30, den: 1 };
@@ -43,7 +49,7 @@ const look = { adjust: { temperature: 0.2, contrast: 0.1 } };
 
 /** The look's element as written, and the timeline the source reads back as. */
 function read(html: string) {
-  const element = html.match(/<div id="cutroom-look"[^>]*>/)?.[0];
+  const element = html.match(/<div [^>]*id="cutroom-look"[^>]*>/)?.[0];
   const attribute = (name: string) =>
     element?.match(new RegExp(`${name}="([^"]*)"`))?.[1];
   return {
@@ -151,6 +157,76 @@ test("the footage pipeline grades the look over every frame, an appended clip's 
     ).toEqual(["cutroom-look"]);
 });
 
+test("an export with a look draws the footage from source, with the look's grade in FFmpeg", () => {
+  const graded = edit(page, [{ type: "setLook", grade: look }]).replace(
+    /<div id="title"[^>]*>Name<\/div>\n/,
+    "",
+  );
+  const plan = planDirectExport(graded, fps, null);
+  if ("reason" in plan) throw new Error(plan.reason);
+  expect(
+    plan.segments.map((segment) =>
+      segment.kind === "source"
+        ? [segment.start, segment.end, segment.adjustments]
+        : segment.kind,
+    ),
+  ).toEqual([
+    [0, 90, [look]],
+    [90, 180, [look]],
+  ]);
+});
+
+test("script cuts and restores keep the look as long as the timeline", async () => {
+  const fixture = await projectFixture();
+  const service = createTranscriptService(fixture.store);
+  try {
+    const project = await fixture.store.create({ name: "Look script cut" });
+    const index = join(project.path, "index.html");
+    // Shot a holds the talk's words, from 1 s to 4 s of talk.mp4; shot b follows it and ends the timeline.
+    await writeFile(
+      index,
+      edit(
+        page
+          .replace('data-media-start="0"', 'data-media-start="1"')
+          .replace(/<audio id="voice"[^>]*><\/audio>\n/, ""),
+        [{ type: "setLook", grade: look }],
+      ),
+    );
+    await writeFile(join(project.path, "talk.mp4"), "media");
+    const transcript = await service.importTranscript(project, {
+      sourceFile: "index.html",
+      mediaPath: "talk.mp4",
+      elementId: "a",
+      language: "en",
+      words: [
+        { id: "one", text: "Keep", start: 1, end: 2 },
+        { id: "two", text: "this", start: 2, end: 3 },
+        { id: "three", text: "too", start: 3, end: 4 },
+      ],
+    });
+    const lengths = async () => {
+      const { timeline, duration } = read(await readFile(index, "utf8"));
+      const end = Math.max(
+        ...timeline.clips.map((clip) => clip.start + clip.duration),
+      );
+      return [timeline.duration, end, Math.round(duration * 30)];
+    };
+    await service.cutWords(project, transcript.id, {
+      action: "cut",
+      wordIds: ["two"],
+    });
+    expect(await lengths()).toEqual([150, 150, 150]);
+    await service.cutWords(project, transcript.id, {
+      action: "restore",
+      wordIds: ["two"],
+    });
+    expect(await lengths()).toEqual([180, 180, 180]);
+  } finally {
+    await service.dispose();
+    await fixture.close();
+  }
+});
+
 test("the look's edits read as the look's in history and review", () => {
   const label = (input: CommandInput) =>
     editLabel([CommandSchema.parse(input)], undefined, "");
@@ -158,4 +234,16 @@ test("the look's edits read as the look's in history and review", () => {
     "Set contrast to 0.1 for the look",
   );
   expect(label({ type: "setLook", grade: null })).toBe("Removed the look");
+  // An agent's timeline_edit reply carries the look it changed.
+  const view = (html: string, revision: string) => ({
+    composition: "index.html",
+    revision,
+    timeline: read(html).timeline,
+  });
+  const graded = edit(page, [{ type: "setLook", grade: look }]);
+  const reply = (from: string, to: string) =>
+    editReply(view(from, "a"), view(to, "b"), false).changes;
+  expect(reply(page, graded).look).toEqual(look);
+  expect(reply(graded, page).look).toBeNull();
+  expect(reply(page, page)).not.toHaveProperty("look");
 });
