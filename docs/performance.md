@@ -1235,6 +1235,19 @@ The workload is 3:00 of synthetic 1080p30: 56 jump cuts of a graded talking head
 
 The 87 frames still captured are the two dissolves and the titles that land on punch-ins, so both builds stay mixed exports with libx264. Without the adjustment layer main took 161.2 s for the same cut, and 151.7 s with NVENC and nothing captured; the browser's frames, not the CPU encoder, were the cost. Against main's output, all 4,680 frames without a title are identical, each title starts and ends on the same frame, the titled frames differ by 0.1 to 1.5/255 on average with at most 1.03/255 bias, and the sound is sample-identical.
 
+### Titles over punch-ins
+
+A title that landed on a punched-in cut went to whole-frame capture, which made the export a mixed one with every source part on libx264 beside a capture browser. The title layer now sits on a placed clip that covers the frame, drawn as on any other run ([architecture](architecture.md#export-dialog)).
+
+The workload is the cut above without its two dissolves, so the titles on punch-ins (47 frames) were the only captured frames. It was exported whole at Standard quality on December 8, 2026, alternating #674 before its review fix (`2189eef`) and this change, under the same conditions and memory reserve.
+
+| Export                | Before         | After          | CPU, before / after       | Peak memory, before / after | Encoder, before / after |
+| --------------------- | -------------- | -------------- | ------------------------- | --------------------------- | ----------------------- |
+| Whole 3:00            | 182.2, 180.8 s | 148.8, 141.5 s | 2318, 2303 / 1768, 1607 s | 5.5 to 5.8 / 2.8 to 2.9 GB  | libx264 / NVENC         |
+| Whole 3:00, dissolves | 195.9 s        | 193.3 s        | 2541 / 2472 s             | 7.3 / 5.8 GB                | libx264 / libx264       |
+
+With nothing captured, the export no longer starts a browser for the footage, encodes on the GPU, and needs about 4 GB free to start instead of about 8. With the dissolves, both builds stay mixed and take the same time. Against the previous change's output, both with libx264, every frame except the 47 titled punch-in frames is identical, those differ by 0.93 to 1.15/255 on average with at most 0.29/255 bias, and the sound is sample-identical.
+
 ### Formats, sizes and rates
 
 MOV, WebM, GIF, another size and another frame rate are captured in the browser ([architecture](architecture.md#export-dialog)). On November 16, 2026, each case below exported the whole of a five-second 1080p30 composition, a title over a 640 x 360 picture-in-picture video, at Standard quality through the render workers, one at a time on a machine shared with other agents (13 to 14 GiB free). Two browsers captured each export. Peak memory is the summed PSS of the export's processes.

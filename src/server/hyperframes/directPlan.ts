@@ -823,7 +823,7 @@ export function planDirectExport(
         (!hasTitleSheet || !title.title
           ? "its title markup or stylesheet is customized"
           : undefined) ??
-        (!base || "reason" in base || base.placement
+        (!base || "reason" in base
           ? "it does not sit over a full-frame video"
           : undefined) ??
         (activeAdjustments.length && !Number.isInteger(underneathTrack)

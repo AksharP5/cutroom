@@ -130,7 +130,8 @@ const TITLE_BOX = { left: 36, top: 252, right: 368, bottom: 320 };
 /**
  * The document Cutroom writes for linked cuts over a music bed, at the given rate, with optional
  * picture-only b-roll on the track above and a title on the track above that. A grade applies to
- * the cuts, and a look is an adjustment layer over everything.
+ * the cuts, and a look is an adjustment layer over everything. A punch-in scales one cut about the
+ * frame's centre.
  */
 function project(
   fps: Fps,
@@ -140,6 +141,7 @@ function project(
     titles?: { start: number; frames: number }[];
     grade?: Grade;
     look?: Grade;
+    punch?: { clip: number; scale: number };
   } = {},
 ) {
   const seconds = (frames: number) =>
@@ -152,7 +154,7 @@ function project(
     : "";
   const pictures = clips.map(
     (clip, index) =>
-      `<video id="v${index}" src="${clip.src}" style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain" ${timing(clip)} data-track-index="0"${grade} muted></video>`,
+      `<video id="v${index}" src="${clip.src}" style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain${extras.punch?.clip === index ? `;scale:${extras.punch.scale}` : ""}" ${timing(clip)} data-track-index="0"${grade} muted></video>`,
   );
   const voice = clips[0]!;
   if (extras.broll)
@@ -492,7 +494,7 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
         {
           // Graded footage and b-roll under both titles draw from source, the first title
           // running from the b-roll onto the footage, and a look over everything grades the
-          // titles with them. Chromium captures the titles.
+          // titles with them. The second title sits on a punch-in. Chromium captures the titles.
           fps: { num: 30000, den: 1001 },
           clips: [
             { src: "ntsc.mp4", start: 0, frames: 40, mediaStart: 1.2 },
@@ -504,6 +506,7 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
           look: {
             adjust: { exposure: -1, temperature: 0.3, saturation: -0.2 },
           },
+          punch: { clip: 1, scale: 1.15 },
           titles: [
             { start: 20, frames: 17 },
             { start: 50, frames: 15 },
@@ -535,6 +538,7 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
           titles: "titles" in testCase ? [...testCase.titles] : undefined,
           grade: "grade" in testCase ? testCase.grade : undefined,
           look: "look" in testCase ? testCase.look : undefined,
+          punch: "punch" in testCase ? testCase.punch : undefined,
         });
         await writeFile(
           join(root, "index.html"),
@@ -576,12 +580,28 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
             ...clips.map((clip) => clip.start + clip.frames),
           );
           const titles = "titles" in testCase ? testCase.titles : [];
+          // Read the punched-in cut's frame number where its scale moved the counter.
+          const punch = "punch" in testCase ? testCase.punch : undefined;
+          const punched = punch && clips[punch.clip];
+          const scaled: Drawn | undefined =
+            punch &&
+            ((x, y) => [
+              WIDTH / 2 + punch.scale * (x - WIDTH / 2),
+              HEIGHT / 2 + punch.scale * (y - HEIGHT / 2),
+            ]);
           for (const output of outputs.slice(1))
             await expectParity(
               output,
               outputs[0]!,
               range ? range.end - range.start : end,
-              undefined,
+              (frame) => {
+                const at = frame + (range?.start ?? 0);
+                return punched &&
+                  at >= punched.start &&
+                  at < punched.start + punched.frames
+                  ? scaled
+                  : undefined;
+              },
               (frame) => {
                 const at = frame + (range?.start ?? 0);
                 return titles.some(
