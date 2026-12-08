@@ -17,8 +17,11 @@ import {
   commitGradePreview,
   previewGrade,
   useGradeBypass,
+  usePreviewGrade,
 } from "../preview";
-import { editTimeline } from "../timeline";
+import { editTimeline, useTimeline } from "../timeline";
+import { useTransport } from "../transport";
+import { usePipeline } from "../../pipeline/setting";
 import { Row } from "./TitleSection";
 import { ValueField } from "./ValueField";
 import { CurveEditor, GradeCurvePlot, IDENTITY } from "./CurveEditor";
@@ -292,6 +295,49 @@ type Props = {
  * A video or image clip's grade. Each control drafts into the viewer while it is dragged or
  * stepped, and saves once, as one undo step, when it lets go.
  */
+/** A browser that can draw HTML into a canvas grades the whole frame the way export does. */
+const drawsHtml =
+  typeof Reflect.get(CanvasRenderingContext2D.prototype, "drawElementImage") ===
+    "function" &&
+  typeof Reflect.get(HTMLCanvasElement.prototype, "requestPaint") ===
+    "function";
+
+/**
+ * In a browser without HTML-in-Canvas, the viewer grades an adjustment layer only on frames the
+ * footage pipeline draws. On any other frame under the layer it says so, since export grades it.
+ */
+function UngradedHere({ clip }: { clip: Clip }) {
+  const pipelineDraws = usePipeline((state) => state.active);
+  const bypass = useGradeBypass((state) => state.bypass);
+  const graded = usePreviewGrade(
+    (state) =>
+      !!(state.draft?.clipId === clip.id ? state.draft.grade : clip.grade),
+  );
+  const trackOn = useTimeline(
+    (state) =>
+      state.view?.timeline.tracks.find(({ index }) => index === clip.track)
+        ?.enabled ?? true,
+  );
+  const under = useTransport(
+    ({ frame }) => frame >= clip.start && frame < clip.start + clip.duration,
+  );
+  if (
+    drawsHtml ||
+    pipelineDraws ||
+    bypass ||
+    !graded ||
+    !clip.enabled ||
+    !trackOn ||
+    !under
+  )
+    return null;
+  return (
+    <p className="inspector-color-note">
+      This frame shows ungraded here. Export grades it.
+    </p>
+  );
+}
+
 export function ColorSection({
   projectId,
   composition,
@@ -415,6 +461,7 @@ export function ColorSection({
         <ArrowCounterClockwise size={12} aria-hidden />
       </button>
       {restriction && <p className="inspector-color-note">{restriction}</p>}
+      {clip.adjustment && <UngradedHere clip={clip} />}
       <Row label="Look">
         <SelectMenu
           label="Look"
