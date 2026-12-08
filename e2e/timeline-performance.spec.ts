@@ -236,13 +236,15 @@ const gpu = process.env.CUTROOM_E2E_GPU === "1";
  * 80 to 112 ms on GitHub software runners), so there they are ceilings that catch a large
  * regression. A stall is two or more refreshes in a row that drew nothing new; single dropped
  * frames swing between runs of the same code, so the log keeps every one and the gate counts
- * stalls. docs/performance.md has the numbers.
+ * stalls. An edit commits with about three stalls on GitHub's software runner, and W with four,
+ * so there the ceiling is five; with the GPU it stays three. docs/performance.md has the numbers.
  */
+const editStalls = gpu ? 3 : 5;
 const paintBudgets = {
-  "E razor": { paint: gpu ? 32 : 136, stalls: 3 },
-  "X lift": { paint: gpu ? 32 : 136, stalls: 3 },
-  "W ripple trim": { paint: gpu ? 32 : 136, stalls: 3 },
-  "Shift+X ripple delete": { paint: gpu ? 40 : 136, stalls: 3 },
+  "E razor": { paint: gpu ? 32 : 136, stalls: editStalls },
+  "X lift": { paint: gpu ? 32 : 136, stalls: editStalls },
+  "W ripple trim": { paint: gpu ? 32 : 136, stalls: editStalls },
+  "Shift+X ripple delete": { paint: gpu ? 40 : 136, stalls: editStalls },
   "Ctrl+= zoom": { paint: gpu ? 40 : 64, stalls: 0 },
   "Ctrl+- zoom": { paint: gpu ? 40 : 64, stalls: 0 },
   "trim drag start": { paint: gpu ? 32 : 48, stalls: 0 },
