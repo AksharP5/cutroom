@@ -24,6 +24,7 @@ import {
 } from "../timeline/titles";
 import type { PreviewTiming } from "../../shared/preview";
 import { LOOK_ATTRIBUTE } from "../../shared/timeline/look";
+import { REGION_STYLE_ATTRIBUTE } from "../../shared/timeline/regionStyle";
 import { soundSrc } from "./soundPreview";
 
 /** Only these attributes are re-read by the pinned runtime's timing observer. */
@@ -139,14 +140,29 @@ function titleContract(
  * it can also come and go: it leaves the structure, and its place, its other attributes and
  * its markup travel with the snapshot so a loaded document can add or remove it exactly.
  */
-export function previewTiming(html: string, dependencies = ""): PreviewTiming {
-  return timingOf(parse(html), html, dependencies);
+export function previewTiming(
+  html: string,
+  dependencies = "",
+  /** The source's zoom stylesheet text, which the compiler merges into another stylesheet. */
+  regionCss: string | null = null,
+): PreviewTiming {
+  return timingOf(parse(html), html, dependencies, regionCss);
+}
+
+/** The text of the zoom stylesheet a source holds, as Cutroom writes it. */
+export function sourceRegionCss(source: string) {
+  return (
+    new RegExp(
+      `<style ${REGION_STYLE_ATTRIBUTE}="1">\n([\\s\\S]*?)\n</style>`,
+    ).exec(source)?.[1] ?? null
+  );
 }
 
 function timingOf(
   document: DefaultTreeAdapterTypes.Document,
   html: string,
   dependencies: string,
+  regionCss: string | null,
 ): PreviewTiming {
   const clips: PreviewTiming["clips"] = [];
   // The pinned compiler stamps short base-36 IDs. Look for all of those
@@ -196,6 +212,17 @@ function timingOf(
   );
   const sheet = allowed ? css! : null;
   if (!sheet) titleData.clear();
+  // Exactly once in the whole document, or it stays structure.
+  const regionStyles = regionCss
+    ? allStyles.filter((node) => serialize(node).includes(regionCss))
+    : [];
+  const regionContent =
+    regionStyles.length === 1 && serialize(regionStyles[0]!);
+  const regionStyle =
+    regionContent &&
+    regionContent.indexOf(regionCss!) === regionContent.lastIndexOf(regionCss!)
+      ? regionCss
+      : null;
   const attribute = (node: DefaultTreeAdapterTypes.Element, name: string) =>
     node.attrs.find((attr) => attr.name === name)?.value;
   const validTiming = (value: string | undefined) =>
@@ -300,6 +327,11 @@ function timingOf(
         for (const child of node.childNodes)
           if ("value" in child) child.value = child.value.replace(sheet, "");
       }
+      if (regionStyle && node === regionStyles[0]) {
+        for (const child of node.childNodes)
+          if ("value" in child)
+            child.value = child.value.replace(regionStyle, "");
+      }
       // Track gains travel with each timing update, so a fader change is not structure.
       if (node.tagName === "hf-audio-group" && attrs.has("data-cutroom-track"))
         node.attrs = node.attrs.filter(({ name }) => name !== "data-volume");
@@ -388,11 +420,12 @@ function timingOf(
     revision: hash(
       structure +
         JSON.stringify(clips) +
-        JSON.stringify(sheet) +
+        JSON.stringify([sheet, regionStyle]) +
         JSON.stringify([duration, lookDuration]),
     ),
     clips,
     titleStyle: sheet,
+    regionStyle,
     duration,
     lookDuration,
   };
@@ -563,7 +596,11 @@ export function previewSourceTiming(
       attribute(node, name)!.value = String(value);
     node.attrs.push({ name: "data-hf-cutroom-clip-id", value: id });
   }
-  return { timing: timingOf(document, html, ""), shapes, pieces };
+  return {
+    timing: timingOf(document, html, "", sourceRegionCss(html)),
+    shapes,
+    pieces,
+  };
 }
 export type SourceTimingRead = NonNullable<
   ReturnType<typeof previewSourceTiming>
@@ -661,6 +698,8 @@ export function updatePreviewSourceTiming(
   if (
     before.structure !== timing.structure ||
     before.titleStyle !== timing.titleStyle ||
+    // The compiler copies the zoom stylesheet's text, so the new text is what it would serve.
+    before.regionStyle !== compiled.regionStyle ||
     before.duration !== compiled.duration ||
     before.lookDuration !== compiled.lookDuration ||
     before.clips.length !== compiled.clips.length
@@ -709,6 +748,7 @@ export function updatePreviewSourceTiming(
     ...compiled,
     duration: timing.duration,
     lookDuration: timing.lookDuration,
+    regionStyle: timing.regionStyle,
     clips,
     revision: createHash("sha256")
       .update(compiled.structure + timing.revision)
