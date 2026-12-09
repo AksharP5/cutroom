@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { rm, writeFile } from "node:fs/promises";
+import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { ProjectSchema } from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
@@ -130,6 +130,49 @@ test("sound under its own picture goes unnamed, titles show their words, missing
   // Compact asks for small tracks, so it keeps them small.
   await (await menuRow(page, "More", "Compact tracks")).click();
   await expect(height).toHaveAttribute("aria-valuenow", "32");
+});
+
+test("a music bed whose file is missing and has no length shows offline and leaves the timeline editable", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Missing bed", width: 320, height: 240, duration: 4 },
+      })
+    ).json(),
+  );
+  media(join(project.path, "white.mp4"), "white", 440);
+  const index = join(project.path, "index.html");
+  const bed = `<audio id="bed" src="gone.wav" data-start="0" data-track-index="1"></audio>`;
+  await writeFile(
+    index,
+    `<!doctype html><html><head></head><body><main data-composition-id="main" data-width="320" data-height="240" data-fps="30" data-duration="4">
+<video id="w" muted src="white.mp4" data-start="0" data-duration="2" data-media-start="0" data-track-index="0"></video>
+${bed}
+</main></body></html>`,
+  );
+  await page.goto(`/#project/${project.id}`);
+  const timeline = page.getByRole("region", { name: "Timeline" });
+  await expect(timeline.locator(".tl-lanes [data-clip]")).toHaveCount(2);
+  await expect(
+    timeline.locator('[data-clip-label="bed"]').getByText("Media offline"),
+  ).toBeVisible();
+  await expect(page.locator(".editor-error")).toHaveCount(0);
+  const panel = page.getByRole("region", { name: "Media", exact: true });
+  await expect(
+    panel.getByRole("listitem").filter({ hasText: "gone.wav" }),
+  ).toContainText("Offline");
+
+  // The rest stays editable, and the bed keeps no stand-in length.
+  await timeline.locator('.tl-lanes [data-clip="w"]').click();
+  await page.keyboard.press("Backspace");
+  await expect(timeline.locator(".tl-lanes [data-clip]")).toHaveCount(1);
+  await expect
+    .poll(async () => (await readFile(index, "utf8")).includes('id="w"'))
+    .toBe(false);
+  expect(await readFile(index, "utf8")).toContain(bed);
 });
 
 test("video clip duration sits on a dark pill over white footage and turns paper when selected", async ({

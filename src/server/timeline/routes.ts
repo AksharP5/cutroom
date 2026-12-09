@@ -441,9 +441,11 @@ export function createTimelineRoutes(
     batch: CommandBatch,
     agent: boolean,
     origin?: string,
+    /** The composition as the caller read it in the same window. */
+    known?: Awaited<ReturnType<typeof read>>,
   ) => {
     const { composition } = batch;
-    const current = await read(project, composition);
+    const current = known ?? (await read(project, composition));
     if (current.revision !== batch.expectedRevision)
       throw new HttpError(
         409,
@@ -648,7 +650,8 @@ export function createTimelineRoutes(
             );
             for (const clip of after.clips) {
               const old = previous.get(clip.id);
-              if (!old) continue;
+              // A command keeps the clips it leaves alone, so only the ones it replaced can move.
+              if (!old || (old === clip && before.fps === after.fps)) continue;
               const delta = canonicalSeconds(
                 animationOrigin(clip, after.fps) -
                   animationOrigin(old, before.fps),
@@ -1005,6 +1008,8 @@ export function createTimelineRoutes(
         commands: commands(current.parsed.timeline),
       }),
       agent,
+      undefined,
+      current,
     );
     return prepared.save();
   };
