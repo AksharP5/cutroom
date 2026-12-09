@@ -364,6 +364,8 @@ export async function createProjectStore(options: {
     options?: {
       moves?: ReadonlySet<string>;
       category?: HistoryEntry["category"];
+      /** The entry's label once the change is done, when what it did changes how it reads. */
+      relabel?: () => string;
     },
   ) =>
     serializeMutation(project, async () => {
@@ -409,6 +411,7 @@ export async function createProjectStore(options: {
       try {
         value = await (window ? ownWrites.run(scope, change) : change());
         finished = true;
+        if (options?.relabel) window?.relabel(options.relabel());
       } finally {
         entry = !window
           ? null

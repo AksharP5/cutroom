@@ -174,6 +174,16 @@ export function createMcpServer(options: McpOptions = {}) {
       const warningContent = warning
         ? [{ type: "text" as const, text: warning }]
         : [];
+      const summary = response.headers.get(EDIT_SUMMARY_HEADER);
+      // Last, on its own line, where the agent panel reads the row's sentence.
+      const summaryContent = summary
+        ? [
+            {
+              type: "text" as const,
+              text: decodeURIComponent(summary).replace(/\s+/g, " "),
+            },
+          ]
+        : [];
       if (response.ok && followup) {
         const events = animationEvents(response);
         const first = await events.next();
@@ -184,7 +194,6 @@ export function createMcpServer(options: McpOptions = {}) {
           );
         }
         const result = await reply(first.value.result);
-        const summary = response.headers.get(EDIT_SUMMARY_HEADER);
         setTimeout(() => {
           void (async () => {
             for await (const event of events)
@@ -201,15 +210,7 @@ export function createMcpServer(options: McpOptions = {}) {
           content: [
             { type: "text" as const, text: JSON.stringify(result) },
             ...warningContent,
-            // Last, on its own line, where the agent panel reads the row's sentence.
-            ...(summary
-              ? [
-                  {
-                    type: "text" as const,
-                    text: decodeURIComponent(summary).replace(/\s+/g, " "),
-                  },
-                ]
-              : []),
+            ...summaryContent,
           ],
           structuredContent: { result, ...commit },
         };
@@ -234,6 +235,7 @@ export function createMcpServer(options: McpOptions = {}) {
         content: [
           { type: "text" as const, text: JSON.stringify(result) },
           ...warningContent,
+          ...summaryContent,
         ],
         structuredContent: { result, ...commit },
       };
@@ -763,7 +765,7 @@ export function createMcpServer(options: McpOptions = {}) {
     "transcript_edit",
     {
       description:
-        "Cut or restore selected word IDs. Edits change the timeline source, preserve original media, and are undoable. Returns the transcript's counts and duration after the edit, and the timeline revision to pass to timeline_edit; read the words with transcripts_list.",
+        "Cut or restore selected word IDs. Edits change the timeline source, preserve original media, and are undoable. Like a ripple delete, a cut takes the same time out of unlocked sync-locked tracks, and is refused rather than take a clip off one of them whole, unless that clip is a piece of a clip the cut splits. A restore puts the time back: pieces a cut split rejoin, a clip playing across the point gets longer, and later clips move. Returns the transcript's counts and duration after the edit, and the timeline revision to pass to timeline_edit; read the words with transcripts_list. The reply's last line says which other tracks a cut also cut, or where a restore left a gap.",
       inputSchema: CutWordsSchema.extend(transcript),
       annotations: edit,
     },

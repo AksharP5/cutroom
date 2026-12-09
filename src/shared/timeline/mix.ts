@@ -57,6 +57,80 @@ export function offsetAutomation(automation: string, seconds: number) {
   });
 }
 
+/**
+ * Automation with `by` seconds opened at clip-local `at`: points from there move later, and where
+ * points lie on both sides, the level at `at` holds through the opened time. Speed stays.
+ */
+export function openAutomation(
+  automation: string | null,
+  at: number,
+  by: number,
+) {
+  if (!automation) return automation;
+  const parsed = parseAutomation(automation);
+  return serializeAutomation({
+    ...parsed,
+    lanes: parsed.lanes.map((lane) => {
+      const before = lane.points.filter((point) => point.t < at);
+      const after = lane.points.filter((point) => point.t >= at);
+      if (lane.target === RATE_TARGET || !after.length) return lane;
+      const v = sampleAutomationLane(lane, at);
+      const held = before.length
+        ? [{ t: at, v }, ...(after[0]!.t === at ? [] : [{ t: at + by, v }])]
+        : [];
+      return {
+        ...lane,
+        points: [
+          ...before,
+          ...held,
+          ...after.map((point) => ({
+            ...point,
+            t: microseconds(point.t + by),
+          })),
+        ],
+      };
+    }),
+  });
+}
+
+/**
+ * One clip's automation from two pieces': the first's up to its `end`, holding its level there,
+ * then the second's from `at`, both in seconds into the first.
+ */
+export function joinAutomation(
+  first: string | null,
+  second: string | null,
+  end: number,
+  at: number,
+) {
+  if (!first && !second) return null;
+  const lanes = (automation: string | null) =>
+    automation ? parseAutomation(automation).lanes : [];
+  const targets = new Set(
+    [...lanes(first), ...lanes(second)].map((lane) => lane.target),
+  );
+  return serializeAutomation({
+    ...parseAutomation((first ?? second)!),
+    lanes: [...targets].map((target) => {
+      const head = lanes(first).find((lane) => lane.target === target);
+      const tail = lanes(second).find((lane) => lane.target === target);
+      return {
+        ...(head ?? tail)!,
+        points: [
+          ...(head?.points.filter((point) => point.t < end) ?? []),
+          ...(head && at > end
+            ? [{ t: end, v: sampleAutomationLane(head, end) }]
+            : []),
+          ...(tail?.points.map((point) => ({
+            ...point,
+            t: microseconds(point.t + at),
+          })) ?? []),
+        ],
+      };
+    }),
+  });
+}
+
 /** A point on a clip's volume lane: clip-local frames, and linear gain on top of the clip's gain. */
 export interface VolumePoint {
   frame: number;

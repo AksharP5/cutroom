@@ -59,6 +59,8 @@ import {
   clearAudioAutomation,
   clipFades,
   CUTROOM_AUDIO_GROUP_PREFIX,
+  joinAutomation,
+  openAutomation,
   trackGainWarning,
   windowMix,
   withVolumePoints,
@@ -98,6 +100,8 @@ import { canRemoveBackground, editBackground } from "./background";
 import {
   moveKeyframe,
   holdKeyframes,
+  joinKeyframes,
+  openKeyframes,
   parseKeyframeValue,
   removeKeyframe,
   replaceKeyframes,
@@ -3702,11 +3706,15 @@ function removeTime(
 /** Time an edit outside the engine took out (`frames` < 0, from `at`) or put in at `at`. */
 export type TimeChange = { at: number; frames: number };
 
+/** An edit opened time on a track whose clips ran through the edit point, leaving empty frames. */
+type RippleGapObserver = (track: number, name: string, frames: number) => void;
+
 /**
  * Ripples the tracks that follow an edit made outside the engine, such as a Script cut, which
- * rebuilt the `own` tracks itself: sync-locked tracks lose and gain the same time, as they do for a
- * ripple delete, and refuse to take a clip off whole. `changes` are in the timeline's frames, and
- * `fixed` clips stay as they are.
+ * rebuilt the `own` tracks itself. Sync-locked tracks lose and gain the same time, as they do for a
+ * ripple delete. Taking time out refuses to take a clip off whole, unless it is a piece of a clip
+ * the edit cut up. Putting time back never refuses: see `restoreTime`. `changes` are in the
+ * timeline's frames, and `fixed` clips stay as they are.
  */
 export function rippleAlong(
   timeline: Timeline,
@@ -3717,7 +3725,11 @@ export function rippleAlong(
     newId = randomClipId,
     retired = new Set(),
     onCreate = () => {},
-  }: Pick<ApplyOptions, "newId" | "retired" | "onCreate"> = {},
+    onRippleCut,
+    onGap,
+  }: Pick<ApplyOptions, "newId" | "retired" | "onCreate" | "onRippleCut"> & {
+    onGap?: RippleGapObserver;
+  } = {},
 ): Timeline {
   const tracks = rippleTracks(timeline, []);
   for (const index of own) tracks.delete(index);
@@ -3737,30 +3749,38 @@ export function rippleAlong(
       return id;
     },
   };
+  const report = rippleObserver(timeline, [...own], onRippleCut);
+  const gap =
+    onGap &&
+    ((track: number, frames: number) =>
+      onGap(
+        track,
+        timeline.tracks.find(({ index }) => index === track)?.name ||
+          trackLabel(timeline, track),
+        frames,
+      ));
   const whole = new Map<number, Clip[]>();
   // Right to left, so every change is still where the original timeline puts it.
   const clips = changes
     .toSorted((a, b) => b.at - a.at)
     .reduce((clips, { at, frames }) => {
       if (frames > 0)
-        return insertTime(
-          clips,
-          tracks,
-          () => at,
-          frames,
-          timeline,
-          mint,
-          fixed,
-        );
-      reportRemovedTime(
+        return restoreTime(clips, tracks, at, frames, timeline, fixed, gap);
+      const taken = reportRemovedTime(
         clips,
         tracks,
         () => at,
         -frames,
-        undefined,
+        report,
         fixed,
-        whole,
       );
+      for (const [track, removed] of taken) {
+        const refused = removed.filter(
+          (clip) => !cutUp(clips, clip, at, at - frames),
+        );
+        if (refused.length)
+          whole.set(track, [...(whole.get(track) ?? []), ...refused]);
+      }
       return removeTime(
         clips,
         tracks,
@@ -3776,6 +3796,201 @@ export function rippleAlong(
   return updateVersionFits(
     fitTransitions(settle(timeline, { ...timeline, clips })),
   );
+}
+
+/** Clips that are pieces of one clip: one file, the same settings, whatever their timing and envelopes. */
+function samePiece(a: Clip, b: Clip): boolean {
+  if (a.src === null || a.src !== b.src || a.track !== b.track) return false;
+  const settings = (clip: Clip) =>
+    JSON.stringify(
+      canonical({
+        ...clip,
+        id: null,
+        link: null,
+        start: null,
+        duration: null,
+        mediaStart: null,
+        keyframes: null,
+        automation: null,
+        fadeIn: null,
+        fadeOut: null,
+        transitionIn: null,
+        transitionOut: null,
+        startRef: null,
+        speedSpan: null,
+        sourceRestrictions: null,
+        versions: null,
+      }),
+    );
+  return settings(a) === settings(b);
+}
+
+/**
+ * Whether a clip lying wholly inside the time from `from` to `to` is a piece of a clip that time
+ * cuts up, as earlier Script cuts leave a music bed: pieces of it touch end to end on its track,
+ * and one of them reaches outside that time.
+ */
+function cutUp(clips: Clip[], clip: Clip, from: number, to: number) {
+  const chain = new Set([clip]);
+  for (const piece of chain) {
+    if (piece.start < from || clipEnd(piece) > to) return true;
+    for (const other of clips)
+      if (
+        !chain.has(other) &&
+        (clipEnd(other) === piece.start || other.start === clipEnd(piece)) &&
+        samePiece(other, piece)
+      )
+        chain.add(other);
+  }
+  return false;
+}
+
+/**
+ * Puts `duration` frames back at `at` on tracks that follow, the way an editor expects a restored
+ * cut to look:
+ * - A clip ending at `at` whose next piece on its track picks up `g` frames later in the same
+ *   source, as a cut leaves a music bed, plays on for up to `g` of those frames.
+ * - A clip playing across `at` stays one clip and gets longer: graphics by `duration`, media by as
+ *   much source as is left before its next piece or its file's end. Its volume points and
+ *   keyframes after `at` move later with the clips around them.
+ * - Clips from `at` on move later, opening time.
+ * A clip whose source now reaches its next piece's becomes one clip with it, playing on through
+ * any frames still between them. Speed-ramped clips neither lengthen nor rejoin. Empty frames left
+ * between clips are reported.
+ */
+function restoreTime(
+  clips: Clip[],
+  tracks: ReadonlySet<number>,
+  at: number,
+  duration: number,
+  timeline: Timeline,
+  fixed: ReadonlySet<string>,
+  report?: (track: number, frames: number) => void,
+): Clip[] {
+  const { fps } = timeline;
+  const follows = (clip: Clip) =>
+    !fixed.has(clip.id) && tracks.has(clip.track) && !hasRamp(clip);
+  // Frames of source between a clip's out point and where its next piece picks up.
+  const sourceGap = (clip: Clip) => {
+    const next = clips.find(
+      (other) =>
+        other.start === clipEnd(clip) &&
+        other.mediaStart !== null &&
+        follows(other) &&
+        samePiece(clip, other),
+    );
+    if (!next || clip.mediaStart === null) return;
+    const gap =
+      Number(
+        firstFrame(
+          positionAtSource(
+            resolveClip(clip, fps),
+            micros(attrMicros(next.mediaStart!)),
+          ),
+          fps,
+        ),
+      ) - clipEnd(clip);
+    return gap > 0 ? { next, gap } : undefined;
+  };
+  const rejoins = new Map<string, string>();
+  const restored = clips.map((clip) => {
+    if (!tracks.has(clip.track) || fixed.has(clip.id)) return clip;
+    if (clip.start >= at) return { ...clip, start: clip.start + duration };
+    const end = clipEnd(clip);
+    if (end < at || !follows(clip)) return clip;
+    const after = sourceGap(clip);
+    if (after && after.gap <= duration) rejoins.set(after.next.id, clip.id);
+    const room =
+      clip.mediaStart === null || clip.loop
+        ? duration
+        : Math.min(
+            duration,
+            Math.max(0, after?.gap ?? framesAfterOut(clip, fps)),
+          );
+    if (end === at)
+      return after
+        ? windowClip(clip, clip.start, end + room, fps, "trim")
+        : clip;
+    const longer = windowClip(clip, clip.start, end + room, fps, "trim");
+    return {
+      ...longer,
+      automation: openAutomation(
+        longer.automation,
+        frameTime(at - clip.start, fps),
+        frameTime(duration, fps),
+      ),
+      keyframes: openKeyframes(longer, at - clip.start, duration),
+    };
+  });
+  const byId = new Map(restored.map((clip) => [clip.id, clip]));
+  for (const [right, left] of rejoins) {
+    byId.set(left, rejoined(byId.get(left)!, byId.get(right)!, fps));
+    byId.delete(right);
+  }
+  const next = [...byId.values()];
+  if (report)
+    for (const track of tracks) {
+      const covered = (clips: Clip[]) =>
+        mergeRanges(
+          clips
+            .filter((clip) => clip.track === track && !fixed.has(clip.id))
+            .map((clip) => [clip.start, clipEnd(clip)] as const),
+        );
+      const after = covered(next);
+      // Time that ran through `at` should run through the frames put back too.
+      let empty = 0;
+      for (const [start, end] of covered(clips)) {
+        const [from, to] =
+          start >= at
+            ? [start + duration, end + duration]
+            : end > at
+              ? [start, end + duration]
+              : [start, end];
+        const inside = after.filter(([start, end]) => start < to && end > from);
+        for (const [index, [start]] of inside.entries())
+          empty += Math.max(0, start - (index ? inside[index - 1]![1] : from));
+      }
+      if (empty) report(track, empty);
+    }
+  return next;
+}
+
+/**
+ * Two pieces of one clip as one again. The first's source reaches the second's, and it plays on
+ * through any frames between them, as far as its file allows; the second's volume points and
+ * keyframes stay where they are on the timeline.
+ */
+function rejoined(left: Clip, right: Clip, fps: Fps): Clip {
+  const between = right.start - clipEnd(left);
+  const one = joinedClip(left, right);
+  if (!between) {
+    const tail = windowClip(one, right.start, clipEnd(right), fps);
+    const same = (field: "automation" | "keyframes") =>
+      JSON.stringify(canonical(tail[field])) ===
+      JSON.stringify(canonical(right[field]));
+    // A volume point or keyframe added to either piece since the cut keeps its place.
+    if (same("automation") && same("keyframes")) return one;
+  }
+  return {
+    ...one,
+    duration:
+      one.duration +
+      (left.mediaStart === null || left.loop
+        ? between
+        : Math.min(between, Math.max(0, framesAfterOut(right, fps)))),
+    automation: joinAutomation(
+      left.automation,
+      right.automation,
+      frameTime(left.duration, fps),
+      frameTime(right.start - left.start, fps),
+    ),
+    keyframes: joinKeyframes(
+      left,
+      right,
+      left.duration,
+      right.start - left.start,
+    ),
+  };
 }
 
 /** Extending a ripple trim opens time at the old edge, cutting overlapping clips there. */

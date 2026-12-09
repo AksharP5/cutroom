@@ -8,6 +8,7 @@ import { NotebookSchema } from "../src/shared/review";
 import { createTranscriptService } from "../src/server/transcript/service";
 import { listMedia } from "../src/server/projects/media";
 import {
+  EDIT_SUMMARY_HEADER,
   emptyTimelineSettings,
   TimelineViewSchema,
 } from "../src/shared/timeline/schema";
@@ -1842,10 +1843,8 @@ test("a script cut moves B-roll, titles and the music bed on sync-locked tracks,
     const restored = await read();
     expect(restored.broll).toEqual(before.broll);
     expect(restored.title).toEqual(before.title);
-    expect(restored.bed.map(([start, , media]) => start === media)).toEqual([
-      true,
-      true,
-    ]);
+    // The bed's two pieces are one clip again, playing through the restored words.
+    expect(restored.bed).toEqual(before.bed);
 
     // A clip that lies wholly inside the cut words is never taken off quietly.
     await commands([
@@ -1861,6 +1860,195 @@ test("a script cut moves B-roll, titles and the music bed on sync-locked tracks,
       "Would also remove 1 clip on V5.",
     );
     expect(await readFile(index, "utf8")).toBe(unchanged);
+  } finally {
+    await service.dispose();
+    await fixture.close();
+  }
+});
+
+/** A take of 30 one-second words on V1/A1, linked, with `extra` clips after it. */
+async function wordsProject(name: string, extra = "") {
+  const page = `<!doctype html><html><head></head><body><main id="main" data-composition-id="main" data-width="1920" data-height="1080" data-fps="30" data-duration="30"><video id="take" src="footage.mp4" muted data-start="0" data-duration="30" data-track-index="0" data-media-start="0" data-link="lk-1"></video><audio id="take-sound" src="footage.mp4" data-start="0" data-duration="30" data-track-index="1" data-media-start="0" data-link="lk-1"></audio>${extra}</main></body></html>`;
+  const { fixture, service, project, index, commands } = await offsetProject(
+    name,
+    page,
+  );
+  const view = async () =>
+    TimelineViewSchema.parse(
+      await (await fixture.request(`/projects/${project.id}/timeline`)).json(),
+    ).timeline;
+  const transcript = await service.importTranscript(project, {
+    sourceFile: "index.html",
+    mediaPath: "footage.mp4",
+    elementId: "take",
+    language: "en",
+    words: Array.from({ length: 30 }, (_, i) => ({
+      id: `w${i}`,
+      text: "word",
+      start: i,
+      end: i + 0.9,
+    })),
+  });
+  const edit = (action: "cut" | "restore", ...wordIds: string[]) =>
+    service.cutWords(project, transcript.id, { action, wordIds });
+  const track = async (index: number) =>
+    (await view()).clips
+      .filter((clip) => clip.track === index)
+      .toSorted((a, b) => a.start - b.start)
+      .map(({ start, duration, mediaStart }) => [
+        start,
+        duration,
+        Math.round((mediaStart ?? 0) * 30),
+      ]);
+  return { fixture, service, project, index, commands, view, edit, track };
+}
+
+test("a script cut matches Shift+X on the selected clip, and restoring the words puts every other track back", async () => {
+  // B-roll after the cut, B-roll and its linked sound across it, a title, a ducked bed, a clip on a
+  // locked track and one on a track with sync lock off.
+  const extra = `<video id="broll" src="footage.mp4" muted data-start="15" data-duration="3" data-track-index="2" data-media-start="2"></video><video id="span" src="footage.mp4" muted data-start="8" data-duration="6" data-track-index="3" data-media-start="1" data-link="lk-9"></video><audio id="span-sound" src="footage.mp4" data-start="8" data-duration="6" data-track-index="7" data-media-start="1" data-link="lk-9"></audio><div id="title" class="clip" data-start="20" data-duration="2" data-track-index="4">Title</div><audio id="bed" src="footage.mp4" data-start="0" data-duration="30" data-track-index="5" data-media-start="0"></audio><div id="locked" class="clip" data-start="18" data-duration="2" data-track-index="6">Locked</div><div id="free" class="clip" data-start="22" data-duration="2" data-track-index="8">Free</div>`;
+  const script = await wordsProject("Script", extra);
+  const shiftX = await wordsProject("Shift+X", extra);
+  try {
+    for (const { commands } of [script, shiftX])
+      await commands([
+        {
+          type: "setClip",
+          clipId: "bed",
+          automation: {
+            volume: [
+              { frame: 0, gain: 1 },
+              { frame: 290, gain: 1 },
+              { frame: 300, gain: 0.3 },
+              { frame: 600, gain: 0.3 },
+              { frame: 610, gain: 1 },
+            ],
+          },
+        },
+        { type: "setTrack", index: 6, locked: true },
+        { type: "setTrack", index: 8, syncLock: false },
+      ]);
+    const others = async (project: typeof script) =>
+      (await project.view()).clips
+        .filter((clip) => clip.track >= 2)
+        .toSorted((a, b) => a.track - b.track || a.start - b.start);
+    const original = await others(script);
+    const cut = await script.edit("cut", "w10", "w11");
+    expect(cut.label).toBe(
+      "Cut script words, also cut V3 in 1 place, A2 in 1 place, A3 in 1 place",
+    );
+    // Undo names it the same way.
+    const history = (await (
+      await script.fixture.request(`/projects/${script.project.id}/history`)
+    ).json()) as { entries: { label: string }[] };
+    expect(history.entries.map(({ label }) => label)).toContain(cut.label);
+    // Razor the take at the same frames and ripple delete the piece between.
+    const from = 300;
+    const to = (await script.track(0))[1]![0]! === from ? from + 57 : NaN;
+    await shiftX.commands([
+      { type: "split", at: from, clipIds: ["take", "take-sound"] },
+    ]);
+    const right = (await shiftX.view()).clips
+      .filter((clip) => clip.track <= 1 && clip.start === from)
+      .map((clip) => clip.id);
+    await shiftX.commands([{ type: "split", at: to, clipIds: right }]);
+    await shiftX.commands([{ type: "remove", clipIds: right, ripple: true }]);
+    const shape = (clips: Awaited<ReturnType<typeof others>>) =>
+      clips.map(({ id, link, ...clip }) => ({
+        ...clip,
+        piece: id.replace(/-[a-z0-9]{6}$/, ""),
+        linked: link !== null,
+      }));
+    expect(shape(await others(script))).toEqual(shape(await others(shiftX)));
+    // Review marks the clips the cut changed, not the B-roll and title it only moved.
+    expect([...cut.review.shifted]).toEqual(
+      expect.arrayContaining(["broll", "title"]),
+    );
+    expect(cut.review.shifted.has("bed")).toBe(false);
+
+    const restored = await script.edit("restore", "w10", "w11");
+    expect(restored.label).toBe("Restore script words");
+    expect(await others(script)).toEqual(original);
+  } finally {
+    for (const { service, fixture } of [script, shiftX]) {
+      await service.dispose();
+      await fixture.close();
+    }
+  }
+});
+
+test("a script cut between two earlier ones takes the bed's piece with it, and restores in any order leave one bed", async () => {
+  const { service, fixture, edit, track } = await wordsProject(
+    "Bed pieces",
+    `<audio id="bed" src="bed.m4a" data-start="0" data-duration="30" data-track-index="2" data-media-start="0"></audio>`,
+  );
+  try {
+    await edit("cut", "w5");
+    await edit("cut", "w10");
+    expect(await track(2)).toHaveLength(3);
+    // The bed's middle piece lies wholly inside these words, as the two cuts left it.
+    await edit("cut", "w6", "w7", "w8", "w9");
+    expect(await track(2)).toEqual([
+      [0, 150, 0],
+      [150, 573, 327],
+    ]);
+    for (const word of ["w8", "w5", "w10", "w6", "w9", "w7"]) {
+      const { label } = await edit("restore", word);
+      expect(label).toBe("Restore script words");
+    }
+    expect(await track(2)).toEqual([[0, 900, 0]]);
+  } finally {
+    await service.dispose();
+    await fixture.close();
+  }
+});
+
+test("restored words play their own sound after it was unlinked from the picture", async () => {
+  const { service, fixture, view, commands, edit, track } =
+    await wordsProject("Unlinked sound");
+  try {
+    await edit("cut", "w3");
+    await commands([
+      {
+        type: "unlink",
+        clipIds: (await view()).clips
+          .filter((clip) => clip.track === 0)
+          .map((clip) => clip.id),
+      },
+    ]);
+    await edit("cut", "w10");
+    await edit("restore", "w10");
+    expect(await track(1)).toEqual(await track(0));
+    expect(await track(1)).toEqual([
+      [0, 90, 0],
+      [90, 783, 117],
+    ]);
+  } finally {
+    await service.dispose();
+    await fixture.close();
+  }
+});
+
+test("restoring words cut before the bed was placed lengthens the bed, and a gap it opens is named", async () => {
+  const { service, fixture, index, edit, track } =
+    await wordsProject("Bed placed later");
+  try {
+    await edit("cut", "w10");
+    // Placed after the cut: the bed under all of it, and two shots that meet where the words were.
+    await writeFile(
+      index,
+      (await readFile(index, "utf8")).replace(
+        "</main>",
+        `<audio id="bed" src="bed.m4a" data-start="0" data-duration="29.1" data-track-index="2" data-media-start="0"></audio><video id="before" src="a.mp4" muted data-start="8" data-duration="2" data-track-index="3" data-media-start="0"></video><video id="after" src="b.mp4" muted data-start="10" data-duration="2" data-track-index="3" data-media-start="0"></video></main>`,
+      ),
+    );
+    const { label } = await edit("restore", "w10");
+    expect(label).toBe("Restore script words, left a gap on V2 in 1 place");
+    expect(await track(2)).toEqual([[0, 900, 0]]);
+    expect(await track(3)).toEqual([
+      [240, 60, 0],
+      [327, 60, 0],
+    ]);
   } finally {
     await service.dispose();
     await fixture.close();
@@ -2331,19 +2519,19 @@ test("an agent's script cut marks the pieces it changed and where footage left, 
       },
     );
     expect(response.status).toBe(200);
+    // The sentence an agent's reply ends with, which names any other track the cut reached.
+    expect(decodeURIComponent(response.headers.get(EDIT_SUMMARY_HEADER)!)).toBe(
+      "Cut script words",
+    );
     const { agentChanges: changes, clipEdits } =
       await fixture.review.clipChanges(project, "index.html");
-    expect(changes).toHaveLength(3);
+    expect(changes).toHaveLength(2);
     expect(changes).toContain("footage");
-    // The ripple only moved the next clip; review marks the frame the cut closed instead.
+    // The ripple only moved the next clip and the overlay on the track above; review marks the
+    // frame the cut closed instead.
     expect(changes).not.toContain("following");
+    expect(changes).not.toContain("other-track");
     expect(new Set(clipEdits.map((edit) => edit.frame))).toEqual(new Set([60]));
-    // Upstream serialization adds data-hf-id to this element, so its source bytes changed too.
-    expect(changes).toContain("other-track");
-    const element = /<div[^>]*id="other-track"[^>]*>/.exec(
-      await readFile(join(project.path, "index.html"), "utf8"),
-    )?.[0];
-    expect(element).toContain("data-hf-id=");
     // The undo history credits the cut to the agent, not to the person.
     const history = (await (
       await fixture.request(`/projects/${project.id}/history`)

@@ -35,6 +35,8 @@ import {
 } from "../../shared/timeline/apply";
 import type { ClipOrigin } from "../../shared/timeline/apply";
 import { emptyTimelineSettings } from "../../shared/timeline/schema";
+import type { RippleCut } from "../../shared/timeline/schema";
+import { rippleCutSuffix, rippleGapSuffix } from "../../shared/timeline/labels";
 import { REGION_ATTRIBUTE } from "../../shared/timeline/regionStyle";
 import {
   type ParsedComposition,
@@ -302,9 +304,27 @@ export function createTranscriptService(
   ) => {
     // What review marks: the pieces the cut changed and where footage left, not every piece it moved.
     const review = { shifted: new Set<string>(), frames: [] as number[] };
+    // Other tracks the cut also cut, or the restore left empty time on, as a ripple delete names them.
+    const cuts = new Map<number, RippleCut>();
+    const gaps = new Map<number, RippleCut>();
+    const label = () =>
+      input.action === "cut"
+        ? `Cut script words${rippleCutSuffix([...cuts.values()].toSorted((a, b) => a.track - b.track))}`
+        : `Restore script words${rippleGapSuffix([...gaps.values()].toSorted((a, b) => a.track - b.track))}`;
+    const count =
+      (into: Map<number, RippleCut>) =>
+      (track: number, name: string, frames: number) => {
+        const previous = into.get(track);
+        into.set(track, {
+          track,
+          name,
+          count: (previous?.count ?? 0) + 1,
+          framesRemoved: (previous?.framesRemoved ?? 0) + frames,
+        });
+      };
     const result = await store.mutateWithEntry(
       project,
-      input.action === "cut" ? "Cut script words" : "Restore script words",
+      label(),
       async () => {
         const document = await store.document(project);
         const transcript = document.transcripts.find(
@@ -387,14 +407,15 @@ export function createTranscriptService(
         // words are placed again below.
         let rippled = cut;
         let written: ParsedComposition | undefined;
+        const moved = new Set<string>();
         if (changes.length) {
           const parsed = parseComposition(cut, settings);
           const captions = cut.includes(
             `data-track-kind="${CAPTIONS_TRACK_KIND}"`,
           )
-            ? (await placedCaptions(project, transcript.sourceFile, cut)).find(
-                (item) => item.captions.transcriptId === transcript.id,
-              )
+            ? (
+                await placedCaptions(project, transcript.sourceFile, parsed)
+              ).find((item) => item.captions.transcriptId === transcript.id)
             : undefined;
           const origins = new Map<string, ClipOrigin>();
           try {
@@ -411,8 +432,24 @@ export function createTranscriptService(
                   return id;
                 },
                 onCreate: (id, origin) => origins.set(id, origin),
+                onRippleCut: count(cuts),
+                onGap: count(gaps),
               },
             );
+            // Clips on other tracks that only moved are not changes to review.
+            const before = new Map(
+              parsed.timeline.clips.map((clip) => [clip.id, clip]),
+            );
+            for (const clip of timeline.clips) {
+              const was = before.get(clip.id);
+              if (
+                was &&
+                was.start !== clip.start &&
+                !own.includes(clip.track) &&
+                Bun.deepEquals({ ...was, start: 0 }, { ...clip, start: 0 })
+              )
+                moved.add(clip.id);
+            }
             if (timeline !== parsed.timeline) {
               rippled = patchComposition(parsed, timeline, origins);
               written = parseComposition(rippled, settings);
@@ -438,7 +475,7 @@ export function createTranscriptService(
         // The original piece and every old piece leave the file, so their ids are spent too.
         await recordClipIds(project, used);
         transcript.cutWordIds = nextIds;
-        review.shifted = new Set(shifted);
+        review.shifted = new Set([...shifted, ...moved]);
         review.frames = frames;
         // A partner the owner unlinked since the last cut is no longer Script's to cut.
         transcript.original.partners = partners.length ? partners : undefined;
@@ -466,8 +503,9 @@ export function createTranscriptService(
         return transcriptView(transcript);
       },
       who,
+      { relabel: label },
     );
-    return { ...result, review };
+    return { ...result, review, label: label() };
   };
 
   const start = async (
