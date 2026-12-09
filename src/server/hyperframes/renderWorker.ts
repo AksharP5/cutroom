@@ -187,11 +187,7 @@ try {
     if (room !== -Infinity)
       send({
         type: "note",
-        note: {
-          start: 0,
-          end: 0,
-          reason: `Graded videos are captured from JPEG frames, which a strong grade can shift by a few levels, since lossless frames would not fit in half of the ${(free / 1024 ** 3).toFixed(1)} GB of free disk`,
-        },
+        note: `Some graded clips used JPEG frames, which a strong grade can shift by a few levels: their lossless frames needed more than half of the ${(free / 1024 ** 3).toFixed(1)} GB of free disk. Free up space for a lossless export.`,
       });
     room = -Infinity;
     return undefined;

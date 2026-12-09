@@ -83,6 +83,7 @@ type RenderState = ReturnType<StudioApiAdapter["startRender"]> & {
   /** How the frames were drawn: from the sources, by capturing the browser, or both. */
   renderer?: "direct" | "mixed" | "capture" | "layered";
   captureNotes?: ExportCaptureNote[];
+  notes?: string[];
   /** The H.264 encoder: NVENC for an export drawn wholly from its sources on a working GPU. */
   encoder?: "libx264" | "h264_nvenc";
   sizeBytes?: number;
@@ -107,7 +108,7 @@ const WorkerEvent = z.discriminatedUnion("type", [
     type: z.literal("capture-fallback"),
     note: ExportCaptureNoteSchema,
   }),
-  z.object({ type: z.literal("note"), note: ExportCaptureNoteSchema }),
+  z.object({ type: z.literal("note"), note: z.string() }),
   z.object({
     type: z.literal("error"),
     cancelled: z.boolean(),
@@ -844,7 +845,7 @@ export function createRenderWorkers(configuration: {
             if (event.type === "capture-fallback")
               state.captureNotes = [event.note];
             if (event.type === "note")
-              state.captureNotes = [...(state.captureNotes ?? []), event.note];
+              state.notes = [...(state.notes ?? []), event.note];
             if (event.type === "complete") {
               completed = true;
               state.audioLoweredDb = event.audioLoweredDb;
