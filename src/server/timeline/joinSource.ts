@@ -236,11 +236,16 @@ export function joinSourceCheck(
           ? "this composition has styles that may depend on the cut"
           : undefined;
 
+  const saved = new Map(parsed.timeline.clips.map((clip) => [clip.id, clip]));
   const sameWindow = (attrs: SourceElement["attrs"], clip: Clip) => {
     const seconds = (name: string, expected: number, optional = false) =>
       attrs[name] === undefined
         ? optional && expected === 0
         : parseNumeric(attrs[name]) === expected;
+    const sourceStart =
+      attrs["data-playback-start"] === undefined
+        ? "data-media-start"
+        : "data-playback-start";
     const automation = attrs["data-automation"];
     return (
       attrs["data-end"] === undefined &&
@@ -250,13 +255,11 @@ export function joinSourceCheck(
         attrs["data-media-start"] !== undefined &&
         attrs["data-playback-start"] !== undefined
       ) &&
-      seconds(
-        attrs["data-playback-start"] === undefined
-          ? "data-media-start"
-          : "data-playback-start",
-        clip.mediaStart ?? 0,
-        true,
-      ) &&
+      (seconds(sourceStart, clip.mediaStart ?? 0, true) ||
+        // A sped-up clip's source start written between two frames' source times reads as the
+        // nearest one the timeline can hold, a microsecond away. The element still plays as the clip.
+        (attrs[sourceStart] !== undefined &&
+          saved.get(attrs.id ?? "")?.mediaStart === clip.mediaStart)) &&
       seconds("data-fade-in", toSeconds(clip.fadeIn, fps), true) &&
       seconds("data-fade-out", toSeconds(clip.fadeOut, fps), true) &&
       (attrs[KEYFRAMES_ATTRIBUTE] ?? null) ===

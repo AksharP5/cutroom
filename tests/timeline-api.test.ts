@@ -2566,6 +2566,38 @@ test("footage Cutroom placed joins back into one clip after a razor", async () =
   }
 });
 
+test("a sped-up clip whose written source start falls between frames joins back after a razor", async () => {
+  const { request, store, review, app, close } = await projectFixture();
+  app.route("/api/cutroom", createTimelineRoutes(store, review));
+  const project = await store.create({ name: "Join sped up" });
+  const api = `/projects/${project.id}`;
+  const edit = async (commands: CommandInput[]) => {
+    const { revision } = TimelineViewSchema.parse(
+      await (await request(`${api}/timeline`)).json(),
+    );
+    const response = await request(`${api}/commands`, "POST", {
+      expectedRevision: revision,
+      commands,
+    });
+    const body = await response.text();
+    expect(response.status, body).toBe(200);
+    return TimelineViewSchema.parse(JSON.parse(body)).timeline.clips;
+  };
+  try {
+    await writeFile(join(project.path, "take.mp4"), "media");
+    // At 2x a frame holds 1/15 s of source, so 0.5 s sits half a frame between two frames' starts.
+    const html = `<!doctype html><html><body><main data-composition-id="main" data-width="1920" data-height="1080" data-fps="30" data-duration="4"><audio id="take" src="take.mp4" data-start="0" data-duration="4" data-track-index="0" data-media-start="0.5" data-playback-rate="2"></audio></main></body></html>`;
+    await writeFile(join(project.path, "index.html"), html);
+    const right = (
+      await edit([{ type: "split", at: 17, clipIds: ["take"] }])
+    ).find(({ start }) => start === 17)!;
+    await edit([{ type: "join", from: "take", to: right.id }]);
+    expect(await readFile(join(project.path, "index.html"), "utf8")).toBe(html);
+  } finally {
+    await close();
+  }
+});
+
 test("a range delete's change row reads as one edit at its In point", async () => {
   const fixture = await timelineFixture();
   const { project } = fixture;

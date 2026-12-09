@@ -14,6 +14,7 @@ import type {
 import { z } from "zod";
 import { HttpError } from "../../shared/errors";
 import { canonicalSeconds } from "../../shared/timeline/apply";
+import type { TimeChange } from "../../shared/timeline/apply";
 import { LOOK_ATTRIBUTE } from "../../shared/timeline/look";
 import type { Fps } from "../../shared/timeline/schema";
 import { REGION_ATTRIBUTE } from "../../shared/timeline/regionStyle";
@@ -550,7 +551,8 @@ function currentPartners(
  * Script cuts rebuild the transcript's media lane, and the lane of each clip still linked to it, in
  * one pass over the document. Piece edges are whole frames, so picture and sound are cut at the same
  * frames whatever their in-points, and every lane ripples by the same amount. A piece whose first
- * frame the cut keeps keeps its element and id. Other tracks keep their authored timing.
+ * frame the cut keeps keeps its element and id. Other tracks follow through `rippleAlong`, from the
+ * `changes` it returns.
  */
 export function applyTranscriptCuts(
   source: string,
@@ -568,6 +570,9 @@ export function applyTranscriptCuts(
   shifted: string[];
   /** The timeline frames where footage left, which review marks. */
   frames: number[];
+  /** The tracks the cut rebuilt, and the time it took out or put back on the ones that follow. */
+  tracks: number[];
+  changes: TimeChange[];
 } {
   const { document } = parseSourceDocument(source);
   const root = document.querySelector("[data-composition-id]");
@@ -1044,6 +1049,50 @@ export function applyTranscriptCuts(
   if (stored.length)
     anchor.setAttribute(HELD_ATTRIBUTE, JSON.stringify(stored));
   else anchor.removeAttribute(HELD_ATTRIBUTE);
+  // Where footage left or came back, in the frames before the cut, for the tracks that follow it.
+  const changes: TimeChange[] = [];
+  const covers = (spans: Span[], frame: number) =>
+    spans.some(({ from, to }) => frameOf(from) <= frame && frame < frameOf(to));
+  const bounds = [
+    ...new Set(
+      [...prior, ...next].flatMap(({ from, to }) => [
+        frameOf(from),
+        frameOf(to),
+      ]),
+    ),
+  ].toSorted((a, b) => a - b);
+  let oldAt = frameOf(currentStart);
+  for (const [index, from] of bounds.slice(0, -1).entries()) {
+    const length = bounds[index + 1]! - from;
+    const was = covers(prior, from);
+    const frames = was ? -length : length;
+    if (was !== covers(next, from)) {
+      const last = changes.at(-1);
+      // One stretch is one change, so a clip it takes off whole is seen whole.
+      if (
+        last &&
+        Math.sign(last.frames) === Math.sign(frames) &&
+        (was ? last.at - last.frames : last.at) === oldAt
+      )
+        last.frames += frames;
+      else changes.push({ at: oldAt, frames });
+    }
+    if (was) oldAt += length;
+  }
+  // Only clips on other tracks that end after the cut's first change can follow it.
+  const first = changes[0] && frameTime(changes[0].at, fps);
+  const followed =
+    first !== undefined &&
+    [...document.querySelectorAll("[data-start][data-duration]")].some(
+      (element) =>
+        !tracks.has(element.getAttribute("data-track-index") ?? "0") &&
+        !nestedTiming(element) &&
+        !element.hasAttribute("data-composition-id") &&
+        !element.hasAttribute(LOOK_ATTRIBUTE) &&
+        Number(element.getAttribute("data-start")) +
+          Number(element.getAttribute("data-duration")) >
+          first,
+    );
   let cursor = currentStart;
   const starts = next.map(({ from, to }) => {
     const start = cursor;
@@ -1313,5 +1362,7 @@ export function applyTranscriptCuts(
     partners: partners.map(({ elementId, html }) => ({ elementId, html })),
     shifted,
     frames,
+    tracks: [...tracks].map(Number),
+    changes: followed ? changes : [],
   };
 }

@@ -660,3 +660,54 @@ test("J and L use the keyboard clock for taps and momentary shuttles", () => {
     if (stubbed) delete globals.cancelAnimationFrame;
   }
 });
+
+test("Space while the picture is taking an edit plays once it has, Space again takes the start back, and L never waits", async () => {
+  const globals = globalThis as Record<string, unknown>;
+  const saved = [globals.requestAnimationFrame, globals.cancelAnimationFrame];
+  globals.requestAnimationFrame = () => 1;
+  globals.cancelAnimationFrame = () => {};
+  const player = createTransport();
+  let plays = 0;
+  try {
+    player.setTimeline({
+      fps: { num: 30, den: 1 },
+      duration: 300,
+      range: { in: null, out: null },
+    });
+    player.attach({
+      play: () => void plays++,
+      pause() {},
+      seek() {},
+      time: () => 0,
+      clock: () => null,
+      playing: () => true,
+      setMuted() {},
+    });
+    let landed = () => {};
+    player.waitToStart(
+      () => new Promise<void>((resolve) => (landed = resolve)),
+    );
+    player.dispatch({ type: "toggle" });
+    await Bun.sleep(10);
+    expect(player.use.getState().state.kind).toBe("stopped");
+    expect(plays).toBe(0);
+    landed();
+    await Bun.sleep(10);
+    expect(player.use.getState().state.kind).toBe("playing");
+    expect(plays).toBe(1);
+
+    player.dispatch({ type: "toggle" });
+    player.dispatch({ type: "toggle" });
+    player.dispatch({ type: "toggle" });
+    landed();
+    await Bun.sleep(10);
+    expect(player.use.getState().state.kind).toBe("stopped");
+    expect(plays).toBe(1);
+
+    // L starts at once, so holding it plays only while it is held.
+    player.dispatch({ type: "shuttle", dir: "forward", fast: false });
+    expect(player.use.getState().state.kind).toBe("playing");
+  } finally {
+    [globals.requestAnimationFrame, globals.cancelAnimationFrame] = saved;
+  }
+});

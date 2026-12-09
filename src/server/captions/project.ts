@@ -21,6 +21,7 @@ import { readSource } from "../projects/store";
 import type { ProjectStore } from "../projects/store";
 import { projectWritePath } from "../projects/path";
 import { setElementAttributes } from "../timeline/composition";
+import type { ParsedComposition } from "../timeline/composition";
 import { transcriptView } from "../transcript/cuts";
 import { groupWords, readCaptions, renderCaptions } from "./captions";
 import type { CaptionsFrame } from "./captions";
@@ -52,36 +53,47 @@ export interface PlacedCaptions {
 export async function placedCaptions(
   project: Project,
   sourceFile: string,
-  html: string,
+  source: string | ParsedComposition,
 ): Promise<PlacedCaptions[]> {
-  const { document } = parseSourceDocument(html);
-  const hosts = [
-    ...document.querySelectorAll(
-      `[data-track-kind="${CAPTIONS_TRACK_KIND}"][data-composition-src]`,
-    ),
-  ];
+  // A caller that has parsed the composition already passes the parse.
+  const hosts =
+    typeof source === "string"
+      ? [
+          ...parseSourceDocument(source).document.querySelectorAll(
+            `[data-track-kind="${CAPTIONS_TRACK_KIND}"][data-composition-src]`,
+          ),
+        ].map((host) => (name: string) => host.getAttribute(name))
+      : [...source.elements.values()]
+          .filter(
+            ({ attrs }) =>
+              attrs["data-track-kind"] === CAPTIONS_TRACK_KIND &&
+              attrs["data-composition-src"] !== undefined,
+          )
+          .map(
+            ({ attrs }) =>
+              (name: string) =>
+                attrs[name] ?? null,
+          );
   const placed: PlacedCaptions[] = [];
-  for (const host of hosts) {
-    const file = localMediaPath(
-      sourceFile,
-      host.getAttribute("data-composition-src")!,
-    );
-    if (!file || file.startsWith("../") || !host.id) continue;
-    const source = await readSource(project, file).catch(() => null);
-    const read = source && readCaptions(source.content);
-    if (!source || !read) continue;
-    const number = (name: string) => Number(host.getAttribute(name) ?? "0");
+  for (const attribute of hosts) {
+    const id = attribute("id");
+    const file = localMediaPath(sourceFile, attribute("data-composition-src")!);
+    if (!file || file.startsWith("../") || !id) continue;
+    const written = await readSource(project, file).catch(() => null);
+    const read = written && readCaptions(written.content);
+    if (!written || !read) continue;
+    const number = (name: string) => Number(attribute(name) ?? "0");
     placed.push({
-      clipId: host.id,
+      clipId: id,
       start: number("data-start"),
       duration: number("data-duration"),
       offset: number(
-        host.hasAttribute("data-playback-start")
+        attribute("data-playback-start") !== null
           ? "data-playback-start"
           : "data-media-start",
       ),
       file,
-      version: source.version,
+      version: written.version,
       ...read,
     });
   }

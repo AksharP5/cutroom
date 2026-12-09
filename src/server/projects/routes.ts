@@ -1,5 +1,6 @@
 import {
   EDIT_HISTORY_HEADER,
+  EDIT_SUMMARY_HEADER,
   TAB_ORIGIN_HEADER,
   TabOriginSchema,
 } from "../../shared/timeline/schema";
@@ -633,28 +634,31 @@ export function createProjectRoutes(
     );
     if (!transcript) throw new HttpError(404, "Transcript not found.");
     let review: Awaited<ReturnType<typeof transcripts.cutWords>>["review"];
-    return c.json(
-      await reviews.editComposition(
-        project,
-        transcript.sourceFile,
-        c.req.header(AGENT_HEADER),
-        async () => {
-          const result = await transcripts.cutWords(
-            project,
-            transcriptId,
-            input,
-            agentWho(c, project),
-          );
-          review = result.review;
-          return result;
-        },
-        input.noteId,
-        {
-          shiftedClipIds: () => review?.shifted,
-          frames: () => review?.frames,
-        },
-      ),
+    let label = "";
+    const view = await reviews.editComposition(
+      project,
+      transcript.sourceFile,
+      c.req.header(AGENT_HEADER),
+      async () => {
+        const result = await transcripts.cutWords(
+          project,
+          transcriptId,
+          input,
+          agentWho(c, project),
+        );
+        review = result.review;
+        label = result.label;
+        return result;
+      },
+      input.noteId,
+      {
+        shiftedClipIds: () => review?.shifted,
+        frames: () => review?.frames,
+      },
     );
+    // The sentence that names other tracks the cut reached, as a timeline edit's reply has it.
+    if (label) c.header(EDIT_SUMMARY_HEADER, encodeURIComponent(label));
+    return c.json(view);
   });
   api.get("/projects/:id/history", async (c) => {
     const project = await store.get(c.req.param("id"));
