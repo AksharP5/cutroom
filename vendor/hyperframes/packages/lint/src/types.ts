@@ -1,3 +1,4 @@
+// Modified by Cutroom so a finding about two elements can name the second.
 export type HyperframeLintSeverity = "error" | "warning" | "info";
 
 export type HyperframeLintFinding = {
@@ -10,6 +11,8 @@ export type HyperframeLintFinding = {
   column?: number;
   selector?: string;
   elementId?: string;
+  /** The other element, for a finding about two, such as overlapping audio. */
+  relatedElementId?: string;
   fixHint?: string;
   snippet?: string;
   /** Optional standalone entry that command-specific guidance can act on. */
