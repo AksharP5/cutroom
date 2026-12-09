@@ -212,9 +212,9 @@ export async function prepareDirectExport(
       };
   }
   // Grades drawn one straight after another fold into one LUT, so each picture runs at most one
-  // lookup per stack: the clip's grade and the adjustments above it when nothing resizes or places
-  // the picture between them, and otherwise each stack alone. One bake per distinct grade and one
-  // cube per distinct stack, at 65 points, written where every part's FFmpeg reads it.
+  // lookup per stack: the clip's grade and the adjustments above it when nothing resizes, zooms or
+  // places the picture between them, and otherwise each stack alone. One bake per distinct grade
+  // and one cube per distinct stack, at 65 points, written where every part's FFmpeg reads it.
   const baked = new Map<string, string>();
   const grades = layers.flatMap(({ grade, adjustments, overTitle }) => [
     ...(grade ? [grade] : []),
@@ -266,6 +266,7 @@ export async function prepareDirectExport(
       !!metadata &&
       !segment.placement &&
       !segment.dissolve &&
+      !segment.zoom &&
       metadata.width === plan.width &&
       metadata.height === plan.height;
     const grade = segment.grade ? [segment.grade] : [];

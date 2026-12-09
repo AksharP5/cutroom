@@ -27,6 +27,7 @@ import {
   transitionStyle,
 } from "../src/server/timeline/transitions";
 import { planDirectExport } from "../src/server/hyperframes/directPlan";
+import { prepareDirectExport } from "../src/server/hyperframes/directExport";
 import { captureDocument } from "../src/server/hyperframes/captureWorkload";
 import {
   parseComposition,
@@ -986,6 +987,11 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
             clipId: "v0",
             grade: { adjust: { exposure: 0.2, contrast: 0.1 } },
           },
+          // The zoom layer draws between v0's grade and the look.
+          {
+            type: "setLook",
+            grade: { adjust: { contrast: 0.35, saturation: 0.25 } },
+          },
           // The incoming clip's own zoom eases in through the dissolve.
           {
             type: "setClip",
@@ -1103,6 +1109,22 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
         ),
       ).toHaveProperty("reason");
       await writeFile(join(root, "index.html"), html);
+      // A grade moves each pixel alone, but the zoom blends neighbours, so a look folded into
+      // v0's grade before the zoom moved edges by up to 207/255. Unzoomed v0 still folds.
+      const prepared = await prepareDirectExport(
+        plan,
+        root,
+        "index.html",
+        join(scratchDir, "prepared"),
+        fps,
+        new AbortController().signal,
+      );
+      if ("reason" in prepared) throw new Error(prepared.reason);
+      const lookups = (start: number) => {
+        const piece = prepared.pieces.find((piece) => piece.start === start);
+        return [piece?.cube, piece?.adjustmentCube].filter(Boolean).length;
+      };
+      expect([lookups(0), lookups(20)]).toEqual([1, 2]);
       const outputs = [];
       for (const [workers, renderer] of [
         [capture, "capture"],
