@@ -248,7 +248,7 @@ export function registerRenderIsolation(
   /** Ramp audio runs the server prepared, by `runId`. */
   rampRuns: Record<string, string> = {},
   /** Which videos' frames are extracted lossless, within the disk they may take. */
-  videoFrameFormat: NonNullable<RenderHost["videoFrameFormat"]> = () =>
+  videoFrameFormat: NonNullable<RenderHost["videoFrameFormat"]> = async () =>
     undefined,
 ) {
   rangeProgress = range?.range ? range.progress : undefined;

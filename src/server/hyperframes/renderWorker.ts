@@ -24,6 +24,7 @@ import { sampleGridAudio } from "./audioClock.ts";
 import { ExportStageError } from "./renderFailure.ts";
 import { renderForeground } from "./renderForeground.ts";
 import { lockFrameCache } from "./renderCache.ts";
+import { pngFrameBytes } from "./pngFrameBytes.ts";
 
 const Input = z.object({
   projectDir: z.string(),
@@ -159,36 +160,41 @@ try {
   // browser draws only its runs and the span joins them with the frames drawn from the sources.
   const range =
     input.range ?? (capture?.length ? input.direct?.plan.frames : undefined);
-  // Every video's frames are extracted before the browser draws, and a lossless frame takes up to
-  // 3 bytes a pixel, about ten times a JPEG's: 6.2 MB at 1080p, so 25 minutes could take 280 GB.
-  // They may take half the free disk, so they never fill it, on a large volume or a small tmpfs
-  // alike; past that, graded videos keep JPEG frames.
+  // Every video's frames are extracted before the browser draws, and a lossless frame of grainy
+  // 1080p takes about 2 MB, ten times a JPEG's, so 25 minutes could take 90 GB. Graded videos'
+  // frames may take half the free disk, so they never fill it, on a large volume or a small tmpfs
+  // alike, judged by a few frames of each source written as extraction writes them; past that,
+  // they keep JPEG frames and the Export dialog says so.
   const { bavail, bsize } = await statfs(cacheDir ?? input.scratchDir);
   const free = bavail * bsize;
   let room = free / 2;
-  const videoFrameFormat: NonNullable<RenderHost["videoFrameFormat"]> = (
+  const frameBytes = new Map<string, Promise<number>>();
+  const videoFrameFormat: NonNullable<RenderHost["videoFrameFormat"]> = async (
     video,
+    path,
     metadata,
     frames,
   ) => {
     if (
-      !lossless.all &&
-      !lossless.videos.has(video.id) &&
-      !lossless.spans.some(
-        ({ start, end }) => start < video.end && video.start < end,
-      )
+      room === -Infinity ||
+      (!lossless.all &&
+        !lossless.videos.has(video.id) &&
+        !lossless.spans.some(
+          ({ start, end }) => start < video.end && video.start < end,
+        ))
     )
       return undefined;
-    const bytes = frames * metadata.width * metadata.height * 3;
+    const sampled = frameBytes.get(path) ?? pngFrameBytes(path, metadata);
+    frameBytes.set(path, sampled);
+    const bytes = frames * (await sampled);
     if (bytes <= room) {
       room -= bytes;
       return "png";
     }
-    if (room !== -Infinity)
-      send({
-        type: "note",
-        note: `Some graded clips used JPEG frames, which a strong grade can shift by a few levels: their lossless frames needed more than half of the ${(free / 1024 ** 3).toFixed(1)} GB of free disk. Free up space for a lossless export.`,
-      });
+    send({
+      type: "note",
+      note: `Some graded clips used JPEG frames, which a strong grade can shift by a few levels: their lossless frames needed more than half of the ${(free / 1024 ** 3).toFixed(1)} GB of free disk. Free up space for a lossless export.`,
+    });
     room = -Infinity;
     return undefined;
   };
