@@ -1315,6 +1315,16 @@ Planning writes each baked grade straight to its file and reads one back, once, 
 
 The rest is the work itself: baking each grade, and folding and writing each distinct stack.
 
+A steep grade's own lookup is baked at 129 points instead of 65. At 65, one lattice step of exposure +1.5 with contrast 0.8 spans about 20 output levels, and trilinear lookup cuts across clipping and curves between its points. Every 8-bit colour, 16.7 million, went through the cubes the export prepares and FFmpeg 7.0.2's `lut3d`, and was compared with the grade's maths. Values are mean / maximum error out of 255, then the share of colours more than 4/255 off, overall and among dark colours (every channel under 64).
+
+| Clip grade, no look above                                          | Steepness |               65 points |             129 points |
+| ------------------------------------------------------------------ | --------: | ----------------------: | ---------------------: |
+| Warm Daylight preset                                               |       1.2 |        0.83 / 2, 0%, 0% |   unchanged, 65 points |
+| Exposure 1.5, contrast 0.8                                         |       5.1 |     0.35 / 5, 1.17%, 0% |       0.24 / 1, 0%, 0% |
+| Also temperature 0.6, saturation 0.9, shadows 0.8, highlights −0.8 |       9.3 | 0.44 / 10, 2.03%, 7.23% | 0.25 / 5, 0.01%, 0.15% |
+
+Under a look (contrast 0.5, saturation 0.2, temperature −0.1) both grades already measured within 4/255 with two 65-point lookups, and the finer cube changed nothing. Only steep grades pay. Each distinct one adds about 2.5 s of planning and 380 MB of transient memory while its 55 MB cube is baked, on a 4-core arm64 machine under load. Each part that draws it spends 31.7 s of FFmpeg CPU per 300 frames of 1080p, against 30.0 s at 65 points, and 22 MB more memory. With 50 distinct gentle grades, under one look or alone, planning time and peak memory stayed within run-to-run noise of before (50.9 and 50.5 s; 16.9 and 17.3 s). With 50 distinct steep grades, planning went from 16.7 s to 136.6 s.
+
 ### Fewer encoders when memory is short
 
 A mixed export reserved memory for four source encoders, 3.2 GB at 1080p, whatever was free, so a cut with one captured span asked for about 7.1 GB and refused below it. Now, when memory is short, it runs as many source encoders as fit, down to one, before it refuses. The refusal rounds the need up and the free memory down, so it can no longer read "7.1 GB ... and 7.1 GB is free".

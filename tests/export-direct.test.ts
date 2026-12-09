@@ -294,7 +294,7 @@ async function expectParity(
 }
 
 test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
-  "a look folds into a gentle grade's lookup, and after a steep grade takes its own",
+  "a look folds into a gentle grade's lookup, and a steep grade takes its own finer one",
   async () => {
     const root = await mkdtemp(join(tmpdir(), "export-fold-"));
     const fps = { num: 30, den: 1 };
@@ -319,19 +319,32 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
         );
         if ("reason" in prepared) throw new Error(prepared.reason);
         const [piece] = prepared.pieces;
-        return [piece!.cubes.length, piece!.adjustmentCubes.length];
+        // Each lookup's lattice size, from the head of its cube.
+        const sizes = (paths: string[]) =>
+          Promise.all(
+            paths.map(async (path) =>
+              Number(
+                /LUT_3D_SIZE (\d+)/.exec(
+                  await Bun.file(path).slice(0, 256).text(),
+                )?.[1],
+              ),
+            ),
+          );
+        return [await sizes(piece!.cubes), await sizes(piece!.adjustmentCubes)];
       };
       expect(
         await lookups({ adjust: { exposure: 0.2, contrast: 0.1 } }),
-      ).toEqual([1, 0]);
-      // A dark clip rescued: folding the look after it put 3.3% of colours over 4/255 off.
+      ).toEqual([[65], []]);
+      // A dark clip rescued: folding the look after it put 3.3% of colours over 4/255 off, and
+      // its own 65-point cube put 1.2%.
       expect(
         await lookups({ adjust: { exposure: 1.5, contrast: 0.8 } }),
-      ).toEqual([2, 0]);
+      ).toEqual([[129, 65], []]);
     } finally {
       await rm(root, { recursive: true, force: true });
     }
   },
+  20_000,
 );
 
 test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(

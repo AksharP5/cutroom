@@ -22,6 +22,8 @@ import { projectPath } from "../projects/path.ts";
 import {
   bakeGrade,
   composeCubes,
+  STEEP,
+  STEEP_BAKE_SIZE,
   steepness,
   writeBakedGrade,
   writeCube,
@@ -214,10 +216,13 @@ export async function prepareDirectExport(
   // Grades drawn one straight after another fold into one LUT, so a picture usually runs one lookup
   // per stack: the clip's grade and the adjustments above it when nothing resizes or places the
   // picture between them, and otherwise each stack alone. A grade after a steep one starts another
-  // lookup. Each distinct grade is baked once at 65 points and written where every part's FFmpeg
-  // reads it, then read back only when a fold needs its points, once. A 65-point cube's text is
-  // 7.4 MB and takes 114 ms to parse.
+  // lookup. Each distinct grade is baked once, at 65 points or at 129 when steep, and written where
+  // every part's FFmpeg reads it, then read back only when a fold needs its points, once. A 65-point
+  // cube's text is 7.4 MB and takes 114 ms to parse. A 17-point bake measured the same steepness as
+  // the 65-point cube for all 34 grades tried, in about 14 ms; a curve sharper than its step can
+  // only leave a grade at 65 points, as before.
   const baked = new Map<string, string>();
+  const steep = new Set<string>();
   const grades = layers.flatMap(({ grade, adjustments, overTitle }) => [
     ...(grade ? [grade] : []),
     ...(adjustments ?? []),
@@ -226,12 +231,15 @@ export async function prepareDirectExport(
   for (const grade of grades) {
     const key = JSON.stringify(grade);
     if (baked.has(key)) continue;
-    const text = await bakeGrade(
-      { path: projectDir },
-      entryFile,
-      grade,
-      65,
-    ).catch((error: unknown) => (error instanceof Error ? error : null));
+    const bake = (size: 17 | 65 | typeof STEEP_BAKE_SIZE) =>
+      bakeGrade({ path: projectDir }, entryFile, grade, size).catch(
+        (error: unknown) => (error instanceof Error ? error : null),
+      );
+    const probe = await bake(17);
+    if (probe instanceof Error || probe === null)
+      return { reason: `a grade cannot be baked (${probe?.message})` };
+    if (steepness(parseCubeLut(probe)) > STEEP) steep.add(key);
+    const text = await bake(steep.has(key) ? STEEP_BAKE_SIZE : 65);
     if (text instanceof Error || text === null)
       return { reason: `a grade cannot be baked (${text?.message})` };
     const path = join(workDir, "grades", `${baked.size}.cube`);
@@ -256,11 +264,16 @@ export async function prepareDirectExport(
     const runs: { grades: Grade[]; folded?: CubeLut3D }[] = [];
     for (const grade of stack) {
       const run = runs.at(-1);
-      const points = run && (run.folded ?? (await lut(run.grades[0]!)));
       // Folded after a steep run, the next grade drifts: exposure +1.5 with contrast 0.8 (5.1)
       // under a look put 3.3% of colours more than 4/255 off, where two lookups put none.
       // Exposure +1.5 alone (2.8) put 0.2%.
-      if (run && points && steepness(points) <= 3) {
+      const foldable =
+        run &&
+        (run.folded
+          ? steepness(run.folded) <= STEEP
+          : !steep.has(JSON.stringify(run.grades[0])));
+      if (foldable) {
+        const points = run.folded ?? (await lut(run.grades[0]!));
         run.grades.push(grade);
         run.folded = composeCubes([points, await lut(grade)]);
       } else runs.push({ grades: [grade] });

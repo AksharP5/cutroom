@@ -22,6 +22,16 @@ export const LUT_MAX_SIZE = 65;
 const LUT_VALUE_LIMIT = 4;
 /** The sizes Cutroom bakes: Resolve and FFmpeg read both. */
 export const BAKE_SIZES = [33, 65] as const;
+/**
+ * The steepness past which a grade stretches one lattice step over several output steps: its
+ * cube interpolates across clipping and curves, and a later grade folded after it drifts.
+ */
+export const STEEP = 3;
+/**
+ * The points a direct export bakes a steep grade at. At 65, exposure +1.5 with contrast 0.8 (5.1)
+ * put 1.2% of 8-bit colours more than 4/255 from its maths; at 129, none.
+ */
+export const STEEP_BAKE_SIZE = 129;
 
 /**
  * A `.cube` file read as untrusted input: bounded in bytes, strict UTF-8, one 3D table of at most
@@ -203,7 +213,7 @@ export async function bakeGrade(
   project: Pick<Project, "path">,
   composition: string,
   grade: Grade,
-  size: (typeof BAKE_SIZES)[number],
+  size: 17 | (typeof BAKE_SIZES)[number] | typeof STEEP_BAKE_SIZE,
 ) {
   const lut = grade.lut
     ? await readProjectLut(project, composition, grade.lut.src)
@@ -248,11 +258,7 @@ export function composeCubes([first, ...rest]: [CubeLut3D, ...CubeLut3D[]]) {
   return { ...first, data };
 }
 
-/**
- * How far one lattice step can move an output channel, in lattice steps: 1 for the identity.
- * Past about 3, one step of a cube spans several of the next one's, whose curve between its
- * points a folded cube only interpolates.
- */
+/** How far one lattice step can move an output channel, in lattice steps: 1 for the identity. */
 export function steepness({ size, data }: CubeLut3D) {
   let steepest = 0;
   for (const stride of [1, size, size * size])
