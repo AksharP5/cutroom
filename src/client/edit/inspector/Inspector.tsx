@@ -354,6 +354,8 @@ export function Inspector({
   // Closed until opened, so a text clip's Timing stays in view; the choice then holds.
   const [styleOpen, setStyleOpen] = useState(false);
   const [colorOpen, setColorOpen] = useState(false);
+  // The timeline's look keeps its own choice, apart from a clip's Colour.
+  const [lookOpen, setLookOpen] = useState(false);
   const [timingOpen, setTimingOpen] = useState(true);
   useEffect(() => {
     // Timeline presses prevent the browser's usual blur. Commit before they change selection.
@@ -647,6 +649,8 @@ export function Inspector({
           view={view}
           edits={changes}
           hold={holdChanges}
+          lookOpen={lookOpen}
+          onLookToggle={setLookOpen}
         />
       ) : (
         <div className="inspector-content">

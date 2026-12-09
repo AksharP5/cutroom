@@ -1281,6 +1281,19 @@ The workload is the cut above with its two 20-frame dissolves moved to the first
 
 On libx264 alone the change is no faster, so the time comes from encoding on the GPU; memory falls either way because no browser starts for the footage. Against the previous change's output, both with libx264, 4,428 of 5,400 frames are identical. The 40 dissolve frames differ from the browser's by 0.73 to 0.98/255 on average with at most 0.49/255 bias. The other 932 differing frames lie in the two parts that held a dissolve: the old export split those parts at the captured run, so its keyframes moved, and they differ by at most 1.32/255 on average and 0.49/255 bias. The sound is sample-identical.
 
+### Stacked grades in one lookup
+
+FFmpeg's `lut3d` costs about 16 s of CPU per 300 frames of 1080p, and a graded clip under an adjustment grade paid it twice. Grades with nothing between them now fold into one baked cube, so each picture runs one lookup per stack ([architecture](architecture.md#export-dialog)). In the cut from the dissolve section, 4,400 of its 5,400 frames ran two lookups and now run one; punch-ins, dissolves and titled frames still run two, because the picture changes between their grades.
+
+It was exported whole at Standard quality on December 8, 2026, alternating main (`52bf7f0`) and this change, each run starting at a 1-minute load of 8 or less with 7.3 to 8 GB free, so every run captured its titles first.
+
+| Export             | Before         | After          | CPU, before / after       | Encoder |
+| ------------------ | -------------- | -------------- | ------------------------- | ------- |
+| Whole 3:00         | 145.1, 149.4 s | 126.1, 127.7 s | 1713, 1783 / 1374, 1398 s | NVENC   |
+| Whole 3:00, no GPU | 228.2 s        | 216.3 s        | 3117 / 3033 s             | libx264 |
+
+Against main's libx264 output, 1,174 frames are identical and the rest differ by at most 1.87/255 on average with at most 0.11/255 bias per channel: the folded cube skips the 8-bit rounding between the two lookups, and the encoder spreads that across the noisy picture.
+
 ### Formats, sizes and rates
 
 MOV, WebM, GIF, another size and another frame rate are captured in the browser ([architecture](architecture.md#export-dialog)). On November 16, 2026, each case below exported the whole of a five-second 1080p30 composition, a title over a 640 x 360 picture-in-picture video, at Standard quality through the render workers, one at a time on a machine shared with other agents (13 to 14 GiB free). Two browsers captured each export. Peak memory is the summed PSS of the export's processes.
