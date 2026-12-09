@@ -245,7 +245,7 @@ test("the footage pipeline draws a punch-in as a crop of its box scaled to fill 
   if ("reason" in plan) throw new Error(plan.reason);
   expect(plan.drawable).toEqual({ a: "fill" });
   const zoom = (frame: number) =>
-    frameLayersAt(timeline, plan, frame)!.pictures[0]!.zoom!;
+    frameLayersAt(timeline, plan, frame, true)!.pictures[0]!.zoom!;
   // The export draws the same zoom from the source, frame by frame.
   const exported = planDirectExport(html, fps, { start: 0, end: 180 });
   if ("reason" in exported) throw new Error(exported.reason);
@@ -300,10 +300,12 @@ test("frames under a blur or highlight go to HyperFrames, and the rest stay on t
   ]);
   const plan = planPreviewPipeline(html, fps);
   if ("reason" in plan) throw new Error(plan.reason);
-  expect(frameLayersAt(timeline, plan, 59)?.pictures[0]?.clip.id).toBe("a");
-  expect(frameLayersAt(timeline, plan, 60)).toBeNull();
-  expect(frameLayersAt(timeline, plan, 89)).toBeNull();
-  expect(frameLayersAt(timeline, plan, 90)?.pictures[0]?.zoom).toBeNull();
+  expect(frameLayersAt(timeline, plan, 59, true)?.pictures[0]?.clip.id).toBe(
+    "a",
+  );
+  expect(frameLayersAt(timeline, plan, 60, true)).toBeNull();
+  expect(frameLayersAt(timeline, plan, 89, true)).toBeNull();
+  expect(frameLayersAt(timeline, plan, 90, true)?.pictures[0]?.zoom).toBeNull();
 });
 
 test("regions on hidden tracks leave the pipeline and the export on their sources", () => {
@@ -339,9 +341,11 @@ test("regions on hidden tracks leave the pipeline and the export on their source
   expect(html).toContain("data-cutroom-track-hidden");
   const plan = planPreviewPipeline(html, fps);
   if ("reason" in plan) throw new Error(plan.reason);
-  expect(frameLayersAt(timeline, plan, 30)?.pictures[0]?.zoom).not.toBeNull();
+  expect(
+    frameLayersAt(timeline, plan, 30, true)?.pictures[0]?.zoom,
+  ).not.toBeNull();
   // The hidden blur reads nothing, so its frames stay on the pipeline, with c unzoomed.
-  const under = frameLayersAt(timeline, plan, 130)!.pictures;
+  const under = frameLayersAt(timeline, plan, 130, true)!.pictures;
   expect(under.map(({ clip }) => clip.id)).toEqual(["c"]);
   expect(under[0]!.zoom).toBeNull();
   expect(
@@ -383,7 +387,8 @@ test("a hard zoom shows only on its own frames, at NTSC rates too", () => {
     const scale = (frame: number) =>
       Number(
         (
-          frameLayersAt(timeline, plan, frame)?.pictures[0]?.zoom?.scale ?? 1
+          frameLayersAt(timeline, plan, frame, true)?.pictures[0]?.zoom
+            ?.scale ?? 1
         ).toFixed(3),
       );
     const shown = [0, 80, 119, 120, 121, 158, 159, 160, 161].map(scale);
