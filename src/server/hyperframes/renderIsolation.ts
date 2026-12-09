@@ -284,6 +284,9 @@ export function registerRenderIsolation(
   adjustment = false,
   /** Ramp audio runs the server prepared, by `runId`. */
   rampRuns: Record<string, string> = {},
+  /** Which videos' frames are extracted lossless, within the disk they may take. */
+  videoFrameFormat: NonNullable<RenderHost["videoFrameFormat"]> = async () =>
+    undefined,
 ) {
   rangeProgress = range?.range ? range.progress : undefined;
   rangeFrames = range?.range && {
@@ -415,6 +418,7 @@ export function registerRenderIsolation(
         plan && {
           lookup: plan.lookup,
           count: plan.ordinals.length,
+          samples: plan.samples,
           cacheKey: plan.cacheKey,
           extract: (input) => pictures.extractPictures({ ...input, plan }),
         }
@@ -425,6 +429,7 @@ export function registerRenderIsolation(
     sdrColourFilters: chromeSdrColourFilters,
     // Keeps full chroma in intermediate JPEGs for every delivery format.
     fullChromaJpeg: true,
+    videoFrameFormat,
     // The server prunes under an exclusive lock. An age-based sweep during capture can remove
     // files the current render still needs.
     prunesExtractionCache: true,

@@ -273,6 +273,8 @@ export const ExportJobSchema = z.object({
   stage: z.string(),
   stageProgress: ExportStageSchema.optional(),
   captureNotes: z.array(ExportCaptureNoteSchema).optional(),
+  /** What the export did differently from what was asked, for the user to read. */
+  notes: z.array(z.string()).optional(),
   estimate: z
     .object({ milliseconds: z.number(), stage: z.string() })
     .nullable(),

@@ -18,6 +18,7 @@ import { fileURLToPath } from "node:url";
 import { createRenderWorkers } from "../src/server/hyperframes/jobs";
 import { browserExecutable } from "../src/server/hyperframes/render";
 import { probeNvenc } from "../src/server/hyperframes/nvenc";
+import { adjustmentSources } from "../src/server/hyperframes/adjustmentCapture";
 import type { Grade } from "../src/shared/timeline/grade";
 import type { Fps } from "../src/shared/timeline/schema";
 import { defaultTitle } from "../src/shared/timeline/title";
@@ -779,6 +780,213 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
   },
   // Twenty-one exports, seven of them capturing up to 105 frames in Chromium.
   420_000,
+);
+
+/**
+ * Lossless frames take about ten times a JPEG's disk, so only the videos a grade changes take
+ * them: graded themselves or inside a graded element, or under a graded layer while it shows.
+ */
+test("only the videos a grade changes extract lossless frames", () => {
+  const grade = (value: object) =>
+    ` data-color-grading="${JSON.stringify(value).replaceAll('"', "&quot;")}"`;
+  const strong = grade({ adjust: { exposure: 1.5, contrast: 0.8 } });
+  const video = (id: string, attributes = "") =>
+    `<video id="${id}" src="${id}.mp4" data-start="0" data-duration="10"${attributes}></video>`;
+  const reached = (body: string) => {
+    const { graded } = adjustmentSources(
+      `<!doctype html><html><body><main data-composition-id="main">${body}</main></body></html>`,
+    );
+    return { ...graded, videos: [...graded.videos] };
+  };
+  const none = { videos: [], spans: [], all: false };
+  // A graded still, and a grade mixed in at intensity 0, change no video's frames.
+  expect(reached(video("talk") + `<img src="logo.png"${strong}>`)).toEqual(
+    none,
+  );
+  expect(
+    reached(video("talk", grade({ adjust: { exposure: 1.5 }, intensity: 0 }))),
+  ).toEqual(none);
+  // A graded b-roll clip, and a clip inside a graded element, take lossless frames alone.
+  expect(
+    reached(
+      video("talk") +
+        video("broll", strong) +
+        `<div${strong}>${video("inset")}</div>`,
+    ),
+  ).toEqual({ ...none, videos: ["broll", "inset"] });
+  // A graded layer reaches every video while it shows; an ungraded one, none.
+  expect(
+    reached(
+      video("talk") +
+        `<div data-cutroom-adjustment data-start="2" data-duration="3"${strong}></div>` +
+        `<div data-cutroom-adjustment data-start="6" data-duration="1"></div>`,
+    ),
+  ).toEqual({ ...none, spans: [{ start: 2, end: 5 }] });
+});
+
+test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
+  "a strong grade gives frame capture the colours it gives the export from the source",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "export-strong-grade-"));
+    const scratchDir = `${root}-scratch`;
+    const direct = createRenderWorkers({ scratchDir });
+    const capture = createRenderWorkers({ scratchDir, directExport: false });
+    const fps = { num: 30, den: 1 };
+    // A dark clip rescued: three quarters dimmer below its frame number, then brought back up
+    // by a grade whose slope multiplies any error in the picture it grades about fivefold.
+    const rescue = { adjust: { exposure: 1.5, contrast: 0.8 } };
+    const clips = [{ src: "dark.mp4", start: 0, frames: 30, mediaStart: 1 }];
+    try {
+      await Promise.all([
+        source(
+          join(root, "dark.mp4"),
+          "640x360",
+          "30",
+          `drawbox=x=0:y=${BAND}:w=${WIDTH}:h=${HEIGHT - BAND}:color=black@0.75:t=fill,${BT709}`,
+          true,
+        ),
+        command([
+          "ffmpeg",
+          ...["-v", "error", "-f", "lavfi", "-i"],
+          "aevalsrc=0.2*sin(2*PI*(150*t+40*t*t)):s=48000:c=stereo:d=2",
+          join(root, "bed.wav"),
+        ]),
+      ]);
+      // The grade on the clip, then the same grade as a look over it.
+      for (const [index, extras] of [
+        { grade: rescue },
+        { look: rescue },
+      ].entries()) {
+        await writeFile(join(root, "index.html"), project(fps, clips, extras));
+        const outputs = [];
+        for (const [workers, renderer] of [
+          [capture, "capture"],
+          [direct, "direct"],
+        ] as const) {
+          const filename = `${renderer}-${index}.mp4`;
+          const state = workers.start(
+            {
+              project: { id: "strong-grade", dir: root },
+              outputPath: join(root, filename),
+              format: "mp4",
+              fps,
+              quality: "high",
+              jobId: filename,
+            },
+            { filename, directory: root, range: null },
+          );
+          const deadline = Date.now() + 90_000;
+          while (state.status === "rendering" && Date.now() < deadline)
+            await Bun.sleep(50);
+          expect(state.error).toBeUndefined();
+          expect(state.renderer).toBe(renderer);
+          outputs.push(state.outputPath);
+        }
+        await expectParity(outputs[1]!, outputs[0]!, 30);
+        // Nearly every sample must agree too: grading JPEG frames, frame capture put over 6% of
+        // them more than 8/255 from the export from the source; grading lossless frames, 0.05%.
+        const [a, b] = await Promise.all(outputs.map(decode));
+        let far = 0;
+        for (let i = 0; i < a!.length; i++)
+          if (Math.abs(a![i]! - b![i]!) > 8) far++;
+        expect(far / a!.length).toBeLessThan(0.01);
+      }
+    } finally {
+      await Promise.all([direct.cancelAll(), capture.cancelAll()]);
+      await rm(root, { recursive: true, force: true });
+      await rm(scratchDir, { recursive: true, force: true });
+    }
+  },
+  180_000,
+);
+
+test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
+  "graded footage extracts lossless frames only while they fit, and says so when they do not",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "export-lossless-budget-"));
+    const scratchDir = `${root}-scratch`;
+    const fps = { num: 30, den: 1 };
+    // A look over a short graded clip, then a longer clip after it ends.
+    const clips = [
+      { src: "graded.mp4", start: 0, frames: 15, mediaStart: 1 },
+      { src: "plain.mp4", start: 15, frames: 45, mediaStart: 1 },
+    ];
+    const look = { adjust: { exposure: 1.5, contrast: 0.8 } };
+    try {
+      await Promise.all([
+        source(join(root, "graded.mp4"), "640x360", "30", BT709, true),
+        source(join(root, "plain.mp4"), "640x360", "30", BT709),
+        command([
+          "ffmpeg",
+          ...["-v", "error", "-f", "lavfi", "-i"],
+          "aevalsrc=0.2*sin(2*PI*(150*t+40*t*t)):s=48000:c=stereo:d=2",
+          join(root, "bed.wav"),
+        ]),
+      ]);
+      await writeFile(
+        join(root, "index.html"),
+        project(fps, clips, { look, lookEnd: 15 }),
+      );
+      // Each cache entry holds one clip's frames: its extension and how many.
+      const extracted = async (freeBytes: number) => {
+        const cache = join(scratchDir, `frames-${freeBytes}`);
+        const workers = createRenderWorkers({
+          scratchDir,
+          directExport: false,
+          frameCache: { dir: cache, maxBytes: 1024 ** 3 },
+          freeBytes,
+        });
+        try {
+          const state = workers.start(
+            {
+              project: { id: "lossless-budget", dir: root },
+              outputPath: join(root, `${freeBytes}.mp4`),
+              format: "mp4",
+              fps,
+              quality: "draft",
+              jobId: String(freeBytes),
+            },
+            { filename: `${freeBytes}.mp4`, directory: root, range: null },
+          );
+          const deadline = Date.now() + 90_000;
+          while (state.status === "rendering" && Date.now() < deadline)
+            await Bun.sleep(50);
+          expect(state.error).toBeUndefined();
+          const entries = (await readdir(cache)).filter((name) =>
+            name.startsWith("hfcache-"),
+          );
+          const frames = await Promise.all(
+            entries.map(async (entry) => {
+              const names = (await readdir(join(cache, entry))).filter((name) =>
+                name.startsWith("frame_"),
+              );
+              const kind = names[0]?.split(".").pop();
+              return `${names.length < 30 ? "graded" : "plain"} ${kind}`;
+            }),
+          );
+          return { frames: frames.sort(), notes: state.notes };
+        } finally {
+          await workers.cancelAll();
+        }
+      };
+      // With room, the graded clip's frames are lossless and the clip after the look's are not.
+      expect(await extracted(1024 ** 3)).toEqual({
+        frames: ["graded png", "plain jpg"],
+        notes: undefined,
+      });
+      // Past half the free disk, the graded clip keeps JPEG frames and the dialog says why.
+      const { frames, notes } = await extracted(1024 ** 2);
+      expect(frames).toEqual(["graded jpg", "plain jpg"]);
+      expect(notes).toHaveLength(1);
+      expect(notes![0]).toMatch(
+        /^Graded footage was exported from compressed frames, .* needs at least \d+ MB free; 1 MB is free now\.$/,
+      );
+    } finally {
+      await rm(root, { recursive: true, force: true });
+      await rm(scratchDir, { recursive: true, force: true });
+    }
+  },
+  240_000,
 );
 
 test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
