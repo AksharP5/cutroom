@@ -1644,13 +1644,15 @@ export function createHyperframesApi(
           .map(encodeURIComponent)
           .join("/");
         target = `/projects/${encodeURIComponent(projectId)}/preview/${composition ? "comp/" : ""}${asset}`;
-        if (media && !composition && url.searchParams.has(SOUND_PARAM)) {
-          const sound = await soundResponse(
-            media,
-            project,
-            relative(project.path, canonical),
-            url,
-          );
+        const sound =
+          media && !composition && url.searchParams.has(SOUND_PARAM)
+            ? await soundResponse(
+                media,
+                project,
+                relative(project.path, canonical),
+              )
+            : null;
+        if (sound) {
           isolate(sound.headers);
           return sound;
         }

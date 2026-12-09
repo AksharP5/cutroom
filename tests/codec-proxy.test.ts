@@ -637,7 +637,8 @@ test.skipIf(!tools)(
           ].map(([, id, src]) => [id, src]),
         );
       };
-      // The page names the copy once the video is probed, made or not; asking starts it.
+      // The page names the copy once it is made; serving a page that names the video starts it.
+      expect((await sources()).voice).toBe("take.mp4");
       const deadline = performance.now() + 10_000;
       while ((await sources()).voice === "take.mp4") {
         if (performance.now() > deadline) throw new Error("No sound copy.");
@@ -649,12 +650,11 @@ test.skipIf(!tools)(
       });
       const copyUrl = `${preview.origin}${preview.pathname}/take.mp4?cutroom-sound=1`;
       const ask = (headers: Record<string, string> = {}) =>
-        fetch(copyUrl, {
-          headers: { origin: "null", ...headers },
-          redirect: "manual",
-        });
+        fetch(copyUrl, { headers: { origin: "null", ...headers } });
+      const video = async () =>
+        Buffer.from(await Bun.file(join(project.path, "take.mp4")).bytes());
 
-      // A request waits for the copy being made, then gets it, with byte ranges.
+      // The copy is served with byte ranges.
       const sound = await ask({ range: "bytes=4-11" });
       expect(sound.status).toBe(206);
       expect(sound.headers.get("content-type")).toBe("audio/mp4");
@@ -687,22 +687,19 @@ test.skipIf(!tools)(
       const replaced = await ask();
       const body = Buffer.from(await replaced.arrayBuffer());
       expect(body.equals(old)).toBe(false);
+      // It plays the video file, or the new copy if that finished first.
       const current = (await media.sound(project, "take.mp4"))?.artifact;
-      if (replaced.status === 302)
-        expect(replaced.headers.get("location")).toEndWith("/take.mp4");
-      else
-        expect(body.equals(Buffer.from(await Bun.file(current!).bytes()))).toBe(
-          true,
-        );
+      expect(
+        body.equals(await video()) ||
+          (!!current && body.equals(await Bun.file(current).bytes())),
+      ).toBe(true);
 
-      // A copy the media service cannot give falls back to the video file.
+      // A copy the media service cannot give plays the video file.
       await media.dispose();
       const closed = await ask();
-      expect(closed.status).toBe(302);
-      expect(closed.headers.get("location")).toBe(
-        `${preview.pathname}/take.mp4`,
-      );
+      expect(closed.status).toBe(200);
       expect(closed.headers.get("access-control-allow-origin")).toBe("null");
+      expect(Buffer.from(await closed.arrayBuffer())).toEqual(await video());
     } finally {
       server.stop(true);
       await media.dispose();
