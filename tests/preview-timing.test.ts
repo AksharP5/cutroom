@@ -23,7 +23,8 @@ import {
   previewDocument,
 } from "../src/server/hyperframes/previewBridge";
 import { titleAttributes, titleStyle } from "../src/server/timeline/titles";
-import { defaultTitle } from "../src/shared/timeline/title";
+import { cutTitle, defaultTitle } from "../src/shared/timeline/title";
+import type { Title } from "../src/shared/timeline/schema";
 import { PreviewTimingSchema } from "../src/shared/preview";
 import { z } from "zod";
 
@@ -951,7 +952,7 @@ test("authored timing reads agree with a fresh compile on media windows", async 
   }
 });
 
-test("a razor and a ripple delete through a clip update in place exactly as a fresh preview has them, the look's length included", async () => {
+test("a razor and a ripple delete through clips and a title update in place exactly as a fresh preview has them, the look's length included", async () => {
   const root = await mkdtemp(join(tmpdir(), "cutroom-cut-timing-"));
   const store = await createProjectStore({
     dataDir: root,
@@ -995,8 +996,22 @@ test("a razor and a ripple delete through a clip update in place exactly as a fr
 <audio id="voice-${n}" src="media.mp4" data-link="${link}" data-start="${start}" data-duration="${duration}" data-media-start="${start}" data-track-index="1"></audio>`;
     const music = (id: string, start: string, duration: string) =>
       `<audio id="${id}" src="media.mp4" data-start="${start}" data-duration="${duration}" data-media-start="${start}" data-track-index="2" data-volume="0.3"></audio>`;
+    const fps = { num: 30, den: 1 };
+    const words: Title = {
+      ...defaultTitle(fps),
+      out: { preset: "wipe", frames: 9 },
+    };
+    const title = (id: string, start: string, duration: string, look = words) =>
+      `<div id="${id}" class="clip" data-start="${start}" data-duration="${duration}" data-track-index="4" ${titleAttributes(
+        look,
+        fps,
+      )
+        .flatMap(([name, value]) =>
+          value === null ? [] : [`${name}="${value}"`],
+        )
+        .join(" ")}>Cut through</div>`;
     const composition = (duration: string, clips: string[]) =>
-      `<!doctype html><html><body><main id="main" data-composition-id="main" data-width="320" data-height="240" data-fps="30" data-duration="${duration}">
+      `<!doctype html><html><head>${titleStyle([])}</head><body><main id="main" data-composition-id="main" data-width="320" data-height="240" data-fps="30" data-duration="${duration}">
 ${clips.join("\n")}
 <div id="cutroom-look" class="clip" data-cutroom-adjustment data-cutroom-look data-start="0" data-duration="${duration}" data-track-index="3" data-color-grading='{"adjust":{"contrast":0.1}}'></div>
 </main></body></html>`;
@@ -1050,6 +1065,7 @@ ${clips.join("\n")}
         pair(2, "3", "3", "lk-2"),
         pair(3, "6", "3", "lk-3"),
         music("music", "0", "9"),
+        title("words", "0", "3"),
       ]),
     );
     // The voices play the file's sound copy, as a long take's do.
@@ -1057,7 +1073,9 @@ ${clips.join("\n")}
       await Bun.sleep(20);
     const loaded = await load("cut-timing");
 
-    // E at 1.5 s, as the timeline writes it: the right halves get new ids and a new link.
+    // E at 1.5 s, as the timeline writes it: the right halves get new ids and a new link, and
+    // neither half of the title animates at the cut.
+    const { left, right } = cutTitle(words);
     const razor = composition("9", [
       pair(1, "0", "1.5", "lk-1"),
       pair(1, "1.5", "1.5", "lk-4")
@@ -1067,13 +1085,15 @@ ${clips.join("\n")}
       pair(3, "6", "3", "lk-3"),
       music("music", "0", "1.5"),
       music("music-r7d3", "1.5", "7.5"),
+      title("words", "0", "1.5", left),
+      title("words-m3c8", "1.5", "1.5", right),
     ]);
     await writeFile(path, razor);
     const { live, fresh } = await expectFresh(loaded, "cut-timing-razor");
     expect(
       live.timing.clips.find(({ id }) => id === "voice-1-k9q1")?.html,
     ).toContain('src="media.mp4?cutroom-sound=1"');
-    for (const id of ["a-1-p4x2", "voice-1-k9q1", "music-r7d3"]) {
+    for (const id of ["a-1-p4x2", "voice-1-k9q1", "music-r7d3", "words-m3c8"]) {
       const piece = (snapshot: typeof live) =>
         snapshot.timing.clips.find((clip) => clip.id === id)?.html ?? null;
       expect(attributes(piece(live))).toEqual(attributes(piece(fresh)));
@@ -1095,6 +1115,7 @@ ${clips.join("\n")}
           'data-media-start="3"',
           'data-media-start="6"',
         ),
+        title("words", "0", "3"),
       ]),
     );
     const rippled = await expectFresh(loaded, "cut-timing-ripple");
@@ -1104,6 +1125,24 @@ ${clips.join("\n")}
     await writeFile(path, razor);
     const undone = await expectFresh(loaded, "cut-timing-undo");
     expect(undone.live.pictures.videos).toEqual(undone.fresh.pictures.videos);
+
+    // Undoing the razor in a preview loaded after it joins the title again, its exit restored.
+    const cut = await load("cut-timing-cut");
+    await writeFile(
+      path,
+      composition("9", [
+        pair(1, "0", "3", "lk-1"),
+        pair(2, "3", "3", "lk-2"),
+        pair(3, "6", "3", "lk-3"),
+        music("music", "0", "9"),
+        title("words", "0", "3"),
+      ]),
+    );
+    const joined = await expectFresh(cut, "cut-timing-join");
+    expect(
+      joined.live.timing.clips.find(({ id }) => id === "words")?.title
+        ?.attributes,
+    ).toContainEqual(["data-title-out", "wipe"]);
   } finally {
     signature.mockRestore();
     await media.dispose();

@@ -990,6 +990,65 @@ for (const pipeline of [false, true])
     }
   });
 
+test("a razor through a title, its undo and its redo keep the document and match fresh pictures through its entrance, the cut and its exit", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(240000);
+  const { project, edit } = await fixture(request, page);
+  // Frames 150 to 240, sliding in over 15 frames and wiping out over 15.
+  let previous = await token(page);
+  await edit([
+    {
+      type: "insert",
+      track: 3,
+      at: 150,
+      clip: {
+        kind: "title",
+        id: "words",
+        text: "Cut through",
+        duration: 90,
+        title: {
+          in: { preset: "slide", frames: 15 },
+          out: { preset: "wipe", frames: 15 },
+        },
+      },
+    },
+  ]);
+  await waitForPreview(page, { after: previous });
+  // The first title adds the title stylesheet, which needs a fresh document.
+  await page.reload();
+  await waitForPreview(page, { timing: true });
+  await seek(page, 195);
+  const original = await live(page);
+  const history = (keys: string) => () =>
+    page
+      .getByRole("button", { name: /^Current time/ })
+      .focus()
+      .then(() => page.keyboard.press(keys));
+  const frames = [157, 194, 195, 196, 232];
+  for (const [change, label] of [
+    [() => edit([{ type: "split", at: 195, clipIds: ["words"] }]), "razor"],
+    [history("Control+z"), "undo razor"],
+    [history("Control+Shift+z"), "redo razor"],
+  ] as const) {
+    previous = await token(page);
+    const priorCorrections = await corrections(page);
+    await change();
+    await waitForPreview(page, { after: previous });
+    await waitForPreview(page);
+    expect(await live(page), label).toBe(original);
+    await matchesFresh(page, project.id, frames, label, { priorCorrections });
+    await seek(page, 195);
+  }
+  await expect(
+    page
+      .locator("iframe[data-live]")
+      .contentFrame()
+      .locator("[data-cutroom-title]"),
+  ).toHaveCount(2);
+});
+
 test("with a punch-in and a variable override set, a timing edit keeps the document", async ({
   page,
   request,
