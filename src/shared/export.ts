@@ -293,6 +293,8 @@ export const ExportJobSchema = z.object({
   range: ExportRangeSchema.nullable(),
   /** Set once an export drawn from its sources finishes. */
   encoder: z.enum(["libx264", "h264_nvenc"]).optional(),
+  /** Why NVENC failed, when libx264 encoded the export instead. */
+  gpuFailure: z.string().optional(),
 });
 
 export const ResolveExportJobSchema = ExportJobSchema.pick({

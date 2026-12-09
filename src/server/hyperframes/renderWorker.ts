@@ -10,7 +10,7 @@ import { adjustmentSources } from "./adjustmentCapture.ts";
 import { projectPath } from "../projects/path.ts";
 import { DirectPlanSchema, foregroundSpans } from "./directSchema.ts";
 import type { TitleLayer, VideoEncoder } from "./directExport.ts";
-import { NVENC, NvencError, type NvencSettings } from "./nvenc.ts";
+import { NVENC, NvencError, nvencReason, type NvencSettings } from "./nvenc.ts";
 import {
   ExportFormatSchema,
   ExportRangeSchema,
@@ -360,6 +360,7 @@ try {
   const logger = createConsoleLogger("warn");
   let audioLoweredDb: number | undefined;
   let encoder: VideoEncoder | undefined;
+  let gpuFailure: string | undefined;
   // Beside the encode, titles start only once nothing else stands between them and the encode,
   // whose failure stops them.
   if (spans.length && layers?.overlap) {
@@ -410,7 +411,7 @@ try {
       encoding = undefined;
       return undefined;
     }));
-  if (exported) ({ audioLoweredDb, encoder } = exported);
+  if (exported) ({ audioLoweredDb, encoder, gpuFailure } = exported);
   else if (range) {
     const options = request.options;
     const { num, den } = options.fps;
@@ -508,6 +509,7 @@ try {
         )
       )
         throw error;
+      gpuFailure = nvencReason(error.cause);
       console.warn(
         "NVENC could not encode this export, so libx264 encodes it:",
         error.message,
@@ -553,6 +555,7 @@ try {
           : "direct",
     // HyperFrames chooses frame capture's encoder.
     encoder: encoding ? (encoder ?? "libx264") : undefined,
+    gpuFailure,
   });
 } catch (error) {
   send({
