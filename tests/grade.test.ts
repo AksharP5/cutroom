@@ -21,7 +21,14 @@ import {
 } from "../src/server/timeline/composition";
 import { planDirectExport } from "../src/server/hyperframes/directPlan";
 import { planPreviewPipeline } from "../src/server/hyperframes/pipelinePlan";
-import { composeCubes, readCube, saveLut } from "../src/server/grade/luts";
+import {
+  composeCubes,
+  readBakedGrade,
+  readCube,
+  saveLut,
+  writeBakedGrade,
+  writeCube,
+} from "../src/server/grade/luts";
 import { countingIds } from "./clip-ids";
 import { applyFilmGrade } from "../src/client/timeline/filmGradeLookup";
 
@@ -486,6 +493,71 @@ test("folded LUTs draw what the LUTs draw one after another, between their point
     Array.from(expected.data, (value) => value.toFixed(6)),
   );
 });
+
+test.skipIf(!Bun.which("ffmpeg"))(
+  "an export's cubes round through FFmpeg's lut3d, keep black and white, and read back as baked",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "cutroom-baked-"));
+    try {
+      const cube = (corner: (index: number) => number[]) => ({
+        title: null,
+        size: 2,
+        data: Float32Array.from(
+          Array.from({ length: 8 }, (_, index) => corner(index)).flat(),
+        ),
+        domainMin: [0, 0, 0] as [number, number, number],
+        domainMax: [1, 1, 1] as [number, number, number],
+      });
+      // Every colour maps to one between levels. lut3d truncates, so as baked it would draw
+      // (100, 50, 0); an FFmpeg that rounded by itself would draw 51 for green once raised.
+      const between = cube(() => [100.7 / 255, 50.3 / 255, 0.6 / 255]);
+      const identity = cube((index) => [
+        index & 1,
+        (index >> 1) & 1,
+        index >> 2,
+      ]);
+      const ramp = Uint8Array.from(
+        Array.from({ length: 256 }, (_, level) => [
+          level,
+          level,
+          255 - level,
+        ]).flat(),
+      );
+      await Bun.write(join(root, "ramp.rgb"), ramp);
+      const draw = async (lut: ReturnType<typeof cube>, name: string) => {
+        const path = join(root, `${name}.cube`);
+        await writeBakedGrade(path, writeCube(lut, name));
+        const ffmpeg = Bun.spawn(
+          [
+            "ffmpeg",
+            ...["-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24"],
+            ...["-s", "256x1", "-i", join(root, "ramp.rgb")],
+            "-vf",
+            `format=gbrp,lut3d=file=${path}:interp=trilinear,format=rgb24`,
+            ...["-f", "rawvideo", "-"],
+          ],
+          { stdout: "pipe" },
+        );
+        const drawn = new Uint8Array(
+          await new Response(ffmpeg.stdout).arrayBuffer(),
+        );
+        expect(await ffmpeg.exited).toBe(0);
+        // A fold reads the cube back as it was baked, not raised twice.
+        const read = await readBakedGrade(path);
+        expect(Array.from(read.data, (value) => value.toFixed(6))).toEqual(
+          Array.from(lut.data, (value) => value.toFixed(6)),
+        );
+        return drawn;
+      };
+      expect([...(await draw(between, "between")).subarray(0, 3)]).toEqual([
+        101, 50, 1,
+      ]);
+      expect([...(await draw(identity, "identity"))]).toEqual([...ramp]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
 
 test("history and approvals name a grade edit in plain words", () => {
   const { timeline } = parse(page(shot));
