@@ -3851,7 +3851,7 @@ function cutUp(clips: Clip[], clip: Clip, from: number, to: number) {
  * - A clip ending at `at` whose next piece on its track picks up `g` frames later in the same
  *   source, as a cut leaves a music bed, plays on for up to `g` of those frames.
  * - A clip playing across `at` stays one clip and gets longer: graphics by `duration`, media by as
- *   much source as is left before its next piece or its file's end. Its volume points and
+ *   much source as no later piece of its file plays, up to its file's end. Its volume points and
  *   keyframes after `at` move later with the clips around them.
  * - Clips from `at` on move later, opening time.
  * A clip whose source now reaches its next piece's becomes one clip with it, playing on through
@@ -3899,14 +3899,11 @@ function restoreTime(
     const end = clipEnd(clip);
     if (end < at || !follows(clip)) return clip;
     const after = sourceGap(clip);
-    if (after && after.gap <= duration) rejoins.set(after.next.id, clip.id);
     const room =
       clip.mediaStart === null || clip.loop
         ? duration
-        : Math.min(
-            duration,
-            Math.max(0, after?.gap ?? framesAfterOut(clip, fps)),
-          );
+        : Math.min(duration, unplayedSource(clip, clips, fps));
+    if (after && room === after.gap) rejoins.set(after.next.id, clip.id);
     if (end === at)
       return after
         ? windowClip(clip, clip.start, end + room, fps, "trim")
@@ -3924,17 +3921,20 @@ function restoreTime(
   });
   const byId = new Map(restored.map((clip) => [clip.id, clip]));
   for (const [right, left] of rejoins) {
-    byId.set(left, rejoined(byId.get(left)!, byId.get(right)!, fps));
+    byId.set(
+      left,
+      rejoined(byId.get(left)!, byId.get(right)!, [...byId.values()], fps),
+    );
     byId.delete(right);
   }
   const next = [...byId.values()];
   if (report)
     for (const track of tracks) {
+      const own = (clips: Clip[]) =>
+        clips.filter((clip) => clip.track === track && !fixed.has(clip.id));
       const covered = (clips: Clip[]) =>
         mergeRanges(
-          clips
-            .filter((clip) => clip.track === track && !fixed.has(clip.id))
-            .map((clip) => [clip.start, clipEnd(clip)] as const),
+          own(clips).map((clip) => [clip.start, clipEnd(clip)] as const),
         );
       const after = covered(next);
       // Time that ran through `at` should run through the frames put back too.
@@ -3950,17 +3950,71 @@ function restoreTime(
         for (const [index, [start]] of inside.entries())
           empty += Math.max(0, start - (index ? inside[index - 1]![1] : from));
       }
+      // So should two pieces of one file either side of `at`, which may already have a hole between.
+      const left = own(clips)
+        .filter((clip) => clipEnd(clip) <= at)
+        .reduce<Clip | undefined>(
+          (last, clip) =>
+            last && clipEnd(last) >= clipEnd(clip) ? last : clip,
+          undefined,
+        );
+      const right = own(clips)
+        .filter((clip) => clip.start >= at)
+        .reduce<Clip | undefined>(
+          (first, clip) => (first && first.start <= clip.start ? first : clip),
+          undefined,
+        );
+      const [nextLeft, nextRight] = [left, right].map(
+        (clip) => clip && byId.get(clip.id),
+      );
+      if (left?.src && left.src === right?.src && nextLeft && nextRight)
+        empty += Math.max(
+          0,
+          nextRight.start - clipEnd(nextLeft) - (right.start - clipEnd(left)),
+        );
       if (empty) report(track, empty);
     }
   return next;
 }
 
 /**
- * Two pieces of one clip as one again. The first's source reaches the second's, and it plays on
- * through any frames between them, as far as its file allows; the second's volume points and
- * keyframes stay where they are on the timeline.
+ * Frames of source a clip has after its out point before its file ends or reaches source a later
+ * piece of the same file on its track already plays, so playing on never repeats a moment.
  */
-function rejoined(left: Clip, right: Clip, fps: Fps): Clip {
+function unplayedSource(clip: Clip, clips: readonly Clip[], fps: Fps) {
+  const line = resolveClip(clip, fps);
+  const frameOf = (source: SourceTime) =>
+    Number(firstFrame(positionAtSource(line, source), fps)) - clipEnd(clip);
+  return clips.reduce(
+    (room, other) => {
+      if (
+        other === clip ||
+        other.src !== clip.src ||
+        other.track !== clip.track ||
+        other.start < clip.start ||
+        other.mediaStart === null
+      )
+        return room;
+      const piece = resolveClip(other, fps);
+      const from = frameOf(sourceAt(piece, frames(other.start, fps)));
+      const to = frameOf(sourceAt(piece, frames(clipEnd(other), fps)));
+      return to <= 0 ? room : Math.min(room, Math.max(0, from));
+    },
+    Math.max(0, framesAfterOut(clip, fps)),
+  );
+}
+
+/**
+ * Two pieces of one clip as one again. The first's source reaches the second's, and it plays on
+ * through any frames between them, as far as fresh source allows (see `unplayedSource`); the
+ * second's volume points and keyframes stay where they are on the timeline.
+ */
+function rejoined(
+  left: Clip,
+  right: Clip,
+  clips: readonly Clip[],
+  fps: Fps,
+): Clip {
   const between = right.start - clipEnd(left);
   const one = joinedClip(left, right);
   if (!between) {
@@ -3977,7 +4031,7 @@ function rejoined(left: Clip, right: Clip, fps: Fps): Clip {
       one.duration +
       (left.mediaStart === null || left.loop
         ? between
-        : Math.min(between, Math.max(0, framesAfterOut(right, fps)))),
+        : Math.min(between, unplayedSource(right, clips, fps))),
     automation: joinAutomation(
       left.automation,
       right.automation,

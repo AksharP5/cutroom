@@ -76,6 +76,8 @@ export interface RequestOptions {
   /** Shapes the parsed answer before it becomes the tool's result; it may read more from the server. */
   reply?: (result: unknown) => unknown;
   historyConflict?: boolean;
+  /** Ends a reply without a followup with the Changes row's sentence too. */
+  summary?: boolean;
 }
 interface McpOptions {
   baseUrl?: string;
@@ -154,6 +156,7 @@ export function createMcpServer(options: McpOptions = {}) {
       followup,
       reply = (result) => result,
       historyConflict,
+      summary: summarised,
     }: RequestOptions = {},
   ) => {
     try {
@@ -235,7 +238,7 @@ export function createMcpServer(options: McpOptions = {}) {
         content: [
           { type: "text" as const, text: JSON.stringify(result) },
           ...warningContent,
-          ...summaryContent,
+          ...(summarised ? summaryContent : []),
         ],
         structuredContent: { result, ...commit },
       };
@@ -765,7 +768,7 @@ export function createMcpServer(options: McpOptions = {}) {
     "transcript_edit",
     {
       description:
-        "Cut or restore selected word IDs. Edits change the timeline source, preserve original media, and are undoable. Like a ripple delete, a cut takes the same time out of unlocked sync-locked tracks, and is refused rather than take a clip off one of them whole, unless that clip is a piece of a clip the cut splits. A restore puts the time back: pieces a cut split rejoin, a clip playing across the point gets longer, and later clips move. Returns the transcript's counts and duration after the edit, and the timeline revision to pass to timeline_edit; read the words with transcripts_list. The reply's last line says which other tracks a cut also cut, or where a restore left a gap.",
+        "Cut or restore selected word IDs. Edits change the timeline source, preserve original media, and are undoable. Like a ripple delete, a cut takes the same time out of unlocked sync-locked tracks, and is refused rather than take a clip off one of them whole, unless that clip is a piece of a clip the cut splits. A restore puts the time back: pieces a cut split rejoin, a clip playing across the point gets longer up to its file's end or music a later piece already plays, and later clips move. A speed-ramped clip's pieces stay apart. Returns the transcript's counts and duration after the edit, and the timeline revision to pass to timeline_edit; read the words with transcripts_list. The reply's last line says which other tracks a cut also cut, or where a restore left a gap.",
       inputSchema: CutWordsSchema.extend(transcript),
       annotations: edit,
     },
@@ -775,6 +778,7 @@ export function createMcpServer(options: McpOptions = {}) {
         "POST",
         input,
         {
+          summary: true,
           reply: async (result) => {
             const change = transcriptChange(result);
             const timeline = await requestLocal(

@@ -45,6 +45,7 @@ import {
   refreshGeneratedStyles,
   timelineReadbackMatches,
 } from "../timeline/composition";
+import { compositionMediaFacts } from "../timeline/media";
 import { lockedCompositionTracks } from "../projects/lockedCompositionTracks";
 import { recordClipIds, usedClipIds } from "../projects/ids";
 import { projectPath, readSource } from "../projects/store";
@@ -409,7 +410,13 @@ export function createTranscriptService(
         let written: ParsedComposition | undefined;
         const moved = new Set<string>();
         if (changes.length) {
-          const parsed = parseComposition(cut, settings);
+          // Measured lengths stop a restored clip at its file's end, as on the timeline.
+          const { lengths: mediaLengths } = await compositionMediaFacts(
+            project,
+            transcript.sourceFile,
+            cut,
+          );
+          const parsed = parseComposition(cut, settings, { mediaLengths });
           const captions = cut.includes(
             `data-track-kind="${CAPTIONS_TRACK_KIND}"`,
           )
@@ -452,7 +459,9 @@ export function createTranscriptService(
             }
             if (timeline !== parsed.timeline) {
               rippled = patchComposition(parsed, timeline, origins);
-              written = parseComposition(rippled, settings);
+              written = parseComposition(rippled, settings, {
+                mediaLengths,
+              });
               if (!timelineReadbackMatches(written.timeline, timeline))
                 throw new TimelineError(
                   "unsupported",

@@ -80,16 +80,39 @@ export function openAutomation(
         : [];
       return {
         ...lane,
-        points: [
-          ...before,
-          ...held,
-          ...after.map((point) => ({
-            ...point,
-            t: microseconds(point.t + by),
-          })),
-        ],
+        points: withoutFlatHolds(
+          [
+            ...before,
+            ...held,
+            ...after.map((point) => ({
+              ...point,
+              t: microseconds(point.t + by),
+            })),
+          ],
+          held,
+        ),
       };
     }),
+  });
+}
+
+/**
+ * Drops each of `holds` where the level is already flat through it, so opening and joining time
+ * over and over adds no points the user would have to drag. The user's own points all stay.
+ */
+function withoutFlatHolds<Point extends { v: number }>(
+  points: Point[],
+  holds: readonly object[],
+) {
+  return points.filter((point, index) => {
+    if (!holds.includes(point)) return true;
+    const before = points[index - 1];
+    const after = points[index + 1];
+    // The level holds past a lane's first and last points.
+    return (
+      (before !== undefined && before.v !== point.v) ||
+      (after !== undefined && after.v !== point.v)
+    );
   });
 }
 
@@ -114,18 +137,27 @@ export function joinAutomation(
     lanes: [...targets].map((target) => {
       const head = lanes(first).find((lane) => lane.target === target);
       const tail = lanes(second).find((lane) => lane.target === target);
+      const held =
+        head && at > end
+          ? [{ t: end, v: sampleAutomationLane(head, end) }]
+          : [];
+      const moved =
+        tail?.points.map((point) => ({
+          ...point,
+          t: microseconds(point.t + at),
+        })) ?? [];
+      // A cut writes a point at the start of the piece after it, to hold its level there.
+      const edge = head && tail?.points[0]?.t === 0 ? moved.slice(0, 1) : [];
       return {
         ...(head ?? tail)!,
-        points: [
-          ...(head?.points.filter((point) => point.t < end) ?? []),
-          ...(head && at > end
-            ? [{ t: end, v: sampleAutomationLane(head, end) }]
-            : []),
-          ...(tail?.points.map((point) => ({
-            ...point,
-            t: microseconds(point.t + at),
-          })) ?? []),
-        ],
+        points: withoutFlatHolds(
+          [
+            ...(head?.points.filter((point) => point.t < end) ?? []),
+            ...held,
+            ...moved,
+          ],
+          [...held, ...edge],
+        ),
       };
     }),
   });

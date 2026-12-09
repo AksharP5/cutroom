@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { chmod, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { stampHfIdsInPlace } from "@hyperframes/parsers/hf-ids";
 import { parseSourceDocument } from "@hyperframes/studio-server";
@@ -2049,6 +2050,94 @@ test("restoring words cut before the bed was placed lengthens the bed, and a gap
       [240, 60, 0],
       [327, 60, 0],
     ]);
+  } finally {
+    await service.dispose();
+    await fixture.close();
+  }
+});
+
+test("a restore never plays a moment of the bed twice, wherever its later pieces pick up", async () => {
+  const { service, fixture, index, edit, track } =
+    await wordsProject("No repeats");
+  const bed = (pieces: [number, number, number][]) =>
+    pieces
+      .map(
+        ([start, duration, from]) =>
+          `<audio id="bed-${start}" src="bed.m4a" data-start="${start / 30}" data-duration="${duration / 30}" data-track-index="2" data-media-start="${from / 30}"></audio>`,
+      )
+      .join("");
+  try {
+    await edit("cut", "w10");
+    const cut = await readFile(index, "utf8");
+    // A bed laid under the cut and razored at 15 s plays across the restored point into the music
+    // its second piece already plays, so that piece keeps it and moves later.
+    await writeFile(
+      index,
+      cut.replace(
+        "</main>",
+        `${bed([
+          [0, 450, 0],
+          [450, 420, 450],
+        ])}</main>`,
+      ),
+    );
+    const { label } = await edit("restore", "w10");
+    expect(await track(2)).toEqual([
+      [0, 450, 0],
+      [477, 420, 450],
+    ]);
+    expect(label).toBe("Restore script words, left a gap on A2 in 1 place");
+    await edit("cut", "w10");
+    // Pieces either side of the point rejoin, and the one clip plays on only as far as a later
+    // piece's music, which here starts right after it.
+    await writeFile(
+      index,
+      cut.replace(
+        "</main>",
+        `${bed([
+          [0, 300, 0],
+          [300, 150, 310],
+          [450, 420, 460],
+        ])}</main>`,
+      ),
+    );
+    expect((await edit("restore", "w10")).label).toBe(label);
+    expect(await track(2)).toEqual([
+      [0, 460, 0],
+      [477, 420, 460],
+    ]);
+  } finally {
+    await service.dispose();
+    await fixture.close();
+  }
+});
+
+test("a restore lengthens a bed only to the end of its file", async () => {
+  const { service, fixture, project, index, edit, track } =
+    await wordsProject("File end");
+  try {
+    await edit("cut", "w10");
+    // 12 s of sound, laid to 11.7 s: 9 of the 27 restored frames are left in the file.
+    execFileSync("ffmpeg", [
+      ...[
+        "-v",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=frequency=220:sample_rate=48000",
+      ],
+      ...["-t", "12", "-c:a", "aac", join(project.path, "bed.m4a")],
+    ]);
+    await writeFile(
+      index,
+      (await readFile(index, "utf8")).replace(
+        "</main>",
+        `<audio id="bed" src="bed.m4a" data-start="0" data-duration="11.7" data-track-index="2" data-media-start="0"></audio></main>`,
+      ),
+    );
+    await edit("restore", "w10");
+    expect(await track(2)).toEqual([[0, 360, 0]]);
   } finally {
     await service.dispose();
     await fixture.close();
