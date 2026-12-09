@@ -87,10 +87,10 @@ test("file events make one read and outside edits still show", async ({
   } finally {
     await other.close();
   }
-  // Undo returns the view and history. File events still trigger the shared refresh.
+  // Undo returns the view and history, also when the step rewrites the project document.
   expect(await readsFor(() => page.keyboard.press("Control+z"), 4)).toEqual({
-    timeline: 1,
-    history: 1,
+    timeline: 0,
+    history: 0,
   });
   const undo = () => expect.poll(() => readRow(page, "Project", /^Undo/));
   const redo = () => expect.poll(() => readRow(page, "Project", /^Redo/));
@@ -225,6 +225,7 @@ test("Undo and Redo skip their own timeline read and keep another writer's chang
     expect((await saved).ok()).toBe(true);
   }
   // The first edit also records inferred track settings. The second changes just the HTML.
+  const beforeSplits = await readFile(index);
   await split(30);
   const beforeSplit = await readFile(index);
   await split(60);
@@ -249,8 +250,11 @@ test("Undo and Redo skip their own timeline read and keep another writer's chang
       )
         reads.push(path);
     });
+    // The second Undo writes the project document too; its response covers both files.
     for (const [key, count, bytes] of [
       ["Control+z", 5, beforeSplit],
+      ["Control+z", 4, beforeSplits],
+      ["Control+Shift+z", 5, beforeSplit],
       ["Control+Shift+z", 6, afterSplit],
     ] as const) {
       await page.keyboard.press(key);

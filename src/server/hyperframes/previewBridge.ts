@@ -221,7 +221,7 @@ function installPreviewBridge(
   initialTiming:
     | (Pick<
         PreviewTiming,
-        "structure" | "revision" | "titleStyle" | "duration"
+        "structure" | "revision" | "titleStyle" | "regionStyle" | "duration"
       > & {
         clips: (LiveClip & {
           titleAttributes: string[] | null;
@@ -244,6 +244,7 @@ function installPreviewBridge(
   const titleAnimations = new Map<string, Set<Animation>>();
   let timingRevision = initialTiming?.revision;
   let titleStyle = initialTiming?.titleStyle;
+  let regionStyle = initialTiming?.regionStyle;
   // The clips and length of the document as last confirmed; edits can add and remove clips.
   let liveClips = initialTiming?.clips ?? [];
   /**
@@ -4286,6 +4287,34 @@ function installPreviewBridge(
           );
           if (titleStyle !== null && styles.length !== 1)
             throw new Error("The title stylesheet changed.");
+          const nextRegionStyle =
+            "regionStyle" in timing ? timing.regionStyle : undefined;
+          const regionSheets = [...document.querySelectorAll("style")].filter(
+            (style) => regionStyle && style.textContent?.includes(regionStyle),
+          );
+          if (
+            !(
+              nextRegionStyle === null || typeof nextRegionStyle === "string"
+            ) ||
+            (nextRegionStyle === null) !== (regionStyle === null) ||
+            (regionStyle !== null && regionSheets.length !== 1)
+          )
+            throw new Error("The zoom stylesheet changed.");
+          // A punch-in's new timing reaches the runtime only through its discovery.
+          const rezoom = nextRegionStyle !== regionStyle;
+          if (rezoom && !win.__hfDiscoverAdapters)
+            throw new Error("This edit needs animation discovery.");
+          // Every clip either stylesheet zooms; one with an escaped id starts a zoom the check
+          // for started animations refuses.
+          const zoomed = new Set(
+            rezoom
+              ? [regionStyle!, nextRegionStyle!].flatMap((sheet) =>
+                  [...sheet.matchAll(/\[id="([^"\\]*)"\]/g)].map(
+                    ([, id]) => id!,
+                  ),
+                )
+              : [],
+          );
           const elements = new Map<string, Element>();
           for (const element of document.querySelectorAll(
             "[data-hf-cutroom-clip-id]",
@@ -4346,9 +4375,10 @@ function installPreviewBridge(
           const removals = change.remove.map((id) => {
             const element = elements.get(id);
             const space = ownSpace(element, previous.get(id)!.space);
-            // Its new markup would be animated too, and only a fresh load finds that.
+            // Its new markup would be animated too, and only discovery finds that.
             if (
               replaced.has(id) &&
+              !zoomed.has(id) &&
               element!.getAnimations({ subtree: true }).length
             )
               throw new Error("This clip needs animation discovery.");
@@ -4651,12 +4681,13 @@ function installPreviewBridge(
             // at most three times a second. Wait for it so its writes join this document
             // before it is drawn, rather than changing it after it is confirmed.
             const manifest = inserts.length ? win.__clipManifest : undefined;
-            // An added title's animations start now; they are recreated with the edited ones.
-            const changedTitles = new Set<Element>(animatedInserts);
+            // An added title's animations start now; they are recreated with the edited ones,
+            // as are a punch-in's when the zoom stylesheet changes.
+            const reanimated = new Set<Element>(animatedInserts);
             for (const { id, element, values, text } of writes) {
               for (const [name, value] of values)
                 if (write(element, name, value) && text)
-                  changedTitles.add(element);
+                  reanimated.add(element);
               if (text) {
                 const current = titleNodes(element);
                 if (JSON.stringify(current) !== JSON.stringify(text)) {
@@ -4672,7 +4703,7 @@ function installPreviewBridge(
                       return br;
                     }),
                   );
-                  changedTitles.add(element);
+                  reanimated.add(element);
                 }
                 sourceTexts.set(id, [
                   canonicalWords(
@@ -4704,7 +4735,20 @@ function installPreviewBridge(
                 () => nextTitleStyle,
               );
               for (const { element, text } of writes)
-                if (text) changedTitles.add(element);
+                if (text) reanimated.add(element);
+            }
+            if (rezoom) {
+              const style = regionSheets[0]!;
+              const old = style.textContent!;
+              undo.push(() => (style.textContent = old));
+              style.textContent = old.replace(
+                regionStyle!,
+                () => nextRegionStyle!,
+              );
+              for (const id of zoomed) {
+                const element = document.getElementById(id);
+                if (element) reanimated.add(element);
+              }
             }
             // The runtime finds CSS animations and transitions only when a document loads.
             // Authored rules such as :has() or :nth-child() can start one on any element when
@@ -4716,7 +4760,7 @@ function installPreviewBridge(
                 animation.effect instanceof KeyframeEffect
                   ? animation.effect.target
                   : null;
-              return ![...changedTitles].some(
+              return ![...reanimated].some(
                 (title) => target && title.contains(target),
               );
             });
@@ -4727,12 +4771,11 @@ function installPreviewBridge(
               throw new Error("This edit needs animation discovery.");
             }
             // Resolve new font metrics before recreating animation effects.
-            for (const element of changedTitles)
-              element.getBoundingClientRect();
+            for (const element of reanimated) element.getBoundingClientRect();
             rememberTitleAnimations();
-            if (changedTitles.size) await document.fonts.ready;
-            // Recreate the changed title's CSS animations before seeking. The pinned
-            // adapter retains handles across name/rule changes and can revive canceled
+            if (reanimated.size) await document.fonts.ready;
+            // Recreate the changed titles' and punch-ins' CSS animations before seeking. The
+            // pinned adapter retains handles across name/rule changes and can revive canceled
             // effects, so merely setting new attributes can leave two entrances composed.
             const canceled: Promise<void>[] = [];
             const retiredAnimations: Animation[] = [];
@@ -4754,7 +4797,7 @@ function installPreviewBridge(
               return of;
             };
             const current = animationsOf();
-            const refreshed = [...changedTitles].map((element) => {
+            const refreshed = [...reanimated].map((element) => {
               if (!(
                 element instanceof HTMLElement || element instanceof SVGElement
               ))
@@ -4828,7 +4871,7 @@ function installPreviewBridge(
             if (inserts.length) await layoutPass(manifest);
             // Discovery outside a scene swap does not rejoin playback, so it would leave the
             // CSS animations paused. Timing updates start paused; refuse one that is not.
-            if (animatedInserts.size) {
+            if (animatedInserts.size || rezoom) {
               if (win.__player.isPlaying())
                 throw new Error("The preview timing update was superseded.");
               win.__hfDiscoverAdapters!();
@@ -4876,6 +4919,7 @@ function installPreviewBridge(
             }));
             timingRevision = timing.revision;
             titleStyle = nextTitleStyle;
+            regionStyle = nextRegionStyle;
             parkRootVideos();
             const graded = resumeAdjustment?.();
             resumeAdjustment = undefined;
@@ -5288,6 +5332,8 @@ export function previewDocument(
   rampPending = false,
   rampWindows: [src: string, seconds: number][] = [],
   capture = false,
+  /** The source's zoom stylesheet text, so its timing can change in place. */
+  regionCss: string | null = null,
 ) {
   if (!html.includes("data-hf-cutroom-clip-id="))
     html = withPreviewClipIdentities(html);
@@ -5440,7 +5486,9 @@ export function previewDocument(
   }
   const normalized = applyPreviewEdits(html, edits);
   const timing =
-    dependencies === null ? null : previewTiming(normalized, dependencies);
+    dependencies === null
+      ? null
+      : previewTiming(normalized, dependencies, regionCss);
   const pictures =
     placement && html.includes("<video")
       ? pictureTable(placement.placed, placement.fps)

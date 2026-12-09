@@ -15,6 +15,11 @@ import {
 import { readRegion } from "../src/server/timeline/regions";
 import { planPreviewPipeline } from "../src/server/hyperframes/pipelinePlan";
 import { planDirectExport } from "../src/server/hyperframes/directPlan";
+import {
+  liveUpdatePlan,
+  previewDocument,
+} from "../src/server/hyperframes/previewBridge";
+import { sourceRegionCss } from "../src/server/hyperframes/previewTiming";
 import { frameLayersAt } from "../src/client/pipeline/layers";
 import { countingIds } from "./clip-ids";
 
@@ -394,4 +399,62 @@ test("a hard zoom shows only on its own frames, at NTSC rates too", () => {
     const shown = [0, 80, 119, 120, 121, 158, 159, 160, 161].map(scale);
     expect(shown, rate).toEqual([1, 1, 1, 10, 10, 10, 10, 1, 1]);
   }
+});
+
+test("a razor through a punch-in and its undo change only the zoom stylesheet, so the loaded preview updates in place", () => {
+  // As the editor leaves a project after its first edits, with its track stylesheet.
+  const opened = edit(
+    edit(page(`${video("rec", 0, 6)}\n${video("next", 6, 6)}`), [
+      { type: "move", clipIds: ["next"], by: 1, mode: "overwrite" },
+    ]).html,
+    [{ type: "move", clipIds: ["next"], by: -1, mode: "overwrite" }],
+  ).html;
+  const zoomed = edit(opened, [
+    {
+      type: "setClip",
+      clipId: "rec",
+      region: {
+        effect: "zoom",
+        box: { x: 0.4, y: 0.4, width: 0.2, height: 0.2 },
+        in: 15,
+        out: 15,
+      },
+    },
+  ]).html;
+  // Inside the punch-in's ramp out, so both pieces carry part of the zoom.
+  const razored = edit(zoomed, [
+    { type: "split", at: 170, clipIds: ["rec"] },
+  ]).html;
+  const region = sourceRegionCss(zoomed)!;
+  // The compiler merges every stylesheet into one, so the zoom rules are found by their text.
+  const served = (html: string) =>
+    html
+      .replace(/<style data-cutroom-region-style="1">\n[\s\S]*?\n<\/style>/, "")
+      .replace(
+        "<head>",
+        `<head><style>main{color:white}\n${sourceRegionCss(html)}\nbody{margin:0}</style>`,
+      );
+  const timing = (html: string, css: string | null) =>
+    previewDocument(html, "index.html", "", undefined, false, [], false, css)
+      .timing!;
+  for (const read of [(html: string) => html, served]) {
+    const before = timing(read(zoomed), region);
+    const after = timing(read(razored), sourceRegionCss(razored));
+    expect(after.structure).toBe(before.structure);
+    expect(after.regionStyle).toBe(sourceRegionCss(razored));
+    expect(after.regionStyle).not.toBe(before.regionStyle);
+    expect(liveUpdatePlan(before.clips, after.clips)).not.toHaveProperty(
+      "refuse",
+    );
+    expect(liveUpdatePlan(after.clips, before.clips)).not.toHaveProperty(
+      "refuse",
+    );
+  }
+  // Without the source's zoom rules, or with other CSS changed, it is structure.
+  expect(timing(served(razored), null).structure).not.toBe(
+    timing(served(zoomed), null).structure,
+  );
+  expect(
+    timing(served(zoomed).replace("margin:0", "margin:1px"), region).structure,
+  ).not.toBe(timing(served(zoomed), region).structure);
 });

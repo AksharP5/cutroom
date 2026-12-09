@@ -140,6 +140,16 @@ test("a duplicate is one undo step that copies the timeline's settings, and give
   expect(await json(`/timeline-view?composition=${copy.composition}`)).toEqual(
     await json("/timeline-view?composition=index.html"),
   );
+  // The copy is a timeline, so the empty template a Script cut leaves in it is not its scene.
+  expect(
+    TimelineViewSchema.parse(
+      await json(`/timeline?composition=${copy.composition}`),
+    ).timeline.clips.map(({ id }) => id),
+  ).toEqual(
+    TimelineViewSchema.parse(await json("/timeline")).timeline.clips.map(
+      ({ id }) => id,
+    ),
+  );
   // It opens where the original was left.
   expect(await json("/timeline-open")).toMatchObject({
     places: { [copy.composition]: place },

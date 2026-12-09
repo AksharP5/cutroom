@@ -823,6 +823,123 @@ test("ripple delete, lift, razor, turning clips off and every undo keep the docu
   );
 });
 
+for (const pipeline of [false, true])
+  test(`a razor through a punch-in, in its ramp and in its hold, and each undo keep the document and match fresh pictures at the cut${pipeline ? " on the footage pipeline" : ""}`, async ({
+    page,
+    request,
+  }) => {
+    test.setTimeout(240000);
+    const { project, edit } = await fixture(request, page, "", "", {
+      pipeline,
+    });
+    // v2 plays frames 76 to 300, ramping in to 91 and out from 285.
+    let previous = await token(page);
+    await edit([
+      {
+        type: "setClip",
+        clipId: "v2",
+        region: {
+          effect: "zoom",
+          box: { x: 0.4, y: 0.4, width: 0.2, height: 0.2 },
+          in: 15,
+          out: 15,
+        },
+      },
+    ]);
+    await waitForPreview(page, { after: previous });
+    // The first punch-in adds the zoom stylesheet, which needs a fresh document.
+    await page.reload();
+    await waitForPreview(page, { timing: true });
+    const original = await live(page);
+    const inPlace = async (
+      change: () => Promise<unknown>,
+      frames: number[],
+      label: string,
+    ) => {
+      previous = await token(page);
+      const priorCorrections = await corrections(page);
+      await change();
+      await waitForPreview(page, { after: previous });
+      await waitForPreview(page);
+      expect(await live(page), label).toBe(original);
+      await matchesFresh(page, project.id, frames, label, { priorCorrections });
+    };
+    const undo = () =>
+      page
+        .getByRole("button", { name: /^Current time/ })
+        .focus()
+        .then(() => page.keyboard.press("Control+z"));
+    for (const [at, label] of [
+      [84, "in its ramp"],
+      [200, "in its hold"],
+    ] as const) {
+      await seek(page, at);
+      await inPlace(
+        () => edit([{ type: "split", at, clipIds: ["v2"] }]),
+        [at - 1, at, at + 1, at + 8],
+        `razor ${label}`,
+      );
+      await inPlace(undo, [at - 1, at, at + 1], `undo razor ${label}`);
+    }
+  });
+
+test("with a punch-in and a variable override set, a timing edit keeps the document", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(180000);
+  const { project, edit } = await fixture(request, page);
+  const path = join(project.path, "index.html");
+  await replaceIndex(
+    project.path,
+    (await readFile(path, "utf8"))
+      .replace(
+        /<html[^>]*>/,
+        (tag) =>
+          `${tag.slice(0, -1)} data-composition-variables='[{"id":"headline","type":"string","label":"Headline","default":"Chapter one"}]'>`,
+      )
+      .replace(
+        'id="title" class="clip"',
+        'id="title" class="clip" data-var-text="headline"',
+      ),
+  );
+  let previous = await token(page);
+  await edit([
+    {
+      type: "setClip",
+      clipId: "v2",
+      region: {
+        effect: "zoom",
+        box: { x: 0.4, y: 0.4, width: 0.2, height: 0.2 },
+        in: 15,
+        out: 15,
+      },
+    },
+  ]);
+  await waitForPreview(page, { after: previous });
+  await page.reload();
+  await waitForPreview(page);
+  const headline = page
+    .getByRole("complementary", { name: "Inspector" })
+    .locator(".inspector-variables")
+    .getByRole("textbox", { name: "Headline", exact: true });
+  await headline.fill("Override");
+  await headline.press("Enter");
+  await expect(
+    page.locator("iframe[data-live]").contentFrame().locator("#title"),
+  ).toHaveText("Override");
+  await waitForPreview(page);
+  const original = await live(page);
+  expect(original).toContain("variables");
+  for (const by of [2, -2]) {
+    previous = await token(page);
+    await edit([{ type: "move", clipIds: ["title"], by, mode: "overwrite" }]);
+    await waitForPreview(page, { after: previous });
+    await waitForPreview(page);
+    expect(await live(page), `move title ${by}`).toBe(original);
+  }
+});
+
 test("the edit after a burst of W, undo, D and lift at 7 keys a second keeps the document and matches a fresh picture", async ({
   page,
   request,
