@@ -1212,7 +1212,7 @@ An export drawn wholly from its sources encodes with NVENC when the server's pro
 | Plain, 30 s (0:05 to 0:35)    |   18.2 s, 26.5 s |   6.3 s, 6.7 s |   127, 132 s |   16, 16 s |               2.8 / 1.3 GB |   39.8 / 42.1 MB |   50.0 / 50.7 dB |    99.57 / 99.77 |
 | Plain, whole 6:15             | 243.9 s, 238.4 s | 53.0 s, 57.4 s | 1613, 1604 s | 176, 180 s | 3.7 to 3.8 / 1.7 to 1.8 GB |     498 / 527 MB |                  |                  |
 
-The first GPU export after the server starts includes the 0.4 s probe. Mixed exports keep libx264 for their source parts, because they join HyperFrames' libx264 captured parts: the interview's 30-second range and whole timeline and the 300-clip project's 30-second range produced bit-identical video on both builds (55.8 and 48.1 s, 52.2 and 59.3 s, 37.9 and 35.0 s, moving with the machine's load). The 300-clip whole timeline took 371 s on this change; main's run was refused by the memory check with 11.4 GB free, and its video is the same by the same reasoning.
+The first GPU export after the server starts includes the 0.4 s probe. Mixed exports encode their captured runs with NVENC too, so a blur or highlight no longer puts the whole export on libx264 ([below](#mixed-exports-on-nvenc)).
 
 NVENC's settings for each tier were chosen against libx264's on four 10-second clips: a vertical 1080x1920 camera clip and a 1080p camera clip, both from DNxHR masters, a 1080p screen recording, and 1080p test patterns under film grain. Each was encoded from a lossless copy with the direct path's settings (one closed GOP, no B-frames) and compared with that copy over every frame. The target was NVENC at or above libx264's PSNR and VMAF at a similar size; the table shows the settings that met it.
 
@@ -1232,6 +1232,17 @@ NVENC's settings for each tier were chosen against libx264's on four 10-second c
 | Draft, grain              | ultrafast, CRF 28 | p3, CQ 30 |          7.6 / 7.6 MB |      37.83 / 39.22 dB |         94.04 / 97.02 |
 
 The screen recording is the one clip where Standard NVENC trails, by 0.25 dB and 0.09 VMAF, at a 160 KB file. NVENC keeps to the H.264 level it signals, 4.0 at 1080p30, so grain at High stops near 16 Mbit/s, where libx264 writes 93 Mbit/s under the same level; its PSNR is 1.6 dB lower there and its VMAF higher. Spatial and temporal AQ, P7 and P6 lowered PSNR and VMAF or cost time without a gain. Encoding the camera clip took NVENC 1.4 s of wall time against libx264's 5.6 s, most of NVENC's CPU being the decoder. Comparing frames with different colour tags makes FFmpeg convert one side first, which cost 16 dB on these measurements before both sides were tagged alike.
+
+### Mixed exports on NVENC
+
+The MP4 stitcher keeps the first part's codec setup, so a mixed export's captured runs and source parts need one encoder. Captured runs used to be libx264, so one blur or highlight moved the whole export onto it. HyperFrames now encodes the captured runs with NVENC's settings for the tier, and if NVENC fails on either side, libx264 exports the whole range again. On December 9, 2026, the 3-minute 1080p30 talking-head cut (jump cuts, punch-ins, two dissolves, b-roll, six titles, a clip grade and a look, with moving grain), plus one 3-second blur over a face-sized box at 0:30, exported at Standard quality through the export route, alternating main `cc8f4753` and this change, each run alone under the browser lock and starting at a one-minute load under 7, on the same RTX 5060 and i5-14400F.
+
+| Build       | Encoder    |           Time |            CPU | Peak memory |   Size |
+| ----------- | ---------- | -------------: | -------------: | ----------: | -----: |
+| Main        | libx264    | 199.6, 213.8 s | 2,576, 2,549 s | 6.7, 5.7 GB | 440 MB |
+| This change | h264_nvenc | 157.1, 150.5 s | 1,882, 1,775 s | 5.0, 5.0 GB | 298 MB |
+
+That is 1.34× faster with 29% less CPU. Both exports captured the same 90 frames under the blur. Over the 10 seconds around it the two outputs are 40.9 dB PSNR apart, the gap two lossy encodes of this grain leave, and the blurred frame looks the same in both. With `CUDA_VISIBLE_DEVICES` empty the export fell back to libx264 and matched a libx264 export's colours (mean RGB error 1.07, 0.56 and 0.97 against capture for both).
 
 ### Titles over graded footage and b-roll
 
@@ -1295,6 +1306,41 @@ It was exported whole at Standard quality on December 8, 2026, alternating main 
 | Whole 3:00, no GPU | 228.2 s        | 216.3 s        | 3117 / 3033 s             | libx264 |
 
 Against main's libx264 output, 1,174 frames are identical and the rest differ by at most 1.87/255 on average with at most 0.11/255 bias per channel: the folded cube skips the 8-bit rounding between the two lookups, and the encoder spreads that across the noisy picture.
+
+A run folds only while the folded lookup stays gentle. Folded after a steep grade, a later grade is interpolated across a lattice step the steep one stretches over several of its own, and a steep grade folded after a gentle one is interpolated the same way, so the check measures the fold rather than the grades before it. The fixture is a lossless 1280 × 720 video of 32,768 flat 20-pixel patches covering the RGB cube at 32 levels per channel, drawn from its source under a clip grade and a look (contrast 0.4, saturation 0.3, temperature 0.2), and compared with the grades' maths with 8-bit rounding between them, as the browser draws them. Values are mean / maximum error out of 255, then the share of patches more than 4/255 off.
+
+| Clip grade                                                         | Steepness |            Folded | Split at the steep grade |
+| ------------------------------------------------------------------ | --------: | ----------------: | -----------------------: |
+| Exposure 0.2, contrast 0.1                                         |       1.3 |    1.08 / 5.5, 0% |        folded, unchanged |
+| Exposure 1.5, contrast 0.8                                         |       5.1 | 0.83 / 10.0, 2.8% |         0.71 / 5.6, 0.3% |
+| Also temperature 0.6, saturation 0.9, shadows 0.8, highlights −0.8 |       9.3 | 1.29 / 17.2, 5.0% |         1.00 / 6.1, 0.3% |
+
+A model of the same comparison over 48 levels per channel kept the fold within 5.5/255 and 0.2% for exposure +1.5 alone (2.8), and within 4/255 for contrast 0.8 (1.8) and exposure 1 (2.0). Folding two 65-point cubes and measuring the result takes about 30 ms against the 114 ms of parsing each, once per distinct stack. A second lookup costs real export time, so the cutoff stays at 3 rather than lower: a 10-second 1080p clip graded exposure +1.5 under a look (contrast 0.5, saturation 0.2, temperature −0.1) exported in 4.95 s folded and 6.23 s as two lookups on NVENC (26% longer), and 6.42 and 7.06 s on libx264 (10%), medians of interleaved runs on December 9, 2026, each starting at a one-minute load of 9 or less.
+
+Planning writes each baked grade straight to its file and reads one back, once, only when a fold needs its points. Before, it kept every cube's 7.4 MB of text until planning ended and parsed the shared look again for every stack. Preparing 100 clips with distinct grades under one look, interleaved with main at a one-minute load under 5:
+
+| Build       |         Time | Heap growth |   Peak memory |
+| ----------- | -----------: | ----------: | ------------: |
+| main        | 56.8, 54.0 s | 715, 733 MB | 2.32, 2.55 GB |
+| This change | 47.1, 48.0 s | 363, 380 MB | 1.29, 1.25 GB |
+
+The rest is the work itself: baking each grade, and folding and writing each distinct stack.
+
+### Graded colours rounded, not truncated
+
+FFmpeg's `lut3d` converts its 8-bit output with `av_clip_uintp2(value * 255)`, which truncates, in every release from 4.4 through 9.1. A graded direct export drew 0.4 levels dark on average: Warm Daylight lifts black's red to 2.91 levels, and the export drew 2. Each cube the export writes is now half a level up, so the lookup rounds. Folds read cubes back without the offset.
+
+Every 8-bit colour, 16.7 million, went through the exported cube and `lut3d`, and was compared with the grades' maths in double precision, rounded to 8 bits. Per colour the error is the largest channel difference in levels; the bias is the signed mean over all channels. FFmpeg 7.0.2 and 9.0.1 gave identical results.
+
+| Grade                                                                                     | Exact colours, before / after |  Mean error |         Bias |     Max |
+| ----------------------------------------------------------------------------------------- | ----------------------------: | ----------: | -----------: | ------: |
+| Exposure 0.2, contrast 0.1                                                                |                 20.9% / 95.4% | 0.79 / 0.05 | −0.40 / 0.01 |   1 / 1 |
+| Warm Daylight preset                                                                      |                 17.2% / 96.7% | 0.83 / 0.03 | −0.44 / 0.00 |   2 / 1 |
+| Exposure 0.5, contrast 0.3, saturation 0.3                                                |                 43.7% / 94.6% | 0.58 / 0.07 | −0.24 / 0.00 |   3 / 3 |
+| Exposure 0.2, contrast 0.1 under a look, folded                                           |                 40.6% / 91.2% | 0.62 / 0.11 | −0.25 / 0.00 |   3 / 3 |
+| Exposure 1.5, contrast 0.8, temperature 0.6, saturation 0.9, shadows 0.8, highlights −0.8 |                 75.4% / 89.4% | 0.44 / 0.29 | −0.08 / 0.00 | 10 / 10 |
+
+Black and white now come out as the maths gives them, and white stays 255: FFmpeg clips the output, so the cube needs no clamp. Writing the offset digit by digit adds about 90 ms per 65-point cube. Preparing 50 distinct grades took 19.2 s instead of 17.2 s alone, and 59 s instead of 53 s under one look, with the same peak memory.
 
 ### Fewer encoders when memory is short
 

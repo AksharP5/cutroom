@@ -50,7 +50,7 @@ export function renderFailure(reported: ExportStage["code"], cause: string) {
     return `${label} failed. The pictures extracted for clip ${missing} were not where frame capture looked for them. This is a Cutroom bug; try again, and report it if it repeats.`;
   const prefix = `${label} failed.`;
   if (
-    /\b(?:ENOSPC|EDQUOT)\b|no space left on device|disk quota exceeded/i.test(
+    /\b(?:ENOSPC|EDQUOT)\b|no space left on device|disk quota exceeded|MB of temporary frame storage/i.test(
       cause,
     )
   )

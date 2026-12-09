@@ -269,6 +269,14 @@ test("capture and encoder write failures name the failing stage and tell the edi
           "Capturing frames failed. A write stopped before it finished. Check available disk space. Try again with a shorter marked range.",
       },
       {
+        error: {
+          message:
+            "[Parallel] Capture failed: Worker 0: Parallel worker cancelled; Worker 4: Disk capture may need ~58015.5 MB of temporary frame storage (measured from the first 10 frames), but only 38527.5 MB is free at /scratch/captured-frames.",
+        },
+        message:
+          "Capturing frames failed. Free space on the export and Cutroom data drives, then try again.",
+      },
+      {
         error: { stage: "encode", message: "ffmpeg: No space left on device" },
         message:
           "Encoding video failed. Free space on the export and Cutroom data drives, then try again.",
@@ -285,7 +293,7 @@ test("capture and encoder write failures name the failing stage and tell the edi
     ]) {
       await writeFile(
         workerPath,
-        `process.stdin.resume(); await new Promise(resolve => process.stdin.on("end", resolve)); console.log('CUTROOM_RENDER:' + JSON.stringify({ type: "progress", progress: 40, stage: "Capturing frames", stageProgress: { code: "capture" } })); console.log('CUTROOM_RENDER:' + JSON.stringify({ type: "error", cancelled: false, ...${JSON.stringify(error)} })); process.exitCode = 1;`,
+        `process.stdin.resume(); await new Promise(resolve => process.stdin.on("end", resolve)); console.log('CUTROOM_RENDER:' + JSON.stringify({ type: "progress", progress: 40, stage: "Capturing frames", stageProgress: { code: "capture" } })); console.log('CUTROOM_RENDER:' + JSON.stringify({ type: "progress", progress: 40, stage: "Failed" })); console.log('CUTROOM_RENDER:' + JSON.stringify({ type: "error", cancelled: false, ...${JSON.stringify(error)} })); process.exitCode = 1;`,
       );
       const state = workers.start({
         project: { id: "test", dir: directory },

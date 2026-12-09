@@ -60,7 +60,9 @@ interface FrameRange {
 }
 
 export interface ChunkEncode {
-  job: RenderProgress & { totalFrames?: number };
+  job: RenderProgress & { totalFrames?: number; config: { useGpu?: boolean } };
+  preset: { preset: string };
+  effectiveQuality: number;
   framesDir: string;
   outputPath: string;
   videoOnlyPath: string;

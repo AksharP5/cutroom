@@ -794,6 +794,8 @@ export function createRenderWorkers(configuration: {
         const decoder = new TextDecoder();
         let remaining = "";
         let completed = false;
+        // HyperFrames publishes its failure as a progress event with no stage, so remember the last one.
+        let reached = state.stageProgress?.code;
         while (true) {
           const { value, done } = await reader.read();
           if (done) break;
@@ -834,6 +836,7 @@ export function createRenderWorkers(configuration: {
               });
               state.stage = event.stage;
               state.stageProgress = event.stageProgress;
+              reached = event.stageProgress?.code ?? reached;
               rate = sampleExportRate(rate, event.stageProgress, Date.now());
             }
             // A worker stopped for a startup stall reports the abort; keep the stall as the cause.
@@ -841,7 +844,7 @@ export function createRenderWorkers(configuration: {
               if (event.cancelled) void cancel().catch(() => {});
               else
                 failure = renderFailure(
-                  event.stage ?? state.stageProgress?.code ?? "compile",
+                  event.stage ?? reached ?? "compile",
                   event.message,
                 );
             }
@@ -865,7 +868,7 @@ export function createRenderWorkers(configuration: {
             failure ||
               // Startup failures cannot send a structured event. Keep the bounded stderr tail's cause.
               renderFailure(
-                state.stageProgress?.code ?? "compile",
+                reached ?? "compile",
                 stderr.trim() || `Renderer exited with code ${exitCode}.`,
               ),
           );
