@@ -1187,6 +1187,49 @@ test("a ripple extension cuts a clip that can't play on all the way into its dis
   );
 });
 
+test("a ripple extension cuts both of a linked pair when one can't play on and the other has nothing left to play", () => {
+  const dissolve = {
+    kind: "dissolve",
+    duration: 10,
+    alignment: "center",
+  } as const;
+  // B-roll whose picture dissolves out and can play on only 20 of the 60 frames, and whose sound
+  // runs to its file's end: cutting the picture alone would leave the two 2 s apart.
+  const pair = (length: number | null) =>
+    run(
+      timeline([
+        clip("head", 0, 0, 100),
+        clip("bv", 1, 0, 110, {
+          src: "broll.mp4",
+          sourceDuration: length,
+          link: "b",
+          transitionOut: dissolve,
+        }),
+        clip("next", 1, 110, 60, { src: "next.mp4", transitionIn: dissolve }),
+        clip("ba", 2, 0, 120, {
+          kind: "audio",
+          src: "broll.mp4",
+          sourceDuration: length && 4,
+          link: "b",
+        }),
+      ]),
+      { type: "trim", clipId: "head", edge: "end", to: 160, ripple: true },
+    );
+  const pieces = (result: Timeline, track: number) =>
+    result.clips
+      .filter((item) => item.track === track)
+      .map((item) => [item.start, item.duration, item.mediaStart, item.link])
+      .toSorted((a, b) => Number(a[0]) - Number(b[0]));
+  for (const result of [pair(4), pair(null)]) {
+    const [, moved] = pieces(result, 1);
+    expect(pieces(result, 2)).toEqual([
+      [0, 100, 0, "b"],
+      [160, 20, moved![2], moved![3]],
+    ]);
+    expect(moved![0]).toBe(160);
+  }
+});
+
 test("ripple delete removes the union of selected linked spans without a smallest-gap holdback", () => {
   const interview = timeline([
     clip("s1", 0, 0, 100, { link: "l1" }),

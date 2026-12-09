@@ -3650,7 +3650,14 @@ function rippleTrim(
             joined,
           );
     if (change > 0)
-      assertLinksInStep(timeline.clips, next, copies, joined, timeline.fps);
+      assertLinksInStep(
+        timeline.clips,
+        next,
+        participating,
+        copies,
+        joined,
+        timeline.fps,
+      );
     if (mixed)
       assertRippleSync(
         { ...timeline, clips: before },
@@ -3666,14 +3673,15 @@ function rippleTrim(
 }
 
 /**
- * Linked clips still play in step after a ripple put time in: wherever the clips that now play two
- * partners' frames overlap, both moved their source by the same frames since `before`, the
- * timeline as it was. A clip's frames now play in its pieces, `copies` of it, or in the clip it
- * rejoined, as `joined` records.
+ * Linked clips on the ripple's `tracks` still play in step after it put time in: wherever two
+ * partners played together in `before`, the timeline as it was, the clips that now play those
+ * frames moved their source by the same frames, whether or not they still meet. A clip's frames now
+ * play in its pieces, `copies` of it, or in the clip it rejoined, as `joined` records.
  */
 function assertLinksInStep(
   before: readonly Clip[],
   after: readonly Clip[],
+  tracks: ReadonlySet<number>,
   copies: ReadonlyMap<string, string>,
   joined: ReadonlyMap<string, string>,
   fps: Fps,
@@ -3706,21 +3714,30 @@ function assertLinksInStep(
       subtract(start, positionAtSource(resolveClip(old, fps), source)),
     );
   };
-  const links = new Map<string, { clip: Clip; by: number }[]>();
+  // Each piece with where its frames played before, in frames.
+  type Piece = { clip: Clip; by: number; from: number; to: number };
+  const links = new Map<string, Piece[]>();
   for (const old of before) {
-    if (!old.link) continue;
+    if (!old.link || !tracks.has(old.track)) continue;
     for (const clip of playing(old)) {
       const by = moved(old, clip);
-      if (by !== undefined)
-        links.set(old.link, [...(links.get(old.link) ?? []), { clip, by }]);
+      if (by === undefined) continue;
+      const frames = by / frame;
+      const piece = {
+        clip,
+        by,
+        from: clip.start - frames,
+        to: clipEnd(clip) - frames,
+      };
+      links.set(old.link, [...(links.get(old.link) ?? []), piece]);
     }
   }
   for (const group of links.values())
     for (const a of group)
       for (const b of group)
         if (
-          a.clip.start < clipEnd(b.clip) &&
-          b.clip.start < clipEnd(a.clip) &&
+          a.from < b.to &&
+          b.from < a.to &&
           Math.abs(a.by - b.by) >= frame / 2
         )
           throw new TimelineError(
@@ -4092,11 +4109,40 @@ function playOn(
 }
 
 /**
- * Clips that open time as a cut does, split at the edit with the later piece moved, instead of
+ * What putting time in at a ripple's edge does to a clip on a track the ripple moves. Linked clips
+ * play in step only when they all have the same outcome, by the same frames.
+ */
+type Outcome =
+  /** Its frames stay where they are and it doesn't grow. */
+  | { kind: "untouched" }
+  /** It grows by `frames` at its end, its frames staying where they are. */
+  | { kind: "playsOn"; frames: number }
+  /** It joins the piece before it, its frames moving later by `frames`, and plays on `fill` more. */
+  | { kind: "rejoins"; frames: number; fill: number }
+  /** Its frames from the edge on move later by all of the added time, cut there when it crosses. */
+  | { kind: "moves" }
+  /** The clip the trim lengthens, which no partner on a track that follows can match. */
+  | { kind: "trimmed" };
+
+function sameOutcome(a: Outcome, b: Outcome) {
+  switch (a.kind) {
+    case "trimmed":
+      return false;
+    case "untouched":
+    case "moves":
+      return b.kind === a.kind;
+    case "playsOn":
+      return b.kind === "playsOn" && b.frames === a.frames;
+    case "rejoins":
+      return b.kind === "rejoins" && b.frames === a.frames && b.fill === a.fill;
+  }
+}
+
+/**
+ * Clips that open time as a cut does, split at the edge with the later piece moved, instead of
  * playing on: a speed-ramped clip, which has no rate to play on at; one with a dissolve out that
- * can't play on all the way, which would lose it; and every clip linked to one that would play on
- * or rejoin differently, so linked clips stay in step.
- * A trimmed clip counts as different from any partner on a track that follows.
+ * can't play on all the way, which would lose it; and every clip in a linked group whose outcomes
+ * differ, so linked clips always move together.
  */
 function heldBack(
   clips: readonly Clip[],
@@ -4114,61 +4160,61 @@ function heldBack(
       playOn(clip, clips, at(clip.track), duration, fps, follows),
     ]),
   );
+  const crosses = (clip: Clip) =>
+    clip.start < at(clip.track) && at(clip.track) < clipEnd(clip);
   const held = new Set(
     clips
       .filter((clip) => {
-        const point = at(clip.track);
         if (!tracks.has(clip.track) || fixed.has(clip.id)) return false;
-        if (hasRamp(clip)) return clip.start < point && point < clipEnd(clip);
+        if (hasRamp(clip)) return crosses(clip);
         const on = plans.get(clip);
-        return (
-          on &&
-          clip.transitionOut &&
-          clipEnd(clip) > point &&
-          on.room < duration
-        );
+        return on && clip.transitionOut && crosses(clip) && on.room < duration;
       })
       .map((clip) => clip.id),
   );
-  const joinedFrom = new Map(
-    [...plans]
-      .filter(([, on]) => on?.rejoins)
-      .map(([left, on]) => [on!.after!.next, left]),
-  );
-  // What happens to a clip's frames: linked clips must agree for their picture and sound to match.
-  const step = (clip: Clip) => {
-    if (fixed.has(clip.id)) return `trimmed ${clip.id}`;
-    if (!tracks.has(clip.track)) return "stays";
-    const left = joinedFrom.get(clip);
-    if (left && !held.has(left.id) && !held.has(clip.id)) {
-      const { gap } = plans.get(left)!.after!;
-      const fill = Math.min(duration - gap, unplayedSource(clip, clips, fps));
-      return `rejoins ${gap} ${fill}`;
+  const rightOf = new Map<Clip, Clip>();
+  const leftOf = new Map<Clip, Clip>();
+  for (const [left, on] of plans)
+    if (on?.rejoins) {
+      rightOf.set(left, on.after!.next);
+      leftOf.set(on.after!.next, left);
     }
-    if (clip.start >= at(clip.track)) return "moves";
-    const on = held.has(clip.id) ? undefined : plans.get(clip);
-    return on?.room ? `plays on ${on.room}` : "stays";
+  const outcome = (clip: Clip): Outcome => {
+    if (fixed.has(clip.id)) return { kind: "trimmed" };
+    if (!tracks.has(clip.track)) return { kind: "untouched" };
+    const point = at(clip.track);
+    if (held.has(clip.id))
+      return clipEnd(clip) > point ? { kind: "moves" } : { kind: "untouched" };
+    if (clip.start >= point) {
+      const left = leftOf.get(clip);
+      if (!left || held.has(left.id)) return { kind: "moves" };
+      const frames = plans.get(left)!.after!.gap;
+      const fill = Math.min(
+        duration - frames,
+        unplayedSource(clip, clips, fps),
+      );
+      return { kind: "rejoins", frames, fill };
+    }
+    const room = plans.get(clip)?.room;
+    return room ? { kind: "playsOn", frames: room } : { kind: "untouched" };
   };
-  for (let grew = true; grew;) {
-    grew = false;
-    const steps = new Map<string, Set<string>>();
-    for (const clip of clips)
-      if (clip.link)
-        steps.set(
-          clip.link,
-          (steps.get(clip.link) ?? new Set()).add(step(clip)),
-        );
-    for (const clip of clips)
-      if (
-        clip.link &&
-        steps.get(clip.link)!.size > 1 &&
-        tracks.has(clip.track) &&
-        !fixed.has(clip.id) &&
-        !held.has(clip.id)
-      ) {
-        held.add(clip.id);
-        grew = true;
-      }
+  const groups = new Map<string, Clip[]>();
+  for (const clip of clips)
+    if (clip.link)
+      groups.set(clip.link, [...(groups.get(clip.link) ?? []), clip]);
+  const unsettled = [...groups.keys()];
+  while (unsettled.length) {
+    const group = groups.get(unsettled.pop()!)!;
+    const [first, ...rest] = group.map(outcome);
+    if (rest.every((other) => sameOutcome(first!, other))) continue;
+    for (const clip of group) {
+      if (fixed.has(clip.id) || !tracks.has(clip.track) || held.has(clip.id))
+        continue;
+      held.add(clip.id);
+      // A piece this one would have rejoined now moves instead, which its own group must match.
+      const right = rightOf.get(clip);
+      if (right?.link) unsettled.push(right.link);
+    }
   }
   return held;
 }

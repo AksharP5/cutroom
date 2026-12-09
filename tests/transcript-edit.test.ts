@@ -2407,6 +2407,27 @@ test("restoring words cut before the bed was placed lengthens the bed, and a gap
   }
 });
 
+test("restoring words under an offline bed leaves it as long as it was, never past what's known of its file", async () => {
+  const { service, fixture, index, edit, track } =
+    await wordsProject("Offline bed");
+  try {
+    await edit("cut", "w10");
+    // A bed whose file isn't there, so nobody knows how long it runs.
+    await writeFile(
+      index,
+      (await readFile(index, "utf8")).replace(
+        "</main>",
+        `<audio id="bed" src="offline.m4a" data-start="0" data-duration="29.1" data-track-index="2" data-media-start="0"></audio></main>`,
+      ),
+    );
+    await edit("restore", "w10");
+    expect(await track(2)).toEqual([[0, 873, 0]]);
+  } finally {
+    await service.dispose();
+    await fixture.close();
+  }
+});
+
 test("a restore never plays a moment of the bed twice, wherever its later pieces pick up", async () => {
   const { service, fixture, index, edit, track } =
     await wordsProject("No repeats");
