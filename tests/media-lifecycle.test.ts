@@ -312,6 +312,37 @@ test.skipIf(!Bun.which("ffmpeg"))(
 );
 
 test.skipIf(!Bun.which("ffmpeg"))(
+  "a take's scrub proxy goes ahead of a long filmstrip queued before it",
+  async () => {
+    const f = await controlledFixture("queue");
+    try {
+      const started = async () =>
+        (await readFile(f.log, "utf8").catch(() => ""))
+          .trim()
+          .split("\n")
+          .filter(Boolean)
+          .map((line) => {
+            const { kind, source } = z
+              .object({ kind: z.string(), source: z.string() })
+              .parse(JSON.parse(line));
+            return `${kind} ${source.split("/").at(-1)}`;
+          });
+      await f.media.request(f.project, "one.mp4", "filmstrip");
+      await until(started, (jobs) => jobs.length === 1);
+      await f.media.request(f.project, "two.mp4", "filmstrip");
+      await f.media.request(f.project, "frame.mp4", "scrub");
+      await writeFile(`${f.release}-one.mp4`, "release worker");
+      expect(await until(started, (jobs) => jobs.length === 2)).toEqual([
+        "filmstrip one.mp4",
+        "scrub frame.mp4",
+      ]);
+    } finally {
+      await f.close();
+    }
+  },
+);
+
+test.skipIf(!Bun.which("ffmpeg"))(
   "missing streams are rejected from cached probe info without asset workers",
   async () => {
     const f = await controlledFixture("no-stream");

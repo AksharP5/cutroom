@@ -86,7 +86,11 @@ type MediaJob = {
   /** A ramp run an export waits for: it goes ahead of the background passes. */
   foreground?: boolean;
 };
-/** A clip with no editing proxy shows no picture at all, so its proxy comes before strips. */
+/**
+ * A clip with no editing proxy shows no picture at all, so its proxy comes before strips. A
+ * long take's filmstrip takes minutes, and until its scrub proxy exists every ruler click waits
+ * for the exact frame, so the scrub proxy goes first.
+ */
 const priority = {
   frame: 0,
   probe: 1,
@@ -95,10 +99,10 @@ const priority = {
   proxy: 2,
   ramp: 2,
   sound: 2,
-  filmstrip: 3,
   pcm: 3,
-  scrub: 4,
-  thumbnail: 4,
+  scrub: 3,
+  filmstrip: 4,
+  thumbnail: 5,
 } satisfies Record<MediaKind, number>;
 /**
  * The preview waits on this proxy: a request waits for one of its pieces, or the preview asked
