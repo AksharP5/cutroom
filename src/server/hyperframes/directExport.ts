@@ -1,4 +1,4 @@
-import { mkdir, rm } from "node:fs/promises";
+import { mkdir, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import {
   buildEncoderArgs,
@@ -214,8 +214,9 @@ export async function prepareDirectExport(
   // Grades drawn one straight after another fold into one LUT, so a picture usually runs one lookup
   // per stack: the clip's grade and the adjustments above it when nothing resizes or places the
   // picture between them, and otherwise each stack alone. A grade after a steep one starts another
-  // lookup. One bake per distinct grade and one cube per distinct run, at 65 points, written where
-  // every part's FFmpeg reads it.
+  // lookup. Each distinct grade is baked once at 65 points and written where every part's FFmpeg
+  // reads it, then read back only when a fold needs its points, once. A 65-point cube's text is
+  // 7.4 MB and takes 114 ms to parse.
   const baked = new Map<string, string>();
   const grades = layers.flatMap(({ grade, adjustments, overTitle }) => [
     ...(grade ? [grade] : []),
@@ -233,41 +234,51 @@ export async function prepareDirectExport(
     ).catch((error: unknown) => (error instanceof Error ? error : null));
     if (text instanceof Error || text === null)
       return { reason: `a grade cannot be baked (${text?.message})` };
-    baked.set(key, text);
+    const path = join(workDir, "grades", `${baked.size}.cube`);
+    await writeBakedGrade(path, text);
+    baked.set(key, path);
   }
+  const parsed = new Map<string, CubeLut3D>();
+  const lut = async (grade: Grade) => {
+    const key = JSON.stringify(grade);
+    const known = parsed.get(key);
+    if (known) return known;
+    const read = parseCubeLut(await readFile(baked.get(key)!, "utf8"));
+    parsed.set(key, read);
+    return read;
+  };
   const stacks = new Map<string, string[]>();
   const files = new Map<string, string>();
   const lookups = async (stack: Grade[]) => {
     const known = stacks.get(JSON.stringify(stack));
     if (known) return known;
-    const parsed = (grade: Grade) =>
-      parseCubeLut(baked.get(JSON.stringify(grade))!);
     // A run of several grades carries the cube they fold into.
-    const runs: { grades: Grade[]; lut?: CubeLut3D }[] = [];
+    const runs: { grades: Grade[]; folded?: CubeLut3D }[] = [];
     for (const grade of stack) {
       const run = runs.at(-1);
-      const lut = run && (run.lut ?? parsed(run.grades[0]!));
+      const points = run && (run.folded ?? (await lut(run.grades[0]!)));
       // Folded after a steep run, the next grade drifts: exposure +1.5 with contrast 0.8 (5.1)
       // under a look put 3.3% of colours more than 4/255 off, where two lookups put none.
       // Exposure +1.5 alone (2.8) put 0.2%.
-      if (run && lut && steepness(lut) <= 3) {
+      if (run && points && steepness(points) <= 3) {
         run.grades.push(grade);
-        run.lut = composeCubes([lut, parsed(grade)]);
+        run.folded = composeCubes([points, await lut(grade)]);
       } else runs.push({ grades: [grade] });
     }
     const paths = [];
-    for (const { grades, lut } of runs) {
+    for (const { grades, folded } of runs) {
+      if (!folded) {
+        paths.push(baked.get(JSON.stringify(grades[0]))!);
+        continue;
+      }
       const key = JSON.stringify(grades);
       const written = files.get(key);
       if (written) {
         paths.push(written);
         continue;
       }
-      const path = join(workDir, "grades", `${files.size}.cube`);
-      await writeBakedGrade(
-        path,
-        lut ? writeCube(lut, "Grades") : baked.get(JSON.stringify(grades[0]))!,
-      );
+      const path = join(workDir, "grades", `stack-${files.size}.cube`);
+      await writeBakedGrade(path, writeCube(folded, "Grades"));
       files.set(key, path);
       paths.push(path);
     }
