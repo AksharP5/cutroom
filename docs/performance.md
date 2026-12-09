@@ -1326,6 +1326,22 @@ Planning writes each baked grade straight to its file and reads one back, once, 
 
 The rest is the work itself: baking each grade, and folding and writing each distinct stack.
 
+### Graded colours rounded, not truncated
+
+FFmpeg's `lut3d` converts its 8-bit output with `av_clip_uintp2(value * 255)`, which truncates, in every release from 4.4 through 9.1. A graded direct export drew 0.4 levels dark on average: Warm Daylight lifts black's red to 2.91 levels, and the export drew 2. Each cube the export writes is now half a level up, so the lookup rounds. Folds read cubes back without the offset.
+
+Every 8-bit colour, 16.7 million, went through the exported cube and `lut3d`, and was compared with the grades' maths in double precision, rounded to 8 bits. Per colour the error is the largest channel difference in levels; the bias is the signed mean over all channels. FFmpeg 7.0.2 and 9.0.1 gave identical results.
+
+| Grade                                                                                     | Exact colours, before / after |  Mean error |         Bias |     Max |
+| ----------------------------------------------------------------------------------------- | ----------------------------: | ----------: | -----------: | ------: |
+| Exposure 0.2, contrast 0.1                                                                |                 20.9% / 95.4% | 0.79 / 0.05 | −0.40 / 0.01 |   1 / 1 |
+| Warm Daylight preset                                                                      |                 17.2% / 96.7% | 0.83 / 0.03 | −0.44 / 0.00 |   2 / 1 |
+| Exposure 0.5, contrast 0.3, saturation 0.3                                                |                 43.7% / 94.6% | 0.58 / 0.07 | −0.24 / 0.00 |   3 / 3 |
+| Exposure 0.2, contrast 0.1 under a look, folded                                           |                 40.6% / 91.2% | 0.62 / 0.11 | −0.25 / 0.00 |   3 / 3 |
+| Exposure 1.5, contrast 0.8, temperature 0.6, saturation 0.9, shadows 0.8, highlights −0.8 |                 75.4% / 89.4% | 0.44 / 0.29 | −0.08 / 0.00 | 10 / 10 |
+
+Black and white now come out as the maths gives them, and white stays 255: FFmpeg clips the output, so the cube needs no clamp. Writing the offset digit by digit adds about 90 ms per 65-point cube. Preparing 50 distinct grades took 19.2 s instead of 17.2 s alone, and 59 s instead of 53 s under one look, with the same peak memory.
+
 ### Fewer encoders when memory is short
 
 A mixed export reserved memory for four source encoders, 3.2 GB at 1080p, whatever was free, so a cut with one captured span asked for about 7.1 GB and refused below it. Now, when memory is short, it runs as many source encoders as fit, down to one, before it refuses. The refusal rounds the need up and the free memory down, so it can no longer read "7.1 GB ... and 7.1 GB is free".
