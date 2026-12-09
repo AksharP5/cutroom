@@ -211,6 +211,43 @@ export async function bakeGrade(
   return bakeHfColorGradingCube(grade, { size, lut });
 }
 
+/**
+ * One LUT that maps a colour through each of `luts` in turn, at the first one's points: each later
+ * LUT is sampled trilinearly, as FFmpeg's lut3d samples it, so the result matches drawing them one
+ * after another at every point and differs between points only by interpolation.
+ */
+export function composeCubes([first, ...rest]: [CubeLut3D, ...CubeLut3D[]]) {
+  const data = Float32Array.from(first.data);
+  for (const { size, data: table, domainMin, domainMax } of rest) {
+    const step = (value: number, axis: number) => {
+      const span = domainMax[axis] - domainMin[axis];
+      const at = ((value - domainMin[axis]) / span) * (size - 1);
+      const clamped = Math.min(Math.max(at, 0), size - 1);
+      const low = Math.min(Math.floor(clamped), size - 2);
+      return { low, t: clamped - low };
+    };
+    for (let index = 0; index < data.length; index += 3) {
+      const r = step(data[index], 0);
+      const g = step(data[index + 1], 1);
+      const b = step(data[index + 2], 2);
+      const mixed = [0, 0, 0];
+      for (let corner = 0; corner < 8; corner++) {
+        const dr = corner & 1;
+        const dg = (corner >> 1) & 1;
+        const db = corner >> 2;
+        const weight =
+          (dr ? r.t : 1 - r.t) * (dg ? g.t : 1 - g.t) * (db ? b.t : 1 - b.t);
+        if (weight === 0) continue;
+        const at = 3 * (r.low + dr + size * (g.low + dg + size * (b.low + db)));
+        for (let channel = 0; channel < 3; channel++)
+          mixed[channel] += weight * table[at + channel];
+      }
+      data.set(mixed, index);
+    }
+  }
+  return { ...first, data };
+}
+
 /** Writes a baked grade where FFmpeg reads it during an export. */
 export async function writeBakedGrade(path: string, cube: string) {
   await mkdir(dirname(path), { recursive: true });

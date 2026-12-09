@@ -366,6 +366,11 @@ export function ColorSection({
 
   // The timeline's look is graded with the same controls, saved as the timeline's own.
   const look = clip.id === LOOK_ID;
+  // A slider's draft shows in its number while it moves; the saved grade stays the slider's value.
+  const drafted = usePreviewGrade((state) =>
+    state.draft?.clipId === clip.id ? state.draft : null,
+  );
+  const live = drafted ? drafted.grade : grade;
   const save = (label: string, change: GradeEdit | null) =>
     editTimeline(projectId, label, () => [gradeCommand(clip.id, change)]);
   const draft = (change: GradeEdit) => {
@@ -412,7 +417,7 @@ export function ColorSection({
       return;
     }
     void save(
-      path ? "Set look" : "Remove look",
+      path ? "Set LUT" : "Remove LUT",
       path
         ? {
             lut: {
@@ -439,7 +444,7 @@ export function ColorSection({
       );
     const lut = LutInfoSchema.parse(value);
     reload();
-    await save("Set look", {
+    await save("Set LUT", {
       lut: { src: sourceUrl(composition, lut.path), intensity: 1 },
     });
   };
@@ -453,7 +458,11 @@ export function ColorSection({
       <summary>
         <CaretRight size={10} aria-hidden />
         {look ? "Look" : "Colour"}
-        {bypass && <span className="inspector-color-bypass">Bypassed</span>}
+        {(bypass || grade) && (
+          <span className="inspector-color-state">
+            {bypass ? "Bypassed" : "On"}
+          </span>
+        )}
       </summary>
       <button
         type="button"
@@ -467,9 +476,9 @@ export function ColorSection({
       </button>
       {restriction && <p className="inspector-color-note">{restriction}</p>}
       {clip.adjustment && <UngradedHere clip={clip} />}
-      <Row label={look ? "LUT" : "Look"}>
+      <Row label="LUT">
         <SelectMenu
-          label={look ? "LUT" : "Look"}
+          label="LUT"
           value={current}
           disabled={locked}
           options={[
@@ -514,9 +523,9 @@ export function ColorSection({
           max={1}
           fps={fps}
           disabled={locked}
-          tip="How much of the look shows. Double-click the label for all of it."
+          tip="How much of the LUT shows. Double-click the label for all of it."
           onReset={() =>
-            void save("Set look amount", {
+            void save("Set LUT amount", {
               lut: { ...grade.lut!, intensity: 1 },
             })
           }
@@ -526,7 +535,7 @@ export function ColorSection({
           onCancel={() => cancelGradePreview(clip.id)}
           onCommit={(intensity) => {
             if (intensity !== null)
-              commit("Set look amount", {
+              commit("Set LUT amount", {
                 lut: { ...grade.lut!, intensity },
               });
           }}
@@ -546,6 +555,7 @@ export function ColorSection({
             key={`${clip.id}:${key}`}
             label={label}
             value={shown(stored)}
+            live={shown(live?.adjust?.[key] ?? 0)}
             initial={neutral}
             unit="number"
             min={shown(-limit)}

@@ -17,7 +17,15 @@ export function foregroundId(element: Element, fps: Fps): string | undefined {
     element.tagName !== "div" ||
     attrs.class !== "clip" ||
     !attrs.id ||
-    !element.childNodes.every(defaultTreeAdapter.isTextNode) ||
+    // Cutroom writes a title's line breaks as bare `<br>`; anything else is authored markup.
+    !element.childNodes.every(
+      (node) =>
+        defaultTreeAdapter.isTextNode(node) ||
+        (defaultTreeAdapter.isElementNode(node) &&
+          node.tagName === "br" &&
+          !node.attrs.length &&
+          !node.childNodes.length),
+    ) ||
     !element.childNodes.some(
       (node) => defaultTreeAdapter.isTextNode(node) && node.value.trim(),
     )

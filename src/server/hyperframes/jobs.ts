@@ -759,10 +759,12 @@ export function createRenderWorkers(configuration: {
                   browsers: layerPlan.browsers,
                 },
               captureSource: runs.length ? captureSource : undefined,
-              captureBrowsers:
-                runs.length && plan && "browsers" in plan
-                  ? plan.browsers
-                  : undefined,
+              ...(runs.length > 0 &&
+                plan &&
+                "browsers" in plan && {
+                  captureBrowsers: plan.browsers,
+                  captureEncoders: plan.encoders,
+                }),
               captureRefusal:
                 fallback && "refusal" in fallback
                   ? fallback.refusal

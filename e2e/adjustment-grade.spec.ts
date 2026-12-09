@@ -10,7 +10,7 @@ import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import { test, expect } from "./fixtures";
 import { seekFrame } from "./position-helpers";
 import { waitForPreview } from "./preview-ready";
-import { menuRow } from "./menus";
+import { historyStep, menuRow } from "./menus";
 
 const ffmpeg = promisify(execFile);
 const width = 640;
@@ -574,6 +574,88 @@ test("a look follows an edit that lengthens the timeline within the same viewer 
   expect(await frame.getAttribute("src")).toBe(document);
 });
 
+test("Make this the look turns an adjustment layer into the look in one undo step", async ({
+  page,
+  request,
+}) => {
+  const project = await projectWithAdjustment(request, true, false, {
+    start: 0,
+    duration: 3,
+  });
+  const route = "/api/cutroom/projects/" + project.id;
+  const read = async () =>
+    TimelineViewSchema.parse(
+      await (await request.get(route + "/timeline")).json(),
+    ).timeline;
+  await page.addInitScript(() => {
+    if (self === top) localStorage.setItem("cutroom.footagePipeline", "false");
+  });
+  await page.goto("/#project/" + project.id);
+  await waitForPreview(page, { timing: true });
+  await seekFrame(page, 30);
+  // The layer grades the title beneath it, not the one above.
+  await expect
+    .poll(() => viewerPixels(page))
+    .toMatchObject([expect.anything(), [72, 104, 24], [236, 64, 160]]);
+
+  await page.locator('.tl-lanes [data-clip="look"]').click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Make this the look" }).click();
+  await expect
+    .poll(async () => {
+      const timeline = await read();
+      return {
+        look: timeline.look,
+        layer: timeline.clips.some(({ id }) => id === "look"),
+        track: timeline.tracks.some(({ index }) => index === 2),
+      };
+    })
+    .toEqual({
+      look: { adjust: { exposure: -1 } },
+      layer: false,
+      track: false,
+    });
+  // The look grades the whole timeline, the title above the old layer included.
+  await expect
+    .poll(async () => (await viewerPixels(page))[2])
+    .toEqual([118, 32, 80]);
+
+  await historyStep(page, "Undo");
+  await expect
+    .poll(async () => {
+      const timeline = await read();
+      return {
+        look: timeline.look ?? null,
+        layer: timeline.clips.some(({ id }) => id === "look"),
+        track: timeline.tracks.some(({ index }) => index === 2),
+      };
+    })
+    .toEqual({ look: null, layer: true, track: true });
+  await expect
+    .poll(async () => (await viewerPixels(page))[2])
+    .toEqual([236, 64, 160]);
+
+  // With a look set, a layer cannot replace it: the look is reset first.
+  const view = TimelineViewSchema.parse(
+    await (await request.get(route + "/timeline")).json(),
+  );
+  const set = await request.post(route + "/commands", {
+    data: {
+      expectedRevision: view.revision,
+      commands: [{ type: "setLook", grade: { adjust: { contrast: 0.2 } } }],
+    },
+  });
+  expect(set.ok(), await set.text()).toBe(true);
+  // An open menu keeps the timeline it opened on, so open it once the viewer shows the look.
+  await expect
+    .poll(async () => (await viewerPixels(page))[2])
+    .not.toEqual([236, 64, 160]);
+  await page.locator('.tl-lanes [data-clip="look"]').click({ button: "right" });
+  await expect(
+    page.getByRole("menuitem", { name: "Make this the look" }),
+  ).toBeDisabled();
+  await page.keyboard.press("Escape");
+});
+
 test("keeps a mounted scene graded over the GPU footage pipeline", async ({
   page,
   request,
@@ -647,7 +729,7 @@ for (const native of [true, false])
       ).timeline.look?.adjust?.exposure;
     const plain = await red();
     const section = page.locator("details.inspector-color", {
-      has: page.locator("summary", { hasText: /^Look$/ }),
+      has: page.locator("summary", { hasText: /^Look/ }),
     });
     await section.locator("summary").click();
     const exposure = section.locator("label", { hasText: /^Exposure$/ });

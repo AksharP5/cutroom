@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { applyAll, canonicalTimeline } from "../src/shared/timeline/apply";
 import type { ClipOrigin } from "../src/shared/timeline/apply";
@@ -19,6 +19,7 @@ import {
   LIBRARY_SCRIPTS,
   planDirectExport,
 } from "../src/server/hyperframes/directPlan";
+import { z } from "zod";
 import { ProjectSchema } from "../src/shared/project";
 import { countingIds } from "./clip-ids";
 import { projectFixture } from "./project-fixture";
@@ -150,6 +151,91 @@ test("Cutroom's own cuts and b-roll export from the source, and a managed title 
         },
       ],
     });
+  } finally {
+    await fixture.close();
+  }
+});
+
+test("a timeline cut in Script exports from its sources, its anchor and marks drawing nothing", async () => {
+  const fixture = await projectFixture();
+  try {
+    const project = ProjectSchema.parse(
+      await (
+        await fixture.request("/projects", "POST", {
+          name: "Script",
+          width: 1920,
+          height: 1080,
+        })
+      ).json(),
+    );
+    const path = join(project.path, "index.html");
+    // A ten-second talking head on its own, as Script cuts it on this build: unlinked, no sound clip.
+    await writeFile(
+      path,
+      edit(await readFile(path, "utf8"), [
+        {
+          type: "insert",
+          track: 0,
+          at: 0,
+          clip: { kind: "video", id: "talk", src: "talk.mp4", duration: 300 },
+        },
+        { type: "unlink", clipIds: ["talk"] },
+        { type: "remove", clipIds: ["talk-audio"] },
+      ]),
+    );
+    await writeFile(join(project.path, "talk.mp4"), "footage");
+    const imported = await fixture.request(
+      `/projects/${project.id}/transcripts/import`,
+      "POST",
+      {
+        mediaPath: "talk.mp4",
+        elementId: "talk",
+        words: Array.from({ length: 10 }, (_, index) => ({
+          id: `w${index}`,
+          text: "word",
+          start: index,
+          end: index + 1,
+        })),
+      },
+    );
+    expect(imported.status).toBe(201);
+    const { id } = z.object({ id: z.string() }).parse(await imported.json());
+    expect(
+      (
+        await fixture.request(
+          `/projects/${project.id}/transcripts/${id}/cuts`,
+          "POST",
+          { wordIds: ["w2", "w3", "w6"], action: "cut" },
+        )
+      ).status,
+    ).toBe(200);
+    const html = await readFile(path, "utf8");
+    expect(html).toMatch(/<template [^>]*data-cutroom-anchor=/);
+    expect(html.match(/<video[^>]* data-cutroom-transcript=/g)).toHaveLength(3);
+    const plan = planDirectExport(html, fps, null, LIBRARY_SCRIPTS);
+    expect(plan).not.toHaveProperty("reason");
+    expect(plan).not.toHaveProperty("captures");
+    if ("reason" in plan) return;
+    expect(plan.durationFrames).toBe(210);
+    expect(
+      plan.segments.map(({ kind, start, end }) => [kind, start, end]),
+    ).toEqual([
+      ["source", 0, 60],
+      ["source", 60, 120],
+      ["source", 120, 210],
+    ]);
+    // A template with something in it is not Script's empty marker.
+    expect(
+      planDirectExport(
+        html.replace(
+          /(<template [^>]*data-cutroom-anchor=[^>]*>)/,
+          '$1<video src="talk.mp4" data-start="0" data-duration="1"></video>',
+        ),
+        fps,
+        null,
+        LIBRARY_SCRIPTS,
+      ),
+    ).toHaveProperty("reason");
   } finally {
     await fixture.close();
   }
