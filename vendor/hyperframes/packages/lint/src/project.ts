@@ -1,4 +1,5 @@
-// Modified by Cutroom so audio pieces that only touch, to within a sample, are not reported as overlapping.
+// Modified by Cutroom so audio pieces that only touch, to within a sample, are not reported as overlapping,
+// and so an overlap names both of its elements.
 export { shouldBlockRender } from "./shouldBlockRender.js";
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync } from "node:fs";
@@ -802,6 +803,7 @@ interface AudioSpan {
   start: number;
   end: number;
   src: string;
+  id?: string;
 }
 
 /** One parsed file: reference starts resolve within it, memoised. */
@@ -893,7 +895,12 @@ function audioSpanOf(
   const duration = parseNumeric(el.getAttribute("data-duration")) ?? localDuration(file, el);
   const kept = cutToHostSlots({ start, end: start + (duration ?? Infinity) }, slots);
   if (kept.end <= kept.start) return null;
-  return { trackIndex: parseInt(trackStr, 10), ...kept, src: el.getAttribute("src") || "unknown" };
+  return {
+    trackIndex: parseInt(trackStr, 10),
+    ...kept,
+    src: el.getAttribute("src") || "unknown",
+    id: el.getAttribute("id") || undefined,
+  };
 }
 
 /**
@@ -909,8 +916,8 @@ function lintDuplicateAudioTracks(projectDir: string, rootHtml: string): Hyperfr
   const tracks = collectMainTimelineAudio(projectDir, rootHtml);
   for (let i = 0; i < tracks.length; i++) {
     for (let j = i + 1; j < tracks.length; j++) {
-      const a = tracks[i]!;
-      const b = tracks[j]!;
+      const [a, b] =
+        tracks[i]!.start <= tracks[j]!.start ? [tracks[i]!, tracks[j]!] : [tracks[j]!, tracks[i]!];
       if (a.trackIndex !== b.trackIndex) continue;
       if (Math.min(a.end, b.end) - Math.max(a.start, b.start) > AUDIBLE_OVERLAP_SECONDS) {
         findings.push({
@@ -918,6 +925,8 @@ function lintDuplicateAudioTracks(projectDir: string, rootHtml: string): Hyperfr
           severity: "warning",
           message: `Multiple audible <audio>/<video> elements on track ${a.trackIndex} overlap (${a.src} at ${formatSeconds(a.start)}-${formatSeconds(a.end)}s, ${b.src} at ${formatSeconds(b.start)}-${formatSeconds(b.end)}s). This causes layered audio playback.`,
           fixHint: "Use non-overlapping time windows or different track indices.",
+          elementId: a.id,
+          relatedElementId: b.id,
         });
       }
     }
