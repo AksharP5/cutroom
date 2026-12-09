@@ -108,6 +108,9 @@ export function createMediaRoutes(
         c.header("retry-after", "1");
         return c.json({ key: result.key, job: result.state }, 202);
       }
+      // The Media panel probes what it shows, footage just imported included. Starting a video's
+      // sound copy then lets the first preview page that places it name the copy.
+      if (kind === "probe") void media.sound(project, path).catch(() => {});
       if (range) {
         const slice = await peakRange(
           result.artifact,

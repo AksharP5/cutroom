@@ -28,6 +28,7 @@ import {
   pageColour,
   placedClip,
   regionFrames,
+  scriptAnchor,
   seconds,
 } from "./directPlan.ts";
 import type { Stacking } from "./directPlan.ts";
@@ -211,7 +212,8 @@ export function planPreviewPipeline(
       continue;
     if (
       attribute(element, "data-hidden") !== undefined ||
-      element.tagName === "audio"
+      element.tagName === "audio" ||
+      scriptAnchor(element)
     )
       continue;
     if (attribute(element, "data-no-timeline") !== undefined)

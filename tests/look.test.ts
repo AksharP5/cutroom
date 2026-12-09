@@ -288,7 +288,8 @@ test("an export with a look draws the footage from source, with the look's grade
   ]);
 });
 
-test("script cuts and restores keep the look as long as the timeline", async () => {
+/** A Script cut leaves an empty anchor and stamps `data-hf-id` on every element, the look's too. */
+test("script cuts and restores keep the look as long as the timeline, in the viewer and the export from source", async () => {
   const fixture = await projectFixture();
   const service = createTranscriptService(fixture.store);
   try {
@@ -300,7 +301,8 @@ test("script cuts and restores keep the look as long as the timeline", async () 
       edit(
         page
           .replace('data-media-start="0"', 'data-media-start="1"')
-          .replace(/<audio id="voice"[^>]*><\/audio>\n/, ""),
+          .replace(/<audio id="voice"[^>]*><\/audio>\n/, "")
+          .replace(/<div id="title"[^>]*>Name<\/div>\n/, ""),
         [{ type: "setLook", grade: look }],
       ),
     );
@@ -328,6 +330,15 @@ test("script cuts and restores keep the look as long as the timeline", async () 
       wordIds: ["two"],
     });
     expect(await lengths()).toEqual([150, 150, 150]);
+    const cut = await readFile(index, "utf8");
+    const pipeline = planPreviewPipeline(cut, fps);
+    expect("reason" in pipeline ? pipeline.reason : "on").toBe("on");
+    const exported = planDirectExport(cut, fps, null);
+    expect(
+      "reason" in exported
+        ? exported.reason
+        : exported.segments.map((segment) => segment.kind),
+    ).toEqual(["source", "source", "source"]);
     await service.cutWords(project, transcript.id, {
       action: "restore",
       wordIds: ["two"],

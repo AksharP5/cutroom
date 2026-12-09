@@ -1135,3 +1135,90 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
   },
   30000,
 );
+
+test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
+  "a video's sound copy keeps every sample on the source's clock: AAC and MP3 in M4A, PCM in WAV",
+  async () => {
+    const fixture = await projectFixture();
+    const media = createMediaService();
+    try {
+      const project = await fixture.store.create({ name: "Sound copy" });
+      const picture = ["-f", "lavfi", "-i", "testsrc2=size=160x90:rate=25:d=3"];
+      const sine = ["-f", "lavfi", "-i", "sine=f=440:d=3"];
+      const late = ["-itsoffset", "0.25", ...sine];
+      const h264 = ["-c:v", "libx264", "-preset", "ultrafast"];
+      const aac = [...h264, "-c:a", "aac"];
+      for (const [name, args] of [
+        // The sound a quarter second after the picture, with AAC's priming trimmed by an edit list.
+        ["late.mp4", [...picture, ...late, ...aac]],
+        ["mp3.mp4", [...picture, ...sine, ...h264, "-c:a", "libmp3lame"]],
+        ["camera.mov", [...picture, ...sine, ...h264, "-c:a", "pcm_s24le"]],
+        // Not copied: Matroska's millisecond clock, a second sound track, PCM that starts late
+        // (WAV has no start time) and big-endian PCM (WAV is little-endian).
+        ["late.mkv", [...picture, ...late, ...aac]],
+        [
+          "two.mp4",
+          [
+            ...picture,
+            ...sine,
+            ...sine,
+            ...["-map", "0", "-map", "1", "-map", "2"],
+            ...aac,
+          ],
+        ],
+        ["late.mov", [...picture, ...late, ...h264, "-c:a", "pcm_s16le"]],
+        ["twos.mov", [...picture, ...sine, ...h264, "-c:a", "pcm_s16be"]],
+      ] as const)
+        await ffmpeg([...args, join(project.path, name)]);
+
+      const read = async (args: string[]) => {
+        const child = Bun.spawn(args, { stderr: "ignore" });
+        return Buffer.from(await new Response(child.stdout).arrayBuffer());
+      };
+      const packets = (path: string) =>
+        read([
+          ...["ffprobe", "-v", "error", "-select_streams", "a:0"],
+          ...["-show_entries", "stream=start_time:packet=pts,duration,size"],
+          ...["-of", "json", path],
+        ]).then((bytes) => JSON.parse(bytes.toString()));
+      const samples = (path: string) =>
+        read([
+          ...["ffmpeg", "-v", "error", "-i", path, "-map", "0:a:0"],
+          ...["-c:a", "copy", "-f", "data", "-"],
+        ]);
+      const copyOf = async (path: string) => {
+        const deadline = performance.now() + 10000;
+        while (performance.now() < deadline) {
+          const copy = (await media.sound(project, path))?.artifact;
+          if (copy) return copy;
+          await Bun.sleep(10);
+        }
+        throw new Error(`${path}: no sound copy.`);
+      };
+      const source = await packets(join(project.path, "late.mp4"));
+      expect(source.streams[0].start_time).not.toBe("0.000000");
+      expect(await packets(await copyOf("late.mp4"))).toEqual(source);
+      expect(await packets(await copyOf("mp3.mp4"))).toEqual(
+        await packets(join(project.path, "mp3.mp4")),
+      );
+      const wav = await copyOf("camera.mov");
+      expect(await Bun.file(wav).slice(0, 4).text()).toBe("RIFF");
+      const pcm = await samples(join(project.path, "camera.mov"));
+      expect(pcm.length).toBe(3 * 44100 * 3);
+      expect((await samples(wav)).equals(pcm)).toBe(true);
+
+      for (const path of ["late.mkv", "two.mp4", "late.mov", "twos.mov"]) {
+        while (!(await media.request(project, path, "probe")).artifact)
+          await Bun.sleep(10);
+        await expect(
+          media.request(project, path, "sound"),
+          path,
+        ).rejects.toThrow("no sound to copy");
+      }
+    } finally {
+      await media.dispose();
+      await fixture.close();
+    }
+  },
+  30000,
+);

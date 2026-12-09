@@ -14,6 +14,7 @@ import { test, expect, spyOn } from "bun:test";
 import { Hono } from "hono";
 import * as timingWork from "../src/server/hyperframes/previewTiming";
 import * as hyperframes from "@hyperframes/studio-server";
+import { createMediaService } from "../src/server/media/service";
 import { createHyperframesApi } from "../src/server/hyperframes/api";
 import { createProjectStore } from "../src/server/projects/store";
 import { createReviewService } from "../src/server/projects/review";
@@ -956,7 +957,8 @@ test("a razor and a ripple delete through a clip update in place exactly as a fr
     dataDir: root,
     projectsDir: join(root, "projects"),
   });
-  const editor = createHyperframesApi(store, createReviewService(store));
+  const media = createMediaService();
+  const editor = createHyperframesApi(store, createReviewService(store), media);
   const app = new Hono().route("/api", editor);
   const signature = spyOn(hyperframes, "createProjectSignatureAsync");
   try {
@@ -1050,6 +1052,9 @@ ${clips.join("\n")}
         music("music", "0", "9"),
       ]),
     );
+    // The voices play the file's sound copy, as a long take's do.
+    while (!(await media.sound(project, "media.mp4"))?.artifact)
+      await Bun.sleep(20);
     const loaded = await load("cut-timing");
 
     // E at 1.5 s, as the timeline writes it: the right halves get new ids and a new link.
@@ -1065,6 +1070,9 @@ ${clips.join("\n")}
     ]);
     await writeFile(path, razor);
     const { live, fresh } = await expectFresh(loaded, "cut-timing-razor");
+    expect(
+      live.timing.clips.find(({ id }) => id === "voice-1-k9q1")?.html,
+    ).toContain('src="media.mp4?cutroom-sound=1"');
     for (const id of ["a-1-p4x2", "voice-1-k9q1", "music-r7d3"]) {
       const piece = (snapshot: typeof live) =>
         snapshot.timing.clips.find((clip) => clip.id === id)?.html ?? null;
@@ -1098,6 +1106,7 @@ ${clips.join("\n")}
     expect(undone.live.pictures.videos).toEqual(undone.fresh.pictures.videos);
   } finally {
     signature.mockRestore();
+    await media.dispose();
     await editor.dispose();
     await store.close();
     await rm(root, { recursive: true, force: true });
