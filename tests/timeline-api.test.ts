@@ -1535,14 +1535,6 @@ for (const [name, command, expectedPicture] of [
     [["later", 60, 360]],
   ],
   [
-    "ripple extension",
-    { type: "trim", clipId: "shot", edge: "start", to: 30, ripple: true },
-    [
-      ["shot", 60, 90],
-      ["later", 150, 360],
-    ],
-  ],
-  [
     "insert ripple",
     {
       type: "insert",

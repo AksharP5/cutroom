@@ -297,11 +297,6 @@ for (const [name, command, expected] of [
     { later: [0, 60, 360] },
   ],
   [
-    "ripple extension",
-    { type: "trim", clipId: "shot", edge: "start", to: 30, ripple: true },
-    { shot: [0, 60, 90], later: [0, 150, 360] },
-  ],
-  [
     "insert ripple",
     {
       type: "insert",
@@ -861,15 +856,23 @@ test("ripple cuts linked spanning clips into matching groups on either side", ()
   ]);
 });
 
-test("ripple extensions cut overlapping clips and open exactly the added time", () => {
+test("a ripple extension lengthens what plays across the edit on other tracks and opens exactly the added time", () => {
   const state = timeline([
     clip("edit", 0, 30, 30, { mediaStart: 1 }),
     clip("next", 0, 60, 30),
     clip("bed", 1, 0, 90, { kind: "audio", mediaStart: 2 }),
+    // A copy of a title animated by its id would lose that; lengthening it copies nothing.
+    clip("title", 2, 20, 60, {
+      kind: "element",
+      src: null,
+      mediaStart: null,
+      text: "Grace Hopper",
+      sourceRestrictions: { copy: "Animated by id." },
+    }),
   ]);
-  for (const [edge, to, boundary, mediaStart] of [
-    ["start", 15, 30, 3],
-    ["end", 75, 60, 4],
+  for (const [edge, to] of [
+    ["start", 15],
+    ["end", 75],
   ] as const) {
     const result = run(state, {
       type: "trim",
@@ -881,13 +884,177 @@ test("ripple extensions cut overlapping clips and open exactly the added time", 
     expect(positions(result)).toEqual({
       edit: [0, 30, 45],
       next: [0, 75, 30],
-      bed: [1, 0, boundary],
-      "bed-2": [1, boundary + 15, 90 - boundary],
+      bed: [1, 0, 105],
+      title: [2, 20, 75],
     });
-    expect(result.clips.find((item) => item.id === "bed-2")?.mediaStart).toBe(
-      mediaStart,
-    );
+    expect(result.clips.find((item) => item.id === "bed")?.mediaStart).toBe(2);
   }
+});
+
+test("a ripple extension plays a bed on only as far as its file and music it plays later, keeps its fade at its end, and names the gap", () => {
+  const fps = { num: 30, den: 1 } as const;
+  const fade = withVolumePoints(
+    null,
+    [
+      { frame: 0, gain: 1 },
+      { frame: 80, gain: 1 },
+      { frame: 89, gain: 0 },
+    ],
+    fps,
+  );
+  const extend = (bed: Clip[]) => {
+    const gaps: [number, string, number][] = [];
+    const result = applyAll(
+      timeline([
+        clip("edit", 0, 30, 30),
+        clip("next", 0, 60, 30),
+        ...bed,
+        // Two shots that meet at the edit point leave empty frames between them.
+        clip("before", 2, 40, 20, { src: "a.mp4" }),
+        clip("after", 2, 60, 20, { src: "b.mp4" }),
+      ]),
+      [
+        CommandSchema.parse({
+          type: "trim",
+          clipId: "edit",
+          edge: "end",
+          to: 75,
+          ripple: true,
+        }),
+      ],
+      {
+        newId: countingIds,
+        onRippleGap: (track, name, frames) => gaps.push([track, name, frames]),
+      },
+    );
+    const track = (index: number) =>
+      result.clips
+        .filter((item) => item.track === index)
+        .map((item) => [item.start, item.duration]);
+    return { result, gaps, track };
+  };
+  // 3.2 s of music laid to 3 s: 6 of the 15 frames are left in the file, and it fades out.
+  const ending = extend([
+    clip("bed", 1, 0, 90, {
+      kind: "audio",
+      src: "bed.m4a",
+      sourceDuration: 3.2,
+      automation: fade,
+    }),
+  ]);
+  expect(ending.track(1)).toEqual([[0, 96]]);
+  // The fade moves only as far as the bed grew, so it still ends the bed.
+  expect(
+    volumePoints(
+      ending.result.clips.find((item) => item.id === "bed")!.automation,
+      fps,
+    ),
+  ).toEqual([
+    { frame: 0, gain: 1 },
+    { frame: 86, gain: 1 },
+    { frame: 95, gain: 0 },
+  ]);
+  expect(ending.track(2)).toEqual([
+    [40, 20],
+    [75, 20],
+  ]);
+  // Frames after a track's last clip are not a gap: nothing played after them.
+  expect(ending.gaps).toEqual([[2, "V2", 15]]);
+  // Razored at 3 s, the bed's later piece already plays the music that follows, so the bed can't
+  // play on without repeating it: it stays, and that piece moves.
+  const later = extend([
+    clip("bed", 1, 0, 90, { kind: "audio", src: "bed.m4a" }),
+    clip("bed-later", 1, 90, 30, {
+      kind: "audio",
+      src: "bed.m4a",
+      mediaStart: 3,
+    }),
+  ]);
+  expect(later.track(1)).toEqual([
+    [0, 90],
+    [105, 30],
+  ]);
+  expect(later.gaps).toEqual([
+    [1, "A1", 15],
+    [2, "V2", 15],
+  ]);
+});
+
+test("a ripple trim shortened and lengthened back leaves every other track as it was, its bed one clip again", () => {
+  const state = timeline([
+    clip("shot", 0, 60, 60),
+    clip("later", 0, 120, 60),
+    clip("bed", 1, 0, 180, { kind: "audio", src: "bed.m4a" }),
+    clip("title", 2, 80, 60, {
+      kind: "element",
+      src: null,
+      mediaStart: null,
+      text: "Title",
+    }),
+    clip("broll", 3, 150, 20, { src: "broll.mp4", link: "b" }),
+    clip("broll-sound", 4, 150, 20, {
+      kind: "audio",
+      src: "broll.mp4",
+      link: "b",
+    }),
+    // B-roll and its sound across the edit stay one linked pair and lengthen together.
+    clip("span", 5, 80, 60, { src: "span.mp4", link: "s" }),
+    clip("span-sound", 6, 80, 60, {
+      kind: "audio",
+      src: "span.mp4",
+      link: "s",
+    }),
+  ]);
+  const trim = (to: number) => ({
+    type: "trim" as const,
+    clipId: "shot",
+    edge: "end" as const,
+    to,
+    ripple: true,
+  });
+  const shorter = run(state, trim(90));
+  expect(
+    shorter.clips.filter((item) => item.track === 1).map((item) => item.id),
+  ).toHaveLength(2);
+  const others = (result: Timeline) =>
+    result.clips.filter((item) => item.track > 0);
+  expect(others(run(shorter, trim(120)))).toEqual(others(state));
+  // Lengthening first: the pair across the edit grows by the same frames and stays in sync.
+  expect(positions(run(state, trim(150)))).toMatchObject({
+    span: [5, 80, 90],
+    "span-sound": [6, 80, 90],
+    broll: [3, 180, 20],
+  });
+});
+
+test("a ripple extension cuts a speed-ramped clip across the edit, which can't play on", () => {
+  const ramp = JSON.stringify({
+    version: 1,
+    lanes: [
+      {
+        target: "rate",
+        points: [
+          { t: 0, v: 0.5 },
+          { t: 2, v: 2 },
+        ],
+      },
+    ],
+  });
+  const result = run(
+    timeline([
+      clip("edit", 0, 30, 30),
+      clip("ramped", 1, 0, 90, { src: "ramp.mp4", automation: ramp }),
+    ]),
+    { type: "trim", clipId: "edit", edge: "end", to: 75, ripple: true },
+  );
+  expect(
+    result.clips
+      .filter((item) => item.track === 1)
+      .map((item) => [item.start, item.duration]),
+  ).toEqual([
+    [0, 60],
+    [75, 30],
+  ]);
 });
 
 test("ripple delete removes the union of selected linked spans without a smallest-gap holdback", () => {

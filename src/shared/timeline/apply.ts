@@ -172,6 +172,7 @@ interface Batch {
   onNotice: (notice: string) => void;
   joinSourceRefusal?: (pairs: readonly [Clip, Clip][]) => string | undefined;
   onRippleCut?: RippleCutObserver;
+  onRippleGap?: RippleGapObserver;
 }
 /**
  * Options for applying commands; `mediaLengths` holds measured source lengths by `src`, and
@@ -190,6 +191,8 @@ interface ApplyOptions {
   joinSourceRefusal?: Batch["joinSourceRefusal"];
   /** Agent ripples cover every unlocked track. Observe cuts outside the command target. */
   onRippleCut?: RippleCutObserver;
+  /** Observe empty frames a ripple trim leaves on another track. */
+  onRippleGap?: RippleGapObserver;
   onCreate?: OnCreate;
   mediaLengths?: ReadonlyMap<string, number>;
   silentMedia?: ReadonlySet<string>;
@@ -362,6 +365,7 @@ export function apply(
     onNotice = () => {},
     joinSourceRefusal,
     onRippleCut,
+    onRippleGap,
     onCreate = () => {},
     mediaLengths = new Map(),
     silentMedia = new Set(),
@@ -380,6 +384,7 @@ export function apply(
     onNotice,
     joinSourceRefusal,
     onRippleCut,
+    onRippleGap,
     onCreate,
     mediaLengths,
     silentMedia,
@@ -402,6 +407,7 @@ export function applyAll(
     onNotice = () => {},
     joinSourceRefusal,
     onRippleCut,
+    onRippleGap,
     onCreate = () => {},
     mediaLengths = new Map(),
     silentMedia = new Set(),
@@ -421,6 +427,7 @@ export function applyAll(
     onNotice,
     joinSourceRefusal,
     onRippleCut,
+    onRippleGap,
     mediaLengths,
     silentMedia,
     mediaRates,
@@ -640,6 +647,7 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
           mint,
           copies,
           onRippleCut: batch.onRippleCut,
+          onRippleGap: batch.onRippleGap,
         }),
       };
     }
@@ -712,6 +720,7 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
               mint,
               copies,
               onRippleCut: batch.onRippleCut,
+              onRippleGap: batch.onRippleGap,
             })
           : next,
       };
@@ -3080,6 +3089,20 @@ function rippleObserver(
   };
 }
 
+/** Reports empty frames an edit left on a track other than its own, by the track's name. */
+function gapObserver(
+  timeline: Timeline,
+  own: readonly number[],
+  observe?: RippleGapObserver,
+) {
+  if (!observe) return;
+  return (index: number, frames: number) => {
+    if (own.includes(index)) return;
+    const track = timeline.tracks.find((track) => track.index === index);
+    observe(index, track?.name || trackLabel(timeline, index), frames);
+  };
+}
+
 /**
  * Reports the time removed on each track, where a place is one interval on a track, including when
  * it crosses an existing edit point. Returns `whole`, the clips the time takes off whole by track;
@@ -3541,6 +3564,7 @@ function rippleTrim(
     mint,
     copies,
     onRippleCut,
+    onRippleGap,
   }: {
     edge: "start" | "end";
     at: number;
@@ -3550,11 +3574,13 @@ function rippleTrim(
     mint: Minting;
     copies: ReadonlyMap<string, string>;
     onRippleCut?: RippleCutObserver;
+    onRippleGap?: RippleGapObserver;
   },
 ): Clip[] {
   const own = [...edits.keys()];
   const tracks = rippleTracks(timeline, targets);
   const report = rippleObserver(timeline, own, onRippleCut);
+  const gap = gapObserver(timeline, own, onRippleGap);
   const groups = new Map<number, Set<number>>();
   for (const [track, { change }] of edits) {
     const group = groups.get(change) ?? new Set<number>();
@@ -3609,7 +3635,7 @@ function rippleTrim(
             mint,
             fixed,
           )
-        : insertTime(
+        : openTime(
             next,
             participating,
             (track) => editPoint(track).at,
@@ -3618,6 +3644,7 @@ function rippleTrim(
             mint,
             fixed,
             report,
+            gap,
           );
     if (mixed)
       assertRippleSync(
@@ -3750,15 +3777,7 @@ export function rippleAlong(
     },
   };
   const report = rippleObserver(timeline, [...own], onRippleCut);
-  const gap =
-    onGap &&
-    ((track: number, frames: number) =>
-      onGap(
-        track,
-        timeline.tracks.find(({ index }) => index === track)?.name ||
-          trackLabel(timeline, track),
-        frames,
-      ));
+  const gap = gapObserver(timeline, [...own], onGap);
   const whole = new Map<number, Clip[]>();
   // Right to left, so every change is still where the original timeline puts it.
   const clips = changes
@@ -4050,7 +4069,50 @@ function rejoined(
   };
 }
 
-/** Extending a ripple trim opens time at the old edge, cutting overlapping clips there. */
+/**
+ * Lengthening a ripple trim puts time in at the old edge as a restored cut does (see
+ * `restoreTime`): a clip playing across it plays on, and two pieces of one clip meet again. A
+ * speed-ramped clip can't play on, so it is cut there and its later piece moves.
+ */
+function openTime(
+  clips: Clip[],
+  tracks: ReadonlySet<number>,
+  at: (track: number) => number,
+  duration: number,
+  timeline: Timeline,
+  mint: Minting,
+  fixed: ReadonlySet<string>,
+  report?: ReportCut,
+  gap?: (track: number, frames: number) => void,
+): Clip[] {
+  let next = clips;
+  for (const track of tracks) {
+    const point = at(track);
+    const ramped = next.filter(
+      (clip) =>
+        !fixed.has(clip.id) &&
+        clip.track === track &&
+        hasRamp(clip) &&
+        clip.start < point &&
+        point < clipEnd(clip),
+    );
+    for (const clip of ramped)
+      if (clip.sourceRestrictions?.copy) refuseRippleCut(clip, timeline);
+    if (ramped.length) report?.(track, 0);
+    next = restoreTime(
+      splitClips(next, ramped, point, timeline.fps, mint),
+      new Set([track]),
+      point,
+      duration,
+      timeline,
+      fixed,
+      gap,
+    );
+  }
+  return next;
+}
+
+/** Changing a clip's speed opens time at its old end, cutting overlapping clips there. */
 function insertTime(
   clips: Clip[],
   tracks: ReadonlySet<number>,
