@@ -1437,7 +1437,7 @@ export const CommandSchema = z.discriminatedUnion("type", [
       ),
     })
     .describe(
-      "Grade the whole timeline, titles included, after every track: the look always covers every frame, however clips are cut, moved or added. Use it rather than an adjustment layer for a grade over the whole timeline",
+      "Grade the whole timeline, titles included, after every track: the look always covers every frame, however clips are cut, moved or added. Use it rather than an adjustment layer for a grade over the whole timeline. To turn an adjustment layer into the look, send setLook with its grade, remove the layer and removeTrack its emptied track in one call",
     ),
   z
     .object({
