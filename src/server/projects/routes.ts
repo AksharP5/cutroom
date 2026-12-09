@@ -652,6 +652,7 @@ export function createProjectRoutes(
       },
       input.noteId,
       {
+        label: () => label,
         shiftedClipIds: () => review?.shifted,
         frames: () => review?.frames,
       },

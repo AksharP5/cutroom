@@ -2284,6 +2284,36 @@ test("a script cut matches Shift+X on the selected clip, and restoring the words
   }
 });
 
+test("a Script cut's Changes row says what its reply says, naming the other tracks it cut", async () => {
+  const { service, fixture, project } = await wordsProject(
+    "Changes row",
+    `<audio id="bed" src="bed.m4a" data-start="0" data-duration="30" data-track-index="2" data-media-start="0"></audio>`,
+  );
+  try {
+    const [transcript] = (await service.list(project)).transcripts;
+    const response = await fixture.request(
+      `/projects/${project.id}/transcripts/${transcript!.id}/cuts`,
+      "POST",
+      { action: "cut", wordIds: ["w10"] },
+    );
+    const summary = decodeURIComponent(
+      response.headers.get(EDIT_SUMMARY_HEADER)!,
+    );
+    expect(summary).toStartWith("Cut script words, also cut");
+    const { rows } = (await (
+      await fixture.request(
+        `/projects/${project.id}/timeline/changes?composition=index.html`,
+        "POST",
+        { view: "inspector" },
+      )
+    ).json()) as { rows: { label: string }[] };
+    expect(rows.map(({ label }) => label)).toEqual([summary]);
+  } finally {
+    await service.dispose();
+    await fixture.close();
+  }
+});
+
 test("a script cut between two earlier ones takes the bed's piece with it, and restores in any order leave one bed", async () => {
   const { service, fixture, edit, track } = await wordsProject(
     "Bed pieces",
