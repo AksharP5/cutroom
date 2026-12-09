@@ -125,6 +125,8 @@ export const PreviewTimingSchema = z.object({
     }),
   ),
   titleStyle: z.string().nullable(),
+  /** Cutroom's zoom stylesheet, which changes with a punch-in's timing, so it is not structure. */
+  regionStyle: z.string().nullable(),
   /** The top-level composition's data-duration. */
   duration: z.string().nullable(),
   /** The look's data-duration, which follows the timeline's length, so it is not structure. */
