@@ -1068,6 +1068,15 @@ On December 7, 2026 a 1,000-clip project (linked picture and sound pairs, a musi
 
 On main both keys added clips the timing snapshot did not have: E's two halves, and the music bed's tail after a ripple delete through it. The server compiled the whole document for them, 400 to 540 ms at this size, before the page could update. A piece of a clip now takes its twin's compiled markup, and the timing request takes 30 to 50 ms. Shift+X also retimed every title after the cut, and refreshing their animations queried the document's animations and forced a layout once per title, about 80 ms for 22 titles; it now does each once, about 6 ms. The E samples that showed the label were the first press and one press that took 847 ms.
 
+A razor through a title still compiled the whole document, because the cut turns off the title's transition there: the left half's exit and the right half's entrance become None, so neither half matched the snapshot. On December 9, 2026, the 1,000-clip review project was measured on main with #743, #744 and #746 merged in, with and without this change. Each build took two E presses and two undos at a cut through title-1, then the same at a cut through title-7. Builds were interleaved, two rounds each, with the 1-minute load at 2.1 to 3.6. The time is keydown to the edited revision's frame, with the timing request's server time in brackets. A title piece is now matched without its settings and takes its own, and a kept title can change its settings when its words stay the same.
+
+| Key         | Build       |         Median |          Range |
+| ----------- | ----------- | -------------: | -------------: |
+| E           | main        | 1,099 (668) ms | 1,022 to 1,240 |
+| E           | this change |    526 (46) ms |     428 to 660 |
+| Ctrl+Z on E | main        |   464 (218) ms |     386 to 693 |
+| Ctrl+Z on E | this change |    315 (90) ms |     280 to 403 |
+
 ## Paused title edits
 
 The paused timing operation also carries existing Cutroom titles' validated attributes and plain text. It confirms the saved revision after seeking and painting, as timing does. Source and dependency revisions, parent-held eligibility and the live DOM comparison still gate it. [The architecture](architecture.md#cutrooms-own-editor) describes the title contract and reload rules.
