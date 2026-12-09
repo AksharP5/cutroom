@@ -1695,3 +1695,109 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
   },
   180_000,
 );
+
+test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
+  "a hard zoom punches in and out on the same frames in capture and the direct export",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "export-hard-zoom-"));
+    const scratchDir = `${root}-scratch`;
+    const direct = createRenderWorkers({ scratchDir });
+    const capture = createRenderWorkers({ scratchDir, directExport: false });
+    // Twice the size from the top of the frame, so half the frame number stays in frame.
+    const box = { x: 0.25, y: 0, width: 0.5, height: 0.5 };
+    const zoom = { start: 10, end: 20 };
+    try {
+      await Promise.all([
+        source(join(root, "a.mp4"), "640x360", "30000/1001", BT709, true),
+        command([
+          "ffmpeg",
+          ...["-v", "error", "-f", "lavfi", "-i"],
+          "aevalsrc=0.2*sin(2*PI*(150*t+40*t*t)):s=48000:c=stereo:d=2",
+          join(root, "bed.wav"),
+        ]),
+      ]);
+      for (const fps of [
+        { num: 30000, den: 1001 },
+        { num: 24000, den: 1001 },
+        { num: 30, den: 1 },
+      ]) {
+        const frames = 30;
+        const base = parseComposition(
+          project(fps, [
+            { src: "a.mp4", start: 0, frames, mediaStart: 0 },
+          ]).replace(
+            'data-duration="0"',
+            `data-duration="0" data-fps="${fps.num}/${fps.den}"`,
+          ),
+          emptyTimelineSettings(),
+        );
+        const origins = new Map<string, ClipOrigin>();
+        const timeline = applyAll(
+          base.timeline,
+          CommandSchema.array().parse([
+            {
+              type: "insert",
+              track: 3,
+              at: zoom.start,
+              clip: {
+                kind: "adjustment",
+                duration: zoom.end - zoom.start,
+                region: { effect: "zoom", box, in: 0, out: 0 },
+              },
+            },
+          ]),
+          {
+            mediaLengths: new Map([
+              ["a.mp4", 5],
+              ["bed.wav", 2],
+            ]),
+            onCreate: (id, origin) => origins.set(id, origin),
+          },
+        );
+        await writeFile(
+          join(root, "index.html"),
+          patchComposition(base, timeline, origins),
+        );
+        const outputs = [];
+        for (const [workers, name] of [
+          [capture, "capture"],
+          [direct, "direct"],
+        ] as const) {
+          const filename = `${name}-${fps.num}.mp4`;
+          const state = workers.start(
+            {
+              project: { id: "hard-zoom", dir: root },
+              outputPath: join(root, filename),
+              format: "mp4",
+              fps,
+              quality: "high",
+              jobId: filename,
+            },
+            { filename, directory: root, range: null },
+          );
+          const deadline = Date.now() + 90_000;
+          while (state.status === "rendering" && Date.now() < deadline)
+            await Bun.sleep(50);
+          expect(state.error).toBeUndefined();
+          // The frames around the zoom draw from the source.
+          if (name === "direct") expect(state.renderer).not.toBe("capture");
+          outputs.push(state.outputPath);
+        }
+        await expectParity(outputs[1]!, outputs[0]!, frames, (frame) =>
+          frame >= zoom.start && frame < zoom.end
+            ? (x, y) => [
+                (x - box.x * WIDTH) / box.width,
+                (y - box.y * HEIGHT) / box.width,
+              ]
+            : undefined,
+        );
+      }
+    } finally {
+      await Promise.all([direct.cancelAll(), capture.cancelAll()]);
+      await rm(root, { recursive: true, force: true });
+      await rm(scratchDir, { recursive: true, force: true });
+    }
+  },
+  // Six exports, three of them capturing 30 frames in Chromium.
+  180_000,
+);
