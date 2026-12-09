@@ -514,6 +514,115 @@ const clipNodes = (page: Page) =>
         }, []),
     );
 
+test("Space pressed just after a razor or a ripple delete plays the edited cut in the same document, picture moving with the clock", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(240000);
+  await fixture(request, page);
+  const original = await live(page);
+  let loads = 0;
+  page.on("framenavigated", (frame) => {
+    if (frame !== page.mainFrame()) loads++;
+  });
+  const clock = page.getByRole("button", { name: /^Current time/ });
+  const preview = page.locator("iframe[data-live]").contentFrame();
+  for (const [kind, at] of [
+    ["razor", 150],
+    ["ripple delete", 30],
+  ] as const)
+    for (const delay of [0, 200, 400]) {
+      const label = `${kind}, Space ${delay} ms later`;
+      await seek(page, at);
+      await waitForPreview(page);
+      if (kind === "ripple delete")
+        await page.locator('.tl-lanes [data-clip="v1"]').click();
+      // When the playhead's clock first moves, and the first video to move in the preview.
+      await clock.evaluate((element) => {
+        const shown = element.textContent;
+        Reflect.set(window, "clockMoved", null);
+        const tick = () => {
+          if (element.textContent === shown) return requestAnimationFrame(tick);
+          Reflect.set(
+            window,
+            "clockMoved",
+            performance.timeOrigin + performance.now(),
+          );
+        };
+        requestAnimationFrame(tick);
+      });
+      await preview.locator("main").evaluate(() => {
+        const last = new Map<string, number>();
+        Reflect.set(window, "pictureMoved", null);
+        const tick = () => {
+          for (const video of document.querySelectorAll("video")) {
+            const before = last.get(video.id);
+            last.set(video.id, video.currentTime);
+            if (
+              video.paused ||
+              before === undefined ||
+              video.currentTime <= before
+            )
+              continue;
+            return Reflect.set(window, "pictureMoved", {
+              at: performance.timeOrigin + performance.now(),
+              id: video.id,
+              time: video.currentTime,
+            });
+          }
+          requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+      });
+      await page.keyboard.press(kind === "razor" ? "e" : "Delete");
+      if (delay) await page.waitForTimeout(delay);
+      await page.keyboard.press("Space");
+      await expect
+        .poll(
+          () =>
+            preview
+              .locator("main")
+              .evaluate(() => Reflect.get(window, "pictureMoved")),
+          {
+            message: label,
+            timeout: 3000,
+          },
+        )
+        .not.toBeNull();
+      await page.waitForTimeout(300);
+      await page.keyboard.press("Space");
+      await waitForPreview(page);
+      expect(loads, label).toBe(0);
+      expect(await live(page), label).toBe(original);
+      const moved = (await preview
+        .locator("main")
+        .evaluate(() => Reflect.get(window, "pictureMoved"))) as {
+        at: number;
+        id: string;
+        time: number;
+      };
+      const clockMoved = (await clock.evaluate(() =>
+        Reflect.get(window, "clockMoved"),
+      )) as number;
+      // The razor's new piece plays, not v2 from before the edit; the ripple brings v2 under the
+      // playhead, 2.54 s into the file instead of v1's 1 s.
+      if (kind === "razor") expect(moved.id, label).toMatch(/^v2-/);
+      else {
+        expect(moved.id, label).toBe("v2");
+        expect(moved.time, label).toBeGreaterThan(3);
+      }
+      expect(Math.abs(moved.at - clockMoved), label).toBeLessThan(100);
+      // Undo from where the edit was made, so its answer does not move the playhead.
+      await seek(page, at);
+      await waitForPreview(page);
+      const previous = await token(page);
+      await clock.focus();
+      await page.keyboard.press("Control+z");
+      await waitForPreview(page, { after: previous });
+      expect(loads, `undo ${label}`).toBe(0);
+    }
+});
+
 test("an indented source keeps its whitespace exactly through lift, razor and undo in place", async ({
   page,
   request,
