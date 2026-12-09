@@ -1,12 +1,20 @@
 import { expect, test } from "bun:test";
 import { chmod, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { stampHfIdsInPlace } from "@hyperframes/parsers/hf-ids";
 import { parseSourceDocument } from "@hyperframes/studio-server";
 import { ProjectDocumentSchema, TranscriptSchema } from "../src/shared/project";
 import { NotebookSchema } from "../src/shared/review";
 import { createTranscriptService } from "../src/server/transcript/service";
 import { listMedia } from "../src/server/projects/media";
-import { TimelineViewSchema } from "../src/shared/timeline/schema";
+import {
+  emptyTimelineSettings,
+  TimelineViewSchema,
+} from "../src/shared/timeline/schema";
+import {
+  parseComposition,
+  refreshGeneratedStyles,
+} from "../src/server/timeline/composition";
 import { createTimelineRoutes } from "../src/server/timeline/routes";
 import { projectFixture } from "./project-fixture";
 
@@ -796,7 +804,7 @@ test("script cuts ripple implicit track zero without moving a nested scene's int
   }
 });
 
-test("script cuts keep the clip's fades on its first and last pieces, and name what a piece changed on its own", async () => {
+test("script cuts keep the clip's fades on its first and last pieces, and a piece's own volume", async () => {
   const fixture = await projectFixture();
   const service = createTranscriptService(fixture.store);
   try {
@@ -855,9 +863,14 @@ test("script cuts keep the clip's fades on its first and last pieces, and name w
     );
     expect(louder).not.toBe(html);
     await writeFile(join(project.path, "index.html"), louder);
-    await expect(cut(["one"])).rejects.toThrow(
-      "One piece of this clip has its own settings, such as its volume or grade. Give every piece the same settings, or undo that change, then edit the script.",
-    );
+    // A piece's own volume stays with it.
+    await cut(["one"]);
+    const volumes = [
+      ...parseSourceDocument(
+        await readFile(join(project.path, "index.html"), "utf8"),
+      ).document.querySelectorAll("video[data-cutroom-transcript]"),
+    ].map((piece) => piece.getAttribute("data-volume"));
+    expect(volumes).toEqual([null, "0.5"]);
   } finally {
     await service.dispose();
     await fixture.close();
@@ -1162,6 +1175,563 @@ test("a sound a frame later in its source stays in sync with its picture through
         expect(restored.getElementById(id)?.getAttribute(name)).toBe(
           originalDocument.getElementById(id)!.getAttribute(name),
         );
+  } finally {
+    await service.dispose();
+    await fixture.close();
+  }
+});
+
+test("a script cut keeps each piece's own gain, zoom and grade, as a razor does", async () => {
+  const { fixture, service, project, index, lanes, commands } =
+    await offsetProject("Polished take");
+  try {
+    const transcript = await service.importTranscript(project, {
+      sourceFile: "index.html",
+      mediaPath: "footage.mp4",
+      elementId: "take",
+      language: "en",
+      words: srtWords,
+    });
+    const edit = (action: "cut" | "restore", ...wordIds: string[]) =>
+      service.cutWords(project, transcript.id, { action, wordIds });
+    await edit("cut", "w7", "w21");
+    const first = await lanes();
+    expect(first.picture).toHaveLength(3);
+    // The polish pass: loudness gives every sound piece its own gain, one shot is punched in and
+    // another graded.
+    await commands([
+      ...first.sound.map(({ id }, piece) => ({
+        type: "setClip",
+        clipId: id,
+        volume: [0.5, 0.8, 1.2][piece],
+      })),
+      {
+        type: "setClip",
+        clipId: first.picture[1]!.id,
+        region: {
+          effect: "zoom",
+          box: { x: 0.25, y: 0.25, width: 0.5, height: 0.5 },
+        },
+      },
+      {
+        type: "setClip",
+        clipId: first.picture[2]!.id,
+        grade: { adjust: { contrast: 0.2 } },
+      },
+    ]);
+    const pieces = async () => {
+      const html = await readFile(index, "utf8");
+      const { document } = parseSourceDocument(html);
+      const zoom = (element: Element) => {
+        const region = element.getAttribute("data-cutroom-region");
+        if (!region) return "-";
+        const { in: rampIn, out: rampOut } = JSON.parse(region);
+        return `zoom ${rampIn > 0 ? "in" : "-"}/${rampOut > 0 ? "out" : "-"}`;
+      };
+      const piece = (
+        selector: string,
+        settings: (element: Element) => string,
+      ) =>
+        [...document.querySelectorAll(selector)]
+          .sort(
+            (a, b) =>
+              Number(a.getAttribute("data-start")) -
+              Number(b.getAttribute("data-start")),
+          )
+          .map((element) => settings(element));
+      return {
+        picture: piece(
+          "video",
+          (element) =>
+            `${zoom(element)} ${element.hasAttribute("data-color-grading") ? "graded" : "-"}`,
+        ),
+        sound: piece("audio", (element) =>
+          element.getAttribute("data-volume")!,
+        ),
+        html,
+      };
+    };
+    const lined = async () => {
+      const { picture, sound } = await lanes();
+      expect(
+        picture.map(({ start, duration, link }) => [start, duration, link]),
+      ).toEqual(
+        sound.map(({ start, duration, link }) => [start, duration, link]),
+      );
+    };
+
+    // A word cut inside the zoomed shot splits it; each half keeps the zoom, ramping only at its
+    // own outer edge, and its sound's gain.
+    await edit("cut", "w10");
+    let after = await pieces();
+    expect(after.picture).toEqual([
+      "- -",
+      "zoom in/- -",
+      "zoom -/out -",
+      "- graded",
+    ]);
+    expect(after.sound).toEqual(["0.5", "0.8", "0.8", "1.2"]);
+    await lined();
+    // Each zoomed piece has its own rules in the zoom stylesheet, which reads as the editor writes it.
+    const ids = (await lanes()).picture.map(({ id }) => id);
+    for (const id of ids.slice(1, 3))
+      expect(after.html).toContain(`[id="${id}"]{--cutroom-zoom:`);
+    expect(
+      refreshGeneratedStyles(
+        parseComposition(after.html, emptyTimelineSettings()),
+      ),
+    ).toBeNull();
+
+    // Restoring the word between the zoomed shot and the graded one keeps their edge as a cut,
+    // and the restored speech plays as the shot before it.
+    await edit("restore", "w21");
+    after = await pieces();
+    expect(after.picture).toEqual([
+      "- -",
+      "zoom in/- -",
+      "zoom -/out -",
+      "- graded",
+    ]);
+    expect(after.sound).toEqual(["0.5", "0.8", "0.8", "1.2"]);
+    await lined();
+
+    // A piece's keyframes cannot move with a cut through its first frame.
+    const { picture } = await lanes();
+    await commands([
+      {
+        type: "setKeyframe",
+        clipId: picture[3]!.id,
+        property: "opacity",
+        frame: 0,
+        value: 0.5,
+      },
+    ]);
+    const before = await readFile(index, "utf8");
+    await expect(edit("cut", "w22")).rejects.toThrow(
+      "A piece of this clip has keyframes or automation, and this cut would move its first frame. Remove them, or make this cut on the timeline.",
+    );
+    expect(await readFile(index, "utf8")).toBe(before);
+  } finally {
+    await service.dispose();
+    await fixture.close();
+  }
+});
+
+test("restored words take back the settings of the piece that held them, and pieces join back", async () => {
+  const { fixture, service, project, index, lanes, commands } =
+    await offsetProject("Restored polish");
+  try {
+    const transcript = await service.importTranscript(project, {
+      sourceFile: "index.html",
+      mediaPath: "footage.mp4",
+      elementId: "take",
+      language: "en",
+      words: srtWords,
+    });
+    const edit = (action: "cut" | "restore", ...wordIds: string[]) =>
+      service.cutWords(project, transcript.id, { action, wordIds });
+    await edit("cut", "w7", "w21");
+    const first = await lanes();
+    await commands([
+      ...first.sound.map(({ id }, piece) => ({
+        type: "setClip",
+        clipId: id,
+        volume: [0.5, 0.8, 1.2][piece],
+      })),
+      {
+        type: "setClip",
+        clipId: first.picture[1]!.id,
+        region: {
+          effect: "zoom",
+          box: { x: 0.25, y: 0.25, width: 0.5, height: 0.5 },
+        },
+      },
+      {
+        type: "setClip",
+        clipId: first.picture[2]!.id,
+        grade: { adjust: { contrast: 0.2 } },
+      },
+    ]);
+    const pieces = async () => {
+      const html = await readFile(index, "utf8");
+      const { document } = parseSourceDocument(html);
+      const lane = (selector: string, settings: string[]) =>
+        [...document.querySelectorAll(selector)]
+          .sort(
+            (a, b) =>
+              Number(a.getAttribute("data-start")) -
+              Number(b.getAttribute("data-start")),
+          )
+          .map((element) =>
+            ["data-media-start", "data-duration", ...settings]
+              .map((name) => element.getAttribute(name) ?? "-")
+              .join(" "),
+          );
+      return {
+        picture: lane("video", ["data-cutroom-region", "data-color-grading"]),
+        sound: lane("audio", ["data-volume"]),
+        held: html.includes("data-cutroom-held"),
+      };
+    };
+    const polished = await pieces();
+    expect(polished.picture).toHaveLength(3);
+
+    // A cut across the edge between the zoomed shot and the graded one, and its restore: the
+    // graded words come back graded, at their own gain, not as the shot before them.
+    const across = ["w18", "w19", "w20", "w22", "w23", "w24"];
+    await edit("cut", ...across);
+    await edit("restore", ...across);
+    expect(await pieces()).toEqual(polished);
+
+    // The same when every word of the zoomed shot was cut, so no piece of it was left.
+    const zoomed = srtWords.slice(8, 21).map(({ id }) => id);
+    await edit("cut", ...zoomed);
+    expect((await pieces()).picture).toHaveLength(2);
+    expect((await pieces()).held).toBe(true);
+    await edit("restore", ...zoomed);
+    expect(await pieces()).toEqual(polished);
+
+    // A word cut inside the zoomed shot and restored leaves one piece again, zooming in and out.
+    await edit("cut", "w14");
+    expect((await pieces()).picture).toHaveLength(4);
+    await edit("restore", "w14");
+    expect(await pieces()).toEqual(polished);
+  } finally {
+    await service.dispose();
+    await fixture.close();
+  }
+});
+
+/** A take between an intro and an outro, with a dissolve from one and, unless `into` is false, into the other. */
+async function edgesProject(name: string, into = true) {
+  const frames = (count: number) => String((count * 1001) / 30000);
+  const project = await offsetProject(
+    name,
+    `<!doctype html><html><body><main data-composition-id="main" data-width="1920" data-height="1080" data-fps="30000/1001" data-duration="${frames(960)}"><video id="intro" class="clip" src="footage.mp4" muted data-start="0" data-duration="${frames(30)}" data-track-index="0" data-media-start="5"></video><video id="take" class="clip" src="footage.mp4" muted data-start="${frames(30)}" data-duration="${frames(900)}" data-track-index="0" data-media-start="0"></video><video id="outro" class="clip" src="footage.mp4" muted data-start="${frames(930)}" data-duration="${frames(30)}" data-track-index="0" data-media-start="5"></video></main></body></html>`,
+  );
+  const { service, index, commands } = project;
+  const transcript = await service.importTranscript(project.project, {
+    sourceFile: "index.html",
+    mediaPath: "footage.mp4",
+    elementId: "take",
+    language: "en",
+    // The first word starts on the clip's first frame and the last ends on its last.
+    words: srtWords.map((word, index) =>
+      index === 0
+        ? { ...word, start: 0 }
+        : index === srtWords.length - 1
+          ? { ...word, end: (900 * 1001) / 30000 }
+          : word,
+    ),
+  });
+  const edit = (action: "cut" | "restore", ...wordIds: string[]) =>
+    service.cutWords(project.project, transcript.id, { action, wordIds });
+  await commands([
+    {
+      type: "setTransition",
+      from: "intro",
+      to: "take",
+      transition: { duration: 15, alignment: "start" },
+    },
+    ...(into
+      ? [
+          {
+            type: "setTransition",
+            from: "take",
+            to: "outro",
+            transition: { duration: 15, alignment: "end" },
+          },
+        ]
+      : []),
+  ]);
+  const takePieces = async () => {
+    const { document } = parseSourceDocument(await readFile(index, "utf8"));
+    return [...document.querySelectorAll("video:not(#intro):not(#outro)")].sort(
+      (a, b) =>
+        Number(a.getAttribute("data-start")) -
+        Number(b.getAttribute("data-start")),
+    );
+  };
+  const edges = async () =>
+    (await takePieces()).map((element) => {
+      const { in: rampIn = 0, out: rampOut = 0 } = JSON.parse(
+        element.getAttribute("data-cutroom-region") ?? "{}",
+      );
+      return [
+        rampIn > 0 && "zoom in",
+        element.hasAttribute("data-transition-in") && "dissolve in",
+        rampOut > 0 && "zoom out",
+        element.hasAttribute("data-transition-out") && "dissolve out",
+      ]
+        .filter(Boolean)
+        .join(", ");
+    });
+  return { ...project, edit, takePieces, edges };
+}
+
+test("a clip keeps its transitions and zoom ramps on its outer edges through script cuts", async () => {
+  const { fixture, service, index, commands, edit, edges } =
+    await edgesProject("Edges");
+  try {
+    await commands([
+      {
+        type: "setClip",
+        clipId: "take",
+        region: {
+          effect: "zoom",
+          box: { x: 0.25, y: 0.25, width: 0.5, height: 0.5 },
+        },
+      },
+    ]);
+    const whole = "zoom in, dissolve in, zoom out, dissolve out";
+    expect(await edges()).toEqual([whole]);
+    // Cutting the first or last words trims the clip, which keeps its edges.
+    await edit("cut", "w0");
+    await edit("cut", "w69");
+    expect(await edges()).toEqual([whole]);
+    // A word cut inside it is a join in the speech, with no transition or ramp.
+    await edit("cut", "w30");
+    expect(await edges()).toEqual([
+      "zoom in, dissolve in",
+      "zoom out, dissolve out",
+    ]);
+    await edit("restore", "w0", "w30", "w69");
+    expect(await edges()).toEqual([whole]);
+
+    // Keyframes play from the clip's first frame, so a word restored after cutting everything
+    // cannot start it.
+    await commands([
+      {
+        type: "setKeyframe",
+        clipId: "take",
+        property: "opacity",
+        frame: 0,
+        value: 0.5,
+      },
+    ]);
+    await edit("cut", ...srtWords.map(({ id }) => id));
+    const cut = await readFile(index, "utf8");
+    await expect(edit("restore", "w30")).rejects.toThrow(
+      "A piece of this clip has keyframes or automation",
+    );
+    expect(await readFile(index, "utf8")).toBe(cut);
+  } finally {
+    await service.dispose();
+    await fixture.close();
+  }
+});
+
+test("cutting all of a clip's first piece gives the clip's dissolve to the piece that now begins it", async () => {
+  const { fixture, service, index, commands, edit, edges, takePieces } =
+    // A cut never moves a clip that a dissolve out of the take overlaps, so the next timeline
+    // edit would drop that dissolve; this test leaves it out.
+    await edgesProject("Edge piece", false);
+  try {
+    // The first piece gets a grade of its own, so it is kept apart from the rest.
+    await edit("cut", "w10");
+    await commands([
+      {
+        type: "setClip",
+        clipId: "take",
+        grade: { adjust: { contrast: 0.2 } },
+      },
+    ]);
+    expect(await edges()).toEqual(["dissolve in", ""]);
+    const first = srtWords.slice(0, 10).map(({ id }) => id);
+    await edit("cut", ...first);
+    expect(await edges()).toEqual(["dissolve in"]);
+    // The timeline reads it as the same dissolve, so its next edit keeps it.
+    const [piece] = await takePieces();
+    await commands([
+      {
+        type: "setClip",
+        clipId: piece!.id,
+        grade: { adjust: { saturation: 0.3 } },
+      },
+    ]);
+    expect(await edges()).toEqual(["dissolve in"]);
+    await edit("restore", ...first);
+    expect(await edges()).toEqual(["dissolve in", ""]);
+    expect(
+      (await takePieces()).map((element) =>
+        element.hasAttribute("data-color-grading"),
+      ),
+    ).toEqual([true, true]);
+    // With every word cut, the anchor keeps the dissolves for the words that come back.
+    const all = srtWords.map(({ id }) => id);
+    await edit("cut", ...all);
+    await edit("restore", ...all);
+    expect(await edges()).toEqual(["dissolve in", ""]);
+    expect(await readFile(index, "utf8")).not.toContain("data-cutroom-held");
+  } finally {
+    await service.dispose();
+    await fixture.close();
+  }
+});
+
+test("words held through a move come back on the clip's track as it is now, with only their settings held", async () => {
+  const { fixture, service, project, index, lanes, commands } =
+    await offsetProject(
+      "Held track",
+      // As the app writes it, with a head and every element's id.
+      stampHfIdsInPlace(
+        offsetTake()
+          .replace("<html><body>", "<html><head></head><body>")
+          // A label whose text has an entity in it, `R&amp;D`, written escaped, and an attribute
+          // name the held map does not keep.
+          .replace(
+            'data-link="lk-1"></video>',
+            'data-link="lk-1" data-label="R&amp;amp;D" data-note_x="1"></video>',
+          )
+          .replace(
+            "</main>",
+            '<div id="v3" class="clip" data-start="40" data-duration="1" data-track-index="2">V3</div><audio id="a4" src="footage.mp4" data-start="40" data-duration="1" data-track-index="3"></audio></main>',
+          ),
+      ),
+    );
+  try {
+    const transcript = await service.importTranscript(project, {
+      sourceFile: "index.html",
+      mediaPath: "footage.mp4",
+      elementId: "take",
+      language: "en",
+      words: srtWords,
+    });
+    const edit = (action: "cut" | "restore", ...wordIds: string[]) =>
+      service.cutWords(project, transcript.id, { action, wordIds });
+    await edit("cut", "w7", "w21");
+    const { sound } = await lanes();
+    await commands(
+      sound.map(({ id }, piece) => ({
+        type: "setClip",
+        clipId: id,
+        volume: [0.5, 0.8, 1.2][piece],
+      })),
+    );
+    const middle = srtWords.slice(8, 21).map(({ id }) => id);
+    await edit("cut", ...middle);
+    const { document: cut } = parseSourceDocument(
+      await readFile(index, "utf8"),
+    );
+    const held = cut
+      .querySelector("[data-cutroom-held]")!
+      .getAttribute("data-cutroom-held")!;
+    expect(held).toContain("data-volume");
+    expect(held).not.toMatch(
+      /"(id|data-start|data-duration|data-media-start|data-track-index|data-link)"/,
+    );
+    // Restored where it was, on V1 and A1, each piece names its track.
+    await edit("restore", ...middle);
+    const tracks = async () => {
+      const { document } = parseSourceDocument(await readFile(index, "utf8"));
+      return [...document.querySelectorAll("video, audio")]
+        .filter(({ id }) => id !== "a4")
+        .map((element) => element.getAttribute("data-track-index"));
+    };
+    expect(await tracks()).toEqual(["0", "0", "0", "1", "1", "1"]);
+    await edit("cut", ...middle);
+    // The clip moves to V3 and A4, and its old tracks are locked.
+    const moved = await lanes();
+    await commands([
+      {
+        type: "move",
+        clipIds: [...moved.picture, ...moved.sound]
+          .map(({ id }) => id)
+          .filter((id) => id !== "v3" && id !== "a4"),
+        trackBy: 2,
+      },
+      { type: "setTrack", index: 0, locked: true },
+      { type: "setTrack", index: 1, locked: true },
+    ]);
+    await edit("restore", ...middle);
+    const { document } = parseSourceDocument(await readFile(index, "utf8"));
+    const pieces = (selector: string, name: string) =>
+      [...document.querySelectorAll(selector)]
+        .filter((element) => element.id !== "a4")
+        .sort(
+          (a, b) =>
+            Number(a.getAttribute("data-start")) -
+            Number(b.getAttribute("data-start")),
+        )
+        .map((element) => element.getAttribute(name));
+    expect(pieces("video", "data-track-index")).toEqual(["2", "2", "2"]);
+    expect(pieces("audio", "data-track-index")).toEqual(["3", "3", "3"]);
+    expect(pieces("audio", "data-volume")).toEqual(["0.5", "0.8", "1.2"]);
+    expect(pieces("video", "data-label")).toEqual([
+      "R&amp;D",
+      "R&amp;D",
+      "R&amp;D",
+    ]);
+    await edit("cut", "w30");
+  } finally {
+    await service.dispose();
+    await fixture.close();
+  }
+});
+
+test("a script cut keeps a razor cut the owner made", async () => {
+  const { fixture, service, project, lanes, commands } =
+    await offsetProject("Razor");
+  try {
+    const transcript = await service.importTranscript(project, {
+      sourceFile: "index.html",
+      mediaPath: "footage.mp4",
+      elementId: "take",
+      language: "en",
+      words: srtWords,
+    });
+    const edit = (...wordIds: string[]) =>
+      service.cutWords(project, transcript.id, { action: "cut", wordIds });
+    await edit("w20");
+    await commands([{ type: "split", at: 60, clipIds: ["take"] }]);
+    await edit("w50");
+    const frames = (lane: { start: number }[]) =>
+      lane.map(({ start }) => Math.round((start * 30000) / 1001));
+    const { picture, sound } = await lanes();
+    expect(frames(picture).slice(0, 2)).toEqual([0, 60]);
+    expect(picture).toHaveLength(4);
+    expect(frames(sound)).toEqual(frames(picture));
+  } finally {
+    await service.dispose();
+    await fixture.close();
+  }
+});
+
+test("a script cut refuses a clip with a piece moved to another track", async () => {
+  const { fixture, service, project, index, lanes, commands } =
+    await offsetProject(
+      "Moved piece",
+      offsetTake().replace(
+        "</main>",
+        '<div id="caption" class="clip" data-start="28" data-duration="1" data-track-index="2">Caption</div></main>',
+      ),
+    );
+  try {
+    const transcript = await service.importTranscript(project, {
+      sourceFile: "index.html",
+      mediaPath: "footage.mp4",
+      elementId: "take",
+      language: "en",
+      words: srtWords,
+    });
+    const edit = (...wordIds: string[]) =>
+      service.cutWords(project, transcript.id, { action: "cut", wordIds });
+    await edit("w10", "w30");
+    const { picture } = await lanes();
+    await commands([
+      {
+        type: "move",
+        clipIds: [picture[1]!.id],
+        trackBy: 2,
+        linked: false,
+      },
+    ]);
+    await commands([{ type: "setTrack", index: 2, locked: true }]);
+    const moved = await readFile(index, "utf8");
+    await expect(edit("w20")).rejects.toThrow(
+      "Pieces of this clip are on different tracks. Move them back onto one track to edit the script.",
+    );
+    expect(await readFile(index, "utf8")).toBe(moved);
   } finally {
     await service.dispose();
     await fixture.close();
