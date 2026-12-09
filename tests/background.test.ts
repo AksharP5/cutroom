@@ -169,7 +169,7 @@ test("a cutout above a title draws over it, while uncut footage there still need
   const layers = (source: string) => {
     const plan = planPreviewPipeline(source, { num: 30, den: 1 });
     if ("reason" in plan) throw new Error(plan.reason);
-    const frame = frameLayersAt(parse(source).timeline, plan, 30);
+    const frame = frameLayersAt(parse(source).timeline, plan, 30, true);
     return (
       frame && {
         below: frame.pictures.map(({ clip }) => clip.id),

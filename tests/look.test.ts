@@ -207,10 +207,66 @@ test("the footage pipeline grades the look over every frame, an appended clip's 
   const { timeline } = parseComposition(appended, emptyTimelineSettings());
   for (const frame of [0, 100, 239])
     expect(
-      frameLayersAt(timeline, plan, frame)?.adjustments?.map(
+      frameLayersAt(timeline, plan, frame, true)?.adjustments?.map(
         ({ clip }) => clip.id,
       ),
     ).toEqual(["cutroom-look"]);
+});
+
+test("on a title frame the pipeline keeps the footage under the look unless the browser can grade the title too", () => {
+  const graded = edit(page, [{ type: "setLook", grade: look }]);
+  const plan = planPreviewPipeline(graded, fps);
+  if ("reason" in plan) throw new Error(plan.reason);
+  const { timeline } = parseComposition(graded, emptyTimelineSettings());
+  // With HTML-in-Canvas the native compositor grades the title with the footage.
+  expect(frameLayersAt(timeline, plan, 45, true)).toBeNull();
+  const plain = frameLayersAt(timeline, plan, 45, false);
+  expect(plain?.pictures.map(({ clip }) => clip.id)).toEqual(["a"]);
+  expect(plain?.adjustments?.map(({ clip }) => clip.id)).toEqual([
+    "cutroom-look",
+  ]);
+  expect(plain?.htmlUngraded).toEqual(["cutroom-look"]);
+  expect(
+    frameLayersAt(timeline, plan, 15, false)?.htmlUngraded,
+  ).toBeUndefined();
+});
+
+test("a video the pipeline cannot draw under the look leaves its frames to HyperFrames, ungraded as a whole", () => {
+  // Starting between frames, the shot is HyperFrames' to draw.
+  const between = page
+    .replace(
+      'data-start="3" data-duration="3"',
+      'data-start="3.0123" data-duration="2.9877"',
+    )
+    .replace(/<div id="title"[^>]*>Name<\/div>\n/, "");
+  const graded = edit(between, [{ type: "setLook", grade: look }]);
+  const plan = planPreviewPipeline(graded, fps);
+  if ("reason" in plan) throw new Error(plan.reason);
+  const { timeline } = parseComposition(graded, emptyTimelineSettings());
+  expect(
+    frameLayersAt(timeline, plan, 15, false)?.htmlUngraded,
+  ).toBeUndefined();
+  expect(frameLayersAt(timeline, plan, 120, false)).toBeNull();
+});
+
+test("only an adjustment with a title beneath it reports the title as ungraded", () => {
+  // A tint on V2 under the title, now on V3, and the look over both.
+  const layered = page
+    .replace('data-track-index="1">Name', 'data-track-index="3">Name')
+    .replace(
+      "<audio",
+      `<div id="tint" class="clip" data-start="0" data-duration="3" data-track-index="1" data-cutroom-adjustment data-color-grading='{"adjust":{"tint":0.3}}'></div>\n<audio`,
+    );
+  const graded = edit(layered, [{ type: "setLook", grade: look }]);
+  const plan = planPreviewPipeline(graded, fps);
+  if ("reason" in plan) throw new Error(plan.reason);
+  const { timeline } = parseComposition(graded, emptyTimelineSettings());
+  const plain = frameLayersAt(timeline, plan, 45, false);
+  expect(plain?.adjustments?.map(({ clip }) => clip.id)).toEqual([
+    "tint",
+    "cutroom-look",
+  ]);
+  expect(plain?.htmlUngraded).toEqual(["cutroom-look"]);
 });
 
 test("an export with a look draws the footage from source, with the look's grade in FFmpeg", () => {

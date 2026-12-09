@@ -322,13 +322,13 @@ test("the adjustment is drawn after the lower footage and only across its interv
     );
   const plan = drawable(html);
   const { timeline } = parseComposition(html, emptyTimelineSettings());
-  const frame = frameLayersAt(timeline, plan, 45)!;
+  const frame = frameLayersAt(timeline, plan, 45, true)!;
   expect(frame.pictures.map(({ clip }) => clip.id)).toEqual(["a", "broll"]);
   expect(frame.adjustments?.map(({ clip, after }) => [clip.id, after])).toEqual(
     [["look", 2]],
   );
-  expect(frameLayersAt(timeline, plan, 29)?.adjustments).toBeUndefined();
-  expect(frameLayersAt(timeline, plan, 75)?.adjustments).toBeUndefined();
+  expect(frameLayersAt(timeline, plan, 29, true)?.adjustments).toBeUndefined();
+  expect(frameLayersAt(timeline, plan, 75, true)?.adjustments).toBeUndefined();
 });
 
 test("playback prepares clips that come back into view, not only clips that start", () => {
@@ -340,7 +340,7 @@ test("playback prepares clips that come back into view, not only clips that star
     "broll",
   ]);
   expect(
-    appearances(timeline, plan, 0, 100).map(({ frame, layer }) => ({
+    appearances(timeline, plan, 0, 100, true).map(({ frame, layer }) => ({
       frame,
       id: layer.clip.id,
       time: Math.round(layer.time * 1000) / 1000,
@@ -366,7 +366,7 @@ test("lookahead includes transition handles and keeps ownership outside its wind
   const { timeline } = parseComposition(html, emptyTimelineSettings());
   // b starts at 90, but its opening at 85 still needs preparing by this window's end.
   expect(
-    appearances(timeline, plan, 80, 85).map(({ frame, layer }) => ({
+    appearances(timeline, plan, 80, 85, true).map(({ frame, layer }) => ({
       frame,
       id: layer.clip.id,
     })),
@@ -395,13 +395,17 @@ test("lookahead includes transition handles and keeps ownership outside its wind
   // The surviving named neighbour ends at 120, outside this window. It still establishes
   // that the new piece is cover, even though another named clip of the file uses fill.
   expect(
-    appearances(cut, { ...plan, trackZ: { "0": 0, "1": 1 } }, 135, 145).map(
-      ({ frame, layer }) => ({
-        frame,
-        id: layer.clip.id,
-        fit: layer.fit,
-      }),
-    ),
+    appearances(
+      cut,
+      { ...plan, trackZ: { "0": 0, "1": 1 } },
+      135,
+      145,
+      true,
+    ).map(({ frame, layer }) => ({
+      frame,
+      id: layer.clip.id,
+      fit: layer.fit,
+    })),
   ).toEqual([{ frame: 145, id: "b-rest", fit: "cover" }]);
 });
 
@@ -417,9 +421,9 @@ test("lookahead prepares the pipeline’s return after an unclassified clip", ()
       { ...b, id: "new", src: "new.mp4", start: 50, duration: 5, track: 9 },
     ],
   };
-  expect(appearances(changed, plan, 45, 100).map(({ frame }) => frame)).toEqual(
-    [55, 60, 90],
-  );
+  expect(
+    appearances(changed, plan, 45, 100, true).map(({ frame }) => frame),
+  ).toEqual([55, 60, 90]);
 });
 
 test("a frame showing one of HyperFrames' videos still draws the pipeline's beneath it", () => {
