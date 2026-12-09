@@ -103,12 +103,14 @@ import {
   parseComposition,
   compositionSize,
   patchComposition,
+  refreshGeneratedStyles,
   authoredAudioGroupContent,
   timelineContent,
   timelineReadbackMatches,
   settingsOf,
 } from "./composition";
 import type { HostedComposition, ParsedComposition } from "./composition";
+import type { HistoryWho } from "../history/historyLog";
 import { joinSourceCheck } from "./joinSource";
 import { animationFeedback } from "./animationFeedback";
 import { mediaFacts } from "./media";
@@ -276,6 +278,9 @@ function rippleDiff(
   };
 }
 
+/** Who History names for the stylesheets Cutroom rewrites after an upgrade. */
+const GENERATED_STYLES: HistoryWho = { kind: "outside", name: "Cutroom" };
+
 export function createTimelineRoutes(
   store: ProjectStore,
   reviews: ReviewService,
@@ -336,6 +341,46 @@ export function createTimelineRoutes(
       }),
       revision: revisionOf(source.version, settings),
     };
+  };
+
+  /**
+   * Reads a composition, first rewriting the generated stylesheets an earlier build saved in it,
+   * so the preview, the footage pipeline and the export draw them as this build does from the
+   * first read. Cutroom makes the change, not the person: History shows it from outside, which
+   * Undo never steps back to. If the write fails the file stays as it was, and the next edit
+   * rewrites the sheets anyway.
+   */
+  const readCurrent = async (project: Project, composition: string) => {
+    const current = await read(project, composition);
+    if (refreshGeneratedStyles(current.parsed) === null) return current;
+    try {
+      await store.mutate(
+        project,
+        "Updated generated styles",
+        async () => {
+          const { source, parsed } = await read(project, composition);
+          const html = refreshGeneratedStyles(parsed);
+          if (html !== null)
+            store.writeFiles(project, [
+              {
+                sourceFile: composition,
+                absPath: await projectWritePath(project, composition),
+                before: source.content,
+                after: html,
+                expectedVersion: source.version,
+              },
+            ]);
+        },
+        GENERATED_STYLES,
+      );
+    } catch (error) {
+      console.warn(
+        `Cutroom could not update the generated styles in ${composition}:`,
+        error instanceof Error ? error.message : String(error),
+      );
+      return current;
+    }
+    return read(project, composition);
   };
 
   /** A composition file of the project, or null when `path` names none. */
@@ -999,7 +1044,7 @@ export function createTimelineRoutes(
       composition,
       async () => {
         try {
-          const { parsed, revision } = await read(project, composition);
+          const { parsed, revision } = await readCurrent(project, composition);
           return {
             composition,
             revision,
@@ -1178,7 +1223,7 @@ export function createTimelineRoutes(
           "Only a timeline plays through the footage pipeline.",
         );
       const { source, parsed, footageRefusals, footageColours, revision } =
-        await read(project, composition);
+        await readCurrent(project, composition);
       const libraries = new Set<string>();
       await Promise.all(
         ["assets/vendor/gsap.min.js", "gsap.min.js"].map(async (path) => {

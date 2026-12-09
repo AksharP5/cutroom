@@ -3205,6 +3205,67 @@ function transitionChanges(
   ].filter(([name, value]) => (attrs[name] ?? null) !== value);
 }
 
+/** The edits that write the stylesheets Cutroom generates from a timeline, as this build writes them. */
+function generatedStyleEdits(
+  parsed: ParsedComposition,
+  timeline: Timeline,
+  regions: ReturnType<typeof regionStyle>,
+): Edit[] {
+  const { clips, fps } = timeline;
+  return [
+    ...managedStyleEdits(
+      parsed,
+      "data-cutroom-titles",
+      clips.some((clip) => clip.title)
+        ? titleStyle(clips.flatMap((clip) => clip.title?.font ?? []))
+        : null,
+    ),
+    ...managedStyleEdits(
+      parsed,
+      TRANSITION_STYLE_ATTRIBUTE,
+      clips.some((clip) => clip.transitionIn || clip.transitionOut)
+        ? transitionStyle()
+        : null,
+      true,
+    ),
+    ...managedStyleEdits(
+      parsed,
+      KEYFRAME_STYLE_ATTRIBUTE,
+      keyframeStyle(
+        clips.flatMap(
+          (clip) =>
+            keyframesAttribute(elementClip(clip, fps).keyframes, fps) ?? [],
+        ),
+        fps,
+      ),
+      true,
+    ),
+    ...managedStyleEdits(
+      parsed,
+      REGION_STYLE_ATTRIBUTE,
+      regions &&
+        `<style ${REGION_STYLE_ATTRIBUTE}="1">\n${regions.css}\n</style>`,
+      true,
+    ),
+  ];
+}
+
+/**
+ * The source with each generated stylesheet it has rewritten as this build writes it for the
+ * document's own timeline, or null when every one already matches. A file saved by an earlier
+ * build keeps its old sheets until something rewrites them, and the preview, the footage pipeline
+ * and the export only trust a sheet this build would write. Only a sheet's text changes: none is
+ * added or removed, and nothing else in the document is touched.
+ */
+export function refreshGeneratedStyles(parsed: ParsedComposition) {
+  const edits = generatedStyleEdits(
+    parsed,
+    parsed.timeline,
+    regionStyle(parsed.timeline, compositionSize(parsed.root)),
+  ).filter((edit) => edit.start < edit.end && edit.text);
+  return edits.length ? applyEdits(parsed.html, edits) : null;
+}
+
 /**
  * Turns an applied timeline into minimal source edits: changed attributes, removed elements, and
  * new clips. Anonymous clips the edit touches or renumbers get their stand-in id written, so the
@@ -3246,46 +3307,11 @@ export function patchComposition(
   );
   const stacking = stackingEdits(parsed, after, previous);
   const mix = trackMix(after);
+  const regions = regionStyle(after, format ?? compositionSize(parsed.root));
   const edits: Edit[] = [
     ...(stacking ?? []),
-    ...managedStyleEdits(
-      parsed,
-      "data-cutroom-titles",
-      after.clips.some((clip) => clip.title)
-        ? titleStyle(after.clips.flatMap((clip) => clip.title?.font ?? []))
-        : null,
-    ),
-    ...managedStyleEdits(
-      parsed,
-      TRANSITION_STYLE_ATTRIBUTE,
-      after.clips.some((clip) => clip.transitionIn || clip.transitionOut)
-        ? transitionStyle()
-        : null,
-      true,
-    ),
-    ...managedStyleEdits(
-      parsed,
-      KEYFRAME_STYLE_ATTRIBUTE,
-      keyframeStyle(
-        after.clips.flatMap(
-          (clip) =>
-            keyframesAttribute(elementClip(clip, fps).keyframes, fps) ?? [],
-        ),
-        fps,
-      ),
-      true,
-    ),
+    ...generatedStyleEdits(parsed, after, regions),
   ];
-  const regions = regionStyle(after, format ?? compositionSize(parsed.root));
-  edits.push(
-    ...managedStyleEdits(
-      parsed,
-      REGION_STYLE_ATTRIBUTE,
-      regions &&
-        `<style ${REGION_STYLE_ATTRIBUTE}="1">\n${regions.css}\n</style>`,
-      true,
-    ),
-  );
   const regionClips = new Set(regions?.clips);
   const under = dissolveLayers(parsed, after, origins);
   const removedIds = new Set<string>();
