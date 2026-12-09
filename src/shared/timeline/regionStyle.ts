@@ -98,13 +98,22 @@ const cssTiming = (timing: Timing) =>
  * Keyframes that show `on` through each segment, eased in over its first `in` frames and out over
  * its last `out`, and `off` elsewhere. Where a ramp is 0 the value changes on that frame, and the
  * frame before holds the old one. Where two segments overlap, the later one takes over at its start.
+ *
+ * The keys start at the first segment's start. A value that cuts changes half a frame before its
+ * frame, so seconds rounded to six decimals never move it onto a neighbouring frame. With `lead`,
+ * a first segment that cuts in starts the keys a frame before it, so an animation filled
+ * backwards from its first key shows `off` until the cut; without it, the first key is `on`.
  */
 function piecewise<Value>(
   segments: Segment[],
   off: Value,
   on: (region: Region) => Value,
+  lead = false,
 ): Key<Value>[] {
-  const keys: Key<Value>[] = [{ frame: 0, value: off, timing: "linear" }];
+  const sorted = segments.toSorted((a, b) => a.start - b.start);
+  const keys: Key<Value>[] = [
+    { frame: sorted[0]!.start, value: off, timing: "linear" },
+  ];
   const last = () => keys.at(-1)!;
   const hold = (frame: number) => {
     if (frame > last().frame)
@@ -115,15 +124,15 @@ function piecewise<Value>(
     keys.push({ frame, value, timing: "linear" });
   };
   const jump = (frame: number, value: Value) => {
-    if (frame <= last().frame) {
+    if (lead && keys.length === 1 && frame === last().frame) last().frame--;
+    if (frame - 0.5 <= last().frame) {
       last().value = value;
       return;
     }
     hold(frame - 1);
     last().timing = "step";
-    keys.push({ frame, value, timing: "linear" });
+    keys.push({ frame: frame - 0.5, value, timing: "linear" });
   };
-  const sorted = segments.toSorted((a, b) => a.start - b.start);
   sorted.forEach(({ start, end: own, region }, index) => {
     const end = Math.min(own, sorted[index + 1]?.start ?? own);
     if (end <= start) return;
@@ -304,18 +313,17 @@ export function regionZooms(
   }
   const zooms = new Map<Clip, Zoom>();
   for (const [target, segments] of segmentsOf) {
-    // One animation per picture, over all its zooms, delayed to the first: it may start before
-    // the clip does, and its iterations stop at the clip's end, so it never lengthens the composition.
-    const first = Math.min(...segments.map((segment) => segment.start));
-    const keys = piecewise(
-      segments.map((segment) => ({
-        ...segment,
-        start: segment.start - first,
-        end: segment.end - first,
-      })),
+    // One animation per picture, over all its zooms, delayed to its first key: it may start
+    // before the clip does, and its iterations stop at the clip's end, so it never lengthens the
+    // composition. The fill mode draws the first key before the delay, so it is always unzoomed.
+    const frames = piecewise(
+      segments,
       [0, 0, 0] as Translate,
       (region) => zoomTranslate(region, size),
+      true,
     );
+    const first = frames[0]!.frame;
+    const keys = frames.map((key) => ({ ...key, frame: key.frame - first }));
     const length = keys.at(-1)!.frame || 1;
     const span = elementSpan(target);
     const iterations = Math.min(
