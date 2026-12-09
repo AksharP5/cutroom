@@ -145,7 +145,7 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
   let lastVolume = 1;
   /** One pass of Play Around: plays `first` to `end`, then the playhead goes back to `back`. */
   let around: { first: number; end: number; back: number } | null = null;
-  /** What a start from rest waits for, such as an edit the picture is still taking. */
+  /** What Play from rest waits for, such as an edit the picture is still taking. */
   let ready: (() => Promise<void> | null) | null = null;
   /** The start waiting on `ready`, until it runs or any other transport change replaces it. */
   let waiting = 0;
@@ -298,8 +298,9 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
           ? bounds()
           : undefined;
       around = null;
+      // Only Play waits: J and L keep their speed steps and hold-to-play.
       const wait =
-        state.kind === "stopped" && velocity(next) ? ready?.() : null;
+        event.type === "toggle" && state.kind === "stopped" ? ready?.() : null;
       if (!wait) return run(next, settlingMarkedLoop);
       const start = (waiting = ++starts);
       void Promise.race([
@@ -310,7 +311,7 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
       });
     },
     /**
-     * Starts from rest wait for `next`'s promise, up to a second: playing a document while an
+     * Play from rest waits for `next`'s promise, up to a second: playing a document while an
      * edit's update to it is still on its way would have to replace it mid-play.
      */
     waitToStart(next: (() => Promise<void> | null) | null) {

@@ -611,10 +611,8 @@ test("Space pressed just after a razor or a ripple delete plays the edited cut i
         expect(moved.id, label).toBe("v2");
         expect(moved.time, label).toBeGreaterThan(3);
       }
-      expect(Math.abs(moved.at - clockMoved), label).toBeLessThan(100);
-      // Undo from where the edit was made, so its answer does not move the playhead.
-      await seek(page, at);
-      await waitForPreview(page);
+      // The clock's text changes a frame after the picture starts, so only a late picture counts.
+      expect(moved.at - clockMoved, label).toBeLessThan(100);
       const previous = await token(page);
       await clock.focus();
       await page.keyboard.press("Control+z");

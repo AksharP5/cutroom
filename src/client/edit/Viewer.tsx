@@ -67,8 +67,6 @@ export type Zoom = "fit" | "actual";
 
 /** Includes live verification, navigation, preparation, and the first fully visible paint. */
 const READY_TIMEOUT = 15_000;
-/** How long after an edit answers its file change can still be on its way. */
-const CHANGE_GRACE_MS = 150;
 /**
  * Warm one candidate over the last confirmed picture. Only a visible paint can
  * confirm its replacement; a failed or superseded candidate is retired.
@@ -310,9 +308,6 @@ export function Viewer({
   }, []);
 
   const shownHandoff = useRef(handoff);
-  /** Preview changes so far, and a start waiting for the next one. */
-  const changes = useRef(0);
-  const changeArrived = useRef<(() => void) | null>(null);
   const timingEligible = useRef(false);
   const [timingReady, setTimingReady] = useState<number | null>(null);
   const settled = useRef<(() => void) | null>(null);
@@ -628,8 +623,6 @@ export function Viewer({
     }
     checking.current?.abort();
     refresh.current?.push(change);
-    changes.current += 1;
-    changeArrived.current?.();
   }, [change]);
   // Play pressed while an edit is on its way waits for the picture to take the edit in place,
   // so the document is not replaced while it plays.
@@ -638,15 +631,8 @@ export function Viewer({
       if (!timingEligible.current) return null;
       const saving = editsLanding(projectId, shownComposition.current);
       if (!saving) return refresh.current?.idle() ?? null;
-      const seen = changes.current;
       return saving.then(async () => {
-        // The watcher reports the saved file about when the edit answers.
-        if (changes.current === seen)
-          await new Promise<void>((resolve) => {
-            changeArrived.current = resolve;
-            setTimeout(resolve, CHANGE_GRACE_MS);
-          });
-        changeArrived.current = null;
+        // The watcher reports the saved file before the edit answers, so its refresh is queued.
         await refresh.current?.idle();
       });
     });
