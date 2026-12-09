@@ -10,6 +10,11 @@ type FieldProps = {
   /** The input's accessible name, such as "Position X". */
   label: string;
   value: number | null;
+  /**
+   * What the field shows while another control drafts it, such as the row's slider. Only the
+   * display follows it: commits still compare with `value`, the saved value.
+   */
+  live?: number | null;
   /** The value a clip has until someone sets it. A value at its default recedes. */
   initial?: number | null;
   unit: FieldUnit;
@@ -41,6 +46,7 @@ type FieldProps = {
 function useValue({
   label,
   value,
+  live = value,
   initial,
   unit,
   fps,
@@ -207,14 +213,14 @@ function useValue({
       readOnly={readOnly}
       data-timecode={unit === "timecode" ? "" : undefined}
       data-default={
-        initial !== undefined && !mixed && value === initial ? "" : undefined
+        initial !== undefined && !mixed && live === initial ? "" : undefined
       }
       style={
-        bounded && !mixed && value !== null
-          ? { "--fill": fieldFill(value, unit, min, max) }
+        bounded && !mixed && live !== null
+          ? { "--fill": fieldFill(live, unit, min, max) }
           : undefined
       }
-      value={draft ?? (mixed ? "Mixed" : format(value))}
+      value={draft ?? (mixed ? "Mixed" : format(live))}
       onFocus={(event) => event.currentTarget.select()}
       onChange={(event) => {
         if (readOnly) return;
