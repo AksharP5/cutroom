@@ -94,6 +94,7 @@ const priority = {
   pieces: 1,
   proxy: 2,
   ramp: 2,
+  sound: 2,
   filmstrip: 3,
   pcm: 3,
   scrub: 4,
@@ -138,7 +139,10 @@ export function createMediaService(
       `CUTROOM_RAMP_CACHE_MB must be a positive number of MiB, not "${budget}".`,
     );
   const rampRunBytes = options.rampRunBytes ?? Number(budget) * 2 ** 20;
-  /** How many holders keep each run file: an open preview document or a running export. */
+  /**
+   * How many holders keep each ramp run file or sound copy folder: an open preview document or
+   * a running export.
+   */
   const pinned = new Map<string, number>();
   /** Projects whose last trim ended over budget, by run folder, so each says so once per crossing. */
   const overBudget = new Set<string>();
@@ -168,7 +172,7 @@ export function createMediaService(
       let remaining = directories.length;
       for (const { path } of directories) {
         if (remaining <= (options.maxCacheEntries ?? 256)) break;
-        if (path === current || jobs.has(path)) continue;
+        if (path === current || jobs.has(path) || pinned.has(path)) continue;
         await removeDirectory(path);
         remaining--;
       }
@@ -531,7 +535,8 @@ export function createMediaService(
     path: string,
     kind: MediaKind,
     time = 0,
-    ramp?: RampTask & { pins?: RampPins; foreground?: boolean },
+    ramp?: RampTask & { foreground?: boolean },
+    pins?: RampPins,
   ): Promise<MediaResult> => {
     if (closing)
       throw new HttpError(503, "The media service is shutting down.");
@@ -556,6 +561,8 @@ export function createMediaService(
         throw new HttpError(422, "The media has no video stream.");
       if ((kind === "proxy" || kind === "pieces") && !makesProxy(info.video!))
         throw new HttpError(422, "This video needs no editing proxy.");
+      if (kind === "sound" && !info.soundCopy)
+        throw new HttpError(422, "This media has no sound to copy.");
       if (kind === "frame" || kind === "thumbnail") {
         if (!info.video)
           throw new HttpError(422, "The media has no video stream.");
@@ -600,7 +607,7 @@ export function createMediaService(
     const runs = kind === "ramp" ? await runFolder(project) : "";
     const directory =
       kind === "ramp" ? join(runs, `${key}.wav`) : join(cache, key);
-    ramp?.pins?.hold(directory);
+    pins?.hold(directory);
     const cached =
       kind === "ramp"
         ? (await lstat(directory).catch(() => null))?.isFile()
@@ -807,7 +814,7 @@ export function createMediaService(
     foreground = false,
   ) => {
     const ramp = { run, frames, foreground };
-    const result = await request(project, path, "ramp", 0, { ...ramp, pins });
+    const result = await request(project, path, "ramp", 0, ramp, pins);
     const building =
       result.state.status === "queued" || result.state.status === "running"
         ? result.job?.ready?.promise
@@ -842,7 +849,7 @@ export function createMediaService(
     },
     /** Whether a run file holds `frames` settled samples. */
     rampRunCovers: covers,
-    /** Pins for the runs one document or export uses, released together. */
+    /** Pins for the ramp runs and sound copies one document or export uses, released together. */
     rampPins(): RampPins {
       const held = new Set<string>();
       // Once released, a late request from the same document or export pins nothing.
@@ -924,6 +931,28 @@ export function createMediaService(
         },
       );
       return result?.state ?? null;
+    },
+    /**
+     * A video's sound alone, for the preview's `<audio>`, which asking starts: the copy's format,
+     * and its file once made. Null until the video is probed, and for media whose sound it does
+     * not copy. `pins` keep the copy through cache eviction.
+     */
+    async sound(project: Project, path: string, pins?: RampPins) {
+      const probe = await request(project, path, "probe");
+      if (!probe.artifact) return null;
+      const format = MediaInfoSchema.parse(
+        await Bun.file(probe.artifact).json(),
+      ).soundCopy;
+      if (!format) return null;
+      const { artifact, state } = await request(
+        project,
+        path,
+        "sound",
+        0,
+        undefined,
+        pins,
+      );
+      return { format, artifact: artifact ?? null, state };
     },
     /** A video's editing proxy as the preview asks for it, which marks it as waited on. */
     async proxyPoll(project: Project, path: string) {

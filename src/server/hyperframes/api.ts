@@ -151,6 +151,7 @@ import {
 import { trackGainPreview } from "./trackGainPreview";
 import { prepareRampExport } from "./rampExport";
 import { prepareRampPreview, rampSliceResponse } from "./rampPreview";
+import { SOUND_PARAM, soundPreview, soundResponse } from "./soundPreview";
 import { frameTime } from "../../shared/timeline/apply";
 import { formatTimecode } from "../../shared/timeline/timecode";
 import { parseFps } from "@hyperframes/core";
@@ -163,7 +164,7 @@ import {
   proxySamplesPreview,
   scrubPreview,
 } from "../media/routes";
-import type { MediaService } from "../media/service";
+import type { MediaService, RampPins } from "../media/service";
 
 export interface FileChange {
   projectId: string;
@@ -278,11 +279,13 @@ export function createHyperframesApi(
     allowed: boolean;
     ramp?: Pick<
       NonNullable<Awaited<ReturnType<typeof prepareRampPreview>>>,
-      "assets" | "pending" | "pins"
+      "assets" | "pending"
     >;
+    /** Keep the ramp runs and sound copies the document names through cache eviction. */
+    pins?: RampPins;
   };
   const timingDocuments = new Map<string, TimingDocument>();
-  /** Each project's newest preview document, whose ramp runs are pinned. */
+  /** Each project's newest preview document, whose ramp runs and sound copies are pinned. */
   const rampPreviews = new Map<string, TimingDocument>();
   type SourceTiming = {
     ids: ReadonlySet<string>;
@@ -1457,7 +1460,7 @@ export function createHyperframesApi(
             asset.path,
             asset.run,
             asset.frames,
-            record.ramp?.pins,
+            record.pins,
           );
           if (
             prepared.key === rampFile &&
@@ -1643,6 +1646,18 @@ export function createHyperframesApi(
           .map(encodeURIComponent)
           .join("/");
         target = `/projects/${encodeURIComponent(projectId)}/preview/${composition ? "comp/" : ""}${asset}`;
+        const sound =
+          media && !composition && url.searchParams.has(SOUND_PARAM)
+            ? await soundResponse(
+                media,
+                project,
+                relative(project.path, canonical),
+              )
+            : null;
+        if (sound) {
+          isolate(sound.headers);
+          return sound;
+        }
         if (!composition && !url.searchParams.has("hf-proxy"))
           assetContentType = getMimeType(file);
         // The runtime's request for a video its browser cannot decode. Cutroom's media service
@@ -1738,13 +1753,27 @@ export function createHyperframesApi(
       headers.delete("ETag");
       headers.set("Cache-Control", "no-store");
     }
+    // A document that may become the open preview keeps what it names.
+    const pins = ramp?.pins ?? (timingOnly ? undefined : media?.rampPins());
+    // After the ramps, whose prepared runs replace the sound of the clips they play.
+    const served =
+      media && response.ok && !url.searchParams.has("hf-capture")
+        ? await soundPreview(
+            ramp?.html ?? html,
+            url,
+            prefix,
+            project,
+            media,
+            pins,
+          )
+        : (ramp?.html ?? html);
     const mix = trackGainPreview(
-      ramp?.html ?? html,
+      served,
       activeCompositionPath,
       Boolean(audition),
     );
     if (url.searchParams.get("cutroom-mix") === "1") {
-      ramp?.pins.release();
+      pins?.release();
       headers.set("Content-Type", "application/json");
       return new Response(JSON.stringify(mix), {
         status: response.status,
@@ -1759,7 +1788,7 @@ export function createHyperframesApi(
         ? await previewDependencies(project.path, activeCompositionPath)
         : null;
     const document = previewDocument(
-      ramp?.html ?? html,
+      served,
       activeCompositionPath,
       dependencies,
       mix.signature,
@@ -1792,7 +1821,7 @@ export function createHyperframesApi(
         authored,
         compiled,
         mix,
-        served: { html: ramp?.html ?? html },
+        served: { html: served },
       };
     };
     if (timingOnly) {
@@ -1857,11 +1886,12 @@ export function createHyperframesApi(
           projectId,
           allowed: compiled !== null,
           ramp: ramp
-            ? { assets: ramp.assets, pending: ramp.pending, pins: ramp.pins }
+            ? { assets: ramp.assets, pending: ramp.pending }
             : undefined,
+          pins,
         });
-        // The project's newest preview is the open one: its runs stay through cache eviction.
-        rampPreviews.get(projectId)?.ramp?.pins.release();
+        // The project's newest preview is the open one: what it names stays through cache eviction.
+        rampPreviews.get(projectId)?.pins?.release();
         rampPreviews.set(projectId, timingDocuments.get(documentId)!);
         if (timingDocuments.size > 64) {
           const oldest = timingDocuments.keys().next().value!;
@@ -1872,8 +1902,8 @@ export function createHyperframesApi(
         if (checked) rememberSourceTiming(documentId, checked);
       }
     }
-    // A document no record owns is not the open preview; its runs are only recently used.
-    if (!recorded) ramp?.pins.release();
+    // A document no record owns is not the open preview; what it names is only recently used.
+    if (!recorded) pins?.release();
     return new Response(document.html, {
       status: response.status,
       headers,

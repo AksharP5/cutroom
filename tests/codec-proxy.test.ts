@@ -1,7 +1,9 @@
 import { expect, test } from "bun:test";
-import { mkdtemp, rm, truncate, writeFile } from "node:fs/promises";
+import { mkdtemp, rename, rm, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { bundleToSingleHtml } from "@hyperframes/core/compiler";
+import { collectRenderMedia } from "@hyperframes/producer";
 import { getProxyCachePath } from "@hyperframes/studio-server/proxy-transcoder";
 import { Hono } from "hono";
 import { z } from "zod";
@@ -591,6 +593,197 @@ test.skipIf(!tools)(
     } finally {
       await media.dispose();
       await fixture.close();
+    }
+  },
+  60_000,
+);
+
+test.skipIf(!tools)(
+  "a probed video's sound copy is made before a page places it, and stays while the open page names it",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "cutroom-sound-pin-"));
+    const projects = await createProjectStore({
+      dataDir: root,
+      projectsDir: join(root, "projects"),
+    });
+    const media = createMediaService({ maxCacheEntries: 4 });
+    const api = createHyperframesApi(
+      projects,
+      createReviewService(projects),
+      media,
+    );
+    const app = new Hono();
+    app.route("/api", api);
+    app.route("/api/cutroom", createMediaRoutes(projects, media));
+    try {
+      const project = await projects.create({ name: "Sound pin" });
+      await numbered(join(project.path, "take.mp4"), "h264", { seconds: 8 });
+      await writeFile(
+        join(project.path, "index.html"),
+        `<!doctype html><html><body><main data-composition-id="main" data-width="1280" data-height="720" data-duration="2"><audio id="voice" src="take.mp4" data-start="0" data-duration="2" data-track-index="1"></audio></main></body></html>`,
+      );
+      // The Media panel probes footage as it shows it; no preview page has named it yet.
+      const probe = `/api/cutroom/projects/${project.id}/media/probe?path=take.mp4`;
+      while ((await app.request(probe)).status !== 200) await Bun.sleep(20);
+      const copies = () =>
+        Array.fromAsync(
+          new Bun.Glob(".cutroom/cache/*/sound").scan({
+            cwd: project.path,
+            dot: true,
+          }),
+        );
+      const deadline = performance.now() + 10_000;
+      while (!(await copies()).length) {
+        if (performance.now() > deadline) throw new Error("No sound copy.");
+        await Bun.sleep(20);
+      }
+
+      // So the first page that places it already names the copy.
+      const redirect = await app.request(
+        `/api/projects/${project.id}/isolated-preview?document=open`,
+      );
+      const page = new URL(redirect.headers.get("location")!, "http://local");
+      const html = await (
+        await app.request(`${page.pathname}${page.search}`, {
+          headers: {
+            "sec-fetch-dest": "iframe",
+            "sec-fetch-site": "same-origin",
+          },
+        })
+      ).text();
+      expect(html).toContain('src="take.mp4?cutroom-sound=1"');
+
+      // Timeline tiles fill the cache with exact frames; the copy the open page names stays, so
+      // its element never gets the video file's bytes.
+      for (const time of [1, 2, 3, 4, 5, 6]) {
+        while (
+          !(await media.request(project, "take.mp4", "frame", time)).artifact
+        )
+          await Bun.sleep(20);
+      }
+      await Bun.sleep(300);
+      const copy = await app.request(
+        `${page.pathname}/take.mp4?cutroom-sound=1`,
+        { headers: { origin: "null" } },
+      );
+      expect(copy.headers.get("content-type")).toBe("audio/mp4");
+    } finally {
+      await media.dispose();
+      await api.dispose();
+      await projects.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+  30_000,
+);
+
+test.skipIf(!tools)(
+  "the preview's audio plays a video's sound copy, or the video file until it is made, and its picture keeps the video",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "cutroom-sound-preview-"));
+    const projects = await createProjectStore({
+      dataDir: root,
+      projectsDir: join(root, "projects"),
+    });
+    const review = createReviewService(projects);
+    const media = createMediaService();
+    const app = new Hono();
+    app.route("/api", createHyperframesApi(projects, review, media));
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: app.fetch,
+    });
+    try {
+      const project = await projects.create({ name: "Sound preview" });
+      await numbered(join(project.path, "take.mp4"), "h264");
+      await writeFile(
+        join(project.path, "index.html"),
+        `<!doctype html><html><body><main data-composition-id="main" data-width="1280" data-height="720" data-duration="2"><video id="picture" src="take.mp4" muted data-start="0" data-duration="2" data-track-index="0"></video><audio id="voice" src="take.mp4" data-start="0" data-duration="2" data-track-index="1"></audio></main></body></html>`,
+      );
+      const redirect = await fetch(
+        `${server.url.origin}/api/projects/${project.id}/isolated-preview`,
+        { redirect: "manual" },
+      );
+      const preview = new URL(redirect.headers.get("location")!);
+      const sources = async (query = "") => {
+        const html = await (await fetch(`${preview}${query}`)).text();
+        return Object.fromEntries(
+          [
+            ...html.matchAll(
+              /<(?:audio|video)\b[^>]* id="(\w+)" src="([^"]+)"/g,
+            ),
+          ].map(([, id, src]) => [id, src]),
+        );
+      };
+      // The page names the copy once it is made; serving a page that names the video starts it.
+      expect((await sources()).voice).toBe("take.mp4");
+      const deadline = performance.now() + 10_000;
+      while ((await sources()).voice === "take.mp4") {
+        if (performance.now() > deadline) throw new Error("No sound copy.");
+        await Bun.sleep(20);
+      }
+      expect(await sources()).toEqual({
+        picture: "take.mp4",
+        voice: "take.mp4?cutroom-sound=1",
+      });
+      const copyUrl = `${preview.origin}${preview.pathname}/take.mp4?cutroom-sound=1`;
+      const ask = (headers: Record<string, string> = {}) =>
+        fetch(copyUrl, { headers: { origin: "null", ...headers } });
+      const video = async () =>
+        Buffer.from(await Bun.file(join(project.path, "take.mp4")).bytes());
+
+      // The copy is served with byte ranges.
+      const sound = await ask({ range: "bytes=4-11" });
+      expect(sound.status).toBe(206);
+      expect(sound.headers.get("content-type")).toBe("audio/mp4");
+      expect(sound.headers.get("access-control-allow-origin")).toBe("null");
+      const copy = (await media.sound(project, "take.mp4"))!.artifact!;
+      expect(Buffer.from(await sound.arrayBuffer())).toEqual(
+        Buffer.from((await Bun.file(copy).bytes()).subarray(4, 12)),
+      );
+
+      // Frame captures and export read the video file.
+      expect(await sources("?hf-capture=1")).toEqual({
+        picture: "take.mp4",
+        voice: "take.mp4",
+      });
+      expect(
+        collectRenderMedia(await bundleToSingleHtml(project.path)).audios.map(
+          ({ src }) => src,
+        ),
+      ).toEqual(["take.mp4"]);
+
+      // A file replaced under the same name never plays the old one's copy.
+      const old = Buffer.from(await Bun.file(copy).bytes());
+      await numbered(join(root, "replacement.mp4"), "h264", { seconds: 3 });
+      await rename(
+        join(root, "replacement.mp4"),
+        join(project.path, "take.mp4"),
+      );
+      while (!(await media.request(project, "take.mp4", "probe")).artifact)
+        await Bun.sleep(20);
+      const replaced = await ask();
+      const body = Buffer.from(await replaced.arrayBuffer());
+      expect(body.equals(old)).toBe(false);
+      // It plays the video file, or the new copy if that finished first.
+      const current = (await media.sound(project, "take.mp4"))?.artifact;
+      expect(
+        body.equals(await video()) ||
+          (!!current && body.equals(await Bun.file(current).bytes())),
+      ).toBe(true);
+
+      // A copy the media service cannot give plays the video file.
+      await media.dispose();
+      const closed = await ask();
+      expect(closed.status).toBe(200);
+      expect(closed.headers.get("access-control-allow-origin")).toBe("null");
+      expect(Buffer.from(await closed.arrayBuffer())).toEqual(await video());
+    } finally {
+      server.stop(true);
+      await media.dispose();
+      await projects.close();
+      await rm(root, { recursive: true, force: true });
     }
   },
   60_000,
