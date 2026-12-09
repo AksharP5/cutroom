@@ -210,7 +210,7 @@ kbd {
   &:hover:not(:disabled, [aria-disabled="true"])::before {
     content: "";
     position: absolute;
-    inset: 0;
+    inset: var(--hover-inset, 0);
     border-radius: inherit;
     background: var(--overlay-hover);
     pointer-events: none;
@@ -2819,8 +2819,11 @@ button.chat-steps[data-finished]:hover {
   font-size: var(--type-md);
   line-height: 24px;
 }
+/* Words sit one plain space apart, as in prose. Highlights reach into that space with a shadow,
+   so a selected run reads as one band and nothing moves. */
 .transcript-words button {
-  padding: 1px;
+  --hover-inset: 0 -2px;
+  padding: 1px 0;
   border-radius: var(--radius-clip);
   text-align: left;
 }
@@ -2830,6 +2833,9 @@ button.chat-steps[data-finished]:hover {
 }
 .transcript-words button.word-selected {
   background: var(--text-primary);
+  box-shadow:
+    -2px 0 var(--text-primary),
+    2px 0 var(--text-primary);
   color: var(--surface-ground);
 }
 .transcript-words button.word-cut {
