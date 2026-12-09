@@ -1104,6 +1104,8 @@ Measured on December 9, 2026 with a CPU profile of the preview frame. Each build
 
 Over 4 seconds of playback from a-16, the frame's main thread was busy for 1,406 to 1,580 ms with the selector and 1,305 to 1,377 ms by tag, three runs each.
 
+The bridge's live-document check walks the preview page three times per timing update. Reading each element's attributes through `element.attributes` made an `Attr` object per attribute, 17,214 of them on review-8, and took 8.4 ms of a 10.0 ms walk. Reading names and then values takes the walk to 7.3 ms, median of 36 interleaved walks in the preview frame, with the same markup.
+
 ## Mixer
 
 The mixer must not cost playback, must be heard within about 50 ms of a fader move, and must paint every frame of a drag. Measured on November 20, 2026 on the shared i5-14400F, with other agents' browser runs between ours.
