@@ -8,6 +8,8 @@ import { defaultTreeAdapter, parse } from "parse5";
 import type { DefaultTreeAdapterTypes } from "parse5";
 import type { Fps } from "../../shared/timeline/schema.ts";
 import { emptyTimelineSettings } from "../../shared/timeline/schema.ts";
+import { frameTime } from "../../shared/timeline/time.ts";
+import { toSeconds } from "../../shared/timeline/apply.ts";
 import { GRADE_ATTRIBUTE, readGrade } from "../../shared/timeline/grade.ts";
 import type { Grade } from "../../shared/timeline/grade.ts";
 import { LOOK_ATTRIBUTE } from "../../shared/timeline/look.ts";
@@ -15,7 +17,10 @@ import {
   ADJUSTMENT_ATTRIBUTE,
   REGION_ATTRIBUTE,
   REGION_STYLE_ATTRIBUTE,
+  elementSpan,
   regionStyle,
+  regionZooms,
+  zoomAt,
 } from "../../shared/timeline/regionStyle.ts";
 import {
   parseComposition,
@@ -24,6 +29,7 @@ import {
 import { titleStyle, TITLE_ATTRIBUTE } from "../timeline/titles.ts";
 import { foregroundId, staticPageStyle } from "./foregroundTitle.ts";
 import { readPosition } from "../timeline/position.ts";
+import { readRegion } from "../timeline/regions.ts";
 import { readClipStyle } from "../timeline/style.ts";
 import {
   TRANSITION_STYLE_ATTRIBUTE,
@@ -405,14 +411,16 @@ export function regionFrames(
       ),
     };
     if (timeline.fps.num * fps.den !== fps.num * timeline.fps.den) return null;
-    if (regionStyle(timeline, { width, height })?.css !== css) return null;
-    return timeline.clips.flatMap(
+    const size = { width, height };
+    if (regionStyle(timeline, size)?.css !== css) return null;
+    const spans = timeline.clips.flatMap(
       ({ id, label, enabled, track, start, duration, region }) =>
         enabled && !hidden.has(track) && region
           ? [
               {
                 start,
                 end: start + duration,
+                zoom: region.effect === "zoom",
                 reason:
                   region.effect === "blur"
                     ? `Blur on "${label ?? id}" reads underlying footage`
@@ -421,6 +429,25 @@ export function regionFrames(
             ]
           : [],
     );
+    const zooms = new Map(
+      [...regionZooms(timeline, size)].map(([clip, zoom]) => [
+        clip.id,
+        { zoom, start: elementSpan(clip).start },
+      ]),
+    );
+    /** Where a zoom puts the picture of clip `id` at `frame`, as the runtime runs it from its element's start. */
+    const zoomed = (id: string, frame: number) => {
+      const found = zooms.get(id);
+      return found
+        ? zoomAt(
+            found.zoom,
+            Math.max(0, frameTime(frame, fps) - toSeconds(found.start, fps)),
+            fps,
+            size,
+          )
+        : undefined;
+    };
+    return { spans, zoomed };
   } catch {
     return null;
   }
@@ -508,6 +535,10 @@ export function planDirectExport(
   let transitions = false;
   let regions = false;
   const effects: (Frames & Refusal)[] = [];
+  const zoomSpans: (Frames & Refusal)[] = [];
+  let zoomed:
+    | ((id: string, frame: number) => ReturnType<typeof zoomAt> | undefined)
+    | undefined;
   const titleCandidates = new Set(
     elements(root).filter(
       (element) => attribute(element, TITLE_ATTRIBUTE) !== undefined,
@@ -548,10 +579,12 @@ export function planDirectExport(
           continue;
         }
         if (marker.name === REGION_STYLE_ATTRIBUTE && marker.value === "1") {
-          const spans = regionFrames(html, css, root, fps, width, height);
-          if (spans) {
+          const sheet = regionFrames(html, css, root, fps, width, height);
+          if (sheet) {
             regions = true;
-            effects.push(...spans);
+            for (const span of sheet.spans)
+              (span.zoom ? zoomSpans : effects).push(span);
+            zoomed = sheet.zoomed;
             continue;
           }
         }
@@ -652,10 +685,13 @@ export function planDirectExport(
       pictures.push(element);
     const layer = attribute(element, ADJUSTMENT_ATTRIBUTE) !== undefined;
     const adjustment = isGradedAdjustment(element);
+    const region = attribute(element, REGION_ATTRIBUTE);
+    // A zoom layer draws nothing itself: the accepted region sheet moves the pictures below it.
     if (
       layer &&
       !adjustment &&
-      attribute(element, REGION_ATTRIBUTE) === undefined
+      (region === undefined ||
+        (regions && readRegion(region, fps)?.effect === "zoom"))
     )
       continue;
     if (adjustment) {
@@ -788,7 +824,7 @@ export function planDirectExport(
       ...visual
         .flatMap((clip) => [clip.start, clip.end])
         .filter((at) => at > frames.start && at < frames.end),
-      ...[...effects, ...adjustments, ...dissolves]
+      ...[...effects, ...zoomSpans, ...adjustments, ...dissolves]
         .flatMap(({ start, end }) => [start, end])
         .filter((at) => at > frames.start && at < frames.end),
     ]),
@@ -919,6 +955,41 @@ export function planDirectExport(
         };
       }
     } else drawn = place(top);
+    // A zoom punches into the full-frame video it magnifies. A zoomed still, placed clip, title
+    // or dissolve goes to the browser.
+    const zooming = zoomSpans.find(
+      (span) => span.start <= start && start < span.end,
+    );
+    const zoomRuns = (clip: Clip) => {
+      const id = attribute(clip.element, "id");
+      const runs: NonNullable<SourceSegment["zoom"]> = [];
+      for (let frame = start; frame < end; frame++) {
+        const at = (id && zoomed?.(id, frame)) || { scale: 1, x: 0, y: 0 };
+        // Far below a pixel, so a hold is one run however its keyframes round.
+        const scale = Number(at.scale.toFixed(6));
+        const x = Number(at.x.toFixed(4)) + 0;
+        const y = Number(at.y.toFixed(4)) + 0;
+        const last = runs.at(-1);
+        if (last?.scale === scale && last.x === x && last.y === y)
+          last.end = frame + 1;
+        else runs.push({ start: frame, end: frame + 1, scale, x, y });
+      }
+      return runs.some(({ scale, x, y }) => scale !== 1 || x || y)
+        ? runs
+        : undefined;
+    };
+    const zoom =
+      zooming && picture && !("reason" in drawn)
+        ? zoomRuns(picture)
+        : undefined;
+    if (
+      zooming &&
+      !("reason" in drawn) &&
+      (blend ||
+        (zoom && (drawn.placement || drawn.still)) ||
+        (overlay && title && zoomRuns(title)))
+    )
+      drawn = { reason: zooming.reason };
     const previous = segments.at(-1);
     if ("reason" in drawn || !picture) {
       const cause =
@@ -955,6 +1026,7 @@ export function planDirectExport(
       ...(overlay && { title: overlay }),
       ...drawn,
       ...(blend && { dissolve: blend }),
+      ...(zoom && { zoom }),
       ...(grades.length && { adjustments: grades }),
       ...(overTitle.length && { overTitle }),
     });

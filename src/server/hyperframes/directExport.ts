@@ -329,6 +329,37 @@ const gradeFilters = (cube: string | undefined) =>
       ]
     : [];
 
+/**
+ * A zoom's punch-in over this piece's frames, as the browser draws it: each frame's picture scaled
+ * about the frame's top left and moved, its corners chosen per output frame from the zoom's runs.
+ * Bilinear, as the compositor samples a transformed layer.
+ */
+function zoomFilter(
+  piece: Piece,
+  zoom: NonNullable<Piece["zoom"]>,
+  frame: { width: number; height: number },
+) {
+  const runs = zoom.filter(
+    ({ start, end }) => end > piece.start && start < piece.end,
+  );
+  type Run = (typeof runs)[number];
+  const pick = (
+    value: (run: Run) => number,
+    from = 0,
+    to = runs.length,
+  ): string => {
+    if (to - from === 1) return String(Number(value(runs[from]!).toFixed(4)));
+    const mid = (from + to) >>> 1;
+    // perspective counts its output frames from 1.
+    return `if(lt(on\\,${runs[mid]!.start - piece.start + 1})\\,${pick(value, from, mid)}\\,${pick(value, mid, to)})`;
+  };
+  const left = pick(({ x }) => x);
+  const top = pick(({ y }) => y);
+  const right = pick(({ x, scale }) => x + scale * frame.width);
+  const bottom = pick(({ y, scale }) => y + scale * frame.height);
+  return `perspective=x0=${left}:y0=${top}:x1=${right}:y1=${top}:x2=${left}:y2=${bottom}:x3=${right}:y3=${bottom}:sense=destination:interpolation=linear:eval=frame`;
+}
+
 /** Pixels of transparent margin around a placed picture, so resampling at its edges blends to nothing. */
 const MARGIN = 2;
 
@@ -526,7 +557,8 @@ function plainVideo(piece: SourceSegment) {
     !piece.placement &&
     !piece.grade &&
     !piece.adjustments?.length &&
-    !piece.dissolve
+    !piece.dissolve &&
+    !piece.zoom
   );
 }
 
@@ -587,6 +619,8 @@ async function encodePartAttempt(
     const grade = gradeFilters(piece.cube);
     const finish = rgb ? [] : delivered;
     sources[index] = piece.src;
+    if (piece.zoom && (piece.still || piece.placement))
+      throw new Error(`${piece.src} was planned zoomed and placed.`);
     if (piece.still) {
       const { still, placement } = piece;
       if (!placement || !still.width || !still.height)
@@ -689,11 +723,13 @@ async function encodePartAttempt(
         ? ["scale=flags=accurate_rnd+full_chroma_int", "format=gbrp"]
         : []),
       ...(resize ? [resize] : []),
+      ...(piece.zoom ? [zoomFilter(piece, piece.zoom, frame)] : []),
       ...adjustments,
     ];
-    const delivery = adjustments.length
-      ? [...composite, deliveryMatrix, deliveryFormat]
-      : [deliveryMatrix, ...format];
+    const delivery =
+      adjustments.length || piece.zoom
+        ? [...composite, deliveryMatrix, deliveryFormat]
+        : [deliveryMatrix, ...format];
     if (piece.placement)
       return placed(
         index,

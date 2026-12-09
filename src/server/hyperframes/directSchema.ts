@@ -71,6 +71,22 @@ const SourceSegmentSchema = SourceLayerSchema.extend({
       edge: z.enum(["in", "out"]),
     })
     .optional(),
+  /**
+   * A zoom region's punch-in, in frame order and covering the run: from `start` to `end`, the
+   * picture is scaled by `scale` about the frame's top left and moved by `x` and `y` pixels, as
+   * the browser draws it. Only a full-frame video without placement or a dissolve is zoomed here.
+   */
+  zoom: z
+    .array(
+      z.object({
+        start: frame,
+        end: frame,
+        scale: z.number().positive(),
+        x: z.number(),
+        y: z.number(),
+      }),
+    )
+    .optional(),
   /** Lower-track composite grades, applied after placement, in track order. */
   adjustments: z.array(GradeSchema).optional(),
   /** Grades on tracks above the title, applied to the footage and title together, in track order. */

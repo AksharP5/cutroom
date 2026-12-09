@@ -936,7 +936,7 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
 );
 
 test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
-  "zoom, blur and highlight still capture the whole frame, and a graded dissolve draws from the source",
+  "blur and highlight still capture the whole frame, and a zoom and a graded dissolve draw from the source",
   async () => {
     const root = await mkdtemp(join(tmpdir(), "export-effects-"));
     const scratchDir = `${root}-scratch`;
@@ -1041,12 +1041,6 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
       expect(plan.segments.filter(({ kind }) => kind === "capture")).toEqual([
         {
           kind: "capture",
-          start: 20,
-          end: 50,
-          reason: 'Zoom on "zoom" affects underlying footage',
-        },
-        {
-          kind: "capture",
           start: 55,
           end: 70,
           reason: 'Blur on "blur" reads underlying footage',
@@ -1058,6 +1052,13 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
           reason: 'Highlight on "highlight" affects underlying footage',
         },
       ]);
+      // The zoom eases in over 6 frames, holds, and eases out over 6, each ramp frame its own run.
+      const zoomed = plan.segments.find(({ start }) => start === 20);
+      expect(zoomed).toMatchObject({ kind: "source", end: 50 });
+      const zoom = zoomed?.kind === "source" ? zoomed.zoom : undefined;
+      expect(zoom?.length).toBe(13);
+      expect(zoom?.[6]).toMatchObject({ start: 26, end: 44 });
+      expect(zoom?.[6]?.scale).toBeCloseTo(1 / box.width);
       expect(plan.segments.find(({ start }) => start === 108)).toMatchObject({
         end: 132,
         src: "b.mp4",
@@ -1107,19 +1108,8 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
         expect(state.renderer).toBe(renderer);
         outputs.push(state.outputPath);
       }
-      const [reference, mixed] = await Promise.all(outputs.map(decode));
-      expect(reference!.length).toBe(range.end * WIDTH * HEIGHT * 3);
-      expect(mixed!.length).toBe(reference!.length);
-      const max = [0, 0, 0];
-      const mean = [0, 0, 0];
-      for (let i = 0; i < reference!.length; i++) {
-        const channel = i % 3;
-        const error = Math.abs(reference![i]! - mixed![i]!);
-        mean[channel]! += error;
-        max[channel] = Math.max(max[channel]!, error);
-      }
-      for (const error of mean)
-        expect(error / (reference!.length / 3)).toBeLessThan(4);
+      const [reference, mixed] = outputs;
+      await expectParity(mixed!, reference!, range.end);
       const [referenceAudio, mixedAudio] = await Promise.all(
         outputs.map(sound),
       );
@@ -1129,11 +1119,7 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
       const audioDb =
         10 * Math.log10(power(mixedAudio!) / power(referenceAudio!));
       expect(Math.abs(audioDb)).toBeLessThanOrEqual(0.1);
-      console.info("Effect export parity", {
-        meanRgb: mean.map((sum) => sum / (reference!.length / 3)),
-        maxRgb: max,
-        audioDb,
-      });
+      console.info("Effect export parity", { audioDb });
     } finally {
       await Promise.all([direct.cancelAll(), capture.cancelAll()]);
       await rm(root, { recursive: true, force: true });
