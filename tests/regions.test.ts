@@ -244,12 +244,24 @@ test("the footage pipeline draws a punch-in as a crop of its box scaled to fill 
   const plan = planPreviewPipeline(html, fps);
   if ("reason" in plan) throw new Error(plan.reason);
   expect(plan.drawable).toEqual({ a: "fill" });
-  // The export still leaves zoomed frames to HyperFrames.
-  expect("reason" in planDirectExport(html, fps, { start: 0, end: 180 })).toBe(
-    true,
-  );
   const zoom = (frame: number) =>
     frameLayersAt(timeline, plan, frame)!.pictures[0]!.zoom!;
+  // The export draws the same zoom from the source, frame by frame.
+  const exported = planDirectExport(html, fps, { start: 0, end: 180 });
+  if ("reason" in exported) throw new Error(exported.reason);
+  for (const frame of [0, 10, 60, 120, 179]) {
+    const segment = exported.segments.find(
+      ({ start, end }) => start <= frame && frame < end,
+    );
+    const run =
+      segment?.kind === "source"
+        ? segment.zoom?.find(({ start, end }) => start <= frame && frame < end)
+        : undefined;
+    const { scale, x, y } = zoom(frame);
+    expect(run?.scale).toBeCloseTo(scale, 5);
+    expect(run?.x).toBeCloseTo(x, 3);
+    expect(run?.y).toBeCloseTo(y, 3);
+  }
   // Where a point of the source picture lands in the frame.
   const at = (frame: number, x: number, y: number) => {
     const { scale, x: dx, y: dy } = zoom(frame);
