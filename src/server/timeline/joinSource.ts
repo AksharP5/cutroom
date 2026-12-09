@@ -89,15 +89,20 @@ export const staticPaintProperties: ReadonlySet<string> = new Set([
 /** Stylesheets that match Cutroom's current serializers for this timeline. */
 export function generatedTimelineStyles(parsed: ParsedComposition) {
   const { fps, clips } = parsed.timeline;
+  const look = parsed.lookElement;
   const regions = regionStyle(parsed.timeline, compositionSize(parsed.root));
   return new Set([
     regions &&
       `<style ${REGION_STYLE_ATTRIBUTE}="1">\n${regions.css}\n</style>`,
     "<style data-cutroom-track-layer>@layer cutroom-tracks;</style>",
-    trackStackingStyle(
-      parsed.root.attrs["data-composition-id"]!,
-      clips.filter((clip) => !isAudioKind(clip.kind)).map(({ track }) => track),
-    ),
+    trackStackingStyle(parsed.root.attrs["data-composition-id"]!, [
+      ...clips
+        .filter((clip) => !isAudioKind(clip.kind))
+        .map(({ track }) => track),
+      // The look's layer sits above every track, the sidecar's empty ones too, so its element
+      // says where; the source may be read without the sidecar.
+      ...(look ? [Number(look.attrs["data-track-index"])] : []),
+    ]),
     titleStyle(clips.flatMap((clip) => clip.title?.font ?? [])),
     transitionStyle(),
     keyframeStyle(

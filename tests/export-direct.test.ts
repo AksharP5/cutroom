@@ -1106,6 +1106,65 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
 );
 
 test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
+  "a title starting a frame before a cut keeps the export on NVENC, and a fallback says why",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "export-short-part-"));
+    const scratchDir = `${root}-scratch`;
+    // Forced on: where NVENC is missing, as in CI, the export falls back to libx264 and says why.
+    const gpu = createRenderWorkers({ scratchDir, gpu: async () => true });
+    const nvenc = await probeNvenc();
+    const fps = { num: 30, den: 1 };
+    try {
+      await Promise.all([
+        source(join(root, "a.mp4"), "640x360", "30", BT709, true),
+        source(join(root, "b.mp4"), "640x360", "30", BT709),
+        command([
+          "ffmpeg",
+          ...["-v", "error", "-f", "lavfi", "-i"],
+          "aevalsrc=0.2*sin(2*PI*(150*t+40*t*t)):s=48000:c=stereo:d=4",
+          join(root, "bed.wav"),
+        ]),
+      ]);
+      // The title's first frame is the last of the first clip, a part of its own: NVENC refused
+      // its one-frame GOP, and libx264 encoded the whole export again.
+      await writeFile(
+        join(root, "index.html"),
+        project(
+          fps,
+          [
+            { src: "a.mp4", start: 0, frames: 60, mediaStart: 0 },
+            { src: "b.mp4", start: 60, frames: 60, mediaStart: 1 },
+          ],
+          { titles: [{ start: 59, frames: 30 }] },
+        ),
+      );
+      const state = gpu.start(
+        {
+          project: { id: "short-part", dir: root },
+          outputPath: join(root, "short-part.mp4"),
+          format: "mp4",
+          fps,
+          quality: "standard",
+          jobId: "short-part",
+        },
+        { filename: "short-part.mp4", directory: root, range: null },
+      );
+      while (state.status === "rendering") await Bun.sleep(50);
+      expect(state.error).toBeUndefined();
+      expect(state.renderer).toBe("layered");
+      expect(state.encoder).toBe(nvenc ? "h264_nvenc" : "libx264");
+      if (nvenc) expect(state.gpuFailure).toBeUndefined();
+      else expect(state.gpuFailure).toBeString();
+    } finally {
+      await gpu.cancelAll();
+      await rm(root, { recursive: true, force: true });
+      await rm(scratchDir, { recursive: true, force: true });
+    }
+  },
+  90_000,
+);
+
+test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
   "blur and highlight still capture the whole frame, and zooms and a graded dissolve draw from the source",
   async () => {
     const root = await mkdtemp(join(tmpdir(), "export-effects-"));

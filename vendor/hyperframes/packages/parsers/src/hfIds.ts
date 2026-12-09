@@ -84,6 +84,7 @@ function parseFragmentOrDocument(html: string) {
 /** ensureHfIds for a file someone edits: the same ids, inserted into the source text so nothing else in it changes.
  * Markup whose tags the parser did not keep one-to-one falls back to ensureHfIds. */
 export function stampHfIdsInPlace(html: string): string {
+  if (alreadyStamped(html)) return html;
   const { document, wrapped } = parseFragmentOrDocument(html);
   if (!document.body) return html;
   const elements = wrapped

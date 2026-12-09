@@ -2050,6 +2050,7 @@ export function createHyperframesApi(
     size: job.size,
     range: job.range,
     encoder: job.encoder,
+    gpuFailure: job.gpuFailure,
   });
   // Past renders: listed for the dialog and agents, opened by the browser, deleted only by the owner.
   api.get("/projects/:id/exports", async (c) => {
