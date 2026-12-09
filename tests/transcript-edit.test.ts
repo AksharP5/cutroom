@@ -1621,7 +1621,16 @@ test("an agent's script cut marks the pieces it changed and where footage left, 
 });
 
 /** A take of 30 one-second words on V1/A1, linked and placed as Cutroom places footage, with `extra` clips after it. */
-async function wordsProject(name: string, extra = "") {
+async function wordsProject(
+  name: string,
+  extra = "",
+  words = Array.from({ length: 30 }, (_, i) => ({
+    id: `w${i}`,
+    text: "word",
+    start: i,
+    end: i + 0.9,
+  })),
+) {
   const page = `<!doctype html><html><head></head><body><main id="main" data-composition-id="main" data-width="1920" data-height="1080" data-fps="30" data-duration="30"><video id="take" src="footage.mp4" muted style="position:absolute;inset:0" data-start="0" data-duration="30" data-track-index="0" data-media-start="0" data-link="lk-1"></video><audio id="take-sound" src="footage.mp4" data-start="0" data-duration="30" data-track-index="1" data-media-start="0" data-link="lk-1"></audio>${extra}</main></body></html>`;
   const { fixture, service, project, index, commands } = await offsetProject(
     name,
@@ -1636,12 +1645,7 @@ async function wordsProject(name: string, extra = "") {
     mediaPath: "footage.mp4",
     elementId: "take",
     language: "en",
-    words: Array.from({ length: 30 }, (_, i) => ({
-      id: `w${i}`,
-      text: "word",
-      start: i,
-      end: i + 0.9,
-    })),
+    words,
   });
   const edit = (action: "cut" | "restore", ...wordIds: string[]) =>
     service.cutWords(project, transcript.id, { action, wordIds });
@@ -1839,6 +1843,47 @@ test("a clip styled by its id takes a Script cut at its head, as a range delete 
     await edit("cut", "w0");
     expect(await track(0)).toEqual([[0, 873, 27]]);
     await expect(edit("cut", "w5")).rejects.toThrow(/take/);
+  } finally {
+    await service.dispose();
+    await fixture.close();
+  }
+});
+
+test("a word whose midpoint sits a hair before a razor plays in the piece before it, by exact source time", async () => {
+  // The midpoint reads 0.03333333333333333 s, short of the razor at 1/30 s, though the two are one float.
+  const { service, fixture, commands, edit, track } = await wordsProject(
+    "Midpoint at razor",
+    "",
+    [
+      { id: "w0", text: "edge", start: 0, end: 2 / 30 },
+      { id: "w1", text: "kept", start: 1, end: 1.9 },
+    ],
+  );
+  try {
+    await commands([{ type: "split", at: 1, clipIds: ["take"] }]);
+    await edit("cut", "w0");
+    expect(await track(0)).toEqual([[0, 899, 1]]);
+    expect(await track(1)).toEqual([[0, 899, 1]]);
+  } finally {
+    await service.dispose();
+    await fixture.close();
+  }
+});
+
+test("a repeated word that plays exactly when the word before it does shows there, though floats put it a hair before", async () => {
+  // The copy plays 0.19 s of the file at 0.1 s, so wB's midpoint (0.205 s) plays at 0.115 s, where
+  // the take plays wA's. Worked in floats, the copy's time reads 0.11499999999999999.
+  const { service, fixture, project } = await wordsProject(
+    "Tie",
+    '<audio id="copy" src="footage.mp4" data-start="0.1" data-duration="1" data-track-index="2" data-media-start="0.19"></audio>',
+    [
+      { id: "wA", text: "first", start: 0.114, end: 0.116 },
+      { id: "wB", text: "second", start: 0.204, end: 0.206 },
+    ],
+  );
+  try {
+    const [, wB] = (await service.list(project)).transcripts[0]!.words;
+    expect(wB!.timelineStart).toBe(0.114);
   } finally {
     await service.dispose();
     await fixture.close();

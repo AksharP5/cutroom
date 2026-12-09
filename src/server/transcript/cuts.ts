@@ -9,13 +9,17 @@ import { apply, rangeTracks, trackLabel } from "../../shared/timeline/apply";
 import { resolveClip } from "../../shared/timeline/clipTiming";
 import { clipName } from "../../shared/timeline/labels";
 import {
+  decimalFraction,
   frames,
   nearestFrame,
   positionAtSource,
+  secondsAtSource,
   secondsOf,
   sourceAt,
   sourceSeconds,
+  subtract,
 } from "../../shared/timeline/piece";
+import type { ExactTime, SourceTime } from "../../shared/timeline/piece";
 import { CommandSchema, isAudioKind } from "../../shared/timeline/schema";
 import type {
   Clip,
@@ -35,6 +39,18 @@ const frameOn = (clip: Clip, source: number, fps: Fps) =>
   Number(nearestFrame(positionAtSource(resolveClip(clip, fps), source), fps));
 
 const middle = (word: TranscriptWord) => (word.start + word.end) / 2;
+
+/** Floats order times; two within a microsecond are ordered by their exact values, so rounding never decides. */
+const NEAR = 1e-6;
+const sign = (time: ExactTime) => (time.n < 0n ? -1 : time.n > 0n ? 1 : 0);
+
+/** Below zero when a source time comes before `seconds`, such as a word's midpoint. */
+const sourceVs = (time: SourceTime, seconds: number) => {
+  const float = sourceSeconds(time) - seconds;
+  return typeof time === "number" || Math.abs(float) > NEAR
+    ? float
+    : sign(subtract(time, decimalFraction(seconds)));
+};
 
 /** Words in source order, keeping their index in the transcript. */
 const inSourceOrder = (transcript: Transcript) =>
@@ -126,11 +142,13 @@ function wordPlaces(transcript: Transcript, timeline: Timeline) {
       const line = resolveClip(clip, fps);
       const start = frames(clip.start, fps);
       const end = frames(clip.start + clip.duration, fps);
+      const source = { from: sourceAt(line, start), to: sourceAt(line, end) };
       return {
         clip,
         line,
-        from: sourceSeconds(sourceAt(line, start)),
-        to: sourceSeconds(sourceAt(line, end)),
+        source,
+        from: sourceSeconds(source.from),
+        to: sourceSeconds(source.to),
         start: secondsOf(start),
         end: secondsOf(end),
       };
@@ -141,35 +159,47 @@ function wordPlaces(transcript: Transcript, timeline: Timeline) {
   const order = transcript.words
     .map((word, index) => ({ at: middle(word), index }))
     .sort((a, b) => a.at - b.at);
-  const playing = transcript.words.map(
-    () => [] as { piece: Placed; time: number }[],
-  );
+  type Playing = { piece: Placed; source: number; time: number };
+  const playing = transcript.words.map(() => [] as Playing[]);
+  const later = (a: Playing, b: Playing) => {
+    const float = a.time - b.time;
+    return Math.abs(float) > NEAR
+      ? float
+      : sign(
+          subtract(
+            positionAtSource(a.piece.line, a.source),
+            positionAtSource(b.piece.line, b.source),
+          ),
+        );
+  };
   const spanning: Placed[] = [];
   let next = 0;
   for (const { at, index } of order) {
-    while (next < pieces.length && pieces[next]!.from <= at)
+    while (next < pieces.length && sourceVs(pieces[next]!.source.from, at) <= 0)
       spanning.push(pieces[next++]!);
     for (let item = spanning.length - 1; item >= 0; item--) {
       const piece = spanning[item]!;
-      if (piece.to <= at) {
+      if (sourceVs(piece.source.to, at) <= 0) {
         spanning.splice(item, 1);
         continue;
       }
       playing[index]!.push({
         piece,
-        time: secondsOf(positionAtSource(piece.line, at)),
+        source: at,
+        time: secondsAtSource(piece.line, at),
       });
     }
-    playing[index]!.sort((a, b) => a.time - b.time);
+    playing[index]!.sort(later);
   }
   const places = playing.map((word) => word.map(({ piece }) => piece));
   const shown: (Placed | undefined)[] = [];
-  let previous = -Infinity;
+  let previous: Playing | undefined;
   for (const { index } of inSourceOrder(transcript)) {
     const place =
-      playing[index]!.find(({ time }) => time >= previous) ??
-      playing[index]![0];
-    if (place) previous = place.time;
+      playing[index]!.find(
+        (place) => !previous || later(place, previous) >= 0,
+      ) ?? playing[index]![0];
+    if (place) previous = place;
     shown[index] = place?.piece;
   }
   /** Where a source time plays in a piece, in timeline seconds. */
@@ -177,7 +207,7 @@ function wordPlaces(transcript: Transcript, timeline: Timeline) {
     round(
       Math.min(
         piece.end,
-        Math.max(piece.start, secondsOf(positionAtSource(piece.line, source))),
+        Math.max(piece.start, secondsAtSource(piece.line, source)),
       ),
     );
   /** The frame nearest where a source time plays in a piece. */
@@ -310,10 +340,19 @@ export function cutCommands(
         if (refused) throw new HttpError(422, refused);
       }
     }
-  // A kept word that shares a frame with a cut stretch would lose some of its sound.
+  // A kept word that shares a frame with a cut stretch would lose some of its sound. Only one
+  // within a frame of a cut can, so only those take exact frames.
+  const frame = secondsOf(frames(1, timeline.fps));
+  const near = removed.map(({ from, to }) => ({
+    from: secondsOf(frames(from, timeline.fps)) - frame,
+    to: secondsOf(frames(to, timeline.fps)) + frame,
+  }));
   for (const [index, word] of transcript.words.entries()) {
     if (wordIds.has(word.id)) continue;
     for (const piece of places[index]!) {
+      const start = secondsAtSource(piece.line, word.start);
+      const end = secondsAtSource(piece.line, word.end);
+      if (!near.some((range) => start < range.to && end > range.from)) continue;
       const from = frameAt(piece, word.start);
       const to = frameAt(piece, word.end);
       if (removed.some((range) => from < range.to && to > range.from))
@@ -464,12 +503,12 @@ export function restoreCommands(
         return piece === beside || piece.start < best.start ? piece : best;
       }, undefined);
     const earlier = nearest(
-      pieces.filter((piece) => piece.to <= middle(first)),
+      pieces.filter((piece) => sourceVs(piece.source.to, middle(first)) <= 0),
       (piece) => -piece.to,
       before,
     );
     const later = nearest(
-      pieces.filter((piece) => piece.from >= middle(last)),
+      pieces.filter((piece) => sourceVs(piece.source.from, middle(last)) >= 0),
       (piece) => piece.from,
       after,
     );
