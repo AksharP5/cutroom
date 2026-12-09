@@ -10,6 +10,7 @@ import { resolveClip } from "../../shared/timeline/clipTiming";
 import { clipName } from "../../shared/timeline/labels";
 import {
   decimalFraction,
+  firstFrame,
   frames,
   nearestFrame,
   positionAtSource,
@@ -272,7 +273,8 @@ export function transcriptView(transcript: Transcript, timeline: Timeline) {
 /**
  * A Script cut as engine commands: one ripple range delete per stretch of selected words that
  * play together, latest first, so each range is still where this timeline has it. A word cuts
- * everywhere it plays, so a word a cold open repeats leaves both. A stretch ends at a kept word or
+ * everywhere any of it plays, so a word a cold open repeats leaves both, and so does the part of a
+ * word on the far side of a razor or at a cold open's edge. A stretch ends at a kept word or
  * where its words leave a piece. The silence between it and a word already cut goes with it, so
  * words cut one at a time leave no sliver between them. Selected words already cut change nothing.
  *
@@ -284,8 +286,20 @@ export function cutCommands(
   timeline: Timeline,
   wordIds: ReadonlySet<string>,
 ) {
-  const { places, shown, frameAt } = wordPlaces(transcript, timeline);
+  const { pieces, places, shown, frameAt } = wordPlaces(transcript, timeline);
   const tracks = rangeTracks(timeline, true);
+  /** The pieces that play any frame of a word, beside the ones that count it as playing. */
+  const touching = (word: TranscriptWord, index: number, among = pieces) => [
+    ...new Set([
+      ...places[index]!,
+      ...among.filter(
+        (piece) =>
+          piece.from < word.end &&
+          piece.to > word.start &&
+          frameAt(piece, word.start) < frameAt(piece, word.end),
+      ),
+    ]),
+  ];
   type Range = { from: number; to: number; also: boolean };
   const stretches: (Range & { piece: Placed })[] = [];
   const open = new Map<Placed, Range>();
@@ -300,7 +314,7 @@ export function cutCommands(
       cutBefore = cut ? word : undefined;
       continue;
     }
-    for (const piece of places[index]!) {
+    for (const piece of touching(word, index)) {
       const also = piece !== shown[index];
       const to = frameAt(piece, word.end);
       const stretch = open.get(piece);
@@ -356,9 +370,10 @@ export function cutCommands(
     from: secondsOf(frames(from, timeline.fps)) - frame,
     to: secondsOf(frames(to, timeline.fps)) + frame,
   }));
+  const cutPieces = [...new Set(stretches.map(({ piece }) => piece))];
   for (const [index, word] of transcript.words.entries()) {
     if (wordIds.has(word.id)) continue;
-    for (const piece of places[index]!) {
+    for (const piece of touching(word, index, cutPieces)) {
       const start = secondsAtSource(piece.line, word.start);
       const end = secondsAtSource(piece.line, word.end);
       if (!near.some((range) => start < range.to && end > range.from)) continue;
@@ -427,8 +442,15 @@ export function restoreCommands(
   }
   let state = timeline;
   const commands: CommandInput[] = [];
+  // The engine refusing a step refuses the restore, saying why.
   const run = (command: CommandInput) => {
-    state = apply(state, CommandSchema.parse(command));
+    try {
+      state = apply(state, CommandSchema.parse(command));
+    } catch (error) {
+      throw error instanceof TimelineError
+        ? new HttpError(422, error.message)
+        : error;
+    }
     commands.push(command);
   };
   const find = (id: string) => state.clips.find((clip) => clip.id === id)!;
@@ -582,6 +604,10 @@ export function restoreCommands(
       continue;
     }
     if (neighbour === later && to === later.from) {
+      const edge = clip.start;
+      const startingThere = state.clips.filter(
+        (other) => other.start === edge && other.id !== clip.id,
+      );
       run({
         type: "trim",
         clipId: clip.id,
@@ -589,6 +615,48 @@ export function restoreCommands(
         to: clip.start - length,
         ripple: true,
       });
+      // The cut took the head of media that started with the take, such as a music bed. It gets
+      // its head back as far as its file reaches, as media a restore mid-take crosses plays on.
+      const moved = startingThere
+        .map(({ id }) => find(id))
+        .filter(
+          (other) =>
+            other.start === edge + length &&
+            other.mediaStart !== null &&
+            !hasRamp(other),
+        );
+      const done = new Set<string>();
+      for (const other of moved) {
+        if (done.has(other.id)) continue;
+        const group = state.clips.filter(
+          (partner) =>
+            partner === other ||
+            (other.link !== null && partner.link === other.link),
+        );
+        for (const partner of group) done.add(partner.id);
+        if (group.some((partner) => !moved.includes(partner))) continue;
+        const room = Math.min(
+          length,
+          ...group.map((partner) =>
+            partner.loop
+              ? length
+              : partner.start -
+                Number(
+                  firstFrame(
+                    positionAtSource(resolveClip(partner, fps), 0),
+                    fps,
+                  ),
+                ),
+          ),
+        );
+        if (room > 0)
+          run({
+            type: "trim",
+            clipId: other.id,
+            edge: "start",
+            to: other.start - room,
+          });
+      }
       continue;
     }
     const id = copy(clip, neighbour === earlier ? "end" : "start", length);

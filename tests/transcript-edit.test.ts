@@ -1631,8 +1631,10 @@ async function wordsProject(
     start: i,
     end: i + 0.9,
   })),
+  /** Seconds the take starts at, leaving room for `extra` before it. */
+  takeStart = 0,
 ) {
-  const page = `<!doctype html><html><head></head><body><main id="main" data-composition-id="main" data-width="1920" data-height="1080" data-fps="30" data-duration="30"><video id="take" src="footage.mp4" muted style="position:absolute;inset:0" data-start="0" data-duration="30" data-track-index="0" data-media-start="0" data-link="lk-1"></video><audio id="take-sound" src="footage.mp4" data-start="0" data-duration="30" data-track-index="1" data-media-start="0" data-link="lk-1"></audio>${extra}</main></body></html>`;
+  const page = `<!doctype html><html><head></head><body><main id="main" data-composition-id="main" data-width="1920" data-height="1080" data-fps="30" data-duration="${30 + takeStart}"><video id="take" src="footage.mp4" muted style="position:absolute;inset:0" data-start="${takeStart}" data-duration="30" data-track-index="0" data-media-start="0" data-link="lk-1"></video><audio id="take-sound" src="footage.mp4" data-start="${takeStart}" data-duration="30" data-track-index="1" data-media-start="0" data-link="lk-1"></audio>${extra}</main></body></html>`;
   const { fixture, service, project, index, commands } = await offsetProject(
     name,
     page,
@@ -1757,6 +1759,79 @@ test("Script restores words a timeline range delete took, and words cut at the h
   }
 });
 
+test("cutting a word a razor splits takes all of it, whichever side holds its midpoint", async () => {
+  // w5 plays 5.0 s to 5.9 s, frames 150 to 177; its midpoint is 5.45 s. A razor after the
+  // midpoint, at 5.467 s, and one before it, at 5.167 s.
+  for (const razor of [164, 155]) {
+    const { service, fixture, commands, edit, track } = await wordsProject(
+      `Razor ${razor}`,
+    );
+    try {
+      await commands([{ type: "split", at: razor, clipIds: ["take"] }]);
+      const { value } = await edit("cut", "w5");
+      expect(
+        value.removed.map(({ start, end }) => [start * 30, end * 30]),
+      ).toEqual([[150, 177]]);
+      for (const index of [0, 1])
+        expect(await track(index)).toEqual([
+          [0, 150, 0],
+          [150, 723, 177],
+        ]);
+      await edit("restore", "w5");
+      expect(await track(0)).toEqual([[0, 900, 0]]);
+    } finally {
+      await service.dispose();
+      await fixture.close();
+    }
+  }
+});
+
+test("cutting a word a cold open starts partway through takes that part from the cold open too", async () => {
+  // The take plays from 2 s. Before it, a cold open plays 5.6 s to 7.6 s of the file: the end of
+  // w5, whose midpoint is 5.45 s, then w6 and w7.
+  const { service, fixture, edit, track } = await wordsProject(
+    "Cold open",
+    `<audio id="open" src="footage.mp4" data-start="0" data-duration="2" data-track-index="2" data-media-start="5.6"></audio>`,
+    undefined,
+    2,
+  );
+  try {
+    const { value } = await edit("cut", "w5");
+    expect(
+      value.removed.map(({ start, end, also }) => [start * 30, end * 30, also]),
+    ).toEqual([
+      [0, 9, true],
+      [210, 237, false],
+    ]);
+    expect(await track(2)).toEqual([[0, 51, 177]]);
+    expect(await track(0)).toEqual([
+      [51, 150, 0],
+      [201, 723, 177],
+    ]);
+  } finally {
+    await service.dispose();
+    await fixture.close();
+  }
+});
+
+test("restoring the take's first word gives a music bed that started with it its head back", async () => {
+  const { service, fixture, project, edit, track } = await wordsProject(
+    "Head",
+    `<audio id="bed" src="bed.m4a" data-start="0" data-duration="30" data-track-index="2" data-media-start="0"></audio>`,
+  );
+  try {
+    await writeFile(join(project.path, "bed.m4a"), "media");
+    await edit("cut", "w0");
+    expect(await track(2)).toEqual([[0, 873, 27]]);
+    await edit("restore", "w0");
+    expect(await track(0)).toEqual([[0, 900, 0]]);
+    expect(await track(2)).toEqual([[0, 900, 0]]);
+  } finally {
+    await service.dispose();
+    await fixture.close();
+  }
+});
+
 test("words that come back apart from their piece play a copy of it, with its settings", async () => {
   const { service, fixture, commands, view, edit } = await wordsProject("Copy");
   try {
@@ -1862,9 +1937,12 @@ test("a word whose midpoint sits a hair before a razor plays in the piece before
   );
   try {
     await commands([{ type: "split", at: 1, clipIds: ["take"] }]);
+    const { value } = await edit("restore");
+    expect(value.words[0]!.timelineStart).toBe(0);
+    // The cut takes the frame after the razor too, so none of the word plays.
     await edit("cut", "w0");
-    expect(await track(0)).toEqual([[0, 899, 1]]);
-    expect(await track(1)).toEqual([[0, 899, 1]]);
+    expect(await track(0)).toEqual([[0, 898, 2]]);
+    expect(await track(1)).toEqual([[0, 898, 2]]);
   } finally {
     await service.dispose();
     await fixture.close();
