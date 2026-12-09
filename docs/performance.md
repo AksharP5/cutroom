@@ -1391,13 +1391,13 @@ Frame capture grades the picture it extracted, and a JPEG round trip leaves that
 
 The fixture is a 1280 × 720 video of 32,768 flat 20-pixel patches covering the RGB cube at 32 levels per channel, lossless H.264. Each grade was exported through frame capture and from the source (libx264), and the middle 8 × 8 pixels of every patch were compared with the grade's own maths, `bakeHfColorGradingCube`'s colour function in double precision on the decoded source. Values are mean / maximum error out of 255, then the share of patches more than 4/255 off.
 
-| Grade | Direct export | Frame capture before | Frame capture after |
-| --- | --: | --: | --: |
-| None | 0.21 / 3.0, 0% | 1.32 / 4.5, 0% | unchanged (JPEG) |
-| Exposure 0.2, contrast 0.1 | 1.03 / 3.5, 0% | 1.70 / 6.0, 1.1% | 1.11 / 4.2, 0% |
-| Exposure 1.5, contrast 0.8 | 0.57 / 4.2, 0% | 2.13 / 15.0, 28.4% | 0.59 / 4.2, 0% |
-| The same as a colour adjustment | 0.57 / 4.2, 0% | 2.13 / 15.0, 28.4% | 0.59 / 4.2, 0% |
-| Also temperature 0.6, saturation 0.9, shadows 0.8, highlights −0.8 | 1.08 / 10.6, 2.4% | 2.89 / 28.8, 22.3% | 0.93 / 4.4, 0% |
+| Grade                                                              |     Direct export | Frame capture before | Frame capture after |
+| ------------------------------------------------------------------ | ----------------: | -------------------: | ------------------: |
+| None                                                               |    0.21 / 3.0, 0% |       1.32 / 4.5, 0% |    unchanged (JPEG) |
+| Exposure 0.2, contrast 0.1                                         |    1.03 / 3.5, 0% |     1.70 / 6.0, 1.1% |      1.11 / 4.2, 0% |
+| Exposure 1.5, contrast 0.8                                         |    0.57 / 4.2, 0% |   2.13 / 15.0, 28.4% |      0.59 / 4.2, 0% |
+| The same as a colour adjustment                                    |    0.57 / 4.2, 0% |   2.13 / 15.0, 28.4% |      0.59 / 4.2, 0% |
+| Also temperature 0.6, saturation 0.9, shadows 0.8, highlights −0.8 | 1.08 / 10.6, 2.4% |   2.89 / 28.8, 22.3% |      0.93 / 4.4, 0% |
 
 Under the last grade the 65-point lookup a direct export grades through is now the larger error.
 

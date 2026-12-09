@@ -18,10 +18,7 @@ export function adjustmentSources(html: string) {
   let adjustment = false;
   let graded = false;
   const scenes = new Set<string>();
-  if (
-    !html.includes("data-composition-src") &&
-    !html.includes(GRADE_ATTRIBUTE)
-  )
+  if (!html.includes("data-composition-src") && !html.includes(GRADE_ATTRIBUTE))
     return { adjustment, graded, scenes };
   const visit = (node: DefaultTreeAdapterTypes.Node) => {
     if ("attrs" in node) {
