@@ -22,10 +22,12 @@ import { projectPath } from "../projects/path.ts";
 import {
   bakeGrade,
   composeCubes,
+  steepness,
   writeBakedGrade,
   writeCube,
 } from "../grade/luts.ts";
 import { parseCubeLut } from "@hyperframes/core/color-luts";
+import type { CubeLut3D } from "@hyperframes/core/color-luts";
 import type { Grade } from "../../shared/timeline/grade.ts";
 import { PARALLEL_ENCODES } from "./exportMemory.ts";
 import { NVENC } from "./nvenc.ts";
@@ -72,11 +74,11 @@ type MediaInput = {
 /** A run with its file on disk and, when graded, the baked grade FFmpeg reads. */
 type Piece = SourceSegment &
   MediaInput & {
-    /** The clip's grade, and the adjustments above it when they follow at once. */
-    cube?: string;
+    /** Lookups for the clip's grade, and the adjustments above it when they follow at once. */
+    cubes: string[];
     foreground?: TitleLayer;
-    adjustmentCube?: string;
-    overTitleCube?: string;
+    adjustmentCubes: string[];
+    overTitleCubes: string[];
     /** The covering picture a dissolve fades this one over. */
     under?: Piece;
   };
@@ -211,10 +213,11 @@ export async function prepareDirectExport(
         reason: `${segment.src} has no picture at the start of the segment`,
       };
   }
-  // Grades drawn one straight after another fold into one LUT, so each picture runs at most one
-  // lookup per stack: the clip's grade and the adjustments above it when nothing resizes, zooms or
-  // places the picture between them, and otherwise each stack alone. One bake per distinct grade
-  // and one cube per distinct stack, at 65 points, written where every part's FFmpeg reads it.
+  // Grades drawn one straight after another fold into one LUT, so a picture usually runs one lookup
+  // per stack: the clip's grade and the adjustments above it when nothing resizes, zooms or places
+  // the picture between them, and otherwise each stack alone. A grade that would make the fold
+  // steep starts another lookup. One bake per distinct grade and one cube per distinct run, at 65
+  // points, written where every part's FFmpeg reads it.
   const baked = new Map<string, string>();
   const grades = layers.flatMap(({ grade, adjustments, overTitle }) => [
     ...(grade ? [grade] : []),
@@ -234,30 +237,46 @@ export async function prepareDirectExport(
       return { reason: `a grade cannot be baked (${text?.message})` };
     baked.set(key, text);
   }
-  const cubes = new Map<string, string>();
-  const cube = async (stack: Grade[]) => {
-    if (!stack.length) return undefined;
-    const key = JSON.stringify(stack);
-    const known = cubes.get(key);
+  const stacks = new Map<string, string[]>();
+  const files = new Map<string, string>();
+  const lookups = async (stack: Grade[]) => {
+    const known = stacks.get(JSON.stringify(stack));
     if (known) return known;
-    const [first, ...rest] = stack.map((grade) =>
-      baked.get(JSON.stringify(grade))!,
-    );
-    const path = join(workDir, "grades", `${cubes.size}.cube`);
-    await writeBakedGrade(
-      path,
-      rest.length
-        ? writeCube(
-            composeCubes([
-              parseCubeLut(first),
-              ...rest.map((text) => parseCubeLut(text)),
-            ]),
-            "Grades",
-          )
-        : first,
-    );
-    cubes.set(key, path);
-    return path;
+    const parsed = (grade: Grade) =>
+      parseCubeLut(baked.get(JSON.stringify(grade))!);
+    // A run of several grades carries the cube they fold into.
+    const runs: { grades: Grade[]; lut?: CubeLut3D }[] = [];
+    for (const grade of stack) {
+      const run = runs.at(-1);
+      const folded =
+        run && composeCubes([run.lut ?? parsed(run.grades[0]!), parsed(grade)]);
+      // A steep fold drifts between its 65 points: exported under a look, exposure +1.5 with
+      // contrast 0.8 (5.1) put 2.8% of colours more than 4/255 from the grades' maths folded,
+      // against 0.3% in two lookups. Exposure +1.5 alone (2.8) stayed at 0.2%. So a run folds only
+      // while what it folds into stays gentle.
+      if (run && folded && steepness(folded) <= 3) {
+        run.grades.push(grade);
+        run.lut = folded;
+      } else runs.push({ grades: [grade] });
+    }
+    const paths = [];
+    for (const { grades, lut } of runs) {
+      const key = JSON.stringify(grades);
+      const written = files.get(key);
+      if (written) {
+        paths.push(written);
+        continue;
+      }
+      const path = join(workDir, "grades", `${files.size}.cube`);
+      await writeBakedGrade(
+        path,
+        lut ? writeCube(lut, "Grades") : baked.get(JSON.stringify(grades[0]))!,
+      );
+      files.set(key, path);
+      paths.push(path);
+    }
+    stacks.set(JSON.stringify(stack), paths);
+    return paths;
   };
   const piece = async (segment: SourceSegment): Promise<Piece> => {
     const media = sources.get(segment.src)!;
@@ -274,9 +293,9 @@ export async function prepareDirectExport(
     return {
       ...segment,
       ...media,
-      cube: await cube(adjacent ? [...grade, ...adjustments] : grade),
-      adjustmentCube: adjacent ? undefined : await cube(adjustments),
-      overTitleCube: await cube(segment.overTitle ?? []),
+      cubes: await lookups(adjacent ? [...grade, ...adjustments] : grade),
+      adjustmentCubes: adjacent ? [] : await lookups(adjustments),
+      overTitleCubes: await lookups(segment.overTitle ?? []),
     };
   };
   const pieces: Piece[] = [];
@@ -321,12 +340,12 @@ const graphPath = (path: string) =>
 const gradeLookup = (cube: string) =>
   `lut3d=file=${graphPath(cube)}:interp=trilinear`;
 
-const gradeFilters = (cube: string | undefined) =>
-  cube
+const gradeFilters = (cubes: string[]) =>
+  cubes.length
     ? [
         "scale=flags=accurate_rnd+full_chroma_int",
         "format=gbrp",
-        gradeLookup(cube),
+        ...cubes.map(gradeLookup),
       ]
     : [];
 
@@ -622,7 +641,7 @@ async function encodePartAttempt(
     rgb: boolean,
   ) => {
     const frames = piece.end - piece.start;
-    const grade = gradeFilters(piece.cube);
+    const grade = gradeFilters(piece.cubes);
     const finish = rgb ? [] : delivered;
     sources[index] = piece.src;
     if (piece.zoom && (piece.still || piece.placement))
@@ -753,9 +772,7 @@ async function encodePartAttempt(
     return `[${index}:${source.stream}]${[...layer, ...grade, ...(rgb ? composite : [...delivery, deliveryTags]), ...trim].join(",")}`;
   };
   for (const [index, piece] of pieces.entries()) {
-    const adjustments = piece.adjustmentCube
-      ? [gradeLookup(piece.adjustmentCube)]
-      : [];
+    const adjustments = piece.adjustmentCubes.map(gradeLookup);
     if (piece.dissolve && piece.under) {
       // The browser fades the picture on top with a linear opacity ramp over the one beneath, in
       // RGB, then grades the blend. blend's T counts this run's frames from 0 on every FFmpeg.
@@ -772,8 +789,8 @@ async function encodePartAttempt(
     // Grades above a title see the footage and title together, so they composite in RGB, as
     // the browser does and as an untitled frame grades. Otherwise a title blends in matching
     // BT.709 YUV so fully clear title pixels leave the normalized source samples alone.
-    const overTitle = piece.overTitleCube;
-    const rgb = !!piece.foreground && !!overTitle;
+    const overTitle = piece.overTitleCubes.map(gradeLookup);
+    const rgb = !!piece.foreground && overTitle.length > 0;
     const base = draw(piece, index, adjustments, rgb);
     if (!piece.foreground) {
       chains.push(`${base}[p${index}]`);
@@ -789,7 +806,7 @@ async function encodePartAttempt(
     if (rgb)
       chains.push(
         `${title},scale=in_color_matrix=bt709:in_range=tv:flags=accurate_rnd,format=gbrap[title${index}]`,
-        `[base${index}][title${index}]${["overlay=shortest=1:format=gbrp:alpha=straight", gradeLookup(overTitle!), ...delivered].join(",")}[p${index}]`,
+        `[base${index}][title${index}]${["overlay=shortest=1:format=gbrp:alpha=straight", ...overTitle, ...delivered].join(",")}[p${index}]`,
       );
     else
       chains.push(

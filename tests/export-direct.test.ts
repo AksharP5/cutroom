@@ -294,6 +294,51 @@ async function expectParity(
 }
 
 test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
+  "a look folds into a gentle grade's lookup, and takes its own where the fold would turn steep",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "export-fold-"));
+    const fps = { num: 30, den: 1 };
+    try {
+      await source(join(root, "a.mp4"), "640x360", "30", BT709);
+      const gentle = { adjust: { exposure: 0.2, contrast: 0.1 } };
+      const steep = { adjust: { exposure: 1.5, contrast: 0.8 } };
+      const lookups = async (
+        grade: Grade,
+        look: Grade = { adjust: { contrast: 0.4, saturation: 0.3 } },
+      ) => {
+        const html = project(
+          fps,
+          [{ src: "a.mp4", start: 0, frames: 30, mediaStart: 0 }],
+          { grade, look },
+        );
+        await writeFile(join(root, "index.html"), html);
+        const plan = planDirectExport(html, fps, null);
+        if ("reason" in plan) throw new Error(plan.reason);
+        const prepared = await prepareDirectExport(
+          plan,
+          root,
+          "index.html",
+          join(root, "prepared"),
+          fps,
+          new AbortController().signal,
+        );
+        if ("reason" in prepared) throw new Error(prepared.reason);
+        const [piece] = prepared.pieces;
+        return [piece!.cubes.length, piece!.adjustmentCubes.length];
+      };
+      expect(await lookups(gentle)).toEqual([1, 0]);
+      // A dark clip rescued: folding the look after it put 2.8% of colours over 4/255 off, split 0.3%.
+      expect(await lookups(steep)).toEqual([2, 0]);
+      // The same rescue as the look, over a gentle clip grade, would steepen the fold too.
+      expect(await lookups(gentle, steep)).toEqual([2, 0]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+  30_000,
+);
+
+test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
   "repeated direct exports restore verified source parts and miss when source or quality changes",
   async () => {
     const root = await mkdtemp(join(tmpdir(), "export-source-cache-"));
@@ -1124,7 +1169,9 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
       if ("reason" in prepared) throw new Error(prepared.reason);
       const lookups = (start: number) => {
         const piece = prepared.pieces.find((piece) => piece.start === start);
-        return [piece?.cube, piece?.adjustmentCube].filter(Boolean).length;
+        return (
+          (piece?.cubes.length ?? 0) + (piece?.adjustmentCubes.length ?? 0)
+        );
       };
       expect([lookups(0), lookups(20)]).toEqual([1, 2]);
       const outputs = [];

@@ -1296,6 +1296,16 @@ It was exported whole at Standard quality on December 8, 2026, alternating main 
 
 Against main's libx264 output, 1,174 frames are identical and the rest differ by at most 1.87/255 on average with at most 0.11/255 bias per channel: the folded cube skips the 8-bit rounding between the two lookups, and the encoder spreads that across the noisy picture.
 
+A run folds only while the folded lookup stays gentle. Folded after a steep grade, a later grade is interpolated across a lattice step the steep one stretches over several of its own, and a steep grade folded after a gentle one is interpolated the same way, so the check measures the fold rather than the grades before it. The fixture is a lossless 1280 × 720 video of 32,768 flat 20-pixel patches covering the RGB cube at 32 levels per channel, drawn from its source under a clip grade and a look (contrast 0.4, saturation 0.3, temperature 0.2), and compared with the grades' maths with 8-bit rounding between them, as the browser draws them. Values are mean / maximum error out of 255, then the share of patches more than 4/255 off.
+
+| Clip grade                                                         | Steepness |            Folded | Split at the steep grade |
+| ------------------------------------------------------------------ | --------: | ----------------: | -----------------------: |
+| Exposure 0.2, contrast 0.1                                         |       1.3 |    1.08 / 5.5, 0% |        folded, unchanged |
+| Exposure 1.5, contrast 0.8                                         |       5.1 | 0.83 / 10.0, 2.8% |         0.71 / 5.6, 0.3% |
+| Also temperature 0.6, saturation 0.9, shadows 0.8, highlights −0.8 |       9.3 | 1.29 / 17.2, 5.0% |         1.00 / 6.1, 0.3% |
+
+A model of the same comparison over 48 levels per channel kept the fold within 5.5/255 and 0.2% for exposure +1.5 alone (2.8), and within 4/255 for contrast 0.8 (1.8) and exposure 1 (2.0). Folding two 65-point cubes and measuring the result takes about 30 ms against the 114 ms of parsing each, once per distinct stack. A second lookup costs real export time, so the cutoff stays at 3 rather than lower: a 10-second 1080p clip graded exposure +1.5 under a look (contrast 0.5, saturation 0.2, temperature −0.1) exported in 4.95 s folded and 6.23 s as two lookups on NVENC (26% longer), and 6.42 and 7.06 s on libx264 (10%), medians of interleaved runs on December 9, 2026, each starting at a one-minute load of 9 or less.
+
 ### Fewer encoders when memory is short
 
 A mixed export reserved memory for four source encoders, 3.2 GB at 1080p, whatever was free, so a cut with one captured span asked for about 7.1 GB and refused below it. Now, when memory is short, it runs as many source encoders as fit, down to one, before it refuses. The refusal rounds the need up and the free memory down, so it can no longer read "7.1 GB ... and 7.1 GB is free".
