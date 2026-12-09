@@ -822,6 +822,47 @@ test("the footage pipeline draws punch-ins as HyperFrames does across a cut, wit
   );
 });
 
+test("a punch-in without ramps starts and ends on its own frames at 29.97, in HyperFrames and on the footage pipeline", async ({
+  browser,
+  request,
+}) => {
+  test.setTimeout(240_000);
+  const rate = { num: 30000, den: 1001 };
+  const created = await project(
+    request,
+    rate,
+    (seconds) =>
+      `<video id="a" src="a.mp4" muted data-start="0" data-duration="${seconds(110)}" data-media-start="0" data-track-index="0" style="${fill}"></video>`,
+  );
+  await numbered(join(created.path, "a.mp4"), "30000/1001", "1280x720");
+  // The box takes the band's middle half, so a zoomed frame's number reads wrong.
+  await edit(request, created, [
+    {
+      type: "insert",
+      track: 1,
+      at: 40,
+      clip: {
+        kind: "adjustment",
+        duration: 30,
+        region: {
+          effect: "zoom",
+          box: { x: 0.25, y: 0, width: 0.5, height: 0.5 },
+          in: 0,
+          out: 0,
+        },
+      },
+    },
+  ]);
+  const [before, , , after] = await parity(
+    browser,
+    created,
+    30,
+    [39, 40, 69, 70],
+  );
+  // The frames either side of the zoom show the whole picture, its number included.
+  expect([before!.numbers[0], after!.numbers[0]]).toEqual([39, 70]);
+});
+
 test("an edit or a jump at rest shows the right frame at once and settles on HyperFrames' picture", async ({
   browser,
   request,
