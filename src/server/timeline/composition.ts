@@ -2777,13 +2777,14 @@ function lookEdits(
   spans: ReadonlyMap<number, ReturnType<typeof scanHtmlOpeningTags>[number]>,
   inserts: Map<number, string[]>,
   lastClip: readonly [string, SourceElement] | undefined,
+  duration: string,
 ): Edit[] {
   const { html, lookElement: element, timeline: before } = parsed;
   // A look the parser could not read stays as written.
   if (!after.look) return before.look ? lookRemoval(parsed) : [];
   const placement = [
     ["data-start", "0"],
-    ["data-duration", String(toSeconds(after.duration, after.fps))],
+    ["data-duration", duration],
     ["data-track-index", String(lookTrack(after))],
   ] as const;
   const grade = [GRADE_ATTRIBUTE, writeGrade(after.look)!] as const;
@@ -3477,7 +3478,17 @@ export function patchComposition(
       `\n${indentOf(html, element.start)}${copyMarkup(parsed, template, clip, stacking !== null, mix, under(clip.id), hostedComposition)}`,
     ]);
   }
-  edits.push(...lookEdits(parsed, after, spans, inserts, lastClip));
+  // The look carries the root's own length string: the preview clamps a look that outlasts the
+  // root by any rounding, and that mismatch sends every later edit to a full recompile.
+  const rootDuration =
+    parsed.rootDurationAuthored &&
+    !rewriteTiming &&
+    after.duration === before.duration
+      ? parsed.root.attrs["data-duration"]!
+      : String(toSeconds(after.duration, fps));
+  edits.push(
+    ...lookEdits(parsed, after, spans, inserts, lastClip, rootDuration),
+  );
   for (const [at, texts] of inserts)
     edits.push({ start: at, end: at, text: texts.join("") });
 
@@ -3581,8 +3592,8 @@ export function patchComposition(
         ]
       : []),
     ...(parsed.rootDurationAuthored &&
-    (rewriteTiming || after.duration !== before.duration)
-      ? [["data-duration", String(toSeconds(after.duration, fps))] as const]
+    rootDuration !== parsed.root.attrs["data-duration"]
+      ? [["data-duration", rootDuration] as const]
       : []),
   ];
   if (!Bun.deepEquals(before.main, after.main)) {

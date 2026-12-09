@@ -582,11 +582,18 @@ export function createProjectRoutes(
   api.get("/transcription", async (c) =>
     c.json(await transcripts.availability()),
   );
-  api.get("/projects/:id/transcripts", async (c) =>
-    c.json({
+  api.get("/projects/:id/transcripts", async (c) => {
+    // The Script panel reads again after every edit, and most edits leave its words where they
+    // were. Tagging the whole answer lets the browser revalidate, and an unchanged one is a 304.
+    const body = JSON.stringify({
       transcripts: await transcripts.list(await store.get(c.req.param("id"))),
-    }),
-  );
+    });
+    const etag = `"${Bun.hash(body).toString(36)}"`;
+    c.header("etag", etag);
+    c.header("cache-control", "private, no-cache");
+    if (c.req.header("if-none-match") === etag) return c.body(null, 304);
+    return c.body(body, 200, { "content-type": "application/json" });
+  });
   api.post("/projects/:id/transcripts/import", async (c) => {
     const project = await store.get(c.req.param("id"));
     return c.json(
