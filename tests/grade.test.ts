@@ -21,7 +21,7 @@ import {
 } from "../src/server/timeline/composition";
 import { planDirectExport } from "../src/server/hyperframes/directPlan";
 import { planPreviewPipeline } from "../src/server/hyperframes/pipelinePlan";
-import { readCube, saveLut } from "../src/server/grade/luts";
+import { composeCubes, readCube, saveLut } from "../src/server/grade/luts";
 import { countingIds } from "./clip-ids";
 import { applyFilmGrade } from "../src/client/timeline/filmGradeLookup";
 
@@ -458,6 +458,33 @@ test("a baked grade saved as a LUT bakes back to the same cube", () => {
   expect(
     Math.max(...a.map((value, index) => Math.abs(value - neutral[index]!))),
   ).toBeGreaterThan(0.1);
+});
+
+test("folded LUTs draw what the LUTs draw one after another, between their points too", () => {
+  // Linear maps, which trilinear lookup reproduces exactly. The first swaps channels and lands
+  // between the second's points, so a wrong axis order or corner weight changes the result.
+  const cube = (map: (r: number, g: number, b: number) => number[]) => {
+    const size = 3;
+    const data: number[] = [];
+    for (let b = 0; b < size; b++)
+      for (let g = 0; g < size; g++)
+        for (let r = 0; r < size; r++) data.push(...map(r / 2, g / 2, b / 2));
+    return {
+      title: null,
+      size,
+      data: Float32Array.from(data),
+      domainMin: [0, 0, 0] as [number, number, number],
+      domainMax: [1, 1, 1] as [number, number, number],
+    };
+  };
+  const folded = composeCubes([
+    cube((r, g, b) => [b, 0.25 + r / 2, g]),
+    cube((r, g, b) => [g, b, 1 - r]),
+  ]);
+  const expected = cube((r, g, b) => [0.25 + r / 2, g, 1 - b]);
+  expect(Array.from(folded.data, (value) => value.toFixed(6))).toEqual(
+    Array.from(expected.data, (value) => value.toFixed(6)),
+  );
 });
 
 test("history and approvals name a grade edit in plain words", () => {
