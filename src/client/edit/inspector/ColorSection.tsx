@@ -307,7 +307,9 @@ type Props = {
  */
 function UngradedHere({ clip }: { clip: Clip }) {
   const pipelineDraws = usePipeline((state) => state.active);
-  const htmlUngraded = usePipeline((state) => state.htmlUngraded);
+  const htmlUngraded = usePipeline((state) =>
+    state.htmlUngraded.includes(clip.id),
+  );
   const bypass = useGradeBypass((state) => state.bypass);
   const graded = usePreviewGrade(
     (state) =>

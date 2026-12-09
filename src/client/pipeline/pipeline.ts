@@ -993,9 +993,12 @@ export function attachPipeline(
       canvas.dataset.source =
         view.revision === saved?.timeline ? saved.source : "";
       stopped = null;
-      const htmlUngraded = !!shown.htmlUngraded;
+      const htmlUngraded = shown.htmlUngraded ?? [];
       const current = usePipeline.getState();
-      if (!current.active || current.htmlUngraded !== htmlUngraded)
+      if (
+        !current.active ||
+        current.htmlUngraded.join("\0") !== htmlUngraded.join("\0")
+      )
         usePipeline.setState({ active: true, htmlUngraded });
       if (
         state.kind === "stopped" &&

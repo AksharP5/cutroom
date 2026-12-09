@@ -71,10 +71,10 @@ type FrameLayers = {
   above?: Shown[];
   adjustments?: ShownAdjustment[];
   /**
-   * HTML layers beneath an adjustment, drawn ungraded in the preview above the graded footage,
-   * since this browser cannot draw HTML into the canvas that grades.
+   * The adjustments with titles or images beneath them, which show ungraded in the preview above
+   * the graded footage, since this browser cannot draw HTML into the canvas that grades.
    */
-  htmlUngraded?: true;
+  htmlUngraded?: string[];
 };
 
 /**
@@ -169,7 +169,12 @@ function layerQuery(
     });
   return (frame: number): FrameLayers | null => {
     const shown: (Shown & { level: number; index: number })[] = [];
-    const hyperframes: { level: number; index: number; track: number }[] = [];
+    const hyperframes: {
+      level: number;
+      index: number;
+      track: number;
+      video: boolean;
+    }[] = [];
     for (const { clip, first, end } of candidates) {
       if (frame < first || frame >= end) continue;
       // A blur or highlight reads the pictures beneath it, which only HyperFrames composites.
@@ -179,7 +184,12 @@ function layerQuery(
       const fit = clip.kind === "video" ? ownerOf(clip) : "hyperframes";
       if (!fit) return null;
       if (fit === "hyperframes") {
-        hyperframes.push({ level, index, track: clip.track });
+        hyperframes.push({
+          level,
+          index,
+          track: clip.track,
+          video: clip.kind === "video",
+        });
         continue;
       }
       if (clip.mediaStart === null) return null;
@@ -286,15 +296,17 @@ function layerQuery(
     if (above) return null;
 
     let graded: ShownAdjustment[] | undefined;
-    let htmlUngraded: true | undefined;
+    let htmlUngraded: string[] | undefined;
     for (const { clip, first, end } of adjustmentCandidates) {
       if (frame < first || frame >= end) continue;
       if (clip.region || fractional.has(clip.id)) return null;
       // An HTML layer beneath the adjustment needs the native compositor where it can grade
-      // HTML. Elsewhere the footage stays graded and the HTML shows ungraded above it.
-      if (hyperframes.some((other) => other.track < clip.track)) {
-        if (drawsHtml) return null;
-        htmlUngraded = true;
+      // HTML. Elsewhere a title or image shows ungraded above the graded footage, but a video
+      // the pipeline cannot draw leaves the whole frame to HyperFrames, ungraded.
+      const beneath = hyperframes.filter((other) => other.track < clip.track);
+      if (beneath.length) {
+        if (drawsHtml || beneath.some((other) => other.video)) return null;
+        (htmlUngraded ??= []).push(clip.id);
       }
       // A stacking order that cannot put the track boundary between two pictures needs it too.
       const next = pictures.findIndex(
