@@ -21,6 +21,7 @@ import { PREVIEW_FRAME_TIMEOUT } from "../../shared/preview";
 import type { PreviewTiming } from "../../shared/preview";
 import type { EditFrame } from "../../shared/preview";
 import { adjustmentCapture } from "./adjustmentCapture";
+import { structureMarkup } from "./structureMarkup";
 import { spanIndex } from "../../shared/timeline/spanIndex";
 import type { Fps } from "../../shared/timeline/schema";
 import { hostInPointSeconds } from "@hyperframes/core/media-timing";
@@ -209,6 +210,7 @@ export function liveUpdatePlan(
 /** Runs inside the opaque preview. The only commands affect its own picture and playback. */
 function installPreviewBridge(
   plan: typeof liveUpdatePlan,
+  structure: typeof structureMarkup,
   /** Export's picture rule, from the bundled `pictureSource` module. */
   pictures: typeof viewerPictures,
   createAdjustmentCapture: (() => ReturnType<typeof adjustmentCapture>) | null,
@@ -387,72 +389,25 @@ function installPreviewBridge(
     flushSeek();
     if (seekDiverged)
       throw new Error("The live preview changed between seeks.");
-    // An inert document cannot start media loads while copying a large preview.
-    const inert = document.implementation.createHTMLDocument();
-    const root = inert.importNode(document.documentElement, true);
-    const originals = document.documentElement.querySelectorAll("*");
-    const copies = root.querySelectorAll("*");
-    const clones = new Map<Element, Element>([
-      [document.documentElement, root],
-    ]);
-    for (const [index, element] of originals.entries())
-      if (element === lookStandIn) copies[index]!.remove();
-      else if (gradeSaved.has(element) || seekAttributes.has(element))
-        clones.set(element, copies[index]!);
-    // A grade draft shows in the page but is not saved yet: compare the saved grade.
-    for (const [element, saved] of gradeSaved) {
-      if (!element.isConnected) {
-        gradeSaved.delete(element);
-        continue;
-      }
-      // The first look's stand-in is left out of the copy altogether.
-      if (element === lookStandIn) continue;
-      const clone = clones.get(element)!;
-      if (saved === null) clone.removeAttribute(GRADE_ATTRIBUTE);
-      else clone.setAttribute(GRADE_ATTRIBUTE, saved);
-    }
+    for (const element of gradeSaved.keys())
+      if (!element.isConnected) gradeSaved.delete(element);
     for (const [element, attributes] of seekAttributes) {
       // An edit removed it; nothing of it remains to compare.
       if (!element.isConnected) {
         seekAttributes.delete(element);
         continue;
       }
-      const clone = clones.get(element)!;
-      for (const [name, { before, after }] of attributes) {
+      for (const [name, { after }] of attributes)
         if (element.getAttribute(name) !== after)
           throw new Error(`The live preview attribute ${name} changed.`);
-        if (before === null) clone.removeAttribute(name);
-        else clone.setAttribute(name, before);
-      }
     }
-    root.removeAttribute("data-hf-preview-seek-hold");
-    root.removeAttribute("data-cutroom-media-corrections");
-    // These canvases and flags belong to this bridge, not the composition.
-    for (const hold of root.querySelectorAll(
-      "[data-cutroom-video-hold], [data-cutroom-edit-frame]",
-    ))
-      hold.remove();
-    for (const video of root.querySelectorAll("video")) {
-      video.removeAttribute("data-cutroom-held");
-      video.removeAttribute("data-cutroom-flow");
-    }
-    // The runtime raises media near the playhead to preload on its own schedule. It
-    // decides only what loads early, never what plays or shows. "none" also keeps these
-    // cloned elements from loading their media.
-    for (const media of root.querySelectorAll("video, audio"))
-      media.setAttribute("preload", "none");
-    // Gain checks and timing updates both set these faders in place.
-    for (const group of faders(root)) group.removeAttribute("data-volume");
-    for (const element of [root, ...copies]) {
-      if (!root.contains(element)) continue;
-      const attributes = [...element.attributes].sort((a, b) =>
-        a.name.localeCompare(b.name),
-      );
-      for (const { name } of attributes) element.removeAttribute(name);
-      for (const { name, value } of attributes)
-        element.setAttribute(name, value);
-    }
-    return root.outerHTML;
+    return structure(document.documentElement, {
+      omit: lookStandIn,
+      grades: gradeSaved,
+      seeks: seekAttributes,
+      gradeAttribute: GRADE_ATTRIBUTE,
+      maxGain,
+    });
   };
   const sourceTexts = new Map(texts);
   const titleNodes = (element: Element) =>
@@ -5521,7 +5476,7 @@ export function previewDocument(
   ]).replaceAll("<", "\\u003c");
   // Every composition's first look is drafted before it is saved, so every preview has the controller.
   const createAdjustment = `() => (${adjustmentCapture.toString()})(${spanIndex.toString()})`;
-  const bridge = `${mixSignature ? `<meta name="cutroom-mix-signature" content="${mixSignature}">` : ""}${compositionDiagnosticsScript(composition, sources)}<script>${pictureScript};(${installPreviewBridge.toString()})(${liveUpdatePlan.toString()}, ${PICTURES}, ${createAdjustment}, ${JSON.stringify([MIN_PLAYBACK_RATE, MAX_PLAYBACK_RATE, MAX_AUDIO_GAIN])}, ...${args});</script>`;
+  const bridge = `${mixSignature ? `<meta name="cutroom-mix-signature" content="${mixSignature}">` : ""}${compositionDiagnosticsScript(composition, sources)}<script>${pictureScript};(${installPreviewBridge.toString()})(${liveUpdatePlan.toString()}, ${structureMarkup.toString()}, ${PICTURES}, ${createAdjustment}, ${JSON.stringify([MIN_PLAYBACK_RATE, MAX_PLAYBACK_RATE, MAX_AUDIO_GAIN])}, ...${args});</script>`;
   // All normalization edits are in the body or attributes after the head's opening tag.
   const insertion = location?.startTag ? offset : normalized.length;
   return {

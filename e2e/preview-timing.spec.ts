@@ -13,6 +13,7 @@ import { interviewWorkload } from "../scripts/interview-performance";
 import { expect, test } from "./fixtures";
 import { waitForPreview } from "./preview-ready";
 import { readRow } from "./menus";
+import { structureMarkup } from "../src/server/hyperframes/structureMarkup";
 
 const token = (page: Page) =>
   page.locator(".edit-stage").getAttribute("data-preview-ready");
@@ -110,6 +111,67 @@ async function fixture(
   if (!scripts) await waitForPreview(page, { timing: true });
   return { project, read, edit };
 }
+
+/** The preview's structure string as it was built before it walked the page: a copy's markup. */
+function copiedStructure(
+  root: Element,
+  {
+    omit,
+    grades,
+    seeks,
+    gradeAttribute,
+    maxGain,
+  }: Parameters<typeof structureMarkup>[1],
+) {
+  const inert = document.implementation.createHTMLDocument();
+  const copy = inert.importNode(root, true);
+  const copies = copy.querySelectorAll("*");
+  const clones = new Map<Element, Element>([[root, copy]]);
+  for (const [index, element] of root.querySelectorAll("*").entries())
+    if (element === omit) copies[index]!.remove();
+    else clones.set(element, copies[index]!);
+  for (const [element, saved] of grades)
+    if (saved === null) clones.get(element)!.removeAttribute(gradeAttribute);
+    else clones.get(element)!.setAttribute(gradeAttribute, saved);
+  for (const [element, attributes] of seeks)
+    for (const [name, { before }] of attributes)
+      if (before === null) clones.get(element)!.removeAttribute(name);
+      else clones.get(element)!.setAttribute(name, before);
+  copy.removeAttribute("data-hf-preview-seek-hold");
+  copy.removeAttribute("data-cutroom-media-corrections");
+  for (const hold of copy.querySelectorAll(
+    "[data-cutroom-video-hold], [data-cutroom-edit-frame]",
+  ))
+    hold.remove();
+  for (const video of copy.querySelectorAll("video")) {
+    video.removeAttribute("data-cutroom-held");
+    video.removeAttribute("data-cutroom-flow");
+  }
+  for (const media of copy.querySelectorAll("video, audio"))
+    media.setAttribute("preload", "none");
+  for (const group of copy.querySelectorAll(
+    "hf-audio-group[id]:is([data-cutroom-track], :not([data-automation]))",
+  )) {
+    const level = Number(group.getAttribute("data-volume") ?? 1);
+    if (
+      group.hasAttribute("data-cutroom-track") ||
+      (level >= 0 && level <= maxGain)
+    )
+      group.removeAttribute("data-volume");
+  }
+  for (const element of [copy, ...copies]) {
+    if (!copy.contains(element)) continue;
+    const attributes = [...element.attributes].sort((a, b) =>
+      a.name.localeCompare(b.name),
+    );
+    for (const { name } of attributes) element.removeAttribute(name);
+    for (const { name, value } of attributes) element.setAttribute(name, value);
+  }
+  return copy.outerHTML;
+}
+
+/** Markup each of the structure string's rules and escapes meets. */
+const structureEdges = `<div id="edges" data-z="2" data-a='a & "b" <c> \u00a0d'>text & <b>bold</b> < > \u00a0 end<!-- note --><br><img alt="x"><input value="v"><svg viewBox="0 0 10 10" xmlns:xlink="http://www.w3.org/1999/xlink"><use xlink:href="#lg"></use><linearGradient id="lg"></linearGradient></svg><template><span data-z="1" data-a="2">in &amp; out</span><video data-cutroom-held=""></video><template><i data-b="1" data-a="2"></i></template></template><style>a > b & c {}</style><script type="text/plain">if (a < b && c > d) {}</script><textarea>x < y</textarea><noscript><b>no & script</b></noscript><hf-audio-group id="fader" data-volume="0.5"></hf-audio-group><hf-audio-group id="automated" data-automation="[]" data-volume="0.5"></hf-audio-group><hf-audio-group id="loud" data-volume="40"></hf-audio-group><hf-audio-group id="track" data-cutroom-track="1" data-volume="9"></hf-audio-group><video id="held" data-cutroom-held="" data-cutroom-flow="" preload="auto"></video><audio id="quiet"></audio><div data-cutroom-edit-frame=""><span>gone</span></div><div id="omitted"><span>gone too</span></div></div>`;
 
 async function seek(page: Page, frame: number) {
   await page.getByRole("button", { name: /^Current time/ }).click();
@@ -619,6 +681,38 @@ test("Space pressed just after a razor or a ripple delete plays the edited cut i
       await waitForPreview(page, { after: previous });
       expect(loads, `undo ${label}`).toBe(0);
     }
+});
+
+test("the preview's structure check reads the live page exactly as a sorted copy's markup", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(180000);
+  for (const options of [{}, { indented: true }, { pipeline: true }]) {
+    await fixture(request, page, "", "", options);
+    const frame = await (await page
+      .locator("iframe[data-live]")
+      .elementHandle())!.contentFrame();
+    // The fixture as the runtime left it, plus every rule's case, with a draft grade, a cleared
+    // grade and seek writes on its clips.
+    const [walked, copied] = await frame!.evaluate<[string, string]>(`(() => {
+      const structureMarkup = ${structureMarkup.toString()};
+      const copiedStructure = ${copiedStructure.toString()};
+      document.querySelector("main").insertAdjacentHTML("beforeend", ${JSON.stringify(structureEdges)});
+      const clips = [...document.querySelectorAll("[data-hf-cutroom-clip-id]")];
+      clips[2].setAttribute("data-added", "1");
+      const state = {
+        omit: document.getElementById("omitted"),
+        grades: new Map([[clips[0], "saved"], [clips[1], null]]),
+        seeks: new Map([[clips[2], new Map([["style", { before: "opacity: 0" }], ["data-added", { before: null }]])]]),
+        gradeAttribute: "data-color-grading",
+        maxGain: 4,
+      };
+      return [structureMarkup(document.documentElement, state), copiedStructure(document.documentElement, state)];
+    })()`);
+    expect(walked.length, JSON.stringify(options)).toBeGreaterThan(1000);
+    expect(walked, JSON.stringify(options)).toBe(copied);
+  }
 });
 
 test("an indented source keeps its whitespace exactly through lift, razor and undo in place", async ({
