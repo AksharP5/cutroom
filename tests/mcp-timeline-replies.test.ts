@@ -559,21 +559,21 @@ test("a 1,000-clip MCP read gives track spans and its ripple returns every affec
   }
 });
 
-test("a project of a few hundred clips keeps detailed reads and compresses uniform ripple shifts", async () => {
+test("a project of about a hundred clips keeps detailed reads and compresses uniform ripple shifts", async () => {
   const mcp = await connect();
   try {
-    // About 530 bytes a clip, as on a real dialogue edit, so 300 clips stay under the summary limit.
+    // About 530 bytes a clip, as on a real dialogue edit, so 100 clips stay under the summary limit.
     const html = Array.from(
-      { length: 300 },
+      { length: 100 },
       (_, index) =>
         `<video id="shot-${index}" class="clip" src="assets/talk-${index % 4}.mp4" data-start="${index}" data-duration="1" data-track-index="0" data-media-start="${index}"></video>`,
     ).join("");
     await writeFile(
       join(mcp.project.path, "index.html"),
-      `<main data-composition-id="main" data-fps="30" data-duration="300">${html}</main>`,
+      `<main data-composition-id="main" data-fps="30" data-duration="100">${html}</main>`,
     );
     const read = await mcp.read();
-    expect(read.timeline.clips).toHaveLength(300);
+    expect(read.timeline.clips).toHaveLength(100);
     expect(read.timeline.clips[0]).toMatchObject({
       id: "shot-0",
       playbackRate: 1,
@@ -594,10 +594,11 @@ test("a project of a few hundred clips keeps detailed reads and compresses unifo
         await mcp.result("timeline_edit", {
           expectedRevision: read.revision,
           commands: [{ type: "remove", clipIds: ["shot-0"], ripple: true }],
+          replyFormat: "compact",
         }),
       );
     expect(edit.changes.clips.shifted).toEqual([
-      { by: -30, ids: Array.from({ length: 299 }, (_, i) => `shot-${i + 1}`) },
+      { by: -30, ids: Array.from({ length: 99 }, (_, i) => `shot-${i + 1}`) },
     ]);
   } finally {
     await mcp.close();

@@ -8,11 +8,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { z } from "zod";
 import { CaptionsViewSchema } from "../src/shared/captions";
 import { ExportJobSchema } from "../src/shared/export";
-import {
-  ProjectSchema,
-  SourceSchema,
-  TranscriptViewSchema,
-} from "../src/shared/project";
+import { ProjectSchema, SourceSchema } from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import { expect, test } from "./fixtures";
 
@@ -409,8 +405,9 @@ test("an agent's captions render the same in the export as in the preview, and e
     }),
   );
   try {
-    const transcript = result(
-      TranscriptViewSchema,
+    // An import answers with the transcript's counts; its words come from transcripts_list.
+    const imported = result(
+      z.object({ id: z.string(), wordCount: z.number() }),
       await client.callTool({
         name: "subtitles_import",
         arguments: {
@@ -422,6 +419,25 @@ test("an agent's captions render the same in the export as in the preview, and e
         },
       }),
     );
+    const transcript = result(
+      z.object({
+        transcripts: z.array(
+          z.object({
+            id: z.string(),
+            words: z.array(z.object({ id: z.string(), text: z.string() })),
+          }),
+        ),
+      }),
+      await client.callTool({
+        name: "transcripts_list",
+        arguments: {
+          projectId: project.id,
+          transcriptId: imported.id,
+          detail: "words",
+        },
+      }),
+    ).transcripts[0]!;
+    expect(transcript.words).toHaveLength(imported.wordCount);
     const captions = result(
       CaptionsViewSchema,
       await client.callTool({
