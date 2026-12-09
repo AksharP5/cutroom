@@ -71,6 +71,11 @@ const TranscriptChunk = memo(
                 : timecode(word.timelineStart)
             }
             aria-pressed={selectedIds.has(word.id)}
+            // Shift extends the panel's word selection. The browser would also extend a text
+            // selection from the last click, whose colours hide the selected words' text.
+            onMouseDown={(event) => {
+              if (event.shiftKey) event.preventDefault();
+            }}
             onClick={(event) => onWordClick(word, event.shiftKey)}
           >
             {word.text}{" "}

@@ -135,6 +135,8 @@ test("Script and MCP protect overlapping words and allow editing them together",
   await expect(playhead).toHaveText("00:00:00:00");
 
   await word("go").click({ modifiers: ["Shift"] });
+  // Shift selects words, not text: a text selection's colours would hide the selected words.
+  expect(await page.evaluate(() => getSelection()?.toString())).toBe("");
   await cut.click();
   await expect(word("um")).toHaveClass(/word-cut/);
   await expect(word("now")).not.toHaveClass(/word-cut/);
