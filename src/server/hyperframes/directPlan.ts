@@ -137,6 +137,10 @@ const VIDEO_ATTRIBUTES = new Set([
   "data-fade-in",
   "data-fade-out",
   "data-cutroom-muted",
+  // Script's bookkeeping: the transcript a piece was cut from, and for a linked clip, its lane.
+  "data-cutroom-transcript",
+  "data-cutroom-partner",
+  "data-cutroom-lane",
   VERSIONS_ATTRIBUTE,
   VERSION_INDEX_ATTRIBUTE,
   "data-hf-id",
@@ -603,6 +607,13 @@ export function planDirectExport(
   };
   let end = 0;
   for (const element of elements(root)) {
+    // Script marks where a transcript's clip sat with an empty template, which draws nothing.
+    if (
+      element.tagName === "template" &&
+      attribute(element, "data-cutroom-anchor") !== undefined &&
+      !elements((element as DefaultTreeAdapterTypes.Template).content).length
+    )
+      continue;
     const id = attribute(element, "id");
     if (titleSheet) {
       if (id && ids.has(id))
