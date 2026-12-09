@@ -27,6 +27,7 @@ import {
   transitionStyle,
 } from "../src/server/timeline/transitions";
 import { planDirectExport } from "../src/server/hyperframes/directPlan";
+import { prepareDirectExport } from "../src/server/hyperframes/directExport";
 import { captureDocument } from "../src/server/hyperframes/captureWorkload";
 import {
   parseComposition,
@@ -291,6 +292,47 @@ async function expectParity(
   // Two AAC encodes of the same mix differ by about -40 dB; one sample of lag on the chirp costs far more.
   expect(10 * Math.log10(signal / noise)).toBeGreaterThan(30);
 }
+
+test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
+  "a look folds into a gentle grade's lookup, and after a steep grade takes its own",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "export-fold-"));
+    const fps = { num: 30, den: 1 };
+    try {
+      await source(join(root, "a.mp4"), "640x360", "30", BT709);
+      const lookups = async (grade: Grade) => {
+        const html = project(
+          fps,
+          [{ src: "a.mp4", start: 0, frames: 30, mediaStart: 0 }],
+          { grade, look: { adjust: { contrast: 0.4, saturation: 0.3 } } },
+        );
+        await writeFile(join(root, "index.html"), html);
+        const plan = planDirectExport(html, fps, null);
+        if ("reason" in plan) throw new Error(plan.reason);
+        const prepared = await prepareDirectExport(
+          plan,
+          root,
+          "index.html",
+          join(root, "prepared"),
+          fps,
+          new AbortController().signal,
+        );
+        if ("reason" in prepared) throw new Error(prepared.reason);
+        const [piece] = prepared.pieces;
+        return [piece!.cubes.length, piece!.adjustmentCubes.length];
+      };
+      expect(
+        await lookups({ adjust: { exposure: 0.2, contrast: 0.1 } }),
+      ).toEqual([1, 0]);
+      // A dark clip rescued: folding the look after it put 3.3% of colours over 4/255 off.
+      expect(
+        await lookups({ adjust: { exposure: 1.5, contrast: 0.8 } }),
+      ).toEqual([2, 0]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
 
 test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
   "repeated direct exports restore verified source parts and miss when source or quality changes",

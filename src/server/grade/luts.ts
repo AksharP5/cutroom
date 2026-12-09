@@ -248,6 +248,27 @@ export function composeCubes([first, ...rest]: [CubeLut3D, ...CubeLut3D[]]) {
   return { ...first, data };
 }
 
+/**
+ * How far one lattice step can move an output channel, in lattice steps: 1 for the identity.
+ * Past about 3, one step of a cube spans several of the next one's, whose curve between its
+ * points a folded cube only interpolates.
+ */
+export function steepness({ size, data }: CubeLut3D) {
+  let steepest = 0;
+  for (const stride of [1, size, size * size])
+    for (let point = 0; point < size ** 3; point++) {
+      if (Math.floor(point / stride) % size === size - 1) continue;
+      for (let channel = 0; channel < 3; channel++)
+        steepest = Math.max(
+          steepest,
+          Math.abs(
+            data[3 * (point + stride) + channel] - data[3 * point + channel],
+          ),
+        );
+    }
+  return steepest * (size - 1);
+}
+
 /** Writes a baked grade where FFmpeg reads it during an export. */
 export async function writeBakedGrade(path: string, cube: string) {
   await mkdir(dirname(path), { recursive: true });
