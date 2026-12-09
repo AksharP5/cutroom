@@ -1304,7 +1304,7 @@ A run folds only while the folded lookup stays gentle. Folded after a steep grad
 | Exposure 1.5, contrast 0.8                                         |       5.1 | 0.83 / 10.0, 2.8% |         0.71 / 5.6, 0.3% |
 | Also temperature 0.6, saturation 0.9, shadows 0.8, highlights −0.8 |       9.3 | 1.29 / 17.2, 5.0% |         1.00 / 6.1, 0.3% |
 
-A model of the same comparison over 48 levels per channel kept the fold within 5.5/255 and 0.2% for exposure +1.5 alone (2.8), and within 4/255 for contrast 0.8 (1.8) and exposure 1 (2.0). Folding two 65-point cubes and measuring the result takes about 30 ms against the 114 ms of parsing each, once per distinct stack.
+A model of the same comparison over 48 levels per channel kept the fold within 5.5/255 and 0.2% for exposure +1.5 alone (2.8), and within 4/255 for contrast 0.8 (1.8) and exposure 1 (2.0). Folding two 65-point cubes and measuring the result takes about 30 ms against the 114 ms of parsing each, once per distinct stack. A second lookup costs real export time, so the cutoff stays at 3 rather than lower: a 10-second 1080p clip graded exposure +1.5 under a look (contrast 0.5, saturation 0.2, temperature −0.1) exported in 4.95 s folded and 6.23 s as two lookups on NVENC (26% longer), and 6.42 and 7.06 s on libx264 (10%), medians of interleaved runs on December 9, 2026, each starting at a one-minute load of 9 or less.
 
 ### Fewer encoders when memory is short
 
