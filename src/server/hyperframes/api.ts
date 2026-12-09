@@ -1796,7 +1796,10 @@ export function createHyperframesApi(
       Boolean(ramp?.pending.length),
       ramp?.pieces ?? [],
       url.searchParams.has("hf-capture"),
-      sourceBefore && sourceRegionCss(sourceBefore.content),
+      // Only where the page's own load reads it too, or the two sides hash different structure.
+      sourceTimingRequest && sourceBefore
+        ? sourceRegionCss(sourceBefore.content)
+        : null,
     );
     const checkedSourceTiming = async (
       compiled: PreviewTiming,

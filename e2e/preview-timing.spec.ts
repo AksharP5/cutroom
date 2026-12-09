@@ -883,6 +883,63 @@ for (const pipeline of [false, true])
     }
   });
 
+test("with a punch-in and a variable override set, a timing edit keeps the document", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(180000);
+  const { project, edit } = await fixture(request, page);
+  const path = join(project.path, "index.html");
+  await replaceIndex(
+    project.path,
+    (await readFile(path, "utf8"))
+      .replace(
+        /<html[^>]*>/,
+        (tag) =>
+          `${tag.slice(0, -1)} data-composition-variables='[{"id":"headline","type":"string","label":"Headline","default":"Chapter one"}]'>`,
+      )
+      .replace(
+        'id="title" class="clip"',
+        'id="title" class="clip" data-var-text="headline"',
+      ),
+  );
+  let previous = await token(page);
+  await edit([
+    {
+      type: "setClip",
+      clipId: "v2",
+      region: {
+        effect: "zoom",
+        box: { x: 0.4, y: 0.4, width: 0.2, height: 0.2 },
+        in: 15,
+        out: 15,
+      },
+    },
+  ]);
+  await waitForPreview(page, { after: previous });
+  await page.reload();
+  await waitForPreview(page);
+  const headline = page
+    .getByRole("complementary", { name: "Inspector" })
+    .locator(".inspector-variables")
+    .getByRole("textbox", { name: "Headline", exact: true });
+  await headline.fill("Override");
+  await headline.press("Enter");
+  await expect(
+    page.locator("iframe[data-live]").contentFrame().locator("#title"),
+  ).toHaveText("Override");
+  await waitForPreview(page);
+  const original = await live(page);
+  expect(original).toContain("variables");
+  for (const by of [2, -2]) {
+    previous = await token(page);
+    await edit([{ type: "move", clipIds: ["title"], by, mode: "overwrite" }]);
+    await waitForPreview(page, { after: previous });
+    await waitForPreview(page);
+    expect(await live(page), `move title ${by}`).toBe(original);
+  }
+});
+
 test("the edit after a burst of W, undo, D and lift at 7 keys a second keeps the document and matches a fresh picture", async ({
   page,
   request,
