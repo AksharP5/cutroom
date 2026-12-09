@@ -94,7 +94,7 @@ test("a duplicate is one undo step that copies the timeline's settings, and give
     composition: "index.html",
     expectedRevision: view.revision,
     commands: [
-      { type: "setTrack", index: 0, name: "Talk", locked: true },
+      { type: "setTrack", index: 0, name: "Talk", autoSelect: false },
       { type: "setMarker", id: "beat", frame: 30, name: "Beat" },
     ],
   });

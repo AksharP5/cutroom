@@ -3259,7 +3259,7 @@ function shiftAfter(
 }
 
 /** A track as its header names it: V1 for the first video track, A2 for the second audio one. */
-export function trackLabel(timeline: Timeline, index: number) {
+export function trackLabel(timeline: Pick<Timeline, "tracks">, index: number) {
   const kind = timeline.tracks.find((track) => track.index === index)!.kind;
   const number = timeline.tracks.filter(
     (track) => track.kind === kind && track.index <= index,

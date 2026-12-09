@@ -976,6 +976,193 @@ test("a script cut ripples a linked picture and its sound together, and restorin
   }
 });
 
+// A 29.97 fps take whose sound starts a frame later in its source, with words at SRT-style times.
+const offsetTake = (soundRate = 1) => {
+  const duration = String((900 * 1001) / 30000);
+  return `<!doctype html><html><body><main data-composition-id="main" data-width="1920" data-height="1080" data-fps="30000/1001" data-duration="${duration}"><video id="take" class="clip" src="footage.mp4" muted data-start="0" data-duration="${duration}" data-track-index="0" data-media-start="0" data-link="lk-1"></video><audio id="take-sound" src="footage.mp4" data-start="0" data-duration="${duration}" data-track-index="1" data-media-start="0.033367" data-playback-rate="${soundRate}" data-link="lk-1"></audio></main></body></html>`;
+};
+const srtWords = Array.from({ length: 70 }, (_, index) => ({
+  id: `w${index}`,
+  text: index % 7 ? "word" : "um",
+  start: 0.137 + index * 0.4123,
+  end: 0.137 + index * 0.4123 + 0.3311,
+}));
+
+async function offsetProject(name: string, html = offsetTake()) {
+  const fixture = await projectFixture();
+  fixture.app.route(
+    "/api/cutroom",
+    createTimelineRoutes(fixture.store, fixture.review),
+  );
+  const service = createTranscriptService(fixture.store);
+  const project = await fixture.store.create({ name });
+  const index = join(project.path, "index.html");
+  await writeFile(index, html);
+  await writeFile(join(project.path, "footage.mp4"), "media");
+  const lanes = async () => {
+    const { document } = parseSourceDocument(await readFile(index, "utf8"));
+    const lane = (selector: string) =>
+      [...document.querySelectorAll(selector)].map((element) => ({
+        id: element.id,
+        start: Number(element.getAttribute("data-start")),
+        duration: Number(element.getAttribute("data-duration")),
+        mediaStart: Number(element.getAttribute("data-media-start")),
+        link: element.getAttribute("data-link"),
+      }));
+    return { picture: lane("video"), sound: lane("audio") };
+  };
+  const commands = async (commands: unknown[]) => {
+    const { revision } = TimelineViewSchema.parse(
+      await (await fixture.request(`/projects/${project.id}/timeline`)).json(),
+    );
+    const response = await fixture.request(
+      `/projects/${project.id}/commands`,
+      "POST",
+      { expectedRevision: revision, commands },
+    );
+    expect(response.status).toBe(200);
+  };
+  return { fixture, service, project, index, lanes, commands };
+}
+
+test("a sound a frame later in its source stays in sync with its picture through many script cuts", async () => {
+  const { fixture, service, project, index, lanes } =
+    await offsetProject("Offset sound");
+  try {
+    const original = await readFile(index, "utf8");
+    const transcript = await service.importTranscript(project, {
+      sourceFile: "index.html",
+      mediaPath: "footage.mp4",
+      elementId: "take",
+      language: "en",
+      words: srtWords,
+    });
+    const order = srtWords
+      .map((word, index) => ({ word, key: (index * 37) % 70 }))
+      .sort((a, b) => a.key - b.key)
+      .map(({ word }) => word.id);
+    const expectInSync = async () => {
+      const { picture, sound } = await lanes();
+      expect(sound.length).toBe(picture.length);
+      picture.forEach((piece, index) => {
+        expect(sound[index]!.start).toBe(piece.start);
+        expect(sound[index]!.duration).toBe(piece.duration);
+        expect(sound[index]!.mediaStart - piece.mediaStart).toBeCloseTo(
+          0.033367,
+          6,
+        );
+        expect(sound[index]!.link).toBe(piece.link);
+      });
+      return picture;
+    };
+    for (const id of order.slice(0, 30)) {
+      const before = new Set((await lanes()).picture.map((piece) => piece.id));
+      await service.cutWords(project, transcript.id, {
+        action: "cut",
+        wordIds: [id],
+      });
+      const after = await expectInSync();
+      // One word comes out of one piece: at most one new piece, and every other keeps its id.
+      expect(
+        after.filter((piece) => !before.has(piece.id)).length,
+      ).toBeLessThanOrEqual(1);
+    }
+    await service.cutWords(project, transcript.id, {
+      action: "cut",
+      wordIds: order.slice(30, 50),
+    });
+    const pieces = await expectInSync();
+    // Twenty kept words remain, so footage runs to the end of the take.
+    const last = pieces.at(-1)!;
+    expect(last.mediaStart + last.duration).toBeCloseTo(30.03, 2);
+
+    await service.cutWords(project, transcript.id, {
+      action: "restore",
+      wordIds: order.slice(0, 50),
+    });
+    const restored = parseSourceDocument(
+      await readFile(index, "utf8"),
+    ).document;
+    const originalDocument = parseSourceDocument(original).document;
+    for (const id of ["take", "take-sound"])
+      for (const name of [
+        "data-start",
+        "data-duration",
+        "data-media-start",
+        "data-link",
+      ])
+        expect(restored.getElementById(id)?.getAttribute(name)).toBe(
+          originalDocument.getElementById(id)!.getAttribute(name),
+        );
+  } finally {
+    await service.dispose();
+    await fixture.close();
+  }
+});
+
+test("script cuts refuse a partner on a locked track, release a sound unlinked from its picture, and name a speed mismatch", async () => {
+  const { fixture, service, project, index, lanes, commands } =
+    await offsetProject("Partner rules");
+  try {
+    const transcript = await service.importTranscript(project, {
+      sourceFile: "index.html",
+      mediaPath: "footage.mp4",
+      elementId: "take",
+      language: "en",
+      words: srtWords,
+    });
+    const edit = (...wordIds: string[]) =>
+      service.cutWords(project, transcript.id, { action: "cut", wordIds });
+
+    await commands([{ type: "setTrack", index: 1, locked: true }]);
+    const locked = await readFile(index, "utf8");
+    await expect(edit("w10")).rejects.toThrow(
+      "Track A1 is locked. Unlock it to edit the script.",
+    );
+    expect(await readFile(index, "utf8")).toBe(locked);
+    await commands([{ type: "setTrack", index: 1, locked: false }]);
+
+    await edit("w10");
+    const cut = await lanes();
+    expect(cut.sound).toHaveLength(2);
+    // Unlinking one stretch leaves the rest linked, which Script cannot cut as one take.
+    await commands([{ type: "unlink", clipIds: [cut.picture[1]!.id] }]);
+    await expect(edit("w20")).rejects.toThrow(
+      "Only some of this clip's picture and sound are still linked.",
+    );
+    // Unlinking all of it releases the sound: Script cuts the picture alone and links nothing.
+    await commands([{ type: "unlink", clipIds: [cut.picture[0]!.id] }]);
+    const released = (await lanes()).sound;
+    await edit("w20");
+    const after = await lanes();
+    expect(after.picture).toHaveLength(3);
+    expect(after.picture.every((piece) => piece.link === null)).toBe(true);
+    expect(after.sound).toEqual(released);
+  } finally {
+    await service.dispose();
+    await fixture.close();
+  }
+
+  const speed = await offsetProject("Partner speed", offsetTake(2));
+  try {
+    const transcript = await speed.service
+      .importTranscript(speed.project, {
+        sourceFile: "index.html",
+        mediaPath: "footage.mp4",
+        elementId: "take",
+        language: "en",
+        words: srtWords,
+      })
+      .catch((error: unknown) => error);
+    expect(String(transcript)).toContain(
+      "This clip's linked picture or sound plays at a different speed.",
+    );
+  } finally {
+    await speed.service.dispose();
+    await speed.fixture.close();
+  }
+});
+
 test("word seeking follows outside trims and playback-rate changes without changing cut ownership", async () => {
   const fixture = await projectFixture();
   const service = createTranscriptService(fixture.store);
@@ -1344,7 +1531,7 @@ test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
   },
 );
 
-test("an agent's script cut marks every rewritten element, including editor identity stamps", async () => {
+test("an agent's script cut marks the pieces it changed and where footage left, not the clips it only moved", async () => {
   const fixture = await projectFixture();
   try {
     const project = await fixture.store.create({ name: "Agent script cut" });
@@ -1374,10 +1561,13 @@ test("an agent's script cut marks every rewritten element, including editor iden
       },
     );
     expect(response.status).toBe(200);
-    const changes = (await fixture.review.clipChanges(project, "index.html"))
-      .agentChanges;
-    expect(changes).toHaveLength(4);
-    expect(changes).toContain("following");
+    const { agentChanges: changes, clipEdits } =
+      await fixture.review.clipChanges(project, "index.html");
+    expect(changes).toHaveLength(3);
+    expect(changes).toContain("footage");
+    // The ripple only moved the next clip; review marks the frame the cut closed instead.
+    expect(changes).not.toContain("following");
+    expect(new Set(clipEdits.map((edit) => edit.frame))).toEqual(new Set([60]));
     // Upstream serialization adds data-hf-id to this element, so its source bytes changed too.
     expect(changes).toContain("other-track");
     const element = /<div[^>]*id="other-track"[^>]*>/.exec(
