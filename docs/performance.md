@@ -55,6 +55,19 @@ A root that declares no length (`data-duration="0"`, which deleting every clip l
 
 Compiled timing indexes the compiler's short IDs referenced in the document. On the 1,000-clip camera fixture, building the same timing snapshot from compiled markup dropped from 93 ms to 23 ms over 20 warmed samples per build. This measures the snapshot calculation in isolation, excluding compilation, network time and drawing.
 
+## Script cuts on a long take
+
+A Script cut shows the word struck through when the cut request answers. The panel takes the script from the cut's reply. Before, it waited for the refresh the edit starts, whose `/transcripts` request queues behind the timeline, history and preview reloads of the same edit.
+
+Measured on December 9, 2026 on lane D's synthetic 25-minute take: 3,223 words, 460 single words cut beforehand, 922 clips. Headless Chromium, server at nice 5, load 3.4 to 4.2, from pointerdown on Cut or Restore to the word's class changing. Three words per run, interleaved, two rounds each:
+
+| Action  | Waiting for the refresh |      From the reply |
+| ------- | ----------------------: | ------------------: |
+| Cut     |     660 ms (629 to 704) | 277 ms (263 to 326) |
+| Restore |     431 ms (412 to 484) | 234 ms (226 to 247) |
+
+The rest is the cut request itself.
+
 ## Export from long recordings
 
 The fixture stands in for an OBS recording: a 30-minute 1080p60 HEVC take in Matroska, 1 ms timestamps, B-frames, a 2 s GOP, a frame number burned into an 18-bit stripe along the top, and gated noise for sound. One timeline cuts it into 55 pieces (125 clips with b-roll, titles, a cutout and music), another into 528 (1,078 clips). An export's pictures are read back from the stripe and its sound is compared with the take's.
