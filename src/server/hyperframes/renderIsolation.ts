@@ -30,7 +30,7 @@ import { registerPuppeteerLaunch } from "./puppeteerLaunch.ts";
 import type { Fps } from "../../shared/timeline/schema.ts";
 import type { ExportOptions } from "../../shared/export.ts";
 import type { EncodedPart } from "./directExport.ts";
-import type { NvencSettings } from "./nvenc.ts";
+import { NvencError, type NvencSettings } from "./nvenc.ts";
 
 let rangeProgress: ((job: RenderProgress) => void) | undefined;
 type SpanSlice = { index: number; startFrame: number; endFrame: number };
@@ -118,7 +118,9 @@ async function encodeCaptured<Input extends ChunkEncode>(
     if (found !== "nvenc")
       throw new ExportStageError(
         "encode",
-        new Error(`HyperFrames found ${found ?? "no GPU encoder"}, not NVENC.`),
+        new NvencError(
+          `HyperFrames found ${found ?? "no GPU encoder"}, not NVENC.`,
+        ),
       );
   }
   const total = capture.frames.length;
@@ -163,7 +165,12 @@ async function encodeCaptured<Input extends ChunkEncode>(
             gopSize: gopFor(run.frames),
             chunkedEncodeSize: run.frames,
           }).catch((error: unknown) => {
-            throw new ExportStageError("encode", error);
+            throw new ExportStageError(
+              "encode",
+              nvenc && error instanceof Error
+                ? new NvencError(error.message, { cause: error })
+                : error,
+            );
           });
           const start = capture.frames[run.first]!;
           capture.parts.push({ start, end: start + run.frames, path });

@@ -30,7 +30,7 @@ import { parseCubeLut } from "@hyperframes/core/color-luts";
 import type { CubeLut3D } from "@hyperframes/core/color-luts";
 import type { Grade } from "../../shared/timeline/grade.ts";
 import { PARALLEL_ENCODES } from "./exportMemory.ts";
-import { NVENC } from "./nvenc.ts";
+import { NVENC, NvencError } from "./nvenc.ts";
 import {
   restoreSourcePart,
   saveSourcePart,
@@ -979,7 +979,11 @@ type Encoding = {
  * chosen CRF is libx264's scale, so it always encodes with libx264.
  */
 export async function encodeSourceParts(
-  input: Encoding & { onFrames: (frames: number) => void },
+  input: Encoding & {
+    onFrames: (frames: number) => void;
+    /** Throw `NvencError` when NVENC fails, for a caller that encodes more than the parts again. */
+    nvencOnly?: boolean;
+  },
 ): Promise<{ parts: EncodedPart[]; encoder: VideoEncoder }> {
   const { plan, fps } = input;
   const partsDir = join(input.workDir, "parts");
@@ -1066,9 +1070,15 @@ export async function encodeSourceParts(
       ),
     );
     input.signal.throwIfAborted();
-    const failure = results.find(
+    const rejected = results.filter(
       (result): result is PromiseRejectedResult => result.status === "rejected",
     );
+    // The lane that failed, not a sibling its failure stopped.
+    const failure =
+      rejected.find(
+        ({ reason }) =>
+          !(reason instanceof Error && reason.name === "AbortError"),
+      ) ?? rejected[0];
     return { failure, encoded };
   };
   const done = (encoder: VideoEncoder) => ({
@@ -1081,6 +1091,11 @@ export async function encodeSourceParts(
     // A failed title capture is not the encoder's failure: it stops the export here.
     await input.titles;
     const { reason } = nvenc.failure;
+    if (input.nvencOnly)
+      throw new NvencError(
+        reason instanceof Error ? reason.message : String(reason),
+        { cause: reason },
+      );
     console.warn(
       "NVENC could not encode this export, so libx264 encodes it:",
       reason instanceof Error ? reason.message : reason,

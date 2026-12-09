@@ -10,7 +10,7 @@ import { adjustmentSources } from "./adjustmentCapture.ts";
 import { projectPath } from "../projects/path.ts";
 import { DirectPlanSchema, foregroundSpans } from "./directSchema.ts";
 import type { TitleLayer, VideoEncoder } from "./directExport.ts";
-import { NVENC, type NvencSettings } from "./nvenc.ts";
+import { NVENC, NvencError, type NvencSettings } from "./nvenc.ts";
 import {
   ExportFormatSchema,
   ExportRangeSchema,
@@ -347,30 +347,27 @@ try {
     const captureSpan = async (nvenc?: NvencSettings) => {
       const attempt = new AbortController();
       const signal = AbortSignal.any([abort.signal, attempt.signal]);
+      // Failed source parts stop the span at once, and theirs is the failure to report.
+      let failed: ExportStageError | undefined;
       const parts =
         encoding &&
         capture &&
         encodeSourceParts({
           ...encoding,
           gpu: nvenc !== undefined,
+          nvencOnly: true,
           encoders: input.direct?.captureEncoders,
           signal: AbortSignal.any([encoding.signal, attempt.signal]),
           onFrames: () => {},
-        });
-      if (parts && capture)
-        spliceSourceParts(
-          capture,
-          parts
-            .then(({ parts, encoder }) => {
-              if (nvenc && encoder !== "h264_nvenc")
-                throw new Error("NVENC could not encode the source parts.");
-              return parts;
-            })
-            .catch((error: unknown) => {
-              throw new ExportStageError("encode", error);
-            }),
-          nvenc,
+        }).then(
+          ({ parts }) => parts,
+          (error: unknown) => {
+            failed = new ExportStageError("encode", error);
+            attempt.abort();
+            throw failed;
+          },
         );
+      if (parts && capture) spliceSourceParts(capture, parts, nvenc);
       send({
         type: "progress",
         progress: 0,
@@ -416,6 +413,8 @@ try {
           },
           request.outputPath,
         );
+      } catch (error) {
+        throw failed ?? error;
       } finally {
         // Every source encode has exited before another attempt writes the same parts.
         attempt.abort();
@@ -431,7 +430,9 @@ try {
       if (
         !nvenc ||
         abort.signal.aborted ||
-        !(error instanceof ExportStageError && error.stage === "encode")
+        !(
+          error instanceof ExportStageError && error.cause instanceof NvencError
+        )
       )
         throw error;
       console.warn(

@@ -12,6 +12,9 @@ export const NVENC = {
 } as const;
 export type NvencSettings = (typeof NVENC)[keyof typeof NVENC];
 
+/** An NVENC encode failed, so the export can run again on libx264. */
+export class NvencError extends Error {}
+
 /**
  * Whether this machine's FFmpeg can encode a 1080p frame with NVENC at Standard's settings. False
  * without an NVIDIA GPU, its driver, or an FFmpeg built with NVENC; about 0.4 s when it works.
