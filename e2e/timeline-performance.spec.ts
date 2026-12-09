@@ -237,7 +237,8 @@ const gpu = process.env.CUTROOM_E2E_GPU === "1";
  * regression. A stall is two or more refreshes in a row that drew nothing new; single dropped
  * frames swing between runs of the same code, so the log keeps every one and the gate counts
  * stalls. An edit commits with about three stalls on GitHub's software runner, and W with four,
- * so there the ceiling is five; with the GPU it stays three. docs/performance.md has the numbers.
+ * so there the ceiling is five; with the GPU it stays three. A third of drag starts there stall
+ * once, so their ceiling is one. docs/performance.md has the numbers.
  */
 const editStalls = gpu ? 3 : 5;
 const paintBudgets = {
@@ -247,7 +248,7 @@ const paintBudgets = {
   "Shift+X ripple delete": { paint: gpu ? 40 : 136, stalls: editStalls },
   "Ctrl+= zoom": { paint: gpu ? 40 : 64, stalls: 0 },
   "Ctrl+- zoom": { paint: gpu ? 40 : 64, stalls: 0 },
-  "trim drag start": { paint: gpu ? 32 : 48, stalls: 0 },
+  "trim drag start": { paint: gpu ? 32 : 48, stalls: gpu ? 0 : 1 },
 };
 
 test(
