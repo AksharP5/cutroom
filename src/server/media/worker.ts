@@ -259,9 +259,11 @@ try {
       probe.streams.filter((stream) => stream.codec_type === "audio").length ===
         1 &&
       !!probe.format.format_name?.split(",").includes("mp4");
-    // WAV has no start time, and a RIFF header no size past 4 GiB.
+    // WAV has no start time, and a RIFF header no size past 4 GiB. FFmpeg moves the copy by the
+    // file's own start, so both must be zero.
     const wav =
       Number(audio?.start_time) === 0 &&
+      formatStart === 0 &&
       ((Number(audio?.bit_rate) || Infinity) * (duration || Infinity)) / 8 <
         2 ** 32 - 2 ** 20;
     const info = MediaInfoSchema.parse({

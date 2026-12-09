@@ -151,7 +151,7 @@ import {
 import { trackGainPreview } from "./trackGainPreview";
 import { prepareRampExport } from "./rampExport";
 import { prepareRampPreview, rampSliceResponse } from "./rampPreview";
-import { previewSound, SOUND_PARAM, soundPreview } from "./soundPreview";
+import { SOUND_PARAM, soundPreview, soundResponse } from "./soundPreview";
 import { frameTime } from "../../shared/timeline/apply";
 import { formatTimecode } from "../../shared/timeline/timecode";
 import { parseFps } from "@hyperframes/core";
@@ -1644,25 +1644,15 @@ export function createHyperframesApi(
           .map(encodeURIComponent)
           .join("/");
         target = `/projects/${encodeURIComponent(projectId)}/preview/${composition ? "comp/" : ""}${asset}`;
-        // A copy that went since the document named it gives way to the video file.
-        if (!composition && url.searchParams.has(SOUND_PARAM)) {
-          const sound = media
-            ? await previewSound(
-                media,
-                project,
-                relative(project.path, canonical),
-              )
-            : null;
-          url.searchParams.delete(SOUND_PARAM);
-          if (sound) {
-            const file = Bun.file(sound);
-            const wav = (await file.slice(0, 4).text()) === "RIFF";
-            const served = new Response(file, {
-              headers: { "content-type": wav ? "audio/wav" : "audio/mp4" },
-            });
-            isolate(served.headers);
-            return served;
-          }
+        if (media && !composition && url.searchParams.has(SOUND_PARAM)) {
+          const sound = await soundResponse(
+            media,
+            project,
+            relative(project.path, canonical),
+            url,
+          );
+          isolate(sound.headers);
+          return sound;
         }
         if (!composition && !url.searchParams.has("hf-proxy"))
           assetContentType = getMimeType(file);

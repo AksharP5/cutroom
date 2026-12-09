@@ -24,7 +24,7 @@ export const mediaArtifacts = {
   pieces: "pieces.json",
   ramp: "ramp.wav",
   pcm: "audio.pcm",
-  // M4A or WAV, as the probe's `soundCopy` says; the preview tells them apart by their bytes.
+  // M4A or WAV, as the probe's `soundCopy` says.
   sound: "sound",
 } satisfies Record<MediaKind, string>;
 

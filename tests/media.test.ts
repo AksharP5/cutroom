@@ -1189,7 +1189,7 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
       const copyOf = async (path: string) => {
         const deadline = performance.now() + 10000;
         while (performance.now() < deadline) {
-          const copy = await media.sound(project, path);
+          const copy = (await media.sound(project, path))?.artifact;
           if (copy) return copy;
           await Bun.sleep(10);
         }

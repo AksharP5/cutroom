@@ -8,10 +8,10 @@ import type { MediaService } from "../media/service";
 
 /** The query that asks for a preview video's sound alone. */
 export const SOUND_PARAM = "cutroom-sound";
-/** An authored `<audio>` src as the preview serves it once the video's sound copy is made. */
+/** An authored `<audio>` src as the preview serves it, for a video whose sound it copies. */
 export const soundSrc = (src: string) => `${src}?${SOUND_PARAM}=1`;
 
-/** The sound copy of a project video the preview may play: null until it is made. */
+/** The sound copy of a project video the preview may play, which asking starts. */
 export function previewSound(
   media: Pick<MediaService, "sound">,
   project: Project,
@@ -25,9 +25,52 @@ export function previewSound(
   return media.sound(project, path);
 }
 
+/** How long a request waits for a copy being made before it plays the video file instead. */
+const SOUND_WAIT_MS = 1000;
+
 /**
- * Points each `<audio>` that plays a project video at that video's sound alone, once the copy is
- * made, and starts the copies not made yet. A seek in the video file reads the picture's bytes
+ * A preview `<audio>`'s request for a video's sound alone: the copy once made. Until then, and if
+ * the copy fails, a redirect to the video file, which the element then keeps, so it never mixes
+ * bytes of both. A clip that loads later gets the copy. A request waits up to a second for a copy
+ * being made, as a clip placed under the playhead asks for its copy as it is started.
+ */
+export async function soundResponse(
+  media: Pick<MediaService, "sound">,
+  project: Project,
+  path: string,
+  url: URL,
+) {
+  const deadline = performance.now() + SOUND_WAIT_MS;
+  let sound = await previewSound(media, project, path).catch(() => null);
+  while (
+    sound &&
+    !sound.artifact &&
+    (sound.state.status === "queued" || sound.state.status === "running") &&
+    performance.now() < deadline
+  ) {
+    await Bun.sleep(50);
+    sound = await previewSound(media, project, path).catch(() => null);
+  }
+  if (sound?.artifact)
+    return new Response(Bun.file(sound.artifact), {
+      headers: {
+        "content-type": sound.format === "wav" ? "audio/wav" : "audio/mp4",
+      },
+    });
+  const video = new URL(url);
+  video.searchParams.delete(SOUND_PARAM);
+  return new Response(null, {
+    status: 302,
+    headers: {
+      location: `${video.pathname}${video.search}`,
+      "cache-control": "no-store",
+    },
+  });
+}
+
+/**
+ * Points each `<audio>` that plays a project video whose sound the media service copies at that
+ * copy, and starts the copies not made yet. A seek in the video file reads the picture's bytes
  * around the sound it needs, which can hold play for half a second or more. The copy has the same
  * packets on the same clock. Export and every other reader keep the video file.
  */
@@ -71,7 +114,7 @@ export async function soundPreview(
       continue;
     paths.set(src, requestSubPath(url.href, "isolated/:key/preview"));
   }
-  const ready = new Map(
+  const copies = new Map(
     await Promise.all(
       [...new Set(paths.values())].map(
         async (path) =>
@@ -86,7 +129,7 @@ export async function soundPreview(
     ),
   );
   const copied = new Set(
-    [...paths].filter(([, path]) => ready.get(path)).map(([src]) => src),
+    [...paths].filter(([, path]) => copies.get(path)).map(([src]) => src),
   );
   if (!copied.size) return html;
   return new HTMLRewriter()

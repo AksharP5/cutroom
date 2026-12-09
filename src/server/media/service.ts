@@ -929,21 +929,19 @@ export function createMediaService(
       return result?.state ?? null;
     },
     /**
-     * A video's sound alone, for the preview's `<audio>`: the copy once made. Until then null,
-     * with the copy started; null for media whose sound it does not copy.
+     * A video's sound alone, for the preview's `<audio>`, which asking starts: the copy's format,
+     * and its file once made. Null until the video is probed, and for media whose sound it does
+     * not copy.
      */
     async sound(project: Project, path: string) {
-      const result = await request(project, path, "sound").catch(
-        (error: unknown) => {
-          if (
-            error instanceof HttpError &&
-            (error.status === 422 || error.status === 404)
-          )
-            return null;
-          throw error;
-        },
-      );
-      return result?.artifact ?? null;
+      const probe = await request(project, path, "probe");
+      if (!probe.artifact) return null;
+      const format = MediaInfoSchema.parse(
+        await Bun.file(probe.artifact).json(),
+      ).soundCopy;
+      if (!format) return null;
+      const { artifact, state } = await request(project, path, "sound");
+      return { format, artifact: artifact ?? null, state };
     },
     /** A video's editing proxy as the preview asks for it, which marks it as waited on. */
     async proxyPoll(project: Project, path: string) {

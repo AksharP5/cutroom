@@ -1053,7 +1053,8 @@ ${clips.join("\n")}
       ]),
     );
     // The voices play the file's sound copy, as a long take's do.
-    while (!(await media.sound(project, "media.mp4"))) await Bun.sleep(20);
+    while (!(await media.sound(project, "media.mp4"))?.artifact)
+      await Bun.sleep(20);
     const loaded = await load("cut-timing");
 
     // E at 1.5 s, as the timeline writes it: the right halves get new ids and a new link.

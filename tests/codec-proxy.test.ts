@@ -599,7 +599,7 @@ test.skipIf(!tools)(
 );
 
 test.skipIf(!tools)(
-  "the preview's audio plays a video's sound copy once it is made, and its picture keeps the video",
+  "the preview's audio plays a video's sound copy, or the video file until it is made, and its picture keeps the video",
   async () => {
     const root = await mkdtemp(join(tmpdir(), "cutroom-sound-preview-"));
     const projects = await createProjectStore({
@@ -637,11 +637,7 @@ test.skipIf(!tools)(
           ].map(([, id, src]) => [id, src]),
         );
       };
-      // The first preview plays the video file and starts the copy; a later one plays the copy.
-      expect(await sources()).toEqual({
-        picture: "take.mp4",
-        voice: "take.mp4",
-      });
+      // The page names the copy once the video is probed, made or not; asking starts it.
       const deadline = performance.now() + 10_000;
       while ((await sources()).voice === "take.mp4") {
         if (performance.now() > deadline) throw new Error("No sound copy.");
@@ -651,17 +647,21 @@ test.skipIf(!tools)(
         picture: "take.mp4",
         voice: "take.mp4?cutroom-sound=1",
       });
+      const copyUrl = `${preview.origin}${preview.pathname}/take.mp4?cutroom-sound=1`;
+      const ask = (headers: Record<string, string> = {}) =>
+        fetch(copyUrl, {
+          headers: { origin: "null", ...headers },
+          redirect: "manual",
+        });
 
-      const copy = await media.sound(project, "take.mp4");
-      const sound = await fetch(
-        `${preview.origin}${preview.pathname}/take.mp4?cutroom-sound=1`,
-        { headers: { origin: "null", range: "bytes=4-11" } },
-      );
+      // A request waits for the copy being made, then gets it, with byte ranges.
+      const sound = await ask({ range: "bytes=4-11" });
       expect(sound.status).toBe(206);
       expect(sound.headers.get("content-type")).toBe("audio/mp4");
       expect(sound.headers.get("access-control-allow-origin")).toBe("null");
+      const copy = (await media.sound(project, "take.mp4"))!.artifact!;
       expect(Buffer.from(await sound.arrayBuffer())).toEqual(
-        Buffer.from((await Bun.file(copy!).bytes()).subarray(4, 12)),
+        Buffer.from((await Bun.file(copy).bytes()).subarray(4, 12)),
       );
 
       // Frame captures and export read the video file.
@@ -676,7 +676,7 @@ test.skipIf(!tools)(
       ).toEqual(["take.mp4"]);
 
       // A file replaced under the same name never plays the old one's copy.
-      const old = Buffer.from(await Bun.file(copy!).bytes());
+      const old = Buffer.from(await Bun.file(copy).bytes());
       await numbered(join(root, "replacement.mp4"), "h264", { seconds: 3 });
       await rename(
         join(root, "replacement.mp4"),
@@ -684,24 +684,25 @@ test.skipIf(!tools)(
       );
       while (!(await media.request(project, "take.mp4", "probe")).artifact)
         await Bun.sleep(20);
-      expect(await sources()).toEqual({
-        picture: "take.mp4",
-        voice: "take.mp4",
-      });
-      const served = Buffer.from(
-        await (
-          await fetch(
-            `${preview.origin}${preview.pathname}/take.mp4?cutroom-sound=1`,
-            { headers: { origin: "null" } },
-          )
-        ).arrayBuffer(),
+      const replaced = await ask();
+      const body = Buffer.from(await replaced.arrayBuffer());
+      expect(body.equals(old)).toBe(false);
+      const current = (await media.sound(project, "take.mp4"))?.artifact;
+      if (replaced.status === 302)
+        expect(replaced.headers.get("location")).toEndWith("/take.mp4");
+      else
+        expect(body.equals(Buffer.from(await Bun.file(current!).bytes()))).toBe(
+          true,
+        );
+
+      // A copy the media service cannot give falls back to the video file.
+      await media.dispose();
+      const closed = await ask();
+      expect(closed.status).toBe(302);
+      expect(closed.headers.get("location")).toBe(
+        `${preview.pathname}/take.mp4`,
       );
-      expect(served.equals(old)).toBe(false);
-      const current = await media.sound(project, "take.mp4");
-      expect([
-        await Bun.file(join(project.path, "take.mp4")).bytes(),
-        ...(current ? [await Bun.file(current).bytes()] : []),
-      ]).toContainEqual(new Uint8Array(served));
+      expect(closed.headers.get("access-control-allow-origin")).toBe("null");
     } finally {
       server.stop(true);
       await media.dispose();
