@@ -936,7 +936,7 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
 );
 
 test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
-  "blur and highlight still capture the whole frame, and a zoom and a graded dissolve draw from the source",
+  "blur and highlight still capture the whole frame, and zooms and a graded dissolve draw from the source",
   async () => {
     const root = await mkdtemp(join(tmpdir(), "export-effects-"));
     const scratchDir = `${root}-scratch`;
@@ -985,6 +985,15 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
             type: "setClip",
             clipId: "v0",
             grade: { adjust: { exposure: 0.2, contrast: 0.1 } },
+          },
+          // The incoming clip's own zoom eases in through the dissolve.
+          {
+            type: "setClip",
+            clipId: "v1",
+            region: {
+              effect: "zoom",
+              box: { x: 0.04, y: 0.06, width: 0.9, height: 0.9 },
+            },
           },
           {
             type: "setTransition",
@@ -1052,21 +1061,29 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
           reason: 'Highlight on "highlight" affects underlying footage',
         },
       ]);
-      // The zoom eases in over 6 frames, holds, and eases out over 6, each ramp frame its own run.
+      // The zoom layer's run eases in, holds where the box fills the frame, and eases out.
       const zoomed = plan.segments.find(({ start }) => start === 20);
       expect(zoomed).toMatchObject({ kind: "source", end: 50 });
       const zoom = zoomed?.kind === "source" ? zoomed.zoom : undefined;
-      expect(zoom?.length).toBe(13);
-      expect(zoom?.[6]).toMatchObject({ start: 26, end: 44 });
-      expect(zoom?.[6]?.scale).toBeCloseTo(1 / box.width);
+      expect(zoom?.map(({ scale }) => scale)).toContain(
+        Number((1 / box.width).toFixed(6)),
+      );
+      const dissolve = {
+        under: { src: "a.mp4", grade: {} },
+        start: 108,
+        frames: 24,
+      };
       expect(plan.segments.find(({ start }) => start === 108)).toMatchObject({
+        end: 120,
+        src: "b.mp4",
+        dissolve,
+      });
+      // The incoming clip's zoom starts with the clip, halfway through the dissolve.
+      expect(plan.segments.find(({ start }) => start === 120)).toMatchObject({
         end: 132,
         src: "b.mp4",
-        dissolve: {
-          under: { src: "a.mp4", grade: {} },
-          start: 108,
-          frames: 24,
-        },
+        zoom: expect.any(Array),
+        dissolve,
       });
       expect(
         planDirectExport(

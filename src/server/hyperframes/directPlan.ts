@@ -870,6 +870,29 @@ export function planDirectExport(
         },
         { width, height, beneath: showing.length === 1 ? colour : null },
       );
+    // A zoom punches into the full-frame video it magnifies, on either side of a dissolve. A
+    // zoomed still, placed clip or title goes to the browser.
+    const zooming = zoomSpans.find(
+      (span) => span.start <= start && start < span.end,
+    );
+    const zoomRuns = (clip: Clip) => {
+      const id = attribute(clip.element, "id");
+      const runs: NonNullable<SourceSegment["zoom"]> = [];
+      for (let frame = start; frame < end; frame++) {
+        const at = (id && zoomed?.(id, frame)) || { scale: 1, x: 0, y: 0 };
+        // Far below a pixel, so a hold is one run however its keyframes round.
+        const scale = Number(at.scale.toFixed(6));
+        const x = Number(at.x.toFixed(4)) + 0;
+        const y = Number(at.y.toFixed(4)) + 0;
+        const last = runs.at(-1);
+        if (last?.scale === scale && last.x === x && last.y === y)
+          last.end = frame + 1;
+        else runs.push({ start: frame, end: frame + 1, scale, x, y });
+      }
+      return runs.some(({ scale, x, y }) => scale !== 1 || x || y)
+        ? runs
+        : undefined;
+    };
     let picture = top;
     let overlay: string | undefined;
     let drawn: ReturnType<typeof place>;
@@ -926,12 +949,14 @@ export function planDirectExport(
         under && attribute(under.element, "data-track-index"),
       );
       const shown = place(top);
+      const underZoom = zooming && under ? zoomRuns(under) : undefined;
       if (
         fading.length > 1 ||
         "reason" in shown ||
         !under ||
         !beneath ||
         "reason" in beneath ||
+        (underZoom && (beneath.placement || beneath.still)) ||
         (activeAdjustments.length > 0 && !Number.isInteger(underTrack)) ||
         activeAdjustments.some(
           (layer) => layer.track > underTrack && layer.track < track,
@@ -948,6 +973,7 @@ export function planDirectExport(
             )!,
             clipStart: under.start,
             ...beneath,
+            ...(underZoom && { zoom: underZoom }),
           },
           start: dissolve.start,
           frames: dissolve.end - dissolve.start,
@@ -955,29 +981,6 @@ export function planDirectExport(
         };
       }
     } else drawn = place(top);
-    // A zoom punches into the full-frame video it magnifies. A zoomed still, placed clip, title
-    // or dissolve goes to the browser.
-    const zooming = zoomSpans.find(
-      (span) => span.start <= start && start < span.end,
-    );
-    const zoomRuns = (clip: Clip) => {
-      const id = attribute(clip.element, "id");
-      const runs: NonNullable<SourceSegment["zoom"]> = [];
-      for (let frame = start; frame < end; frame++) {
-        const at = (id && zoomed?.(id, frame)) || { scale: 1, x: 0, y: 0 };
-        // Far below a pixel, so a hold is one run however its keyframes round.
-        const scale = Number(at.scale.toFixed(6));
-        const x = Number(at.x.toFixed(4)) + 0;
-        const y = Number(at.y.toFixed(4)) + 0;
-        const last = runs.at(-1);
-        if (last?.scale === scale && last.x === x && last.y === y)
-          last.end = frame + 1;
-        else runs.push({ start: frame, end: frame + 1, scale, x, y });
-      }
-      return runs.some(({ scale, x, y }) => scale !== 1 || x || y)
-        ? runs
-        : undefined;
-    };
     const zoom =
       zooming && picture && !("reason" in drawn)
         ? zoomRuns(picture)
@@ -985,8 +988,7 @@ export function planDirectExport(
     if (
       zooming &&
       !("reason" in drawn) &&
-      (blend ||
-        (zoom && (drawn.placement || drawn.still)) ||
+      ((zoom && (drawn.placement || drawn.still)) ||
         (overlay && title && zoomRuns(title)))
     )
       drawn = { reason: zooming.reason };
