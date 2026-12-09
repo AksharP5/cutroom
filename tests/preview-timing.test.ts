@@ -1143,6 +1143,36 @@ ${clips.join("\n")}
       joined.live.timing.clips.find(({ id }) => id === "words")?.title
         ?.attributes,
     ).toContainEqual(["data-title-out", "wipe"]);
+
+    // With a title the preview cannot read, no title carries settings. A title with no exit
+    // keeps its left half as it was, and the right half still enters without its transition.
+    const unread = title("other", "4", "2").replace(
+      'data-title-size="64px"',
+      'data-title-size="64em"',
+    );
+    const held = { ...words, out: { ...words.out, preset: "none" as const } };
+    await writeFile(
+      path,
+      composition("9", [
+        pair(1, "0", "3", "lk-1"),
+        title("words", "0", "3", held),
+        unread,
+      ]),
+    );
+    const unreadable = await load("cut-timing-unreadable");
+    await writeFile(
+      path,
+      composition("9", [
+        pair(1, "0", "3", "lk-1"),
+        title("words", "0", "1.5", held),
+        title("words-m3c8", "1.5", "1.5", cutTitle(held).right),
+        unread,
+      ]),
+    );
+    const piece = await expectFresh(unreadable, "cut-timing-unreadable-razor");
+    expect(
+      piece.live.timing.clips.find(({ id }) => id === "words-m3c8")?.html,
+    ).toContain('data-title-in="none"');
   } finally {
     signature.mockRestore();
     await media.dispose();

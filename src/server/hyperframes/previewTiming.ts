@@ -501,7 +501,7 @@ const titleNames = new Set(
     .map(([name]) => name)
     .filter((name) => name !== TITLE_ATTRIBUTE),
 );
-const isTitle = (node: DefaultTreeAdapterTypes.Element) =>
+const titleElement = (node: DefaultTreeAdapterTypes.Element) =>
   node.attrs.some(({ name }) => name === TITLE_ATTRIBUTE);
 
 /**
@@ -509,7 +509,7 @@ const isTitle = (node: DefaultTreeAdapterTypes.Element) =>
  * clip and the pieces cut from it, whose transitions a cut turns off at the cut.
  */
 function shapeOf(node: DefaultTreeAdapterTypes.Element) {
-  const title = isTitle(node);
+  const title = titleElement(node);
   return serializeOuter({
     ...node,
     attrs: node.attrs
@@ -657,6 +657,8 @@ function servedPiece(
   // The piece takes its twin's compiled children, so the compiler must have left them alone.
   if (!source || !node || !own || serialize(source) !== serialize(node))
     return null;
+  // A piece's title settings are its own, read or not: a cut turns off the transition there.
+  const titled = titleElement(own);
   const written = new Map(source.attrs.map(({ name, value }) => [name, value]));
   if (
     node.attrs.some(
@@ -676,7 +678,7 @@ function servedPiece(
   )
     return null;
   node.attrs = node.attrs.flatMap(({ name, value }) => {
-    if (labels.includes(name) || (title && titleNames.has(name))) return [];
+    if (labels.includes(name) || (titled && titleNames.has(name))) return [];
     if (name === "data-hf-id") return [{ name, value: hfId }];
     if (identities.includes(name)) return [{ name, value: piece.id }];
     if (!isTiming(name)) return [{ name, value }];
@@ -691,10 +693,11 @@ function servedPiece(
     )
       node.attrs.push({ name, value });
   }
-  node.attrs.push(...own.attrs.filter(({ name }) => labels.includes(name)));
-  if (title)
-    for (const [name, value] of title.attributes)
-      if (value !== null) node.attrs.push({ name, value });
+  node.attrs.push(
+    ...own.attrs.filter(
+      ({ name }) => labels.includes(name) || (titled && titleNames.has(name)),
+    ),
+  );
   // The same masking a compiled document gets, so the piece's body matches a fresh preview's. A
   // title's body is the rest of it: a compile carries its settings and words as its title.
   const masked = title
@@ -707,15 +710,14 @@ function servedPiece(
   const [compiled] = previewTiming(
     `<main data-composition-id="piece">${serializeOuter(masked)}</main>`,
   ).clips;
-  if (!compiled?.body || !compiled.html || compiled.id !== piece.id)
-    return null;
+  if (!compiled?.body || compiled.id !== piece.id) return null;
   return {
     ...served,
     id: piece.id,
     values: piece.values,
     title,
     body: compiled.body,
-    html: title ? serializeOuter(node) : compiled.html,
+    html: serializeOuter(node),
   };
 }
 
@@ -771,7 +773,6 @@ export function updatePreviewSourceTiming(
     if (
       index! <= last ||
       old.body !== next.body ||
-      !old.title !== !next.title ||
       JSON.stringify(old.title?.text) !== JSON.stringify(next.title?.text) ||
       !source.title !== !next.title
     )
@@ -780,10 +781,11 @@ export function updatePreviewSourceTiming(
     clips.push({
       ...source,
       values: next.values,
-      title: source.title && {
-        ...source.title,
-        attributes: next.title!.attributes,
-      },
+      title: next.title &&
+        source.title && {
+          ...source.title,
+          attributes: next.title.attributes,
+        },
     });
   }
   if (before.revision === timing.revision) return compiled;
