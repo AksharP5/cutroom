@@ -28,6 +28,12 @@ import {
 } from "@hyperframes/studio-server";
 import type { HistoryWho } from "../history/historyLog";
 import { randomClipId, trackLabel } from "../../shared/timeline/apply";
+import { emptyTimelineSettings } from "../../shared/timeline/schema";
+import { REGION_ATTRIBUTE } from "../../shared/timeline/regionStyle";
+import {
+  parseComposition,
+  refreshGeneratedStyles,
+} from "../timeline/composition";
 import { lockedCompositionTracks } from "../projects/lockedCompositionTracks";
 import { recordClipIds, usedClipIds } from "../projects/ids";
 import { projectPath, readSource } from "../projects/store";
@@ -337,7 +343,7 @@ export function createTranscriptService(
         );
         const tracks = document.timelines[transcript.sourceFile]?.tracks ?? [];
         const {
-          html: after,
+          html: cut,
           partners,
           shifted,
           frames,
@@ -360,6 +366,17 @@ export function createTranscriptService(
             ]),
           ),
         );
+        // A piece that keeps its zoom gets that zoom's rules, with the ramps a razor would leave.
+        const after =
+          (cut.includes(REGION_ATTRIBUTE) &&
+            refreshGeneratedStyles(
+              parseComposition(
+                cut,
+                document.timelines[transcript.sourceFile] ??
+                  emptyTimelineSettings(),
+              ),
+            )) ||
+          cut;
         // The original piece and every old piece leave the file, so their ids are spent too.
         await recordClipIds(project, used);
         transcript.cutWordIds = nextIds;
