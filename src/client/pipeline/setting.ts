@@ -2,8 +2,12 @@ import { create } from "zustand";
 
 const SETTING = "cutroom.footagePipeline";
 
-/** A browser that can draw HTML into a canvas grades the whole frame the way export does. */
+/**
+ * A browser that can draw HTML into a canvas grades the whole frame the way export does. Bun's
+ * tests import this module without a DOM, where no canvas exists.
+ */
 export const drawsHtml =
+  typeof CanvasRenderingContext2D !== "undefined" &&
   typeof Reflect.get(CanvasRenderingContext2D.prototype, "drawElementImage") ===
     "function" &&
   typeof Reflect.get(HTMLCanvasElement.prototype, "requestPaint") ===
