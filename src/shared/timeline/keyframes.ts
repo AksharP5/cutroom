@@ -158,6 +158,88 @@ export function valueAt<P extends KeyframeProperty>(
   );
 }
 
+/**
+ * Keyframes with `by` frames opened at clip-local `frame`: keyframes from there move later, and
+ * where keyframes lie on both sides, the value at `frame` holds through the opened time.
+ */
+export function openKeyframes(
+  clip: Clip,
+  frame: number,
+  by: number,
+): Keyframes | null {
+  if (!clip.keyframes) return clip.keyframes;
+  const open = <P extends KeyframeProperty>(property: P): Tracks => {
+    const track = tracksOf(clip)[property];
+    if (!track) return {};
+    const before = track.filter((keyframe) => keyframe.frame < frame);
+    const after = track.filter((keyframe) => keyframe.frame >= frame);
+    if (!after.length) return { [property]: track };
+    const value = valueAt(clip, property, frame);
+    const held: Keyframe<P>[] = before.length
+      ? [
+          { frame, value, ease: "linear" },
+          ...(after[0]!.frame === frame
+            ? []
+            : [{ frame: frame + by, value, ease: "linear" as const }]),
+        ]
+      : [];
+    return {
+      [property]: [
+        ...before,
+        ...held,
+        ...after.map((keyframe) => ({
+          ...keyframe,
+          frame: keyframe.frame + by,
+        })),
+      ],
+    };
+  };
+  return KEYFRAME_PROPERTIES.reduce<Tracks>(
+    (tracks, property) => ({ ...tracks, ...open(property) }),
+    {},
+  );
+}
+
+/**
+ * One clip's keyframes from two pieces': the first's before its `end`, holding its values there,
+ * then the second's from `at`, both in frames into the first.
+ */
+export function joinKeyframes(
+  first: Clip,
+  second: Pick<Clip, "keyframes">,
+  end: number,
+  at: number,
+): Keyframes | null {
+  if (!first.keyframes && !second.keyframes) return null;
+  const join = <P extends KeyframeProperty>(property: P): Tracks => {
+    const head = tracksOf(first)[property];
+    const tail = tracksOf(second)[property];
+    if (!head && !tail) return {};
+    return {
+      [property]: [
+        ...(head?.filter((keyframe) => keyframe.frame < end) ?? []),
+        ...(head && at > end
+          ? [
+              {
+                frame: end,
+                value: valueAt(first, property, end),
+                ease: "linear" as const,
+              },
+            ]
+          : []),
+        ...(tail
+          ?.filter((keyframe) => keyframe.frame >= 0)
+          .map((keyframe) => ({ ...keyframe, frame: keyframe.frame + at })) ??
+          []),
+      ],
+    };
+  };
+  return KEYFRAME_PROPERTIES.reduce<Tracks>(
+    (tracks, property) => ({ ...tracks, ...join(property) }),
+    {},
+  );
+}
+
 /** Hold the editor's animated picture values at one clip-local frame. */
 export function holdKeyframes(clip: Clip, frame: number): Clip {
   const hold = <P extends KeyframeProperty>(property: P) => {

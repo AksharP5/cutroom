@@ -104,10 +104,23 @@ export function clipName(
 export const formatPercent = (value: number) =>
   `${Number((value * 100).toFixed(4))}%`;
 
+const inPlaces = (tracks: readonly { name: string; count: number }[]) =>
+  tracks
+    .map(
+      ({ name, count }) =>
+        `${name} in ${count} ${count === 1 ? "place" : "places"}`,
+    )
+    .join(", ");
+
 export function rippleCutSuffix(cuts: readonly RippleCut[] = []) {
-  return cuts.length
-    ? `, also cut ${cuts.map(({ name, count }) => `${name} in ${count} ${count === 1 ? "place" : "places"}`).join(", ")}`
-    : "";
+  return cuts.length ? `, also cut ${inPlaces(cuts)}` : "";
+}
+
+/** Tracks where putting time back left empty frames between clips. */
+export function rippleGapSuffix(
+  gaps: readonly { name: string; count: number }[] = [],
+) {
+  return gaps.length ? `, left a gap on ${inPlaces(gaps)}` : "";
 }
 
 /** An agent's own words for its edit follow the factual summary in its history label. */

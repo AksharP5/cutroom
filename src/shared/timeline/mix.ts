@@ -57,6 +57,113 @@ export function offsetAutomation(automation: string, seconds: number) {
   });
 }
 
+/**
+ * Automation with `by` seconds opened at clip-local `at`: points from there move later, and where
+ * points lie on both sides, the level at `at` holds through the opened time. Speed stays.
+ */
+export function openAutomation(
+  automation: string | null,
+  at: number,
+  by: number,
+) {
+  if (!automation) return automation;
+  const parsed = parseAutomation(automation);
+  return serializeAutomation({
+    ...parsed,
+    lanes: parsed.lanes.map((lane) => {
+      const before = lane.points.filter((point) => point.t < at);
+      const after = lane.points.filter((point) => point.t >= at);
+      if (lane.target === RATE_TARGET || !after.length) return lane;
+      const v = sampleAutomationLane(lane, at);
+      const held = before.length
+        ? [{ t: at, v }, ...(after[0]!.t === at ? [] : [{ t: at + by, v }])]
+        : [];
+      return {
+        ...lane,
+        points: withoutFlatHolds(
+          [
+            ...before,
+            ...held,
+            ...after.map((point) => ({
+              ...point,
+              t: microseconds(point.t + by),
+            })),
+          ],
+          held,
+        ),
+      };
+    }),
+  });
+}
+
+/**
+ * Drops each of `holds` where the level is already flat through it, so opening and joining time
+ * over and over adds no points the user would have to drag. The user's own points all stay.
+ */
+function withoutFlatHolds<Point extends { v: number }>(
+  points: Point[],
+  holds: readonly object[],
+) {
+  return points.filter((point, index) => {
+    if (!holds.includes(point)) return true;
+    const before = points[index - 1];
+    const after = points[index + 1];
+    // The level holds past a lane's first and last points; a lane's only point stays.
+    return (
+      (before === undefined && after === undefined) ||
+      (before !== undefined && before.v !== point.v) ||
+      (after !== undefined && after.v !== point.v)
+    );
+  });
+}
+
+/**
+ * One clip's automation from two pieces': the first's up to its `end`, holding its level there,
+ * then the second's from `at`, both in seconds into the first.
+ */
+export function joinAutomation(
+  first: string | null,
+  second: string | null,
+  end: number,
+  at: number,
+) {
+  if (!first && !second) return null;
+  const lanes = (automation: string | null) =>
+    automation ? parseAutomation(automation).lanes : [];
+  const targets = new Set(
+    [...lanes(first), ...lanes(second)].map((lane) => lane.target),
+  );
+  return serializeAutomation({
+    ...parseAutomation((first ?? second)!),
+    lanes: [...targets].map((target) => {
+      const head = lanes(first).find((lane) => lane.target === target);
+      const tail = lanes(second).find((lane) => lane.target === target);
+      const held =
+        head && at > end
+          ? [{ t: end, v: sampleAutomationLane(head, end) }]
+          : [];
+      const moved =
+        tail?.points.map((point) => ({
+          ...point,
+          t: microseconds(point.t + at),
+        })) ?? [];
+      // A cut writes a point at the start of the piece after it, to hold its level there.
+      const edge = head && tail?.points[0]?.t === 0 ? moved.slice(0, 1) : [];
+      return {
+        ...(head ?? tail)!,
+        points: withoutFlatHolds(
+          [
+            ...(head?.points.filter((point) => point.t < end) ?? []),
+            ...held,
+            ...moved,
+          ],
+          [...held, ...edge],
+        ),
+      };
+    }),
+  });
+}
+
 /** A point on a clip's volume lane: clip-local frames, and linear gain on top of the clip's gain. */
 export interface VolumePoint {
   frame: number;
