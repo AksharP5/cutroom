@@ -2319,6 +2319,68 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
   },
 );
 
+test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
+  "a whole dialogue track normalizes in one request, each clip measured on its own",
+  async () => {
+    const fixture = await timelineFixture();
+    const { project } = fixture;
+    // 100 half-second pieces of one voice, past the old 64-clip limit; every other one quieter.
+    const count = 100;
+    expect(
+      Bun.spawnSync([
+        "ffmpeg",
+        "-v",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        `aevalsrc='(0.05+0.15*mod(floor(t/0.5),2))*sin(2*PI*440*t)':d=${count / 2}:s=48000`,
+        join(project.path, "voice.wav"),
+      ]).exitCode,
+    ).toBe(0);
+    const ids = Array.from({ length: count }, (_, index) => `v${index}`);
+    await writeFile(
+      join(project.path, "index.html"),
+      `<main data-composition-id="main" data-duration="${count / 2}" data-fps="30">${ids
+        .map(
+          (id, index) =>
+            `<audio id="${id}" src="voice.wav" data-start="${index / 2}" data-duration="0.5" data-media-start="${index / 2}" data-track-index="0"></audio>`,
+        )
+        .join("")}</main>`,
+    );
+    try {
+      const response = await fixture.request(
+        `/projects/${project.id}/audio/loudness`,
+        "POST",
+        { clipIds: ids },
+      );
+      expect(response.status).toBe(200);
+      const plan = z
+        .object({
+          commands: z.array(z.object({ clipId: z.string() })),
+          clips: z.array(
+            z.object({
+              clipId: z.string(),
+              measured: z.number(),
+              reaches: z.number(),
+            }),
+          ),
+        })
+        .parse(await response.json());
+      expect(plan.clips.map(({ clipId }) => clipId)).toEqual(ids);
+      expect(plan.commands).toHaveLength(count);
+      expect(plan.clips.every(({ reaches }) => reaches === -16)).toBe(true);
+      // The quiet pieces measure about 12 dB under the loud ones.
+      expect(plan.clips[0]!.measured - plan.clips[1]!.measured).toBeCloseTo(
+        20 * Math.log10(0.05 / 0.2),
+        0,
+      );
+    } finally {
+      await fixture.close();
+    }
+  },
+);
+
 test("join refuses source-only differences and boundaries rounded to the same frame", async () => {
   const { request, project, files, close } = await timelineFixture();
   const api = `/projects/${project.id}`;
