@@ -695,10 +695,15 @@ test("the preview's structure check reads the live page exactly as a sorted copy
       .elementHandle())!.contentFrame();
     // The fixture as the runtime left it, plus every rule's case, with a draft grade, a cleared
     // grade and seek writes on its clips.
-    const [walked, copied] = await frame!.evaluate<[string, string]>(`(() => {
+    const [walked, copied, refused] = await frame!.evaluate<
+      [string, string, string[]]
+    >(`(() => {
       const structureMarkup = ${structureMarkup.toString()};
       const copiedStructure = ${copiedStructure.toString()};
       document.querySelector("main").insertAdjacentHTML("beforeend", ${JSON.stringify(structureEdges)});
+      // Only XML documents make CDATA sections; a script can move one into the page.
+      const xml = new DOMParser().parseFromString("<x><![CDATA[a < b & c]]></x>", "application/xml");
+      document.getElementById("edges").append(document.importNode(xml.documentElement.firstChild, true));
       const clips = [...document.querySelectorAll("[data-hf-cutroom-clip-id]")];
       clips[2].setAttribute("data-added", "1");
       const state = {
@@ -708,10 +713,31 @@ test("the preview's structure check reads the live page exactly as a sorted copy
         gradeAttribute: "data-color-grading",
         maxGain: 4,
       };
-      return [structureMarkup(document.documentElement, state), copiedStructure(document.documentElement, state)];
+      const result = [structureMarkup(document.documentElement, state), copiedStructure(document.documentElement, state)];
+      // Markup the walk does not write as the copy would makes the check throw, so the update reloads.
+      const refused = [
+        document.createProcessingInstruction("x", "y"),
+        document.createElementNS("http://www.w3.org/2000/svg", "s:rect"),
+      ].map((node) => {
+        document.getElementById("edges").append(node);
+        try {
+          structureMarkup(document.documentElement, state);
+          return "read";
+        } catch (error) {
+          return error.message;
+        } finally {
+          node.remove();
+        }
+      });
+      return [...result, refused];
     })()`);
     expect(walked.length, JSON.stringify(options)).toBeGreaterThan(1000);
     expect(walked, JSON.stringify(options)).toBe(copied);
+    expect(walked, JSON.stringify(options)).toContain("a &lt; b &amp; c");
+    expect(refused, JSON.stringify(options)).toEqual([
+      "The live preview holds markup its check cannot read.",
+      "The live preview holds markup its check cannot read.",
+    ]);
   }
 });
 

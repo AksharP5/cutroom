@@ -3,8 +3,8 @@
  * copy whose attributes are in name order, without Cutroom's own marks, and with saved values in
  * place of the runtime's seek writes and of grade drafts. It walks the page rather than copying
  * it, which took most of the comparison's time on a large timeline. Template contents are written
- * as they are, as the copy left them. Runs inside the preview too, so it uses nothing outside
- * itself.
+ * as they are, as the copy left them. Processing instructions and prefixed elements throw, so the
+ * update reloads. Runs inside the preview too, so it uses nothing outside itself.
  */
 export function structureMarkup(
   root: Element,
@@ -111,7 +111,10 @@ export function structureMarkup(
     return [...attributes].sort(([a], [b]) => a.localeCompare(b));
   };
   const write = (node: Node, live: boolean) => {
-    if (node.nodeType === Node.TEXT_NODE) {
+    if (
+      node.nodeType === Node.TEXT_NODE ||
+      node.nodeType === Node.CDATA_SECTION_NODE
+    ) {
       const parent = node.parentNode;
       out.push(
         parent instanceof Element &&
@@ -126,7 +129,10 @@ export function structureMarkup(
       out.push(`<!--${node.nodeValue}-->`);
       return;
     }
-    if (!(node instanceof Element)) return;
+    // The parser makes neither; only a script could, so the check fails closed rather than
+    // write them differently from the copy.
+    if (!(node instanceof Element) || node.prefix !== null)
+      throw new Error("The live preview holds markup its check cannot read.");
     const attributes = live
       ? attributesOf(node)
       : [...node.attributes].map(({ name, value }): [string, string] => [
