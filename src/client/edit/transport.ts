@@ -24,6 +24,7 @@ export type TransportEvent =
   | { type: "release" };
 
 const stopped: TransportState = { kind: "stopped" };
+const START_WAIT_MS = 1000;
 type Hold = false | "saving" | "saved";
 const doubled: Record<Speed, Speed> = { 0.5: 1, 1: 2, 2: 4, 4: 8, 8: 8 };
 
@@ -144,6 +145,11 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
   let lastVolume = 1;
   /** One pass of Play Around: plays `first` to `end`, then the playhead goes back to `back`. */
   let around: { first: number; end: number; back: number } | null = null;
+  /** What Play from rest waits for, such as an edit the picture is still taking. */
+  let ready: (() => Promise<void> | null) | null = null;
+  /** The start waiting on `ready`, until it runs or any other transport change replaces it. */
+  let waiting = 0;
+  let starts = 0;
 
   const clamp = (frame: number) =>
     Math.max(0, Math.min(get().duration - 1, frame));
@@ -171,6 +177,7 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
   }
 
   function park(frame: number, held: Hold = false) {
+    waiting = 0;
     around = null;
     cancelAnimationFrame(tick);
     player?.pause();
@@ -222,6 +229,7 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
     next: TransportState,
     settleWithin?: { first: number; end: number },
   ) {
+    waiting = 0;
     const { state: previous, duration, frame: shown } = get();
     if (!duration) return;
     // Read the runtime before pausing: its last clock message can trail the picture.
@@ -273,6 +281,11 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
       );
     },
     dispatch(event: TransportEvent) {
+      // Space again before a waiting start runs takes it back.
+      if (waiting && event.type === "toggle") {
+        waiting = 0;
+        return;
+      }
       const { state, loop, range, span } = get();
       const next = transition(state, event);
       const settlingMarkedLoop =
@@ -285,7 +298,24 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
           ? bounds()
           : undefined;
       around = null;
-      run(next, settlingMarkedLoop);
+      // Only Play waits: J and L keep their speed steps and hold-to-play.
+      const wait =
+        event.type === "toggle" && state.kind === "stopped" ? ready?.() : null;
+      if (!wait) return run(next, settlingMarkedLoop);
+      const start = (waiting = ++starts);
+      void Promise.race([
+        wait.catch(() => {}),
+        new Promise((resolve) => setTimeout(resolve, START_WAIT_MS)),
+      ]).then(() => {
+        if (waiting === start) run(next);
+      });
+    },
+    /**
+     * Play from rest waits for `next`'s promise, up to a second: playing a document while an
+     * edit's update to it is still on its way would have to replace it mid-play.
+     */
+    waitToStart(next: (() => Promise<void> | null) | null) {
+      ready = next;
     },
     setMomentary(momentary: boolean) {
       if (get().momentary !== momentary) set({ momentary });

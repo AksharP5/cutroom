@@ -32,7 +32,12 @@ import { PictureSelect } from "./PictureSelect";
 import { ProgrammeRail } from "./ProgrammeRail";
 import { ViewerGuides } from "./ViewerGuides";
 import { ViewerHud } from "./ViewerHud";
-import { afterEditBurst, ROOT_COMPOSITION, useTimeline } from "./timeline";
+import {
+  afterEditBurst,
+  editsLanding,
+  ROOT_COMPOSITION,
+  useTimeline,
+} from "./timeline";
 import { emptySelection } from "../timeline/selection";
 import type { SaveNote } from "./NoteLayer";
 import { transport, useTransport } from "./transport";
@@ -619,6 +624,20 @@ export function Viewer({
     checking.current?.abort();
     refresh.current?.push(change);
   }, [change]);
+  // Play pressed while an edit is on its way waits for the picture to take the edit in place,
+  // so the document is not replaced while it plays.
+  useEffect(() => {
+    transport.waitToStart(() => {
+      if (!timingEligible.current) return null;
+      const saving = editsLanding(projectId, shownComposition.current);
+      if (!saving) return refresh.current?.idle() ?? null;
+      return saving.then(async () => {
+        // The watcher reports the saved file before the edit answers, so its refresh is queued.
+        await refresh.current?.idle();
+      });
+    });
+    return () => transport.waitToStart(null);
+  }, [projectId]);
   // HyperFrames reads variables once as a document starts, so new overrides need a new document.
   // It loads over the last picture, as an edit's reload does.
   useEffect(

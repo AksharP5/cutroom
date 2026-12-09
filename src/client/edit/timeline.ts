@@ -927,6 +927,29 @@ function serialize<T>(step: () => Promise<T>) {
   return run;
 }
 
+/**
+ * Resolves once every edit, undo and redo of this composition sent so far has its answer; null
+ * when none is on its way. A key held to repeat an edit saves on release, so it is not waited for.
+ */
+export function editsLanding(projectId: string, composition: string) {
+  const sending = () => [
+    ...pending
+      .filter(
+        (edit) =>
+          edit !== heldEdit?.edit &&
+          edit.projectId === projectId &&
+          edit.composition === composition,
+      )
+      .map((edit) => edit.saved),
+    ...(pendingHistory.get(projectId) ?? []),
+  ];
+  if (!sending().length) return null;
+  return (async () => {
+    for (let writes = sending(); writes.length; writes = sending())
+      await Promise.allSettled(writes);
+  })();
+}
+
 /** A preview of an intermediate save would compete with the remaining writes in a burst. */
 export async function afterEditBurst(projectId: string, composition: string) {
   for (;;) {
