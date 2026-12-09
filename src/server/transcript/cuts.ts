@@ -63,13 +63,11 @@ const HELD_ATTRIBUTE = "data-cutroom-held";
 const HeldSchema = z.array(
   z.object({
     frame: z.number().int(),
-    lanes: z.record(
-      z.string(),
-      // Only plain names, which restore as attributes and never as markup.
-      z.record(z.string().regex(/^[a-z][a-z0-9-]*$/i), z.string()),
-    ),
+    lanes: z.record(z.string(), z.record(z.string(), z.string())),
   }),
 );
+/** The attribute names the held map keeps: plain ones, which restore as attributes and never as markup. */
+const PLAIN_NAME = /^[a-z][a-z0-9-]*$/i;
 
 /** A hand-edited record that no longer reads only loses the settings it held. */
 const readHeld = (attribute: string | null) => {
@@ -898,7 +896,8 @@ export function applyTranscriptCuts(
         for (const name of element.getAttributeNames())
           element.removeAttribute(name);
         for (const [name, value] of Object.entries(attributes[id]))
-          if (!unsettled.has(name)) element.setAttribute(name, value);
+          if (!unsettled.has(name) && PLAIN_NAME.test(name))
+            element.setAttribute(name, value);
         return element;
       }),
     }));
@@ -1011,7 +1010,9 @@ export function applyTranscriptCuts(
         .getAttributeNames()
         .filter(
           (name) =>
-            !unsettled.has(name) && !name.startsWith("data-transition-"),
+            !unsettled.has(name) &&
+            !name.startsWith("data-transition-") &&
+            PLAIN_NAME.test(name),
         )
         .map((name) => {
           const value = template.getAttribute(name)!;
@@ -1201,10 +1202,7 @@ export function applyTranscriptCuts(
             : []),
       ])
         element.setAttribute(name, value);
-      if (
-        (element.getAttribute("data-track-index") ?? "0") !== laneTracks[index]
-      )
-        element.setAttribute("data-track-index", laneTracks[index]!);
+      element.setAttribute("data-track-index", laneTracks[index]!);
       const runFrame = runs[span.run]!.frame;
       if (first && runFrame < span.frame)
         element.setAttribute(FROM_ATTRIBUTE, String(runFrame));

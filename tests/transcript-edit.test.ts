@@ -1577,10 +1577,11 @@ test("words held through a move come back on the clip's track as it is now, with
       stampHfIdsInPlace(
         offsetTake()
           .replace("<html><body>", "<html><head></head><body>")
-          // A label whose text has an entity in it: `R&amp;D`, written escaped.
+          // A label whose text has an entity in it, `R&amp;D`, written escaped, and an attribute
+          // name the held map does not keep.
           .replace(
             'data-link="lk-1"></video>',
-            'data-link="lk-1" data-label="R&amp;amp;D"></video>',
+            'data-link="lk-1" data-label="R&amp;amp;D" data-note_x="1"></video>',
           )
           .replace(
             "</main>",
@@ -1619,6 +1620,16 @@ test("words held through a move come back on the clip's track as it is now, with
     expect(held).not.toMatch(
       /"(id|data-start|data-duration|data-media-start|data-track-index|data-link)"/,
     );
+    // Restored where it was, on V1 and A1, each piece names its track.
+    await edit("restore", ...middle);
+    const tracks = async () => {
+      const { document } = parseSourceDocument(await readFile(index, "utf8"));
+      return [...document.querySelectorAll("video, audio")]
+        .filter(({ id }) => id !== "a4")
+        .map((element) => element.getAttribute("data-track-index"));
+    };
+    expect(await tracks()).toEqual(["0", "0", "0", "1", "1", "1"]);
+    await edit("cut", ...middle);
     // The clip moves to V3 and A4, and its old tracks are locked.
     const moved = await lanes();
     await commands([
