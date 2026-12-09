@@ -19,6 +19,8 @@ export interface PicturePlan {
   count: number;
   /** Identifies the planned pictures in the extraction cache. */
   cacheKey: string;
+  /** Source seconds of a few planned pictures spread through them, where a host can sample them. */
+  samples: readonly number[];
   /** Decodes every planned picture once, through the extractor's filters and encoder. */
   extract: (input: {
     decodeArgs: string[];
@@ -98,10 +100,7 @@ export interface RenderSpanHost {
   deferVideoExtraction: boolean;
   /** The extractor supplies dimensions for scoped clips without browser measurement. */
   useSourceDimensions: boolean;
-  includeProjectFile: (
-    projectDir: string,
-    relativePath: string,
-  ) => Promise<boolean>;
+  includeProjectFile: (projectDir: string, relativePath: string) => Promise<boolean>;
   mixAudio: <Result extends { deliverySourcePath?: string }>(
     plan: SpanAudioPlan,
     run: (stage: SpanAudioStage) => Promise<Result>,
@@ -182,14 +181,15 @@ export interface RenderHost {
   /** Keeps full chroma in intermediate JPEG frames, which otherwise subsample it to 4:2:0. */
   fullChromaJpeg?: boolean;
   /**
-   * The format a video's `frames` extracted frames take: PNG where the host needs them lossless.
-   * Undefined keeps the render's own choice.
+   * The format a video's extracted frames take: PNG where the host needs them lossless. `samples`
+   * are source seconds spread through the `count` frames extracted. Undefined keeps the render's
+   * own choice.
    */
   videoFrameFormat?: (
     video: VideoElement,
     path: string,
     metadata: VideoMetadata,
-    frames: number,
+    pictures: { count: number; samples: readonly number[] },
   ) => Promise<"png" | undefined>;
   /** The host prunes the extraction cache itself, so a render never sweeps it. */
   prunesExtractionCache?: boolean;
@@ -216,10 +216,7 @@ export interface RenderHost {
   /** Duration to fit the audio stage to on the host's sample grid. */
   audioDuration?: (frames: number, fps: Fps) => number;
   /** Resolves a capture request within one root. Null tries the next root. */
-  resolveCaptureAsset?: (
-    root: string,
-    path: string,
-  ) => Promise<string | Response | null>;
+  resolveCaptureAsset?: (root: string, path: string) => Promise<string | Response | null>;
   captureHeaders?: (url: string) => Record<string, string>;
   span?: RenderSpanHost;
 }

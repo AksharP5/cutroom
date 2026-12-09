@@ -236,6 +236,8 @@ export function createRenderWorkers(configuration: {
   legacyScratchDir?: string;
   /** Frames extracted for one export, kept for the next. Without it they go with the export's scratch. */
   frameCache?: { dir: string; maxBytes: number };
+  /** The free disk graded videos' lossless frames are budgeted against, in place of the drive's. */
+  freeBytes?: number;
   workerPath?: string;
   /** Draw plain footage with FFmpeg instead of the browser where the planner allows. On by default. */
   directExport?: boolean;
@@ -762,6 +764,7 @@ export function createRenderWorkers(configuration: {
             frameCacheDir: configuration.frameCache?.maxBytes
               ? configuration.frameCache.dir
               : undefined,
+            freeBytes: configuration.freeBytes,
             gpu: (await nvenc) ?? false,
             direct: direct && {
               ...direct,

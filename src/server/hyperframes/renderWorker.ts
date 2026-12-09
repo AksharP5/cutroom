@@ -41,6 +41,8 @@ const Input = z.object({
   scopedMedia: z.boolean().default(false),
   scratchDir: z.string(),
   frameCacheDir: z.string().optional(),
+  /** Free disk for lossless frames, in place of the frame cache drive's. */
+  freeBytes: z.number().nonnegative().optional(),
   /** Frames drawn wholly from the sources encode with NVENC, which the server's probe found working. */
   gpu: z.boolean(),
   /** The server's plan to draw every frame from the sources. The worker still checks each source. */
@@ -163,37 +165,50 @@ try {
   // Every video's frames are extracted before the browser draws, and a lossless frame of grainy
   // 1080p takes about 2 MB, ten times a JPEG's, so 25 minutes could take 90 GB. Graded videos'
   // frames may take half the free disk, so they never fill it, on a large volume or a small tmpfs
-  // alike, judged by a few frames of each source written as extraction writes them; past that,
-  // they keep JPEG frames and the Export dialog says so.
+  // alike, judged by a few of the frames each extracts, written as extraction writes them; past
+  // that, they keep JPEG frames and the Export dialog says so. The other half stays free for the
+  // output file, which is written after the frames.
   const { bavail, bsize } = await statfs(cacheDir ?? input.scratchDir);
-  const free = bavail * bsize;
+  const free = input.freeBytes ?? bavail * bsize;
   let room = free / 2;
+  const seconds = (frame: number) =>
+    (frame * input.options.fps.den) / input.options.fps.num;
+  // A colour adjustment counts only where it is exported.
+  const graded = lossless.spans.flatMap(({ start, end }) => {
+    const from = Math.max(start, range ? seconds(range.start) : start);
+    const to = Math.min(end, range ? seconds(range.end) : end);
+    return to > from ? [{ start: from, end: to }] : [];
+  });
   const frameBytes = new Map<string, Promise<number>>();
   const videoFrameFormat: NonNullable<RenderHost["videoFrameFormat"]> = async (
     video,
     path,
     metadata,
-    frames,
+    pictures,
   ) => {
     if (
-      room === -Infinity ||
-      (!lossless.all &&
-        !lossless.videos.has(video.id) &&
-        !lossless.spans.some(
-          ({ start, end }) => start < video.end && video.start < end,
-        ))
+      !lossless.all &&
+      !lossless.videos.has(video.id) &&
+      !graded.some(({ start, end }) => start < video.end && video.start < end)
     )
       return undefined;
-    const sampled = frameBytes.get(path) ?? pngFrameBytes(path, metadata);
-    frameBytes.set(path, sampled);
-    const bytes = frames * (await sampled);
+    const key = `${path}\n${pictures.samples.join(",")}`;
+    const sampled =
+      frameBytes.get(key) ?? pngFrameBytes(path, metadata, pictures.samples);
+    frameBytes.set(key, sampled);
+    const bytes = pictures.count * (await sampled);
+    if (room === -Infinity) return undefined;
     if (bytes <= room) {
       room -= bytes;
       return "png";
     }
+    const size = (amount: number) =>
+      amount < 1024 ** 3
+        ? `${Math.round(amount / 1024 ** 2)} MB`
+        : `${(amount / 1024 ** 3).toFixed(1)} GB`;
     send({
       type: "note",
-      note: `Some graded clips used JPEG frames, which a strong grade can shift by a few levels: their lossless frames needed more than half of the ${(free / 1024 ** 3).toFixed(1)} GB of free disk. Free up space for a lossless export.`,
+      note: `Graded footage was exported from compressed frames, so its colours can be a few levels off. Exporting it exactly needs at least ${size(free - 2 * room + 2 * bytes)} free; ${size(free)} is free now.`,
     });
     room = -Infinity;
     return undefined;

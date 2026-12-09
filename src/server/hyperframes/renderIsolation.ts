@@ -381,6 +381,7 @@ export function registerRenderIsolation(
         plan && {
           lookup: plan.lookup,
           count: plan.ordinals.length,
+          samples: plan.samples,
           cacheKey: plan.cacheKey,
           extract: (input) => pictures.extractPictures({ ...input, plan }),
         }

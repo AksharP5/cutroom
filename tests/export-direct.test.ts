@@ -832,6 +832,95 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
 );
 
 test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
+  "graded footage extracts lossless frames only while they fit, and says so when they do not",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "export-lossless-budget-"));
+    const scratchDir = `${root}-scratch`;
+    const fps = { num: 30, den: 1 };
+    // A look over a short graded clip, then a longer clip after it ends.
+    const clips = [
+      { src: "graded.mp4", start: 0, frames: 15, mediaStart: 1 },
+      { src: "plain.mp4", start: 15, frames: 45, mediaStart: 1 },
+    ];
+    const look = { adjust: { exposure: 1.5, contrast: 0.8 } };
+    try {
+      await Promise.all([
+        source(join(root, "graded.mp4"), "640x360", "30", BT709, true),
+        source(join(root, "plain.mp4"), "640x360", "30", BT709),
+        command([
+          "ffmpeg",
+          ...["-v", "error", "-f", "lavfi", "-i"],
+          "aevalsrc=0.2*sin(2*PI*(150*t+40*t*t)):s=48000:c=stereo:d=2",
+          join(root, "bed.wav"),
+        ]),
+      ]);
+      await writeFile(
+        join(root, "index.html"),
+        project(fps, clips, { look, lookEnd: 15 }),
+      );
+      // Each cache entry holds one clip's frames: its extension and how many.
+      const extracted = async (freeBytes: number) => {
+        const cache = join(scratchDir, `frames-${freeBytes}`);
+        const workers = createRenderWorkers({
+          scratchDir,
+          directExport: false,
+          frameCache: { dir: cache, maxBytes: 1024 ** 3 },
+          freeBytes,
+        });
+        try {
+          const state = workers.start(
+            {
+              project: { id: "lossless-budget", dir: root },
+              outputPath: join(root, `${freeBytes}.mp4`),
+              format: "mp4",
+              fps,
+              quality: "draft",
+              jobId: String(freeBytes),
+            },
+            { filename: `${freeBytes}.mp4`, directory: root, range: null },
+          );
+          const deadline = Date.now() + 90_000;
+          while (state.status === "rendering" && Date.now() < deadline)
+            await Bun.sleep(50);
+          expect(state.error).toBeUndefined();
+          const entries = (await readdir(cache)).filter((name) =>
+            name.startsWith("hfcache-"),
+          );
+          const frames = await Promise.all(
+            entries.map(async (entry) => {
+              const names = (await readdir(join(cache, entry))).filter((name) =>
+                name.startsWith("frame_"),
+              );
+              const kind = names[0]?.split(".").pop();
+              return `${names.length < 30 ? "graded" : "plain"} ${kind}`;
+            }),
+          );
+          return { frames: frames.sort(), notes: state.notes };
+        } finally {
+          await workers.cancelAll();
+        }
+      };
+      // With room, the graded clip's frames are lossless and the clip after the look's are not.
+      expect(await extracted(1024 ** 3)).toEqual({
+        frames: ["graded png", "plain jpg"],
+        notes: undefined,
+      });
+      // Past half the free disk, the graded clip keeps JPEG frames and the dialog says why.
+      const { frames, notes } = await extracted(1024 ** 2);
+      expect(frames).toEqual(["graded jpg", "plain jpg"]);
+      expect(notes).toHaveLength(1);
+      expect(notes![0]).toMatch(
+        /^Graded footage was exported from compressed frames, .* needs at least \d+ MB free; 1 MB is free now\.$/,
+      );
+    } finally {
+      await rm(root, { recursive: true, force: true });
+      await rm(scratchDir, { recursive: true, force: true });
+    }
+  },
+  240_000,
+);
+
+test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
   "MP4 preserves authored footage effects in the bundled GSAP slot",
   async () => {
     const root = await mkdtemp(join(tmpdir(), "export-custom-script-"));
