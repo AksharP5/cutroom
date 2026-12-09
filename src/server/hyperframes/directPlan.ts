@@ -217,6 +217,11 @@ export const attribute = (element: Element, name: string) =>
   element.attrs.find((entry) => entry.name === name)?.value;
 export const elements = (node: DefaultTreeAdapterTypes.ParentNode) =>
   node.childNodes.filter(defaultTreeAdapter.isElementNode);
+/** Script marks where a transcript's clip sat with an empty template, which draws nothing. */
+export const scriptAnchor = (element: Element) =>
+  element.tagName === "template" &&
+  attribute(element, "data-cutroom-anchor") !== undefined &&
+  !elements((element as DefaultTreeAdapterTypes.Template).content).length;
 
 /** Whether a selector's subject could be this element. Unknown parts count as a match. */
 function mayMatch(selector: SelectorComponent[], element: Element) {
@@ -461,6 +466,7 @@ const ADJUSTMENT_ATTRIBUTES = new Set([
   "data-duration",
   "data-track-index",
   "data-timeline-label",
+  "data-hf-id",
   ADJUSTMENT_ATTRIBUTE,
   GRADE_ATTRIBUTE,
   LOOK_ATTRIBUTE,
@@ -640,13 +646,7 @@ export function planDirectExport(
   };
   let end = 0;
   for (const element of elements(root)) {
-    // Script marks where a transcript's clip sat with an empty template, which draws nothing.
-    if (
-      element.tagName === "template" &&
-      attribute(element, "data-cutroom-anchor") !== undefined &&
-      !elements((element as DefaultTreeAdapterTypes.Template).content).length
-    )
-      continue;
+    if (scriptAnchor(element)) continue;
     const id = attribute(element, "id");
     if (titleSheet) {
       if (id && ids.has(id))
