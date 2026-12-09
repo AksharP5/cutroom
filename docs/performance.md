@@ -1212,7 +1212,7 @@ An export drawn wholly from its sources encodes with NVENC when the server's pro
 | Plain, 30 s (0:05 to 0:35)    |   18.2 s, 26.5 s |   6.3 s, 6.7 s |   127, 132 s |   16, 16 s |               2.8 / 1.3 GB |   39.8 / 42.1 MB |   50.0 / 50.7 dB |    99.57 / 99.77 |
 | Plain, whole 6:15             | 243.9 s, 238.4 s | 53.0 s, 57.4 s | 1613, 1604 s | 176, 180 s | 3.7 to 3.8 / 1.7 to 1.8 GB |     498 / 527 MB |                  |                  |
 
-The first GPU export after the server starts includes the 0.4 s probe. Mixed exports keep libx264 for their source parts, because they join HyperFrames' libx264 captured parts: the interview's 30-second range and whole timeline and the 300-clip project's 30-second range produced bit-identical video on both builds (55.8 and 48.1 s, 52.2 and 59.3 s, 37.9 and 35.0 s, moving with the machine's load). The 300-clip whole timeline took 371 s on this change; main's run was refused by the memory check with 11.4 GB free, and its video is the same by the same reasoning.
+The first GPU export after the server starts includes the 0.4 s probe. Mixed exports encode their captured runs with NVENC too, so a blur or highlight no longer puts the whole export on libx264 ([below](#mixed-exports-on-nvenc)).
 
 NVENC's settings for each tier were chosen against libx264's on four 10-second clips: a vertical 1080x1920 camera clip and a 1080p camera clip, both from DNxHR masters, a 1080p screen recording, and 1080p test patterns under film grain. Each was encoded from a lossless copy with the direct path's settings (one closed GOP, no B-frames) and compared with that copy over every frame. The target was NVENC at or above libx264's PSNR and VMAF at a similar size; the table shows the settings that met it.
 
@@ -1232,6 +1232,17 @@ NVENC's settings for each tier were chosen against libx264's on four 10-second c
 | Draft, grain              | ultrafast, CRF 28 | p3, CQ 30 |          7.6 / 7.6 MB |      37.83 / 39.22 dB |         94.04 / 97.02 |
 
 The screen recording is the one clip where Standard NVENC trails, by 0.25 dB and 0.09 VMAF, at a 160 KB file. NVENC keeps to the H.264 level it signals, 4.0 at 1080p30, so grain at High stops near 16 Mbit/s, where libx264 writes 93 Mbit/s under the same level; its PSNR is 1.6 dB lower there and its VMAF higher. Spatial and temporal AQ, P7 and P6 lowered PSNR and VMAF or cost time without a gain. Encoding the camera clip took NVENC 1.4 s of wall time against libx264's 5.6 s, most of NVENC's CPU being the decoder. Comparing frames with different colour tags makes FFmpeg convert one side first, which cost 16 dB on these measurements before both sides were tagged alike.
+
+### Mixed exports on NVENC
+
+The MP4 stitcher keeps the first part's codec setup, so a mixed export's captured runs and source parts need one encoder. Captured runs used to be libx264, so one blur or highlight moved the whole export onto it. HyperFrames now encodes the captured runs with NVENC's settings for the tier, and if NVENC fails on either side, libx264 exports the whole range again. On December 9, 2026, the 3-minute 1080p30 talking-head cut (jump cuts, punch-ins, two dissolves, b-roll, six titles, a clip grade and a look, with moving grain), plus one 3-second blur over a face-sized box at 0:30, exported at Standard quality through the export route, alternating main `cc8f4753` and this change, each run alone under the browser lock and starting at a one-minute load under 7, on the same RTX 5060 and i5-14400F.
+
+| Build       | Encoder    |           Time |            CPU | Peak memory |   Size |
+| ----------- | ---------- | -------------: | -------------: | ----------: | -----: |
+| Main        | libx264    | 199.6, 213.8 s | 2,576, 2,549 s | 6.7, 5.7 GB | 440 MB |
+| This change | h264_nvenc | 157.1, 150.5 s | 1,882, 1,775 s | 5.0, 5.0 GB | 298 MB |
+
+That is 1.34× faster with 29% less CPU. Both exports captured the same 90 frames under the blur. Over the 10 seconds around it the two outputs are 40.9 dB PSNR apart, the gap two lossy encodes of this grain leave, and the blurred frame looks the same in both. With `CUDA_VISIBLE_DEVICES` empty the export fell back to libx264 and matched a libx264 export's colours (mean RGB error 1.07, 0.56 and 0.97 against capture for both).
 
 ### Titles over graded footage and b-roll
 

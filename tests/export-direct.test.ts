@@ -1011,6 +1011,9 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
     const root = await mkdtemp(join(tmpdir(), "export-effects-"));
     const scratchDir = `${root}-scratch`;
     const direct = createRenderWorkers({ scratchDir });
+    // Forced on: where NVENC is missing, as in CI, the export fails with it and runs again on libx264.
+    const gpu = createRenderWorkers({ scratchDir, gpu: async () => true });
+    const nvenc = (await probeNvenc()) ? "h264_nvenc" : "libx264";
     const capture = createRenderWorkers({ scratchDir, directExport: false });
     const fps = { num: 60, den: 1 };
     const range = { start: 0, end: 240 };
@@ -1199,11 +1202,12 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
       };
       expect([lookups(0), lookups(20)]).toEqual([1, 2]);
       const outputs = [];
-      for (const [workers, renderer] of [
-        [capture, "capture"],
-        [direct, "mixed"],
+      for (const [workers, renderer, encoder] of [
+        [capture, "capture", undefined],
+        [direct, "mixed", "libx264"],
+        [gpu, "mixed", nvenc],
       ] as const) {
-        const filename = `${renderer}.mp4`;
+        const filename = `effects-${outputs.length}.mp4`;
         const state = workers.start(
           {
             project: { id: "effects", dir: root },
@@ -1211,37 +1215,66 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
             format: "mp4",
             fps,
             quality: "high",
-            jobId: renderer,
+            jobId: filename,
           },
           { filename, directory: root, range },
         );
         while (state.status === "rendering") await Bun.sleep(50);
         expect(state.error).toBeUndefined();
         expect(state.renderer).toBe(renderer);
+        expect(state.encoder).toBe(encoder);
+        // libx264 signs every part it encodes, and the join keeps each part's bytes.
+        if (encoder)
+          expect(
+            (await readFile(state.outputPath!)).includes("x264 - core"),
+          ).toBe(encoder === "libx264");
         outputs.push(state.outputPath);
       }
-      const [reference, mixed] = outputs;
-      await expectParity(mixed!, reference!, range.end);
+      const [referencePath, cpuPath] = outputs;
+      await expectParity(cpuPath!, referencePath!, range.end);
+      const [reference, ...mixed] = await Promise.all(outputs.map(decode));
+      const [cpu] = mixed;
       // Mapping pixel indices instead of pixel centres moved the 2.5x hold 0.75 px up and left,
       // which doubled its difference from capture: 1.2/255 against 0.55.
-      const [ours, theirs] = await Promise.all([mixed, reference].map(decode));
       const size = WIDTH * HEIGHT * 3;
       let held = 0;
       for (let i = 26 * size; i < 45 * size; i++)
-        held += Math.abs(ours![i]! - theirs![i]!);
+        held += Math.abs(cpu![i]! - reference![i]!);
       expect(held / (19 * size)).toBeLessThan(0.9);
-      const [referenceAudio, mixedAudio] = await Promise.all(
+      const [referenceAudio, ...mixedAudio] = await Promise.all(
         outputs.map(sound),
       );
-      expect(mixedAudio!.length).toBe(referenceAudio!.length);
+      expect(reference!.length).toBe(range.end * WIDTH * HEIGHT * 3);
       const power = (samples: Float32Array) =>
         samples.reduce((sum, sample) => sum + sample ** 2, 0);
-      const audioDb =
-        10 * Math.log10(power(mixedAudio!) / power(referenceAudio!));
-      expect(Math.abs(audioDb)).toBeLessThanOrEqual(0.1);
-      console.info("Effect export parity", { audioDb });
+      for (const [index, picture] of mixed.entries()) {
+        expect(picture!.length).toBe(reference!.length);
+        const max = [0, 0, 0];
+        const mean = [0, 0, 0];
+        for (let i = 0; i < reference!.length; i++) {
+          const channel = i % 3;
+          const error = Math.abs(reference![i]! - picture![i]!);
+          mean[channel]! += error;
+          max[channel] = Math.max(max[channel]!, error);
+        }
+        for (const error of mean)
+          expect(error / (reference!.length / 3)).toBeLessThan(4);
+        const audio = mixedAudio[index]!;
+        expect(audio.length).toBe(referenceAudio!.length);
+        const audioDb = 10 * Math.log10(power(audio) / power(referenceAudio!));
+        expect(Math.abs(audioDb)).toBeLessThanOrEqual(0.1);
+        console.info("Effect export parity", outputs[index + 1], {
+          meanRgb: mean.map((sum) => sum / (reference!.length / 3)),
+          maxRgb: max,
+          audioDb,
+        });
+      }
     } finally {
-      await Promise.all([direct.cancelAll(), capture.cancelAll()]);
+      await Promise.all([
+        direct.cancelAll(),
+        gpu.cancelAll(),
+        capture.cancelAll(),
+      ]);
       await rm(root, { recursive: true, force: true });
       await rm(scratchDir, { recursive: true, force: true });
     }

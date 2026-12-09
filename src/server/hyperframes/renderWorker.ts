@@ -10,6 +10,7 @@ import { adjustmentSources } from "./adjustmentCapture.ts";
 import { projectPath } from "../projects/path.ts";
 import { DirectPlanSchema, foregroundSpans } from "./directSchema.ts";
 import type { TitleLayer, VideoEncoder } from "./directExport.ts";
+import { NVENC, type NvencSettings } from "./nvenc.ts";
 import {
   ExportFormatSchema,
   ExportRangeSchema,
@@ -37,7 +38,7 @@ const Input = z.object({
   scopedMedia: z.boolean().default(false),
   scratchDir: z.string(),
   frameCacheDir: z.string().optional(),
-  /** Frames drawn wholly from the sources encode with NVENC, which the server's probe found working. */
+  /** Frames drawn from the sources, and frames captured beside them, encode with NVENC, which the server's probe found working. */
   gpu: z.boolean(),
   /** The server's plan to draw every frame from the sources. The worker still checks each source. */
   direct: z
@@ -338,63 +339,107 @@ try {
     }));
   if (exported) ({ audioLoweredDb, encoder } = exported);
   else if (range) {
-    // Source frames encode while the span plans and captures; its progress stands for both.
-    // They join HyperFrames' libx264 parts, so they use libx264 too.
-    if (encoding && capture)
-      spliceSourceParts(
-        capture,
-        encodeSourceParts({
-          ...encoding,
-          gpu: false,
-          encoders: input.direct?.captureEncoders,
-          onFrames: () => {},
-        }).then(
-          ({ parts }) => parts,
-          (error: unknown) => {
-            throw new ExportStageError("encode", error);
-          },
-        ),
-      );
     const options = request.options;
     const { num, den } = options.fps;
-    send({ type: "progress", progress: 0, stage: "Preparing selected frames" });
-    await renderSpan(
-      request.projectDir,
-      {
-        // Placeholders the public type requires. The planner takes the size from
-        // the composition, and the render host supplies the
-        // exact request fps, which the public type can only express as an integer.
-        fps: 30,
-        width: 1920,
-        height: 1080,
-        format: input.options.format === "gif" ? "mov" : input.options.format,
-        quality: options.quality,
-        crf: options.crf,
-        bitrate: options.videoBitrate,
-        maxBitrate: options.maxBitrate,
-        bufferSize: options.bufferSize,
-        keyframeIntervalSeconds: options.keyframeIntervalSeconds,
-        outputResolution: options.outputResolution,
-        outputResolutionAspectAgnostic: options.outputResolutionAspectAgnostic,
-        entryFile: options.entryFile,
-        variables: options.variables,
-        pageMotionBlur: options.pageMotionBlur,
-        engineConfig: {
-          ...options.engineConfig,
-          // The span keeps its BeginFrame default unless screenshots were requested explicitly.
-          forceScreenshot:
-            adjustment || process.env.PRODUCER_FORCE_SCREENSHOT === "true",
-        },
-        logger,
-        abortSignal: abort.signal,
-        maxParallelChunks: 1,
-      },
-      {
-        startSeconds: (range.start * den) / num,
-        endSeconds: (range.end * den) / num,
-      },
-      request.outputPath,
-    );
+    // Source frames encode while the span plans and captures; its progress stands for both. The
+    // captured runs join them without re-encoding, so both use one encoder: NVENC where the probe
+    // found it, unless either side fails with it, when libx264 exports the whole range again.
+    const captureSpan = async (nvenc?: NvencSettings) => {
+      const attempt = new AbortController();
+      const signal = AbortSignal.any([abort.signal, attempt.signal]);
+      const parts =
+        encoding &&
+        capture &&
+        encodeSourceParts({
+          ...encoding,
+          gpu: nvenc !== undefined,
+          encoders: input.direct?.captureEncoders,
+          signal: AbortSignal.any([encoding.signal, attempt.signal]),
+          onFrames: () => {},
+        });
+      if (parts && capture)
+        spliceSourceParts(
+          capture,
+          parts
+            .then(({ parts, encoder }) => {
+              if (nvenc && encoder !== "h264_nvenc")
+                throw new Error("NVENC could not encode the source parts.");
+              return parts;
+            })
+            .catch((error: unknown) => {
+              throw new ExportStageError("encode", error);
+            }),
+          nvenc,
+        );
+      send({
+        type: "progress",
+        progress: 0,
+        stage: "Preparing selected frames",
+      });
+      try {
+        await renderSpan(
+          request.projectDir,
+          {
+            // Placeholders the public type requires. The planner takes the size from
+            // the composition, and the render host supplies the
+            // exact request fps, which the public type can only express as an integer.
+            fps: 30,
+            width: 1920,
+            height: 1080,
+            format:
+              input.options.format === "gif" ? "mov" : input.options.format,
+            quality: options.quality,
+            crf: options.crf,
+            bitrate: options.videoBitrate,
+            maxBitrate: options.maxBitrate,
+            bufferSize: options.bufferSize,
+            keyframeIntervalSeconds: options.keyframeIntervalSeconds,
+            outputResolution: options.outputResolution,
+            outputResolutionAspectAgnostic:
+              options.outputResolutionAspectAgnostic,
+            entryFile: options.entryFile,
+            variables: options.variables,
+            pageMotionBlur: options.pageMotionBlur,
+            engineConfig: {
+              ...options.engineConfig,
+              // The span keeps its BeginFrame default unless screenshots were requested explicitly.
+              forceScreenshot:
+                adjustment || process.env.PRODUCER_FORCE_SCREENSHOT === "true",
+            },
+            logger,
+            abortSignal: signal,
+            maxParallelChunks: 1,
+          },
+          {
+            startSeconds: (range.start * den) / num,
+            endSeconds: (range.end * den) / num,
+          },
+          request.outputPath,
+        );
+      } finally {
+        // Every source encode has exited before another attempt writes the same parts.
+        attempt.abort();
+        await parts?.catch(() => {});
+      }
+      if (encoding) encoder = nvenc ? "h264_nvenc" : "libx264";
+    };
+    const nvenc =
+      encoding && capture && encoding.gpu && encoding.crf === undefined
+        ? NVENC[encoding.quality]
+        : undefined;
+    await captureSpan(nvenc).catch(async (error: unknown) => {
+      if (
+        !nvenc ||
+        abort.signal.aborted ||
+        !(error instanceof ExportStageError && error.stage === "encode")
+      )
+        throw error;
+      console.warn(
+        "NVENC could not encode this export, so libx264 encodes it:",
+        error.message,
+      );
+      await captureSpan();
+    });
   } else {
     const job = createRenderJob(renderConfigFromRequest(request, { logger }));
     await executeRenderJob(
