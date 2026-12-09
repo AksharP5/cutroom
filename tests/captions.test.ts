@@ -3,7 +3,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parseSourceDocument } from "@hyperframes/studio-server";
 import { CaptionsViewSchema } from "../src/shared/captions";
-import { TranscriptSchema } from "../src/shared/project";
+import { TranscriptSchema, TranscriptViewSchema } from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import { groupWords } from "../src/server/captions/captions";
 import { createCaptionRoutes } from "../src/server/captions/routes";
@@ -366,7 +366,7 @@ test("cutting every script word clears the captions and can be undone", async ()
   }
 });
 
-test("a captions split the owner made stays through a Script cut", async () => {
+test("a captions split the owner made stays through Script cuts and restores, its pieces in step", async () => {
   const { fixture, project, json } = await captionsFixture();
   try {
     const transcript = TranscriptSchema.parse(
@@ -387,15 +387,45 @@ test("a captions split the owner made stays through a Script cut", async () => {
       expectedRevision: revision,
       commands: [{ type: "split", at: 180, clipIds: [clipId] }],
     });
-    await json(`/transcripts/${transcript.id}/cuts`, "POST", {
-      action: "cut",
-      wordIds: ["w2"],
-    });
-    expect(
-      parseSourceDocument(
-        await readFile(join(project.path, "index.html"), "utf8"),
-      ).document.querySelectorAll('[data-track-kind="captions"]'),
-    ).toHaveLength(2);
+    // Each piece as [start, end, the captions time it starts at].
+    const pieces = async () =>
+      [
+        ...parseSourceDocument(
+          await readFile(join(project.path, "index.html"), "utf8"),
+        ).document.querySelectorAll('[data-track-kind="captions"]'),
+      ].map((piece) => {
+        const start = Number(piece.getAttribute("data-start"));
+        return [
+          start,
+          start + Number(piece.getAttribute("data-duration")),
+          Number(piece.getAttribute("data-playback-start") ?? 0),
+        ];
+      });
+    const edit = (action: "cut" | "restore", ...wordIds: string[]) =>
+      json(`/transcripts/${transcript.id}/cuts`, "POST", { action, wordIds });
+    expect(await pieces()).toEqual([
+      [1, 6, 0],
+      [6, 8.6, 5],
+    ]);
+    // The cut takes 0.5 s before the second piece, which plays the captions from that much sooner.
+    await edit("cut", "w2");
+    expect(await pieces()).toEqual([
+      [1, 5.5, 0],
+      [5.5, 8.1, 4.5],
+    ]);
+    await edit("restore", "w2");
+    expect(await pieces()).toEqual([
+      [1, 6, 0],
+      [6, 8.6, 5],
+    ]);
+    // With every word of the first piece cut, the second shows the captions from their first line.
+    const { words: left } = TranscriptViewSchema.parse(
+      await edit("cut", "w1", "w2", "w3", "w4", "w5"),
+    );
+    const [only] = await pieces();
+    expect(await pieces()).toHaveLength(1);
+    expect(only![0]).toBe(left.find(({ id }) => id === "w6")!.timelineStart!);
+    expect(only![2]).toBe(0);
   } finally {
     await fixture.close();
   }

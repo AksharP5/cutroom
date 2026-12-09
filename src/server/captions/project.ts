@@ -343,15 +343,33 @@ export async function followTranscript(
     .toSorted((a, b) => a.start - b.start);
   if (!placed) return null;
   const composition = compositionFrame(html);
+  const { fps } = composition;
   const { parsed } = await readTimeline(project, sourceFile, html, settings);
   const view = transcriptView(transcript, parsed.timeline);
-  // An edit that opens time inside the captions clip splits it; they follow the words as one clip.
-  // A split the owner made stays.
-  const split = new Set(
-    pieces
-      .map((piece) => piece.clipId)
-      .filter((id) => before && !before.has(id)),
+  const layout = layoutCaptions(
+    view,
+    style ?? placed.captions.style,
+    captionEdits(placed.captions, transcript),
+    composition,
+    placed.captions.wordTransforms,
   );
+  const placement = layout.placement;
+  // An edit that opens time inside the captions clip splits it; they follow the words as one clip.
+  // A split the owner made stays: its pieces play the file in step, the first from the first line.
+  // A piece left holding only time before the first line has nothing to show, so it goes.
+  const split = new Set<string>();
+  const kept = [placed];
+  for (const piece of pieces) {
+    if (piece.file !== placed.file) continue;
+    if (before && !before.has(piece.clipId)) split.add(piece.clipId);
+    else if (
+      placement &&
+      toFrames(piece.start, fps) <= placement.startFrame &&
+      kept.length === 1
+    )
+      split.add(kept.splice(0, 1, piece)[0]!.clipId);
+    else kept.push(piece);
+  }
   const whole = split.size
     ? patchComposition(
         parsed,
@@ -362,28 +380,36 @@ export async function followTranscript(
         new Map(),
       )
     : html;
-  const layout = layoutCaptions(
-    view,
-    style ?? placed.captions.style,
-    captionEdits(placed.captions, transcript),
-    composition,
-    placed.captions.wordTransforms,
-  );
-  const placement = layout.placement;
   if (!placement)
     return {
       html: whole,
       files: [await captionsWrite(project, placed, layout.captions)],
     };
-  const duration = toSeconds(placement.durationFrames, composition.fps);
-  const patched = setElementAttributes(whole, placed.clipId, [
-    ["data-start", String(toSeconds(placement.startFrame, composition.fps))],
-    ["data-duration", String(duration)],
+  const [first, ...later] = kept;
+  const end = later[0]
+    ? toFrames(later[0].start, fps)
+    : placement.startFrame + placement.durationFrames;
+  let patched: string | null = setElementAttributes(whole, first!.clipId, [
+    ["data-start", String(toSeconds(placement.startFrame, fps))],
+    ["data-duration", String(toSeconds(end - placement.startFrame, fps))],
     ["data-playback-start", null],
     ["data-media-start", null],
   ]);
+  for (const piece of later)
+    patched =
+      patched &&
+      setElementAttributes(patched, piece.clipId, [
+        [
+          "data-playback-start",
+          String(
+            toSeconds(toFrames(piece.start, fps) - placement.startFrame, fps),
+          ),
+        ],
+        ["data-media-start", null],
+      ]);
   if (patched === null)
     throw new HttpError(409, "The captions clip changed. Try again.");
+  const duration = toSeconds(placement.durationFrames, fps);
   return {
     html: patched,
     files: [await captionsWrite(project, placed, layout.captions, duration)],
