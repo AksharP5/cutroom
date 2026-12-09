@@ -178,13 +178,18 @@ test("on a title frame the pipeline keeps the footage under the look unless the 
 test("a video the pipeline cannot draw under the look leaves its frames to HyperFrames, ungraded as a whole", () => {
   // Starting between frames, the shot is HyperFrames' to draw.
   const between = page
-    .replace('data-start="3" data-duration="3"', 'data-start="3.0123" data-duration="2.9877"')
+    .replace(
+      'data-start="3" data-duration="3"',
+      'data-start="3.0123" data-duration="2.9877"',
+    )
     .replace(/<div id="title"[^>]*>Name<\/div>\n/, "");
   const graded = edit(between, [{ type: "setLook", grade: look }]);
   const plan = planPreviewPipeline(graded, fps);
   if ("reason" in plan) throw new Error(plan.reason);
   const { timeline } = parseComposition(graded, emptyTimelineSettings());
-  expect(frameLayersAt(timeline, plan, 15, false)?.htmlUngraded).toBeUndefined();
+  expect(
+    frameLayersAt(timeline, plan, 15, false)?.htmlUngraded,
+  ).toBeUndefined();
   expect(frameLayersAt(timeline, plan, 120, false)).toBeNull();
 });
 
