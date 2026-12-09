@@ -24,7 +24,10 @@ import type {
 import { readSource } from "../projects/store";
 import type { ProjectStore } from "../projects/store";
 import { projectWritePath } from "../projects/path";
-import { setElementAttributes } from "../timeline/composition";
+import {
+  patchComposition,
+  setElementAttributes,
+} from "../timeline/composition";
 import type { ParsedComposition } from "../timeline/composition";
 import { transcriptView } from "../transcript/cuts";
 import { readTimeline } from "../timeline/read";
@@ -332,16 +335,33 @@ export async function followTranscript(
   html: string,
   settings: TimelineSettings,
   style?: CaptionStyle,
+  /** Clip ids before the edit these captions follow; a captions piece with a new id is its split. */
+  before?: ReadonlySet<string>,
 ): Promise<{ html: string; files: FileMutationInput[] } | null> {
-  const placed = (await placedCaptions(project, sourceFile, html)).find(
-    (item) => item.captions.transcriptId === transcript.id,
-  );
+  const [placed, ...pieces] = (await placedCaptions(project, sourceFile, html))
+    .filter((item) => item.captions.transcriptId === transcript.id)
+    .toSorted((a, b) => a.start - b.start);
   if (!placed) return null;
   const composition = compositionFrame(html);
-  const view = transcriptView(
-    transcript,
-    (await readTimeline(project, sourceFile, html, settings)).parsed.timeline,
+  const { parsed } = await readTimeline(project, sourceFile, html, settings);
+  const view = transcriptView(transcript, parsed.timeline);
+  // An edit that opens time inside the captions clip splits it; they follow the words as one clip.
+  // A split the owner made stays.
+  const split = new Set(
+    pieces
+      .map((piece) => piece.clipId)
+      .filter((id) => before && !before.has(id)),
   );
+  const whole = split.size
+    ? patchComposition(
+        parsed,
+        {
+          ...parsed.timeline,
+          clips: parsed.timeline.clips.filter((clip) => !split.has(clip.id)),
+        },
+        new Map(),
+      )
+    : html;
   const layout = layoutCaptions(
     view,
     style ?? placed.captions.style,
@@ -352,11 +372,11 @@ export async function followTranscript(
   const placement = layout.placement;
   if (!placement)
     return {
-      html,
+      html: whole,
       files: [await captionsWrite(project, placed, layout.captions)],
     };
   const duration = toSeconds(placement.durationFrames, composition.fps);
-  const patched = setElementAttributes(html, placed.clipId, [
+  const patched = setElementAttributes(whole, placed.clipId, [
     ["data-start", String(toSeconds(placement.startFrame, composition.fps))],
     ["data-duration", String(duration)],
     ["data-playback-start", null],

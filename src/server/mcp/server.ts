@@ -26,6 +26,7 @@ import {
   RenameTimelineSchema,
   SourceWriteSchema,
   TranscribeInputSchema,
+  TranscriptEditSchema,
   TranscriptImportSchema,
 } from "../../shared/project";
 import {
@@ -76,8 +77,6 @@ export interface RequestOptions {
   /** Shapes the parsed answer before it becomes the tool's result; it may read more from the server. */
   reply?: (result: unknown) => unknown;
   historyConflict?: boolean;
-  /** Ends a reply without a followup with the Changes row's sentence too. */
-  summary?: boolean;
 }
 interface McpOptions {
   baseUrl?: string;
@@ -121,7 +120,7 @@ export function createMcpServer(options: McpOptions = {}) {
     {
       capabilities: { logging: {} },
       instructions:
-        "Cutroom is a local video studio. Use project IDs from projects_list. Read existing source before writing and retain its exact version. To create a new composition source file, use source_write with expectedVersion: null; existing paths are refused. Source writes and script edits share the editor's undo history. Script cuts ripple the selected media lane; other tracks retain their timing. Read project annotations for frame, drawing, and time context. Review notes persist until you complete, block, or withdraw them with the review tools; reconcile each new message with the queue first. Never modify source media to cut the timeline. For words on screen with a standard entrance and exit (a lower third, a name, a heading), add a Cutroom title with one timeline_edit insert command whose clip.kind is title; the owner can then edit its words and look, and its motion follows every edit. For bespoke motion, give each animated title or graphic its own sub-composition file, placed with one timeline_edit insert whose clip.kind is composition, and in that file a timeline in clip-local seconds starting at 0, registered under its composition id. Timeline edits then move, cut and copy it with its animation. Do not put its tweens at absolute seconds on the root timeline. When the owner asks for several versions of one thing (\"give me 5 animations for this line\"), write each as its own sub-composition file of the clip's length and put them all on that one clip with clip_versions_set; the owner previews them on the clip and keeps one, so do not place them as separate clips. For a colour grade over the whole timeline, use timeline_edit's setLook, not an adjustment layer: it always covers every frame however clips are cut or added. To zoom into, blur or highlight part of the picture, use timeline_edit's region: an adjustment layer (insert clip.kind adjustment) above the footage, or setClip.region for a zoom on one clip, not hand-written CSS or GSAP; the owner can then adjust its box and timing in the editor. For captions or subtitles of speech, transcribe the clip (or import its SRT or WebVTT with subtitles_import) and use captions_edit generate rather than writing a captions composition by hand; script cuts keep them in step, and after other timeline edits to the footage, generate again. To use a font the project does not declare, add it with fonts_add rather than writing @font-face by hand. To use a HyperFrames block or component (lower thirds, transitions, title cards, charts, text effects), find it with library_search and place it with library_add rather than copying registry HTML or running hyperframes add. New projects load the pinned GSAP build from assets/vendor/gsap.min.js in index.html, offline in preview and export. Keep that script tag when editing the root composition. Initialize window.__timelines ??= {} before registering a timeline. To end an animation at the clip's end, read the host clip's data-playback-start and data-duration." +
+        "Cutroom is a local video studio. Use project IDs from projects_list. Read existing source before writing and retain its exact version. To create a new composition source file, use source_write with expectedVersion: null; existing paths are refused. Source writes and script edits share the editor's undo history. A script cut is a ripple range delete of the words' frames on every auto-select and sync-locked track, as the editor's range delete does. Read project annotations for frame, drawing, and time context. Review notes persist until you complete, block, or withdraw them with the review tools; reconcile each new message with the queue first. Never modify source media to cut the timeline. For words on screen with a standard entrance and exit (a lower third, a name, a heading), add a Cutroom title with one timeline_edit insert command whose clip.kind is title; the owner can then edit its words and look, and its motion follows every edit. For bespoke motion, give each animated title or graphic its own sub-composition file, placed with one timeline_edit insert whose clip.kind is composition, and in that file a timeline in clip-local seconds starting at 0, registered under its composition id. Timeline edits then move, cut and copy it with its animation. Do not put its tweens at absolute seconds on the root timeline. When the owner asks for several versions of one thing (\"give me 5 animations for this line\"), write each as its own sub-composition file of the clip's length and put them all on that one clip with clip_versions_set; the owner previews them on the clip and keeps one, so do not place them as separate clips. For a colour grade over the whole timeline, use timeline_edit's setLook, not an adjustment layer: it always covers every frame however clips are cut or added. To zoom into, blur or highlight part of the picture, use timeline_edit's region: an adjustment layer (insert clip.kind adjustment) above the footage, or setClip.region for a zoom on one clip, not hand-written CSS or GSAP; the owner can then adjust its box and timing in the editor. For captions or subtitles of speech, transcribe the clip (or import its SRT or WebVTT with subtitles_import) and use captions_edit generate rather than writing a captions composition by hand; script cuts keep them in step, and after other timeline edits to the footage, generate again. To use a font the project does not declare, add it with fonts_add rather than writing @font-face by hand. To use a HyperFrames block or component (lower thirds, transitions, title cards, charts, text effects), find it with library_search and place it with library_add rather than copying registry HTML or running hyperframes add. New projects load the pinned GSAP build from assets/vendor/gsap.min.js in index.html, offline in preview and export. Keep that script tag when editing the root composition. Initialize window.__timelines ??= {} before registering a timeline. To end an animation at the clip's end, read the host clip's data-playback-start and data-duration." +
         " " +
         reviewReplyGuidance,
     },
@@ -156,7 +155,6 @@ export function createMcpServer(options: McpOptions = {}) {
       followup,
       reply = (result) => result,
       historyConflict,
-      summary: summarised,
     }: RequestOptions = {},
   ) => {
     try {
@@ -177,16 +175,6 @@ export function createMcpServer(options: McpOptions = {}) {
       const warningContent = warning
         ? [{ type: "text" as const, text: warning }]
         : [];
-      const summary = response.headers.get(EDIT_SUMMARY_HEADER);
-      // Last, on its own line, where the agent panel reads the row's sentence.
-      const summaryContent = summary
-        ? [
-            {
-              type: "text" as const,
-              text: decodeURIComponent(summary).replace(/\s+/g, " "),
-            },
-          ]
-        : [];
       if (response.ok && followup) {
         const events = animationEvents(response);
         const first = await events.next();
@@ -197,6 +185,7 @@ export function createMcpServer(options: McpOptions = {}) {
           );
         }
         const result = await reply(first.value.result);
+        const summary = response.headers.get(EDIT_SUMMARY_HEADER);
         setTimeout(() => {
           void (async () => {
             for await (const event of events)
@@ -213,7 +202,15 @@ export function createMcpServer(options: McpOptions = {}) {
           content: [
             { type: "text" as const, text: JSON.stringify(result) },
             ...warningContent,
-            ...summaryContent,
+            // Last, on its own line, where the agent panel reads the row's sentence.
+            ...(summary
+              ? [
+                  {
+                    type: "text" as const,
+                    text: decodeURIComponent(summary).replace(/\s+/g, " "),
+                  },
+                ]
+              : []),
           ],
           structuredContent: { result, ...commit },
         };
@@ -238,7 +235,6 @@ export function createMcpServer(options: McpOptions = {}) {
         content: [
           { type: "text" as const, text: JSON.stringify(result) },
           ...warningContent,
-          ...(summarised ? summaryContent : []),
         ],
         structuredContent: { result, ...commit },
       };
@@ -768,7 +764,7 @@ export function createMcpServer(options: McpOptions = {}) {
     "transcript_edit",
     {
       description:
-        "Cut or restore selected word IDs. Edits change the timeline source, preserve original media, and are undoable. Like a ripple delete, a cut takes the same time out of unlocked sync-locked tracks, and is refused rather than take a clip off one of them whole, unless that clip is a piece of a clip the cut splits. A restore puts the time back: pieces a cut split rejoin, a clip playing across the point gets longer up to its file's end or music a later piece already plays, and later clips move. A speed-ramped clip's pieces stay apart. Returns the transcript's counts and duration after the edit, and the timeline revision to pass to timeline_edit; read the words with transcripts_list. The reply's last line says which other tracks a cut also cut, or where a restore left a gap.",
+        "Cut or restore selected word IDs. A cut is a ripple delete of every place the words play, a cold open's copy included; a restore lengthens the piece beside them. Edits are undoable and preserve original media. Returns the transcript's counts and duration after the edit, `removed` (each stretch a cut took, in timeline seconds before the cut, with `also` on one the script doesn't show these words in), and the timeline revision to pass to timeline_edit; read the words with transcripts_list.",
       inputSchema: CutWordsSchema.extend(transcript),
       annotations: edit,
     },
@@ -778,9 +774,9 @@ export function createMcpServer(options: McpOptions = {}) {
         "POST",
         input,
         {
-          summary: true,
           reply: async (result) => {
             const change = transcriptChange(result);
+            const { removed } = TranscriptEditSchema.parse(result);
             const timeline = await requestLocal(
               `/api/cutroom/projects/${id(projectId)}/timeline?composition=${id(change.sourceFile)}`,
             );
@@ -789,7 +785,7 @@ export function createMcpServer(options: McpOptions = {}) {
                   .object({ revision: z.string() })
                   .safeParse(await timeline.json()).data?.revision
               : undefined;
-            return { ...change, ...(revision && { revision }) };
+            return { ...change, removed, ...(revision && { revision }) };
           },
         },
       ),

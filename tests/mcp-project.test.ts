@@ -283,7 +283,7 @@ test("the published stdio entry point connects an outside agent to the running s
 test("MCP transcription status retains the legacy job shape through successful and failed shared jobs", async () => {
   const fixture = await projectFixture();
   let fail = false;
-  const service = createTranscriptService(fixture.store, {
+  const service = createTranscriptService(fixture.store, fixture.editInWindow, {
     availability: async () => ({
       available: true,
       binary: "/installed/whisper",

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { parseSourceDocument } from "@hyperframes/studio-server";
 import { CaptionsViewSchema } from "../src/shared/captions";
 import { TranscriptSchema } from "../src/shared/project";
+import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import { groupWords } from "../src/server/captions/captions";
 import { createCaptionRoutes } from "../src/server/captions/routes";
 import { createTimelineRoutes } from "../src/server/timeline/routes";
@@ -30,7 +31,7 @@ async function captionsFixture() {
     createCaptionRoutes(
       fixture.store,
       fixture.review,
-      createTranscriptService(fixture.store),
+      createTranscriptService(fixture.store, fixture.editInWindow),
       timeline.editInWindow,
     ),
   );
@@ -316,6 +317,12 @@ test("restoring script words brings back their caption corrections", async () =>
       "Remove this",
       "Keep going",
     ]);
+    // Restoring opens time inside the captions clip, which still plays them as one clip.
+    expect(
+      parseSourceDocument(
+        await readFile(join(project.path, "index.html"), "utf8"),
+      ).document.querySelectorAll('[data-track-kind="captions"]'),
+    ).toHaveLength(1);
   } finally {
     await fixture.close();
   }
@@ -354,6 +361,41 @@ test("cutting every script word clears the captions and can be undone", async ()
         .status,
     ).toBe(200);
     await expect(read()).resolves.toEqual(before);
+  } finally {
+    await fixture.close();
+  }
+});
+
+test("a captions split the owner made stays through a Script cut", async () => {
+  const { fixture, project, json } = await captionsFixture();
+  try {
+    const transcript = TranscriptSchema.parse(
+      await json("/transcripts/import", "POST", {
+        mediaPath: "talk.mp4",
+        elementId: "talk",
+        words,
+      }),
+    );
+    const { clipId } = CaptionsViewSchema.parse(
+      await json("/captions", "POST", {
+        action: "generate",
+        transcriptId: transcript.id,
+      }),
+    );
+    const { revision } = TimelineViewSchema.parse(await json("/timeline"));
+    await json("/commands", "POST", {
+      expectedRevision: revision,
+      commands: [{ type: "split", at: 180, clipIds: [clipId] }],
+    });
+    await json(`/transcripts/${transcript.id}/cuts`, "POST", {
+      action: "cut",
+      wordIds: ["w2"],
+    });
+    expect(
+      parseSourceDocument(
+        await readFile(join(project.path, "index.html"), "utf8"),
+      ).document.querySelectorAll('[data-track-kind="captions"]'),
+    ).toHaveLength(2);
   } finally {
     await fixture.close();
   }

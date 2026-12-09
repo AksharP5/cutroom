@@ -1024,7 +1024,11 @@ export function createTimelineRoutes(
       undefined,
       current,
     );
-    return prepared.save();
+    return {
+      ...(await prepared.save()),
+      shiftedClipIds: prepared.shiftedClipIds,
+      frames: prepared.frames,
+    };
   };
 
   const api = new Hono();

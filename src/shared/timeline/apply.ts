@@ -609,6 +609,11 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
     }
     case "trim": {
       const target = find(command.clipId);
+      if (command.to < 0 && !(command.ripple && command.edge === "start"))
+        throw new TimelineError(
+          "out_of_bounds",
+          "Only a ripple trim of a clip's start can reach before frame 0.",
+        );
       const edge = (clip: Clip) =>
         command.edge === "start" ? clip.start : clipEnd(clip);
       const at = edge(target);
