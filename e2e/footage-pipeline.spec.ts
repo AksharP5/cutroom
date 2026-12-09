@@ -1697,4 +1697,29 @@ test("playback keeps following the preview's clock after a clip holds it to load
   );
   // The clock posts once a display frame: at least 20 in a second, even on a slow runner.
   expect(after.length).toBeGreaterThan(20);
+
+  // Played to the end, the preview goes quiet: nothing posts once a display frame while idle.
+  await expect(
+    page.getByRole("button", { name: "Current time. Click to type a time." }),
+  ).toHaveText(/^00:00:\s*04:\s*29$/, { timeout: 10_000 });
+  await page.waitForTimeout(1000);
+  const idle = await page.evaluate(
+    () =>
+      new Promise<number>((resolve) => {
+        let count = 0;
+        const tally = ({ data }: MessageEvent) => {
+          if (
+            data?.source === "cutroom-preview" &&
+            (data.type === "levels" || data.type === "clock")
+          )
+            count += 1;
+        };
+        addEventListener("message", tally);
+        setTimeout(() => {
+          removeEventListener("message", tally);
+          resolve(count);
+        }, 2000);
+      }),
+  );
+  expect(idle).toBe(0);
 });
