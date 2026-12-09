@@ -1609,3 +1609,117 @@ test("a title under footage switches only the intersecting range to HyperFrames"
     expect(result!.numbers[1]).toBe(frame);
   }
 });
+
+test("playback keeps following the preview's clock after a clip holds it to load", async ({
+  page,
+  request,
+}) => {
+  const created = await project(
+    request,
+    { num: 30, den: 1 },
+    (seconds) =>
+      [
+        `<video id="picture" src="a.mp4" muted data-start="0" data-duration="${seconds(150)}" data-track-index="0" style="${fill}"></video>`,
+        `<audio id="sound" src="tone.wav" data-start="0" data-duration="${seconds(150)}" data-track-index="1"></audio>`,
+      ].join("\n"),
+    "",
+    150,
+  );
+  await numbered(join(created.path, "a.mp4"), "30/1");
+  await promisify(execFile)("ffmpeg", [
+    ...[
+      "-v",
+      "error",
+      "-y",
+      "-f",
+      "lavfi",
+      "-i",
+      "sine=frequency=440:duration=5",
+    ],
+    join(created.path, "tone.wav"),
+  ]);
+  await page.goto(`/#project/${created.id}`);
+  await expect(page.locator(".edit-stage")).toHaveAttribute(
+    "data-pipeline",
+    "on",
+  );
+  type Post = { at: number; clock: boolean; buffering?: boolean };
+  // What the live preview posts while it plays: its clock, and whether it holds for loading.
+  await page.evaluate(() => {
+    const posts: Post[] = [];
+    Object.assign(window, { posts });
+    addEventListener("message", ({ source, data }) => {
+      if (
+        source !==
+        document.querySelector<HTMLIFrameElement>("iframe[data-live]")
+          ?.contentWindow
+      )
+        return;
+      if (data?.type === "clock")
+        posts.push({ at: performance.now(), clock: true });
+      else if (data?.source === "hf-preview" && data.type === "state")
+        posts.push({
+          at: performance.now(),
+          clock: false,
+          buffering: data.buffering,
+        });
+    });
+  });
+  const posts = () =>
+    page.evaluate(() => (window as unknown as { posts: Post[] }).posts);
+  await page.keyboard.press("Space");
+  await expect
+    .poll(async () => (await posts()).filter((post) => post.clock).length)
+    .toBeGreaterThan(5);
+  // The sound reports too little data ahead, as one still loading does, so the runtime holds.
+  const sound = page.frameLocator("iframe[data-live]").locator("#sound");
+  await sound.evaluate((element) =>
+    Object.defineProperty(element, "readyState", {
+      configurable: true,
+      get: () => HTMLMediaElement.HAVE_METADATA,
+    }),
+  );
+  await expect
+    .poll(async () => (await posts()).some((post) => post.buffering))
+    .toBe(true);
+  await sound.evaluate(
+    (element) => delete (element as { readyState?: number }).readyState,
+  );
+  await expect
+    .poll(
+      async () => (await posts()).findLast((post) => !post.clock)?.buffering,
+    )
+    .toBe(false);
+  const resumed = await page.evaluate(() => performance.now());
+  await page.waitForTimeout(1000);
+  const after = (await posts()).filter(
+    (post) => post.clock && post.at > resumed,
+  );
+  // The clock posts once a display frame: at least 20 in a second, even on a slow runner.
+  expect(after.length).toBeGreaterThan(20);
+
+  // Played to the end, the preview goes quiet: nothing posts once a display frame while idle.
+  await expect(
+    page.getByRole("button", { name: "Current time. Click to type a time." }),
+  ).toHaveText(/^00:00:\s*04:\s*29$/, { timeout: 10_000 });
+  await page.waitForTimeout(1000);
+  const idle = await page.evaluate(
+    () =>
+      new Promise<number>((resolve) => {
+        let count = 0;
+        const tally = ({ data }: MessageEvent) => {
+          if (
+            data?.source === "cutroom-preview" &&
+            (data.type === "levels" || data.type === "clock")
+          )
+            count += 1;
+        };
+        addEventListener("message", tally);
+        setTimeout(() => {
+          removeEventListener("message", tally);
+          resolve(count);
+        }, 2000);
+      }),
+  );
+  expect(idle).toBe(0);
+});

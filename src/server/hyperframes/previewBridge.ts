@@ -1560,6 +1560,12 @@ function installPreviewBridge(
   let metering = false;
   let stripMetering = false;
   let animation = 0;
+  /**
+   * The editor asked to play and has not paused. The runtime stops its own clock while a clip it
+   * needs is still loading and restarts it without a message, so the loop that posts the clock
+   * runs on this rather than on the runtime, and the posts come back when the hold ends.
+   */
+  let playRequested = false;
   /** A group's mixer strip: `track:<index>` for a Cutroom track bus, `bus:<id>` for a bus. */
   const stripOf = (id: string) => {
     const group = document.getElementById(id);
@@ -1618,7 +1624,8 @@ function installPreviewBridge(
       },
       "*",
     );
-    if (win.__player?.isPlaying()) animation = requestAnimationFrame(levels);
+    if (playRequested || win.__player?.isPlaying())
+      animation = requestAnimationFrame(levels);
     else {
       animation = 0;
       meter?.stop();
@@ -4961,6 +4968,7 @@ function installPreviewBridge(
           // Playback changes which clips show, as seeks do.
           recordRuntime();
           residentAudio(false);
+          playRequested = true;
           win.__player?.play();
           adjustment?.play();
           clearInterval(residency);
@@ -4979,6 +4987,7 @@ function installPreviewBridge(
           break;
         }
         case "pause":
+          playRequested = false;
           win.__player?.pause();
           clearInterval(residency);
           cancelAnimationFrame(animation);
@@ -5018,6 +5027,7 @@ function installPreviewBridge(
                 return;
               edges.push({ clipId: edge.clipId, time: edge.time });
             }
+            playRequested = false;
             win.__player?.pause();
             const version = ++pictureVersion;
             picture = showEditPicture(edges, version);
