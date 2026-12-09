@@ -127,6 +127,8 @@ export const PreviewTimingSchema = z.object({
   titleStyle: z.string().nullable(),
   /** The top-level composition's data-duration. */
   duration: z.string().nullable(),
+  /** The look's data-duration, which follows the timeline's length, so it is not structure. */
+  lookDuration: z.string().nullable(),
 });
 export type PreviewTiming = z.infer<typeof PreviewTimingSchema>;
 
