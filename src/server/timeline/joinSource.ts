@@ -1,4 +1,5 @@
 import { transform, transformStyleAttribute } from "lightningcss";
+import type { Declaration } from "lightningcss";
 import {
   isSubCompositionHost,
   parseNumeric,
@@ -86,6 +87,12 @@ export const staticPaintProperties: ReadonlySet<string> = new Set([
   "pointer-events",
 ]);
 
+// Lightning CSS reads properties it has no typed value for, such as object-fit, as custom ones.
+const propertyName = (declaration: Declaration) =>
+  declaration.property === "custom"
+    ? declaration.value.name
+    : declaration.property;
+
 /** Stylesheets that match Cutroom's current serializers for this timeline. */
 export function generatedTimelineStyles(parsed: ParsedComposition) {
   const { fps, clips } = parsed.timeline;
@@ -168,7 +175,7 @@ function joinStyles(parsed: ParsedComposition, elements: SourceElement[]) {
             }
           },
           Declaration(declaration) {
-            if (!staticPaintProperties.has(declaration.property))
+            if (!staticPaintProperties.has(propertyName(declaration)))
               stable = false;
           },
           Url({ url }) {
@@ -328,7 +335,7 @@ export function joinSourceCheck(
           code: Buffer.from(a.attrs.style ?? ""),
           visitor: {
             Declaration(declaration) {
-              if (!staticPaintProperties.has(declaration.property))
+              if (!staticPaintProperties.has(propertyName(declaration)))
                 stable = false;
               if (declaration.property === "position")
                 absolute =
