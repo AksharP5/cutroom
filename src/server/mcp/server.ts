@@ -57,6 +57,11 @@ import { registerFontTools } from "./fontTools";
 import { registerLibraryTools } from "./libraryTools";
 import { registerGradeTools } from "./gradeTools";
 import { registerMatteTools } from "./matteTools";
+import {
+  TranscriptDetailSchema,
+  transcriptChange,
+  transcriptsReply,
+} from "./transcriptReply";
 import { compactLint } from "../../shared/lint";
 import { canonicalProjectPath } from "../projects/path";
 import { externalHistoryCredential } from "../projects/historyActor";
@@ -713,27 +718,52 @@ export function createMcpServer(options: McpOptions = {}) {
     "transcripts_list",
     {
       description:
-        "Read source word timings, cut state, and current timeline positions.",
-      inputSchema: project,
+        "Read each transcript's words with their source timings, cut state and timeline positions in seconds. Pass transcriptId for one transcript and from/to for a stretch of the timeline. detail words lists each word: id, text, source start and end, cut, timelineStart and timelineEnd (null when cut). detail lines gives one line of text per subtitle cue or sentence, as \"12.40-15.10 cue-5-1..cue-5-7 So [um] we keep going\": its timeline span (cut when every word is), its first and last word ids, and its words, cut ones in brackets. A line's ids run in transcript order; read the line's stretch with detail words for the ids between. auto, the default, lists words while they stay under 64 KB, about 400 words, and gives lines past that. A cut word sits where restoring it would put it. wordCount, cutCount and duration cover the whole transcript.",
+      inputSchema: {
+        ...project,
+        transcriptId: z
+          .string()
+          .optional()
+          .describe("One transcript's ID; omit for all"),
+        from: z
+          .number()
+          .nonnegative()
+          .optional()
+          .describe("Timeline seconds; words ending after it are returned"),
+        to: z
+          .number()
+          .positive()
+          .optional()
+          .describe("Timeline seconds; words starting before it are returned"),
+        detail: TranscriptDetailSchema.default("auto").describe(
+          "words, lines, or auto: words while they fit in 64 KB",
+        ),
+      },
       annotations: readOnly,
     },
-    (input) => request(`/projects/${id(input.projectId)}/transcripts`),
+    ({ projectId, ...input }) =>
+      request(`/projects/${id(projectId)}/transcripts`, "GET", undefined, {
+        reply: (result) => transcriptsReply(result, input),
+      }),
   );
   registry.registerTool(
     "transcript_import",
     {
-      description: "Attach a word-timed transcript to a local media element.",
+      description:
+        "Attach a word-timed transcript to a local media element. Returns the transcript's id, word count and duration; read its words with transcripts_list.",
       inputSchema: TranscriptImportSchema.extend(project),
       annotations: edit,
     },
     ({ projectId, ...input }) =>
-      request(`/projects/${id(projectId)}/transcripts/import`, "POST", input),
+      request(`/projects/${id(projectId)}/transcripts/import`, "POST", input, {
+        reply: transcriptChange,
+      }),
   );
   registry.registerTool(
     "transcript_edit",
     {
       description:
-        "Cut or restore selected word IDs. Edits change the timeline source, preserve original media, and are undoable.",
+        "Cut or restore selected word IDs. Edits change the timeline source, preserve original media, and are undoable. Returns the transcript's counts and duration after the edit, and the timeline revision to pass to timeline_edit; read the words with transcripts_list.",
       inputSchema: CutWordsSchema.extend(transcript),
       annotations: edit,
     },
@@ -742,6 +772,20 @@ export function createMcpServer(options: McpOptions = {}) {
         `/projects/${id(projectId)}/transcripts/${id(transcriptId)}/cuts`,
         "POST",
         input,
+        {
+          reply: async (result) => {
+            const change = transcriptChange(result);
+            const timeline = await requestLocal(
+              `/api/cutroom/projects/${id(projectId)}/timeline?composition=${id(change.sourceFile)}`,
+            );
+            const revision = timeline.ok
+              ? z
+                  .object({ revision: z.string() })
+                  .safeParse(await timeline.json()).data?.revision
+              : undefined;
+            return { ...change, ...(revision && { revision }) };
+          },
+        },
       ),
   );
   registry.registerTool(

@@ -26,10 +26,11 @@ type TimelineFilters = { from?: number; to?: number; tracks?: number[] };
 /**
  * Replies keep their original shape until the clip JSON passes this size. A clip is about 530 bytes
  * (measured on a dialogue edit of linked picture and sound, b-roll and titles), so this is about
- * 490 clips: ordinary projects read as before and a 1,000-clip timeline answers with a summary.
- * MCP sends both text and structured content, so the reply is about twice this.
+ * 120 clips. A 25-minute talking head cut into 470 pieces read 187 KB, about 47,000 tokens, past
+ * the 25,000 an agent's MCP client takes in one reply, so a timeline that size answers with a
+ * summary.
  */
-const CLIP_DETAIL_BUDGET = 256 * 1024;
+const CLIP_DETAIL_BUDGET = 64 * 1024;
 const fitsClipBudget = (detail: unknown) =>
   Buffer.byteLength(JSON.stringify(detail)) <= CLIP_DETAIL_BUDGET;
 

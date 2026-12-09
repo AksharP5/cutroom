@@ -1,0 +1,152 @@
+import { expect, test } from "bun:test";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { z } from "zod";
+import { createMcpHttpHandler } from "../src/server/mcp/server";
+import { createTimelineRoutes } from "../src/server/timeline/routes";
+import { createCaptionRoutes } from "../src/server/captions/routes";
+import { createTranscriptService } from "../src/server/transcript/service";
+import { projectFixture } from "./project-fixture";
+
+/** Ten minutes of talk: 300 two-second cues of eight words, 2,400 words in all. */
+const srt = Array.from({ length: 300 }, (_, index) => {
+  const clock = (seconds: number) =>
+    `00:${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")},000`;
+  return `${index + 1}\n${clock(index * 2)} --> ${clock(index * 2 + 2)}\nso this is what we keep saying here\n`;
+}).join("\n");
+
+test("a long transcript reads as lines, a stretch of it as words, and edits answer with counts", async () => {
+  const fixture = await projectFixture();
+  const timeline = createTimelineRoutes(fixture.store, fixture.review);
+  fixture.app
+    .route("/api/cutroom", timeline)
+    .route(
+      "/api/cutroom",
+      createCaptionRoutes(
+        fixture.store,
+        fixture.review,
+        createTranscriptService(fixture.store),
+        timeline.editInWindow,
+      ),
+    );
+  const project = await fixture.store.create({ name: "Long talk" });
+  await writeFile(
+    join(project.path, "index.html"),
+    `<main data-composition-id="main" data-fps="30" data-duration="600"><video id="talk" class="clip" src="talk.mp4" data-start="0" data-duration="600" data-media-start="0" data-track-index="0"></video></main>`,
+  );
+  await writeFile(join(project.path, "talk.mp4"), "media");
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: createMcpHttpHandler({
+      fetch: (url, init) => fixture.app.request(url, init),
+    }),
+  });
+  const client = new Client({ name: "transcript-test", version: "1" });
+  try {
+    await client.connect(
+      new StreamableHTTPClientTransport(
+        new URL(`http://127.0.0.1:${server.port}/mcp`),
+      ),
+    );
+    /** The tool's result and the size of the text an agent reads. */
+    const call = async (name: string, args: Record<string, unknown>) => {
+      const answer = await client.callTool({
+        name,
+        arguments: { projectId: project.id, ...args },
+      });
+      expect(answer.isError, JSON.stringify(answer.content)).not.toBe(true);
+      const { content, structuredContent } = z
+        .object({
+          content: z.array(z.object({ text: z.string() })),
+          structuredContent: z.object({ result: z.unknown() }),
+        })
+        .parse(answer);
+      return {
+        result: structuredContent.result,
+        bytes: Buffer.byteLength(content.map(({ text }) => text).join("")),
+      };
+    };
+    const counts = z.object({
+      id: z.string(),
+      wordCount: z.number(),
+      cutCount: z.number(),
+      duration: z.number(),
+    });
+    // The import answers with the transcript's counts, not its 2,400 words.
+    const imported = await call("subtitles_import", {
+      mediaPath: "talk.mp4",
+      elementId: "talk",
+      format: "srt",
+      text: srt,
+    });
+    const transcript = counts.parse(imported.result);
+    expect(transcript).toMatchObject({ wordCount: 2400, cutCount: 0 });
+    expect(imported.bytes).toBeLessThan(1024);
+
+    const Lines = z.object({
+      detail: z.literal("lines"),
+      transcripts: z.array(counts.extend({ lines: z.array(z.string()) })),
+    });
+    const Words = z.object({
+      detail: z.literal("words"),
+      transcripts: z.array(
+        counts.extend({
+          words: z.array(z.object({ id: z.string(), cut: z.boolean() })),
+        }),
+      ),
+    });
+    // Unfiltered, the words would pass 64 KB, so the read gives one line per cue.
+    const whole = await call("transcripts_list", {});
+    const [read] = Lines.parse(whole.result).transcripts;
+    expect(read!.lines).toHaveLength(300);
+    expect(read!.lines[5]).toBe(
+      "10.00-12.00 cue-6-1..cue-6-8 so this is what we keep saying here",
+    );
+    expect(whole.bytes).toBeLessThan(64 * 1024);
+
+    // A stretch of it reads as words, with the ids to cut.
+    const stretch = await call("transcripts_list", {
+      transcriptId: transcript.id,
+      from: 10,
+      to: 14,
+    });
+    const [words] = Words.parse(stretch.result).transcripts;
+    expect(words!.words.map(({ id }) => id)).toEqual(
+      ["6", "7"].flatMap((cue) =>
+        Array.from({ length: 8 }, (_, index) => `cue-${cue}-${index + 1}`),
+      ),
+    );
+
+    // A cut answers with the counts and the timeline revision, not the transcript.
+    const cut = await call("transcript_edit", {
+      transcriptId: transcript.id,
+      action: "cut",
+      wordIds: ["cue-6-2", "cue-6-3"],
+    });
+    const after = counts.extend({ revision: z.string() }).parse(cut.result);
+    expect(after.cutCount).toBe(2);
+    expect(after.duration).toBeLessThan(600);
+    expect(cut.bytes).toBeLessThan(1024);
+    const { revision } = z
+      .object({ revision: z.string() })
+      .parse((await call("timeline_read", {})).result);
+    expect(after.revision).toBe(revision);
+
+    // Its cue's line marks the cut words.
+    const marked = await call("transcripts_list", {
+      from: 10,
+      to: 12,
+      detail: "lines",
+    });
+    expect(Lines.parse(marked.result).transcripts[0]!.lines[0]).toMatch(
+      /^10\.00-\d+\.\d\d cue-6-1\.\.cue-6-8 so \[this is\] what we keep saying here$/,
+    );
+  } finally {
+    await client.close();
+    server.stop(true);
+    await fixture.close();
+  }
+});
