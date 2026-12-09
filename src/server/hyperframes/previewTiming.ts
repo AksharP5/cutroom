@@ -24,6 +24,7 @@ import {
 } from "../timeline/titles";
 import type { PreviewTiming } from "../../shared/preview";
 import { LOOK_ATTRIBUTE } from "../../shared/timeline/look";
+import { soundSrc } from "./soundPreview";
 
 /** Only these attributes are re-read by the pinned runtime's timing observer. */
 const timingAttributes = [
@@ -606,7 +607,9 @@ function servedPiece(
       ({ name, value }) =>
         !isTiming(name) &&
         written.get(name) !== value &&
-        !compiledContext.has(name),
+        !compiledContext.has(name) &&
+        // The piece plays the sound copy its twin does.
+        !(name === "src" && value === soundSrc(written.get(name) ?? "")),
     ) ||
     [...written.keys()].some(
       (name) => !node.attrs.some((attribute) => attribute.name === name),

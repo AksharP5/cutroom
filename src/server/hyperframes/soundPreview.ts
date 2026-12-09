@@ -8,6 +8,8 @@ import type { MediaService } from "../media/service";
 
 /** The query that asks for a preview video's sound alone. */
 export const SOUND_PARAM = "cutroom-sound";
+/** An authored `<audio>` src as the preview serves it once the video's sound copy is made. */
+export const soundSrc = (src: string) => `${src}?${SOUND_PARAM}=1`;
 
 /** The sound copy of a project video the preview may play: null until it is made. */
 export function previewSound(
@@ -91,8 +93,7 @@ export async function soundPreview(
     .on("audio[src]", {
       element(element) {
         const src = element.getAttribute("src")!;
-        if (copied.has(src))
-          element.setAttribute("src", `${src}?${SOUND_PARAM}=1`);
+        if (copied.has(src)) element.setAttribute("src", soundSrc(src));
       },
     })
     .transform(html);
