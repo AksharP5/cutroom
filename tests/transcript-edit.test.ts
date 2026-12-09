@@ -1316,6 +1316,238 @@ test("a script cut keeps each piece's own gain, zoom and grade, as a razor does"
   }
 });
 
+test("restored words take back the settings of the piece that held them, and pieces join back", async () => {
+  const { fixture, service, project, index, lanes, commands } =
+    await offsetProject("Restored polish");
+  try {
+    const transcript = await service.importTranscript(project, {
+      sourceFile: "index.html",
+      mediaPath: "footage.mp4",
+      elementId: "take",
+      language: "en",
+      words: srtWords,
+    });
+    const edit = (action: "cut" | "restore", ...wordIds: string[]) =>
+      service.cutWords(project, transcript.id, { action, wordIds });
+    await edit("cut", "w7", "w21");
+    const first = await lanes();
+    await commands([
+      ...first.sound.map(({ id }, piece) => ({
+        type: "setClip",
+        clipId: id,
+        volume: [0.5, 0.8, 1.2][piece],
+      })),
+      {
+        type: "setClip",
+        clipId: first.picture[1]!.id,
+        region: {
+          effect: "zoom",
+          box: { x: 0.25, y: 0.25, width: 0.5, height: 0.5 },
+        },
+      },
+      {
+        type: "setClip",
+        clipId: first.picture[2]!.id,
+        grade: { adjust: { contrast: 0.2 } },
+      },
+    ]);
+    const pieces = async () => {
+      const html = await readFile(index, "utf8");
+      const { document } = parseSourceDocument(html);
+      const lane = (selector: string, settings: string[]) =>
+        [...document.querySelectorAll(selector)]
+          .sort(
+            (a, b) =>
+              Number(a.getAttribute("data-start")) -
+              Number(b.getAttribute("data-start")),
+          )
+          .map((element) =>
+            ["data-media-start", "data-duration", ...settings]
+              .map((name) => element.getAttribute(name) ?? "-")
+              .join(" "),
+          );
+      return {
+        picture: lane("video", ["data-cutroom-region", "data-color-grading"]),
+        sound: lane("audio", ["data-volume"]),
+        held: html.includes("data-cutroom-held"),
+      };
+    };
+    const polished = await pieces();
+    expect(polished.picture).toHaveLength(3);
+
+    // A cut across the edge between the zoomed shot and the graded one, and its restore: the
+    // graded words come back graded, at their own gain, not as the shot before them.
+    const across = ["w18", "w19", "w20", "w22", "w23", "w24"];
+    await edit("cut", ...across);
+    await edit("restore", ...across);
+    expect(await pieces()).toEqual(polished);
+
+    // The same when every word of the zoomed shot was cut, so no piece of it was left.
+    const zoomed = srtWords.slice(8, 21).map(({ id }) => id);
+    await edit("cut", ...zoomed);
+    expect((await pieces()).picture).toHaveLength(2);
+    expect((await pieces()).held).toBe(true);
+    await edit("restore", ...zoomed);
+    expect(await pieces()).toEqual(polished);
+
+    // A word cut inside the zoomed shot and restored leaves one piece again, zooming in and out.
+    await edit("cut", "w14");
+    expect((await pieces()).picture).toHaveLength(4);
+    await edit("restore", "w14");
+    expect(await pieces()).toEqual(polished);
+  } finally {
+    await service.dispose();
+    await fixture.close();
+  }
+});
+
+test("a clip keeps its transitions and zoom ramps on its outer edges through script cuts", async () => {
+  // The take sits between an intro and an outro, with a dissolve from one and into the other.
+  const frames = (count: number) => String((count * 1001) / 30000);
+  const { fixture, service, project, index, commands } = await offsetProject(
+    "Edges",
+    `<!doctype html><html><body><main data-composition-id="main" data-width="1920" data-height="1080" data-fps="30000/1001" data-duration="${frames(960)}"><video id="intro" class="clip" src="footage.mp4" muted data-start="0" data-duration="${frames(30)}" data-track-index="0" data-media-start="5"></video><video id="take" class="clip" src="footage.mp4" muted data-start="${frames(30)}" data-duration="${frames(900)}" data-track-index="0" data-media-start="0"></video><video id="outro" class="clip" src="footage.mp4" muted data-start="${frames(930)}" data-duration="${frames(30)}" data-track-index="0" data-media-start="5"></video></main></body></html>`,
+  );
+  try {
+    const transcript = await service.importTranscript(project, {
+      sourceFile: "index.html",
+      mediaPath: "footage.mp4",
+      elementId: "take",
+      language: "en",
+      // The first word starts on the clip's first frame and the last ends on its last.
+      words: srtWords.map((word, index) =>
+        index === 0
+          ? { ...word, start: 0 }
+          : index === srtWords.length - 1
+            ? { ...word, end: (900 * 1001) / 30000 }
+            : word,
+      ),
+    });
+    const edit = (action: "cut" | "restore", ...wordIds: string[]) =>
+      service.cutWords(project, transcript.id, { action, wordIds });
+    await commands([
+      {
+        type: "setTransition",
+        from: "intro",
+        to: "take",
+        transition: { duration: 15, alignment: "start" },
+      },
+      {
+        type: "setTransition",
+        from: "take",
+        to: "outro",
+        transition: { duration: 15, alignment: "end" },
+      },
+      {
+        type: "setClip",
+        clipId: "take",
+        region: {
+          effect: "zoom",
+          box: { x: 0.25, y: 0.25, width: 0.5, height: 0.5 },
+        },
+      },
+    ]);
+    const edges = async () => {
+      const { document } = parseSourceDocument(await readFile(index, "utf8"));
+      return [...document.querySelectorAll("video:not(#intro):not(#outro)")]
+        .sort(
+          (a, b) =>
+            Number(a.getAttribute("data-start")) -
+            Number(b.getAttribute("data-start")),
+        )
+        .map((element) => {
+          const { in: rampIn, out: rampOut } = JSON.parse(
+            element.getAttribute("data-cutroom-region")!,
+          );
+          return [
+            rampIn > 0 && "zoom in",
+            element.hasAttribute("data-transition-in") && "dissolve in",
+            rampOut > 0 && "zoom out",
+            element.hasAttribute("data-transition-out") && "dissolve out",
+          ]
+            .filter(Boolean)
+            .join(", ");
+        });
+    };
+    const whole = "zoom in, dissolve in, zoom out, dissolve out";
+    expect(await edges()).toEqual([whole]);
+    // Cutting the first or last words trims the clip, which keeps its edges.
+    await edit("cut", "w0");
+    await edit("cut", "w69");
+    expect(await edges()).toEqual([whole]);
+    // A word cut inside it is a join in the speech, with no transition or ramp.
+    await edit("cut", "w30");
+    expect(await edges()).toEqual([
+      "zoom in, dissolve in",
+      "zoom out, dissolve out",
+    ]);
+    await edit("restore", "w0", "w30", "w69");
+    expect(await edges()).toEqual([whole]);
+
+    // Keyframes play from the clip's first frame, so a word restored after cutting everything
+    // cannot start it.
+    await commands([
+      {
+        type: "setKeyframe",
+        clipId: "take",
+        property: "opacity",
+        frame: 0,
+        value: 0.5,
+      },
+    ]);
+    await edit("cut", ...srtWords.map(({ id }) => id));
+    const cut = await readFile(index, "utf8");
+    await expect(edit("restore", "w30")).rejects.toThrow(
+      "A piece of this clip has keyframes or automation",
+    );
+    expect(await readFile(index, "utf8")).toBe(cut);
+  } finally {
+    await service.dispose();
+    await fixture.close();
+  }
+});
+
+test("a script cut refuses a clip with a piece moved to another track", async () => {
+  const { fixture, service, project, index, lanes, commands } =
+    await offsetProject(
+      "Moved piece",
+      offsetTake().replace(
+        "</main>",
+        '<div id="caption" class="clip" data-start="28" data-duration="1" data-track-index="2">Caption</div></main>',
+      ),
+    );
+  try {
+    const transcript = await service.importTranscript(project, {
+      sourceFile: "index.html",
+      mediaPath: "footage.mp4",
+      elementId: "take",
+      language: "en",
+      words: srtWords,
+    });
+    const edit = (...wordIds: string[]) =>
+      service.cutWords(project, transcript.id, { action: "cut", wordIds });
+    await edit("w10", "w30");
+    const { picture } = await lanes();
+    await commands([
+      {
+        type: "move",
+        clipIds: [picture[1]!.id],
+        trackBy: 2,
+        linked: false,
+      },
+    ]);
+    await commands([{ type: "setTrack", index: 2, locked: true }]);
+    const moved = await readFile(index, "utf8");
+    await expect(edit("w20")).rejects.toThrow(
+      "Pieces of this clip are on different tracks. Move them back onto one track to edit the script.",
+    );
+    expect(await readFile(index, "utf8")).toBe(moved);
+  } finally {
+    await service.dispose();
+    await fixture.close();
+  }
+});
+
 test("script cuts refuse a partner on a locked track, release a sound unlinked from its picture, and name a speed mismatch", async () => {
   const { fixture, service, project, index, lanes, commands } =
     await offsetProject("Partner rules");
