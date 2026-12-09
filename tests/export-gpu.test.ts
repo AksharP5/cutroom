@@ -99,6 +99,9 @@ test.skipIf(!Bun.which("ffmpeg"))(
         src: "source.mp4",
         path: source,
         video: { metadata, source: index },
+        cubes: [],
+        adjustmentCubes: [],
+        overTitleCubes: [],
         ...run,
       }));
       const encode = (size: DirectPlan, workDir: string, crf?: number) => {
