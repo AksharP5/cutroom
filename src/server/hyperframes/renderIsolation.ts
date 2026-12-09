@@ -30,12 +30,17 @@ import { registerPuppeteerLaunch } from "./puppeteerLaunch.ts";
 import type { Fps } from "../../shared/timeline/schema.ts";
 import type { ExportOptions } from "../../shared/export.ts";
 import type { EncodedPart } from "./directExport.ts";
+import { NvencError, type NvencSettings } from "./nvenc.ts";
 
 let rangeProgress: ((job: RenderProgress) => void) | undefined;
 type SpanSlice = { index: number; startFrame: number; endFrame: number };
 type FrameRange = { startFrame: number; endFrame: number };
 let spliced:
-  | { capture: { start: number; end: number }[]; parts: Promise<EncodedPart[]> }
+  | {
+      capture: { start: number; end: number }[];
+      parts: Promise<EncodedPart[]>;
+      nvenc?: NvencSettings;
+    }
   | undefined;
 
 let rangeFrames: FrameRange | undefined;
@@ -50,14 +55,18 @@ const captureFrames = (): { start: number; end: number }[] | undefined =>
     { start: rangeFrames.startFrame, end: rangeFrames.endFrame },
   ]);
 
-/** Has a marked export capture only these runs, and take the frames between from `parts`. */
+/**
+ * Has a marked export capture only these runs, and take the frames between from `parts`. The runs
+ * join those parts without re-encoding, so with `nvenc` they encode with NVENC at its settings too.
+ */
 export function spliceSourceParts(
   capture: { start: number; end: number }[],
   parts: Promise<EncodedPart[]>,
+  nvenc?: NvencSettings,
 ) {
   // A failure is reported where the span awaits the parts, after its captures.
   parts.catch(() => {});
-  spliced = { capture, parts };
+  spliced = { capture, parts, nvenc };
 }
 
 /**
@@ -101,6 +110,19 @@ async function encodeCaptured<Input extends ChunkEncode>(
   const name = (index: number) =>
     `frame_${String(index).padStart(6, "0")}.${extension}`;
   const { job } = input;
+  const nvenc = spliced?.nvenc;
+  // HyperFrames encodes with the GPU encoder it detects, which must be the one the parts used.
+  if (nvenc) {
+    const { getCachedGpuEncoder } = await import("@hyperframes/engine");
+    const found = await getCachedGpuEncoder();
+    if (found !== "nvenc")
+      throw new ExportStageError(
+        "encode",
+        new NvencError(
+          `HyperFrames found ${found ?? "no GPU encoder"}, not NVENC.`,
+        ),
+      );
+  }
   const total = capture.frames.length;
   let encoded = 0;
   const report = () => {
@@ -128,12 +150,27 @@ async function encodeCaptured<Input extends ChunkEncode>(
           // The run's own job copy keeps the chunk's counts; progress is reported across runs here.
           await encode({
             ...input,
-            job: { ...job, totalFrames: 0 },
+            job: {
+              ...job,
+              totalFrames: 0,
+              ...(nvenc && { config: { ...job.config, useGpu: true } }),
+            },
+            ...(nvenc && {
+              preset: { ...input.preset, preset: nvenc.preset },
+              effectiveQuality: nvenc.quality,
+            }),
             framesDir,
             outputPath: path,
             videoOnlyPath: path,
             gopSize: gopFor(run.frames),
             chunkedEncodeSize: run.frames,
+          }).catch((error: unknown) => {
+            throw new ExportStageError(
+              "encode",
+              nvenc && error instanceof Error
+                ? new NvencError(error.message, { cause: error })
+                : error,
+            );
           });
           const start = capture.frames[run.first]!;
           capture.parts.push({ start, end: start + run.frames, path });

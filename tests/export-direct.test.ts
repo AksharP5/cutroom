@@ -916,6 +916,106 @@ async function titledProject(root: string, fps: Fps) {
 }
 
 test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
+  "a source part that fails stops a mixed export before its captured runs encode, and names the cause",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "export-failing-part-"));
+    const scratchDir = `${root}-scratch`;
+    const workers = createRenderWorkers({ scratchDir });
+    const fps = { num: 30, den: 1 };
+    const path = process.env.PATH;
+    try {
+      await Promise.all([
+        source(join(root, "a.mp4"), "640x360", "30", BT709, true),
+        source(join(root, "b.mp4"), "640x360", "30", BT709),
+        command([
+          ...["ffmpeg", "-v", "error", "-f", "lavfi", "-i"],
+          "aevalsrc=0.15*sin(2*PI*180*t):s=48000:c=stereo:d=4",
+          join(root, "bed.wav"),
+        ]),
+      ]);
+      const base = parseComposition(
+        project(fps, [
+          { src: "a.mp4", start: 0, frames: 60, mediaStart: 0 },
+          { src: "b.mp4", start: 60, frames: 60, mediaStart: 0 },
+        ]),
+        emptyTimelineSettings(),
+      );
+      const origins = new Map<string, ClipOrigin>();
+      const timeline = applyAll(
+        base.timeline,
+        CommandSchema.array().parse([
+          {
+            type: "insert",
+            track: 3,
+            at: 20,
+            clip: {
+              kind: "adjustment",
+              id: "blur",
+              duration: 15,
+              region: {
+                effect: "blur",
+                box: { x: 0.2, y: 0.2, width: 0.6, height: 0.6 },
+                blur: 9,
+              },
+            },
+          },
+        ]),
+        {
+          mediaLengths: new Map([
+            ["a.mp4", 5],
+            ["b.mp4", 5],
+            ["bed.wav", 4],
+          ]),
+          onCreate: (id, origin) => origins.set(id, origin),
+        },
+      );
+      await writeFile(
+        join(root, "index.html"),
+        patchComposition(base, timeline, origins),
+      );
+      // b.mp4's source parts fail on every encoder, as a source that cannot be read would.
+      const bin = join(root, "bin");
+      const log = join(root, "ffmpeg.log");
+      await mkdir(bin);
+      await writeFile(
+        join(bin, "ffmpeg"),
+        `#!/bin/sh
+echo "$*" >> '${log}'
+case "$*" in *b.mp4*parts/source-*) echo "b.mp4 cannot be read" >&2; exit 1;; esac
+exec '${Bun.which("ffmpeg")}' "$@"
+`,
+        { mode: 0o755 },
+      );
+      process.env.PATH = `${bin}:${path}`;
+      const state = workers.start(
+        {
+          project: { id: "failing", dir: root },
+          outputPath: join(root, "out.mp4"),
+          format: "mp4",
+          fps,
+          quality: "standard",
+          jobId: "failing",
+        },
+        { filename: "out.mp4", directory: root, range: null },
+      );
+      while (state.status === "rendering") await Bun.sleep(50);
+      expect(state.status).toBe("failed");
+      expect(state.error).toContain("b.mp4 cannot be read");
+      // The span stopped when the part failed, before it encoded the blur it captured.
+      const calls = await readFile(log, "utf8");
+      expect(calls).toContain("parts/source-");
+      expect(calls).not.toContain(".run-");
+    } finally {
+      process.env.PATH = path;
+      await workers.cancelAll();
+      await rm(root, { recursive: true, force: true });
+      await rm(scratchDir, { recursive: true, force: true });
+    }
+  },
+  90_000,
+);
+
+test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
   "a title that fails to capture beside the encode falls back to frame capture",
   async () => {
     const root = await mkdtemp(join(tmpdir(), "export-title-failure-"));
@@ -1011,6 +1111,10 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
     const root = await mkdtemp(join(tmpdir(), "export-effects-"));
     const scratchDir = `${root}-scratch`;
     const direct = createRenderWorkers({ scratchDir });
+    // Forced on: where NVENC is missing, as in CI, the export fails with it and runs again on libx264.
+    // So only a machine with NVENC checks that a mixed export chooses it; CI checks the fallback.
+    const gpu = createRenderWorkers({ scratchDir, gpu: async () => true });
+    const nvenc = (await probeNvenc()) ? "h264_nvenc" : "libx264";
     const capture = createRenderWorkers({ scratchDir, directExport: false });
     const fps = { num: 60, den: 1 };
     const range = { start: 0, end: 240 };
@@ -1199,11 +1303,12 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
       };
       expect([lookups(0), lookups(20)]).toEqual([1, 2]);
       const outputs = [];
-      for (const [workers, renderer] of [
-        [capture, "capture"],
-        [direct, "mixed"],
+      for (const [workers, renderer, encoder] of [
+        [capture, "capture", undefined],
+        [direct, "mixed", "libx264"],
+        [gpu, "mixed", nvenc],
       ] as const) {
-        const filename = `${renderer}.mp4`;
+        const filename = `effects-${outputs.length}.mp4`;
         const state = workers.start(
           {
             project: { id: "effects", dir: root },
@@ -1211,37 +1316,66 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
             format: "mp4",
             fps,
             quality: "high",
-            jobId: renderer,
+            jobId: filename,
           },
           { filename, directory: root, range },
         );
         while (state.status === "rendering") await Bun.sleep(50);
         expect(state.error).toBeUndefined();
         expect(state.renderer).toBe(renderer);
+        expect(state.encoder).toBe(encoder);
+        // libx264 signs every part it encodes, and the join keeps each part's bytes.
+        if (encoder)
+          expect(
+            (await readFile(state.outputPath!)).includes("x264 - core"),
+          ).toBe(encoder === "libx264");
         outputs.push(state.outputPath);
       }
-      const [reference, mixed] = outputs;
-      await expectParity(mixed!, reference!, range.end);
+      const [referencePath, cpuPath] = outputs;
+      await expectParity(cpuPath!, referencePath!, range.end);
+      const [reference, ...mixed] = await Promise.all(outputs.map(decode));
+      const [cpu] = mixed;
       // Mapping pixel indices instead of pixel centres moved the 2.5x hold 0.75 px up and left,
       // which doubled its difference from capture: 1.2/255 against 0.55.
-      const [ours, theirs] = await Promise.all([mixed, reference].map(decode));
       const size = WIDTH * HEIGHT * 3;
       let held = 0;
       for (let i = 26 * size; i < 45 * size; i++)
-        held += Math.abs(ours![i]! - theirs![i]!);
+        held += Math.abs(cpu![i]! - reference![i]!);
       expect(held / (19 * size)).toBeLessThan(0.9);
-      const [referenceAudio, mixedAudio] = await Promise.all(
+      const [referenceAudio, ...mixedAudio] = await Promise.all(
         outputs.map(sound),
       );
-      expect(mixedAudio!.length).toBe(referenceAudio!.length);
+      expect(reference!.length).toBe(range.end * WIDTH * HEIGHT * 3);
       const power = (samples: Float32Array) =>
         samples.reduce((sum, sample) => sum + sample ** 2, 0);
-      const audioDb =
-        10 * Math.log10(power(mixedAudio!) / power(referenceAudio!));
-      expect(Math.abs(audioDb)).toBeLessThanOrEqual(0.1);
-      console.info("Effect export parity", { audioDb });
+      for (const [index, picture] of mixed.entries()) {
+        expect(picture!.length).toBe(reference!.length);
+        const max = [0, 0, 0];
+        const mean = [0, 0, 0];
+        for (let i = 0; i < reference!.length; i++) {
+          const channel = i % 3;
+          const error = Math.abs(reference![i]! - picture![i]!);
+          mean[channel]! += error;
+          max[channel] = Math.max(max[channel]!, error);
+        }
+        for (const error of mean)
+          expect(error / (reference!.length / 3)).toBeLessThan(4);
+        const audio = mixedAudio[index]!;
+        expect(audio.length).toBe(referenceAudio!.length);
+        const audioDb = 10 * Math.log10(power(audio) / power(referenceAudio!));
+        expect(Math.abs(audioDb)).toBeLessThanOrEqual(0.1);
+        console.info("Effect export parity", outputs[index + 1], {
+          meanRgb: mean.map((sum) => sum / (reference!.length / 3)),
+          maxRgb: max,
+          audioDb,
+        });
+      }
     } finally {
-      await Promise.all([direct.cancelAll(), capture.cancelAll()]);
+      await Promise.all([
+        direct.cancelAll(),
+        gpu.cancelAll(),
+        capture.cancelAll(),
+      ]);
       await rm(root, { recursive: true, force: true });
       await rm(scratchDir, { recursive: true, force: true });
     }

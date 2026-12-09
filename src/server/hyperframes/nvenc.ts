@@ -10,6 +10,10 @@ export const NVENC = {
   standard: { preset: "p5", quality: 23 },
   high: { preset: "p5", quality: 20 },
 } as const;
+export type NvencSettings = (typeof NVENC)[keyof typeof NVENC];
+
+/** An NVENC encode failed, so the export can run again on libx264. */
+export class NvencError extends Error {}
 
 /**
  * Whether this machine's FFmpeg can encode a 1080p frame with NVENC at Standard's settings. False
