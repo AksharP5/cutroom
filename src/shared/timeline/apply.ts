@@ -3722,12 +3722,13 @@ function assertLinksInStep(
     for (const clip of playing(old)) {
       const by = moved(old, clip);
       if (by === undefined) continue;
-      const frames = by / frame;
+      // Whole frames, and only those the clip played before: frames a trim added played nowhere.
+      const frames = Math.round(by / frame);
       const piece = {
         clip,
         by,
-        from: clip.start - frames,
-        to: clipEnd(clip) - frames,
+        from: Math.max(old.start, clip.start - frames),
+        to: Math.min(clipEnd(old), clipEnd(clip) - frames),
       };
       links.set(old.link, [...(links.get(old.link) ?? []), piece]);
     }
@@ -4124,7 +4125,7 @@ type Outcome =
   /** The clip the trim lengthens, which no partner on a track that follows can match. */
   | { kind: "trimmed" };
 
-function sameOutcome(a: Outcome, b: Outcome) {
+function sameOutcome(a: Outcome, b: Outcome): boolean {
   switch (a.kind) {
     case "trimmed":
       return false;

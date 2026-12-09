@@ -1230,6 +1230,83 @@ test("a ripple extension cuts both of a linked pair when one can't play on and t
   }
 });
 
+test("a ripple extension over a linked pair cut at the edit is never refused at any frame rate", () => {
+  // The picture has room to play on but its separately recorded sound ends with the clip, so both
+  // are cut at the edit and their later pieces move by the added time. Frame lengths that aren't
+  // exact in seconds must not read as drift.
+  for (const fps of [
+    { num: 24, den: 1 },
+    { num: 25, den: 1 },
+    { num: 30000, den: 1001 },
+    { num: 30, den: 1 },
+    { num: 60, den: 1 },
+  ])
+    for (let edge = 20; edge <= 140; edge += 7) {
+      const state = normalizeTimeline({
+        ...timeline([
+          clip("head", 0, 0, edge),
+          clip("bv", 1, 0, 160, {
+            src: "broll.mp4",
+            sourceDuration: 600,
+            link: "b",
+          }),
+          clip("ba", 2, 0, 160, {
+            kind: "audio",
+            src: "broll.wav",
+            sourceDuration: (160 * fps.den) / fps.num,
+            link: "b",
+          }),
+        ]),
+        fps,
+      });
+      for (let added = 1; added <= 120; added++) {
+        const result = run(state, {
+          type: "trim",
+          clipId: "head",
+          edge: "end",
+          to: edge + added,
+          ripple: true,
+        });
+        const spans = (track: number) =>
+          result.clips
+            .filter((item) => item.track === track)
+            .map((item) => [item.start, item.duration])
+            .toSorted((a, b) => a[0]! - b[0]!);
+        expect(spans(2)).toEqual(spans(1));
+      }
+    }
+});
+
+test("an unlinked ripple trim over an L-cut cuts the sound tail at the edit and moves it with what follows", () => {
+  const result = run(
+    timeline([
+      clip("v1", 0, 0, 100, { link: "one" }),
+      clip("v2", 0, 100, 100, { mediaStart: 100 / 30, link: "two" }),
+      clip("a1", 1, 0, 120, { kind: "audio", link: "one" }),
+      clip("a2", 1, 120, 80, {
+        kind: "audio",
+        mediaStart: 120 / 30,
+        link: "two",
+      }),
+    ]),
+    {
+      type: "trim",
+      clipId: "v1",
+      edge: "end",
+      to: 101,
+      ripple: true,
+      linked: false,
+    },
+  );
+  expect(positions(result)).toEqual({
+    v1: [0, 0, 101],
+    v2: [0, 101, 100],
+    a1: [1, 0, 100],
+    "a1-2": [1, 101, 20],
+    a2: [1, 121, 80],
+  });
+});
+
 test("ripple delete removes the union of selected linked spans without a smallest-gap holdback", () => {
   const interview = timeline([
     clip("s1", 0, 0, 100, { link: "l1" }),
