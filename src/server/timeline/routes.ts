@@ -96,8 +96,6 @@ import {
 import type { ProjectStore } from "../projects/store";
 import {
   compositionScope,
-  compositionMarkup,
-  projectTimeline,
   rebaseClipboard,
   declareTrackLayer,
   parseComposition,
@@ -114,6 +112,7 @@ import type { HistoryWho } from "../history/historyLog";
 import { joinSourceCheck } from "./joinSource";
 import { animationFeedback } from "./animationFeedback";
 import { mediaFacts } from "./media";
+import { readTimeline } from "./read";
 import { prepareFrozenFrames, saveFrozenFrames } from "./freeze";
 import { freezeCompanion } from "../projects/freezeAssets";
 import { versionFiles } from "./versions";
@@ -128,7 +127,7 @@ import {
   duckPlan,
   loudnessPlan,
 } from "./audio";
-import { declaredFonts, undeclaredFontReason } from "./titles";
+import { undeclaredFontReason } from "./titles";
 import { GradeLutSaveSchema } from "../../shared/timeline/grade";
 import { bakeGrade, readCube, saveLut } from "../grade/luts";
 
@@ -305,40 +304,18 @@ export function createTimelineRoutes(
       store.document(project),
     ]);
     const settings = document.timelines[composition] ?? emptyTimelineSettings();
-    // One scope for reading, media discovery, and the readback after an edit.
-    const scope = compositionScope(composition);
-    const markup = compositionMarkup(source.content, scope);
-    const [
-      { lengths, rates, silent, files, footageRefusals, footageColours },
-      inheritedFonts,
-    ] = await Promise.all([
-      mediaFacts(project, composition, markup.sources({ versions: true })),
-      composition === "index.html"
-        ? []
-        : readSource(project, "index.html").then(({ content }) =>
-            declaredFonts(content),
-          ),
-    ]);
-    const fonts = new Set([
-      ...declaredFonts(source.content),
-      ...inheritedFonts,
-    ]);
+    const { scope, facts, parsed } = await readTimeline(
+      project,
+      composition,
+      source.content,
+      settings,
+    );
     return {
       source,
       document,
       scope,
-      lengths,
-      rates,
-      silent,
-      files,
-      footageRefusals,
-      footageColours,
-      parsed: projectTimeline(markup, settings, {
-        mediaLengths: lengths,
-        silentMedia: silent,
-        mediaFiles: files,
-        fonts,
-      }),
+      ...facts,
+      parsed,
       revision: revisionOf(source.version, settings),
     };
   };

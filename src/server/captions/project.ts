@@ -16,13 +16,18 @@ import {
   toFrames,
   toSeconds,
 } from "../../shared/timeline/apply";
-import type { Fps } from "../../shared/timeline/schema";
+import type {
+  Fps,
+  Timeline,
+  TimelineSettings,
+} from "../../shared/timeline/schema";
 import { readSource } from "../projects/store";
 import type { ProjectStore } from "../projects/store";
 import { projectWritePath } from "../projects/path";
 import { setElementAttributes } from "../timeline/composition";
 import type { ParsedComposition } from "../timeline/composition";
 import { transcriptView } from "../transcript/cuts";
+import { readTimeline } from "../timeline/read";
 import { groupWords, readCaptions, renderCaptions } from "./captions";
 import type { CaptionsFrame } from "./captions";
 
@@ -237,12 +242,13 @@ export function captionsView(
   transcript: Transcript,
   sourceFile: string,
   html: string,
+  timeline: Timeline,
 ): CaptionsView {
   const composition = compositionFrame(html);
   const edits = captionEdits(placed.captions, transcript);
   let stale = true;
   try {
-    const view = transcriptView(transcript, parseSourceDocument(html).document);
+    const view = transcriptView(transcript, timeline);
     const layout = layoutCaptions(
       view,
       placed.captions.style,
@@ -324,6 +330,7 @@ export async function followTranscript(
   transcript: Transcript,
   sourceFile: string,
   html: string,
+  settings: TimelineSettings,
   style?: CaptionStyle,
 ): Promise<{ html: string; files: FileMutationInput[] } | null> {
   const placed = (await placedCaptions(project, sourceFile, html)).find(
@@ -331,7 +338,10 @@ export async function followTranscript(
   );
   if (!placed) return null;
   const composition = compositionFrame(html);
-  const view = transcriptView(transcript, parseSourceDocument(html).document);
+  const view = transcriptView(
+    transcript,
+    (await readTimeline(project, sourceFile, html, settings)).parsed.timeline,
+  );
   const layout = layoutCaptions(
     view,
     style ?? placed.captions.style,
