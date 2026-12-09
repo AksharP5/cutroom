@@ -237,10 +237,10 @@ test("titles capture beside the encode only when it costs them no browsers", () 
     planTitleCapture({ available: 12 * GiB, frames: 120, pixels }),
   ).toEqual({ browsers: 2, overlap: true });
   // With room for its one browser beside a single encoder, the title captures first rather
-  // than hold the encode to that encoder.
+  // than hold the encode to that encoder, unless the machine encodes one part at a time anyway.
   expect(
     planTitleCapture({ available: 5.25 * GiB, frames: 120, pixels }),
-  ).toEqual({ browsers: 1, overlap: false });
+  ).toEqual({ browsers: 1, overlap: PARALLEL_ENCODES === 1 });
   // A title over most of a 3:00 cut gets more browsers first than the encoders leave room for,
   // and beside the encode nothing would hide the slower capture.
   expect(
