@@ -172,3 +172,66 @@ test("Script and MCP protect overlapping words and allow editing them together",
   expect((await request.post(`${url}/history/redo`)).ok()).toBe(true);
   expect(views.parse(await view()).transcripts[0]?.cutWordIds).toEqual([]);
 });
+
+test("cutting a take's first word keeps the Script panel on the take", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "First word cut" },
+      })
+    ).json(),
+  );
+  const video = (name: string, seconds: string) =>
+    execFileSync("ffmpeg", [
+      "-v",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      "color=c=blue:s=320x180:r=30",
+      "-t",
+      seconds,
+      "-c:v",
+      "libvpx",
+      "-pix_fmt",
+      "yuv420p",
+      join(project.path, name),
+    ]);
+  video("take.webm", "3");
+  video("broll.webm", "1");
+  await writeFile(
+    join(project.path, "index.html"),
+    '<!doctype html><html><body><main data-composition-id="main" data-width="320" data-height="180" data-fps="30" data-duration="3"><video id="take" class="clip" src="take.webm" data-start="0" data-duration="3" data-track-index="0"></video><video id="broll" class="clip" src="broll.webm" data-start="2" data-duration="1" data-track-index="1"></video></main></body></html>',
+  );
+  const imported = await request.post(
+    `/api/cutroom/projects/${project.id}/transcripts/import`,
+    {
+      data: {
+        mediaPath: "take.webm",
+        elementId: "take",
+        words: [
+          { id: "one", text: "One", start: 0, end: 1 },
+          { id: "two", text: "two", start: 1, end: 2 },
+          { id: "three", text: "three", start: 2, end: 3 },
+        ],
+      },
+    },
+  );
+  expect(imported.ok()).toBe(true);
+
+  await page.goto(`/#project/${project.id}`);
+  await page.getByRole("button", { name: "Script", exact: true }).click();
+  const panel = page.getByRole("region", { name: "Script editor" });
+  const word = (name: string) =>
+    panel.getByRole("button", { name, exact: true });
+  await word("One").click();
+  await panel.getByRole("button", { name: "Cut", exact: true }).click();
+
+  await expect(word("One")).toHaveClass(/word-cut/);
+  await expect(page.getByLabel("Footage", { exact: true })).toHaveText(
+    "take.webm",
+  );
+});
