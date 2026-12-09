@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import {
   PARALLEL_ENCODES,
   planCaptureBrowsers,
+  planTitleCapture,
 } from "../src/server/hyperframes/exportMemory";
 import {
   captureDocument,
@@ -227,4 +228,22 @@ test("a 4K export leaves room for its encoder, which ProRes needs most of", () =
       prores: true,
     }),
   ).toMatchObject({ browsers: 1 });
+});
+
+test("titles capture beside the encode only when it costs them no browsers", () => {
+  const pixels = 1920 * 1080;
+  // A 4 s lower third wants two browsers, which fit beside the encoders.
+  expect(
+    planTitleCapture({ available: 12 * GiB, frames: 120, pixels }),
+  ).toEqual({ browsers: 2, overlap: true });
+  // With room for its one browser beside a single encoder, the title captures first rather
+  // than hold the encode to that encoder, unless the machine encodes one part at a time anyway.
+  expect(
+    planTitleCapture({ available: 5.25 * GiB, frames: 120, pixels }),
+  ).toEqual({ browsers: 1, overlap: PARALLEL_ENCODES === 1 });
+  // A title over most of a 3:00 cut gets more browsers first than the encoders leave room for,
+  // and beside the encode nothing would hide the slower capture.
+  expect(
+    planTitleCapture({ available: 16 * GiB, frames: 5100, pixels }),
+  ).toEqual({ browsers: 8, overlap: false });
 });

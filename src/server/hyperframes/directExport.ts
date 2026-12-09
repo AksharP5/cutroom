@@ -74,12 +74,14 @@ type Piece = SourceSegment &
   MediaInput & {
     /** The clip's grade, and the adjustments above it when they follow at once. */
     cube?: string;
-    foreground?: { path: string; start: number };
+    foreground?: TitleLayer;
     adjustmentCube?: string;
     overTitleCube?: string;
     /** The covering picture a dissolve fades this one over. */
     under?: Piece;
   };
+/** A title captured on its own transparent layer, over the export's frames start to end. */
+export type TitleLayer = { path: string; start: number; end: number };
 /** An encoded run of frames, in the export's frame numbers. */
 export type EncodedPart = { start: number; end: number; path: string };
 
@@ -100,8 +102,8 @@ function partition(pieces: Piece[]) {
         inputs + opens > PART_INPUTS ||
         (part.length &&
           (part.at(-1)!.end !== start ||
-            piece.foreground ||
-            part.at(-1)!.foreground))
+            piece.title !== undefined ||
+            part.at(-1)!.title !== undefined))
       ) {
         parts.push(part);
         part = [];
@@ -529,7 +531,7 @@ function plainVideo(piece: SourceSegment) {
 }
 
 function cacheablePiece(piece: Piece) {
-  return !!piece.video?.revision && !piece.foreground && plainVideo(piece);
+  return !!piece.video?.revision && plainVideo(piece);
 }
 
 /** Encodes one part's pieces in a single FFmpeg process, retrying only the pieces that missed. */
@@ -864,6 +866,8 @@ type Encoding = {
   encoders?: number;
   engineConfig: EngineConfig;
   partCache?: { dir: string; projectDir: string };
+  /** The title layers, which may still be capturing: parts with a title wait for them. */
+  titles?: Promise<TitleLayer[]>;
   signal: AbortSignal;
 };
 
@@ -885,6 +889,26 @@ export async function encodeSourceParts(
     end: pieces.at(-1)!.end,
     path: join(partsDir, `source-${String(index).padStart(4, "0")}.mp4`),
   }));
+  const titled = (part: (typeof parts)[number]) =>
+    part.pieces.some((piece) => piece.title !== undefined);
+  // Untitled parts go first, so they encode while the title layers are captured.
+  const queue = [
+    ...parts.filter((part) => !titled(part)),
+    ...parts.filter(titled),
+  ];
+  const layered = async (part: (typeof parts)[number]) => {
+    if (!titled(part)) return part.pieces;
+    const layers = (await input.titles) ?? [];
+    return part.pieces.map((piece) => {
+      if (piece.title === undefined) return piece;
+      const foreground = layers.find(
+        ({ start, end }) => start <= piece.start && piece.start < end,
+      );
+      if (!foreground)
+        throw new Error(`Missing transparent layer for "${piece.title}".`);
+      return { ...piece, foreground };
+    });
+  };
   const encodeAll = async (encoder: VideoEncoder) => {
     const options = sourceEncoder(input, encoder);
     // The first failure stops the other parts; every FFmpeg has exited once they settle.
@@ -909,27 +933,33 @@ export async function encodeSourceParts(
           length: Math.min(input.encoders ?? PARALLEL_ENCODES, parts.length),
         },
         async () => {
-          while (next < parts.length && !signal.aborted) {
-            const part = parts[next++]!;
-            await encodePart({
-              pieces: part.pieces,
-              outputPath: part.path,
-              fps,
-              width: plan.width,
-              height: plan.height,
-              encoder: options,
-              signal,
-              timeout: input.engineConfig.ffmpegEncodeTimeout,
-              cache:
-                cache && part.pieces.every(cacheablePiece) ? cache : undefined,
-              onFrames: (frames) => {
-                encoded += frames;
-                input.onFrames(frames);
-              },
-            }).catch((error: unknown) => {
-              failed.abort();
-              throw error;
-            });
+          while (next < queue.length && !signal.aborted) {
+            const part = queue[next++]!;
+            await layered(part)
+              .then((pieces) =>
+                encodePart({
+                  pieces,
+                  outputPath: part.path,
+                  fps,
+                  width: plan.width,
+                  height: plan.height,
+                  encoder: options,
+                  signal,
+                  timeout: input.engineConfig.ffmpegEncodeTimeout,
+                  cache:
+                    cache && part.pieces.every(cacheablePiece)
+                      ? cache
+                      : undefined,
+                  onFrames: (frames) => {
+                    encoded += frames;
+                    input.onFrames(frames);
+                  },
+                }),
+              )
+              .catch((error: unknown) => {
+                failed.abort();
+                throw error;
+              });
           }
         },
       ),
@@ -947,6 +977,8 @@ export async function encodeSourceParts(
   if (input.gpu && input.crf === undefined) {
     const nvenc = await encodeAll("h264_nvenc");
     if (!nvenc.failure) return done("h264_nvenc");
+    // A failed title capture is not the encoder's failure: it stops the export here.
+    await input.titles;
     const { reason } = nvenc.failure;
     console.warn(
       "NVENC could not encode this export, so libx264 encodes it:",
