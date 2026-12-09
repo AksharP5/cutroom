@@ -447,16 +447,30 @@ export type CompositionScope = "document" | "sub-composition";
 export const compositionScope = (path: string): CompositionScope =>
   path === "index.html" ? "document" : "sub-composition";
 
+/**
+ * The template a sub-composition's content is in. The empty template a Script cut leaves where its
+ * take sat (`scriptAnchor` in the export planners) is not a scene, so a duplicated timeline that
+ * carries one still reads its live tree.
+ */
+function sceneTemplate(live: SourceElement[], scope: CompositionScope) {
+  if (scope !== "sub-composition") return undefined;
+  return live.find(
+    (element) =>
+      element.tag === "template" &&
+      !(
+        element.attrs["data-cutroom-anchor"] !== undefined &&
+        !element.content.length
+      ),
+  );
+}
+
 /** The elements a composition renders in its scope; projection, readback, and media all use it. */
 export function scopeElements(
   roots: SourceElement[],
   scope: CompositionScope,
 ): SourceElement[] {
   const live = [...descendants(roots)];
-  const template =
-    scope === "sub-composition"
-      ? live.find((element) => element.tag === "template")
-      : undefined;
+  const template = sceneTemplate(live, scope);
   return template ? [...descendants(template.content)] : live;
 }
 
@@ -2972,10 +2986,7 @@ function cssString(value: string): string {
 
 function stylesheetLocation(roots: SourceElement[], scope: CompositionScope) {
   const live = [...descendants(roots)];
-  const template =
-    scope === "sub-composition"
-      ? live.find((element) => element.tag === "template")
-      : undefined;
+  const template = sceneTemplate(live, scope);
   const head = template
     ? undefined
     : live.find((element) => element.tag === "head");
