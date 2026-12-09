@@ -525,6 +525,55 @@ test("trims a title under an active grade within the same viewer document", asyn
   expect(await frame.getAttribute("src")).toBe(document);
 });
 
+test("a look follows an edit that lengthens the timeline within the same viewer document", async ({
+  page,
+  request,
+}) => {
+  const project = await projectWithAdjustment(request, true, false);
+  const file = join(project.path, "index.html");
+  await writeFile(
+    file,
+    (await readFile(file, "utf8")).replace(/<div id="look"[^>]*><\/div>/, ""),
+  );
+  const route = "/api/cutroom/projects/" + project.id;
+  const send = async (commands: unknown[]) => {
+    const view = TimelineViewSchema.parse(
+      await (await request.get(route + "/timeline")).json(),
+    );
+    const edit = await request.post(route + "/commands", {
+      data: { expectedRevision: view.revision, commands },
+    });
+    expect(edit.ok(), await edit.text()).toBe(true);
+  };
+  const lengthen = (to: number) =>
+    send([{ type: "trim", clipId: "lower", edge: "end", to, ripple: false }]);
+  await send([{ type: "setLook", grade: { adjust: { exposure: -1 } } }]);
+  // Put the track stylesheet in the initial document before measuring an edit.
+  await lengthen(88);
+  await page.addInitScript(() => {
+    if (self === top) localStorage.setItem("cutroom.footagePipeline", "false");
+  });
+  await page.goto("/#project/" + project.id);
+  await waitForPreview(page, { timing: true });
+  await seekFrame(page, 30);
+  await expect
+    .poll(async () => (await viewerPixels(page))[1])
+    .toEqual([72, 104, 24]);
+  const frame = page.locator("iframe[data-live]");
+  const document = await frame.getAttribute("src");
+  const before = await page
+    .locator(".edit-stage")
+    .getAttribute("data-preview-ready");
+  // Past the old end: the look must last as long as the longer timeline.
+  await lengthen(120);
+  await waitForPreview(page, { after: before });
+  await seekFrame(page, 100);
+  await expect
+    .poll(async () => (await viewerPixels(page))[1])
+    .toEqual([72, 104, 24]);
+  expect(await frame.getAttribute("src")).toBe(document);
+});
+
 test("keeps a mounted scene graded over the GPU footage pipeline", async ({
   page,
   request,

@@ -23,6 +23,7 @@ import {
   titleStyle,
 } from "../timeline/titles";
 import type { PreviewTiming } from "../../shared/preview";
+import { LOOK_ATTRIBUTE } from "../../shared/timeline/look";
 
 /** Only these attributes are re-read by the pinned runtime's timing observer. */
 const timingAttributes = [
@@ -208,6 +209,20 @@ function timingOf(
   const duration = (root && attribute(root, "data-duration")) ?? null;
   if (root && validTiming(duration ?? undefined))
     root.attrs = root.attrs.filter(({ name }) => name !== "data-duration");
+  // The look lasts as long as the timeline, so its length changes with most edits, like the root's.
+  const looks = elements.filter(
+    (node) => attribute(node, LOOK_ATTRIBUTE) !== undefined,
+  );
+  const authoredLook =
+    looks.length === 1 ? attribute(looks[0]!, "data-duration") : undefined;
+  const lookDuration =
+    authoredLook !== undefined && validTiming(authoredLook)
+      ? authoredLook
+      : null;
+  if (lookDuration !== null)
+    looks[0]!.attrs = looks[0]!.attrs.map((attr) =>
+      attr.name === "data-duration" ? { ...attr, value: "timing" } : attr,
+    );
   const isClip = (node: DefaultTreeAdapterTypes.Element) =>
     attribute(node, "data-hf-cutroom-clip-id") !== undefined &&
     attribute(node, "data-composition-id") === undefined &&
@@ -373,11 +388,12 @@ function timingOf(
       structure +
         JSON.stringify(clips) +
         JSON.stringify(sheet) +
-        JSON.stringify(duration),
+        JSON.stringify([duration, lookDuration]),
     ),
     clips,
     titleStyle: sheet,
     duration,
+    lookDuration,
   };
 }
 
@@ -643,6 +659,7 @@ export function updatePreviewSourceTiming(
     before.structure !== timing.structure ||
     before.titleStyle !== timing.titleStyle ||
     before.duration !== compiled.duration ||
+    before.lookDuration !== compiled.lookDuration ||
     before.clips.length !== compiled.clips.length
   )
     return null;
@@ -688,6 +705,7 @@ export function updatePreviewSourceTiming(
   return {
     ...compiled,
     duration: timing.duration,
+    lookDuration: timing.lookDuration,
     clips,
     revision: createHash("sha256")
       .update(compiled.structure + timing.revision)
