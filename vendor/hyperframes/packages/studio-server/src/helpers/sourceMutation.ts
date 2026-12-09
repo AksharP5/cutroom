@@ -10,6 +10,7 @@ import {
   EXCLUDED_TAGS,
   ensureHfIds,
   mintHfId,
+  stampHfIdsInPlace,
   walkCompositionDescendants,
 } from "@hyperframes/parsers/hf-ids";
 import {
@@ -34,7 +35,8 @@ export function parseSourceDocument(raw: string): {
   document: Document;
   wrappedFragment: boolean;
 } {
-  const source = ensureHfIds(raw);
+  // Ids go into the text as written: a parse and serialise first would decode `&amp;` twice.
+  const source = stampHfIdsInPlace(raw);
   const hasDocumentShell = /<!doctype|<html[\s>]/i.test(source);
   const document = hasDocumentShell
     ? parseHTML(source).document

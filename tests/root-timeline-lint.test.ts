@@ -17,6 +17,7 @@ import type { ClipOrigin } from "../src/shared/timeline/apply";
 import {
   CommandSchema,
   emptyTimelineSettings,
+  TrackSchema,
 } from "../src/shared/timeline/schema";
 import type { CommandInput } from "../src/shared/timeline/schema";
 import { countingIds } from "./clip-ids";
@@ -270,4 +271,39 @@ test("a dissolve's crossfading sound is not reported as layered, and an overlap 
     await linter.close();
     await rm(directory, { recursive: true, force: true });
   }
+});
+
+test("a look's track stacking is Cutroom's own, with an empty track above the clips", () => {
+  const page = fresh.replace(
+    "</main>",
+    `<video id="a" src="talk.mp4" muted data-start="0" data-duration="3" data-media-start="0" data-track-index="0"></video>\n</main>`,
+  );
+  // The sidecar knows an empty V4, which the look sits above; lint reads the page alone.
+  const parsed = parseComposition(page, {
+    ...emptyTimelineSettings(),
+    tracks: [
+      TrackSchema.parse({
+        index: 3,
+        kind: "video",
+        name: null,
+        locked: false,
+        autoSelect: true,
+        syncLock: true,
+      }),
+    ],
+  });
+  const graded = patchComposition(
+    parsed,
+    canonicalTimeline(
+      applyAll(parsed.timeline, [
+        CommandSchema.parse({
+          type: "setLook",
+          grade: { adjust: { temperature: 0.1 } },
+        }),
+      ]),
+    ),
+    new Map(),
+  );
+  expect(graded).toContain('data-track-index="4"');
+  expect(lintRootTimeline(graded, "index.html")).toEqual([]);
 });
