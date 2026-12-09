@@ -11,6 +11,7 @@ import {
   audioGainToDb,
 } from "@hyperframes/core/audio-gain";
 import { exactAudioRead, extractAudioMetadata } from "@hyperframes/engine";
+import { availableParallelism } from "node:os";
 import { z } from "zod";
 import type { Project } from "../../shared/project";
 import { HttpError } from "../../shared/errors";
@@ -41,13 +42,15 @@ const ANALYSIS_RATE = 16_000;
 const MIN_PAUSE = 0.3;
 
 const clipId = z.string().min(1).max(200);
+/** A whole dialogue track in one request, such as 438 voice clips. */
+const MAX_CLIPS = 2_000;
 
 export const DuckRequestSchema = z.object({
   bed: clipId.describe("The clip to duck, such as a music bed"),
   voices: z
     .array(clipId)
     .min(1)
-    .max(64)
+    .max(MAX_CLIPS)
     .optional()
     .describe(
       "The voice clips to duck under. Omit to use every other clip with sound that plays over the bed and is not named like music or effects",
@@ -74,7 +77,7 @@ export const DuckRequestSchema = z.object({
 export type DuckRequest = z.infer<typeof DuckRequestSchema>;
 
 export const LoudnessRequestSchema = z.object({
-  clipIds: z.array(clipId).min(1).max(64),
+  clipIds: z.array(clipId).min(1).max(MAX_CLIPS),
   target: z
     .number()
     .min(-40)
@@ -122,6 +125,31 @@ export function soundWindow(clip: Clip, fps: Timeline["fps"]) {
 }
 
 type SourceWindow = { from: number; seconds: number };
+
+/** FFmpeg reads at once: one a core, at most 16, so a long selection queues instead of swamping. */
+const READERS = Math.min(16, availableParallelism());
+
+/** `work` on each item, `READERS` at a time, in order. The first failure starts no more. */
+async function pooled<T, R>(
+  items: readonly T[],
+  work: (item: T) => Promise<R>,
+) {
+  const results: R[] = [];
+  let next = 0;
+  let failed = false;
+  await Promise.all(
+    Array.from({ length: Math.min(READERS, items.length) }, async () => {
+      while (next < items.length && !failed) {
+        const index = next++;
+        results[index] = await work(items[index]!).catch((error: unknown) => {
+          failed = true;
+          throw error;
+        });
+      }
+    }),
+  );
+  return results;
+}
 
 async function run(args: string[], output: "stdout" | "stderr") {
   const child = Bun.spawn([ffmpeg(), ...args], {
@@ -219,18 +247,16 @@ async function decodeClips(
       });
   }
   const samples: Float32Array[] = [];
-  await Promise.all(
-    reads.map(async ({ path, from, to, pieces }) => {
-      const all = await decode(path, { from, seconds: to - from });
-      for (const { index, sound } of pieces) {
-        const start = Math.round((sound.from - from) * ANALYSIS_RATE);
-        samples[index] = all.subarray(
-          start,
-          start + Math.round(sound.seconds * ANALYSIS_RATE),
-        );
-      }
-    }),
-  );
+  await pooled(reads, async ({ path, from, to, pieces }) => {
+    const all = await decode(path, { from, seconds: to - from });
+    for (const { index, sound } of pieces) {
+      const start = Math.round((sound.from - from) * ANALYSIS_RATE);
+      samples[index] = all.subarray(
+        start,
+        start + Math.round(sound.seconds * ANALYSIS_RATE),
+      );
+    }
+  });
   return pieces.map(({ sound }, index) => ({ sound, samples: samples[index] }));
 }
 
@@ -290,32 +316,29 @@ export async function loudnessPlan(
       throw new HttpError(422, `${clipName(clip)} has no sound to measure.`);
     return clip;
   });
-  const measured = await Promise.all(
-    clips.map(async (clip) => {
-      // Measured at the file's own level, so the clip's current gain does not matter.
-      const { lufs, truePeak } = await measureLoudness(
-        await sourceOf(project, composition, clip),
-        { clip, fps: timeline.fps },
+  const measured = await pooled(clips, async (clip) => {
+    // Measured at the file's own level, so the clip's current gain does not matter.
+    const { lufs, truePeak } = await measureLoudness(
+      await sourceOf(project, composition, clip),
+      { clip, fps: timeline.fps },
+    );
+    if (lufs === null)
+      throw new HttpError(
+        422,
+        `${clipName(clip)} is too quiet to measure: it is silent under the meter's gate.`,
       );
-      if (lufs === null)
-        throw new HttpError(
-          422,
-          `${clipName(clip)} is too quiet to measure: it is silent under the meter's gate.`,
-        );
-      const volume = normalizedGain(lufs, 1, request.target);
-      return {
-        clipId: clip.id,
-        measured: lufs,
-        truePeak,
-        volume,
-        reaches:
-          Math.round((lufs + audioGainToDb(volume)) * 10) / 10 ===
-          request.target
-            ? request.target
-            : Math.round((lufs + audioGainToDb(volume)) * 10) / 10,
-      };
-    }),
-  );
+    const volume = normalizedGain(lufs, 1, request.target);
+    return {
+      clipId: clip.id,
+      measured: lufs,
+      truePeak,
+      volume,
+      reaches:
+        Math.round((lufs + audioGainToDb(volume)) * 10) / 10 === request.target
+          ? request.target
+          : Math.round((lufs + audioGainToDb(volume)) * 10) / 10,
+    };
+  });
   return {
     label: `Normalize loudness to ${request.target} LUFS`,
     commands: measured.map(({ clipId, volume }): CommandInput => ({
@@ -415,10 +438,15 @@ export function duckPoints(
   const edges = [0, ...times, length].filter(
     (time, index, all) => all.indexOf(time) === index,
   );
-  const points = edges.map((time) => ({
-    frame: Math.round(((time * fps.num) / fps.den) * 1e3) / 1e3,
-    gain: Math.round(own(time) * duck(time) * 1e6) / 1e6,
-  }));
+  // Times a rounding error apart land on one frame, which holds one point: the quieter.
+  const points: { frame: number; gain: number }[] = [];
+  for (const time of edges) {
+    const frame = Math.round(((time * fps.num) / fps.den) * 1e3) / 1e3;
+    const gain = Math.round(own(time) * duck(time) * 1e6) / 1e6;
+    const last = points.at(-1);
+    if (last?.frame === frame) last.gain = Math.min(last.gain, gain);
+    else points.push({ frame, gain });
+  }
   // Neighbours at one level make a run; only its ends are needed.
   return points.filter(
     (point, index) =>

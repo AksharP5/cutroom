@@ -478,6 +478,8 @@ test("Colour drafts a grade into the viewer while a slider moves and saves one u
     has: page.locator("summary", { hasText: /^Colour/ }),
   });
   await colour.locator("summary").click();
+  // An ungraded clip's header says nothing.
+  await expect(colour.locator("summary")).toHaveText("Colour");
   const neutral = await warmth(page);
   expect(Math.abs(neutral)).toBeLessThan(6);
 
@@ -485,6 +487,10 @@ test("Colour drafts a grade into the viewer while a slider moves and saves one u
   const before = await steps();
   const document = await page.locator("iframe[data-live]").getAttribute("src");
   const slider = inspector.getByRole("slider", { name: "Temperature" });
+  const number = inspector.getByRole("textbox", {
+    name: "Temperature",
+    exact: true,
+  });
   const box = (await slider.boundingBox())!;
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await page.mouse.down();
@@ -492,6 +498,11 @@ test("Colour drafts a grade into the viewer while a slider moves and saves one u
     steps: 6,
   });
   await expect.poll(() => warmth(page)).toBeGreaterThan(neutral + 20);
+  // Past the end, the number reads the slider's maximum before anything is saved.
+  await page.mouse.move(box.x + box.width * 1.2, box.y + box.height / 2, {
+    steps: 4,
+  });
+  await expect(number).toHaveValue("100");
   expect(await steps()).toBe(before);
   expect(await page.locator("iframe[data-live]").getAttribute("src")).toBe(
     document,
@@ -501,13 +512,28 @@ test("Colour drafts a grade into the viewer while a slider moves and saves one u
   const saved = await grade("a");
   expect(saved).toMatchObject({ adjust: { temperature: expect.any(Number) } });
   await expect.poll(() => warmth(page)).toBeGreaterThan(neutral + 20);
+  await expect(number).toHaveValue("100");
+  await expect(colour.locator("summary")).toHaveText("ColourOn");
+
+  // Escape during a label scrub puts the saved number back.
+  const label = inspector.locator("label", { hasText: /^Temperature$/ });
+  const handle = (await label.boundingBox())!;
+  await page.mouse.move(handle.x + 4, handle.y + handle.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(handle.x - 60, handle.y + handle.height / 2, {
+    steps: 6,
+  });
+  await expect(number).not.toHaveValue("100");
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await expect(number).toHaveValue("100");
 
   // Shift+D shows the source until it is pressed again; the grade stays saved.
   await page.keyboard.press("Shift+D");
-  await expect(colour.getByText("Bypassed")).toBeVisible();
+  await expect(colour.locator("summary")).toHaveText("ColourBypassed");
   await expect.poll(() => warmth(page)).toBeLessThan(neutral + 6);
   await page.keyboard.press("Shift+D");
-  await expect(colour.getByText("Bypassed")).toHaveCount(0);
+  await expect(colour.locator("summary")).toHaveText("ColourOn");
   await expect.poll(() => warmth(page)).toBeGreaterThan(neutral + 20);
 
   // Arrow keys on a focused slider step it, and a run of presses saves once.
@@ -532,7 +558,7 @@ test("Colour drafts a grade into the viewer while a slider moves and saves one u
       contrast: 0.03,
     });
 
-  // A .cube from disk becomes the look.
+  // A .cube from disk becomes the clip's LUT.
   const cube = info.outputPath("Warm Film.cube");
   await writeFile(
     cube,
@@ -542,7 +568,7 @@ test("Colour drafts a grade into the viewer while a slider moves and saves one u
       )
       .join("\n")}\n`,
   );
-  await inspector.getByRole("combobox", { name: "Look", exact: true }).click();
+  await inspector.getByRole("combobox", { name: "LUT", exact: true }).click();
   const chooser = page.waitForEvent("filechooser");
   await page.getByRole("option", { name: "Import .cube…" }).click();
   await (await chooser).setFiles(cube);
@@ -550,7 +576,7 @@ test("Colour drafts a grade into the viewer while a slider moves and saves one u
     .poll(async () => (await grade("a"))?.lut)
     .toEqual({ src: "luts/warm-film.cube", intensity: 1 });
   await expect(
-    inspector.getByRole("combobox", { name: "Look", exact: true }),
+    inspector.getByRole("combobox", { name: "LUT", exact: true }),
   ).toHaveText("Warm Film");
 
   // Copy the grade from A and paste it onto B, in one step.
@@ -561,6 +587,46 @@ test("Colour drafts a grade into the viewer while a slider moves and saves one u
   await page.getByRole("menuitem", { name: "Paste grade" }).click();
   await expect.poll(steps).toBe(pasting + 1);
   expect(await grade("b")).toEqual(await grade("a"));
+});
+
+test("the Look section says when a look is on and stays open across selections", async ({
+  page,
+  request,
+}) => {
+  const { project } = await gradeProject(request);
+  const route = "/api/cutroom/projects/" + project.id;
+  await page.goto(`/#project/${project.id}`);
+  await waitForPreview(page, { timing: true });
+  const inspector = page.getByRole("complementary", { name: "Inspector" });
+  const look = inspector.locator("details", {
+    has: page.locator("summary", { hasText: /^Look/ }),
+  });
+  // Closed, it still says whether a look is set.
+  await expect(look).not.toHaveAttribute("open");
+  await expect(look.locator("summary")).toHaveText("Look");
+  const view = TimelineViewSchema.parse(
+    await (await request.get(route + "/timeline")).json(),
+  );
+  const edit = await request.post(route + "/commands", {
+    data: {
+      expectedRevision: view.revision,
+      commands: [{ type: "setLook", grade: { adjust: { contrast: 0.2 } } }],
+    },
+  });
+  expect(edit.ok(), await edit.text()).toBe(true);
+  await expect(look.locator("summary")).toHaveText("LookOn");
+
+  await look.locator("summary").click();
+  await expect(look).toHaveAttribute("open");
+  await page.locator('.tl-lanes [data-clip="a"]').click();
+  await expect(look).toHaveCount(0);
+  // A press on empty timeline clears the selection.
+  const lanes = (await page.locator(".tl-lanes").boundingBox())!;
+  await page.mouse.click(lanes.x + 20, lanes.y + lanes.height - 8);
+  await expect(look).toHaveAttribute("open");
+  await expect(
+    look.getByRole("combobox", { name: "LUT", exact: true }),
+  ).toBeVisible();
 });
 
 test("the footage pipeline draws a grade draft and bypass from the same paused frame", async ({

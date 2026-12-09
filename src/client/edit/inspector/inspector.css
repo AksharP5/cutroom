@@ -1001,7 +1001,7 @@
 .inspector-slider:disabled::-webkit-slider-thumb {
   background: var(--glyph-faint);
 }
-.inspector-color-bypass {
+.inspector-color-state {
   margin-left: auto;
   margin-right: calc(var(--size-field) + var(--space-2));
   color: var(--text-secondary);

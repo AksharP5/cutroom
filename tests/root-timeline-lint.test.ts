@@ -4,6 +4,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fontFaceRule, withFontRules } from "../src/server/fonts/project";
+import { createLinter } from "../src/server/hyperframes/lint";
 import { lintRootTimeline } from "../src/server/hyperframes/rootTimelineLint";
 import { timelinePage } from "../src/server/projects/store";
 import {
@@ -201,6 +202,72 @@ test("razored sound that only touches is not reported as overlapping", async () 
       ),
     ).toBe(1);
   } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("a dissolve's crossfading sound is not reported as layered, and an overlap without one still is", async () => {
+  const page = timelinePage({
+    name: "Dissolve",
+    width: 1920,
+    height: 1080,
+    fps: { num: 30, den: 1 },
+    duration: 20,
+  });
+  const parsed = parseComposition(
+    page.replace(
+      "</main>",
+      `<audio id="talk" src="talk.wav" data-start="0" data-duration="20" data-media-start="5" data-track-index="0"></audio></main>`,
+    ),
+    emptyTimelineSettings(),
+    { mediaLengths: new Map([["talk.wav", 60]]) },
+  );
+  const origins = new Map<string, ClipOrigin>();
+  const dissolved = canonicalTimeline(
+    applyAll(
+      parsed.timeline,
+      [
+        { type: "split", at: 300 },
+        {
+          type: "setTransition",
+          from: "talk",
+          to: "talk-2",
+          transition: { duration: 30 },
+        },
+      ].map((command) => CommandSchema.parse(command)),
+      {
+        onCreate: (id, origin) => origins.set(id, origin),
+        newId: countingIds,
+      },
+    ),
+  );
+  const directory = await mkdtemp(join(tmpdir(), "cutroom-dissolve-lint-"));
+  const linter = createLinter();
+  const layered = async (html: string) => {
+    await writeFile(join(directory, "index.html"), html);
+    const { results, totalWarnings } = await linter.project(directory);
+    const findings = results
+      .flatMap(({ result }) => result.findings)
+      .filter(({ code }) => code === "duplicate_audio_track");
+    return { findings, totalWarnings };
+  };
+  try {
+    const html = patchComposition(parsed, dissolved, origins);
+    const dissolve = await layered(html);
+    expect(dissolve.findings).toEqual([]);
+    // The same two elements, still overlapping, with the transition taken off the later one.
+    const overlap = await layered(
+      html.replace(/ data-transition-in(?:-[a-z]+)?="[^"]*"/g, ""),
+    );
+    expect(
+      overlap.findings.map(({ elementId, relatedElementId }) => [
+        elementId,
+        relatedElementId,
+      ]),
+    ).toEqual([["talk", "talk-2"]]);
+    expect(overlap.totalWarnings).toBe(dissolve.totalWarnings + 1);
+  } finally {
+    await linter.close();
     await rm(directory, { recursive: true, force: true });
   }
 });

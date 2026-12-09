@@ -4241,10 +4241,22 @@ function installPreviewBridge(
             !Array.isArray(timing.clips) ||
             !("titleStyle" in timing) ||
             !("duration" in timing) ||
-            !(timing.duration === null || typeof timing.duration === "string")
+            !(
+              timing.duration === null || typeof timing.duration === "string"
+            ) ||
+            !("lookDuration" in timing) ||
+            !(
+              timing.lookDuration === null ||
+              typeof timing.lookDuration === "string"
+            )
           )
             throw new Error("The preview document changed.");
           const nextDuration = timing.duration;
+          const nextLookDuration = timing.lookDuration;
+          const looks = document.querySelectorAll("[data-cutroom-look]");
+          const look = looks.length === 1 ? looks[0] : undefined;
+          if (nextLookDuration !== null && !look)
+            throw new Error("The preview document changed.");
           const nextTitleStyle = timing.titleStyle;
           if (
             !(nextTitleStyle === null || typeof nextTitleStyle === "string") ||
@@ -4626,6 +4638,8 @@ function installPreviewBridge(
               ]);
             }
             write(root, "data-duration", nextDuration);
+            if (nextLookDuration !== null)
+              write(look!, "data-duration", nextLookDuration);
             // The runtime positions clips it has not laid out yet on its next layout pass,
             // at most three times a second. Wait for it so its writes join this document
             // before it is drawn, rather than changing it after it is confirmed.
