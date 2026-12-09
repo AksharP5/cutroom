@@ -13,6 +13,7 @@ import {
 import { isTitle } from "../../shared/timeline/title";
 import { takesGrade } from "../../shared/timeline/grade";
 import { canRemoveBackground } from "../../shared/timeline/background";
+import { canBecomeLook } from "../../shared/timeline/look";
 
 /**
  * The clip menu, shared by the timeline, the picture and the menu key. Its edits are keymap
@@ -32,6 +33,7 @@ export function clipMenuItems({
   copiedGrade,
   onCopyGrade,
   onPasteGrade,
+  onMakeLook,
   onDuck,
   onNormalize,
   onFreeze,
@@ -57,6 +59,8 @@ export function clipMenuItems({
   copiedGrade: boolean;
   onCopyGrade(clip: Clip): void;
   onPasteGrade(clips: Clip[]): void;
+  /** Turns an adjustment layer's grade into the timeline's look. */
+  onMakeLook(clip: Clip): void;
   /** Ducks the clip under the voice: the other selected clips, or every voice over it. */
   onDuck(bed: Clip, voices: Clip[]): void;
   /** Sets each clip's gain so it measures -16 LUFS. */
@@ -78,6 +82,7 @@ export function clipMenuItems({
     (clip) => (copiedStyle === "title") === !!clip.title,
   );
   const graded = clips.filter(takesGrade);
+  const layer = clips.length === 1 && clips[0]!.adjustment ? clips[0] : null;
   const sound = clips.filter((clip) => clip.hasAudio);
   const pictures = clips.filter((clip) => clip.kind === "video");
   const freeze =
@@ -196,6 +201,15 @@ export function clipMenuItems({
             run: () => onPasteGrade(graded),
             disabled: !copiedGrade,
           },
+          ...(layer
+            ? [
+                {
+                  label: "Make this the look",
+                  run: () => onMakeLook(layer),
+                  disabled: !canBecomeLook(timeline, layer),
+                },
+              ]
+            : []),
         ]
       : []),
     ...(bed

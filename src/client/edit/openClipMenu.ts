@@ -5,6 +5,7 @@ import { showToast, useWorkspace } from "../workspace";
 import { z } from "zod";
 import { CommandSchema } from "../../shared/timeline/schema";
 import { clipName } from "../../shared/timeline/labels";
+import { canBecomeLook, layerToLook } from "../../shared/timeline/look";
 import { ApiError, api, json } from "../api";
 import { freezeAt } from "./keys";
 import { clipMenuItems } from "./clipMenu";
@@ -97,6 +98,17 @@ export function openClipMenu(
         pasteGrade(
           projectId,
           clips.map((clip) => clip.id),
+        ),
+      onMakeLook: (layer) =>
+        void editTimeline(
+          projectId,
+          `Make the look from ${clipName(layer)}`,
+          (timeline) => {
+            const current = timeline.clips.find(({ id }) => id === layer.id);
+            return current && canBecomeLook(timeline, current)
+              ? layerToLook(timeline, current)
+              : [];
+          },
         ),
       clicked,
       onAddVersion: addClipVersion,

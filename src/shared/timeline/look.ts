@@ -16,6 +16,39 @@ export const lookTrack = (timeline: Pick<Timeline, "tracks" | "clips">) =>
     ...timeline.clips.map(({ track }) => track),
   ) + 1;
 
+/**
+ * Whether an adjustment layer can become the look: its grade is all it does, and the timeline has
+ * no look yet. To replace a look, reset it first.
+ */
+export const canBecomeLook = (timeline: Timeline, clip: Clip) =>
+  clip.adjustment &&
+  clip.id !== LOOK_ID &&
+  !!clip.grade &&
+  !clip.region &&
+  (clip.opacity ?? 1) === 1 &&
+  !clip.keyframes &&
+  !clip.fadeIn &&
+  !clip.fadeOut &&
+  !clip.transitionIn &&
+  !clip.transitionOut &&
+  clip.enabled &&
+  !timeline.look;
+
+/**
+ * The layer's grade becomes the look, which covers the whole timeline, and the layer goes, with
+ * its track when nothing else is on it. One batch, so one undo step brings all of it back.
+ */
+export function layerToLook(timeline: Timeline, clip: Clip): CommandInput[] {
+  const alone = !timeline.clips.some(
+    (other) => other.id !== clip.id && other.track === clip.track,
+  );
+  return [
+    { type: "setLook", grade: clip.grade },
+    { type: "remove", clipIds: [clip.id], ripple: false },
+    ...(alone ? [{ type: "removeTrack" as const, index: clip.track }] : []),
+  ];
+}
+
 /** The look as the adjustment layer it renders as, for code that grades adjustment layers. */
 export const lookLayer = (timeline: Timeline): Clip | null =>
   timeline.look ? lookClip(timeline) : null;

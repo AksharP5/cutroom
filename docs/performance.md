@@ -1296,6 +1296,19 @@ It was exported whole at Standard quality on December 8, 2026, alternating main 
 
 Against main's libx264 output, 1,174 frames are identical and the rest differ by at most 1.87/255 on average with at most 0.11/255 bias per channel: the folded cube skips the 8-bit rounding between the two lookups, and the encoder spreads that across the noisy picture.
 
+### Fewer encoders when memory is short
+
+A mixed export reserved memory for four source encoders, 3.2 GB at 1080p, whatever was free, so a cut with one captured span asked for about 7.1 GB and refused below it. Now, when memory is short, it runs as many source encoders as fit, down to one, before it refuses. The refusal rounds the need up and the free memory down, so it can no longer read "7.1 GB ... and 7.1 GB is free".
+
+The workload is the 3:00 cut from the dissolve section with one zoom punch-in, which sends one 108-frame run to capture, as review 7's cut did. It was exported whole at Standard quality on December 8, 2026, with 5.7 to 6.3 GB free.
+
+| Build       | Result                                                          | Peak memory | Free memory used |
+| ----------- | --------------------------------------------------------------- | ----------- | ---------------- |
+| main        | refused: "needs about 7.1 GB of free memory and 5.6 GB is free" | 0.3 GB      | 0.1 GB           |
+| This change | 226 s, libx264                                                  | 3.66 GB     | 3.17 GB          |
+
+The peak split into Chromium 1.24 GB, the source parts' FFmpeg processes 2.27 GB together, the captured frames' encoder 1.04 GB and the render worker 0.52 GB. The estimate for the encoders it chose, about 3.75 GB beside the 2 GB reserve, is within 3% of the measured peak, so the per-part estimates stay as they were: most of the gap review 7 saw is the reserve.
+
 ### Formats, sizes and rates
 
 MOV, WebM, GIF, another size and another frame rate are captured in the browser ([architecture](architecture.md#export-dialog)). On November 16, 2026, each case below exported the whole of a five-second 1080p30 composition, a title over a 640 x 360 picture-in-picture video, at Standard quality through the render workers, one at a time on a machine shared with other agents (13 to 14 GiB free). Two browsers captured each export. Peak memory is the summed PSS of the export's processes.

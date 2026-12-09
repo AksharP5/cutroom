@@ -860,6 +860,8 @@ type Encoding = {
   bufferSize?: string;
   /** Encode with NVENC, which the server's probe found working. */
   gpu: boolean;
+  /** Parts encoding at once, fewer than `PARALLEL_ENCODES` when frame capture leaves less memory. */
+  encoders?: number;
   engineConfig: EngineConfig;
   partCache?: { dir: string; projectDir: string };
   signal: AbortSignal;
@@ -903,7 +905,9 @@ export async function encodeSourceParts(
     let encoded = 0;
     const results = await Promise.allSettled(
       Array.from(
-        { length: Math.min(PARALLEL_ENCODES, parts.length) },
+        {
+          length: Math.min(input.encoders ?? PARALLEL_ENCODES, parts.length),
+        },
         async () => {
           while (next < parts.length && !signal.aborted) {
             const part = parts[next++]!;
