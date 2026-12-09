@@ -198,6 +198,8 @@ export interface HistoryWindow {
   /** Records everything written since the window opened as one entry (null when nothing changed); after the window
    * ended by itself or by flush, returns the entry it became. */
   close(): Promise<HistoryEntry | null>;
+  /** Names the entry by what the edit turned out to do, before it closes. */
+  relabel(label: string): void;
 }
 
 export interface ProjectHistory {
@@ -1327,7 +1329,10 @@ class Engine {
       this.windows.push(window);
       this.touch(window, this.now());
       const close = () => this.queue(() => this.sweepAndEnd(window));
-      return { id: window.id, startedAt: window.startedAt, close };
+      const relabel = (label: string) => {
+        window.label = label;
+      };
+      return { id: window.id, startedAt: window.startedAt, close, relabel };
     });
   }
 

@@ -27,20 +27,36 @@ import {
   patchElementInHtml,
 } from "@hyperframes/studio-server";
 import type { HistoryWho } from "../history/historyLog";
-import { randomClipId, trackLabel } from "../../shared/timeline/apply";
+import {
+  randomClipId,
+  rippleAlong,
+  TimelineError,
+  trackLabel,
+} from "../../shared/timeline/apply";
+import type { ClipOrigin } from "../../shared/timeline/apply";
 import { emptyTimelineSettings } from "../../shared/timeline/schema";
+import type { RippleCut } from "../../shared/timeline/schema";
+import { rippleCutSuffix, rippleGapSuffix } from "../../shared/timeline/labels";
 import { REGION_ATTRIBUTE } from "../../shared/timeline/regionStyle";
 import {
+  type ParsedComposition,
   parseComposition,
+  patchComposition,
   refreshGeneratedStyles,
+  timelineReadbackMatches,
 } from "../timeline/composition";
+import { compositionMediaFacts } from "../timeline/media";
 import { lockedCompositionTracks } from "../projects/lockedCompositionTracks";
 import { recordClipIds, usedClipIds } from "../projects/ids";
 import { projectPath, readSource } from "../projects/store";
 import { projectWritePath } from "../projects/path";
 import type { ProjectStore } from "../projects/store";
 import { localMediaPath } from "../../shared/media";
-import { followTranscript } from "../captions/project";
+import {
+  CAPTIONS_TRACK_KIND,
+  followTranscript,
+  placedCaptions,
+} from "../captions/project";
 import {
   applyTranscriptCuts,
   originalClip,
@@ -289,9 +305,27 @@ export function createTranscriptService(
   ) => {
     // What review marks: the pieces the cut changed and where footage left, not every piece it moved.
     const review = { shifted: new Set<string>(), frames: [] as number[] };
+    // Other tracks the cut also cut, or the restore left empty time on, as a ripple delete names them.
+    const cuts = new Map<number, RippleCut>();
+    const gaps = new Map<number, RippleCut>();
+    const label = () =>
+      input.action === "cut"
+        ? `Cut script words${rippleCutSuffix([...cuts.values()].toSorted((a, b) => a.track - b.track))}`
+        : `Restore script words${rippleGapSuffix([...gaps.values()].toSorted((a, b) => a.track - b.track))}`;
+    const count =
+      (into: Map<number, RippleCut>) =>
+      (track: number, name: string, frames: number) => {
+        const previous = into.get(track);
+        into.set(track, {
+          track,
+          name,
+          count: (previous?.count ?? 0) + 1,
+          framesRemoved: (previous?.framesRemoved ?? 0) + frames,
+        });
+      };
     const result = await store.mutateWithEntry(
       project,
-      input.action === "cut" ? "Cut script words" : "Restore script words",
+      label(),
       async () => {
         const document = await store.document(project);
         const transcript = document.transcripts.find(
@@ -347,6 +381,8 @@ export function createTranscriptService(
           partners,
           shifted,
           frames,
+          tracks: own,
+          changes,
         } = applyTranscriptCuts(
           source.content,
           transcript,
@@ -366,26 +402,94 @@ export function createTranscriptService(
             ]),
           ),
         );
+        const settings =
+          document.timelines[transcript.sourceFile] ?? emptyTimelineSettings();
+        // Sync-locked tracks lose and gain the same time, as for a ripple delete. Captions of these
+        // words are placed again below.
+        let rippled = cut;
+        let written: ParsedComposition | undefined;
+        const moved = new Set<string>();
+        if (changes.length) {
+          // Measured lengths stop a restored clip at its file's end, as on the timeline.
+          const { lengths: mediaLengths } = await compositionMediaFacts(
+            project,
+            transcript.sourceFile,
+            cut,
+          );
+          const parsed = parseComposition(cut, settings, { mediaLengths });
+          const captions = cut.includes(
+            `data-track-kind="${CAPTIONS_TRACK_KIND}"`,
+          )
+            ? (
+                await placedCaptions(project, transcript.sourceFile, parsed)
+              ).find((item) => item.captions.transcriptId === transcript.id)
+            : undefined;
+          const origins = new Map<string, ClipOrigin>();
+          try {
+            const timeline = rippleAlong(
+              parsed.timeline,
+              own,
+              changes,
+              new Set(captions ? [captions.clipId] : []),
+              {
+                retired: used,
+                newId: (base, from, taken) => {
+                  const id = randomClipId(base, from, taken);
+                  used.add(id);
+                  return id;
+                },
+                onCreate: (id, origin) => origins.set(id, origin),
+                onRippleCut: count(cuts),
+                onGap: count(gaps),
+              },
+            );
+            // Clips on other tracks that only moved are not changes to review.
+            const before = new Map(
+              parsed.timeline.clips.map((clip) => [clip.id, clip]),
+            );
+            for (const clip of timeline.clips) {
+              const was = before.get(clip.id);
+              if (
+                was &&
+                was.start !== clip.start &&
+                !own.includes(clip.track) &&
+                Bun.deepEquals({ ...was, start: 0 }, { ...clip, start: 0 })
+              )
+                moved.add(clip.id);
+            }
+            if (timeline !== parsed.timeline) {
+              rippled = patchComposition(parsed, timeline, origins);
+              written = parseComposition(rippled, settings, {
+                mediaLengths,
+              });
+              if (!timelineReadbackMatches(written.timeline, timeline))
+                throw new TimelineError(
+                  "unsupported",
+                  "The clips after this cut cannot be moved in the composition exactly. Edit the source instead.",
+                );
+            }
+          } catch (error) {
+            if (error instanceof TimelineError)
+              throw new HttpError(409, error.message);
+            throw error;
+          }
+        }
         // A piece that keeps its zoom gets that zoom's rules, with the ramps a razor would leave.
         const after =
-          (cut.includes(REGION_ATTRIBUTE) &&
+          (rippled.includes(REGION_ATTRIBUTE) &&
             refreshGeneratedStyles(
-              parseComposition(
-                cut,
-                document.timelines[transcript.sourceFile] ??
-                  emptyTimelineSettings(),
-              ),
+              written ?? parseComposition(rippled, settings),
             )) ||
-          cut;
+          rippled;
         // The original piece and every old piece leave the file, so their ids are spent too.
         await recordClipIds(project, used);
         transcript.cutWordIds = nextIds;
-        review.shifted = new Set(shifted);
+        review.shifted = new Set([...shifted, ...moved]);
         review.frames = frames;
         // A partner the owner unlinked since the last cut is no longer Script's to cut.
         transcript.original.partners = partners.length ? partners : undefined;
         // Captions of these words follow the cut in the same undo step.
-        const captions = await followTranscript(
+        const followed = await followTranscript(
           project,
           transcript,
           transcript.sourceFile,
@@ -396,20 +500,21 @@ export function createTranscriptService(
           throw error;
         });
         await store.writeDocument(project, document, [
-          ...(captions?.files ?? []),
+          ...(followed?.files ?? []),
           {
             sourceFile: transcript.sourceFile,
             absPath: await projectWritePath(project, transcript.sourceFile),
             before: source.content,
-            after: captions?.html ?? after,
+            after: followed?.html ?? after,
             expectedVersion: source.version,
           },
         ]);
         return transcriptView(transcript);
       },
       who,
+      { relabel: label },
     );
-    return { ...result, review };
+    return { ...result, review, label: label() };
   };
 
   const start = async (
