@@ -30,7 +30,7 @@ import { openRanges, readVideoTrack } from "./mp4";
 import { appearances, coversFrame, frameLayersAt } from "./layers";
 import type { Appearance, Shown } from "./layers";
 import { sourceCache } from "./sources";
-import { usePipeline } from "./setting";
+import { drawsHtml, usePipeline } from "./setting";
 import { chromeColourGuess } from "../../shared/videoColour";
 import { secondsOf } from "../../shared/timeline/piece";
 import type { SourceTime } from "../../shared/timeline/piece";
@@ -753,6 +753,7 @@ export function attachPipeline(
       view.timeline,
       drawingPlan,
       frame,
+      drawsHtml,
       draft?.clipId,
     );
     // Cutouts over HyperFrames' layers go on the canvas above the preview; the rest below it.
@@ -992,8 +993,10 @@ export function attachPipeline(
       canvas.dataset.source =
         view.revision === saved?.timeline ? saved.source : "";
       stopped = null;
-      if (!usePipeline.getState().active)
-        usePipeline.setState({ active: true });
+      const htmlUngraded = !!shown.htmlUngraded;
+      const current = usePipeline.getState();
+      if (!current.active || current.htmlUngraded !== htmlUngraded)
+        usePipeline.setState({ active: true, htmlUngraded });
       if (
         state.kind === "stopped" &&
         auditionAtDraw.hovered !== null &&
@@ -1111,7 +1114,7 @@ export function attachPipeline(
         plan,
         from: frame,
         to,
-        list: appearances(view.timeline, plan, frame, to),
+        list: appearances(view.timeline, plan, frame, to, drawsHtml),
       };
     }
     const sources = new Set<string>();

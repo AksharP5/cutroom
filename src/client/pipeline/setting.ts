@@ -2,13 +2,23 @@ import { create } from "zustand";
 
 const SETTING = "cutroom.footagePipeline";
 
+/** A browser that can draw HTML into a canvas grades the whole frame the way export does. */
+export const drawsHtml =
+  typeof Reflect.get(CanvasRenderingContext2D.prototype, "drawElementImage") ===
+    "function" &&
+  typeof Reflect.get(HTMLCanvasElement.prototype, "requestPaint") ===
+    "function";
+
 /**
  * The viewer's footage pipeline. Settings can turn it off. While `active`, the
  * pipeline draws the video clips in `drawn` beneath the preview, and the preview draws the rest.
+ * `htmlUngraded`: the shown frame grades its footage, but titles or images beneath that grade
+ * show ungraded, since only a browser that `drawsHtml` can grade them.
  */
 export const usePipeline = create(() => ({
   enabled: localStorage.getItem(SETTING) !== "false",
   active: false,
+  htmlUngraded: false,
   drawn: [] as readonly string[],
   native: [] as readonly string[],
   sourceRefusals: {} as Readonly<Record<string, string>>,

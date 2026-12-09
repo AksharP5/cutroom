@@ -26,7 +26,7 @@ import {
 } from "../preview";
 import { editTimeline, useTimeline } from "../timeline";
 import { useTransport } from "../transport";
-import { usePipeline } from "../../pipeline/setting";
+import { drawsHtml, usePipeline } from "../../pipeline/setting";
 import { Row } from "./TitleSection";
 import { ValueField } from "./ValueField";
 import { CurveEditor, GradeCurvePlot, IDENTITY } from "./CurveEditor";
@@ -300,19 +300,14 @@ type Props = {
  * A video or image clip's grade. Each control drafts into the viewer while it is dragged or
  * stepped, and saves once, as one undo step, when it lets go.
  */
-/** A browser that can draw HTML into a canvas grades the whole frame the way export does. */
-const drawsHtml =
-  typeof Reflect.get(CanvasRenderingContext2D.prototype, "drawElementImage") ===
-    "function" &&
-  typeof Reflect.get(HTMLCanvasElement.prototype, "requestPaint") ===
-    "function";
-
 /**
- * In a browser without HTML-in-Canvas, the viewer grades an adjustment layer only on frames the
- * footage pipeline draws. On any other frame under the layer it says so, since export grades it.
+ * In a browser without HTML-in-Canvas, the viewer grades an adjustment layer only on footage the
+ * pipeline draws. Under the layer it says when a frame, or the titles on it, show ungraded, since
+ * export grades them.
  */
 function UngradedHere({ clip }: { clip: Clip }) {
   const pipelineDraws = usePipeline((state) => state.active);
+  const htmlUngraded = usePipeline((state) => state.htmlUngraded);
   const bypass = useGradeBypass((state) => state.bypass);
   const graded = usePreviewGrade(
     (state) =>
@@ -328,7 +323,7 @@ function UngradedHere({ clip }: { clip: Clip }) {
   );
   if (
     drawsHtml ||
-    pipelineDraws ||
+    (pipelineDraws && !htmlUngraded) ||
     bypass ||
     !graded ||
     !clip.enabled ||
@@ -338,7 +333,9 @@ function UngradedHere({ clip }: { clip: Clip }) {
     return null;
   return (
     <p className="inspector-color-note">
-      This frame shows ungraded here. Export grades it.
+      {pipelineDraws
+        ? "Titles and images on this frame show ungraded here. Export grades them."
+        : "This frame shows ungraded here. Export grades it."}
     </p>
   );
 }

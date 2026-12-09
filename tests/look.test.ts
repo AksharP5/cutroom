@@ -151,10 +151,28 @@ test("the footage pipeline grades the look over every frame, an appended clip's 
   const { timeline } = parseComposition(appended, emptyTimelineSettings());
   for (const frame of [0, 100, 239])
     expect(
-      frameLayersAt(timeline, plan, frame)?.adjustments?.map(
+      frameLayersAt(timeline, plan, frame, true)?.adjustments?.map(
         ({ clip }) => clip.id,
       ),
     ).toEqual(["cutroom-look"]);
+});
+
+test("on a title frame the pipeline keeps the footage under the look unless the browser can grade the title too", () => {
+  const graded = edit(page, [{ type: "setLook", grade: look }]);
+  const plan = planPreviewPipeline(graded, fps);
+  if ("reason" in plan) throw new Error(plan.reason);
+  const { timeline } = parseComposition(graded, emptyTimelineSettings());
+  // With HTML-in-Canvas the native compositor grades the title with the footage.
+  expect(frameLayersAt(timeline, plan, 45, true)).toBeNull();
+  const plain = frameLayersAt(timeline, plan, 45, false);
+  expect(plain?.pictures.map(({ clip }) => clip.id)).toEqual(["a"]);
+  expect(plain?.adjustments?.map(({ clip }) => clip.id)).toEqual([
+    "cutroom-look",
+  ]);
+  expect(plain?.htmlUngraded).toBe(true);
+  expect(
+    frameLayersAt(timeline, plan, 15, false)?.htmlUngraded,
+  ).toBeUndefined();
 });
 
 test("an export with a look draws the footage from source, with the look's grade in FFmpeg", () => {

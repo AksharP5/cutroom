@@ -70,6 +70,11 @@ type FrameLayers = {
    */
   above?: Shown[];
   adjustments?: ShownAdjustment[];
+  /**
+   * HTML layers beneath an adjustment, drawn ungraded in the preview above the graded footage,
+   * since this browser cannot draw HTML into the canvas that grades.
+   */
+  htmlUngraded?: true;
 };
 
 /**
@@ -87,6 +92,7 @@ function layerQuery(
   plan: Plan,
   from: number,
   to: number,
+  drawsHtml: boolean,
   draftClip?: string,
 ) {
   const { fps } = timeline;
@@ -280,12 +286,17 @@ function layerQuery(
     if (above) return null;
 
     let graded: ShownAdjustment[] | undefined;
+    let htmlUngraded: true | undefined;
     for (const { clip, first, end } of adjustmentCandidates) {
       if (frame < first || frame >= end) continue;
       if (clip.region || fractional.has(clip.id)) return null;
-      // An HTML layer beneath the adjustment needs the native compositor, as does a
-      // stacking order that cannot put the track boundary between two pipeline pictures.
-      if (hyperframes.some((other) => other.track < clip.track)) return null;
+      // An HTML layer beneath the adjustment needs the native compositor where it can grade
+      // HTML. Elsewhere the footage stays graded and the HTML shows ungraded above it.
+      if (hyperframes.some((other) => other.track < clip.track)) {
+        if (drawsHtml) return null;
+        htmlUngraded = true;
+      }
+      // A stacking order that cannot put the track boundary between two pictures needs it too.
       const next = pictures.findIndex(
         (picture) => picture.clip.track >= clip.track,
       );
@@ -297,12 +308,14 @@ function layerQuery(
       (graded ??= []).push({ clip, after });
     }
     graded?.sort((a, b) => a.clip.track - b.clip.track);
-    return { pictures, adjustments: graded };
+    return { pictures, adjustments: graded, htmlUngraded };
   };
 }
 
 export function shownAt(timeline: Timeline, plan: Plan, frame: number) {
-  return layerQuery(timeline, plan, frame, frame)(frame)?.pictures ?? null;
+  return (
+    layerQuery(timeline, plan, frame, frame, true)(frame)?.pictures ?? null
+  );
 }
 
 /** An opaque picture with no exposed edges or removed background covers everything beneath it. */
@@ -328,8 +341,8 @@ function visible(all: FrameLayers | null): FrameLayers | null {
   const covering = all.pictures.findLastIndex(coversFrame);
   if (covering <= 0) return all;
   return {
+    ...all,
     pictures: all.pictures.slice(covering),
-    above: all.above,
     adjustments: all.adjustments
       ?.filter(({ after }) => after > covering)
       .map(({ clip, after }) => ({ clip, after: after - covering })),
@@ -337,16 +350,20 @@ function visible(all: FrameLayers | null): FrameLayers | null {
 }
 
 export function visibleAt(timeline: Timeline, plan: Plan, frame: number) {
-  return frameLayersAt(timeline, plan, frame)?.pictures ?? null;
+  return frameLayersAt(timeline, plan, frame, true)?.pictures ?? null;
 }
 
+/** `drawsHtml`: whether the browser can draw HTML into a canvas, as `drawsHtml` in setting.ts. */
 export function frameLayersAt(
   timeline: Timeline,
   plan: Plan,
   frame: number,
+  drawsHtml: boolean,
   draftClip?: string,
 ) {
-  return visible(layerQuery(timeline, plan, frame, frame, draftClip)(frame));
+  return visible(
+    layerQuery(timeline, plan, frame, frame, drawsHtml, draftClip)(frame),
+  );
 }
 
 /** A clip that comes into view at `frame`: it starts there, or what covered it ends. */
@@ -365,8 +382,9 @@ export function appearances(
   plan: Plan,
   from: number,
   to: number,
+  drawsHtml: boolean,
 ): Appearance[] {
-  const at = layerQuery(timeline, plan, from, to);
+  const at = layerQuery(timeline, plan, from, to, drawsHtml);
   const found: Appearance[] = [];
   const start = visible(at(from));
   let before = new Set(
