@@ -1068,6 +1068,8 @@ On December 7, 2026 a 1,000-clip project (linked picture and sound pairs, a musi
 
 On main both keys added clips the timing snapshot did not have: E's two halves, and the music bed's tail after a ripple delete through it. The server compiled the whole document for them, 400 to 540 ms at this size, before the page could update. A piece of a clip now takes its twin's compiled markup, and the timing request takes 30 to 50 ms. Shift+X also retimed every title after the cut, and refreshing their animations queried the document's animations and forced a layout once per title, about 80 ms for 22 titles; it now does each once, about 6 ms. The E samples that showed the label were the first press and one press that took 847 ms.
 
+Each page-wide `getAnimations()` in the preview takes about 2.4 ms at 1,000 clips, whatever the page's state. An edit that recreates no title's animations took six in the bridge: one before its writes, one after them, one to remember title handles, and three in the title refresh, which had nothing to refresh. It now skips the refresh and reuses the second read for the title handles, so it takes two, about 10 ms less per update on review-8. That is below run-to-run noise in keypress-to-ready time, so `e2e/edit-work-performance.spec.ts` holds the count instead: a razor under no title at 1,000 clips reads twice, where main read six times.
+
 ## Paused title edits
 
 The paused timing operation also carries existing Cutroom titles' validated attributes and plain text. It confirms the saved revision after seeking and painting, as timing does. Source and dependency revisions, parent-held eligibility and the live DOM comparison still gate it. [The architecture](architecture.md#cutrooms-own-editor) describes the title contract and reload rules.
@@ -1430,6 +1432,44 @@ We compared 4:4:4 JPEG extraction and JPEG screenshots with PNG for both stages.
 | 4K 10-bit    |   42.2 / 9.0 / 0.81 → 33.2 / 8.4 / 0.68 |  12.77 → 26.21 |      5.29 → 4.51 |          67.2 → 838.3 |
 
 PNG lowered mean hard-edge and grain error on all four charts. Cutroom kept JPEG for opaque MP4 capture because the PNG path took 1.5–2.1× as long and used up to 12.5× the extraction space for modest gains in worst-edge error. MP4 delivery uses 8-bit H.264 4:2:0, which subsamples chroma even when its input is lossless. For a full-chroma master, export MOV (ProRes 4444). Whole and marked MOV exports of a synthetic chart decoded as `yuva444p12le` and preserved its alternating one-pixel red and blue stripes.
+
+### Lossless frames under a grade
+
+Frame capture grades the picture it extracted, and a JPEG round trip leaves that picture about a level per channel off on coloured pixels (greys survive exactly). A grade multiplies that error by its slope: exposure +1.5 with contrast 0.8 about fivefold. So frame capture now extracts a video's opaque SDR frames as PNG, converted as a direct export converts it, when a grade changes that video and its frames fit on disk. The worker sizes them from three PNG frames sampled across each source, taking the largest plus a quarter, and lets lossless frames take at most half the free disk where they are cached. A video past that keeps JPEG frames, and the Export dialog says so.
+
+The fixture is a 1280 × 720 video of 32,768 flat 20-pixel patches covering the RGB cube at 32 levels per channel, lossless H.264. Each grade was exported through frame capture and from the source (libx264), and the middle 8 × 8 pixels of every patch were compared with the grade's own maths, `bakeHfColorGradingCube`'s colour function in double precision on the decoded source. Values are mean / maximum error out of 255, then the share of patches more than 4/255 off.
+
+| Grade                                                              |     Direct export | Frame capture before | Frame capture after |
+| ------------------------------------------------------------------ | ----------------: | -------------------: | ------------------: |
+| None                                                               |    0.21 / 3.0, 0% |       1.32 / 4.5, 0% |    unchanged (JPEG) |
+| Exposure 0.2, contrast 0.1                                         |    1.03 / 3.5, 0% |     1.70 / 6.0, 1.1% |      1.11 / 4.2, 0% |
+| Exposure 1.5, contrast 0.8                                         |    0.57 / 4.2, 0% |   2.13 / 15.0, 28.4% |      0.59 / 4.2, 0% |
+| The same as a colour adjustment                                    |    0.57 / 4.2, 0% |   2.13 / 15.0, 28.4% |      0.59 / 4.2, 0% |
+| Also temperature 0.6, saturation 0.9, shadows 0.8, highlights −0.8 | 1.08 / 10.6, 2.4% |   2.89 / 28.8, 22.3% |      0.93 / 4.4, 0% |
+
+Under the last grade the 65-point lookup a direct export grades through is now the larger error.
+
+A whole frame-capture export of a graded 10-second 1080p30 clip with moving grain took 31.7 → 39.5 s, 1.25× as long (JPEG → PNG, medians of interleaved runs at a one-minute load of 7 to 8: 32.2, 31.7, 31.7 against 39.4, 39.7; a third PNG run, which the load passed 17 during, is left out). Extracting its 300 frames alone took 2.0 → 4.2 to 5.9 s and 163 → 1,060 MB of disk, so a frame cache of a given size holds about a sixth as many graded frames. A whole ProRes 4444 MOV of a graded 10-second 1080p30 talking-head clip, which always goes through frame capture, took 47.2 → 67.8 s, 1.44× as long (medians of three interleaved runs each, every run starting at a one-minute load of 8 or less: 43.1, 47.2, 53.1 against 67.5, 67.8, 71.3 s). Ungraded footage keeps JPEG frames.
+
+Long takes are where the disk goes. A synthetic 1080p30 talking-head take under the exposure 1.5, contrast 0.8 grade, exported whole through frame capture to MP4, one run each, with about 41 GB free. Peak is the frame cache plus captured frames on disk.
+
+| Graded take | `main` (JPEG)    | Every graded picture as PNG        | This change                  |
+| ----------- | ---------------- | ---------------------------------- | ---------------------------- |
+| 4 minutes   | 666 s, 0.94 GB   | 812 s, 15.1 GB                     | 802 s, 15.1 GB, PNG          |
+| 12 minutes  | the same as JPEG | about 45 GB needed, more than free | 2,008 s, 2.66 GB, JPEG, note |
+
+The sample put the take at 2.96 MB a frame against 2.1 MB written, so the budget errs towards JPEG. At 25 minutes the change also picks JPEG, 45,000 frames and 5.4 GB. Extracting frames in windows as capture reaches them would not lower the 4-minute peak: HyperFrames plans every picture of a local video up front, and a trial with windowed extraction peaked at the same 15.1 GB and took 1,174 s against 812 s.
+
+Choosing the fallback format: each patch chart frame was written in the format and read back, both it and the exact source were run through the grade's maths, and the table gives the difference (mean / maximum out of 255, share of patches more than 4/255 off). Size and write time are the average of 30 frames from the middle of the 4-minute take.
+
+| Format         | Frame size | Write time | Exposure 1.5, contrast 0.8 | Also temperature, saturation, shadows, highlights |
+| -------------- | ---------: | ---------: | -------------------------: | ------------------------------------------------: |
+| JPEG, `-q:v 2` |    0.13 MB |      14 ms |         1.82 / 12.7, 29.4% |                                2.31 / 26.8, 22.1% |
+| JPEG, `-q:v 1` |    0.32 MB |      14 ms |         1.80 / 10.8, 29.8% |                                2.30 / 24.6, 22.1% |
+| WebP, lossless |    1.67 MB |     433 ms |                          0 |                                                 0 |
+| PNG, level 1   |    2.29 MB |      19 ms |                          0 |                                                 0 |
+
+JPEG at its best quality is no closer, and lossless WebP writes 23 times slower than PNG for a quarter less disk, so PNG stays the lossless format and JPEG the fallback.
 
 ### Chromium screenshot capture
 

@@ -1,5 +1,6 @@
 // Modified by Cutroom so the render host can plan the source pictures a video draws, set its SDR
-// colours and JPEG chroma, choose the file its frames are cached under, and prune the cache itself.
+// colours and JPEG chroma, choose the file its frames are cached under, and prune the cache itself,
+// and choose PNG per video, whose opaque SDR frames keep the RGB FFmpeg gives a direct export.
 // fallow-ignore-file unused-class-member code-duplication complexity
 // Modified by Cutroom to seek video reads from FFmpeg's own start, and key cached frames by the file's.
 /**
@@ -345,6 +346,11 @@ const SDR_JPEG_AS_BT601_FULL_RANGE_FILTER =
   "scale=flags=neighbor+accurate_rnd,format=gbrp,scale=out_color_matrix=bt601:out_range=pc:flags=neighbor,format=yuv420p";
 const SDR_JPEG_AS_BT601_FULL_RANGE_FULL_CHROMA_FILTER =
   "scale=flags=neighbor+accurate_rnd+full_chroma_int,format=gbrp,scale=out_color_matrix=bt601:out_range=pc:flags=bicubic+accurate_rnd,format=yuv444p";
+/** Opaque SDR frames as lossless RGB, rounded and with chroma interpolated as for a direct export. */
+const SDR_RGB_FILTER = "scale=flags=accurate_rnd+full_chroma_int,format=rgb24";
+/** PNG chosen for an opaque picture rather than forced by its alpha. */
+const opaquePng = (metadata: VideoMetadata, format: CacheFrameFormat) =>
+  format === "png" && resolveFrameFormat(metadata) === "jpg";
 
 let warnedMissingZscale = false;
 
@@ -1200,6 +1206,8 @@ interface VideoFilterChainInput {
   isHdr: boolean;
   sdrToHdrTransfer?: ExtractionOptions["sdrToHdrTransfer"];
   shownBox?: ExtractionOptions["shownBox"];
+  /** Extracted opaque PNG frames convert to RGB as a direct export does. */
+  rgb?: boolean;
 }
 
 /** The one place that decides which source frame a slot shows and how its colour is converted. */
@@ -1243,6 +1251,8 @@ function videoFilterChain(input: VideoFilterChainInput): (seek: number) => strin
           ? SDR_JPEG_AS_BT601_FULL_RANGE_FULL_CHROMA_FILTER
           : SDR_JPEG_AS_BT601_FULL_RANGE_FILTER,
       );
+    } else if (input.rgb) {
+      tail.push(SDR_RGB_FILTER);
     }
   }
   return (seek) => [...head, ...sampling(seek), ...tail];
@@ -1425,6 +1435,7 @@ async function extractVideoFramesRangeUnredacted(
     isHdr,
     sdrToHdrTransfer: options.sdrToHdrTransfer,
     shownBox: options.shownBox,
+    rgb: opaquePng(metadata, format),
   });
   const encodeArgs = ["-q:v", format === "jpg" ? String(Math.ceil((100 - quality) / 3)) : "0"];
   // Render-scoped temp frames are read once; level 1 measured 3-5x faster for ~14% larger files.
@@ -2582,6 +2593,7 @@ export async function extractAllVideoFrames(
         filter.startsWith("colorspace="),
       ),
       work.format === "jpg" && renderHost().fullChromaJpeg ? "cutroom-jpeg444" : undefined,
+      opaquePng(work.metadata, work.format) ? "cutroom-rgb" : undefined,
     ].filter((part): part is string => part !== undefined);
     const transform = transformParts.length > 0 ? transformParts.join("+") : undefined;
 
@@ -2884,7 +2896,11 @@ export async function extractAllVideoFrames(
           ));
         if (pictures) {
           video.pictures = pictures.lookup;
-          const format = resolveFrameFormat(metadata, options.format);
+          const format = resolveFrameFormat(
+            metadata,
+            (await renderHost().videoFrameFormat?.(video, videoPath, metadata, pictures)) ??
+              options.format,
+          );
           const sdrToHdrTransfer = sdrToHdrTransfers[index];
           const hdrToSdrTransform =
             options.toneMapHdrToSdr === true && isHdrColorSpaceUtil(metadata.colorSpace)
@@ -2934,7 +2950,16 @@ export async function extractAllVideoFrames(
         const extractionMediaStart = window.extractionMediaStart ?? window.mediaStart;
         if (keyInput) keyInput.mediaStart = extractionMediaStart;
 
-        const format = resolveFrameFormat(metadata, options.format);
+        const frames = Math.ceil(videoDuration * fps);
+        const samples = Array.from(
+          { length: 6 },
+          (_, i) => extractionMediaStart + ((i + 0.5) * videoDuration) / 6,
+        );
+        const format = resolveFrameFormat(
+          metadata,
+          (await renderHost().videoFrameFormat?.(video, videoPath, metadata, { count: frames, samples })) ??
+            options.format,
+        );
         const sdrToHdrTransfer = sdrToHdrTransfers[index];
         const hdrToSdrTransform =
           options.toneMapHdrToSdr === true && isHdrColorSpaceUtil(metadata.colorSpace)

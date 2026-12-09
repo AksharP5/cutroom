@@ -1,6 +1,6 @@
 import { parse } from "parse5";
 import type { DefaultTreeAdapterTypes } from "parse5";
-import { GRADE_ATTRIBUTE } from "../../shared/timeline/grade.ts";
+import { GRADE_ATTRIBUTE, readGrade } from "../../shared/timeline/grade.ts";
 import type { spanIndex } from "../../shared/timeline/spanIndex.ts";
 
 export function isGradedAdjustment({ attrs }: DefaultTreeAdapterTypes.Element) {
@@ -10,30 +10,60 @@ export function isGradedAdjustment({ attrs }: DefaultTreeAdapterTypes.Element) {
   );
 }
 
-/** Find grades and mounted compositions before the producer chooses its browser mode. */
+/** A grade that changes the picture: any Cutroom reads as more than the identity, and any it cannot read. */
+const changesPicture = (value: string) => {
+  const read = readGrade(value);
+  return "restriction" in read || read.grade !== null;
+};
+
+/**
+ * Find grades and mounted compositions before the producer chooses its browser mode and the
+ * format of each video's frames: whether a colour adjustment grades what lies beneath it, and
+ * which videos a grade that changes the picture reaches. That is a video graded itself or inside a
+ * graded element, by id, any video during a graded adjustment layer, in seconds, or every video
+ * when a layer's time cannot be read.
+ */
 export function adjustmentSources(html: string) {
-  let graded = false;
-  const scenes = new Set<string>();
-  if (
-    !html.includes("data-composition-src") &&
-    (!html.includes("data-cutroom-adjustment") ||
-      !html.includes("data-color-grading"))
-  )
-    return { graded, scenes };
-  const visit = (node: DefaultTreeAdapterTypes.Node) => {
-    if ("attrs" in node) {
-      if (node.attrs.some(({ name }) => name === "data-hidden")) return;
-      const scene = node.attrs.find(
-        ({ name }) => name === "data-composition-src",
-      );
-      if (scene?.value) scenes.add(scene.value);
-      graded ||= isGradedAdjustment(node);
-    }
-    if ("childNodes" in node) node.childNodes.forEach(visit);
-    if ("content" in node) visit(node.content);
+  let adjustment = false;
+  const graded = {
+    videos: new Set<string>(),
+    spans: [] as { start: number; end: number }[],
+    all: false,
   };
-  visit(parse(html));
-  return { graded, scenes };
+  const scenes = new Set<string>();
+  if (!html.includes("data-composition-src") && !html.includes(GRADE_ATTRIBUTE))
+    return { adjustment, graded, scenes };
+  const visit = (node: DefaultTreeAdapterTypes.Node, inherited: boolean) => {
+    let grading = inherited;
+    if ("attrs" in node) {
+      const value = (name: string) =>
+        node.attrs.find((attr) => attr.name === name)?.value;
+      if (value("data-hidden") !== undefined) return;
+      const scene = value("data-composition-src");
+      if (scene) scenes.add(scene);
+      adjustment ||= isGradedAdjustment(node);
+      const grade = value(GRADE_ATTRIBUTE);
+      const changes = grade !== undefined && changesPicture(grade);
+      if (changes && value("data-cutroom-adjustment") !== undefined) {
+        const start = Number(value("data-start"));
+        const end = start + Number(value("data-duration"));
+        if (Number.isFinite(end)) graded.spans.push({ start, end });
+        else graded.all = true;
+      } else grading ||= changes;
+      // A graded element around a mounted scene grades its videos, which this document doesn't list.
+      if (grading && scene) graded.all = true;
+      if (grading && node.nodeName === "video") {
+        const id = value("id");
+        if (id) graded.videos.add(id);
+        else graded.all = true;
+      }
+    }
+    if ("childNodes" in node)
+      node.childNodes.forEach((child) => visit(child, grading));
+    if ("content" in node) visit(node.content, grading);
+  };
+  visit(parse(html), false);
+  return { adjustment, graded, scenes };
 }
 
 /** Shared by the isolated viewer and the headless renderer. Serialized into the composition. */

@@ -19,6 +19,8 @@ export interface PicturePlan {
   count: number;
   /** Identifies the planned pictures in the extraction cache. */
   cacheKey: string;
+  /** Source seconds of a few planned pictures spread through them, where a host can sample them. */
+  samples: readonly number[];
   /** Decodes every planned picture once, through the extractor's filters and encoder. */
   extract: (input: {
     decodeArgs: string[];
@@ -180,6 +182,17 @@ export interface RenderHost {
   sdrColourFilters?: (metadata: VideoMetadata) => string[];
   /** Keeps full chroma in intermediate JPEG frames, which otherwise subsample it to 4:2:0. */
   fullChromaJpeg?: boolean;
+  /**
+   * The format a video's extracted frames take: PNG where the host needs them lossless. `samples`
+   * are source seconds spread through the `count` frames extracted. Undefined keeps the render's
+   * own choice.
+   */
+  videoFrameFormat?: (
+    video: VideoElement,
+    path: string,
+    metadata: VideoMetadata,
+    pictures: { count: number; samples: readonly number[] },
+  ) => Promise<"png" | undefined>;
   /** The host prunes the extraction cache itself, so a render never sweeps it. */
   prunesExtractionCache?: boolean;
   /** The file a video's extracted frames are cached under, in place of `videoPath` itself. */

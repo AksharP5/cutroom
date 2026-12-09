@@ -83,6 +83,7 @@ type RenderState = ReturnType<StudioApiAdapter["startRender"]> & {
   /** How the frames were drawn: from the sources, by capturing the browser, or both. */
   renderer?: "direct" | "mixed" | "capture" | "layered";
   captureNotes?: ExportCaptureNote[];
+  notes?: string[];
   /** The H.264 encoder: NVENC for an export drawn wholly from its sources on a working GPU. */
   encoder?: "libx264" | "h264_nvenc";
   /** Why NVENC failed, when libx264 encoded the export instead. */
@@ -110,6 +111,7 @@ const WorkerEvent = z.discriminatedUnion("type", [
     type: z.literal("capture-fallback"),
     note: ExportCaptureNoteSchema,
   }),
+  z.object({ type: z.literal("note"), note: z.string() }),
   z.object({
     type: z.literal("error"),
     cancelled: z.boolean(),
@@ -237,6 +239,8 @@ export function createRenderWorkers(configuration: {
   legacyScratchDir?: string;
   /** Frames extracted for one export, kept for the next. Without it they go with the export's scratch. */
   frameCache?: { dir: string; maxBytes: number };
+  /** The free disk graded videos' lossless frames are budgeted against, in place of the drive's. */
+  freeBytes?: number;
   workerPath?: string;
   /** Draw plain footage with FFmpeg instead of the browser where the planner allows. On by default. */
   directExport?: boolean;
@@ -763,6 +767,7 @@ export function createRenderWorkers(configuration: {
             frameCacheDir: configuration.frameCache?.maxBytes
               ? configuration.frameCache.dir
               : undefined,
+            freeBytes: configuration.freeBytes,
             gpu: (await nvenc) ?? false,
             direct: direct && {
               ...direct,
@@ -848,6 +853,8 @@ export function createRenderWorkers(configuration: {
             }
             if (event.type === "capture-fallback")
               state.captureNotes = [event.note];
+            if (event.type === "note")
+              state.notes = [...(state.notes ?? []), event.note];
             if (event.type === "complete") {
               completed = true;
               state.audioLoweredDb = event.audioLoweredDb;

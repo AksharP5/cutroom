@@ -4709,7 +4709,8 @@ function installPreviewBridge(
             // Authored rules such as :has() or :nth-child() can start one on any element when
             // clips come and go, and it would run in real time. Only changed titles, which are
             // recreated below, may start one.
-            const started = document.getAnimations().filter((animation) => {
+            const pageAnimations = document.getAnimations();
+            const started = pageAnimations.filter((animation) => {
               if (running.has(animation)) return false;
               const target =
                 animation.effect instanceof KeyframeEffect
@@ -4727,91 +4728,101 @@ function installPreviewBridge(
             }
             // Resolve new font metrics before recreating animation effects.
             for (const element of reanimated) element.getBoundingClientRect();
-            rememberTitleAnimations();
+            // With no title to recreate, nothing has run since that read.
+            rememberTitleAnimations(
+              reanimated.size ? undefined : pageAnimations,
+            );
             if (reanimated.size) await document.fonts.ready;
             // Recreate the changed titles' and punch-ins' CSS animations before seeking. The
             // pinned adapter retains handles across name/rule changes and can revive canceled
             // effects, so merely setting new attributes can leave two entrances composed.
             const canceled: Promise<void>[] = [];
             const retiredAnimations: Animation[] = [];
-            // Each step runs for every title at once: one layout and one animation query
-            // each, rather than one per title, which at a thousand clips cost a frame or more.
-            const animationsOf = () => {
-              const of = new Map<Element, Animation[]>();
-              for (const animation of document.getAnimations()) {
-                const effect = animation.effect;
-                // Keyed by the element a pseudo-element belongs to, so the check below sees it;
-                // element.getAnimations() leaves pseudo-elements out.
-                if (!(effect instanceof KeyframeEffect) || !effect.target)
-                  continue;
-                of.set(effect.target, [
-                  ...(of.get(effect.target) ?? []),
-                  animation,
-                ]);
-              }
-              return of;
-            };
-            const current = animationsOf();
-            const refreshed = [...reanimated].map((element) => {
-              if (!(
-                element instanceof HTMLElement || element instanceof SVGElement
-              ))
-                throw new Error("The title cannot refresh its animations.");
-              const clipId = element.getAttribute("data-hf-cutroom-clip-id")!;
-              const animations = [
-                ...new Set([
-                  ...(titleAnimations.get(clipId) ?? []),
-                  ...(current.get(element) ?? []),
-                ]),
-              ].filter((animation) => animation.playState !== "idle");
-              if (
-                animations.some(
-                  (animation) =>
-                    animation.effect instanceof KeyframeEffect &&
-                    animation.effect.pseudoElement,
-                ) ||
-                [...element.querySelectorAll("br")].some((br) =>
-                  getComputedStyle(br)
-                    .animationName.split(",")
-                    .some((name) => name.trim() !== "none"),
-                )
-              )
-                throw new Error("This title needs animation discovery.");
-              for (const animation of animations) {
-                retiredAnimations.push(animation);
-                canceled.push(
-                  new Promise<void>((resolve) =>
-                    animation.addEventListener("cancel", () => resolve(), {
-                      once: true,
-                    }),
-                  ),
-                );
-              }
-              return {
-                element,
-                clipId,
-                animations,
-                style: element.getAttribute("style"),
+            if (reanimated.size) {
+              // Each step runs for every title at once: one layout and one animation query
+              // each, rather than one per title, which at a thousand clips cost a frame or more.
+              const animationsOf = () => {
+                const of = new Map<Element, Animation[]>();
+                for (const animation of document.getAnimations()) {
+                  const effect = animation.effect;
+                  // Keyed by the element a pseudo-element belongs to, so the check below sees it;
+                  // element.getAnimations() leaves pseudo-elements out.
+                  if (!(effect instanceof KeyframeEffect) || !effect.target)
+                    continue;
+                  of.set(effect.target, [
+                    ...(of.get(effect.target) ?? []),
+                    animation,
+                  ]);
+                }
+                return of;
               };
-            });
-            for (const { element } of refreshed)
-              element.style.setProperty("animation-name", "none", "important");
-            document.documentElement.getBoundingClientRect();
-            const disabled = animationsOf();
-            for (const { element, animations, style } of refreshed) {
-              for (const animation of [
-                ...animations,
-                ...(disabled.get(element) ?? []),
-              ])
-                animation.cancel();
-              if (style === null) element.removeAttribute("style");
-              else element.setAttribute("style", style);
+              const current = animationsOf();
+              const refreshed = [...reanimated].map((element) => {
+                if (!(
+                  element instanceof HTMLElement ||
+                  element instanceof SVGElement
+                ))
+                  throw new Error("The title cannot refresh its animations.");
+                const clipId = element.getAttribute("data-hf-cutroom-clip-id")!;
+                const animations = [
+                  ...new Set([
+                    ...(titleAnimations.get(clipId) ?? []),
+                    ...(current.get(element) ?? []),
+                  ]),
+                ].filter((animation) => animation.playState !== "idle");
+                if (
+                  animations.some(
+                    (animation) =>
+                      animation.effect instanceof KeyframeEffect &&
+                      animation.effect.pseudoElement,
+                  ) ||
+                  [...element.querySelectorAll("br")].some((br) =>
+                    getComputedStyle(br)
+                      .animationName.split(",")
+                      .some((name) => name.trim() !== "none"),
+                  )
+                )
+                  throw new Error("This title needs animation discovery.");
+                for (const animation of animations) {
+                  retiredAnimations.push(animation);
+                  canceled.push(
+                    new Promise<void>((resolve) =>
+                      animation.addEventListener("cancel", () => resolve(), {
+                        once: true,
+                      }),
+                    ),
+                  );
+                }
+                return {
+                  element,
+                  clipId,
+                  animations,
+                  style: element.getAttribute("style"),
+                };
+              });
+              for (const { element } of refreshed)
+                element.style.setProperty(
+                  "animation-name",
+                  "none",
+                  "important",
+                );
+              document.documentElement.getBoundingClientRect();
+              const disabled = animationsOf();
+              for (const { element, animations, style } of refreshed) {
+                for (const animation of [
+                  ...animations,
+                  ...(disabled.get(element) ?? []),
+                ])
+                  animation.cancel();
+                if (style === null) element.removeAttribute("style");
+                else element.setAttribute("style", style);
+              }
+              // Flush the replacement animations before the runtime seeks them.
+              document.documentElement.getBoundingClientRect();
+              const replaced = animationsOf();
+              for (const { element, clipId } of refreshed)
+                titleAnimations.set(clipId, new Set(replaced.get(element)));
             }
-            // Flush the replacement animations before the runtime seeks them.
-            document.documentElement.getBoundingClientRect();
-            const replaced = animationsOf();
-            for (const { element, clipId } of refreshed)
-              titleAnimations.set(clipId, new Set(replaced.get(element)));
             // The WAAPI adapter drops cached handles on the browser's cancel event,
             // which arrives after microtasks. Seeking earlier can revive the old effects.
             await Promise.all(canceled);
