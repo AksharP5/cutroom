@@ -178,6 +178,11 @@ export interface RenderHost {
   sdrColourFilters?: (metadata: VideoMetadata) => string[];
   /** Keeps full chroma in intermediate JPEG frames, which otherwise subsample it to 4:2:0. */
   fullChromaJpeg?: boolean;
+  /**
+   * The format a video's `frames` extracted frames take: PNG where the host needs them lossless.
+   * Undefined keeps the render's own choice.
+   */
+  videoFrameFormat?: (video: VideoElement, metadata: VideoMetadata, frames: number) => "png" | undefined;
   /** The host prunes the extraction cache itself, so a render never sweeps it. */
   prunesExtractionCache?: boolean;
   /** The file a video's extracted frames are cached under, in place of `videoPath` itself. */

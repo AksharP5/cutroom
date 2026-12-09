@@ -107,6 +107,7 @@ const WorkerEvent = z.discriminatedUnion("type", [
     type: z.literal("capture-fallback"),
     note: ExportCaptureNoteSchema,
   }),
+  z.object({ type: z.literal("note"), note: ExportCaptureNoteSchema }),
   z.object({
     type: z.literal("error"),
     cancelled: z.boolean(),
@@ -842,6 +843,8 @@ export function createRenderWorkers(configuration: {
             }
             if (event.type === "capture-fallback")
               state.captureNotes = [event.note];
+            if (event.type === "note")
+              state.captureNotes = [...(state.captureNotes ?? []), event.note];
             if (event.type === "complete") {
               completed = true;
               state.audioLoweredDb = event.audioLoweredDb;

@@ -18,6 +18,7 @@ import { fileURLToPath } from "node:url";
 import { createRenderWorkers } from "../src/server/hyperframes/jobs";
 import { browserExecutable } from "../src/server/hyperframes/render";
 import { probeNvenc } from "../src/server/hyperframes/nvenc";
+import { adjustmentSources } from "../src/server/hyperframes/adjustmentCapture";
 import type { Grade } from "../src/shared/timeline/grade";
 import type { Fps } from "../src/shared/timeline/schema";
 import { defaultTitle } from "../src/shared/timeline/title";
@@ -711,6 +712,48 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
   // Twenty-one exports, seven of them capturing up to 105 frames in Chromium.
   420_000,
 );
+
+/**
+ * Lossless frames take about ten times a JPEG's disk, so only the videos a grade changes take
+ * them: graded themselves or inside a graded element, or under a graded layer while it shows.
+ */
+test("only the videos a grade changes extract lossless frames", () => {
+  const grade = (value: object) =>
+    ` data-color-grading="${JSON.stringify(value).replaceAll('"', "&quot;")}"`;
+  const strong = grade({ adjust: { exposure: 1.5, contrast: 0.8 } });
+  const video = (id: string, attributes = "") =>
+    `<video id="${id}" src="${id}.mp4" data-start="0" data-duration="10"${attributes}></video>`;
+  const reached = (body: string) => {
+    const { graded } = adjustmentSources(
+      `<!doctype html><html><body><main data-composition-id="main">${body}</main></body></html>`,
+    );
+    return { ...graded, videos: [...graded.videos] };
+  };
+  const none = { videos: [], spans: [], all: false };
+  // A graded still, and a grade mixed in at intensity 0, change no video's frames.
+  expect(reached(video("talk") + `<img src="logo.png"${strong}>`)).toEqual(
+    none,
+  );
+  expect(
+    reached(video("talk", grade({ adjust: { exposure: 1.5 }, intensity: 0 }))),
+  ).toEqual(none);
+  // A graded b-roll clip, and a clip inside a graded element, take lossless frames alone.
+  expect(
+    reached(
+      video("talk") +
+        video("broll", strong) +
+        `<div${strong}>${video("inset")}</div>`,
+    ),
+  ).toEqual({ ...none, videos: ["broll", "inset"] });
+  // A graded layer reaches every video while it shows; an ungraded one, none.
+  expect(
+    reached(
+      video("talk") +
+        `<div data-cutroom-adjustment data-start="2" data-duration="3"${strong}></div>` +
+        `<div data-cutroom-adjustment data-start="6" data-duration="1"></div>`,
+    ),
+  ).toEqual({ ...none, spans: [{ start: 2, end: 5 }] });
+});
 
 test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
   "a strong grade gives frame capture the colours it gives the export from the source",

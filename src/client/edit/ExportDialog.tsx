@@ -1001,7 +1001,7 @@ function ExportDialog({
                     </div>
                   )}
                 {job.captureNotes?.map(({ start, end, reason }) => (
-                  <p key={start} className="export-hint">
+                  <p key={`${start} ${reason}`} className="export-hint">
                     Whole-frame capture at{" "}
                     {end <= start
                       ? "the entire timeline"

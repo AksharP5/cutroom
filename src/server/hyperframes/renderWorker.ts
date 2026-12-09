@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { readFile, statfs } from "node:fs/promises";
 import { join } from "node:path";
 import { decodedUrlPath } from "@hyperframes/parsers/asset-paths";
 import { z } from "zod";
@@ -15,7 +15,10 @@ import {
   ExportRangeSchema,
   GifLoopSchema,
 } from "../../shared/export.ts";
-import type { RenderProgress } from "@hyperframes/engine/render-host";
+import type {
+  RenderHost,
+  RenderProgress,
+} from "@hyperframes/engine/render-host";
 import { FpsSchema } from "../../shared/timeline/schema.ts";
 import { sampleGridAudio } from "./audioClock.ts";
 import { ExportStageError } from "./renderFailure.ts";
@@ -110,13 +113,25 @@ try {
     input.sources[entryPath] ??
     (await readFile(entryPath, "utf8").catch(() => ""));
   const seen = new Set([entryPath]);
-  const grades = async (
-    html: string,
-  ): Promise<{ adjustment: boolean; graded: boolean }> => {
-    const { adjustment, graded, scenes } = adjustmentSources(html);
-    let found = { adjustment, graded };
-    for (const src of scenes) {
-      if (found.adjustment) break;
+  // The videos a grade reaches, whose frames are extracted lossless: a grade's slope multiplies
+  // a JPEG frame's error, and exposure +1.5 with contrast 0.8 made frame capture's colours up to
+  // 15/255 off where direct export stays within 4/255.
+  const lossless = {
+    videos: new Set<string>(),
+    spans: [] as { start: number; end: number }[],
+    all: false,
+  };
+  /** Whether a colour adjustment grades what lies beneath it, here or in a mounted scene. */
+  const grades = async (html: string, scene: boolean): Promise<boolean> => {
+    const found = adjustmentSources(html);
+    let adjustment = found.adjustment;
+    found.graded.videos.forEach((id) => lossless.videos.add(id));
+    // A scene's times start where it is mounted, so a grade anywhere in it reaches every video.
+    lossless.all ||=
+      found.graded.all ||
+      (scene && found.graded.videos.size + found.graded.spans.length > 0);
+    if (!scene) lossless.spans.push(...found.graded.spans);
+    for (const src of found.scenes) {
       if (src.startsWith("//") || /^[a-z][a-z\d+.-]*:/i.test(src)) continue;
       // Mounted composition paths resolve from the project root in the producer.
       const local = [decodedUrlPath(src), src].map((path) =>
@@ -131,16 +146,12 @@ try {
         const source =
           input.sources[join(input.projectDir, path)] ??
           (await readFile(file, "utf8").catch(() => ""));
-        const inner = await grades(source);
-        found = {
-          adjustment: found.adjustment || inner.adjustment,
-          graded: found.graded || inner.graded,
-        };
+        adjustment = (await grades(source, true)) || adjustment;
       }
     }
-    return found;
+    return adjustment;
   };
-  const { adjustment, graded } = await grades(entry);
+  const adjustment = await grades(entry, false);
   const capture = input.direct?.plan.segments.filter(
     (segment) => segment.kind === "capture",
   );
@@ -148,6 +159,42 @@ try {
   // browser draws only its runs and the span joins them with the frames drawn from the sources.
   const range =
     input.range ?? (capture?.length ? input.direct?.plan.frames : undefined);
+  // Every video's frames are extracted before the browser draws, and a lossless frame takes up to
+  // 3 bytes a pixel, about ten times a JPEG's: 6.2 MB at 1080p, so 25 minutes could take 280 GB.
+  // They may fill the free disk but 10 GB; past that, graded videos keep JPEG frames.
+  const { bavail, bsize } = await statfs(cacheDir ?? input.scratchDir);
+  const free = bavail * bsize;
+  let room = free - 10 * 1024 ** 3;
+  const videoFrameFormat: NonNullable<RenderHost["videoFrameFormat"]> = (
+    video,
+    metadata,
+    frames,
+  ) => {
+    if (
+      !lossless.all &&
+      !lossless.videos.has(video.id) &&
+      !lossless.spans.some(
+        ({ start, end }) => start < video.end && video.start < end,
+      )
+    )
+      return undefined;
+    const bytes = frames * metadata.width * metadata.height * 3;
+    if (bytes <= room) {
+      room -= bytes;
+      return "png";
+    }
+    if (room !== -Infinity)
+      send({
+        type: "note",
+        note: {
+          start: 0,
+          end: 0,
+          reason: `Graded videos are captured from JPEG frames, which a strong grade can shift by a few levels, since lossless frames would not fit in the ${Math.floor(free / 1024 ** 3)} GB of free disk`,
+        },
+      });
+    room = -Infinity;
+    return undefined;
+  };
   registerRenderIsolation(
     input.sources,
     {
@@ -159,6 +206,7 @@ try {
     },
     adjustment,
     input.rampRuns,
+    videoFrameFormat,
   );
   const {
     createConsoleLogger,
@@ -278,14 +326,7 @@ try {
     version: 1,
     projectDir: input.projectDir,
     outputPath: gif ? join(input.scratchDir, "gif.mov") : input.outputPath,
-    options: {
-      ...options,
-      ...(gif && { format: "mov" }),
-      // A grade's slope multiplies the error of a JPEG frame: exposure +1.5 with contrast 0.8 made
-      // frame capture's colours up to 15/255 off where direct export stays within 4/255.
-      ...(graded && { videoFrameFormat: "png" }),
-      engineConfig,
-    },
+    options: { ...options, ...(gif && { format: "mov" }), engineConfig },
   });
   const entryFile = request.options.entryFile ?? "index.html";
   if (request.options.variables) {
@@ -393,7 +434,6 @@ try {
         entryFile: options.entryFile,
         variables: options.variables,
         pageMotionBlur: options.pageMotionBlur,
-        videoFrameFormat: options.videoFrameFormat,
         engineConfig: {
           ...options.engineConfig,
           // The span keeps its BeginFrame default unless screenshots were requested explicitly.
