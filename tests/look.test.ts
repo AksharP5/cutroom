@@ -91,6 +91,30 @@ test("the look is written once above every track and never becomes a clip or a t
   expect(read(plain).timeline.look).toBeUndefined();
 });
 
+test("the look keeps a hand-written root's length string, so the preview never clamps it", () => {
+  // 181 frames at 30 fps, written at full precision rather than Cutroom's six decimals.
+  const authored = page.replace(
+    'data-duration="6"',
+    'data-duration="6.033333333333333"',
+  );
+  const root = (html: string) =>
+    html.match(/<main [^>]*data-duration="([^"]*)"/)?.[1];
+  const look = (html: string) =>
+    html.match(/<div [^>]*id="cutroom-look"[^>]*data-duration="([^"]*)"/)?.[1];
+  let html = edit(authored, [
+    { type: "setLook", grade: { adjust: { contrast: 0.1 } } },
+  ]);
+  expect(look(html)).toBe("6.033333333333333");
+  html = edit(html, [{ type: "split", at: 45 }]);
+  expect([root(html), look(html)]).toEqual([
+    "6.033333333333333",
+    "6.033333333333333",
+  ]);
+  html = edit(html, [{ type: "remove", clipIds: ["b"], ripple: true }]);
+  expect(root(html)).not.toBe("6.033333333333333");
+  expect(look(html)).toBe(root(html));
+});
+
 test("razor, ripple delete, insert and append leave the look covering the whole timeline", () => {
   let html = edit(page, [{ type: "setLook", grade: look }]);
   const steps: ((timeline: Timeline, lookTrack: number) => CommandInput)[] = [
