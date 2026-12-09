@@ -21,6 +21,7 @@ import { PREVIEW_FRAME_TIMEOUT } from "../../shared/preview";
 import type { PreviewTiming } from "../../shared/preview";
 import type { EditFrame } from "../../shared/preview";
 import { adjustmentCapture } from "./adjustmentCapture";
+import { structureMarkup } from "./structureMarkup";
 import { spanIndex } from "../../shared/timeline/spanIndex";
 import type { Fps } from "../../shared/timeline/schema";
 import { hostInPointSeconds } from "@hyperframes/core/media-timing";
@@ -209,6 +210,7 @@ export function liveUpdatePlan(
 /** Runs inside the opaque preview. The only commands affect its own picture and playback. */
 function installPreviewBridge(
   plan: typeof liveUpdatePlan,
+  structure: typeof structureMarkup,
   /** Export's picture rule, from the bundled `pictureSource` module. */
   pictures: typeof viewerPictures,
   createAdjustmentCapture: (() => ReturnType<typeof adjustmentCapture>) | null,
@@ -387,72 +389,25 @@ function installPreviewBridge(
     flushSeek();
     if (seekDiverged)
       throw new Error("The live preview changed between seeks.");
-    // An inert document cannot start media loads while copying a large preview.
-    const inert = document.implementation.createHTMLDocument();
-    const root = inert.importNode(document.documentElement, true);
-    const originals = document.documentElement.querySelectorAll("*");
-    const copies = root.querySelectorAll("*");
-    const clones = new Map<Element, Element>([
-      [document.documentElement, root],
-    ]);
-    for (const [index, element] of originals.entries())
-      if (element === lookStandIn) copies[index]!.remove();
-      else if (gradeSaved.has(element) || seekAttributes.has(element))
-        clones.set(element, copies[index]!);
-    // A grade draft shows in the page but is not saved yet: compare the saved grade.
-    for (const [element, saved] of gradeSaved) {
-      if (!element.isConnected) {
-        gradeSaved.delete(element);
-        continue;
-      }
-      // The first look's stand-in is left out of the copy altogether.
-      if (element === lookStandIn) continue;
-      const clone = clones.get(element)!;
-      if (saved === null) clone.removeAttribute(GRADE_ATTRIBUTE);
-      else clone.setAttribute(GRADE_ATTRIBUTE, saved);
-    }
+    for (const element of gradeSaved.keys())
+      if (!element.isConnected) gradeSaved.delete(element);
     for (const [element, attributes] of seekAttributes) {
       // An edit removed it; nothing of it remains to compare.
       if (!element.isConnected) {
         seekAttributes.delete(element);
         continue;
       }
-      const clone = clones.get(element)!;
-      for (const [name, { before, after }] of attributes) {
+      for (const [name, { after }] of attributes)
         if (element.getAttribute(name) !== after)
           throw new Error(`The live preview attribute ${name} changed.`);
-        if (before === null) clone.removeAttribute(name);
-        else clone.setAttribute(name, before);
-      }
     }
-    root.removeAttribute("data-hf-preview-seek-hold");
-    root.removeAttribute("data-cutroom-media-corrections");
-    // These canvases and flags belong to this bridge, not the composition.
-    for (const hold of root.querySelectorAll(
-      "[data-cutroom-video-hold], [data-cutroom-edit-frame]",
-    ))
-      hold.remove();
-    for (const video of root.querySelectorAll("video")) {
-      video.removeAttribute("data-cutroom-held");
-      video.removeAttribute("data-cutroom-flow");
-    }
-    // The runtime raises media near the playhead to preload on its own schedule. It
-    // decides only what loads early, never what plays or shows. "none" also keeps these
-    // cloned elements from loading their media.
-    for (const media of root.querySelectorAll("video, audio"))
-      media.setAttribute("preload", "none");
-    // Gain checks and timing updates both set these faders in place.
-    for (const group of faders(root)) group.removeAttribute("data-volume");
-    for (const element of [root, ...copies]) {
-      if (!root.contains(element)) continue;
-      const attributes = [...element.attributes].sort((a, b) =>
-        a.name.localeCompare(b.name),
-      );
-      for (const { name } of attributes) element.removeAttribute(name);
-      for (const { name, value } of attributes)
-        element.setAttribute(name, value);
-    }
-    return root.outerHTML;
+    return structure(document.documentElement, {
+      omit: lookStandIn,
+      grades: gradeSaved,
+      seeks: seekAttributes,
+      gradeAttribute: GRADE_ATTRIBUTE,
+      maxGain,
+    });
   };
   const sourceTexts = new Map(texts);
   const titleNodes = (element: Element) =>
@@ -4754,7 +4709,8 @@ function installPreviewBridge(
             // Authored rules such as :has() or :nth-child() can start one on any element when
             // clips come and go, and it would run in real time. Only changed titles, which are
             // recreated below, may start one.
-            const started = document.getAnimations().filter((animation) => {
+            const pageAnimations = document.getAnimations();
+            const started = pageAnimations.filter((animation) => {
               if (running.has(animation)) return false;
               const target =
                 animation.effect instanceof KeyframeEffect
@@ -4772,91 +4728,101 @@ function installPreviewBridge(
             }
             // Resolve new font metrics before recreating animation effects.
             for (const element of reanimated) element.getBoundingClientRect();
-            rememberTitleAnimations();
+            // With no title to recreate, nothing has run since that read.
+            rememberTitleAnimations(
+              reanimated.size ? undefined : pageAnimations,
+            );
             if (reanimated.size) await document.fonts.ready;
             // Recreate the changed titles' and punch-ins' CSS animations before seeking. The
             // pinned adapter retains handles across name/rule changes and can revive canceled
             // effects, so merely setting new attributes can leave two entrances composed.
             const canceled: Promise<void>[] = [];
             const retiredAnimations: Animation[] = [];
-            // Each step runs for every title at once: one layout and one animation query
-            // each, rather than one per title, which at a thousand clips cost a frame or more.
-            const animationsOf = () => {
-              const of = new Map<Element, Animation[]>();
-              for (const animation of document.getAnimations()) {
-                const effect = animation.effect;
-                // Keyed by the element a pseudo-element belongs to, so the check below sees it;
-                // element.getAnimations() leaves pseudo-elements out.
-                if (!(effect instanceof KeyframeEffect) || !effect.target)
-                  continue;
-                of.set(effect.target, [
-                  ...(of.get(effect.target) ?? []),
-                  animation,
-                ]);
-              }
-              return of;
-            };
-            const current = animationsOf();
-            const refreshed = [...reanimated].map((element) => {
-              if (!(
-                element instanceof HTMLElement || element instanceof SVGElement
-              ))
-                throw new Error("The title cannot refresh its animations.");
-              const clipId = element.getAttribute("data-hf-cutroom-clip-id")!;
-              const animations = [
-                ...new Set([
-                  ...(titleAnimations.get(clipId) ?? []),
-                  ...(current.get(element) ?? []),
-                ]),
-              ].filter((animation) => animation.playState !== "idle");
-              if (
-                animations.some(
-                  (animation) =>
-                    animation.effect instanceof KeyframeEffect &&
-                    animation.effect.pseudoElement,
-                ) ||
-                [...element.querySelectorAll("br")].some((br) =>
-                  getComputedStyle(br)
-                    .animationName.split(",")
-                    .some((name) => name.trim() !== "none"),
-                )
-              )
-                throw new Error("This title needs animation discovery.");
-              for (const animation of animations) {
-                retiredAnimations.push(animation);
-                canceled.push(
-                  new Promise<void>((resolve) =>
-                    animation.addEventListener("cancel", () => resolve(), {
-                      once: true,
-                    }),
-                  ),
-                );
-              }
-              return {
-                element,
-                clipId,
-                animations,
-                style: element.getAttribute("style"),
+            if (reanimated.size) {
+              // Each step runs for every title at once: one layout and one animation query
+              // each, rather than one per title, which at a thousand clips cost a frame or more.
+              const animationsOf = () => {
+                const of = new Map<Element, Animation[]>();
+                for (const animation of document.getAnimations()) {
+                  const effect = animation.effect;
+                  // Keyed by the element a pseudo-element belongs to, so the check below sees it;
+                  // element.getAnimations() leaves pseudo-elements out.
+                  if (!(effect instanceof KeyframeEffect) || !effect.target)
+                    continue;
+                  of.set(effect.target, [
+                    ...(of.get(effect.target) ?? []),
+                    animation,
+                  ]);
+                }
+                return of;
               };
-            });
-            for (const { element } of refreshed)
-              element.style.setProperty("animation-name", "none", "important");
-            document.documentElement.getBoundingClientRect();
-            const disabled = animationsOf();
-            for (const { element, animations, style } of refreshed) {
-              for (const animation of [
-                ...animations,
-                ...(disabled.get(element) ?? []),
-              ])
-                animation.cancel();
-              if (style === null) element.removeAttribute("style");
-              else element.setAttribute("style", style);
+              const current = animationsOf();
+              const refreshed = [...reanimated].map((element) => {
+                if (!(
+                  element instanceof HTMLElement ||
+                  element instanceof SVGElement
+                ))
+                  throw new Error("The title cannot refresh its animations.");
+                const clipId = element.getAttribute("data-hf-cutroom-clip-id")!;
+                const animations = [
+                  ...new Set([
+                    ...(titleAnimations.get(clipId) ?? []),
+                    ...(current.get(element) ?? []),
+                  ]),
+                ].filter((animation) => animation.playState !== "idle");
+                if (
+                  animations.some(
+                    (animation) =>
+                      animation.effect instanceof KeyframeEffect &&
+                      animation.effect.pseudoElement,
+                  ) ||
+                  [...element.querySelectorAll("br")].some((br) =>
+                    getComputedStyle(br)
+                      .animationName.split(",")
+                      .some((name) => name.trim() !== "none"),
+                  )
+                )
+                  throw new Error("This title needs animation discovery.");
+                for (const animation of animations) {
+                  retiredAnimations.push(animation);
+                  canceled.push(
+                    new Promise<void>((resolve) =>
+                      animation.addEventListener("cancel", () => resolve(), {
+                        once: true,
+                      }),
+                    ),
+                  );
+                }
+                return {
+                  element,
+                  clipId,
+                  animations,
+                  style: element.getAttribute("style"),
+                };
+              });
+              for (const { element } of refreshed)
+                element.style.setProperty(
+                  "animation-name",
+                  "none",
+                  "important",
+                );
+              document.documentElement.getBoundingClientRect();
+              const disabled = animationsOf();
+              for (const { element, animations, style } of refreshed) {
+                for (const animation of [
+                  ...animations,
+                  ...(disabled.get(element) ?? []),
+                ])
+                  animation.cancel();
+                if (style === null) element.removeAttribute("style");
+                else element.setAttribute("style", style);
+              }
+              // Flush the replacement animations before the runtime seeks them.
+              document.documentElement.getBoundingClientRect();
+              const replaced = animationsOf();
+              for (const { element, clipId } of refreshed)
+                titleAnimations.set(clipId, new Set(replaced.get(element)));
             }
-            // Flush the replacement animations before the runtime seeks them.
-            document.documentElement.getBoundingClientRect();
-            const replaced = animationsOf();
-            for (const { element, clipId } of refreshed)
-              titleAnimations.set(clipId, new Set(replaced.get(element)));
             // The WAAPI adapter drops cached handles on the browser's cancel event,
             // which arrives after microtasks. Seeking earlier can revive the old effects.
             await Promise.all(canceled);
@@ -5521,7 +5487,7 @@ export function previewDocument(
   ]).replaceAll("<", "\\u003c");
   // Every composition's first look is drafted before it is saved, so every preview has the controller.
   const createAdjustment = `() => (${adjustmentCapture.toString()})(${spanIndex.toString()})`;
-  const bridge = `${mixSignature ? `<meta name="cutroom-mix-signature" content="${mixSignature}">` : ""}${compositionDiagnosticsScript(composition, sources)}<script>${pictureScript};(${installPreviewBridge.toString()})(${liveUpdatePlan.toString()}, ${PICTURES}, ${createAdjustment}, ${JSON.stringify([MIN_PLAYBACK_RATE, MAX_PLAYBACK_RATE, MAX_AUDIO_GAIN])}, ...${args});</script>`;
+  const bridge = `${mixSignature ? `<meta name="cutroom-mix-signature" content="${mixSignature}">` : ""}${compositionDiagnosticsScript(composition, sources)}<script>${pictureScript};(${installPreviewBridge.toString()})(${liveUpdatePlan.toString()}, ${structureMarkup.toString()}, ${PICTURES}, ${createAdjustment}, ${JSON.stringify([MIN_PLAYBACK_RATE, MAX_PLAYBACK_RATE, MAX_AUDIO_GAIN])}, ...${args});</script>`;
   // All normalization edits are in the body or attributes after the head's opening tag.
   const insertion = location?.startTag ? offset : normalized.length;
   return {

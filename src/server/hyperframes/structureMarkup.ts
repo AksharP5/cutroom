@@ -1,0 +1,158 @@
+/**
+ * The live document as the preview compares it between edits: `documentElement.outerHTML` of a
+ * copy whose attributes are in name order, without Cutroom's own marks, and with saved values in
+ * place of the runtime's seek writes and of grade drafts. It walks the page rather than copying
+ * it, which took most of the comparison's time on a large timeline. Template contents are written
+ * as they are, as the copy left them. Processing instructions and prefixed elements throw, so the
+ * update reloads. Runs inside the preview too, so it uses nothing outside itself.
+ */
+export function structureMarkup(
+  root: Element,
+  {
+    omit,
+    grades,
+    seeks,
+    gradeAttribute,
+    maxGain,
+  }: {
+    /** An element left out with its subtree, such as the first look's stand-in. */
+    omit: Element | null;
+    /** The saved grade of each clip showing a draft; null when none is saved. */
+    grades: ReadonlyMap<Element, string | null>;
+    /** Attribute values from before the runtime's writes; null when it added the attribute. */
+    seeks: ReadonlyMap<Element, ReadonlyMap<string, { before: string | null }>>;
+    gradeAttribute: string;
+    /** One gain stage's ceiling: a bus above it is not a fader set in place. */
+    maxGain: number;
+  },
+) {
+  const HTML = "http://www.w3.org/1999/xhtml";
+  const local = new Set([
+    HTML,
+    "http://www.w3.org/2000/svg",
+    "http://www.w3.org/1998/Math/MathML",
+  ]);
+  const empty = new Set([
+    "area",
+    "base",
+    "basefont",
+    "bgsound",
+    "br",
+    "col",
+    "embed",
+    "frame",
+    "hr",
+    "img",
+    "input",
+    "keygen",
+    "link",
+    "meta",
+    "param",
+    "source",
+    "track",
+    "wbr",
+  ]);
+  const raw = new Set([
+    "style",
+    "script",
+    "xmp",
+    "iframe",
+    "noembed",
+    "noframes",
+    "plaintext",
+  ]);
+  const entities: Record<string, string> = {
+    "&": "&amp;",
+    '"': "&quot;",
+    "<": "&lt;",
+    ">": "&gt;",
+    "\u00a0": "&nbsp;",
+  };
+  const escape = (value: string, pattern: RegExp) =>
+    value.replace(pattern, (character) => entities[character]!);
+  const out: string[] = [];
+  // The copy's attribute changes, in the order it made them, then its sort.
+  const attributesOf = (element: Element): [string, string][] | null => {
+    if (element === omit) return null;
+    const attributes = new Map<string, string>();
+    for (const { name, value } of element.attributes)
+      attributes.set(name, value);
+    const set = (name: string, value: string | null) =>
+      value === null ? attributes.delete(name) : attributes.set(name, value);
+    const saved = grades.get(element);
+    if (saved !== undefined) set(gradeAttribute, saved);
+    for (const [name, { before }] of seeks.get(element) ?? [])
+      set(name, before);
+    if (element === root) {
+      attributes.delete("data-hf-preview-seek-hold");
+      attributes.delete("data-cutroom-media-corrections");
+    } else if (
+      attributes.has("data-cutroom-video-hold") ||
+      attributes.has("data-cutroom-edit-frame")
+    )
+      return null;
+    const name = element.namespaceURI === HTML ? element.localName : null;
+    if (name === "video") {
+      attributes.delete("data-cutroom-held");
+      attributes.delete("data-cutroom-flow");
+    }
+    if (name === "video" || name === "audio") attributes.set("preload", "none");
+    // Gain checks and timing updates both set these faders in place.
+    if (
+      name === "hf-audio-group" &&
+      attributes.has("id") &&
+      (attributes.has("data-cutroom-track") ||
+        (!attributes.has("data-automation") &&
+          ((level) => level >= 0 && level <= maxGain)(
+            Number(attributes.get("data-volume") ?? 1),
+          )))
+    )
+      attributes.delete("data-volume");
+    return [...attributes].sort(([a], [b]) => a.localeCompare(b));
+  };
+  const write = (node: Node, live: boolean) => {
+    if (
+      node.nodeType === Node.TEXT_NODE ||
+      node.nodeType === Node.CDATA_SECTION_NODE
+    ) {
+      const parent = node.parentNode;
+      out.push(
+        parent instanceof Element &&
+          parent.namespaceURI === HTML &&
+          raw.has(parent.localName)
+          ? node.nodeValue!
+          : escape(node.nodeValue!, /[&<>\u00a0]/g),
+      );
+      return;
+    }
+    if (node.nodeType === Node.COMMENT_NODE) {
+      out.push(`<!--${node.nodeValue}-->`);
+      return;
+    }
+    // The parser makes neither; only a script could, so the check fails closed rather than
+    // write them differently from the copy.
+    if (!(node instanceof Element) || node.prefix !== null)
+      throw new Error("The live preview holds markup its check cannot read.");
+    const attributes = live
+      ? attributesOf(node)
+      : [...node.attributes].map(({ name, value }): [string, string] => [
+          name,
+          value,
+        ]);
+    if (!attributes) return;
+    const tag = local.has(node.namespaceURI ?? "")
+      ? node.localName
+      : node.tagName;
+    out.push("<", tag);
+    for (const [name, value] of attributes)
+      out.push(" ", name, '="', escape(value, /[&"<>\u00a0]/g), '"');
+    out.push(">");
+    if (node.namespaceURI === HTML && empty.has(node.localName)) return;
+    const template = node instanceof HTMLTemplateElement;
+    for (const child of (template ? node.content : node).childNodes)
+      write(child, live && !template);
+    out.push("</", tag, ">");
+  };
+  write(root, true);
+  return out.join("");
+}
