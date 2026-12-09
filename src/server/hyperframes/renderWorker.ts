@@ -161,10 +161,11 @@ try {
     input.range ?? (capture?.length ? input.direct?.plan.frames : undefined);
   // Every video's frames are extracted before the browser draws, and a lossless frame takes up to
   // 3 bytes a pixel, about ten times a JPEG's: 6.2 MB at 1080p, so 25 minutes could take 280 GB.
-  // They may fill the free disk but 10 GB; past that, graded videos keep JPEG frames.
+  // They may take half the free disk, so they never fill it, on a large volume or a small tmpfs
+  // alike; past that, graded videos keep JPEG frames.
   const { bavail, bsize } = await statfs(cacheDir ?? input.scratchDir);
   const free = bavail * bsize;
-  let room = free - 10 * 1024 ** 3;
+  let room = free / 2;
   const videoFrameFormat: NonNullable<RenderHost["videoFrameFormat"]> = (
     video,
     metadata,
@@ -189,7 +190,7 @@ try {
         note: {
           start: 0,
           end: 0,
-          reason: `Graded videos are captured from JPEG frames, which a strong grade can shift by a few levels, since lossless frames would not fit in the ${Math.floor(free / 1024 ** 3)} GB of free disk`,
+          reason: `Graded videos are captured from JPEG frames, which a strong grade can shift by a few levels, since lossless frames would not fit in half of the ${(free / 1024 ** 3).toFixed(1)} GB of free disk`,
         },
       });
     room = -Infinity;
