@@ -796,6 +796,74 @@ test("script cuts ripple implicit track zero without moving a nested scene's int
   }
 });
 
+test("script cuts keep the clip's fades on its first and last pieces, and name what a piece changed on its own", async () => {
+  const fixture = await projectFixture();
+  const service = createTranscriptService(fixture.store);
+  try {
+    const project = await fixture.store.create({ name: "Script fades" });
+    const faded = source.replace(
+      'data-media-start="2"></video>',
+      'data-media-start="2" data-fade-in="0.5" data-fade-out="0.75"></video>',
+    );
+    await writeFile(join(project.path, "index.html"), faded);
+    await writeFile(join(project.path, "footage.mp4"), "unchanged source");
+    const transcript = await service.importTranscript(project, {
+      mediaPath: "footage.mp4",
+      sourceFile: "index.html",
+      elementId: "footage",
+      language: "en",
+      words,
+    });
+    const fades = async () =>
+      [
+        ...parseSourceDocument(
+          await readFile(join(project.path, "index.html"), "utf8"),
+        ).document.querySelectorAll("video[data-cutroom-transcript]"),
+      ]
+        .sort(
+          (a, b) =>
+            Number(a.getAttribute("data-start")) -
+            Number(b.getAttribute("data-start")),
+        )
+        .map((piece) => [
+          piece.getAttribute("data-fade-in"),
+          piece.getAttribute("data-fade-out"),
+        ]);
+    const cut = (wordIds: string[], action: "cut" | "restore" = "cut") =>
+      service.cutWords(project, transcript.id, { wordIds, action });
+
+    await cut(["two", "four"]);
+    expect(await fades()).toEqual([
+      ["0.5", null],
+      [null, null],
+      [null, "0.75"],
+    ]);
+    // A later cut reads those pieces as one clip and keeps the fades on its edges.
+    await cut(["three"]);
+    expect(await fades()).toEqual([
+      ["0.5", null],
+      [null, "0.75"],
+    ]);
+    await cut(["two", "three", "four"], "restore");
+    expect(await fades()).toEqual([["0.5", "0.75"]]);
+
+    await cut(["three"]);
+    const html = await readFile(join(project.path, "index.html"), "utf8");
+    const louder = html.replace(
+      'data-fade-out="0.75"',
+      'data-fade-out="0.75" data-volume="0.5"',
+    );
+    expect(louder).not.toBe(html);
+    await writeFile(join(project.path, "index.html"), louder);
+    await expect(cut(["one"])).rejects.toThrow(
+      "One piece of this clip has its own settings, such as its volume or grade. Give every piece the same settings, or undo that change, then edit the script.",
+    );
+  } finally {
+    await service.dispose();
+    await fixture.close();
+  }
+});
+
 test("script changes preserve outside source-offset and nested-source edits by refusing ambiguous cuts", async () => {
   const fixture = await projectFixture();
   const service = createTranscriptService(fixture.store);
