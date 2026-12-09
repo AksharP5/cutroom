@@ -200,7 +200,7 @@ function project(
         fps,
       )
         .map(([name, value]) => (value === null ? "" : ` ${name}="${value}"`))
-        .join("")}>Alex Rivera</div>`,
+        .join("")}>${index ? "Alex Rivera<br>Producer" : "Alex Rivera"}</div>`,
     );
   if (extras.look)
     pictures.push(
@@ -533,7 +533,7 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
         {
           // Graded footage and b-roll under both titles draw from source, the first title
           // running from the b-roll onto the footage, and a look over everything grades the
-          // titles with them. The second title sits on a punch-in. Chromium captures the titles.
+          // titles with them. The second title, on two lines, sits on a punch-in. Chromium captures the titles.
           fps: { num: 30000, den: 1001 },
           clips: [
             { src: "ntsc.mp4", start: 0, frames: 40, mediaStart: 1.2 },
