@@ -119,6 +119,7 @@ import { APP_STATE_DIR, previewTimingPolicy } from "./previewTimingPolicy";
 import {
   previewDependencies,
   previewSourceTiming,
+  sourceRegionCss,
   updatePreviewSourceTiming,
 } from "./previewTiming";
 import type { SourceTimingRead } from "./previewTiming";
@@ -1795,6 +1796,10 @@ export function createHyperframesApi(
       Boolean(ramp?.pending.length),
       ramp?.pieces ?? [],
       url.searchParams.has("hf-capture"),
+      // Only where the page's own load reads it too, or the two sides hash different structure.
+      sourceTimingRequest && sourceBefore
+        ? sourceRegionCss(sourceBefore.content)
+        : null,
     );
     const checkedSourceTiming = async (
       compiled: PreviewTiming,
