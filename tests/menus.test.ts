@@ -86,6 +86,7 @@ const rows = (
     copiedGrade: false,
     onCopyGrade() {},
     onPasteGrade() {},
+    onMakeLook() {},
     onDuck() {},
     onNormalize() {},
     onFreeze() {},

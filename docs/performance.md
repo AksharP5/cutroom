@@ -40,7 +40,7 @@ The benchmark reads the numbered pictures from Chromium's tab screencast. It rep
 
 `e2e/scale-performance.spec.ts` runs in the performance gate with GPU playback on and off. It uses two 75-second source files and checks the playback clock against 60 fps, at most 16 loaded native media elements, the numbered pictures after an early and late ripple delete, undo, redo and a ruler scrub, and [ten persisted W trims followed by ten undos and ten redos](#edit-bursts-at-1000-clips). The headless gate catches stalls and lost edits with wider timing budgets than the headed target. The playback clock is sampled inside the browser so browser-driver delay stays outside the interval. One 1.25-second window read anywhere from 43 to 72 fps on CI runners because clock corrections land at its edges, so the gate reads five 1.25-second windows in a row. The median rate must stay between 48 and 70 fps, and every window must stay above 36 fps, which a half-second stall would break.
 
-With GPU playback on, the gate measures three ripples at each position and checks the original picture between samples. Each position has a 900 ms median budget. The pooled 80th percentile must stay below 1,300 ms, and any one ripple must show the new picture within 1,500 ms. The tighter 600 ms and 800 ms budgets failed on slow CI runners at 730 ms and 1,172 ms with no code change, so CI keeps margin and the paired local runs carry the finer comparison. Main measured 534 to 917 ms early and 389 to 1,071 ms late on CI before Fit stopped sliding clips that move less than 4 px (see Ripple near the start). Native playback uses one ripple at each position and an 8,000 ms cap.
+With GPU playback on, the gate measures three ripples at each position and checks the original picture between samples. Each position has a 900 ms median budget. The pooled 80th percentile must stay below 1,300 ms, and any one ripple must show the new picture within 2,500 ms. The tighter 600 ms and 800 ms budgets failed on slow CI runners at 730 ms and 1,172 ms with no code change, so CI keeps margin and the paired local runs carry the finer comparison. Main measured 534 to 917 ms early and 389 to 1,071 ms late on CI before Fit stopped sliding clips that move less than 4 px (see Ripple near the start). Native playback uses one ripple at each position and an 8,000 ms cap. The single-ripple cap was 1,500 ms until it failed main on `34a68759` at 1,747 ms and on `a06f0eb1` at 1,522 ms. In 42 other main performance runs from December 7 to 9, 2026, all of which passed, the first of the three late ripples was the slowest sample in 29, and ran 326 to 1,267 ms; every other sample stayed between 236 and 913 ms. The first late ripple went over 1,000 ms in 3 of the 29 runs before #683 and in 4 of the 14 from #683 on, the failure included, spread out rather than starting at one commit, so it is that ripple's tail and not a regression. The cap is now 2,500 ms, above the 1,747 ms worst case. The 900 ms median and 1,300 ms 80th percentile still catch a ripple that got slower; those runs reached 892 ms and 913 ms.
 
 Five distinct duration edits to the same saved shot measured the isolated timing response after opening each project. The request included parsing the response and checking the saved duration. The GPU playback switch uses this same server path.
 
@@ -734,9 +734,11 @@ December 4, 2026, before the gate moved to the painted frame, so key times here 
 | Ctrl+- zoom           |       24 ms, 0 dropped | 24 ms, 0 dropped | 32 to 40 ms, 0 dropped | 32 to 40 ms, 0 dropped |                   48 ms (40 to 64), 0 dropped |
 | Trim drag start       |                    n/a | 30 ms, 0 dropped |                    n/a |       31 ms, 0 dropped |                                           n/a |
 
-Because trim previews coalesce `pointermove` into `requestAnimationFrame`, the `requestAnimationFrame` presentation proxy includes up to one frame before the preview draws plus one frame until the next animation-frame callback (~30 ms at 60 Hz even with zero dropped frames), which is why it sits above the plan's 16 ms drag-start target. CI renders in software on a slower machine and its single dropped frames swing between runs of the same code, so without the GPU the gate sets CI software ceilings on paint and stalls (logging every dropped frame): E, X, W and Shift+X 136 ms and at most 5 stalls, the zoom keys 64 ms and 0 stalls, and trim drag start 48 ms and 0 stalls. With the GPU the four edits allow 3 stalls.
+Because trim previews coalesce `pointermove` into `requestAnimationFrame`, the `requestAnimationFrame` presentation proxy includes up to one frame before the preview draws plus one frame until the next animation-frame callback (~30 ms at 60 Hz even with zero dropped frames), which is why it sits above the plan's 16 ms drag-start target. CI renders in software on a slower machine and its single dropped frames swing between runs of the same code, so without the GPU the gate sets CI software ceilings on paint and stalls (logging every dropped frame): E, X, W and Shift+X 136 ms and at most 5 stalls, the zoom keys 64 ms and 0 stalls, and trim drag start 48 ms and 1 stall. With the GPU the four edits allow 3 stalls and drag start none.
 
 The software stall ceiling comes from CI. Main's Shift+X had a median of 3 stalls in each of its six performance runs from December 6 to 8, with single presses from 1 to 4. In both attempts of this gate's first CI run, W had a median of 4 (presses 3 to 6, then 3 to 4), E and X had a median of 3, and E's presses reached 5. That run changed only the test, so these are main's edits. A ceiling of 3 sat on the typical value and failed W twice. A ceiling of 5 is one above the highest median seen. A regression that redraws the whole timeline stalls far more than that. The runner, not this change, sets Shift+X's number: the 400 and 500 clip ripple gates above measured the first frame after a ripple at 61 to 96 ms on main's CI run and 55 to 105 ms on this change's.
+
+Trim drag start began with a ceiling of 0 stalls and failed main twice in its first 14 performance runs (December 8 to 9, 2026, `ff376445` through `64cd9ef9`). Across those 70 presses, 46 drew every refresh, 23 stalled once and 1 stalled twice, with the same share of single stalls in the first runs as in the last, so nothing regressed: a drag start on the software runner stalls once about a third of the time, and three of five presses do so often enough to fail a 0 ceiling. The ceiling is now 1, which no run's median exceeded. A redraw of the whole timeline on drag start stalls far more than once, and its 48 ms paint ceiling still holds. The zoom keys stayed at 0 stalls in every run's median, with single presses stalling once three times in 70.
 
 ### Gating on the painted frame
 
@@ -1293,6 +1295,34 @@ It was exported whole at Standard quality on December 8, 2026, alternating main 
 | Whole 3:00, no GPU | 228.2 s        | 216.3 s        | 3117 / 3033 s             | libx264 |
 
 Against main's libx264 output, 1,174 frames are identical and the rest differ by at most 1.87/255 on average with at most 0.11/255 bias per channel: the folded cube skips the 8-bit rounding between the two lookups, and the encoder spreads that across the noisy picture.
+
+### Fewer encoders when memory is short
+
+A mixed export reserved memory for four source encoders, 3.2 GB at 1080p, whatever was free, so a cut with one captured span asked for about 7.1 GB and refused below it. Now, when memory is short, it runs as many source encoders as fit, down to one, before it refuses. The refusal rounds the need up and the free memory down, so it can no longer read "7.1 GB ... and 7.1 GB is free".
+
+The workload is the 3:00 cut from the dissolve section with one zoom punch-in, which sends one 108-frame run to capture, as review 7's cut did. It was exported whole at Standard quality on December 8, 2026, with 5.7 to 6.3 GB free.
+
+| Build       | Result                                                          | Peak memory | Free memory used |
+| ----------- | --------------------------------------------------------------- | ----------- | ---------------- |
+| main        | refused: "needs about 7.1 GB of free memory and 5.6 GB is free" | 0.3 GB      | 0.1 GB           |
+| This change | 226 s, libx264                                                  | 3.66 GB     | 3.17 GB          |
+
+The peak split into Chromium 1.24 GB, the source parts' FFmpeg processes 2.27 GB together, the captured frames' encoder 1.04 GB and the render worker 0.52 GB. The estimate for the encoders it chose, about 3.75 GB beside the 2 GB reserve, is within 3% of the measured peak, so the per-part estimates stay as they were: most of the gap review 7 saw is the reserve.
+
+### Titles while the footage encodes
+
+Title layers captured one after another before any footage encoded: in a run of the cut above with stage timings, the six titles took 58 s, about 9.5 s each, of a 177 s export. Now, when no frame needs whole-frame capture and memory allows both, the titles capture while the untitled parts encode, and each titled part waits for its layer ([architecture](architecture.md#export-dialog)).
+
+The workload is the cut from the dissolve section above, exported whole at Standard quality on December 8, 2026, alternating #678 (`adfaee3`) and this change, under the same conditions, without lowering the memory reserve.
+
+| Export             | Before         | After          | CPU, before / after       | Peak memory, before / after | Encoder |
+| ------------------ | -------------- | -------------- | ------------------------- | --------------------------- | ------- |
+| Whole 3:00         | 136.3, 137.5 s | 111.2, 114.3 s | 1536, 1569 / 1598, 1646 s | 2.9 to 3.2 / 4.1 to 4.2 GB  | NVENC   |
+| Whole 3:00, no GPU | 179.0 s        | 148.9 s        | 2248 / 2212 s             | 4.4 / 5.8 GB                | libx264 |
+
+The titles share the CPU with the encode, so the 58 s they took alone shortens the export by 23 to 30 s. Memory rises by the title browsers: two browsers for a 4 s title beside the encoders need about 8.7 GB free, and with less the titles capture first, as before.
+
+A title that runs most of the cut is the opposite case. Nearly every part waits for it, so there is little to encode meanwhile, and beside the encoders it gets about two browsers fewer. With one title from 5 s to 5 s before the end and no dissolves (a dissolve under a title goes to frame capture), the export took 501.9 s beside the encode against 386.9 s with the title first, at 9 GB free. So titles capture beside the encode only when memory gives them as many browsers there as alone, which a title that long never gets. The libx264 output is byte-identical to the previous change's, and every NVENC frame is identical.
 
 ### Formats, sizes and rates
 

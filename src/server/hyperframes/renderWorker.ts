@@ -9,7 +9,7 @@ import {
 import { adjustmentSources } from "./adjustmentCapture.ts";
 import { projectPath } from "../projects/path.ts";
 import { DirectPlanSchema, foregroundSpans } from "./directSchema.ts";
-import type { VideoEncoder } from "./directExport.ts";
+import type { TitleLayer, VideoEncoder } from "./directExport.ts";
 import {
   ExportFormatSchema,
   ExportRangeSchema,
@@ -50,14 +50,23 @@ const Input = z.object({
         .object({
           documents: z.record(z.string(), z.string()),
           browsers: z.int().positive(),
+          /** Memory allows capturing them while the footage encodes. */
+          overlap: z.boolean().default(false),
         })
         .optional(),
       captureBrowsers: z.int().positive().optional(),
+      /** Source encoders beside the capture browsers. */
+      captureEncoders: z.int().positive().optional(),
       /** Why frame capture would not fit in memory; a fallback fails with it instead of starting. */
       captureRefusal: z.string().optional(),
     })
     .optional(),
 });
+class TitleCaptureError extends Error {
+  constructor(title: string, cause: unknown) {
+    super(`Could not capture "${title}" on a transparent layer`, { cause });
+  }
+}
 const abort = new AbortController();
 process.once("SIGTERM", () => abort.abort());
 process.once("SIGINT", () => abort.abort());
@@ -182,38 +191,60 @@ try {
   if (direct && "reason" in direct) fallback(direct.reason);
   let pieces = direct && "pieces" in direct ? direct.pieces : undefined;
   const layers = input.direct?.layers;
-  if (pieces && layers && input.direct) {
-    const titled = pieces.filter((piece) => piece.title !== undefined);
-    let next = 0;
-    for (const { title, start, end } of foregroundSpans(
-      input.direct.plan.segments,
-    )) {
-      const html = layers.documents[title];
+  const spans =
+    pieces && layers && input.direct
+      ? foregroundSpans(input.direct.plan.segments)
+      : [];
+  // A failed encode stops the title captures; a failed title stops the encode and falls back.
+  const titlesStop = new AbortController();
+  const encodeStop = new AbortController();
+  let titleFailure: TitleCaptureError | undefined;
+  const titleFallback = (error: TitleCaptureError) => {
+    console.warn("Transparent title capture failed:", error.cause);
+    fallback(error.message);
+  };
+  const captureTitles = async () => {
+    const found: TitleLayer[] = [];
+    // One at a time, each in its own process with the browsers the memory plan allows.
+    for (const { title, start, end } of spans) {
+      const html = layers?.documents[title];
       if (!html) throw new Error(`Missing transparent layer for "${title}".`);
-      try {
-        const overlay = await renderForeground({
-          html,
-          start,
-          end,
-          projectDir: input.projectDir,
-          entryFile: input.options.entryFile ?? "index.html",
-          scratchDir: input.scratchDir,
-          fps: input.options.fps,
-          browsers: layers.browsers,
-          signal: abort.signal,
-          progress: (event) =>
-            send({ ...event, progress: 0, stage: `Title · ${event.stage}` }),
-        });
-        while (titled[next] && titled[next]!.start < end)
-          titled[next++]!.foreground = overlay;
-      } catch (error) {
+      const layer = await renderForeground({
+        html,
+        start,
+        end,
+        projectDir: input.projectDir,
+        entryFile: input.options.entryFile ?? "index.html",
+        scratchDir: input.scratchDir,
+        fps: input.options.fps,
+        browsers: layers.browsers,
+        signal: AbortSignal.any([abort.signal, titlesStop.signal]),
+        // Beside the encode, the encode's progress stands for both; the title's still reaches the
+        // job's browser startup limit.
+        progress: (event) =>
+          send({
+            ...event,
+            progress: 0,
+            stage: `Title · ${event.stage}`,
+            ...(layers.overlap && { lane: "title" }),
+          }),
+      }).catch((error: unknown) => {
         abort.signal.throwIfAborted();
-        console.warn("Transparent title capture failed:", error);
-        fallback(`Could not capture "${title}" on a transparent layer`);
-        pieces = undefined;
-        break;
-      }
+        throw new TitleCaptureError(title, error);
+      });
+      found.push({ ...layer, end });
     }
+    return found;
+  };
+  let titles: Promise<TitleLayer[]> | undefined;
+  if (spans.length && !layers?.overlap) {
+    const found = await captureTitles().catch((error: unknown) => {
+      if (!(error instanceof TitleCaptureError)) throw error;
+      titleFallback(error);
+      return undefined;
+    });
+    titles = found && Promise.resolve(found);
+    if (!found) pieces = undefined;
   }
   if (pieces && input.direct?.captureSource !== undefined)
     input.sources[entryPath] = input.direct.captureSource;
@@ -255,7 +286,17 @@ try {
   const logger = createConsoleLogger("warn");
   let audioLoweredDb: number | undefined;
   let encoder: VideoEncoder | undefined;
-  const encoding = input.direct &&
+  // Beside the encode, titles start only once nothing else stands between them and the encode,
+  // whose failure stops them.
+  if (spans.length && layers?.overlap) {
+    titles = captureTitles();
+    titles.catch((error: unknown) => {
+      if (!(error instanceof TitleCaptureError)) return;
+      titleFailure = error;
+      encodeStop.abort();
+    });
+  }
+  let encoding = input.direct &&
     pieces && {
       plan: input.direct.plan,
       pieces,
@@ -272,10 +313,13 @@ try {
         ? { dir: cacheDir, projectDir: input.projectDir }
         : undefined,
       engineConfig,
-      signal: abort.signal,
+      titles,
+      signal: AbortSignal.any([abort.signal, encodeStop.signal]),
     };
-  if (encoding && !capture?.length) {
-    ({ audioLoweredDb, encoder } = await exportDirect({
+  const exported =
+    encoding &&
+    !capture?.length &&
+    (await exportDirect({
       ...encoding,
       projectDir: request.projectDir,
       outputPath: request.outputPath,
@@ -283,14 +327,28 @@ try {
       collectAudio: (html) =>
         sampleGridAudio(collectRenderMedia(html).audios, html),
       progress: (event) => send({ type: "progress", ...event }),
+    }).catch((error: unknown) => {
+      if (!titleFailure) {
+        titlesStop.abort();
+        throw error;
+      }
+      titleFallback(titleFailure);
+      encoding = undefined;
+      return undefined;
     }));
-  } else if (range) {
+  if (exported) ({ audioLoweredDb, encoder } = exported);
+  else if (range) {
     // Source frames encode while the span plans and captures; its progress stands for both.
     // They join HyperFrames' libx264 parts, so they use libx264 too.
     if (encoding && capture)
       spliceSourceParts(
         capture,
-        encodeSourceParts({ ...encoding, gpu: false, onFrames: () => {} }).then(
+        encodeSourceParts({
+          ...encoding,
+          gpu: false,
+          encoders: input.direct?.captureEncoders,
+          onFrames: () => {},
+        }).then(
           ({ parts }) => parts,
           (error: unknown) => {
             throw new ExportStageError("encode", error);

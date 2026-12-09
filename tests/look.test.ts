@@ -17,6 +17,8 @@ import { planDirectExport } from "../src/server/hyperframes/directPlan";
 import { createTranscriptService } from "../src/server/transcript/service";
 import { projectFixture } from "./project-fixture";
 import { frameLayersAt } from "../src/client/pipeline/layers";
+import { canBecomeLook, layerToLook } from "../src/shared/timeline/look";
+import { GradeSchema } from "../src/shared/timeline/grade";
 import { editLabel } from "../src/shared/timeline/labels";
 import { editReply } from "../src/server/mcp/timelineReply";
 import { countingIds } from "./clip-ids";
@@ -134,6 +136,60 @@ test("razor, ripple delete, insert and append leave the look covering the whole 
   expect(track).toBeGreaterThan(
     timeline.clips.find(({ id }) => id === "top")!.track,
   );
+});
+
+test("Make this the look moves a layer's whole grade into the look and takes the layer and its track", () => {
+  const full = GradeSchema.parse({
+    intensity: 0.9,
+    adjust: { temperature: 0.2, contrast: 0.1, saturation: -0.05 },
+    wheels: { shadows: { hue: 200, amount: 0.2, level: -0.05 } },
+    curves: {
+      master: [
+        [0, 0],
+        [0.5, 0.56],
+        [1, 1],
+      ],
+    },
+    hueCurves: {
+      hueVsSaturation: [
+        [0, 0],
+        [120, 0.3],
+        [240, 0],
+      ],
+    },
+    secondaries: [
+      {
+        key: { hue: { center: 30, range: 20, softness: 10 } },
+        correction: { saturation: 0.2 },
+      },
+    ],
+    lut: { src: "luts/film.cube", intensity: 0.7 },
+  });
+  const layered = edit(page, [
+    { type: "setTrack", index: 3, kind: "video" },
+    {
+      type: "insert",
+      at: 0,
+      track: 3,
+      clip: { kind: "adjustment", id: "grade-all", duration: 180 },
+    },
+    { type: "setClip", clipId: "grade-all", grade: full },
+  ]);
+  const before = parseComposition(layered, emptyTimelineSettings()).timeline;
+  const layer = before.clips.find(({ id }) => id === "grade-all")!;
+  expect(canBecomeLook(before, layer)).toBe(true);
+  const { timeline } = parseComposition(
+    edit(layered, layerToLook(before, layer)),
+    emptyTimelineSettings(),
+  );
+  expect(timeline.look).toEqual(full);
+  expect(timeline.clips.some(({ id }) => id === "grade-all")).toBe(false);
+  expect(timeline.tracks.some(({ index }) => index === 3)).toBe(false);
+  // There is a look now: reset it before making another.
+  expect(
+    canBecomeLook({ ...before, look: { adjust: { contrast: 0.2 } } }, layer),
+  ).toBe(false);
+  expect(canBecomeLook(before, { ...layer, opacity: 0.5 })).toBe(false);
 });
 
 test("the footage pipeline grades the look over every frame, an appended clip's included", () => {

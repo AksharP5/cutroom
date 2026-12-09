@@ -42,7 +42,14 @@ const reserveBytes = 2 * GiB;
  */
 const framesPerBrowser = 75;
 
-/** How many capture browsers an export can start without exhausting memory, or why it can't start. */
+const tenths = (bytes: number, round: (value: number) => number) =>
+  (round((bytes / GiB) * 10) / 10).toFixed(1);
+
+/**
+ * How many capture browsers an export can start, and how many source encoders run beside them,
+ * without exhausting memory; or why it can't start. Short memory costs encoders before browsers,
+ * down to one, so the export runs slower instead of being refused.
+ */
 export function planCaptureBrowsers({
   available,
   mediaClips,
@@ -62,25 +69,67 @@ export function planCaptureBrowsers({
   outputPixels?: number;
   /** The captured frames encode as ProRes 4444: a MOV, or the MOV a GIF is made from. */
   prores?: boolean;
-}): { browsers: number } | { refusal: string } {
+}): { browsers: number; encoders: number } | { refusal: string } {
   const first = browserBytes(mediaClips, mediaClipsOutsideRange);
-  const needed =
+  const encoder = sourcePixels ? sourceEncoderBytes(sourcePixels) : 0;
+  const capture =
     reserveBytes +
     encoderBytes(outputPixels, prores) +
     cacheBytes(frames) +
-    first +
-    (sourcePixels ? PARALLEL_ENCODES * sourceEncoderBytes(sourcePixels) : 0);
-  if (available < needed)
+    first;
+  if (available < capture + encoder)
     return {
-      refusal: `This export needs about ${(needed / GiB).toFixed(1)} GB of free memory and ${(available / GiB).toFixed(1)} GB is free. Close other apps and try again.`,
+      // Rounded apart, so the message never reads as asking for what is free.
+      refusal: `This export needs about ${tenths(capture + encoder, Math.ceil)} GB of free memory and ${tenths(available, Math.floor)} GB is free. Close other apps and try again.`,
     };
+  const encoders = encoder
+    ? Math.min(PARALLEL_ENCODES, Math.floor((available - capture) / encoder))
+    : PARALLEL_ENCODES;
   const further = Math.floor(
-    (available - needed) / (first * furtherBrowserShare),
+    (available - capture - (encoder && encoders * encoder)) /
+      (first * furtherBrowserShare),
   );
   return {
     browsers: Math.max(
       1,
       Math.min(Math.ceil(frames / framesPerBrowser), 1 + further),
     ),
+    encoders,
+  };
+}
+
+/**
+ * Browsers for an export's transparent title layers, and whether they capture while the source
+ * parts encode rather than first. Beside the encode only when that costs them no browsers and the
+ * encode none of its encoders: a title long enough to want more browsers than the encoders leave
+ * memory for captures faster first, with nothing to encode meanwhile. One 170 s title took 502 s beside the encode and 387 s first.
+ */
+export function planTitleCapture({
+  available,
+  frames,
+  pixels,
+}: {
+  available: number;
+  /** The longest title's frames. */
+  frames: number;
+  /** The frame size, which the title layers and the source parts share. */
+  pixels: number;
+}): { browsers: number; overlap: boolean } | { refusal: string } {
+  const plan = {
+    available,
+    mediaClips: 0,
+    frames,
+    outputPixels: pixels,
+    prores: true,
+  };
+  const first = planCaptureBrowsers(plan);
+  if ("refusal" in first) return first;
+  const beside = planCaptureBrowsers({ ...plan, sourcePixels: pixels });
+  return {
+    browsers: first.browsers,
+    overlap:
+      "browsers" in beside &&
+      beside.browsers === first.browsers &&
+      beside.encoders === PARALLEL_ENCODES,
   };
 }

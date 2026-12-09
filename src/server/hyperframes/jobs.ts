@@ -18,7 +18,7 @@ import type { StudioApiAdapter } from "@hyperframes/studio-server";
 import type { RenderRequestOptions } from "@hyperframes/producer";
 import { browserExecutable } from "./render";
 import { renderFailure } from "./renderFailure";
-import { planCaptureBrowsers } from "./exportMemory";
+import { planCaptureBrowsers, planTitleCapture } from "./exportMemory";
 import { captureDocument, countCaptureMedia } from "./captureWorkload";
 import type { CaptureWorkload } from "./captureWorkload";
 import { frameTime } from "../../shared/timeline/time";
@@ -94,6 +94,8 @@ const WorkerEvent = z.discriminatedUnion("type", [
     progress: z.number(),
     stage: z.string().optional(),
     stageProgress: ExportStageSchema.optional(),
+    /** Titles capturing beside the encode report only their startup, under their own limit. */
+    lane: z.literal("title").optional(),
   }),
   z.object({
     type: z.literal("complete"),
@@ -349,7 +351,11 @@ export function createRenderWorkers(configuration: {
       let worker: ReturnType<typeof Bun.spawn> | undefined;
       let errors: Promise<string> | undefined;
       let stopTimeout: ReturnType<typeof setTimeout> | undefined;
-      let startupTimeout: ReturnType<typeof setTimeout> | undefined;
+      // Each lane of browsers starting has its own limit, and the stage it last reported.
+      const startups = new Map<
+        string,
+        { stage?: string; timer: ReturnType<typeof setTimeout> }
+      >();
       const job = createJobMachine();
       const useDirect = configuration.directExport !== false;
       job.transition({ status: "running", progress: 0 });
@@ -604,18 +610,22 @@ export function createRenderWorkers(configuration: {
                 direct.plan.width * direct.plan.height,
               )
             : fallback;
+        // Without whole-frame capture, titles may capture while the footage encodes.
         const layerPlan =
           direct && titleRuns.length
-            ? planCaptureBrowsers({
+            ? planTitleCapture({
                 available,
-                mediaClips: 0,
                 frames: Math.max(
                   ...titleRuns.map(({ start, end }) => end - start),
                 ),
-                outputPixels: direct.plan.width * direct.plan.height,
-                prores: true,
+                pixels: direct.plan.width * direct.plan.height,
               })
             : undefined;
+        const overlap =
+          !runs.length &&
+          !!layerPlan &&
+          "overlap" in layerPlan &&
+          layerPlan.overlap;
         if (layerPlan && "refusal" in layerPlan)
           throw new Error(layerPlan.refusal);
         const layers =
@@ -757,12 +767,15 @@ export function createRenderWorkers(configuration: {
                 layerPlan && {
                   documents: layers,
                   browsers: layerPlan.browsers,
+                  overlap,
                 },
               captureSource: runs.length ? captureSource : undefined,
-              captureBrowsers:
-                runs.length && plan && "browsers" in plan
-                  ? plan.browsers
-                  : undefined,
+              ...(runs.length > 0 &&
+                plan &&
+                "browsers" in plan && {
+                  captureBrowsers: plan.browsers,
+                  captureEncoders: plan.encoders,
+                }),
               captureRefusal:
                 fallback && "refusal" in fallback
                   ? fallback.refusal
@@ -789,6 +802,24 @@ export function createRenderWorkers(configuration: {
             );
             if (event.type === "progress") {
               if (job.state.status !== "running") continue;
+              const lane = event.lane ?? "export";
+              const startup = startups.get(lane);
+              if (event.stageProgress?.code !== "start_browsers") {
+                clearTimeout(startup?.timer);
+                startups.delete(lane);
+              } else if (!startup || startup.stage !== event.stage) {
+                // Each startup step restarts the limit, including HyperFrames moving a stuck page to a fresh browser.
+                clearTimeout(startup?.timer);
+                startups.set(lane, {
+                  stage: event.stage,
+                  timer: setTimeout(() => {
+                    const free = freemem();
+                    failure = `The export's browsers made no progress starting for ${Math.round(startupTimeoutMs / 1000)} seconds, so it was stopped. ${free < 2 * 1024 ** 3 ? `Only ${(free / 1024 ** 3).toFixed(1)} GB of memory was free; close other apps and try again.` : "Try again."}`;
+                    stopWorker();
+                  }, startupTimeoutMs),
+                });
+              }
+              if (event.lane) continue;
               job.transition({
                 status: "running",
                 progress: Math.max(
@@ -796,21 +827,8 @@ export function createRenderWorkers(configuration: {
                   Math.min(1, event.progress / 100),
                 ),
               });
-              const advanced = event.stage !== state.stage;
               state.stage = event.stage;
               state.stageProgress = event.stageProgress;
-              if (event.stageProgress?.code !== "start_browsers") {
-                clearTimeout(startupTimeout);
-                startupTimeout = undefined;
-              } else if (advanced || !startupTimeout) {
-                // Each startup step restarts the limit, including HyperFrames moving a stuck page to a fresh browser.
-                clearTimeout(startupTimeout);
-                startupTimeout = setTimeout(() => {
-                  const free = freemem();
-                  failure = `The export's browsers made no progress starting for ${Math.round(startupTimeoutMs / 1000)} seconds, so it was stopped. ${free < 2 * 1024 ** 3 ? `Only ${(free / 1024 ** 3).toFixed(1)} GB of memory was free; close other apps and try again.` : "Try again."}`;
-                  stopWorker();
-                }, startupTimeoutMs);
-              }
               rate = sampleExportRate(rate, event.stageProgress, Date.now());
             }
             // A worker stopped for a startup stall reports the abort; keep the stall as the cause.
@@ -936,7 +954,7 @@ export function createRenderWorkers(configuration: {
               .join(" ");
           } finally {
             clearTimeout(stopTimeout);
-            clearTimeout(startupTimeout);
+            for (const { timer } of startups.values()) clearTimeout(timer);
             if (cleanupFailure)
               job.transition({
                 status: "failed",

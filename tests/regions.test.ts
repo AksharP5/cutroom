@@ -340,3 +340,45 @@ test("regions on hidden tracks leave the pipeline and the export on their source
     planDirectExport(html, fps, { start: 90, end: 180 }),
   ).not.toHaveProperty("reason");
 });
+
+test("a hard zoom shows only on its own frames, at NTSC rates too", () => {
+  for (const fps of [
+    { num: 30000, den: 1001 },
+    { num: 24000, den: 1001 },
+    { num: 30, den: 1 },
+  ]) {
+    const rate = `${fps.num}/${fps.den}`;
+    const seconds = (frames: number) =>
+      Math.round(((frames * fps.den) / fps.num) * 1e6) / 1e6;
+    const html = page(video("a", 0, seconds(200)))
+      .replace('data-fps="30"', `data-fps="${rate}"`)
+      .replace('data-duration="12"', `data-duration="${seconds(200)}"`);
+    const { html: zoomed, timeline } = edit(html, [
+      {
+        type: "insert",
+        track: 1,
+        at: 120,
+        clip: {
+          kind: "adjustment",
+          duration: 40,
+          region: {
+            effect: "zoom",
+            box: { x: 0.45, y: 0.45, width: 0.1, height: 0.1 },
+            in: 0,
+            out: 0,
+          },
+        },
+      },
+    ]);
+    const plan = planPreviewPipeline(zoomed, fps);
+    if ("reason" in plan) throw new Error(plan.reason);
+    const scale = (frame: number) =>
+      Number(
+        (
+          frameLayersAt(timeline, plan, frame)?.pictures[0]?.zoom?.scale ?? 1
+        ).toFixed(3),
+      );
+    const shown = [0, 80, 119, 120, 121, 158, 159, 160, 161].map(scale);
+    expect(shown, rate).toEqual([1, 1, 1, 10, 10, 10, 10, 1, 1]);
+  }
+});
