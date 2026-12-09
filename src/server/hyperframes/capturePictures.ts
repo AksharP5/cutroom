@@ -4,7 +4,7 @@ import { normalizeRateSpec } from "@hyperframes/core";
 import { timeAtSourceTime } from "@hyperframes/core/speed-ramp";
 import { runFfmpeg, VideoSourceExtractionError } from "@hyperframes/engine";
 import type { VideoElement } from "@hyperframes/engine";
-import { sourcePictures } from "../media/pictureIndex.ts";
+import { nativeTimestamp, sourcePictures } from "../media/pictureIndex.ts";
 import { localMediaInputOptions } from "../media/input.ts";
 import {
   attrMicros,
@@ -128,9 +128,19 @@ export async function capturePictures(
   const slots = selected.map((ordinal) =>
     ordinal === null ? null : index.get(ordinal)!,
   );
+  // Six pictures spread through those extracted, in seconds from the source's first picture.
+  const at = (ordinal: number) => secondsOf(nativeTimestamp(source, ordinal));
+  const sampled = Math.min(6, ordinals.length);
+  const samples = Array.from(
+    { length: sampled },
+    (_, i) =>
+      at(ordinals[Math.floor(((i + 0.5) * ordinals.length) / sampled)]!) -
+      at(0),
+  );
   return {
     source,
     ordinals,
+    samples,
     lookup: { first, fps, slots },
     cacheKey:
       "ordinals-v1-" +

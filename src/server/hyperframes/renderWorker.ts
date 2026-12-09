@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { readFile, statfs } from "node:fs/promises";
 import { join } from "node:path";
 import { decodedUrlPath } from "@hyperframes/parsers/asset-paths";
 import { z } from "zod";
@@ -16,12 +16,16 @@ import {
   ExportRangeSchema,
   GifLoopSchema,
 } from "../../shared/export.ts";
-import type { RenderProgress } from "@hyperframes/engine/render-host";
+import type {
+  RenderHost,
+  RenderProgress,
+} from "@hyperframes/engine/render-host";
 import { FpsSchema } from "../../shared/timeline/schema.ts";
 import { sampleGridAudio } from "./audioClock.ts";
 import { ExportStageError } from "./renderFailure.ts";
 import { renderForeground } from "./renderForeground.ts";
 import { lockFrameCache } from "./renderCache.ts";
+import { pngFrameBytes } from "./pngFrameBytes.ts";
 
 const Input = z.object({
   projectDir: z.string(),
@@ -38,6 +42,8 @@ const Input = z.object({
   scopedMedia: z.boolean().default(false),
   scratchDir: z.string(),
   frameCacheDir: z.string().optional(),
+  /** Free disk for lossless frames, in place of the frame cache drive's. */
+  freeBytes: z.number().nonnegative().optional(),
   /** Frames drawn from the sources, and frames captured beside them, encode with NVENC, which the server's probe found working. */
   gpu: z.boolean(),
   /** The server's plan to draw every frame from the sources. The worker still checks each source. */
@@ -111,10 +117,25 @@ try {
     input.sources[entryPath] ??
     (await readFile(entryPath, "utf8").catch(() => ""));
   const seen = new Set([entryPath]);
-  const needsAdjustment = async (html: string): Promise<boolean> => {
-    const { graded, scenes } = adjustmentSources(html);
-    if (graded) return true;
-    for (const src of scenes) {
+  // The videos a grade reaches, whose frames are extracted lossless: a grade's slope multiplies
+  // a JPEG frame's error, and exposure +1.5 with contrast 0.8 made frame capture's colours up to
+  // 15/255 off where direct export stays within 4/255.
+  const lossless = {
+    videos: new Set<string>(),
+    spans: [] as { start: number; end: number }[],
+    all: false,
+  };
+  /** Whether a colour adjustment grades what lies beneath it, here or in a mounted scene. */
+  const grades = async (html: string, scene: boolean): Promise<boolean> => {
+    const found = adjustmentSources(html);
+    let adjustment = found.adjustment;
+    found.graded.videos.forEach((id) => lossless.videos.add(id));
+    // A scene's times start where it is mounted, so a grade anywhere in it reaches every video.
+    lossless.all ||=
+      found.graded.all ||
+      (scene && found.graded.videos.size + found.graded.spans.length > 0);
+    if (!scene) lossless.spans.push(...found.graded.spans);
+    for (const src of found.scenes) {
       if (src.startsWith("//") || /^[a-z][a-z\d+.-]*:/i.test(src)) continue;
       // Mounted composition paths resolve from the project root in the producer.
       const local = [decodedUrlPath(src), src].map((path) =>
@@ -129,12 +150,12 @@ try {
         const source =
           input.sources[join(input.projectDir, path)] ??
           (await readFile(file, "utf8").catch(() => ""));
-        if (await needsAdjustment(source)) return true;
+        adjustment = (await grades(source, true)) || adjustment;
       }
     }
-    return false;
+    return adjustment;
   };
-  const adjustment = await needsAdjustment(entry);
+  const adjustment = await grades(entry, false);
   const capture = input.direct?.plan.segments.filter(
     (segment) => segment.kind === "capture",
   );
@@ -142,6 +163,57 @@ try {
   // browser draws only its runs and the span joins them with the frames drawn from the sources.
   const range =
     input.range ?? (capture?.length ? input.direct?.plan.frames : undefined);
+  // Every video's frames are extracted before the browser draws, and a lossless frame of grainy
+  // 1080p takes about 2 MB, ten times a JPEG's, so 25 minutes could take 90 GB. Graded videos'
+  // frames may take half the free disk, so they never fill it, on a large volume or a small tmpfs
+  // alike, judged by a few of the frames each extracts, written as extraction writes them; past
+  // that, they keep JPEG frames and the Export dialog says so. The other half stays free for the
+  // output file, which is written after the frames.
+  const { bavail, bsize } = await statfs(cacheDir ?? input.scratchDir);
+  const free = input.freeBytes ?? bavail * bsize;
+  let room = free / 2;
+  const seconds = (frame: number) =>
+    (frame * input.options.fps.den) / input.options.fps.num;
+  // A colour adjustment counts only where it is exported.
+  const graded = lossless.spans.flatMap(({ start, end }) => {
+    const from = Math.max(start, range ? seconds(range.start) : start);
+    const to = Math.min(end, range ? seconds(range.end) : end);
+    return to > from ? [{ start: from, end: to }] : [];
+  });
+  const frameBytes = new Map<string, Promise<number>>();
+  const videoFrameFormat: NonNullable<RenderHost["videoFrameFormat"]> = async (
+    video,
+    path,
+    metadata,
+    pictures,
+  ) => {
+    if (
+      !lossless.all &&
+      !lossless.videos.has(video.id) &&
+      !graded.some(({ start, end }) => start < video.end && video.start < end)
+    )
+      return undefined;
+    const key = `${path}\n${pictures.samples.join(",")}`;
+    const sampled =
+      frameBytes.get(key) ?? pngFrameBytes(path, metadata, pictures.samples);
+    frameBytes.set(key, sampled);
+    const bytes = pictures.count * (await sampled);
+    if (room === -Infinity) return undefined;
+    if (bytes <= room) {
+      room -= bytes;
+      return "png";
+    }
+    const size = (amount: number) =>
+      amount < 1024 ** 3
+        ? `${Math.round(amount / 1024 ** 2)} MB`
+        : `${(amount / 1024 ** 3).toFixed(1)} GB`;
+    send({
+      type: "note",
+      note: `Graded footage was exported from compressed frames, so its colours can be a few levels off. Exporting it exactly needs at least ${size(free - 2 * room + 2 * bytes)} free; ${size(free)} is free now.`,
+    });
+    room = -Infinity;
+    return undefined;
+  };
   registerRenderIsolation(
     input.sources,
     {
@@ -153,6 +225,7 @@ try {
     },
     adjustment,
     input.rampRuns,
+    videoFrameFormat,
   );
   const {
     createConsoleLogger,

@@ -101,11 +101,17 @@ function receiveExport(job: z.infer<typeof ExportJobSchema>) {
         : null));
   const size = timeline ? useWorkspace.getState().composition : null;
   let notice = sameJob ? current.notice : "";
-  if (job.audioLoweredDb !== undefined) {
-    const lowered = `Audio lowered ${job.audioLoweredDb.toFixed(1)} dB to prevent clipping.`;
-    if (!notice.includes(lowered))
-      notice = [notice, lowered].filter(Boolean).join(" ");
-  }
+  const notes = [
+    ...(job.audioLoweredDb === undefined
+      ? []
+      : [
+          `Audio lowered ${job.audioLoweredDb.toFixed(1)} dB to prevent clipping.`,
+        ]),
+    ...(job.notes ?? []),
+  ];
+  for (const note of notes)
+    if (!notice.includes(note))
+      notice = [notice, note].filter(Boolean).join(" ");
   useExport.setState({
     controlError: "",
     job: {
