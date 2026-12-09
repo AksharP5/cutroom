@@ -1308,9 +1308,9 @@ A model of the same comparison over 48 levels per channel kept the fold within 5
 
 Planning writes each baked grade straight to its file and reads one back, once, only when a fold needs its points. Before, it kept every cube's 7.4 MB of text until planning ended and parsed the shared look again for every stack. Preparing 100 clips with distinct grades under one look, interleaved with main at a one-minute load under 5:
 
-| Build | Time | Heap growth | Peak memory |
-| --- | --: | --: | --: |
-| main | 56.8, 54.0 s | 715, 733 MB | 2.32, 2.55 GB |
+| Build       |         Time | Heap growth |   Peak memory |
+| ----------- | -----------: | ----------: | ------------: |
+| main        | 56.8, 54.0 s | 715, 733 MB | 2.32, 2.55 GB |
 | This change | 47.1, 48.0 s | 363, 380 MB | 1.29, 1.25 GB |
 
 The rest is the work itself: baking each grade, and folding and writing each distinct stack.
