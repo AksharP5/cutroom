@@ -725,6 +725,9 @@ function projectComposition(
   const used = new Set<string>();
   const anonymous = new Set<string>();
   let synthetic = 0;
+  const rootSeconds = parseNumeric(root.attrs["data-duration"]);
+  const rootEnd =
+    rootSeconds !== null && rootSeconds > 0 ? toFrames(rootSeconds, fps) : null;
   for (const element of topLevelElements(root)) {
     if (
       element.attrs["data-start"] === undefined ||
@@ -740,6 +743,13 @@ function projectComposition(
     let start = Number(firstFrame(read.begin, fps));
     let end =
       read.finish === null ? null : Number(firstFrame(read.finish, fps));
+    // A missing file leaves a clip with no length to read. It shows offline until the composition
+    // ends (or for five seconds, HyperFrames' default), instead of closing the whole timeline.
+    if (end === null && (element.tag === "video" || element.tag === "audio"))
+      end =
+        rootEnd !== null && rootEnd > start
+          ? rootEnd
+          : start + toFrames(DEFAULT_IMAGE_TIMELINE_DURATION_SECONDS, fps);
     // Shorter than a frame is never on screen, and the editor cannot address it.
     if (end !== null && end <= start) continue;
     // The clip is the element less the media it plays under its transitions.
@@ -1852,8 +1862,17 @@ function clipChanges(
     ((!before.versions && after.versions) ||
       before.src !== after.src ||
       before.mediaStart !== after.mediaStart);
+  // An offline clip's length is a stand-in until its file is back, so only a trim writes one.
+  const lengthUnknown =
+    (after.kind === "video" || isAudioKind(after.kind)) &&
+    before.sourceDuration === null &&
+    !has("data-duration") &&
+    !has("data-end");
   // A new source must keep the same slot even when the old length was inferred from its file.
-  if (writeStart || before.duration !== after.duration || pinSourceWindow) {
+  if (
+    before.duration !== after.duration ||
+    (!lengthUnknown && (writeStart || pinSourceWindow))
+  ) {
     changes.push(["data-duration", String(toSeconds(after.duration, fps))]);
     if (has("data-end")) changes.push(["data-end", null]);
   }

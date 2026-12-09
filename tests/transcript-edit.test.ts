@@ -1868,17 +1868,17 @@ test("a composition the editor can't read leaves out only its own script, and im
       language: "en",
       words: word,
     });
-    // A clip that names no length, whose file is gone, so the editor can't open this timeline.
-    const offline =
-      '<audio id="music" class="clip" src="gone.wav" data-start="0" data-track-index="1"></audio>';
-    await writeFile(scene, sceneHtml(offline));
+    // A graphic that names no length, so the editor can't open this timeline.
+    const lengthless =
+      '<div id="card" class="clip" data-start="0" data-track-index="1"></div>';
+    await writeFile(scene, sceneHtml(lengthless));
     // Script says why the scene's script is missing, rather than offering to transcribe it again.
     const listed = await service.list(project);
     expect(listed.transcripts.map(({ id }) => id)).toEqual([take.id]);
     expect(listed.unreadable).toEqual([
       {
         sourceFile: "scene.html",
-        reason: expect.stringContaining("music has no data-duration"),
+        reason: expect.stringContaining("card has no data-duration"),
       },
     ]);
     const importC = () =>
@@ -1889,7 +1889,7 @@ test("a composition the editor can't read leaves out only its own script, and im
         language: "en",
         words: word,
       });
-    await expect(importC()).rejects.toThrow("music has no data-duration");
+    await expect(importC()).rejects.toThrow("card has no data-duration");
     expect((await fixture.store.document(project)).transcripts).toHaveLength(2);
     // Once the clip is back in order, the same import goes through.
     await writeFile(scene, sceneHtml());
@@ -1897,6 +1897,16 @@ test("a composition the editor can't read leaves out only its own script, and im
     const fixed = await service.list(project);
     expect(fixed.transcripts).toHaveLength(3);
     expect(fixed.unreadable).toEqual([]);
+    // A missing file with no length shows offline, so it no longer hides the scene's script.
+    await writeFile(
+      scene,
+      sceneHtml(
+        '<audio id="music" class="clip" src="gone.wav" data-start="0" data-track-index="1"></audio>',
+      ),
+    );
+    const offline = await service.list(project);
+    expect(offline.transcripts).toHaveLength(3);
+    expect(offline.unreadable).toEqual([]);
   } finally {
     await service.dispose();
     await fixture.close();
