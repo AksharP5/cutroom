@@ -384,4 +384,8 @@ test("cutting a word a tag repeats cuts both places, and the panel says where th
     [0, 30, 0],
     [30, 30, 2],
   ]);
+  // Undone, the cut took nothing anywhere, so the notice goes with it.
+  await page.keyboard.press("Control+z");
+  await expect(word("two")).not.toHaveClass(/word-cut/);
+  await expect(panel.getByRole("status")).toHaveCount(0);
 });

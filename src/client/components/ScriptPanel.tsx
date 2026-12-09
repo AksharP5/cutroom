@@ -123,6 +123,11 @@ export const ScriptPanel = memo(function ScriptPanel({
   const [media, setMedia] = useState<MediaClip[] | null>(null);
   const [views, setViews] = useState<TranscriptView[]>([]);
   const [notice, setNotice] = useState("");
+  /** Where else a cut took its words, shown while those words stay cut, so an undo clears it. */
+  const [alsoCut, setAlsoCut] = useState<{
+    at: string[];
+    wordIds: string[];
+  } | null>(null);
   const [unreadable, setUnreadable] = useState<TranscriptList["unreadable"]>(
     [],
   );
@@ -244,6 +249,15 @@ export const ScriptPanel = memo(function ScriptPanel({
   const offline = unreadable.find(
     ({ sourceFile }) => sourceFile === selectedClip?.sourceFile,
   );
+  const stillCut =
+    alsoCut &&
+    active &&
+    alsoCut.wordIds.every(
+      (id) => active.words.find((word) => word.id === id)?.cut,
+    );
+  const shownNotice = stillCut
+    ? `Also cut at ${alsoCut.at.join(", ")}.`
+    : notice;
   const activeCaptions = captions.find(
     (item) => item.transcriptId === active?.id,
   );
@@ -370,6 +384,7 @@ export const ScriptPanel = memo(function ScriptPanel({
     setBusy(true);
     setError("");
     setNotice("");
+    setAlsoCut(null);
     try {
       const source = await api(
         `/projects/${projectId}/source?path=${encodeURIComponent(active.sourceFile)}`,
@@ -390,6 +405,7 @@ export const ScriptPanel = memo(function ScriptPanel({
       setViews((current) =>
         current.map((item) => (item.id === view.id ? view : item)),
       );
+      const wordIds = selected;
       setSelected([]);
       // A word the timeline plays again, as a cold open does, was cut there too. Ranges are listed
       // in order as the timeline was; each now sits where the ones before it closed up.
@@ -399,7 +415,7 @@ export const ScriptPanel = memo(function ScriptPanel({
         closed += end - start;
         return also ? [timecode(at)] : [];
       });
-      if (also.length) setNotice(`Also cut at ${also.join(", ")}.`);
+      if (also.length) setAlsoCut({ at: also, wordIds });
       await onChange();
     } catch (error) {
       setError(error instanceof Error ? error.message : String(error));
@@ -449,6 +465,7 @@ export const ScriptPanel = memo(function ScriptPanel({
             setSelected([]);
             setError("");
             setNotice("");
+            setAlsoCut(null);
           }}
           options={
             clips.length
@@ -585,9 +602,9 @@ export const ScriptPanel = memo(function ScriptPanel({
         </div>
       )}
       {offline && <p className="script-empty">{offline.reason}</p>}
-      {notice && (
+      {shownNotice && (
         <p className="script-notice" role="status">
-          {notice}
+          {shownNotice}
         </p>
       )}
       {media !== null && !selectedClip && (
