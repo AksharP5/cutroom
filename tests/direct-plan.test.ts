@@ -281,6 +281,58 @@ test("a title over graded footage or b-roll keeps every frame on the source, swi
   ]);
 });
 
+test("a zoom punches into a full-frame video on the source, and a zoomed title or placed clip goes to the browser", () => {
+  const title = titleAttributes(defaultTitle(fps), fps)
+    .map(([name, value]) => (value === null ? "" : ` ${name}="${value}"`))
+    .join("");
+  // A talking head on V1 for 3 s and a title on V3 from 1 s to 2 s.
+  const html = `<!doctype html><html><head>${trackStackingStyle("main", [0, 1, 2])}${titleStyle([])}</head><body><main id="main" data-composition-id="main" data-width="640" data-height="360" data-duration="3"><video id="talk" src="talk.mp4" muted data-start="0" data-duration="3" data-media-start="0" data-track-index="0" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover"></video><div id="name" class="clip" data-start="1" data-duration="1" data-track-index="2"${title}>Name</div></main></body></html>`;
+  const box = { x: 0.1, y: 0.1, width: 0.8, height: 0.8 };
+  const runs = (commands: CommandInput[]) => {
+    const plan = planDirectExport(edit(html, commands), fps, null);
+    if ("reason" in plan) return plan.reason;
+    return plan.segments.map((run) =>
+      run.kind === "source"
+        ? [run.start, run.end, run.title ?? null, !!run.zoom]
+        : [run.start, run.end, run.reason],
+    );
+  };
+  const zoom = {
+    type: "setClip",
+    clipId: "talk",
+    region: { effect: "zoom", box },
+  } as const;
+  // Its own zoom eases in, holds and eases out, under the title too.
+  expect(runs([zoom])).toEqual([
+    [0, 30, null, true],
+    [30, 60, "name", true],
+    [60, 90, null, true],
+  ]);
+  // Moved by the inspector, the picture is placed, which the zoom does not draw on.
+  expect(
+    runs([zoom, { type: "setClip", clipId: "talk", scaleX: 1.1, scaleY: 1.1 }]),
+  ).toBe('The zoom on "talk" needs the browser');
+  // A zoom layer above the title magnifies the title as well. The reason names the title, not
+  // the talking head's own zoom, which the source path draws.
+  const push = {
+    type: "insert",
+    track: 3,
+    at: 0,
+    clip: {
+      kind: "adjustment",
+      id: "push",
+      duration: 90,
+      region: { effect: "zoom", box },
+    },
+  } as const;
+  for (const commands of [[push], [zoom, push]])
+    expect(runs(commands)).toEqual([
+      [0, 30, null, true],
+      [30, 60, 'The zoom on "name" needs the browser'],
+      [60, 90, null, true],
+    ]);
+});
+
 test("a look above a title grades the title with its footage, and one below grades only the footage", () => {
   const look = (track: number) =>
     `<div id="look${track}" class="clip" data-start="0" data-duration="2" data-track-index="${track}" data-cutroom-adjustment data-color-grading="{&quot;adjust&quot;:{&quot;temperature&quot;:${track / 10}}}"></div>`;

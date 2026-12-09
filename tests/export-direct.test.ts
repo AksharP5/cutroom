@@ -27,6 +27,7 @@ import {
   transitionStyle,
 } from "../src/server/timeline/transitions";
 import { planDirectExport } from "../src/server/hyperframes/directPlan";
+import { prepareDirectExport } from "../src/server/hyperframes/directExport";
 import { captureDocument } from "../src/server/hyperframes/captureWorkload";
 import {
   parseComposition,
@@ -936,7 +937,7 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
 );
 
 test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
-  "zoom, blur and highlight still capture the whole frame, and a graded dissolve draws from the source",
+  "blur and highlight still capture the whole frame, and zooms and a graded dissolve draw from the source",
   async () => {
     const root = await mkdtemp(join(tmpdir(), "export-effects-"));
     const scratchDir = `${root}-scratch`;
@@ -978,6 +979,8 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
       );
       const origins = new Map<string, ClipOrigin>();
       const box = { x: 0.2, y: 0.2, width: 0.6, height: 0.6 };
+      // 2.5x, where mapping pixel indices instead of pixel centres moves the picture 0.75 px.
+      const zoomBox = { x: 0.3, y: 0.25, width: 0.4, height: 0.4 };
       const timeline = applyAll(
         base.timeline,
         CommandSchema.array().parse([
@@ -985,6 +988,20 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
             type: "setClip",
             clipId: "v0",
             grade: { adjust: { exposure: 0.2, contrast: 0.1 } },
+          },
+          // The zoom layer draws between v0's grade and the look.
+          {
+            type: "setLook",
+            grade: { adjust: { contrast: 0.35, saturation: 0.25 } },
+          },
+          // The incoming clip's own zoom eases in through the dissolve.
+          {
+            type: "setClip",
+            clipId: "v1",
+            region: {
+              effect: "zoom",
+              box: { x: 0.04, y: 0.06, width: 0.9, height: 0.9 },
+            },
           },
           {
             type: "setTransition",
@@ -1000,7 +1017,7 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
               kind: "adjustment",
               id: "zoom",
               duration: 30,
-              region: { effect: "zoom", box, in: 6, out: 6 },
+              region: { effect: "zoom", box: zoomBox, in: 6, out: 6 },
             },
           },
           {
@@ -1041,12 +1058,6 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
       expect(plan.segments.filter(({ kind }) => kind === "capture")).toEqual([
         {
           kind: "capture",
-          start: 20,
-          end: 50,
-          reason: 'Zoom on "zoom" affects underlying footage',
-        },
-        {
-          kind: "capture",
           start: 55,
           end: 70,
           reason: 'Blur on "blur" reads underlying footage',
@@ -1058,14 +1069,29 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
           reason: 'Highlight on "highlight" affects underlying footage',
         },
       ]);
+      // The zoom layer's run eases in, holds where the box fills the frame, and eases out.
+      const zoomed = plan.segments.find(({ start }) => start === 20);
+      expect(zoomed).toMatchObject({ kind: "source", end: 50 });
+      const zoom = zoomed?.kind === "source" ? zoomed.zoom : undefined;
+      expect(zoom?.map(({ scale }) => scale)).toContain(
+        Number((1 / zoomBox.width).toFixed(6)),
+      );
+      const dissolve = {
+        under: { src: "a.mp4", grade: {} },
+        start: 108,
+        frames: 24,
+      };
       expect(plan.segments.find(({ start }) => start === 108)).toMatchObject({
+        end: 120,
+        src: "b.mp4",
+        dissolve,
+      });
+      // The incoming clip's zoom starts with the clip, halfway through the dissolve.
+      expect(plan.segments.find(({ start }) => start === 120)).toMatchObject({
         end: 132,
         src: "b.mp4",
-        dissolve: {
-          under: { src: "a.mp4", grade: {} },
-          start: 108,
-          frames: 24,
-        },
+        zoom: expect.any(Array),
+        dissolve,
       });
       expect(
         planDirectExport(
@@ -1085,6 +1111,22 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
         ),
       ).toHaveProperty("reason");
       await writeFile(join(root, "index.html"), html);
+      // A grade moves each pixel alone, but the zoom blends neighbours, so a look folded into
+      // v0's grade before the zoom moved edges by up to 207/255. Unzoomed v0 still folds.
+      const prepared = await prepareDirectExport(
+        plan,
+        root,
+        "index.html",
+        join(scratchDir, "prepared"),
+        fps,
+        new AbortController().signal,
+      );
+      if ("reason" in prepared) throw new Error(prepared.reason);
+      const lookups = (start: number) => {
+        const piece = prepared.pieces.find((piece) => piece.start === start);
+        return [piece?.cube, piece?.adjustmentCube].filter(Boolean).length;
+      };
+      expect([lookups(0), lookups(20)]).toEqual([1, 2]);
       const outputs = [];
       for (const [workers, renderer] of [
         [capture, "capture"],
@@ -1107,19 +1149,16 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
         expect(state.renderer).toBe(renderer);
         outputs.push(state.outputPath);
       }
-      const [reference, mixed] = await Promise.all(outputs.map(decode));
-      expect(reference!.length).toBe(range.end * WIDTH * HEIGHT * 3);
-      expect(mixed!.length).toBe(reference!.length);
-      const max = [0, 0, 0];
-      const mean = [0, 0, 0];
-      for (let i = 0; i < reference!.length; i++) {
-        const channel = i % 3;
-        const error = Math.abs(reference![i]! - mixed![i]!);
-        mean[channel]! += error;
-        max[channel] = Math.max(max[channel]!, error);
-      }
-      for (const error of mean)
-        expect(error / (reference!.length / 3)).toBeLessThan(4);
+      const [reference, mixed] = outputs;
+      await expectParity(mixed!, reference!, range.end);
+      // Mapping pixel indices instead of pixel centres moved the 2.5x hold 0.75 px up and left,
+      // which doubled its difference from capture: 1.2/255 against 0.55.
+      const [ours, theirs] = await Promise.all([mixed, reference].map(decode));
+      const size = WIDTH * HEIGHT * 3;
+      let held = 0;
+      for (let i = 26 * size; i < 45 * size; i++)
+        held += Math.abs(ours![i]! - theirs![i]!);
+      expect(held / (19 * size)).toBeLessThan(0.9);
       const [referenceAudio, mixedAudio] = await Promise.all(
         outputs.map(sound),
       );
@@ -1129,11 +1168,7 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
       const audioDb =
         10 * Math.log10(power(mixedAudio!) / power(referenceAudio!));
       expect(Math.abs(audioDb)).toBeLessThanOrEqual(0.1);
-      console.info("Effect export parity", {
-        meanRgb: mean.map((sum) => sum / (reference!.length / 3)),
-        maxRgb: max,
-        audioDb,
-      });
+      console.info("Effect export parity", { audioDb });
     } finally {
       await Promise.all([direct.cancelAll(), capture.cancelAll()]);
       await rm(root, { recursive: true, force: true });
