@@ -725,15 +725,25 @@ function projectComposition(
   const used = new Set<string>();
   const anonymous = new Set<string>();
   let synthetic = 0;
+  const clips = topLevelElements(root).filter(
+    ({ attrs }) =>
+      attrs["data-start"] !== undefined && attrs[LOOK_ATTRIBUTE] === undefined,
+  );
+  // HyperFrames shows a clip that names no length, such as a graphic without data-duration or
+  // media whose file is missing, until the composition ends: the root's length, or else where
+  // the clips with a length end. It never makes the composition longer.
   const rootSeconds = parseNumeric(root.attrs["data-duration"]);
-  const rootEnd =
-    rootSeconds !== null && rootSeconds > 0 ? toFrames(rootSeconds, fps) : null;
-  for (const element of topLevelElements(root)) {
-    if (
-      element.attrs["data-start"] === undefined ||
-      element.attrs[LOOK_ATTRIBUTE] !== undefined
-    )
-      continue;
+  const ends = clips.flatMap((element) => {
+    const { finish } = timing(element);
+    return finish === null ? [] : [Number(firstFrame(finish, fps))];
+  });
+  const compositionEnd =
+    rootSeconds !== null && rootSeconds > 0
+      ? toFrames(rootSeconds, fps)
+      : ends.length
+        ? Math.max(...ends)
+        : null;
+  for (const element of clips) {
     const read = timing(element);
     if (read.trackIndex < 0)
       throw new TimelineError(
@@ -743,12 +753,12 @@ function projectComposition(
     let start = Number(firstFrame(read.begin, fps));
     let end =
       read.finish === null ? null : Number(firstFrame(read.finish, fps));
-    // A missing file leaves a clip with no length to read. It shows offline until the composition
-    // ends (or for five seconds, HyperFrames' default), instead of closing the whole timeline.
-    if (end === null && (element.tag === "video" || element.tag === "audio"))
+    // A sub-composition's length comes from its own timeline, so only other clips run to the end.
+    // With nothing to end on, the clip takes HyperFrames' default image length.
+    if (end === null && !isSubCompositionHost(element))
       end =
-        rootEnd !== null && rootEnd > start
-          ? rootEnd
+        compositionEnd !== null && compositionEnd > start
+          ? compositionEnd
           : start + toFrames(DEFAULT_IMAGE_TIMELINE_DURATION_SECONDS, fps);
     // Shorter than a frame is never on screen, and the editor cannot address it.
     if (end !== null && end <= start) continue;
@@ -1862,10 +1872,12 @@ function clipChanges(
     ((!before.versions && after.versions) ||
       before.src !== after.src ||
       before.mediaStart !== after.mediaStart);
-  // An offline clip's length is a stand-in until its file is back, so only a trim writes one.
+  // A clip that names no length runs to the composition's end: a graphic always, and an
+  // offline clip until its file is back. That length is a stand-in, so only a trim writes one.
   const lengthUnknown =
-    (after.kind === "video" || isAudioKind(after.kind)) &&
-    before.sourceDuration === null &&
+    (after.kind === "element" ||
+      ((after.kind === "video" || isAudioKind(after.kind)) &&
+        before.sourceDuration === null)) &&
     !has("data-duration") &&
     !has("data-end");
   // A new source must keep the same slot even when the old length was inferred from its file.

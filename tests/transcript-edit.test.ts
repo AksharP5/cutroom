@@ -1868,17 +1868,17 @@ test("a composition the editor can't read leaves out only its own script, and im
       language: "en",
       words: word,
     });
-    // A graphic that names no length, so the editor can't open this timeline.
-    const lengthless =
-      '<div id="card" class="clip" data-start="0" data-track-index="1"></div>';
-    await writeFile(scene, sceneHtml(lengthless));
+    // A clip on a negative track, so the editor can't open this timeline.
+    const unplaced =
+      '<div id="card" class="clip" data-start="0" data-duration="1" data-track-index="-1"></div>';
+    await writeFile(scene, sceneHtml(unplaced));
     // Script says why the scene's script is missing, rather than offering to transcribe it again.
     const listed = await service.list(project);
     expect(listed.transcripts.map(({ id }) => id)).toEqual([take.id]);
     expect(listed.unreadable).toEqual([
       {
         sourceFile: "scene.html",
-        reason: expect.stringContaining("card has no data-duration"),
+        reason: expect.stringContaining("card has a negative data-track-index"),
       },
     ]);
     const importC = () =>
@@ -1889,7 +1889,9 @@ test("a composition the editor can't read leaves out only its own script, and im
         language: "en",
         words: word,
       });
-    await expect(importC()).rejects.toThrow("card has no data-duration");
+    await expect(importC()).rejects.toThrow(
+      "card has a negative data-track-index",
+    );
     expect((await fixture.store.document(project)).transcripts).toHaveLength(2);
     // Once the clip is back in order, the same import goes through.
     await writeFile(scene, sceneHtml());

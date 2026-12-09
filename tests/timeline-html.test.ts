@@ -391,12 +391,6 @@ test("managed CSS never makes a numeric clip id look like an authored reference"
 });
 
 test("compositions that cannot be edited exactly are refused", () => {
-  expect(() =>
-    parseComposition(
-      source.replace(` data-duration="2"`, ""),
-      emptyTimelineSettings(),
-    ),
-  ).toThrow("after has no data-duration");
   const animated = source.replace(
     "</script>",
     `gsap.to("#title", { opacity: 0 });</script>`,
@@ -852,6 +846,37 @@ test("a sound whose file is missing and has no length stays editable, and edits 
   expect(
     edit(html, [{ type: "trim", clipId: "bed", edge: "end", to: 150 }]),
   ).toContain('data-duration="3"');
+});
+
+test("a graphic that names no length runs to the composition's end, as HyperFrames renders it", () => {
+  const card = `<div id="card" class="clip" data-start="1" data-track-index="1">Card</div>`;
+  const clips = [
+    `<div id="intro" class="clip" data-start="0" data-duration="1" data-track-index="0">Intro</div>`,
+    `<div id="bg" class="clip" data-start="1" data-duration="3" data-track-index="0">Background</div>`,
+    card,
+  ].join("\n");
+  const html = composition(clips);
+  const read = (markup: string) =>
+    parseComposition(markup, emptyTimelineSettings()).timeline;
+  const shown = (markup: string) =>
+    read(markup).clips.find((clip) => clip.id === "card");
+  expect(shown(html)).toMatchObject({ start: 30, duration: 270 });
+  // A root without a length ends where its clips with a length end, and the card doesn't extend it.
+  const open = html.replace(' data-duration="10"', "");
+  expect(shown(open)).toMatchObject({ start: 30, duration: 90 });
+  expect(read(open).duration).toBe(120);
+  // The length is a stand-in, so a ripple or another clip's edit keeps it unwritten. A trim writes one.
+  expect(
+    edit(html, [{ type: "remove", clipIds: ["intro"], ripple: true }]),
+  ).toContain(
+    `<div id="card" class="clip" data-start="0" data-track-index="1">Card</div>`,
+  );
+  expect(edit(html, [{ type: "move", clipIds: ["bg"], by: 30 }])).toContain(
+    card,
+  );
+  expect(
+    edit(html, [{ type: "trim", clipId: "card", edge: "end", to: 150 }]),
+  ).toContain('data-duration="4"');
 });
 
 test("position captures both native baselines and clearing one axis keeps the other offset exact", () => {
