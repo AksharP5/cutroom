@@ -265,8 +265,10 @@ for (const pipeline of [false, true]) {
       expect(loaded).toBeLessThanOrEqual(16);
 
       const offset = 24;
-      // Native playback can fall back to reloading and decoding the edited document.
-      const rippleBudgetMs = pipeline ? 1500 : 8000;
+      // Native playback can fall back to reloading and decoding the edited document. With the
+      // pipeline, the first late ripple runs up to 1.7 s on CI's software runner; the median and
+      // 80th percentile below catch a slower ripple.
+      const rippleBudgetMs = pipeline ? 2500 : 8000;
       const ripple = async (shot: number) => {
         const frame = shots[shot]!.start + offset;
         await seek(page, frame);
