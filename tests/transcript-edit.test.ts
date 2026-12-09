@@ -2377,11 +2377,16 @@ test("restored words play their own sound after it was unlinked from the picture
 });
 
 test("restoring words cut before the bed was placed lengthens the bed, and a gap it opens is named", async () => {
-  const { service, fixture, index, edit, track } =
+  const { service, fixture, project, index, edit, track } =
     await wordsProject("Bed placed later");
   try {
     await edit("cut", "w10");
-    // Placed after the cut: the bed under all of it, and two shots that meet where the words were.
+    // Placed after the cut: 30 s of music under all of it, and two shots that meet where the words
+    // were.
+    execFileSync("ffmpeg", [
+      ...["-v", "error", "-f", "lavfi", "-i", "sine=frequency=220"],
+      ...["-t", "30", "-c:a", "aac", join(project.path, "bed.m4a")],
+    ]);
     await writeFile(
       index,
       (await readFile(index, "utf8")).replace(

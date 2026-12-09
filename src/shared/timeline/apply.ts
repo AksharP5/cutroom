@@ -19,6 +19,7 @@ import {
   retimedFrames,
   secondsOf,
   sourceAt,
+  subtract,
 } from "./piece";
 import type { SourceTime } from "./piece";
 import {
@@ -3609,6 +3610,7 @@ function rippleTrim(
   }
   let next = clips;
   const whole = new Map<number, Clip[]>();
+  const joined = new Map<string, string>();
   for (const [change, group] of groups) {
     if (change === 0) continue;
     const participating = mixed ? group : tracks;
@@ -3645,7 +3647,10 @@ function rippleTrim(
             fixed,
             report,
             gap,
+            joined,
           );
+    if (change > 0)
+      assertLinksInStep(timeline.clips, next, copies, joined, timeline.fps);
     if (mixed)
       assertRippleSync(
         { ...timeline, clips: before },
@@ -3658,6 +3663,70 @@ function rippleTrim(
   assertRippleSync(timeline, next, tracks, copies);
   refuseWholeRemovals(timeline, whole, "trim");
   return next;
+}
+
+/**
+ * Linked clips still play in step after a ripple put time in: wherever the clips that now play two
+ * partners' frames overlap, both moved their source by the same frames since `before`, the
+ * timeline as it was. A clip's frames now play in its pieces, `copies` of it, or in the clip it
+ * rejoined, as `joined` records.
+ */
+function assertLinksInStep(
+  before: readonly Clip[],
+  after: readonly Clip[],
+  copies: ReadonlyMap<string, string>,
+  joined: ReadonlyMap<string, string>,
+  fps: Fps,
+) {
+  const now = new Map(after.map((clip) => [clip.id, clip]));
+  const pieces = new Map<string, Clip[]>();
+  for (const clip of after) {
+    const origin = copies.get(clip.id) ?? clip.id;
+    pieces.set(origin, [...(pieces.get(origin) ?? []), clip]);
+  }
+  const playing = (old: Clip) => {
+    let id = old.id;
+    while (!pieces.has(id) && joined.has(id)) id = joined.get(id)!;
+    return pieces.get(id) ?? [];
+  };
+  const frame = secondsOf(frames(1, fps));
+  // Where a moment of the old clip's source plays now, less where it played.
+  const moved = (old: Clip, clip: Clip) => {
+    if (old.mediaStart === null || clip.mediaStart === null) return;
+    if (
+      clip.mediaStart === old.mediaStart &&
+      clip.playbackRate === old.playbackRate &&
+      !hasRamp(clip) &&
+      !hasRamp(old)
+    )
+      return (clip.start - old.start) * frame;
+    const start = frames(clip.start, fps);
+    const source = sourceAt(resolveClip(clip, fps), start);
+    return secondsOf(
+      subtract(start, positionAtSource(resolveClip(old, fps), source)),
+    );
+  };
+  const links = new Map<string, { clip: Clip; by: number }[]>();
+  for (const old of before) {
+    if (!old.link) continue;
+    for (const clip of playing(old)) {
+      const by = moved(old, clip);
+      if (by !== undefined)
+        links.set(old.link, [...(links.get(old.link) ?? []), { clip, by }]);
+    }
+  }
+  for (const group of links.values())
+    for (const a of group)
+      for (const b of group)
+        if (
+          a.clip.start < clipEnd(b.clip) &&
+          b.clip.start < clipEnd(a.clip) &&
+          Math.abs(a.by - b.by) >= frame / 2
+        )
+          throw new TimelineError(
+            "unsupported",
+            `Rippling this trim would put ${clipName(a.clip)} out of step with ${clipName(b.clip)}, which is linked to it.`,
+          );
 }
 
 /** Remove an interval on participating tracks, refusing cuts the source cannot represent. */
@@ -3885,48 +3954,26 @@ function restoreTime(
   timeline: Timeline,
   fixed: ReadonlySet<string>,
   report?: (track: number, frames: number) => void,
+  held: ReadonlySet<string> = new Set(),
+  joined?: Map<string, string>,
 ): Clip[] {
   const { fps } = timeline;
   const follows = (clip: Clip) =>
     !fixed.has(clip.id) && tracks.has(clip.track) && !hasRamp(clip);
-  // Frames of source between a clip's out point and where its next piece picks up.
-  const sourceGap = (clip: Clip) => {
-    const next = clips.find(
-      (other) =>
-        other.start === clipEnd(clip) &&
-        other.mediaStart !== null &&
-        follows(other) &&
-        samePiece(clip, other),
-    );
-    if (!next || clip.mediaStart === null) return;
-    const gap =
-      Number(
-        firstFrame(
-          positionAtSource(
-            resolveClip(clip, fps),
-            micros(attrMicros(next.mediaStart!)),
-          ),
-          fps,
-        ),
-      ) - clipEnd(clip);
-    return gap > 0 ? { next, gap } : undefined;
-  };
   const rejoins = new Map<string, string>();
   const restored = clips.map((clip) => {
     if (!tracks.has(clip.track) || fixed.has(clip.id)) return clip;
     if (clip.start >= at) return { ...clip, start: clip.start + duration };
+    const on = !held.has(clip.id)
+      ? playOn(clip, clips, at, duration, fps, follows)
+      : undefined;
+    if (!on) return clip;
+    const { room, after } = on;
+    if (on.rejoins && !held.has(after!.next.id))
+      rejoins.set(after!.next.id, clip.id);
     const end = clipEnd(clip);
-    if (end < at || !follows(clip)) return clip;
-    const after = sourceGap(clip);
-    const room =
-      clip.mediaStart === null || clip.loop
-        ? duration
-        : Math.min(duration, unplayedSource(clip, clips, fps));
-    if (after && room === after.gap) rejoins.set(after.next.id, clip.id);
     if (end === at)
-      return after
-        ? windowClip(clip, clip.start, end + room, fps, "trim")
-        : clip;
+      return windowClip(clip, clip.start, end + room, fps, "trim");
     if (!room) return clip;
     const longer = windowClip(clip, clip.start, end + room, fps, "trim");
     // Points move only as far as the clip grew, so a fade at its end stays there.
@@ -3947,6 +3994,7 @@ function restoreTime(
       rejoined(byId.get(left)!, byId.get(right)!, [...byId.values()], fps),
     );
     byId.delete(right);
+    joined?.set(right, left);
   }
   const next = [...byId.values()];
   if (report)
@@ -4000,14 +4048,141 @@ function restoreTime(
 }
 
 /**
+ * How a clip on a track that follows plays on when `duration` frames go in at `at` (see
+ * `restoreTime`): by `room` frames, and into the next piece of its file when the source between
+ * them is what it plays. A clip that ends at `at` plays on only into such a piece.
+ */
+function playOn(
+  clip: Clip,
+  clips: readonly Clip[],
+  at: number,
+  duration: number,
+  fps: Fps,
+  follows: (clip: Clip) => boolean,
+) {
+  const end = clipEnd(clip);
+  if (clip.start >= at || end < at || !follows(clip)) return;
+  // Frames of source between the clip's out point and where its next piece picks up.
+  const next = clips.find(
+    (other) =>
+      other.start === end &&
+      other.mediaStart !== null &&
+      follows(other) &&
+      samePiece(clip, other),
+  );
+  const gap =
+    next && clip.mediaStart !== null
+      ? Number(
+          firstFrame(
+            positionAtSource(
+              resolveClip(clip, fps),
+              micros(attrMicros(next.mediaStart!)),
+            ),
+            fps,
+          ),
+        ) - end
+      : 0;
+  const after = next && gap > 0 ? { next, gap } : undefined;
+  if (end === at && !after) return;
+  const room =
+    clip.mediaStart === null || clip.loop
+      ? duration
+      : Math.min(duration, unplayedSource(clip, clips, fps));
+  return { room, after, rejoins: after?.gap === room };
+}
+
+/**
+ * Clips that open time as a cut does, split at the edit with the later piece moved, instead of
+ * playing on: a speed-ramped clip, which has no rate to play on at; one with a dissolve out that
+ * can't play on all the way, which would lose it; and every clip linked to one that would play on
+ * or rejoin differently, so linked clips stay in step.
+ * A trimmed clip counts as different from any partner on a track that follows.
+ */
+function heldBack(
+  clips: readonly Clip[],
+  tracks: ReadonlySet<number>,
+  at: (track: number) => number,
+  duration: number,
+  fps: Fps,
+  fixed: ReadonlySet<string>,
+) {
+  const follows = (clip: Clip) =>
+    !fixed.has(clip.id) && tracks.has(clip.track) && !hasRamp(clip);
+  const plans = new Map(
+    clips.map((clip) => [
+      clip,
+      playOn(clip, clips, at(clip.track), duration, fps, follows),
+    ]),
+  );
+  const held = new Set(
+    clips
+      .filter((clip) => {
+        const point = at(clip.track);
+        if (!tracks.has(clip.track) || fixed.has(clip.id)) return false;
+        if (hasRamp(clip)) return clip.start < point && point < clipEnd(clip);
+        const on = plans.get(clip);
+        return (
+          on &&
+          clip.transitionOut &&
+          clipEnd(clip) > point &&
+          on.room < duration
+        );
+      })
+      .map((clip) => clip.id),
+  );
+  const joinedFrom = new Map(
+    [...plans]
+      .filter(([, on]) => on?.rejoins)
+      .map(([left, on]) => [on!.after!.next, left]),
+  );
+  // What happens to a clip's frames: linked clips must agree for their picture and sound to match.
+  const step = (clip: Clip) => {
+    if (fixed.has(clip.id)) return `trimmed ${clip.id}`;
+    if (!tracks.has(clip.track)) return "stays";
+    const left = joinedFrom.get(clip);
+    if (left && !held.has(left.id) && !held.has(clip.id)) {
+      const { gap } = plans.get(left)!.after!;
+      const fill = Math.min(duration - gap, unplayedSource(clip, clips, fps));
+      return `rejoins ${gap} ${fill}`;
+    }
+    if (clip.start >= at(clip.track)) return "moves";
+    const on = held.has(clip.id) ? undefined : plans.get(clip);
+    return on?.room ? `plays on ${on.room}` : "stays";
+  };
+  for (let grew = true; grew;) {
+    grew = false;
+    const steps = new Map<string, Set<string>>();
+    for (const clip of clips)
+      if (clip.link)
+        steps.set(
+          clip.link,
+          (steps.get(clip.link) ?? new Set()).add(step(clip)),
+        );
+    for (const clip of clips)
+      if (
+        clip.link &&
+        steps.get(clip.link)!.size > 1 &&
+        tracks.has(clip.track) &&
+        !fixed.has(clip.id) &&
+        !held.has(clip.id)
+      ) {
+        held.add(clip.id);
+        grew = true;
+      }
+  }
+  return held;
+}
+
+/**
  * Frames of source a clip has after its out point before its file ends or reaches source a later
- * piece of the same file on its track already plays, so playing on never repeats a moment.
+ * piece of the same file on its track already plays, so playing on never repeats a moment. A file
+ * of unknown length, such as one offline, runs only as far as such a piece shows it does.
  */
 function unplayedSource(clip: Clip, clips: readonly Clip[], fps: Fps) {
   const line = resolveClip(clip, fps);
   const frameOf = (source: SourceTime) =>
     Number(firstFrame(positionAtSource(line, source), fps)) - clipEnd(clip);
-  return clips.reduce(
+  const room = clips.reduce(
     (room, other) => {
       if (
         other === clip ||
@@ -4024,6 +4199,7 @@ function unplayedSource(clip: Clip, clips: readonly Clip[], fps: Fps) {
     },
     Math.max(0, framesAfterOut(clip, fps)),
   );
+  return Number.isFinite(room) ? room : 0;
 }
 
 /**
@@ -4071,8 +4247,8 @@ function rejoined(
 
 /**
  * Lengthening a ripple trim puts time in at the old edge as a restored cut does (see
- * `restoreTime`): a clip playing across it plays on, and two pieces of one clip meet again. A
- * speed-ramped clip can't play on, so it is cut there and its later piece moves.
+ * `restoreTime`): a clip playing across it plays on, and two pieces of one clip meet again.
+ * Clips `heldBack` keeps from playing on are cut there instead, and their later pieces move.
  */
 function openTime(
   clips: Clip[],
@@ -4084,31 +4260,36 @@ function openTime(
   fixed: ReadonlySet<string>,
   report?: ReportCut,
   gap?: (track: number, frames: number) => void,
+  joined?: Map<string, string>,
 ): Clip[] {
+  const held = heldBack(clips, tracks, at, duration, timeline.fps, fixed);
   let next = clips;
   for (const track of tracks) {
     const point = at(track);
-    const ramped = next.filter(
+    const cut = next.filter(
       (clip) =>
-        !fixed.has(clip.id) &&
+        held.has(clip.id) &&
         clip.track === track &&
-        hasRamp(clip) &&
         clip.start < point &&
         point < clipEnd(clip),
     );
-    for (const clip of ramped)
+    for (const clip of cut)
       if (clip.sourceRestrictions?.copy) refuseRippleCut(clip, timeline);
-    if (ramped.length) report?.(track, 0);
+    if (cut.length) report?.(track, 0);
+    next = splitClips(next, cut, point, timeline.fps, mint);
+  }
+  for (const track of tracks)
     next = restoreTime(
-      splitClips(next, ramped, point, timeline.fps, mint),
+      next,
       new Set([track]),
-      point,
+      at(track),
       duration,
       timeline,
       fixed,
       gap,
+      held,
+      joined,
     );
-  }
   return next;
 }
 

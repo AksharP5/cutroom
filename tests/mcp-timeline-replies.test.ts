@@ -1152,6 +1152,20 @@ test("a ripple trim that lengthens a talking head lengthens the bed under it, un
   const mcp = await connect();
   try {
     // A talking head and the next shot, a bed under both, and two B-roll shots meeting at the cut.
+    // The bed is 6 s of music, room to play on.
+    const ffmpeg = Bun.spawnSync([
+      "ffmpeg",
+      "-v",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      "sine=frequency=440:duration=6",
+      "-c:a",
+      "aac",
+      join(mcp.project.path, "bed.m4a"),
+    ]);
+    expect(ffmpeg.exitCode).toBe(0);
     await writeFile(
       join(mcp.project.path, "index.html"),
       `<main data-composition-id="main" data-width="96" data-height="54" data-fps="30" data-duration="4"><video id="head" src="head.mp4" muted data-start="0" data-duration="2" data-track-index="0"></video><video id="next" src="next.mp4" muted data-start="2" data-duration="2" data-track-index="0"></video><audio id="bed" src="bed.m4a" data-start="0" data-duration="4" data-track-index="1"></audio><video id="before" src="a.mp4" muted data-start="1" data-duration="1" data-track-index="2"></video><video id="after" src="b.mp4" muted data-start="2" data-duration="1" data-track-index="2"></video></main>`,

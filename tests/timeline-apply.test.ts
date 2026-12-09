@@ -860,7 +860,7 @@ test("a ripple extension lengthens what plays across the edit on other tracks an
   const state = timeline([
     clip("edit", 0, 30, 30, { mediaStart: 1 }),
     clip("next", 0, 60, 30),
-    clip("bed", 1, 0, 90, { kind: "audio", mediaStart: 2 }),
+    clip("bed", 1, 0, 90, { kind: "audio", mediaStart: 2, sourceDuration: 60 }),
     // A copy of a title animated by its id would lose that; lengthening it copies nothing.
     clip("title", 2, 20, 60, {
       kind: "element",
@@ -984,7 +984,11 @@ test("a ripple trim shortened and lengthened back leaves every other track as it
   const state = timeline([
     clip("shot", 0, 60, 60),
     clip("later", 0, 120, 60),
-    clip("bed", 1, 0, 180, { kind: "audio", src: "bed.m4a" }),
+    clip("bed", 1, 0, 180, {
+      kind: "audio",
+      src: "bed.m4a",
+      sourceDuration: 60,
+    }),
     clip("title", 2, 80, 60, {
       kind: "element",
       src: null,
@@ -998,11 +1002,16 @@ test("a ripple trim shortened and lengthened back leaves every other track as it
       link: "b",
     }),
     // B-roll and its sound across the edit stay one linked pair and lengthen together.
-    clip("span", 5, 80, 60, { src: "span.mp4", link: "s" }),
+    clip("span", 5, 80, 60, {
+      src: "span.mp4",
+      link: "s",
+      sourceDuration: 60,
+    }),
     clip("span-sound", 6, 80, 60, {
       kind: "audio",
       src: "span.mp4",
       link: "s",
+      sourceDuration: 60,
     }),
   ]);
   const trim = (to: number) => ({
@@ -1055,6 +1064,127 @@ test("a ripple extension cuts a speed-ramped clip across the edit, which can't p
     [0, 60],
     [75, 30],
   ]);
+});
+
+test("a ripple extension keeps picture and sound in step: what is linked to a trimmed shot, or plays on differently, is cut as before", () => {
+  const media = { sourceDuration: 60 };
+  const sound = { ...media, kind: "audio" as const };
+  // One recording cut into two shots. Lengthening the first shot's picture alone, the sound
+  // under it would rejoin and play the second shot's words a second early.
+  const talk = timeline([
+    clip("e1", 0, 0, 100, { ...media, link: "L1" }),
+    clip("e2", 0, 100, 100, { ...media, mediaStart: 5, link: "L2" }),
+    clip("a1", 1, 0, 100, { ...sound, link: "L1" }),
+    clip("a2", 1, 100, 100, { ...sound, mediaStart: 5, link: "L2" }),
+  ]);
+  const lengthened = run(talk, {
+    type: "trim",
+    clipId: "e1",
+    edge: "end",
+    to: 180,
+    ripple: true,
+    linked: false,
+  });
+  expect(positions(lengthened)).toEqual({
+    e1: [0, 0, 180],
+    e2: [0, 180, 100],
+    a1: [1, 0, 100],
+    a2: [1, 180, 100],
+  });
+  expect(lengthened.clips.find((item) => item.id === "a2")?.link).toBe("L2");
+  // Pulling the second shot's head earlier, the first shot's sound would play on under it.
+  expect(
+    positions(
+      run(talk, {
+        type: "trim",
+        clipId: "e2",
+        edge: "start",
+        to: 70,
+        ripple: true,
+        linked: false,
+      }),
+    ),
+  ).toEqual({
+    e1: [0, 0, 100],
+    e2: [0, 100, 130],
+    a1: [1, 0, 100],
+    a2: [1, 130, 100],
+  });
+  // B-roll whose picture can't rejoin, as the file plays again later on its track: its sound
+  // doesn't rejoin either.
+  const broll = run(
+    timeline([
+      clip("edit", 0, 0, 100, media),
+      clip("vL", 2, 0, 100, { ...media, src: "b.mp4", link: "P" }),
+      clip("vR", 2, 100, 100, {
+        ...media,
+        src: "b.mp4",
+        mediaStart: 5,
+        link: "Q",
+      }),
+      clip("vReuse", 2, 400, 30, { ...media, src: "b.mp4", mediaStart: 4 }),
+      clip("aL", 3, 0, 100, { ...sound, src: "b.mp4", link: "P" }),
+      clip("aR", 3, 100, 100, {
+        ...sound,
+        src: "b.mp4",
+        mediaStart: 5,
+        link: "Q",
+      }),
+    ]),
+    { type: "trim", clipId: "edit", edge: "end", to: 180, ripple: true },
+  );
+  expect(positions(broll)).toEqual({
+    edit: [0, 0, 180],
+    vL: [2, 0, 100],
+    vR: [2, 180, 100],
+    vReuse: [2, 480, 30],
+    aL: [3, 0, 100],
+    aR: [3, 180, 100],
+  });
+});
+
+test("a ripple extension cuts a clip that can't play on all the way into its dissolve, which keeps it, and doesn't play on a file of unknown length", () => {
+  const dissolve = {
+    kind: "dissolve",
+    duration: 10,
+    alignment: "center",
+  } as const;
+  // 4.5 s of file has 15 of the 60 frames to play on: the dissolve would no longer meet `b`.
+  const result = run(
+    timeline([
+      clip("edit", 0, 0, 100),
+      clip("a", 1, 0, 120, {
+        src: "a.mp4",
+        sourceDuration: 4.5,
+        transitionOut: dissolve,
+      }),
+      clip("b", 1, 120, 60, {
+        src: "b.mp4",
+        mediaStart: 2,
+        sourceDuration: 20,
+        transitionIn: dissolve,
+      }),
+      // An offline bed, whose file's length nobody knows.
+      clip("bed", 2, 0, 120, { kind: "audio", src: "missing.m4a" }),
+    ]),
+    { type: "trim", clipId: "edit", edge: "end", to: 160, ripple: true },
+  );
+  expect(
+    result.clips
+      .filter((item) => item.track > 0)
+      .map((item) => [item.track, item.start, item.duration])
+      .toSorted((a, b) => a[0]! - b[0]! || a[1]! - b[1]!),
+  ).toEqual([
+    [1, 0, 100],
+    [1, 160, 20],
+    [1, 180, 60],
+    [2, 0, 120],
+  ]);
+  const piece = result.clips.find((item) => item.start === 160)!;
+  expect(piece.transitionOut).toEqual(dissolve);
+  expect(result.clips.find((item) => item.id === "b")?.transitionIn).toEqual(
+    dissolve,
+  );
 });
 
 test("ripple delete removes the union of selected linked spans without a smallest-gap holdback", () => {
