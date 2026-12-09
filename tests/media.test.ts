@@ -424,7 +424,7 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
   "repeated file versions change every derived key and bound persisted artifacts after restart",
   async () => {
     const fixture = await projectFixture();
-    let media = createMediaService({ maxCacheEntries: 3 });
+    let media = createMediaService({ maxCacheEntries: 4 });
     try {
       const project = await fixture.store.create({ name: "Replacement cache" });
       const path = join(project.path, "card.mkv");
@@ -450,8 +450,14 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
         ]);
         // A new process must also prune older versions already on disk.
         await media.dispose();
-        media = createMediaService({ maxCacheEntries: 3 });
-        for (const kind of ["probe", "peaks", "filmstrip", "frame"] as const) {
+        media = createMediaService({ maxCacheEntries: 4 });
+        for (const kind of [
+          "probe",
+          "peaks",
+          "filmstrip",
+          "scrub",
+          "frame",
+        ] as const) {
           const deadline = Date.now() + 5000;
           let result = await media.request(project, "card.mkv", kind);
           while (!result.artifact) {

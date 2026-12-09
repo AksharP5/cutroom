@@ -775,6 +775,7 @@ export function App() {
                 </div>
                 <div hidden={panel !== "script"}>
                   <ScriptPanel
+                    key={project.id}
                     projectId={project.id}
                     revision={`${projectDocument.transcriptVersion}:${sourceRevision}`}
                     visible={panel === "script" && notebookVisible}
