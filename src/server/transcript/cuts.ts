@@ -1,7 +1,10 @@
+import { parseFpsWithDefault } from "@hyperframes/core";
+import { ensureHfIds } from "@hyperframes/parsers/hf-ids";
 import {
+  dropCssRulesForId,
+  duplicateCssRulesForId,
   findTargetElement,
   parseSourceDocument,
-  splitElementInHtml,
 } from "@hyperframes/studio-server";
 import type {
   CutWords,
@@ -9,7 +12,12 @@ import type {
   TranscriptWord,
 } from "../../shared/project";
 import { HttpError } from "../../shared/errors";
+import { canonicalSeconds } from "../../shared/timeline/apply";
 import { LOOK_ATTRIBUTE } from "../../shared/timeline/look";
+import type { Fps } from "../../shared/timeline/schema";
+import { frameTime } from "../../shared/timeline/time";
+
+type Partner = NonNullable<Transcript["original"]["partners"]>[number];
 
 interface Range {
   start: number;
@@ -38,6 +46,63 @@ export function mediaElement(
     : (document.querySelectorAll("video, audio").item(Number(index)) ?? null);
 }
 
+/** Marks the pieces of a clip linked to a transcript's clip; `data-cutroom-lane` names which clip. */
+const PARTNER_ATTRIBUTE = "data-cutroom-partner";
+const LANE_ATTRIBUTE = "data-cutroom-lane";
+
+const mediaStartOf = (element: Element) =>
+  Number(
+    element.getAttribute("data-media-start") ??
+      element.getAttribute("data-playback-start") ??
+      "0",
+  );
+
+const marked = (document: Document, name: string, value: string) =>
+  [...document.querySelectorAll(`[${name}]`)].filter(
+    (element) => element.getAttribute(name) === value,
+  );
+
+/**
+ * The clips linked to a transcript's clip, such as a video's sound. Script cuts them at the same
+ * moments, so each must cover the same stretch of the timeline at the same rate.
+ */
+function linkedPartners(document: Document, media: Element): Element[] {
+  const link = media.getAttribute("data-link");
+  if (!link) return [];
+  const timing = (element: Element) => [
+    Number(element.getAttribute("data-start") ?? "0"),
+    Number(element.getAttribute("data-duration")),
+  ];
+  const rate = (element: Element) =>
+    Number(element.getAttribute("data-playback-rate") ?? "1");
+  const own = timing(media);
+  const partners = marked(document, "data-link", link).filter(
+    (element) => element !== media,
+  );
+  for (const partner of partners) {
+    if (!["VIDEO", "AUDIO"].includes(partner.tagName.toUpperCase()))
+      throw new HttpError(
+        422,
+        "This clip is linked to a clip that is not video or audio. Unlink them to edit the script.",
+      );
+    if (
+      timing(partner).some(
+        (value, index) => !(Math.abs(value - own[index]!) <= 0.001),
+      )
+    )
+      throw new HttpError(
+        422,
+        "This clip's linked picture or sound covers a different part of the timeline. Line them up, or unlink them, to edit the script.",
+      );
+    if (rate(partner) !== rate(media))
+      throw new HttpError(
+        422,
+        "This clip's linked picture or sound plays at a different speed. Match their speeds, or unlink them, to edit the script.",
+      );
+  }
+  return partners;
+}
+
 function requireEditableMedia(
   document: Document,
   elements: Element[],
@@ -64,7 +129,7 @@ function requireEditableMedia(
   )
     throw new HttpError(
       422,
-      "This clip has linked media. Ask the agent to cut the linked clips together.",
+      "This clip is linked to a clip that Script does not cut with it. Unlink that clip to edit the script.",
     );
   if (
     [...document.querySelectorAll("script")].some((script) =>
@@ -159,7 +224,7 @@ export function cutRanges(
 
 export function keptRanges(
   transcript: Transcript,
-  cutWordIds = transcript.cutWordIds,
+  cutWordIds: readonly string[] = transcript.cutWordIds,
 ): Range[] {
   const { start: sourceStart, end } = playableSource(transcript.original);
   let cursor = sourceStart;
@@ -284,12 +349,26 @@ export function transcriptView(transcript: Transcript, document?: Document) {
         };
       });
   const cutIds = new Set(transcript.cutWordIds);
+  // Script cuts at the frame nearest each word's edge, so a kept word can start up to half a frame
+  // before its piece.
+  const fps = document
+    ? parseFpsWithDefault(
+        document
+          .querySelector("[data-composition-id]")
+          ?.getAttribute("data-fps") ?? undefined,
+      )
+    : null;
+  const snap = fps?.ok ? (0.5 * fps.value.den) / fps.value.num : 0;
   let rangeIndex = 0;
   const words = transcript.words.map((word) => {
     while (rangeIndex < ranges.length && word.start >= ranges[rangeIndex]!.end)
       rangeIndex++;
     const range = ranges[rangeIndex];
-    if (!range || word.start < range.start - 0.001 || word.start >= range.end)
+    if (
+      !range ||
+      word.start < range.start - 0.001 - snap * range.rate ||
+      word.start >= range.end
+    )
       return {
         ...word,
         cut: cutIds.has(word.id),
@@ -297,7 +376,10 @@ export function transcriptView(transcript: Transcript, document?: Document) {
         timelineEnd: null,
       };
     const at = (time: number) =>
-      round(range.timelineStart + (time - range.start) / range.rate);
+      round(
+        range.timelineStart +
+          (Math.max(time, range.start) - range.start) / range.rate,
+      );
     return {
       ...word,
       cut: cutIds.has(word.id),
@@ -327,7 +409,12 @@ export function originalClip(source: string, elementId: string) {
       422,
       "Choose the video or audio element to edit its script.",
     );
-  requireEditableMedia(document, [media], [elementId, media.id]);
+  const partners = linkedPartners(document, media);
+  requireEditableMedia(
+    document,
+    [media, ...partners],
+    [elementId, media.id, ...partners.map((partner) => partner.id)],
+  );
   const start = Number(media.getAttribute("data-start") ?? "0");
   const duration = Number(media.getAttribute("data-duration"));
   const mediaStart = Number(
@@ -351,7 +438,91 @@ export function originalClip(source: string, elementId: string) {
   return { html: media.outerHTML, start, duration, mediaStart, playbackRate };
 }
 
-/** Script cuts ripple the selected media lane. Other tracks retain their authored timing. */
+/** A kept stretch of the transcript's clip, in seconds after its first source frame, on the timeline. */
+interface Span {
+  /** The frame the stretch starts on, which names its piece across cuts. */
+  frame: number;
+  from: number;
+  to: number;
+}
+
+/**
+ * The stretches `cutWordIds` keeps. Snapped, every edge inside the clip is the nearest whole frame,
+ * taken once from the exact word times; unsnapped, the edges are the exact word times, where Script
+ * wrote pieces before it snapped to frames.
+ */
+function keptSpans(
+  transcript: Transcript,
+  cutWordIds: readonly string[],
+  fps: Fps,
+  snap: boolean,
+): Span[] {
+  const { mediaStart, duration, playbackRate } = transcript.original;
+  const sourceEnd = playableSource(transcript.original).end;
+  const frames = (seconds: number) => (seconds * fps.num) / fps.den;
+  const offset = (time: number) => {
+    if (time === sourceEnd) return duration;
+    const exact = (time - mediaStart) / playbackRate;
+    return snap
+      ? Math.min(duration, frameTime(Math.round(frames(exact)), fps))
+      : exact;
+  };
+  const spans: Span[] = [];
+  for (const range of keptRanges(transcript, cutWordIds)) {
+    const from = offset(range.start);
+    const to = offset(range.end);
+    if (to <= from) continue;
+    const previous = spans.at(-1);
+    // A cut shorter than half a frame snaps away, joining the stretches around it.
+    if (previous && from <= previous.to) previous.to = to;
+    else spans.push({ frame: Math.round(frames(from)), from, to });
+  }
+  return spans;
+}
+
+/**
+ * The partners a later cut takes: each clip linked to the transcript's clip at its first cut, while
+ * its pieces stay linked to the clip's pieces. One the owner unlinked is released: Script leaves its
+ * pieces as they are and stops marking them as its own.
+ */
+function currentPartners(
+  document: Document,
+  transcript: Transcript,
+  group: Element[],
+) {
+  const links = new Set(
+    group.flatMap((element) => element.getAttribute("data-link") ?? []),
+  );
+  const marks = marked(document, PARTNER_ATTRIBUTE, transcript.id);
+  return (transcript.original.partners ?? []).flatMap((partner) => {
+    const pieces = marks.filter(
+      (element) => element.getAttribute(LANE_ATTRIBUTE) === partner.elementId,
+    );
+    if (!group.length && !pieces.length) return [{ ...partner, pieces }];
+    const linked = pieces.filter((element) =>
+      links.has(element.getAttribute("data-link") ?? ""),
+    );
+    if (linked.length && linked.length === pieces.length)
+      return [{ ...partner, pieces }];
+    if (linked.length)
+      throw new HttpError(
+        422,
+        "Only some of this clip's picture and sound are still linked. Link them all again, or unlink them all, to edit the script.",
+      );
+    for (const element of pieces) {
+      element.removeAttribute(PARTNER_ATTRIBUTE);
+      element.removeAttribute(LANE_ATTRIBUTE);
+    }
+    return [];
+  });
+}
+
+/**
+ * Script cuts rebuild the transcript's media lane, and the lane of each clip still linked to it, in
+ * one pass over the document. Piece edges are whole frames, so picture and sound are cut at the same
+ * frames whatever their in-points, and every lane ripples by the same amount. A piece whose first
+ * frame the cut keeps keeps its element and id. Other tracks keep their authored timing.
+ */
 export function applyTranscriptCuts(
   source: string,
   transcript: Transcript,
@@ -359,28 +530,58 @@ export function applyTranscriptCuts(
   action: CutWords["action"],
   /** Names a new piece from a base such as `talk-cut`; the piece ids keep `-cut-`. */
   newId: (base: string) => string,
-): string {
+  /** The name of each locked track, such as A1, by index. */
+  lockedTracks: ReadonlyMap<number, string> = new Map(),
+): {
+  html: string;
+  partners: Partner[];
+  /** Clips the cut only moved, which review leaves unmarked, as it does a ripple's. */
+  shifted: string[];
+  /** The timeline frames where footage left, which review marks. */
+  frames: number[];
+} {
   const { document } = parseSourceDocument(source);
-  const group = [
-    ...document.querySelectorAll("[data-cutroom-transcript]"),
-  ].filter(
-    (element) =>
-      element.getAttribute("data-cutroom-transcript") === transcript.id,
+  const root = document.querySelector("[data-composition-id]");
+  const parsedFps = parseFpsWithDefault(
+    root?.getAttribute("data-fps") ?? undefined,
   );
-  let anchor = [
-    ...document.querySelectorAll("template[data-cutroom-anchor]"),
-  ].find(
-    (element) => element.getAttribute("data-cutroom-anchor") === transcript.id,
+  if (!parsedFps.ok)
+    throw new HttpError(
+      422,
+      "Script editing needs a composition with a valid frame rate.",
+    );
+  const fps = parsedFps.value;
+  const group = marked(document, "data-cutroom-transcript", transcript.id);
+  let anchor = marked(document, "data-cutroom-anchor", transcript.id).find(
+    (element) => element.tagName.toUpperCase() === "TEMPLATE",
   );
   const originalElement = anchor
     ? findTargetElement(document, { id: transcript.elementId })
     : mediaElement(document, transcript.elementId);
   if (group.length === 0 && !anchor && originalElement)
     group.push(originalElement);
+  // The first cut takes the clip's linked partners; later cuts take those still linked.
+  const partners = anchor
+    ? currentPartners(document, transcript, group)
+    : (originalElement ? linkedPartners(document, originalElement) : []).map(
+        (element) => {
+          if (!element.id)
+            element.setAttribute("id", newId(`${transcript.elementId}-linked`));
+          return {
+            elementId: element.id,
+            html: element.outerHTML,
+            pieces: [element],
+          };
+        },
+      );
+  const partnerPieces = partners.flatMap((partner) => partner.pieces);
   requireEditableMedia(
     document,
-    group.length ? group : anchor ? [anchor] : [],
-    [transcript.elementId, ...group.map((element) => element.id)],
+    [...(group.length ? group : anchor ? [anchor] : []), ...partnerPieces],
+    [
+      transcript.elementId,
+      ...[...group, ...partnerPieces].map((element) => element.id),
+    ],
   );
   const fingerprint = (element: Element) => {
     const clone = element.cloneNode(true);
@@ -397,13 +598,19 @@ export function applyTranscriptCuts(
         "data-media-start",
         "data-playback-start",
         "data-cutroom-transcript",
+        "data-link",
       ])
         node.removeAttribute(name);
     }
     return container.innerHTML;
   };
-  const firstFingerprint = group[0] && fingerprint(group[0]);
-  if (group.some((element) => fingerprint(element) !== firstFingerprint))
+  if (
+    [group, ...partners.map((partner) => partner.pieces)].some((pieces) =>
+      pieces.some(
+        (element) => fingerprint(element) !== fingerprint(pieces[0]!),
+      ),
+    )
+  )
     throw new HttpError(
       409,
       "A split segment has independent edits. Ask the agent to preserve those edits while changing the script.",
@@ -418,24 +625,65 @@ export function applyTranscriptCuts(
     anchor.setAttribute("data-cutroom-anchor", transcript.id);
     originalElement.parentNode.insertBefore(anchor, originalElement);
   }
-  const currentTemplate = group[0]?.outerHTML ?? transcript.original.html;
-  const templateMedia =
-    parseSourceDocument(currentTemplate).document.querySelector("video, audio");
-  const originalMedia = parseSourceDocument(
-    transcript.original.html,
-  ).document.querySelector("video, audio");
+  const firstMedia = (html: string) =>
+    parseSourceDocument(html).document.querySelector("video, audio");
   const mediaSource = (element: Element | null) =>
     element?.getAttribute("src") ??
     element?.querySelector("source")?.getAttribute("src");
+  const rate = (element: Element | null) =>
+    Number(element?.getAttribute("data-playback-rate") ?? "1");
+  // Each lane is rebuilt from a current piece, or from its original once every word is cut.
+  const lanes = [
+    {
+      id: transcript.elementId,
+      pieces: group,
+      original: firstMedia(transcript.original.html),
+      mediaStart: transcript.original.mediaStart,
+    },
+    ...partners.map((partner) => {
+      const original = firstMedia(partner.html);
+      return {
+        id: partner.elementId,
+        pieces: partner.pieces,
+        original,
+        mediaStart: original ? mediaStartOf(original) : 0,
+      };
+    }),
+  ];
   if (
-    mediaSource(templateMedia) !== mediaSource(originalMedia) ||
-    Number(templateMedia?.getAttribute("data-playback-rate") ?? "1") !==
-      transcript.original.playbackRate
+    lanes.some(({ pieces, original }) => {
+      const media = pieces[0] ?? original;
+      return (
+        mediaSource(media) !== mediaSource(original) ||
+        rate(media) !== transcript.original.playbackRate
+      );
+    })
   ) {
     throw new HttpError(
       409,
       "The clip's source or playback rate changed. Revert that edit before changing its script cuts.",
     );
+  }
+  const trackOf = (element: Element | null | undefined) =>
+    element?.getAttribute("data-track-index") ?? null;
+  const track =
+    trackOf(group[0]) ??
+    anchor.getAttribute("data-cutroom-track") ??
+    trackOf(lanes[0]!.original) ??
+    "0";
+  const tracks = new Set([
+    track,
+    ...lanes
+      .slice(1)
+      .map(({ pieces, original }) => trackOf(pieces[0] ?? original) ?? "0"),
+  ]);
+  for (const index of tracks) {
+    const locked = lockedTracks.get(Number(index));
+    if (locked !== undefined)
+      throw new HttpError(
+        422,
+        `Track ${locked} is locked. Unlock it to edit the script.`,
+      );
   }
   const currentStart = group.length
     ? Math.min(
@@ -448,46 +696,43 @@ export function applyTranscriptCuts(
     : Number(
         anchor.getAttribute("data-cutroom-start") ?? transcript.original.start,
       );
-  const oldDuration = group.reduce(
-    (sum, element) => sum + Number(element.getAttribute("data-duration") ?? 0),
-    0,
+  const ordered = lanes.map(({ pieces }) =>
+    [...pieces].sort((a, b) => mediaStartOf(a) - mediaStartOf(b)),
   );
-  const priorRanges = keptRanges(transcript);
-  let expectedStart = currentStart;
-  const ordered = [...group].sort(
-    (a, b) =>
-      Number(
-        a.getAttribute("data-media-start") ??
-          a.getAttribute("data-playback-start") ??
-          "0",
-      ) -
-      Number(
-        b.getAttribute("data-media-start") ??
-          b.getAttribute("data-playback-start") ??
-          "0",
-      ),
-  );
-  const timingMatches = ordered.every((element, index) => {
-    const range = priorRanges[index];
-    if (!range) return false;
-    const start = Number(element.getAttribute("data-start") ?? "0");
-    const duration = Number(element.getAttribute("data-duration"));
-    const mediaStart = Number(
-      element.getAttribute("data-media-start") ??
-        element.getAttribute("data-playback-start") ??
-        "0",
-    );
-    const expectedDuration =
-      (range.end - range.start) / transcript.original.playbackRate;
-    const matches =
-      [start, duration, mediaStart].every(Number.isFinite) &&
-      Math.abs(start - expectedStart) <= 0.001 &&
-      Math.abs(duration - expectedDuration) <= 0.001 &&
-      Math.abs(mediaStart - range.start) <= 0.001;
-    expectedStart += expectedDuration;
-    return matches;
-  });
-  if (!timingMatches || ordered.length !== priorRanges.length)
+  // A linked partner may start its source later than the transcript's clip, as a separate recording can.
+  const matches = (spans: Span[], tolerance: number) =>
+    lanes.every(({ mediaStart }, index) => {
+      const pieces = ordered[index]!;
+      let at = currentStart;
+      return (
+        pieces.length === spans.length &&
+        pieces.every((element, piece) => {
+          const { from, to } = spans[piece]!;
+          const timing = [
+            Number(element.getAttribute("data-start") ?? "0"),
+            Number(element.getAttribute("data-duration")),
+            mediaStartOf(element),
+          ];
+          const expected = [
+            at,
+            to - from,
+            mediaStart + from * transcript.original.playbackRate,
+          ];
+          at += to - from;
+          return timing.every(
+            (value, field) => Math.abs(value - expected[field]!) <= tolerance,
+          );
+        })
+      );
+    });
+  // Pieces Script wrote before it snapped to frames sit at the exact word times; this cut snaps them.
+  const prior = (
+    [
+      [keptSpans(transcript, transcript.cutWordIds, fps, true), 0.0001],
+      [keptSpans(transcript, transcript.cutWordIds, fps, false), 0.001],
+    ] as const
+  ).find(([spans, tolerance]) => matches(spans, tolerance))?.[0];
+  if (!prior)
     throw new HttpError(
       409,
       "This clip's timing changed outside Script. Undo that timing edit before changing its script cuts.",
@@ -499,7 +744,7 @@ export function applyTranscriptCuts(
     // Previously cut audio can overlap a kept word in older projects.
     const conflict = firstOverlappingWord(
       transcript.words,
-      subtractRanges(priorRanges, kept),
+      subtractRanges(keptRanges(transcript), kept),
       (id) => !selected.has(id),
     );
     if (conflict)
@@ -520,25 +765,26 @@ export function applyTranscriptCuts(
         `Restoring "${conflict.text}" would leave some of its audio cut. Restore the overlapping words together.`,
       );
   }
-  const track =
-    group[0]?.getAttribute("data-track-index") ??
-    anchor.getAttribute("data-cutroom-track") ??
-    originalMedia?.getAttribute("data-track-index") ??
-    "0";
   anchor.setAttribute("data-cutroom-start", String(currentStart));
   anchor.setAttribute("data-cutroom-track", track);
-  const newDuration = kept.reduce(
-    (sum, range) =>
-      sum + (range.end - range.start) / transcript.original.playbackRate,
+  const next = keptSpans(transcript, cutWordIds, fps, true);
+  let cursor = currentStart;
+  const starts = next.map(({ from, to }) => {
+    const start = cursor;
+    cursor += to - from;
+    return start;
+  });
+  const oldDuration = group.reduce(
+    (sum, element) => sum + Number(element.getAttribute("data-duration") ?? 0),
     0,
   );
-  const delta = round(newDuration - oldDuration);
-  const oldEnd = round(currentStart + oldDuration);
+  const delta = cursor - currentStart - oldDuration;
+  const oldEnd = currentStart + oldDuration;
   // The look spans whatever the clips span, so it never counts toward the end; it is fitted below.
-  const maxEnd = (doc: Document) =>
+  const maxEnd = () =>
     Math.max(
       0,
-      ...[...doc.querySelectorAll("[data-start][data-duration]")]
+      ...[...document.querySelectorAll("[data-start][data-duration]")]
         .filter((element) => !element.hasAttribute("data-composition-id"))
         .filter((element) => !element.hasAttribute(LOOK_ATTRIBUTE))
         .filter((element) => !nestedTiming(element))
@@ -549,117 +795,173 @@ export function applyTranscriptCuts(
         )
         .filter(Number.isFinite),
     );
-  const beforeMax = maxEnd(document);
-  const rootDuration = Number(
-    document
-      .querySelector("[data-composition-id]")
-      ?.getAttribute("data-duration") ?? "0",
-  );
+  const beforeMax = maxEnd();
+  const rootDuration = Number(root?.getAttribute("data-duration") ?? "0");
   const tail =
     oldDuration === 0 && beforeMax === 0 && rootDuration === 0.001
       ? 0
       : Math.max(0, rootDuration - beforeMax);
+  const lanePieces = new Set(lanes.flatMap(({ pieces }) => pieces));
+  const shifted: string[] = [];
   for (const element of document.querySelectorAll(
     "[data-start][data-duration]",
   )) {
     if (
-      group.includes(element) ||
-      (element.getAttribute("data-track-index") ?? "0") !== track ||
+      lanePieces.has(element) ||
+      !tracks.has(element.getAttribute("data-track-index") ?? "0") ||
       nestedTiming(element) ||
       element.hasAttribute("data-composition-id")
     )
       continue;
     const start = Number(element.getAttribute("data-start"));
-    if (Number.isFinite(start) && start >= oldEnd - 0.000001)
-      element.setAttribute("data-start", String(round(start + delta)));
-  }
-  for (const element of group) element.remove();
-  const parsedTemplate = parseSourceDocument(currentTemplate).document;
-  const media = parsedTemplate.querySelector("video, audio");
-  if (!media || !anchor.parentNode)
-    throw new HttpError(409, "The original media clip cannot be restored.");
-  const imported = document.importNode(media, true);
-  imported.setAttribute("id", transcript.elementId);
-  imported.setAttribute("data-cutroom-transcript", transcript.id);
-  imported.setAttribute("data-start", String(currentStart));
-  imported.setAttribute("data-duration", String(transcript.original.duration));
-  imported.setAttribute(
-    "data-media-start",
-    String(transcript.original.mediaStart),
-  );
-  imported.removeAttribute("data-playback-start");
-  anchor.parentNode.insertBefore(imported, anchor.nextSibling);
-  let html = `${source.trimStart().toLowerCase().startsWith("<!doctype") ? "<!doctype html>\n" : ""}${document.documentElement.outerHTML}`;
-  const boundaries = [
-    ...new Set(kept.flatMap((range) => [range.start, range.end])),
-  ]
-    .filter(
-      (time) =>
-        time > sourceRange.start + 0.001 && time < sourceRange.end - 0.001,
-    )
-    .sort((a, b) => a - b);
-  let rightId = transcript.elementId;
-  for (let index = 0; index < boundaries.length; index++) {
-    const time =
-      currentStart +
-      (boundaries[index]! - transcript.original.mediaStart) /
-        transcript.original.playbackRate;
-    const split = splitElementInHtml(
-      html,
-      { id: rightId },
-      time,
-      newId(`${transcript.elementId}-cut`),
-    );
-    if (!split.matched || !split.newId)
-      throw new HttpError(
-        422,
-        "Could not split this media clip at a word boundary.",
+    if (Number.isFinite(start) && start >= oldEnd - 0.000001 && delta) {
+      element.setAttribute(
+        "data-start",
+        String(canonicalSeconds(start + delta)),
       );
-    html = split.html;
-    rightId = split.newId;
-  }
-  const finalDocument = parseSourceDocument(html).document;
-  const pieces = [
-    ...finalDocument.querySelectorAll("[data-cutroom-transcript]"),
-  ]
-    .filter(
-      (element) =>
-        element.getAttribute("data-cutroom-transcript") === transcript.id,
-    )
-    .sort(
-      (a, b) =>
-        Number(a.getAttribute("data-media-start")) -
-        Number(b.getAttribute("data-media-start")),
-    );
-  let cursor = currentStart;
-  let keptIndex = 0;
-  for (const piece of pieces) {
-    const mediaStart = Number(piece.getAttribute("data-media-start"));
-    const duration = Number(piece.getAttribute("data-duration"));
-    const end = mediaStart + duration * transcript.original.playbackRate;
-    while (
-      keptIndex < kept.length &&
-      mediaStart >= kept[keptIndex]!.end - 0.001
-    )
-      keptIndex++;
-    const range = kept[keptIndex];
-    if (!range || mediaStart < range.start - 0.001 || end > range.end + 0.001) {
-      piece.remove();
-      continue;
+      if (element.id) shifted.push(element.id);
     }
-    piece.setAttribute("data-start", String(round(cursor)));
-    piece.setAttribute("data-duration", String(round(duration)));
-    cursor += duration;
   }
-  const root = finalDocument.querySelector("[data-composition-id]");
-  if (root && Number.isFinite(rootDuration)) {
-    const duration = String(
-      Math.max(0.001, round(maxEnd(finalDocument) + tail)),
+  const styles = [...document.querySelectorAll("style")].map(
+    (style) => style.textContent ?? "",
+  );
+  const reused = new Set<Element>();
+  const timing = (element: Element) =>
+    ["data-duration", "data-media-start"].map((name) =>
+      element.getAttribute(name),
     );
+  let previous: Node = anchor;
+  const rebuilt = lanes.map((lane, index) => {
+    const byFrame = new Map(
+      ordered[index]!.map((element, piece) => [prior[piece]!.frame, element]),
+    );
+    // The main lane sits after its anchor; a partner lane where its first piece was.
+    const marker = document.createComment("");
+    const place = index ? lane.pieces[0] : undefined;
+    const parent = place?.parentNode ?? previous.parentNode!;
+    parent.insertBefore(marker, place ?? previous.nextSibling);
+    const template = lane.pieces[0] ?? lane.original;
+    if (!template)
+      throw new HttpError(409, "The original media clip cannot be restored.");
+    const styled = styles.some((css) => css.includes(`#${lane.id}`));
+    const elements = next.map((span, piece) => {
+      let element = byFrame.get(span.frame);
+      const before = element && [
+        element.getAttribute("data-start"),
+        ...timing(element),
+      ];
+      if (element) {
+        byFrame.delete(span.frame);
+        reused.add(element);
+      } else {
+        element = document.importNode(template, true);
+        for (const node of [element, ...element.querySelectorAll("*")])
+          node.removeAttribute("data-hf-id");
+        // A clip restored to its first frame takes back its own id when no piece has it.
+        const id =
+          span.frame === 0 && !findTargetElement(document, { id: lane.id })
+            ? lane.id
+            : newId(`${lane.id}-cut`);
+        element.setAttribute("id", id);
+        if (styled && id !== lane.id)
+          duplicateCssRulesForId(document, lane.id, id);
+        if (!partners.length) element.removeAttribute("data-link");
+      }
+      if (index) {
+        element.removeAttribute("data-cutroom-transcript");
+        element.setAttribute(PARTNER_ATTRIBUTE, transcript.id);
+        element.setAttribute(LANE_ATTRIBUTE, lane.id);
+      } else element.setAttribute("data-cutroom-transcript", transcript.id);
+      element.setAttribute(
+        "data-start",
+        String(canonicalSeconds(starts[piece]!)),
+      );
+      element.setAttribute(
+        "data-duration",
+        String(canonicalSeconds(span.to - span.from)),
+      );
+      element.setAttribute(
+        "data-media-start",
+        String(
+          canonicalSeconds(
+            lane.mediaStart + span.from * transcript.original.playbackRate,
+          ),
+        ),
+      );
+      element.removeAttribute("data-playback-start");
+      element.removeAttribute("data-end");
+      if (
+        before &&
+        before[0] !== element.getAttribute("data-start") &&
+        timing(element).every((value, field) => value === before[field + 1])
+      )
+        shifted.push(element.id);
+      parent.insertBefore(element, marker);
+      return element;
+    });
+    for (const element of byFrame.values()) {
+      if (styled && element.id && element.id !== lane.id)
+        dropCssRulesForId(document, element.id);
+      element.remove();
+    }
+    previous = elements.at(-1) ?? marker.previousSibling ?? previous;
+    marker.remove();
+    return elements;
+  });
+  // Each kept stretch links its own picture and sound, as a razor across a linked pair does.
+  if (partners.length) {
+    const taken = new Set(
+      [...document.querySelectorAll("[data-link]")].map((element) =>
+        element.getAttribute("data-link"),
+      ),
+    );
+    let count = 0;
+    const fresh = () => {
+      while (taken.has(`lk-${++count}`));
+      return `lk-${count}`;
+    };
+    // The first piece keeps the clip's own link; a later piece the cut keeps keeps its link.
+    const named = new Set<string>();
+    const original = lanes[0]!.original?.getAttribute("data-link");
+    rebuilt[0]!.forEach((element, piece) => {
+      const own = reused.has(element)
+        ? element.getAttribute("data-link")
+        : null;
+      const link =
+        piece === 0 && original
+          ? original
+          : own && own !== original && !named.has(own)
+            ? own
+            : fresh();
+      named.add(link);
+      for (const elements of rebuilt)
+        elements[piece]!.setAttribute("data-link", link);
+    });
+  }
+  if (root && Number.isFinite(rootDuration)) {
+    const duration = String(Math.max(0.001, canonicalSeconds(maxEnd() + tail)));
     root.setAttribute("data-duration", duration);
-    finalDocument
+    document
       .querySelector(`[${LOOK_ATTRIBUTE}]`)
       ?.setAttribute("data-duration", duration);
   }
-  return finalDocument.toString();
+  // Where footage left: each join between kept stretches, or edge of the clip, that the cut made.
+  const joins = (spans: Span[]) =>
+    [...spans, null].map((span, index) => {
+      const before = spans[index - 1];
+      return `${before ? Math.round(before.to * 1e6) : "start"}:${span ? Math.round(span.from * 1e6) : "end"}`;
+    });
+  const priorJoins = new Set(joins(prior));
+  const frames = joins(next).flatMap((join, index) =>
+    priorJoins.has(join)
+      ? []
+      : [Math.round(((starts[index] ?? cursor) * fps.num) / fps.den)],
+  );
+  return {
+    // New pieces get their stable ids now, so the preview never writes different bytes later.
+    html: ensureHfIds(document.toString()),
+    partners: partners.map(({ elementId, html }) => ({ elementId, html })),
+    shifted,
+    frames,
+  };
 }

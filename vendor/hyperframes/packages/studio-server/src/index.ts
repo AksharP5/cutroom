@@ -30,6 +30,8 @@ export {
   findTargetElement,
   parseSourceDocument,
   dedupeClonedCompositionId,
+  dropCssRulesForId,
+  duplicateCssRulesForId,
   type PatchOperation,
   type SourceMutationTarget,
 } from "./helpers/sourceMutation.js";

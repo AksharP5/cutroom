@@ -43,6 +43,7 @@ import { projectViews } from "./view";
 const TRANSCRIPT_ATTRIBUTES = [
   "data-cutroom-transcript",
   "data-cutroom-anchor",
+  "data-cutroom-partner",
 ] as const;
 
 /**
