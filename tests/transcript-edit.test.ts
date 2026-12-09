@@ -2112,6 +2112,104 @@ test("a restore never plays a moment of the bed twice, wherever its later pieces
   }
 });
 
+test("a restore names a gap only where it leaves empty frames the track played through", async () => {
+  const pieces = await wordsProject("Bed in pieces");
+  const later = await wordsProject("Later piece");
+  const lay = async (index: string, beds: string) =>
+    writeFile(
+      index,
+      (await readFile(index, "utf8")).replace("</main>", `${beds}</main>`),
+    );
+  try {
+    // Later cuts leave the bed in three pieces, and the middle one plays across the point and
+    // grows by all of it.
+    await pieces.edit("cut", "w10");
+    await lay(
+      pieces.index,
+      `<audio id="bed" src="bed.m4a" data-start="0" data-duration="29" data-track-index="2" data-media-start="0"></audio>`,
+    );
+    await pieces.edit("cut", "w5");
+    await pieces.edit("cut", "w20", "w21");
+    expect((await pieces.edit("restore", "w10")).label).toBe(
+      "Restore script words",
+    );
+    // A bed playing across the point grows only to where its later piece's music starts, so the
+    // hole before that piece widens by the rest.
+    await later.edit("cut", "w10");
+    await lay(
+      later.index,
+      `<audio id="bed" src="bed.m4a" data-start="0" data-duration="15" data-track-index="2" data-media-start="0"></audio><audio id="later" src="bed.m4a" data-start="20" data-duration="5" data-track-index="2" data-media-start="15.333333"></audio>`,
+    );
+    expect((await later.edit("restore", "w10")).label).toBe(
+      "Restore script words, left a gap on A2 in 1 place",
+    );
+    expect(await later.track(2)).toEqual([
+      [0, 460, 0],
+      [627, 150, 460],
+    ]);
+  } finally {
+    for (const { service, fixture } of [pieces, later]) {
+      await service.dispose();
+      await fixture.close();
+    }
+  }
+});
+
+test("a restore that can lengthen a clip less than the time it puts back keeps the fade at its end", async () => {
+  const { service, fixture, project, index, commands, view, edit } =
+    await wordsProject("End fade");
+  try {
+    await edit("cut", "w10");
+    // 12 s of sound, laid to its end, fading out over its last second.
+    execFileSync("ffmpeg", [
+      ...[
+        "-v",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=frequency=220:sample_rate=48000",
+      ],
+      ...["-t", "12", "-c:a", "aac", join(project.path, "bed.m4a")],
+    ]);
+    await writeFile(
+      index,
+      (await readFile(index, "utf8")).replace(
+        "</main>",
+        `<audio id="bed" src="bed.m4a" data-start="0" data-duration="12" data-track-index="2" data-media-start="0"></audio></main>`,
+      ),
+    );
+    await commands([
+      {
+        type: "setClip",
+        clipId: "bed",
+        automation: {
+          volume: [
+            { frame: 0, gain: 1 },
+            { frame: 330, gain: 1 },
+            { frame: 359, gain: 0 },
+          ],
+        },
+      },
+    ]);
+    await edit("restore", "w10");
+    const bed = (await view()).clips.find((clip) => clip.id === "bed")!;
+    expect([bed.start, bed.duration]).toEqual([0, 360]);
+    expect(
+      JSON.parse(bed.automation!).lanes[0].points.map(
+        ({ t, v }: { t: number; v: number }) => [Math.round(t * 30), v],
+      ),
+    ).toEqual([
+      [0, 1],
+      [330, 1],
+      [359, 0],
+    ]);
+  } finally {
+    await service.dispose();
+    await fixture.close();
+  }
+});
+
 test("a restore lengthens a bed only to the end of its file", async () => {
   const { service, fixture, project, index, edit, track } =
     await wordsProject("File end");

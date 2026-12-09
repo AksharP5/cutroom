@@ -3713,8 +3713,8 @@ type RippleGapObserver = (track: number, name: string, frames: number) => void;
  * Ripples the tracks that follow an edit made outside the engine, such as a Script cut, which
  * rebuilt the `own` tracks itself. Sync-locked tracks lose and gain the same time, as they do for a
  * ripple delete. Taking time out refuses to take a clip off whole, unless it is a piece of a clip
- * the edit cut up. Putting time back never refuses: see `restoreTime`. `changes` are in the
- * timeline's frames, and `fixed` clips stay as they are.
+ * the edit cut up. Putting time back refuses only where a linked partner's track cannot follow:
+ * see `restoreTime`. `changes` are in the timeline's frames, and `fixed` clips stay as they are.
  */
 export function rippleAlong(
   timeline: Timeline,
@@ -3908,15 +3908,17 @@ function restoreTime(
       return after
         ? windowClip(clip, clip.start, end + room, fps, "trim")
         : clip;
+    if (!room) return clip;
     const longer = windowClip(clip, clip.start, end + room, fps, "trim");
+    // Points move only as far as the clip grew, so a fade at its end stays there.
     return {
       ...longer,
       automation: openAutomation(
         longer.automation,
         frameTime(at - clip.start, fps),
-        frameTime(duration, fps),
+        frameTime(room, fps),
       ),
-      keyframes: openKeyframes(longer, at - clip.start, duration),
+      keyframes: openKeyframes(longer, at - clip.start, room),
     };
   });
   const byId = new Map(restored.map((clip) => [clip.id, clip]));
@@ -3936,42 +3938,43 @@ function restoreTime(
         mergeRanges(
           own(clips).map((clip) => [clip.start, clipEnd(clip)] as const),
         );
-      const after = covered(next);
-      // Time that ran through `at` should run through the frames put back too.
-      let empty = 0;
-      for (const [start, end] of covered(clips)) {
-        const [from, to] =
-          start >= at
-            ? [start + duration, end + duration]
-            : end > at
-              ? [start, end + duration]
-              : [start, end];
-        const inside = after.filter(([start, end]) => start < to && end > from);
-        for (const [index, [start]] of inside.entries())
-          empty += Math.max(0, start - (index ? inside[index - 1]![1] : from));
-      }
-      // So should two pieces of one file either side of `at`, which may already have a hole between.
-      const left = own(clips)
+      // Where the track should still play: time that ran through `at` runs through the frames
+      // put back, and the rest moves with them or stays.
+      const expected = covered(clips).map(([start, end]) =>
+        start >= at
+          ? [start + duration, end + duration]
+          : end > at
+            ? [start, end + duration]
+            : [start, end],
+      );
+      // So does a hole at `at` between two pieces of one file, such as a bed trimmed since the cut.
+      const ending = own(clips)
         .filter((clip) => clipEnd(clip) <= at)
         .reduce<Clip | undefined>(
           (last, clip) =>
             last && clipEnd(last) >= clipEnd(clip) ? last : clip,
           undefined,
         );
-      const right = own(clips)
+      const starting = own(clips)
         .filter((clip) => clip.start >= at)
         .reduce<Clip | undefined>(
           (first, clip) => (first && first.start <= clip.start ? first : clip),
           undefined,
         );
-      const [nextLeft, nextRight] = [left, right].map(
-        (clip) => clip && byId.get(clip.id),
-      );
-      if (left?.src && left.src === right?.src && nextLeft && nextRight)
-        empty += Math.max(
-          0,
-          nextRight.start - clipEnd(nextLeft) - (right.start - clipEnd(left)),
-        );
+      if (
+        ending?.src &&
+        ending.src === starting?.src &&
+        !own(clips).some((clip) => clip.start < at && clipEnd(clip) > at)
+      )
+        expected.push([at, at + duration]);
+      // Empty frames between the track's clips where it should play.
+      const after = covered(next);
+      let empty = 0;
+      for (const [index, [to]] of after.entries()) {
+        const from = index ? after[index - 1]![1] : to;
+        for (const [start, end] of expected)
+          empty += Math.max(0, Math.min(to, end) - Math.max(from, start));
+      }
       if (empty) report(track, empty);
     }
   return next;

@@ -108,8 +108,9 @@ function withoutFlatHolds<Point extends { v: number }>(
     if (!holds.includes(point)) return true;
     const before = points[index - 1];
     const after = points[index + 1];
-    // The level holds past a lane's first and last points.
+    // The level holds past a lane's first and last points; a lane's only point stays.
     return (
+      (before === undefined && after === undefined) ||
       (before !== undefined && before.v !== point.v) ||
       (after !== undefined && after.v !== point.v)
     );
