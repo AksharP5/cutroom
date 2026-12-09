@@ -1298,11 +1298,11 @@ Against main's libx264 output, 1,174 frames are identical and the rest differ by
 
 A steep grade keeps its own lookup. Folded, a later grade is interpolated across a lattice step the steep one stretches over several of its own. The fixture is a lossless 1280 × 720 video of 32,768 flat 20-pixel patches covering the RGB cube at 32 levels per channel, drawn from its source under a clip grade and a look (contrast 0.4, saturation 0.3, temperature 0.2), and compared with the grades' maths with 8-bit rounding between them, as the browser draws them. Values are mean / maximum error out of 255, then the share of patches more than 4/255 off.
 
-| Clip grade | Steepness | Folded | Split at the steep grade |
-| --- | --: | --: | --: |
-| Exposure 0.2, contrast 0.1 | 1.3 | 1.08 / 5.5, 0% | folded, unchanged |
-| Exposure 1.5, contrast 0.8 | 5.1 | 0.83 / 10.0, 2.8% | 0.71 / 5.6, 0.3% |
-| Also temperature 0.6, saturation 0.9, shadows 0.8, highlights −0.8 | 9.3 | 1.29 / 17.2, 5.0% | 1.00 / 6.1, 0.3% |
+| Clip grade                                                         | Steepness |            Folded | Split at the steep grade |
+| ------------------------------------------------------------------ | --------: | ----------------: | -----------------------: |
+| Exposure 0.2, contrast 0.1                                         |       1.3 |    1.08 / 5.5, 0% |        folded, unchanged |
+| Exposure 1.5, contrast 0.8                                         |       5.1 | 0.83 / 10.0, 2.8% |         0.71 / 5.6, 0.3% |
+| Also temperature 0.6, saturation 0.9, shadows 0.8, highlights −0.8 |       9.3 | 1.29 / 17.2, 5.0% |         1.00 / 6.1, 0.3% |
 
 A model of the same comparison over 48 levels per channel kept the fold within 5.5/255 and 0.2% for exposure +1.5 alone (2.8), and within 4/255 for contrast 0.8 (1.8) and exposure 1 (2.0). Measuring a cube's steepness takes about 5 ms against the 114 ms of parsing it.
 
