@@ -985,13 +985,22 @@ export function planDirectExport(
       zooming && picture && !("reason" in drawn)
         ? zoomRuns(picture)
         : undefined;
-    if (
-      zooming &&
-      !("reason" in drawn) &&
-      ((zoom && (drawn.placement || drawn.still)) ||
-        (overlay && title && zoomRuns(title)))
-    )
-      drawn = { reason: zooming.reason };
+    // Names the zoomed picture the browser must draw, since another zoom may cover the frame too.
+    const unzoomable =
+      zooming && !("reason" in drawn)
+        ? overlay && title && zoomRuns(title)
+          ? title
+          : zoom && (drawn.placement || drawn.still)
+            ? picture
+            : undefined
+        : undefined;
+    if (unzoomable) {
+      const name =
+        attribute(unzoomable.element, "data-timeline-label") ??
+        attribute(unzoomable.element, "id") ??
+        unzoomable.element.tagName;
+      drawn = { reason: `The zoom on "${name}" needs the browser` };
+    }
     const previous = segments.at(-1);
     if ("reason" in drawn || !picture) {
       const cause =

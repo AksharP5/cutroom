@@ -311,27 +311,26 @@ test("a zoom punches into a full-frame video on the source, and a zoomed title o
   // Moved by the inspector, the picture is placed, which the zoom does not draw on.
   expect(
     runs([zoom, { type: "setClip", clipId: "talk", scaleX: 1.1, scaleY: 1.1 }]),
-  ).toBe('Zoom on "talk" affects underlying footage');
-  // A zoom layer above the title magnifies the title as well.
-  expect(
-    runs([
-      {
-        type: "insert",
-        track: 3,
-        at: 0,
-        clip: {
-          kind: "adjustment",
-          id: "push",
-          duration: 90,
-          region: { effect: "zoom", box },
-        },
-      },
-    ]),
-  ).toEqual([
-    [0, 30, null, true],
-    [30, 60, 'Zoom on "push" affects underlying footage'],
-    [60, 90, null, true],
-  ]);
+  ).toBe('The zoom on "talk" needs the browser');
+  // A zoom layer above the title magnifies the title as well. The reason names the title, not
+  // the talking head's own zoom, which the source path draws.
+  const push = {
+    type: "insert",
+    track: 3,
+    at: 0,
+    clip: {
+      kind: "adjustment",
+      id: "push",
+      duration: 90,
+      region: { effect: "zoom", box },
+    },
+  } as const;
+  for (const commands of [[push], [zoom, push]])
+    expect(runs(commands)).toEqual([
+      [0, 30, null, true],
+      [30, 60, 'The zoom on "name" needs the browser'],
+      [60, 90, null, true],
+    ]);
 });
 
 test("a look above a title grades the title with its footage, and one below grades only the footage", () => {

@@ -333,7 +333,9 @@ const gradeFilters = (cube: string | undefined) =>
 /**
  * A zoom's punch-in over this piece's frames, as the browser draws it: each frame's picture scaled
  * about the frame's top left and moved, its corners chosen per output frame from the zoom's runs.
- * Bilinear, as the compositor samples a transformed layer.
+ * Bilinear, as the compositor samples a transformed layer. The browser maps pixel centres and
+ * `perspective` maps pixel indices, so the corners move by (scale - 1) / 2 to sample where the
+ * browser does.
  */
 function zoomFilter(
   piece: Piece,
@@ -354,10 +356,13 @@ function zoomFilter(
     // perspective counts its output frames from 1.
     return `if(lt(on\\,${runs[mid]!.start - piece.start + 1})\\,${pick(value, from, mid)}\\,${pick(value, mid, to)})`;
   };
-  const left = pick(({ x }) => x);
-  const top = pick(({ y }) => y);
-  const right = pick(({ x, scale }) => x + scale * frame.width);
-  const bottom = pick(({ y, scale }) => y + scale * frame.height);
+  const centred = (offset: number, scale: number) => offset + (scale - 1) / 2;
+  const left = pick(({ x, scale }) => centred(x, scale));
+  const top = pick(({ y, scale }) => centred(y, scale));
+  const right = pick(({ x, scale }) => centred(x, scale) + scale * frame.width);
+  const bottom = pick(
+    ({ y, scale }) => centred(y, scale) + scale * frame.height,
+  );
   return `perspective=x0=${left}:y0=${top}:x1=${right}:y1=${top}:x2=${left}:y2=${bottom}:x3=${right}:y3=${bottom}:sense=destination:interpolation=linear:eval=frame`;
 }
 

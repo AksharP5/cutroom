@@ -48,11 +48,12 @@ const SourceLayerSchema = z.object({
   /** Absent for a plain full-frame clip, drawn as a straight copy of the source. */
   placement: PlacementSchema.optional(),
   /** The clip's colour grade, drawn as a 3D LUT baked from it before placement. */
-  grade: GradeSchema.optional() /**
+  grade: GradeSchema.optional(),
+  /**
    * A zoom region's punch-in, in frame order and covering the run: from `start` to `end`, the
    * picture is scaled by `scale` about the frame's top left and moved by `x` and `y` pixels, as
    * the browser draws it. Only a full-frame video without placement is zoomed here.
-   */,
+   */
   zoom: z
     .array(
       z.object({

@@ -979,6 +979,8 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
       );
       const origins = new Map<string, ClipOrigin>();
       const box = { x: 0.2, y: 0.2, width: 0.6, height: 0.6 };
+      // 2.5x, where mapping pixel indices instead of pixel centres moves the picture 0.75 px.
+      const zoomBox = { x: 0.3, y: 0.25, width: 0.4, height: 0.4 };
       const timeline = applyAll(
         base.timeline,
         CommandSchema.array().parse([
@@ -1015,7 +1017,7 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
               kind: "adjustment",
               id: "zoom",
               duration: 30,
-              region: { effect: "zoom", box, in: 6, out: 6 },
+              region: { effect: "zoom", box: zoomBox, in: 6, out: 6 },
             },
           },
           {
@@ -1072,7 +1074,7 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
       expect(zoomed).toMatchObject({ kind: "source", end: 50 });
       const zoom = zoomed?.kind === "source" ? zoomed.zoom : undefined;
       expect(zoom?.map(({ scale }) => scale)).toContain(
-        Number((1 / box.width).toFixed(6)),
+        Number((1 / zoomBox.width).toFixed(6)),
       );
       const dissolve = {
         under: { src: "a.mp4", grade: {} },
@@ -1149,6 +1151,14 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
       }
       const [reference, mixed] = outputs;
       await expectParity(mixed!, reference!, range.end);
+      // Mapping pixel indices instead of pixel centres moved the 2.5x hold 0.75 px up and left,
+      // which doubled its difference from capture: 1.2/255 against 0.55.
+      const [ours, theirs] = await Promise.all([mixed, reference].map(decode));
+      const size = WIDTH * HEIGHT * 3;
+      let held = 0;
+      for (let i = 26 * size; i < 45 * size; i++)
+        held += Math.abs(ours![i]! - theirs![i]!);
+      expect(held / (19 * size)).toBeLessThan(0.9);
       const [referenceAudio, mixedAudio] = await Promise.all(
         outputs.map(sound),
       );
