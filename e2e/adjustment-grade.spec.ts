@@ -195,37 +195,50 @@ async function exportedPixels(
   });
 }
 
-test("grades the dissolve and lower title in native preview and MP4", async ({
-  page,
-  request,
-}) => {
-  const project = await projectWithAdjustment(request);
-  await page.addInitScript(() => {
-    if (self === top) localStorage.setItem("cutroom.footagePipeline", "false");
+for (const native of [true, false])
+  test(`grades the dissolve${native ? " and lower title in native preview" : " in the GPU pipeline without HTML-in-Canvas, under an ungraded lower title,"} and MP4`, async ({
+    page,
+    request,
+  }) => {
+    const project = await projectWithAdjustment(request);
+    if (native)
+      await page.addInitScript(() => {
+        if (self === top)
+          localStorage.setItem("cutroom.footagePipeline", "false");
+      });
+    else await page.addInitScript(disableNativeAdjustment);
+    await page.goto("/#project/" + project.id);
+    await waitForPreview(page, { timing: true });
+    await seekFrame(page, at);
+    // Without HTML-in-Canvas the title beneath the adjustment shows its own colour.
+    const title = native ? [72, 104, 24] : [144, 208, 48];
+    if (!native)
+      await expect(page.locator(".edit-stage")).toHaveAttribute(
+        "data-pipeline",
+        "on",
+      );
+    await expect.poll(async () => (await viewerPixels(page))[1]).toEqual(title);
+    const graded = await viewerPixels(page);
+    expect(graded[0]![0]).toBeGreaterThan(35);
+    expect(graded[0]![2]).toBeGreaterThan(35);
+    expect(graded[1]).toEqual(title);
+    expect(graded[2]).toEqual([236, 64, 160]);
+    const exported = await exportedPixels(request, project, at, points);
+    const compared = native ? [0, 1, 2] : [0, 2];
+    const errors = compared.flatMap((i) =>
+      graded[i]!.map((value, channel) =>
+        Math.abs(value - exported[i]![channel]!),
+      ),
+    );
+    const mean = errors.reduce((sum, error) => sum + error, 0) / errors.length;
+    console.log("Adjustment layer RGB error", {
+      native,
+      mean,
+      max: Math.max(...errors),
+    });
+    expect(mean).toBeLessThanOrEqual(3);
+    expect(Math.max(...errors)).toBeLessThanOrEqual(6);
   });
-  await page.goto("/#project/" + project.id);
-  await waitForPreview(page, { timing: true });
-  await seekFrame(page, at);
-  await expect
-    .poll(async () => (await viewerPixels(page))[1])
-    .toEqual([72, 104, 24]);
-  const graded = await viewerPixels(page);
-  expect(graded[0]![0]).toBeGreaterThan(35);
-  expect(graded[0]![2]).toBeGreaterThan(35);
-  expect(graded[1]).toEqual([72, 104, 24]);
-  expect(graded[2]).toEqual([236, 64, 160]);
-  const exported = await exportedPixels(request, project, at, points);
-  const errors = graded.flatMap((pixel, i) =>
-    pixel.map((value, channel) => Math.abs(value - exported[i]![channel]!)),
-  );
-  const mean = errors.reduce((sum, error) => sum + error, 0) / errors.length;
-  console.log("Adjustment layer RGB error", {
-    mean,
-    max: Math.max(...errors),
-  });
-  expect(mean).toBeLessThanOrEqual(3);
-  expect(Math.max(...errors)).toBeLessThanOrEqual(6);
-});
 
 test("uses CSS pixels while playing and restores the paused grade at full resolution", async ({
   page,
@@ -365,30 +378,44 @@ test("a grade in a mounted scene composes with a parent grade", async ({
   expect(Math.max(...errors)).toBeLessThanOrEqual(6);
 });
 
-test("says in the layer's Colour section when the preview shows its frame ungraded", async ({
-  page,
-  request,
-}) => {
-  const project = await projectWithAdjustment(request);
-  await page.addInitScript(disableNativeAdjustment);
-  await page.goto("/#project/" + project.id);
-  await waitForPreview(page, { timing: true });
-  // The title beneath the adjustment keeps this frame with HyperFrames, which cannot grade it here.
-  await seekFrame(page, at);
-  await page.locator('.tl-lanes [data-clip="look"]').click();
-  const inspector = page.getByRole("complementary", { name: "Inspector" });
-  await inspector.locator("summary", { hasText: /^Colour/ }).click();
-  const line = inspector.getByText(
-    "This frame shows ungraded here. Export grades it.",
-  );
-  await expect(line).toBeVisible();
-  await expect(
-    inspector.getByRole("slider", { name: "Exposure" }),
-  ).toBeEnabled();
-  // Before the layer starts, the line goes.
-  await seekFrame(page, 5);
-  await expect(line).toBeHidden();
-});
+for (const pipeline of [true, false])
+  test(`says in the layer's Colour section when the preview shows ${pipeline ? "a title" : "its frame"} ungraded`, async ({
+    page,
+    request,
+  }) => {
+    const project = await projectWithAdjustment(request);
+    await page.addInitScript(disableNativeAdjustment);
+    if (!pipeline)
+      await page.addInitScript(() => {
+        if (self === top)
+          localStorage.setItem("cutroom.footagePipeline", "false");
+      });
+    await page.goto("/#project/" + project.id);
+    await waitForPreview(page, { timing: true });
+    // The pipeline grades the footage and leaves the title beneath the adjustment ungraded.
+    // Without it, HyperFrames draws the frame, and it cannot grade it here.
+    await seekFrame(page, at);
+    if (pipeline)
+      await expect(page.locator(".edit-stage")).toHaveAttribute(
+        "data-pipeline",
+        "on",
+      );
+    await page.locator('.tl-lanes [data-clip="look"]').click();
+    const inspector = page.getByRole("complementary", { name: "Inspector" });
+    await inspector.locator("summary", { hasText: /^Colour/ }).click();
+    const line = inspector.getByText(
+      pipeline
+        ? "Titles and images on this frame show ungraded here. Export grades them."
+        : "This frame shows ungraded here. Export grades it.",
+    );
+    await expect(line).toBeVisible();
+    await expect(
+      inspector.getByRole("slider", { name: "Exposure" }),
+    ).toBeEnabled();
+    // Before the layer starts, the line goes.
+    await seekFrame(page, 5);
+    await expect(line).toBeHidden();
+  });
 
 test("grades lower footage in the GPU pipeline without HTML-in-Canvas", async ({
   page,
