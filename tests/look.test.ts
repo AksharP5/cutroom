@@ -339,9 +339,28 @@ test("script cuts and restores keep the look as long as the timeline, in the vie
         ? exported.reason
         : exported.segments.map((segment) => segment.kind),
     ).toEqual(["source", "source", "source"]);
+    // Cutting the first word marks where the piece's settings began; neither path refuses it.
+    await service.cutWords(project, transcript.id, {
+      action: "cut",
+      wordIds: ["one"],
+    });
+    expect(await lengths()).toEqual([120, 120, 120]);
+    const trimmed = await readFile(index, "utf8");
+    const trimmedPipeline = planPreviewPipeline(trimmed, fps);
+    expect(
+      "reason" in trimmedPipeline
+        ? trimmedPipeline.reason
+        : trimmedPipeline.hyperframes,
+    ).toEqual({});
+    const trimmedExport = planDirectExport(trimmed, fps, null);
+    expect(
+      "reason" in trimmedExport
+        ? trimmedExport.reason
+        : trimmedExport.segments.map((segment) => segment.kind),
+    ).toEqual(["source", "source"]);
     await service.cutWords(project, transcript.id, {
       action: "restore",
-      wordIds: ["two"],
+      wordIds: ["one", "two"],
     });
     expect(await lengths()).toEqual([180, 180, 180]);
   } finally {

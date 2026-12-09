@@ -71,6 +71,11 @@ const TranscriptChunk = memo(
                 : timecode(word.timelineStart)
             }
             aria-pressed={selectedIds.has(word.id)}
+            // Shift extends the panel's word selection. The browser would also extend a text
+            // selection from the last click, whose colours hide the selected words' text.
+            onMouseDown={(event) => {
+              if (event.shiftKey) event.preventDefault();
+            }}
             onClick={(event) => onWordClick(word, event.shiftKey)}
           >
             {word.text}{" "}
@@ -204,6 +209,10 @@ export const ScriptPanel = memo(function ScriptPanel({
   const selectedIds = useMemo(() => new Set(selected), [selected]);
   const selectedClip =
     clips.find((clip) => clipKey(clip) === selectedClipKey) ?? clips[0];
+  // Showing the first clip chooses it, so the picker stays on it when an edit moves it down
+  // the list, as cutting a take's first word does.
+  if (!selectedClipKey && selectedClip)
+    setSelectedClipKey(clipKey(selectedClip));
   const active = views.find(
     (transcript) =>
       selectedClip && clipKey(transcript) === clipKey(selectedClip),

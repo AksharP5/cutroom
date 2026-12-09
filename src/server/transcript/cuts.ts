@@ -1,5 +1,5 @@
 import { parseFpsWithDefault } from "@hyperframes/core";
-import { ensureHfIds } from "@hyperframes/parsers/hf-ids";
+import { stampHfIdsInPlace } from "@hyperframes/parsers/hf-ids";
 import {
   dropCssRulesForId,
   duplicateCssRulesForId,
@@ -11,11 +11,15 @@ import type {
   Transcript,
   TranscriptWord,
 } from "../../shared/project";
+import { z } from "zod";
 import { HttpError } from "../../shared/errors";
 import { canonicalSeconds } from "../../shared/timeline/apply";
 import { LOOK_ATTRIBUTE } from "../../shared/timeline/look";
 import type { Fps } from "../../shared/timeline/schema";
+import { REGION_ATTRIBUTE } from "../../shared/timeline/regionStyle";
 import { frameTime } from "../../shared/timeline/time";
+import { KEYFRAMES_ATTRIBUTE } from "../timeline/keyframes";
+import { readRegion, regionAttribute } from "../timeline/regions";
 
 type Partner = NonNullable<Transcript["original"]["partners"]>[number];
 
@@ -49,6 +53,31 @@ export function mediaElement(
 /** Marks the pieces of a clip linked to a transcript's clip; `data-cutroom-lane` names which clip. */
 const PARTNER_ATTRIBUTE = "data-cutroom-partner";
 const LANE_ATTRIBUTE = "data-cutroom-lane";
+/** The source frame a piece's settings begin at, when a cut took the piece's first words. */
+const FROM_ATTRIBUTE = "data-cutroom-from";
+/**
+ * On the anchor: each stretch of the clip that no piece is left in, by the source frame it begins
+ * at, with the settings of its piece in each lane.
+ */
+const HELD_ATTRIBUTE = "data-cutroom-held";
+const HeldSchema = z.array(
+  z.object({
+    frame: z.number().int(),
+    lanes: z.record(z.string(), z.record(z.string(), z.string())),
+  }),
+);
+/** The attribute names the held map keeps: plain ones, which restore as attributes and never as markup. */
+const PLAIN_NAME = /^[a-z][a-z0-9-]*$/i;
+
+/** A hand-edited record that no longer reads only loses the settings it held. */
+const readHeld = (attribute: string | null) => {
+  if (!attribute) return [];
+  try {
+    return HeldSchema.parse(JSON.parse(attribute));
+  } catch {
+    return [];
+  }
+};
 
 const mediaStartOf = (element: Element) =>
   Number(
@@ -583,41 +612,54 @@ export function applyTranscriptCuts(
       ...[...group, ...partnerPieces].map((element) => element.id),
     ],
   );
-  const fingerprint = (element: Element) => {
-    const clone = element.cloneNode(true);
-    if (clone.nodeType !== 1) return "";
-    const container = document.createElement("div");
-    container.appendChild(clone);
-    for (const node of container.querySelectorAll("*")) {
-      for (const name of [
-        "id",
-        "data-hf-id",
-        "data-start",
-        "data-duration",
-        "data-end",
-        "data-media-start",
-        "data-playback-start",
-        "data-cutroom-transcript",
-        "data-link",
-        // The clip's fades sit on its first and last pieces, as a razor leaves them.
-        "data-fade-in",
-        "data-fade-out",
-      ])
-        node.removeAttribute(name);
-    }
-    return container.innerHTML;
+  // A piece's settings, without its timing, identity and track, which come from the clip as it is
+  // now, or what belongs to its edges: fades, transitions and zoom ramps, which only a stretch's
+  // first and last pieces keep.
+  const unsettled = new Set([
+    "id",
+    "data-hf-id",
+    "data-track-index",
+    "data-start",
+    "data-duration",
+    "data-end",
+    "data-media-start",
+    "data-playback-start",
+    "data-cutroom-transcript",
+    PARTNER_ATTRIBUTE,
+    LANE_ATTRIBUTE,
+    FROM_ATTRIBUTE,
+    "data-link",
+    "data-fade-in",
+    "data-fade-out",
+  ]);
+  const fingerprints = new Map<Element, string>();
+  const settingsOf = (element: Element | null) => {
+    if (!element) return "";
+    const known = fingerprints.get(element);
+    if (known !== undefined) return known;
+    const print = [element, ...element.querySelectorAll("*")]
+      .map((node) =>
+        [
+          node.tagName,
+          ...node
+            .getAttributeNames()
+            .filter(
+              (name) =>
+                !unsettled.has(name) && !name.startsWith("data-transition-"),
+            )
+            .toSorted()
+            .map((name) => {
+              const value = node.getAttribute(name) ?? "";
+              const region =
+                name === REGION_ATTRIBUTE ? readRegion(value, fps) : null;
+              return `${name}=${region ? regionAttribute({ ...region, in: 0, out: 0 }, fps) : value}`;
+            }),
+        ].join(" "),
+      )
+      .join("|");
+    fingerprints.set(element, print);
+    return print;
   };
-  if (
-    [group, ...partners.map((partner) => partner.pieces)].some((pieces) =>
-      pieces.some(
-        (element) => fingerprint(element) !== fingerprint(pieces[0]!),
-      ),
-    )
-  )
-    throw new HttpError(
-      409,
-      "One piece of this clip has its own settings, such as its volume or grade. Give every piece the same settings, or undo that change, then edit the script.",
-    );
   if (!anchor) {
     if (!originalElement?.parentNode)
       throw new HttpError(
@@ -669,17 +711,30 @@ export function applyTranscriptCuts(
   }
   const trackOf = (element: Element | null | undefined) =>
     element?.getAttribute("data-track-index") ?? null;
+  // A piece moved to another track is outside what Script rebuilds and ripples, and its track may
+  // be locked.
+  if (
+    lanes.some(
+      ({ pieces }) =>
+        new Set(pieces.map((piece) => trackOf(piece) ?? "0")).size > 1,
+    )
+  )
+    throw new HttpError(
+      409,
+      "Pieces of this clip are on different tracks. Move them back onto one track to edit the script.",
+    );
   const track =
     trackOf(group[0]) ??
     anchor.getAttribute("data-cutroom-track") ??
     trackOf(lanes[0]!.original) ??
     "0";
-  const tracks = new Set([
+  const laneTracks = [
     track,
     ...lanes
       .slice(1)
       .map(({ pieces, original }) => trackOf(pieces[0] ?? original) ?? "0"),
-  ]);
+  ];
+  const tracks = new Set(laneTracks);
   for (const index of tracks) {
     const locked = lockedTracks.get(Number(index));
     if (locked !== undefined)
@@ -702,39 +757,71 @@ export function applyTranscriptCuts(
   const ordered = lanes.map(({ pieces }) =>
     [...pieces].sort((a, b) => mediaStartOf(a) - mediaStartOf(b)),
   );
-  // A linked partner may start its source later than the transcript's clip, as a separate recording can.
-  const matches = (spans: Span[], tolerance: number) =>
-    lanes.every(({ mediaStart }, index) => {
+  const frameOf = (seconds: number) =>
+    Math.round((seconds * fps.num) / fps.den);
+  /**
+   * Each piece as a stretch of the clip, when every lane's pieces lie end to end on `spans`. A
+   * kept stretch may be in several pieces: one a razor split, or one Script kept apart because its
+   * pieces' settings differ. Every lane must be split at the same frames.
+   */
+  const piecesOn = (spans: Span[], tolerance: number) => {
+    let shared: Span[] | undefined;
+    // A linked partner may start its source later than the transcript's clip, as a separate recording can.
+    for (const [index, { mediaStart }] of lanes.entries()) {
       const pieces = ordered[index]!;
+      const found: Span[] = [];
       let at = currentStart;
-      return (
-        pieces.length === spans.length &&
-        pieces.every((element, piece) => {
-          const { from, to } = spans[piece]!;
-          const timing = [
-            Number(element.getAttribute("data-start") ?? "0"),
-            Number(element.getAttribute("data-duration")),
-            mediaStartOf(element),
-          ];
-          const expected = [
-            at,
-            to - from,
-            mediaStart + from * transcript.original.playbackRate,
-          ];
+      for (const span of spans) {
+        let from = span.from;
+        while (from < span.to - tolerance) {
+          const element = pieces[found.length];
+          if (!element) return;
+          const duration = Number(element.getAttribute("data-duration"));
+          if (
+            !(duration > 0) ||
+            Math.abs(Number(element.getAttribute("data-start") ?? "0") - at) >
+              tolerance ||
+            Math.abs(
+              mediaStartOf(element) -
+                (mediaStart + from * transcript.original.playbackRate),
+            ) > tolerance
+          )
+            return;
+          // An edge inside a kept stretch sits on a frame, where a razor or an earlier cut put it.
+          const end = from + duration;
+          const to =
+            Math.abs(end - span.to) <= tolerance
+              ? span.to
+              : Math.abs(end - frameTime(frameOf(end), fps)) <= tolerance
+                ? frameTime(frameOf(end), fps)
+                : end;
+          if (to > span.to + tolerance) return;
+          found.push({ frame: frameOf(from), from, to });
           at += to - from;
-          return timing.every(
-            (value, field) => Math.abs(value - expected[field]!) <= tolerance,
-          );
-        })
-      );
-    });
+          from = to;
+        }
+      }
+      if (found.length !== pieces.length) return;
+      if (
+        shared?.some(
+          (piece, at) => Math.abs(piece.from - found[at]!.from) > tolerance,
+        ) ||
+        (shared && shared.length !== found.length)
+      )
+        return;
+      shared ??= found;
+    }
+    return shared;
+  };
   // Pieces Script wrote before it snapped to frames sit at the exact word times; this cut snaps them.
   const prior = (
     [
       [keptSpans(transcript, transcript.cutWordIds, fps, true), 0.0001],
       [keptSpans(transcript, transcript.cutWordIds, fps, false), 0.001],
     ] as const
-  ).find(([spans, tolerance]) => matches(spans, tolerance))?.[0];
+  )
+    .map(([spans, tolerance]) => piecesOn(spans, tolerance))
+    .find((pieces) => pieces !== undefined);
   if (!prior)
     throw new HttpError(
       409,
@@ -770,7 +857,193 @@ export function applyTranscriptCuts(
   }
   anchor.setAttribute("data-cutroom-start", String(currentStart));
   anchor.setAttribute("data-cutroom-track", track);
-  const next = keptSpans(transcript, cutWordIds, fps, true);
+  // The clip's settings, as stretches of its source from the frame each begins at: each piece,
+  // from where its settings began before a cut took its first words, and each stretch no piece is
+  // left in, which the anchor keeps. Restored words take the settings of the stretch that held them.
+  type Stretch = {
+    frame: number;
+    templates: (Element | null)[];
+    /** The live piece's index, for a stretch a piece is left in. */
+    piece?: number;
+  };
+  const live: Stretch[] = prior.map((span, piece) => {
+    const from = Number(
+      ordered[0]![piece]!.getAttribute(FROM_ATTRIBUTE) ?? Number.NaN,
+    );
+    return {
+      frame: Number.isInteger(from)
+        ? Math.max(
+            piece ? frameOf(prior[piece - 1]!.to) : 0,
+            Math.min(span.frame, from),
+          )
+        : span.frame,
+      templates: ordered.map((pieces) => pieces[piece]!),
+      piece,
+    };
+  });
+  const inLive = (frame: number) =>
+    live.some(
+      (stretch, piece) =>
+        stretch.frame <= frame && frame < frameOf(prior[piece]!.to),
+    );
+  const held: Stretch[] = readHeld(anchor.getAttribute(HELD_ATTRIBUTE))
+    .filter(({ frame }) => !inLive(frame))
+    .map(({ frame, lanes: attributes }) => ({
+      frame,
+      templates: lanes.map(({ id, original }) => {
+        if (!original || !attributes[id]) return original;
+        const element = original.cloneNode(true) as Element;
+        for (const name of element.getAttributeNames())
+          element.removeAttribute(name);
+        for (const [name, value] of Object.entries(attributes[id]))
+          if (!unsettled.has(name) && PLAIN_NAME.test(name))
+            element.setAttribute(name, value);
+        return element;
+      }),
+    }));
+  const stretches: Stretch[] = [...live, ...held].toSorted(
+    (a, b) => a.frame - b.frame,
+  );
+  if (!stretches.length)
+    stretches.push({ frame: 0, templates: lanes.map((lane) => lane.original) });
+  const transitions = (element: Element | null, edge: "in" | "out") =>
+    (element?.getAttributeNames() ?? [])
+      .filter((name) => name.startsWith(`data-transition-${edge}`))
+      .map((name) => [name, element!.getAttribute(name)!] as const);
+  // The clip's own transitions, to the clips before and after it, stay on its first and last
+  // pieces, as its fades do, whichever stretches a cut leaves.
+  const clipEdges = lanes.map((_, lane) => ({
+    in: transitions(
+      ordered[lane]![0] ?? stretches[0]!.templates[lane] ?? null,
+      "in",
+    ),
+    out: transitions(
+      ordered[lane]!.at(-1) ?? stretches.at(-1)!.templates[lane] ?? null,
+      "out",
+    ),
+  }));
+  const outer = {
+    in: new Set([
+      ...ordered.map((pieces) => pieces[0]),
+      ...stretches[0]!.templates,
+    ]),
+    out: new Set([
+      ...ordered.map((pieces) => pieces.at(-1)),
+      ...stretches.at(-1)!.templates,
+    ]),
+  };
+  /** Transitions between stretches of the clip, without the clip's own. */
+  const inner = (element: Element | null, edge: "in" | "out") =>
+    element && outer[edge].has(element) ? [] : transitions(element, edge);
+  const ramp = (element: Element | null, edge: "in" | "out") =>
+    readRegion(element?.getAttribute(REGION_ATTRIBUTE) ?? undefined, fps)?.[
+      edge
+    ] ?? 0;
+  // A run is stretches whose settings match with nothing between them: no transition and no zoom
+  // ramp. Its pieces join back where a restore makes them contiguous, and its edges, which the
+  // first and last stretches carry, stay on its first and last pieces, as a trim leaves them.
+  // Pieces that already meet, as a razor leaves them, stay apart.
+  const runs: { frame: number; members: Stretch[] }[] = [];
+  for (const stretch of stretches) {
+    const run = runs.at(-1);
+    const before = run?.members.at(-1);
+    const razored =
+      before?.piece !== undefined &&
+      stretch.piece !== undefined &&
+      prior[before.piece]!.to === prior[stretch.piece]!.from;
+    if (
+      before &&
+      !razored &&
+      stretch.templates.every(
+        (template, lane) =>
+          settingsOf(template) === settingsOf(before.templates[lane] ?? null) &&
+          !ramp(before.templates[lane] ?? null, "out") &&
+          !inner(before.templates[lane] ?? null, "out").length &&
+          !ramp(template, "in") &&
+          !inner(template, "in").length,
+      )
+    )
+      run!.members.push(stretch);
+    else runs.push({ frame: stretch.frame, members: [stretch] });
+  }
+  // Read before the rebuild changes the pieces it reuses.
+  const runEdges = runs.map(({ members }) =>
+    lanes.map((_, lane) => {
+      const first = members[0]!.templates[lane] ?? null;
+      const last = members.at(-1)!.templates[lane] ?? null;
+      return {
+        in: ramp(first, "in"),
+        out: ramp(last, "out"),
+        transitionIn: inner(first, "in"),
+        transitionOut: inner(last, "out"),
+      };
+    }),
+  );
+  const lastAtOrBefore = <T extends { frame: number }>(
+    items: T[],
+    frame: number,
+  ) => items.findLast((item) => item.frame <= frame) ?? items[0]!;
+  const next = keptSpans(transcript, cutWordIds, fps, true).flatMap((span) => {
+    const inside = runs
+      .slice(1)
+      .map(({ frame }) => frame)
+      .filter((frame) => frame > frameOf(span.from) && frame < frameOf(span.to))
+      .map((frame) => frameTime(frame, fps));
+    return [span.from, ...inside].map((from, piece) => ({
+      frame: frameOf(from),
+      from,
+      to: inside[piece] ?? span.to,
+      run: runs.indexOf(lastAtOrBefore(runs, frameOf(from))),
+      template: lastAtOrBefore(stretches, frameOf(from)).templates,
+    }));
+  });
+  // A run no piece is left in keeps its settings, and its edges, on the anchor. With every word
+  // cut, the clip's own transitions wait there too.
+  const covered = new Set(next.map(({ run }) => run));
+  const stored = runs.flatMap((run, index) => {
+    if (covered.has(index)) return [];
+    const entries = lanes.flatMap((lane, laneIndex) => {
+      const template = run.members[0]!.templates[laneIndex];
+      if (!template) return [];
+      const edges = runEdges[index]![laneIndex]!;
+      const settings = template
+        .getAttributeNames()
+        .filter(
+          (name) =>
+            !unsettled.has(name) &&
+            !name.startsWith("data-transition-") &&
+            PLAIN_NAME.test(name),
+        )
+        .map((name) => {
+          const value = template.getAttribute(name)!;
+          const region =
+            name === REGION_ATTRIBUTE ? readRegion(value, fps) : null;
+          return [
+            name,
+            region
+              ? regionAttribute({ ...region, out: edges.out }, fps)
+              : value,
+          ] as const;
+        });
+      const clip = covered.size ? undefined : clipEdges[laneIndex]!;
+      return [
+        [
+          lane.id,
+          Object.fromEntries([
+            ...settings,
+            ...edges.transitionIn,
+            ...edges.transitionOut,
+            ...(clip && index === 0 ? clip.in : []),
+            ...(clip && index === runs.length - 1 ? clip.out : []),
+          ]),
+        ] as const,
+      ];
+    });
+    return [{ frame: run.frame, lanes: Object.fromEntries(entries) }];
+  });
+  if (stored.length)
+    anchor.setAttribute(HELD_ATTRIBUTE, JSON.stringify(stored));
+  else anchor.removeAttribute(HELD_ATTRIBUTE);
   let cursor = currentStart;
   const starts = next.map(({ from, to }) => {
     const start = cursor;
@@ -843,11 +1116,27 @@ export function applyTranscriptCuts(
     const place = index ? lane.pieces[0] : undefined;
     const parent = place?.parentNode ?? previous.parentNode!;
     parent.insertBefore(marker, place ?? previous.nextSibling);
-    const template = lane.pieces[0] ?? lane.original;
-    if (!template)
-      throw new HttpError(409, "The original media clip cannot be restored.");
-    const styled = styles.some((css) => css.includes(`#${lane.id}`));
+    const styled = (id: string) => styles.some((css) => css.includes(`#${id}`));
     const elements = next.map((span, piece) => {
+      const template = span.template[index] ?? lane.original;
+      if (!template)
+        throw new HttpError(409, "The original media clip cannot be restored.");
+      // Keyframes and automation are timed from a piece's first frame, so it cannot move.
+      const moved =
+        span.frame !==
+        frameOf(
+          (mediaStartOf(template) - lane.mediaStart) /
+            transcript.original.playbackRate,
+        );
+      if (
+        moved &&
+        (template.hasAttribute("data-automation") ||
+          template.hasAttribute(KEYFRAMES_ATTRIBUTE))
+      )
+        throw new HttpError(
+          409,
+          "A piece of this clip has keyframes or automation, and this cut would move its first frame. Remove them, or make this cut on the timeline.",
+        );
       let element = byFrame.get(span.frame);
       const before = element && [
         element.getAttribute("data-start"),
@@ -866,8 +1155,8 @@ export function applyTranscriptCuts(
             ? lane.id
             : newId(`${lane.id}-cut`);
         element.setAttribute("id", id);
-        if (styled && id !== lane.id)
-          duplicateCssRulesForId(document, lane.id, id);
+        if (template.id && template.id !== id && styled(template.id))
+          duplicateCssRulesForId(document, template.id, id);
         if (!partners.length) element.removeAttribute("data-link");
       }
       if (index) {
@@ -893,6 +1182,43 @@ export function applyTranscriptCuts(
       );
       element.removeAttribute("data-playback-start");
       element.removeAttribute("data-end");
+      // A run's transitions and zoom ramps stay on its first and last pieces, where a trim leaves
+      // them; a join inside it has none, as after a razor.
+      const first = next[piece - 1]?.run !== span.run;
+      const last = next[piece + 1]?.run !== span.run;
+      const edges = runEdges[span.run]![index]!;
+      for (const name of element.getAttributeNames())
+        if (name.startsWith("data-transition-")) element.removeAttribute(name);
+      for (const [name, value] of [
+        ...(piece === 0
+          ? clipEdges[index]!.in
+          : first
+            ? edges.transitionIn
+            : []),
+        ...(piece === next.length - 1
+          ? clipEdges[index]!.out
+          : last
+            ? edges.transitionOut
+            : []),
+      ])
+        element.setAttribute(name, value);
+      element.setAttribute("data-track-index", laneTracks[index]!);
+      const runFrame = runs[span.run]!.frame;
+      if (first && runFrame < span.frame)
+        element.setAttribute(FROM_ATTRIBUTE, String(runFrame));
+      else element.removeAttribute(FROM_ATTRIBUTE);
+      const region = readRegion(
+        element.getAttribute(REGION_ATTRIBUTE) ?? undefined,
+        fps,
+      );
+      if (region)
+        element.setAttribute(
+          REGION_ATTRIBUTE,
+          regionAttribute(
+            { ...region, in: first ? edges.in : 0, out: last ? edges.out : 0 },
+            fps,
+          ),
+        );
       if (
         before &&
         before[0] !== element.getAttribute("data-start") &&
@@ -917,7 +1243,7 @@ export function applyTranscriptCuts(
     if (fadeIn) elements[0]?.setAttribute("data-fade-in", fadeIn);
     if (fadeOut) elements.at(-1)?.setAttribute("data-fade-out", fadeOut);
     for (const element of byFrame.values()) {
-      if (styled && element.id && element.id !== lane.id)
+      if (element.id && element.id !== lane.id && styled(element.id))
         dropCssRulesForId(document, element.id);
       element.remove();
     }
@@ -974,9 +1300,16 @@ export function applyTranscriptCuts(
       ? []
       : [Math.round(((starts[index] ?? cursor) * fps.num) / fps.den)],
   );
+  // The serializer writes `&` in an attribute bare, which reads back as an entity: `&amp;` as `&`.
+  for (const element of document.querySelectorAll("*"))
+    for (const name of element.getAttributeNames()) {
+      const value = element.getAttribute(name)!;
+      if (value.includes("&"))
+        element.setAttribute(name, value.replaceAll("&", "&amp;"));
+    }
   return {
     // New pieces get their stable ids now, so the preview never writes different bytes later.
-    html: ensureHfIds(document.toString()),
+    html: stampHfIdsInPlace(document.toString()),
     partners: partners.map(({ elementId, html }) => ({ elementId, html })),
     shifted,
     frames,

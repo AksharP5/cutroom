@@ -143,10 +143,12 @@ const VIDEO_ATTRIBUTES = new Set([
   "data-fade-in",
   "data-fade-out",
   "data-cutroom-muted",
-  // Script's bookkeeping: the transcript a piece was cut from, and for a linked clip, its lane.
+  // Script's bookkeeping: the transcript a piece was cut from, for a linked clip its lane, and
+  // where a piece's settings began before its first words were cut.
   "data-cutroom-transcript",
   "data-cutroom-partner",
   "data-cutroom-lane",
+  "data-cutroom-from",
   VERSIONS_ATTRIBUTE,
   VERSION_INDEX_ATTRIBUTE,
   "data-hf-id",
