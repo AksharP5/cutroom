@@ -799,9 +799,10 @@ test("media without data-duration takes its length from the measured source", ()
   const html = composition(
     `<audio id="bed" src="bed.wav" data-start="1" data-media-start="2" data-track-index="0"></audio>`,
   );
-  expect(() => parseComposition(html, emptyTimelineSettings())).toThrow(
-    "could not be measured",
-  );
+  // Unmeasured, it stands in until the composition's end.
+  expect(
+    parseComposition(html, emptyTimelineSettings()).timeline.clips[0],
+  ).toMatchObject({ start: 30, duration: 270, sourceDuration: null });
   const { timeline } = parseComposition(html, emptyTimelineSettings(), {
     mediaLengths: new Map([["bed.wav", 10]]),
   });
@@ -820,6 +821,37 @@ test("media without data-duration takes its length from the measured source", ()
       }),
     ]),
   ).toThrow("past the end of its source");
+});
+
+test("a sound whose file is missing and has no length stays editable, and edits keep its length unwritten", () => {
+  const bed = `<audio id="bed" src="gone.wav" data-start="2" data-track-index="1"></audio>`;
+  const html = composition(
+    [
+      `<div id="intro" class="clip" data-start="0" data-duration="2" data-track-index="1">Intro</div>`,
+      bed,
+      `<div id="title" class="clip" data-start="0" data-duration="3" data-track-index="0">Title</div>`,
+    ].join("\n"),
+  );
+  const { timeline } = parseComposition(html, emptyTimelineSettings());
+  expect(timeline.clips.find((clip) => clip.id === "bed")).toMatchObject({
+    start: 60,
+    duration: 240,
+    sourceDuration: null,
+  });
+  // Editing other clips, or rippling the sound earlier, never writes the stand-in length.
+  expect(edit(html, [{ type: "move", clipIds: ["title"], by: 30 }])).toContain(
+    bed,
+  );
+  const rippled = edit(html, [
+    { type: "remove", clipIds: ["intro"], ripple: true },
+  ]);
+  expect(rippled).toContain(
+    `<audio id="bed" src="gone.wav" data-start="0" data-track-index="1"></audio>`,
+  );
+  // A trim is the editor's own length, so it is written.
+  expect(
+    edit(html, [{ type: "trim", clipId: "bed", edge: "end", to: 150 }]),
+  ).toContain('data-duration="3"');
 });
 
 test("position captures both native baselines and clearing one axis keeps the other offset exact", () => {
