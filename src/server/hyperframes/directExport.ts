@@ -19,7 +19,14 @@ import type { runAudioStage } from "@hyperframes/producer";
 import { alignRangeAudio, mixRangeAudio } from "./rangeAudio.ts";
 import { ExportStageError } from "./renderFailure.ts";
 import { projectPath } from "../projects/path.ts";
-import { bakeGrade, writeBakedGrade } from "../grade/luts.ts";
+import {
+  bakeGrade,
+  composeCubes,
+  writeBakedGrade,
+  writeCube,
+} from "../grade/luts.ts";
+import { parseCubeLut } from "@hyperframes/core/color-luts";
+import type { Grade } from "../../shared/timeline/grade.ts";
 import { PARALLEL_ENCODES } from "./exportMemory.ts";
 import { NVENC } from "./nvenc.ts";
 import {
@@ -65,10 +72,11 @@ type MediaInput = {
 /** A run with its file on disk and, when graded, the baked grade FFmpeg reads. */
 type Piece = SourceSegment &
   MediaInput & {
+    /** The clip's grade, and the adjustments above it when they follow at once. */
     cube?: string;
     foreground?: { path: string; start: number };
-    adjustmentCubes?: string[];
-    overTitleCubes?: string[];
+    adjustmentCube?: string;
+    overTitleCube?: string;
     /** The covering picture a dissolve fades this one over. */
     under?: Piece;
   };
@@ -201,8 +209,11 @@ export async function prepareDirectExport(
         reason: `${segment.src} has no picture at the start of the segment`,
       };
   }
-  // One bake per distinct grade, at 65 points, written where every part's FFmpeg reads it.
-  const cubes = new Map<string, string>();
+  // Grades drawn one straight after another fold into one LUT, so each picture runs at most one
+  // lookup per stack: the clip's grade and the adjustments above it when nothing resizes or places
+  // the picture between them, and otherwise each stack alone. One bake per distinct grade and one
+  // cube per distinct stack, at 65 points, written where every part's FFmpeg reads it.
+  const baked = new Map<string, string>();
   const grades = layers.flatMap(({ grade, adjustments, overTitle }) => [
     ...(grade ? [grade] : []),
     ...(adjustments ?? []),
@@ -210,36 +221,70 @@ export async function prepareDirectExport(
   ]);
   for (const grade of grades) {
     const key = JSON.stringify(grade);
-    if (cubes.has(key)) continue;
-    const cube = join(workDir, "grades", `${cubes.size}.cube`);
-    const baked = await bakeGrade(
+    if (baked.has(key)) continue;
+    const text = await bakeGrade(
       { path: projectDir },
       entryFile,
       grade,
       65,
     ).catch((error: unknown) => (error instanceof Error ? error : null));
-    if (baked instanceof Error || baked === null)
-      return { reason: `a grade cannot be baked (${baked?.message})` };
-    await writeBakedGrade(cube, baked);
-    cubes.set(key, cube);
+    if (text instanceof Error || text === null)
+      return { reason: `a grade cannot be baked (${text?.message})` };
+    baked.set(key, text);
   }
-  const piece = (segment: SourceSegment): Piece => ({
-    ...segment,
-    ...sources.get(segment.src)!,
-    ...(segment.grade && { cube: cubes.get(JSON.stringify(segment.grade)) }),
-    adjustmentCubes: (segment.adjustments ?? []).map((grade) =>
-      cubes.get(JSON.stringify(grade))!,
-    ),
-    overTitleCubes: (segment.overTitle ?? []).map((grade) =>
-      cubes.get(JSON.stringify(grade))!,
-    ),
-  });
-  return {
-    pieces: segments.map((segment) => {
-      const under = beneath(segment);
-      return { ...piece(segment), ...(under && { under: piece(under) }) };
-    }),
+  const cubes = new Map<string, string>();
+  const cube = async (stack: Grade[]) => {
+    if (!stack.length) return undefined;
+    const key = JSON.stringify(stack);
+    const known = cubes.get(key);
+    if (known) return known;
+    const [first, ...rest] = stack.map((grade) =>
+      baked.get(JSON.stringify(grade))!,
+    );
+    const path = join(workDir, "grades", `${cubes.size}.cube`);
+    await writeBakedGrade(
+      path,
+      rest.length
+        ? writeCube(
+            composeCubes([
+              parseCubeLut(first),
+              ...rest.map((text) => parseCubeLut(text)),
+            ]),
+            "Grades",
+          )
+        : first,
+    );
+    cubes.set(key, path);
+    return path;
   };
+  const piece = async (segment: SourceSegment): Promise<Piece> => {
+    const media = sources.get(segment.src)!;
+    const metadata = media.video?.metadata;
+    const adjacent =
+      !!metadata &&
+      !segment.placement &&
+      !segment.dissolve &&
+      metadata.width === plan.width &&
+      metadata.height === plan.height;
+    const grade = segment.grade ? [segment.grade] : [];
+    const adjustments = segment.adjustments ?? [];
+    return {
+      ...segment,
+      ...media,
+      cube: await cube(adjacent ? [...grade, ...adjustments] : grade),
+      adjustmentCube: adjacent ? undefined : await cube(adjustments),
+      overTitleCube: await cube(segment.overTitle ?? []),
+    };
+  };
+  const pieces: Piece[] = [];
+  for (const segment of segments) {
+    const under = beneath(segment);
+    pieces.push({
+      ...(await piece(segment)),
+      ...(under && { under: await piece(under) }),
+    });
+  }
+  return { pieces };
 }
 
 function directPiece(segment: SourceSegment, fps: Fps, source: SourcePictures) {
@@ -664,7 +709,9 @@ async function encodePartAttempt(
     return `[${index}:${source.stream}]${[...layer, ...grade, ...(rgb ? composite : [...delivery, deliveryTags]), ...trim].join(",")}`;
   };
   for (const [index, piece] of pieces.entries()) {
-    const adjustments = piece.adjustmentCubes?.map(gradeLookup) ?? [];
+    const adjustments = piece.adjustmentCube
+      ? [gradeLookup(piece.adjustmentCube)]
+      : [];
     if (piece.dissolve && piece.under) {
       // The browser fades the picture on top with a linear opacity ramp over the one beneath, in
       // RGB, then grades the blend. blend's T counts this run's frames from 0 on every FFmpeg.
@@ -681,8 +728,8 @@ async function encodePartAttempt(
     // Grades above a title see the footage and title together, so they composite in RGB, as
     // the browser does and as an untitled frame grades. Otherwise a title blends in matching
     // BT.709 YUV so fully clear title pixels leave the normalized source samples alone.
-    const overTitle = piece.overTitleCubes ?? [];
-    const rgb = !!piece.foreground && overTitle.length > 0;
+    const overTitle = piece.overTitleCube;
+    const rgb = !!piece.foreground && !!overTitle;
     const base = draw(piece, index, adjustments, rgb);
     if (!piece.foreground) {
       chains.push(`${base}[p${index}]`);
@@ -698,7 +745,7 @@ async function encodePartAttempt(
     if (rgb)
       chains.push(
         `${title},scale=in_color_matrix=bt709:in_range=tv:flags=accurate_rnd,format=gbrap[title${index}]`,
-        `[base${index}][title${index}]${["overlay=shortest=1:format=gbrp:alpha=straight", ...overTitle.map(gradeLookup), ...delivered].join(",")}[p${index}]`,
+        `[base${index}][title${index}]${["overlay=shortest=1:format=gbrp:alpha=straight", gradeLookup(overTitle!), ...delivered].join(",")}[p${index}]`,
       );
     else
       chains.push(
