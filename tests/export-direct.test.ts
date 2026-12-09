@@ -302,15 +302,8 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
       await source(join(root, "a.mp4"), "640x360", "30", BT709);
       const gentle = { adjust: { exposure: 0.2, contrast: 0.1 } };
       const steep = { adjust: { exposure: 1.5, contrast: 0.8 } };
-      const lookups = async (
-        grade: Grade,
-        look: Grade = { adjust: { contrast: 0.4, saturation: 0.3 } },
-      ) => {
-        const html = project(
-          fps,
-          [{ src: "a.mp4", start: 0, frames: 30, mediaStart: 0 }],
-          { grade, look },
-        );
+      const look = { adjust: { contrast: 0.4, saturation: 0.3 } };
+      const prepare = async (html: string, scratch: string) => {
         await writeFile(join(root, "index.html"), html);
         const plan = planDirectExport(html, fps, null);
         if ("reason" in plan) throw new Error(plan.reason);
@@ -318,12 +311,22 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
           plan,
           root,
           "index.html",
-          join(root, "prepared"),
+          join(root, scratch),
           fps,
           new AbortController().signal,
         );
         if ("reason" in prepared) throw new Error(prepared.reason);
-        const [piece] = prepared.pieces;
+        return prepared.pieces;
+      };
+      const lookups = async (grade: Grade, over: Grade = look) => {
+        const [piece] = await prepare(
+          project(
+            fps,
+            [{ src: "a.mp4", start: 0, frames: 30, mediaStart: 0 }],
+            { grade, look: over },
+          ),
+          "prepared",
+        );
         return [piece!.cubes.length, piece!.adjustmentCubes.length];
       };
       expect(await lookups(gentle)).toEqual([1, 0]);
@@ -331,6 +334,27 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
       expect(await lookups(steep)).toEqual([2, 0]);
       // The same rescue as the look, over a gentle clip grade, would steepen the fold too.
       expect(await lookups(gentle, steep)).toEqual([2, 0]);
+      // The first clip folds its grade into the look. The zoomed second clip needs each alone,
+      // so both files outlive the fold, and only the lookups some piece names are left.
+      const pieces = await prepare(
+        project(
+          fps,
+          [
+            { src: "a.mp4", start: 0, frames: 15, mediaStart: 0 },
+            { src: "a.mp4", start: 15, frames: 15, mediaStart: 15 },
+          ],
+          { grade: gentle, look, punch: { 1: { scale: 1.5, x: 0, y: 0 } } },
+        ),
+        "zoomed",
+      );
+      const named = new Set(
+        pieces.flatMap((piece) => [...piece.cubes, ...piece.adjustmentCubes]),
+      );
+      expect(named.size).toBe(3);
+      const grades = join(root, "zoomed", "grades");
+      expect(
+        new Set((await readdir(grades)).map((file) => join(grades, file))),
+      ).toEqual(named);
     } finally {
       await rm(root, { recursive: true, force: true });
     }

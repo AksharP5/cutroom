@@ -1306,6 +1306,15 @@ A run folds only while the folded lookup stays gentle. Folded after a steep grad
 
 A model of the same comparison over 48 levels per channel kept the fold within 5.5/255 and 0.2% for exposure +1.5 alone (2.8), and within 4/255 for contrast 0.8 (1.8) and exposure 1 (2.0). Folding two 65-point cubes and measuring the result takes about 30 ms against the 114 ms of parsing each, once per distinct stack. A second lookup costs real export time, so the cutoff stays at 3 rather than lower: a 10-second 1080p clip graded exposure +1.5 under a look (contrast 0.5, saturation 0.2, temperature −0.1) exported in 4.95 s folded and 6.23 s as two lookups on NVENC (26% longer), and 6.42 and 7.06 s on libx264 (10%), medians of interleaved runs on December 9, 2026, each starting at a one-minute load of 9 or less.
 
+Planning writes each baked grade straight to its file and reads one back, once, only when a fold needs its points. Before, it kept every cube's 7.4 MB of text until planning ended and parsed the shared look again for every stack. Preparing 100 clips with distinct grades under one look, interleaved with main at a one-minute load under 5:
+
+| Build       |         Time | Heap growth |   Peak memory |
+| ----------- | -----------: | ----------: | ------------: |
+| main        | 56.8, 54.0 s | 715, 733 MB | 2.32, 2.55 GB |
+| This change | 47.1, 48.0 s | 363, 380 MB | 1.29, 1.25 GB |
+
+The rest is the work itself: baking each grade, and folding and writing each distinct stack.
+
 ### Fewer encoders when memory is short
 
 A mixed export reserved memory for four source encoders, 3.2 GB at 1080p, whatever was free, so a cut with one captured span asked for about 7.1 GB and refused below it. Now, when memory is short, it runs as many source encoders as fit, down to one, before it refuses. The refusal rounds the need up and the free memory down, so it can no longer read "7.1 GB ... and 7.1 GB is free".
