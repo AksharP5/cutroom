@@ -599,6 +599,85 @@ test.skipIf(!tools)(
 );
 
 test.skipIf(!tools)(
+  "a probed video's sound copy is made before a page places it, and stays while the open page names it",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "cutroom-sound-pin-"));
+    const projects = await createProjectStore({
+      dataDir: root,
+      projectsDir: join(root, "projects"),
+    });
+    const media = createMediaService({ maxCacheEntries: 4 });
+    const api = createHyperframesApi(
+      projects,
+      createReviewService(projects),
+      media,
+    );
+    const app = new Hono();
+    app.route("/api", api);
+    app.route("/api/cutroom", createMediaRoutes(projects, media));
+    try {
+      const project = await projects.create({ name: "Sound pin" });
+      await numbered(join(project.path, "take.mp4"), "h264", { seconds: 8 });
+      await writeFile(
+        join(project.path, "index.html"),
+        `<!doctype html><html><body><main data-composition-id="main" data-width="1280" data-height="720" data-duration="2"><audio id="voice" src="take.mp4" data-start="0" data-duration="2" data-track-index="1"></audio></main></body></html>`,
+      );
+      // The Media panel probes footage as it shows it; no preview page has named it yet.
+      const probe = `/api/cutroom/projects/${project.id}/media/probe?path=take.mp4`;
+      while ((await app.request(probe)).status !== 200) await Bun.sleep(20);
+      const copies = () =>
+        Array.fromAsync(
+          new Bun.Glob(".cutroom/cache/*/sound").scan({
+            cwd: project.path,
+            dot: true,
+          }),
+        );
+      const deadline = performance.now() + 10_000;
+      while (!(await copies()).length) {
+        if (performance.now() > deadline) throw new Error("No sound copy.");
+        await Bun.sleep(20);
+      }
+
+      // So the first page that places it already names the copy.
+      const redirect = await app.request(
+        `/api/projects/${project.id}/isolated-preview?document=open`,
+      );
+      const page = new URL(redirect.headers.get("location")!, "http://local");
+      const html = await (
+        await app.request(`${page.pathname}${page.search}`, {
+          headers: {
+            "sec-fetch-dest": "iframe",
+            "sec-fetch-site": "same-origin",
+          },
+        })
+      ).text();
+      expect(html).toContain('src="take.mp4?cutroom-sound=1"');
+
+      // Timeline tiles fill the cache with exact frames; the copy the open page names stays, so
+      // its element never gets the video file's bytes.
+      for (const time of [1, 2, 3, 4, 5, 6]) {
+        while (
+          !(await media.request(project, "take.mp4", "frame", time)).artifact
+        )
+          await Bun.sleep(20);
+      }
+      await Bun.sleep(300);
+      const copy = await app.request(
+        `${page.pathname}/take.mp4?cutroom-sound=1`,
+        { headers: { origin: "null" } },
+      );
+      expect(copy.headers.get("content-type")).toBe("audio/mp4");
+    } finally {
+      await media.dispose();
+      await api.dispose();
+      await projects.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+  30_000,
+);
+
+test.skipIf(!tools)(
   "the preview's audio plays a video's sound copy, or the video file until it is made, and its picture keeps the video",
   async () => {
     const root = await mkdtemp(join(tmpdir(), "cutroom-sound-preview-"));
