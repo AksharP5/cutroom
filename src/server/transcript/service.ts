@@ -329,9 +329,13 @@ export function createTranscriptService(
   ) => {
     // What review marks: the pieces the cut changed and where footage left, not every piece it moved.
     let review: { shifted?: ReadonlySet<string>; frames?: number[] } = {};
+    // Other tracks the edit also cut, or left empty time on, as a ripple delete names them.
+    let ripples = "";
+    const label = () =>
+      `${input.action === "cut" ? "Cut" : "Restore"} script words${ripples}`;
     const result = await store.mutateWithEntry(
       project,
-      input.action === "cut" ? "Cut script words" : "Restore script words",
+      label(),
       async () => {
         const document = await store.document(project);
         const transcript = document.transcripts.find(
@@ -397,7 +401,7 @@ export function createTranscriptService(
           project,
           sourceFile,
           () => commands,
-          who?.kind === "agent",
+          true,
         ).catch((error: unknown) => {
           throw error instanceof TimelineError
             ? new HttpError(422, error.message)
@@ -410,6 +414,7 @@ export function createTranscriptService(
           closed += to - from;
           return at;
         });
+        ripples = edited.ripples;
         review = {
           shifted: edited.shiftedClipIds,
           frames: frames.length ? frames : edited.frames,
@@ -443,8 +448,9 @@ export function createTranscriptService(
         return result(edited.timeline);
       },
       who,
+      { relabel: label },
     );
-    return { ...result, review };
+    return { ...result, review, label: label() };
   };
 
   const start = async (

@@ -273,7 +273,8 @@ export function transcriptView(transcript: Transcript, timeline: Timeline) {
  * A Script cut as engine commands: one ripple range delete per stretch of selected words that
  * play together, latest first, so each range is still where this timeline has it. A word cuts
  * everywhere it plays, so a word a cold open repeats leaves both. A stretch ends at a kept word or
- * where its words leave a piece. Selected words already cut change nothing.
+ * where its words leave a piece. The silence between it and a word already cut goes with it, so
+ * words cut one at a time leave no sliver between them. Selected words already cut change nothing.
  *
  * `removed` is each range in frames, as the timeline is before the cut; `also` marks one the
  * script shows none of these words in, such as the cold open's copy.
@@ -288,9 +289,15 @@ export function cutCommands(
   type Range = { from: number; to: number; also: boolean };
   const stretches: (Range & { piece: Placed })[] = [];
   const open = new Map<Placed, Range>();
+  let cutBefore: TranscriptWord | undefined;
   for (const { word, index } of inSourceOrder(transcript)) {
+    const cut = !places[index]!.length;
+    if (cut)
+      for (const [piece, stretch] of open)
+        stretch.to = Math.max(stretch.to, frameAt(piece, word.start));
     if (!wordIds.has(word.id)) {
       open.clear();
+      cutBefore = cut ? word : undefined;
       continue;
     }
     for (const piece of places[index]!) {
@@ -302,10 +309,12 @@ export function cutCommands(
         stretch.also &&= also;
         continue;
       }
-      const opened = { from: frameAt(piece, word.start), to, also, piece };
+      const from = frameAt(piece, cutBefore?.end ?? word.start);
+      const opened = { from, to, also, piece };
       open.set(piece, opened);
       stretches.push(opened);
     }
+    cutBefore = cut ? word : undefined;
   }
   const removed: Range[] = [];
   for (const stretch of stretches.toSorted((a, b) => a.from - b.from)) {

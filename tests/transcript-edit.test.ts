@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { execFileSync } from "node:child_process";
 import { chmod, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { stampHfIdsInPlace } from "@hyperframes/parsers/hf-ids";
@@ -1975,7 +1976,9 @@ test("a script cut moves B-roll, titles and the music bed on sync-locked tracks,
     });
     const edit = (action: "cut" | "restore", ...wordIds: string[]) =>
       service.cutWords(project, transcript.id, { action, wordIds });
-    await commands([{ type: "setTrack", index: 5, syncLock: false }]);
+    await commands([
+      { type: "setTrack", index: 5, autoSelect: false, syncLock: false },
+    ]);
     const read = async () => {
       const { document } = parseSourceDocument(await readFile(index, "utf8"));
       const at = (selector: string) =>
@@ -1987,7 +1990,7 @@ test("a script cut moves B-roll, titles and the music bed on sync-locked tracks,
           ].map((seconds) => Math.round((seconds * 30000) / 1001)),
         );
       return {
-        take: at("#take, video[data-cutroom-transcript]"),
+        take: at("[id^=take]"),
         broll: at("[id^=broll]"),
         title: at("[id^=title]"),
         bed: at("[id^=bed]"),
@@ -2008,7 +2011,7 @@ test("a script cut moves B-roll, titles and the music bed on sync-locked tracks,
       [0, second![0]!, 0],
       [second![0]!, 900 - removed - second![0]!, second![0]! + removed],
     ]);
-    // Sync lock is off on the note's track, so it stays where it was.
+    // A range delete leaves the note's track alone, so it stays where it was.
     expect(cut.note).toEqual(before.note);
     expect(cut.root).toBe(900 - removed);
 
@@ -2019,7 +2022,8 @@ test("a script cut moves B-roll, titles and the music bed on sync-locked tracks,
     // The bed's two pieces are one clip again, playing through the restored words.
     expect(restored.bed).toEqual(before.bed);
 
-    // A clip that lies wholly inside the cut words is never taken off quietly.
+    // A clip that lies wholly inside the cut words goes with them, as in a range delete, and the
+    // cut says so.
     await commands([
       {
         type: "insert",
@@ -2028,11 +2032,9 @@ test("a script cut moves B-roll, titles and the music bed on sync-locked tracks,
         clip: { kind: "title", id: "cutaway", text: "Cutaway", duration: 6 },
       },
     ]);
-    const unchanged = await readFile(index, "utf8");
-    await expect(edit("cut", "w30")).rejects.toThrow(
-      "Would also remove 1 clip on V5.",
-    );
-    expect(await readFile(index, "utf8")).toBe(unchanged);
+    const { label } = await edit("cut", "w30");
+    expect(label).toContain("V5 in 1 place");
+    expect(await readFile(index, "utf8")).not.toContain("Cutaway");
   } finally {
     await service.dispose();
     await fixture.close();
@@ -2042,7 +2044,7 @@ test("a script cut moves B-roll, titles and the music bed on sync-locked tracks,
 test("a script cut matches Shift+X on the selected clip, and restoring the words puts every other track back", async () => {
   // B-roll after the cut, B-roll and its linked sound across it, a title, a ducked bed, a clip on a
   // locked track and one on a track with sync lock off.
-  const extra = `<video id="broll" src="footage.mp4" muted data-start="15" data-duration="3" data-track-index="2" data-media-start="2"></video><video id="span" src="footage.mp4" muted data-start="8" data-duration="6" data-track-index="3" data-media-start="1" data-link="lk-9"></video><audio id="span-sound" src="footage.mp4" data-start="8" data-duration="6" data-track-index="7" data-media-start="1" data-link="lk-9"></audio><div id="title" class="clip" data-start="20" data-duration="2" data-track-index="4">Title</div><audio id="bed" src="footage.mp4" data-start="0" data-duration="30" data-track-index="5" data-media-start="0"></audio><div id="locked" class="clip" data-start="18" data-duration="2" data-track-index="6">Locked</div><div id="free" class="clip" data-start="22" data-duration="2" data-track-index="8">Free</div>`;
+  const extra = `<video id="broll" src="broll.mp4" muted data-start="15" data-duration="3" data-track-index="2" data-media-start="2"></video><video id="span" src="broll.mp4" muted data-start="8" data-duration="6" data-track-index="3" data-media-start="1" data-link="lk-9"></video><audio id="span-sound" src="broll.mp4" data-start="8" data-duration="6" data-track-index="7" data-media-start="1" data-link="lk-9"></audio><div id="title" class="clip" data-start="20" data-duration="2" data-track-index="4">Title</div><audio id="bed" src="bed.m4a" data-start="0" data-duration="30" data-track-index="5" data-media-start="0"></audio><div id="locked" class="clip" data-start="18" data-duration="2" data-track-index="6">Locked</div><div id="free" class="clip" data-start="22" data-duration="2" data-track-index="8">Free</div>`;
   const script = await wordsProject("Script", extra);
   const shiftX = await wordsProject("Shift+X", extra);
   try {
@@ -2062,7 +2064,7 @@ test("a script cut matches Shift+X on the selected clip, and restoring the words
           },
         },
         { type: "setTrack", index: 6, locked: true },
-        { type: "setTrack", index: 8, syncLock: false },
+        { type: "setTrack", index: 8, autoSelect: false, syncLock: false },
       ]);
     const others = async (project: typeof script) =>
       (await project.view()).clips
@@ -2097,10 +2099,10 @@ test("a script cut matches Shift+X on the selected clip, and restoring the words
       }));
     expect(shape(await others(script))).toEqual(shape(await others(shiftX)));
     // Review marks the clips the cut changed, not the B-roll and title it only moved.
-    expect([...cut.review.shifted]).toEqual(
+    expect([...(cut.review.shifted ?? [])]).toEqual(
       expect.arrayContaining(["broll", "title"]),
     );
-    expect(cut.review.shifted.has("bed")).toBe(false);
+    expect(cut.review.shifted?.has("bed")).toBe(false);
 
     const restored = await script.edit("restore", "w10", "w11");
     expect(restored.label).toBe("Restore script words");
