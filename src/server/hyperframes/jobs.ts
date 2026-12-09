@@ -85,6 +85,8 @@ type RenderState = ReturnType<StudioApiAdapter["startRender"]> & {
   captureNotes?: ExportCaptureNote[];
   /** The H.264 encoder: NVENC for an export drawn wholly from its sources on a working GPU. */
   encoder?: "libx264" | "h264_nvenc";
+  /** Why NVENC failed, when libx264 encoded the export instead. */
+  gpuFailure?: string;
   sizeBytes?: number;
   cancel: () => Promise<void>;
 };
@@ -102,6 +104,7 @@ const WorkerEvent = z.discriminatedUnion("type", [
     audioLoweredDb: z.number().optional(),
     renderer: z.enum(["direct", "mixed", "capture", "layered"]).optional(),
     encoder: z.enum(["libx264", "h264_nvenc"]).optional(),
+    gpuFailure: z.string().optional(),
   }),
   z.object({
     type: z.literal("capture-fallback"),
@@ -850,6 +853,7 @@ export function createRenderWorkers(configuration: {
               state.audioLoweredDb = event.audioLoweredDb;
               state.renderer = event.renderer;
               state.encoder = event.encoder;
+              state.gpuFailure = event.gpuFailure;
             }
           }
         }
