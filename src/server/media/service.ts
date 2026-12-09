@@ -565,6 +565,12 @@ export function createMediaService(
         throw new HttpError(422, "The media has no video stream.");
       if ((kind === "proxy" || kind === "pieces") && !makesProxy(info.video!))
         throw new HttpError(422, "This video needs no editing proxy.");
+      // The timeline asks for a video's filmstrip as it opens, before the viewer first draws
+      // and asks for the scrub proxy, and a running job keeps its slot. Queueing the scrub proxy
+      // here puts it first. Transparent video scrubs from its source. The viewer's own request
+      // reports any failure.
+      if (kind === "filmstrip" && !info.video!.alpha)
+        await request(project, path, "scrub").catch(() => {});
       if (kind === "sound" && !info.soundCopy)
         throw new HttpError(422, "This media has no sound to copy.");
       if (kind === "frame" || kind === "thumbnail") {
