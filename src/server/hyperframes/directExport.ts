@@ -30,7 +30,7 @@ import {
 import type { CubeLut3D } from "@hyperframes/core/color-luts";
 import type { Grade } from "../../shared/timeline/grade.ts";
 import { PARALLEL_ENCODES } from "./exportMemory.ts";
-import { NVENC, NvencError } from "./nvenc.ts";
+import { NVENC, NvencError, nvencReason } from "./nvenc.ts";
 import {
   restoreSourcePart,
   saveSourcePart,
@@ -584,12 +584,14 @@ export function partEncoderArgs(
 ) {
   const args = buildEncoderArgs(
     { ...encoder, lockGopForChunkConcat: true, gopSize: frames },
-    // HyperFrames locks the GOP for libx264 only. NVENC starts each part on an IDR frame and,
-    // without B-frames, references nothing before it; one GOP keeps it free of later I-frames.
+    // HyperFrames locks the GOP for libx264 only. NVENC starts each part on an IDR frame, and
+    // one GOP keeps it free of later I-frames. NVENC refuses a GOP no longer than its B-frames
+    // plus one (3 at p5 and p7, and H.264 allows 4), so a part of a few frames takes a GOP of 6,
+    // which still ends with the part.
     [
       ...inputArgs,
       ...["-frames:v", String(frames)],
-      ...(encoder.useGpu ? ["-g", String(frames)] : []),
+      ...(encoder.useGpu ? ["-g", String(Math.max(frames, 6))] : []),
     ],
     outputPath,
     encoder.useGpu ? "nvenc" : null,
@@ -984,7 +986,12 @@ export async function encodeSourceParts(
     /** Throw `NvencError` when NVENC fails, for a caller that encodes more than the parts again. */
     nvencOnly?: boolean;
   },
-): Promise<{ parts: EncodedPart[]; encoder: VideoEncoder }> {
+): Promise<{
+  parts: EncodedPart[];
+  encoder: VideoEncoder;
+  /** Why NVENC failed, when libx264 encoded the parts instead. */
+  gpuFailure?: string;
+}> {
   const { plan, fps } = input;
   const partsDir = join(input.workDir, "parts");
   await mkdir(partsDir, { recursive: true });
@@ -1085,6 +1092,7 @@ export async function encodeSourceParts(
     encoder,
     parts: parts.map(({ start, end, path }) => ({ start, end, path })),
   });
+  let gpuFailure: string | undefined;
   if (input.gpu && input.crf === undefined) {
     const nvenc = await encodeAll("h264_nvenc");
     if (!nvenc.failure) return done("h264_nvenc");
@@ -1096,6 +1104,7 @@ export async function encodeSourceParts(
         reason instanceof Error ? reason.message : String(reason),
         { cause: reason },
       );
+    gpuFailure = nvencReason(reason);
     console.warn(
       "NVENC could not encode this export, so libx264 encodes it:",
       reason instanceof Error ? reason.message : reason,
@@ -1104,7 +1113,7 @@ export async function encodeSourceParts(
   }
   const x264 = await encodeAll("libx264");
   if (x264.failure) throw x264.failure.reason;
-  return done("libx264");
+  return { ...done("libx264"), gpuFailure };
 }
 
 /** Exports a range drawn entirely from its sources, with the planner's own audio mix. */
@@ -1192,5 +1201,6 @@ export async function exportDirect(
   return {
     audioLoweredDb: audioResult.value.audioLoweredDb,
     encoder: videoResult.value.encoder,
+    gpuFailure: videoResult.value.gpuFailure,
   };
 }
