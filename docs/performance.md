@@ -715,6 +715,8 @@ Measured on November 27, 2026 on a shared machine, in process through the API ro
 | 1,000 | Ripple delete |      191 ms |     121 ms |       255 ms |       94 ms |                453 ms |               214 ms |
 | 1,000 | W             |      204 ms |     119 ms |       236 ms |       95 ms |                445 ms |               213 ms |
 
+On December 9, 2026, a razor on a 1,000-clip project that loads GSAP saved in 86 ms instead of 91, median of 42 razors per build interleaved with `main`, in process. With a script in the page, an edit works out which clips its animation moved. It now checks only the clips the edit replaced, since a clip it left alone cannot have moved; it used to check all 1,001. A caption or library edit made inside another edit's undo step also reuses that step's read of the composition instead of reading it again: the same razor made that way took 63 ms instead of 70.5.
+
 ## Edits, zoom keys and paging in one frame
 
 Keyboard edits (Shift+X, X, E, Q, W, nudges), Undo and Redo, zoom keys, Fit and paging during playback land in the frame of the input. The 220 ms edit slide, the 200 ms zoom ease and the 180 ms page slide are gone; a refused drag still slides its clips back. Each keyboard edit, Undo and Redo instead draws one 3 px seam element per lane it changed, whose opacity fades by CSS animation over 240 ms.
