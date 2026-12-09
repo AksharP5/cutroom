@@ -421,7 +421,6 @@ test("an agent's captions render the same in the export as in the preview, and e
         arguments: {
           projectId: project.id,
           mediaPath: "talk.mp4",
-          elementId: "talk",
           format: "srt",
           text: SRT,
         },

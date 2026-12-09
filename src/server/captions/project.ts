@@ -338,7 +338,16 @@ export async function followTranscript(
   style?: CaptionStyle,
   /** Clip ids before the edit these captions follow; a captions piece with a new id is its split. */
   before?: ReadonlySet<string>,
-): Promise<{ html: string; files: FileMutationInput[] } | null> {
+  /**
+   * The words a re-import replaced. Their ids name other words now, so the corrections and
+   * transforms kept by those ids go; `cleared` counts the words that had any.
+   */
+  replaced?: Transcript["words"],
+): Promise<{
+  html: string;
+  files: FileMutationInput[];
+  cleared: number;
+} | null> {
   const [placed, ...pieces] = (await placedCaptions(project, sourceFile, html))
     .filter((item) => item.captions.transcriptId === transcript.id)
     .toSorted((a, b) => a.start - b.start);
@@ -347,12 +356,18 @@ export async function followTranscript(
   const { fps } = composition;
   const { parsed } = await readTimeline(project, sourceFile, html, settings);
   const view = transcriptView(transcript, parsed.timeline);
+  const cleared = replaced
+    ? new Set([
+        ...captionEdits(placed.captions, { words: replaced }).keys(),
+        ...Object.keys(placed.captions.wordTransforms),
+      ]).size
+    : 0;
   const layout = layoutCaptions(
     view,
     style ?? placed.captions.style,
-    captionEdits(placed.captions, transcript),
+    replaced ? new Map() : captionEdits(placed.captions, transcript),
     composition,
-    placed.captions.wordTransforms,
+    replaced ? {} : placed.captions.wordTransforms,
   );
   const placement = layout.placement;
   // An edit that opens time inside the captions clip splits it; they follow the words as one clip.
@@ -413,6 +428,7 @@ export async function followTranscript(
     return {
       html: whole,
       files: [await captionsWrite(project, placed, layout.captions)],
+      cleared,
     };
   let patched: string | null = whole;
   for (const [index, { id, start, end }] of spans.entries())
@@ -435,6 +451,7 @@ export async function followTranscript(
   return {
     html: patched,
     files: [await captionsWrite(project, placed, layout.captions, duration)],
+    cleared,
   };
 }
 

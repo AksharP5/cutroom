@@ -82,68 +82,51 @@ export async function* compositionSources(
   }
 }
 
+/** The files each composition's clips play, once per file per composition. */
 export async function listMedia(project: Project): Promise<MediaClip[]> {
   const sources = await compositionFiles(project);
   const media: MediaClip[] = [];
   for (const sourceFile of sources) {
     const source = await readSource(project, sourceFile);
     const { document } = parseSourceDocument(source.content);
-    const elements = [...document.querySelectorAll("video, audio")];
-    const groups = new Map<string, Element[]>();
-    for (const element of elements) {
-      const id = element.getAttribute("data-cutroom-transcript");
-      if (!id) continue;
-      const group = groups.get(id) ?? [];
-      group.push(element);
-      groups.set(id, group);
-    }
-    for (let index = 0; index < elements.length; index++) {
-      const element = elements[index]!;
-      // Footage lists an older project's Script cut once: its pieces and their partners are the
-      // transcript's clip.
-      if (element.hasAttribute("data-cutroom-partner")) continue;
-      if (
-        element.hasAttribute("data-cutroom-transcript") &&
-        element.id.includes("-cut-")
-      )
-        continue;
+    const files = new Map<string, MediaClip>();
+    for (const element of document.querySelectorAll("video, audio")) {
       const src =
         element.getAttribute("src") ??
         element.querySelector("source")?.getAttribute("src");
       const mediaPath = src && localMediaPath(sourceFile, src);
       if (!mediaPath) continue;
-      const exists = await projectPath(project, mediaPath).then(
-        () => true,
-        () => false,
-      );
-      if (!exists) continue;
-      const group = groups.get(
-        element.getAttribute("data-cutroom-transcript") ?? "",
-      );
-      const start = group
-        ? Math.min(
-            ...group.map((piece) =>
-              Number(piece.getAttribute("data-start") ?? 0),
-            ),
-          )
-        : Number(element.getAttribute("data-start") ?? "0");
-      const duration = group
-        ? group.reduce(
-            (sum, piece) =>
-              sum + Number(piece.getAttribute("data-duration") ?? 0),
-            0,
-          )
-        : Number(element.getAttribute("data-duration") ?? "0");
-      media.push({
-        elementId: element.id || `media:${index}`,
+      const kind =
+        element.tagName.toUpperCase() === "VIDEO" ? "video" : "audio";
+      const file = files.get(mediaPath);
+      if (file) {
+        file.uses++;
+        // Linked picture and sound play one file; it lists as footage.
+        if (kind === "video") file.kind = kind;
+        continue;
+      }
+      files.set(mediaPath, {
         mediaPath,
         sourceFile,
-        label: element.getAttribute("aria-label") ?? basename(mediaPath),
-        kind: element.tagName.toUpperCase() === "VIDEO" ? "video" : "audio",
-        start: Number.isFinite(start) ? start : 0,
-        duration: Number.isFinite(duration) ? duration : 0,
+        label: basename(mediaPath),
+        kind,
+        uses: 1,
       });
     }
+    // Two files of one name in different folders read by their paths.
+    const named = new Map<string, number>();
+    for (const { label } of files.values())
+      named.set(label, (named.get(label) ?? 0) + 1);
+    for (const file of files.values())
+      if (named.get(file.label)! > 1) file.label = file.mediaPath;
+    for (const file of files.values())
+      if (
+        await projectPath(project, file.mediaPath).then(
+          () => true,
+          () => false,
+        )
+      )
+        media.push(file);
   }
   return media;
 }

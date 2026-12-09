@@ -6,6 +6,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { z } from "zod";
 import { createMcpHttpHandler } from "../src/server/mcp/server";
 import { createTimelineRoutes } from "../src/server/timeline/routes";
+import { MediaListSchema } from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import { projectFixture } from "./project-fixture";
 import { addStarterClips } from "./starter-clips";
@@ -1083,12 +1084,17 @@ test("media_list groups 1,000 clip uses by file and returns a page", async () =>
       total: 3,
       nextOffset: null,
     });
-    const owner = await (
-      await mcp.request(`/projects/${mcp.project.id}/media`)
-    ).json();
-    expect(
-      z.object({ media: z.array(z.unknown()) }).parse(owner).media,
-    ).toHaveLength(1000);
+    // Script's Footage lists each file once, not each of its 1,000 clips.
+    const owner = MediaListSchema.parse(
+      await (await mcp.request(`/projects/${mcp.project.id}/media`)).json(),
+    );
+    expect(owner.media.map(({ mediaPath, uses }) => [mediaPath, uses])).toEqual(
+      [
+        ["a.wav", 334],
+        ["b.wav", 333],
+        ["c.wav", 333],
+      ],
+    );
   } finally {
     await mcp.close();
   }

@@ -75,7 +75,6 @@ test("a duplicate is one undo step that copies the timeline's settings, and give
   const transcript = TranscriptSchema.parse(
     await json("/transcripts/import", "POST", {
       mediaPath: "talk.mp4",
-      elementId: "talk",
       words,
     }),
   );
@@ -119,7 +118,7 @@ test("a duplicate is one undo step that copies the timeline's settings, and give
   )!;
   expect(copied.id).not.toBe(transcript.id);
   expect(copied).toMatchObject({
-    elementId: transcript.elementId,
+    mediaPath: transcript.mediaPath,
     words: transcript.words,
   });
   // The copy's captions are their own file, following the copy's transcript.

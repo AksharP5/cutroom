@@ -58,7 +58,6 @@ test("Script and MCP protect overlapping words and allow editing them together",
       await request.post(`${url}/transcripts/import`, {
         data: {
           mediaPath: "speech.webm",
-          elementId: "speech",
           words: [
             { id: "yes", text: "Yes", start: 0, end: 1.2 },
             { id: "um", text: "um", start: 1, end: 1.8 },
@@ -218,7 +217,6 @@ test("cutting a take's first word keeps the Script panel on the take", async ({
     {
       data: {
         mediaPath: "take.webm",
-        elementId: "take",
         words: [
           { id: "one", text: "One", start: 0, end: 1 },
           { id: "two", text: "two", start: 1, end: 2 },
@@ -353,7 +351,6 @@ test("cutting a word a tag repeats cuts both places, and the panel says where th
   const imported = await request.post(`${url}/transcripts/import`, {
     data: {
       mediaPath: "take.webm",
-      elementId: "take",
       words: [
         { id: "one", text: "One", start: 0, end: 1 },
         { id: "two", text: "two", start: 1, end: 2 },
