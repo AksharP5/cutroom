@@ -121,6 +121,49 @@ test("a kept word that touches a fractional source end does not block a cut", as
   }
 });
 
+test("a transcript read is a 304 until the words or their place on the timeline change", async () => {
+  const fixture = await projectFixture();
+  const service = createTranscriptService(fixture.store);
+  try {
+    const project = await fixture.store.create({ name: "Script reads" });
+    const index = join(project.path, "index.html");
+    await writeFile(index, source);
+    await writeFile(join(project.path, "footage.mp4"), "media");
+    const transcript = await service.importTranscript(project, {
+      sourceFile: "index.html",
+      mediaPath: "footage.mp4",
+      elementId: "footage",
+      language: "en",
+      words,
+    });
+    const read = (etag?: string) =>
+      fixture.app.request(`/api/cutroom/projects/${project.id}/transcripts`, {
+        headers: etag ? { "if-none-match": etag } : {},
+      });
+    const first = await read();
+    const etag = first.headers.get("etag")!;
+    expect(first.status).toBe(200);
+    expect(first.headers.get("cache-control")).toBe("private, no-cache");
+    // An edit that leaves the take's words where they were.
+    await writeFile(index, source.replace(">Overlay<", ">Title<"));
+    const unchanged = await read(etag);
+    expect(unchanged.status).toBe(304);
+    expect(await unchanged.text()).toBe("");
+    // Cutting words moves the ones after them earlier on the timeline.
+    await service.cutWords(project, transcript.id, {
+      wordIds: ["three"],
+      action: "cut",
+    });
+    const moved = await read(etag);
+    expect(moved.status).toBe(200);
+    expect(moved.headers.get("etag")).not.toBe(etag);
+    expect(await moved.text()).toContain('"cut":true');
+  } finally {
+    await service.dispose();
+    await fixture.close();
+  }
+});
+
 test("script cuts protect a kept word inside a gap the cut union merges", async () => {
   const fixture = await projectFixture();
   const service = createTranscriptService(fixture.store);
