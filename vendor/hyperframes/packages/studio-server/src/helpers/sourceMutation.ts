@@ -47,7 +47,7 @@ export function parseSourceDocument(raw: string): {
 }
 
 /** Drops the rules that style `id` alone (every selector in the list names it), in each style sheet of the page. */
-function dropCssRulesForId(document: Document, id: string): void {
+export function dropCssRulesForId(document: Document, id: string): void {
   const idToken = `#${id}`;
   const namesId = (selector: string) => {
     let found = false;
@@ -82,7 +82,7 @@ function dropCssRulesForId(document: Document, id: string): void {
 }
 
 // A clone's rules replace whatever an earlier piece of that id left behind, so repeated cuts keep one set per id.
-function duplicateCssRulesForId(document: Document, originalId: string, newId: string): void {
+export function duplicateCssRulesForId(document: Document, originalId: string, newId: string): void {
   dropCssRulesForId(document, newId);
   const idToken = `#${originalId}`;
   const transform = selectorParser((selectors) => {

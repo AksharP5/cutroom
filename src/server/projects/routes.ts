@@ -624,19 +624,27 @@ export function createProjectRoutes(
       (item) => item.id === transcriptId,
     );
     if (!transcript) throw new HttpError(404, "Transcript not found.");
+    let review: Awaited<ReturnType<typeof transcripts.cutWords>>["review"];
     return c.json(
       await reviews.editComposition(
         project,
         transcript.sourceFile,
         c.req.header(AGENT_HEADER),
-        () =>
-          transcripts.cutWords(
+        async () => {
+          const result = await transcripts.cutWords(
             project,
             transcriptId,
             input,
             agentWho(c, project),
-          ),
+          );
+          review = result.review;
+          return result;
+        },
         input.noteId,
+        {
+          shiftedClipIds: () => review?.shifted,
+          frames: () => review?.frames,
+        },
       ),
     );
   });

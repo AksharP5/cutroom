@@ -270,9 +270,9 @@ Add a video or audio clip to the timeline, then choose it in Script to transcrib
 
 Word times refer to original media. The displayed timeline time is derived from the current media source, including cuts and moved clips.
 
-A direct cut removes the selected words' source intervals, splits the media element into kept pieces, and ripples subsequent clips on that lane. Other lanes keep their timing. Restoring words rebuilds the kept intervals. Both HTML and script metadata change in one history window.
+A direct cut removes the selected words' source intervals, splits the media element into kept pieces, and ripples subsequent clips on that lane. Every piece starts and ends on a whole frame: each word edge goes to its nearest frame once, from the word's own time, so a word can lose or keep up to half a frame at either edge. A clip linked to it, such as the sound F9 places under a video, is cut at the same frames and its lane ripples by the same amount, so picture and sound stay in sync even when the sound starts its source at a different point. Each kept stretch links its own picture and sound, as a razor does. Other lanes keep their timing. A piece the cut leaves alone keeps its id, so review marks only the pieces a cut changed and the frames where footage left. Restoring words rebuilds the kept intervals on every lane. Both HTML and script metadata change in one history window.
 
-Direct script edits currently require a local, independently timed media element. Nested timed scenes, linked media, independently changed split pieces, and media-specific scripted animation are refused rather than rewritten ambiguously. Use the agent handoff for those edits.
+Direct script edits currently require a local media element on an unlocked track. A linked clip must cover the same stretch of the timeline at the same speed; unlink one that does not. Unlinking the pieces of a cut clip from their sound releases the sound: later cuts leave it where it is and cut the picture alone. Unlinking only some of them is refused until they are all linked or all unlinked. Nested timed scenes, independently changed split pieces, and media-specific scripted animation are refused rather than rewritten ambiguously. Use the agent handoff for those edits.
 
 ### Captions
 

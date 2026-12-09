@@ -27,7 +27,8 @@ import {
   patchElementInHtml,
 } from "@hyperframes/studio-server";
 import type { HistoryWho } from "../history/historyLog";
-import { randomClipId } from "../../shared/timeline/apply";
+import { randomClipId, trackLabel } from "../../shared/timeline/apply";
+import { lockedCompositionTracks } from "../projects/lockedCompositionTracks";
 import { recordClipIds, usedClipIds } from "../projects/ids";
 import { projectPath, readSource } from "../projects/store";
 import { projectWritePath } from "../projects/path";
@@ -274,13 +275,15 @@ export function createTranscriptService(
     };
     return store.mutate(project, "Import transcript", save, who);
   };
-  const cutWords = (
+  const cutWords = async (
     project: Project,
     transcriptId: string,
     input: CutWords,
     who?: HistoryWho,
-  ) =>
-    store.mutateWithEntry(
+  ) => {
+    // What review marks: the pieces the cut changed and where footage left, not every piece it moved.
+    const review = { shifted: new Set<string>(), frames: [] as number[] };
+    const result = await store.mutateWithEntry(
       project,
       input.action === "cut" ? "Cut script words" : "Restore script words",
       async () => {
@@ -327,7 +330,18 @@ export function createTranscriptService(
             ),
           ].map((element) => element.id),
         ]);
-        const after = applyTranscriptCuts(
+        const locked = await lockedCompositionTracks(
+          project,
+          transcript.sourceFile,
+          document.timelines,
+        );
+        const tracks = document.timelines[transcript.sourceFile]?.tracks ?? [];
+        const {
+          html: after,
+          partners,
+          shifted,
+          frames,
+        } = applyTranscriptCuts(
           source.content,
           transcript,
           nextIds,
@@ -337,10 +351,22 @@ export function createTranscriptService(
             used.add(id);
             return id;
           },
+          new Map(
+            [...locked].map((index) => [
+              index,
+              tracks.some((track) => track.index === index)
+                ? trackLabel({ tracks }, index)
+                : String(index + 1),
+            ]),
+          ),
         );
         // The original piece and every old piece leave the file, so their ids are spent too.
         await recordClipIds(project, used);
         transcript.cutWordIds = nextIds;
+        review.shifted = new Set(shifted);
+        review.frames = frames;
+        // A partner the owner unlinked since the last cut is no longer Script's to cut.
+        transcript.original.partners = partners.length ? partners : undefined;
         // Captions of these words follow the cut in the same undo step.
         const captions = await followTranscript(
           project,
@@ -366,6 +392,8 @@ export function createTranscriptService(
       },
       who,
     );
+    return { ...result, review };
+  };
 
   const start = async (
     project: Project,
