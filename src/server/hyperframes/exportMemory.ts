@@ -100,9 +100,9 @@ export function planCaptureBrowsers({
 
 /**
  * Browsers for an export's transparent title layers, and whether they capture while the source
- * parts encode rather than first. Beside the encode only when that costs them no browsers: a title
- * long enough to want more browsers than the encoders leave memory for captures faster first, with
- * nothing to encode meanwhile. One 170 s title took 502 s beside the encode and 387 s first.
+ * parts encode rather than first. Beside the encode only when that costs them no browsers and the
+ * encode none of its encoders: a title long enough to want more browsers than the encoders leave
+ * memory for captures faster first, with nothing to encode meanwhile. One 170 s title took 502 s beside the encode and 387 s first.
  */
 export function planTitleCapture({
   available,
@@ -127,6 +127,9 @@ export function planTitleCapture({
   const beside = planCaptureBrowsers({ ...plan, sourcePixels: pixels });
   return {
     browsers: first.browsers,
-    overlap: "browsers" in beside && beside.browsers === first.browsers,
+    overlap:
+      "browsers" in beside &&
+      beside.browsers === first.browsers &&
+      beside.encoders === PARALLEL_ENCODES,
   };
 }
