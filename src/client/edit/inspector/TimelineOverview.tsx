@@ -21,6 +21,8 @@ export function TimelineOverview({
   view,
   edits,
   hold,
+  lookOpen,
+  onLookToggle,
 }: {
   projectId: string;
   name: string;
@@ -28,11 +30,13 @@ export function TimelineOverview({
   edits: InspectorChange[];
   /** Passed to the Changes list: see `ChangeList`. */
   hold: boolean;
+  /** Held by the inspector, so the Look section stays as it was left across selections. */
+  lookOpen: boolean;
+  onLookToggle(open: boolean): void;
 }) {
   const { timeline } = view;
   const { width, height } = view.size ?? defaultFormat;
   const [editing, setEditing] = useState<TimelineView | null>(null);
-  const [lookOpen, setLookOpen] = useState(false);
   const visible = useWorkspace((state) => state.inspector);
   const look = useMemo(() => lookClip(timeline), [timeline]);
   const { fps, duration, range, markers } = timeline;
@@ -91,7 +95,7 @@ export function TimelineOverview({
         disabled={false}
         open={lookOpen}
         visible={visible}
-        onToggle={setLookOpen}
+        onToggle={onLookToggle}
       />
       {editing && (
         <FormatDialog

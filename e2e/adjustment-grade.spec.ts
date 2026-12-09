@@ -647,7 +647,7 @@ for (const native of [true, false])
       ).timeline.look?.adjust?.exposure;
     const plain = await red();
     const section = page.locator("details.inspector-color", {
-      has: page.locator("summary", { hasText: /^Look$/ }),
+      has: page.locator("summary", { hasText: /^Look/ }),
     });
     await section.locator("summary").click();
     const exposure = section.locator("label", { hasText: /^Exposure$/ });
