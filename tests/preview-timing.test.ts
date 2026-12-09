@@ -202,6 +202,26 @@ test("removing clips and changing the composition's length keep the loaded docum
   );
 });
 
+test("a look's length travels with the timing, so an edit that changes the timeline's length keeps the loaded document", () => {
+  const look = (seconds: string) =>
+    `<div id="cutroom-look" class="clip" data-cutroom-adjustment data-cutroom-look data-start="0" data-duration="${seconds}" data-track-index="3" data-color-grading='{"adjust":{"contrast":0.1}}'></div></main>`;
+  // A root written by hand can disagree with the look's six decimals until Cutroom writes it.
+  const graded = source
+    .replace('data-duration="10"', 'data-duration="9.9999999"')
+    .replace("</main>", look("10"));
+  const shorter = source
+    .replace(/<audio.*?<\/audio>/, "")
+    .replace('data-duration="10"', 'data-duration="7.5"')
+    .replace("</main>", look("7.5"));
+  expect(liveChange(graded, shorter)).toEqual({ remove: ["a"], insert: [] });
+  expect(snapshot(shorter).lookDuration).toBe("7.5");
+  expect(liveChange(shorter, graded)).not.toBe("reload");
+  // Its grade is still structure.
+  expect(liveChange(graded, graded.replace("contrast", "saturation"))).toBe(
+    "reload",
+  );
+});
+
 test("added clips go next to a clip that stays in their gap, and changed clips are added again", () => {
   const split = source.replace(
     /(<video.*?<\/video>)/,
@@ -930,7 +950,7 @@ test("authored timing reads agree with a fresh compile on media windows", async 
   }
 });
 
-test("a razor and a ripple delete through a clip update in place exactly as a fresh preview has them", async () => {
+test("a razor and a ripple delete through a clip update in place exactly as a fresh preview has them, the look's length included", async () => {
   const root = await mkdtemp(join(tmpdir(), "cutroom-cut-timing-"));
   const store = await createProjectStore({
     dataDir: root,
@@ -976,6 +996,7 @@ test("a razor and a ripple delete through a clip update in place exactly as a fr
     const composition = (duration: string, clips: string[]) =>
       `<!doctype html><html><body><main id="main" data-composition-id="main" data-width="320" data-height="240" data-fps="30" data-duration="${duration}">
 ${clips.join("\n")}
+<div id="cutroom-look" class="clip" data-cutroom-adjustment data-cutroom-look data-start="0" data-duration="${duration}" data-track-index="3" data-color-grading='{"adjust":{"contrast":0.1}}'></div>
 </main></body></html>`;
     const load = async (document: string) => {
       const redirect = await app.request(
@@ -1013,6 +1034,7 @@ ${clips.join("\n")}
         clip;
       expect(live.timing.structure).toBe(fresh.timing.structure);
       expect(live.timing.duration).toBe(fresh.timing.duration);
+      expect(live.timing.lookDuration).toBe(fresh.timing.lookDuration);
       expect(live.timing.clips.map(shape)).toEqual(
         fresh.timing.clips.map(shape),
       );

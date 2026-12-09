@@ -6,6 +6,8 @@ import { defaultTreeAdapter, parse } from "parse5";
 import type { DefaultTreeAdapterTypes } from "parse5";
 import { isTimelinePath } from "../../shared/sourcePaths";
 import { ADJUSTMENT_ATTRIBUTE } from "../../shared/timeline/regionStyle";
+import { emptyTimelineSettings } from "../../shared/timeline/schema";
+import { parseComposition } from "../timeline/composition";
 import { lintRootTimeline } from "./rootTimelineLint";
 
 export type LintTask =
@@ -34,6 +36,36 @@ function adjustmentIds(html: string) {
   };
   visit(parse(html));
   return ids;
+}
+
+/**
+ * The element ids of each transition's two clips, earlier first: on one track, the later starting
+ * where the earlier ends. Their media runs across the transition, so their sound overlaps there.
+ */
+function transitionPairs(html: string) {
+  const pairs = new Set<string>();
+  try {
+    const { timeline, elements } = parseComposition(
+      html,
+      emptyTimelineSettings(),
+    );
+    const ids = (clips: typeof timeline.clips) =>
+      clips.map(({ id }) => elements.get(id)?.attrs.id);
+    for (const earlier of timeline.clips) {
+      if (!earlier.transitionOut) continue;
+      const later = timeline.clips.find(
+        (clip) =>
+          clip.transitionIn &&
+          clip.track === earlier.track &&
+          clip.start === earlier.start + earlier.duration,
+      );
+      const [from, to] = later ? ids([earlier, later]) : [];
+      if (from && to) pairs.add(`${from} ${to}`);
+    }
+  } catch {
+    // HyperFrames reports structural errors; unreadable markup keeps every finding.
+  }
+  return pairs;
 }
 
 function applyRootTimelinePolicy(
@@ -70,6 +102,21 @@ function applyRootTimelinePolicy(
         return true;
       adjustments ??= adjustmentIds(html);
       if (!adjustments.has(finding.elementId)) return true;
+      uncount(finding);
+      return false;
+    });
+    // A transition's clips play together on purpose: their sound crossfades.
+    let transitions: Set<string> | undefined;
+    result.findings = result.findings.filter((finding) => {
+      if (
+        finding.code !== "duplicate_audio_track" ||
+        !finding.elementId ||
+        !finding.relatedElementId
+      )
+        return true;
+      transitions ??= transitionPairs(html);
+      if (!transitions.has(`${finding.elementId} ${finding.relatedElementId}`))
+        return true;
       uncount(finding);
       return false;
     });
