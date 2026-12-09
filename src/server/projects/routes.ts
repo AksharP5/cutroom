@@ -30,6 +30,7 @@ import {
   SourceWriteSchema,
   TranscribeInputSchema,
   TranscriptImportSchema,
+  PROJECT_DOCUMENT_PATH,
 } from "../../shared/project";
 import {
   AGENT_HEADER,
@@ -681,7 +682,10 @@ export function createProjectRoutes(
               c.req.header(TAB_ORIGIN_HEADER),
             )
           : undefined;
-      let confirmWrite: (() => void) | undefined;
+      // The response carries the timeline and history that the composition and the project
+      // document make together, so the tab can take their file events as its own.
+      const answered = new Set([composition, PROJECT_DOCUMENT_PATH]);
+      const confirmWrites: (() => void)[] = [];
       const result = await replayHistory(
         reviews,
         project,
@@ -690,12 +694,13 @@ export function createProjectRoutes(
         input,
         origin
           ? (path, absolute, version) => {
-              if (path === composition)
-                confirmWrite = captureTimelineWrite(
-                  absolute,
-                  () => version,
-                  origin,
-                );
+              if (!answered.has(path)) return;
+              const confirm = captureTimelineWrite(
+                absolute,
+                () => version,
+                origin,
+              );
+              if (confirm) confirmWrites.push(confirm);
             }
           : undefined,
       );
@@ -734,14 +739,13 @@ export function createProjectRoutes(
         view: activeView,
         history: await historySummary(project, history.list(), actor.who),
       });
-      const [file] = result.entry.files;
       if (
         activeView &&
-        result.entry.files.length === 1 &&
-        file?.before &&
-        file.after
+        result.entry.files.every(
+          ({ path, before, after }) => answered.has(path) && before && after,
+        )
       )
-        confirmWrite?.();
+        for (const confirm of confirmWrites) confirm();
       return response;
     });
   }
