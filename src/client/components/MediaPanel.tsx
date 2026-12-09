@@ -128,14 +128,19 @@ function usedMediaCount(view: TimelineView, name: string) {
   if (cached?.files === files) return cached.counts.get(name) ?? 0;
 
   const counts = new Map<string, number>();
+  // A cut repeats a few sources across hundreds of clips; each is resolved once.
+  const paths = new Map<string, string | null>();
   for (const clip of view.timeline.clips) {
-    const sources = new Set([
-      clip.src,
-      ...(clip.versions?.map(({ src }) => src) ?? []),
-    ]);
+    const sources = clip.versions?.length
+      ? new Set([clip.src, ...clip.versions.map(({ src }) => src)])
+      : [clip.src];
     for (const source of sources) {
       if (!source) continue;
-      const path = previewMediaPath(view.composition, source, files);
+      let path = paths.get(source);
+      if (path === undefined) {
+        path = previewMediaPath(view.composition, source, files);
+        paths.set(source, path);
+      }
       if (path) counts.set(path, (counts.get(path) ?? 0) + 1);
     }
   }
