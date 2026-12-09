@@ -218,7 +218,8 @@ export async function prepareDirectExport(
   // the picture between them, and otherwise each stack alone. A grade that would make the fold
   // steep starts another lookup. Each distinct grade is baked once at 65 points, and its cube is
   // parsed once if a fold needs it: the text is 7.4 MB and takes 114 ms to parse. One cube per
-  // distinct run is written where every part's FFmpeg reads it.
+  // distinct run is written where every part's FFmpeg reads it. After the last stack that uses a
+  // grade, its parsed cube goes, and so does its file unless a run uses it alone.
   const baked = new Map<string, string>();
   const grades = layers.flatMap(({ grade, adjustments, overTitle }) => [
     ...(grade ? [grade] : []),
@@ -240,6 +241,33 @@ export async function prepareDirectExport(
     await writeBakedGrade(path, text);
     baked.set(key, path);
   }
+  const stacksOf = (segment: SourceSegment) => {
+    const metadata = sources.get(segment.src)!.video?.metadata;
+    const adjacent =
+      !!metadata &&
+      !segment.placement &&
+      !segment.dissolve &&
+      !segment.zoom &&
+      metadata.width === plan.width &&
+      metadata.height === plan.height;
+    const grade = segment.grade ? [segment.grade] : [];
+    const adjustments = segment.adjustments ?? [];
+    return {
+      cubes: adjacent ? [...grade, ...adjustments] : grade,
+      adjustmentCubes: adjacent ? [] : adjustments,
+      overTitleCubes: segment.overTitle ?? [],
+    };
+  };
+  const pending = new Map<string, number>();
+  const distinct = new Map(
+    layers
+      .flatMap((segment) => Object.values(stacksOf(segment)))
+      .map((stack) => [JSON.stringify(stack), stack]),
+  );
+  for (const stack of distinct.values())
+    for (const key of new Set(stack.map((grade) => JSON.stringify(grade))))
+      pending.set(key, (pending.get(key) ?? 0) + 1);
+  const alone = new Set<string>();
   const parsed = new Map<string, CubeLut3D>();
   const lut = async (grade: Grade) => {
     const key = JSON.stringify(grade);
@@ -276,7 +304,9 @@ export async function prepareDirectExport(
     const paths = [];
     for (const { grades, folded } of runs) {
       if (!folded) {
-        paths.push(baked.get(JSON.stringify(grades[0]))!);
+        const key = JSON.stringify(grades[0]);
+        alone.add(key);
+        paths.push(baked.get(key)!);
         continue;
       }
       const key = JSON.stringify(grades);
@@ -291,26 +321,23 @@ export async function prepareDirectExport(
       paths.push(path);
     }
     stacks.set(JSON.stringify(stack), paths);
+    for (const key of new Set(stack.map((grade) => JSON.stringify(grade)))) {
+      const left = pending.get(key)! - 1;
+      pending.set(key, left);
+      if (left > 0) continue;
+      parsed.delete(key);
+      if (!alone.has(key)) await rm(baked.get(key)!, { force: true });
+    }
     return paths;
   };
   const piece = async (segment: SourceSegment): Promise<Piece> => {
-    const media = sources.get(segment.src)!;
-    const metadata = media.video?.metadata;
-    const adjacent =
-      !!metadata &&
-      !segment.placement &&
-      !segment.dissolve &&
-      !segment.zoom &&
-      metadata.width === plan.width &&
-      metadata.height === plan.height;
-    const grade = segment.grade ? [segment.grade] : [];
-    const adjustments = segment.adjustments ?? [];
+    const { cubes, adjustmentCubes, overTitleCubes } = stacksOf(segment);
     return {
       ...segment,
-      ...media,
-      cubes: await lookups(adjacent ? [...grade, ...adjustments] : grade),
-      adjustmentCubes: adjacent ? [] : await lookups(adjustments),
-      overTitleCubes: await lookups(segment.overTitle ?? []),
+      ...sources.get(segment.src)!,
+      cubes: await lookups(cubes),
+      adjustmentCubes: await lookups(adjustmentCubes),
+      overTitleCubes: await lookups(overTitleCubes),
     };
   };
   const pieces: Piece[] = [];
