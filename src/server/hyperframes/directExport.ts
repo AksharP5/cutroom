@@ -212,9 +212,9 @@ export async function prepareDirectExport(
       };
   }
   // Grades drawn one straight after another fold into one LUT, so each picture runs at most one
-  // lookup per stack: the clip's grade and the adjustments above it when nothing resizes or places
-  // the picture between them, and otherwise each stack alone. One bake per distinct grade and one
-  // cube per distinct stack, at 65 points, written where every part's FFmpeg reads it.
+  // lookup per stack: the clip's grade and the adjustments above it when nothing resizes, zooms or
+  // places the picture between them, and otherwise each stack alone. One bake per distinct grade
+  // and one cube per distinct stack, at 65 points, written where every part's FFmpeg reads it.
   const baked = new Map<string, string>();
   const grades = layers.flatMap(({ grade, adjustments, overTitle }) => [
     ...(grade ? [grade] : []),
@@ -266,6 +266,7 @@ export async function prepareDirectExport(
       !!metadata &&
       !segment.placement &&
       !segment.dissolve &&
+      !segment.zoom &&
       metadata.width === plan.width &&
       metadata.height === plan.height;
     const grade = segment.grade ? [segment.grade] : [];
@@ -328,6 +329,42 @@ const gradeFilters = (cube: string | undefined) =>
         gradeLookup(cube),
       ]
     : [];
+
+/**
+ * A zoom's punch-in over this piece's frames, as the browser draws it: each frame's picture scaled
+ * about the frame's top left and moved, its corners chosen per output frame from the zoom's runs.
+ * Bilinear, as the compositor samples a transformed layer. The browser maps pixel centres and
+ * `perspective` maps pixel indices, so the corners move by (scale - 1) / 2 to sample where the
+ * browser does.
+ */
+function zoomFilter(
+  piece: Piece,
+  zoom: NonNullable<Piece["zoom"]>,
+  frame: { width: number; height: number },
+) {
+  const runs = zoom.filter(
+    ({ start, end }) => end > piece.start && start < piece.end,
+  );
+  type Run = (typeof runs)[number];
+  const pick = (
+    value: (run: Run) => number,
+    from = 0,
+    to = runs.length,
+  ): string => {
+    if (to - from === 1) return String(Number(value(runs[from]!).toFixed(4)));
+    const mid = (from + to) >>> 1;
+    // perspective counts its output frames from 1.
+    return `if(lt(on\\,${runs[mid]!.start - piece.start + 1})\\,${pick(value, from, mid)}\\,${pick(value, mid, to)})`;
+  };
+  const centred = (offset: number, scale: number) => offset + (scale - 1) / 2;
+  const left = pick(({ x, scale }) => centred(x, scale));
+  const top = pick(({ y, scale }) => centred(y, scale));
+  const right = pick(({ x, scale }) => centred(x, scale) + scale * frame.width);
+  const bottom = pick(
+    ({ y, scale }) => centred(y, scale) + scale * frame.height,
+  );
+  return `perspective=x0=${left}:y0=${top}:x1=${right}:y1=${top}:x2=${left}:y2=${bottom}:x3=${right}:y3=${bottom}:sense=destination:interpolation=linear:eval=frame`;
+}
 
 /** Pixels of transparent margin around a placed picture, so resampling at its edges blends to nothing. */
 const MARGIN = 2;
@@ -526,7 +563,8 @@ function plainVideo(piece: SourceSegment) {
     !piece.placement &&
     !piece.grade &&
     !piece.adjustments?.length &&
-    !piece.dissolve
+    !piece.dissolve &&
+    !piece.zoom
   );
 }
 
@@ -587,6 +625,8 @@ async function encodePartAttempt(
     const grade = gradeFilters(piece.cube);
     const finish = rgb ? [] : delivered;
     sources[index] = piece.src;
+    if (piece.zoom && (piece.still || piece.placement))
+      throw new Error(`${piece.src} was planned zoomed and placed.`);
     if (piece.still) {
       const { still, placement } = piece;
       if (!placement || !still.width || !still.height)
@@ -689,11 +729,13 @@ async function encodePartAttempt(
         ? ["scale=flags=accurate_rnd+full_chroma_int", "format=gbrp"]
         : []),
       ...(resize ? [resize] : []),
+      ...(piece.zoom ? [zoomFilter(piece, piece.zoom, frame)] : []),
       ...adjustments,
     ];
-    const delivery = adjustments.length
-      ? [...composite, deliveryMatrix, deliveryFormat]
-      : [deliveryMatrix, ...format];
+    const delivery =
+      adjustments.length || piece.zoom
+        ? [...composite, deliveryMatrix, deliveryFormat]
+        : [deliveryMatrix, ...format];
     if (piece.placement)
       return placed(
         index,

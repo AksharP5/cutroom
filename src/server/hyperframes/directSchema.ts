@@ -31,7 +31,7 @@ const PlacementSchema = z.object({
     .regex(/^#[0-9a-f]{6}$/)
     .nullable(),
 });
-/** One clip's picture: its source, in-point, fit, placement and grade. */
+/** One clip's picture: its source, in-point, fit, placement, grade and zoom. */
 const SourceLayerSchema = z.object({
   /** Project-relative source path, as the clip's `src` names it. */
   src: z.string().min(1),
@@ -49,6 +49,22 @@ const SourceLayerSchema = z.object({
   placement: PlacementSchema.optional(),
   /** The clip's colour grade, drawn as a 3D LUT baked from it before placement. */
   grade: GradeSchema.optional(),
+  /**
+   * A zoom region's punch-in, in frame order and covering the run: from `start` to `end`, the
+   * picture is scaled by `scale` about the frame's top left and moved by `x` and `y` pixels, as
+   * the browser draws it. Only a full-frame video without placement is zoomed here.
+   */
+  zoom: z
+    .array(
+      z.object({
+        start: frame,
+        end: frame,
+        scale: z.number().positive(),
+        x: z.number(),
+        y: z.number(),
+      }),
+    )
+    .optional(),
 });
 /** A run drawn from one source, optionally with a managed title over it. */
 const SourceSegmentSchema = SourceLayerSchema.extend({
