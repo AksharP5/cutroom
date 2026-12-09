@@ -1,7 +1,9 @@
 import { expect, test } from "bun:test";
-import { mkdtemp, rm, truncate, writeFile } from "node:fs/promises";
+import { mkdtemp, rename, rm, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { bundleToSingleHtml } from "@hyperframes/core/compiler";
+import { collectRenderMedia } from "@hyperframes/producer";
 import { getProxyCachePath } from "@hyperframes/studio-server/proxy-transcoder";
 import { Hono } from "hono";
 import { z } from "zod";
@@ -591,6 +593,120 @@ test.skipIf(!tools)(
     } finally {
       await media.dispose();
       await fixture.close();
+    }
+  },
+  60_000,
+);
+
+test.skipIf(!tools)(
+  "the preview's audio plays a video's sound copy once it is made, and its picture keeps the video",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "cutroom-sound-preview-"));
+    const projects = await createProjectStore({
+      dataDir: root,
+      projectsDir: join(root, "projects"),
+    });
+    const review = createReviewService(projects);
+    const media = createMediaService();
+    const app = new Hono();
+    app.route("/api", createHyperframesApi(projects, review, media));
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: app.fetch,
+    });
+    try {
+      const project = await projects.create({ name: "Sound preview" });
+      await numbered(join(project.path, "take.mp4"), "h264");
+      await writeFile(
+        join(project.path, "index.html"),
+        `<!doctype html><html><body><main data-composition-id="main" data-width="1280" data-height="720" data-duration="2"><video id="picture" src="take.mp4" muted data-start="0" data-duration="2" data-track-index="0"></video><audio id="voice" src="take.mp4" data-start="0" data-duration="2" data-track-index="1"></audio></main></body></html>`,
+      );
+      const redirect = await fetch(
+        `${server.url.origin}/api/projects/${project.id}/isolated-preview`,
+        { redirect: "manual" },
+      );
+      const preview = new URL(redirect.headers.get("location")!);
+      const sources = async (query = "") => {
+        const html = await (await fetch(`${preview}${query}`)).text();
+        return Object.fromEntries(
+          [
+            ...html.matchAll(
+              /<(?:audio|video)\b[^>]* id="(\w+)" src="([^"]+)"/g,
+            ),
+          ].map(([, id, src]) => [id, src]),
+        );
+      };
+      // The first preview plays the video file and starts the copy; a later one plays the copy.
+      expect(await sources()).toEqual({
+        picture: "take.mp4",
+        voice: "take.mp4",
+      });
+      const deadline = performance.now() + 10_000;
+      while ((await sources()).voice === "take.mp4") {
+        if (performance.now() > deadline) throw new Error("No sound copy.");
+        await Bun.sleep(20);
+      }
+      expect(await sources()).toEqual({
+        picture: "take.mp4",
+        voice: "take.mp4?cutroom-sound=1",
+      });
+
+      const copy = await media.sound(project, "take.mp4");
+      const sound = await fetch(
+        `${preview.origin}${preview.pathname}/take.mp4?cutroom-sound=1`,
+        { headers: { origin: "null", range: "bytes=4-11" } },
+      );
+      expect(sound.status).toBe(206);
+      expect(sound.headers.get("content-type")).toBe("audio/mp4");
+      expect(sound.headers.get("access-control-allow-origin")).toBe("null");
+      expect(Buffer.from(await sound.arrayBuffer())).toEqual(
+        Buffer.from((await Bun.file(copy!).bytes()).subarray(4, 12)),
+      );
+
+      // Frame captures and export read the video file.
+      expect(await sources("?hf-capture=1")).toEqual({
+        picture: "take.mp4",
+        voice: "take.mp4",
+      });
+      expect(
+        collectRenderMedia(await bundleToSingleHtml(project.path)).audios.map(
+          ({ src }) => src,
+        ),
+      ).toEqual(["take.mp4"]);
+
+      // A file replaced under the same name never plays the old one's copy.
+      const old = Buffer.from(await Bun.file(copy!).bytes());
+      await numbered(join(root, "replacement.mp4"), "h264", { seconds: 3 });
+      await rename(
+        join(root, "replacement.mp4"),
+        join(project.path, "take.mp4"),
+      );
+      while (!(await media.request(project, "take.mp4", "probe")).artifact)
+        await Bun.sleep(20);
+      expect(await sources()).toEqual({
+        picture: "take.mp4",
+        voice: "take.mp4",
+      });
+      const served = Buffer.from(
+        await (
+          await fetch(
+            `${preview.origin}${preview.pathname}/take.mp4?cutroom-sound=1`,
+            { headers: { origin: "null" } },
+          )
+        ).arrayBuffer(),
+      );
+      expect(served.equals(old)).toBe(false);
+      const current = await media.sound(project, "take.mp4");
+      expect([
+        await Bun.file(join(project.path, "take.mp4")).bytes(),
+        ...(current ? [await Bun.file(current).bytes()] : []),
+      ]).toContainEqual(new Uint8Array(served));
+    } finally {
+      server.stop(true);
+      await media.dispose();
+      await projects.close();
+      await rm(root, { recursive: true, force: true });
     }
   },
   60_000,

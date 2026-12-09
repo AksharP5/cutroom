@@ -4,6 +4,13 @@ import { ProjectRateSchema } from "./projectFormat.ts";
 export const MediaInfoSchema = z.object({
   channels: z.number().int().positive().optional(),
   duration: z.number().positive().optional(),
+  /**
+   * The file a stream copy of a video's one sound track keeps every sample of, on the video's
+   * clock, which the preview plays alone: M4A for AAC or MP3 (it keeps their timestamps and
+   * priming trim), WAV for little-endian PCM that starts with the video. Only for MP4 and
+   * QuickTime files.
+   */
+  soundCopy: z.enum(["m4a", "wav"]).optional(),
   video: z
     .object({
       width: z.number().int().positive(),

@@ -94,6 +94,7 @@ const priority = {
   pieces: 1,
   proxy: 2,
   ramp: 2,
+  sound: 2,
   filmstrip: 3,
   pcm: 3,
   scrub: 4,
@@ -556,6 +557,8 @@ export function createMediaService(
         throw new HttpError(422, "The media has no video stream.");
       if ((kind === "proxy" || kind === "pieces") && !makesProxy(info.video!))
         throw new HttpError(422, "This video needs no editing proxy.");
+      if (kind === "sound" && !info.soundCopy)
+        throw new HttpError(422, "This media has no sound to copy.");
       if (kind === "frame" || kind === "thumbnail") {
         if (!info.video)
           throw new HttpError(422, "The media has no video stream.");
@@ -924,6 +927,23 @@ export function createMediaService(
         },
       );
       return result?.state ?? null;
+    },
+    /**
+     * A video's sound alone, for the preview's `<audio>`: the copy once made. Until then null,
+     * with the copy started; null for media whose sound it does not copy.
+     */
+    async sound(project: Project, path: string) {
+      const result = await request(project, path, "sound").catch(
+        (error: unknown) => {
+          if (
+            error instanceof HttpError &&
+            (error.status === 422 || error.status === 404)
+          )
+            return null;
+          throw error;
+        },
+      );
+      return result?.artifact ?? null;
     },
     /** A video's editing proxy as the preview asks for it, which marks it as waited on. */
     async proxyPoll(project: Project, path: string) {

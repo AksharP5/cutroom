@@ -151,6 +151,7 @@ import {
 import { trackGainPreview } from "./trackGainPreview";
 import { prepareRampExport } from "./rampExport";
 import { prepareRampPreview, rampSliceResponse } from "./rampPreview";
+import { previewSound, SOUND_PARAM, soundPreview } from "./soundPreview";
 import { frameTime } from "../../shared/timeline/apply";
 import { formatTimecode } from "../../shared/timeline/timecode";
 import { parseFps } from "@hyperframes/core";
@@ -1643,6 +1644,26 @@ export function createHyperframesApi(
           .map(encodeURIComponent)
           .join("/");
         target = `/projects/${encodeURIComponent(projectId)}/preview/${composition ? "comp/" : ""}${asset}`;
+        // A copy that went since the document named it gives way to the video file.
+        if (!composition && url.searchParams.has(SOUND_PARAM)) {
+          const sound = media
+            ? await previewSound(
+                media,
+                project,
+                relative(project.path, canonical),
+              )
+            : null;
+          url.searchParams.delete(SOUND_PARAM);
+          if (sound) {
+            const file = Bun.file(sound);
+            const wav = (await file.slice(0, 4).text()) === "RIFF";
+            const served = new Response(file, {
+              headers: { "content-type": wav ? "audio/wav" : "audio/mp4" },
+            });
+            isolate(served.headers);
+            return served;
+          }
+        }
         if (!composition && !url.searchParams.has("hf-proxy"))
           assetContentType = getMimeType(file);
         // The runtime's request for a video its browser cannot decode. Cutroom's media service
@@ -1738,8 +1759,13 @@ export function createHyperframesApi(
       headers.delete("ETag");
       headers.set("Cache-Control", "no-store");
     }
+    // After the ramps, whose prepared runs replace the sound of the clips they play.
+    const served =
+      media && response.ok && !url.searchParams.has("hf-capture")
+        ? await soundPreview(ramp?.html ?? html, url, prefix, project, media)
+        : (ramp?.html ?? html);
     const mix = trackGainPreview(
-      ramp?.html ?? html,
+      served,
       activeCompositionPath,
       Boolean(audition),
     );
@@ -1759,7 +1785,7 @@ export function createHyperframesApi(
         ? await previewDependencies(project.path, activeCompositionPath)
         : null;
     const document = previewDocument(
-      ramp?.html ?? html,
+      served,
       activeCompositionPath,
       dependencies,
       mix.signature,
@@ -1792,7 +1818,7 @@ export function createHyperframesApi(
         authored,
         compiled,
         mix,
-        served: { html: ramp?.html ?? html },
+        served: { html: served },
       };
     };
     if (timingOnly) {

@@ -15,6 +15,7 @@ export const MediaKindSchema = z.enum([
   "pieces",
   "ramp",
   "pcm",
+  "sound",
 ]);
 export type MediaKind = z.infer<typeof MediaKindSchema>;
 /** A ramp run as `rampRuns.ts` derives it; the worker rebuilds the same samples from it. */

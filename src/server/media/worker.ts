@@ -23,6 +23,7 @@ import { MediaInfoSchema, mediaSettings } from "../../shared/media";
 import { proxyFilter, scaleFilter, scrubFilter, tileWidth } from "./settings";
 import { chromeColourGuess } from "../hyperframes/videoColour";
 import { localMediaInputOptions } from "./input";
+import { mediaArtifacts } from "./cacheKeys";
 import {
   mediaClock,
   mediaClockOrigin,
@@ -176,7 +177,7 @@ try {
       "error",
       ...localMediaInputOptions,
       "-show_entries",
-      "format=format_name,start_time,duration:stream=codec_type,codec_name,pix_fmt,color_transfer,channels,width,height,avg_frame_rate,r_frame_rate,sample_aspect_ratio,start_time,duration:stream_tags=alpha_mode,DURATION:stream_disposition=attached_pic:stream_side_data=rotation",
+      "format=format_name,start_time,duration:stream=codec_type,codec_name,pix_fmt,color_transfer,channels,width,height,avg_frame_rate,r_frame_rate,sample_aspect_ratio,start_time,duration,bit_rate:stream_tags=alpha_mode,DURATION:stream_disposition=attached_pic:stream_side_data=rotation",
       "-of",
       "json",
       task.source,
@@ -203,6 +204,7 @@ try {
             sample_aspect_ratio: z.string().optional(),
             start_time: z.string().optional(),
             duration: z.string().optional(),
+            bit_rate: z.string().optional(),
             disposition: z.object({ attached_pic: z.number() }).optional(),
             side_data_list: z
               .array(z.object({ rotation: z.number().optional() }))
@@ -252,10 +254,30 @@ try {
       declaredDuration > 0
         ? declaredDuration
         : (trackEnd ?? streamStart) - streamStart;
+    const copyable =
+      !!video &&
+      probe.streams.filter((stream) => stream.codec_type === "audio").length ===
+        1 &&
+      !!probe.format.format_name?.split(",").includes("mp4");
+    // WAV has no start time, and a RIFF header no size past 4 GiB.
+    const wav =
+      Number(audio?.start_time) === 0 &&
+      ((Number(audio?.bit_rate) || Infinity) * (duration || Infinity)) / 8 <
+        2 ** 32 - 2 ** 20;
     const info = MediaInfoSchema.parse({
       duration:
         Number.isFinite(duration) && duration > 0 ? duration : undefined,
       channels: audio?.channels,
+      soundCopy: !copyable
+        ? undefined
+        : ["aac", "mp3"].includes(audio?.codec_name ?? "")
+          ? "m4a"
+          : wav &&
+              ["pcm_s16le", "pcm_s24le", "pcm_s32le", "pcm_f32le"].includes(
+                audio?.codec_name ?? "",
+              )
+            ? "wav"
+            : undefined,
       video: video && {
         width: rotated ? video.height : video.width,
         height: rotated ? video.width : video.height,
@@ -290,6 +312,25 @@ try {
     );
     if (!result?.success)
       throw new Error(result?.stderr || "Could not prepare ramp audio.");
+  } else if (task.kind === "sound") {
+    const format = task.info?.soundCopy;
+    if (!format) throw new Error("This media has no sound to copy.");
+    // The sound track alone, its packets and clock untouched, for the preview's `<audio>`: a
+    // seek then reads sound, not the picture's bytes around it.
+    await run([
+      ...ffmpeg,
+      ...localMediaInputOptions,
+      "-i",
+      task.source,
+      "-map",
+      "0:a:0",
+      "-c:a",
+      "copy",
+      ...(format === "m4a"
+        ? ["-movflags", "+faststart", "-f", "mp4"]
+        : ["-f", "wav"]),
+      join(task.directory, mediaArtifacts.sound),
+    ]);
   } else if (task.kind === "peaks") {
     const channels = task.info?.channels;
     if (!channels) throw new Error("The media has no audio stream.");
