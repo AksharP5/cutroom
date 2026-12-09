@@ -1,5 +1,8 @@
 import { expect, test } from "bun:test";
-import { planCaptureBrowsers } from "../src/server/hyperframes/exportMemory";
+import {
+  PARALLEL_ENCODES,
+  planCaptureBrowsers,
+} from "../src/server/hyperframes/exportMemory";
 import {
   captureDocument,
   countCaptureMedia,
@@ -115,7 +118,7 @@ test("a 280-clip timeline starts one capture browser where HyperFrames started f
   // Five started with 14 GiB free and took the machine to 3 GiB within seconds.
   expect(
     planCaptureBrowsers({ available: 14 * GiB, mediaClips: 280, frames: 150 }),
-  ).toEqual({ browsers: 1 });
+  ).toMatchObject({ browsers: 1 });
 });
 
 test("an export that would exhaust memory is refused with what it needs", () => {
@@ -130,12 +133,48 @@ test("an export that would exhaust memory is refused with what it needs", () => 
   });
 });
 
+test("the need is rounded up and the free memory down, so a refusal never reads as enough", () => {
+  // 3.76 GiB needed with 3.75 GiB free once read as "3.8 GB ... and 3.8 GB is free".
+  const plan = planCaptureBrowsers({
+    available: 3.751 * GiB,
+    mediaClips: 1,
+    frames: 0,
+  });
+  expect(plan).toEqual({
+    refusal:
+      "This export needs about 3.8 GB of free memory and 3.7 GB is free. Close other apps and try again.",
+  });
+});
+
+test("short memory runs fewer source encoders beside the browser before it refuses", () => {
+  // Review 7's 112 captured frames of a 1080p export, refused at 6.2 GB free for wanting 7.1 GB.
+  const plan = {
+    mediaClips: 3,
+    frames: 112,
+    sourcePixels: 1920 * 1080,
+    outputPixels: 1920 * 1080,
+  };
+  const encoders = (available: number) => {
+    const planned = planCaptureBrowsers({
+      ...plan,
+      available: available * GiB,
+    });
+    return "encoders" in planned ? planned.encoders : planned.refusal;
+  };
+  expect(encoders(7.1)).toBe(Math.min(PARALLEL_ENCODES, 4));
+  expect(encoders(6.2)).toBe(Math.min(PARALLEL_ENCODES, 2));
+  expect(encoders(4.8)).toBe(1);
+  expect(encoders(4.6)).toBe(
+    "This export needs about 4.7 GB of free memory and 4.6 GB is free. Close other apps and try again.",
+  );
+});
+
 test("a short range uses two browsers, a long one on a light timeline more", () => {
   const light = { available: 14 * GiB, mediaClips: 16 };
-  expect(planCaptureBrowsers({ ...light, frames: 150 })).toEqual({
+  expect(planCaptureBrowsers({ ...light, frames: 150 })).toMatchObject({
     browsers: 2,
   });
-  expect(planCaptureBrowsers({ ...light, frames: 30 })).toEqual({
+  expect(planCaptureBrowsers({ ...light, frames: 30 })).toMatchObject({
     browsers: 1,
   });
   const long = planCaptureBrowsers({ ...light, frames: 1350 });
@@ -145,7 +184,7 @@ test("a short range uses two browsers, a long one on a light timeline more", () 
 test("browsers capturing beside FFmpeg's source encoders leave room for them", () => {
   // A 280-clip timeline at 1080p, where some frames draw from the sources.
   const plan = { available: 7.5 * GiB, mediaClips: 280, frames: 150 };
-  expect(planCaptureBrowsers(plan)).toEqual({ browsers: 1 });
+  expect(planCaptureBrowsers(plan)).toMatchObject({ browsers: 1 });
   expect(
     planCaptureBrowsers({ ...plan, sourcePixels: 1920 * 1080 }),
   ).toHaveProperty("refusal");
@@ -160,7 +199,7 @@ test("a long timeline with short captured runs accounts for its inactive media",
       frames: 720,
       sourcePixels: 1920 * 1080,
     }),
-  ).toEqual({ browsers: 1 });
+  ).toMatchObject({ browsers: 1 });
 });
 
 test("a 4K export leaves room for its encoder, which ProRes needs most of", () => {
@@ -173,13 +212,13 @@ test("a 4K export leaves room for its encoder, which ProRes needs most of", () =
       available: 6 * GiB,
       outputPixels: 1920 * 1080,
     }),
-  ).toEqual({ browsers: 2 });
+  ).toMatchObject({ browsers: 2 });
   expect(
     planCaptureBrowsers({ ...plan, available: 6 * GiB, outputPixels: uhd }),
   ).toHaveProperty("refusal");
   expect(
     planCaptureBrowsers({ ...plan, available: 8 * GiB, outputPixels: uhd }),
-  ).toEqual({ browsers: 2 });
+  ).toMatchObject({ browsers: 2 });
   expect(
     planCaptureBrowsers({
       ...plan,
@@ -187,5 +226,5 @@ test("a 4K export leaves room for its encoder, which ProRes needs most of", () =
       outputPixels: uhd,
       prores: true,
     }),
-  ).toEqual({ browsers: 1 });
+  ).toMatchObject({ browsers: 1 });
 });

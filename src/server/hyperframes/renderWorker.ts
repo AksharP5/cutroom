@@ -53,6 +53,8 @@ const Input = z.object({
         })
         .optional(),
       captureBrowsers: z.int().positive().optional(),
+      /** Source encoders beside the capture browsers. */
+      captureEncoders: z.int().positive().optional(),
       /** Why frame capture would not fit in memory; a fallback fails with it instead of starting. */
       captureRefusal: z.string().optional(),
     })
@@ -290,7 +292,12 @@ try {
     if (encoding && capture)
       spliceSourceParts(
         capture,
-        encodeSourceParts({ ...encoding, gpu: false, onFrames: () => {} }).then(
+        encodeSourceParts({
+          ...encoding,
+          gpu: false,
+          encoders: input.direct?.captureEncoders,
+          onFrames: () => {},
+        }).then(
           ({ parts }) => parts,
           (error: unknown) => {
             throw new ExportStageError("encode", error);
