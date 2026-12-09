@@ -27,12 +27,21 @@ import {
   patchElementInHtml,
 } from "@hyperframes/studio-server";
 import type { HistoryWho } from "../history/historyLog";
-import { randomClipId, trackLabel } from "../../shared/timeline/apply";
+import {
+  randomClipId,
+  rippleAlong,
+  TimelineError,
+  trackLabel,
+} from "../../shared/timeline/apply";
+import type { ClipOrigin } from "../../shared/timeline/apply";
 import { emptyTimelineSettings } from "../../shared/timeline/schema";
 import { REGION_ATTRIBUTE } from "../../shared/timeline/regionStyle";
 import {
+  type ParsedComposition,
   parseComposition,
+  patchComposition,
   refreshGeneratedStyles,
+  timelineReadbackMatches,
 } from "../timeline/composition";
 import { lockedCompositionTracks } from "../projects/lockedCompositionTracks";
 import { recordClipIds, usedClipIds } from "../projects/ids";
@@ -40,7 +49,11 @@ import { projectPath, readSource } from "../projects/store";
 import { projectWritePath } from "../projects/path";
 import type { ProjectStore } from "../projects/store";
 import { localMediaPath } from "../../shared/media";
-import { followTranscript } from "../captions/project";
+import {
+  CAPTIONS_TRACK_KIND,
+  followTranscript,
+  placedCaptions,
+} from "../captions/project";
 import {
   applyTranscriptCuts,
   originalClip,
@@ -347,6 +360,8 @@ export function createTranscriptService(
           partners,
           shifted,
           frames,
+          tracks: own,
+          changes,
         } = applyTranscriptCuts(
           source.content,
           transcript,
@@ -366,17 +381,60 @@ export function createTranscriptService(
             ]),
           ),
         );
+        const settings =
+          document.timelines[transcript.sourceFile] ?? emptyTimelineSettings();
+        // Sync-locked tracks lose and gain the same time, as for a ripple delete. Captions of these
+        // words are placed again below.
+        let rippled = cut;
+        let written: ParsedComposition | undefined;
+        if (changes.length) {
+          const parsed = parseComposition(cut, settings);
+          const captions = cut.includes(
+            `data-track-kind="${CAPTIONS_TRACK_KIND}"`,
+          )
+            ? (await placedCaptions(project, transcript.sourceFile, cut)).find(
+                (item) => item.captions.transcriptId === transcript.id,
+              )
+            : undefined;
+          const origins = new Map<string, ClipOrigin>();
+          try {
+            const timeline = rippleAlong(
+              parsed.timeline,
+              own,
+              changes,
+              new Set(captions ? [captions.clipId] : []),
+              {
+                retired: used,
+                newId: (base, from, taken) => {
+                  const id = randomClipId(base, from, taken);
+                  used.add(id);
+                  return id;
+                },
+                onCreate: (id, origin) => origins.set(id, origin),
+              },
+            );
+            if (timeline !== parsed.timeline) {
+              rippled = patchComposition(parsed, timeline, origins);
+              written = parseComposition(rippled, settings);
+              if (!timelineReadbackMatches(written.timeline, timeline))
+                throw new TimelineError(
+                  "unsupported",
+                  "The clips after this cut cannot be moved in the composition exactly. Edit the source instead.",
+                );
+            }
+          } catch (error) {
+            if (error instanceof TimelineError)
+              throw new HttpError(409, error.message);
+            throw error;
+          }
+        }
         // A piece that keeps its zoom gets that zoom's rules, with the ramps a razor would leave.
         const after =
-          (cut.includes(REGION_ATTRIBUTE) &&
+          (rippled.includes(REGION_ATTRIBUTE) &&
             refreshGeneratedStyles(
-              parseComposition(
-                cut,
-                document.timelines[transcript.sourceFile] ??
-                  emptyTimelineSettings(),
-              ),
+              written ?? parseComposition(rippled, settings),
             )) ||
-          cut;
+          rippled;
         // The original piece and every old piece leave the file, so their ids are spent too.
         await recordClipIds(project, used);
         transcript.cutWordIds = nextIds;
@@ -385,7 +443,7 @@ export function createTranscriptService(
         // A partner the owner unlinked since the last cut is no longer Script's to cut.
         transcript.original.partners = partners.length ? partners : undefined;
         // Captions of these words follow the cut in the same undo step.
-        const captions = await followTranscript(
+        const followed = await followTranscript(
           project,
           transcript,
           transcript.sourceFile,
@@ -396,12 +454,12 @@ export function createTranscriptService(
           throw error;
         });
         await store.writeDocument(project, document, [
-          ...(captions?.files ?? []),
+          ...(followed?.files ?? []),
           {
             sourceFile: transcript.sourceFile,
             absPath: await projectWritePath(project, transcript.sourceFile),
             before: source.content,
-            after: captions?.html ?? after,
+            after: followed?.html ?? after,
             expectedVersion: source.version,
           },
         ]);

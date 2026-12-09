@@ -202,7 +202,7 @@ test("script cuts protect a kept word inside a gap the cut union merges", async 
   }
 });
 
-test("script cuts alter real media offsets, ripple one lane, restore, and share undo", async () => {
+test("script cuts alter real media offsets, ripple the tracks that follow, restore, and share undo", async () => {
   const fixture = await projectFixture();
   try {
     const project = await fixture.store.create({ name: "Script cuts" });
@@ -243,17 +243,20 @@ test("script cuts alter real media offsets, ripple one lane, restore, and share 
     expect(
       document.querySelector("#following")?.getAttribute("data-start"),
     ).toBe("8");
+    // A clip on a sync-locked track moves with the cut, as it does for a ripple delete.
     expect(
       document.querySelector("#other-track")?.getAttribute("data-start"),
-    ).toBe("8");
+    ).toBe("6");
     expect(
       document
         .querySelector("[data-composition-id]")
         ?.getAttribute("data-duration"),
     ).toBe("12");
-    expect(document.querySelector("style")?.textContent).toContain(
-      `#${clips[1]!.id}`,
-    );
+    expect(
+      [...document.querySelectorAll("style")]
+        .map((style) => style.textContent)
+        .join(""),
+    ).toContain(`#${clips[1]!.id}`);
     // The new piece's id is one no clip has had, and the project's id list keeps it spent.
     expect(clips[1]!.id).toMatch(/-cut-[a-z0-9]{6}$/);
     expect(
@@ -491,9 +494,7 @@ test("moving then fully cutting and restoring a clip preserves its lane, positio
       empty.querySelectorAll("video[data-cutroom-transcript]"),
     ).toHaveLength(0);
     expect(empty.querySelector("#later")?.getAttribute("data-start")).toBe("6");
-    expect(empty.querySelector("#other")?.getAttribute("data-start")).toBe(
-      "10",
-    );
+    expect(empty.querySelector("#other")?.getAttribute("data-start")).toBe("6");
     const { value: restored } = await service.cutWords(project, transcript.id, {
       wordIds: ["first", "second"],
       action: "restore",
@@ -1781,6 +1782,91 @@ test("a script cut refuses a clip with a piece moved to another track", async ()
   }
 });
 
+test("a script cut moves B-roll, titles and the music bed on sync-locked tracks, as a ripple delete does", async () => {
+  const duration = (900 * 1001) / 30000;
+  const { fixture, service, project, index, commands } = await offsetProject(
+    "Script with B-roll",
+    offsetTake().replace(
+      "</main>",
+      `<video id="broll" class="clip" src="footage.mp4" muted data-start="10.010" data-duration="3.003" data-track-index="2" data-media-start="0"></video><div id="title" class="clip" data-start="12.012" data-duration="2.002" data-track-index="3">Title</div><audio id="bed" src="footage.mp4" data-start="0" data-duration="${duration}" data-track-index="4" data-media-start="0"></audio><div id="note" class="clip" data-start="12.012" data-duration="2.002" data-track-index="5">Note</div></main>`,
+    ),
+  );
+  try {
+    const transcript = await service.importTranscript(project, {
+      sourceFile: "index.html",
+      mediaPath: "footage.mp4",
+      elementId: "take",
+      language: "en",
+      words: srtWords,
+    });
+    const edit = (action: "cut" | "restore", ...wordIds: string[]) =>
+      service.cutWords(project, transcript.id, { action, wordIds });
+    await commands([{ type: "setTrack", index: 5, syncLock: false }]);
+    const read = async () => {
+      const { document } = parseSourceDocument(await readFile(index, "utf8"));
+      const at = (selector: string) =>
+        [...document.querySelectorAll(selector)].map((element) =>
+          [
+            Number(element.getAttribute("data-start")),
+            Number(element.getAttribute("data-duration")),
+            Number(element.getAttribute("data-media-start") ?? "0"),
+          ].map((seconds) => Math.round((seconds * 30000) / 1001)),
+        );
+      return {
+        take: at("#take, video[data-cutroom-transcript]"),
+        broll: at("[id^=broll]"),
+        title: at("[id^=title]"),
+        bed: at("[id^=bed]"),
+        note: at("#note"),
+        root: at("[data-composition-id]")[0]![1],
+      };
+    };
+    const before = await read();
+    await edit("cut", "w10");
+    const cut = await read();
+    const [first, second] = cut.take;
+    const removed = second![2]! - (first![2]! + first![1]!);
+    expect(removed).toBeGreaterThan(0);
+    expect(cut.broll).toEqual([[300 - removed, 90, 0]]);
+    expect(cut.title).toEqual([[360 - removed, 60, 0]]);
+    // The bed is cut where the words left, and plays on from the same place in the music.
+    expect(cut.bed).toEqual([
+      [0, second![0]!, 0],
+      [second![0]!, 900 - removed - second![0]!, second![0]! + removed],
+    ]);
+    // Sync lock is off on the note's track, so it stays where it was.
+    expect(cut.note).toEqual(before.note);
+    expect(cut.root).toBe(900 - removed);
+
+    await edit("restore", "w10");
+    const restored = await read();
+    expect(restored.broll).toEqual(before.broll);
+    expect(restored.title).toEqual(before.title);
+    expect(restored.bed.map(([start, , media]) => start === media)).toEqual([
+      true,
+      true,
+    ]);
+
+    // A clip that lies wholly inside the cut words is never taken off quietly.
+    await commands([
+      {
+        type: "insert",
+        track: 6,
+        at: 377,
+        clip: { kind: "title", id: "cutaway", text: "Cutaway", duration: 6 },
+      },
+    ]);
+    const unchanged = await readFile(index, "utf8");
+    await expect(edit("cut", "w30")).rejects.toThrow(
+      "Would also remove 1 clip on V5.",
+    );
+    expect(await readFile(index, "utf8")).toBe(unchanged);
+  } finally {
+    await service.dispose();
+    await fixture.close();
+  }
+});
+
 test("script cuts refuse a partner on a locked track, release a sound unlinked from its picture, and name a speed mismatch", async () => {
   const { fixture, service, project, index, lanes, commands } =
     await offsetProject("Partner rules");
@@ -1812,13 +1898,16 @@ test("script cuts refuse a partner on a locked track, release a sound unlinked f
       "Only some of this clip's picture and sound are still linked.",
     );
     // Unlinking all of it releases the sound: Script cuts the picture alone and links nothing.
+    // The sound, on a sync-locked track, loses the same time, as it would for a ripple delete.
     await commands([{ type: "unlink", clipIds: [cut.picture[0]!.id] }]);
-    const released = (await lanes()).sound;
     await edit("w20");
     const after = await lanes();
     expect(after.picture).toHaveLength(3);
     expect(after.picture.every((piece) => piece.link === null)).toBe(true);
-    expect(after.sound).toEqual(released);
+    expect(after.sound.map(({ start }) => start)).toEqual(
+      after.picture.map(({ start }) => start),
+    );
+    expect(after.sound.every((piece) => piece.link === null)).toBe(true);
   } finally {
     await service.dispose();
     await fixture.close();

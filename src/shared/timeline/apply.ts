@@ -3699,6 +3699,85 @@ function removeTime(
   ];
 }
 
+/** Time an edit outside the engine took out (`frames` < 0, from `at`) or put in at `at`. */
+export type TimeChange = { at: number; frames: number };
+
+/**
+ * Ripples the tracks that follow an edit made outside the engine, such as a Script cut, which
+ * rebuilt the `own` tracks itself: sync-locked tracks lose and gain the same time, as they do for a
+ * ripple delete, and refuse to take a clip off whole. `changes` are in the timeline's frames, and
+ * `fixed` clips stay as they are.
+ */
+export function rippleAlong(
+  timeline: Timeline,
+  own: readonly number[],
+  changes: readonly TimeChange[],
+  fixed: ReadonlySet<string>,
+  {
+    newId = randomClipId,
+    retired = new Set(),
+    onCreate = () => {},
+  }: Pick<ApplyOptions, "newId" | "retired" | "onCreate"> = {},
+): Timeline {
+  const tracks = rippleTracks(timeline, []);
+  for (const index of own) tracks.delete(index);
+  if (!tracks.size || !changes.length) return timeline;
+  const taken = usedNames(timeline, retired);
+  const copies = new Map<string, string>();
+  const mint: Minting = {
+    taken,
+    onCreate: (id, origin) => {
+      if ("copyOf" in origin)
+        copies.set(id, copies.get(origin.copyOf) ?? origin.copyOf);
+      onCreate(id, origin);
+    },
+    name: (base, from) => {
+      const id = newId(base, from, taken);
+      taken.add(id);
+      return id;
+    },
+  };
+  const whole = new Map<number, Clip[]>();
+  // Right to left, so every change is still where the original timeline puts it.
+  const clips = changes
+    .toSorted((a, b) => b.at - a.at)
+    .reduce((clips, { at, frames }) => {
+      if (frames > 0)
+        return insertTime(
+          clips,
+          tracks,
+          () => at,
+          frames,
+          timeline,
+          mint,
+          fixed,
+        );
+      reportRemovedTime(
+        clips,
+        tracks,
+        () => at,
+        -frames,
+        undefined,
+        fixed,
+        whole,
+      );
+      return removeTime(
+        clips,
+        tracks,
+        () => at,
+        -frames,
+        timeline,
+        mint,
+        fixed,
+      );
+    }, timeline.clips);
+  assertRippleSync(timeline, clips, tracks, copies);
+  refuseWholeRemovals(timeline, whole, "trim");
+  return updateVersionFits(
+    fitTransitions(settle(timeline, { ...timeline, clips })),
+  );
+}
+
 /** Extending a ripple trim opens time at the old edge, cutting overlapping clips there. */
 function insertTime(
   clips: Clip[],
