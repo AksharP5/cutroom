@@ -6,7 +6,14 @@ import { ProjectDocumentSchema, TranscriptSchema } from "../src/shared/project";
 import { NotebookSchema } from "../src/shared/review";
 import { createTranscriptService } from "../src/server/transcript/service";
 import { listMedia } from "../src/server/projects/media";
-import { TimelineViewSchema } from "../src/shared/timeline/schema";
+import {
+  emptyTimelineSettings,
+  TimelineViewSchema,
+} from "../src/shared/timeline/schema";
+import {
+  parseComposition,
+  refreshGeneratedStyles,
+} from "../src/server/timeline/composition";
 import { createTimelineRoutes } from "../src/server/timeline/routes";
 import { projectFixture } from "./project-fixture";
 
@@ -796,7 +803,7 @@ test("script cuts ripple implicit track zero without moving a nested scene's int
   }
 });
 
-test("script cuts keep the clip's fades on its first and last pieces, and name what a piece changed on its own", async () => {
+test("script cuts keep the clip's fades on its first and last pieces, and a piece's own volume", async () => {
   const fixture = await projectFixture();
   const service = createTranscriptService(fixture.store);
   try {
@@ -855,9 +862,14 @@ test("script cuts keep the clip's fades on its first and last pieces, and name w
     );
     expect(louder).not.toBe(html);
     await writeFile(join(project.path, "index.html"), louder);
-    await expect(cut(["one"])).rejects.toThrow(
-      "One piece of this clip has its own settings, such as its volume or grade. Give every piece the same settings, or undo that change, then edit the script.",
-    );
+    // A piece's own volume stays with it.
+    await cut(["one"]);
+    const volumes = [
+      ...parseSourceDocument(
+        await readFile(join(project.path, "index.html"), "utf8"),
+      ).document.querySelectorAll("video[data-cutroom-transcript]"),
+    ].map((piece) => piece.getAttribute("data-volume"));
+    expect(volumes).toEqual([null, "0.5"]);
   } finally {
     await service.dispose();
     await fixture.close();
@@ -1162,6 +1174,142 @@ test("a sound a frame later in its source stays in sync with its picture through
         expect(restored.getElementById(id)?.getAttribute(name)).toBe(
           originalDocument.getElementById(id)!.getAttribute(name),
         );
+  } finally {
+    await service.dispose();
+    await fixture.close();
+  }
+});
+
+test("a script cut keeps each piece's own gain, zoom and grade, as a razor does", async () => {
+  const { fixture, service, project, index, lanes, commands } =
+    await offsetProject("Polished take");
+  try {
+    const transcript = await service.importTranscript(project, {
+      sourceFile: "index.html",
+      mediaPath: "footage.mp4",
+      elementId: "take",
+      language: "en",
+      words: srtWords,
+    });
+    const edit = (action: "cut" | "restore", ...wordIds: string[]) =>
+      service.cutWords(project, transcript.id, { action, wordIds });
+    await edit("cut", "w7", "w21");
+    const first = await lanes();
+    expect(first.picture).toHaveLength(3);
+    // The polish pass: loudness gives every sound piece its own gain, one shot is punched in and
+    // another graded.
+    await commands([
+      ...first.sound.map(({ id }, piece) => ({
+        type: "setClip",
+        clipId: id,
+        volume: [0.5, 0.8, 1.2][piece],
+      })),
+      {
+        type: "setClip",
+        clipId: first.picture[1]!.id,
+        region: {
+          effect: "zoom",
+          box: { x: 0.25, y: 0.25, width: 0.5, height: 0.5 },
+        },
+      },
+      {
+        type: "setClip",
+        clipId: first.picture[2]!.id,
+        grade: { adjust: { contrast: 0.2 } },
+      },
+    ]);
+    const pieces = async () => {
+      const html = await readFile(index, "utf8");
+      const { document } = parseSourceDocument(html);
+      const zoom = (element: Element) => {
+        const region = element.getAttribute("data-cutroom-region");
+        if (!region) return "-";
+        const { in: rampIn, out: rampOut } = JSON.parse(region);
+        return `zoom ${rampIn > 0 ? "in" : "-"}/${rampOut > 0 ? "out" : "-"}`;
+      };
+      const piece = (
+        selector: string,
+        settings: (element: Element) => string,
+      ) =>
+        [...document.querySelectorAll(selector)]
+          .sort(
+            (a, b) =>
+              Number(a.getAttribute("data-start")) -
+              Number(b.getAttribute("data-start")),
+          )
+          .map((element) => settings(element));
+      return {
+        picture: piece(
+          "video",
+          (element) =>
+            `${zoom(element)} ${element.hasAttribute("data-color-grading") ? "graded" : "-"}`,
+        ),
+        sound: piece("audio", (element) =>
+          element.getAttribute("data-volume")!,
+        ),
+        html,
+      };
+    };
+    const lined = async () => {
+      const { picture, sound } = await lanes();
+      expect(
+        picture.map(({ start, duration, link }) => [start, duration, link]),
+      ).toEqual(
+        sound.map(({ start, duration, link }) => [start, duration, link]),
+      );
+    };
+
+    // A word cut inside the zoomed shot splits it; each half keeps the zoom, ramping only at its
+    // own outer edge, and its sound's gain.
+    await edit("cut", "w10");
+    let after = await pieces();
+    expect(after.picture).toEqual([
+      "- -",
+      "zoom in/- -",
+      "zoom -/out -",
+      "- graded",
+    ]);
+    expect(after.sound).toEqual(["0.5", "0.8", "0.8", "1.2"]);
+    await lined();
+    // Each zoomed piece has its own rules in the zoom stylesheet, which reads as the editor writes it.
+    const ids = (await lanes()).picture.map(({ id }) => id);
+    for (const id of ids.slice(1, 3))
+      expect(after.html).toContain(`[id="${id}"]{--cutroom-zoom:`);
+    expect(
+      refreshGeneratedStyles(
+        parseComposition(after.html, emptyTimelineSettings()),
+      ),
+    ).toBeNull();
+
+    // Restoring the word between the zoomed shot and the graded one keeps their edge as a cut,
+    // and the restored speech plays as the shot before it.
+    await edit("restore", "w21");
+    after = await pieces();
+    expect(after.picture).toEqual([
+      "- -",
+      "zoom in/- -",
+      "zoom -/out -",
+      "- graded",
+    ]);
+    expect(after.sound).toEqual(["0.5", "0.8", "0.8", "1.2"]);
+    await lined();
+
+    // A piece's keyframes cannot move with a cut through its first frame.
+    const { picture } = await lanes();
+    await commands([
+      {
+        type: "setKeyframe",
+        clipId: picture[3]!.id,
+        property: "opacity",
+        frame: 0,
+        value: 0.5,
+      },
+    ]);
+    const before = await readFile(index, "utf8");
+    await expect(edit("cut", "w22")).rejects.toThrow(
+      "A piece of this clip has keyframes or automation, and this cut would move its first frame. Remove them, or make this cut on the timeline.",
+    );
+    expect(await readFile(index, "utf8")).toBe(before);
   } finally {
     await service.dispose();
     await fixture.close();
