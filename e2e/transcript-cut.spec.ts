@@ -161,6 +161,9 @@ test("Script and MCP protect overlapping words and allow editing them together",
   await restore.click();
   await expect(word("um")).not.toHaveClass(/word-cut/);
   await waitForPreview(page, { after: cutPreview });
+  // Script can show the restored words before the editor has the longer timeline, and a seek
+  // past the timeline's end stops at its last frame.
+  await expect(page.locator(".edit-duration")).toHaveText("00:00:03:00");
   await word("go").click();
   await expect(playhead).toHaveText("00:00:01:21");
   expect(await readFile(media)).toEqual(beforeMedia);
