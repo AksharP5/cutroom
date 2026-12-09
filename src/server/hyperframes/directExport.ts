@@ -215,9 +215,9 @@ export async function prepareDirectExport(
   }
   // Grades drawn one straight after another fold into one LUT, so a picture usually runs one lookup
   // per stack: the clip's grade and the adjustments above it when nothing resizes, zooms or places
-  // the picture between them, and otherwise each stack alone. A grade after a steep one starts
-  // another lookup. One bake per distinct grade and one cube per distinct run, at 65 points, written
-  // where every part's FFmpeg reads it.
+  // the picture between them, and otherwise each stack alone. A grade that would make the fold
+  // steep starts another lookup. One bake per distinct grade and one cube per distinct run, at 65
+  // points, written where every part's FFmpeg reads it.
   const baked = new Map<string, string>();
   const grades = layers.flatMap(({ grade, adjustments, overTitle }) => [
     ...(grade ? [grade] : []),
@@ -248,13 +248,14 @@ export async function prepareDirectExport(
     const runs: { grades: Grade[]; lut?: CubeLut3D }[] = [];
     for (const grade of stack) {
       const run = runs.at(-1);
-      const lut = run && (run.lut ?? parsed(run.grades[0]!));
-      // Folded after a steep run, the next grade drifts: exposure +1.5 with contrast 0.8 (5.1)
-      // under a look put 3.3% of colours more than 4/255 off, where two lookups put none.
-      // Exposure +1.5 alone (2.8) put 0.2%.
-      if (run && lut && steepness(lut) <= 3) {
+      const folded =
+        run && composeCubes([run.lut ?? parsed(run.grades[0]!), parsed(grade)]);
+      // A steep fold drifts between its 65 points: exposure +1.5 with contrast 0.8 (5.1) under a
+      // look put 3.3% of colours more than 4/255 off, where two lookups put none. Exposure +1.5
+      // alone (2.8) put 0.2%. So a run folds only while what it folds into stays gentle.
+      if (run && folded && steepness(folded) <= 3) {
         run.grades.push(grade);
-        run.lut = composeCubes([lut, parsed(grade)]);
+        run.lut = folded;
       } else runs.push({ grades: [grade] });
     }
     const paths = [];

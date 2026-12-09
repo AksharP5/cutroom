@@ -294,17 +294,22 @@ async function expectParity(
 }
 
 test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
-  "a look folds into a gentle grade's lookup, and after a steep grade takes its own",
+  "a look folds into a gentle grade's lookup, and takes its own where the fold would turn steep",
   async () => {
     const root = await mkdtemp(join(tmpdir(), "export-fold-"));
     const fps = { num: 30, den: 1 };
     try {
       await source(join(root, "a.mp4"), "640x360", "30", BT709);
-      const lookups = async (grade: Grade) => {
+      const gentle = { adjust: { exposure: 0.2, contrast: 0.1 } };
+      const steep = { adjust: { exposure: 1.5, contrast: 0.8 } };
+      const lookups = async (
+        grade: Grade,
+        look: Grade = { adjust: { contrast: 0.4, saturation: 0.3 } },
+      ) => {
         const html = project(
           fps,
           [{ src: "a.mp4", start: 0, frames: 30, mediaStart: 0 }],
-          { grade, look: { adjust: { contrast: 0.4, saturation: 0.3 } } },
+          { grade, look },
         );
         await writeFile(join(root, "index.html"), html);
         const plan = planDirectExport(html, fps, null);
@@ -321,17 +326,16 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
         const [piece] = prepared.pieces;
         return [piece!.cubes.length, piece!.adjustmentCubes.length];
       };
-      expect(
-        await lookups({ adjust: { exposure: 0.2, contrast: 0.1 } }),
-      ).toEqual([1, 0]);
+      expect(await lookups(gentle)).toEqual([1, 0]);
       // A dark clip rescued: folding the look after it put 3.3% of colours over 4/255 off.
-      expect(
-        await lookups({ adjust: { exposure: 1.5, contrast: 0.8 } }),
-      ).toEqual([2, 0]);
+      expect(await lookups(steep)).toEqual([2, 0]);
+      // The same rescue as the look, over a gentle clip grade, would steepen the fold too.
+      expect(await lookups(gentle, steep)).toEqual([2, 0]);
     } finally {
       await rm(root, { recursive: true, force: true });
     }
   },
+  30_000,
 );
 
 test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
