@@ -713,6 +713,82 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
 );
 
 test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
+  "a strong grade gives frame capture the colours it gives the export from the source",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "export-strong-grade-"));
+    const scratchDir = `${root}-scratch`;
+    const direct = createRenderWorkers({ scratchDir });
+    const capture = createRenderWorkers({ scratchDir, directExport: false });
+    const fps = { num: 30, den: 1 };
+    // A dark clip rescued: three quarters dimmer below its frame number, then brought back up
+    // by a grade whose slope multiplies any error in the picture it grades about fivefold.
+    const rescue = { adjust: { exposure: 1.5, contrast: 0.8 } };
+    const clips = [{ src: "dark.mp4", start: 0, frames: 30, mediaStart: 1 }];
+    try {
+      await Promise.all([
+        source(
+          join(root, "dark.mp4"),
+          "640x360",
+          "30",
+          `drawbox=x=0:y=${BAND}:w=${WIDTH}:h=${HEIGHT - BAND}:color=black@0.75:t=fill,${BT709}`,
+          true,
+        ),
+        command([
+          "ffmpeg",
+          ...["-v", "error", "-f", "lavfi", "-i"],
+          "aevalsrc=0.2*sin(2*PI*(150*t+40*t*t)):s=48000:c=stereo:d=2",
+          join(root, "bed.wav"),
+        ]),
+      ]);
+      // The grade on the clip, then the same grade as a look over it.
+      for (const [index, extras] of [
+        { grade: rescue },
+        { look: rescue },
+      ].entries()) {
+        await writeFile(join(root, "index.html"), project(fps, clips, extras));
+        const outputs = [];
+        for (const [workers, renderer] of [
+          [capture, "capture"],
+          [direct, "direct"],
+        ] as const) {
+          const filename = `${renderer}-${index}.mp4`;
+          const state = workers.start(
+            {
+              project: { id: "strong-grade", dir: root },
+              outputPath: join(root, filename),
+              format: "mp4",
+              fps,
+              quality: "high",
+              jobId: filename,
+            },
+            { filename, directory: root, range: null },
+          );
+          const deadline = Date.now() + 90_000;
+          while (state.status === "rendering" && Date.now() < deadline)
+            await Bun.sleep(50);
+          expect(state.error).toBeUndefined();
+          expect(state.renderer).toBe(renderer);
+          outputs.push(state.outputPath);
+        }
+        await expectParity(outputs[1]!, outputs[0]!, 30);
+        // Nearly every sample must agree too: grading JPEG frames, frame capture put over 6% of
+        // them more than 8/255 from the export from the source; grading lossless frames, 0.05%.
+        const [a, b] = await Promise.all(outputs.map(decode));
+        let far = 0;
+        for (let i = 0; i < a!.length; i++)
+          if (Math.abs(a![i]! - b![i]!) > 8) far++;
+        expect(far / a!.length).toBeLessThan(0.01);
+      }
+    } finally {
+      await Promise.all([direct.cancelAll(), capture.cancelAll()]);
+      await rm(root, { recursive: true, force: true });
+      await rm(scratchDir, { recursive: true, force: true });
+    }
+  },
+  180_000,
+);
+
+test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
   "MP4 preserves authored footage effects in the bundled GSAP slot",
   async () => {
     const root = await mkdtemp(join(tmpdir(), "export-custom-script-"));

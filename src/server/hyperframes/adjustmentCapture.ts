@@ -10,16 +10,19 @@ export function isGradedAdjustment({ attrs }: DefaultTreeAdapterTypes.Element) {
   );
 }
 
-/** Find grades and mounted compositions before the producer chooses its browser mode. */
+/**
+ * Find grades and mounted compositions before the producer chooses its browser mode: whether a
+ * colour adjustment grades what lies beneath it, and whether the browser grades any picture.
+ */
 export function adjustmentSources(html: string) {
+  let adjustment = false;
   let graded = false;
   const scenes = new Set<string>();
   if (
     !html.includes("data-composition-src") &&
-    (!html.includes("data-cutroom-adjustment") ||
-      !html.includes("data-color-grading"))
+    !html.includes(GRADE_ATTRIBUTE)
   )
-    return { graded, scenes };
+    return { adjustment, graded, scenes };
   const visit = (node: DefaultTreeAdapterTypes.Node) => {
     if ("attrs" in node) {
       if (node.attrs.some(({ name }) => name === "data-hidden")) return;
@@ -27,13 +30,14 @@ export function adjustmentSources(html: string) {
         ({ name }) => name === "data-composition-src",
       );
       if (scene?.value) scenes.add(scene.value);
-      graded ||= isGradedAdjustment(node);
+      adjustment ||= isGradedAdjustment(node);
+      graded ||= node.attrs.some(({ name }) => name === GRADE_ATTRIBUTE);
     }
     if ("childNodes" in node) node.childNodes.forEach(visit);
     if ("content" in node) visit(node.content);
   };
   visit(parse(html));
-  return { graded, scenes };
+  return { adjustment, graded, scenes };
 }
 
 /** Shared by the isolated viewer and the headless renderer. Serialized into the composition. */

@@ -110,10 +110,13 @@ try {
     input.sources[entryPath] ??
     (await readFile(entryPath, "utf8").catch(() => ""));
   const seen = new Set([entryPath]);
-  const needsAdjustment = async (html: string): Promise<boolean> => {
-    const { graded, scenes } = adjustmentSources(html);
-    if (graded) return true;
+  const grades = async (
+    html: string,
+  ): Promise<{ adjustment: boolean; graded: boolean }> => {
+    const { adjustment, graded, scenes } = adjustmentSources(html);
+    let found = { adjustment, graded };
     for (const src of scenes) {
+      if (found.adjustment) break;
       if (src.startsWith("//") || /^[a-z][a-z\d+.-]*:/i.test(src)) continue;
       // Mounted composition paths resolve from the project root in the producer.
       const local = [decodedUrlPath(src), src].map((path) =>
@@ -128,12 +131,16 @@ try {
         const source =
           input.sources[join(input.projectDir, path)] ??
           (await readFile(file, "utf8").catch(() => ""));
-        if (await needsAdjustment(source)) return true;
+        const inner = await grades(source);
+        found = {
+          adjustment: found.adjustment || inner.adjustment,
+          graded: found.graded || inner.graded,
+        };
       }
     }
-    return false;
+    return found;
   };
-  const adjustment = await needsAdjustment(entry);
+  const { adjustment, graded } = await grades(entry);
   const capture = input.direct?.plan.segments.filter(
     (segment) => segment.kind === "capture",
   );
@@ -271,7 +278,14 @@ try {
     version: 1,
     projectDir: input.projectDir,
     outputPath: gif ? join(input.scratchDir, "gif.mov") : input.outputPath,
-    options: { ...options, ...(gif && { format: "mov" }), engineConfig },
+    options: {
+      ...options,
+      ...(gif && { format: "mov" }),
+      // A grade's slope multiplies the error of a JPEG frame: exposure +1.5 with contrast 0.8 made
+      // frame capture's colours up to 15/255 off where direct export stays within 4/255.
+      ...(graded && { videoFrameFormat: "png" }),
+      engineConfig,
+    },
   });
   const entryFile = request.options.entryFile ?? "index.html";
   if (request.options.variables) {
@@ -379,6 +393,7 @@ try {
         entryFile: options.entryFile,
         variables: options.variables,
         pageMotionBlur: options.pageMotionBlur,
+        videoFrameFormat: options.videoFrameFormat,
         engineConfig: {
           ...options.engineConfig,
           // The span keeps its BeginFrame default unless screenshots were requested explicitly.

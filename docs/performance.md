@@ -1385,6 +1385,24 @@ We compared 4:4:4 JPEG extraction and JPEG screenshots with PNG for both stages.
 
 PNG lowered mean hard-edge and grain error on all four charts. Cutroom kept JPEG for opaque MP4 capture because the PNG path took 1.5–2.1× as long and used up to 12.5× the extraction space for modest gains in worst-edge error. MP4 delivery uses 8-bit H.264 4:2:0, which subsamples chroma even when its input is lossless. For a full-chroma master, export MOV (ProRes 4444). Whole and marked MOV exports of a synthetic chart decoded as `yuva444p12le` and preserved its alternating one-pixel red and blue stripes.
 
+### Lossless frames under a grade
+
+Frame capture grades the picture it extracted, and a JPEG round trip leaves that picture about a level per channel off on coloured pixels (greys survive exactly). A grade multiplies that error by its slope: exposure +1.5 with contrast 0.8 about fivefold. So when the browser grades any picture, frame capture now extracts opaque SDR footage as PNG, converted as a direct export converts it.
+
+The fixture is a 1280 × 720 video of 32,768 flat 20-pixel patches covering the RGB cube at 32 levels per channel, lossless H.264. Each grade was exported through frame capture and from the source (libx264), and the middle 8 × 8 pixels of every patch were compared with the grade's own maths, `bakeHfColorGradingCube`'s colour function in double precision on the decoded source. Values are mean / maximum error out of 255, then the share of patches more than 4/255 off.
+
+| Grade | Direct export | Frame capture before | Frame capture after |
+| --- | --: | --: | --: |
+| None | 0.21 / 3.0, 0% | 1.32 / 4.5, 0% | unchanged (JPEG) |
+| Exposure 0.2, contrast 0.1 | 1.03 / 3.5, 0% | 1.70 / 6.0, 1.1% | 1.11 / 4.2, 0% |
+| Exposure 1.5, contrast 0.8 | 0.57 / 4.2, 0% | 2.13 / 15.0, 28.4% | 0.59 / 4.2, 0% |
+| The same as a colour adjustment | 0.57 / 4.2, 0% | 2.13 / 15.0, 28.4% | 0.59 / 4.2, 0% |
+| Also temperature 0.6, saturation 0.9, shadows 0.8, highlights −0.8 | 1.08 / 10.6, 2.4% | 2.89 / 28.8, 22.3% | 0.93 / 4.4, 0% |
+
+Under the last grade the 65-point lookup a direct export grades through is now the larger error.
+
+A whole frame-capture export of a graded 10-second 1080p30 clip with moving grain took 31.7 → 39.5 s, 1.25× as long (JPEG → PNG, medians of interleaved runs at a one-minute load of 7 to 8: 32.2, 31.7, 31.7 against 39.4, 39.7; a third PNG run, which the load passed 17 during, is left out). Extracting its 300 frames alone took 2.0 → 4.2 to 5.9 s and 163 → 1,060 MB of disk, so a frame cache of a given size holds about a sixth as many graded frames. Ungraded footage keeps JPEG frames.
+
 ### Chromium screenshot capture
 
 Full Chromium 155 intermittently spent about two seconds inside one `Page.captureScreenshot` call. In a 96 × 54 synthetic loop, frame 11 took 7 ms to seek, inject and finish preparing, then 1,993 ms to capture. Allowing capture outside the viewport or removing the screenshot clip left the stall in place. Chromium’s `CDPScreenshotNewSurface` feature makes the DevTools request submit and read a fresh compositor surface, bypassing the wait for the legacy redraw callback. [Chromium screenshot implementation](https://chromium.googlesource.com/chromium/src/+/refs/heads/main/content/browser/renderer_host/render_widget_host_impl.cc#2401).
