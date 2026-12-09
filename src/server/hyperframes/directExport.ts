@@ -1,4 +1,4 @@
-import { mkdir, readFile, rm } from "node:fs/promises";
+import { mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import {
   buildEncoderArgs,
@@ -22,11 +22,11 @@ import { projectPath } from "../projects/path.ts";
 import {
   bakeGrade,
   composeCubes,
+  readBakedGrade,
   steepness,
   writeBakedGrade,
   writeCube,
 } from "../grade/luts.ts";
-import { parseCubeLut } from "@hyperframes/core/color-luts";
 import type { CubeLut3D } from "@hyperframes/core/color-luts";
 import type { Grade } from "../../shared/timeline/grade.ts";
 import { PARALLEL_ENCODES } from "./exportMemory.ts";
@@ -273,7 +273,7 @@ export async function prepareDirectExport(
     const key = JSON.stringify(grade);
     const known = parsed.get(key);
     if (known) return known;
-    const read = parseCubeLut(await readFile(baked.get(key)!, "utf8"));
+    const read = await readBakedGrade(baked.get(key)!);
     parsed.set(key, read);
     return read;
   };
