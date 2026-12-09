@@ -156,88 +156,101 @@ test("Cutroom's own cuts and b-roll export from the source, and a managed title 
   }
 });
 
-test("a timeline cut in Script exports from its sources, its anchor and marks drawing nothing", async () => {
-  const fixture = await projectFixture();
-  try {
-    const project = ProjectSchema.parse(
-      await (
-        await fixture.request("/projects", "POST", {
-          name: "Script",
-          width: 1920,
-          height: 1080,
-        })
-      ).json(),
-    );
-    const path = join(project.path, "index.html");
-    // A ten-second talking head on its own, as Script cuts it on this build: unlinked, no sound clip.
-    await writeFile(
-      path,
-      edit(await readFile(path, "utf8"), [
+test("a timeline cut in Script exports from its sources, linked or not, its anchor and marks drawing nothing", async () => {
+  for (const linked of [false, true]) {
+    const fixture = await projectFixture();
+    try {
+      const project = ProjectSchema.parse(
+        await (
+          await fixture.request("/projects", "POST", {
+            name: "Script",
+            width: 1920,
+            height: 1080,
+          })
+        ).json(),
+      );
+      const path = join(project.path, "index.html");
+      const unlinked: CommandInput[] = linked
+        ? []
+        : [
+            { type: "unlink", clipIds: ["talk"] },
+            { type: "remove", clipIds: ["talk-audio"] },
+          ];
+      // A ten-second talking head, on its own or linked to its sound, which Script cuts together.
+      await writeFile(
+        path,
+        edit(await readFile(path, "utf8"), [
+          {
+            type: "insert",
+            track: 0,
+            at: 0,
+            clip: { kind: "video", id: "talk", src: "talk.mp4", duration: 300 },
+          },
+          ...unlinked,
+        ]),
+      );
+      await writeFile(join(project.path, "talk.mp4"), "footage");
+      const imported = await fixture.request(
+        `/projects/${project.id}/transcripts/import`,
+        "POST",
         {
-          type: "insert",
-          track: 0,
-          at: 0,
-          clip: { kind: "video", id: "talk", src: "talk.mp4", duration: 300 },
+          mediaPath: "talk.mp4",
+          elementId: "talk",
+          words: Array.from({ length: 10 }, (_, index) => ({
+            id: `w${index}`,
+            text: "word",
+            start: index,
+            end: index + 1,
+          })),
         },
-        { type: "unlink", clipIds: ["talk"] },
-        { type: "remove", clipIds: ["talk-audio"] },
-      ]),
-    );
-    await writeFile(join(project.path, "talk.mp4"), "footage");
-    const imported = await fixture.request(
-      `/projects/${project.id}/transcripts/import`,
-      "POST",
-      {
-        mediaPath: "talk.mp4",
-        elementId: "talk",
-        words: Array.from({ length: 10 }, (_, index) => ({
-          id: `w${index}`,
-          text: "word",
-          start: index,
-          end: index + 1,
-        })),
-      },
-    );
-    expect(imported.status).toBe(201);
-    const { id } = z.object({ id: z.string() }).parse(await imported.json());
-    expect(
-      (
-        await fixture.request(
-          `/projects/${project.id}/transcripts/${id}/cuts`,
-          "POST",
-          { wordIds: ["w2", "w3", "w6"], action: "cut" },
-        )
-      ).status,
-    ).toBe(200);
-    const html = await readFile(path, "utf8");
-    expect(html).toMatch(/<template [^>]*data-cutroom-anchor=/);
-    expect(html.match(/<video[^>]* data-cutroom-transcript=/g)).toHaveLength(3);
-    const plan = planDirectExport(html, fps, null, LIBRARY_SCRIPTS);
-    expect(plan).not.toHaveProperty("reason");
-    expect(plan).not.toHaveProperty("captures");
-    if ("reason" in plan) return;
-    expect(plan.durationFrames).toBe(210);
-    expect(
-      plan.segments.map(({ kind, start, end }) => [kind, start, end]),
-    ).toEqual([
-      ["source", 0, 60],
-      ["source", 60, 120],
-      ["source", 120, 210],
-    ]);
-    // A template with something in it is not Script's empty marker.
-    expect(
-      planDirectExport(
-        html.replace(
-          /(<template [^>]*data-cutroom-anchor=[^>]*>)/,
-          '$1<video src="talk.mp4" data-start="0" data-duration="1"></video>',
+      );
+      expect(imported.status).toBe(201);
+      const { id } = z.object({ id: z.string() }).parse(await imported.json());
+      expect(
+        (
+          await fixture.request(
+            `/projects/${project.id}/transcripts/${id}/cuts`,
+            "POST",
+            { wordIds: ["w2", "w3", "w6"], action: "cut" },
+          )
+        ).status,
+      ).toBe(200);
+      const html = await readFile(path, "utf8");
+      expect(html).toMatch(/<template [^>]*data-cutroom-anchor=/);
+      expect(html.match(/<video[^>]* data-cutroom-transcript=/g)).toHaveLength(
+        3,
+      );
+      // Each linked piece keeps its sound, which plays alongside rather than being drawn.
+      expect(
+        html.match(/<audio[^>]* data-cutroom-partner=/g) ?? [],
+      ).toHaveLength(linked ? 3 : 0);
+      const plan = planDirectExport(html, fps, null, LIBRARY_SCRIPTS);
+      expect(plan).not.toHaveProperty("reason");
+      expect(plan).not.toHaveProperty("captures");
+      if ("reason" in plan) return;
+      expect(plan.durationFrames).toBe(210);
+      expect(
+        plan.segments.map(({ kind, start, end }) => [kind, start, end]),
+      ).toEqual([
+        ["source", 0, 60],
+        ["source", 60, 120],
+        ["source", 120, 210],
+      ]);
+      // A template with something in it is not Script's empty marker.
+      expect(
+        planDirectExport(
+          html.replace(
+            /(<template [^>]*data-cutroom-anchor=[^>]*>)/,
+            '$1<video src="talk.mp4" data-start="0" data-duration="1"></video>',
+          ),
+          fps,
+          null,
+          LIBRARY_SCRIPTS,
         ),
-        fps,
-        null,
-        LIBRARY_SCRIPTS,
-      ),
-    ).toHaveProperty("reason");
-  } finally {
-    await fixture.close();
+      ).toHaveProperty("reason");
+    } finally {
+      await fixture.close();
+    }
   }
 });
 
