@@ -19,10 +19,12 @@ import {
   MediaListSchema,
   SourceSchema,
   TranscriptJobSchema,
+  TranscriptListSchema,
   TranscriptViewSchema,
   WordSchema,
   type MediaClip,
   type TranscriptJob,
+  type TranscriptList,
   type TranscriptView,
 } from "../../shared/project";
 import type { CaptionsView } from "../../shared/captions";
@@ -35,7 +37,6 @@ import {
 } from "./CaptionControls";
 import { ApiError, api, json, timecode } from "../api";
 
-const viewsSchema = z.object({ transcripts: z.array(TranscriptViewSchema) });
 function readJob(projectId: string) {
   try {
     const value: unknown = JSON.parse(
@@ -120,6 +121,9 @@ export const ScriptPanel = memo(function ScriptPanel({
 }) {
   const [media, setMedia] = useState<MediaClip[] | null>(null);
   const [views, setViews] = useState<TranscriptView[]>([]);
+  const [unreadable, setUnreadable] = useState<TranscriptList["unreadable"]>(
+    [],
+  );
   const [captions, setCaptions] = useState<CaptionsView[]>([]);
   const [captionEdit, setCaptionEdit] = useState<
     | { kind: "text"; wordId: string; text: string }
@@ -167,7 +171,7 @@ export const ScriptPanel = memo(function ScriptPanel({
         api(`/projects/${projectId}/media`, MediaListSchema, {
           signal: request.signal,
         }),
-        api(`/projects/${projectId}/transcripts`, viewsSchema, {
+        api(`/projects/${projectId}/transcripts`, TranscriptListSchema, {
           signal: request.signal,
         }),
         api(`/projects/${projectId}/captions`, CaptionsListSchema, {
@@ -177,6 +181,7 @@ export const ScriptPanel = memo(function ScriptPanel({
       if (request.signal.aborted) return;
       setMedia(clips.media);
       setViews(scripts.transcripts);
+      setUnreadable(scripts.unreadable);
       setCaptions(placed.captions);
       const completed = scripts.transcripts.find(
         (transcript) => transcript.id === pendingTranscript.current,
@@ -226,6 +231,10 @@ export const ScriptPanel = memo(function ScriptPanel({
   const active = views.find(
     (transcript) =>
       selectedClip && clipKey(transcript) === clipKey(selectedClip),
+  );
+  // Its scripts are left out while its timeline can't be read, so transcribing it again would fail.
+  const offline = unreadable.find(
+    ({ sourceFile }) => sourceFile === selectedClip?.sourceFile,
   );
   const activeCaptions = captions.find(
     (item) => item.transcriptId === active?.id,
@@ -425,7 +434,7 @@ export const ScriptPanel = memo(function ScriptPanel({
               : [{ value: "", label: "No audio or video clips" }]
           }
         />
-        {!active && (
+        {!active && !offline && (
           <button
             className="primary-button"
             disabled={!selectedClip || busy || job?.status === "running"}
@@ -550,6 +559,7 @@ export const ScriptPanel = memo(function ScriptPanel({
           )}
         </div>
       )}
+      {offline && <p className="script-empty">{offline.reason}</p>}
       {media !== null && !selectedClip && (
         <p className="script-empty">
           Add a clip to the timeline to transcribe it.

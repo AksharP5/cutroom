@@ -17,8 +17,10 @@ import { WordSchema } from "../../shared/project";
 import type {
   CutWords,
   Project,
+  ProjectDocument,
   TranscriptImport,
   TranscriptJob,
+  TranscriptList,
 } from "../../shared/project";
 import { HttpError } from "../../shared/errors";
 import { createJobMachine } from "../../shared/jobs";
@@ -35,8 +37,10 @@ import {
 } from "../../shared/timeline/apply";
 import type { ClipOrigin } from "../../shared/timeline/apply";
 import { emptyTimelineSettings } from "../../shared/timeline/schema";
-import type { RippleCut } from "../../shared/timeline/schema";
+import type { RippleCut, Timeline } from "../../shared/timeline/schema";
 import { rippleCutSuffix, rippleGapSuffix } from "../../shared/timeline/labels";
+import { formatTimecode } from "../../shared/timeline/timecode";
+import { readTimeline } from "../timeline/read";
 import { REGION_ATTRIBUTE } from "../../shared/timeline/regionStyle";
 import {
   type ParsedComposition,
@@ -62,6 +66,7 @@ import {
   originalClip,
   mediaElement,
   transcriptStart,
+  playsTwice,
   transcriptView,
 } from "./cuts";
 
@@ -129,6 +134,26 @@ export function createTranscriptService(
   const admitting = new Set<string>();
   let disposed = false;
   const availability = dependencies.availability ?? transcriptionAvailability;
+  /** The composition's timeline as the editor reads `html`; refused as the editor refuses it. */
+  const played = (
+    project: Project,
+    sourceFile: string,
+    html: string,
+    document: ProjectDocument,
+  ) =>
+    readTimeline(
+      project,
+      sourceFile,
+      html,
+      document.timelines[sourceFile] ?? emptyTimelineSettings(),
+    ).then(
+      ({ parsed }) => parsed.timeline,
+      (error: unknown) => {
+        throw error instanceof TimelineError
+          ? new HttpError(422, error.message)
+          : error;
+      },
+    );
   const readClip = async (
     project: Project,
     input: Pick<TranscriptImport, "sourceFile" | "mediaPath" | "elementId">,
@@ -276,6 +301,11 @@ export function createTranscriptService(
         createdAt: new Date().toISOString(),
         original,
       };
+      // Read before saving, so a timeline that can't be read refuses the import and saves nothing.
+      const view = transcriptView(
+        transcript,
+        await played(project, clip.sourceFile, after, document),
+      );
       document.transcripts.push(transcript);
       signal?.throwIfAborted();
       await store.writeDocument(
@@ -293,7 +323,7 @@ export function createTranscriptService(
               },
             ],
       );
-      return transcriptView(transcript);
+      return view;
     };
     return store.mutate(project, "Import transcript", save, who);
   };
@@ -348,6 +378,12 @@ export function createTranscriptService(
             409,
             "The composition changed. Refresh the script before cutting.",
           );
+        const timeline = await played(
+          project,
+          transcript.sourceFile,
+          source.content,
+          document,
+        );
         const nextIds = [...selected];
         transcript.original.start = transcriptStart(
           parseSourceDocument(source.content).document,
@@ -357,10 +393,7 @@ export function createTranscriptService(
           nextIds.length === previousIds.size &&
           nextIds.every((id) => previousIds.has(id))
         )
-          return transcriptView(
-            transcript,
-            parseSourceDocument(source.content).document,
-          );
+          return transcriptView(transcript, timeline);
         // Pieces take ids no clip in the project has had, as timeline edits do.
         const used = new Set([
           ...(await usedClipIds(project)),
@@ -402,6 +435,20 @@ export function createTranscriptService(
             ]),
           ),
         );
+        // After the cut is planned, so a refusal that names the clip's own problem, such as a
+        // linked sound that starts elsewhere, wins over this one.
+        const twice =
+          input.action === "cut" &&
+          playsTwice(transcript, timeline, new Set(input.wordIds));
+        if (twice) {
+          const [first, second] = twice.frames.map((frame) =>
+            formatTimecode(frame, timeline.fps),
+          );
+          throw new HttpError(
+            422,
+            `"${twice.word.text}" plays twice, at ${first} and ${second}. Script can't cut a word that plays twice.`,
+          );
+        }
         const settings =
           document.timelines[transcript.sourceFile] ?? emptyTimelineSettings();
         // Sync-locked tracks lose and gain the same time, as for a ripple delete. Captions of these
@@ -494,22 +541,27 @@ export function createTranscriptService(
           transcript,
           transcript.sourceFile,
           after,
+          document.timelines[transcript.sourceFile] ?? emptyTimelineSettings(),
         ).catch((error: unknown) => {
           // Captions that cannot be read back stay as they are; the cut still applies.
           if (error instanceof HttpError) return null;
           throw error;
         });
+        const html = followed?.html ?? after;
         await store.writeDocument(project, document, [
           ...(followed?.files ?? []),
           {
             sourceFile: transcript.sourceFile,
             absPath: await projectWritePath(project, transcript.sourceFile),
             before: source.content,
-            after: followed?.html ?? after,
+            after: html,
             expectedVersion: source.version,
           },
         ]);
-        return transcriptView(transcript);
+        return transcriptView(
+          transcript,
+          await played(project, transcript.sourceFile, html, document),
+        );
       },
       who,
       { relabel: label },
@@ -703,19 +755,42 @@ export function createTranscriptService(
       await Promise.allSettled([...running]);
     },
     list: async (project: Project) => {
-      const sources = new Map<string, Promise<Document>>();
-      return Promise.all(
-        (await store.document(project)).transcripts.map(async (transcript) => {
-          let source = sources.get(transcript.sourceFile);
-          if (!source) {
-            source = readSource(project, transcript.sourceFile).then(
-              ({ content }) => parseSourceDocument(content).document,
-            );
-            sources.set(transcript.sourceFile, source);
+      const document = await store.document(project);
+      const timelines = new Map<string, Promise<Timeline | string>>();
+      const views = await Promise.all(
+        document.transcripts.map(async (transcript) => {
+          const { sourceFile } = transcript;
+          let timeline = timelines.get(sourceFile);
+          if (!timeline) {
+            // A composition the editor can't read either leaves out only its own transcripts,
+            // and says why.
+            timeline = readSource(project, sourceFile)
+              .then(({ content }) =>
+                played(project, sourceFile, content, document),
+              )
+              .catch((error: unknown) => {
+                if (error instanceof HttpError && error.status === 422)
+                  return error.message;
+                throw error;
+              });
+            timelines.set(sourceFile, timeline);
           }
-          return transcriptView(transcript, await source);
+          const read = await timeline;
+          return typeof read === "string"
+            ? null
+            : transcriptView(transcript, read);
         }),
       );
+      const unreadable: TranscriptList["unreadable"] = [];
+      for (const [sourceFile, timeline] of timelines) {
+        const read = await timeline;
+        if (typeof read === "string")
+          unreadable.push({ sourceFile, reason: read });
+      }
+      return {
+        transcripts: views.filter((view) => view !== null),
+        unreadable,
+      } satisfies TranscriptList;
     },
   };
 }

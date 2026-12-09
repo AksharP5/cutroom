@@ -89,6 +89,11 @@ export const TranscriptViewSchema = TranscriptSchema.extend({
   ),
   duration: z.number().nonnegative(),
 });
+/** A project's scripts as the timeline plays them, and the compositions whose timeline can't be read. */
+export const TranscriptListSchema = z.object({
+  transcripts: z.array(TranscriptViewSchema),
+  unreadable: z.array(z.object({ sourceFile: z.string(), reason: z.string() })),
+});
 /** A HyperFrames library item the project took files from, kept for its license and source. */
 export const LibraryRecordSchema = z.object({
   name: z.string(),
@@ -304,6 +309,7 @@ export type AnnotationInput = z.input<typeof AnnotationInputSchema>;
 export type TranscriptWord = z.infer<typeof WordSchema>;
 export type Transcript = z.infer<typeof TranscriptSchema>;
 export type TranscriptView = z.infer<typeof TranscriptViewSchema>;
+export type TranscriptList = z.infer<typeof TranscriptListSchema>;
 export type ProjectDocument = z.infer<typeof ProjectDocumentSchema>;
 export type Project = z.infer<typeof ProjectSchema>;
 export type ProjectSummary = z.infer<typeof ProjectSummarySchema>;

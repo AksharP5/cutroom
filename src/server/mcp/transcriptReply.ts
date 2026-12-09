@@ -1,6 +1,9 @@
 import { z } from "zod";
 import { cueOf } from "../captions/subtitles.ts";
-import { TranscriptViewSchema } from "../../shared/project.ts";
+import {
+  TranscriptListSchema,
+  TranscriptViewSchema,
+} from "../../shared/project.ts";
 import type { TranscriptView } from "../../shared/project.ts";
 
 export const TranscriptDetailSchema = z.enum(["auto", "lines", "words"]);
@@ -21,20 +24,17 @@ const seconds = (value: number) => value.toFixed(2);
 
 /**
  * Each word's span on the timeline. A cut word has none, so it sits where restoring it would put
- * it: at the start of the next word on the timeline.
+ * it: at the end of the kept word before it, or at the start of the first kept word when none is.
  */
-function placed(words: readonly Word[], duration: number) {
-  let next = duration;
-  const spans = new Array<{ start: number; end: number }>(words.length);
-  for (let index = words.length - 1; index >= 0; index--) {
-    const { timelineStart, timelineEnd } = words[index]!;
-    spans[index] =
-      timelineStart === null || timelineEnd === null
-        ? { start: next, end: next }
-        : { start: timelineStart, end: timelineEnd };
-    next = spans[index]!.start;
-  }
-  return spans;
+function placed(words: readonly Word[]) {
+  const first = words.find((word) => word.timelineStart !== null);
+  let previous = first?.timelineStart ?? 0;
+  return words.map(({ timelineStart, timelineEnd }) => {
+    if (timelineStart === null || timelineEnd === null)
+      return { start: previous, end: previous };
+    previous = timelineEnd;
+    return { start: timelineStart, end: timelineEnd };
+  });
 }
 
 const within = (
@@ -42,20 +42,30 @@ const within = (
   { from = -Infinity, to = Infinity }: Range,
 ) => start < to && (end > from || start >= from);
 
-/** Subtitle words break where their cues do; transcribed ones at a sentence's end. */
+/**
+ * Subtitle words break where their cues do; transcribed ones at a sentence's end. Either breaks
+ * where the timeline plays a word before the one ahead of it, so every line reads forward.
+ */
 function lines(words: readonly Word[]) {
   const grouped: Word[][] = [];
+  let played: number | null = null;
   for (const word of words) {
     const line = grouped.at(-1);
     const last = line?.at(-1);
     const cue = cueOf(word.id);
     const breaks =
       !last ||
+      (word.timelineStart !== null &&
+        played !== null &&
+        word.timelineStart < played) ||
       (cue !== undefined
         ? cue !== cueOf(last.id)
         : /[.?!]$/.test(last.text) || line!.length >= LINE_WORDS);
-    if (breaks) grouped.push([word]);
-    else line!.push(word);
+    if (breaks) {
+      grouped.push([word]);
+      played = null;
+    } else line!.push(word);
+    played = word.timelineStart ?? played;
   }
   return grouped;
 }
@@ -104,14 +114,12 @@ export function transcriptsReply(
     detail?: Detail;
   },
 ) {
-  const transcripts = z
-    .object({ transcripts: z.array(TranscriptViewSchema) })
-    .parse(result)
-    .transcripts.filter(
-      (transcript) => !transcriptId || transcript.id === transcriptId,
-    );
+  const list = TranscriptListSchema.parse(result);
+  const transcripts = list.transcripts.filter(
+    (transcript) => !transcriptId || transcript.id === transcriptId,
+  );
   const read = transcripts.map((transcript) => {
-    const spans = placed(transcript.words, transcript.duration);
+    const spans = placed(transcript.words);
     const shown = new Set(
       transcript.words.filter((_, index) => within(spans[index]!, range)),
     );
@@ -134,6 +142,8 @@ export function transcriptsReply(
       ...summary(transcript),
       ...(words ? { words: inRange } : { lines: inLines.map(lineText) }),
     })),
+    // A composition whose timeline can't be read leaves out its scripts; this says why.
+    ...(list.unreadable.length && { unreadable: list.unreadable }),
   };
 }
 

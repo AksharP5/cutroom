@@ -13,11 +13,22 @@ import type {
 } from "../../shared/project";
 import { z } from "zod";
 import { HttpError } from "../../shared/errors";
+import { localMediaPath } from "../../shared/media";
 import { canonicalSeconds } from "../../shared/timeline/apply";
 import type { TimeChange } from "../../shared/timeline/apply";
+import { resolveClip } from "../../shared/timeline/clipTiming";
 import { LOOK_ATTRIBUTE } from "../../shared/timeline/look";
-import type { Fps } from "../../shared/timeline/schema";
+import {
+  frames,
+  positionAtSource,
+  secondsOf,
+  sourceAt,
+  sourceSeconds,
+} from "../../shared/timeline/piece";
+import { isAudioKind } from "../../shared/timeline/schema";
+import type { Fps, Timeline } from "../../shared/timeline/schema";
 import { REGION_ATTRIBUTE } from "../../shared/timeline/regionStyle";
+import { mixHides, mixSilences, trackMix } from "../../shared/timeline/tracks";
 import { frameTime } from "../../shared/timeline/time";
 import { KEYFRAMES_ATTRIBUTE } from "../timeline/keyframes";
 import { readRegion, regionAttribute } from "../timeline/regions";
@@ -312,123 +323,156 @@ function firstOverlappingWord(
   }
 }
 
-export function transcriptView(transcript: Transcript, document?: Document) {
-  const start = document
-    ? transcriptStart(document, transcript)
-    : transcript.original.start;
-  const elements = document
-    ? [...document.querySelectorAll("[data-cutroom-transcript]")].filter(
-        (element) =>
-          element.getAttribute("data-cutroom-transcript") === transcript.id,
-      )
-    : [];
-  const anchor =
-    document &&
-    [...document.querySelectorAll("template[data-cutroom-anchor]")].some(
-      (element) =>
-        element.getAttribute("data-cutroom-anchor") === transcript.id,
-    );
-  if (document && !elements.length && !anchor) {
-    const media = mediaElement(document, transcript.elementId);
-    if (media) elements.push(media);
-  }
-  let cursor = transcript.original.start;
-  const ranges = document
-    ? elements
-        .map((element) => {
-          const timelineStart = Number(
-            element.getAttribute("data-start") ?? "0",
-          );
-          const duration = Number(element.getAttribute("data-duration"));
-          const mediaStart = Number(
-            element.getAttribute("data-media-start") ??
-              element.getAttribute("data-playback-start") ??
-              "0",
-          );
-          const rate = Number(
-            element.getAttribute("data-playback-rate") ?? "1",
-          );
-          if (
-            ![timelineStart, duration, mediaStart, rate].every(
-              Number.isFinite,
-            ) ||
-            timelineStart < 0 ||
-            duration <= 0 ||
-            mediaStart < 0 ||
-            rate <= 0
-          )
-            throw new HttpError(
-              409,
-              "The transcript's clip has invalid media timing. Correct it before seeking its words.",
-            );
-          return {
-            start: mediaStart,
-            end: mediaStart + duration * rate,
-            timelineStart,
-            rate,
-          };
-        })
-        .sort((a, b) => a.start - b.start)
-    : keptRanges(transcript).map((range) => {
-        const timelineStart = cursor;
-        cursor += (range.end - range.start) / transcript.original.playbackRate;
-        return {
-          ...range,
-          timelineStart,
-          rate: transcript.original.playbackRate,
-        };
-      });
-  const cutIds = new Set(transcript.cutWordIds);
-  // Script cuts at the frame nearest each word's edge, so a kept word can start up to half a frame
-  // before its piece.
-  const fps = document
-    ? parseFpsWithDefault(
-        document
-          .querySelector("[data-composition-id]")
-          ?.getAttribute("data-fps") ?? undefined,
-      )
-    : null;
-  const snap = fps?.ok ? (0.5 * fps.value.den) / fps.value.num : 0;
-  let rangeIndex = 0;
-  const words = transcript.words.map((word) => {
-    while (rangeIndex < ranges.length && word.start >= ranges[rangeIndex]!.end)
-      rangeIndex++;
-    const range = ranges[rangeIndex];
-    if (
-      !range ||
-      word.start < range.start - 0.001 - snap * range.rate ||
-      word.start >= range.end
-    )
+const middle = (word: TranscriptWord) => (word.start + word.end) / 2;
+
+/**
+ * Where each of a transcript's words plays on the timeline. Every piece of the transcript's file
+ * counts, however it got there. A word plays wherever a piece plays its midpoint, earliest first,
+ * and is cut when no piece does.
+ */
+function wordPlaces(transcript: Transcript, timeline: Timeline) {
+  const { fps } = timeline;
+  // Pieces name the file as the transcript's clip did, so compare their paths as written.
+  const media = parseSourceDocument(
+    transcript.original.html,
+  ).document.querySelector("video, audio");
+  const src =
+    media?.getAttribute("src") ??
+    media?.querySelector("source")?.getAttribute("src");
+  const file =
+    (src && localMediaPath(transcript.sourceFile, src)) ?? transcript.mediaPath;
+  // A disabled track plays nothing; a muted or soloed-out one plays no sound.
+  const mix = trackMix(timeline);
+  const ofFile = timeline.clips.filter(
+    (clip) =>
+      clip.enabled &&
+      !mixHides(mix, clip) &&
+      (clip.kind === "video" || isAudioKind(clip.kind)) &&
+      clip.mediaStart !== null &&
+      clip.src !== null &&
+      localMediaPath(transcript.sourceFile, clip.src) === file,
+  );
+  // Words are heard where the file's sound plays and the mix lets it through. A muted picture
+  // plays them only when the file is heard nowhere, as when a separate recording carries it.
+  const heard = ofFile.filter(
+    (clip) => clip.hasAudio && !mixSilences(mix, clip),
+  );
+  const pieces = (heard.length ? heard : ofFile)
+    .map((clip) => {
+      const line = resolveClip(clip, fps);
+      const start = frames(clip.start, fps);
+      const end = frames(clip.start + clip.duration, fps);
       return {
-        ...word,
-        cut: cutIds.has(word.id),
-        timelineStart: null,
-        timelineEnd: null,
+        line,
+        from: sourceSeconds(sourceAt(line, start)),
+        to: sourceSeconds(sourceAt(line, end)),
+        start: secondsOf(start),
+        end: secondsOf(end),
       };
-    const at = (time: number) =>
-      round(
-        range.timelineStart +
-          (Math.max(time, range.start) - range.start) / range.rate,
-      );
+    })
+    .sort((a, b) => a.from - b.from);
+  type Placed = (typeof pieces)[number];
+  // Sweep the words by midpoint, keeping the pieces whose source spans it.
+  const order = transcript.words
+    .map((word, index) => ({ at: middle(word), index }))
+    .sort((a, b) => a.at - b.at);
+  const places = transcript.words.map(() => [] as Placed[]);
+  const spanning: Placed[] = [];
+  let next = 0;
+  for (const { at, index } of order) {
+    while (next < pieces.length && pieces[next]!.from <= at)
+      spanning.push(pieces[next++]!);
+    const playing: { piece: Placed; time: number }[] = [];
+    for (let item = spanning.length - 1; item >= 0; item--) {
+      const piece = spanning[item]!;
+      if (piece.to <= at) {
+        spanning.splice(item, 1);
+        continue;
+      }
+      playing.push({
+        piece,
+        time: secondsOf(positionAtSource(piece.line, at)),
+      });
+    }
+    places[index] = playing
+      .sort((a, b) => a.time - b.time)
+      .map(({ piece }) => piece);
+  }
+  /** Where a source time plays in a piece, in timeline seconds. */
+  const at = (piece: Placed, source: number) =>
+    round(
+      Math.min(
+        piece.end,
+        Math.max(piece.start, secondsOf(positionAtSource(piece.line, source))),
+      ),
+    );
+  return { pieces, places, at };
+}
+
+/**
+ * A transcript's words as the timeline plays them. A word that plays at several places, such as
+ * one a cold open repeats, shows at the soonest one at or after the word before it, so the script
+ * reads on through the take; with none after, at its earliest.
+ */
+export function transcriptView(transcript: Transcript, timeline: Timeline) {
+  const { pieces, places, at } = wordPlaces(transcript, timeline);
+  let previous = -Infinity;
+  const words = transcript.words.map((word, index) => {
+    const playing = places[index]!;
+    const time = (piece: (typeof pieces)[number]) =>
+      secondsOf(positionAtSource(piece.line, middle(word)));
+    const piece =
+      playing.find((piece) => time(piece) >= previous) ?? playing[0];
+    if (!piece)
+      return { ...word, cut: true, timelineStart: null, timelineEnd: null };
+    previous = time(piece);
     return {
       ...word,
-      cut: cutIds.has(word.id),
-      timelineStart: at(word.start),
-      // A word cut short by the end of its piece ends there.
-      timelineEnd: at(Math.min(word.end, range.end)),
+      cut: false,
+      timelineStart: at(piece, word.start),
+      timelineEnd: at(piece, word.end),
     };
   });
+  // Pieces stacked at one place, such as a picture and its sound, play that stretch once.
+  let duration = 0;
+  let reached = -Infinity;
+  for (const piece of pieces.toSorted((a, b) => a.start - b.start)) {
+    duration += Math.max(0, piece.end - Math.max(piece.start, reached));
+    reached = Math.max(reached, piece.end);
+  }
   return {
     ...transcript,
-    original: { ...transcript.original, start },
+    original: {
+      ...transcript.original,
+      start: pieces.length
+        ? Math.min(...pieces.map((piece) => piece.start))
+        : transcript.original.start,
+    },
     words,
-    duration: round(
-      ranges.reduce(
-        (sum, range) => sum + (range.end - range.start) / range.rate,
-        0,
-      ),
-    ),
+    duration: round(duration),
   };
+}
+
+/**
+ * The first of `wordIds` that plays at two places on the timeline, with the frames it starts on
+ * there, in timeline order. Script can't tell which of them a cut means.
+ */
+export function playsTwice(
+  transcript: Transcript,
+  timeline: Timeline,
+  wordIds: ReadonlySet<string>,
+) {
+  const { places, at } = wordPlaces(transcript, timeline);
+  const frameOf = (seconds: number) =>
+    Math.round((seconds * timeline.fps.num) / timeline.fps.den);
+  for (const [index, word] of transcript.words.entries()) {
+    if (!wordIds.has(word.id)) continue;
+    const starts = [
+      ...new Set(places[index]!.map((piece) => frameOf(at(piece, word.start)))),
+    ].sort((a, b) => a - b);
+    if (starts.length > 1)
+      return { word, frames: [starts[0]!, starts[1]!] as const };
+  }
 }
 
 export function originalClip(source: string, elementId: string) {
