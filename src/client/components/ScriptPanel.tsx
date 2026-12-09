@@ -1,4 +1,12 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Fragment,
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   ArrowClockwise,
   FileArrowUp,
@@ -61,25 +69,27 @@ const TranscriptChunk = memo(
   }) {
     return (
       <div className="transcript-chunk">
+        {/* The space between words is text, outside the buttons, so copying keeps it. */}
         {words.map((word) => (
-          <button
-            key={word.id}
-            className={`${selectedIds.has(word.id) ? "word-selected" : ""} ${word.cut ? "word-cut" : ""}`}
-            title={
-              word.timelineStart === null
-                ? "Cut from the timeline"
-                : timecode(word.timelineStart)
-            }
-            aria-pressed={selectedIds.has(word.id)}
-            // Shift extends the panel's word selection. The browser would also extend a text
-            // selection from the last click, whose colours hide the selected words' text.
-            onMouseDown={(event) => {
-              if (event.shiftKey) event.preventDefault();
-            }}
-            onClick={(event) => onWordClick(word, event.shiftKey)}
-          >
-            {word.text}{" "}
-          </button>
+          <Fragment key={word.id}>
+            <button
+              className={`${selectedIds.has(word.id) ? "word-selected" : ""} ${word.cut ? "word-cut" : ""}`}
+              title={
+                word.timelineStart === null
+                  ? "Cut from the timeline"
+                  : timecode(word.timelineStart)
+              }
+              aria-pressed={selectedIds.has(word.id)}
+              // Shift extends the panel's word selection. The browser would also extend a text
+              // selection from the last click, whose colours hide the selected words' text.
+              onMouseDown={(event) => {
+                if (event.shiftKey) event.preventDefault();
+              }}
+              onClick={(event) => onWordClick(word, event.shiftKey)}
+            >
+              {word.text}
+            </button>{" "}
+          </Fragment>
         ))}
       </div>
     );

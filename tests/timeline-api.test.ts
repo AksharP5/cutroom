@@ -2529,6 +2529,43 @@ test("joining a managed razor restores linked keyframes, gain points, and outer 
   }
 });
 
+test("footage Cutroom placed joins back into one clip after a razor", async () => {
+  const { request, store, review, app, close } = await projectFixture();
+  app.route("/api/cutroom", createTimelineRoutes(store, review));
+  const project = await store.create({ name: "Join placed", duration: 4 });
+  const api = `/projects/${project.id}`;
+  const edit = async (commands: CommandInput[]) => {
+    const { revision } = TimelineViewSchema.parse(
+      await (await request(`${api}/timeline`)).json(),
+    );
+    const response = await request(`${api}/commands`, "POST", {
+      expectedRevision: revision,
+      commands,
+    });
+    const body = await response.text();
+    expect(response.status, body).toBe(200);
+    return TimelineViewSchema.parse(JSON.parse(body)).timeline.clips;
+  };
+  try {
+    await writeFile(join(project.path, "take.mp4"), "media");
+    const placed = await edit([
+      {
+        type: "insert",
+        track: 0,
+        at: 0,
+        clip: { id: "take", kind: "video", src: "take.mp4", duration: 120 },
+      },
+    ]);
+    const split = await edit([{ type: "split", at: 60, clipIds: ["take"] }]);
+    const right = split.find(({ start }) => start === 60)!;
+    expect(await edit([{ type: "join", from: "take", to: right.id }])).toEqual(
+      placed,
+    );
+  } finally {
+    await close();
+  }
+});
+
 test("a range delete's change row reads as one edit at its In point", async () => {
   const fixture = await timelineFixture();
   const { project } = fixture;
