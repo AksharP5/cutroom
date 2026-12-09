@@ -3686,11 +3686,12 @@ function assertLinksInStep(
   joined: ReadonlyMap<string, string>,
   fps: Fps,
 ) {
-  const now = new Map(after.map((clip) => [clip.id, clip]));
   const pieces = new Map<string, Clip[]>();
   for (const clip of after) {
     const origin = copies.get(clip.id) ?? clip.id;
-    pieces.set(origin, [...(pieces.get(origin) ?? []), clip]);
+    const list = pieces.get(origin);
+    if (list) list.push(clip);
+    else pieces.set(origin, [clip]);
   }
   const playing = (old: Clip) => {
     let id = old.id;
@@ -3730,7 +3731,9 @@ function assertLinksInStep(
         from: Math.max(old.start, clip.start - frames),
         to: Math.min(clipEnd(old), clipEnd(clip) - frames),
       };
-      links.set(old.link, [...(links.get(old.link) ?? []), piece]);
+      const list = links.get(old.link);
+      if (list) list.push(piece);
+      else links.set(old.link, [piece]);
     }
   }
   for (const group of links.values())
@@ -4200,9 +4203,12 @@ function heldBack(
     return room ? { kind: "playsOn", frames: room } : { kind: "untouched" };
   };
   const groups = new Map<string, Clip[]>();
-  for (const clip of clips)
-    if (clip.link)
-      groups.set(clip.link, [...(groups.get(clip.link) ?? []), clip]);
+  for (const clip of clips) {
+    if (!clip.link) continue;
+    const group = groups.get(clip.link);
+    if (group) group.push(clip);
+    else groups.set(clip.link, [clip]);
+  }
   const unsettled = [...groups.keys()];
   while (unsettled.length) {
     const group = groups.get(unsettled.pop()!)!;
