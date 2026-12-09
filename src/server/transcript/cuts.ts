@@ -599,6 +599,9 @@ export function applyTranscriptCuts(
         "data-playback-start",
         "data-cutroom-transcript",
         "data-link",
+        // The clip's fades sit on its first and last pieces, as a razor leaves them.
+        "data-fade-in",
+        "data-fade-out",
       ])
         node.removeAttribute(name);
     }
@@ -613,7 +616,7 @@ export function applyTranscriptCuts(
   )
     throw new HttpError(
       409,
-      "A split segment has independent edits. Ask the agent to preserve those edits while changing the script.",
+      "One piece of this clip has its own settings, such as its volume or grade. Give every piece the same settings, or undo that change, then edit the script.",
     );
   if (!anchor) {
     if (!originalElement?.parentNode)
@@ -899,6 +902,20 @@ export function applyTranscriptCuts(
       parent.insertBefore(element, marker);
       return element;
     });
+    // Fade in on the first piece and out on the last, as a razor leaves them: a fade on a join
+    // the script cut made would dip the speech mid-sentence.
+    const fadeIn = (ordered[index]![0] ?? lane.original)?.getAttribute(
+      "data-fade-in",
+    );
+    const fadeOut = (ordered[index]!.at(-1) ?? lane.original)?.getAttribute(
+      "data-fade-out",
+    );
+    for (const element of elements) {
+      element.removeAttribute("data-fade-in");
+      element.removeAttribute("data-fade-out");
+    }
+    if (fadeIn) elements[0]?.setAttribute("data-fade-in", fadeIn);
+    if (fadeOut) elements.at(-1)?.setAttribute("data-fade-out", fadeOut);
     for (const element of byFrame.values()) {
       if (styled && element.id && element.id !== lane.id)
         dropCssRulesForId(document, element.id);
