@@ -375,7 +375,8 @@ test("a hard zoom shows only on its own frames, at NTSC rates too", () => {
     const scale = (frame: number) =>
       Number(
         (
-          frameLayersAt(timeline, plan, frame)?.pictures[0]?.zoom?.scale ?? 1
+          frameLayersAt(timeline, plan, frame, true)?.pictures[0]?.zoom
+            ?.scale ?? 1
         ).toFixed(3),
       );
     const shown = [0, 80, 119, 120, 121, 158, 159, 160, 161].map(scale);
