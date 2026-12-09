@@ -53,7 +53,7 @@ try {
     const times = [];
     for (let run = 0; run < 7; run++) {
       const started = performance.now();
-      const views = await service.list(project);
+      const views = (await service.list(project)).transcripts;
       times.push(performance.now() - started);
       const expected =
         Math.round(

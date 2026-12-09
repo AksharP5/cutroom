@@ -1,6 +1,5 @@
 import { posix } from "node:path";
 import { Hono } from "hono";
-import { parseSourceDocument } from "@hyperframes/studio-server";
 import type { FileMutationInput } from "@hyperframes/studio-server";
 import { HttpError } from "../../shared/errors";
 import {
@@ -26,6 +25,8 @@ import { historyWho, parseInput } from "../projects/routes";
 import { isMissing, readSource } from "../projects/store";
 import type { ProjectStore } from "../projects/store";
 import { transcriptView } from "../transcript/cuts";
+import { readTimeline } from "../timeline/read";
+import { emptyTimelineSettings } from "../../shared/timeline/schema";
 import type { TranscriptService } from "../transcript/service";
 import type { createTimelineRoutes } from "../timeline/routes";
 import { setElementAttributes } from "../timeline/composition";
@@ -64,6 +65,20 @@ export function createCaptionRoutes(
     return transcript;
   };
 
+  /** A composition's track settings, so captions read its timeline as the editor does. */
+  const trackSettings = async (project: Project, sourceFile: string) =>
+    (await store.document(project)).timelines[sourceFile] ??
+    emptyTimelineSettings();
+  const played = async (project: Project, sourceFile: string, html: string) =>
+    (
+      await readTimeline(
+        project,
+        sourceFile,
+        html,
+        await trackSettings(project, sourceFile),
+      )
+    ).parsed.timeline;
+
   /** A transcript's captions as placed in its composition, or null when it has none. */
   const viewOf = async (project: Project, transcript: Transcript) => {
     const { content } = await readSource(project, transcript.sourceFile);
@@ -71,7 +86,13 @@ export function createCaptionRoutes(
       await placedCaptions(project, transcript.sourceFile, content)
     ).find((item) => item.captions.transcriptId === transcript.id);
     return placed
-      ? captionsView(placed, transcript, transcript.sourceFile, content)
+      ? captionsView(
+          placed,
+          transcript,
+          transcript.sourceFile,
+          content,
+          await played(project, transcript.sourceFile, content),
+        )
       : null;
   };
 
@@ -86,7 +107,7 @@ export function createCaptionRoutes(
     const { sourceFile } = transcript;
     const composition = compositionFrame(html);
     const layout = layoutCaptions(
-      transcriptView(transcript, parseSourceDocument(html).document),
+      transcriptView(transcript, await played(project, sourceFile, html)),
       style,
       new Map(),
       composition,
@@ -187,6 +208,7 @@ export function createCaptionRoutes(
         transcript,
         sourceFile,
         source.content,
+        await trackSettings(project, sourceFile),
         input.style,
       );
       files = [
