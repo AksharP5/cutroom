@@ -250,9 +250,10 @@ export async function prepareDirectExport(
       const run = runs.at(-1);
       const folded =
         run && composeCubes([run.lut ?? parsed(run.grades[0]!), parsed(grade)]);
-      // A steep fold drifts between its 65 points: exposure +1.5 with contrast 0.8 (5.1) under a
-      // look put 3.3% of colours more than 4/255 off, where two lookups put none. Exposure +1.5
-      // alone (2.8) put 0.2%. So a run folds only while what it folds into stays gentle.
+      // A steep fold drifts between its 65 points: exported under a look, exposure +1.5 with
+      // contrast 0.8 (5.1) put 2.8% of colours more than 4/255 from the grades' maths folded,
+      // against 0.3% in two lookups. Exposure +1.5 alone (2.8) stayed at 0.2%. So a run folds only
+      // while what it folds into stays gentle.
       if (run && folded && steepness(folded) <= 3) {
         run.grades.push(grade);
         run.lut = folded;

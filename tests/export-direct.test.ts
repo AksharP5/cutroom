@@ -327,7 +327,7 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
         return [piece!.cubes.length, piece!.adjustmentCubes.length];
       };
       expect(await lookups(gentle)).toEqual([1, 0]);
-      // A dark clip rescued: folding the look after it put 3.3% of colours over 4/255 off.
+      // A dark clip rescued: folding the look after it put 2.8% of colours over 4/255 off, split 0.3%.
       expect(await lookups(steep)).toEqual([2, 0]);
       // The same rescue as the look, over a gentle clip grade, would steepen the fold too.
       expect(await lookups(gentle, steep)).toEqual([2, 0]);
