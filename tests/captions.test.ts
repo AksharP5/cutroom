@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parseSourceDocument } from "@hyperframes/studio-server";
 import { z } from "zod";
@@ -223,59 +223,68 @@ test("importing a script again makes its captions follow the new words and clear
   }
 });
 
-test("importing a script again is refused while its captions can't be read back, and changes nothing", async () => {
-  const { fixture, project, json } = await captionsFixture();
-  try {
-    const transcript = TranscriptSchema.parse(
-      await json("/transcripts/import", "POST", {
-        mediaPath: "talk.mp4",
-        words,
-      }),
-    );
-    const placed = CaptionsViewSchema.parse(
-      await json("/captions", "POST", {
-        action: "generate",
-        transcriptId: transcript.id,
-      }),
-    );
-    // A hand edit outside Cutroom leaves the captions file unreadable.
-    const file = join(project.path, placed.file);
-    await writeFile(
-      file,
-      (await readFile(file, "utf8")).replace(
-        "data-caption-style=",
-        'data-caption-word-edits="{broken" data-caption-style=',
-      ),
-    );
-    const before = await Promise.all(
-      ["index.html", "cutroom.json"].map((file) =>
-        readFile(join(project.path, file), "utf8"),
-      ),
-    );
-    const response = await fixture.request(
-      `/projects/${project.id}/transcripts/import`,
-      "POST",
-      {
-        mediaPath: "talk.mp4",
-        words: words.map((word) => ({
-          ...word,
-          text: word.text.toLowerCase(),
-        })),
-      },
-    );
-    expect(response.status).toBe(409);
-    expect(await response.text()).toContain("cannot be read back");
-    expect(
-      await Promise.all(
+const damages = {
+  "a hand edit breaks their corrections": (html: string) =>
+    html.replace(
+      "data-caption-style=",
+      'data-caption-word-edits="{broken" data-caption-style=',
+    ),
+  "their file is gone": () => null,
+  "a hand edit removes their marker": (html: string) =>
+    html.replace("data-cutroom-captions=", "data-other="),
+};
+
+test.each(Object.entries(damages))(
+  "importing a script again is refused while its captions can't be read back, and changes nothing: %s",
+  async (_, damage) => {
+    const { fixture, project, json } = await captionsFixture();
+    try {
+      const transcript = TranscriptSchema.parse(
+        await json("/transcripts/import", "POST", {
+          mediaPath: "talk.mp4",
+          words,
+        }),
+      );
+      const placed = CaptionsViewSchema.parse(
+        await json("/captions", "POST", {
+          action: "generate",
+          transcriptId: transcript.id,
+        }),
+      );
+      const file = join(project.path, placed.file);
+      const damaged = damage(await readFile(file, "utf8"));
+      if (damaged === null) await rm(file);
+      else await writeFile(file, damaged);
+      const before = await Promise.all(
         ["index.html", "cutroom.json"].map((file) =>
           readFile(join(project.path, file), "utf8"),
         ),
-      ),
-    ).toEqual(before);
-  } finally {
-    await fixture.close();
-  }
-});
+      );
+      const response = await fixture.request(
+        `/projects/${project.id}/transcripts/import`,
+        "POST",
+        {
+          mediaPath: "talk.mp4",
+          words: words.map((word) => ({
+            ...word,
+            text: word.text.toLowerCase(),
+          })),
+        },
+      );
+      expect(response.status).toBe(409);
+      expect(await response.text()).toContain("cannot be read back");
+      expect(
+        await Promise.all(
+          ["index.html", "cutroom.json"].map((file) =>
+            readFile(join(project.path, file), "utf8"),
+          ),
+        ),
+      ).toEqual(before);
+    } finally {
+      await fixture.close();
+    }
+  },
+);
 
 test("transcript text is written as text, never as markup", async () => {
   const { fixture, project, json } = await captionsFixture();

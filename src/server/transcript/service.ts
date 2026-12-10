@@ -163,10 +163,16 @@ export function createTranscriptService(
       ),
     ];
     // By the file itself, so a link to it, or a name a URL would decode, finds the right one.
+    // Another clip's path that names no project file is not this file.
     const mediaPath = (
       await Promise.all(
         named.map(async (path) =>
-          (await canonicalAssetPath(project, path)) === wanted ? path : null,
+          (await canonicalAssetPath(project, path).catch((error: unknown) => {
+            if (error instanceof HttpError) return null;
+            throw error;
+          })) === wanted
+            ? path
+            : null,
         ),
       )
     ).find((path) => path !== null);

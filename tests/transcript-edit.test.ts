@@ -1383,6 +1383,32 @@ test("malformed media URLs do not hide valid footage or escape the import bounda
   }
 });
 
+test("another clip's unusable media URL does not block importing a script", async () => {
+  const fixture = await projectFixture();
+  const service = createTranscriptService(fixture.store, fixture.editInWindow);
+  try {
+    const project = await fixture.store.create({ name: "Unusable clip" });
+    await writeFile(
+      join(project.path, "index.html"),
+      source.replace(
+        "</main>",
+        '<audio id="bad" src="bad%00.wav" data-start="0" data-duration="4" data-track-index="1"></audio></main>',
+      ),
+    );
+    await writeFile(join(project.path, "footage.mp4"), "unchanged source");
+    const imported = await service.importTranscript(project, {
+      sourceFile: "index.html",
+      mediaPath: "footage.mp4",
+      language: "en",
+      words,
+    });
+    expect(imported.mediaPath).toBe("footage.mp4");
+  } finally {
+    await service.dispose();
+    await fixture.close();
+  }
+});
+
 test("a script attaches to the file its path names, even where a URL would decode the name", async () => {
   const fixture = await projectFixture();
   const service = createTranscriptService(fixture.store, fixture.editInWindow);
