@@ -3826,3 +3826,40 @@ test("removeRanges reads every range on the timeline before the edit and joins o
     "take-2": [0, 170, 70],
   });
 });
+
+test("removeRanges keeps a picture linked to its sound when a later range regrouped their link", () => {
+  const pair = (id: string, start: number, sound = 50) => [
+    clip(id, 0, start, 50, { link: "group" }),
+    clip(`${id}-a`, 1, start, sound, { kind: "audio", link: "group" }),
+  ];
+  const state = timeline(
+    [...pair("a", 0), ...pair("b", 100, 15), ...pair("c", 200)],
+    [{ index: 0 }, { index: 1, kind: "audio" }],
+  );
+  const ranges = [
+    { from: 120, to: 130 },
+    { from: 220, to: 230 },
+  ];
+  const links = (result: Timeline) => {
+    const link = (id: string) =>
+      result.clips.find((item) => item.id === id)!.link;
+    return { picture: link("b"), sound: link("b-a") };
+  };
+  const together = links(
+    run(state, { type: "removeRanges", ranges, ripple: true }),
+  );
+  expect(together.picture).not.toBeNull();
+  expect(together).toEqual(
+    links(
+      run(
+        state,
+        ...ranges.toReversed().map(({ from, to }): CommandInput => ({
+          type: "removeRange",
+          from,
+          to,
+          ripple: true,
+        })),
+      ),
+    ),
+  );
+});

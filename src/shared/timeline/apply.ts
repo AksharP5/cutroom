@@ -3836,10 +3836,11 @@ function removeTimes(
     if (link) linked.set(link, (linked.get(link) ?? new Set()).add(id));
   };
   clips.forEach(join);
-  const reachable = clips.filter((clip) => tracks.has(clip.track));
   for (const [from, to] of ranges.toReversed()) {
-    const reached = reachable.filter(
-      (clip) => live.has(clip.id) && clip.start < to && clipEnd(clip) > from,
+    // Read the live clips: an earlier cut can shorten one or regroup its link.
+    const reached = [...live.values()].filter(
+      (clip) =>
+        tracks.has(clip.track) && clip.start < to && clipEnd(clip) > from,
     );
     if (!reached.length) continue;
     const ids = new Set(reached.map((clip) => clip.id));
