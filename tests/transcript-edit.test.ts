@@ -2027,16 +2027,16 @@ test("a repeated word that plays exactly when the word before it does shows ther
   }
 });
 
-test("a Script cut too big for one timeline edit is refused, saying so", async () => {
-  const words = Array.from({ length: 2002 }, (_, i) => ({
+test("a Script cut of a thousand separate stretches is one edit, and one past the range limit is refused", async () => {
+  const words = Array.from({ length: 20_002 }, (_, i) => ({
     id: `w${i}`,
     text: "word",
     start: i / 2,
     end: i / 2 + 0.4,
   }));
-  const { fixture, service, project, index } = await offsetProject(
+  const { fixture, service, project, index, lanes } = await offsetProject(
     "Every other word",
-    `<!doctype html><html><head></head><body><main data-composition-id="main" data-width="1920" data-height="1080" data-fps="30" data-duration="1001"><audio id="take" src="footage.mp4" data-start="0" data-duration="1001" data-track-index="0" data-media-start="0"></audio></main></body></html>`,
+    `<!doctype html><html><head></head><body><main data-composition-id="main" data-width="1920" data-height="1080" data-fps="30" data-duration="10001"><audio id="take" src="footage.mp4" data-start="0" data-duration="10001" data-track-index="0" data-media-start="0"></audio></main></body></html>`,
   );
   try {
     const transcript = await service.importTranscript(project, {
@@ -2046,15 +2046,29 @@ test("a Script cut too big for one timeline edit is refused, saying so", async (
       words,
     });
     const before = await readFile(index, "utf8");
+    const odd = words.filter((_, i) => i % 2).map(({ id }) => id);
     await expect(
       service.cutWords(project, transcript.id, {
         action: "cut",
-        wordIds: words.filter((_, i) => i % 2).map(({ id }) => id),
+        wordIds: odd,
       }),
     ).rejects.toThrow(
-      "Cutting these words takes 1001 timeline edits, and one Script edit makes at most 1000. Select fewer words at once.",
+      "Cutting these words takes 10001 separate cuts, and one Script edit makes at most 10000. Select fewer words at once.",
     );
     expect(await readFile(index, "utf8")).toBe(before);
+
+    await service.cutWords(project, transcript.id, {
+      action: "cut",
+      wordIds: odd.slice(0, 1001),
+    });
+    const cut = await readFile(index, "utf8");
+    expect((await lanes()).sound).toHaveLength(1002);
+    const history = (step: "undo" | "redo") =>
+      fixture.request(`/projects/${project.id}/history/${step}`, "POST");
+    expect((await history("undo")).status).toBe(200);
+    expect(await readFile(index, "utf8")).toBe(before);
+    expect((await history("redo")).status).toBe(200);
+    expect(await readFile(index, "utf8")).toBe(cut);
   } finally {
     await service.dispose();
     await fixture.close();

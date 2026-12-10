@@ -1,4 +1,5 @@
 import { STUDIO_SIGNATURE_MANIFEST_PATHS } from "@hyperframes/studio-server";
+import { unfingerprinted } from "./previewTimingPolicy";
 import { lstat, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
@@ -558,28 +559,30 @@ export function previewSourceTiming(
   const pieces = new Map<string, { of: string; hfId: string }>();
   for (const node of children(root)) {
     const id = attribute(node, "id")?.value;
-    if (
-      attribute(node, "data-composition-src") ||
-      attribute(node, "data-composition-id")
-    )
-      return null;
+    const scene = attribute(node, "data-composition-src") !== undefined;
+    const named = attribute(node, "data-composition-id") !== undefined;
+    // A scene from a file stays structure in a host with its own composition id, as a compile
+    // leaves that host.
+    if (scene !== named) return null;
     if (!id) continue;
-    const shape = shapeOf(node);
-    if (clipIds.has(id)) {
-      if (!shapes.has(shape)) shapes.set(shape, id);
-    } else {
-      const of = cutFrom.get(shape);
-      // A piece with nested elements would share their HF ids with its source.
-      if (
-        of === undefined ||
-        node.childNodes.some((child) => "tagName" in child)
-      )
-        continue;
-      const hfId = /\sdata-hf-id="([^"]+)"/.exec(
-        ensureHfIds(serializeOuter(node)),
-      )?.[1];
-      if (!hfId) continue;
-      pieces.set(id, { of, hfId });
+    if (!scene) {
+      const shape = shapeOf(node);
+      if (clipIds.has(id)) {
+        if (!shapes.has(shape)) shapes.set(shape, id);
+      } else {
+        const of = cutFrom.get(shape);
+        // A piece with nested elements would share their HF ids with its source.
+        if (
+          of === undefined ||
+          node.childNodes.some((child) => "tagName" in child)
+        )
+          continue;
+        const hfId = /\sdata-hf-id="([^"]+)"/.exec(
+          ensureHfIds(serializeOuter(node)),
+        )?.[1];
+        if (!hfId) continue;
+        pieces.set(id, { of, hfId });
+      }
     }
     // Relative starts and inferred spans can change when a neighbour moves.
     const start = attribute(node, "data-start");
@@ -596,6 +599,7 @@ export function previewSourceTiming(
       attribute(node, "data-hf-cutroom-clip-id")
     )
       return null;
+    if (scene) continue;
     // The compiler fills the end of a media window when it has an authored duration.
     if (
       !attribute(node, "data-end") &&
@@ -810,11 +814,7 @@ export async function previewDependencies(dir: string, composition: string) {
     const entries = await readdir(join(dir, relative), { withFileTypes: true });
     entries.sort((a, b) => a.name.localeCompare(b.name));
     for (const entry of entries) {
-      if (
-        entry.name.startsWith(".") ||
-        ["node_modules", "renders"].includes(entry.name)
-      )
-        continue;
+      if (unfingerprinted(entry.name)) continue;
       const path = relative ? `${relative}/${entry.name}` : entry.name;
       if (path === composition || path === "cutroom.json") continue;
       if (entry.isDirectory()) {

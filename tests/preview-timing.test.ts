@@ -5,6 +5,7 @@ import {
   writeFile,
   rm,
   chmod,
+  symlink,
 } from "node:fs/promises";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
@@ -1181,3 +1182,241 @@ ${clips.join("\n")}
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("with a named scene mounted, razors and undos stay in place with the scene's pictures, but a change to the scene or its host reloads", async () => {
+  const root = await mkdtemp(join(tmpdir(), "cutroom-scene-timing-"));
+  const store = await createProjectStore({
+    dataDir: root,
+    projectsDir: join(root, "projects"),
+  });
+  const editor = createHyperframesApi(store, createReviewService(store));
+  const app = new Hono().route("/api", editor);
+  const signature = spyOn(hyperframes, "createProjectSignatureAsync");
+  try {
+    const project = await store.create({
+      name: "Scene timing",
+      width: 320,
+      height: 240,
+      duration: 4,
+    });
+    execFileSync("ffmpeg", [
+      "-v",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      "color=black:size=16x16:rate=30",
+      "-t",
+      "4",
+      "-c:v",
+      "libx264",
+      join(project.path, "media.mp4"),
+    ]);
+    const path = join(project.path, "index.html");
+    const scenes = join(project.path, "compositions");
+    const scene = (words: string) =>
+      `<!doctype html><html><body><template><div data-composition-id="captions" data-width="320" data-height="240" data-duration="4"><video id="shot" src="../media.mp4" muted data-start="0" data-duration="4"></video><div id="captions-line-1" class="caption-group clip" data-start="0.5" data-duration="2">${words}</div></div></template></body></html>`;
+    const host = (start = "0") =>
+      `<div id="captions" class="clip" data-composition-id="captions" data-composition-src="compositions/captions.html" data-start="${start}" data-duration="4" data-track-index="2" data-width="320" data-height="240" data-track-kind="captions"></div>`;
+    const words = (start: string, duration: string, id = "words") =>
+      `<div id="${id}" class="clip" data-start="${start}" data-duration="${duration}" data-track-index="0">Words</div>`;
+    const composition = (clips: string) =>
+      `<html><body><main data-composition-id="main" data-width="320" data-height="240" data-duration="4">${clips}</main></body></html>`;
+    const original = composition(words("0", "4") + host());
+    await mkdir(scenes);
+    await writeFile(join(scenes, "captions.html"), scene("Make room"));
+    await writeFile(join(scenes, "other.html"), scene("Make room"));
+    await writeFile(path, original);
+    const load = async (document: string) => {
+      const redirect = await app.request(
+        `/api/projects/${project.id}/isolated-preview?document=${document}`,
+      );
+      const url = redirect.headers.get("location")!;
+      const response = await app.request(url, {
+        headers: {
+          "sec-fetch-dest": "iframe",
+          "sec-fetch-site": "same-origin",
+        },
+      });
+      expect(response.status).toBe(200);
+      return url;
+    };
+    const read = async (url: string) => {
+      const response = await app.request(`${url}&cutroom-timing=1`);
+      expect(response.status).toBe(200);
+      return z
+        .object({
+          timing: PreviewTimingSchema,
+          pictures: z
+            .object({ videos: z.record(z.string(), z.unknown()) })
+            .nullable(),
+        })
+        .parse(await response.json());
+    };
+    const loaded = await load("scene-timing");
+    const approved = (await read(loaded)).timing;
+
+    for (const [name, html] of [
+      [
+        "razor",
+        composition(words("0", "2") + words("2", "2", "words-r1") + host()),
+      ],
+      ["undo", original],
+    ]) {
+      await writeFile(path, html!);
+      signature.mockClear();
+      const live = await read(loaded);
+      expect(signature, name).not.toHaveBeenCalled();
+      const fresh = await read(await load(`scene-timing-${name}`));
+      expect(live.timing.structure).toBe(approved.structure);
+      expect(
+        live.timing.clips.map(({ id, values }) => ({ id, values })),
+      ).toEqual(fresh.timing.clips.map(({ id, values }) => ({ id, values })));
+      expect(Object.keys(live.pictures!.videos)).toHaveLength(1);
+      expect(live.pictures).toEqual(fresh.pictures);
+    }
+
+    for (const [name, change] of [
+      [
+        "new words",
+        () => writeFile(join(scenes, "captions.html"), scene("Other words")),
+      ],
+      [
+        "another scene",
+        () => writeFile(path, original.replace("captions.html", "other.html")),
+      ],
+      ["removed", () => writeFile(path, composition(words("0", "4")))],
+      [
+        "moved",
+        () => writeFile(path, composition(words("0", "4") + host("1"))),
+      ],
+    ] as const) {
+      await change();
+      signature.mockClear();
+      expect((await read(loaded)).timing.structure, name).not.toBe(
+        approved.structure,
+      );
+      expect(signature, name).toHaveBeenCalled();
+    }
+  } finally {
+    signature.mockRestore();
+    await editor.dispose();
+    await store.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+// A bare host's in-point moves the media mounted in it, so its edits take the compiler. A dot
+// folder is outside the fingerprint, so a document reading one, through another scene, a link or a
+// URL suffix, always reloads, as does a scene whose URL is not a plain path to an HTML file.
+const reloadScene =
+  '<!doctype html><html><body><template><div data-composition-id="scene" data-width="320" data-height="240" data-duration="4"><div id="line" class="clip" data-start="0" data-duration="2">Make room</div></div></template></body></html>';
+for (const [label, host, files, [file, from, to], outcome] of [
+  [
+    "a bare scene's in-point",
+    '<div id="scene" class="clip" data-composition-src="compositions/scene.html" data-start="0" data-duration="4" data-media-start="0"></div>',
+    { "compositions/scene.html": reloadScene },
+    ["index.html", 'data-media-start="0"', 'data-media-start="1"'],
+    "compiles",
+  ],
+  [
+    "a scene in a dot folder",
+    '<div id="scene" class="clip" data-composition-id="wrapper" data-composition-src="compositions/wrapper.html" data-start="0" data-duration="4"></div>',
+    {
+      "compositions/wrapper.html":
+        '<!doctype html><html><body><template><div data-composition-id="wrapper" data-width="320" data-height="240" data-duration="4"><div id="inner" class="clip" data-composition-id="scene" data-composition-src="../.scenes/scene.html" data-start="0" data-duration="4"></div></div></template></body></html>',
+      ".scenes/scene.html": reloadScene,
+    },
+    [".scenes/scene.html", "Make room", "New words"],
+    "reloads",
+  ],
+  [
+    "a scene named with an escape",
+    '<div id="scene" class="clip" data-composition-id="scene" data-composition-src="compositions/scene%2Ehtml" data-start="0" data-duration="4"></div>',
+    { "compositions/scene%2Ehtml": reloadScene },
+    ["compositions/scene%2Ehtml", "Make room", "New words"],
+    "reloads",
+  ],
+  [
+    "a dot-folder scene behind a URL fragment",
+    '<div id="scene" class="clip" data-composition-id="scene" data-composition-src=".scenes/scene#scene.html" data-start="0" data-duration="4"></div>',
+    { ".scenes/scene": reloadScene },
+    [".scenes/scene", "Make room", "New words"],
+    "reloads",
+  ],
+  [
+    "a scene behind a query",
+    '<div id="scene" class="clip" data-composition-id="scene" data-composition-src="compositions/scene.html?v=1" data-start="0" data-duration="4"></div>',
+    { "compositions/scene.html": reloadScene },
+    ["compositions/scene.html", "Make room", "New words"],
+    "reloads",
+  ],
+  [
+    "a scene linked to a dot folder",
+    '<div id="scene" class="clip" data-composition-id="scene" data-composition-src="compositions/scene.html" data-start="0" data-duration="4"></div>',
+    {
+      ".scenes/scene.html": reloadScene,
+      "compositions/scene.html": { link: "../.scenes/scene.html" },
+    },
+    [".scenes/scene.html", "Make room", "New words"],
+    "reloads",
+  ],
+] as const)
+  test(`${label} ${outcome === "compiles" ? "takes the compiler" : "always reloads"}`, async () => {
+    const root = await mkdtemp(join(tmpdir(), "cutroom-scene-reload-"));
+    const store = await createProjectStore({
+      dataDir: root,
+      projectsDir: join(root, "projects"),
+    });
+    const editor = createHyperframesApi(store, createReviewService(store));
+    const app = new Hono().route("/api", editor);
+    const signature = spyOn(hyperframes, "createProjectSignatureAsync");
+    try {
+      const project = await store.create({
+        name: "Scene reload",
+        width: 320,
+        height: 240,
+        duration: 4,
+      });
+      const write = async (path: string, content: string) => {
+        await mkdir(join(project.path, path, ".."), { recursive: true });
+        await writeFile(join(project.path, path), content);
+      };
+      await write(
+        "index.html",
+        `<html><body><main data-composition-id="main" data-width="320" data-height="240" data-duration="4"><div id="words" class="clip" data-start="0" data-duration="4">Words</div>${host}</main></body></html>`,
+      );
+      for (const [path, content] of Object.entries(files)) {
+        if (typeof content === "string") await write(path, content);
+        else {
+          await mkdir(join(project.path, path, ".."), { recursive: true });
+          await symlink(content.link, join(project.path, path));
+        }
+      }
+      const redirect = await app.request(
+        `/api/projects/${project.id}/isolated-preview?document=scene-reload`,
+      );
+      const url = redirect.headers.get("location")!;
+      const loaded = await app.request(url, {
+        headers: {
+          "sec-fetch-dest": "iframe",
+          "sec-fetch-site": "same-origin",
+        },
+      });
+      expect(loaded.status).toBe(200);
+      const path = join(project.path, file);
+      await writeFile(path, (await readFile(path, "utf8")).replace(from, to));
+      signature.mockClear();
+      const response = await app.request(`${url}&cutroom-timing=1`);
+      if (outcome === "reloads") expect(response.status).toBe(409);
+      else {
+        expect(response.status).toBe(200);
+        expect(signature).toHaveBeenCalled();
+      }
+    } finally {
+      signature.mockRestore();
+      await editor.dispose();
+      await store.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  });

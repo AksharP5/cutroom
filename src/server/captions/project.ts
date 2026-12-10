@@ -355,8 +355,9 @@ export async function followTranscript(
   files: FileMutationInput[];
   cleared: number;
 } | null> {
+  const { parsed } = await readTimeline(project, sourceFile, html, settings);
   const [placed, ...pieces] = (
-    await placedCaptions(project, sourceFile, html, replaced !== undefined)
+    await placedCaptions(project, sourceFile, parsed, replaced !== undefined)
   )
     .filter((item) => item.captions.transcriptId === transcript.id)
     .toSorted((a, b) => a.start - b.start);
@@ -375,7 +376,6 @@ export async function followTranscript(
     : [];
   const composition = compositionFrame(html);
   const { fps } = composition;
-  const { parsed } = await readTimeline(project, sourceFile, html, settings);
   const view = transcriptView(transcript, parsed.timeline);
   const cleared = replaced
     ? new Set(

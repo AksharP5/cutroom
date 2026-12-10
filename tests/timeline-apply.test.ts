@@ -4163,3 +4163,166 @@ test("an agent ripple delete reports other tracks it cuts, not the target's link
   expect(cuts).toEqual([[2, "Music", 60]]);
   expect(positions(result)).toEqual({ music: [2, 0, 240] });
 });
+
+// One range at a time checks sync after each, so it can refuse a piece a later range takes away.
+// Taken together, only the result counts.
+test("removeRanges takes every range as the timeline is now, as removeRange would one at a time from the last", () => {
+  // A seeded generator, so a failure names a case that reruns the same way.
+  let seed = 7;
+  const random = (below: number) => {
+    seed = (seed * 48271) % 2147483647;
+    return seed % below;
+  };
+  const outcome = (state: Timeline, ...commands: CommandInput[]) => {
+    try {
+      return run(state, ...commands);
+    } catch (error) {
+      if (error instanceof TimelineError) return "refused";
+      throw error;
+    }
+  };
+  let compared = 0;
+  for (let round = 0; round < 300; round++) {
+    const clips: Clip[] = [];
+    const lane = (track: number) => {
+      for (let at = random(40); at < 560; at += 10 + random(60)) {
+        const duration = 5 + random(120);
+        const id = `c${round}-${clips.length}`;
+        const kind = random(6);
+        if (track === 0 && kind < 3) {
+          // Linked picture and sound, as a take is placed.
+          clips.push(clip(id, 0, at, duration, { link: id }));
+          clips.push(
+            clip(`${id}-a`, 2, at, duration, { kind: "audio", link: id }),
+          );
+        } else if (kind === 3)
+          clips.push(
+            clip(id, track, at, duration, {
+              kind: "element",
+              src: null,
+              mediaStart: null,
+              text: "Title",
+            }),
+          );
+        else if (kind === 4)
+          clips.push(
+            clip(id, track, at, duration, {
+              kind: "image",
+              src: "still.png",
+              mediaStart: null,
+            }),
+          );
+        else
+          clips.push(
+            clip(id, track, at, duration, {
+              kind: track >= 2 ? "audio" : "video",
+            }),
+          );
+        at += duration;
+      }
+    };
+    lane(0);
+    lane(1);
+    lane(3);
+    const state = timeline(
+      clips.filter(
+        (item, index) =>
+          !clips.some(
+            (other, before) =>
+              before < index &&
+              other.track === item.track &&
+              other.start < item.start + item.duration &&
+              item.start < other.start + other.duration,
+          ),
+      ),
+      [0, 1, 2, 3].map((index) => ({
+        index,
+        kind: index >= 2 ? "audio" : "video",
+        // Now and then a track sits the ripple out, or only follows it.
+        autoSelect: random(5) > 0,
+        syncLock: random(4) > 0,
+      })),
+    );
+    const ranges: { from: number; to: number }[] = [];
+    for (let at = random(80); at < 600; at += 2 + random(90)) {
+      const to = at + 1 + random(30);
+      ranges.push({ from: at, to });
+      at = to;
+    }
+    if (ranges.length < 2) continue;
+    const apart = outcome(
+      state,
+      ...ranges.toReversed().map(({ from, to }): CommandInput => ({
+        type: "removeRange",
+        from,
+        to,
+        ripple: true,
+      })),
+    );
+    if (apart === "refused") continue;
+    const together = outcome(state, {
+      type: "removeRanges",
+      ranges: ranges.toSorted(() => random(3) - 1),
+      ripple: true,
+    });
+    expect({ round, result: together }).toEqual({ round, result: apart });
+    compared++;
+  }
+  // Most cases must cut, not just agree on refusing.
+  expect(compared).toBeGreaterThan(150);
+});
+
+test("removeRanges reads every range on the timeline before the edit and joins overlapping ones", () => {
+  const state = timeline([clip("take", 0, 0, 300)]);
+  const result = run(state, {
+    type: "removeRanges",
+    ranges: [
+      { from: 200, to: 230 },
+      { from: 40, to: 60 },
+      { from: 50, to: 70 },
+    ],
+    ripple: true,
+  });
+  expect(positions(result)).toEqual({
+    take: [0, 0, 40],
+    "take-3": [0, 40, 130],
+    "take-2": [0, 170, 70],
+  });
+});
+
+test("removeRanges keeps a picture linked to its sound when a later range regrouped their link", () => {
+  const pair = (id: string, start: number, sound = 50) => [
+    clip(id, 0, start, 50, { link: "group" }),
+    clip(`${id}-a`, 1, start, sound, { kind: "audio", link: "group" }),
+  ];
+  const state = timeline(
+    [...pair("a", 0), ...pair("b", 100, 15), ...pair("c", 200)],
+    [{ index: 0 }, { index: 1, kind: "audio" }],
+  );
+  const ranges = [
+    { from: 120, to: 130 },
+    { from: 220, to: 230 },
+  ];
+  const links = (result: Timeline) => {
+    const link = (id: string) =>
+      result.clips.find((item) => item.id === id)!.link;
+    return { picture: link("b"), sound: link("b-a") };
+  };
+  const together = links(
+    run(state, { type: "removeRanges", ranges, ripple: true }),
+  );
+  expect(together.picture).not.toBeNull();
+  expect(together).toEqual(
+    links(
+      run(
+        state,
+        ...ranges.toReversed().map(({ from, to }): CommandInput => ({
+          type: "removeRange",
+          from,
+          to,
+          ripple: true,
+        })),
+      ),
+    ),
+  );
+});

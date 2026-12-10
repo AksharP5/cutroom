@@ -225,8 +225,8 @@ export function transcriptView(transcript: Transcript, timeline: Timeline) {
 }
 
 /**
- * A Script cut as engine commands: one ripple range delete per stretch of the timeline that plays
- * the selected words, latest first, so each range is still where this timeline has it.
+ * A Script cut as one ripple `removeRanges` over every stretch of the timeline that plays the
+ * selected words, each range as this timeline has it.
  *
  * The words go as stretches of source: each run of selected words between kept ones, from the
  * first one's start to the last one's end. The silence between a run and a word already cut goes
@@ -339,12 +339,15 @@ export function cutCommands(
         );
     }
   }
-  const commands = removed.toReversed().map(({ from, to }): CommandInput => ({
-    type: "removeRange",
-    from,
-    to,
-    ripple: true,
-  }));
+  const commands: CommandInput[] = removed.length
+    ? [
+        {
+          type: "removeRanges",
+          ranges: removed.map(({ from, to }) => ({ from, to })),
+          ripple: true,
+        },
+      ]
+    : [];
   return { commands, removed };
 }
 
