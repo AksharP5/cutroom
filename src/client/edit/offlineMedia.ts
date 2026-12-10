@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { isMediaItem, previewMediaPath } from "../../shared/media";
+import { isAudioKind } from "../../shared/timeline/schema";
 import type { Clip } from "../../shared/timeline/schema";
 import { fileMissing, useWorkspace } from "../workspace";
 import { useTimeline } from "./timeline";
@@ -41,8 +42,8 @@ export function offlineMediaPath(
   return offline;
 }
 
-/** One entry per missing file on the open timeline, at its earliest clip. */
-export function useOfflineMedia(projectId: string) {
+/** The missing file each clip of the open timeline shows, as `[clip, path]` pairs. */
+function useOfflineClips(projectId: string) {
   const files = useWorkspace((state) => state.fileChanges);
   const fileListingCompositions = useWorkspace(
     (state) => state.fileListingCompositions,
@@ -51,29 +52,65 @@ export function useOfflineMedia(projectId: string) {
     current.projectId === projectId ? current.state : null,
   );
   const images = useMemo(() => previewImageSources(variables), [variables]);
+  return (state: ReturnType<typeof useTimeline.getState>) => {
+    if (state.projectId !== projectId || !state.view) return [];
+    const { composition, timeline } = state.view;
+    const listingLoaded = Boolean(fileListingCompositions[composition]);
+    return timeline.clips.flatMap((clip): [Clip, string][] => {
+      const image = clip.variableBindings?.image;
+      const override =
+        image && variables?.composition === composition
+          ? images.get(image)
+          : undefined;
+      const path = offlineMediaPath(
+        files,
+        composition,
+        override ?? clip.src,
+        listingLoaded,
+      );
+      return path ? [[clip, path]] : [];
+    });
+  };
+}
+
+/** One entry per missing file on the open timeline, at its earliest clip. */
+export function useOfflineMedia(projectId: string) {
+  const offlineClips = useOfflineClips(projectId);
   return useTimeline(
     useShallow((state) => {
       const sources = new Map<string, Clip>();
-      if (state.projectId !== projectId || !state.view) return sources;
-      const { composition, timeline } = state.view;
-      const listingLoaded = Boolean(fileListingCompositions[composition]);
-      for (const clip of timeline.clips) {
-        const image = clip.variableBindings?.image;
-        const override =
-          image && variables?.composition === composition
-            ? images.get(image)
-            : undefined;
-        const path = offlineMediaPath(
-          files,
-          composition,
-          override ?? clip.src,
-          listingLoaded,
-        );
-        if (!path || path.startsWith("../") || !isMediaItem(path)) continue;
+      for (const [clip, path] of offlineClips(state)) {
+        if (path.startsWith("../") || !isMediaItem(path)) continue;
         const first = sources.get(path);
         if (!first || first.start > clip.start) sources.set(path, clip);
       }
       return sources;
     }),
+  );
+}
+
+/**
+ * The enabled picture clips whose file is missing, by id, with that file's path. As a string
+ * inside, so a file change that leaves the same clips offline renders nothing.
+ */
+export function useOfflinePictures(projectId: string) {
+  const offlineClips = useOfflineClips(projectId);
+  const key = useTimeline((state) =>
+    offlineClips(state)
+      .filter(([clip]) => clip.enabled && !isAudioKind(clip.kind))
+      .map(([clip, path]) => `${clip.id}\t${path}`)
+      .join("\n"),
+  );
+  return useMemo(
+    () =>
+      new Map(
+        key
+          ? key.split("\n").map((line) => {
+              const [id, path] = line.split("\t");
+              return [id, path] as const;
+            })
+          : [],
+      ),
+    [key],
   );
 }

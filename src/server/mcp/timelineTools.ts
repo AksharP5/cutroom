@@ -9,6 +9,7 @@ import { ProjectFormatSchema } from "../../shared/projectFormat";
 import type { AnimationFeedback } from "../../shared/timeline/schema";
 import { frameTime, planBatchTransitions } from "../../shared/timeline/apply";
 import { TimelineDestinationsSchema } from "../../shared/timeline/view";
+import { OfflinePicturesSchema } from "../../shared/preview";
 import type { RequestOptions } from "./server";
 import {
   TimelineReplyFormatSchema,
@@ -589,7 +590,7 @@ export function registerTimelineTools(
   server.registerTool(
     "timeline_view",
     {
-      description: `Render timeline frames as JPEG images, each followed by its frame number and time. Pass frame for one, or frames for up to ${MAX_VIEW_FRAMES} in one call. width scales each image down, keeping its aspect ratio; omit it for the composition's full size. A few hundred pixels is enough to check layout and timing. Captures use saved source pictures and work while editing proxies are still being made. Composition script and load failures, and a visible video with no picture, return an error naming the file instead of a misleading frame.`,
+      description: `Render timeline frames as JPEG images, each followed by its frame number and time. Pass frame for one, or frames for up to ${MAX_VIEW_FRAMES} in one call. width scales each image down, keeping its aspect ratio; omit it for the composition's full size. A few hundred pixels is enough to check layout and timing. Captures use saved source pictures and work while editing proxies are still being made. A clip whose file is missing draws nothing, and a line after the frame names its track and file. Composition script and load failures, and a visible video that cannot be decoded, return an error naming the file instead of a misleading frame.`,
       inputSchema: {
         ...input,
         frame: z.number().int().nonnegative().optional(),
@@ -634,6 +635,12 @@ export function registerTimelineTools(
           { signal: extra.signal },
         );
         if (!image.ok) return failedResponse(image);
+        const offline = await fetchLocal(
+          `/api/cutroom/projects/${id(projectId)}/timeline/offline?composition=${id(composition)}&frame=${at}`,
+          { signal: extra.signal },
+        );
+        if (!offline.ok) return failedResponse(offline);
+        const missing = OfflinePicturesSchema.parse(await offline.json());
         const jpeg = new Uint8Array(await image.arrayBuffer());
         content.push(
           {
@@ -644,6 +651,10 @@ export function registerTimelineTools(
             mimeType: "image/jpeg",
           },
           { type: "text", text: `Frame ${at} (${seconds.toFixed(3)}s)` },
+          ...missing.map(({ track, path }) => ({
+            type: "text" as const,
+            text: `Media offline on ${track}: ${path} is missing, so its clip draws nothing in this frame.`,
+          })),
         );
       }
       return { content };

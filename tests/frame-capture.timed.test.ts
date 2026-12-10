@@ -377,7 +377,7 @@ test.skipIf(!browserExecutable())(
       );
       expect(next.isError).not.toBe(true);
       expect(next.content.some((item) => item.type === "image")).toBe(true);
-      expect(fixture.mcpSignals).toHaveLength(4);
+      expect(fixture.mcpSignals).toHaveLength(5);
       expect(
         fixture.mcpSignals.slice(0, 2).every((signal) => signal?.aborted),
       ).toBe(true);

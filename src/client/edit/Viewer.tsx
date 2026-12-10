@@ -40,6 +40,7 @@ import {
 } from "./timeline";
 import { emptySelection } from "../timeline/selection";
 import type { SaveNote } from "./NoteLayer";
+import { OfflineSigns } from "./OfflineSigns";
 import { transport, useTransport } from "./transport";
 import { useSource } from "./source";
 import { actionFor } from "../keymap";
@@ -1588,6 +1589,9 @@ export function Viewer({
           width={railWidth}
           stageWidth={stageSize.width}
         />
+      )}
+      {live && width > 0 && (
+        <OfflineSigns projectId={projectId} box={box} picture={live} />
       )}
       {live && width > 0 && <ViewerGuides box={box} frame={live} />}
       {live && width > 0 && !fullscreen && (

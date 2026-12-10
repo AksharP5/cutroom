@@ -2385,6 +2385,25 @@ function installPreviewBridge(
    * proxy exists, and each one's frame is held when its piece comes.
    */
   const unmade = new Set<HTMLVideoElement>();
+  /** Videos whose file the preview server no longer has. The picture goes ahead without them. */
+  const offline = new WeakSet<HTMLVideoElement>();
+  /**
+   * Sets failed videos aside when their file is gone, and rejects for any other failure, such as
+   * a file that is present but cannot be decoded.
+   */
+  const setAsideOffline = async (
+    videos: Iterable<HTMLVideoElement>,
+    failure: (src: string | null) => string,
+  ) => {
+    for (const video of videos) {
+      const response = await fetch(video.currentSrc, { method: "HEAD" }).catch(
+        () => null,
+      );
+      if (response?.status !== 404)
+        throw new Error(failure(video.getAttribute("src")));
+      offline.add(video);
+    }
+  };
   const runtimeHold = () =>
     document.documentElement.hasAttribute("data-hf-preview-seek-hold");
   const hasPendingFootage = (visible?: HTMLVideoElement[]) =>
@@ -2517,6 +2536,7 @@ function installPreviewBridge(
       (video) =>
         (!pipelineActive || !drawnByPipeline(video)) &&
         !parked.has(video) &&
+        !offline.has(video) &&
         video.checkVisibility({
           checkOpacity: true,
           checkVisibilityCSS: true,
@@ -2648,11 +2668,14 @@ function installPreviewBridge(
             const videos = originals.length
               ? showing.filter((video) => !originals.includes(video))
               : showing;
-            const failed = videos.find((video) => video.error);
-            if (failed)
-              throw new Error(
-                `The preview could not load ${failed.getAttribute("src")}.`,
+            const failed = videos.filter((video) => video.error);
+            if (failed.length) {
+              await setAsideOffline(
+                failed,
+                (src) => `The preview could not load ${src}.`,
               );
+              continue;
+            }
             if (videos.some((video) => video.readyState < 2 || video.seeking)) {
               findUnmade();
               await new Promise<void>((resolve) =>
@@ -3559,14 +3582,7 @@ function installPreviewBridge(
     if (!player) throw new Error("The replacement preview has no player.");
     const frames = new WeakMap<HTMLVideoElement, string>();
     const callbacks = new Map<HTMLVideoElement, number>();
-    const requireHealthy = (video: HTMLVideoElement) => {
-      if (video.error)
-        throw new Error(
-          `The replacement preview could not play ${video.getAttribute("src")}.`,
-        );
-    };
     const ready = (video: HTMLVideoElement) => {
-      requireHealthy(video);
       if (video.readyState < 2 || video.seeking) return false;
       const hold = holds.get(video);
       if (hold && atSourceTail(video)) return true; // A finite source can show its last decoded picture through an authored tail.
@@ -3595,7 +3611,18 @@ function installPreviewBridge(
             "The replacement preview did not start playing in time.",
           );
         // Check the initial videos for errors even if the runtime hid them when they failed.
-        initialVideos.forEach(requireHealthy);
+        const failed = new Set(
+          [...initialVideos, ...visibleVideos(true)].filter(
+            (video) => video.error && !offline.has(video),
+          ),
+        );
+        if (failed.size) {
+          await setAsideOffline(
+            failed,
+            (src) => `The replacement preview could not play ${src}.`,
+          );
+          continue;
+        }
         let showing =
           player.isPlaying() && player.getTime() > time && !runtimeHold();
         // Footage can enter or leave across the first few playing frames.

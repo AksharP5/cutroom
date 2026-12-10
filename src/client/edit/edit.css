@@ -332,6 +332,44 @@
   width: 100%;
 }
 /*
+ * An offline picture clip under the playhead, in its box. Square like the picture frame, and
+ * static: it changes only when the clip, its file or the playhead's clip does.
+ */
+.edit-offline {
+  position: absolute;
+  pointer-events: none;
+  overflow: hidden;
+}
+.edit-offline-sign {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  padding: 0 var(--space-2);
+  background: var(--clip-offline-body);
+  box-shadow: inset 0 0 0 var(--stroke-hair) var(--danger);
+  color: var(--danger);
+  font-size: var(--type-sm);
+  line-height: var(--leading-body);
+  overflow: hidden;
+}
+.edit-offline-name {
+  display: flex;
+  max-width: 100%;
+  color: var(--text-secondary);
+  font-size: var(--type-xs);
+  white-space: pre;
+}
+.edit-offline-name span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.edit-offline-name span:last-child {
+  flex: none;
+}
+/*
  * Safe zones and the thirds grid. One static layer under the selection, placed only when the
  * picture resizes; a drag never touches it. Each box carries a tick at the middle of every edge.
  */

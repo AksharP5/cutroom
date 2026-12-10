@@ -227,6 +227,7 @@ const pairs: Pair[] = [
     ["--clip-head-meta", [head], TEXT],
   ]),
   ["--danger", ["--clip-offline-body"], TEXT],
+  ["--text-secondary", ["--clip-offline-body"], TEXT],
   ...["grey", "green", "violet", "rose", "teal"].flatMap((marker) =>
     on(`--marker-${marker}`, TEXT, ["well"]),
   ),
