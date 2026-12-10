@@ -78,7 +78,13 @@ export async function renderSpan(
     // The span captures here in the browser a full render uses, so the container-only font guards do not apply.
     const planned = await plan(
       projectDir,
-      { ...config, rejectOnSystemFonts: false, failClosedFontFetch: false },
+      // The plan never leaves this machine, so the transport's size ceiling does not apply.
+      {
+        ...config,
+        rejectOnSystemFonts: false,
+        failClosedFontFetch: false,
+        planDirSizeLimitBytes: Number.MAX_SAFE_INTEGER,
+      },
       planDir,
       { chunksCarryAudio: !host, deferVideoExtraction: host?.deferVideoExtraction },
     );
@@ -98,7 +104,7 @@ export async function renderSpan(
     ) => {
       throwIfAborted(config.abortSignal);
       const part = join(partsDir, `part-${String(index).padStart(4, "0")}.${format}`);
-      await renderChunk(planDir, slice.index, part, { frameRange: range });
+      await renderChunk(planDir, slice.index, part, { frameRange: range, projectDir });
       return part;
     };
     if (host) {

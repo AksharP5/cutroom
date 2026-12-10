@@ -230,6 +230,8 @@ export interface RenderChunkOptions {
    */
   maxCaptureWorkers?: number;
   interleaveCapture?: boolean;
+  /** The project the plan was made from, on this machine: serves and reads the files a span plan leaves in place. */
+  projectDir?: string;
 }
 
 export function interleavesCapture(overlapping: boolean, options?: RenderChunkOptions): boolean {
@@ -733,7 +735,7 @@ export async function renderChunk(
     // `Math.random` / `crypto.getRandomValues` are seeded from virtual
     // time so retries are pixel-identical.
     const fileServer: FileServerHandle = await createFileServer({
-      projectDir: compiledDir,
+      projectDir: options?.projectDir ?? compiledDir,
       compiledDir,
       port: 0,
       framesOnly: Boolean(span),
@@ -927,6 +929,7 @@ export async function renderChunk(
               cfg,
               remoteSources,
               shownBoxes,
+              projectDir: options?.projectDir,
             }).then((frames) => {
               videoExtractMs = Date.now() - extractStarted;
               return frames;

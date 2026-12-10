@@ -59,7 +59,7 @@ export function renderFailure(reported: ExportStage["code"], cause: string) {
     return `${prefix} A write stopped before it finished. Check available disk space. ${retry}`;
   if (/Runtime\.evaluate timed out|Navigation timeout of/i.test(cause))
     return `${prefix} Chromium stopped responding. ${retry}`;
-  if (/\[Parallel\] Capture failed:|\[Browser:[A-Z]+\]/i.test(cause))
+  if (/\[plan\]|\[Parallel\] Capture failed:|\[Browser:[A-Z]+\]/i.test(cause))
     return `${prefix} ${retry}`;
   const detail = (
     cause.match(/^Error(?: \[[^\]]+\])?: (.+)$/m)?.[1] ??

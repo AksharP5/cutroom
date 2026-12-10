@@ -1121,8 +1121,9 @@ function stableSourcePath(roots: ReadonlyArray<[root: string, prefix: string]>, 
 
 /**
  * Return a planDir-relative path chunks can extract a deferred video from.
- * Sources the plan already ships under `compiled/` are reused; anything else
- * (downloads, files outside the project) is linked into `video-sources/`.
+ * Sources the plan already ships under `compiled/` are reused, as are project
+ * files a local span plan leaves in place; anything else (downloads, files
+ * outside the project) is linked into `video-sources/`.
  * Call after the staged `compiled/` and `video-frames/` trees are promoted.
  */
 function createVideoSourceShipper(input: {
@@ -1131,6 +1132,7 @@ function createVideoSourceShipper(input: {
   workCompiledDir: string;
   workVideoFramesDir: string;
   isRemote: (srcPath: string) => boolean;
+  readsProjectInPlace: boolean;
 }): (srcPath: string) => string {
   const shipped = new Map<string, string>();
   return (srcPath) => {
@@ -1144,7 +1146,9 @@ function createVideoSourceShipper(input: {
       const rel = pathInside(root, srcPath);
       if (
         rel !== null &&
-        (existsSync(join(input.planDir, "compiled", rel)) || input.isRemote(srcPath))
+        (existsSync(join(input.planDir, "compiled", rel)) ||
+          input.isRemote(srcPath) ||
+          (input.readsProjectInPlace && root === input.projectDir))
       ) {
         result = ["compiled", ...rel.split(sep)].join("/");
         break;
@@ -1579,6 +1583,7 @@ export async function buildLocalExecutionPlan(
     workCompiledDir: compiledDir,
     workVideoFramesDir: stagedVideoFrames,
     isRemote: (srcPath) => urlByAbsentLocalPath.has(srcPath),
+    readsProjectInPlace: renderHost().span !== undefined,
   });
   // Staged frames live inside compiledDir, so they must match first.
   const sourceRoots: Array<[string, string]> = [
@@ -1652,6 +1657,7 @@ export async function buildLocalExecutionPlan(
     measureFrameCost
       ? measurePlanSecondsPerFrame({
           planDir,
+          projectDir,
           workDir,
           html: compiled.html,
           planVideos: planVideosJson,
