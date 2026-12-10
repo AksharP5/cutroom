@@ -182,6 +182,25 @@ test("a new carve drops the replaced cuts' effect lanes, so its cuts stay static
   }
 });
 
+test("a job adds one effect named for the problem, after what is already in the chain", () => {
+  const { read } = edit(voice(), [
+    {
+      type: "setClip",
+      clipId: "voice",
+      fx: [{ type: "gain", params: { gain: -3 } }, { job: "tame-boominess" }],
+    },
+  ]);
+  expect(read.clips[0]!.fx.map(compactFxNode)).toEqual([
+    { id: "n1", type: "gain", params: { gain: -3 } },
+    {
+      id: "n2",
+      type: "peaking",
+      label: "Tame Boominess",
+      params: { frequency: 200, gain: -4, q: 1.4 },
+    },
+  ]);
+});
+
 test("effect settings are typed: out-of-range numbers, unknown parameters, choices and effects are refused before they reach the chain", () => {
   for (const fx of [
     [{ type: "limiter", params: { limit: 6 } }],
@@ -190,6 +209,7 @@ test("effect settings are typed: out-of-range numbers, unknown parameters, choic
     [{ type: "highpass", params: { frequency: "80" } }],
     [{ type: "eval" }],
     [{ preset: "nope" }],
+    [{ job: "nope" }],
     [{ type: "gain", id: 'n1" onload="x' }],
   ])
     expect(

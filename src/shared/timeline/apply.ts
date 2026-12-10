@@ -79,6 +79,7 @@ import {
 } from "@hyperframes/core/audio-fx-presets";
 import { carveBandsToChain } from "@hyperframes/core/audio-carve";
 import type { HfCarveBand } from "@hyperframes/core/audio-carve";
+import { audioFxJobNode, getAudioFxJob } from "@hyperframes/core/audio-fx-jobs";
 import {
   framesAfter,
   framesBefore,
@@ -252,6 +253,18 @@ function buildFxChain(
           params: node.params ?? {},
         })),
       );
+      continue;
+    }
+    if ("job" in input) {
+      const node = audioFxJobNode(getAudioFxJob(input.job)!, asHfChain(nodes));
+      nodes.push({
+        id: node.id!,
+        type: node.type,
+        enabled: true,
+        label: node.label ?? null,
+        preset: null,
+        params: node.params ?? {},
+      });
       continue;
     }
     const id = input.id ?? mintAudioFxNodeId(asHfChain(nodes));

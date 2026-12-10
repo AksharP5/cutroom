@@ -367,6 +367,7 @@ Paint order stays the track order: a clip on a higher track draws over a lower o
 
 | Field         | Value                                                                                                                                               |
 | ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `preset`      | A built-in look the schema lists, such as `warm-daylight`: sets every `adjust` field to its values, then `adjust` applies on top                    |
 | `adjust`      | `exposure` in stops, -2 to 2; `contrast`, `highlights`, `shadows`, `whites`, `blacks`, `temperature`, `tint`, `vibrance`, `saturation` from -1 to 1 |
 | `wheels`      | `shadows`, `midtones`, `highlights`: `hue` in degrees, `amount` 0 to 1, `level` -1 to 1. Teal shadows and orange highlights are hues 190 and 30     |
 | `curves`      | `master`, `red`, `green`, `blue`: 2 to 16 points `[input, output]` from 0 to 1, through a smooth monotone curve                                     |
