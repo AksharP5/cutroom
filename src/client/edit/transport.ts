@@ -201,7 +201,9 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
     let frame = runtime
       ? frameAt(runtime.time(now))
       : origin.frame +
-        Math.trunc((((now - origin.at) / 1000) * speed * fps.num) / fps.den);
+        Math.trunc(
+          ((Math.max(0, now - origin.at) / 1000) * speed * fps.num) / fps.den,
+        );
     if (runtime) {
       // At 23.976 and 29.97 the runtime's end time floors to the last frame, one short of the
       // engine's exclusive end, so the runtime stopping by itself there is the end.
@@ -277,7 +279,8 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
       if (state.kind !== "shuttle") return null;
       return (
         origin.frame +
-        (((at - origin.at) / 1000) * velocity(state) * fps.num) / fps.den
+        ((Math.max(0, at - origin.at) / 1000) * velocity(state) * fps.num) /
+          fps.den
       );
     },
     dispatch(event: TransportEvent) {

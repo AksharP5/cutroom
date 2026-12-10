@@ -19,9 +19,11 @@ import { canonicalText } from "../../shared/timeline/schema";
 import {
   declaredFonts,
   readTitle,
+  TITLE_ATTRIBUTE,
   titleAttributes,
   titleStyle,
 } from "../timeline/titles";
+import { defaultTitle } from "../../shared/timeline/title";
 import type { PreviewTiming } from "../../shared/preview";
 import { LOOK_ATTRIBUTE } from "../../shared/timeline/look";
 import { REGION_STYLE_ATTRIBUTE } from "../../shared/timeline/regionStyle";
@@ -493,15 +495,30 @@ const identities = ["id", "data-hf-cutroom-clip-id", "data-hf-render-id"];
 const labels = ["data-link", "data-sync-origin"];
 const isTiming = (name: string) =>
   timingAttributes.some((attribute) => attribute === name);
+/** What a title's snapshot carries in place of its body, like timing: the writer's own list. */
+const titleNames = new Set(
+  titleAttributes(defaultTitle({ num: 30, den: 1 }), { num: 30, den: 1 })
+    .map(([name]) => name)
+    .filter((name) => name !== TITLE_ATTRIBUTE),
+);
+const titleElement = (node: DefaultTreeAdapterTypes.Element) =>
+  node.attrs.some(({ name }) => name === TITLE_ATTRIBUTE);
 
-/** A clip's authored markup without its id, labels and timing: equal for a clip and the pieces cut from it. */
+/**
+ * A clip's authored markup without its id, labels and timing, nor a title's settings: equal for a
+ * clip and the pieces cut from it, whose transitions a cut turns off at the cut.
+ */
 function shapeOf(node: DefaultTreeAdapterTypes.Element) {
+  const title = titleElement(node);
   return serializeOuter({
     ...node,
     attrs: node.attrs
       .filter(
         ({ name }) =>
-          name !== "id" && !labels.includes(name) && !isTiming(name),
+          name !== "id" &&
+          !labels.includes(name) &&
+          !isTiming(name) &&
+          !(title && titleNames.has(name)),
       )
       .sort((a, b) => a.name.localeCompare(b.name)),
   });
@@ -609,7 +626,8 @@ type TimingClip = PreviewTiming["clips"][number];
 
 /**
  * The served clip a piece cut from `source` would compile to: the source's served markup with
- * the piece's id, timing and HF id. Null unless the compile added only context to the source.
+ * the piece's id, timing, HF id and, for a title, its own settings. Null unless the compile added
+ * only context to the source.
  */
 function servedPiece(
   authored: TimingClip,
@@ -619,12 +637,13 @@ function servedPiece(
   document: string,
 ): TimingClip | null {
   // A referenced HF id would make the piece's markup significant to the document.
+  const title = piece.title;
   if (
     !authored.html ||
     !served.html ||
     !piece.html ||
-    authored.title ||
-    served.title ||
+    !authored.title !== !title ||
+    !served.title !== !title ||
     document.includes(hfId)
   )
     return null;
@@ -638,6 +657,8 @@ function servedPiece(
   // The piece takes its twin's compiled children, so the compiler must have left them alone.
   if (!source || !node || !own || serialize(source) !== serialize(node))
     return null;
+  // A piece's title settings are its own, read or not: a cut turns off the transition there.
+  const titled = titleElement(own);
   const written = new Map(source.attrs.map(({ name, value }) => [name, value]));
   if (
     node.attrs.some(
@@ -657,7 +678,7 @@ function servedPiece(
   )
     return null;
   node.attrs = node.attrs.flatMap(({ name, value }) => {
-    if (labels.includes(name)) return [];
+    if (labels.includes(name) || (titled && titleNames.has(name))) return [];
     if (name === "data-hf-id") return [{ name, value: hfId }];
     if (identities.includes(name)) return [{ name, value: piece.id }];
     if (!isTiming(name)) return [{ name, value }];
@@ -672,18 +693,31 @@ function servedPiece(
     )
       node.attrs.push({ name, value });
   }
-  node.attrs.push(...own.attrs.filter(({ name }) => labels.includes(name)));
-  // The same masking a compiled document gets, so the piece's body matches a fresh preview's.
+  node.attrs.push(
+    ...own.attrs.filter(
+      ({ name }) => labels.includes(name) || (titled && titleNames.has(name)),
+    ),
+  );
+  // The same masking a compiled document gets, so the piece's body matches a fresh preview's. A
+  // title's body is the rest of it: a compile carries its settings and words as its title.
+  const masked = title
+    ? {
+        ...node,
+        attrs: node.attrs.filter(({ name }) => !titleNames.has(name)),
+        childNodes: [],
+      }
+    : node;
   const [compiled] = previewTiming(
-    `<main data-composition-id="piece">${serializeOuter(node)}</main>`,
+    `<main data-composition-id="piece">${serializeOuter(masked)}</main>`,
   ).clips;
   if (!compiled?.body || compiled.id !== piece.id) return null;
   return {
     ...served,
     id: piece.id,
     values: piece.values,
+    title,
     body: compiled.body,
-    html: compiled.html,
+    html: serializeOuter(node),
   };
 }
 
@@ -734,14 +768,25 @@ export function updatePreviewSourceTiming(
       clips.push(cut);
       continue;
     }
+    // A title's settings may change, as a cut turns off its transition there, but not its words:
+    // the compiled ones carry the HF ids of its line breaks.
     if (
       index! <= last ||
       old.body !== next.body ||
-      JSON.stringify(old.title) !== JSON.stringify(next.title)
+      JSON.stringify(old.title?.text) !== JSON.stringify(next.title?.text) ||
+      !source.title !== !next.title
     )
       return null;
     last = index!;
-    clips.push({ ...source, values: next.values });
+    clips.push({
+      ...source,
+      values: next.values,
+      title: next.title &&
+        source.title && {
+          ...source.title,
+          attributes: next.title.attributes,
+        },
+    });
   }
   if (before.revision === timing.revision) return compiled;
   return {

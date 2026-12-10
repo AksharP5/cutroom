@@ -1,0 +1,70 @@
+import { expect, test } from "bun:test";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  CAPTIONS_ATTRIBUTE,
+  groupWords,
+  renderCaptions,
+} from "../src/server/captions/captions";
+import { createLinter } from "../src/server/hyperframes/lint";
+
+test("captions Cutroom writes for a long take are not flagged as too large, a custom file that size is", async () => {
+  // About 25 minutes of speech.
+  const words = Array.from({ length: 3750 }, (_, index) => ({
+    id: `w${index}`,
+    text: index % 12 === 11 ? "end." : "word",
+    start: index * 0.4,
+    end: index * 0.4 + 0.3,
+  }));
+  const frame = { id: "captions", width: 1920, height: 1080 };
+  const groups = groupWords(words, frame).map(({ start, end, words }) => ({
+    start,
+    end,
+    words: words.map(({ id, text, start }) => ({ id, text, start })),
+  }));
+  const captions = renderCaptions(
+    {
+      style: "karaoke",
+      transcriptId: "t",
+      groups,
+      edits: {},
+      wordTransforms: {},
+    },
+    frame,
+    1500,
+  );
+  const custom = captions.replace(`${CAPTIONS_ATTRIBUTE}="1"`, "");
+  const mount = (file: string, track: number) =>
+    `<div id="${file}" class="clip" data-composition-src="compositions/${file}.html" data-start="0" data-duration="1500" data-track-index="${track}"></div>`;
+  const dir = await mkdtemp(join(tmpdir(), "cutroom-captions-lint-"));
+  const linter = createLinter();
+  try {
+    await mkdir(join(dir, "compositions"));
+    await writeFile(join(dir, "compositions/captions.html"), captions);
+    await writeFile(join(dir, "compositions/custom.html"), custom);
+    await writeFile(
+      join(dir, "index.html"),
+      `<!doctype html><html><body><main data-composition-id="main" data-width="1920" data-height="1080" data-duration="1500">${mount("captions", 1)}${mount("custom", 2)}</main></body></html>`,
+    );
+    const { results } = await linter.project(dir);
+    const tooLarge = (file: string) =>
+      results
+        .find((result) => result.file === file)
+        ?.result.findings.find(
+          ({ code }) => code === "composition_file_too_large",
+        )?.severity;
+    expect(tooLarge("compositions/captions.html")).toBe("info");
+    expect(tooLarge("compositions/custom.html")).toBe("warning");
+    const html = await linter.html(captions, {
+      compSrcPath: "compositions/captions.html",
+      isSubComposition: true,
+    });
+    expect(html.findings.map(({ code, severity }) => [code, severity])).toEqual(
+      [["composition_file_too_large", "info"]],
+    );
+  } finally {
+    await linter.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});

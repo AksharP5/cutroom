@@ -1,8 +1,10 @@
 import { expect, test } from "bun:test";
 import { isClipOnScreenAt } from "@hyperframes/core/runtime/clip-window";
 import {
+  TimelineError,
   applyAll,
   canonicalTimeline,
+  copyClips,
   toSeconds,
 } from "../src/shared/timeline/apply";
 import type { ClipOrigin } from "../src/shared/timeline/apply";
@@ -52,8 +54,14 @@ const edit = (
   html: string,
   commands: CommandInput[],
   scope: CompositionScope = "document",
+  /** Clips copied before the edit, which a paste names as clipboard `copy`. */
+  copied: string[] = [],
+  mediaLengths?: ReadonlyMap<string, number>,
 ) => {
-  const parsed = parseComposition(html, emptyTimelineSettings(), { scope });
+  const parsed = parseComposition(html, emptyTimelineSettings(), {
+    scope,
+    mediaLengths,
+  });
   const origins = new Map<string, ClipOrigin>();
   const timeline = canonicalTimeline(
     applyAll(
@@ -62,13 +70,21 @@ const edit = (
       {
         onCreate: (id, origin) => origins.set(id, origin),
         newId: countingIds,
+        clipboards: new Map([["copy", copyClips(parsed.timeline, copied)]]),
+        mediaLengths,
       },
     ),
   );
-  const output = patchComposition(parsed, timeline, origins);
+  const output = patchComposition(
+    parsed,
+    timeline,
+    origins,
+    new Map([["copy", parsed]]),
+  );
   expect(
     timelineContent(
-      parseComposition(output, settingsOf(timeline), { scope }).timeline,
+      parseComposition(output, settingsOf(timeline), { scope, mediaLengths })
+        .timeline,
     ),
   ).toEqual(timelineContent(timeline));
   return output;
@@ -391,12 +407,6 @@ test("managed CSS never makes a numeric clip id look like an authored reference"
 });
 
 test("compositions that cannot be edited exactly are refused", () => {
-  expect(() =>
-    parseComposition(
-      source.replace(` data-duration="2"`, ""),
-      emptyTimelineSettings(),
-    ),
-  ).toThrow("after has no data-duration");
   const animated = source.replace(
     "</script>",
     `gsap.to("#title", { opacity: 0 });</script>`,
@@ -852,6 +862,279 @@ test("a sound whose file is missing and has no length stays editable, and edits 
   expect(
     edit(html, [{ type: "trim", clipId: "bed", edge: "end", to: 150 }]),
   ).toContain('data-duration="3"');
+});
+
+test("a graphic that names no length runs to the composition's end, as HyperFrames renders it", () => {
+  const card = `<div id="card" class="clip" data-start="1" data-track-index="1">Card</div>`;
+  const clips = [
+    `<div id="intro" class="clip" data-start="0" data-duration="1" data-track-index="0">Intro</div>`,
+    `<div id="bg" class="clip" data-start="1" data-duration="3" data-track-index="0">Background</div>`,
+    card,
+  ].join("\n");
+  const html = composition(clips);
+  const read = (markup: string) =>
+    parseComposition(markup, emptyTimelineSettings()).timeline;
+  const shown = (markup: string) =>
+    read(markup).clips.find((clip) => clip.id === "card");
+  expect(shown(html)).toMatchObject({ start: 30, duration: 270 });
+  // A root without a length ends where its clips with a length end, and the card doesn't extend it.
+  const open = html.replace(' data-duration="10"', "");
+  expect(shown(open)).toMatchObject({ start: 30, duration: 90 });
+  expect(read(open).duration).toBe(120);
+  // A move, a ripple or another clip's edit that leaves the card ending where the root ends
+  // keeps it without a length. A trim to 5 s shortens the root with it, so that too.
+  expect(edit(html, [{ type: "move", clipIds: ["card"], by: 30 }])).toContain(
+    `<div id="card" class="clip" data-start="2" data-track-index="1">Card</div>`,
+  );
+  expect(
+    edit(html, [{ type: "remove", clipIds: ["intro"], ripple: true }]),
+  ).toContain(
+    `<div id="card" class="clip" data-start="0" data-track-index="1">Card</div>`,
+  );
+  expect(edit(html, [{ type: "move", clipIds: ["bg"], by: 30 }])).toContain(
+    card,
+  );
+  expect(
+    edit(html, [{ type: "trim", clipId: "card", edge: "end", to: 150 }]),
+  ).toContain(`data-duration="5"`);
+  // Without a root length, moving the card ends it past the other clips, so its length is written.
+  expect(edit(open, [{ type: "move", clipIds: ["card"], by: 30 }])).toContain(
+    `<div id="card" class="clip" data-start="2" data-track-index="1" data-duration="3">Card</div>`,
+  );
+});
+
+test("a clip that names no length keeps none only where HyperFrames would end it as the editor does", () => {
+  const root = (length: string, body: string) =>
+    `<main data-composition-id="main"${length} data-fps="30">\n${body}\n</main>\n`;
+  const card = (start: number, track = 1) =>
+    `<div id="card" class="clip" data-start="${start}" data-track-index="${track}">Card</div>`;
+  // The root grows past the card's end: the card keeps the length it had.
+  expect(
+    edit(
+      root(
+        ' data-duration="6"',
+        `<div id="bg" class="clip" data-start="0" data-duration="6" data-track-index="0">Background</div>\n${card(1)}`,
+      ),
+      [{ type: "move", clipIds: ["bg"], by: 30 }],
+    ),
+  ).toContain(
+    `<div id="card" class="clip" data-start="1" data-track-index="1" data-duration="5">`,
+  );
+  // A pasted copy ends where its source did, not at the root's end.
+  const pasted = edit(
+    root(
+      ' data-duration="10"',
+      `<div id="bg" class="clip" data-start="0" data-duration="10" data-track-index="0">Background</div>\n${card(7)}`,
+    ),
+    [{ type: "paste", clipboardId: "copy", at: 0, ids: { card: ["copy"] } }],
+    "document",
+    ["card"],
+  );
+  expect(pasted).toContain(`id="copy" class="clip" data-start="0"`);
+  expect(pasted).toContain(`data-duration="3"`);
+  // A start that refers to the card counts from where the card starts while it has no length, so
+  // writing one writes that start as a time.
+  const referring = edit(
+    root(
+      "",
+      `${card(1)}\n<div id="bg" class="clip" data-start="card" data-duration="3" data-track-index="0">Background</div>`,
+    ),
+    [{ type: "move", clipIds: ["card"], by: 30 }],
+  );
+  expect(referring).toContain(
+    `<div id="bg" class="clip" data-start="1" data-duration="3" data-track-index="0">`,
+  );
+  expect(referring).toContain(
+    `data-start="2" data-track-index="1" data-duration="3"`,
+  );
+  // A card that starts after the others end shows nothing, and the composition stays 4 s.
+  const late = root(
+    "",
+    `<div id="bg" class="clip" data-start="0" data-duration="4" data-track-index="0">Background</div>\n${card(5)}`,
+  );
+  const lateTimeline = parseComposition(late, emptyTimelineSettings()).timeline;
+  expect(lateTimeline.duration).toBe(120);
+  expect(lateTimeline.clips.map(({ id }) => id)).toEqual(["bg"]);
+  expect(
+    edit(late, [{ type: "setClip", clipId: "bg", label: "Plate" }]),
+  ).toContain(card(5));
+  // An edit that leaves the referred card where it was leaves the start as written.
+  const renamed = root(
+    "",
+    `${card(1)}\n<div id="bg" class="clip" data-start="card" data-duration="3" data-track-index="0">Background</div>`,
+  );
+  expect(
+    edit(renamed, [{ type: "setClip", clipId: "bg", label: "Plate" }]),
+  ).toContain(`${card(1)}\n<div id="bg" class="clip" data-start="card"`);
+  // A card after the end that starts from another clip stays off screen when both move on.
+  const following = root(
+    ' data-duration="6"',
+    `<div id="bg" class="clip" data-start="0" data-duration="6" data-track-index="0">Background</div>\n<div id="card" class="clip" data-start="bg" data-track-index="1">Card</div>`,
+  );
+  expect(
+    edit(following, [{ type: "move", clipIds: ["bg"], by: 30 }]),
+  ).toContain(`<main data-composition-id="main" data-duration="7"`);
+  // Its start can refer to the root or any other element, which the edit leaves where it was.
+  const afterRoot = `<main id="main" data-composition-id="main" data-duration="6" data-fps="30">\n<div id="bg" class="clip" data-start="0" data-duration="6" data-track-index="0">Background</div>\n<div id="card" class="clip" data-start="main" data-track-index="1">Card</div>\n</main>\n`;
+  expect(
+    edit(afterRoot, [{ type: "setClip", clipId: "bg", label: "Plate" }]),
+  ).toContain(`<div id="card" class="clip" data-start="main"`);
+  // Bringing it on screen would change the render the editor can't show, so it is refused.
+  expect(() => edit(late, [{ type: "move", clipIds: ["bg"], by: 60 }])).toThrow(
+    "card names no length and starts after the composition ends",
+  );
+});
+
+test("omitted measured media keeps its length through visibility checks and track mix writes", () => {
+  const mediaLengths = new Map([
+    ["ten.mp4", 10],
+    ["bg.mp4", 6],
+  ]);
+  const tiny = `<video id="tiny" src="ten.mp4" data-start="0.01" data-media-start="9.99" data-track-index="2"></video>`;
+  const card = `<div id="card" class="clip" data-start="6" data-track-index="1">Card</div>`;
+  const html = `<main data-composition-id="main" data-duration="6" data-fps="30">
+<div id="bg" class="clip" data-start="0" data-duration="6" data-track-index="0">Background</div>
+${card}
+${tiny}
+</main>
+`;
+  expect(
+    parseComposition(html, emptyTimelineSettings(), {
+      mediaLengths,
+    }).timeline.clips.map(({ id }) => id),
+  ).toEqual(["bg"]);
+  const renamed = edit(
+    html,
+    [{ type: "setClip", clipId: "bg", label: "Plate" }],
+    "document",
+    [],
+    mediaLengths,
+  );
+  expect(renamed).toContain(tiny);
+  expect(renamed).toContain(card);
+  expect(() =>
+    edit(
+      html,
+      [{ type: "move", clipIds: ["bg"], by: 30 }],
+      "document",
+      [],
+      mediaLengths,
+    ),
+  ).toThrow("card names no length and starts after the composition ends");
+
+  const mixed = edit(
+    `<main data-composition-id="main" data-duration="6" data-fps="30">
+<video id="bg" src="bg.mp4" data-start="0" data-duration="6" data-track-index="0"></video>
+${tiny}
+</main>
+`,
+    [{ type: "setTrack", index: 0, volume: 0.5 }],
+    "document",
+    [],
+    mediaLengths,
+  );
+  expect(mixed).toContain(tiny);
+  expect(mixed).not.toContain('data-cutroom-track="2"');
+});
+
+// Edits around clips that name no length must read back as the editor made them, with and without
+// a root length, with starts that refer to them, and through moves, trims, cuts, ripples and pastes.
+test("random edits around clips that name no length read back as the editor made them", () => {
+  let seed = 11;
+  const random = (below: number) => {
+    seed = (seed * 48271) % 2147483647;
+    return seed % below;
+  };
+  let applied = 0;
+  for (let round = 0; round < 400; round++) {
+    const body = [
+      `<div id="intro" class="clip" data-start="0" data-duration="1" data-track-index="0">Intro</div>`,
+      `<div id="bg" class="clip" data-start="1" data-duration="${2 + random(4)}" data-track-index="0">Background</div>`,
+      `<div id="card" class="clip" data-start="${random(5)}" data-track-index="1">Card</div>`,
+      random(2)
+        ? `<div id="badge" class="clip" data-start="${random(6)}" data-track-index="2">Badge</div>`
+        : "",
+      random(2)
+        ? `<div id="note" class="clip" data-start="card${random(2) ? " + 1" : ""}" data-duration="${1 + random(2)}" data-track-index="3">Note</div>`
+        : "",
+      // An element that isn't a clip, which a start can refer to.
+      `<span id="beat" data-duration="${2 + random(6)}"></span>`,
+      // Often after the end, so it shows nothing until an edit moves the end past it.
+      random(2)
+        ? `<div id="tail" class="clip" data-start="${["bg", "main", "beat"][random(3)]}${random(2) ? ` + ${random(2)}` : ""}" data-track-index="4">Tail</div>`
+        : "",
+    ].filter(Boolean);
+    const html = `<main id="main" data-composition-id="main"${random(2) ? ` data-duration="${4 + random(6)}"` : ""} data-fps="30">\n${body.join("\n")}\n</main>\n`;
+    const { timeline } = parseComposition(html, emptyTimelineSettings());
+    const ids = timeline.clips.map(({ id }) => id);
+    const any = () => ids[random(ids.length)]!;
+    const commands: CommandInput[] = Array.from(
+      { length: 1 + random(2) },
+      () => {
+        switch (random(7)) {
+          case 0:
+            return { type: "move", clipIds: [any()], by: random(120) - 45 };
+          case 1:
+            return {
+              type: "trim",
+              clipId: any(),
+              edge: random(2) ? "end" : "start",
+              to: 15 + random(240),
+            };
+          case 2:
+            return { type: "split", at: 15 + random(240), clipIds: [any()] };
+          case 3:
+            return { type: "remove", clipIds: [any()], ripple: true };
+          case 4: {
+            const from = random(200);
+            return {
+              type: "removeRange",
+              from,
+              to: from + 5 + random(40),
+              ripple: true,
+            };
+          }
+          case 5:
+            return { type: "paste", clipboardId: "copy", at: random(240) };
+          default:
+            return { type: "setClip", clipId: any(), label: "Renamed" };
+        }
+      },
+    );
+    const copied = ids.includes("card") ? ["card"] : [ids[0]!];
+    try {
+      // The helper checks that the written source reads back as the edited timeline.
+      edit(html, commands, "document", copied);
+      applied++;
+    } catch (error) {
+      if (!(error instanceof TimelineError)) throw error;
+      // Refusing because a clip off screen would come on is right only when it would: make the
+      // edit without that clip, put it back, and it must show.
+      const off = /^Clip (\S+) names no length and starts after/.exec(
+        error.message,
+      )?.[1];
+      if (!off) continue;
+      const line = body.find((markup) => markup.includes(`id="${off}"`))!;
+      let output: string;
+      try {
+        output = edit(
+          html.replace(`${line}\n`, ""),
+          commands,
+          "document",
+          copied,
+        );
+      } catch {
+        continue;
+      }
+      const shown = parseComposition(
+        output.replace("</main>", `${line}\n</main>`),
+        emptyTimelineSettings(),
+      ).timeline.clips.some(({ id }) => id === off);
+      expect({ round, off, shown }).toEqual({ round, off, shown: true });
+    }
+  }
+  // Most rounds must edit, not just be refused.
+  expect(applied).toBeGreaterThan(200);
 });
 
 test("position captures both native baselines and clearing one axis keeps the other offset exact", () => {
