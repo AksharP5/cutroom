@@ -149,7 +149,7 @@ export function createThumbnailRenderer() {
               `${options.compPath} could not be previewed (${response.status()}).`,
             );
         }
-        const signature = await page.evaluate(
+        const seeked = await page.evaluate(
           async (time: number, composition: string) => {
             const preview = window as PreviewWindow;
             // Load can precede authored scripts, sub-compositions, and buildReady.
@@ -195,16 +195,26 @@ export function createThumbnailRenderer() {
             document.querySelectorAll("audio,video").forEach((media) => {
               if (media instanceof HTMLMediaElement) media.muted = true;
             });
-            await preview.__cutroomSeekFrame?.(time);
+            // A failed seek answers with its message, so the caller's error carries no page stack.
+            const failure = await preview.__cutroomSeekFrame?.(time).then(
+              () => null,
+              (error: unknown) =>
+                error instanceof Error ? error.message : String(error),
+            );
+            if (failure) return { failure };
             await document.fonts.ready;
             // The preview route stamps the signature it compiled this document from.
-            return document
-              .querySelector('meta[name="hyperframes-project-signature"]')
-              ?.getAttribute("content");
+            return {
+              signature: document
+                .querySelector('meta[name="hyperframes-project-signature"]')
+                ?.getAttribute("content"),
+            };
           },
           options.seekTime,
           options.compPath,
         );
+        if ("failure" in seeked) throw new Error(seeked.failure);
+        const { signature } = seeked;
         // The render scripts wrap seeking and expose re-apply hooks, so a loaded page keeps them.
         if (!loaded)
           for (const content of await studioRenderScripts(

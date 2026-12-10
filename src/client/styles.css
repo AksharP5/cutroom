@@ -2758,9 +2758,12 @@ button.chat-steps[data-finished]:hover {
 }
 .script-captions .select-trigger {
   height: 24px;
-  margin-right: auto;
   padding: 0 6px;
   font-size: var(--type-xs);
+}
+.script-captions-export {
+  display: flex;
+  margin-left: auto;
 }
 .script-captions-stale {
   display: flex;

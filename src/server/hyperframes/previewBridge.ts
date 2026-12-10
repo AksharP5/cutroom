@@ -207,6 +207,14 @@ export function liveUpdatePlan(
   };
 }
 
+/** The editor's offline sign, as `--clip-offline-body`, `--danger` and `--text-secondary` in tokens.css. */
+export const OFFLINE_SIGN = {
+  body: "#1a1414",
+  edge: "#ff7a6b",
+  words: "#ff7a6b",
+  name: "#a8a8a8",
+};
+
 /** Runs inside the opaque preview. The only commands affect its own picture and playback. */
 function installPreviewBridge(
   plan: typeof liveUpdatePlan,
@@ -238,6 +246,8 @@ function installPreviewBridge(
   frameTimeoutMessage: string,
   /** Whether this document was served for a frame capture rather than the viewer. */
   capturePage: boolean,
+  /** The colours of the editor's offline sign, from its design tokens. */
+  offlineSign: typeof OFFLINE_SIGN,
 ) {
   const adjustment = createAdjustmentCapture?.();
   const adjustmentState = adjustment && { adjustment: true };
@@ -288,7 +298,9 @@ function installPreviewBridge(
           (name === "data-hf-preview-seek-hold" ||
             name === "data-cutroom-media-corrections")) ||
         (element.tagName === "VIDEO" &&
-          (name === "data-cutroom-held" || name === "data-cutroom-flow")) ||
+          (name === "data-cutroom-held" ||
+            name === "data-cutroom-flow" ||
+            name === "data-cutroom-offline")) ||
         (element instanceof HTMLMediaElement && name === "preload") ||
         element.matches(
           "[data-cutroom-video-hold], [data-cutroom-edit-frame]",
@@ -2385,6 +2397,71 @@ function installPreviewBridge(
    * proxy exists, and each one's frame is held when its piece comes.
    */
   const unmade = new Set<HTMLVideoElement>();
+  /** Videos whose file the preview server no longer has. The picture goes ahead without them. */
+  const offline = new WeakSet<HTMLVideoElement>();
+  let offlineStyle: HTMLStyleElement | null = null;
+  /**
+   * Draws the editor's offline sign on the video itself, at its own layer, so the clips above it
+   * still composite over it and its timing, opacity and transform still apply.
+   */
+  const signOffline = (video: HTMLVideoElement) => {
+    const root =
+      document.querySelector('[data-composition-id][data-root="true"]') ??
+      document.querySelector("[data-composition-id]");
+    const width = Number(root?.getAttribute("data-width")) || 1920;
+    if (!offlineStyle) {
+      offlineStyle = document.createElement("style");
+      offlineStyle.textContent = `video[data-cutroom-offline]{background-color:${offlineSign.body}!important;box-shadow:inset 0 0 0 ${Math.max(1, Math.round(width / 960))}px ${offlineSign.edge}!important;}`;
+      document.head.append(offlineStyle);
+    }
+    const id = String(offlineStyle.childNodes.length);
+    video.setAttribute("data-cutroom-offline", id);
+    const name = (video.getAttribute("src") ?? "").split("/").at(-1) ?? "";
+    const shown =
+      name.length > 40 ? `${name.slice(0, 19)}\u2026${name.slice(-19)}` : name;
+    const text = shown.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 64"><g font-family="Inter, system-ui, sans-serif" text-anchor="middle"><text x="240" y="26" font-size="24" fill="${offlineSign.words}">Media offline</text><text x="240" y="54" font-size="20" fill="${offlineSign.name}">${text}</text></g></svg>`;
+    offlineStyle.append(
+      `video[data-cutroom-offline="${id}"]{background:url("data:image/svg+xml,${encodeURIComponent(svg)}") center/min(90%,${width / 4}px) auto no-repeat ${offlineSign.body}!important;}`,
+    );
+  };
+  /**
+   * Sets failed videos aside when their file is gone, and rejects for any other failure, such as
+   * a file that is present but cannot be decoded. A capture sets aside only the open timeline's
+   * own clips, the ones the server can name beside the frame; a scene's missing file fails it.
+   */
+  const setAsideOffline = async (
+    videos: Iterable<HTMLVideoElement>,
+    failure: (src: string | null) => string,
+  ) => {
+    for (const video of videos) {
+      const response = await fetch(video.currentSrc, { method: "HEAD" }).catch(
+        () => null,
+      );
+      const root =
+        document.querySelector('[data-composition-id][data-root="true"]') ??
+        document.querySelector("[data-composition-id]");
+      const named =
+        video.hasAttribute("data-hf-cutroom-clip-id") &&
+        video.parentElement?.closest("[data-composition-id]") === root;
+      if (response?.status !== 404 || (capturePage && !named))
+        throw new Error(failure(video.getAttribute("src")));
+      offline.add(video);
+      if (!capturePage) signOffline(video);
+    }
+  };
+  // A clip that fails while it is hidden or during playback is signed as soon as it fails, not at
+  // the next paused picture, which reports any failure other than a missing file.
+  if (!capturePage)
+    document.addEventListener(
+      "error",
+      (event) => {
+        const video = event.target;
+        if (!(video instanceof HTMLVideoElement) || offline.has(video)) return;
+        void setAsideOffline([video], () => "").catch(() => {});
+      },
+      true,
+    );
   const runtimeHold = () =>
     document.documentElement.hasAttribute("data-hf-preview-seek-hold");
   const hasPendingFootage = (visible?: HTMLVideoElement[]) =>
@@ -2517,6 +2594,7 @@ function installPreviewBridge(
       (video) =>
         (!pipelineActive || !drawnByPipeline(video)) &&
         !parked.has(video) &&
+        !offline.has(video) &&
         video.checkVisibility({
           checkOpacity: true,
           checkVisibilityCSS: true,
@@ -2648,11 +2726,14 @@ function installPreviewBridge(
             const videos = originals.length
               ? showing.filter((video) => !originals.includes(video))
               : showing;
-            const failed = videos.find((video) => video.error);
-            if (failed)
-              throw new Error(
-                `The preview could not load ${failed.getAttribute("src")}.`,
+            const failed = videos.filter((video) => video.error);
+            if (failed.length) {
+              await setAsideOffline(
+                failed,
+                (src) => `The preview could not load ${src}.`,
               );
+              continue;
+            }
             if (videos.some((video) => video.readyState < 2 || video.seeking)) {
               findUnmade();
               await new Promise<void>((resolve) =>
@@ -3559,14 +3640,7 @@ function installPreviewBridge(
     if (!player) throw new Error("The replacement preview has no player.");
     const frames = new WeakMap<HTMLVideoElement, string>();
     const callbacks = new Map<HTMLVideoElement, number>();
-    const requireHealthy = (video: HTMLVideoElement) => {
-      if (video.error)
-        throw new Error(
-          `The replacement preview could not play ${video.getAttribute("src")}.`,
-        );
-    };
     const ready = (video: HTMLVideoElement) => {
-      requireHealthy(video);
       if (video.readyState < 2 || video.seeking) return false;
       const hold = holds.get(video);
       if (hold && atSourceTail(video)) return true; // A finite source can show its last decoded picture through an authored tail.
@@ -3595,7 +3669,18 @@ function installPreviewBridge(
             "The replacement preview did not start playing in time.",
           );
         // Check the initial videos for errors even if the runtime hid them when they failed.
-        initialVideos.forEach(requireHealthy);
+        const failed = new Set(
+          [...initialVideos, ...visibleVideos(true)].filter(
+            (video) => video.error && !offline.has(video),
+          ),
+        );
+        if (failed.size) {
+          await setAsideOffline(
+            failed,
+            (src) => `The replacement preview could not play ${src}.`,
+          );
+          continue;
+        }
         let showing =
           player.isPlaying() && player.getTime() > time && !runtimeHold();
         // Footage can enter or leave across the first few playing frames.
@@ -5495,6 +5580,7 @@ export function previewDocument(
     pictures,
     PREVIEW_FRAME_TIMEOUT,
     capture,
+    OFFLINE_SIGN,
   ]).replaceAll("<", "\\u003c");
   // Every composition's first look is drafted before it is saved, so every preview has the controller.
   const createAdjustment = `() => (${adjustmentCapture.toString()})(${spanIndex.toString()})`;

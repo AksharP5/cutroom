@@ -644,3 +644,47 @@ test("lint checks the open timeline's media and scenes in full, and every timeli
   await writeFile(at(composition), source.replace("<video ", "<video muted "));
   expect(await lint("index.html")).not.toContain("video_missing_muted");
 });
+
+test("a font picked for a duplicate's split captions reaches every file they play", async () => {
+  await writeFile(
+    at("index.html"),
+    source.replace(
+      "<head></head>",
+      `<head><style>@font-face{font-family:"Brand Sans";src:url("brand.woff2")}</style></head>`,
+    ),
+  );
+  const transcript = TranscriptSchema.parse(
+    await json("/transcripts/import", "POST", { mediaPath: "talk.mp4", words }),
+  );
+  const { clipId } = CaptionsViewSchema.parse(
+    await json("/captions", "POST", {
+      action: "generate",
+      transcriptId: transcript.id,
+    }),
+  );
+  const { revision } = TimelineViewSchema.parse(await json("/timeline"));
+  await json("/commands", "POST", {
+    expectedRevision: revision,
+    commands: [{ type: "split", at: 180, clipIds: [clipId] }],
+  });
+  const copy = await duplicate({ composition: "index.html" });
+  const copied = (await document()).transcripts.find(
+    (item) => item.sourceFile === copy.composition,
+  )!;
+  const view = CaptionsViewSchema.parse(
+    await json("/captions", "POST", {
+      action: "font",
+      transcriptId: copied.id,
+      font: "Brand Sans",
+    }),
+  );
+  expect(view.fonts).toEqual(["Brand Sans"]);
+  const files = [
+    ...(await text(copy.composition)).matchAll(
+      /data-composition-src="([^"]+)"/g,
+    ),
+  ].map(([, file]) => file!);
+  expect(new Set(files).size).toBe(2);
+  for (const file of files)
+    expect(await text(file)).toContain('data-caption-font="Brand Sans"');
+});

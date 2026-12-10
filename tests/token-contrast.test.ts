@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
+import { OFFLINE_SIGN } from "../src/server/hyperframes/previewBridge";
 
 // Every colour pair the interface relies on, measured from tokens.css itself (WCAG 2.x).
 // Text needs 4.5:1 and a mark needs 3:1. Alpha tokens are composited over the surfaces they sit on.
@@ -227,6 +228,7 @@ const pairs: Pair[] = [
     ["--clip-head-meta", [head], TEXT],
   ]),
   ["--danger", ["--clip-offline-body"], TEXT],
+  ["--text-secondary", ["--clip-offline-body"], TEXT],
   ...["grey", "green", "violet", "rose", "teal"].flatMap((marker) =>
     on(`--marker-${marker}`, TEXT, ["well"]),
   ),
@@ -282,4 +284,12 @@ describe("token contrast", () => {
   ])("the agent blue stands apart from %s", (mark) => {
     expect(distance(flatten(["--agent"]), flatten([mark]))).toBeGreaterThan(22);
   });
+});
+
+// The preview document has no tokens.css, so the bridge carries the offline sign's colours.
+test("the viewer's offline sign uses the offline clip tokens", () => {
+  expect(tokens.get("--clip-offline-body")).toBe(OFFLINE_SIGN.body);
+  expect(tokens.get("--danger")).toBe(OFFLINE_SIGN.edge);
+  expect(tokens.get("--danger")).toBe(OFFLINE_SIGN.words);
+  expect(tokens.get("--text-secondary")).toBe(OFFLINE_SIGN.name);
 });
