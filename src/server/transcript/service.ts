@@ -29,12 +29,12 @@ import {
   patchElementInHtml,
 } from "@hyperframes/studio-server";
 import type { HistoryWho } from "../history/historyLog";
-import { randomClipId, toSeconds } from "../../shared/timeline/apply";
+import { clipEnd, randomClipId, toSeconds } from "../../shared/timeline/apply";
 import {
   emptyTimelineSettings,
   MAX_BATCH_COMMANDS,
 } from "../../shared/timeline/schema";
-import type { Timeline } from "../../shared/timeline/schema";
+import type { CommandInput, Timeline } from "../../shared/timeline/schema";
 import { TimelineError } from "../../shared/timeline/errors";
 import { readTimeline } from "../timeline/read";
 import { usedClipIds } from "../projects/ids";
@@ -43,7 +43,7 @@ import { projectPath, readSource } from "../projects/store";
 import { projectWritePath } from "../projects/path";
 import type { ProjectStore } from "../projects/store";
 import { localMediaPath } from "../../shared/media";
-import { followTranscript } from "../captions/project";
+import { followTranscript, placedCaptions } from "../captions/project";
 import {
   cutCommands,
   originalClip,
@@ -367,7 +367,7 @@ export function createTranscriptService(
           ...(await usedClipIds(project)),
           ...timeline.clips.map((clip) => clip.id),
         ]);
-        const { commands, removed } =
+        const { commands: edits, removed } =
           input.action === "cut"
             ? cutCommands(transcript, timeline, wordIds)
             : {
@@ -391,6 +391,27 @@ export function createTranscriptService(
             also,
           })),
         });
+        // Captions follow their words, so a captions piece the cut covers goes with it, though
+        // its track leaves auto-select off and a ripple delete would refuse to take it whole.
+        const captionIds = new Set(
+          removed.length
+            ? (await placedCaptions(project, sourceFile, source.content))
+                .filter((item) => item.captions.transcriptId === transcript.id)
+                .map((item) => item.clipId)
+            : [],
+        );
+        const covered = timeline.clips
+          .filter(
+            (clip) =>
+              captionIds.has(clip.id) &&
+              removed.some(
+                ({ from, to }) => clip.start >= from && clipEnd(clip) <= to,
+              ),
+          )
+          .map((clip) => clip.id);
+        const commands: CommandInput[] = covered.length
+          ? [{ type: "remove", clipIds: covered, ripple: false }, ...edits]
+          : edits;
         if (!commands.length) return result(timeline);
         if (commands.length > MAX_BATCH_COMMANDS)
           throw new HttpError(

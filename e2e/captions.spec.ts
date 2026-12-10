@@ -439,7 +439,7 @@ test("the razor leaves generated captions whole until a person targets them", as
   await page.getByRole("button", { name: "Add captions" }).click();
   await expect.poll(lanes).toEqual({ talk: [0], captions: [15] });
   const timeline = page.getByRole("region", { name: "Timeline" });
-  const autoSelect = timeline.getByRole("button", { name: "Auto-select V3" });
+  const autoSelect = timeline.getByRole("button", { name: "Auto-select V2" });
   await expect(autoSelect).toHaveAttribute("aria-pressed", "false");
 
   // E cuts the footage under the playhead and leaves the captions in one piece.
