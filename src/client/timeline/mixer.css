@@ -8,6 +8,8 @@
 
 /* Open: the column becomes strips, at the timeline's own height. */
 .mixer {
+  --mixer-fx-rows: 1;
+  --mixer-members: 0px;
   display: flex;
   flex: none;
   max-width: 50%;
@@ -26,13 +28,19 @@
 .mixer-strip {
   position: relative;
   display: grid;
-  grid-template-rows: var(--size-ruler) 58px 20px 22px minmax(0, 1fr) 22px;
+  grid-template-rows:
+    var(--size-ruler)
+    calc(var(--mixer-fx-rows) * 18px + var(--space-2))
+    var(--mixer-members)
+    22px
+    minmax(0, 1fr)
+    22px;
   flex: none;
-  width: 80px;
+  width: 88px;
   border-right: var(--stroke-hair) solid var(--line-subtle);
 }
 .mixer-strip.main {
-  width: 80px;
+  width: 88px;
   border-right: 0;
   border-left: var(--stroke-hair) solid var(--line);
 }
@@ -308,27 +316,26 @@ input.mixer-rename {
   text-align: center;
 }
 
-/* The New bus strip. */
+/* The New bus rail. */
 .mixer-new {
   display: grid;
+  grid-template-rows: var(--size-ruler);
   align-content: start;
-  gap: var(--space-1);
+  place-items: center;
   flex: none;
-  width: 80px;
-  padding: 6px var(--space-2);
-  border-right: var(--stroke-hair) solid var(--line-subtle);
+  width: 28px;
 }
-.mixer-new .text-button {
-  justify-self: start;
-  padding: 0;
-  font-size: var(--type-xs);
-  font-weight: var(--weight-medium);
+.mixer-new .icon-button {
+  width: var(--size-icon-button-sm);
+  height: var(--size-icon-button-sm);
+  color: var(--glyph);
 }
-.mixer-new p {
-  margin: 0;
-  color: var(--text-tertiary);
-  font-size: var(--type-2xs);
-  line-height: var(--leading-tight);
+.mixer-new .icon-button:hover:not(:disabled) {
+  color: var(--text-primary);
+}
+.mixer-new .icon-button svg {
+  width: var(--icon-sm);
+  height: var(--icon-sm);
 }
 
 /* A bus's members while the pointer is on its strip. */
