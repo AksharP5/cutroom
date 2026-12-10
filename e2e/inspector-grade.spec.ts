@@ -1,4 +1,6 @@
 import { execFile } from "node:child_process";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -587,6 +589,95 @@ test("Colour drafts a grade into the viewer while a slider moves and saves one u
   await page.getByRole("menuitem", { name: "Paste grade" }).click();
   await expect.poll(steps).toBe(pasting + 1);
   expect(await grade("b")).toEqual(await grade("a"));
+});
+
+test("a Colour preset writes its basic correction in one undo step, as timeline_edit does", async ({
+  page,
+  request,
+  baseURL,
+}) => {
+  const { project, steps, grade } = await gradeProject(request);
+  await page.goto(`/#project/${project.id}`);
+  await waitForPreview(page, { timing: true });
+  const inspector = page.getByRole("complementary", { name: "Inspector" });
+  await page.locator('.tl-lanes [data-clip="a"]').click();
+  await inspector.locator("summary", { hasText: /^Colour/ }).click();
+  const preset = inspector.getByRole("combobox", { name: "Preset" });
+  await expect(preset).toHaveText("Neutral");
+  const neutral = await warmth(page);
+
+  const before = await steps();
+  await preset.click();
+  await expect(page.getByRole("option", { name: "Vintage Wash" })).toHaveCount(
+    0,
+  );
+  await page.getByRole("option", { name: "Warm Daylight" }).click();
+  await expect.poll(steps).toBe(before + 1);
+  expect(await grade("a")).toEqual({
+    adjust: {
+      exposure: 0.06,
+      contrast: 0.07,
+      highlights: -0.06,
+      shadows: 0.08,
+      temperature: 0.18,
+      saturation: 0.08,
+    },
+  });
+  await expect(preset).toHaveText("Warm Daylight");
+  await expect(
+    inspector.getByRole("textbox", { name: "Temperature", exact: true }),
+  ).toHaveValue("18");
+  await expect.poll(() => warmth(page)).toBeGreaterThan(neutral + 5);
+
+  // A slider moved away from the preset's value reads as Custom.
+  const contrast = inspector.getByRole("slider", { name: "Contrast" });
+  await contrast.focus();
+  await contrast.press("ArrowRight");
+  await expect(preset).toHaveText("Custom");
+
+  await historyStep(page, "Undo");
+  await expect(preset).toHaveText("Warm Daylight");
+  await historyStep(page, "Undo");
+  await expect(preset).toHaveText("Neutral");
+  await expect.poll(() => grade("a")).toBeNull();
+
+  // An agent applies the same preset by name.
+  const client = new Client({ name: "grade-presets-test", version: "1" });
+  await client.connect(
+    new StreamableHTTPClientTransport(new URL("/mcp", baseURL), {
+      requestInit: { headers: { origin: baseURL! } },
+    }),
+  );
+  try {
+    const { revision } = TimelineViewSchema.parse(
+      await (
+        await request.get(`/api/cutroom/projects/${project.id}/timeline`)
+      ).json(),
+    );
+    const edited = await client.callTool({
+      name: "timeline_edit",
+      arguments: {
+        projectId: project.id,
+        expectedRevision: revision,
+        commands: [
+          { type: "setClip", clipId: "a", grade: { preset: "mono-clean" } },
+        ],
+      },
+    });
+    expect(edited.isError, JSON.stringify(edited.content)).not.toBe(true);
+  } finally {
+    await client.close();
+  }
+  await expect(preset).toHaveText("Mono Clean");
+  await expect
+    .poll(async () => (await grade("a"))?.adjust)
+    .toEqual({
+      contrast: 0.12,
+      highlights: -0.04,
+      shadows: 0.04,
+      blacks: -0.08,
+      saturation: -1,
+    });
 });
 
 test("the Look section says when a look is on and stays open across selections", async ({
