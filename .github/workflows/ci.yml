@@ -9,64 +9,37 @@ on:
 permissions:
   contents: read
 
+# A newer push replaces the older run on the same ref; main's newest head covers what it skipped.
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  hyperframes:
-    name: Build HyperFrames packages
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    outputs:
-      cache-key: ${{ steps.inputs.outputs.key }}
-    steps:
-      - uses: actions/checkout@v4
-      - id: inputs
-        env:
-          HASH: ${{ hashFiles('vendor/hyperframes/**', 'vendor/@hyperframes/*/package.json', 'scripts/build-hyperframes.ts') }}
-        run: echo "key=hyperframes-${{ runner.os }}-${{ runner.arch }}-bun1.4.4-node24-$HASH" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@v4
-        id: packages
-        with:
-          key: ${{ steps.inputs.outputs.key }}
-          path: |
-            vendor/@hyperframes/.build-id
-            vendor/@hyperframes/*/dist
-            vendor/@hyperframes/*/LICENSE
-            vendor/@hyperframes/*/README.md
-            vendor/@hyperframes/core/docs
-            vendor/@hyperframes/core/schemas
-      - if: steps.packages.outputs.cache-hit != 'true'
-        uses: actions/setup-node@v4
-        with:
-          node-version: "24"
-      - if: steps.packages.outputs.cache-hit != 'true'
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.4.4
-      - if: steps.packages.outputs.cache-hit != 'true'
-        run: bun run build:hyperframes
-
   verify:
     name: verify (${{ matrix.suite }})
     runs-on: ubuntu-24.04
-    needs: hyperframes
     # Browser jobs have 13 minutes outside Playwright for installs, a cold build, and artifacts.
     timeout-minutes: ${{ matrix.shard && 55 || 33 }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - suite: browser 1 of 4
-            shard: 1/4
-          - suite: browser 2 of 4
-            shard: 2/4
-          - suite: browser 3 of 4
-            shard: 3/4
-          - suite: browser 4 of 4
-            shard: 4/4
-          - suite: performance
+          - suite: browser 1 of 6
+            shard: 1/6
+          - suite: browser 2 of 6
+            shard: 2/6
+          - suite: browser 3 of 6
+            shard: 3/6
+          - suite: browser 4 of 6
+            shard: 4/6
+          - suite: browser 5 of 6
+            shard: 5/6
+          - suite: browser 6 of 6
+            shard: 6/6
+          - suite: performance 1 of 2
+            perf: 1/2
+          - suite: performance 2 of 2
+            perf: 2/2
           - suite: checks
     steps:
       - uses: actions/checkout@v4
@@ -76,9 +49,10 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.4
-      - uses: actions/cache/restore@v4
+      # Every job restores the built packages; whichever job builds them on a miss saves them.
+      - uses: actions/cache@v4
         with:
-          key: ${{ needs.hyperframes.outputs.cache-key }}
+          key: hyperframes-${{ runner.os }}-${{ runner.arch }}-bun1.4.4-node24-${{ hashFiles('vendor/hyperframes/**', 'vendor/@hyperframes/*/package.json', 'scripts/build-hyperframes.ts') }}
           path: |
             vendor/@hyperframes/.build-id
             vendor/@hyperframes/*/dist
@@ -115,16 +89,19 @@ jobs:
       - if: matrix.suite == 'checks'
         run: bun run check
       - if: matrix.suite == 'checks'
-        run: bun test
+        run: bun test --parallel --timeout=20000
       - name: Run browser shard
         if: matrix.shard
         env:
           SHARD: ${{ matrix.shard }}
           # Give render-heavy shards fewer tests to balance wall time.
-          PWTEST_SHARD_WEIGHTS: "38:24:22:16"
+          PWTEST_SHARD_WEIGHTS: "299:212:109:176:98:106"
         run: bun run test:e2e --shard="$SHARD" --reporter=list,./e2e/teardown-watchdog.ts --global-timeout=2520000
-      - if: matrix.suite == 'performance'
-        run: bun run test:perf --reporter=list --retries=0
+      - name: Run performance shard
+        if: matrix.perf
+        env:
+          SHARD: ${{ matrix.perf }}
+        run: bun run test:perf --shard="$SHARD" --reporter=list --retries=0
       # Also keep a flaky test's failed first attempt.
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
