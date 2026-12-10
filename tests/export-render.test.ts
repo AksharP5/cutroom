@@ -239,41 +239,45 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
   120_000,
 );
 
-test("marked export planning refuses links outside the project before copying them", async () => {
-  const root = await mkdtemp(join(tmpdir(), "export-link-"));
-  const project = join(root, "project");
-  const workers = createRenderWorkers({ scratchDir: join(root, "scratch") });
-  try {
-    await mkdir(project);
-    await writeFile(join(root, "private.txt"), "outside the project");
-    await symlink(join(root, "private.txt"), join(project, "leak.txt"));
-    await writeFile(
-      join(project, "index.html"),
-      '<main data-composition-id="main" data-width="160" data-height="120" data-duration="1"></main>',
-    );
-    const state = workers.start(
-      {
-        project: { id: "link", dir: project },
-        outputPath: join(root, "out.mp4"),
-        format: "mp4",
-        fps: { num: 30, den: 1 },
-        quality: "draft",
-        jobId: "link",
-      },
-      { filename: "out.mp4", directory: root, range: { start: 5, end: 10 } },
-    );
-    const deadline = Date.now() + 10000;
-    while (state.status === "rendering" && Date.now() < deadline)
-      await Bun.sleep(20);
-    expect(state.status).toBe("failed");
-    expect(state.error).toContain(
-      "Links outside the project cannot be accessed",
-    );
-  } finally {
-    await workers.cancelAll();
-    await rm(root, { recursive: true, force: true });
-  }
-});
+// Video and audio stay in the project rather than the plan, and still may not lead outside it.
+test.each(["leak.txt", "leak.mp4"])(
+  "marked export planning refuses %s linked outside the project",
+  async (linked) => {
+    const root = await mkdtemp(join(tmpdir(), "export-link-"));
+    const project = join(root, "project");
+    const workers = createRenderWorkers({ scratchDir: join(root, "scratch") });
+    try {
+      await mkdir(project);
+      await writeFile(join(root, "private.txt"), "outside the project");
+      await symlink(join(root, "private.txt"), join(project, linked));
+      await writeFile(
+        join(project, "index.html"),
+        '<main data-composition-id="main" data-width="160" data-height="120" data-duration="1"></main>',
+      );
+      const state = workers.start(
+        {
+          project: { id: "link", dir: project },
+          outputPath: join(root, "out.mp4"),
+          format: "mp4",
+          fps: { num: 30, den: 1 },
+          quality: "draft",
+          jobId: "link",
+        },
+        { filename: "out.mp4", directory: root, range: { start: 5, end: 10 } },
+      );
+      const deadline = Date.now() + 10000;
+      while (state.status === "rendering" && Date.now() < deadline)
+        await Bun.sleep(20);
+      expect(state.status).toBe("failed");
+      expect(state.error).toContain(
+        "Links outside the project cannot be accessed",
+      );
+    } finally {
+      await workers.cancelAll();
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
 
 test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
   "whole and marked MP4s play through a nested audio cut at the expected source sample",

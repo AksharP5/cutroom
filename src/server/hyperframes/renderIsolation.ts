@@ -354,11 +354,10 @@ export function registerRenderIsolation(
           // The editor updates its own state while the export copies the project.
           const [name] = path.split(sep, 1);
           if (name === MEDIA_TRASH || name === ".cutroom") return false;
+          await projectPath({ path: projectDir }, path);
           // The render reads video and audio from the project in place.
           const kind = mediaKind(path)?.kind;
-          if (kind === "video" || kind === "audio") return false;
-          await projectPath({ path: projectDir }, path);
-          return true;
+          return kind !== "video" && kind !== "audio";
         },
         mixAudio: async (plan, run) => {
           const { mixRangeAudio } = await import("./rangeAudio.ts");
