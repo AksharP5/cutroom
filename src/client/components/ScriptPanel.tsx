@@ -38,6 +38,7 @@ import {
 } from "./CaptionControls";
 import { ApiError, api, json, timecode } from "../api";
 import { queueNoteChange } from "../edit/noteStore";
+import { compositionName, ROOT_COMPOSITION } from "../edit/timeline";
 
 function readJob(projectId: string) {
   try {
@@ -239,7 +240,15 @@ export const ScriptPanel = memo(function ScriptPanel({
           label: transcript.mediaPath.split("/").at(-1) ?? transcript.mediaPath,
         });
     }
-    return [...all.values()];
+    // A file plays in several timelines with one script each, so the label names the timeline.
+    return [...all.values()].map((clip) =>
+      clip.sourceFile === ROOT_COMPOSITION
+        ? clip
+        : {
+            ...clip,
+            label: `${clip.label} (${compositionName(clip.sourceFile)})`,
+          },
+    );
   }, [media, views]);
   const selectedIds = useMemo(() => new Set(selected), [selected]);
   const selectedClip =

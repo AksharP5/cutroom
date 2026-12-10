@@ -44,6 +44,7 @@ import {
   LockSimpleOpen,
 } from "@phosphor-icons/react";
 import type {
+  AgentMark,
   Clip,
   Fps,
   Marker,
@@ -67,6 +68,8 @@ import {
   clipWidthZoom,
   clipWidthZooms,
   agentSpans,
+  clusterMarks,
+  marksLabel,
   CLIP_GAP_MIN_WIDTH,
   CLIP_LABEL_MIN_WIDTH,
   clipGap,
@@ -173,13 +176,11 @@ export interface TimelineProps {
   pins: readonly TimelinePin[];
   /** Clips with agent edits awaiting review, drawn as spans on the ruler. */
   agentChanges?: ReadonlySet<string>;
-  agentFrames?: readonly number[];
+  agentMarks?: readonly AgentMark[];
   /** An agent span was clicked: select its clips so Changes lists the work. */
   onOpenAgentSpan?(span: AgentSpan): void;
   /** What the agent said of a span's work, for its tooltip. */
   agentSpanLabel?(span: AgentSpan): Promise<string | null>;
-  /** Frames to bring into view, as a new object per request. The playhead stays where it is. */
-  reveal?: FrameRange | null;
   selection: Selection;
   linkedSelection?: boolean;
   onSelect(selection: Selection): void;
@@ -265,6 +266,8 @@ function readSizes(): {
   ruler: number;
   compact: number;
   tall: { video: number; audio: number };
+  /** A ruler tick's width: ticks closer than this overlap. */
+  tick: number;
 } {
   const style = getComputedStyle(document.documentElement);
   const px = (token: string) => parseFloat(style.getPropertyValue(token));
@@ -281,6 +284,7 @@ function readSizes(): {
       video: px("--size-track-video-tall"),
       audio: px("--size-track-audio-tall"),
     },
+    tick: px("--size-pin-ruler"),
   };
 }
 
@@ -647,7 +651,7 @@ const Ruler = memo(function Ruler({
   pins,
   spans,
   ppf,
-  reveal,
+  tickWidth,
   range,
   labels,
   onSeek,
@@ -667,8 +671,7 @@ const Ruler = memo(function Ruler({
   spans: readonly AgentSpan[];
   /** Pixels per frame of the mounted marks, which decides how a span draws. */
   ppf: number;
-  /** The span Show asked for, whose fill fades once. */
-  reveal: FrameRange | null;
+  tickWidth: number;
   range: TimelineData["range"];
   onSeek(frame: number): void;
   onOpenPin(id: string): void;
@@ -680,14 +683,22 @@ const Ruler = memo(function Ruler({
     span: AgentSpan;
     title: string;
   }>();
-  // Each Show fades its span once, now or when the scroll mounts it.
+  // Each Show fades its span once, now or when the scroll mounts it. Read here, not passed down,
+  // so a Show redraws the ruler alone and not the whole timeline.
+  const reveal = useTimeline((state) => state.reveal);
   const [flash, setFlash] = useState<FrameRange | null>(null);
   const [revealed, setRevealed] = useState(reveal);
   if (reveal !== revealed) {
     setRevealed(reveal);
     setFlash(reveal);
   }
-  const inView = spans.filter(
+  // Ticks closer than their own width draw as one. Clustered before the view is cut, so a cut
+  // keeps its company as the ruler scrolls.
+  const drawn = useMemo(
+    () => clusterMarks(spans, tickWidth / ppf),
+    [spans, tickWidth, ppf],
+  );
+  const inView = drawn.filter(
     (span) => span.to >= frames.from && span.from <= frames.to,
   );
   const wide = (span: AgentSpan) =>
@@ -697,7 +708,7 @@ const Ruler = memo(function Ruler({
   const spanButton = (span: AgentSpan, tick: boolean) => (
     <button
       key={spanKey(span)}
-      className={`tl-agent-span${tick ? " tick" : ""}${flash?.from === span.from ? " shown" : ""}`}
+      className={`tl-agent-span${tick ? " tick" : ""}${flash && (span.clips.length ? flash.from === span.from : span.from <= flash.from && flash.from <= span.to) ? " shown" : ""}`}
       data-agent-span={spanKey(span)}
       data-unscaled={tick || undefined}
       style={
@@ -706,14 +717,14 @@ const Ruler = memo(function Ruler({
           : { "--f": span.from, "--d": span.to - span.from }
       }
       title={
-        described?.span === span
-          ? described.title
-          : span.clips.length
-            ? `${span.clips.length} clip${span.clips.length === 1 ? "" : "s"}`
-            : "Agent edit"
+        !span.clips.length
+          ? marksLabel(span.marks, fps)
+          : described?.span === span
+            ? described.title
+            : `${span.clips.length} clip${span.clips.length === 1 ? "" : "s"}`
       }
       onPointerEnter={() => {
-        if (described?.span !== span)
+        if (span.clips.length && described?.span !== span)
           void describeSpan(span).then((title) =>
             setDescribed({ span, title }),
           );
@@ -1137,10 +1148,9 @@ export function Timeline({
   clock,
   pins,
   agentChanges,
-  agentFrames,
+  agentMarks,
   onOpenAgentSpan,
   agentSpanLabel,
-  reveal,
   selection,
   linkedSelection = true,
   onSelect,
@@ -1403,10 +1413,10 @@ export function Timeline({
   const tracks = useMemo(() => clipsByTrack(timeline.clips), [timeline.clips]);
   const spans = useMemo(
     () =>
-      agentChanges?.size || agentFrames?.length
-        ? agentSpans(timeline.clips, agentChanges ?? new Set(), agentFrames)
+      agentChanges?.size || agentMarks?.length
+        ? agentSpans(timeline.clips, agentChanges ?? new Set(), agentMarks)
         : [],
-    [timeline.clips, agentChanges, agentFrames],
+    [timeline.clips, agentChanges, agentMarks],
   );
   // Which videos are being prepared changes rarely, so clips render again only then. How far
   // each has come changes every second and goes to the grid's variables, which clips read.
@@ -1813,9 +1823,13 @@ export function Timeline({
       fps: { num: fps.num, den: fps.den },
     });
   }, [frames, fps.num, fps.den]);
-  useLayoutEffect(() => {
-    if (reveal) viewport.current?.reveal(reveal);
-  }, [reveal]);
+  useEffect(
+    () =>
+      useTimeline.subscribe(({ reveal }, prior) => {
+        if (reveal && reveal !== prior.reveal) viewport.current?.reveal(reveal);
+      }),
+    [],
+  );
   // The tooltip: what the agent said, then where, then how many clips.
   const describeSpan = useCallback(
     async (span: AgentSpan) => {
@@ -2168,7 +2182,7 @@ export function Timeline({
                 pins={pins}
                 spans={spans}
                 ppf={mounted.marksPpf}
-                reveal={reveal ?? null}
+                tickWidth={sizes.tick}
                 range={timeline.range}
                 labels={tickLabels}
                 onSeek={onSeek}

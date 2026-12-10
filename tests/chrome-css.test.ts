@@ -173,17 +173,9 @@ test("chrome animations end: no infinite iteration count", () => {
 
 test("chrome keyframes animate only opacity, transforms and custom properties", () => {
   const compositor = /^(opacity|transform|translate|rotate|scale|--.*)$/;
-  // The ruler fades an agent span's band once when it is first shown.
-  const exceptions: Record<string, string[]> = {
-    "tl-agent-span-shown": ["background-color"],
-  };
   const painted = keyframes.flatMap((frames) =>
     frames.properties
-      .filter(
-        (property) =>
-          !compositor.test(property) &&
-          !exceptions[frames.name]?.includes(property),
-      )
+      .filter((property) => !compositor.test(property))
       .map((property) => at(frames, frames.name, property)),
   );
   expect(painted).toEqual([]);

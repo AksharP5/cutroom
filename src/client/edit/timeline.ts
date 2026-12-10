@@ -81,6 +81,7 @@ import {
   dispatchNote,
   hasQueuedNoteChange,
   queueHistoryStep,
+  queueNoteChange,
   unobservedNoteHistory,
 } from "./noteStore";
 import { sameHeldKey } from "../keymap";
@@ -134,7 +135,7 @@ let unobservedTimelineHistory:
 // Any owner write here, not only a timeline command, is the next Undo before history is read again.
 /** Entries this tab wrote in the open project. A queued Undo may reach them before a press saw them. */
 const committedHere = new Set<string>();
-/** Undo presses waiting behind a note save or Script cut take the last entry this tab commits first. */
+/** Undo presses waiting behind a note save, Script cut or source edit take the last entry this tab commits first. */
 const awaitingReceipt = new Set<{ projectId: string; entryId?: string }>();
 onCommittedEntry((projectId, entryId) => {
   if (useTimeline.getState().projectId !== projectId) return;
@@ -727,9 +728,9 @@ async function noticeOutside(
   if (!change.timelineChanged) return;
   if (!outsideStarted) outsideStarted = Date.now();
   for (const [id, kind] of change.changes) outsideClips.set(id, kind);
-  const priorFrames = new Set(before.agentFrames);
-  for (const at of after.agentFrames ?? [])
-    if (!priorFrames.has(at)) outsideFrames.add(at);
+  const priorFrames = new Set(before.agentMarks?.map(({ frame }) => frame));
+  for (const { frame } of after.agentMarks ?? [])
+    if (!priorFrames.has(frame)) outsideFrames.add(frame);
   for (const edit of details?.clipEdits ?? [])
     if (edit.by === "agent" && edit.frame !== undefined)
       outsideFrames.add(edit.frame);
@@ -762,7 +763,7 @@ async function noticeOutside(
         const all = agentSpans(
           view.timeline.clips,
           new Set(view.agentChanges),
-          view.agentFrames,
+          view.agentMarks,
         );
         return (
           all.find(({ clips }) => clips.some((clip) => changed.has(clip))) ??
@@ -993,19 +994,24 @@ export function afterTimelineEdits<T>(
   );
 }
 
-/** A source inspector edit shares queue order and history refresh with timeline edits and Undo. */
+/**
+ * A source inspector edit shares queue order and history refresh with timeline edits. An Undo
+ * pressed before it answers waits for it, so it takes back this edit.
+ */
 export function editCompositionSource<T>(
   projectId: string,
   composition: string,
   edit: () => Promise<T>,
 ) {
-  return afterTimelineEdits(projectId, async () => {
+  // Joining the timeline queue now keeps this edit ahead of timeline edits made after it.
+  const saved = afterTimelineEdits(projectId, async () => {
     if (!isOpen(projectId, composition))
       throw new Error("The open composition changed. Inspect motion again.");
     const result = await edit();
     await read(projectId, undefined, false, composition);
     return result;
   });
+  return queueNoteChange(projectId, () => saved);
 }
 
 /**
@@ -2086,10 +2092,12 @@ export function stepHistory(
     }
     painted = null;
   };
-  const run = queueHistoryStep(projectId, () => {
-    if (ownWrite) awaitingReceipt.delete(ownWrite);
-    return clipboardTask.then(() => ({
-      run: enqueue(async () => {
+  const run = queueHistoryStep(projectId, (noteChanges) => {
+    // Entries committed after the writes it waited for, such as a slower earlier edit's, are not its target.
+    if (ownWrite) void noteChanges.then(() => awaitingReceipt.delete(ownWrite));
+    return clipboardTask.then(() =>
+      enqueue(async () => {
+        await noteChanges;
         const read = dueRead;
         dueRead = null;
         await read?.();
@@ -2130,7 +2138,10 @@ export function stepHistory(
           expectedHistoryId ??
           takes?.historyId ??
           (notePending
-            ? (ownWrite?.entryId ?? nextId(await readHistory(projectId)))
+            ? ownWrite
+              ? // A write that made no entry leaves the one this press saw, never one another tab added.
+                (ownWrite.entryId ?? seen)
+              : nextId(await readHistory(projectId))
             : (priorStep || editPending) && !unseenUndo
               ? queued
               : seen);
@@ -2369,7 +2380,7 @@ export function stepHistory(
         } else if (timelineNotice ?? elsewhere)
           showToast(timelineNotice ?? elsewhere!, null, { tone: "info" });
       }),
-    }));
+    );
   });
   let history = pendingHistory.get(projectId);
   if (!history) {

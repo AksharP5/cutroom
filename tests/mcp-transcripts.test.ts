@@ -8,6 +8,7 @@ import { createMcpHttpHandler } from "../src/server/mcp/server";
 import { createTimelineRoutes } from "../src/server/timeline/routes";
 import { createCaptionRoutes } from "../src/server/captions/routes";
 import { createTranscriptService } from "../src/server/transcript/service";
+import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import { projectFixture } from "./project-fixture";
 
 /** Ten minutes of talk: 300 two-second cues of eight words, 2,400 words in all. */
@@ -154,6 +155,141 @@ test("a long transcript reads as lines, a stretch of it as words, and edits answ
     expect(Lines.parse(marked.result).transcripts[0]!.lines[0]).toMatch(
       /^10\.00-\d+\.\d\d cue-6-1\.\.cue-6-8 so \[this is\] what we keep saying here$/,
     );
+  } finally {
+    await client.close();
+    server.stop(true);
+    await fixture.close();
+  }
+});
+
+test("an agent's cut marks carry the frames and script words each cut took, as the editor reads them", async () => {
+  const fixture = await projectFixture();
+  const timeline = createTimelineRoutes(fixture.store, fixture.review);
+  const transcripts = createTranscriptService(
+    fixture.store,
+    fixture.editInWindow,
+  );
+  fixture.app
+    .route("/api/cutroom", timeline)
+    .route(
+      "/api/cutroom",
+      createCaptionRoutes(
+        fixture.store,
+        fixture.review,
+        transcripts,
+        timeline.editInWindow,
+      ),
+    );
+  const project = await fixture.store.create({ name: "Cut marks" });
+  await writeFile(
+    join(project.path, "index.html"),
+    `<main data-composition-id="main" data-fps="30" data-duration="30"><video id="talk" class="clip" src="talk.mp4" data-start="0" data-duration="30" data-media-start="0" data-track-index="0"></video></main>`,
+  );
+  await writeFile(join(project.path, "talk.mp4"), "media");
+  // One word a second, each 0.9 s long: word N plays from frame 30N to 30N + 27.
+  const transcript = await transcripts.importTranscript(project, {
+    sourceFile: "index.html",
+    mediaPath: "talk.mp4",
+    language: "en",
+    words: Array.from({ length: 30 }, (_, index) => ({
+      id: `w${index}`,
+      text: index === 3 ? "um," : `word${index}`,
+      start: index,
+      end: index + 0.9,
+    })),
+  });
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: createMcpHttpHandler({
+      fetch: (url, init) => fixture.app.request(url, init),
+    }),
+  });
+  const client = new Client({ name: "cut-marks-test", version: "1" });
+  try {
+    await client.connect(
+      new StreamableHTTPClientTransport(
+        new URL(`http://127.0.0.1:${server.port}/mcp`),
+      ),
+    );
+    const call = async (name: string, args: Record<string, unknown>) => {
+      const answer = await client.callTool({
+        name,
+        arguments: { projectId: project.id, ...args },
+      });
+      expect(answer.isError, JSON.stringify(answer.content)).not.toBe(true);
+      return z
+        .object({ structuredContent: z.object({ result: z.unknown() }) })
+        .parse(answer).structuredContent.result;
+    };
+    const read = async () =>
+      TimelineViewSchema.parse(await call("timeline_read", {}));
+    const listWords = async () => {
+      const listed = z
+        .object({
+          transcripts: z.array(
+            z.object({
+              words: z.array(
+                z.object({
+                  id: z.string(),
+                  text: z.string(),
+                  cut: z.boolean(),
+                  timelineStart: z.number().nullable(),
+                }),
+              ),
+            }),
+          ),
+        })
+        .parse(
+          await call("transcripts_list", {
+            transcriptId: transcript.id,
+            detail: "words",
+          }),
+        );
+      return listed.transcripts[0]!.words;
+    };
+
+    await call("transcript_edit", {
+      transcriptId: transcript.id,
+      action: "cut",
+      wordIds: ["w3", "w4", "w10"],
+    });
+    const cut = await read();
+    const reported = (await listWords()).filter(({ cut }) => cut);
+    expect(reported.map(({ id }) => id)).toEqual(["w3", "w4", "w10"]);
+    // One mark per stretch the cut closed, quoting the words transcript_edit reports as cut.
+    expect(cut.agentMarks?.map(({ words }) => words)).toEqual([
+      reported
+        .slice(0, 2)
+        .map(({ text }) => text)
+        .join(" "),
+      reported[2]!.text,
+    ]);
+    expect(
+      cut.agentMarks?.every(({ label }) => label === "Cut script words"),
+    ).toBe(true);
+    expect(
+      cut.agentMarks?.reduce((sum, { length }) => sum + (length ?? 0), 0),
+    ).toBe(900 - cut.timeline.duration);
+
+    // A range delete through the timeline says the same of the word it took.
+    await call("review_accept_all", {});
+    const word = (await listWords()).find(({ id }) => id === "w20")!;
+    const at = Math.round(word.timelineStart! * 30);
+    await call("timeline_edit", {
+      expectedRevision: (await read()).revision,
+      label: "Cut a filler",
+      commands: [
+        {
+          type: "removeRanges",
+          ranges: [{ from: at, to: at + 27 }],
+          ripple: true,
+        },
+      ],
+    });
+    expect((await read()).agentMarks).toEqual([
+      { frame: at, label: "Cut a filler", length: 27, words: "word20" },
+    ]);
   } finally {
     await client.close();
     server.stop(true);

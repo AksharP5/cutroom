@@ -157,6 +157,18 @@ export const keymap = {
     keys: ["Ctrl+Alt+'"],
     repeat: true,
   },
+  cutroomPreviousAgentChange: {
+    area: "Playhead",
+    label: "Previous agent change",
+    keys: ["Alt+;"],
+    repeat: true,
+  },
+  cutroomNextAgentChange: {
+    area: "Playhead",
+    label: "Next agent change",
+    keys: ["Alt+'"],
+    repeat: true,
+  },
   controlTimelineStart: {
     area: "Playhead",
     label: "Timeline start",

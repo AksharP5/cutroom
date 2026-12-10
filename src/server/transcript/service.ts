@@ -32,7 +32,7 @@ import {
   MAX_BATCH_COMMANDS,
   MAX_REMOVE_RANGES,
 } from "../../shared/timeline/schema";
-import type { Timeline } from "../../shared/timeline/schema";
+import type { CutMark, Timeline } from "../../shared/timeline/schema";
 import { TimelineError } from "../../shared/timeline/errors";
 import { readTimeline } from "../timeline/read";
 import { usedClipIds } from "../projects/ids";
@@ -43,6 +43,8 @@ import type { ProjectStore } from "../projects/store";
 import { localMediaPath } from "../../shared/media";
 import { followTranscript, placedCaptions } from "../captions/project";
 import { cutCommands, restoreCommands, transcriptView } from "./cuts";
+import { fileLevels } from "../media/levels";
+import type { MediaService } from "../media/service";
 
 const NormalizedWordsSchema = z.array(WordSchema);
 export type TranscriptionJob = TranscriptJob;
@@ -102,6 +104,8 @@ export function createTranscriptService(
   dependencies: {
     availability?: typeof transcriptionAvailability;
     transcribe?: (options: TranscribeOptions) => Promise<TranscribeResult>;
+    /** Where peaks come from, so a Script cut's edges land in quiet; without it they keep word times. */
+    media?: MediaService;
   } = {},
 ) {
   const jobs = new Map<string, TranscriptionJob>();
@@ -110,6 +114,12 @@ export function createTranscriptService(
   const admitting = new Set<string>();
   let disposed = false;
   const availability = dependencies.availability ?? transcriptionAvailability;
+  /** The file's levels if its peaks are made; a cut never waits for them. */
+  const quietLevels = async (project: Project, path: string) => {
+    if (!dependencies.media) return undefined;
+    const sound = await fileLevels(dependencies.media, project, path);
+    return "levels" in sound ? sound.levels : undefined;
+  };
   /** The composition's timeline as the editor reads `html`; refused as the editor refuses it. */
   const played = (
     project: Project,
@@ -286,7 +296,7 @@ export function createTranscriptService(
     who?: HistoryWho,
   ) => {
     // What review marks: the pieces the cut changed and where footage left, not every piece it moved.
-    let review: { shifted?: ReadonlySet<string>; frames?: number[] } = {};
+    let review: { shifted?: ReadonlySet<string>; marks?: CutMark[] } = {};
     // Other tracks the edit also cut, or left empty time on, as a ripple delete names them.
     let ripples = "";
     const label = () =>
@@ -327,7 +337,12 @@ export function createTranscriptService(
         ]);
         const { commands, removed } =
           input.action === "cut"
-            ? cutCommands(transcript, timeline, wordIds)
+            ? cutCommands(
+                transcript,
+                timeline,
+                wordIds,
+                await quietLevels(project, transcript.mediaPath),
+              )
             : {
                 commands: restoreCommands(
                   transcript,
@@ -378,18 +393,8 @@ export function createTranscriptService(
             ? new HttpError(422, error.message)
             : error;
         });
-        // Review marks where each cut closed: a range's start, less the ranges before it.
-        let closed = 0;
-        const frames = removed.map(({ from, to }) => {
-          const at = from - closed;
-          closed += to - from;
-          return at;
-        });
         ripples = edited.ripples;
-        review = {
-          shifted: edited.shiftedClipIds,
-          frames: frames.length ? frames : edited.frames,
-        };
+        review = { shifted: edited.shiftedClipIds, marks: edited.marks };
         // Captions of these words follow the edit in the same undo step.
         const cut = await readSource(project, sourceFile);
         const captions = await followTranscript(

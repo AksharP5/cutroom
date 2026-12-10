@@ -111,7 +111,7 @@ test("history waits for a pending note post and the next note waits for history"
   }
 });
 
-test("a history step waits for a pending note post and holds the next note", async () => {
+test("a history step joins at its keypress, runs after a pending note post and holds the next note", async () => {
   const project = crypto.randomUUID();
   const posted = Promise.withResolvers<void>();
   const undone = Promise.withResolvers<void>();
@@ -120,23 +120,26 @@ test("a history step waits for a pending note post and holds the next note", asy
     calls.push("save");
     await posted.promise;
   });
-  const undo = queueHistoryStep(project, async () => {
-    calls.push("undo");
-    return { run: undone.promise };
+  const undo = queueHistoryStep(project, async (noteChanges) => {
+    calls.push("undo joins");
+    await noteChanges;
+    calls.push("undo runs");
+    await undone.promise;
   });
   const next = queueNoteChange(project, async () => {
     calls.push("next note");
   });
   try {
-    await Promise.resolve();
-    expect(calls).toEqual(["save"]);
+    await new Promise((resolve) => setTimeout(resolve));
+    // An edit pressed now joins behind the Undo, so it cannot run before it.
+    expect(calls).toEqual(["undo joins", "save"]);
     posted.resolve();
     await save;
     await new Promise((resolve) => setTimeout(resolve));
-    expect(calls).toEqual(["save", "undo"]);
+    expect(calls).toEqual(["undo joins", "save", "undo runs"]);
     undone.resolve();
     await Promise.all([undo, next]);
-    expect(calls).toEqual(["save", "undo", "next note"]);
+    expect(calls).toEqual(["undo joins", "save", "undo runs", "next note"]);
   } finally {
     posted.resolve();
     undone.resolve();
@@ -149,14 +152,11 @@ test("a history step joins the timeline queue without waiting for the step befor
   const joined: string[] = [];
   const undo = queueHistoryStep(project, async () => {
     joined.push("first");
-    return { run: first.promise };
+    await first.promise;
   });
   const again = queueHistoryStep(project, async () => {
     joined.push("second");
-    return { run: Promise.resolve() };
   });
-  // An edit pressed now joins behind both, so it cannot run before the second Undo.
-  await new Promise((resolve) => setTimeout(resolve));
   expect(joined).toEqual(["first", "second"]);
   first.resolve();
   await Promise.all([undo, again]);

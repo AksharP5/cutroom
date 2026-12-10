@@ -49,6 +49,7 @@ import type { AnimationFeedback } from "../../shared/timeline/schema";
 import type { MediaFileDetails } from "../../shared/media";
 import { animationEvents } from "./animationFollowup";
 import { registerTimelineTools } from "./timelineTools";
+import { registerJoinTools } from "./joinTools";
 import { registerExportTools } from "./exportTools";
 import { registerCaptionTools } from "./captionTools";
 import { registerVariableTools } from "./variableTools";
@@ -770,7 +771,7 @@ export function createMcpServer(options: McpOptions = {}) {
     "transcript_edit",
     {
       description:
-        "Cut or restore selected word IDs. A cut is a ripple delete of every place the words play, a cold open's copy included; a restore lengthens the piece beside them. Edits are undoable and preserve original media. Returns the transcript's counts and duration after the edit, `removed` (each stretch a cut took, in timeline seconds before the cut, with `also` on one the script doesn't show these words in), and the timeline revision to pass to timeline_edit; read the words with transcripts_list. The reply's last line says which other tracks a cut also cut, or where a restore left a gap.",
+        "Cut or restore selected word IDs. A cut is a ripple delete of every place the words play, a cold open's copy included; a restore lengthens the piece beside them. Each cut edge moves up to 120 ms off its word boundary to the quietest frame nearby, using the file's waveform peaks once made, and never past the midpoint of a word on either side. Edits are undoable and preserve original media. Returns the transcript's counts and duration after the edit, `removed` (each stretch a cut took, in timeline seconds before the cut, with `also` on one the script doesn't show these words in), and the timeline revision to pass to timeline_edit; read the words with transcripts_list. The reply's last line says which other tracks a cut also cut, or where a restore left a gap.",
       inputSchema: CutWordsSchema.extend(transcript),
       annotations: edit,
     },
@@ -823,6 +824,7 @@ export function createMcpServer(options: McpOptions = {}) {
   registerLayerTextTools(registry, request);
   registerFontTools(registry, request);
   registerGradeTools(registry, request);
+  registerJoinTools(registry, request);
   registerLibraryTools(registry, request);
   registerMatteTools(registry, request);
   registry.registerTool(

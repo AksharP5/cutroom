@@ -30,6 +30,7 @@ import { createMotionRoutes } from "./projects/motion";
 import { createLayerTextRoutes } from "./projects/layerText";
 import { createTranscriptService } from "./transcript/service";
 import { createMediaRoutes } from "./media/routes";
+import { createJoinRoutes } from "./timeline/joins";
 import { createMatteRoutes } from "./matte/routes";
 import { createMatteService } from "./matte/service";
 import { EXPORT_FOLDER } from "./matte/export";
@@ -170,7 +171,9 @@ export async function createApp(
       busy(project, "duplicate it", native ? "agent" : undefined),
   );
   const timeline = createTimelineRoutes(projects, review);
-  const transcripts = createTranscriptService(projects, timeline.editInWindow);
+  const transcripts = createTranscriptService(projects, timeline.editInWindow, {
+    media: media.media,
+  });
   const mattes = createMatteRoutes(
     projects,
     timeline.timelineSnapshot,
@@ -231,6 +234,10 @@ export async function createApp(
   app.route("/api", createLibraryPreviews(library));
   app.route("/api/cutroom", createAgentRoutes(agents));
   app.route("/api/cutroom", media);
+  app.route(
+    "/api/cutroom",
+    createJoinRoutes(projects, media.media, timeline.timelineSnapshot),
+  );
   app.route("/api", editor);
   app.route(
     "/api/cutroom",

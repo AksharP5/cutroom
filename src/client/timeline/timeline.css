@@ -232,13 +232,19 @@
   width: var(--size-pin-ruler);
   background: var(--end) center / var(--stroke-bracket) 100% no-repeat;
 }
-/* Show lands on the span: its fill fades once from bright to rest. */
-.tl-agent-span.shown {
+/* Show lands on the span: a bright fill over it fades once. Opacity, so the fade is composited
+   and does not repaint the ruler. */
+.tl-agent-span.shown::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--agent-band-shown);
+  opacity: 0;
   animation: tl-agent-span-shown var(--duration-fade) var(--ease-fade);
 }
 @keyframes tl-agent-span-shown {
   from {
-    background-color: var(--agent-band-shown);
+    opacity: 1;
   }
 }
 /* A taller target than the 6px band, short of the timecode labels: 10px across a tick. */

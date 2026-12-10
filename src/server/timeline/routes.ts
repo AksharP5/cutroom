@@ -72,6 +72,7 @@ import type {
   TimelineView,
   Track,
 } from "../../shared/timeline/schema";
+import { cutMarks } from "../transcript/cuts";
 import { recordClipIds, usedClipIds } from "../projects/ids";
 import { historyWho, parseInput } from "../projects/routes";
 import { isMissing, readSource } from "../projects/store";
@@ -887,6 +888,16 @@ export function createTimelineRoutes(
         return ids;
       }),
     );
+    // One ripple range delete, as a Script cut makes, says what each of its cuts took out.
+    const [only] = batch.commands;
+    const rangeCut =
+      batch.commands.length === 1 &&
+      (only?.type === "removeRange" || only?.type === "removeRanges") &&
+      only.ripple
+        ? only.type === "removeRange"
+          ? [only]
+          : only.ranges
+        : null;
     const diff = rippleDiff(
       current.parsed.timeline,
       timeline,
@@ -915,7 +926,15 @@ export function createTimelineRoutes(
             ? [Math.min(...command.ranges.map(({ from }) => from))]
             : [],
       )[0],
-      frames: diff.frames.length ? diff.frames : undefined,
+      marks: rangeCut
+        ? cutMarks(
+            rangeCut,
+            current.parsed.timeline,
+            current.document.transcripts.filter(
+              (transcript) => transcript.sourceFile === composition,
+            ),
+          )
+        : diff.frames.map((frame) => ({ frame })),
       shiftedClipIds: diff.shiftedClipIds.size
         ? diff.shiftedClipIds
         : undefined,
@@ -1045,7 +1064,7 @@ export function createTimelineRoutes(
     return {
       ...(await prepared.save()),
       shiftedClipIds: prepared.shiftedClipIds,
-      frames: prepared.frames,
+      marks: prepared.marks,
       ripples: prepared.cutSuffix,
     };
   };
@@ -1609,7 +1628,7 @@ export function createTimelineRoutes(
               encodedSummary: prepared.encodedSummary,
               batchLabels: prepared.batchLabels,
               frame: prepared.frame,
-              frames: prepared.frames,
+              marks: prepared.marks,
               shiftedClipIds: prepared.shiftedClipIds,
               cutClipIds: prepared.cutClipIds,
             },
@@ -1620,7 +1639,7 @@ export function createTimelineRoutes(
           label: (result) => result.summary,
           batchLabels: (result) => result.batchLabels,
           frame: (result) => result.frame,
-          frames: (result) => result.frames,
+          marks: (result) => result.marks,
           shiftedClipIds: (result) => result.shiftedClipIds,
           cutClipIds: (result) => result.cutClipIds,
           origin: echoOrigin,

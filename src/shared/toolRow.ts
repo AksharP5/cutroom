@@ -368,6 +368,11 @@ const cutroomTools: Record<
     kind: "project",
     object: () => "clips",
   },
+  timeline_joins: {
+    verb: ["Measured", "Measuring", "Measure"],
+    kind: "project",
+    object: () => "how the cuts sound",
+  },
   timeline_view: {
     verb: ["Rendered", "Rendering", "Render"],
     kind: "frame",
