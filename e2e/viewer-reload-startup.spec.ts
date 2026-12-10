@@ -51,6 +51,7 @@ for (const scenario of [
       "8",
       join(project.path, "footage.webm"),
     ]);
+    await writeFile(join(project.path, "broken-media.webm"), "not a video");
     const stylesheet = join(project.path, "color.css");
     await writeFile(stylesheet, "main{background:red}");
     await writeFile(
@@ -110,7 +111,8 @@ for (const scenario of [
             }
             if (scenario === "media error") {
               const video = document.querySelector("video")!;
-              video.src = "missing-media.webm";
+              // Present but undecodable: a missing file is left out of the picture instead.
+              video.src = "broken-media.webm";
               video.load();
             }
           },

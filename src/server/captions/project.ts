@@ -241,6 +241,7 @@ export function layoutCaptions(
   }));
   const captions: Captions = {
     style,
+    font: null,
     transcriptId: view.id,
     edits: Object.fromEntries(edits),
     wordTransforms,
@@ -332,6 +333,8 @@ export function captionsView(
     file: placed.file,
     clipId: placed.clipId,
     style: placed.captions.style,
+    font: placed.captions.font,
+    fonts: timeline.fonts ?? [],
     stale,
     cues: placed.captions.groups.flatMap((group) => {
       const start = Math.max(
@@ -354,14 +357,18 @@ export function captionsView(
   };
 }
 
-/** The file write that replaces placed captions with `captions`, keeping their frame. */
+/**
+ * The file write that replaces placed captions with `captions`, keeping their frame. `page` is the
+ * timeline they play in.
+ */
 export async function captionsWrite(
   project: Project,
   placed: PlacedCaptions,
   captions: Captions,
+  page: string,
   duration = placed.duration,
 ): Promise<FileMutationInput> {
-  const after = renderCaptions(captions, placed.frame, duration);
+  const after = renderCaptions(captions, placed.frame, duration, page);
   remember(fileContentVersion(after), { captions, frame: placed.frame });
   return {
     sourceFile: placed.file,
@@ -384,6 +391,8 @@ export async function followCaptions(
   timeline: Timeline,
   frame: { width: number; height: number; duration: number },
   placedAll: readonly PlacedCaptions[],
+  /** The composition's source, which captions with no font take their default from. */
+  page: string,
   {
     style,
     before,
@@ -513,7 +522,13 @@ export async function followCaptions(
     timeline: { ...timeline, clips, duration: durationAfter(timeline, clips) },
     files: await Promise.all(
       [placed, ...others].map((file) =>
-        captionsWrite(project, file, layout.captions, duration),
+        captionsWrite(
+          project,
+          file,
+          { ...layout.captions, font: file.captions.font },
+          page,
+          duration,
+        ),
       ),
     ),
     cleared,
@@ -545,6 +560,7 @@ export async function followTranscript(
       parsed,
       options.replaced !== undefined,
     ),
+    html,
     options,
   );
   if (!followed) return null;
@@ -646,6 +662,7 @@ export async function followEdit(
       followed,
       captionsFrame(parsed, followed),
       captions,
+      parsed.html,
       { before: scripted ? script?.before : undefined },
     );
     if (!result) continue;

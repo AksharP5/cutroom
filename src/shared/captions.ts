@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { fontFamily } from "./timeline/elementStyle";
 import { KeyframeValueSchemas } from "./timeline/schema";
 
 export const CaptionWordTransformSchema = z.strictObject({
@@ -36,6 +37,8 @@ export const CAPTION_STYLE_LABELS: Record<CaptionStyle, string> = {
   plain: "Plain",
 };
 
+const captionFont = fontFamily.nullable();
+
 export const SubtitleFormatSchema = z.enum(["srt", "vtt"]);
 
 /** Caption text is plain words on one line; markup in it is shown as written, never parsed. */
@@ -65,6 +68,7 @@ export const CaptionGroupSchema = z
   );
 export const CaptionsSchema = z.object({
   style: CaptionStyleSchema,
+  font: captionFont,
   transcriptId: z.string().min(1).max(200),
   groups: z.array(CaptionGroupSchema).max(50_000),
   /** Corrections also belong to words which are temporarily cut from these lines. */
@@ -81,6 +85,10 @@ export const CaptionsViewSchema = z.object({
   file: z.string(),
   clipId: z.string(),
   style: CaptionStyleSchema,
+  /** The family the captions were given, or null for Instrument Sans where their timeline declares it, else Inter. */
+  font: captionFont,
+  /** Families the captions' timeline declares, which `font` can name. */
+  fonts: z.array(z.string()),
   /** True when the transcript's timing or cuts changed since the captions were written. */
   stale: z.boolean(),
   /** Lines in the composition's time, in seconds, as an SRT export writes them. */
@@ -125,6 +133,16 @@ export const CaptionsEditSchema = z.discriminatedUnion("action", [
       noteId,
     })
     .describe("Change existing captions' look; words and timing stay."),
+  z
+    .object({
+      action: z.literal("font"),
+      transcriptId,
+      font: captionFont.describe(
+        "A family the project declares with @font-face (fonts_list), or null for the default: Instrument Sans where the timeline declares it, otherwise Inter",
+      ),
+      noteId,
+    })
+    .describe("Change existing captions' font; words and timing stay."),
   z
     .object({
       action: z.literal("word"),
