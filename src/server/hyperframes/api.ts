@@ -298,6 +298,8 @@ export function createHyperframesApi(
     mix: TrackGainPreview;
     /** The served document, to place its videos again after an update. */
     served: { html: string; document?: Document };
+    /** The served markup of each scene the page can swap in place. */
+    sceneParts: ReadonlyMap<string, string>;
   };
   const sourceTimings = new Map<string, SourceTiming>();
   const rememberSourceTiming = (id: string, timing: SourceTiming) => {
@@ -1548,6 +1550,18 @@ export function createHyperframesApi(
     }
     const timingOnly = url.searchParams.has("cutroom-timing");
     url.searchParams.delete("cutroom-timing");
+    // The scene hashes the page shows: a timing reply carries only the scenes that differ.
+    const shownScenes = new Set(url.searchParams.getAll("cutroom-scene"));
+    url.searchParams.delete("cutroom-scene");
+    const changedScenes = (
+      timing: PreviewTiming,
+      parts: ReadonlyMap<string, string>,
+    ) =>
+      Object.fromEntries(
+        [...parts].filter(
+          ([name]) => !shownScenes.has(timing.scenes[name] ?? ""),
+        ),
+      );
     const loaded = timingDocuments.get(documentId ?? "");
     if (timingOnly && (loaded?.projectId !== projectId || !loaded.allowed))
       return c.json({ error: "This document requires a reload." }, 409);
@@ -1627,6 +1641,7 @@ export function createHyperframesApi(
           return c.json({
             version: sourceBefore.version,
             timing,
+            scenes: changedScenes(timing, prior.sceneParts),
             pictures: livePictureTable(prior.served, timing),
             mix,
             live: true,
@@ -1836,6 +1851,7 @@ export function createHyperframesApi(
         compiled,
         mix,
         served: { html: served },
+        sceneParts: document.sceneParts,
       };
     };
     if (timingOnly) {
@@ -1859,7 +1875,7 @@ export function createHyperframesApi(
           live: true,
         });
       if (
-        !dependenciesBefore ||
+        dependenciesBefore === null ||
         dependencies === null ||
         dependenciesBefore !== dependencies
       )
@@ -1877,6 +1893,7 @@ export function createHyperframesApi(
       return c.json({
         version: sourceBefore.version,
         timing: document.timing,
+        scenes: changedScenes(document.timing, document.sceneParts),
         pictures: document.pictures,
         mix,
         live:
@@ -1888,7 +1905,7 @@ export function createHyperframesApi(
     if (navigation && documentId && !timingDocuments.has(documentId)) {
       const compiled = document.timing;
       const checked =
-        sourceTimingRequest && compiled && dependencies
+        sourceTimingRequest && compiled && dependencies !== null
           ? await checkedSourceTiming(
               compiled,
               dependencies,

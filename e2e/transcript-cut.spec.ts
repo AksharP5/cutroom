@@ -187,6 +187,95 @@ test("Script and MCP protect overlapping words and allow editing them together",
   expect(await cutIds()).toEqual([]);
 });
 
+test("a restored Script word opens its timeline at the word, past the cached end", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Script seek" },
+      })
+    ).json(),
+  );
+  execFileSync("ffmpeg", [
+    "-v",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "color=c=blue:s=320x180:r=30",
+    "-t",
+    "3",
+    "-c:v",
+    "libvpx",
+    "-pix_fmt",
+    "yuv420p",
+    join(project.path, "take.webm"),
+  ]);
+  await writeFile(
+    join(project.path, "Cut.html"),
+    '<!doctype html><html><body><main data-composition-id="cut" data-width="320" data-height="180" data-fps="30" data-duration="3"><video id="take" class="clip" src="take.webm" data-start="0" data-duration="3" data-track-index="0"></video></main></body></html>',
+  );
+  const url = `/api/cutroom/projects/${project.id}`;
+  const transcript = TranscriptSchema.parse(
+    await (
+      await request.post(`${url}/transcripts/import`, {
+        data: {
+          sourceFile: "Cut.html",
+          mediaPath: "take.webm",
+          words: [
+            { id: "start", text: "Start", start: 0, end: 2 },
+            { id: "end", text: "End", start: 2, end: 3 },
+          ],
+        },
+      })
+    ).json(),
+  );
+  const cut = await request.post(`${url}/transcripts/${transcript.id}/cuts`, {
+    data: { wordIds: ["end"], action: "cut" },
+  });
+  expect(cut.ok()).toBe(true);
+
+  await page.goto(`/#project/${project.id}`);
+  await page.getByRole("button", { name: "Script", exact: true }).click();
+  const panel = page.getByRole("region", { name: "Script editor" });
+  const end = panel.getByRole("button", { name: "End", exact: true });
+  const duration = page.locator(".edit-duration");
+  const composition = page.getByRole("navigation", { name: "Composition" });
+  await panel.getByRole("button", { name: "Start", exact: true }).click();
+  await expect(composition).toHaveText("Cut");
+  await expect(duration).toHaveText("00:00:02:00");
+  const media = page.getByRole("region", { name: "Media", exact: true });
+  await media.getByRole("button", { name: /^Compositions/ }).click();
+  const root = media.locator('[data-path="index.html"]');
+  await root.dblclick();
+  await expect(root).toHaveAttribute("aria-current", "true");
+
+  const timeline = `**${url}/timeline?composition=Cut.html`;
+  const held = Promise.withResolvers<void>();
+  const requested = Promise.withResolvers<void>();
+  await page.route(timeline, async (route) => {
+    requested.resolve();
+    await held.promise;
+    await route.continue();
+  });
+  await end.click();
+  await panel.getByRole("button", { name: "Restore", exact: true }).click();
+  await expect(end).not.toHaveClass(/word-cut/);
+  await expect(root).toHaveAttribute("aria-current", "true");
+  await end.click();
+  await expect(composition).toHaveText("Cut");
+  await expect(duration).toHaveText("00:00:02:00");
+  await requested.promise;
+  held.resolve();
+
+  await expect(duration).toHaveText("00:00:03:00");
+  await expect(
+    page.getByRole("button", { name: "Current time. Click to type a time." }),
+  ).toHaveText("00:00:02:00");
+});
+
 test("cutting a take's first word keeps the Script panel on the take", async ({
   page,
   request,

@@ -357,6 +357,7 @@ export function connectPreview(
     if (warningSource === frame) reportEditorError("previewFrame", error);
   };
   let timingRevision: string | undefined;
+  let timingScenes: Record<string, string> = {};
   let timingAllowed = false;
   let diagnostics: CompositionDiagnostic[] = [];
   let diagnosticsKey = "";
@@ -515,6 +516,7 @@ export function connectPreview(
       return;
     }
     timingRevision = reply.timingRevision;
+    timingScenes = reply.timingScenes ?? {};
     const transportReply =
       playbackRequest !== null && reply.id === playbackRequest;
     if (playbackRequest === null || transportReply) {
@@ -976,13 +978,20 @@ export function connectPreview(
     ) {
       if (!timingAllowed || !timingRevision)
         throw new Error("The preview has no timing revision.");
-      const response = await fetch(`${frame.src}&cutroom-timing=1`, { signal });
+      const shown = Object.values(timingScenes)
+        .map((hash) => `&cutroom-scene=${encodeURIComponent(hash)}`)
+        .join("");
+      const response = await fetch(`${frame.src}&cutroom-timing=1${shown}`, {
+        signal,
+      });
       if (!response.ok)
         throw new Error("The saved preview timing is unavailable.");
       const snapshot = z
         .object({
           version: z.string(),
           timing: PreviewTimingSchema.nullable(),
+          /** The served parts of each scene that differs from the page's. */
+          scenes: z.record(z.string(), z.string()).optional(),
           // The preview reads the table of resting pictures itself.
           pictures: z.unknown(),
           mix: TrackGainPreviewSchema,
@@ -1004,6 +1013,7 @@ export function connectPreview(
         "timing",
         {
           timing: snapshot.timing,
+          scenes: snapshot.scenes,
           pictures: snapshot.pictures,
           mixSignature: snapshot.mix.signature,
           gains: snapshot.mix.gains,

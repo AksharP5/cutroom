@@ -83,6 +83,16 @@ Measured on December 10, 2026 on a synthetic 25-minute take: 480 linked picture 
 
 A ripple delete on the timeline now lays the captions out too, which adds about 25 ms to it.
 
+A paused ripple on a captioned timeline used to reload the whole preview: the captions file changes with it, and the captions scene was part of the document's structure. The preview now writes the clips' new timing and swaps only the captions scene in place, so the caption and the picture change in the same update. The server still compiles the document to read the new scene, which is most of what remains.
+
+Measured on December 10, 2026 on the same 25-minute take with karaoke captions, 1,007 clips, from the ripple's request to the viewer's ready mark, ripples 2 to 6 of two rounds each, branch and `main` alternating (the first ripple after a load reloads on both, without captions too):
+
+|                      |      `main` |         Now |
+| -------------------- | ----------: | ----------: |
+| Ripple, median of 10 |      5.84 s |      3.99 s |
+| Range                | 5.11–6.73 s | 3.27–4.84 s |
+| Preview reloads      |    10 of 10 |     0 of 10 |
+
 ## Export from long recordings
 
 The fixture stands in for an OBS recording: a 30-minute 1080p60 HEVC take in Matroska, 1 ms timestamps, B-frames, a 2 s GOP, a frame number burned into an 18-bit stripe along the top, and gated noise for sound. One timeline cuts it into 55 pieces (125 clips with b-roll, titles, a cutout and music), another into 528 (1,078 clips). An export's pictures are read back from the stripe and its sound is compared with the take's.
@@ -1097,7 +1107,7 @@ For context, the earlier five-run hardware comparison on main `6ea9beb` measured
 
 The parity test retains its patched page and uses a second page for every fresh comparison. Tests cover rational 30000/1001 cut boundaries, linked source-in/rate and duration changes, titles, undo/redo, authored scripts, live DOM divergence, MCP/disk edits in two tabs, source races, refused saves and missing/failed/late acknowledgments. Burst tests hold the first real navigation behind a barrier until all eight saves complete: eligible documents have at most one active and one latest pending refresh; scripted documents replace the blocked candidate immediately. Both preserve every undo step. A shared pending compiler result can lack eligibility proof for one tab; the disk-edit check permits that safe reload and requires both tabs to confirm the final canonical source-in value. The preceding MCP edit still requires both documents to remain live.
 
-The first timing edit can establish the managed stacking stylesheet and therefore reload. Nested compositions, source/script/CSS changes and stacking changes also reload. Added, removed and otherwise changed clips and a changed composition length update in place, with the exceptions in the architecture notes. An unavailable fingerprint disables live timing without preventing full preview loading. A live attempt has two seconds within the existing fifteen-second preparation deadline; fallback does not extend it. The pinned HyperFrames runtime is unchanged.
+The first timing edit can establish the managed stacking stylesheet and therefore reload. Nested compositions other than a swappable scene such as the captions, source/script/CSS changes and stacking changes also reload. Added, removed and otherwise changed clips and a changed composition length update in place, with the exceptions in the architecture notes. An unavailable fingerprint disables live timing without preventing full preview loading. A live attempt has two seconds within the existing fifteen-second preparation deadline; fallback does not extend it. The pinned HyperFrames runtime is unchanged.
 
 ### Edits right after a burst
 
