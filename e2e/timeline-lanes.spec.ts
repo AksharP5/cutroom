@@ -261,10 +261,11 @@ test("video clip duration sits on a dark pill over white footage and turns paper
   expect(unselected.quietContrast!).toBeGreaterThanOrEqual(4.5);
 
   await page.locator('[data-clip="w"]').click();
-  await expect(page.locator('[data-clip-label="w"]')).toHaveCSS(
+  await expect(page.locator('[data-clip-label="w"] .tl-name')).toHaveCSS(
     "background-color",
     "rgb(237, 237, 237)",
   );
+  await expect(length).toHaveCSS("background-color", "rgb(237, 237, 237)");
   await expect(length).toHaveCSS("color", "rgb(61, 61, 61)");
 
   // On a 220px clip with a long name, the duration pill stays unclipped while the name truncates.
@@ -374,4 +375,149 @@ test("scrolled 220px image clip fades its duration pill before covering the stic
   expect(scrolled.restZIndex).toBe("1");
   expect(scrolled.heldZIndex).toBe("auto");
   expect(scrolled.lengthOpacity).toBe(0);
+});
+
+test("selecting a clip keeps wide labels inside bounds, uses a dark callout under 60px, and hides a run label behind its first clip", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: {
+          name: "Clip tag overflow",
+          width: 320,
+          height: 240,
+          duration: 38,
+        },
+      })
+    ).json(),
+  );
+  media(join(project.path, "broll_closeup_01.mp4"), "navy", 440);
+  media(join(project.path, "interview_wide_a.mp4"), "teal", 520);
+  media(join(project.path, "establishing_aerial.mp4"), "purple", 600);
+  media(join(project.path, "take_04.mp4"), "olive", 480);
+  media(join(project.path, "outro_sequence.mp4"), "gray", 360);
+  // 30fps, 38s (~1140f): at fit zoom on 1720px viewport, 1 frame ~ 1px.
+  // clip-40 (~40px), clip-100 (~100px), clip-450 (~450px), run-1..4 (80px + 3x28px).
+  await writeFile(
+    join(project.path, "index.html"),
+    `<!doctype html><html><head><style>html,body{margin:0;background:#000}video{position:absolute;inset:0;width:320px;height:240px}</style></head><body><main data-composition-id="main" data-width="320" data-height="240" data-fps="30" data-duration="38" style="position:relative;width:320px;height:240px">
+<video id="clip-40" muted src="broll_closeup_01.mp4" data-start="0" data-duration="1.333333" data-media-start="0" data-track-index="0" data-link="l1"></video>
+<video id="clip-100" muted src="interview_wide_a.mp4" data-start="1.333333" data-duration="3.333333" data-media-start="0" data-track-index="0"></video>
+<video id="clip-450" muted src="establishing_aerial.mp4" data-start="4.666667" data-duration="15" data-media-start="0" data-track-index="0"></video>
+<video id="run-1" muted src="take_04.mp4" data-start="19.666667" data-duration="2.666667" data-media-start="0" data-track-index="0"></video>
+<video id="run-2" muted src="take_04.mp4" data-start="22.333333" data-duration="0.933333" data-media-start="1" data-track-index="0"></video>
+<video id="run-3" muted src="take_04.mp4" data-start="23.266667" data-duration="0.933333" data-media-start="2" data-track-index="0"></video>
+<video id="run-4" muted src="take_04.mp4" data-start="24.2" data-duration="0.933333" data-media-start="3" data-track-index="0"></video>
+<video id="tail" muted src="outro_sequence.mp4" data-start="25.133333" data-duration="12.866667" data-media-start="0" data-track-index="0"></video>
+<audio id="aud-40" src="broll_closeup_01.mp4" data-start="0" data-duration="1.333333" data-media-start="0" data-track-index="1" data-link="l1"></audio>
+</main></body></html>`,
+  );
+  await page.goto(`/#project/${project.id}`);
+  const timeline = page.getByRole("region", { name: "Timeline" });
+  await expect(timeline.locator(".tl-lanes [data-clip]")).toHaveCount(9);
+  const runLabel = timeline.locator('[data-run="run-1"]');
+  await expect(runLabel).toBeVisible();
+
+  // Case 1: 40px clip gets the dark callout (same floating style as hover), not paper.
+  const clip40 = timeline.locator('.tl-lanes [data-clip="clip-40"]');
+  const box40 = (await clip40.boundingBox())!;
+  expect(box40.width).toBeLessThan(60);
+  await page.mouse.move(box40.x + box40.width / 2, box40.y + box40.height / 2);
+  const hoverTag = timeline.locator('[data-clip-tag="clip-40"]');
+  await expect(hoverTag).toBeVisible();
+  const hoverStyle = await hoverTag.evaluate((el) => {
+    const s = getComputedStyle(el);
+    return {
+      bg: s.backgroundColor,
+      color: s.color,
+      shadow: s.boxShadow,
+      radius: s.borderRadius,
+    };
+  });
+  await clip40.click();
+  await page.mouse.move(10, 10);
+  const label40 = timeline.locator('[data-clip-label="clip-40"]');
+  await expect(label40).toHaveClass(/\btag\b/);
+  await expect(label40).toHaveCSS("background-color", hoverStyle.bg);
+  await expect(label40).toHaveCSS("color", hoverStyle.color);
+  await expect(label40).toHaveCSS("box-shadow", hoverStyle.shadow);
+  await expect(label40).toHaveCSS("border-radius", hoverStyle.radius);
+  await expect(label40).toHaveCSS("z-index", "2");
+  await expect(label40.locator(".tl-length")).toHaveText("00:00:01:10");
+  await expect(label40.locator(".tl-length")).toHaveCSS(
+    "color",
+    "rgb(168, 168, 168)",
+  );
+
+  // Narrow selected audio clip shares the exact same dark callout with no paper child pills.
+  await timeline.locator('.tl-lanes [data-clip="aud-40"]').click({
+    modifiers: ["Alt"],
+  });
+  const labelAud40 = timeline.locator('[data-clip-label="aud-40"]');
+  await expect(labelAud40).toHaveClass(/\btag\b/);
+  await expect(labelAud40).toHaveCSS("background-color", hoverStyle.bg);
+  await expect(labelAud40).toHaveCSS("color", hoverStyle.color);
+  await expect(labelAud40.locator(".tl-name")).toHaveCSS(
+    "background-color",
+    "rgba(0, 0, 0, 0)",
+  );
+
+  // Case 2: 100px clip stays inside its own width on paper, with no duration below 200px.
+  const clip100 = timeline.locator('.tl-lanes [data-clip="clip-100"]');
+  const box100 = (await clip100.boundingBox())!;
+  expect(box100.width).toBeGreaterThanOrEqual(60);
+  expect(box100.width).toBeLessThan(200);
+  await clip100.click();
+  const label100 = timeline.locator('[data-clip-label="clip-100"]');
+  await expect(label100).not.toHaveClass(/\btag\b/);
+  const label100Box = (await label100.boundingBox())!;
+  expect(label100Box.width).toBeLessThanOrEqual(box100.width + 1);
+  await expect(label100.locator(".tl-name")).toHaveCSS(
+    "background-color",
+    "rgb(237, 237, 237)",
+  );
+  await expect(label100.locator(".tl-length")).toHaveCount(0);
+
+  // Case 3: 450px clip keeps its ordinary width and right-aligned duration on paper.
+  const clip450 = timeline.locator('.tl-lanes [data-clip="clip-450"]');
+  const box450 = (await clip450.boundingBox())!;
+  expect(box450.width).toBeGreaterThan(200);
+  const label450 = timeline.locator('[data-clip-label="clip-450"]');
+  const beforeLengthBox = (await label450.locator(".tl-length").boundingBox())!;
+  await clip450.click();
+  await expect(label450).not.toHaveClass(/\btag\b/);
+  const afterLengthBox = (await label450.locator(".tl-length").boundingBox())!;
+  expect(Math.abs(afterLengthBox.x - beforeLengthBox.x)).toBeLessThanOrEqual(1);
+  await expect(label450.locator(".tl-name")).toHaveCSS(
+    "background-color",
+    "rgb(237, 237, 237)",
+  );
+  await expect(label450.locator(".tl-length")).toHaveCSS(
+    "background-color",
+    "rgb(237, 237, 237)",
+  );
+
+  // Case 4: Selecting the first clip of a run renders its label at its width and hides the run name.
+  const run1 = timeline.locator('.tl-lanes [data-clip="run-1"]');
+  const run1Box = (await run1.boundingBox())!;
+  expect(run1Box.width).toBeGreaterThanOrEqual(60);
+  await run1.click();
+  await expect(runLabel).toHaveCount(0);
+  const run1Label = timeline.locator('[data-clip-label="run-1"]');
+  await expect(run1Label).not.toHaveClass(/\btag\b/);
+  const run1LabelBox = (await run1Label.boundingBox())!;
+  expect(run1LabelBox.width).toBeLessThanOrEqual(run1Box.width + 1);
+  await expect(run1Label.locator(".tl-name")).toHaveCSS(
+    "background-color",
+    "rgb(237, 237, 237)",
+  );
+
+  // Selecting the second clip of the run restores the run name and shows a callout for the narrow clip.
+  await timeline.locator('.tl-lanes [data-clip="run-2"]').click();
+  await expect(runLabel).toBeVisible();
+  await expect(timeline.locator('[data-clip-label="run-2"]')).toHaveClass(
+    /\btag\b/,
+  );
 });

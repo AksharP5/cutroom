@@ -13,7 +13,7 @@ import { z } from "zod";
 import { formatValidationError } from "../../shared/validationError";
 import { fileContentVersion } from "@hyperframes/studio-server";
 import { historyActor } from "./historyActor";
-import type { createTimelineRoutes } from "../timeline/routes";
+import { createTimelineRoutes } from "../timeline/routes";
 import { captureTimelineWrite } from "../timeline/watch";
 import { HistoryRequestSchema, historySummary, replayHistory } from "./history";
 import {
@@ -96,7 +96,10 @@ export function historyWho(
 export function createProjectRoutes(
   store: ProjectStore,
   reviews: ReviewService,
-  transcripts: TranscriptService = createTranscriptService(store),
+  transcripts: TranscriptService = createTranscriptService(
+    store,
+    createTimelineRoutes(store, reviews).editInWindow,
+  ),
   /** A video's editing proxy, which asking for starts; null when it needs none. */
   proxyState: (
     project: Project,
