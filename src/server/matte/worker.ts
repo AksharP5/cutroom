@@ -1,11 +1,8 @@
-import { getPriority, setPriority } from "node:os";
 import { rm } from "node:fs/promises";
+import { yieldToEditor } from "../media/background.ts";
 import { localMediaInputOptions } from "../media/input.ts";
 import { MatteTaskSchema } from "./protocol.ts";
 import type { MatteEvent, MatteTask, Segmenter } from "./protocol.ts";
-
-/** Below interactive work: playback and the editor keep their pace while a matte is made. */
-const NICE = 10;
 
 const send = (event: MatteEvent) =>
   process.stdout.write(`${JSON.stringify(event)}\n`);
@@ -127,7 +124,7 @@ async function run(task: MatteTask) {
   send({ type: "done", done, subject });
 }
 
-if (getPriority() < NICE) setPriority(NICE);
+yieldToEditor();
 const task = MatteTaskSchema.parse(await new Response(Bun.stdin).json());
 await run(task).catch((error: unknown) => {
   send({

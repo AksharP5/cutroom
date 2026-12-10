@@ -23,6 +23,7 @@ import { MediaInfoSchema, mediaSettings } from "../../shared/media";
 import { proxyFilter, scaleFilter, scrubFilter, tileWidth } from "./settings";
 import { chromeColourGuess } from "../hyperframes/videoColour";
 import { localMediaInputOptions } from "./input";
+import { yieldToEditor } from "./background";
 import { mediaArtifacts } from "./cacheKeys";
 import {
   mediaClock,
@@ -39,6 +40,8 @@ import {
 } from "../../shared/timeline/piece";
 
 const task = MediaTaskSchema.parse(await Bun.stdin.json());
+// A frame or a probe answers a click or an import the editor is waiting on.
+if (task.kind !== "frame" && task.kind !== "probe") yieldToEditor();
 const abort = new AbortController();
 let cancelled = false;
 let child: ReturnType<typeof Bun.spawn> | undefined;
