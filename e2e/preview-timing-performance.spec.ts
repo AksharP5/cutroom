@@ -225,8 +225,7 @@ for (const scenario of [
         body: JSON.stringify(result, null, 2),
         contentType: "application/json",
       });
-      // Same-runner comparison replaces the 600 ms ceiling that failed at 627/647 ms
-      // in CI. Require a material saving, with margin for scheduling/paint variance.
+      // Compare on the same runner to leave room for scheduling and paint variance.
       expect(result.live).toBeLessThan(result.reload * 0.8);
     },
   );

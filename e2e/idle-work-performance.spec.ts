@@ -34,8 +34,7 @@ test(
         (window as unknown as { animationScans: { scans: number } })
           .animationScans.scans,
     );
-    // About 5 in 5 s; 60 when every 80 ms beat took one. Still read at rest: a script can
-    // lengthen an animation with no DOM change for the runtime to notice.
+    // Keep checking at rest: a script can lengthen an animation without changing the DOM.
     expect(scans).toBeGreaterThanOrEqual(3);
     expect(scans).toBeLessThan(15);
   },
