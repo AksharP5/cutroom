@@ -263,6 +263,29 @@ const landed = (page: Page) =>
     libraryRows(page).filter({ hasText: "Lower Third, Fixture" }),
   ).toHaveAttribute("data-used", "true");
 
+test("an Undo pressed before a library add answers takes back that add, and an add placed after the Undo stays", async ({
+  page,
+  request,
+}) => {
+  const { timeline } = await openProject(page, request, "Library undo order");
+  const placed = async () =>
+    (await timeline()).timeline.clips.flatMap(({ src }) =>
+      src?.startsWith("compositions/") ? [src] : [],
+    );
+  const add = await placeOnTopSlowly(page);
+  await page.locator(".tl-lanes").click({ position: { x: 5, y: 5 } });
+  await page.keyboard.press("Control+z");
+  await libraryRows(page)
+    .filter({ hasText: "Fixture Wipe" })
+    .click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Place on top" }).click();
+  add.release();
+  await expect.poll(placed).toEqual(["compositions/tr-fixture.html"]);
+  await expect(
+    page.getByText("The next history action changed. Use Undo or Redo again."),
+  ).toHaveCount(0);
+});
+
 test("a slow add never takes the keyboard from the owner typing in the chat", async ({
   page,
   request,
