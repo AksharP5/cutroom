@@ -425,8 +425,20 @@ test("with captions placed, a razor through the footage and its undo keep the do
     );
     expect(response.ok(), await response.text()).toBe(true);
   };
-  // The starter rule shares V1 with the footage.
-  await edit([{ type: "remove", clipIds: ["rule"], ripple: false }]);
+  // The razor needs V1 to hold only the footage, whatever the starter put there.
+  const starter = TimelineViewSchema.parse(
+    await (
+      await request.get(`/api/cutroom/projects/${project.id}/timeline`)
+    ).json(),
+  ).timeline.clips.filter((clip) => clip.track === 0 && clip.id !== "talk");
+  if (starter.length)
+    await edit([
+      {
+        type: "remove",
+        clipIds: starter.map(({ id }) => id),
+        ripple: false,
+      },
+    ]);
   await page.goto(`/#project/${project.id}`);
   await page.getByRole("button", { name: "Script", exact: true }).click();
   await expect(page.getByLabel("Footage", { exact: true })).toHaveText(
