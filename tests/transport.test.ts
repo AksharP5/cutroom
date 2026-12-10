@@ -711,3 +711,72 @@ test("Space while the picture is taking an edit plays once it has, Space again t
     [globals.requestAnimationFrame, globals.cancelAnimationFrame] = saved;
   }
 });
+
+test("a shuttle keeps running when the first animation frame timestamp precedes its start", () => {
+  const globals = globalThis as Record<string, unknown>;
+  const saved = [globals.requestAnimationFrame, globals.cancelAnimationFrame];
+  let scheduled: FrameRequestCallback | null = null;
+  globals.requestAnimationFrame = (callback: FrameRequestCallback) => {
+    scheduled = callback;
+    return 1;
+  };
+  globals.cancelAnimationFrame = () => {
+    scheduled = null;
+  };
+  const tick = (now: number) => {
+    const next = scheduled;
+    scheduled = null;
+    next?.(now);
+  };
+  const player = createTransport();
+  try {
+    player.setTimeline({
+      fps: { num: 30, den: 1 },
+      duration: 120,
+      range: { in: null, out: null },
+    });
+    player.attach({
+      play() {},
+      pause() {},
+      seek() {},
+      time: () => 0,
+      clock: () => null,
+      playing: () => false,
+      setMuted() {},
+    });
+
+    // Forward 2x from frame 0: a rAF timestamp 20 ms before start must not step to -1 and park.
+    player.dispatch(forward);
+    player.dispatch(forward);
+    const forwardStart = performance.now();
+    expect(player.shuttlePosition(forwardStart - 20)).toBe(0);
+    tick(forwardStart - 20);
+    expect(player.use.getState().state).toEqual({
+      kind: "shuttle",
+      dir: "forward",
+      speed: 2,
+    });
+    expect(player.use.getState().frame).toBe(0);
+    tick(forwardStart + 100);
+    expect(player.use.getState().frame).toBeGreaterThan(0);
+
+    // Reverse 2x from the last frame: a rAF timestamp 20 ms before start must not overshoot and park.
+    player.seek(119);
+    player.dispatch(reverse);
+    player.dispatch(reverse);
+    const reverseStart = performance.now();
+    expect(player.shuttlePosition(reverseStart - 20)).toBe(119);
+    tick(reverseStart - 20);
+    expect(player.use.getState().state).toEqual({
+      kind: "shuttle",
+      dir: "reverse",
+      speed: 2,
+    });
+    expect(player.use.getState().frame).toBe(119);
+    tick(reverseStart + 100);
+    expect(player.use.getState().frame).toBeLessThan(119);
+  } finally {
+    player.attach(null);
+    [globals.requestAnimationFrame, globals.cancelAnimationFrame] = saved;
+  }
+});
