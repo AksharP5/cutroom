@@ -2092,11 +2092,12 @@ export function stepHistory(
     }
     painted = null;
   };
-  const run = queueHistoryStep(projectId, (noteChanges) =>
-    clipboardTask.then(() =>
+  const run = queueHistoryStep(projectId, (noteChanges) => {
+    // Entries committed after the writes it waited for, such as a slower earlier edit's, are not its target.
+    if (ownWrite) void noteChanges.then(() => awaitingReceipt.delete(ownWrite));
+    return clipboardTask.then(() =>
       enqueue(async () => {
         await noteChanges;
-        if (ownWrite) awaitingReceipt.delete(ownWrite);
         const read = dueRead;
         dueRead = null;
         await read?.();
@@ -2379,8 +2380,8 @@ export function stepHistory(
         } else if (timelineNotice ?? elsewhere)
           showToast(timelineNotice ?? elsewhere!, null, { tone: "info" });
       }),
-    ),
-  );
+    );
+  });
   let history = pendingHistory.get(projectId);
   if (!history) {
     history = new Set();
