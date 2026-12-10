@@ -206,12 +206,12 @@ const WORDS_LIMIT = 60;
 /**
  * Where a ripple delete of `ranges` (in `before`'s frames) leaves review marks: one per merged
  * range, at its start less the ranges closed before it, with the frames it removed and the
- * script words it cut. A word belongs to the range its midpoint played in.
+ * script words it cut. A word is cut by a range wherever its midpoint plays in it, so a word a
+ * cold open repeats is named at both cuts, and picture and sound playing it together name it once.
  */
 export function cutMarks(
   ranges: readonly { from: number; to: number }[],
   before: Timeline,
-  after: Timeline,
   transcripts: readonly Transcript[],
 ): CutMark[] {
   const merged = mergeRanges(
@@ -223,22 +223,26 @@ export function cutMarks(
     toSeconds(from, before.fps),
     toSeconds(to, before.fps),
   ]);
-  const cut = merged.map(() => [] as { at: number; text: string }[]);
+  const cut = merged.map(() => new Map<TranscriptWord, number>());
   for (const transcript of transcripts) {
-    const now = transcriptView(transcript, after).words;
-    transcriptView(transcript, before).words.forEach((word, index) => {
-      if (word.timelineStart === null || !now[index]!.cut) return;
-      const at = (word.timelineStart + word.timelineEnd) / 2;
-      const range = seconds.findIndex(([from, to]) => at >= from! && at < to!);
-      if (range >= 0) cut[range]!.push({ at, text: word.text.trim() });
+    const { places } = wordPlaces(transcript, before);
+    transcript.words.forEach((word, index) => {
+      for (const piece of places[index]!) {
+        const at = secondsAtSource(piece.line, middle(word));
+        const range = seconds.findIndex(
+          ([from, to]) => at >= from! && at < to!,
+        );
+        if (range >= 0 && !cut[range]!.has(word)) cut[range]!.set(word, at);
+      }
     });
   }
   let closed = 0;
   return merged.map(([from, to], index) => {
     const frame = from - closed;
     closed += to - from;
-    const texts = cut[index]!.toSorted((a, b) => a.at - b.at)
-      .map(({ text }) => text)
+    const texts = [...cut[index]!]
+      .toSorted(([, a], [, b]) => a - b)
+      .map(([word]) => word.text.trim())
       .filter(Boolean);
     let words = texts[0]?.slice(0, WORDS_LIMIT) ?? "";
     for (const text of texts.slice(1)) {

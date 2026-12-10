@@ -244,8 +244,6 @@ const pinLabels = {
 const MARKS_MIN_WIDTH = 28;
 /** Narrower agent spans draw as a tick, since their bracket ends would meet. */
 const SPAN_TICK_WIDTH = 10;
-/** `--size-pin-ruler`: a tick's width, so ticks closer than this overlap. */
-const PIN_RULER_SIZE = 6;
 /** A press on a span that travels this far scrubs instead of opening it. */
 const SPAN_CLICK_SLOP = 3;
 /** Keep positioned boxes once a fitted clip spans three CSS pixels. */
@@ -268,6 +266,8 @@ function readSizes(): {
   ruler: number;
   compact: number;
   tall: { video: number; audio: number };
+  /** A ruler tick's width: ticks closer than this overlap. */
+  tick: number;
 } {
   const style = getComputedStyle(document.documentElement);
   const px = (token: string) => parseFloat(style.getPropertyValue(token));
@@ -284,6 +284,7 @@ function readSizes(): {
       video: px("--size-track-video-tall"),
       audio: px("--size-track-audio-tall"),
     },
+    tick: px("--size-pin-ruler"),
   };
 }
 
@@ -650,6 +651,7 @@ const Ruler = memo(function Ruler({
   pins,
   spans,
   ppf,
+  tickWidth,
   range,
   labels,
   onSeek,
@@ -669,6 +671,7 @@ const Ruler = memo(function Ruler({
   spans: readonly AgentSpan[];
   /** Pixels per frame of the mounted marks, which decides how a span draws. */
   ppf: number;
+  tickWidth: number;
   range: TimelineData["range"];
   onSeek(frame: number): void;
   onOpenPin(id: string): void;
@@ -692,8 +695,8 @@ const Ruler = memo(function Ruler({
   // Ticks closer than their own width draw as one. Clustered before the view is cut, so a cut
   // keeps its company as the ruler scrolls.
   const drawn = useMemo(
-    () => clusterMarks(spans, PIN_RULER_SIZE / ppf),
-    [spans, ppf],
+    () => clusterMarks(spans, tickWidth / ppf),
+    [spans, tickWidth, ppf],
   );
   const inView = drawn.filter(
     (span) => span.to >= frames.from && span.from <= frames.to,
@@ -2179,6 +2182,7 @@ export function Timeline({
                 pins={pins}
                 spans={spans}
                 ppf={mounted.marksPpf}
+                tickWidth={sizes.tick}
                 range={timeline.range}
                 labels={tickLabels}
                 onSeek={onSeek}

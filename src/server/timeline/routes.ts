@@ -927,7 +927,6 @@ export function createTimelineRoutes(
         ? cutMarks(
             rangeCut,
             current.parsed.timeline,
-            timeline,
             current.document.transcripts.filter(
               (transcript) => transcript.sourceFile === composition,
             ),

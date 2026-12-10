@@ -1068,10 +1068,19 @@ test("a Script cut of a word a cold open repeats takes it from both, and restori
       await commands([{ type: "setTrack", ...back }]);
     }
     // Heard, the copy loses it too, as one ripple delete each, and says where else it went.
-    const removed = await cut("cut");
+    const heard = await service.cutWords(project, transcript.id, {
+      action: "cut",
+      wordIds: ["w13"],
+    });
+    const removed = heard.value.removed;
     expect(removed.map(({ start, also }) => [start, also])).toEqual([
       [0.5, true],
       [7.5, false],
+    ]);
+    // Each cut's mark names the word it took, the copy's as well as the take's.
+    expect(heard.review.marks?.map(({ words }) => words)).toEqual([
+      "word",
+      "word",
     ]);
     expect(await w13()).toBeNull();
     const [taken] = removed;
