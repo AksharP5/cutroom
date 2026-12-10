@@ -838,7 +838,14 @@ export function createHyperframesApi(
     if (!frame.ok)
       throw new HttpError(
         frame.status === 404 ? 404 : 500,
-        `The frame could not be captured: ${await frame.text()}`,
+        `The frame could not be captured: ${await frame
+          .clone()
+          .json()
+          .then(
+            (body: unknown) =>
+              z.object({ error: z.string() }).parse(body).error,
+          )
+          .catch(() => frame.text())}`,
       );
     const directory = await projectStatePath(project, ".cutroom/renders", true);
     await mkdir(directory, { recursive: true });

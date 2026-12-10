@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { mkdir, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { APIRequestContext } from "@playwright/test";
+import type { APIRequestContext, Page } from "@playwright/test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { z } from "zod";
@@ -10,6 +10,31 @@ import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import { expect, test } from "./fixtures";
 
 const TAKE = "assets/interview-take-03.mp4";
+/** --clip-offline-body, the sign's fill. */
+const SIGN = [0x1a, 0x14, 0x14];
+
+/** The colour the viewer shows at a point of the picture, as fractions of its size. */
+async function shownAt(page: Page, x: number, y: number) {
+  const shot = await page.locator(".edit-picture").screenshot();
+  return page.evaluate(
+    async ({ png, x, y }) => {
+      const image = await createImageBitmap(
+        await (await fetch(`data:image/png;base64,${png}`)).blob(),
+      );
+      const canvas = new OffscreenCanvas(image.width, image.height);
+      const context = canvas.getContext("2d")!;
+      context.drawImage(image, 0, 0);
+      const { data } = context.getImageData(
+        Math.round(image.width * x),
+        Math.round(image.height * y),
+        1,
+        1,
+      );
+      return [data[0]!, data[1]!, data[2]!];
+    },
+    { png: shot.toString("base64"), x, y },
+  );
+}
 
 /** A project with its starter title over the background, and a take above them on V4. */
 async function withTake(
@@ -73,31 +98,27 @@ test("a take whose file goes missing shows a sign in its box while the clips und
     { type: "setClip", clipId: "take", scale: 0.5 },
   ]);
   await page.goto(`/#project/${project.id}`);
-  const sign = page.locator('.edit-offline-sign[data-clip="take"]');
-  const title = page
-    .frameLocator(".edit-frame[data-live]")
-    .getByText("Offline take", { exact: true });
+  const preview = page.frameLocator(".edit-frame[data-live]");
+  const sign = preview.locator("video[data-cutroom-offline]");
+  const title = preview.getByText("Offline take", { exact: true });
   await expect(title).toBeAttached();
   await expect(page.locator('[data-clip="take"]')).toBeVisible();
   await expect(sign).toHaveCount(0);
 
   // Renamed while the editor is open: no reload, and no stale picture of the take.
   await missing();
-  await expect(sign).toBeVisible();
-  await expect(sign).toContainText("Media offline");
-  await expect(sign).toContainText("interview-take-03.mp4");
+  await expect(sign).toHaveCount(1);
   await expect(title).toBeVisible();
-  const picture = await page.locator(".edit-picture").boundingBox();
-  const box = await sign.boundingBox();
-  // At half scale the take fills the middle quarter of the picture.
-  expect(box!.width).toBeCloseTo(picture!.width / 2, 0);
-  expect(box!.x - picture!.x).toBeCloseTo(picture!.width / 4, 0);
+  // At half scale the take fills the middle quarter of the picture; the sign fills its box.
+  await expect.poll(() => shownAt(page, 0.7, 0.4)).toEqual(SIGN);
+  expect(await shownAt(page, 0.1, 0.4)).not.toEqual(SIGN);
 
   // Opened with the file already gone, the picture still draws.
   await page.reload();
-  await expect(sign).toBeVisible();
+  await expect(sign).toHaveCount(1);
   await expect(title).toBeVisible();
   await expect(page.locator(".edit-picture")).not.toHaveAttribute("data-empty");
+  await expect.poll(() => shownAt(page, 0.7, 0.4)).toEqual(SIGN);
 });
 
 test("timeline_view draws a frame around a missing take and names it, and Save Frame refuses it", async ({
@@ -175,35 +196,38 @@ test("a take that is present but cannot be decoded still fails timeline_view by 
   }
 });
 
-test("a title on a track above a missing take still shows through its sign", async ({
+test("layers above a missing take draw over its sign, and their empty space does not hide it", async ({
   page,
   request,
 }) => {
+  // Two overlapping titles above the take, each a full-frame container around its words.
   const { project, missing } = await withTake(request, (track) => [
     {
       type: "insert",
       track: track + 1,
       at: 0,
-      clip: { kind: "title", id: "above", text: "Above", duration: 150 },
+      clip: { kind: "title", id: "first", text: "First", duration: 150 },
+    },
+    {
+      type: "insert",
+      track: track + 2,
+      at: 0,
+      clip: { kind: "title", id: "second", text: "Second", duration: 150 },
     },
   ]);
   await missing();
   await page.goto(`/#project/${project.id}`);
-  await expect(
-    page.locator('.edit-offline-sign[data-clip="take"]'),
-  ).toBeVisible();
-  // Past the title's entrance, where it is drawn in full.
-  await page.locator('[data-clip="above"]').click();
+  const preview = page.frameLocator(".edit-frame[data-live]");
+  await expect(preview.locator("video[data-cutroom-offline]")).toHaveCount(1);
+  // Past the titles' entrances, where they are drawn in full, with nothing selected.
+  await page.locator('[data-clip="second"]').click();
   for (let step = 0; step < 30; step++) await page.keyboard.press("ArrowRight");
-  await expect(
-    page.frameLocator(".edit-frame[data-live]").getByText("Above"),
-  ).toBeVisible();
-  // Deselect, so the selection outline is not what the picture shows.
   await page.locator(".edit-stage").click({ position: { x: 5, y: 5 } });
   await expect(page.locator(".edit-select-outline:visible")).toHaveCount(0);
-  await page.waitForTimeout(500);
+  await expect(preview.getByText("Second", { exact: true })).toBeVisible();
+  await expect.poll(() => shownAt(page, 0.9, 0.1)).toEqual(SIGN);
   const shot = await page.locator(".edit-picture").screenshot();
-  // The title's white letters, not the sign's dark fill or its red words.
+  // The titles' white letters, over the sign's dark fill.
   const brightest = await page.evaluate(async (png) => {
     const image = await createImageBitmap(
       await (await fetch(`data:image/png;base64,${png}`)).blob(),
@@ -223,7 +247,8 @@ test("a title on a track above a missing take still shows through its sign", asy
   expect(brightest).toBeGreaterThan(200);
 });
 
-test("timeline_view names a missing file a mounted scene plays, and Save Frame refuses it", async ({
+test("a missing file inside a mounted scene is signed in the viewer, and timeline_view and Save Frame name it", async ({
+  page,
   request,
   baseURL,
 }) => {
@@ -252,6 +277,14 @@ test("timeline_view names a missing file a mounted scene plays, and Save Frame r
     },
   });
   expect(placed.ok(), await placed.text()).toBe(true);
+  await page.goto(`/#project/${project.id}`);
+  await expect(
+    page
+      .frameLocator(".edit-frame[data-live]")
+      .locator("video#gone[data-cutroom-offline]"),
+  ).toHaveCount(1);
+  await expect.poll(() => shownAt(page, 0.9, 0.1)).toEqual(SIGN);
+
   const client = new Client({ name: "Offline scene", version: "1" });
   try {
     await client.connect(
@@ -263,16 +296,21 @@ test("timeline_view names a missing file a mounted scene plays, and Save Frame r
       name: "timeline_view",
       arguments: { projectId: project.id, frame: 10, width: 320 },
     });
-    expect(reply.isError, JSON.stringify(reply.content)).not.toBe(true);
-    expect(JSON.stringify(reply.content)).toContain(
-      "Media offline on V5: assets/gone.mp4 is missing and draws nothing in this frame.",
-    );
+    expect(reply.isError).toBe(true);
+    const [text] = z
+      .tuple([z.object({ text: z.string() })])
+      .parse(reply.content);
+    expect(text.text).toContain("The preview could not load assets/gone.mp4.");
+    expect(text.text).not.toMatch(/https?:\/\//);
   } finally {
     await client.close();
   }
   const still = await request.post(`/api/projects/${project.id}/still`, {
     data: { frame: 10 },
   });
-  expect(still.status()).toBe(422);
-  expect(await still.text()).toContain("assets/gone.mp4");
+  expect(still.ok()).toBe(false);
+  const { error } = z.object({ error: z.string() }).parse(await still.json());
+  expect(error).toMatch(
+    /^The frame could not be captured: .*The preview could not load assets\/gone\.mp4\.$/,
+  );
 });

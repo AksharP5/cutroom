@@ -207,6 +207,14 @@ export function liveUpdatePlan(
   };
 }
 
+/** The editor's offline sign, as `--clip-offline-body`, `--danger` and `--text-secondary` in tokens.css. */
+export const OFFLINE_SIGN = {
+  body: "#1a1414",
+  edge: "#ff7a6b",
+  words: "#ff7a6b",
+  name: "#a8a8a8",
+};
+
 /** Runs inside the opaque preview. The only commands affect its own picture and playback. */
 function installPreviewBridge(
   plan: typeof liveUpdatePlan,
@@ -238,6 +246,8 @@ function installPreviewBridge(
   frameTimeoutMessage: string,
   /** Whether this document was served for a frame capture rather than the viewer. */
   capturePage: boolean,
+  /** The colours of the editor's offline sign, from its design tokens. */
+  offlineSign: typeof OFFLINE_SIGN,
 ) {
   const adjustment = createAdjustmentCapture?.();
   const adjustmentState = adjustment && { adjustment: true };
@@ -288,7 +298,9 @@ function installPreviewBridge(
           (name === "data-hf-preview-seek-hold" ||
             name === "data-cutroom-media-corrections")) ||
         (element.tagName === "VIDEO" &&
-          (name === "data-cutroom-held" || name === "data-cutroom-flow")) ||
+          (name === "data-cutroom-held" ||
+            name === "data-cutroom-flow" ||
+            name === "data-cutroom-offline")) ||
         (element instanceof HTMLMediaElement && name === "preload") ||
         element.matches(
           "[data-cutroom-video-hold], [data-cutroom-edit-frame]",
@@ -2387,9 +2399,36 @@ function installPreviewBridge(
   const unmade = new Set<HTMLVideoElement>();
   /** Videos whose file the preview server no longer has. The picture goes ahead without them. */
   const offline = new WeakSet<HTMLVideoElement>();
+  let offlineStyle: HTMLStyleElement | null = null;
+  /**
+   * Draws the editor's offline sign on the video itself, at its own layer, so the clips above it
+   * still composite over it and its timing, opacity and transform still apply.
+   */
+  const signOffline = (video: HTMLVideoElement) => {
+    const root =
+      document.querySelector('[data-composition-id][data-root="true"]') ??
+      document.querySelector("[data-composition-id]");
+    const width = Number(root?.getAttribute("data-width")) || 1920;
+    if (!offlineStyle) {
+      offlineStyle = document.createElement("style");
+      offlineStyle.textContent = `video[data-cutroom-offline]{background-color:${offlineSign.body};box-shadow:inset 0 0 0 ${Math.max(1, Math.round(width / 960))}px ${offlineSign.edge};}`;
+      document.head.append(offlineStyle);
+    }
+    const id = String(offlineStyle.childNodes.length);
+    video.setAttribute("data-cutroom-offline", id);
+    const name = (video.getAttribute("src") ?? "").split("/").at(-1) ?? "";
+    const shown =
+      name.length > 40 ? `${name.slice(0, 19)}\u2026${name.slice(-19)}` : name;
+    const text = shown.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 64"><g font-family="Inter, system-ui, sans-serif" text-anchor="middle"><text x="240" y="26" font-size="24" fill="${offlineSign.words}">Media offline</text><text x="240" y="54" font-size="20" fill="${offlineSign.name}">${text}</text></g></svg>`;
+    offlineStyle.append(
+      `video[data-cutroom-offline="${id}"]{background:url("data:image/svg+xml,${encodeURIComponent(svg)}") center/min(90%,${width / 4}px) auto no-repeat ${offlineSign.body};}`,
+    );
+  };
   /**
    * Sets failed videos aside when their file is gone, and rejects for any other failure, such as
-   * a file that is present but cannot be decoded.
+   * a file that is present but cannot be decoded. A capture sets aside only the open timeline's
+   * own clips, the ones the server can name beside the frame; a scene's missing file fails it.
    */
   const setAsideOffline = async (
     videos: Iterable<HTMLVideoElement>,
@@ -2399,9 +2438,16 @@ function installPreviewBridge(
       const response = await fetch(video.currentSrc, { method: "HEAD" }).catch(
         () => null,
       );
-      if (response?.status !== 404)
+      const root =
+        document.querySelector('[data-composition-id][data-root="true"]') ??
+        document.querySelector("[data-composition-id]");
+      const named =
+        video.hasAttribute("data-hf-cutroom-clip-id") &&
+        video.parentElement?.closest("[data-composition-id]") === root;
+      if (response?.status !== 404 || (capturePage && !named))
         throw new Error(failure(video.getAttribute("src")));
       offline.add(video);
+      if (!capturePage) signOffline(video);
     }
   };
   const runtimeHold = () =>
@@ -5522,6 +5568,7 @@ export function previewDocument(
     pictures,
     PREVIEW_FRAME_TIMEOUT,
     capture,
+    OFFLINE_SIGN,
   ]).replaceAll("<", "\\u003c");
   // Every composition's first look is drafted before it is saved, so every preview has the controller.
   const createAdjustment = `() => (${adjustmentCapture.toString()})(${spanIndex.toString()})`;
