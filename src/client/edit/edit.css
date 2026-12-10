@@ -152,6 +152,15 @@
   min-height: 0;
   overflow: hidden;
 }
+/* The hand overrides the cursors picture tools set inline. */
+.edit-stage[data-hand="grab"],
+.edit-stage[data-hand="grab"] * {
+  cursor: grab !important;
+}
+.edit-stage[data-hand="grabbing"],
+.edit-stage[data-hand="grabbing"] * {
+  cursor: grabbing !important;
+}
 .edit-picture {
   position: absolute;
   overflow: hidden;
