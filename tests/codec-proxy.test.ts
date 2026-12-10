@@ -788,3 +788,117 @@ test.skipIf(!tools)(
   },
   60_000,
 );
+
+test.skipIf(!tools)(
+  "a superseded or concurrent proxy piece request never starves an earlier waiting piece",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "cutroom-piece-order-"));
+    const projects = await createProjectStore({
+      dataDir: root,
+      projectsDir: join(root, "projects"),
+    });
+    const orderPath = join(root, "piece-order.log");
+    const wrapperPath = join(root, "recording-worker.ts");
+    const realWorker = join(process.cwd(), "src/server/media/worker.ts");
+    await writeFile(
+      wrapperPath,
+      [
+        'import { appendFileSync } from "node:fs";',
+        "const input = await new Response(Bun.stdin.stream()).text();",
+        `const child = Bun.spawn([process.execPath, ${JSON.stringify(realWorker)}], { stdin: "pipe", stdout: "pipe", stderr: "inherit" });`,
+        'process.on("SIGTERM", () => child.kill("SIGTERM"));',
+        "child.stdin.write(input);",
+        "child.stdin.end();",
+        "const decoder = new TextDecoder();",
+        'let pending = "";',
+        "for await (const chunk of child.stdout) {",
+        "  pending += decoder.decode(chunk, { stream: true });",
+        '  for (let nl = pending.indexOf("\\n"); nl !== -1; nl = pending.indexOf("\\n")) {',
+        "    const line = pending.slice(0, nl);",
+        "    pending = pending.slice(nl + 1);",
+        "    try {",
+        "      const event = JSON.parse(line);",
+        `      if (event?.type === "piece") appendFileSync(${JSON.stringify(orderPath)}, event.index + "\\n");`,
+        "    } catch {}",
+        '    process.stdout.write(line + "\\n");',
+        "  }",
+        "}",
+        "if (pending) process.stdout.write(pending);",
+        "process.exitCode = await child.exited;",
+      ].join("\n"),
+    );
+    const media = createMediaService({
+      workerUrl: new URL(`file://${wrapperPath}`),
+    });
+    try {
+      const project = await projects.create({ name: "Piece scheduling" });
+      const encoded = Bun.spawnSync([
+        ...["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i"],
+        "testsrc2=size=320x180:rate=30:duration=48",
+        ...["-c:v", "libx265", "-preset", "ultrafast", "-tag:v", "hvc1"],
+        ...["-x265-params", "log-level=error:pools=1:frame-threads=1"],
+        join(project.path, "long.mp4"),
+      ]);
+      if (encoded.exitCode !== 0)
+        throw new Error(encoded.stderr.toString() || "ffmpeg failed");
+
+      let poll = await media.proxyPoll(project, "long.mp4");
+      while (!poll.pieces) {
+        await Bun.sleep(20);
+        poll = await media.proxyPoll(project, "long.mp4");
+      }
+      expect(poll.pieces.cuts.length + 1).toBeGreaterThanOrEqual(12);
+      const completedOrder = async () =>
+        (await Bun.file(orderPath).text())
+          .trim()
+          .split("\n")
+          .filter(Boolean)
+          .map(Number);
+
+      // An aborted later request must not leave the encoder encoding from that cursor
+      // while an earlier piece still has a live waiter.
+      const keep = new AbortController();
+      const superseded = new AbortController();
+      const piece3 = media.proxyPiece(project, "long.mp4", 3, keep.signal);
+      await Bun.sleep(10);
+      const piece7 = media
+        .proxyPiece(project, "long.mp4", 7, superseded.signal)
+        .catch(() => null);
+      await Bun.sleep(20);
+      superseded.abort(new Error("superseded"));
+      await piece7;
+      expect(await piece3).toBeTruthy();
+      const orderAfter3 = await completedOrder();
+      const at3 = orderAfter3.indexOf(3);
+      expect(at3).toBeGreaterThanOrEqual(0);
+      expect(orderAfter3.slice(0, at3)).not.toContain(8);
+
+      // Two live waiters: after the later piece finishes, the earlier waiting piece
+      // runs next instead of waiting for every piece after the later one.
+      const piece5 = media.proxyPiece(
+        project,
+        "long.mp4",
+        5,
+        new AbortController().signal,
+      );
+      await Bun.sleep(10);
+      const piece9 = media.proxyPiece(
+        project,
+        "long.mp4",
+        9,
+        new AbortController().signal,
+      );
+      expect(await piece9).toBeTruthy();
+      expect(await piece5).toBeTruthy();
+      const orderAfter5 = await completedOrder();
+      const at5 = orderAfter5.indexOf(5);
+      expect(at5).toBeGreaterThanOrEqual(0);
+      expect(orderAfter5.slice(0, at5)).not.toContain(11);
+    } finally {
+      await media.dispose();
+      await projects.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+  60_000,
+);

@@ -501,21 +501,25 @@ test("a timeline the engine refuses stays reported after the picture reloads", a
   const live = page.frameLocator("iframe[data-live]");
   await expect(live.locator("#headline")).toHaveText("Refused timeline");
 
-  // The runtime plays a clip without a length; the engine cannot place it.
+  // The runtime plays a clip on a negative track; the engine refuses to place it.
   const index = join(project.path, "index.html");
   await writeFile(
     index,
     (await readFile(index, "utf8")).replace(
       "</main>",
-      '<div id="extra" class="clip" data-start="1" data-track-index="3">Extra</div></main>',
+      '<div id="extra" class="clip" data-start="1" data-duration="1" data-track-index="-1">Extra</div></main>',
     ),
   );
   // The reloaded picture arrives after the engine's refusal and must not hide it.
   await expect(live.locator("#extra")).toHaveCount(1);
   const status = page.locator(".editor-error");
-  await expect(status).toContainText("Clip extra has no data-duration");
+  await expect(status).toContainText(
+    "Clip extra has a negative data-track-index",
+  );
   await page.waitForTimeout(500);
-  await expect(status).toContainText("Clip extra has no data-duration");
+  await expect(status).toContainText(
+    "Clip extra has a negative data-track-index",
+  );
 });
 
 test("a seek made while an edited preview takes the screen is drawn by that preview", async ({

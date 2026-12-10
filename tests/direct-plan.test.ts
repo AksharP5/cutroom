@@ -156,7 +156,7 @@ test("Cutroom's own cuts and b-roll export from the source, and a managed title 
   }
 });
 
-test("a timeline cut in Script exports from its sources, linked or not, its anchor and marks drawing nothing", async () => {
+test("a Script cut exports from its sources, linked or not, and an older project's empty Script marker draws nothing", async () => {
   for (const linked of [false, true]) {
     const fixture = await projectFixture();
     try {
@@ -215,15 +215,11 @@ test("a timeline cut in Script exports from its sources, linked or not, its anch
           )
         ).status,
       ).toBe(200);
-      const html = await readFile(path, "utf8");
-      expect(html).toMatch(/<template [^>]*data-cutroom-anchor=/);
-      expect(html.match(/<video[^>]* data-cutroom-transcript=/g)).toHaveLength(
-        3,
+      // Projects Script cut before it cut through the timeline keep an empty marker of where the take was.
+      const html = (await readFile(path, "utf8")).replace(
+        "</main>",
+        '<template data-cutroom-anchor="old"></template></main>',
       );
-      // Each linked piece keeps its sound, which plays alongside rather than being drawn.
-      expect(
-        html.match(/<audio[^>]* data-cutroom-partner=/g) ?? [],
-      ).toHaveLength(linked ? 3 : 0);
       const plan = planDirectExport(html, fps, null, LIBRARY_SCRIPTS);
       expect(plan).not.toHaveProperty("reason");
       expect(plan).not.toHaveProperty("captures");
