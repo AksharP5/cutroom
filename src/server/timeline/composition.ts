@@ -3610,7 +3610,9 @@ export function patchComposition(
           ["data-fps", fpsToFfmpegArg(fps)] as const,
         ]
       : []),
-    ...(parsed.rootDurationAuthored &&
+    // A new project's root starts at 0 until its clips give it a length.
+    ...((parsed.rootDurationAuthored ||
+      parseNumeric(parsed.root.attrs["data-duration"]) === 0) &&
     rootDuration !== parsed.root.attrs["data-duration"]
       ? [["data-duration", rootDuration] as const]
       : []),
