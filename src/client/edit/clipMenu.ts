@@ -35,6 +35,7 @@ export function clipMenuItems({
   onPasteGrade,
   onMakeLook,
   onDuck,
+  onCarve,
   onNormalize,
   onFreeze,
   onAddVersion,
@@ -63,6 +64,8 @@ export function clipMenuItems({
   onMakeLook(clip: Clip): void;
   /** Ducks the clip under the voice: the other selected clips, or every voice over it. */
   onDuck(bed: Clip, voices: Clip[]): void;
+  /** Cuts the clip in the bands the same voices speak in. */
+  onCarve(bed: Clip, voices: Clip[]): void;
   /** Sets each clip's gain so it measures -16 LUFS. */
   onNormalize(clips: Clip[]): void;
   onFreeze(clip: Clip, frame: number): void;
@@ -220,6 +223,12 @@ export function clipMenuItems({
               ? "Duck under the selected voice"
               : "Duck under voice",
             run: () => onDuck(bed, voices),
+          },
+          {
+            label: voices.length
+              ? "Carve under the selected voice"
+              : "Carve under voice",
+            run: () => onCarve(bed, voices),
           },
           {
             label: "Normalize loudness to -16 LUFS",

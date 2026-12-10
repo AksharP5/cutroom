@@ -32,17 +32,23 @@ const SRT = [
 /** The caption band: the lower title-safe area of a 1920 x 1080 frame. */
 const BAND = "crop=iw*1536/1920:ih*160/1080:iw*192/1920:ih*820/1080";
 
-/** A project whose root plays an 8 s clip with sound, ready for a transcript. */
+/** A project whose root plays a clip with sound, 8 s unless asked, ready for a transcript. */
 async function footageProject(
   request: APIRequestContext,
   name: string,
-  /** Places the clip as F9 does: muted picture on V1 linked to its sound on A1. */
-  linked = false,
+  {
+    linked = false,
+    seconds = 8,
+  }: {
+    /** Places the clip as F9 does: muted picture on V1 linked to its sound on A1. */
+    linked?: boolean;
+    seconds?: number;
+  } = {},
 ) {
   const project = ProjectSchema.parse(
     await (
       await request.post("/api/cutroom/projects", {
-        data: { name, duration: 8 },
+        data: { name, duration: seconds },
       })
     ).json(),
   );
@@ -52,11 +58,11 @@ async function footageProject(
     "-f",
     "lavfi",
     "-i",
-    "color=c=0x3a5f7f:s=1920x1080:r=30:d=8",
+    `color=c=0x3a5f7f:s=1920x1080:r=30:d=${seconds}`,
     "-f",
     "lavfi",
     "-i",
-    "sine=frequency=220:duration=8",
+    `sine=frequency=220:duration=${seconds}`,
     "-c:v",
     "libx264",
     "-pix_fmt",
@@ -78,8 +84,8 @@ async function footageProject(
     .replace(
       "</main>",
       linked
-        ? '<video id="talk" class="clip" src="talk.mp4" style="position:absolute;inset:0;width:100%;height:100%" data-start="0" data-duration="8" data-track-index="0" data-link="talk" muted></video>\n<audio id="talk-audio" src="talk.mp4" data-start="0" data-duration="8" data-track-index="1" data-link="talk"></audio>\n</main>'
-        : '<video id="talk" class="clip" src="talk.mp4" style="position:absolute;inset:0;width:100%;height:100%" data-start="0" data-duration="8" data-track-index="1" data-has-audio="true"></video>\n</main>',
+        ? `<video id="talk" class="clip" src="talk.mp4" style="position:absolute;inset:0;width:100%;height:100%" data-start="0" data-duration="${seconds}" data-track-index="0" data-link="talk" muted></video>\n<audio id="talk-audio" src="talk.mp4" data-start="0" data-duration="${seconds}" data-track-index="1" data-link="talk"></audio>\n</main>`
+        : `<video id="talk" class="clip" src="talk.mp4" style="position:absolute;inset:0;width:100%;height:100%" data-start="0" data-duration="${seconds}" data-track-index="1" data-has-audio="true"></video>\n</main>`,
     );
   const written = await request.put(
     `/api/cutroom/projects/${project.id}/source`,
@@ -97,7 +103,9 @@ const seek = async (page: Page, frame: number) => {
     .click();
   const field = page.getByRole("textbox", { name: "Go to time" });
   await field.pressSequentially(
-    `0000${String(Math.floor(frame / FPS)).padStart(2, "0")}${String(frame % FPS).padStart(2, "0")}`,
+    [0, Math.floor(frame / FPS / 60), Math.floor(frame / FPS) % 60, frame % FPS]
+      .map((part) => String(part).padStart(2, "0"))
+      .join(""),
   );
   await field.press("Enter");
 };
@@ -346,11 +354,119 @@ async function highlightCentre(path: string, frame = 0) {
   return { x: (x * 4) / count, y: (y * 4) / count };
 }
 
+test("a long take's karaoke and highlight captions animate only the line on screen", async ({
+  page,
+  request,
+}) => {
+  const cues = 40;
+  const project = await footageProject(request, "Long captions", {
+    seconds: cues * 3,
+  });
+  // Equal-length words share each 1.5 s cue evenly, half a second apiece.
+  const at = (seconds: number) =>
+    `00:${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(Math.floor(seconds % 60)).padStart(2, "0")},${String((seconds % 1) * 1000).padStart(3, "0")}`;
+  const srt = Array.from(
+    { length: cues },
+    (_, index) =>
+      `${index + 1}\n${at(index * 3 + 0.5)} --> ${at(index * 3 + 2)}\none two n${String(index).padStart(2, "0")}\n`,
+  ).join("\n");
+  const imported = await request.post(
+    `/api/cutroom/projects/${project.id}/transcripts/subtitles`,
+    {
+      data: {
+        mediaPath: "talk.mp4",
+        elementId: "talk",
+        format: "srt",
+        text: srt,
+      },
+    },
+  );
+  expect(imported.ok(), await imported.text()).toBe(true);
+  const { id: transcriptId } = z
+    .object({ id: z.string() })
+    .parse(await imported.json());
+  const preview = page.frameLocator("iframe[data-live]");
+  const animations = () =>
+    preview.locator("body").evaluate(() => document.getAnimations().length);
+  for (const style of ["karaoke", "highlight"] as const) {
+    const generated = await request.post(
+      `/api/cutroom/projects/${project.id}/captions`,
+      { data: { action: "generate", transcriptId, style } },
+    );
+    expect(generated.ok(), await generated.text()).toBe(true);
+    await page.goto(`/#project/${project.id}`);
+    // The middle of each cue's second word, near the start and the end of the take.
+    await shownAt(page, preview, 128, "one [two] n01");
+    expect(await animations()).toBeLessThanOrEqual(1);
+    await shownAt(page, preview, 3458, "one [two] n38");
+    expect(await animations()).toBeLessThanOrEqual(1);
+    await shownAt(page, preview, 3443, "[one] two n38");
+  }
+});
+
+test("an export that starts inside a caption line marks the word spoken on its first frame", async ({
+  request,
+}, testInfo) => {
+  const project = await footageProject(request, "Caption word edge");
+  // "omega" starts 0.13 ms before frame 46 (1.53333 s), less than a millisecond.
+  const imported = await request.post(
+    `/api/cutroom/projects/${project.id}/transcripts/import`,
+    {
+      data: {
+        mediaPath: "talk.mp4",
+        elementId: "talk",
+        words: [
+          { id: "w1", text: "alpha", start: 1, end: 1.5332 },
+          { id: "w2", text: "omega", start: 1.5332, end: 2 },
+        ],
+      },
+    },
+  );
+  expect(imported.ok(), await imported.text()).toBe(true);
+  const { id: transcriptId } = z
+    .object({ id: z.string() })
+    .parse(await imported.json());
+  const generated = await request.post(
+    `/api/cutroom/projects/${project.id}/captions`,
+    { data: { action: "generate", transcriptId, style: "highlight" } },
+  );
+  expect(generated.ok(), await generated.text()).toBe(true);
+  const markAt = async (frame: number) => {
+    const response = await request.get(
+      `/api/projects/${project.id}/thumbnail/index.html?t=${frame / FPS}&format=png&output=source`,
+    );
+    expect(response.status(), await response.text()).toBe(200);
+    const path = testInfo.outputPath(`edge-${frame}.png`);
+    await writeFile(path, await response.body());
+    return (await highlightCentre(path)).x;
+  };
+  const alpha = await markAt(35);
+  const omega = await markAt(55);
+  // The export's first capture reaches the line while it is still hidden.
+  const started = await request.post(`/api/projects/${project.id}/export`, {
+    data: { range: { start: 46, end: 48 }, quality: "high" },
+  });
+  expect(started.ok(), await started.text()).toBe(true);
+  const { jobId } = z.object({ jobId: z.string() }).parse(await started.json());
+  const job = async () =>
+    ExportJobSchema.parse(
+      await (await request.get(`/api/render/${jobId}`)).json(),
+    );
+  await expect
+    .poll(async () => (await job()).status, { timeout: 120_000 })
+    .toBe("complete");
+  const exported = (await highlightCentre((await job()).outputPath!, 0)).x;
+  expect(omega - alpha).toBeGreaterThan(100);
+  expect(Math.abs(exported - omega)).toBeLessThanOrEqual(4);
+});
+
 test("a script cut takes a linked picture and its sound out together, and undo puts both back", async ({
   page,
   request,
 }) => {
-  const project = await footageProject(request, "Linked script cut", true);
+  const project = await footageProject(request, "Linked script cut", {
+    linked: true,
+  });
   const lanes = async () => {
     const { timeline } = TimelineViewSchema.parse(
       await (

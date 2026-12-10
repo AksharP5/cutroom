@@ -1,3 +1,4 @@
+import { CLIP_HIDDEN_ATTR } from "@hyperframes/core/studio-preview-mark";
 import { parseSourceDocument } from "@hyperframes/studio-server";
 import { HttpError } from "../../shared/errors";
 import { CaptionsSchema } from "../../shared/captions";
@@ -130,39 +131,64 @@ const escapeHtml = (value: string) =>
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;");
 
-const ACCENT = "#ffd54a";
-/** What each style adds to the shared layout: weight, and the per-word motion it seeks. */
+/** #ffd54a, written as channels so a word can blend into it by how much it is spoken. */
+const ACCENT = [255, 213, 74] as const;
+const NOW = "var(--now)";
+/** `rgb()` from `from` toward `to` by `amount`, a 0 to 1 expression. */
+const blend = (
+  from: readonly number[],
+  to: readonly number[],
+  amount: string,
+  alpha = "1",
+) =>
+  `rgb(${from.map((channel, index) => `calc(${channel} + ${to[index]! - channel} * ${amount})`).join(" ")} / ${alpha})`;
+/** What each style adds to the shared layout: weight, and how a word looks before, while and after it is spoken. */
 const STYLE_RULES: Record<CaptionStyle, { weight: number; word: string }> = {
   karaoke: {
     weight: 700,
     // Ahead of the voice the word is dim; while it is spoken, the accent; after, white.
-    word: "animation-name:cutroom-caption-ahead,cutroom-caption-now;animation-duration:var(--a),var(--d);animation-delay:0s,var(--a);animation-timing-function:linear",
+    word: `color:${blend([255, 255, 255], ACCENT, NOW, "calc(.5 + .5 * var(--started))")}`,
   },
   highlight: {
     weight: 700,
-    word: "animation-name:cutroom-caption-mark;animation-duration:var(--d);animation-delay:var(--a);animation-timing-function:linear",
+    word: `background-color:rgb(${ACCENT.join(" ")} / ${NOW});color:${blend([255, 255, 255], [17, 17, 17], NOW)};text-shadow:0 .05em .2em rgb(0 0 0 / calc(.8 - .8 * ${NOW})),0 0 .08em rgb(0 0 0 / calc(.9 - .9 * ${NOW}))`,
   },
   plain: { weight: 600, word: "" },
 };
 
 /**
  * The captions stylesheet. Lines sit where `captionInset` puts them, the zone the viewer's
- * safe-zone overlay draws. The runtime's CSS adapter seeks each
- * word's animation in its line's own time, so preview and export draw the same frame.
+ * safe-zone overlay draws.
+ *
+ * Each line runs one clock animation, `--cutroom-caption-t`, from 0 to its length, and its
+ * words compare that clock with their own start (`--a`) and length (`--d`). The runtime's CSS
+ * adapter seeks each line's clock in the line's own time, so preview and export draw the same
+ * frame. Lines the runtime hides leave the layout, so only the lines on screen hold a live
+ * animation however long the captions run.
  */
 function stylesheet(style: CaptionStyle, frame: CaptionsFrame) {
   const scope = `[data-composition-id="${frame.id}"]`;
   const size = Math.round(Math.min(frame.width, frame.height) * 0.056);
   const inset = captionInset(frame);
   const { weight, word } = STYLE_RULES[style];
+  // 0 before a time and 1 from it on. The 20 microsecond ramp below each edge absorbs float
+  // error in the seeked clock and is far shorter than any frame.
+  const reached = (time: string) =>
+    `clamp(0, (var(--cutroom-caption-t) - ${time}) / 1s * 100000 + 2, 1)`;
   return [
-    `@keyframes cutroom-caption-ahead{from,to{color:rgba(255,255,255,.5)}}`,
-    `@keyframes cutroom-caption-now{from,to{color:${ACCENT}}}`,
-    `@keyframes cutroom-caption-mark{from,to{background-color:${ACCENT};color:#111;text-shadow:none}}`,
+    `@property --cutroom-caption-t{syntax:"<time>";inherits:true;initial-value:0s}`,
+    `@keyframes cutroom-caption-clock{from{--cutroom-caption-t:0s}to{--cutroom-caption-t:var(--l)}}`,
     `${scope}{position:absolute;inset:0;overflow:visible;pointer-events:none}`,
     `${scope} .caption-stage{position:absolute;left:${inset.side}%;right:${inset.side}%;top:0;bottom:${inset.bottom}%}`,
     `${scope} .caption-group{position:absolute;left:0;right:0;bottom:0;max-width:100%;margin:0;text-align:center;font-size:${size}px;line-height:1.25;font-weight:${weight};color:#fff;overflow-wrap:anywhere}`,
-    `${scope} .caption-word{display:inline-block;padding:0 .12em;border-radius:.16em;text-shadow:0 .05em .2em rgba(0,0,0,.8),0 0 .08em rgba(0,0,0,.9);${word}}`,
+    `${scope} .caption-group[${CLIP_HIDDEN_ATTR}]{display:none}`,
+    `${scope} .caption-word{display:inline-block;padding:0 .12em;border-radius:.16em;text-shadow:0 .05em .2em rgba(0,0,0,.8),0 0 .08em rgba(0,0,0,.9)}`,
+    ...(word
+      ? [
+          `${scope} .caption-group{animation:cutroom-caption-clock var(--l) linear forwards}`,
+          `${scope} .caption-word{--started:${reached("var(--a)")};--now:calc(var(--started) - ${reached("(var(--a) + var(--d))")});${word}}`,
+        ]
+      : []),
   ].join("\n");
 }
 
@@ -197,7 +223,7 @@ export function renderCaptions(
       return `<span class="caption-word" data-word-id="${escapeHtml(word.id)}" style="--a:${seconds(at)}s;--d:${seconds(length)}s${style}">${escapeHtml(word.text)}</span>`;
     });
     // Lint and Studio address timed elements by id; the composition id keeps them unique.
-    return `<div id="${frame.id}-line-${line + 1}" class="caption-group clip" data-start="${seconds(group.start)}" data-duration="${seconds(group.end - group.start)}">${words.join(" ")}</div>`;
+    return `<div id="${frame.id}-line-${line + 1}" class="caption-group clip" data-start="${seconds(group.start)}" data-duration="${seconds(group.end - group.start)}" style="--l:${seconds(group.end - group.start)}s">${words.join(" ")}</div>`;
   });
   const overrides = (
     [
