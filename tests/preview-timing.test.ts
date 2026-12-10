@@ -5,6 +5,7 @@ import {
   writeFile,
   rm,
   chmod,
+  symlink,
 } from "node:fs/promises";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
@@ -1306,8 +1307,8 @@ test("with a named scene mounted, razors and undos stay in place with the scene'
 });
 
 // A bare host's in-point moves the media mounted in it, so its edits take the compiler. A dot
-// folder is outside the fingerprint, so a document reading one, through another scene or a URL
-// suffix, always reloads.
+// folder is outside the fingerprint, so a document reading one, through another scene, a link or a
+// URL suffix, always reloads, as does a scene whose URL is not a plain path to an HTML file.
 const reloadScene =
   '<!doctype html><html><body><template><div data-composition-id="scene" data-width="320" data-height="240" data-duration="4"><div id="line" class="clip" data-start="0" data-duration="2">Make room</div></div></template></body></html>';
 for (const [label, host, files, [file, from, to], outcome] of [
@@ -1330,10 +1331,34 @@ for (const [label, host, files, [file, from, to], outcome] of [
     "reloads",
   ],
   [
+    "a scene named with an escape",
+    '<div id="scene" class="clip" data-composition-id="scene" data-composition-src="compositions/scene%2Ehtml" data-start="0" data-duration="4"></div>',
+    { "compositions/scene%2Ehtml": reloadScene },
+    ["compositions/scene%2Ehtml", "Make room", "New words"],
+    "reloads",
+  ],
+  [
     "a dot-folder scene behind a URL fragment",
     '<div id="scene" class="clip" data-composition-id="scene" data-composition-src=".scenes/scene#scene.html" data-start="0" data-duration="4"></div>',
     { ".scenes/scene": reloadScene },
     [".scenes/scene", "Make room", "New words"],
+    "reloads",
+  ],
+  [
+    "a scene behind a query",
+    '<div id="scene" class="clip" data-composition-id="scene" data-composition-src="compositions/scene.html?v=1" data-start="0" data-duration="4"></div>',
+    { "compositions/scene.html": reloadScene },
+    ["compositions/scene.html", "Make room", "New words"],
+    "reloads",
+  ],
+  [
+    "a scene linked to a dot folder",
+    '<div id="scene" class="clip" data-composition-id="scene" data-composition-src="compositions/scene.html" data-start="0" data-duration="4"></div>',
+    {
+      ".scenes/scene.html": reloadScene,
+      "compositions/scene.html": { link: "../.scenes/scene.html" },
+    },
+    [".scenes/scene.html", "Make room", "New words"],
     "reloads",
   ],
 ] as const)
@@ -1361,8 +1386,13 @@ for (const [label, host, files, [file, from, to], outcome] of [
         "index.html",
         `<html><body><main data-composition-id="main" data-width="320" data-height="240" data-duration="4"><div id="words" class="clip" data-start="0" data-duration="4">Words</div>${host}</main></body></html>`,
       );
-      for (const [path, content] of Object.entries(files))
-        await write(path, content);
+      for (const [path, content] of Object.entries(files)) {
+        if (typeof content === "string") await write(path, content);
+        else {
+          await mkdir(join(project.path, path, ".."), { recursive: true });
+          await symlink(content.link, join(project.path, path));
+        }
+      }
       const redirect = await app.request(
         `/api/projects/${project.id}/isolated-preview?document=scene-reload`,
       );

@@ -1,8 +1,7 @@
 import { readFileSync, realpathSync } from "node:fs";
-import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseHTML } from "linkedom";
-import { decodedUrlPath } from "@hyperframes/parsers/asset-paths";
 
 const gsap = readFileSync(
   fileURLToPath(import.meta.resolve("gsap/dist/gsap.min.js")),
@@ -34,19 +33,30 @@ export function previewTimingPolicy(dir: string) {
       within.split(sep)[0] === APP_STATE_DIR
     );
   };
+  // Live timing trusts the dependency fingerprint, so a compile may read only files it hashes:
+  // inside the project, outside the folders it skips, and not through a link it does not follow.
+  const fingerprinted = (file: string) => {
+    const within = relative(dir, file);
+    if (isAbsolute(within) || within.split(sep).some(unfingerprinted))
+      return false;
+    try {
+      return realpathSync(file) === join(root, within);
+    } catch (error) {
+      // A file the compile looked for and did not find joins the fingerprint when it appears.
+      return (
+        error instanceof Error && "code" in error && error.code === "ENOENT"
+      );
+    }
+  };
   const read = (file: string, source?: string) => {
-    // A live document is only checked against the files its fingerprint reads, whatever their type.
-    if (relative(dir, file).split(sep).some(unfingerprinted)) allowed = false;
-    if (!allowed || !/\.html?$/i.test(file)) return;
+    if (!allowed) return;
+    if (!fingerprinted(file)) {
+      allowed = false;
+      return;
+    }
+    if (!/\.html?$/i.test(file)) return;
     try {
       const path = realpathSync(file);
-      if (
-        unsigned(path) ||
-        relative(root, path).split(sep).some(unfingerprinted)
-      ) {
-        allowed = false;
-        return;
-      }
       const visit = (parent: ParentNode) => {
         for (const node of parent.children) {
           const tag = node.localName.toLowerCase();
@@ -69,8 +79,9 @@ export function previewTimingPolicy(dir: string) {
           )
             allowed = false;
           const scene = attrs.get("data-composition-src");
-          if (scene && !/\.html?$/i.test(decodedUrlPath(scene)))
-            allowed = false;
+          // Only a plain path names the same file however the compiler resolves it, so that
+          // file is read, fingerprinted and inspected here as HTML.
+          if (scene && !/^[^?#%\\]*\.html?$/i.test(scene)) allowed = false;
           if (tag === "script") {
             const src = attrs.get("src");
             const inline = node.textContent?.trim();
