@@ -68,7 +68,7 @@ Measured on December 9, 2026 on lane D's synthetic 25-minute take: 3,223 words, 
 
 The rest is the cut request itself.
 
-A tighten makes one cut per pause it shortens, so its cost grows with the pauses rather than staying near a single cut's. Tightening every pause on the same 25-minute take to 0.25 s, 537 pauses in one edit and one undo step, takes 167 to 226 ms (median of 11, three rounds, quiet-edge levels ready, no browser), about 0.35 ms a pause. A 156-range Script cut takes 76 to 89 ms on the same runs. Most of the time is splitting and re-windowing each cut piece and rebuilding the composition for the roughly 1,000 clips the edit leaves.
+A tighten makes one cut per pause it shortens, so its cost grows with the pauses rather than staying near a single cut's. Tightening every pause on the same 25-minute take to 0.25 s, 537 pauses in one edit and one undo step, takes 164 to 220 ms (median of 11, three rounds, quiet-edge levels ready, no browser), about 0.35 ms a pause. A 156-range Script cut takes 83 to 121 ms on the same machine. Most of the time is splitting and re-windowing each cut piece and rebuilding the composition for the roughly 1,000 clips the edit leaves.
 
 ## Script cuts with captions
 
