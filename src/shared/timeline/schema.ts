@@ -229,7 +229,7 @@ export const TitleSchema = z.object({
   font: fontFamily
     .nullable()
     .describe(
-      "A font family the composition declares with @font-face; null inherits the composition's font",
+      "A font family the project declares with @font-face; null uses Instrument Sans if the timeline declares it, otherwise Inter",
     ),
   size: z
     .number()

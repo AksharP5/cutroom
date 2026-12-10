@@ -1,4 +1,6 @@
 import type { APIRequestContext, Page } from "@playwright/test";
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { z } from "zod";
 import { ProjectSchema } from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
@@ -197,6 +199,7 @@ test("A new title draws in the open preview, and its fade matches a fresh load",
   expect(added.track).toBe(3);
   const shown = page.frameLocator("iframe[data-live]").locator(`#${added.id}`);
   await expect(shown).toHaveCSS("opacity", "1");
+  await expect(shown).toHaveCSS("font-family", /^"Instrument Sans",/);
   expect(await live.getAttribute("src"), "the document on screen").toBe(
     document,
   );
@@ -221,6 +224,39 @@ test("A new title draws in the open preview, and its fade matches a fresh load",
   await page.reload();
   await waitForPreview(page, { timing: true });
   expect(await opacities()).toEqual(inPlace);
+});
+
+test("A title in an imported folder with no page font uses Inter", async ({
+  page,
+  request,
+}, info) => {
+  const directory = info.outputPath("project");
+  await mkdir(directory, { recursive: true });
+  await writeFile(
+    join(directory, "index.html"),
+    `<!DOCTYPE html>
+<html><head><style>body{margin:0;background:#17242d}.clip{position:absolute}</style></head>
+<body><main id="main" data-composition-id="main" data-width="1920" data-height="1080" data-duration="10" data-fps="30">
+<div id="card" class="clip" data-start="0" data-duration="10" data-track-index="0"></div>
+</main></body></html>`,
+  );
+  const imported = await request.post("/api/cutroom/projects/import", {
+    data: { path: directory, name: "Imported project" },
+  });
+  expect(imported.ok(), await imported.text()).toBe(true);
+  const project = ProjectSchema.parse(await imported.json());
+  await page.goto(`/#project/${project.id}`);
+  await waitForPreview(page, { timing: true });
+  await seekFrame(page, 60);
+  await page.keyboard.press("Alt+Shift+T");
+  await expect(words(page)).toBeFocused();
+  await page.keyboard.type("The first chapter");
+  await page.keyboard.press("Enter");
+  const shown = page
+    .frameLocator("iframe[data-live]")
+    .locator("[data-cutroom-title]");
+  await expect(shown).toHaveText("The first chapter");
+  await expect(shown).toHaveCSS("font-family", /^Inter,/);
 });
 
 test("Add title in the lane and track header menus does what the key does", async ({

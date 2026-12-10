@@ -9,8 +9,7 @@ import type {
 } from "../../shared/captions";
 import { canonicalSeconds } from "../../shared/timeline/apply";
 import { captionInset } from "../../shared/safeZones";
-import { PROJECT_FONT } from "../../shared/fonts";
-import { declaredFonts } from "../timeline/titles";
+import { declaredFonts, defaultFontFamily } from "../timeline/titles";
 import { cueOf } from "./subtitles";
 
 /** Marks a captions composition's root; the value is the file format's version. */
@@ -159,13 +158,6 @@ const STYLE_RULES: Record<CaptionStyle, { weight: number; word: string }> = {
 };
 
 /**
- * The font for captions given none on a page that does not declare the project font, in place of
- * the browser's serif. Export rewrites a bare system stack to Inter, so naming it keeps the
- * preview and export alike.
- */
-const FALLBACK_FONT = "Inter,system-ui,sans-serif";
-
-/**
  * The captions stylesheet. Lines sit where `captionInset` puts them, the zone the viewer's
  * safe-zone overlay draws.
  *
@@ -175,17 +167,11 @@ const FALLBACK_FONT = "Inter,system-ui,sans-serif";
  * frame. Lines the runtime hides leave the layout, so only the lines on screen hold a live
  * animation however long the captions run.
  */
-function stylesheet(
-  style: CaptionStyle,
-  font: string | null,
-  frame: CaptionsFrame,
-) {
+function stylesheet(style: CaptionStyle, family: string, frame: CaptionsFrame) {
   const scope = `[data-composition-id="${frame.id}"]`;
   const size = Math.round(Math.min(frame.width, frame.height) * 0.056);
   const inset = captionInset(frame);
   const { weight, word } = STYLE_RULES[style];
-  // A family passed the font schema, so it holds no quote, backslash or markup.
-  const family = font === null ? FALLBACK_FONT : `"${font}",sans-serif`;
   // 0 before a time and 1 from it on. The 20 microsecond ramp below each edge absorbs float
   // error in the seeked clock and is far shorter than any frame.
   const reached = (time: string) =>
@@ -257,14 +243,15 @@ export function renderCaptions(
         : "",
     )
     .join("");
-  const font =
-    captions.font ??
-    (declaredFonts(page).includes(PROJECT_FONT) ? PROJECT_FONT : null);
+  const family =
+    captions.font === null
+      ? defaultFontFamily(declaredFonts(page))
+      : `"${captions.font}",sans-serif`;
   return `<!doctype html>
 <html lang="en"><head><meta charset="UTF-8"><title>Captions</title></head>
 <body><template>
 <style>
-${stylesheet(captions.style, font, frame)}
+${stylesheet(captions.style, family, frame)}
 </style>
 <div data-composition-id="${frame.id}" data-width="${frame.width}" data-height="${frame.height}" data-duration="${seconds(duration)}" ${CAPTIONS_ATTRIBUTE}="${CAPTIONS_VERSION}" data-caption-style="${captions.style}"${captions.font === null ? "" : ` data-caption-font="${captions.font}"`} data-caption-transcript="${escapeHtml(captions.transcriptId)}"${overrides}>
 <div class="caption-stage">
