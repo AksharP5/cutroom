@@ -12,7 +12,7 @@ import type {
   ReactNode,
   RefObject,
 } from "react";
-import { Faders } from "@phosphor-icons/react";
+import { Faders, Plus } from "@phosphor-icons/react";
 import { getAudioFxDef } from "@hyperframes/core/audio-fx";
 import {
   MAX_AUDIO_GAIN,
@@ -98,6 +98,11 @@ const plural = (count: number, word: string) =>
 
 const fxName = (node: FxNode) =>
   node.label ?? getAudioFxDef(node.type)?.label ?? node.type;
+
+const visibleFx = (fx: readonly FxNode[]) => {
+  const shown = fx.slice(0, fx.length > 3 ? 2 : 3);
+  return { shown, more: fx.length - shown.length };
+};
 
 interface StripModel {
   /** The meter and live-gain key: `track:<index>`, `bus:<id>` or `main`. */
@@ -408,8 +413,27 @@ export function Mixer({
       rootRef={root}
     />
   );
+  const fxRows = Math.max(
+    1,
+    ...strips.map(({ fx }) => {
+      const { shown, more } = visibleFx(fx);
+      return shown.length + (more > 0 ? 1 : 0);
+    }),
+  );
+  const membersHeight = strips.some(({ members }) => members !== null)
+    ? "20px"
+    : "0px";
   return (
-    <div className="mixer" role="region" aria-label="Mixer" ref={root}>
+    <div
+      className="mixer"
+      role="region"
+      aria-label="Mixer"
+      ref={root}
+      style={{
+        "--mixer-fx-rows": fxRows,
+        "--mixer-members": membersHeight,
+      }}
+    >
       <div className="mixer-scroll">
         {tracks.map(strip)}
         {buses.length > 0 && <i className="mixer-seam" />}
@@ -418,11 +442,13 @@ export function Mixer({
         <div className="mixer-new">
           <button
             type="button"
-            className="text-button"
+            className="icon-button"
+            aria-label="New bus"
+            title="New bus"
             disabled={!usable.length}
             onClick={newBus}
           >
-            New bus
+            <Plus aria-hidden />
           </button>
         </div>
       </div>
@@ -474,8 +500,7 @@ function Strip({
   onClose?(): void;
   rootRef: RefObject<HTMLDivElement | null>;
 }) {
-  const shown = model.fx.slice(0, model.fx.length > 3 ? 2 : 3);
-  const more = model.fx.length - shown.length;
+  const { shown, more } = visibleFx(model.fx);
   return (
     <div
       className={`mixer-strip${model.kind === "main" ? " main" : ""}`}
