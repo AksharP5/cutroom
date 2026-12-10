@@ -5523,11 +5523,16 @@ export function livePictureTable(
       (element) => [element.getAttribute("data-hf-cutroom-clip-id")!, element],
     ),
   );
-  // A clip the update removed leaves the document; it comes back as a piece if undone.
+  // A clip the update removed leaves the document; it comes back as a piece if undone. A named
+  // scene's host is structure, never in the timing, and stays.
   const ids = new Set(timing.clips.map(({ id }) => id));
   const root = document.querySelector("[data-composition-id]");
   for (const [id, element] of elements)
-    if (!ids.has(id) && element.parentElement === root) {
+    if (
+      !ids.has(id) &&
+      element.parentElement === root &&
+      !element.hasAttribute("data-composition-id")
+    ) {
       element.remove();
       elements.delete(id);
     }

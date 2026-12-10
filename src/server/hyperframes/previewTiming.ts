@@ -275,9 +275,7 @@ function timingOf(
     if (
       isClip(node) &&
       timingAttributes.every((name) => validTiming(attribute(node, name))) &&
-      !nested(node) &&
-      // A scene's host holds what a compile mounts in it, so it cannot come and go in place.
-      attribute(node, "data-composition-file") === undefined
+      !nested(node)
     )
       movable.set(node, serializeOuter(node));
   const hash = (value: string) =>
@@ -560,14 +558,15 @@ export function previewSourceTiming(
   const pieces = new Map<string, { of: string; hfId: string }>();
   for (const node of children(root)) {
     const id = attribute(node, "id")?.value;
-    const scene = attribute(node, "data-composition-src");
-    if (scene ? !id : attribute(node, "data-composition-id")) return null;
+    const src = attribute(node, "data-composition-src")?.value;
+    const named = attribute(node, "data-composition-id") !== undefined;
+    // A scene from a file stays structure in its host, as a compile leaves a named host. Its file
+    // must be one the dependency fingerprint reads.
+    const scene =
+      src !== undefined && named && !src.split(/[/\\]/).some(unsignedName);
+    if (!scene && (src !== undefined || named)) return null;
     if (!id) continue;
-    // A compile mounts the scene in its host and names its file as below. The file is a
-    // dependency and the rest of the host is structure, as is a host's timing when it has its
-    // own composition id.
-    if (scene) scene.name = "data-composition-file";
-    else {
+    if (!scene) {
       const shape = shapeOf(node);
       if (clipIds.has(id)) {
         if (!shapes.has(shape)) shapes.set(shape, id);
@@ -601,6 +600,7 @@ export function previewSourceTiming(
       attribute(node, "data-hf-cutroom-clip-id")
     )
       return null;
+    if (scene) continue;
     // The compiler fills the end of a media window when it has an authored duration.
     if (
       !attribute(node, "data-end") &&
@@ -806,6 +806,10 @@ export function updatePreviewSourceTiming(
   };
 }
 
+/** App state, dependencies and renders, which the timing fingerprint does not read. */
+const unsignedName = (name: string) =>
+  name.startsWith(".") || ["node_modules", "renders"].includes(name);
+
 /** App state/history must not invalidate timing; every other project file does.
  * An unavailable fingerprint disables live timing without blocking a full preview.
  */
@@ -815,11 +819,7 @@ export async function previewDependencies(dir: string, composition: string) {
     const entries = await readdir(join(dir, relative), { withFileTypes: true });
     entries.sort((a, b) => a.name.localeCompare(b.name));
     for (const entry of entries) {
-      if (
-        entry.name.startsWith(".") ||
-        ["node_modules", "renders"].includes(entry.name)
-      )
-        continue;
+      if (unsignedName(entry.name)) continue;
       const path = relative ? `${relative}/${entry.name}` : entry.name;
       if (path === composition || path === "cutroom.json") continue;
       if (entry.isDirectory()) {
