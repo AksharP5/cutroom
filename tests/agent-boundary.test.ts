@@ -408,7 +408,6 @@ test("transcription cancellation checks the job's project before cancelling it",
     const job = await service.start(other, {
       sourceFile: "index.html",
       mediaPath: "speech.wav",
-      elementId: "speech",
       language: "en",
     });
     const cancelled = await api.request(`/transcription-jobs/${job.id}`, {

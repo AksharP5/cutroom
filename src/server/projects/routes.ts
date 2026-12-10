@@ -236,14 +236,16 @@ export function createProjectRoutes(
         uses: number;
       }
     >();
-    for (const { mediaPath, kind, sourceFile } of await listMedia(project)) {
+    for (const { mediaPath, kind, sourceFile, uses } of await listMedia(
+      project,
+    )) {
       if (composition !== undefined && sourceFile !== composition) continue;
       const source = sources.get(mediaPath);
       if (source) {
-        source.uses++;
+        source.uses += uses;
         // Linked picture and audio can reference the same file, which needs one proxy.
         if (kind === "video") source.kind = kind;
-      } else sources.set(mediaPath, { mediaPath, kind, uses: 1 });
+      } else sources.set(mediaPath, { mediaPath, kind, uses });
     }
     const paths = [...sources.keys()].sort();
     const media = await Promise.all(
