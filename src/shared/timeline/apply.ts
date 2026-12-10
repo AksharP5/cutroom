@@ -300,6 +300,26 @@ export const toFrames = (seconds: number, fps: Fps) =>
   Math.ceil((seconds * fps.num) / fps.den - 1e-3) + 0;
 export const clipEnd = (clip: Clip) => clip.start + clip.duration;
 
+/**
+ * The root's length once an edit moves where its clips end: the authored tail after the last clip
+ * is kept. A root kept shorter than its content never grows on its own, and an empty root is space
+ * to fill, not a tail.
+ */
+export function durationAfter(
+  before: Timeline,
+  clips: readonly Clip[],
+  unmoved = before.duration,
+) {
+  const contentEnd = (list: readonly Clip[]) =>
+    list.reduce((end, clip) => Math.max(end, clipEnd(clip)), 0);
+  const beforeEnd = contentEnd(before.clips);
+  const afterEnd = contentEnd(clips);
+  const tail = before.duration - beforeEnd;
+  if (afterEnd === beforeEnd) return unmoved;
+  if (!before.clips.length) return Math.max(before.duration, afterEnd);
+  return tail >= 0 ? afterEnd + tail : Math.min(before.duration, afterEnd);
+}
+
 // Plain clips have no persisted source in-point. Track their window only while observing a batch.
 const animationSource = Symbol("animation source offset");
 type ObservedClip = Clip & { [animationSource]?: number };
@@ -609,6 +629,11 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
     }
     case "trim": {
       const target = find(command.clipId);
+      if (command.to < 0 && !(command.ripple && command.edge === "start"))
+        throw new TimelineError(
+          "out_of_bounds",
+          "Only a ripple trim of a clip's start can reach before frame 0.",
+        );
       const edge = (clip: Clip) =>
         command.edge === "start" ? clip.start : clipEnd(clip);
       const at = edge(target);
@@ -2640,23 +2665,9 @@ function settle(before: Timeline, after: Timeline): Timeline {
       undefined,
       overlap.clip.track,
     );
-  const contentEnd = (clips: Clip[]) =>
-    clips.reduce((end, clip) => Math.max(end, clipEnd(clip)), 0);
-  const beforeEnd = contentEnd(before.clips);
-  const afterEnd = contentEnd(after.clips);
-  const tail = before.duration - beforeEnd;
   return normalizeTimeline({
     ...after,
-    // The authored tail after the last clip is kept, as script cuts do. A root kept shorter than
-    // its content never grows on its own, and an empty root is space to fill, not a tail.
-    duration:
-      afterEnd === beforeEnd
-        ? after.duration
-        : before.clips.length === 0
-          ? Math.max(before.duration, afterEnd)
-          : tail >= 0
-            ? afterEnd + tail
-            : Math.min(before.duration, afterEnd),
+    duration: durationAfter(before, after.clips, after.duration),
     clips: after.clips.map((clip) => {
       if (!clip.startRef) return clip;
       const target = current.get(clip.startRef.clipId);
@@ -3820,92 +3831,8 @@ function removeTime(
   ];
 }
 
-/** Time an edit outside the engine took out (`frames` < 0, from `at`) or put in at `at`. */
-export type TimeChange = { at: number; frames: number };
-
 /** An edit opened time on a track whose clips ran through the edit point, leaving empty frames. */
 type RippleGapObserver = (track: number, name: string, frames: number) => void;
-
-/**
- * Ripples the tracks that follow an edit made outside the engine, such as a Script cut, which
- * rebuilt the `own` tracks itself. Sync-locked tracks lose and gain the same time, as they do for a
- * ripple delete. Taking time out refuses to take a clip off whole, unless it is a piece of a clip
- * the edit cut up. Putting time back refuses only where a linked partner's track cannot follow:
- * see `restoreTime`. `changes` are in the timeline's frames, and `fixed` clips stay as they are.
- */
-export function rippleAlong(
-  timeline: Timeline,
-  own: readonly number[],
-  changes: readonly TimeChange[],
-  fixed: ReadonlySet<string>,
-  {
-    newId = randomClipId,
-    retired = new Set(),
-    onCreate = () => {},
-    onRippleCut,
-    onGap,
-  }: Pick<ApplyOptions, "newId" | "retired" | "onCreate" | "onRippleCut"> & {
-    onGap?: RippleGapObserver;
-  } = {},
-): Timeline {
-  const tracks = rippleTracks(timeline, []);
-  for (const index of own) tracks.delete(index);
-  if (!tracks.size || !changes.length) return timeline;
-  const taken = usedNames(timeline, retired);
-  const copies = new Map<string, string>();
-  const mint: Minting = {
-    taken,
-    onCreate: (id, origin) => {
-      if ("copyOf" in origin)
-        copies.set(id, copies.get(origin.copyOf) ?? origin.copyOf);
-      onCreate(id, origin);
-    },
-    name: (base, from) => {
-      const id = newId(base, from, taken);
-      taken.add(id);
-      return id;
-    },
-  };
-  const report = rippleObserver(timeline, [...own], onRippleCut);
-  const gap = gapObserver(timeline, [...own], onGap);
-  const whole = new Map<number, Clip[]>();
-  // Right to left, so every change is still where the original timeline puts it.
-  const clips = changes
-    .toSorted((a, b) => b.at - a.at)
-    .reduce((clips, { at, frames }) => {
-      if (frames > 0)
-        return restoreTime(clips, tracks, at, frames, timeline, fixed, gap);
-      const taken = reportRemovedTime(
-        clips,
-        tracks,
-        () => at,
-        -frames,
-        report,
-        fixed,
-      );
-      for (const [track, removed] of taken) {
-        const refused = removed.filter(
-          (clip) => !cutUp(clips, clip, at, at - frames),
-        );
-        if (refused.length)
-          whole.set(track, [...(whole.get(track) ?? []), ...refused]);
-      }
-      return removeTime(
-        clips,
-        tracks,
-        () => at,
-        -frames,
-        timeline,
-        mint,
-        fixed,
-      );
-    }, timeline.clips);
-  assertRippleSync(timeline, clips, tracks, copies);
-  refuseWholeRemovals(timeline, whole, "trim");
-  return updateVersionFits(
-    fitTransitions(settle(timeline, { ...timeline, clips })),
-  );
-}
 
 /** Clips that are pieces of one clip: one file, the same settings, whatever their timing and envelopes. */
 function samePiece(a: Clip, b: Clip): boolean {
@@ -3932,26 +3859,6 @@ function samePiece(a: Clip, b: Clip): boolean {
       }),
     );
   return settings(a) === settings(b);
-}
-
-/**
- * Whether a clip lying wholly inside the time from `from` to `to` is a piece of a clip that time
- * cuts up, as earlier Script cuts leave a music bed: pieces of it touch end to end on its track,
- * and one of them reaches outside that time.
- */
-function cutUp(clips: Clip[], clip: Clip, from: number, to: number) {
-  const chain = new Set([clip]);
-  for (const piece of chain) {
-    if (piece.start < from || clipEnd(piece) > to) return true;
-    for (const other of clips)
-      if (
-        !chain.has(other) &&
-        (clipEnd(other) === piece.start || other.start === clipEnd(piece)) &&
-        samePiece(other, piece)
-      )
-        chain.add(other);
-  }
-  return false;
 }
 
 /**

@@ -279,7 +279,7 @@ test("folder navigation cannot attach a file from the previous listing", async (
   }
 });
 
-test("an anonymous second media clip keeps its script selected through a full cut and restore", async ({
+test("an anonymous second media clip keeps its script selected through a cut and restore", async ({
   page,
   request,
 }) => {
@@ -366,12 +366,10 @@ test("an anonymous second media clip keeps its script selected through a full cu
     "value",
     `${canonical.sourceFile}:${canonical.elementId}`,
   );
-  await page.getByRole("button", { name: "keep", exact: true }).click();
-  await page
-    .getByRole("button", { name: "room", exact: true })
-    .click({ modifiers: ["Shift"] });
+  // A restore lengthens a piece of the file, so "keep" stays to bring "room" back into.
+  await page.getByRole("button", { name: "room", exact: true }).click();
   await page.getByRole("button", { name: "Cut", exact: true }).click();
-  await expect(page.locator(".word-cut")).toHaveCount(2);
+  await expect(page.locator(".word-cut")).toHaveCount(1);
   await expect(footage).toHaveAttribute(
     "value",
     `${canonical.sourceFile}:${canonical.elementId}`,
@@ -384,11 +382,8 @@ test("an anonymous second media clip keeps its script selected through a full cu
   expect(
     afterCut.media.find((clip) => clip.elementId === canonical.elementId)
       ?.duration,
-  ).toBe(0);
-  await page.getByRole("button", { name: "keep", exact: true }).click();
-  await page
-    .getByRole("button", { name: "room", exact: true })
-    .click({ modifiers: ["Shift"] });
+  ).toBe(canonical.duration - 1);
+  await page.getByRole("button", { name: "room", exact: true }).click();
   await page.getByRole("button", { name: "Restore", exact: true }).click();
   await expect(page.locator(".word-cut")).toHaveCount(0);
   await expect(footage).toHaveAttribute(
