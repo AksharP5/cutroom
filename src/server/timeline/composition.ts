@@ -733,16 +733,13 @@ function projectComposition(
   // media whose file is missing, until the composition ends: the root's length, or else where
   // the clips with a length end. It never makes the composition longer.
   const rootSeconds = parseNumeric(root.attrs["data-duration"]);
+  const rootEnd =
+    rootSeconds !== null && rootSeconds > 0 ? toFrames(rootSeconds, fps) : null;
   const ends = clips.flatMap((element) => {
     const { finish } = timing(element);
     return finish === null ? [] : [Number(firstFrame(finish, fps))];
   });
-  const compositionEnd =
-    rootSeconds !== null && rootSeconds > 0
-      ? toFrames(rootSeconds, fps)
-      : ends.length
-        ? Math.max(...ends)
-        : null;
+  const clipsEnd = ends.length ? Math.max(...ends) : null;
   for (const element of clips) {
     const read = timing(element);
     if (read.trackIndex < 0)
@@ -754,12 +751,17 @@ function projectComposition(
     let end =
       read.finish === null ? null : Number(firstFrame(read.finish, fps));
     // A sub-composition's length comes from its own timeline, so only other clips run to the end.
-    // With nothing to end on, the clip takes HyperFrames' default image length.
-    if (end === null && !isSubCompositionHost(element))
+    // In a root without a length, offline media keeps a fixed stand-in instead, so edits elsewhere
+    // can't move its end before its file is back. With nothing to end on, a clip takes
+    // HyperFrames' default image length.
+    if (end === null && !isSubCompositionHost(element)) {
+      const media = element.tag === "video" || element.tag === "audio";
+      const until = rootEnd ?? (media ? null : clipsEnd);
       end =
-        compositionEnd !== null && compositionEnd > start
-          ? compositionEnd
+        until !== null && until > start
+          ? until
           : start + toFrames(DEFAULT_IMAGE_TIMELINE_DURATION_SECONDS, fps);
+    }
     // Shorter than a frame is never on screen, and the editor cannot address it.
     if (end !== null && end <= start) continue;
     // The clip is the element less the media it plays under its transitions.
@@ -3357,6 +3359,8 @@ export function patchComposition(
   ];
   const regionClips = new Set(regions?.clips);
   const under = dissolveLayers(parsed, after, origins);
+  const rootLength =
+    (parseNumeric(parsed.root.attrs["data-duration"]) ?? 0) > 0;
   const removedIds = new Set<string>();
   for (const clip of before.clips) {
     const element = parsed.elements.get(clip.id)!;
@@ -3376,6 +3380,22 @@ export function patchComposition(
         ...versionChanges(clip, next, element.attrs, hostedComposition),
         ...transitionChanges(element.attrs, next, under(next.id), fps),
       ];
+      // In a root without a length, a clip that names none ends where the other clips end, which
+      // moves with every edit to them. Saving writes the length the editor shows, so HyperFrames
+      // renders what the edit made. Offline media keeps its fixed stand-in instead.
+      if (
+        !rootLength &&
+        element.tag !== "video" &&
+        element.tag !== "audio" &&
+        !isSubCompositionHost(element) &&
+        element.attrs["data-duration"] === undefined &&
+        element.attrs["data-end"] === undefined &&
+        !changes.some(([name]) => name === "data-duration")
+      )
+        changes.push([
+          "data-duration",
+          String(toSeconds(elementClip(next, fps).duration, fps)),
+        ]);
       if (
         parsed.anonymous.has(clip.id) &&
         (changes.length ||

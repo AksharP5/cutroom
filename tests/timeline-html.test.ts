@@ -865,7 +865,11 @@ test("a graphic that names no length runs to the composition's end, as HyperFram
   const open = html.replace(' data-duration="10"', "");
   expect(shown(open)).toMatchObject({ start: 30, duration: 90 });
   expect(read(open).duration).toBe(120);
-  // The length is a stand-in, so a ripple or another clip's edit keeps it unwritten. A trim writes one.
+  // The root's length follows the timeline, so a move, a ripple or another clip's edit keeps
+  // the card running to the end unwritten. A trim writes its length.
+  expect(edit(html, [{ type: "move", clipIds: ["card"], by: 30 }])).toContain(
+    `<div id="card" class="clip" data-start="2" data-track-index="1">Card</div>`,
+  );
   expect(
     edit(html, [{ type: "remove", clipIds: ["intro"], ripple: true }]),
   ).toContain(
@@ -877,6 +881,17 @@ test("a graphic that names no length runs to the composition's end, as HyperFram
   expect(
     edit(html, [{ type: "trim", clipId: "card", edge: "end", to: 150 }]),
   ).toContain('data-duration="4"');
+  // Without a root length, the card's end would follow every edit to the other clips, so any
+  // edit writes the length the editor shows.
+  expect(edit(open, [{ type: "move", clipIds: ["card"], by: 30 }])).toContain(
+    `<div id="card" class="clip" data-start="2" data-track-index="1" data-duration="3">Card</div>`,
+  );
+  expect(edit(open, [{ type: "move", clipIds: ["card"], by: -15 }])).toContain(
+    `<div id="card" class="clip" data-start="0.5" data-track-index="1" data-duration="3">Card</div>`,
+  );
+  expect(edit(open, [{ type: "move", clipIds: ["bg"], by: 60 }])).toContain(
+    `<div id="card" class="clip" data-start="1" data-track-index="1" data-duration="3">Card</div>`,
+  );
 });
 
 test("position captures both native baselines and clearing one axis keeps the other offset exact", () => {
