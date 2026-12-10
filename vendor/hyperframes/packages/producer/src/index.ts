@@ -77,6 +77,7 @@ export {
   localizeRemoteMediaSources,
   localizeRemoteImageSources,
   localizeRemoteFontFaces,
+  localizeRemoteBackgroundImages,
 } from "./services/htmlCompiler.js";
 
 // ── Frame capture (lower-level) ─────────────────────────────────────────────

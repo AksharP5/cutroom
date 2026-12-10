@@ -1392,32 +1392,26 @@ const REMOTE_IMG_TAG_RE = /<img\b[^>]*?(?<![\w-])src\s*=\s*["'](https?:\/\/[^"']
  * The `logLabel` appears in the success console.log line.
  * `extraRewrite`, if provided, is called per URL pair after the standard
  * double/single-quote rewrite — used for url(...) CSS rewriting.
+ * `urls` maps each URL as the markup writes it to the URL to download.
  */
 async function downloadAndRewriteUrls(
-  urlSet: Set<string>,
+  urls: Map<string, string>,
   html: string,
   remoteDir: string,
   warnLabel: string,
   logLabel: string,
   extraRewrite?: (html: string, url: string, relPath: string) => string,
 ): Promise<{ html: string; remoteMediaAssets: Map<string, string> }> {
-  if (urlSet.size === 0) return { html, remoteMediaAssets: new Map() };
+  if (urls.size === 0) return { html, remoteMediaAssets: new Map() };
   if (!existsSync(remoteDir)) mkdirSync(remoteDir, { recursive: true });
 
   const urlToLocal = new Map<string, string>();
   await Promise.all(
-    [...urlSet].map(async (url) => {
+    [...urls].map(async ([url, source]) => {
       try {
-        const localPath = await downloadToTemp(
-          decodeAuthoredAttribute(url),
-          remoteDir,
-          undefined,
-          undefined,
-          undefined,
-          {
-            onTelemetry: logRemoteDownloadTelemetry,
-          },
-        );
+        const localPath = await downloadToTemp(source, remoteDir, undefined, undefined, undefined, {
+          onTelemetry: logRemoteDownloadTelemetry,
+        });
         urlToLocal.set(url, localPath);
       } catch (err) {
         const identity = safeDownloadUrlIdentity(url);
@@ -1471,16 +1465,16 @@ export async function localizeRemoteMediaSources(
   html: string,
   downloadDir: string,
 ): Promise<{ html: string; remoteMediaAssets: Map<string, string> }> {
-  const urlSet = new Set<string>();
+  const urls = new Map<string, string>();
   for (const tagRe of [REMOTE_MEDIA_TAG_RE, REMOTE_SOURCE_TAG_RE]) {
     const re = new RegExp(tagRe.source, tagRe.flags);
     let m: RegExpExecArray | null;
     while ((m = re.exec(html)) !== null) {
-      if (m[1]) urlSet.add(m[1]);
+      if (m[1]) urls.set(m[1], decodeAuthoredAttribute(m[1]));
     }
   }
   return downloadAndRewriteUrls(
-    urlSet,
+    urls,
     html,
     join(downloadDir, REMOTE_MEDIA_SUBDIR),
     "Remote media download failed",
@@ -1516,14 +1510,14 @@ export async function localizeRemoteImageSources(
   html: string,
   downloadDir: string,
 ): Promise<{ html: string; remoteMediaAssets: Map<string, string> }> {
-  const urlSet = new Set<string>();
+  const urls = new Map<string, string>();
   const re = new RegExp(REMOTE_IMG_TAG_RE.source, REMOTE_IMG_TAG_RE.flags);
   let m: RegExpExecArray | null;
   while ((m = re.exec(html)) !== null) {
-    if (m[1]) urlSet.add(m[1]);
+    if (m[1]) urls.set(m[1], decodeAuthoredAttribute(m[1]));
   }
   return downloadAndRewriteUrls(
-    urlSet,
+    urls,
     html,
     join(downloadDir, REMOTE_MEDIA_SUBDIR),
     "Remote image download failed",
@@ -1554,14 +1548,17 @@ export async function localizeRemoteBackgroundImages(
   html: string,
   downloadDir: string,
 ): Promise<{ html: string; remoteMediaAssets: Map<string, string> }> {
-  const urlSet = new Set<string>();
+  const urls = new Map<string, string>();
   const re = new RegExp(REMOTE_BG_URL_RE.source, REMOTE_BG_URL_RE.flags);
   let m: RegExpExecArray | null;
   while ((m = re.exec(html)) !== null) {
-    if (m[1] && !isGoogleFontsUrl(m[1])) urlSet.add(m[1]);
+    if (!m[1] || isGoogleFontsUrl(m[1])) continue;
+    // Inside a tag the URL is in a style attribute, written with character references; style sheet text is raw.
+    const inTag = html.indexOf(">", html.lastIndexOf("<", m.index)) > m.index;
+    urls.set(m[1], inTag ? decodeAuthoredAttribute(m[1]) : m[1]);
   }
   return downloadAndRewriteUrls(
-    urlSet,
+    urls,
     html,
     join(downloadDir, REMOTE_MEDIA_SUBDIR),
     "Remote background-image download failed",
@@ -1789,7 +1786,7 @@ function localizeFontFaceUrls(
   downloadDir: string,
 ): Promise<{ html: string; remoteMediaAssets: Map<string, string> }> {
   return downloadAndRewriteUrls(
-    collectFontFaceUrls(html),
+    new Map([...collectFontFaceUrls(html)].map((url) => [url, url])),
     html,
     join(downloadDir, REMOTE_MEDIA_SUBDIR),
     "Remote font download failed",

@@ -4,13 +4,17 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseHTML } from "linkedom";
 import { _setDownloadFetchForTests } from "@hyperframes/engine";
-import { localizeRemoteImageSources } from "@hyperframes/producer";
+import {
+  localizeRemoteBackgroundImages,
+  localizeRemoteImageSources,
+} from "@hyperframes/producer";
 
 afterEach(() => _setDownloadFetchForTests());
 
-test("export downloads a remote image whose query string the saved file escapes", async () => {
+/** Routes export downloads to a local server and returns the paths it was asked for. */
+function serveDownloads() {
   const requested: string[] = [];
-  using server = Bun.serve({
+  const server = Bun.serve({
     port: 0,
     fetch(request) {
       const { pathname, search } = new URL(request.url);
@@ -24,6 +28,11 @@ test("export downloads a remote image whose query string the saved file escapes"
     const { pathname, search } = new URL(url);
     return fetch(new URL(pathname + search, server.url), init);
   });
+  return { requested, [Symbol.dispose]: () => server.stop(true) };
+}
+
+test("export downloads a remote image whose query string the saved file escapes", async () => {
+  using downloads = serveDownloads();
   // A composition Cutroom has rewritten: its serializer writes the URL's `&` as `&amp;`.
   const { document } = parseHTML(
     '<!doctype html><html><head></head><body><img src="https://media.example.com/still.png?a=1&b=2"></body></html>',
@@ -36,9 +45,26 @@ test("export downloads a remote image whose query string the saved file escapes"
   const dir = await mkdtemp(join(tmpdir(), "cutroom-remote-"));
   try {
     const localized = await localizeRemoteImageSources(html, dir);
-    expect(requested).toEqual(["/still.png?a=1&b=2"]);
+    expect(downloads.requested).toEqual(["/still.png?a=1&b=2"]);
     expect(localized.html).not.toContain("media.example.com");
     expect(localized.remoteMediaAssets.size).toBe(1);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("export decodes a background URL in a style attribute but keeps style sheet text as written", async () => {
+  using downloads = serveDownloads();
+  const html =
+    '<!doctype html><html><head><style>.a { background: url("https://media.example.com/a&amp;b.png") }</style></head>' +
+    '<body><div style="background: url(https://media.example.com/c.png?x=1&amp;y=2)"></div></body></html>';
+  const dir = await mkdtemp(join(tmpdir(), "cutroom-remote-"));
+  try {
+    await localizeRemoteBackgroundImages(html, dir);
+    expect(downloads.requested.toSorted()).toEqual([
+      "/a&amp;b.png",
+      "/c.png?x=1&y=2",
+    ]);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

@@ -58,7 +58,7 @@ Cutroom modified the vendored audio automation and speed ramp sources to extend 
 
 The vendored producer uses core's mounted scene path resolution and nested mount identity, just as the preview compiler does.
 
-The vendored producer decodes character references in remote media, background and stylesheet URLs it reads from markup before downloading them.
+The vendored producer decodes character references in the remote media, image, stylesheet and inline-style background URLs it reads from HTML attributes before downloading them, and exports its background image localizer.
 
 ## GSAP
 
