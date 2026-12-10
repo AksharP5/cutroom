@@ -1,3 +1,4 @@
+// Modified by Cutroom to look a bus up through the tag's live list instead of a document scan per member.
 /**
  * The audio group model: a named bucket of audio tracks that shares a label,
  * an FX chain, and automation. Membership is held by the member (`data-audio-group`
@@ -87,7 +88,7 @@ function buildGroup(id: string, memberIds: string[], el: Element | undefined): H
  */
 export function resolveGroupElement(
   doc:
-    | (Pick<Document, "getElementById"> & Partial<Pick<Document, "querySelectorAll">>)
+    | (Pick<Document, "getElementById"> & Partial<Pick<Document, "getElementsByTagName">>)
     | null
     | undefined,
   groupId: string,
@@ -98,10 +99,10 @@ export function resolveGroupElement(
   // Compare the raw attribute value instead of interpolating an author-provided
   // id into a selector. Quotes and backslashes are valid attribute values, and
   // turning one into selector syntax made this otherwise tolerant reader throw.
-  const stamped = Array.from(
-    doc?.querySelectorAll?.(`${HF_AUDIO_GROUP_TAG}[${MEDIA_RENDER_ID_ATTR}]`) ?? [],
-  ).find((candidate) => candidate.getAttribute(MEDIA_RENDER_ID_ATTR) === groupId);
-  if (stamped) return stamped;
+  // The browser keeps the tag's live list between calls, where a selector
+  // scanned the whole document once per member each time the runtime synced its media.
+  for (const candidate of doc?.getElementsByTagName?.(HF_AUDIO_GROUP_TAG) ?? [])
+    if (candidate.getAttribute(MEDIA_RENDER_ID_ATTR) === groupId) return candidate;
   const el = doc?.getElementById(groupId) ?? null;
   if (!el) return null;
   return el.tagName?.toLowerCase() === HF_AUDIO_GROUP_TAG ? el : null;
