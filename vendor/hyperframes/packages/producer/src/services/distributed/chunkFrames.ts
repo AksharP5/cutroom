@@ -1,4 +1,4 @@
-// Modified by Cutroom. See THIRD_PARTY_NOTICES.md.
+// Modified by Cutroom to read a span plan's video sources from the project in place.
 // What a chunk capture session is built from, shared with the planner's frame-cost measurement.
 import { existsSync, readdirSync } from "node:fs";
 import { extname, join } from "node:path";

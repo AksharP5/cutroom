@@ -7,7 +7,6 @@ import { ProjectSchema } from "../src/shared/project";
 import { defaultTitle } from "../src/shared/timeline/title";
 import { titleAttributes, titleStyle } from "../src/server/timeline/titles";
 
-/** PR #117's interview layout, with the four authored GSAP titles replaced by Cutroom titles. */
 export async function interviewWorkload(request: APIRequestContext) {
   const project = ProjectSchema.parse(
     await (

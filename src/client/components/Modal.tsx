@@ -45,7 +45,10 @@ export function Modal({
       ref={ref}
       aria-labelledby={titleId}
       className={`modal ${wide ? "modal-wide" : ""} ${className}`.trim()}
-      onCancel={onClose}
+      onCancel={(event) => {
+        event.preventDefault();
+        onClose();
+      }}
       onKeyDown={(event) => {
         if (
           event.key !== "Tab" ||

@@ -9,7 +9,6 @@ import { join } from "node:path";
 export async function addStarterClips(project: { path: string; name: string }) {
   const file = join(project.path, "index.html");
   const page = await readFile(file, "utf8");
-  // A project created without a length gets the 12 seconds the starter clips used to last.
   const declared = Number(/<main[^>]*data-duration="([^"]+)"/.exec(page)![1]);
   const duration = declared || 12;
   const name = project.name

@@ -232,13 +232,12 @@ const gpu = process.env.CUTROOM_E2E_GPU === "1";
  * reports in 8 ms steps, too coarse to tell a 34 ms press from a 32 ms one, and either lands on
  * the second or third 60 Hz frame after a discrete press. With the GPU (`CUTROOM_E2E_GPU=1`) the
  * budgets are 32 ms for E, X, W and drag start and 40 ms for Shift+X and the zoom keys; reopen
- * those two if they pass 50 ms. CI's software renderer misses the GPU budgets (Shift+X measured
- * 80 to 112 ms on GitHub software runners), so there they are ceilings that catch a large
- * regression. A stall is two or more refreshes in a row that drew nothing new; single dropped
+ * those two if they pass 50 ms. CI uses software rendering and has separate budgets.
+ * A stall is two or more refreshes in a row that drew nothing new; single dropped
  * frames swing between runs of the same code, so the log keeps every one and the gate counts
  * stalls. An edit commits with about three stalls on GitHub's software runner, and W with four,
  * so there the ceiling is five; with the GPU it stays three. A third of drag starts there stall
- * once, so their ceiling is one. docs/performance.md has the numbers.
+ * once, so their ceiling is one.
  */
 const editStalls = gpu ? 3 : 5;
 const paintBudgets = {

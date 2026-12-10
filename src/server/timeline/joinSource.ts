@@ -25,7 +25,7 @@ import {
   keyframesAttribute,
   keyframeStyle,
 } from "./keyframes";
-import { titleStyle } from "./titles";
+import { declaredFonts, titleStyle } from "./titles";
 import { transitionStyle } from "./transitions";
 import { VERSIONS_ATTRIBUTE } from "./versions";
 
@@ -112,7 +112,10 @@ export function generatedTimelineStyles(parsed: ParsedComposition) {
       // says where; the source may be read without the sidecar.
       ...(look ? [Number(look.attrs["data-track-index"])] : []),
     ]),
-    titleStyle(clips.flatMap((clip) => clip.title?.font ?? [])),
+    titleStyle(
+      clips.flatMap((clip) => clip.title?.font ?? []),
+      declaredFonts(parsed.html),
+    ),
     transitionStyle(),
     keyframeStyle(
       clips.flatMap(

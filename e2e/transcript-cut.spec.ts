@@ -156,15 +156,23 @@ test("Script and MCP protect overlapping words and allow editing them together",
   expect(await readFile(index, "utf8")).toBe(during);
   expect(await history()).toEqual(cutHistory);
 
+  // Script shows the restored words from the restore's reply. Hold the editor's timeline read,
+  // so a click on a restored word comes before the editor has the longer timeline.
+  const held: (() => Promise<void>)[] = [];
+  const timeline = `**${url}/timeline`;
+  await page.route(timeline, (route) => {
+    held.push(() => route.continue().catch(() => {}));
+  });
   await word("go").click({ modifiers: ["Shift"] });
   await restore.click();
   await expect(word("um")).not.toHaveClass(/word-cut/);
-  await waitForPreview(page, { after: cutPreview });
-  // Script can show the restored words before the editor has the longer timeline, and a seek
-  // past the timeline's end stops at its last frame.
-  await expect(page.locator(".edit-duration")).toHaveText("00:00:03:00");
   await word("go").click();
+  await expect(page.locator(".edit-duration")).toHaveText("00:00:00:15");
+  await page.unroute(timeline);
+  await Promise.all(held.map((release) => release()));
+  await expect(page.locator(".edit-duration")).toHaveText("00:00:03:00");
   await expect(playhead).toHaveText("00:00:01:21");
+  await waitForPreview(page, { after: cutPreview });
   expect(await readFile(media)).toEqual(beforeMedia);
 
   const views = z.object({ transcripts: z.array(TranscriptViewSchema) });
@@ -177,6 +185,95 @@ test("Script and MCP protect overlapping words and allow editing them together",
   expect(await cutIds()).toEqual(["yes", "um", "go"]);
   expect((await request.post(`${url}/history/redo`)).ok()).toBe(true);
   expect(await cutIds()).toEqual([]);
+});
+
+test("a restored Script word opens its timeline at the word, past the cached end", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Script seek" },
+      })
+    ).json(),
+  );
+  execFileSync("ffmpeg", [
+    "-v",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "color=c=blue:s=320x180:r=30",
+    "-t",
+    "3",
+    "-c:v",
+    "libvpx",
+    "-pix_fmt",
+    "yuv420p",
+    join(project.path, "take.webm"),
+  ]);
+  await writeFile(
+    join(project.path, "Cut.html"),
+    '<!doctype html><html><body><main data-composition-id="cut" data-width="320" data-height="180" data-fps="30" data-duration="3"><video id="take" class="clip" src="take.webm" data-start="0" data-duration="3" data-track-index="0"></video></main></body></html>',
+  );
+  const url = `/api/cutroom/projects/${project.id}`;
+  const transcript = TranscriptSchema.parse(
+    await (
+      await request.post(`${url}/transcripts/import`, {
+        data: {
+          sourceFile: "Cut.html",
+          mediaPath: "take.webm",
+          words: [
+            { id: "start", text: "Start", start: 0, end: 2 },
+            { id: "end", text: "End", start: 2, end: 3 },
+          ],
+        },
+      })
+    ).json(),
+  );
+  const cut = await request.post(`${url}/transcripts/${transcript.id}/cuts`, {
+    data: { wordIds: ["end"], action: "cut" },
+  });
+  expect(cut.ok()).toBe(true);
+
+  await page.goto(`/#project/${project.id}`);
+  await page.getByRole("button", { name: "Script", exact: true }).click();
+  const panel = page.getByRole("region", { name: "Script editor" });
+  const end = panel.getByRole("button", { name: "End", exact: true });
+  const duration = page.locator(".edit-duration");
+  const composition = page.getByRole("navigation", { name: "Composition" });
+  await panel.getByRole("button", { name: "Start", exact: true }).click();
+  await expect(composition).toHaveText("Cut");
+  await expect(duration).toHaveText("00:00:02:00");
+  const media = page.getByRole("region", { name: "Media", exact: true });
+  await media.getByRole("button", { name: /^Compositions/ }).click();
+  const root = media.locator('[data-path="index.html"]');
+  await root.dblclick();
+  await expect(root).toHaveAttribute("aria-current", "true");
+
+  const timeline = `**${url}/timeline?composition=Cut.html`;
+  const held = Promise.withResolvers<void>();
+  const requested = Promise.withResolvers<void>();
+  await page.route(timeline, async (route) => {
+    requested.resolve();
+    await held.promise;
+    await route.continue();
+  });
+  await end.click();
+  await panel.getByRole("button", { name: "Restore", exact: true }).click();
+  await expect(end).not.toHaveClass(/word-cut/);
+  await expect(root).toHaveAttribute("aria-current", "true");
+  await end.click();
+  await expect(composition).toHaveText("Cut");
+  await expect(duration).toHaveText("00:00:02:00");
+  await requested.promise;
+  held.resolve();
+
+  await expect(duration).toHaveText("00:00:03:00");
+  await expect(
+    page.getByRole("button", { name: "Current time. Click to type a time." }),
+  ).toHaveText("00:00:02:00");
 });
 
 test("cutting a take's first word keeps the Script panel on the take", async ({
@@ -239,6 +336,99 @@ test("cutting a take's first word keeps the Script panel on the take", async ({
   await expect(page.getByLabel("Footage", { exact: true })).toHaveText(
     "take.webm",
   );
+});
+
+test("Tighten pauses counts the pauses in scope, remembers its length, and tightens them in one edit", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Pause tighten" },
+      })
+    ).json(),
+  );
+  execFileSync("ffmpeg", [
+    "-v",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "color=c=blue:s=320x180:r=30",
+    "-t",
+    "6",
+    "-c:v",
+    "libvpx",
+    "-pix_fmt",
+    "yuv420p",
+    join(project.path, "take.webm"),
+  ]);
+  await writeFile(
+    join(project.path, "index.html"),
+    '<!doctype html><html><body><main data-composition-id="main" data-width="320" data-height="180" data-fps="30" data-duration="6"><video id="take" class="clip" src="take.webm" data-start="0" data-duration="6" data-track-index="0"></video></main></body></html>',
+  );
+  const url = `/api/cutroom/projects/${project.id}`;
+  const imported = await request.post(`${url}/transcripts/import`, {
+    data: {
+      mediaPath: "take.webm",
+      words: [
+        { id: "so", text: "So", start: 0, end: 1 },
+        { id: "here", text: "here", start: 1.8, end: 2.6 },
+        { id: "we", text: "we", start: 2.7, end: 3.5 },
+        { id: "go", text: "go", start: 4.5, end: 5.5 },
+      ],
+    },
+  });
+  expect(imported.ok()).toBe(true);
+
+  await page.goto(`/#project/${project.id}`);
+  await page.getByRole("button", { name: "Script", exact: true }).click();
+  const panel = page.getByRole("region", { name: "Script editor" });
+  const length = panel.getByRole("textbox", { name: "Pause length" });
+  const tighten = (count: number) =>
+    panel.getByRole("button", {
+      name: `Tighten ${count} ${count === 1 ? "pause" : "pauses"}`,
+    });
+
+  await expect(length).toHaveValue("0.25 s");
+  await expect(tighten(2)).toBeEnabled();
+  await panel.getByRole("button", { name: "we", exact: true }).click();
+  await panel
+    .getByRole("button", { name: "go", exact: true })
+    .click({ modifiers: ["Shift"] });
+  await expect(tighten(1)).toBeEnabled();
+  await panel.getByRole("button", { name: "Clear", exact: true }).click();
+
+  await length.fill("0.9");
+  await length.press("Enter");
+  await expect(tighten(1)).toBeEnabled();
+  await page.reload();
+  await page.getByRole("button", { name: "Script", exact: true }).click();
+  await expect(length).toHaveValue("0.9 s");
+  await length.fill("0.25");
+  await length.press("Enter");
+
+  await tighten(2).click();
+  await expect(tighten(0)).toBeDisabled();
+  const history = await (await request.get(`${url}/history`)).json();
+  expect(JSON.stringify(history)).toContain("Tighten 2 pauses to 0.25 s");
+  const pauses = TranscriptViewSchema.array()
+    .parse(
+      (await (await request.get(`${url}/transcripts`)).json()).transcripts,
+    )[0]!
+    .words.flatMap((word, index, words) =>
+      index &&
+      words[index - 1]!.timelineEnd !== null &&
+      word.timelineStart !== null
+        ? [
+            Math.round(
+              (word.timelineStart - words[index - 1]!.timelineEnd!) * 30,
+            ),
+          ]
+        : [],
+    );
+  expect(pauses).toEqual([8, 3, 8]);
 });
 
 test("a Script cut shows from its reply, without waiting for the panel's refresh", async ({

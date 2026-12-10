@@ -1,4 +1,4 @@
-// Summarises the editor's local playback log. See docs/performance.md, Playback log.
+// Summarises the editor's local playback log.
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";

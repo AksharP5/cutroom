@@ -14,7 +14,15 @@ import {
   mediaKind,
 } from "../../shared/media";
 import type { MediaFileDetails } from "../../shared/media";
+import { isAudioKind } from "../../shared/timeline/schema";
+import type { Clip } from "../../shared/timeline/schema";
+import { variableDefaultValue } from "../../shared/variables";
+import type {
+  CompositionVariable,
+  VariableValues,
+} from "../../shared/variables";
 import { projectPath, unavailableProjectFile } from "../projects/path";
+import { elementBounds } from "../../shared/timeline/clipTiming";
 import { compositionScope, mediaSources } from "./composition";
 import { localMediaInputOptions } from "../media/input";
 
@@ -319,3 +327,43 @@ export async function missingMediaPaths(
   );
   return [...new Set(missing.filter((path) => path !== null))].sort();
 }
+
+/**
+ * The missing files of these enabled clips. A clip bound to an image variable shows its value
+ * in `values`, or else its default.
+ */
+export function offlineClipFiles(
+  project: Project,
+  composition: string,
+  clips: readonly Clip[],
+  declarations: () => readonly CompositionVariable[],
+  values?: VariableValues,
+) {
+  const images = new Map<string, string>();
+  if (clips.some((clip) => clip.variableBindings?.image))
+    for (const variable of declarations()) {
+      if (variable.type !== "image") continue;
+      const value = values?.[variable.id] ?? variableDefaultValue(variable);
+      if (typeof value === "string" && value) images.set(variable.id, value);
+    }
+  return missingMediaPaths(
+    project,
+    composition,
+    clips.flatMap((clip) => {
+      if (!clip.enabled || clip.kind === "composition") return [];
+      const image = clip.variableBindings?.image;
+      const src = (image ? images.get(image) : undefined) ?? clip.src;
+      return src ? [src] : [];
+    }),
+  );
+}
+
+/** The enabled picture clips drawn at `frame`, transition handles included. */
+export const picturesAt = (clips: readonly Clip[], frame: number) =>
+  clips.filter(
+    (clip) =>
+      clip.enabled &&
+      !isAudioKind(clip.kind) &&
+      elementBounds(clip).start <= frame &&
+      frame < elementBounds(clip).end,
+  );

@@ -800,7 +800,7 @@ export function ProjectTimeline({
         clock={clock}
         pins={pins}
         agentChanges={changed}
-        agentFrames={view.agentFrames}
+        agentMarks={view.agentMarks}
         onOpenAgentSpan={({ clips }) => {
           setSelection({ ids: new Set(clips), anchor: clips[0] ?? null });
           useWorkspace.setState({ inspector: true });

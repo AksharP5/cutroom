@@ -26,7 +26,11 @@ import {
   parseComposition,
   trackStackingStyle,
 } from "../timeline/composition.ts";
-import { titleStyle, TITLE_ATTRIBUTE } from "../timeline/titles.ts";
+import {
+  declaredFonts,
+  titleStyle,
+  TITLE_ATTRIBUTE,
+} from "../timeline/titles.ts";
 import { foregroundId, staticPageStyle } from "./foregroundTitle.ts";
 import { readPosition } from "../timeline/position.ts";
 import { readRegion } from "../timeline/regions.ts";
@@ -552,7 +556,9 @@ export function planDirectExport(
       (element) => attribute(element, TITLE_ATTRIBUTE) !== undefined,
     ),
   );
-  const titleSheet = titleCandidates.size ? titleStyle([]) : undefined;
+  const titleSheet = titleCandidates.size
+    ? titleStyle([], declaredFonts(html))
+    : undefined;
   const trackLayer =
     "<style data-cutroom-track-layer>@layer cutroom-tracks;</style>";
   const trackSheet =

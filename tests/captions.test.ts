@@ -720,3 +720,218 @@ test("caption word transforms merge by property and follow words through Cut, Re
     await fixture.close();
   }
 });
+
+test("captions follow a ripple delete on the timeline in the same undo step, unless their track is locked", async () => {
+  const { fixture, project, json } = await captionsFixture();
+  try {
+    const transcript = TranscriptSchema.parse(
+      await json("/transcripts/import", "POST", {
+        mediaPath: "talk.mp4",
+        words,
+      }),
+    );
+    const { clipId } = CaptionsViewSchema.parse(
+      await json("/captions", "POST", {
+        action: "generate",
+        transcriptId: transcript.id,
+      }),
+    );
+    const read = async () =>
+      z
+        .object({ captions: z.array(CaptionsViewSchema) })
+        .parse(await json("/captions")).captions[0]!;
+    const edit = async (...commands: unknown[]) =>
+      json("/commands", "POST", {
+        expectedRevision: TimelineViewSchema.parse(await json("/timeline"))
+          .revision,
+        commands,
+      });
+    const before = await read();
+    // Shift+X over 4 s to 5.5 s takes "Cut this" out; "Keep going" now plays 1.5 s sooner.
+    await edit({ type: "removeRange", from: 120, to: 165, ripple: true });
+    await expect(read()).resolves.toMatchObject({
+      stale: false,
+      cues: [
+        { start: 1, end: 3.2, text: "Make room now." },
+        { start: 5.5, end: 7.1, text: "Keep going" },
+      ],
+    });
+    expect(
+      (await fixture.request(`/projects/${project.id}/history/undo`, "POST"))
+        .status,
+    ).toBe(200);
+    await expect(read()).resolves.toEqual(before);
+
+    // A locked captions track stays as it is, and says so.
+    const { timeline } = TimelineViewSchema.parse(await json("/timeline"));
+    const track = timeline.tracks.find(
+      ({ index }) =>
+        index === timeline.clips.find(({ id }) => id === clipId)!.track,
+    )!;
+    await edit({ type: "setTrack", index: track.index, locked: true });
+    await edit({ type: "removeRange", from: 120, to: 165, ripple: true });
+    await expect(read()).resolves.toMatchObject({
+      stale: true,
+      cues: before.cues,
+    });
+  } finally {
+    await fixture.close();
+  }
+});
+
+test("a ripple leaves captions alone while any of their pieces sits on a locked track", async () => {
+  const { fixture, project, json } = await captionsFixture();
+  try {
+    const transcript = TranscriptSchema.parse(
+      await json("/transcripts/import", "POST", {
+        mediaPath: "talk.mp4",
+        words,
+      }),
+    );
+    const { clipId, file } = CaptionsViewSchema.parse(
+      await json("/captions", "POST", {
+        action: "generate",
+        transcriptId: transcript.id,
+      }),
+    );
+    const view = async () => TimelineViewSchema.parse(await json("/timeline"));
+    const edit = async (...commands: unknown[]) =>
+      json("/commands", "POST", {
+        expectedRevision: (await view()).revision,
+        commands,
+      });
+    await edit({ type: "split", at: 180, clipIds: [clipId] });
+    const { timeline } = await view();
+    const track = timeline.clips.find((clip) => clip.id === clipId)!.track;
+    const second = timeline.clips.find(
+      (clip) => clip.track === track && clip.id !== clipId,
+    )!;
+    await edit(
+      { type: "setTrack", index: track + 1, kind: "video", name: "Held" },
+      { type: "move", clipIds: [second.id], trackBy: 1 },
+      { type: "setTrack", index: track + 1, locked: true },
+    );
+    const captions = await readFile(join(project.path, file), "utf8");
+    await edit({ type: "removeRange", from: 120, to: 165, ripple: true });
+    expect(await readFile(join(project.path, file), "utf8")).toBe(captions);
+  } finally {
+    await fixture.close();
+  }
+});
+
+test("captions take a declared font through Script cuts, ripples and regenerating, and with none use the project font or Inter, never the browser's serif", async () => {
+  const { fixture, project, json } = await captionsFixture();
+  const family = async () =>
+    /\.caption-group\{[^}]*?font-family:([^;}]+)/.exec(
+      await readFile(join(project.path, "compositions/captions.html"), "utf8"),
+    )?.[1] ?? null;
+  try {
+    const transcript = TranscriptSchema.parse(
+      await json("/transcripts/import", "POST", {
+        mediaPath: "talk.mp4",
+        words,
+      }),
+    );
+    const transcriptId = transcript.id;
+    const added = CaptionsViewSchema.parse(
+      await json("/captions", "POST", { action: "generate", transcriptId }),
+    );
+    // The page declares no fonts, so captions name Inter rather than inherit Times.
+    expect(added.font).toBeNull();
+    expect(await family()).toBe("Inter,system-ui,sans-serif");
+
+    const undeclared = await fixture.request(
+      `/projects/${project.id}/captions`,
+      "POST",
+      { action: "font", transcriptId, font: "Brand Sans" },
+    );
+    expect(undeclared.status).toBe(422);
+    expect(await undeclared.text()).toContain(
+      'No @font-face rule in this project declares \\"Brand Sans\\"',
+    );
+
+    const index = join(project.path, "index.html");
+    await writeFile(
+      index,
+      (await readFile(index, "utf8")).replace(
+        "<head>",
+        `<head><style>@font-face{font-family:"Brand Sans";src:url("brand.woff2")}</style>`,
+      ),
+    );
+    const chosen = CaptionsViewSchema.parse(
+      await json("/captions", "POST", {
+        action: "font",
+        transcriptId,
+        font: "Brand Sans",
+      }),
+    );
+    expect(chosen.font).toBe("Brand Sans");
+    expect(chosen.cues).toEqual(added.cues);
+    expect(await family()).toBe('"Brand Sans",sans-serif');
+
+    await json(`/transcripts/${transcriptId}/cuts`, "POST", {
+      wordIds: ["w4", "w5"],
+      action: "cut",
+    });
+    await json("/captions", "POST", { action: "generate", transcriptId });
+    const kept = CaptionsViewSchema.parse(
+      ((await json("/captions")) as { captions: unknown[] }).captions[0],
+    );
+    expect(kept.font).toBe("Brand Sans");
+    expect(await family()).toBe('"Brand Sans",sans-serif');
+
+    // A ripple delete on the timeline moves the lines and keeps the font.
+    await json("/commands", "POST", {
+      expectedRevision: TimelineViewSchema.parse(await json("/timeline"))
+        .revision,
+      commands: [{ type: "removeRange", from: 0, to: 15, ripple: true }],
+    });
+    const rippled = CaptionsViewSchema.parse(
+      ((await json("/captions")) as { captions: unknown[] }).captions[0],
+    );
+    expect(rippled.stale).toBe(false);
+    expect(rippled.cues.map((cue) => cue.start)).toEqual(
+      kept.cues.map((cue) => cue.start - 0.5),
+    );
+    expect(rippled.font).toBe("Brand Sans");
+    expect(await family()).toBe('"Brand Sans",sans-serif');
+
+    // Cleared, captions use Inter even under a page font, since that page lacks the project font.
+    await writeFile(
+      index,
+      (await readFile(index, "utf8")).replace(
+        "</style>",
+        "body{font-family:'Brand Sans',sans-serif}</style>",
+      ),
+    );
+    await json("/captions", "POST", {
+      action: "font",
+      transcriptId,
+      font: null,
+    });
+    expect(await family()).toBe("Inter,system-ui,sans-serif");
+
+    // A page that declares the project font, as a Cutroom project's does, sets captions in it.
+    await writeFile(
+      index,
+      (await readFile(index, "utf8")).replace(
+        "</style>",
+        `@font-face{font-family:"Instrument Sans";src:url("instrument.woff2")}</style>`,
+      ),
+    );
+    await json("/captions", "POST", {
+      action: "style",
+      transcriptId,
+      style: "plain",
+    });
+    expect(await family()).toBe('"Instrument Sans",sans-serif');
+
+    expect(
+      (await fixture.request(`/projects/${project.id}/history/undo`, "POST"))
+        .status,
+    ).toBe(200);
+    expect(await family()).toBe("Inter,system-ui,sans-serif");
+  } finally {
+    await fixture.close();
+  }
+});

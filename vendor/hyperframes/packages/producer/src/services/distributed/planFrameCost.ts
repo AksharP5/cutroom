@@ -1,4 +1,4 @@
-// Modified by Cutroom. See THIRD_PARTY_NOTICES.md.
+// Modified by Cutroom to serve and read a span plan's media from the project in place.
 import { join } from "node:path";
 import {
   closeCaptureSession,

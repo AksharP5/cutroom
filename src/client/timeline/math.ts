@@ -1,6 +1,13 @@
 import { mediaSettings, peakLevels } from "../../shared/media";
 import { clipEnd } from "../../shared/timeline/apply";
-import type { Clip, Fps, Timeline, Track } from "../../shared/timeline/schema";
+import type {
+  AgentMark,
+  Clip,
+  Fps,
+  Timeline,
+  Track,
+} from "../../shared/timeline/schema";
+import { durationLabel } from "../home";
 import {
   audioTrackRoleLabels,
   newTrack,
@@ -614,6 +621,8 @@ export interface AgentSpan {
   from: number;
   to: number;
   clips: string[];
+  /** The cuts a span without clips marks. */
+  marks: AgentMark[];
 }
 
 /**
@@ -624,7 +633,7 @@ export interface AgentSpan {
 export function agentSpans(
   clips: readonly Clip[],
   changed: ReadonlySet<string>,
-  frames?: readonly number[],
+  marks?: readonly AgentMark[],
 ): AgentSpan[] {
   const spans: AgentSpan[] = [];
   for (const clip of clips
@@ -635,19 +644,98 @@ export function agentSpans(
       last.to = Math.max(last.to, clipEnd(clip));
       last.clips.push(clip.id);
     } else
-      spans.push({ from: clip.start, to: clipEnd(clip), clips: [clip.id] });
+      spans.push({
+        from: clip.start,
+        to: clipEnd(clip),
+        clips: [clip.id],
+        marks: [],
+      });
   }
-  if (frames?.length) {
-    const seen = new Set<number>();
-    for (const at of frames) {
-      if (seen.has(at)) continue;
-      seen.add(at);
-      if (spans.some((span) => span.from <= at && at <= span.to)) continue;
-      spans.push({ from: at, to: at, clips: [] });
+  if (marks?.length) {
+    const changedSpans = spans.length;
+    const atFrame = new Map<number, AgentSpan>();
+    for (const mark of marks) {
+      const at = mark.frame;
+      const known = atFrame.get(at);
+      if (known) {
+        known.marks.push(mark);
+        continue;
+      }
+      // A cut that says what it took out shows even within changed clips; a bare frame adds nothing there.
+      if (
+        mark.length === undefined &&
+        spans
+          .slice(0, changedSpans)
+          .some((span) => span.from <= at && at <= span.to)
+      )
+        continue;
+      const span = { from: at, to: at, clips: [], marks: [mark] };
+      atFrame.set(at, span);
+      spans.push(span);
     }
     spans.sort((a, b) => a.from - b.from);
   }
   return spans;
+}
+
+/**
+ * Cut marks closer than `within` frames to the first of their run, drawn as one mark standing
+ * for them all. Measuring from the run's first keeps a long row of close cuts from chaining.
+ */
+export function clusterMarks(
+  spans: readonly AgentSpan[],
+  within: number,
+): AgentSpan[] {
+  const drawn: AgentSpan[] = [];
+  let run: AgentSpan | undefined;
+  for (const span of spans) {
+    if (span.clips.length) drawn.push(span);
+    else if (run && span.from - run.from < within) {
+      run.to = span.to;
+      run.marks.push(...span.marks);
+    } else {
+      run = { ...span, marks: [...span.marks] };
+      drawn.push(run);
+    }
+  }
+  return drawn;
+}
+
+/** How long a cut is, as its mark's label reads it. */
+function cutLength(frames: number, fps: Fps) {
+  const seconds = (frames * fps.den) / fps.num;
+  if (seconds < 0.1) return `${frames} frame${frames === 1 ? "" : "s"}`;
+  return seconds < 60 ? `${seconds.toFixed(1)} s` : durationLabel(seconds);
+}
+
+/**
+ * A cut mark's hover label: the edit's label, how long the cut is and the words it took, as
+ * `Cut every pause · 0.4 s · "um,"`. Several cuts read their count and total length.
+ */
+export function marksLabel(marks: readonly AgentMark[], fps: Fps) {
+  const [first, ...rest] = marks;
+  if (!first) return "";
+  if (!rest.length)
+    return [
+      first.label,
+      first.length && cutLength(first.length, fps),
+      first.words && `"${first.words}"`,
+    ]
+      .filter(Boolean)
+      .join(" · ");
+  const lengths = marks.flatMap(({ length }) => (length ? [length] : []));
+  const whole = lengths.length === marks.length;
+  return [
+    rest.every(({ label }) => label === first.label) && first.label,
+    `${marks.length} ${whole ? "cuts" : "edits"}`,
+    whole &&
+      cutLength(
+        lengths.reduce((sum, length) => sum + length, 0),
+        fps,
+      ),
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 /** Sound clips linked to a video clip: the speech recorded with a picture, drawn as speech. */

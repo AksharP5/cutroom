@@ -138,7 +138,7 @@ import {
   mediaSources,
   sourceVariables,
 } from "../timeline/composition";
-import { mediaFacts, missingMediaPaths } from "../timeline/media";
+import { mediaFacts, offlineClipFiles, picturesAt } from "../timeline/media";
 import {
   VariableError,
   VariableValuesSchema,
@@ -149,6 +149,7 @@ import {
   emptyTimelineSettings,
   isAudioKind,
 } from "../../shared/timeline/schema";
+import type { Clip } from "../../shared/timeline/schema";
 import { trackGainPreview } from "./trackGainPreview";
 import { prepareRampExport } from "./rampExport";
 import { prepareRampPreview, rampSliceResponse } from "./rampPreview";
@@ -297,6 +298,8 @@ export function createHyperframesApi(
     mix: TrackGainPreview;
     /** The served document, to place its videos again after an update. */
     served: { html: string; document?: Document };
+    /** The served markup of each scene the page can swap in place. */
+    sceneParts: ReadonlyMap<string, string>;
   };
   const sourceTimings = new Map<string, SourceTiming>();
   const rememberSourceTiming = (id: string, timing: SourceTiming) => {
@@ -559,6 +562,9 @@ export function createHyperframesApi(
         throw error;
       }
     };
+    /** The missing files of these clips, with each image variable at its override or default. */
+    const offline = (clips: readonly Clip[], values?: VariableValues) =>
+      offlineClipFiles(project, composition, clips, declarations, values);
     return {
       parsed,
       timeline,
@@ -568,6 +574,7 @@ export function createHyperframesApi(
       },
       variables,
       declarations,
+      offline,
     };
   };
   /** A composition named by a caller, as the project path the timeline routes use. */
@@ -797,10 +804,13 @@ export function createHyperframesApi(
       .parse(await c.req.json());
     const project = await store.get(c.req.param("id"));
     const composition = exportedComposition(input.composition);
+    const { timeline, offline } = await readComposition(
+      project.id,
+      composition,
+    );
     let time: number;
     let timecode: string;
     if ("frame" in input) {
-      const { timeline } = await readComposition(project.id, composition);
       if (input.frame >= timeline.duration)
         throw new HttpError(400, "Choose a frame inside the composition.");
       time = frameTime(input.frame, timeline.fps);
@@ -808,6 +818,18 @@ export function createHyperframesApi(
     } else {
       ({ time, timecode } = input);
     }
+    // The capture leaves an offline clip out of the picture; a saved frame never does.
+    const missing = await offline(
+      picturesAt(
+        timeline.clips,
+        Math.floor((time * timeline.fps.num) / timeline.fps.den + 1e-6),
+      ),
+    );
+    if (missing.length)
+      throw new HttpError(
+        422,
+        `Restore these offline files before saving this frame: ${missing.join(", ")}.`,
+      );
     const frame = await api.request(
       new URL(
         `/projects/${encodeURIComponent(project.id)}/thumbnail/${encodeURIComponent(composition)}?${new URLSearchParams({ t: String(time), format: "png", output: "source" })}`,
@@ -818,7 +840,14 @@ export function createHyperframesApi(
     if (!frame.ok)
       throw new HttpError(
         frame.status === 404 ? 404 : 500,
-        `The frame could not be captured: ${await frame.text()}`,
+        `The frame could not be captured: ${await frame
+          .clone()
+          .json()
+          .then(
+            (body: unknown) =>
+              z.object({ error: z.string() }).parse(body).error,
+          )
+          .catch(() => frame.text())}`,
       );
     const directory = await projectStatePath(project, ".cutroom/renders", true);
     await mkdir(directory, { recursive: true });
@@ -879,7 +908,7 @@ export function createHyperframesApi(
       timeline,
       size: composed,
       variables,
-      declarations,
+      offline,
     } = await readComposition(project.id, source);
     // Every override must fit its declaration; the render route only checks that they are an object.
     const overrides = z
@@ -887,29 +916,14 @@ export function createHyperframesApi(
       .safeParse(body);
     if (!overrides.success)
       throw new HttpError(400, formatValidationError(overrides.error));
-    const values = await variables(overrides.data.variables);
-    const imageSources = new Map<string, string>();
-    if (timeline.clips.some((clip) => clip.variableBindings?.image))
-      for (const variable of declarations()) {
-        if (variable.type !== "image") continue;
-        const value = values?.[variable.id] ?? variableDefaultValue(variable);
-        if (typeof value === "string" && value)
-          imageSources.set(variable.id, value);
-      }
-    const offline = await missingMediaPaths(
-      project,
-      source,
-      timeline.clips.flatMap((clip) => {
-        if (!clip.enabled || clip.kind === "composition") return [];
-        const image = clip.variableBindings?.image;
-        const src = (image ? imageSources.get(image) : undefined) ?? clip.src;
-        return src ? [src] : [];
-      }),
+    const missing = await offline(
+      timeline.clips,
+      await variables(overrides.data.variables),
     );
-    if (offline.length)
+    if (missing.length)
       throw new HttpError(
         422,
-        `Restore these offline files before exporting: ${offline.join(", ")}.`,
+        `Restore these offline files before exporting: ${missing.join(", ")}.`,
       );
     const rate = parseFps(request.data.fps);
     if (!rate.ok) throw new HttpError(400, "Choose a valid frame rate.");
@@ -1536,6 +1550,18 @@ export function createHyperframesApi(
     }
     const timingOnly = url.searchParams.has("cutroom-timing");
     url.searchParams.delete("cutroom-timing");
+    // The scene hashes the page shows: a timing reply carries only the scenes that differ.
+    const shownScenes = new Set(url.searchParams.getAll("cutroom-scene"));
+    url.searchParams.delete("cutroom-scene");
+    const changedScenes = (
+      timing: PreviewTiming,
+      parts: ReadonlyMap<string, string>,
+    ) =>
+      Object.fromEntries(
+        [...parts].filter(
+          ([name]) => !shownScenes.has(timing.scenes[name] ?? ""),
+        ),
+      );
     const loaded = timingDocuments.get(documentId ?? "");
     if (timingOnly && (loaded?.projectId !== projectId || !loaded.allowed))
       return c.json({ error: "This document requires a reload." }, 409);
@@ -1615,6 +1641,7 @@ export function createHyperframesApi(
           return c.json({
             version: sourceBefore.version,
             timing,
+            scenes: changedScenes(timing, prior.sceneParts),
             pictures: livePictureTable(prior.served, timing),
             mix,
             live: true,
@@ -1824,6 +1851,7 @@ export function createHyperframesApi(
         compiled,
         mix,
         served: { html: served },
+        sceneParts: document.sceneParts,
       };
     };
     if (timingOnly) {
@@ -1847,7 +1875,7 @@ export function createHyperframesApi(
           live: true,
         });
       if (
-        !dependenciesBefore ||
+        dependenciesBefore === null ||
         dependencies === null ||
         dependenciesBefore !== dependencies
       )
@@ -1865,6 +1893,7 @@ export function createHyperframesApi(
       return c.json({
         version: sourceBefore.version,
         timing: document.timing,
+        scenes: changedScenes(document.timing, document.sceneParts),
         pictures: document.pictures,
         mix,
         live:
@@ -1876,7 +1905,7 @@ export function createHyperframesApi(
     if (navigation && documentId && !timingDocuments.has(documentId)) {
       const compiled = document.timing;
       const checked =
-        sourceTimingRequest && compiled && dependencies
+        sourceTimingRequest && compiled && dependencies !== null
           ? await checkedSourceTiming(
               compiled,
               dependencies,

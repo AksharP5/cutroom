@@ -384,7 +384,6 @@ option {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
-  /* The seam under the header is its own bottom edge, in the 1px the workspace's gap used to take. */
   height: calc(40px + var(--stroke-hair));
   padding: 0 8px 0 10px;
   border-bottom: var(--stroke-hair) solid var(--line-subtle);
@@ -2711,8 +2710,6 @@ button.chat-steps[data-finished]:hover {
   width: 100%;
   height: 28px;
   padding: 0 8px;
-  border: var(--stroke-hair) solid var(--line);
-  border-radius: var(--radius-control);
   background: var(--surface-raised);
   font-size: var(--type-sm);
 }
@@ -2727,23 +2724,12 @@ button.chat-steps[data-finished]:hover {
   margin-left: -8px;
 }
 .script-meta {
-  display: flex;
-  justify-content: space-between;
-  gap: 8px;
-  margin-top: 12px;
+  margin: 12px 0 0;
   padding: 8px 0;
   border-top: var(--stroke-hair) solid var(--line-subtle);
   color: var(--text-secondary);
-  font-size: var(--type-xs);
-}
-.script-meta span:first-child {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.script-meta span:last-child {
-  white-space: nowrap;
   font-family: var(--font-num);
+  font-size: var(--type-xs);
   font-variant-numeric: tabular-nums;
 }
 .script-captions {
@@ -2758,9 +2744,16 @@ button.chat-steps[data-finished]:hover {
 }
 .script-captions .select-trigger {
   height: 24px;
-  margin-right: auto;
   padding: 0 6px;
   font-size: var(--type-xs);
+}
+.script-captions-export {
+  display: flex;
+  margin-left: auto;
+}
+.script-captions-export .text-button {
+  color: var(--text-secondary);
+  font-weight: var(--weight-regular);
 }
 .script-captions-stale {
   display: flex;
@@ -2821,12 +2814,6 @@ button.chat-steps[data-finished]:hover {
   justify-content: flex-end;
   grid-column: 1 / -1;
 }
-.script-hint {
-  margin-top: 12px;
-  color: var(--text-tertiary);
-  font-size: var(--type-xs);
-  line-height: var(--leading-body);
-}
 .transcript-chunk {
   content-visibility: auto;
   contain-intrinsic-size: auto 480px;
@@ -2876,6 +2863,33 @@ button.chat-steps[data-finished]:hover {
   padding: 0 6px;
   color: var(--text-secondary);
   font-size: var(--type-xs);
+}
+.script-tighten {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+/* A well on the float bar takes a ring, as the caption field beside it does. */
+.script-tighten .inspector-cell {
+  width: 88px;
+  height: 22px;
+  box-shadow: inset 0 0 0 var(--stroke-hair) var(--line);
+}
+.script-tighten .inspector-cell label {
+  color: var(--text-secondary);
+  font-size: var(--type-2xs);
+}
+.script-tighten .inspector-cell input[type="text"] {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0 var(--space-1) 0 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  text-align: right;
+  font: var(--weight-medium) var(--type-sm) / var(--leading-tight)
+    var(--font-num);
 }
 .transcription-status {
   display: flex;

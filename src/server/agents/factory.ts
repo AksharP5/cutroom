@@ -39,26 +39,30 @@ export function createNativeRuntimeFactory(
         }
       : {};
   const codexClient = () => {
-    if (!codex?.connected)
-      codex = new CodexClient({
-        args: [
-          "app-server",
-          "--listen",
-          "stdio://",
-          ...(existsSync(bridge)
-            ? [
+    if (codex?.connected) return codex;
+    if (!Bun.which("codex"))
+      throw new Error(
+        "Codex is not installed. Install and sign in to Codex, then refresh.",
+      );
+    codex = new CodexClient({
+      args: [
+        "app-server",
+        "--listen",
+        "stdio://",
+        ...(existsSync(bridge)
+          ? [
+              "-c",
+              `mcp_servers.cutroom_studio.command=${JSON.stringify(command)}`,
+              "-c",
+              `mcp_servers.cutroom_studio.args=${JSON.stringify([bridge])}`,
+              ...Object.entries(bridgeEnv).flatMap(([name, value]) => [
                 "-c",
-                `mcp_servers.cutroom_studio.command=${JSON.stringify(command)}`,
-                "-c",
-                `mcp_servers.cutroom_studio.args=${JSON.stringify([bridge])}`,
-                ...Object.entries(bridgeEnv).flatMap(([name, value]) => [
-                  "-c",
-                  `mcp_servers.cutroom_studio.env.${name}=${JSON.stringify(value)}`,
-                ]),
-              ]
-            : []),
-        ],
-      });
+                `mcp_servers.cutroom_studio.env.${name}=${JSON.stringify(value)}`,
+              ]),
+            ]
+          : []),
+      ],
+    });
     return codex;
   };
   return {

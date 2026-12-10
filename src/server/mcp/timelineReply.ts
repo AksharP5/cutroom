@@ -23,13 +23,7 @@ export const TimelineReplyFormatSchema = z.enum(["auto", "compact", "legacy"]);
 type ReplyFormat = z.infer<typeof TimelineReplyFormatSchema>;
 type TimelineFilters = { from?: number; to?: number; tracks?: number[] };
 
-/**
- * Replies keep their original shape until the clip JSON passes this size. A clip is about 530 bytes
- * (measured on a dialogue edit of linked picture and sound, b-roll and titles), so this is about
- * 120 clips. A 25-minute talking head cut into 470 pieces read 187 KB, about 47,000 tokens, past
- * the 25,000 an agent's MCP client takes in one reply, so a timeline that size answers with a
- * summary.
- */
+/** Large unfiltered reads use a summary to stay within MCP client reply limits. */
 const CLIP_DETAIL_BUDGET = 64 * 1024;
 const fitsClipBudget = (detail: unknown) =>
   Buffer.byteLength(JSON.stringify(detail)) <= CLIP_DETAIL_BUDGET;
@@ -385,7 +379,7 @@ export function editReply(
           : timeline,
       size: after.size,
       agentChanges: after.agentChanges,
-      agentFrames: after.agentFrames,
+      agentMarks: after.agentMarks,
     }),
   };
   if (

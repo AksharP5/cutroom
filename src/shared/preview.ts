@@ -74,6 +74,12 @@ export const ShownClipSchema = z.object({
 });
 export type ShownClip = z.infer<typeof ShownClipSchema>;
 
+/** The picture clips at a frame whose file is missing, by track label and project path. */
+export const OfflinePicturesSchema = z.array(
+  z.object({ track: z.string(), path: z.string() }),
+);
+export type OfflinePictures = z.infer<typeof OfflinePicturesSchema>;
+
 export const CompositionDiagnosticSchema = z.object({
   file: z.string(),
   message: z.string(),
@@ -131,6 +137,8 @@ export const PreviewTimingSchema = z.object({
   duration: z.string().nullable(),
   /** The look's data-duration, which follows the timeline's length, so it is not structure. */
   lookDuration: z.string().nullable(),
+  /** A hash of each scene the page can swap in place, by name; its parts are not structure. */
+  scenes: z.record(z.string(), z.string()),
 });
 export type PreviewTiming = z.infer<typeof PreviewTimingSchema>;
 
@@ -142,6 +150,7 @@ export const PreviewReplySchema = z.object({
   hits: z.array(PictureHitSchema).optional(),
   boxes: z.array(ShownClipSchema).optional(),
   timingRevision: z.string().optional(),
+  timingScenes: z.record(z.string(), z.string()).optional(),
   mixApplied: z.boolean().optional(),
   diagnostics: z.array(CompositionDiagnosticSchema).max(20).optional(),
 });

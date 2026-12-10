@@ -7,9 +7,7 @@ import { seekFrame } from "./position-helpers";
 /**
  * An edit that recreates no title's animations reads the page's animations twice in the preview
  * bridge: before its writes, and after them to refuse one an authored rule started. Each read is
- * a page-wide getAnimations(), about 2.5 ms at 1,000 clips, and an edit used to take six, four
- * of them for titles it was not changing (docs/performance.md, Razor and ripple delete at
- * 1,000 clips).
+ * a page-wide getAnimations().
  */
 test(
   "a razor at 1,000 clips under no title reads the page's animations twice in the preview bridge",

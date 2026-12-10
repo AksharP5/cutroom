@@ -15,6 +15,7 @@ import { TranscriptSchema, TranscriptViewSchema } from "../src/shared/project";
 import { NotebookSchema } from "../src/shared/review";
 import { createTranscriptService } from "../src/server/transcript/service";
 import { transcriptsReply } from "../src/server/mcp/transcriptReply";
+import { cutMarks } from "../src/server/transcript/cuts";
 import { listMedia } from "../src/server/projects/media";
 import {
   EDIT_SUMMARY_HEADER,
@@ -1068,10 +1069,19 @@ test("a Script cut of a word a cold open repeats takes it from both, and restori
       await commands([{ type: "setTrack", ...back }]);
     }
     // Heard, the copy loses it too, as one ripple delete each, and says where else it went.
-    const removed = await cut("cut");
+    const heard = await service.cutWords(project, transcript.id, {
+      action: "cut",
+      wordIds: ["w13"],
+    });
+    const removed = heard.value.removed;
     expect(removed.map(({ start, also }) => [start, also])).toEqual([
       [0.5, true],
       [7.5, false],
+    ]);
+    // Each cut's mark names the word it took, the copy's as well as the take's.
+    expect(heard.review.marks?.map(({ words }) => words)).toEqual([
+      "word",
+      "word",
     ]);
     expect(await w13()).toBeNull();
     const [taken] = removed;
@@ -1636,6 +1646,35 @@ test("an agent's script cut marks the pieces it changed and where footage left, 
   }
 });
 
+test("a cut mark leaves out words on a locked track the ripple does not touch", async () => {
+  const { fixture, service, project, commands } = await offsetProject(
+    "Locked narration",
+    '<!doctype html><html><body><main data-composition-id="main" data-width="1920" data-height="1080" data-fps="30" data-duration="10"><video id="broll" class="clip" src="broll.mp4" muted data-start="0" data-duration="10" data-track-index="0" data-media-start="0"></video><audio id="narration" src="footage.mp4" data-start="0" data-duration="10" data-track-index="1" data-media-start="0"></audio></main></body></html>',
+  );
+  try {
+    const transcript = await service.importTranscript(project, {
+      sourceFile: "index.html",
+      mediaPath: "footage.mp4",
+      language: "en",
+      words: [{ id: "said", text: "said", start: 1, end: 1.6 }],
+    });
+    const marks = async () => {
+      const { timeline } = TimelineViewSchema.parse(
+        await (
+          await fixture.request(`/projects/${project.id}/timeline`)
+        ).json(),
+      );
+      return cutMarks([{ from: 30, to: 60 }], timeline, [transcript]);
+    };
+    expect(await marks()).toEqual([{ frame: 30, length: 30, words: "said" }]);
+    await commands([{ type: "setTrack", index: 1, locked: true }]);
+    expect(await marks()).toEqual([{ frame: 30, length: 30 }]);
+  } finally {
+    await service.dispose();
+    await fixture.close();
+  }
+});
+
 /** A take of 30 one-second words on V1/A1, linked and placed as Cutroom places footage, with `extra` clips after it. */
 async function wordsProject(
   name: string,
@@ -1895,7 +1934,8 @@ test("words that come back apart from their piece play a copy of it, with its se
   try {
     await commands([{ type: "setClip", clipId: "take-sound", volume: 0.5 }]);
     await edit("cut", "w4", "w5", "w6");
-    // w4 and w6 stay cut, so w5 comes back as its own piece of the take after the one that plays w3.
+    // w4 and w6 stay cut, so w5 comes back as its own piece of the take after the one that plays w3,
+    // with the pauses a cut of w4 and of w6 alone would leave.
     const { value } = await edit("restore", "w5");
     expect(value.words.map(({ cut }) => cut).slice(3, 8)).toEqual([
       false,
@@ -1915,8 +1955,8 @@ test("words that come back apart from their piece play a copy of it, with its se
       ]),
     ).toEqual([
       [0, 120, 0],
-      [120, 27, 5],
-      [147, 693, 6.9],
+      [120, 33, 4.9],
+      [153, 693, 6.9],
     ]);
     expect(sound.map(({ volume }) => volume)).toEqual([0.5, 0.5, 0.5]);
   } finally {
@@ -1944,7 +1984,8 @@ test("Script refuses a locked track, a clip styled by its id, and a ramp it woul
     await expect(edit("cut", "w3")).rejects.toThrow(/take/);
     expect(await readFile(index, "utf8")).toBe(styled);
     await writeFile(index, html);
-    await edit("cut", "w3");
+    // w4 stays cut, so w3 can only come back from the piece before it.
+    await edit("cut", "w3", "w4");
     // A ramp that slows the piece before the cut, so it still stops short of w3.
     await commands([
       {
@@ -2330,6 +2371,132 @@ test("a script cut between two earlier ones takes the bed's piece with it, and r
   }
 });
 
+// Three linked pieces of one take, each 3.125 s with 0.625 s of the file left out between them,
+// words every 0.5431 s, and a bed, B-roll and a title the cuts move. The title starts inside w16
+// and ends inside w18.
+async function piecesProject(name: string) {
+  const pieces = [0, 1, 2]
+    .map(
+      (k) =>
+        `<video id="v${k}" src="footage.mp4" muted style="position:absolute;inset:0" data-start="${k * 3.125}" data-duration="3.125" data-track-index="0" data-media-start="${k * 3.75}" data-link="lk-${k}"></video><audio id="a${k}" src="footage.mp4" data-start="${k * 3.125}" data-duration="3.125" data-track-index="1" data-media-start="${k * 3.75}" data-link="lk-${k}"></audio>`,
+    )
+    .join("");
+  const { fixture, service, project, index } = await offsetProject(
+    name,
+    `<!doctype html><html><body><main data-composition-id="main" data-width="1920" data-height="1080" data-fps="30" data-duration="9.375">${pieces}<video id="broll" src="broll.mp4" muted style="position:absolute;inset:0" data-start="8" data-duration="1" data-track-index="2" data-media-start="0"></video><div id="title" class="clip" data-start="7.7" data-duration="1.1" data-track-index="3">Title</div><audio id="bed" src="bed.m4a" data-start="0" data-duration="9.375" data-track-index="4" data-media-start="0"></audio></main></body></html>`,
+  );
+  for (const file of ["broll.mp4", "bed.m4a"])
+    await writeFile(join(project.path, file), "media");
+  const transcript = await service.importTranscript(project, {
+    sourceFile: "index.html",
+    mediaPath: "footage.mp4",
+    language: "en",
+    words: Array.from({ length: 20 }, (_, i) => ({
+      id: `w${i}`,
+      text: "word",
+      start: Number((0.137 + i * 0.5431).toFixed(3)),
+      end: Number((0.467 + i * 0.5431).toFixed(3)),
+    })),
+  });
+  const edit = (action: "cut" | "restore", ...wordIds: string[]) =>
+    service.cutWords(project, transcript.id, { action, wordIds });
+  const timeline = async () => {
+    const { clips, duration } = TimelineViewSchema.parse(
+      await (await fixture.request(`/projects/${project.id}/timeline`)).json(),
+    ).timeline;
+    return { clips, duration };
+  };
+  return { fixture, service, project, index, edit, timeline };
+}
+
+test("cutting and restoring a word gives back the timeline exactly, beside the editor's cuts and Script's own", async () => {
+  const { fixture, service, project, index, edit, timeline } =
+    await piecesProject("Round trip");
+  try {
+    const html = await readFile(index, "utf8");
+    const original = await timeline();
+    // w9 is mid-piece; w7 and w14 each start a piece, with the editor's lead-in before them; the
+    // editor's cuts run through w5 and w19, and w19 ends the timeline, so its cut trims the bed's
+    // tail; cutting w16 trims the title's head.
+    for (const words of [["w9"], ["w7"], ["w14"], ["w5"], ["w19"], ["w16"]]) {
+      await writeFile(index, html);
+      await edit("cut", ...words);
+      await edit("restore", ...words);
+      expect(await timeline(), words.join()).toEqual(original);
+    }
+    // Undoing the restore of a word the editor's cut ran through, it restores exactly again.
+    await writeFile(index, html);
+    await edit("cut", "w5");
+    const cut = await timeline();
+    await edit("restore", "w5");
+    const undo = await fixture.request(
+      `/projects/${project.id}/history/undo`,
+      "POST",
+    );
+    expect(undo.status).toBe(200);
+    expect(await timeline()).toEqual(cut);
+    await edit("restore", "w5");
+    expect(await timeline()).toEqual(original);
+    // One cut through both of the title's edges notes both.
+    await writeFile(index, html);
+    await edit("cut", "w16", "w18");
+    await edit("restore", "w16", "w18");
+    expect(await timeline()).toEqual(original);
+    // A clip changed since the cut comes back by the timeline alone.
+    const commands = async (list: unknown[]) => {
+      const { revision } = TimelineViewSchema.parse(
+        await (
+          await fixture.request(`/projects/${project.id}/timeline`)
+        ).json(),
+      );
+      const response = await fixture.request(
+        `/projects/${project.id}/commands`,
+        "POST",
+        { expectedRevision: revision, commands: list },
+      );
+      expect(response.status).toBe(200);
+    };
+    await writeFile(index, html);
+    await edit("cut", "w16");
+    await commands([{ type: "trim", clipId: "title", edge: "end", to: 260 }]);
+    const { value } = await edit("restore", "w16");
+    expect(value.words.find(({ id }) => id === "w16")?.cut).toBe(false);
+    expect((await timeline()).duration).toBe(original.duration);
+    // So does a piece slowed since, even when it is trimmed back to the length the cut left. The
+    // third piece starts inside w14 here, so cutting w14 notes that piece's head.
+    await writeFile(index, html);
+    const third = (await timeline()).clips.find(({ id }) => id === "a2")!;
+    await commands([
+      { type: "trim", clipId: "a2", edge: "start", to: third.start + 8 },
+    ]);
+    await edit("cut", "w14");
+    const piece = (await timeline()).clips.find(({ id }) => id === "a2")!;
+    await commands([{ type: "setSpeed", clipId: "a2", speed: 0.5 }]);
+    await commands([
+      {
+        type: "trim",
+        clipId: "a2",
+        edge: "end",
+        to: piece.start + piece.duration,
+      },
+    ]);
+    const slowed = await edit("restore", "w14");
+    expect(slowed.value.words.find(({ id }) => id === "w14")?.cut).toBe(false);
+    // Cut one at a time, the second cut takes the pause between them, and restoring it puts it back.
+    await writeFile(index, html);
+    await edit("cut", "w9");
+    const one = await timeline();
+    await edit("cut", "w10");
+    await edit("restore", "w10");
+    expect(await timeline()).toEqual(one);
+    await edit("restore", "w9");
+    expect(await timeline()).toEqual(original);
+  } finally {
+    await service.dispose();
+    await fixture.close();
+  }
+});
+
 test("restored words play their own sound after it was unlinked from the picture", async () => {
   const { service, fixture, view, commands, edit, track } =
     await wordsProject("Unlinked sound");
@@ -2588,6 +2755,71 @@ test("a restore lengthens a bed only to the end of its file", async () => {
     );
     await edit("restore", "w10");
     expect(await track(2)).toEqual([[0, 360, 0]]);
+  } finally {
+    await service.dispose();
+    await fixture.close();
+  }
+});
+
+test("tighten reaches every pause when a passage plays before the words ahead of it", async () => {
+  const piece = (id: string, start: number, mediaStart: number) =>
+    `<video id="${id}" src="footage.mp4" muted data-start="${start}" data-duration="15" data-track-index="0" data-media-start="${mediaStart}" data-link="lk-${id}"></video><audio id="${id}-sound" src="footage.mp4" data-start="${start}" data-duration="15" data-track-index="1" data-media-start="${mediaStart}" data-link="lk-${id}"></audio>`;
+  // The take's second half plays first, so its words come later in the script than they play.
+  const { fixture, service, project } = await offsetProject(
+    "Moved passage",
+    `<!doctype html><html><head></head><body><main id="main" data-composition-id="main" data-width="1920" data-height="1080" data-fps="30" data-duration="30">${piece("late", 0, 15)}${piece("early", 15, 0)}</main></body></html>`,
+  );
+  try {
+    const transcript = await service.importTranscript(project, {
+      sourceFile: "index.html",
+      mediaPath: "footage.mp4",
+      language: "en",
+      words: Array.from({ length: 20 }, (_, i) => ({
+        id: `w${i}`,
+        text: "word",
+        start: i * 1.5,
+        end: i * 1.5 + 0.9,
+      })),
+    });
+    const tighten = () =>
+      service.cutWords(project, transcript.id, {
+        action: "tighten",
+        leave: 0.25,
+        wordIds: undefined,
+      });
+    // Nine pauses in each half; the two halves meet with no pause between w9 and w10.
+    expect((await tighten()).value.removed).toHaveLength(18);
+    expect((await tighten()).value.removed).toHaveLength(0);
+  } finally {
+    await service.dispose();
+    await fixture.close();
+  }
+});
+
+test("tighten refuses a take on a locked track rather than cutting only the music under it", async () => {
+  const { fixture, service, project, commands } = await offsetProject(
+    "Locked voice",
+    '<!doctype html><html><head></head><body><main id="main" data-composition-id="main" data-width="1920" data-height="1080" data-fps="30" data-duration="10"><audio id="voice" src="footage.mp4" data-start="0" data-duration="10" data-track-index="0" data-media-start="0"></audio><audio id="bed" src="bed.m4a" data-start="0" data-duration="10" data-track-index="1" data-media-start="0"></audio></main></body></html>',
+  );
+  try {
+    const transcript = await service.importTranscript(project, {
+      sourceFile: "index.html",
+      mediaPath: "footage.mp4",
+      language: "en",
+      words: [
+        { id: "a", text: "a", start: 0, end: 1 },
+        { id: "b", text: "b", start: 2, end: 3 },
+      ],
+    });
+    await writeFile(join(project.path, "bed.m4a"), "media");
+    await commands([{ type: "setTrack", index: 0, locked: true }]);
+    await expect(
+      service.cutWords(project, transcript.id, {
+        action: "tighten",
+        leave: 0.25,
+        wordIds: undefined,
+      }),
+    ).rejects.toThrow("is locked, or has auto-select and sync lock off");
   } finally {
     await service.dispose();
     await fixture.close();

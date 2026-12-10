@@ -17,6 +17,7 @@ import type {
 } from "../../shared/captions";
 import { SelectMenu } from "./SelectMenu";
 import { api, json } from "../api";
+import { FontMenu } from "../edit/inspector/FontMenu";
 
 export const CaptionsListSchema = z.object({
   captions: z.array(CaptionsViewSchema),
@@ -56,7 +57,7 @@ async function download(
   URL.revokeObjectURL(url);
 }
 
-/** Add, restyle, update and export one transcript's captions. */
+/** Add, restyle, change the font of, update and export one transcript's captions. */
 export function CaptionControls({
   projectId,
   transcriptId,
@@ -105,20 +106,34 @@ export function CaptionControls({
           )
         }
       />
-      {(["srt", "vtt"] as const).map((format) => (
-        <button
-          key={format}
-          className="text-button"
-          aria-label={`Export ${format.toUpperCase()}`}
-          title={`Export ${format.toUpperCase()}`}
-          disabled={busy}
-          onClick={() =>
-            run(() => download(projectId, transcriptId, format), false)
-          }
-        >
-          {format.toUpperCase()}
-        </button>
-      ))}
+      <FontMenu
+        projectId={projectId}
+        value={captions.font}
+        fonts={captions.fonts}
+        unset="Auto"
+        disabled={busy}
+        onChange={(font) =>
+          run(() =>
+            editCaptions(projectId, { action: "font", transcriptId, font }),
+          )
+        }
+      />
+      <span className="script-captions-export">
+        {(["srt", "vtt"] as const).map((format) => (
+          <button
+            key={format}
+            className="text-button"
+            aria-label={`Export ${format.toUpperCase()}`}
+            title={`Export ${format.toUpperCase()}`}
+            disabled={busy}
+            onClick={() =>
+              run(() => download(projectId, transcriptId, format), false)
+            }
+          >
+            {format.toUpperCase()}
+          </button>
+        ))}
+      </span>
       {captions.stale && (
         <p className="script-captions-stale">
           The footage changed since these captions were made.

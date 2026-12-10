@@ -1,5 +1,6 @@
 import { cssMilliseconds } from "./timeline/math";
 import { create } from "zustand";
+import { TIGHTEN_LEAVE } from "../shared/project";
 
 /**
  * The composition's frame rate from its root `data-fps`, read as HyperFrames reads it:
@@ -36,6 +37,13 @@ export const useWorkspace = create(() => ({
   grid: localStorage.getItem("cutroom.grid") === "true",
   /** Sound while dragging the playhead and stepping frames. Shuttle always sounds. */
   audioScrubbing: localStorage.getItem("cutroom.audioScrubbing") !== "false",
+  /** The pause a Script tighten leaves, in seconds. */
+  tightenLeave: (() => {
+    const stored = Number(localStorage.getItem("cutroom.tightenLeave") ?? NaN);
+    return stored >= TIGHTEN_LEAVE.min && stored <= TIGHTEN_LEAVE.max
+      ? stored
+      : TIGHTEN_LEAVE.initial;
+  })(),
   /** The mixer in the meter column's place, open or closed per window as the left column is. */
   mixer: sessionStorage.getItem("cutroom.mixer") === "true",
   /** An export is rendering. */
@@ -203,6 +211,7 @@ useWorkspace.subscribe((state, previous) => {
     "safeZones",
     "grid",
     "audioScrubbing",
+    "tightenLeave",
   ] as const)
     if (state[key] !== previous[key])
       localStorage.setItem(`cutroom.${key}`, String(state[key]));

@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 
 /**
  * NVENC settings for each quality, chosen to match or beat libx264's quality at that tier on
- * camera, screen and grain footage (docs/performance.md, GPU encoding). CQ is not CRF: CQ 23
+ * camera, screen and grain footage. CQ is not CRF: CQ 23
  * lands where CRF 18 does.
  */
 export const NVENC = {

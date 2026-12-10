@@ -46,6 +46,35 @@ function attr(
 }
 
 describe("rewriteIsolatedPreviewUrls", () => {
+  test("GSAP from the CDN loads Cutroom's bundled copy in parser order, since the sandbox cannot reach the network", () => {
+    const prefix = "/api/isolated/secret-key/";
+    const cdn = "https://cdn.jsdelivr.net/npm/gsap@3.14.2/dist/";
+    const output = rewriteIsolatedPreviewUrls(
+      `<!doctype html><html><head>
+<script src="${cdn}gsap.min.js" integrity="sha384-pinned"></script>
+<script src="${cdn}CustomEase.min.js"></script>
+<script src="${cdn}NotShipped.min.js"></script>
+<script src="https://unpkg.com/gsap@3.14.2/dist/gsap.min.js"></script>
+</head><body><script>gsap.timeline()</script></body></html>`,
+      "proj",
+      prefix,
+    );
+    const scripts: { src?: string; integrity?: string }[] = [];
+    walkElements(parse(output), (el) => {
+      if (el.tagName === "script" && attr(el, "src"))
+        scripts.push({
+          src: attr(el, "src"),
+          integrity: attr(el, "integrity"),
+        });
+    });
+    expect(scripts).toEqual([
+      { src: `${prefix}vendor/npm/gsap@3.15.0/dist/gsap.min.js` },
+      { src: `${prefix}vendor/npm/gsap@3.15.0/dist/CustomEase.min.js` },
+      { src: `${cdn}NotShipped.min.js` },
+      { src: "https://unpkg.com/gsap@3.14.2/dist/gsap.min.js" },
+    ]);
+  });
+
   test("rewrites URL attributes, importmaps, CSS URLs, and studio scripts without altering visible text", () => {
     const projectId = "proj 1";
     const previewBase = `/api/projects/${encodeURIComponent(projectId)}/preview/`;

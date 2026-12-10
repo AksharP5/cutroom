@@ -1,5 +1,6 @@
 import {
   Fragment,
+  type ChangeEvent,
   memo,
   useCallback,
   useEffect,
@@ -22,7 +23,9 @@ import {
   TranscriptImportedSchema,
   TranscriptJobSchema,
   TranscriptListSchema,
+  TIGHTEN_LEAVE,
   WordSchema,
+  tightenFrames,
   type MediaClip,
   type TranscriptJob,
   type TranscriptList,
@@ -39,6 +42,9 @@ import {
 import { ApiError, api, json, timecode } from "../api";
 import { queueNoteChange } from "../edit/noteStore";
 import { compositionName, ROOT_COMPOSITION } from "../edit/timeline";
+import { DRAG_THRESHOLD } from "../timeline/gesture";
+import { ValueCell } from "../edit/inspector/ValueField";
+import { useFps, useWorkspace } from "../workspace";
 
 function readJob(projectId: string) {
   try {
@@ -68,6 +74,11 @@ const clipKey = (clip: Pick<Footage, "sourceFile" | "mediaPath">) =>
 
 type TranscriptWord = TranscriptView["words"][number];
 
+const wordIdAt = (target: EventTarget | null) =>
+  target instanceof Element
+    ? (target.closest<HTMLElement>("[data-word-id]")?.dataset.wordId ?? null)
+    : null;
+
 const TranscriptChunk = memo(
   function TranscriptChunk({
     words,
@@ -91,11 +102,7 @@ const TranscriptChunk = memo(
                   : timecode(word.timelineStart)
               }
               aria-pressed={selectedIds.has(word.id)}
-              // Shift extends the panel's word selection. The browser would also extend a text
-              // selection from the last click, whose colours hide the selected words' text.
-              onMouseDown={(event) => {
-                if (event.shiftKey) event.preventDefault();
-              }}
+              data-word-id={word.id}
               onClick={(event) => onWordClick(word, event.shiftKey)}
             >
               {word.text}
@@ -113,6 +120,71 @@ const TranscriptChunk = memo(
         before.selectedIds.has(word.id) === after.selectedIds.has(word.id),
     ),
 );
+
+/** Tightens the pauses between the selected words, or the whole script's, to one length. */
+function TightenPauses({
+  words,
+  selectedIds,
+  busy,
+  onTighten,
+}: {
+  words: TranscriptWord[];
+  selectedIds: ReadonlySet<string> | null;
+  busy: boolean;
+  onTighten: (leave: number) => void;
+}) {
+  const saved = useWorkspace((state) => state.tightenLeave);
+  const [draft, setDraft] = useState<number | null>(null);
+  const leave = draft ?? saved;
+  const rate = useFps();
+  // Neighbours on the timeline, as the server pairs them. A word replayed inside a pause, as a
+  // cold open is, keeps the server from tightening it, so this count can run over.
+  const placed = useMemo(
+    () =>
+      words.flatMap(({ id, timelineStart: start, timelineEnd: end }) =>
+        start === null || end === null ? [] : [{ id, start, end }],
+      ),
+    [words],
+  );
+  const count = placed.filter((word, index) => {
+    const next = placed[index + 1];
+    return (
+      next &&
+      (!selectedIds ||
+        (selectedIds.has(word.id) && selectedIds.has(next.id))) &&
+      tightenFrames(next.start - word.end, leave, rate) > 0
+    );
+  }).length;
+  const round = (value: number) => Math.round(value * 100) / 100;
+  return (
+    <div className="script-tighten">
+      <ValueCell
+        axis="Leave"
+        label="Pause length"
+        value={saved}
+        unit="seconds"
+        fps={{ num: Math.round(rate), den: 1 }}
+        min={TIGHTEN_LEAVE.min}
+        max={TIGHTEN_LEAVE.max}
+        disabled={busy}
+        onPreview={(value) => setDraft(round(value))}
+        onCancel={() => setDraft(null)}
+        onCommit={(value) => {
+          setDraft(null);
+          if (value !== null)
+            useWorkspace.setState({ tightenLeave: round(value) });
+        }}
+      />
+      <button
+        className="text-button"
+        disabled={busy || !count}
+        onClick={() => onTighten(leave)}
+      >
+        Tighten {count} {count === 1 ? "pause" : "pauses"}
+      </button>
+    </div>
+  );
+}
 
 export const ScriptPanel = memo(function ScriptPanel({
   projectId,
@@ -157,6 +229,10 @@ export const ScriptPanel = memo(function ScriptPanel({
   const fileInput = useRef<HTMLInputElement>(null);
   const captionTransformTrigger = useRef<HTMLButtonElement>(null);
   const anchor = useRef<string | null>(null);
+  /** The end of the selection that Shift-click, a drag, and Shift+Left/Right move. */
+  const focus = useRef<string | null>(null);
+  /** Set as a drag ends, so the click the browser sends after it changes nothing. */
+  const dragged = useRef(false);
   const pendingTranscript = useRef<string | null>(null);
 
   const refreshRequest = useRef<AbortController | null>(null);
@@ -288,32 +364,48 @@ export const ScriptPanel = memo(function ScriptPanel({
         all.push(active.words.slice(index, index + 80));
     return all;
   }, [active?.words]);
+  /** Selects from the anchor through `to`, which becomes the moving end. */
+  const extendTo = useCallback(
+    (to: string) => {
+      if (!active) return;
+      const from = active.words.findIndex((item) => item.id === anchor.current);
+      const index = active.words.findIndex((item) => item.id === to);
+      if (from < 0 || index < 0) return;
+      focus.current = to;
+      setSelected(
+        active.words
+          .slice(Math.min(from, index), Math.max(from, index) + 1)
+          .map((item) => item.id),
+      );
+    },
+    [active],
+  );
+  const seekTo = useCallback(
+    (word: TranscriptWord | undefined) => {
+      if (active && word && word.timelineStart !== null)
+        onSeek(word.timelineStart, active.sourceFile);
+    },
+    [active, onSeek],
+  );
   const onWordClick = useCallback(
     (word: TranscriptWord, extend: boolean) => {
-      if (!active) return;
-      if (word.timelineStart !== null)
-        onSeek(word.timelineStart, active.sourceFile);
+      if (dragged.current) return;
+      seekTo(word);
       if (extend && anchor.current) {
-        const from = active.words.findIndex(
-          (item) => item.id === anchor.current,
-        );
-        const to = active.words.findIndex((item) => item.id === word.id);
-        setSelected(
-          active.words
-            .slice(Math.min(from, to), Math.max(from, to) + 1)
-            .map((item) => item.id),
-        );
+        extendTo(word.id);
         return;
       }
       anchor.current = word.id;
+      focus.current = word.id;
       setSelected([word.id]);
     },
-    [active, onSeek],
+    [seekTo, extendTo],
   );
 
   useEffect(() => {
     setSelected([]);
     anchor.current = null;
+    focus.current = null;
   }, [active?.id]);
   useEffect(() => setCaptionEdit(null), [selected]);
 
@@ -395,8 +487,11 @@ export const ScriptPanel = memo(function ScriptPanel({
     }
   }
 
-  async function cut(action: "cut" | "restore") {
-    if (!active || !selected.length || busy) return;
+  async function cut(
+    input: { action: "cut" | "restore" } | { action: "tighten"; leave: number },
+  ) {
+    if (!active || busy || (input.action !== "tighten" && !selected.length))
+      return;
     setBusy(true);
     setError("");
     setNotice("");
@@ -414,8 +509,8 @@ export const ScriptPanel = memo(function ScriptPanel({
             `/projects/${projectId}/transcripts/${active.id}/cuts`,
             TranscriptEditSchema,
             json("POST", {
-              wordIds: selected,
-              action,
+              ...input,
+              ...(selected.length && { wordIds: selected }),
               expectedVersion: source.version,
             }),
           );
@@ -429,6 +524,8 @@ export const ScriptPanel = memo(function ScriptPanel({
       );
       const wordIds = selected;
       setSelected([]);
+      if (input.action === "tighten" && !removed.length)
+        setNotice(`No pause is longer than ${input.leave} s.`);
       // A word the timeline plays again, as a cold open does, was cut there too. Ranges are listed
       // in order as the timeline was; each now sits where the ones before it closed up.
       let closed = 0;
@@ -458,11 +555,94 @@ export const ScriptPanel = memo(function ScriptPanel({
     );
   }
 
+  const importScript = useCallback(
+    (event: ChangeEvent<HTMLInputElement>) => {
+      const file = event.target.files?.[0];
+      if (!file || !selectedClip || busy) return;
+      setBusy(true);
+      setError("");
+      setNotice("");
+      const format = /\.(srt|vtt)$/i.exec(file.name)?.[1]?.toLowerCase();
+      void file
+        .text()
+        .then(async (text) => {
+          const imported = await api(
+            `/projects/${projectId}/transcripts/${format ? "subtitles" : "import"}`,
+            TranscriptImportedSchema,
+            json(
+              "POST",
+              format
+                ? { ...selectedClip, format, text }
+                : {
+                    ...selectedClip,
+                    words: WordsFileSchema.parse(JSON.parse(text)),
+                  },
+            ),
+          );
+          setSelectedClipKey(clipKey(imported));
+          const cleared = imported.captionCorrectionsCleared;
+          if (imported.replaced)
+            setNotice(
+              cleared
+                ? `Replaced the script. ${cleared} caption ${cleared === 1 ? "correction was" : "corrections were"} cleared.`
+                : "Replaced the script.",
+            );
+          await onChange();
+        })
+        .catch((error: unknown) =>
+          setError(error instanceof Error ? error.message : String(error)),
+        )
+        .finally(() => setBusy(false));
+      event.target.value = "";
+    },
+    [selectedClip, busy, projectId, onChange],
+  );
+  // React rewrites an input's type and name on every render that makes a new element, about a
+  // millisecond for this one, so a drag's renders reuse it.
+  const importInput = useMemo(
+    () => (
+      <input
+        ref={fileInput}
+        type="file"
+        accept=".json,.srt,.vtt"
+        hidden
+        onChange={importScript}
+      />
+    ),
+    [importScript],
+  );
+
   return (
     <section
       className="script-panel"
       aria-label="Script editor"
       onKeyDown={(event) => {
+        const step = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
+        if (
+          step &&
+          event.shiftKey &&
+          !event.altKey &&
+          !event.ctrlKey &&
+          !event.metaKey &&
+          active &&
+          selected.length &&
+          wordIdAt(event.target)
+        ) {
+          event.preventDefault();
+          const index = active.words.findIndex(
+            (word) => word.id === focus.current,
+          );
+          const word = active.words[index + step];
+          if (index < 0 || !word) return;
+          extendTo(word.id);
+          seekTo(word);
+          event.currentTarget
+            .querySelector<HTMLElement>(
+              `[data-word-id="${CSS.escape(word.id)}"]`,
+            )
+            ?.focus();
+          return;
+        }
         if (
           !selected.length ||
           !(event.key === "Delete" || event.key === "Backspace") ||
@@ -472,15 +652,11 @@ export const ScriptPanel = memo(function ScriptPanel({
           return;
         event.preventDefault();
         event.stopPropagation();
-        void cut("cut");
+        void cut({ action: "cut" });
       }}
     >
       <div className="script-controls" hidden={!selectedClip}>
-        <label className="field-label" htmlFor="script-media">
-          Footage
-        </label>
         <SelectMenu
-          id="script-media"
           label="Footage"
           value={selectedClip ? clipKey(selectedClip) : ""}
           disabled={busy || !clips.length}
@@ -537,53 +713,7 @@ export const ScriptPanel = memo(function ScriptPanel({
             <ArrowClockwise size={14} />
           </button>
         </div>
-        <input
-          ref={fileInput}
-          type="file"
-          accept=".json,.srt,.vtt"
-          hidden
-          onChange={(event) => {
-            const file = event.target.files?.[0];
-            if (!file || !selectedClip || busy) return;
-            setBusy(true);
-            setError("");
-            setNotice("");
-            const format = /\.(srt|vtt)$/i.exec(file.name)?.[1]?.toLowerCase();
-            void file
-              .text()
-              .then(async (text) => {
-                const imported = await api(
-                  `/projects/${projectId}/transcripts/${format ? "subtitles" : "import"}`,
-                  TranscriptImportedSchema,
-                  json(
-                    "POST",
-                    format
-                      ? { ...selectedClip, format, text }
-                      : {
-                          ...selectedClip,
-                          words: WordsFileSchema.parse(JSON.parse(text)),
-                        },
-                  ),
-                );
-                setSelectedClipKey(clipKey(imported));
-                const cleared = imported.captionCorrectionsCleared;
-                if (imported.replaced)
-                  setNotice(
-                    cleared
-                      ? `Replaced the script. ${cleared} caption ${cleared === 1 ? "correction was" : "corrections were"} cleared.`
-                      : "Replaced the script.",
-                  );
-                await onChange();
-              })
-              .catch((error: unknown) =>
-                setError(
-                  error instanceof Error ? error.message : String(error),
-                ),
-              )
-              .finally(() => setBusy(false));
-            event.target.value = "";
-          }}
-        />
+        {importInput}
       </div>
       {job?.status === "running" && (
         <div className="transcription-status">
@@ -634,10 +764,7 @@ export const ScriptPanel = memo(function ScriptPanel({
       )}
       {active && (
         <>
-          <div className="script-meta">
-            <span>{active.mediaPath.split("/").at(-1)}</span>
-            <span>{active.words.length} words</span>
-          </div>
+          <p className="script-meta">{active.words.length} words</p>
           <CaptionControls
             projectId={projectId}
             transcriptId={active.id}
@@ -645,7 +772,53 @@ export const ScriptPanel = memo(function ScriptPanel({
             busy={busy}
             run={run}
           />
-          <div className="transcript-words" aria-label="Transcript words">
+          <div
+            className="transcript-words"
+            aria-label="Transcript words"
+            onMouseDown={(event) => {
+              const start = wordIdAt(event.target);
+              if (event.button !== 0 || !start) return;
+              // A press on a word selects words, so the browser starts no text selection, and
+              // the word takes focus itself so Shift+Left/Right can extend from it.
+              event.preventDefault();
+              if (event.target instanceof Element)
+                event.target.closest("button")?.focus({ preventScroll: true });
+              const extend = event.shiftKey && anchor.current !== null;
+              const from = { x: event.clientX, y: event.clientY };
+              let over: string | null = null;
+              const move = (moved: MouseEvent) => {
+                // A release outside the window, such as after switching apps, never reaches it.
+                if (!(moved.buttons & 1)) return stop();
+                if (
+                  over === null &&
+                  Math.hypot(moved.clientX - from.x, moved.clientY - from.y) <
+                    DRAG_THRESHOLD
+                )
+                  return;
+                const word = wordIdAt(moved.target) ?? over ?? start;
+                if (word === over) return;
+                if (over === null && !extend) anchor.current = start;
+                over = word;
+                extendTo(word);
+              };
+              const release = () => {
+                stop();
+                if (over === null) return;
+                // The browser sends that click in this same task.
+                dragged.current = true;
+                setTimeout(() => (dragged.current = false));
+                seekTo(active.words.find((word) => word.id === over));
+              };
+              const stop = () => {
+                window.removeEventListener("mousemove", move);
+                window.removeEventListener("mouseup", release);
+                window.removeEventListener("blur", stop);
+              };
+              window.addEventListener("mousemove", move);
+              window.addEventListener("mouseup", release);
+              window.addEventListener("blur", stop);
+            }}
+          >
             {chunks.map((words) => (
               <TranscriptChunk
                 key={words[0]?.id}
@@ -655,32 +828,39 @@ export const ScriptPanel = memo(function ScriptPanel({
               />
             ))}
           </div>
-          <p className="script-hint">
-            Select a word. Shift-click to select a passage.
-          </p>
         </>
       )}
-      {selectedWords.length > 0 && (
+      {active && (
         <div className="script-selection-bar">
-          <span>
-            {selectedWords.length}{" "}
-            {selectedWords.length === 1 ? "word" : "words"}
-          </span>
-          <button
-            className="text-button"
-            disabled={busy}
-            onClick={() => void cut("cut")}
-          >
-            <Scissors size={14} />
-            Cut
-          </button>
-          <button
-            className="text-button"
-            disabled={busy}
-            onClick={() => void cut("restore")}
-          >
-            Restore
-          </button>
+          {selectedWords.length > 0 && (
+            <>
+              <span>
+                {selectedWords.length}{" "}
+                {selectedWords.length === 1 ? "word" : "words"}
+              </span>
+              <button
+                className="text-button"
+                disabled={busy}
+                onClick={() => void cut({ action: "cut" })}
+              >
+                <Scissors size={14} />
+                Cut
+              </button>
+              <button
+                className="text-button"
+                disabled={busy}
+                onClick={() => void cut({ action: "restore" })}
+              >
+                Restore
+              </button>
+            </>
+          )}
+          <TightenPauses
+            words={active.words}
+            selectedIds={selected.length ? selectedIds : null}
+            busy={busy}
+            onTighten={(leave) => void cut({ action: "tighten", leave })}
+          />
           {activeCaptions &&
             selectedWords.length === 1 &&
             !selectedWords[0]!.cut && (
@@ -700,22 +880,26 @@ export const ScriptPanel = memo(function ScriptPanel({
                 Edit caption
               </button>
             )}
-          {activeCaptions && (
-            <button
-              ref={captionTransformTrigger}
-              className="text-button"
-              disabled={busy}
-              onClick={() => setCaptionEdit({ kind: "transform" })}
-            >
-              Transform words
-            </button>
+          {selectedWords.length > 0 && (
+            <>
+              {activeCaptions && (
+                <button
+                  ref={captionTransformTrigger}
+                  className="text-button"
+                  disabled={busy}
+                  onClick={() => setCaptionEdit({ kind: "transform" })}
+                >
+                  Transform words
+                </button>
+              )}
+              <button className="text-button" onClick={askAboutSelection}>
+                Ask agent
+              </button>
+              <button className="text-button" onClick={() => setSelected([])}>
+                Clear
+              </button>
+            </>
           )}
-          <button className="text-button" onClick={askAboutSelection}>
-            Ask agent
-          </button>
-          <button className="text-button" onClick={() => setSelected([])}>
-            Clear
-          </button>
           {captionEdit?.kind === "text" && active && (
             <form
               className="script-caption-edit"

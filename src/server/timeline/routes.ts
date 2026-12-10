@@ -35,6 +35,7 @@ import type { Context } from "hono";
 import { fileContentVersion } from "@hyperframes/studio-server";
 import { HttpError } from "../../shared/errors";
 import { isTimelinePath } from "../../shared/sourcePaths";
+import type { OfflinePictures } from "../../shared/preview";
 import type { Project, ProjectSummary } from "../../shared/project";
 import {
   TimelineError,
@@ -44,6 +45,7 @@ import {
   canonicalTimeline,
   toSeconds,
   copyClips,
+  trackLabel,
 } from "../../shared/timeline/apply";
 import type { ClipOrigin } from "../../shared/timeline/apply";
 import {
@@ -70,6 +72,7 @@ import type {
   TimelineView,
   Track,
 } from "../../shared/timeline/schema";
+import { cutMarks } from "../transcript/cuts";
 import { recordClipIds, usedClipIds } from "../projects/ids";
 import { historyWho, parseInput } from "../projects/routes";
 import { isMissing, readSource } from "../projects/store";
@@ -107,12 +110,13 @@ import {
   timelineContent,
   timelineReadbackMatches,
   settingsOf,
+  sourceVariables,
 } from "./composition";
 import type { HostedComposition, ParsedComposition } from "./composition";
 import type { HistoryWho } from "../history/historyLog";
 import { joinSourceCheck, rejoinSourceCheck } from "./joinSource";
 import { animationFeedback } from "./animationFeedback";
-import { mediaFacts } from "./media";
+import { mediaFacts, offlineClipFiles, picturesAt } from "./media";
 import { readTimeline } from "./read";
 import { prepareFrozenFrames, saveFrozenFrames } from "./freeze";
 import { freezeCompanion } from "../projects/freezeAssets";
@@ -133,6 +137,7 @@ import {
 import { undeclaredFontReason } from "./titles";
 import { GradeLutSaveSchema } from "../../shared/timeline/grade";
 import { bakeGrade, readCube, saveLut } from "../grade/luts";
+import { followEdit } from "../captions/project";
 
 /** One revision covers both halves of the timeline: composition HTML and its sidecar settings. */
 const revisionOf = (sourceVersion: string, settings: TimelineSettings) =>
@@ -604,7 +609,7 @@ export function createTimelineRoutes(
       );
     }
     // Each command reads and writes the source map at the clip’s current frame.
-    const timeline = canonicalTimeline(
+    const edited = canonicalTimeline(
       plan?.timeline ??
         applyAll(current.parsed.timeline, batch.commands, {
           composition,
@@ -709,6 +714,19 @@ export function createTimelineRoutes(
     );
     if (!applied.length && batch.commands.every(({ type }) => type === "join"))
       throw new TimelineError("unsupported", [...notices].join(" "));
+    // Captions follow where their words play now, in the same undo step. A Script edit names
+    // the captions it may take whole, and they follow it whatever their track allows.
+    const { timeline, files: captionFiles } = await followEdit(
+      project,
+      current.document.transcripts,
+      composition,
+      current.parsed,
+      edited,
+      rippleTakes && {
+        before: new Set(current.parsed.timeline.clips.map((clip) => clip.id)),
+        captions: rippleTakes,
+      },
+    );
     const freezes = new Map(
       timeline.clips.flatMap(({ id }) => {
         const origin = origins.get(id);
@@ -884,6 +902,16 @@ export function createTimelineRoutes(
         return ids;
       }),
     );
+    // One ripple range delete, as a Script cut makes, says what each of its cuts took out.
+    const [only] = batch.commands;
+    const rangeCut =
+      batch.commands.length === 1 &&
+      (only?.type === "removeRange" || only?.type === "removeRanges") &&
+      only.ripple
+        ? only.type === "removeRange"
+          ? [only]
+          : only.ranges
+        : null;
     const diff = rippleDiff(
       current.parsed.timeline,
       timeline,
@@ -912,7 +940,15 @@ export function createTimelineRoutes(
             ? [Math.min(...command.ranges.map(({ from }) => from))]
             : [],
       )[0],
-      frames: diff.frames.length ? diff.frames : undefined,
+      marks: rangeCut
+        ? cutMarks(
+            rangeCut,
+            current.parsed.timeline,
+            current.document.transcripts.filter(
+              (transcript) => transcript.sourceFile === composition,
+            ),
+          )
+        : diff.frames.map((frame) => ({ frame })),
       shiftedClipIds: diff.shiftedClipIds.size
         ? diff.shiftedClipIds
         : undefined,
@@ -947,8 +983,8 @@ export function createTimelineRoutes(
             clips.map((clip) => clip.id),
           ),
         );
-        const files =
-          html === current.source.content
+        const files = [
+          ...(html === current.source.content
             ? []
             : [
                 {
@@ -958,7 +994,9 @@ export function createTimelineRoutes(
                   after: html,
                   expectedVersion: current.source.version,
                 },
-              ];
+              ]),
+          ...captionFiles,
+        ];
         if (
           files.length &&
           composition !== "index.html" &&
@@ -1042,7 +1080,7 @@ export function createTimelineRoutes(
     return {
       ...(await prepared.save()),
       shiftedClipIds: prepared.shiftedClipIds,
-      frames: prepared.frames,
+      marks: prepared.marks,
       ripples: prepared.cutSuffix,
     };
   };
@@ -1089,6 +1127,37 @@ export function createTimelineRoutes(
       c.req.query("clipEdits") === "1",
     );
     return c.json(snapshot, snapshot.error === undefined ? 200 : 422);
+  });
+  // The picture clips at a frame whose file is missing. The frame itself draws without them.
+  api.get("/projects/:id/timeline/offline", async (c) => {
+    const project = await store.get(c.req.param("id"));
+    const composition = canonicalProjectPath(
+      c.req.query("composition") ?? "index.html",
+    );
+    const { frame } = parseInput(
+      z.object({ frame: z.coerce.number().int().nonnegative() }),
+      c.req.query(),
+    );
+    const { source, scope, parsed } = await read(project, composition);
+    const { timeline } = parsed;
+    const declarations = () =>
+      sourceVariables(source.content, scope).declarations;
+    const clips = await Promise.all(
+      picturesAt(timeline.clips, frame).map(async (clip) => ({
+        track: trackLabel(timeline, clip.track),
+        files: await offlineClipFiles(
+          project,
+          composition,
+          [clip],
+          declarations,
+        ),
+      })),
+    );
+    return c.json(
+      clips.flatMap(({ track, files }) =>
+        files.map((path) => ({ track, path })),
+      ) satisfies OfflinePictures,
+    );
   });
   api.post("/projects/:id/timeline/changes", async (c) => {
     const project = await store.get(c.req.param("id"));
@@ -1575,7 +1644,7 @@ export function createTimelineRoutes(
               encodedSummary: prepared.encodedSummary,
               batchLabels: prepared.batchLabels,
               frame: prepared.frame,
-              frames: prepared.frames,
+              marks: prepared.marks,
               shiftedClipIds: prepared.shiftedClipIds,
               cutClipIds: prepared.cutClipIds,
             },
@@ -1586,7 +1655,7 @@ export function createTimelineRoutes(
           label: (result) => result.summary,
           batchLabels: (result) => result.batchLabels,
           frame: (result) => result.frame,
-          frames: (result) => result.frames,
+          marks: (result) => result.marks,
           shiftedClipIds: (result) => result.shiftedClipIds,
           cutClipIds: (result) => result.cutClipIds,
           origin: echoOrigin,

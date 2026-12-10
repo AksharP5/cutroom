@@ -4272,6 +4272,58 @@ test("removeRanges takes every range as the timeline is now, as removeRange woul
   expect(compared).toBeGreaterThan(150);
 });
 
+test("removeRanges on a 1,000-clip timeline matches removeRange one at a time from the last", () => {
+  let seed = 11;
+  const random = (below: number) => {
+    seed = (seed * 48271) % 2147483647;
+    return seed % below;
+  };
+  const clips: Clip[] = [];
+  for (const track of [0, 1, 3])
+    for (let at = random(40); at < 32_000; at += 20 + random(80)) {
+      const duration = 5 + random(120);
+      const id = `c${clips.length}`;
+      if (track === 0) {
+        clips.push(clip(id, 0, at, duration, { link: id }));
+        clips.push(
+          clip(`${id}-a`, 2, at, duration, { kind: "audio", link: id }),
+        );
+      } else
+        clips.push(
+          clip(id, track, at, duration, {
+            kind: track === 3 ? "audio" : "video",
+          }),
+        );
+      at += duration;
+    }
+  expect(clips.length).toBeGreaterThan(1000);
+  const state = timeline(
+    clips,
+    [0, 1, 2, 3].map((index) => ({
+      index,
+      kind: index >= 2 ? "audio" : "video",
+    })),
+  );
+  const ranges: { from: number; to: number }[] = [];
+  for (let at = random(80); at < 32_000; at += 20 + random(90)) {
+    const to = at + 1 + random(30);
+    ranges.push({ from: at, to });
+    at = to;
+  }
+  expect(ranges.length).toBeGreaterThan(200);
+  expect(run(state, { type: "removeRanges", ranges, ripple: true })).toEqual(
+    run(
+      state,
+      ...ranges.toReversed().map(({ from, to }): CommandInput => ({
+        type: "removeRange",
+        from,
+        to,
+        ripple: true,
+      })),
+    ),
+  );
+});
+
 test("removeRanges reads every range on the timeline before the edit and joins overlapping ones", () => {
   const state = timeline([clip("take", 0, 0, 300)]);
   const result = run(state, {

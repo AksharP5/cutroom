@@ -1,6 +1,6 @@
 # Design system
 
-Cutroom is a black room where the picture is the only thing lit. Every surface is neutral grey (`R=G=B`), so nothing tints footage. Clips keep DaVinci Resolve's colour families on the black: slate blue for picture, green for sound, violet for generated media.
+Every surface is neutral grey (`R=G=B`), so nothing tints footage. Clip colours distinguish picture, sound and generated media.
 
 Three signals carry all chrome state. Paper is you: selection, marks, In and Out, and the primary commit button. Electric blue is unaccepted agent work. Red is now or an error. Nothing in the chrome is yellow.
 
@@ -47,7 +47,7 @@ The only RGB spectrum in the app lives inside the Color Grading wheel (`--grade-
 | `--playhead`             | Playhead head and stem, and audio meter clip.                                                                                                                                                                                        |
 | `--danger`               | Errors, refused-edit brackets, destructive actions, and offline media.                                                                                                                                                               |
 
-Clips follow Resolve's families: slate blue for picture and stills (`--clip-video`), green for all sound (`--clip-audio`), and violet for titles, generators, compositions, and adjustment clips (`--clip-comp`). Each clip draws a rail in its family's mid tone, a near-black body (`--clip-*-body`), and a dark name strip (`--clip-*-head`). Offline clips switch to `--clip-offline-body` with a `--danger` rail and label.
+Use slate blue for picture and stills (`--clip-video`), green for sound (`--clip-audio`), and violet for titles, generators, compositions, and adjustment clips (`--clip-comp`). Each clip draws a rail in its family's mid tone, a near-black body (`--clip-*-body`), and a dark name strip (`--clip-*-head`). Offline clips switch to `--clip-offline-body` with a `--danger` rail and label.
 
 Marker flags use grey, green, violet, rose, or teal (`--marker-teal`). Legacy projects with a stored `yellow` marker key render as teal without altering project data.
 

@@ -711,7 +711,9 @@ test("an MCP agent adds a title in one call, an undeclared font is refused, and 
       title: { font: "Instrument Sans", in: { preset: "fade", frames: 12 } },
     });
     const [html] = await files();
-    expect(html).toContain(titleStyle(["Instrument Sans"]));
+    expect(html).toContain(
+      titleStyle(["Instrument Sans"], ["Instrument Sans"]),
+    );
     expect(html).toContain('data-title-font="Instrument Sans"');
 
     const history = z

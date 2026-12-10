@@ -22,6 +22,7 @@ import type {
 import type { HistoryFileChange, HistoryWho } from "../history/historyLog";
 import type { ProjectHistory } from "../history/projectHistory";
 import { copyCaptions } from "../captions/captions";
+import { readCutNotes, writeCutNotes } from "../transcript/cutNotes";
 import {
   compositionFrame,
   createCaptionsFile,
@@ -117,7 +118,7 @@ export async function duplicateTimeline(
           store,
           project,
           source,
-          (id) => copyCaptions(captions, id, transcriptId)!,
+          (id) => copyCaptions(captions, id, transcriptId, content)!,
         );
         hosts.set(placed.clipId, sourceUrl(source, file));
       }
@@ -152,6 +153,16 @@ export async function duplicateTimeline(
           });
         await store.writeDocument(project, document);
       }
+      // Clip and word ids stay as they are, so the copy's scripts keep their cut notes.
+      const notes = await readCutNotes(project);
+      const copied = [...transcripts].filter(([id]) => notes[id]);
+      if (copied.length)
+        await writeCutNotes(project, {
+          ...notes,
+          ...Object.fromEntries(
+            copied.map(([from, to]) => [to, structuredClone(notes[from]!)]),
+          ),
+        });
       return path;
     },
     who,
