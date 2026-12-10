@@ -1224,6 +1224,87 @@ test("lengthening speed changes and ripple trims keep pieces with different auth
       expect(saved).toContain('class="callout"');
       expect(saved).toContain('data-note="keep"');
     }
+
+    // Stylesheet targeting #left or using :nth-child must not let an automatic rejoin change styling.
+    for (const style of [
+      "<style>#left{outline:4px solid red}</style>",
+      "<style>video:nth-child(2){opacity:0.5}</style>",
+    ]) {
+      await writeFile(
+        join(project.path, "index.html"),
+        `<!doctype html><html><head>${style}</head><body><main data-composition-id="main" data-width="32" data-height="18" data-fps="30" data-duration="6"><video id="head" src="head.mp4" muted data-start="0" data-duration="1" data-track-index="0"></video><video id="left" src="broll.mp4" muted data-start="0" data-duration="1" data-media-start="0" data-track-index="1"></video><video id="right" src="broll.mp4" muted data-start="1" data-duration="1" data-media-start="2" data-track-index="1"></video></main></body></html>`,
+      );
+      const response = await fixture.request(`${api}/commands`, "POST", {
+        expectedRevision: (await read()).revision,
+        commands: [{ type: "setSpeed", clipId: "head", speed: 0.5 }],
+      });
+      expect(response.status, await response.clone().text()).toBe(200);
+      expect(
+        (await read()).timeline.clips
+          .filter((clip) => clip.track === 1)
+          .map((clip) => [clip.id, clip.start, clip.duration]),
+      ).toEqual([
+        ["left", 0, 30],
+        ["right", 60, 30],
+      ]);
+    }
+
+    // Same-batch paste of differently authored HTML followed by slow-down must not absorb the pasted clip.
+    await writeFile(
+      join(project.path, "index.html"),
+      `<main data-composition-id="main" data-width="32" data-height="18" data-fps="30" data-duration="6"><video id="head" src="head.mp4" muted data-start="0" data-duration="1" data-track-index="0"></video><video id="left" src="broll.mp4" muted class="plain" data-start="0" data-duration="1" data-media-start="0" data-track-index="1"></video><video id="donor" src="broll.mp4" muted class="callout" data-note="pasted" data-start="4" data-duration="1" data-media-start="2" data-track-index="1"></video></main>`,
+    );
+    const copied = await fixture.request(`${api}/timeline/copy`, "POST", {
+      expectedRevision: (await read()).revision,
+      clipIds: ["donor"],
+    });
+    expect(copied.status, await copied.clone().text()).toBe(200);
+    const { id: clipboardId } = (await copied.json()) as { id: string };
+    const batch = await fixture.request(`${api}/commands`, "POST", {
+      expectedRevision: (await read()).revision,
+      commands: [
+        {
+          type: "paste",
+          clipboardId,
+          at: 30,
+          mode: "overwrite",
+          ids: { donor: ["pasted"] },
+        },
+        { type: "setSpeed", clipId: "head", speed: 0.5 },
+      ],
+    });
+    expect(batch.status, await batch.clone().text()).toBe(200);
+    expect(
+      (await read()).timeline.clips
+        .filter((clip) => clip.track === 1 && clip.id !== "donor")
+        .map((clip) => [clip.id, clip.start, clip.duration]),
+    ).toEqual([
+      ["left", 0, 30],
+      ["pasted", 60, 30],
+    ]);
+    const batchHtml = await readFile(join(project.path, "index.html"), "utf8");
+    expect(batchHtml).toContain('id="pasted"');
+    expect(batchHtml).toContain('class="callout"');
+    expect(batchHtml).toContain('data-note="pasted"');
+
+    // Positive control: a same-batch split (copyOf left) and slow-back-down still rejoins cleanly.
+    await writeFile(
+      join(project.path, "index.html"),
+      `<main data-composition-id="main" data-width="32" data-height="18" data-fps="30" data-duration="6"><video id="head" src="head.mp4" muted data-start="0" data-duration="2" data-track-index="0"></video><video id="bed" src="broll.mp4" muted class="plain" data-start="0" data-duration="4" data-media-start="0" data-track-index="1"></video></main>`,
+    );
+    const roundTrip = await fixture.request(`${api}/commands`, "POST", {
+      expectedRevision: (await read()).revision,
+      commands: [
+        { type: "setSpeed", clipId: "head", speed: 2 },
+        { type: "setSpeed", clipId: "head", speed: 1 },
+      ],
+    });
+    expect(roundTrip.status, await roundTrip.clone().text()).toBe(200);
+    expect(
+      (await read()).timeline.clips
+        .filter((clip) => clip.track === 1)
+        .map((clip) => [clip.id, clip.start, clip.duration]),
+    ).toEqual([["bed", 0, 120]]);
   } finally {
     await fixture.close();
   }

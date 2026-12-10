@@ -489,7 +489,7 @@ export function createTranscriptService(
                 onCreate: (id, origin) => origins.set(id, origin),
                 onRippleCut: count(cuts),
                 onGap: count(gaps),
-                canRejoin: rejoinSourceCheck(parsed),
+                canRejoin: rejoinSourceCheck(parsed, origins),
               },
             );
             // Clips on other tracks that only moved are not changes to review.

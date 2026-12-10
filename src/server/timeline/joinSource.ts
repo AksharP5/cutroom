@@ -6,6 +6,7 @@ import {
   parseStartExpression,
 } from "@hyperframes/parsers";
 import { toSeconds } from "../../shared/timeline/apply";
+import type { ClipOrigin } from "../../shared/timeline/apply";
 import { elementClip } from "../../shared/timeline/element";
 import {
   REGION_STYLE_ATTRIBUTE,
@@ -223,14 +224,29 @@ const rejoinWindow = new Set([
 
 /**
  * Whether an automatic ripple rejoin can remove `right`'s element without dropping authored HTML
- * (classes, custom attributes, inner markup, CSS ID rules, or start references). Lazily indexes
- * document styles and references only when a candidate pair actually matches on attributes.
+ * or changing stylesheet-dependent presentation (classes, custom attributes, inner markup, CSS ID
+ * rules on either piece, unstable/external stylesheets, or start references). Resolves batch-new
+ * clips through `origins` and `clipboards` instead of assuming unknown IDs are clones, and lazily
+ * indexes document styles and references only when a candidate pair actually matches on attributes.
  */
-export function rejoinSourceCheck(parsed: ParsedComposition) {
-  let refs: { cssIds: Set<string>; startReferences: Set<string> } | null = null;
+export function rejoinSourceCheck(
+  parsed: ParsedComposition,
+  origins?: ReadonlyMap<string, ClipOrigin>,
+  clipboards?: ReadonlyMap<string, ParsedComposition>,
+) {
+  let refs: {
+    stable: boolean;
+    cssIds: Set<string>;
+    startReferences: Set<string>;
+  } | null = null;
   const documentRefs = () => {
     if (refs) return refs;
     const elements = scopeElements(parsed.roots, parsed.scope);
+    const externalStylesheet = elements.some(
+      ({ tag, attrs }) =>
+        tag === "link" &&
+        attrs.rel?.toLowerCase().split(/\s+/).includes("stylesheet"),
+    );
     const css = joinStyles(parsed, elements);
     const startReferences = new Set(
       elements.flatMap(({ attrs }) => {
@@ -238,28 +254,49 @@ export function rejoinSourceCheck(parsed: ParsedComposition) {
         return start?.kind === "reference" ? [start.refId] : [];
       }),
     );
-    refs = { cssIds: css.ids, startReferences };
+    refs = {
+      stable: !externalStylesheet && css.stable,
+      cssIds: css.ids,
+      startReferences,
+    };
     return refs;
+  };
+  const sourceOf = (
+    id: string,
+  ): { doc: ParsedComposition; element: SourceElement } | null => {
+    const existing = parsed.elements.get(id);
+    if (existing) return { doc: parsed, element: existing };
+    const origin = origins?.get(id);
+    if (!origin) return null;
+    if ("copyOf" in origin) {
+      const copied = parsed.elements.get(origin.copyOf);
+      return copied ? { doc: parsed, element: copied } : null;
+    }
+    if ("clipboardId" in origin) {
+      const snapshot = clipboards?.get(origin.clipboardId);
+      const copied = snapshot?.elements.get(origin.clipId);
+      return snapshot && copied ? { doc: snapshot, element: copied } : null;
+    }
+    return null;
   };
   const attrsOf = (element: SourceElement) =>
     Object.fromEntries(
       Object.entries(element.attrs).filter(([name]) => !rejoinWindow.has(name)),
     );
   return (left: Clip, right: Clip): boolean => {
-    const a = parsed.elements.get(left.id);
-    const b = parsed.elements.get(right.id);
-    // A piece created earlier in the same batch is already a clone of `left`.
-    if (!a || !b) return true;
+    const a = sourceOf(left.id);
+    const b = sourceOf(right.id);
+    if (!a || !b) return false;
     if (
-      a.tag !== b.tag ||
-      a.inner !== b.inner ||
-      !parsed.nodes[a.index]?.own[1] ||
-      !parsed.nodes[b.index]?.own[1]
+      a.element.tag !== b.element.tag ||
+      a.element.inner !== b.element.inner ||
+      !a.doc.nodes[a.element.index]?.own[1] ||
+      !b.doc.nodes[b.element.index]?.own[1]
     )
       return false;
-    if (!Bun.deepEquals(attrsOf(a), attrsOf(b))) return false;
-    const aOrigin = a.attrs["data-sync-origin"];
-    const bOrigin = b.attrs["data-sync-origin"];
+    if (!Bun.deepEquals(attrsOf(a.element), attrsOf(b.element))) return false;
+    const aOrigin = a.element.attrs["data-sync-origin"];
+    const bOrigin = b.element.attrs["data-sync-origin"];
     if (
       aOrigin !== bOrigin &&
       !(
@@ -270,9 +307,16 @@ export function rejoinSourceCheck(parsed: ParsedComposition) {
       )
     )
       return false;
-    const { cssIds, startReferences } = documentRefs();
-    if (startReferences.has(right.id)) return false;
-    if (cssIds.has(b.attrs.id ?? "") || cssIds.has(b.attrs["data-hf-id"] ?? ""))
+    const { stable, cssIds, startReferences } = documentRefs();
+    if (!stable) return false;
+    if (startReferences.has(left.id) || startReferences.has(right.id))
+      return false;
+    if (
+      [a.element, b.element].some(
+        ({ attrs }) =>
+          cssIds.has(attrs.id ?? "") || cssIds.has(attrs["data-hf-id"] ?? ""),
+      )
+    )
       return false;
     return true;
   };

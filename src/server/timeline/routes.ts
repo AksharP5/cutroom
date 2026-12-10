@@ -606,7 +606,7 @@ export function createTimelineRoutes(
         applyAll(current.parsed.timeline, batch.commands, {
           composition,
           joinSourceRefusal,
-          canRejoin: rejoinSourceCheck(current.parsed),
+          canRejoin: rejoinSourceCheck(current.parsed, origins, snapshots),
           onCreate: (id, origin) => origins.set(id, origin),
           onRippleCut: agent
             ? (track, name, framesRemoved) => {
