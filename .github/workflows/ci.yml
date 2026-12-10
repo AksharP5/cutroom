@@ -24,14 +24,18 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - suite: browser 1 of 4
-            shard: 1/4
-          - suite: browser 2 of 4
-            shard: 2/4
-          - suite: browser 3 of 4
-            shard: 3/4
-          - suite: browser 4 of 4
-            shard: 4/4
+          - suite: browser 1 of 6
+            shard: 1/6
+          - suite: browser 2 of 6
+            shard: 2/6
+          - suite: browser 3 of 6
+            shard: 3/6
+          - suite: browser 4 of 6
+            shard: 4/6
+          - suite: browser 5 of 6
+            shard: 5/6
+          - suite: browser 6 of 6
+            shard: 6/6
           - suite: performance 1 of 2
             perf: 1/2
           - suite: performance 2 of 2
@@ -91,7 +95,7 @@ jobs:
         env:
           SHARD: ${{ matrix.shard }}
           # Give render-heavy shards fewer tests to balance wall time.
-          PWTEST_SHARD_WEIGHTS: "38:24:22:16"
+          PWTEST_SHARD_WEIGHTS: "30:21:11:17.6:9.8:10.6"
         run: bun run test:e2e --shard="$SHARD" --reporter=list,./e2e/teardown-watchdog.ts --global-timeout=2520000
       - name: Run performance shard
         if: matrix.perf
