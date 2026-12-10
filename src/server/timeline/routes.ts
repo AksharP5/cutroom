@@ -900,8 +900,13 @@ export function createTimelineRoutes(
       cutSuffix,
       formatPreview: plan?.preview,
       // A range delete's row sits at its In point even when it only splits a single clip.
-      frame: batch.commands.find((command) => command.type === "removeRange")
-        ?.from,
+      frame: batch.commands.flatMap((command) =>
+        command.type === "removeRange"
+          ? [command.from]
+          : command.type === "removeRanges"
+            ? [Math.min(...command.ranges.map(({ from }) => from))]
+            : [],
+      )[0],
       frames: diff.frames.length ? diff.frames : undefined,
       shiftedClipIds: diff.shiftedClipIds.size
         ? diff.shiftedClipIds

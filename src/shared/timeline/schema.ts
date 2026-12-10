@@ -954,6 +954,30 @@ export const CommandSchema = z.discriminatedUnion("type", [
     ),
   z
     .object({
+      type: z.literal("removeRanges"),
+      ranges: z
+        .array(
+          z.object({
+            from: frame.describe("First timeline frame to remove"),
+            to: frame.describe("Frame after the last one to remove"),
+          }),
+        )
+        .min(1)
+        .max(10_000)
+        .describe(
+          "Ranges in the timeline's frames before this command, in any order; overlapping or touching ranges count as one",
+        ),
+      ripple: z
+        .boolean()
+        .default(false)
+        .describe("Close the removed time instead of leaving gaps"),
+      ids: pieceIds,
+    })
+    .describe(
+      "removeRange for several ranges at once, each given as the timeline is now, so none needs adjusting for the others. Ripple delete cuts them last first.",
+    ),
+  z
+    .object({
       type: z.literal("join"),
       from: clipId,
       to: clipId.describe("The clip that starts where `from` ends"),

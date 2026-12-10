@@ -543,6 +543,7 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
         command.type === "trimPlayhead" ||
         command.type === "remove" ||
         command.type === "removeRange" ||
+        command.type === "removeRanges" ||
         command.type === "move"
         ? (command.ids ?? {})
         : {},
@@ -998,9 +999,8 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
       );
       // Close the selected intervals once on every participating track. Working right to left
       // keeps earlier ranges in the original timeline's coordinates.
-      let next = remaining;
       const whole = new Map<number, Clip[]>();
-      for (const [from, to] of ranges.toReversed()) {
+      for (const [from, to] of ranges.toReversed())
         // Linked partners leave with their targets; only other clips count as cuts.
         reportRemovedTime(
           clips,
@@ -1011,8 +1011,7 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
           ids,
           whole,
         );
-        next = removeTime(next, tracks, () => from, to - from, timeline, mint);
-      }
+      const next = removeTimes(remaining, tracks, ranges, timeline, mint);
       assertRippleSync(timeline, next, tracks, copies);
       refuseWholeRemovals(
         timeline,
@@ -1022,76 +1021,85 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
       );
       return { ...timeline, clips: next };
     }
-    case "removeRange": {
-      const { from, to } = command;
-      if (to <= from)
+    case "removeRange":
+    case "removeRanges": {
+      const marked =
+        command.type === "removeRange" ? [command] : command.ranges;
+      if (marked.some(({ from, to }) => to <= from))
         throw new TimelineError(
           "out_of_bounds",
           "The range must end after it starts.",
         );
+      // Every range is in the timeline's frames before the edit; the last is taken first.
+      const ranges = mergeRanges(
+        marked.map(({ from, to }) => [from, to] as const),
+      );
       const tracks = rangeTracks(timeline, command.ripple);
-      // A range edit is aimed at the picture: the lowest video track it cuts, with its linked
-      // sound, or the lowest track it cuts when it cuts no picture. Every other track it cuts is
-      // reported, whether the range is lifted or rippled.
-      const cut = clips.filter(
-        (clip) =>
-          tracks.has(clip.track) && clip.start < to && clipEnd(clip) > from,
-      );
-      const video = cut.filter((clip) => trackAt(clip.track)?.kind === "video");
-      const aimed = Math.min(
-        ...(video.length ? video : cut).map((clip) => clip.track),
-      );
-      const report = rippleObserver(
-        timeline,
-        withPartners(
-          clips,
-          cut.filter((clip) => clip.track === aimed),
-        ).map((clip) => clip.track),
-        batch.onRippleCut,
-      );
-      if (!command.ripple) {
-        const protectedPartner = withPartners(clips, cut).find(
-          (clip) => !tracks.has(clip.track),
+      const cut: Clip[] = [];
+      const whole = new Map<number, Clip[]>();
+      for (const [from, to] of ranges.toReversed()) {
+        // A range edit is aimed at the picture: the lowest video track it cuts, with its linked
+        // sound, or the lowest track it cuts when it cuts no picture. Every other track it cuts
+        // is reported, whether the range is lifted or rippled.
+        const reached = clips.filter(
+          (clip) =>
+            tracks.has(clip.track) && clip.start < to && clipEnd(clip) > from,
         );
-        if (protectedPartner) {
-          const { track } = protectedPartner;
-          const locked = trackAt(track)?.locked;
-          throw new TimelineError(
-            locked ? "locked" : "unsupported",
-            `Can't lift the range while linked clip ${protectedPartner.id} is on ${locked ? "locked" : "auto-select-off"} track ${trackLabel(timeline, track)}.`,
+        cut.push(...reached);
+        const video = reached.filter(
+          (clip) => trackAt(clip.track)?.kind === "video",
+        );
+        const aimed = Math.min(
+          ...(video.length ? video : reached).map((clip) => clip.track),
+        );
+        const report = rippleObserver(
+          timeline,
+          withPartners(
+            clips,
+            reached.filter((clip) => clip.track === aimed),
+          ).map((clip) => clip.track),
+          batch.onRippleCut,
+        );
+        if (!command.ripple) {
+          const protectedPartner = withPartners(clips, reached).find(
+            (clip) => !tracks.has(clip.track),
           );
+          if (protectedPartner) {
+            const { track } = protectedPartner;
+            const locked = trackAt(track)?.locked;
+            throw new TimelineError(
+              locked ? "locked" : "unsupported",
+              `Can't lift the range while linked clip ${protectedPartner.id} is on ${locked ? "locked" : "auto-select-off"} track ${trackLabel(timeline, track)}.`,
+            );
+          }
+          for (const clip of reached) {
+            const reason =
+              clip.start < from && clipEnd(clip) > to
+                ? clip.sourceRestrictions?.copy
+                : clip.start >= from && clipEnd(clip) <= to
+                  ? clip.sourceRestrictions?.remove
+                  : undefined;
+            if (reason) refuseRippleCut(clip, timeline, "lift");
+          }
         }
-        for (const clip of cut) {
-          const reason =
-            clip.start < from && clipEnd(clip) > to
-              ? clip.sourceRestrictions?.copy
-              : clip.start >= from && clipEnd(clip) <= to
-                ? clip.sourceRestrictions?.remove
-                : undefined;
-          if (reason) refuseRippleCut(clip, timeline, "lift");
-        }
+        reportRemovedTime(
+          clips,
+          tracks,
+          () => from,
+          to - from,
+          report,
+          undefined,
+          whole,
+        );
       }
-      const whole = reportRemovedTime(
-        clips,
-        tracks,
-        () => from,
-        to - from,
-        report,
-      );
       if (!command.ripple) {
         let next = clips;
-        for (const track of tracks)
-          next = clearRange(next, track, from, to, fps, mint);
+        for (const [from, to] of ranges.toReversed())
+          for (const track of tracks)
+            next = clearRange(next, track, from, to, fps, mint);
         return { ...timeline, clips: next };
       }
-      const next = removeTime(
-        clips,
-        tracks,
-        () => from,
-        to - from,
-        timeline,
-        mint,
-      );
+      const next = removeTimes(clips, tracks, ranges, timeline, mint);
       assertRippleSync(timeline, next, tracks, copies);
       // The range is what the owner marked on auto-select tracks; a track that only follows
       // through sync lock keeps its whole clips. Lifting is offered only when the lift would run.
@@ -3771,6 +3779,117 @@ function removeTime(
   mint: Minting,
   fixed: ReadonlySet<string> = new Set(),
 ): Clip[] {
+  return cutTime(clips, tracks, from, duration, timeline, mint, fixed).map(
+    (clip) =>
+      !fixed.has(clip.id) &&
+      tracks.has(clip.track) &&
+      clip.start >= from(clip.track) + duration
+        ? { ...clip, start: clip.start - duration }
+        : clip,
+  );
+}
+
+/** Graphics have no video or audio source frames to preserve after a gap, so time taken out of their middle shortens them. */
+const shortensThrough = (clip: Clip) =>
+  clip.kind === "image" ||
+  clip.kind === "composition" ||
+  (clip.kind === "element" && (clip.text !== null || clip.textPreview));
+
+/**
+ * Ripple deletes `ranges`, sorted and apart in the original timeline's frames, exactly as
+ * `removeTime` for each from the last back. Taken right to left, a range reaches only clips that
+ * no later range moved, so each range cuts just the clips it reaches and every clip after one
+ * moves once at the end, instead of every later clip being copied once per range.
+ */
+function removeTimes(
+  clips: Clip[],
+  tracks: ReadonlySet<number>,
+  ranges: readonly (readonly [number, number])[],
+  timeline: Timeline,
+  mint: Minting,
+): Clip[] {
+  const spansRange = (clip: Clip) => {
+    const next = ranges.find(([from]) => from > clip.start);
+    return next !== undefined && next[1] < clipEnd(clip);
+  };
+  // A link regroups by where its pieces overlap. That holds across a closed range unless a linked
+  // clip stays where it was, on a track that doesn't ripple, or spans the range as a graphic does.
+  if (
+    ranges.length < 2 ||
+    clips.some(
+      (clip) =>
+        clip.link &&
+        (!tracks.has(clip.track) ||
+          (shortensThrough(clip) && spansRange(clip))),
+    )
+  )
+    return ranges.reduceRight(
+      (next, [from, to]) =>
+        removeTime(next, tracks, () => from, to - from, timeline, mint),
+      clips,
+    );
+  // The order a range at a time leaves the clips in: as they were, with new pieces after them.
+  const order = new Map(clips.map((clip, index) => [clip.id, index]));
+  const live = new Map(clips.map((clip) => [clip.id, clip]));
+  const linked = new Map<string, Set<string>>();
+  const join = ({ id, link }: Clip) => {
+    if (link) linked.set(link, (linked.get(link) ?? new Set()).add(id));
+  };
+  clips.forEach(join);
+  const reachable = clips.filter((clip) => tracks.has(clip.track));
+  for (const [from, to] of ranges.toReversed()) {
+    const reached = reachable.filter(
+      (clip) => live.has(clip.id) && clip.start < to && clipEnd(clip) > from,
+    );
+    if (!reached.length) continue;
+    const ids = new Set(reached.map((clip) => clip.id));
+    for (const clip of reached)
+      for (const id of (clip.link && linked.get(clip.link)) || []) ids.add(id);
+    const pool = [...ids]
+      .map((id) => live.get(id)!)
+      .sort((a, b) => order.get(a.id)! - order.get(b.id)!);
+    const cut = cutTime(pool, tracks, () => from, to - from, timeline, mint);
+    for (const clip of pool) {
+      if (clip.link) linked.get(clip.link)!.delete(clip.id);
+      live.delete(clip.id);
+    }
+    for (const clip of cut) {
+      if (!order.has(clip.id)) order.set(clip.id, order.size);
+      live.set(clip.id, clip);
+      join(clip);
+    }
+  }
+  // Each clip moves left by the ranges that end at or before its start.
+  const ends = ranges.map(([, to]) => to);
+  const before = ranges.reduce(
+    (sums, [from, to]) => [...sums, sums.at(-1)! + to - from],
+    [0],
+  );
+  return [...live.values()]
+    .sort((a, b) => order.get(a.id)! - order.get(b.id)!)
+    .map((clip) => {
+      if (!tracks.has(clip.track)) return clip;
+      let low = 0;
+      let high = ends.length;
+      while (low < high) {
+        const middle = (low + high) >> 1;
+        if (ends[middle]! <= clip.start) low = middle + 1;
+        else high = middle;
+      }
+      return before[low] ? { ...clip, start: clip.start - before[low]! } : clip;
+    });
+}
+
+/** Cuts an interval out of participating tracks without moving what follows it. */
+function cutTime(
+  clips: Clip[],
+  tracks: ReadonlySet<number>,
+  from: (track: number) => number,
+  duration: number,
+  timeline: Timeline,
+  mint: Minting,
+  fixed: ReadonlySet<string> = new Set(),
+): Clip[] {
   const shortened = new Set<string>();
   for (const clip of clips) {
     const start = from(clip.track),
@@ -3783,13 +3902,7 @@ function removeTime(
     )
       continue;
     const spans = clip.start < start && clipEnd(clip) > end;
-    // Graphics have no video or audio source frames to preserve after the gap.
-    if (
-      spans &&
-      (clip.kind === "image" ||
-        clip.kind === "composition" ||
-        (clip.kind === "element" && (clip.text !== null || clip.textPreview)))
-    ) {
+    if (spans && shortensThrough(clip)) {
       shortened.add(clip.id);
       continue;
     }
@@ -3824,9 +3937,7 @@ function removeTime(
             timeline.fps,
             "trim",
           )
-        : tracks.has(clip.track) && clip.start >= from(clip.track) + duration
-          ? { ...clip, start: clip.start - duration }
-          : clip,
+        : clip,
     ),
   ];
 }

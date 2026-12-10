@@ -268,6 +268,11 @@ export function editLabel(
           return pending
             ? `${command.ripple ? "Ripple delete" : "Lift"} ${time(command.from)} to ${time(command.to)}`
             : `${command.ripple ? "Ripple deleted" : "Lifted"} ${span(command.to - command.from)} at ${time(command.from)}`;
+        case "removeRanges": {
+          const { length } = command.ranges;
+          const ranges = `${length} range${length === 1 ? "" : "s"}`;
+          return `${command.ripple ? (pending ? "Ripple delete" : "Ripple deleted") : pending ? "Lift" : "Lifted"} ${ranges}`;
+        }
         case "freeze":
           if (command.mode === "replace")
             return `${pending ? "Hold" : "Held"} ${named ? target([command.clipId]) : "the clip"} on the frame at ${time(command.at)}`;
