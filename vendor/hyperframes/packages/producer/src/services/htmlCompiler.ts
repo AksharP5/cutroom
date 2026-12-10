@@ -1,5 +1,6 @@
 // Modified by Cutroom. See THIRD_PARTY_NOTICES.md.
 import { decodedUrlPath } from "@hyperframes/parsers/asset-paths";
+import { decodeAuthoredAttribute } from "@hyperframes/parsers/html-attribute-spans";
 // fallow-ignore-file code-duplication complexity
 /**
  * HTML Compiler for Producer
@@ -1407,9 +1408,16 @@ async function downloadAndRewriteUrls(
   await Promise.all(
     [...urlSet].map(async (url) => {
       try {
-        const localPath = await downloadToTemp(url, remoteDir, undefined, undefined, undefined, {
-          onTelemetry: logRemoteDownloadTelemetry,
-        });
+        const localPath = await downloadToTemp(
+          decodeAuthoredAttribute(url),
+          remoteDir,
+          undefined,
+          undefined,
+          undefined,
+          {
+            onTelemetry: logRemoteDownloadTelemetry,
+          },
+        );
         urlToLocal.set(url, localPath);
       } catch (err) {
         const identity = safeDownloadUrlIdentity(url);
@@ -1664,7 +1672,7 @@ async function inlineExternalFontStylesheets(html: string): Promise<string> {
     const tag = linkMatch[0];
     const hrefMatch = hrefRe.exec(tag);
     if (!hrefMatch?.[1]) continue;
-    const href = hrefMatch[1];
+    const href = decodeAuthoredAttribute(hrefMatch[1]);
     if (!/^https?:\/\//i.test(href)) continue;
     if (isGoogleFontsUrl(href)) continue;
     linkMatches.push({ fullMatch: tag, href });

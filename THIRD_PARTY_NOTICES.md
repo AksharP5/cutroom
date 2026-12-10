@@ -58,6 +58,8 @@ Cutroom modified the vendored audio automation and speed ramp sources to extend 
 
 The vendored producer uses core's mounted scene path resolution and nested mount identity, just as the preview compiler does.
 
+The vendored producer decodes character references in remote media, background and stylesheet URLs it reads from markup before downloading them.
+
 ## GSAP
 
 GSAP 3.15.0 retains its [Standard No Charge License](https://gsap.com/community/standard-license/), including restrictions on competing visual animation builders. Cutroom's scope is local video composition and export. The licensor's FAQ permits AI-generated GSAP code and niche visual tools that do not directly compete with Webflow. Reassess that license before adding website-building capabilities or changing the product's scope. GSAP is not covered by Cutroom's MIT license. New projects copy the installed `dist/gsap.min.js` distribution, including its embedded copyright and license notice, into `assets/vendor/` for offline preview and export.
@@ -79,6 +81,8 @@ Phosphor icons retain the MIT license of `@phosphor-icons/react`. React, Hono, Z
 `src/client/reset.css` is Tailwind CSS v4.3.5's preflight stylesheet, MIT-licensed, with its theme lookups replaced by Cutroom's font tokens and a pointer cursor on enabled buttons. Its notice is preserved in [licenses/TAILWIND-PREFLIGHT.txt](licenses/TAILWIND-PREFLIGHT.txt).
 
 Lightning CSS 1.33.0 parses and rewrites the inspector's inline opacity styles. Its MPL-2.0 license is retained in `node_modules/lightningcss/LICENSE`, including in the production package. The dependency source is unchanged.
+
+linkedom 0.18.15 retains its ISC license in `node_modules/linkedom/LICENSE`. Cutroom patches its attribute serializer (`patches/linkedom@0.18.15.patch`) to escape `&`, `<`, `>` and non-breaking spaces in HTML attribute values, as browsers do, so text written as `&amp;amp;` survives every rewrite of a file.
 
 ## Packaged runtimes
 

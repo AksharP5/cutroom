@@ -81,5 +81,8 @@
   },
   "trustedDependencies": [
     "electron"
-  ]
+  ],
+  "patchedDependencies": {
+    "linkedom@0.18.15": "patches/linkedom@0.18.15.patch"
+  }
 }

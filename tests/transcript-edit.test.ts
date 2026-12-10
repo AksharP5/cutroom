@@ -1367,6 +1367,42 @@ test("anonymous media gains stable transcript identity before another clip is sp
   }
 });
 
+test("escaped attribute text in a hand-written file survives every write", async () => {
+  const fixture = await projectFixture();
+  const service = createTranscriptService(fixture.store, fixture.editInWindow);
+  try {
+    const project = await fixture.store.create({ name: "Escaped label" });
+    const file = join(project.path, "index.html");
+    const takes = [0, 4, 8]
+      .map(
+        (at) =>
+          `<audio src="speech.wav" class="clip" data-start="${at}" data-duration="4" data-media-start="${at}"></audio>`,
+      )
+      .join("");
+    await writeFile(
+      file,
+      `<html><body><main data-composition-id="main" data-duration="12"><div id="label" class="clip" data-start="0" data-duration="4" data-track-index="1" title="R&amp;amp;D &lt;b&gt; &quot;q&quot; & z">R&amp;D</div>${takes}</main></body></html>`,
+    );
+    await writeFile(join(project.path, "speech.wav"), "unchanged source");
+    // Each import stamps an id on an anonymous take, rewriting the file.
+    for (const [index, at] of [0, 4, 8].entries()) {
+      await service.importTranscript(project, {
+        sourceFile: "index.html",
+        mediaPath: "speech.wav",
+        elementId: `media:${index}`,
+        language: "en",
+        words: [{ id: "a", text: "A", start: at + 1, end: at + 2 }],
+      });
+      expect(/title="[^"]*"/.exec(await readFile(file, "utf8"))?.[0]).toBe(
+        'title="R&amp;amp;D &lt;b&gt; &quot;q&quot; &amp; z"',
+      );
+    }
+  } finally {
+    await service.dispose();
+    await fixture.close();
+  }
+});
+
 test("a fully cut take's script stays listed, and restoring its words asks for the file back", async () => {
   const fixture = await projectFixture();
   const service = createTranscriptService(fixture.store, fixture.editInWindow);
