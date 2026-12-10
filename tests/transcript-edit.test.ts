@@ -15,6 +15,7 @@ import { TranscriptSchema, TranscriptViewSchema } from "../src/shared/project";
 import { NotebookSchema } from "../src/shared/review";
 import { createTranscriptService } from "../src/server/transcript/service";
 import { transcriptsReply } from "../src/server/mcp/transcriptReply";
+import { cutMarks } from "../src/server/transcript/cuts";
 import { listMedia } from "../src/server/projects/media";
 import {
   EDIT_SUMMARY_HEADER,
@@ -1068,10 +1069,19 @@ test("a Script cut of a word a cold open repeats takes it from both, and restori
       await commands([{ type: "setTrack", ...back }]);
     }
     // Heard, the copy loses it too, as one ripple delete each, and says where else it went.
-    const removed = await cut("cut");
+    const heard = await service.cutWords(project, transcript.id, {
+      action: "cut",
+      wordIds: ["w13"],
+    });
+    const removed = heard.value.removed;
     expect(removed.map(({ start, also }) => [start, also])).toEqual([
       [0.5, true],
       [7.5, false],
+    ]);
+    // Each cut's mark names the word it took, the copy's as well as the take's.
+    expect(heard.review.marks?.map(({ words }) => words)).toEqual([
+      "word",
+      "word",
     ]);
     expect(await w13()).toBeNull();
     const [taken] = removed;
@@ -1632,6 +1642,35 @@ test("an agent's script cut marks the pieces it changed and where footage left, 
         .kind,
     ).toBe("agent");
   } finally {
+    await fixture.close();
+  }
+});
+
+test("a cut mark leaves out words on a locked track the ripple does not touch", async () => {
+  const { fixture, service, project, commands } = await offsetProject(
+    "Locked narration",
+    '<!doctype html><html><body><main data-composition-id="main" data-width="1920" data-height="1080" data-fps="30" data-duration="10"><video id="broll" class="clip" src="broll.mp4" muted data-start="0" data-duration="10" data-track-index="0" data-media-start="0"></video><audio id="narration" src="footage.mp4" data-start="0" data-duration="10" data-track-index="1" data-media-start="0"></audio></main></body></html>',
+  );
+  try {
+    const transcript = await service.importTranscript(project, {
+      sourceFile: "index.html",
+      mediaPath: "footage.mp4",
+      language: "en",
+      words: [{ id: "said", text: "said", start: 1, end: 1.6 }],
+    });
+    const marks = async () => {
+      const { timeline } = TimelineViewSchema.parse(
+        await (
+          await fixture.request(`/projects/${project.id}/timeline`)
+        ).json(),
+      );
+      return cutMarks([{ from: 30, to: 60 }], timeline, [transcript]);
+    };
+    expect(await marks()).toEqual([{ frame: 30, length: 30, words: "said" }]);
+    await commands([{ type: "setTrack", index: 1, locked: true }]);
+    expect(await marks()).toEqual([{ frame: 30, length: 30 }]);
+  } finally {
+    await service.dispose();
     await fixture.close();
   }
 });

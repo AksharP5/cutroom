@@ -5221,7 +5221,7 @@ function clearRange(
   );
 }
 
-function mergeRanges(
+export function mergeRanges(
   ranges: (readonly [number, number])[],
 ): [number, number][] {
   const merged: [number, number][] = [];

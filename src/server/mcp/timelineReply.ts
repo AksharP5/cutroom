@@ -385,7 +385,7 @@ export function editReply(
           : timeline,
       size: after.size,
       agentChanges: after.agentChanges,
-      agentFrames: after.agentFrames,
+      agentMarks: after.agentMarks,
     }),
   };
   if (

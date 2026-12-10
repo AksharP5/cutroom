@@ -63,8 +63,11 @@ import {
   pending,
   pendingBaselines,
   sourceResolved,
+  entryMarks,
 } from "./reviewLedger";
 import type { Entry, Ledger } from "./reviewLedger";
+import { shownLabel } from "../../shared/timeline/labels";
+import type { AgentMark, CutMark } from "../../shared/timeline/schema";
 import { fileContentVersion } from "@hyperframes/studio-server";
 import { rememberTimelineWrite } from "../timeline/watch";
 
@@ -596,18 +599,18 @@ export function createReviewService(store: ProjectStore) {
     batchLabels?: string[],
     origin?: string,
     frame?: number,
-    frames?: number[],
+    marks?: CutMark[],
     cut: string[] = [],
   ) => {
     const ledger = writableLedger(state.ledger);
-    const entryFrames = frames?.length ? frames : undefined;
+    const entryMarks = marks?.length ? marks : undefined;
     appendEdit(
       ledger,
       {
         historyId: entry?.id,
         label: entry?.label ?? "Edited source",
-        frame: entryFrames?.[0] ?? frame,
-        frames: entryFrames,
+        frame: entryMarks?.[0]?.frame ?? frame,
+        marks: entryMarks,
         cut: cut.length ? cut : undefined,
         at: new Date().toISOString(),
         by: actor ? "agent" : "human",
@@ -777,7 +780,7 @@ export function createReviewService(store: ProjectStore) {
       }
       const versions = await versionsFor(project, paths);
       const agentChanges = new Set<string>();
-      const agentFrames = new Set<number>();
+      const agentMarks: AgentMark[] = [];
       const reviewEntries: string[] = [];
       const clipEdits: ReturnType<typeof describeMember>[] = [];
       const latest = new Map<
@@ -796,8 +799,8 @@ export function createReviewService(store: ProjectStore) {
           (!local || entry.by !== "agent" || entry.accepted === true)
         )
           continue;
-        const entryFrames =
-          entry.frames ?? (entry.frame !== undefined ? [entry.frame] : []);
+        const cutMarks = entryMarks(entry);
+        let marked = false;
         for (const member of members(ledger, entry)) {
           const { composition, clipId } = member.target;
           if (keys) {
@@ -808,7 +811,7 @@ export function createReviewService(store: ProjectStore) {
           if (
             !detail &&
             (composition !== path ||
-              (clipId === null && entryFrames.length === 0) ||
+              (clipId === null && cutMarks.length === 0) ||
               (clipId !== null && agentChanges.has(clipId)))
           )
             continue;
@@ -821,7 +824,12 @@ export function createReviewService(store: ProjectStore) {
               // A clip the ripple only cut is marked by its cut frame, not its length.
               if (clipId !== null && !entry.cut?.includes(clipId))
                 agentChanges.add(clipId);
-              for (const at of entryFrames) agentFrames.add(at);
+              if (!marked) {
+                marked = true;
+                const label = shownLabel(entry.label);
+                for (const mark of cutMarks)
+                  agentMarks.push({ ...mark, label });
+              }
             }
             if (detail) clipEdits.push(describeMember(member, resolved));
             continue;
@@ -848,7 +856,7 @@ export function createReviewService(store: ProjectStore) {
       }
       return {
         agentChanges: [...agentChanges],
-        agentFrames: [...agentFrames],
+        agentMarks: agentMarks.toSorted((a, b) => a.frame - b.frame),
         reviewEntries,
         ...(detail && {
           clipEdits: keys
@@ -860,7 +868,7 @@ export function createReviewService(store: ProjectStore) {
       if (error instanceof ReviewFileError)
         return {
           agentChanges: [],
-          agentFrames: [],
+          agentMarks: [],
           reviewEntries: [],
           ...(detail && { clipEdits: [] }),
         };
@@ -971,7 +979,7 @@ export function createReviewService(store: ProjectStore) {
         label?: string | ((result: T) => string);
         batchLabels?: (result: T) => string[] | undefined;
         frame?: (result: T) => number | undefined;
-        frames?: (result: T) => number[] | undefined;
+        marks?: (result: T) => CutMark[] | undefined;
         shiftedClipIds?: (result: T) => ReadonlySet<string> | undefined;
         cutClipIds?: (result: T) => ReadonlySet<string>;
         origin?: string;
@@ -1056,7 +1064,7 @@ export function createReviewService(store: ProjectStore) {
             options.batchLabels?.(value),
             options.origin,
             options.frame?.(value),
-            options.frames?.(value),
+            options.marks?.(value),
             cut,
           );
         } catch (error) {
