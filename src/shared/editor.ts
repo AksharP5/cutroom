@@ -25,6 +25,8 @@ export interface EditorContext {
   selectedElementIds: string[];
   /** The selected clips by name, for the agent. */
   selectedClips?: SelectedClip[];
+  /** The In and Out marks in seconds, Out exclusive; absent when neither is set. */
+  range?: { in: number | null; out: number | null };
 }
 
 /** A note marked on the picture, ready to save. With strokes it is a drawing, otherwise a comment. */

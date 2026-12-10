@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef } from "react";
 import type { ReactNode, RefObject } from "react";
 import { X } from "@phosphor-icons/react";
+import { focusPanel } from "../keymap";
 
 export function Modal({
   title,
@@ -28,11 +29,15 @@ export function Modal({
       dialog?.close();
       const topDialog = [...document.querySelectorAll("dialog[open]")].at(-1);
       if (
-        opener instanceof HTMLElement &&
-        opener.isConnected &&
-        (!topDialog || topDialog.contains(opener))
+        !(opener instanceof HTMLElement) ||
+        !opener.isConnected ||
+        (topDialog && !topDialog.contains(opener))
       )
-        opener.focus({ preventScroll: true });
+        return;
+      opener.focus({ preventScroll: true });
+      // A panel its panel key focused stops being focusable when it loses focus.
+      if (document.activeElement !== opener && !opener.matches(":disabled"))
+        focusPanel(opener);
     };
   }, [initialFocus]);
   return (

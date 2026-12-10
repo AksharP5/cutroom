@@ -111,7 +111,8 @@ export function timedCaptureMedia(
 
 /**
  * Keep the authored DOM in place. Detach only a video source that none of the
- * capture frames or exported sound need. Stills keep their intrinsic layout.
+ * capture frames or exported sound need: one outside the frames, or disabled.
+ * Stills keep their intrinsic layout.
  */
 export function captureDocument(
   html: string,
@@ -198,9 +199,15 @@ export function captureDocument(
     const start = seconds(attribute(clip, "data-start"));
     const length = seconds(attribute(clip, "data-duration"));
     if (start === null || length === null || length <= 0) continue;
-    if (shown.some((run) => start < run.end && run.start < start + length))
+    // A disabled clip is neither drawn nor heard, as a Resolve layer disables every other clip.
+    const disabled = attribute(clip, "data-hidden") !== undefined;
+    if (
+      !disabled &&
+      shown.some((run) => start < run.end && run.start < start + length)
+    )
       continue;
     if (
+      !disabled &&
       attribute(clip, "muted") === undefined &&
       attribute(clip, "data-has-audio") !== "false"
     )
