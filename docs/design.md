@@ -61,15 +61,15 @@ Tabular figures (`--font-num`, declared as `"Inter Tabular"` over the same varia
 
 Martian Mono (`--font-code` at `--stretch-code`) belongs only on code, file paths, and commands. Keyboard shortcuts in `<kbd>` use `--font-sans`.
 
-| Token | Use |
-| ---------------- | ---: | --------------------------------------------------------------------------- |
-| `--type-2xs` | Ruler labels, marker names, clip names, track IDs, meter scale, run counts. |
-| `--type-xs` | Metadata, durations, key names, inspector labels, code blocks. |
-| `--type-sm` | Rows, controls, tabs, section heads, fields. |
-| `--type-md` | Chat body, dialog body, project names, HUD. |
-| `--type-lg` | Dialog titles, Projects heading on Home. |
-| `--type-clock` | Transport timecode. |
-| `--type-display` | Home display heading. |
+| Token            | Use                                                                         |
+| ---------------- | --------------------------------------------------------------------------- |
+| `--type-2xs`     | Ruler labels, marker names, clip names, track IDs, meter scale, run counts. |
+| `--type-xs`      | Metadata, durations, key names, inspector labels, code blocks.              |
+| `--type-sm`      | Rows, controls, tabs, section heads, fields.                                |
+| `--type-md`      | Chat body, dialog body, project names, HUD.                                 |
+| `--type-lg`      | Dialog titles, Projects heading on Home.                                    |
+| `--type-clock`   | Transport timecode.                                                         |
+| `--type-display` | Home display heading.                                                       |
 
 Timecode renders as `HH:MM:SS:FF` through [TimecodeText.tsx](../src/client/components/TimecodeText.tsx) inside a `--font-num` parent, quieting leading zero groups with `--text-quiet` (or `--on-selection-quiet` on paper).
 
