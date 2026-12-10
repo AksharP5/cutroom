@@ -27,7 +27,7 @@ const PlanSchema = z.object({
 async function applyPlan(
   projectId: string,
   composition: string,
-  kind: "duck" | "loudness",
+  kind: "duck" | "carve" | "loudness",
   request: object,
   working: string,
 ) {
@@ -128,6 +128,17 @@ export function openClipMenu(
             ...(voices.length && { voices: voices.map((voice) => voice.id) }),
           },
           `Ducking ${clipName(bed)}…`,
+        ),
+      onCarve: (bed, voices) =>
+        void applyPlan(
+          projectId,
+          view.composition,
+          "carve",
+          {
+            bed: bed.id,
+            ...(voices.length && { voices: voices.map((voice) => voice.id) }),
+          },
+          `Carving ${clipName(bed)}…`,
         ),
       onNormalize: (clips) =>
         void applyPlan(
