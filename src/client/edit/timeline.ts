@@ -1003,15 +1003,15 @@ export function editCompositionSource<T>(
   composition: string,
   edit: () => Promise<T>,
 ) {
-  return queueNoteChange(projectId, () =>
-    afterTimelineEdits(projectId, async () => {
-      if (!isOpen(projectId, composition))
-        throw new Error("The open composition changed. Inspect motion again.");
-      const result = await edit();
-      await read(projectId, undefined, false, composition);
-      return result;
-    }),
-  );
+  // Joining the timeline queue now keeps this edit ahead of timeline edits made after it.
+  const saved = afterTimelineEdits(projectId, async () => {
+    if (!isOpen(projectId, composition))
+      throw new Error("The open composition changed. Inspect motion again.");
+    const result = await edit();
+    await read(projectId, undefined, false, composition);
+    return result;
+  });
+  return queueNoteChange(projectId, () => saved);
 }
 
 /**
@@ -2136,7 +2136,10 @@ export function stepHistory(
           expectedHistoryId ??
           takes?.historyId ??
           (notePending
-            ? (ownWrite?.entryId ?? nextId(await readHistory(projectId)))
+            ? ownWrite
+              ? // A write that made no entry leaves the one this press saw, never one another tab added.
+                (ownWrite.entryId ?? seen)
+              : nextId(await readHistory(projectId))
             : (priorStep || editPending) && !unseenUndo
               ? queued
               : seen);
