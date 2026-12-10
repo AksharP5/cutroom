@@ -1,3 +1,5 @@
+// Modified by Cutroom to apply the monitor volume and silence hidden media without
+// either write being mistaken for an authored volume edit.
 import { wallClearTimeout, wallSetTimeout } from "./wallClock";
 import { swallow } from "./diagnostics";
 import { isClipVisibleAt, isInClipWindow } from "./clipWindow";
