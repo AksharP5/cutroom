@@ -502,7 +502,7 @@ export function App() {
     const [
       { transport, useTransport },
       { openComposition },
-      { loadTimeline, useTimeline },
+      { currentCompositionEpoch, loadTimeline, useTimeline },
     ] = await Promise.all([
       import("./edit/transport"),
       import("./edit/compositions"),
@@ -521,11 +521,11 @@ export function App() {
     // A place past the end can be on a timeline the editor has yet to read, as a word restored
     // a moment ago is, so the editor reads it before the seek stops at the end.
     if (frame() >= useTransport.getState().duration) {
-      const { composition } = useTimeline.getState();
+      const epoch = currentCompositionEpoch();
       await loadTimeline(expectedProject, projectRequests.current.signal);
       if (
         activeProjectId.current !== expectedProject ||
-        useTimeline.getState().composition !== composition
+        currentCompositionEpoch() !== epoch
       )
         return;
     }
