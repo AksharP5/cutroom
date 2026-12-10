@@ -18,14 +18,50 @@ const propertyOf = (declaration: Declaration) =>
       ? declaration.value.propertyId.property
       : declaration.property;
 
-const isRgb = (value: object): value is Rgb =>
-  "r" in value && "g" in value && "b" in value;
+// Lightning CSS turns hex, rgb() and hsl() into "rgb"; other spaces keep their own channels.
+const SPACES = new Set([
+  "lab",
+  "lch",
+  "oklab",
+  "oklch",
+  "srgb",
+  "srgb-linear",
+  "display-p3",
+  "a98-rgb",
+  "prophoto-rgb",
+  "rec2020",
+  "xyz-d50",
+  "xyz-d65",
+]);
 
-const coloursIn = (value: unknown): Rgb[] => {
+type Colour = { rgb: Rgb } | { space: string };
+
+const coloursIn = (value: unknown): Colour[] => {
   if (typeof value !== "object" || value === null) return [];
-  if (isRgb(value)) return [value];
+  if ("type" in value && typeof value.type === "string") {
+    if (
+      value.type === "rgb" &&
+      "r" in value &&
+      "g" in value &&
+      "b" in value &&
+      typeof value.r === "number" &&
+      typeof value.g === "number" &&
+      typeof value.b === "number"
+    )
+      return [{ rgb: { r: value.r, g: value.g, b: value.b } }];
+    if (SPACES.has(value.type)) return [{ space: value.type }];
+  }
   return Object.values(value).flatMap(coloursIn);
 };
+
+const containsIdent = (value: unknown, ident: string): boolean =>
+  typeof value === "object" &&
+  value !== null &&
+  (("type" in value &&
+    value.type === "ident" &&
+    "value" in value &&
+    value.value === ident) ||
+    Object.values(value).some((child) => containsIdent(child, ident)));
 
 const hue = ({ r, g, b }: Rgb) => {
   const max = Math.max(r, g, b);
@@ -62,16 +98,19 @@ for (const file of new Bun.Glob("**/*.css").scanSync(client))
             declarations.push({ file, line: loc.line, declaration });
         },
         keyframes({ value: { name, keyframes: frames, loc } }) {
+          const frameDeclarations = frames.flatMap(
+            ({ declarations: block }) => [
+              ...(block.declarations ?? []),
+              ...(block.importantDeclarations ?? []),
+            ],
+          );
+          for (const declaration of frameDeclarations)
+            declarations.push({ file, line: loc.line, declaration });
           keyframes.push({
             file,
             line: loc.line,
             name: name.value,
-            properties: frames.flatMap(({ declarations: block }) =>
-              [
-                ...(block.declarations ?? []),
-                ...(block.importantDeclarations ?? []),
-              ].map(propertyOf),
-            ),
+            properties: frameDeclarations.map(propertyOf),
           });
         },
         "custom-media"({ value: { name, query } }) {
@@ -91,12 +130,15 @@ for (const file of new Bun.Glob("**/*.css").scanSync(client))
     },
   });
 
-const colours = declarations.flatMap((entry) =>
-  coloursIn(entry.declaration.value).map((rgb) => ({
+const found = declarations.flatMap((entry) =>
+  coloursIn(entry.declaration.value).map((colour) => ({
     ...entry,
     property: propertyOf(entry.declaration),
-    rgb,
+    colour,
   })),
+);
+const colours = found.flatMap(({ colour, ...entry }) =>
+  "rgb" in colour ? [{ ...entry, rgb: colour.rgb }] : [],
 );
 const inTokens = colours.filter(({ file }) => file === "tokens.css");
 
@@ -115,7 +157,12 @@ test("chrome animations end: no infinite iteration count", () => {
           ({ iterationCount }) => iterationCount.type === "infinite",
         )) ||
       (declaration.property === "animation-iteration-count" &&
-        declaration.value.some(({ type }) => type === "infinite")),
+        declaration.value.some(({ type }) => type === "infinite")) ||
+      (declaration.property === "unparsed" &&
+        /^animation(-iteration-count)?$/.test(
+          declaration.value.propertyId.property,
+        ) &&
+        containsIdent(declaration.value.value, "infinite")),
   );
   expect(perpetual.map((entry) => at(entry))).toEqual([]);
 });
@@ -136,6 +183,15 @@ test("chrome keyframes animate only opacity, transforms and custom properties", 
       .map((property) => at(frames, frames.name, property)),
   );
   expect(painted).toEqual([]);
+});
+
+test("chrome colours are written as hex, rgb() or hsl(), so the hue checks can read them", () => {
+  const unreadable = found.flatMap(({ colour, ...entry }) =>
+    "space" in colour && entry.file !== "reset.css"
+      ? [at(entry, colour.space)]
+      : [],
+  );
+  expect(unreadable).toEqual([]);
 });
 
 test("surfaces are neutral grey, so nothing tints the footage", () => {
