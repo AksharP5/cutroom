@@ -56,7 +56,7 @@ export async function waitForNoteCaptures(
   }
 }
 
-/** Serialize note saves, Script cuts, and history steps. Captures stay outside; failures reach the caller. */
+/** Serialize note saves, Script cuts, source edits, and history steps. Captures stay outside; failures reach the caller. */
 export function queueNoteChange<T>(
   projectId: string,
   change: () => Promise<T>,
