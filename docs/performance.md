@@ -640,7 +640,7 @@ Every trial showed the expected picture and restored the source bytes on Undo. T
 
 ## Work counts
 
-Frame-time budgets measure what users feel, but on shared CI runners they need repeated runs and still fail when a runner is slow (see Zoom and ripple edits). `e2e/timeline-work-performance.spec.ts` gates the same hot gestures on how much work they cause instead, which depends on the code and not on the runner. The idea comes from Powermove's structural timeline tests; no code was taken.
+Frame-time budgets measure what users feel, but on shared CI runners they need repeated runs and still fail when a runner is slow (see Zoom and ripple edits). `e2e/timeline-work-performance.spec.ts` gates the same hot gestures on how much work they cause instead, which depends on the code and not on the runner.
 
 Each gesture runs once on the 500-clip `timelineWorkload` under a `devtools.timeline` trace. The counts are:
 

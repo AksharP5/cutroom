@@ -537,12 +537,12 @@ test.skipIf(!Bun.which("ffmpeg"))(
       );
       expect(copied).not.toContain(project.path);
 
-      const named = await call({
-        format: "resolve",
-        directory,
-        filename: "x.mp4",
-      });
-      expect(named.isError).toBe(true);
+      const named = await completed({ directory, filename: "review9-resolve" });
+      expect(named.outputPath).toBe(join(directory, "review9-resolve"));
+      expect(
+        (await call({ format: "resolve", directory, filename: "../escape" }))
+          .isError,
+      ).toBe(true);
     } finally {
       await client.close();
       await server.close();

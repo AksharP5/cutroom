@@ -258,6 +258,8 @@ export async function exportResolve(
   source: ResolveSource,
   options: {
     directory?: string;
+    /** The new folder's name; `<name> Resolve` when omitted. */
+    folder?: string;
     copyMedia: boolean;
     signal?: AbortSignal;
     onAssemble?: () => void;
@@ -342,7 +344,10 @@ export async function exportResolve(
     await mkdir(directory, { recursive: true });
   }
   const stem = safeName(source.name, "Cut");
-  const folder = await claimFolder(directory, `${stem} Resolve`);
+  const folder = await claimFolder(
+    directory,
+    options.folder ?? `${stem} Resolve`,
+  );
   try {
     const result = await writePackage(
       source,

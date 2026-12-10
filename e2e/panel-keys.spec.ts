@@ -210,7 +210,7 @@ test("panel keys leave a text field with its text kept, and a dialog keeps the k
   // The sheet lists the panel keys with the rest.
   await search.fill("focus media");
   await expect(
-    page.getByRole("region", { name: "Panels" }).locator("kbd"),
+    page.getByRole("group", { name: "Panels" }).locator("kbd"),
   ).toHaveText("Ctrl+2");
 });
 

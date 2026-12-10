@@ -444,6 +444,7 @@ export async function runProbeStage(input: ProbeStageInput): Promise<ProbeStageR
       const motionBlur = job.config.motionBlur;
       const captureFormat = resolveCaptureImageFormat({ needsAlpha, motionBlur });
       const captureOpts: CaptureOptions = {
+        readsSoundLengths: true,
         recordReferenceBackground: input.recordReferenceBackground,
         width,
         height,
