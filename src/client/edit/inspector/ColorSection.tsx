@@ -4,6 +4,7 @@ import { z } from "zod";
 import { sourceUrl } from "../../../shared/media";
 import {
   editGrade,
+  GRADE_PRESETS,
   LutInfoSchema,
   writeGrade,
 } from "../../../shared/timeline/grade";
@@ -164,6 +165,7 @@ const SLIDER_KEYS = new Set([
 /** How long the keys rest before a run of slider steps saves. */
 const KEY_PAUSE = 400;
 const NONE = "";
+const CUSTOM = "custom";
 const IMPORT = "\u0000import";
 
 /** The project's LUTs, read when the section opens and again after an import. */
@@ -410,6 +412,9 @@ export function ColorSection({
   const lutPath = (src: string) =>
     luts?.find((lut) => sourceUrl(composition, lut.path) === src)?.path ?? src;
   const current = grade?.lut ? lutPath(grade.lut.src) : NONE;
+  const preset = GRADE_PRESETS.find((each) =>
+    BASIC.every(({ key }) => (grade?.adjust?.[key] ?? 0) === each.adjust[key]),
+  );
   const chooseLut = (path: string) => {
     if (path === IMPORT) {
       file.current?.click();
@@ -475,6 +480,22 @@ export function ColorSection({
       </button>
       {restriction && <p className="inspector-color-note">{restriction}</p>}
       {clip.adjustment && <UngradedHere clip={clip} />}
+      <Row label="Preset">
+        <SelectMenu
+          label="Preset"
+          value={preset?.id ?? CUSTOM}
+          disabled={locked}
+          options={[
+            ...GRADE_PRESETS.map(({ id, label }) => ({ value: id, label })),
+            ...(preset ? [] : [{ value: CUSTOM, label: "Custom" }]),
+          ]}
+          onChange={(id) => {
+            const chosen = GRADE_PRESETS.find((each) => each.id === id);
+            if (chosen)
+              void save(`Apply ${chosen.label} preset`, { preset: chosen.id });
+          }}
+        />
+      </Row>
       <Row label="LUT">
         <SelectMenu
           label="LUT"

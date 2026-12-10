@@ -78,7 +78,7 @@ async function footageProject(
     ).json(),
   );
   const content = source.content
-    .replace(/<div id="(headline|caption)"[^\n]*<\/div>\n/g, "")
+    .replace(/<div id="(rule|headline|caption)"[^\n]*<\/div>\n/g, "")
     .replace(
       "</main>",
       linked

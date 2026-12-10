@@ -1461,8 +1461,7 @@ export function Timeline({
   const widthZooms = useMemo(() => {
     const stops = new Set(clipWidthZooms(timeline.clips, CLIP_GAP_MIN_WIDTH));
     for (const clip of timeline.clips)
-      if (!namedByRun.has(clip.id))
-        stops.add(CLIP_LABEL_MIN_WIDTH / clip.duration);
+      stops.add(CLIP_LABEL_MIN_WIDTH / clip.duration);
     for (const trackRuns of runs.values())
       for (const run of trackRuns) {
         const frames = run.end - run.start;
@@ -1470,7 +1469,7 @@ export function Timeline({
         stops.add((NAME_MIN_WIDTH * run.clips.length) / frames);
       }
     return [...stops].sort((left, right) => left - right);
-  }, [timeline.clips, namedByRun, runs]);
+  }, [timeline.clips, runs]);
   const latestWidthZooms = useRef(widthZooms);
   latestWidthZooms.current = widthZooms;
   const hasImageBindings = useMemo(
@@ -2020,14 +2019,22 @@ export function Timeline({
       })
     : [];
 
-  const selectedByTrack = new Map<number, number>();
+  const soleOnTrack = new Map<number, string | null>();
   for (const { clip } of clips) {
-    if (selection.ids.has(clip.id))
-      selectedByTrack.set(
-        clip.track,
-        (selectedByTrack.get(clip.track) ?? 0) + 1,
-      );
+    if (!selection.ids.has(clip.id)) continue;
+    soleOnTrack.set(clip.track, soleOnTrack.has(clip.track) ? null : clip.id);
   }
+  const soleSelected = (clip: Clip) => {
+    if (soleOnTrack.get(clip.track) !== clip.id) return false;
+    if (clip.title || clip.textPreview || clip.versions || offsets.has(clip.id))
+      return false;
+    const picture = synced.get(clip.id);
+    return !(
+      picture &&
+      picture.src === clip.src &&
+      selection.ids.has(picture.id)
+    );
+  };
 
   return (
     <div className="tl" style={{ "--span": SPAN }}>
@@ -2509,7 +2516,8 @@ export function Timeline({
                             run.end > mounted.frames.from &&
                             zoom >=
                               CLIP_LABEL_MIN_WIDTH / (run.end - run.start) &&
-                            !namedByPicture(run),
+                            !namedByPicture(run) &&
+                            !soleSelected(run.first),
                         )
                         .map((run) => (
                           <RunLabel
@@ -2532,23 +2540,11 @@ export function Timeline({
                           const selected = selection.ids.has(clip.id);
                           const picture = synced.get(clip.id);
                           const inRun = namedByRun.has(clip.id);
-                          const named =
-                            !inRun &&
-                            !picture &&
+                          const sole = soleSelected(clip);
+                          const wide =
                             zoom >= CLIP_LABEL_MIN_WIDTH / clip.duration;
-                          // A selected clip gets its own name, clear of the run's label.
-                          const tag =
-                            selected &&
-                            !clip.title &&
-                            !clip.textPreview &&
-                            !clip.versions &&
-                            !offsets.has(clip.id) &&
-                            selectedByTrack.get(clip.track) === 1 &&
-                            !(
-                              picture &&
-                              picture.src === clip.src &&
-                              selection.ids.has(picture.id)
-                            );
+                          const named = (sole || (!inRun && !picture)) && wide;
+                          const tag = sole && !wide;
                           const offset = offsets.get(clip.id);
                           const offlineClip = offline.has(clip.id);
                           // The name strip does not control title text, sync, or version badges.
