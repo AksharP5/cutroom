@@ -39,6 +39,7 @@ import { createLibrary } from "./library/registry";
 import { createLibraryPreviews } from "./library/preview";
 import { createLibraryRoutes } from "./library/routes";
 import { allowsLocalRequest } from "./localAccess";
+import { createPlaybackLogRoutes } from "./playbackLog";
 
 export async function createApp(
   options: {
@@ -231,6 +232,10 @@ export async function createApp(
   app.route("/api/cutroom", createAgentRoutes(agents));
   app.route("/api/cutroom", media);
   app.route("/api", editor);
+  app.route(
+    "/api/cutroom",
+    createPlaybackLogRoutes(dataDir, media.media.workedWithin),
+  );
   const mcp = createMcpHttpHandler({ baseUrl });
   app.all("/mcp", (c) => mcp(c.req.raw));
   app.get("/health", (c) => c.json({ ok: true, app: "cutroom", version }));
