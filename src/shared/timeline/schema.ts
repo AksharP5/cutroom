@@ -1113,7 +1113,7 @@ export const CommandSchema = z.discriminatedUnion("type", [
           "Authored fade-out length in frames; 0 clears it. Playback proportionally scales fades to fit the clip.",
         ),
       fx: FxChainInputSchema.optional().describe(
-        "Replace the clip's audio effects, in signal order. Each entry is an effect {type, params, enabled, id} or a preset {preset}; an entry naming an existing id keeps the values it leaves out. [] removes them",
+        "Replace the clip's audio effects, in signal order. Each entry is an effect {type, params, enabled, id}, a preset {preset} or a job {job}; an entry naming an existing id keeps the values it leaves out. [] removes them",
       ),
       opacity: opacity.nullable().optional(),
       x: position.optional(),
