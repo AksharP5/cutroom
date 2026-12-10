@@ -98,16 +98,23 @@ function measureSide(
     clip.loop && clip.sourceDuration !== null && clip.sourceDuration > first
       ? clip.sourceDuration - first
       : Infinity;
-  /** The pass a source time is in; an interval's end belongs to the pass it ends. */
-  const pass = (source: number, closing: boolean) =>
-    loop === Infinity
-      ? 0
-      : closing
-        ? Math.max(0, Math.ceil((source - first) / loop) - 1)
-        : Math.floor((source - first) / loop);
+  /**
+   * The pass a source time is in; an interval's end belongs to the pass it ends. A time within a
+   * billionth of a pass of a wrap is on it, since seconds here are rounded from exact times.
+   */
+  const pass = (source: number, closing: boolean) => {
+    if (loop === Infinity) return 0;
+    const passes = (source - first) / loop;
+    return closing
+      ? Math.max(0, Math.ceil(passes - 1e-9) - 1)
+      : Math.floor(passes + 1e-9);
+  };
   const level = () => {
     if (!("levels" in sound)) return { levelDb: null, peaks: sound.missing };
     const [from, to] = [sourceOf(inner), sourceOf(at)].sort((a, b) => a - b);
+    // A window as long as the loop hears all of it.
+    if (to! - from! >= loop)
+      return { levelDb: sound.levels.peak(first, first + loop) };
     let levelDb = -Infinity;
     for (let cycle = pass(from!, false); cycle <= pass(to!, true); cycle++) {
       const shift = cycle * loop || 0;

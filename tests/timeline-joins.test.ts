@@ -314,6 +314,27 @@ test.skipIf(!ready)(
         },
       ]);
 
+      // Two passes of a 0.2 s loop end on a wrap that floating-point seconds put just past it.
+      await Bun.$`ffmpeg -v error -nostdin -f lavfi -i ${"aevalsrc='if(between(t,0.05,0.15),0.5*sin(2*PI*440*t),0)':s=48000:d=0.3"} -c:a pcm_s16le ${join(project.path, "short.wav")}`;
+      await writeFile(
+        join(project.path, "short.html"),
+        composition(4, [
+          '<audio id="short" class="clip" src="short.wav" loop data-start="1" data-duration="0.4" data-media-start="0.1" data-track-index="0"></audio>',
+        ]),
+      );
+      await script("short.html", "short.wav", [
+        { id: "s0", text: "short", start: 0.05, end: 0.15 },
+      ]);
+      let short = await call({ composition: "short.html", all: true });
+      for (let tries = 0; short.summary.unmeasured && tries < 200; tries++) {
+        await Bun.sleep(50);
+        short = await call({ composition: "short.html", all: true });
+      }
+      expect(short.joins[1]).toMatchObject({
+        frame: 42,
+        out: { clipId: "short", levelDb: -90.3, word: null, gapMs: 150 },
+      });
+
       // A thousand cuts, every one through a word, answer with a page, not the lot.
       await writeFile(
         join(project.path, "long.html"),
