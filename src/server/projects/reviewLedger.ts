@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { ClipEditSchema } from "../../shared/timeline/schema";
+import { ClipEditSchema, CutMarkSchema } from "../../shared/timeline/schema";
 import { missingSignature } from "./changes";
 
 export const LegacyEditSchema = ClipEditSchema.omit({
@@ -31,7 +31,9 @@ const entrySchema = ClipEditSchema.pick({
   label: true,
   frame: true,
 }).extend({
+  // Older entries kept bare cut frames; new ones write `marks`.
   frames: z.array(index).optional(),
+  marks: z.array(CutMarkSchema).optional(),
   // Members a ripple only cut, outside the clips the edit named.
   cut: z.array(z.string()).optional(),
   noteIds: z.array(z.string()),
@@ -177,6 +179,13 @@ export function describeMember(member: Member, resolved: boolean): ClipEdit {
     ...(entry.noteIds.length > 0 && { noteIds: entry.noteIds }),
   };
 }
+
+/** Where an entry's ripple closed, from its marks or, in an older ledger, its frames. */
+export const entryMarks = (entry: Entry) =>
+  entry.marks ??
+  (entry.frames ?? (entry.frame === undefined ? [] : [entry.frame])).map(
+    (frame) => ({ frame }),
+  );
 
 export function* activeEntries(ledger: Ledger, undone: ReadonlySet<string>) {
   for (const entry of ledger.edits)

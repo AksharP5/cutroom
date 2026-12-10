@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { AGENT_HEADER } from "../src/shared/review";
+import { AGENT_HEADER, REVIEW_LEDGER_PATH } from "../src/shared/review";
 import {
   EDIT_SUMMARY_HEADER,
   TimelineViewSchema,
@@ -424,7 +424,18 @@ test("agent ripple deletes exclude shifted downstream clips, record the cut fram
     expect(afterRipple.agentChanges).not.toContain("d");
     expect(afterRipple.agentChanges).not.toContain("e");
     expect(afterRipple.agentChanges).not.toContain("f");
-    expect(afterRipple.agentFrames).toEqual([150]);
+    expect(afterRipple.agentMarks).toEqual([
+      { frame: 150, label: "Ripple delete b and c" },
+    ]);
+    // A ledger from before cut marks kept bare frames, and still reads as the same mark.
+    const ledgerPath = join(project.path, REVIEW_LEDGER_PATH);
+    const saved = await readFile(ledgerPath, "utf8");
+    expect(saved).toContain('"marks":[{"frame":150}]');
+    await writeFile(
+      ledgerPath,
+      saved.replace('"marks":[{"frame":150}]', '"frames":[150]'),
+    );
+    expect((await read()).agentMarks).toEqual(afterRipple.agentMarks);
 
     // Undo restores both the deleted clips and the shifted clips' positions.
     const full = await read();
@@ -447,7 +458,7 @@ test("agent ripple deletes exclude shifted downstream clips, record the cut fram
         ["f", 750],
       ],
     );
-    expect(restored.agentFrames).toEqual([]);
+    expect(restored.agentMarks?.map(({ frame }) => frame)).toEqual([]);
 
     // Redo and Accept clears the agent change and cut tick.
     const redo = await app.request(`/api/cutroom${path}/history/redo`, {
@@ -457,7 +468,7 @@ test("agent ripple deletes exclude shifted downstream clips, record the cut fram
     });
     expect(redo.status, await redo.clone().text()).toBe(200);
     const afterRedo = await read();
-    expect(afterRedo.agentFrames).toEqual([150]);
+    expect(afterRedo.agentMarks?.map(({ frame }) => frame)).toEqual([150]);
     const redoRow = afterRedo.clipEdits?.find((edit) => edit.by === "agent");
     await review.acceptChanges(project, undefined, undefined, {
       composition: "index.html",
@@ -465,7 +476,7 @@ test("agent ripple deletes exclude shifted downstream clips, record the cut fram
     });
     const afterAccept = await read();
     expect(afterAccept.agentChanges).toEqual([]);
-    expect(afterAccept.agentFrames).toEqual([]);
+    expect(afterAccept.agentMarks?.map(({ frame }) => frame)).toEqual([]);
 
     // A deliberate non-ripple move still marks the moved clip as changed, including an overwrite move that trims the clip it lands on.
     const afterMove = await agentCommand("Move f earlier over e", [
@@ -520,7 +531,7 @@ test("an agent ripple under a music bed marks the cut, not the bed's whole lengt
     // The bed's two pieces would make the span cover the whole timeline; the tick at the cut
     // marks them instead. They stay in the edit for review. b is gone, so it draws nothing.
     expect(after.agentChanges).toEqual(["b"]);
-    expect(after.agentFrames).toEqual([150]);
+    expect(after.agentMarks?.map(({ frame }) => frame)).toEqual([150]);
     expect(
       after.clipEdits
         ?.filter((edit) => edit.by === "agent")
@@ -631,7 +642,7 @@ test("clips an agent adds after its ripple keep their marks on the tracks it cut
     expect(after.agentChanges?.toSorted()).toEqual(
       ["b", "broll", "broll-sound", "newtitle", pasted!.id].toSorted(),
     );
-    expect(after.agentFrames).toContain(150);
+    expect(after.agentMarks?.map(({ frame }) => frame)).toContain(150);
   } finally {
     await fixture.close();
   }
@@ -673,7 +684,7 @@ test("closeGap records the gap start frame rather than an arbitrary frame inside
     );
     expect(response.status, await response.clone().text()).toBe(200);
     const after = TimelineViewSchema.parse(await response.json());
-    expect(after.agentFrames).toEqual([150]);
+    expect(after.agentMarks?.map(({ frame }) => frame)).toEqual([150]);
     expect(after.agentChanges).not.toContain("b");
     expect(after.agentChanges).not.toContain("d");
   } finally {
@@ -721,7 +732,9 @@ test("non-adjacent ripple deletes record every post-ripple cut frame, and swap o
     const afterTwoCuts = await agentCommand("Ripple delete b and e", [
       { type: "remove", clipIds: ["b", "e"], ripple: true },
     ]);
-    expect(afterTwoCuts.agentFrames).toEqual([150, 300]);
+    expect(afterTwoCuts.agentMarks?.map(({ frame }) => frame)).toEqual([
+      150, 300,
+    ]);
     expect(afterTwoCuts.agentChanges).not.toContain("x");
     expect(afterTwoCuts.agentChanges).not.toContain("f");
 
@@ -745,7 +758,7 @@ test("non-adjacent ripple deletes record every post-ripple cut frame, and swap o
     expect(afterInsert.agentChanges).toContain("intro");
     expect(afterInsert.agentChanges).not.toContain("x");
     expect(afterInsert.agentChanges).not.toContain("f");
-    expect(afterInsert.agentFrames).toEqual([240]);
+    expect(afterInsert.agentMarks?.map(({ frame }) => frame)).toEqual([240]);
 
     await review.acceptChanges(project);
 

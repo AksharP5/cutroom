@@ -728,9 +728,9 @@ async function noticeOutside(
   if (!change.timelineChanged) return;
   if (!outsideStarted) outsideStarted = Date.now();
   for (const [id, kind] of change.changes) outsideClips.set(id, kind);
-  const priorFrames = new Set(before.agentFrames);
-  for (const at of after.agentFrames ?? [])
-    if (!priorFrames.has(at)) outsideFrames.add(at);
+  const priorFrames = new Set(before.agentMarks?.map(({ frame }) => frame));
+  for (const { frame } of after.agentMarks ?? [])
+    if (!priorFrames.has(frame)) outsideFrames.add(frame);
   for (const edit of details?.clipEdits ?? [])
     if (edit.by === "agent" && edit.frame !== undefined)
       outsideFrames.add(edit.frame);
@@ -763,7 +763,7 @@ async function noticeOutside(
         const all = agentSpans(
           view.timeline.clips,
           new Set(view.agentChanges),
-          view.agentFrames,
+          view.agentMarks,
         );
         return (
           all.find(({ clips }) => clips.some((clip) => changed.has(clip))) ??

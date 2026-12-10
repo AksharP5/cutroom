@@ -88,13 +88,13 @@ export function ProgrammeRail({
   );
   const clips = timeline?.clips;
   const agentChanges = useTimeline((state) => state.view?.agentChanges);
-  const agentFrames = useTimeline((state) => state.view?.agentFrames);
+  const agentMarks = useTimeline((state) => state.view?.agentMarks);
   const spans = useMemo(
     () =>
-      clips && (agentChanges?.length || agentFrames?.length)
-        ? agentSpans(clips, new Set(agentChanges), agentFrames)
+      clips && (agentChanges?.length || agentMarks?.length)
+        ? agentSpans(clips, new Set(agentChanges), agentMarks)
         : [],
-    [clips, agentChanges, agentFrames],
+    [clips, agentChanges, agentMarks],
   );
   const played = useRef<HTMLSpanElement>(null);
   const tick = useRef<HTMLSpanElement>(null);
@@ -287,7 +287,7 @@ export function ProgrammeRail({
         )}
         {spans.map(({ from, to }) => (
           <span
-            key={from}
+            key={`${from}-${to}`}
             className="programme-agent"
             style={spanStyle(from, to, duration)}
           />

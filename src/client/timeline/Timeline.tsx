@@ -44,6 +44,7 @@ import {
   LockSimpleOpen,
 } from "@phosphor-icons/react";
 import type {
+  AgentMark,
   Clip,
   Fps,
   Marker,
@@ -67,6 +68,8 @@ import {
   clipWidthZoom,
   clipWidthZooms,
   agentSpans,
+  clusterMarks,
+  marksLabel,
   CLIP_GAP_MIN_WIDTH,
   CLIP_LABEL_MIN_WIDTH,
   clipGap,
@@ -173,7 +176,7 @@ export interface TimelineProps {
   pins: readonly TimelinePin[];
   /** Clips with agent edits awaiting review, drawn as spans on the ruler. */
   agentChanges?: ReadonlySet<string>;
-  agentFrames?: readonly number[];
+  agentMarks?: readonly AgentMark[];
   /** An agent span was clicked: select its clips so Changes lists the work. */
   onOpenAgentSpan?(span: AgentSpan): void;
   /** What the agent said of a span's work, for its tooltip. */
@@ -241,6 +244,8 @@ const pinLabels = {
 const MARKS_MIN_WIDTH = 28;
 /** Narrower agent spans draw as a tick, since their bracket ends would meet. */
 const SPAN_TICK_WIDTH = 10;
+/** `--size-pin-ruler`: a tick's width, so ticks closer than this overlap. */
+const PIN_RULER_SIZE = 6;
 /** A press on a span that travels this far scrubs instead of opening it. */
 const SPAN_CLICK_SLOP = 3;
 /** Keep positioned boxes once a fitted clip spans three CSS pixels. */
@@ -684,7 +689,13 @@ const Ruler = memo(function Ruler({
     setRevealed(reveal);
     setFlash(reveal);
   }
-  const inView = spans.filter(
+  // Ticks closer than their own width draw as one. Clustered before the view is cut, so a cut
+  // keeps its company as the ruler scrolls.
+  const drawn = useMemo(
+    () => clusterMarks(spans, PIN_RULER_SIZE / ppf),
+    [spans, ppf],
+  );
+  const inView = drawn.filter(
     (span) => span.to >= frames.from && span.from <= frames.to,
   );
   const wide = (span: AgentSpan) =>
@@ -694,7 +705,7 @@ const Ruler = memo(function Ruler({
   const spanButton = (span: AgentSpan, tick: boolean) => (
     <button
       key={spanKey(span)}
-      className={`tl-agent-span${tick ? " tick" : ""}${flash?.from === span.from ? " shown" : ""}`}
+      className={`tl-agent-span${tick ? " tick" : ""}${flash && (span.clips.length ? flash.from === span.from : span.from <= flash.from && flash.from <= span.to) ? " shown" : ""}`}
       data-agent-span={spanKey(span)}
       data-unscaled={tick || undefined}
       style={
@@ -703,14 +714,14 @@ const Ruler = memo(function Ruler({
           : { "--f": span.from, "--d": span.to - span.from }
       }
       title={
-        described?.span === span
-          ? described.title
-          : span.clips.length
-            ? `${span.clips.length} clip${span.clips.length === 1 ? "" : "s"}`
-            : "Agent edit"
+        !span.clips.length
+          ? marksLabel(span.marks, fps)
+          : described?.span === span
+            ? described.title
+            : `${span.clips.length} clip${span.clips.length === 1 ? "" : "s"}`
       }
       onPointerEnter={() => {
-        if (described?.span !== span)
+        if (span.clips.length && described?.span !== span)
           void describeSpan(span).then((title) =>
             setDescribed({ span, title }),
           );
@@ -1134,7 +1145,7 @@ export function Timeline({
   clock,
   pins,
   agentChanges,
-  agentFrames,
+  agentMarks,
   onOpenAgentSpan,
   agentSpanLabel,
   selection,
@@ -1399,10 +1410,10 @@ export function Timeline({
   const tracks = useMemo(() => clipsByTrack(timeline.clips), [timeline.clips]);
   const spans = useMemo(
     () =>
-      agentChanges?.size || agentFrames?.length
-        ? agentSpans(timeline.clips, agentChanges ?? new Set(), agentFrames)
+      agentChanges?.size || agentMarks?.length
+        ? agentSpans(timeline.clips, agentChanges ?? new Set(), agentMarks)
         : [],
-    [timeline.clips, agentChanges, agentFrames],
+    [timeline.clips, agentChanges, agentMarks],
   );
   // Which videos are being prepared changes rarely, so clips render again only then. How far
   // each has come changes every second and goes to the grid's variables, which clips read.

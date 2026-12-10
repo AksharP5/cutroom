@@ -24,6 +24,8 @@ import {
   frameStep,
   majorTicks,
   agentSpans,
+  clusterMarks,
+  marksLabel,
   mountedRange,
   pageTarget,
   pictureSound,
@@ -949,10 +951,46 @@ test("agent spans follow runs of changed clips and skip untouched footage", () =
     clip("g", 2, 200, 10),
   ];
   expect(agentSpans(clips, new Set(["e", "a", "b", "f", "g"]))).toEqual([
-    { from: 0, to: 60, clips: ["a", "b"] },
-    { from: 100, to: 150, clips: ["f", "e"] },
-    { from: 200, to: 210, clips: ["g"] },
+    { from: 0, to: 60, clips: ["a", "b"], marks: [] },
+    { from: 100, to: 150, clips: ["f", "e"], marks: [] },
+    { from: 200, to: 210, clips: ["g"], marks: [] },
   ]);
+});
+
+test("a cut that says what it removed shows inside changed clips, and close cuts draw as one", () => {
+  const clips = [clip("a", 0, 0, 60), clip("b", 0, 60, 60)];
+  const pause = { label: "Cut every pause", length: 12, words: "um," };
+  const marks = [
+    { frame: 60, label: "Ripple delete" },
+    { frame: 30, ...pause },
+    { frame: 32, ...pause, words: "uh" },
+    { frame: 200, label: "Ripple delete" },
+  ];
+  const spans = agentSpans(clips, new Set(["a", "b"]), marks);
+  // The bare frame at 60 lies in the changed clips and adds nothing; both cuts at 30 and 32 show.
+  expect(spans.map(({ from, to }) => [from, to])).toEqual([
+    [0, 120],
+    [30, 30],
+    [32, 32],
+    [200, 200],
+  ]);
+  // At 1 px a frame the cuts 2 px apart overlap; at 10 px a frame each draws alone.
+  const close = clusterMarks(spans, 6 / 1);
+  expect(close.map(({ from, to, marks }) => [from, to, marks.length])).toEqual([
+    [0, 120, 0],
+    [30, 32, 2],
+    [200, 200, 1],
+  ]);
+  expect(clusterMarks(spans, 6 / 10)).toHaveLength(4);
+  const fps = { num: 30, den: 1 };
+  expect(marksLabel([marks[1]!], fps)).toBe('Cut every pause · 0.4 s · "um,"');
+  expect(marksLabel(close[1]!.marks, fps)).toBe(
+    "Cut every pause · 2 cuts · 0.8 s",
+  );
+  expect(marksLabel([marks[3]!], fps)).toBe("Ripple delete");
+  expect(marksLabel([{ frame: 0, label: "Cut", length: 2 }], fps)).toBe(
+    "Cut · 2 frames",
+  );
 });
 
 test("sound linked to a picture is its speech, other sound is not", () => {
