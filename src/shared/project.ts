@@ -56,20 +56,6 @@ export const WordSchema = z
   })
   .refine((word) => word.end > word.start, "Word end must follow its start");
 
-/**
- * A clip edge a Script cut trimmed, which the timeline can't show afterwards: how many frames it
- * lost, and the clip as the cut left it, so Restore trusts the note only while the clip is unchanged.
- */
-export const CutEdgeSchema = z.object({
-  clipId: z.string(),
-  edge: z.enum(["start", "end"]),
-  frames: z.number().int().positive(),
-  duration: z.number().int().positive(),
-  mediaStart: z.number().nullable(),
-  playbackRate: z.number(),
-});
-export type CutEdge = z.infer<typeof CutEdgeSchema>;
-
 /** A file's script in one timeline. `mediaPath` is the file as that timeline's clips name it. */
 export const TranscriptSchema = z.object({
   id: z.string(),
@@ -78,20 +64,8 @@ export const TranscriptSchema = z.object({
   language: z.string(),
   words: z.array(WordSchema),
   createdAt: z.string(),
-  /** The edges each Script cut trimmed, by the ids of the words it cut. */
-  cutEdges: z
-    .array(
-      z.object({
-        id: z.string(),
-        words: z.array(z.string()).min(1),
-        edges: z.array(CutEdgeSchema).min(1),
-      }),
-    )
-    .optional(),
 });
-export const TranscriptViewSchema = TranscriptSchema.omit({
-  cutEdges: true,
-}).extend({
+export const TranscriptViewSchema = TranscriptSchema.extend({
   /** Where the file first plays on the timeline; null when it plays nowhere. */
   start: z.number().nullable(),
   words: z.array(

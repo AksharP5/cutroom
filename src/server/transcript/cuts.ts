@@ -1,4 +1,4 @@
-import type { CutEdge, Transcript, TranscriptWord } from "../../shared/project";
+import type { Transcript, TranscriptWord } from "../../shared/project";
 import { HttpError } from "../../shared/errors";
 import { localMediaPath } from "../../shared/media";
 import {
@@ -36,6 +36,7 @@ import { hasRamp } from "../../shared/timeline/speed";
 import { formatTimecode } from "../../shared/timeline/timecode";
 import { mixHides, mixSilences, trackMix } from "../../shared/timeline/tracks";
 import type { Levels } from "../media/levels";
+import type { CutEdge, CutNote } from "./cutNotes";
 
 const round = (number: number) => Math.round(number * 1_000_000) / 1_000_000;
 
@@ -289,9 +290,8 @@ export function transcriptView(transcript: Transcript, timeline: Timeline) {
     duration += Math.max(0, piece.end - Math.max(piece.start, reached));
     reached = Math.max(reached, piece.end);
   }
-  const { cutEdges: _cutEdges, ...script } = transcript;
   return {
-    ...script,
+    ...transcript,
     start: pieces.length
       ? Math.min(...pieces.map((piece) => piece.start))
       : null,
@@ -757,6 +757,7 @@ export function restoreCommands(
   wordIds: ReadonlySet<string>,
   newId: (base: string) => string,
   levels?: Levels,
+  notes: readonly CutNote[] = [],
 ): CommandInput[] {
   const { fps } = timeline;
   const { pieces, places } = wordPlaces(transcript, timeline);
@@ -1083,7 +1084,7 @@ export function restoreCommands(
         ? clip.start
         : undefined;
     const ids = new Set(stretch.map(({ id }) => id));
-    const noted = (transcript.cutEdges ?? [])
+    const noted = notes
       .filter(
         ({ words }) =>
           words.length === ids.size && words.every((id) => ids.has(id)),

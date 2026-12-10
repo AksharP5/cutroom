@@ -43,6 +43,7 @@ import type { ProjectStore } from "../projects/store";
 import { localMediaPath } from "../../shared/media";
 import { followTranscript, placedCaptions } from "../captions/project";
 import { cutCommands, cutEdges, restoreCommands, transcriptView } from "./cuts";
+import { readCutNotes, writeCutNotes } from "./cutNotes";
 import { fileLevels } from "../media/levels";
 import type { MediaService } from "../media/service";
 
@@ -263,6 +264,12 @@ export function createTranscriptService(
         );
         replaced = true;
         cleared = captions?.cleared ?? 0;
+        // New words may reuse the old ones' ids, so the old words' cut notes go.
+        const notes = await readCutNotes(project);
+        if (notes[transcript.id]) {
+          delete notes[transcript.id];
+          await writeCutNotes(project, notes);
+        }
         signal?.throwIfAborted();
         await store.writeDocument(
           project,
@@ -329,6 +336,7 @@ export function createTranscriptService(
         );
         const { timeline } = parsed;
         const wordIds = new Set(input.wordIds);
+        const notes = await readCutNotes(project);
         // A copy takes an id no clip in the project has had, as timeline edits do.
         const used = new Set([
           ...(await usedClipIds(project)),
@@ -353,6 +361,7 @@ export function createTranscriptService(
                     return id;
                   },
                   await quietLevels(project, transcript.mediaPath),
+                  notes[transcript.id],
                 ),
                 removed: [],
               };
@@ -395,26 +404,26 @@ export function createTranscriptService(
         });
         ripples = edited.ripples;
         review = { shifted: edited.shiftedClipIds, marks: edited.marks };
-        // A cut notes the clip edges it trimmed for Restore; any cut or restore of these words
-        // drops the notes it had for them.
-        const saved = await store.document(project);
-        const script = saved.transcripts.find(({ id }) => id === transcript.id);
-        if (script) {
-          const kept = (script.cutEdges ?? []).filter(
+        // A cut notes the clip edges it trimmed for Restore, in place of any older notes for
+        // these words. Restore leaves notes alone, so undoing it finds them again.
+        if (input.action === "cut") {
+          const kept = (notes[transcript.id] ?? []).filter(
             ({ words }) => !words.some((id) => wordIds.has(id)),
           );
-          const added =
-            input.action === "cut"
-              ? cutEdges(timeline, edited.timeline, removed, captionIds).map(
-                  (note) => ({ id: randomUUID(), ...note }),
-                )
-              : [];
-          if (added.length || kept.length !== (script.cutEdges ?? []).length) {
-            const notes = [...kept, ...added];
-            if (notes.length) script.cutEdges = notes;
-            else delete script.cutEdges;
-            await store.writeDocument(project, saved);
-          }
+          const added = cutEdges(
+            timeline,
+            edited.timeline,
+            removed,
+            captionIds,
+          );
+          if (
+            added.length ||
+            kept.length !== (notes[transcript.id]?.length ?? 0)
+          )
+            await writeCutNotes(project, {
+              ...notes,
+              [transcript.id]: [...kept, ...added],
+            });
         }
         return result(edited.timeline);
       },

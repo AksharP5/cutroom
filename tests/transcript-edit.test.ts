@@ -2415,7 +2415,6 @@ test("cutting and restoring a word gives back the timeline exactly, beside the e
   try {
     const html = await readFile(index, "utf8");
     const original = await timeline();
-    const settings = join(project.path, "cutroom.json");
     // w9 is mid-piece; w7 and w14 each start a piece, with the editor's lead-in before them; the
     // editor's cuts run through w5 and w19, and w19 ends the timeline, so its cut trims the bed's
     // tail; cutting w16 trims the title's head.
@@ -2425,6 +2424,19 @@ test("cutting and restoring a word gives back the timeline exactly, beside the e
       await edit("restore", ...words);
       expect(await timeline(), words.join()).toEqual(original);
     }
+    // Undoing the restore of a word the editor's cut ran through, it restores exactly again.
+    await writeFile(index, html);
+    await edit("cut", "w5");
+    const cut = await timeline();
+    await edit("restore", "w5");
+    const undo = await fixture.request(
+      `/projects/${project.id}/history/undo`,
+      "POST",
+    );
+    expect(undo.status).toBe(200);
+    expect(await timeline()).toEqual(cut);
+    await edit("restore", "w5");
+    expect(await timeline()).toEqual(original);
     // One cut through both of the title's edges notes both.
     await writeFile(index, html);
     await edit("cut", "w16", "w18");
@@ -2471,11 +2483,8 @@ test("cutting and restoring a word gives back the timeline exactly, beside the e
     const slowed = await edit("restore", "w14");
     expect(slowed.value.words.find(({ id }) => id === "w14")?.cut).toBe(false);
     // Cut one at a time, the second cut takes the pause between them, and restoring it puts it back.
-    // A cut that trims no clip's edge leaves the project's settings as they were.
     await writeFile(index, html);
-    const before = await readFile(settings, "utf8");
     await edit("cut", "w9");
-    expect(await readFile(settings, "utf8")).toBe(before);
     const one = await timeline();
     await edit("cut", "w10");
     await edit("restore", "w10");
