@@ -1730,6 +1730,108 @@ test("an effect chain built in the inspector and a track's effects play alike in
   for (const { exportDb } of evidence) expect(exportDb[0]!).toBeLessThan(-15);
 });
 
+test("a compressor opens on one Evenness knob with its settings under Advanced, and jobs add from the menu and from a command", async ({
+  page,
+  request,
+}, info) => {
+  const { api, read, music } = await openTone(page, request, "One knob");
+  const history = async () =>
+    (
+      (await (await request.get(`${api}/history`)).json()) as {
+        entries: { label: string }[];
+      }
+    ).entries.map((entry) => entry.label);
+  await page
+    .locator('[data-clip="music"]')
+    .click({ position: { x: 40, y: 7 } });
+  const rack = page.getByRole("group", { name: "Effects" });
+  await rack.getByRole("button", { name: "Add effect" }).click();
+  await page.getByRole("menuitem", { name: "Reduce Mud" }).click();
+  await expect
+    .poll(async () => (await music()).fx[0])
+    .toMatchObject({
+      type: "peaking",
+      label: "Reduce Mud",
+      params: { frequency: 250, gain: -3, q: 1.2 },
+    });
+  await rack.getByRole("button", { name: "Add effect" }).click();
+  await page.getByRole("menuitem", { name: "Compressor", exact: true }).click();
+  await expect.poll(async () => (await music()).fx.length).toBe(2);
+  const added = (await read()).timeline;
+
+  await rack.getByRole("button", { name: "Compressor", exact: true }).click();
+  const evenness = rack.getByRole("slider", { name: "Evenness" });
+  await expect(evenness).toBeVisible();
+  await expect(rack.getByLabel("Threshold")).toBeHidden();
+  await evenness.fill("0.8");
+  await evenness.blur();
+  await expect
+    .poll(async () => (await music()).fx[1]?.params)
+    .toMatchObject({ threshold: -26.4, ratio: 5.2, makeup: 6.08 });
+  await expect(rack.locator(".inspector-fx-profile output")).toHaveText("80%");
+  await rack.getByRole("button", { name: "Advanced" }).click();
+  await expect(rack.getByLabel("Threshold")).toHaveValue("-26.4");
+  await page.screenshot({ path: info.outputPath("one-knob.png") });
+
+  // One knob move is one undo step, and redo puts every setting it moved back.
+  const turned = (await read()).timeline;
+  await page.keyboard.press("Control+z");
+  await expect.poll(async () => (await read()).timeline).toEqual(added);
+  await page.keyboard.press("Control+Shift+z");
+  await expect.poll(async () => (await read()).timeline).toEqual(turned);
+  expect((await history()).slice(-5)).toEqual([
+    "Add Reduce Mud",
+    "Add Compressor",
+    "Edit Compressor evenness",
+    "Undid: Edit Compressor evenness",
+    "Redid: Edit Compressor evenness",
+  ]);
+
+  // The knob reads its place back from the saved chain.
+  await page.reload();
+  await expect(page.locator("iframe[data-live]")).toBeVisible();
+  await page
+    .locator('[data-clip="music"]')
+    .click({ position: { x: 40, y: 7 } });
+  await rack.getByRole("button", { name: "Compressor", exact: true }).click();
+  await expect(rack.getByRole("slider", { name: "Evenness" })).toHaveValue(
+    "0.8",
+  );
+
+  // A command, as an agent sends it, adds a job by name too.
+  const view = await read();
+  expect(
+    (
+      await request.post(`${api}/commands`, {
+        data: {
+          expectedRevision: view.revision,
+          commands: [
+            {
+              type: "setClip",
+              clipId: "music",
+              fx: [
+                ...view.timeline.clips[0]!.fx.map(({ id, type }) => ({
+                  id,
+                  type,
+                })),
+                { job: "add-clarity" },
+              ],
+            },
+          ],
+        },
+      })
+    ).ok(),
+  ).toBe(true);
+  await expect(
+    rack.getByRole("button", { name: "Add Clarity", exact: true }),
+  ).toBeVisible();
+  expect((await music()).fx[2]).toMatchObject({
+    type: "peaking",
+    label: "Add Clarity",
+    params: { frequency: 3000, gain: 2.5, q: 1 },
+  });
+});
+
 test("Duck under voice lowers a music bed only while the voice speaks, Normalize loudness sets clip gain, and a measured export normalizes the mix to -16 LUFS", async ({
   page,
   request,
