@@ -17,6 +17,7 @@ import {
   Folders,
   GearSix,
   Plus,
+  WarningCircle,
 } from "@phosphor-icons/react";
 import { z } from "zod";
 import { ProjectSchema, type Project } from "../shared/project";
@@ -110,7 +111,7 @@ function projectFromHash() {
 /** This server's own MCP endpoint, for an agent that connects over HTTP. */
 const mcpAddress = `${window.location.origin}/mcp`;
 
-/** The project menu's button. It counts the project's lint problems, which Code in its menu lists. */
+/** The project menu's button, with an error-only sibling button that opens Code when lint errors exist. */
 function ProjectSwitcher({
   project,
   items,
@@ -118,27 +119,33 @@ function ProjectSwitcher({
   project: Project;
   items(): MenuItem[];
 }) {
-  const { lint, count, summary } = useProblems(project.id);
+  const { errors, summary } = useProblems(project.id);
+  const errorLabel = `${errors} lint ${errors === 1 ? "error" : "errors"}, open Code`;
   return (
-    <MenuButton
-      className="project-switcher"
-      label="Project"
-      title={project.name}
-      description={summary || undefined}
-      items={items}
-    >
-      <span>{project.name}</span>
-      {count > 0 && (
-        <span
-          className="project-lint-count"
-          data-errors={lint?.errors || undefined}
-          aria-hidden="true"
+    <div className="project-switcher-group">
+      <MenuButton
+        className="project-switcher"
+        label="Project"
+        title={project.name}
+        description={summary || undefined}
+        items={items}
+      >
+        <span>{project.name}</span>
+        <CaretDown size={10} weight="bold" />
+      </MenuButton>
+      {errors > 0 && (
+        <button
+          type="button"
+          className="project-lint-errors"
+          aria-label={errorLabel}
+          title={errorLabel}
+          onClick={() => useWorkspace.setState({ code: true })}
         >
-          {count}
-        </span>
+          <WarningCircle size={12} weight="fill" aria-hidden="true" />
+          <span>{errors}</span>
+        </button>
       )}
-      <CaretDown size={10} weight="bold" />
-    </MenuButton>
+    </div>
   );
 }
 
