@@ -154,8 +154,10 @@ test("a person imports subtitles, adds captions, restyles and corrects them, and
     /Make room for this Cut these words Keep the ending/,
   );
   // Copying takes the rendered text, so the words must keep their spaces there too.
-  expect(await page.locator(".transcript-words").innerText()).toContain(
+  // Each chunk is content-visibility: auto, so its rendered text arrives a frame after the words.
+  await expect(page.locator(".transcript-words")).toContainText(
     "Make room for this",
+    { useInnerText: true },
   );
   await page.getByRole("button", { name: "Add captions" }).click();
   const style = page.getByRole("combobox", { name: "Caption style" });
@@ -374,8 +376,10 @@ test("a script cut takes a linked picture and its sound out together, and undo p
     /Make room for this Cut these words Keep the ending/,
   );
   // Copying takes the rendered text, so the words must keep their spaces there too.
-  expect(await page.locator(".transcript-words").innerText()).toContain(
+  // Each chunk is content-visibility: auto, so its rendered text arrives a frame after the words.
+  await expect(page.locator(".transcript-words")).toContainText(
     "Make room for this",
+    { useInnerText: true },
   );
   await page.locator(".transcript-words button", { hasText: /^Cut/ }).click();
   await page
