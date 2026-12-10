@@ -239,6 +239,12 @@ export const TranscriptImportSchema = z.object({
   words: z.array(WordSchema).min(1).max(200_000),
 });
 /** The script edits a word selection takes: cut, restore, or tighten the pauses between its words. */
+/** The seconds a tighten may leave of each pause. */
+export const TIGHTEN_LEAVE = { min: 0.05, max: 2, initial: 0.25 } as const;
+/** Whole frames a tighten takes out of a pause so `leave` seconds of it stay. */
+export const tightenFrames = (pause: number, leave: number, rate: number) =>
+  Math.floor((pause - leave) * rate + 1e-6);
+
 export const ScriptEditFieldsSchema = z.object({
   noteId: z
     .string()
@@ -258,10 +264,12 @@ export const ScriptEditFieldsSchema = z.object({
   action: z.enum(["cut", "restore", "tighten"]),
   leave: z
     .number()
-    .min(0.05)
-    .max(2)
+    .min(TIGHTEN_LEAVE.min)
+    .max(TIGHTEN_LEAVE.max)
     .optional()
-    .describe("For tighten: the seconds of pause to keep, 0.05 to 2"),
+    .describe(
+      `For tighten: the seconds of pause to keep, ${TIGHTEN_LEAVE.min} to ${TIGHTEN_LEAVE.max}`,
+    ),
   expectedVersion: z.string().optional(),
 });
 export const CutWordsSchema = ScriptEditFieldsSchema.transform(

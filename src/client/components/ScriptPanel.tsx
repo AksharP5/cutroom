@@ -23,7 +23,9 @@ import {
   TranscriptImportedSchema,
   TranscriptJobSchema,
   TranscriptListSchema,
+  TIGHTEN_LEAVE,
   WordSchema,
+  tightenFrames,
   type MediaClip,
   type TranscriptJob,
   type TranscriptList,
@@ -41,6 +43,8 @@ import { ApiError, api, json, timecode } from "../api";
 import { queueNoteChange } from "../edit/noteStore";
 import { compositionName, ROOT_COMPOSITION } from "../edit/timeline";
 import { DRAG_THRESHOLD } from "../timeline/gesture";
+import { ValueCell } from "../edit/inspector/ValueField";
+import { useFps, useWorkspace } from "../workspace";
 
 function readJob(projectId: string) {
   try {
@@ -116,6 +120,71 @@ const TranscriptChunk = memo(
         before.selectedIds.has(word.id) === after.selectedIds.has(word.id),
     ),
 );
+
+/** Tightens the pauses between the selected words, or the whole script's, to one length. */
+function TightenPauses({
+  words,
+  selectedIds,
+  busy,
+  onTighten,
+}: {
+  words: TranscriptWord[];
+  selectedIds: ReadonlySet<string> | null;
+  busy: boolean;
+  onTighten: (leave: number) => void;
+}) {
+  const saved = useWorkspace((state) => state.tightenLeave);
+  const [draft, setDraft] = useState<number | null>(null);
+  const leave = draft ?? saved;
+  const rate = useFps();
+  // Neighbours on the timeline, as the server pairs them. A word replayed inside a pause, as a
+  // cold open is, keeps the server from tightening it, so this count can run over.
+  const placed = useMemo(
+    () =>
+      words.flatMap(({ id, timelineStart: start, timelineEnd: end }) =>
+        start === null || end === null ? [] : [{ id, start, end }],
+      ),
+    [words],
+  );
+  const count = placed.filter((word, index) => {
+    const next = placed[index + 1];
+    return (
+      next &&
+      (!selectedIds ||
+        (selectedIds.has(word.id) && selectedIds.has(next.id))) &&
+      tightenFrames(next.start - word.end, leave, rate) > 0
+    );
+  }).length;
+  const round = (value: number) => Math.round(value * 100) / 100;
+  return (
+    <div className="script-tighten">
+      <ValueCell
+        axis="Leave"
+        label="Pause length"
+        value={saved}
+        unit="seconds"
+        fps={{ num: Math.round(rate), den: 1 }}
+        min={TIGHTEN_LEAVE.min}
+        max={TIGHTEN_LEAVE.max}
+        disabled={busy}
+        onPreview={(value) => setDraft(round(value))}
+        onCancel={() => setDraft(null)}
+        onCommit={(value) => {
+          setDraft(null);
+          if (value !== null)
+            useWorkspace.setState({ tightenLeave: round(value) });
+        }}
+      />
+      <button
+        className="text-button"
+        disabled={busy || !count}
+        onClick={() => onTighten(leave)}
+      >
+        Tighten {count} {count === 1 ? "pause" : "pauses"}
+      </button>
+    </div>
+  );
+}
 
 export const ScriptPanel = memo(function ScriptPanel({
   projectId,
@@ -418,8 +487,11 @@ export const ScriptPanel = memo(function ScriptPanel({
     }
   }
 
-  async function cut(action: "cut" | "restore") {
-    if (!active || !selected.length || busy) return;
+  async function cut(
+    input: { action: "cut" | "restore" } | { action: "tighten"; leave: number },
+  ) {
+    if (!active || busy || (input.action !== "tighten" && !selected.length))
+      return;
     setBusy(true);
     setError("");
     setNotice("");
@@ -437,8 +509,8 @@ export const ScriptPanel = memo(function ScriptPanel({
             `/projects/${projectId}/transcripts/${active.id}/cuts`,
             TranscriptEditSchema,
             json("POST", {
-              wordIds: selected,
-              action,
+              ...input,
+              ...(selected.length && { wordIds: selected }),
               expectedVersion: source.version,
             }),
           );
@@ -452,6 +524,8 @@ export const ScriptPanel = memo(function ScriptPanel({
       );
       const wordIds = selected;
       setSelected([]);
+      if (input.action === "tighten" && !removed.length)
+        setNotice(`No pause is longer than ${input.leave} s.`);
       // A word the timeline plays again, as a cold open does, was cut there too. Ranges are listed
       // in order as the timeline was; each now sits where the ones before it closed up.
       let closed = 0;
@@ -578,7 +652,7 @@ export const ScriptPanel = memo(function ScriptPanel({
           return;
         event.preventDefault();
         event.stopPropagation();
-        void cut("cut");
+        void cut({ action: "cut" });
       }}
     >
       <div className="script-controls" hidden={!selectedClip}>
@@ -766,27 +840,37 @@ export const ScriptPanel = memo(function ScriptPanel({
           </p>
         </>
       )}
-      {selectedWords.length > 0 && (
+      {active && (
         <div className="script-selection-bar">
-          <span>
-            {selectedWords.length}{" "}
-            {selectedWords.length === 1 ? "word" : "words"}
-          </span>
-          <button
-            className="text-button"
-            disabled={busy}
-            onClick={() => void cut("cut")}
-          >
-            <Scissors size={14} />
-            Cut
-          </button>
-          <button
-            className="text-button"
-            disabled={busy}
-            onClick={() => void cut("restore")}
-          >
-            Restore
-          </button>
+          {selectedWords.length > 0 && (
+            <>
+              <span>
+                {selectedWords.length}{" "}
+                {selectedWords.length === 1 ? "word" : "words"}
+              </span>
+              <button
+                className="text-button"
+                disabled={busy}
+                onClick={() => void cut({ action: "cut" })}
+              >
+                <Scissors size={14} />
+                Cut
+              </button>
+              <button
+                className="text-button"
+                disabled={busy}
+                onClick={() => void cut({ action: "restore" })}
+              >
+                Restore
+              </button>
+            </>
+          )}
+          <TightenPauses
+            words={active.words}
+            selectedIds={selected.length ? selectedIds : null}
+            busy={busy}
+            onTighten={(leave) => void cut({ action: "tighten", leave })}
+          />
           {activeCaptions &&
             selectedWords.length === 1 &&
             !selectedWords[0]!.cut && (
@@ -806,22 +890,26 @@ export const ScriptPanel = memo(function ScriptPanel({
                 Edit caption
               </button>
             )}
-          {activeCaptions && (
-            <button
-              ref={captionTransformTrigger}
-              className="text-button"
-              disabled={busy}
-              onClick={() => setCaptionEdit({ kind: "transform" })}
-            >
-              Transform words
-            </button>
+          {selectedWords.length > 0 && (
+            <>
+              {activeCaptions && (
+                <button
+                  ref={captionTransformTrigger}
+                  className="text-button"
+                  disabled={busy}
+                  onClick={() => setCaptionEdit({ kind: "transform" })}
+                >
+                  Transform words
+                </button>
+              )}
+              <button className="text-button" onClick={askAboutSelection}>
+                Ask agent
+              </button>
+              <button className="text-button" onClick={() => setSelected([])}>
+                Clear
+              </button>
+            </>
           )}
-          <button className="text-button" onClick={askAboutSelection}>
-            Ask agent
-          </button>
-          <button className="text-button" onClick={() => setSelected([])}>
-            Clear
-          </button>
           {captionEdit?.kind === "text" && active && (
             <form
               className="script-caption-edit"

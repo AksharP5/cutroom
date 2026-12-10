@@ -1,4 +1,8 @@
-import type { Transcript, TranscriptWord } from "../../shared/project";
+import {
+  tightenFrames,
+  type Transcript,
+  type TranscriptWord,
+} from "../../shared/project";
 import { HttpError } from "../../shared/errors";
 import { localMediaPath } from "../../shared/media";
 import {
@@ -648,7 +652,7 @@ export function tightenCommands(
     if (wordIds && !(wordIds.has(before.word.id) && wordIds.has(after.word.id)))
       continue;
     const pause = after.start - before.end;
-    const count = Math.floor((pause - leave) * rate + NEAR);
+    const count = tightenFrames(pause, leave, rate);
     if (count <= 0 || holdsMidpoint(before.end, after.start)) continue;
     const from = Math.round((before.end + (pause - count / rate) / 2) * rate);
     // Sliding whole, not edge by edge, keeps `leave` exact, so tightening again changes nothing.

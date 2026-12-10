@@ -249,6 +249,99 @@ test("cutting a take's first word keeps the Script panel on the take", async ({
   );
 });
 
+test("Tighten pauses counts the pauses in scope, remembers its length, and tightens them in one edit", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Pause tighten" },
+      })
+    ).json(),
+  );
+  execFileSync("ffmpeg", [
+    "-v",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "color=c=blue:s=320x180:r=30",
+    "-t",
+    "6",
+    "-c:v",
+    "libvpx",
+    "-pix_fmt",
+    "yuv420p",
+    join(project.path, "take.webm"),
+  ]);
+  await writeFile(
+    join(project.path, "index.html"),
+    '<!doctype html><html><body><main data-composition-id="main" data-width="320" data-height="180" data-fps="30" data-duration="6"><video id="take" class="clip" src="take.webm" data-start="0" data-duration="6" data-track-index="0"></video></main></body></html>',
+  );
+  const url = `/api/cutroom/projects/${project.id}`;
+  const imported = await request.post(`${url}/transcripts/import`, {
+    data: {
+      mediaPath: "take.webm",
+      words: [
+        { id: "so", text: "So", start: 0, end: 1 },
+        { id: "here", text: "here", start: 1.8, end: 2.6 },
+        { id: "we", text: "we", start: 2.7, end: 3.5 },
+        { id: "go", text: "go", start: 4.5, end: 5.5 },
+      ],
+    },
+  });
+  expect(imported.ok()).toBe(true);
+
+  await page.goto(`/#project/${project.id}`);
+  await page.getByRole("button", { name: "Script", exact: true }).click();
+  const panel = page.getByRole("region", { name: "Script editor" });
+  const length = panel.getByRole("textbox", { name: "Pause length" });
+  const tighten = (count: number) =>
+    panel.getByRole("button", {
+      name: `Tighten ${count} ${count === 1 ? "pause" : "pauses"}`,
+    });
+
+  await expect(length).toHaveValue("0.25 s");
+  await expect(tighten(2)).toBeEnabled();
+  await panel.getByRole("button", { name: "we", exact: true }).click();
+  await panel
+    .getByRole("button", { name: "go", exact: true })
+    .click({ modifiers: ["Shift"] });
+  await expect(tighten(1)).toBeEnabled();
+  await panel.getByRole("button", { name: "Clear", exact: true }).click();
+
+  await length.fill("0.9");
+  await length.press("Enter");
+  await expect(tighten(1)).toBeEnabled();
+  await page.reload();
+  await page.getByRole("button", { name: "Script", exact: true }).click();
+  await expect(length).toHaveValue("0.9 s");
+  await length.fill("0.25");
+  await length.press("Enter");
+
+  await tighten(2).click();
+  await expect(tighten(0)).toBeDisabled();
+  const history = await (await request.get(`${url}/history`)).json();
+  expect(JSON.stringify(history)).toContain("Tighten 2 pauses to 0.25 s");
+  const pauses = TranscriptViewSchema.array()
+    .parse(
+      (await (await request.get(`${url}/transcripts`)).json()).transcripts,
+    )[0]!
+    .words.flatMap((word, index, words) =>
+      index &&
+      words[index - 1]!.timelineEnd !== null &&
+      word.timelineStart !== null
+        ? [
+            Math.round(
+              (word.timelineStart - words[index - 1]!.timelineEnd!) * 30,
+            ),
+          ]
+        : [],
+    );
+  expect(pauses).toEqual([8, 3, 8]);
+});
+
 test("a Script cut shows from its reply, without waiting for the panel's refresh", async ({
   page,
   request,
