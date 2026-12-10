@@ -192,7 +192,7 @@ interface ApplyOptions {
   joinSourceRefusal?: Batch["joinSourceRefusal"];
   /** Agent ripples cover every unlocked track. Observe cuts outside the command target. */
   onRippleCut?: RippleCutObserver;
-  /** Observe empty frames a ripple trim leaves on another track. */
+  /** Observe empty frames a lengthening ripple leaves on another track. */
   onRippleGap?: RippleGapObserver;
   onCreate?: OnCreate;
   mediaLengths?: ReadonlyMap<string, number>;
@@ -1918,6 +1918,8 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
       const own = [...edges.keys()];
       const tracks = rippleTracks(timeline, [target.track]);
       const report = rippleObserver(timeline, own, batch.onRippleCut);
+      const gap = gapObserver(timeline, own, batch.onRippleGap);
+      const joined = new Map<string, string>();
       const whole =
         change < 0
           ? reportRemovedTime(
@@ -1940,7 +1942,7 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
               mint,
               fixed,
             )
-          : insertTime(
+          : openTime(
               retimed,
               tracks,
               editPoint,
@@ -1949,7 +1951,19 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
               mint,
               fixed,
               report,
+              gap,
+              joined,
             );
+      if (change > 0)
+        assertLinksInStep(
+          retimed,
+          next,
+          tracks,
+          copies,
+          joined,
+          timeline.fps,
+          "speed change",
+        );
       assertRippleSync(
         timeline,
         next,
@@ -3685,6 +3699,7 @@ function assertLinksInStep(
   copies: ReadonlyMap<string, string>,
   joined: ReadonlyMap<string, string>,
   fps: Fps,
+  edit = "trim",
 ) {
   const pieces = new Map<string, Clip[]>();
   for (const clip of after) {
@@ -3746,7 +3761,7 @@ function assertLinksInStep(
         )
           throw new TimelineError(
             "unsupported",
-            `Rippling this trim would put ${clipName(a.clip)} out of step with ${clipName(b.clip)}, which is linked to it.`,
+            `Rippling this ${edit} would put ${clipName(a.clip)} out of step with ${clipName(b.clip)}, which is linked to it.`,
           );
 }
 
@@ -4125,7 +4140,7 @@ type Outcome =
   | { kind: "rejoins"; frames: number; fill: number }
   /** Its frames from the edge on move later by all of the added time, cut there when it crosses. */
   | { kind: "moves" }
-  /** The clip the trim lengthens, which no partner on a track that follows can match. */
+  /** The clip the edit lengthens, which no partner on a track that follows can match. */
   | { kind: "trimmed" };
 
 function sameOutcome(a: Outcome, b: Outcome): boolean {
@@ -4299,9 +4314,10 @@ function rejoined(
 }
 
 /**
- * Lengthening a ripple trim puts time in at the old edge as a restored cut does (see
- * `restoreTime`): a clip playing across it plays on, and two pieces of one clip meet again.
- * Clips `heldBack` keeps from playing on are cut there instead, and their later pieces move.
+ * Lengthening a clip with ripple (a trim or speed change) puts time in at the old edge as a
+ * restored cut does (see `restoreTime`): a clip playing across it plays on, and two pieces of one
+ * clip meet again. Clips `heldBack` keeps from playing on are cut there instead, and their later
+ * pieces move.
  */
 function openTime(
   clips: Clip[],
@@ -4344,47 +4360,6 @@ function openTime(
       joined,
     );
   return next;
-}
-
-/** Changing a clip's speed opens time at its old end, cutting overlapping clips there. */
-function insertTime(
-  clips: Clip[],
-  tracks: ReadonlySet<number>,
-  at: (track: number) => number,
-  duration: number,
-  timeline: Timeline,
-  mint: Minting,
-  fixed: ReadonlySet<string>,
-  report?: ReportCut,
-): Clip[] {
-  for (const clip of clips)
-    if (
-      !fixed.has(clip.id) &&
-      tracks.has(clip.track) &&
-      clip.start < at(clip.track) &&
-      at(clip.track) < clipEnd(clip) &&
-      clip.sourceRestrictions?.copy
-    )
-      refuseRippleCut(clip, timeline);
-  let next = clips;
-  for (const track of tracks) {
-    const targets = next.filter(
-      (clip) =>
-        !fixed.has(clip.id) &&
-        clip.track === track &&
-        clip.start < at(track) &&
-        at(track) < clipEnd(clip),
-    );
-    if (targets.length) report?.(track, 0);
-    next = splitClips(next, targets, at(track), timeline.fps, mint);
-  }
-  return next.map((clip) =>
-    !fixed.has(clip.id) &&
-    tracks.has(clip.track) &&
-    clip.start >= at(clip.track)
-      ? { ...clip, start: clip.start + duration }
-      : clip,
-  );
 }
 
 /** Protected clips stay unchanged; a link cannot pull one into a ripple. */
