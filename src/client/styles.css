@@ -235,7 +235,7 @@ kbd {
 
 /* Quiet text lifts one step on a hovered, pressed or current row, so it keeps its step above the backing. */
 :is(
-  .media-row:is(:hover, :focus),
+  .media-row:is(:hover, :focus, [aria-current="true"]),
   .chat-list-row:is(:hover, :focus-within, [data-current]),
   .file-row:is(:hover, .selected)
 ) {
@@ -814,9 +814,9 @@ option {
 .media-confirm-remove {
   color: var(--danger);
 }
-/* The composition the editor has open carries a paper tick. */
+/* The composition or library item the editor has open. */
 .media-row[aria-current="true"] {
-  box-shadow: inset var(--stroke-rail) 0 var(--selection);
+  background: var(--surface-active);
 }
 .media-row[data-used] {
   position: relative;

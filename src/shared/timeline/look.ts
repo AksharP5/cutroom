@@ -88,6 +88,7 @@ export function lookClip(timeline: Timeline): Clip {
     transitionOut: null,
     automation: null,
     fx: [],
+    carve: null,
     grade: timeline.look ?? null,
     background: null,
     enabled: true,

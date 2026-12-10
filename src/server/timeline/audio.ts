@@ -10,6 +10,11 @@ import {
   audioDbToGain,
   audioGainToDb,
 } from "@hyperframes/core/audio-gain";
+import {
+  DEFAULT_CARVE,
+  analyseCarveBands,
+  carveProfile,
+} from "@hyperframes/core/audio-carve";
 import { exactAudioRead, extractAudioMetadata } from "@hyperframes/engine";
 import { availableParallelism } from "node:os";
 import { z } from "zod";
@@ -75,6 +80,20 @@ export const DuckRequestSchema = z.object({
     .describe("Seconds the bed takes to come back up after the voice stops"),
 });
 export type DuckRequest = z.infer<typeof DuckRequestSchema>;
+
+export const CarveRequestSchema = DuckRequestSchema.pick({
+  voices: true,
+}).extend({
+  bed: clipId.describe("The clip to carve, such as a music bed"),
+  strength: z
+    .number()
+    .min(0)
+    .max(1)
+    .default(DEFAULT_CARVE.strength)
+    .describe(
+      "How hard to carve, 0 to 1: deeper cuts in more of the bands the voice speaks in",
+    ),
+});
 
 export const LoudnessRequestSchema = z.object({
   clipIds: z.array(clipId).min(1).max(MAX_CLIPS),
@@ -458,7 +477,11 @@ export function duckPoints(
 }
 
 /** The voices a bed is ducked under: those named, or every other clip with sound over it that is not a bed. */
-function voicesFor(timeline: Timeline, bed: Clip, request: DuckRequest) {
+function voicesFor(
+  timeline: Timeline,
+  bed: Clip,
+  request: Pick<DuckRequest, "voices">,
+) {
   const overlaps = (clip: Clip) =>
     clip.start < bed.start + bed.duration &&
     bed.start < clip.start + clip.duration;
@@ -467,7 +490,7 @@ function voicesFor(timeline: Timeline, bed: Clip, request: DuckRequest) {
       const clip = timeline.clips.find((each) => each.id === id);
       if (!clip) throw new HttpError(404, `No clip ${id}.`);
       if (clip.id === bed.id)
-        throw new HttpError(422, "A clip cannot duck under itself.");
+        throw new HttpError(422, "A clip cannot make room for itself.");
       if (!clip.hasAudio)
         throw new HttpError(422, `${clipName(clip)} has no sound.`);
       return clip;
@@ -530,5 +553,62 @@ export async function duckPlan(
     ] satisfies CommandInput[],
     voices: voices.map((voice) => voice.id),
     speech: spans.length,
+  };
+}
+
+/**
+ * Peaking cuts that make room in a bed for its voices, measured from what they play. The bands
+ * hold however the voices move, so the carve rides the bed's effects and never goes stale.
+ */
+export async function carvePlan(
+  project: Pick<Project, "path">,
+  composition: string,
+  timeline: Timeline,
+  request: z.infer<typeof CarveRequestSchema>,
+) {
+  const bed = timeline.clips.find((clip) => clip.id === request.bed);
+  if (!bed) throw new HttpError(404, `No clip ${request.bed}.`);
+  if (!bed.hasAudio)
+    throw new HttpError(422, `${clipName(bed)} has no sound to carve.`);
+  const voices = voicesFor(timeline, bed, request);
+  if (!voices.length)
+    throw new HttpError(422, `No voice plays over ${clipName(bed)}.`);
+  const decoded = await decodeClips(project, composition, voices, timeline.fps);
+  // Static bands answer to the voices' average spectrum, so where each one plays does not matter.
+  const voice = new Float32Array(
+    decoded.reduce((length, { samples }) => length + samples.length, 0),
+  );
+  let at = 0;
+  for (const { samples } of decoded) {
+    voice.set(samples, at);
+    at += samples.length;
+  }
+  const bands = analyseCarveBands(
+    voice,
+    ANALYSIS_RATE,
+    carveProfile(request.strength),
+  );
+  if (!bands.length)
+    throw new HttpError(422, `The voice over ${clipName(bed)} is silent.`);
+  // A bus HyperFrames resolves when it analyses, so a voice added to it later is carved for too.
+  const [group, ...others] = new Set(
+    voices.map((voice) => voice.authoredAudioGroupId),
+  );
+  return {
+    label: `Carve ${clipName(bed)} under the voice`,
+    commands: [
+      {
+        type: "setClip",
+        clipId: bed.id,
+        carve: {
+          sources:
+            group && !others.length ? [group] : voices.map((voice) => voice.id),
+          strength: request.strength,
+          bands,
+        },
+      },
+    ] satisfies CommandInput[],
+    voices: voices.map((voice) => voice.id),
+    bands,
   };
 }
