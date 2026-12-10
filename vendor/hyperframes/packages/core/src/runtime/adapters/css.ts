@@ -1,4 +1,4 @@
-// Modified by Cutroom to infer durations from one page-wide animation snapshot per pass.
+// Modified by Cutroom to infer durations from one page-wide animation snapshot per pass, and to seek hidden animations to the microsecond.
 import type { RuntimeDeterministicAdapter } from "../types";
 import { swallow } from "../diagnostics";
 import { isHtmlElement } from "../domRealm";
@@ -251,7 +251,7 @@ export function createCssAdapter(params?: {
           entry.el.style.animationPlayState = "paused";
         }
         const nextDelay = entry.delays
-          .map((delay) => `${Number((delay - localTimeMs / 1000).toFixed(3))}s`)
+          .map((delay) => `${Number((delay - localTimeMs / 1000).toFixed(6))}s`)
           .join(", ");
         if (entry.el.style.animationDelay !== nextDelay) {
           entry.el.style.animationDelay = nextDelay;
