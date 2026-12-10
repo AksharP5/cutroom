@@ -468,6 +468,11 @@ const cutroomTools: Record<
     kind: "edit",
     object: () => "the music under the voice",
   },
+  audio_carve: {
+    verb: ["Carved", "Carving", "Carve"],
+    kind: "edit",
+    object: () => "the music under the voice",
+  },
   audio_loudness: {
     verb: ["Normalized", "Normalizing", "Normalize"],
     kind: "edit",

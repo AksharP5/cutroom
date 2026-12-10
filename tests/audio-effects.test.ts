@@ -112,6 +112,76 @@ test("a preset and an effect land as one chain in signal order, and an id bypass
   ).not.toContain("data-fx-chain");
 });
 
+test("a new carve drops the replaced cuts' effect lanes, so its cuts stay static, and keeps the bed's volume and other effects' lanes", () => {
+  const attribute = (value: object) =>
+    JSON.stringify(value).replaceAll('"', "&quot;");
+  const chain = {
+    version: 1,
+    nodes: [
+      { type: "peaking", id: "n1", fromCarve: true, params: { gain: -6 } },
+      { type: "gain", id: "n2" },
+    ],
+  };
+  const automation = {
+    version: 1,
+    lanes: [
+      {
+        target: "volume",
+        points: [
+          { t: 0, v: 1 },
+          { t: 5, v: 0.5 },
+        ],
+      },
+      {
+        target: "fx.n1.gain",
+        points: [
+          { t: 0, v: -6 },
+          { t: 5, v: 0 },
+        ],
+      },
+      {
+        target: "fx.n2.gain",
+        points: [
+          { t: 0, v: 0 },
+          { t: 5, v: -3 },
+        ],
+      },
+    ],
+  };
+  const carve = {
+    sources: ["narration"],
+    strength: 0.25,
+    bands: [{ freq: 2500, gainDb: -6, q: 1.4 }],
+  };
+  // On its own, and with a volume change in the same command.
+  for (const volume of [undefined, [{ frame: 0, gain: 0.5 }]]) {
+    const { read } = edit(
+      voice(
+        ` data-fx-chain="${attribute(chain)}" data-automation="${attribute(automation)}"`,
+      ),
+      [
+        {
+          type: "setClip",
+          clipId: "voice",
+          carve,
+          ...(volume && { automation: { volume } }),
+        },
+      ],
+    );
+    const [bed] = read.clips;
+    // The new cut reuses the freed id n1 and must not inherit the old cut's envelope.
+    expect(bed!.fx.map(({ id, carve }) => [id, carve ?? false])).toEqual([
+      ["n1", true],
+      ["n2", false],
+    ]);
+    expect(
+      JSON.parse(bed!.automation!).lanes.map(
+        ({ target }: { target: string }) => target,
+      ),
+    ).toEqual(volume ? ["fx.n2.gain", "volume"] : ["volume", "fx.n2.gain"]);
+  }
+});
+
 test("a job adds one effect named for the problem, after what is already in the chain", () => {
   const { read } = edit(voice(), [
     {
