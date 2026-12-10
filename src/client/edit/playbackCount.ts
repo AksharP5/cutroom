@@ -7,8 +7,11 @@
  * HyperFrames paints.
  */
 export function createPlaybackCount() {
-  /** The shortest gap between display frames so far, which is the display's refresh interval. */
-  let displayMs = Infinity;
+  /**
+   * The display's refresh interval: the shortest gap between display frames so far, and no
+   * longer than 60 Hz's, so playback that is slow from its first frame still counts as slow.
+   */
+  let displayMs = 1000 / 60;
   let last: { now: number; frame: number } | null = null;
   let due = 0;
   let onTime = 0;
@@ -55,7 +58,8 @@ export function createPlaybackCount() {
       }
     },
     drawn(frame: number, now: number) {
-      if (frame === lastDrawn) return;
+      // A draw that lands while paused, such as in a hidden tab, waits for the next tick.
+      if (!last || frame === lastDrawn) return;
       lastDrawn = frame;
       drewNew = true;
       shown(now);

@@ -24,6 +24,13 @@ test("a stall counts the frames it skipped as due, and only the frame it reached
   });
 });
 
+test("playback that is slow from its first frame still counts the frames it skipped", () => {
+  const count = createPlaybackCount();
+  for (let tick = 0; tick <= 10; tick++)
+    count.tick(tick * 100, tick * 6, at60, false);
+  expect(count.take(1000)).toMatchObject({ due: 60, onTime: 10 });
+});
+
 test("a 30 fps timeline on a 60 Hz display is due once every other display frame", () => {
   const count = createPlaybackCount();
   for (let tick = 0; tick <= 60; tick++)
@@ -44,6 +51,20 @@ test("on the GPU path a frame is on time when a new picture lands before the nex
   count.drawn(2, 4 * display + 2);
   count.tick(5 * display, 5, at60, true);
   expect(count.take(5 * display)).toMatchObject({ due: 5, onTime: 2 });
+});
+
+test("a draw that lands in a hidden tab does not stretch the longest gap", () => {
+  const count = createPlaybackCount();
+  count.tick(0, 0, at60, true);
+  count.tick(display, 1, at60, true);
+  count.drawn(1, display + 5);
+  count.pause();
+  count.drawn(2, display + 20);
+  count.tick(30_000, 1800, at60, true);
+  count.tick(30_000 + display, 1801, at60, true);
+  count.drawn(1801, 30_000 + display + 5);
+  count.tick(30_000 + 2 * display, 1802, at60, true);
+  expect(count.take(30_000 + 2 * display).longestGapMs).toBeLessThan(50);
 });
 
 test("a loop wrapping back is a seek, not a due frame", () => {

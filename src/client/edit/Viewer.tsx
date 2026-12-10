@@ -145,7 +145,11 @@ export function Viewer({
         if (!gone) pipeline.current = attachPipeline(projectId, canvas, above);
       })
       .catch((error: unknown) => {
-        if (!gone) console.warn("GPU footage playback is unavailable:", error);
+        if (gone) return;
+        console.warn("GPU footage playback is unavailable:", error);
+        usePipeline.setState({
+          stopped: error instanceof Error ? error.message : String(error),
+        });
       });
     return () => {
       gone = true;
