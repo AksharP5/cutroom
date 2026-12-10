@@ -524,26 +524,33 @@ export function EditPage({
   };
   /** Agent work is the timeline's, so its keys show it even while a source is up. */
   const agentChange = (
-    to: (spans: AgentSpan[], frame: number) => AgentSpan | undefined,
+    to: (
+      stops: { span: AgentSpan; at: number }[],
+      frame: number,
+    ) => { span: AgentSpan; at: number } | undefined,
     side: "before" | "after",
   ) => {
     const view = useTimeline.getState().view;
     if (!view) return;
-    const spans = agentSpans(
+    const { frame, duration } = transport.use.getState();
+    // A cut at the very end marks the frame after the last one, so the playhead stops on the last.
+    const stops = agentSpans(
       view.timeline.clips,
       new Set(view.agentChanges),
       view.agentFrames,
-    );
-    const span = to(spans, transport.use.getState().frame);
-    if (!span)
+    ).map((span) => ({ span, at: Math.min(span.from, duration - 1) }));
+    const stop = to(stops, frame);
+    if (!stop)
       return void notice(
-        spans.length
+        stops.length
           ? `No agent change ${side} the playhead.`
           : "No agent changes to review.",
       );
     showSource(false);
-    transport.seek(span.from);
-    useTimeline.setState({ reveal: { from: span.from, to: span.to } });
+    transport.seek(stop.at);
+    useTimeline.setState({
+      reveal: { from: stop.span.from, to: stop.span.to },
+    });
   };
   /** [ and ] step through the selected clips' keyframes, or every clip's when none is selected. */
   const keyframe = (
@@ -714,12 +721,12 @@ export function EditPage({
       gap((starts, frame) => starts.find((at) => at > frame), "after"),
     cutroomPreviousAgentChange: () =>
       agentChange(
-        (spans, frame) => spans.findLast((span) => span.from < frame),
+        (stops, frame) => stops.findLast(({ at }) => at < frame),
         "before",
       ),
     cutroomNextAgentChange: () =>
       agentChange(
-        (spans, frame) => spans.find((span) => span.from > frame),
+        (stops, frame) => stops.find(({ at }) => at > frame),
         "after",
       ),
     controlMarkersPrev: () =>

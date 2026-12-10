@@ -12,14 +12,14 @@ test("Alt+' and Alt+; visit every agent span and cut mark forward and back, with
   const project = ProjectSchema.parse(
     await (
       await request.post("/api/cutroom/projects", {
-        data: { name: "Agent change step", duration: 80 },
+        data: { name: "Agent change step", duration: 100 },
       })
     ).json(),
   );
-  const ids = ["a", "b", "c", "d", "e", "f", "g", "h"];
+  const ids = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"];
   await writeFile(
     join(project.path, "index.html"),
-    `<main data-composition-id="main" data-fps="30" data-duration="80">${ids
+    `<main data-composition-id="main" data-fps="30" data-duration="100">${ids
       .map(
         (id, index) =>
           `<div id="${id}" class="clip" data-start="${index * 10}" data-duration="10" data-track-index="0">${id}</div>`,
@@ -52,7 +52,9 @@ test("Alt+' and Alt+; visit every agent span and cut mark forward and back, with
   );
   // e's ripple leaves a cut mark at 40 s and moves g to 50 s.
   await agentEdit("Cut e", [{ type: "remove", clipIds: ["e"], ripple: true }]);
-  await expect(page.locator("[data-agent-span]")).toHaveCount(3);
+  // Cutting the last clip marks the frame just past the new end.
+  await agentEdit("Cut j", [{ type: "remove", clipIds: ["j"], ripple: true }]);
+  await expect(page.locator("[data-agent-span]")).toHaveCount(4);
 
   await page.locator('[data-clip="a"]').click();
   const selected = page.locator('[data-clip-outline="a"]');
@@ -72,10 +74,12 @@ test("Alt+' and Alt+; visit every agent span and cut mark forward and back, with
   await visit("Alt+'", "00:00:10:00", "b c");
   await visit("Alt+'", "00:00:40:00", "frame:1200");
   await visit("Alt+'", "00:00:50:00", "g");
+  await visit("Alt+'", "00:01:19:29", "frame:2400");
   await page.keyboard.press("Alt+'");
   await expect(toast).toContainText("No agent change after the playhead.");
-  await expect(time).toHaveText("00:00:50:00");
+  await expect(time).toHaveText("00:01:19:29");
 
+  await visit("Alt+;", "00:00:50:00", "g");
   await visit("Alt+;", "00:00:40:00", "frame:1200");
   await visit("Alt+;", "00:00:10:00", "b c");
   await page.keyboard.press("Alt+;");
