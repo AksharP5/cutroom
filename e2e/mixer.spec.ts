@@ -413,7 +413,7 @@ test("a strip's rack stays open while an effect is chosen from its menu, and clo
     .toEqual(["compressor"]);
   // Opening the effect's knobs keeps the rack too; a press on the timeline closes it.
   await rack.getByRole("button", { name: "Compressor", exact: true }).click();
-  await expect(rack.getByText("Threshold")).toBeVisible();
+  await expect(rack.getByRole("slider", { name: "Evenness" })).toBeVisible();
   await page.locator(".tl-lanes").click({ position: { x: 5, y: 5 } });
   await expect(rack).toBeHidden();
 });
