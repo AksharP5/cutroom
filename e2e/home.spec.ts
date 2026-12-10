@@ -92,9 +92,22 @@ test("the keyboard walks the list and opens a project", async ({
   await page.goto("/");
   await expect(tile(page, first!.name)).toBeFocused();
   await expect(tile(page, first!.name)).toHaveCSS("outline-style", "none");
+  // The selected row is lit only once the keyboard is in the list.
+  await expect(tile(page, first!.name)).toHaveCSS(
+    "background-color",
+    "rgba(0, 0, 0, 0)",
+  );
+  // Header and rows share one inset, so the heading sits over the posters.
+  const left = async (selector: string) =>
+    (await page.locator(selector).first().boundingBox())!.x;
+  expect(await left(".home-head h1")).toBe(await left(".home-well"));
   await page.keyboard.press("ArrowDown");
   await expect(tile(page, second!.name)).toBeFocused();
   await expect(tile(page, second!.name)).toHaveCSS("outline-style", "solid");
+  await expect(tile(page, second!.name)).toHaveCSS(
+    "background-color",
+    "rgb(14, 14, 14)",
+  );
   await page.keyboard.press("ArrowUp");
   await expect(tile(page, first!.name)).toBeFocused();
   await page.keyboard.press("ArrowDown");
@@ -110,6 +123,10 @@ test("the keyboard walks the list and opens a project", async ({
   await expect(tile(page, third!.name)).toBeFocused();
   await page.mouse.click(5, 300);
   await expect(tile(page, third!.name)).toHaveAttribute("data-selected");
+  await expect(tile(page, third!.name)).toHaveCSS(
+    "background-color",
+    "rgba(0, 0, 0, 0)",
+  );
   await tile(page, third!.name).focus();
   // Only the tile last focused is a tab stop.
   await expect(page.locator('.home-project[tabindex="0"]')).toHaveCount(1);
