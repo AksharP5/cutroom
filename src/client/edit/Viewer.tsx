@@ -42,6 +42,7 @@ import { emptySelection } from "../timeline/selection";
 import type { SaveNote } from "./NoteLayer";
 import { transport, useTransport } from "./transport";
 import { preparedAt, usePreparation } from "./preparation";
+import { recordPlayback } from "./playbackLog";
 import { connectPreview, usePreparing } from "./preview";
 import { previewRefresh } from "./previewRefresh";
 import { previewVariablesQuery, useVariables } from "./variables";
@@ -152,6 +153,7 @@ export function Viewer({
       pipeline.current = null;
     };
   }, [projectId, pipelineEnabled]);
+  useEffect(() => recordPlayback(projectId), [projectId]);
   useEffect(() => {
     // A saved GSAP file can stop being the pinned library without changing the timeline.
     if (revision && /(?:^|\/)gsap\.min\.js$/i.test(change.path))

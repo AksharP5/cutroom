@@ -416,6 +416,18 @@ Playback must hold the display rate with no React work per frame. On November 10
 
 The commits and DOM changes are the transport buttons and shuttle readout changing state once per key press. The timecode is written directly, twice per composition frame.
 
+## Playback log
+
+The editor keeps a local record of how real playback kept up, so a slow session comes with numbers. While the timeline plays, it writes one line every 5 seconds of playback and one at stop to `<data dir>/logs/playback.jsonl` (`~/.local/share/cutroom` unless `CUTROOM_DATA_DIR` says otherwise). At 2 MB the file becomes `playback.1.jsonl`, replacing the older one. A line names the project by id only. Nothing leaves the computer, and parked or scrubbing, the editor records nothing.
+
+Each line holds the frames due, the frames on time, the longest gap between new pictures, the path (`gpu` for the footage pipeline, `html` for HyperFrames), why the footage pipeline is not drawing on the `html` path, the clip count, the playback rate, tasks over 50 ms as a count and a longest, and whether the interval had a seek (a loop wrapping), a hidden tab, an export, or media jobs (proxies, peaks, frames) running.
+
+A frame is due for each display frame in which the playback clock asks for a new picture, at most one per display frame. On the `gpu` path it is on time when the pipeline drew a new picture before the next display frame. That picture can be one the playhead has just left: the count says whether the picture moved, not how far it trails the playhead. On the `html` path it is on time when the playhead advanced on that display frame, which measures the playback clock rather than the picture. A hidden tab stops display frames, so the time it was hidden is not counted as missed frames, though the line's length still includes it.
+
+`bun scripts/playback-summary.ts [data dir]` prints, by path and clip count, the median share of frames on time and the share 95% of 5-second lines reach, the median and 95th-percentile longest gap, and the most common reasons the footage pipeline stopped.
+
+On December 10, 2026, 1,000-clip playback under 4x CPU throttle on a machine without a GPU, five runs, the log's on-time share was within 0.2 to 1.4 points of the share of distinct numbered pictures read from the tab's screencast over the same playback.
+
 ## Editor timeline
 
 The timeline must stay at the display rate with 500 clips. On November 10, 2026, Chromium 1720x1050 (headless, hardware GL) opened the timeline benchmark's composition in the new editor: 240 linked picture and sound pieces cut from one 720p H.264 file plus 20 titles, ten minutes at 30 fps. Each gesture was driven at one input event per frame under a Chromium trace. A late frame is an animation-frame interval over 20 ms. The machine was shared (load average 3 to 11), and three runs are summarised.

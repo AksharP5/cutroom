@@ -153,6 +153,7 @@ export function createMediaService(
   const jobs = new Map<string, MediaJob>();
   const queue: MediaJob[] = [];
   const running = new Map<MediaJob, Promise<void>>();
+  let lastFinished = -Infinity;
   const cleanupErrors: Error[] = [];
   let closing = false;
   let sequence = 0;
@@ -279,6 +280,7 @@ export function createMediaService(
       });
       const task = job.run().finally(() => {
         running.delete(job);
+        lastFinished = performance.now();
         pump();
       });
       running.set(job, task);
@@ -865,6 +867,10 @@ export function createMediaService(
   return {
     request,
     rampRun,
+    /** Whether a media job ran at any time in the last `ms`. */
+    workedWithin(ms: number) {
+      return running.size > 0 || performance.now() - lastFinished < ms;
+    },
     rampRunFile(project: Project, key: string) {
       return projectStatePath(project, `.cutroom/cache/${RUNS}/${key}.wav`);
     },
