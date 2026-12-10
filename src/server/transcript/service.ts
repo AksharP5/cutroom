@@ -43,6 +43,8 @@ import type { ProjectStore } from "../projects/store";
 import { localMediaPath } from "../../shared/media";
 import { followTranscript, placedCaptions } from "../captions/project";
 import { cutCommands, restoreCommands, transcriptView } from "./cuts";
+import { fileLevels } from "../media/levels";
+import type { MediaService } from "../media/service";
 
 const NormalizedWordsSchema = z.array(WordSchema);
 export type TranscriptionJob = TranscriptJob;
@@ -102,6 +104,8 @@ export function createTranscriptService(
   dependencies: {
     availability?: typeof transcriptionAvailability;
     transcribe?: (options: TranscribeOptions) => Promise<TranscribeResult>;
+    /** Where peaks come from, so a Script cut's edges land in quiet; without it they keep word times. */
+    media?: MediaService;
   } = {},
 ) {
   const jobs = new Map<string, TranscriptionJob>();
@@ -110,6 +114,12 @@ export function createTranscriptService(
   const admitting = new Set<string>();
   let disposed = false;
   const availability = dependencies.availability ?? transcriptionAvailability;
+  /** The file's levels if its peaks are made; a cut never waits for them. */
+  const quietLevels = async (project: Project, path: string) => {
+    if (!dependencies.media) return undefined;
+    const sound = await fileLevels(dependencies.media, project, path);
+    return "levels" in sound ? sound.levels : undefined;
+  };
   /** The composition's timeline as the editor reads `html`; refused as the editor refuses it. */
   const played = (
     project: Project,
@@ -327,7 +337,12 @@ export function createTranscriptService(
         ]);
         const { commands, removed } =
           input.action === "cut"
-            ? cutCommands(transcript, timeline, wordIds)
+            ? cutCommands(
+                transcript,
+                timeline,
+                wordIds,
+                await quietLevels(project, transcript.mediaPath),
+              )
             : {
                 commands: restoreCommands(
                   transcript,

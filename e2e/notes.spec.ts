@@ -135,6 +135,60 @@ test("a five-note pass keeps its pins and strokes when the same tool row edits t
   await expect(page.locator(".review-row")).toHaveCount(5);
 });
 
+test("an Undo pressed before a note saves takes back the note, even when an earlier edit answers after it", async ({
+  page,
+  request,
+}) => {
+  const project = await openProject(page, request, "Late answer");
+  /** Holds the reply to the next write on `route`; `sent` gives the server's answer. */
+  const hold = async (route: string) => {
+    const sent = Promise.withResolvers<string | undefined>();
+    const held = Promise.withResolvers<void>();
+    await page.route(route, async (write) => {
+      if (write.request().method() !== "POST") return write.fallback();
+      const response = await write.fetch();
+      sent.resolve(response.headers()["x-cutroom-history-entry"]);
+      await held.promise;
+      await write.fulfill({ response });
+    });
+    return { sent: sent.promise, release: () => held.resolve() };
+  };
+  const lift = await hold(`**${project.base}/commands`);
+  await page.locator('.tl-lanes [data-clip="caption"]').click();
+  await page.keyboard.press("x");
+  const liftEntry = await lift.sent;
+  const note = await hold(`**${project.base}/annotations`);
+  await page.keyboard.press("c");
+  const spot = await project.at(0.5, 0.5);
+  await page.mouse.click(spot.x, spot.y);
+  await page.getByLabel("What should change?").fill("Take this back");
+  await page.keyboard.press("Enter");
+  const noteEntry = await note.sent;
+  await page.keyboard.press("Control+z");
+  // The note answers first and the lift after it, while the Undo still waits behind the lift.
+  const noteAnswered = page.waitForResponse(
+    (response) =>
+      response.url().endsWith("/annotations") &&
+      response.request().method() === "POST",
+  );
+  note.release();
+  await noteAnswered;
+  lift.release();
+  const undone = async () =>
+    z
+      .object({
+        entries: z.array(z.object({ id: z.string(), undone: z.boolean() })),
+      })
+      .parse(await (await request.get(`${project.base}/history`)).json())
+      .entries.filter((entry) => entry.undone)
+      .map(({ id }) => id);
+  await expect.poll(undone).toEqual([noteEntry]);
+  expect(liftEntry).toBeTruthy();
+  await expect(
+    page.getByText("The next history action changed. Use Undo or Redo again."),
+  ).toHaveCount(0);
+});
+
 test("a comment pins where you click, takes every key while you type, and stays put through a resize", async ({
   page,
   request,

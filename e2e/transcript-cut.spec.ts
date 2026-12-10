@@ -396,16 +396,16 @@ for (const laterNote of [false, true])
         [0, 30],
         [30, 30],
       ]);
-      await page.keyboard.press("Control+z");
       if (!laterNote) {
+        await page.keyboard.press("Control+z");
         release();
         await expect.poll(clips).toEqual([[0, 90]]);
         await expect(word("two")).not.toHaveClass(/word-cut/);
         return;
       }
-      // Another tab leaves a note before the reply arrives. The Undo was pressed for the cut, so
-      // it is refused rather than taking the note, even when the read the note starts lands
-      // after the reply and already lists the cut.
+      // Another tab leaves a note before the reply arrives, and Undo is pressed while the read the
+      // note starts is under way. The Undo was pressed for the cut, so it is refused rather than
+      // taking the note, even though that read lands after the reply and already lists the cut.
       let refreshed!: () => void;
       const refreshing = new Promise<void>((resolve) => (refreshed = resolve));
       let finishRefresh!: () => void;
@@ -423,6 +423,7 @@ for (const laterNote of [false, true])
       const noteEntry = note.headers()["x-cutroom-history-entry"];
       expect(noteEntry).toBeTruthy();
       await refreshing;
+      await page.keyboard.press("Control+z");
       release();
       await expect(word("two")).toHaveClass(/word-cut/);
       finishRefresh();

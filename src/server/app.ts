@@ -171,7 +171,9 @@ export async function createApp(
       busy(project, "duplicate it", native ? "agent" : undefined),
   );
   const timeline = createTimelineRoutes(projects, review);
-  const transcripts = createTranscriptService(projects, timeline.editInWindow);
+  const transcripts = createTranscriptService(projects, timeline.editInWindow, {
+    media: media.media,
+  });
   const mattes = createMatteRoutes(
     projects,
     timeline.timelineSnapshot,

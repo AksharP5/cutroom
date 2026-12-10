@@ -1,4 +1,7 @@
+import { HttpError } from "../../shared/errors";
 import { mediaSettings } from "../../shared/media";
+import type { Project } from "../../shared/project";
+import type { MediaService } from "./service";
 
 const { peakBucketSamples, peakSampleRate } = mediaSettings;
 const fullScale = 32768;
@@ -7,7 +10,17 @@ const fullScale = 32768;
  * A source's sound level from its peaks file (CRPK, see `encodePeaks`), read from the finest
  * level: one min/max pair per `peakBucketSamples` samples, 2 ms at 48 kHz.
  */
-export async function readLevels(file: string) {
+export function readLevels(file: string) {
+  // A peaks file is named by its source's content and never rewritten, so a read stays good.
+  const cached = recent.get(file) ?? parse(file);
+  recent.delete(file);
+  recent.set(file, cached);
+  if (recent.size > 4) recent.delete(recent.keys().next().value!);
+  cached.catch(() => recent.delete(file));
+  return cached;
+}
+
+async function parse(file: string) {
   const header = Buffer.from(await Bun.file(file).slice(0, 48).arrayBuffer());
   if (
     header.toString("latin1", 0, 4) !== "CRPK" ||
@@ -39,4 +52,29 @@ export async function readLevels(file: string) {
   };
 }
 
-export type Levels = Awaited<ReturnType<typeof readLevels>>;
+export type Levels = Awaited<ReturnType<typeof parse>>;
+const recent = new Map<string, Promise<Levels>>();
+
+/** A file's levels, or why it has none yet. */
+export type Sound = { levels: Levels } | { missing: string };
+
+/** A project file's levels once its peaks are made. Asking starts them but never waits. */
+export async function fileLevels(
+  media: MediaService,
+  project: Project,
+  path: string,
+): Promise<Sound> {
+  try {
+    const { artifact, state } = await media.request(project, path, "peaks");
+    if (artifact) return { levels: await readLevels(artifact) };
+    return {
+      missing:
+        state.status === "failed"
+          ? `peaks failed: ${state.error}`
+          : "peaks building",
+    };
+  } catch (error) {
+    if (!(error instanceof HttpError)) throw error;
+    return { missing: error.message };
+  }
+}
