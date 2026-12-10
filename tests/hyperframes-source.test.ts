@@ -90,11 +90,28 @@ test("vendored HyperFrames never imports Cutroom; the engine reaches Cutroom thr
   expect(outside).toEqual([]);
 });
 
+const upstreamBlobs = new Map(
+  (await Bun.file(join(root, "tests/fixtures/hyperframes-upstream.txt")).text())
+    .trim()
+    .split("\n")
+    .map((line) => {
+      const [blob, path] = line.split(" ");
+      return [path, blob];
+    }),
+);
+
+const gitBlobId = (bytes: Uint8Array) =>
+  new Bun.CryptoHasher("sha1")
+    .update(`blob ${bytes.byteLength}\0`)
+    .update(bytes)
+    .digest("hex");
+
 test("every vendored file Cutroom changed says so at its top, and changed manifests carry x-cutroom-modified", async () => {
   const unmarked: string[] = [];
   for (const file of vendorFiles) {
-    const source = await Bun.file(join(vendor, file)).text();
-    if (!/cutroom/i.test(source)) continue;
+    const bytes = await Bun.file(join(vendor, file)).bytes();
+    if (upstreamBlobs.get(file) === gitBlobId(bytes)) continue;
+    const source = new TextDecoder().decode(bytes);
     const marked = file.endsWith(".json")
       ? !file.endsWith("package.json") || source.includes("x-cutroom-modified")
       : /(?:\/\/|\/\*|^\s*\*).*cutroom/im.test(
@@ -102,5 +119,8 @@ test("every vendored file Cutroom changed says so at its top, and changed manife
         );
     if (!marked) unmarked.push(`vendor/hyperframes/${file}`);
   }
-  expect(unmarked).toEqual([]);
+  expect(
+    unmarked,
+    "These files differ from upstream HyperFrames. After importing a new release, regenerate the fixture: git -C <upstream checkout> ls-tree -r --format='%(objectname) %(path)' <release commit> -- $(git -C vendor/hyperframes ls-files) > tests/fixtures/hyperframes-upstream.txt",
+  ).toEqual([]);
 });

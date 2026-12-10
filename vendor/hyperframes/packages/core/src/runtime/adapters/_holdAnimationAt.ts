@@ -1,3 +1,4 @@
+// Modified by Cutroom to skip the pause when the caller has already paused the animation.
 import { swallow } from "../diagnostics";
 
 export function holdAnimationAt(
