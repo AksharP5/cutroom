@@ -148,33 +148,38 @@ test("a new carve drops the replaced cuts' effect lanes, so its cuts stay static
       },
     ],
   };
-  const { read } = edit(
-    voice(
-      ` data-fx-chain="${attribute(chain)}" data-automation="${attribute(automation)}"`,
-    ),
-    [
-      {
-        type: "setClip",
-        clipId: "voice",
-        carve: {
-          sources: ["narration"],
-          strength: 0.25,
-          bands: [{ freq: 2500, gainDb: -6, q: 1.4 }],
+  const carve = {
+    sources: ["narration"],
+    strength: 0.25,
+    bands: [{ freq: 2500, gainDb: -6, q: 1.4 }],
+  };
+  // On its own, and with a volume change in the same command.
+  for (const volume of [undefined, [{ frame: 0, gain: 0.5 }]]) {
+    const { read } = edit(
+      voice(
+        ` data-fx-chain="${attribute(chain)}" data-automation="${attribute(automation)}"`,
+      ),
+      [
+        {
+          type: "setClip",
+          clipId: "voice",
+          carve,
+          ...(volume && { automation: { volume } }),
         },
-      },
-    ],
-  );
-  const [bed] = read.clips;
-  // The new cut reuses the freed id n1 and must not inherit the old cut's envelope.
-  expect(bed!.fx.map(({ id, carve }) => [id, carve ?? false])).toEqual([
-    ["n1", true],
-    ["n2", false],
-  ]);
-  expect(
-    JSON.parse(bed!.automation!).lanes.map(
-      ({ target }: { target: string }) => target,
-    ),
-  ).toEqual(["volume", "fx.n2.gain"]);
+      ],
+    );
+    const [bed] = read.clips;
+    // The new cut reuses the freed id n1 and must not inherit the old cut's envelope.
+    expect(bed!.fx.map(({ id, carve }) => [id, carve ?? false])).toEqual([
+      ["n1", true],
+      ["n2", false],
+    ]);
+    expect(
+      JSON.parse(bed!.automation!).lanes.map(
+        ({ target }: { target: string }) => target,
+      ),
+    ).toEqual(volume ? ["fx.n2.gain", "volume"] : ["volume", "fx.n2.gain"]);
+  }
 });
 
 test("effect settings are typed: out-of-range numbers, unknown parameters, choices and effects are refused before they reach the chain", () => {

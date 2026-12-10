@@ -2172,26 +2172,30 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
                 command.fx ? buildFxChain(clip.fx, command.fx) : clip.fx,
                 command.carve.bands,
               ),
-              automation: withoutFxLanes(
-                clip.automation,
-                new Set(
-                  clip.fx.filter((node) => node.carve).map(({ id }) => id),
-                ),
-              ),
               carve: {
                 sources: command.carve.sources,
                 strength: command.carve.strength,
                 enabled: true,
               },
             }),
-            ...(command.automation !== undefined && {
-              automation: command.automation
-                ? withVolumePoints(
-                    clip.automation,
-                    command.automation.volume,
-                    timeline.fps,
-                  )
-                : clearAudioAutomation(clip.automation),
+            ...((command.automation !== undefined || command.carve) && {
+              // A replaced cut's lanes go, so a new cut minted with its id starts static.
+              automation: withoutFxLanes(
+                command.automation === undefined
+                  ? clip.automation
+                  : command.automation
+                    ? withVolumePoints(
+                        clip.automation,
+                        command.automation.volume,
+                        timeline.fps,
+                      )
+                    : clearAudioAutomation(clip.automation),
+                new Set(
+                  command.carve
+                    ? clip.fx.filter((node) => node.carve).map(({ id }) => id)
+                    : [],
+                ),
+              ),
             }),
             ...(command.x !== undefined && { x: command.x }),
             ...(command.y !== undefined && { y: command.y }),
