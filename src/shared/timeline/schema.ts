@@ -26,6 +26,8 @@ const frame = z.number().int().nonnegative();
 const frames = z.number().int().positive();
 const clipId = z.string().min(1).max(200);
 const label = z.string().max(500);
+/** The most ranges one `removeRanges` takes. */
+export const MAX_REMOVE_RANGES = 10_000;
 /** Static gain as written to `data-volume`: 0 is silence, MAX_AUDIO_GAIN is +12 dB. */
 const volume = z
   .number()
@@ -963,7 +965,7 @@ export const CommandSchema = z.discriminatedUnion("type", [
           }),
         )
         .min(1)
-        .max(10_000)
+        .max(MAX_REMOVE_RANGES)
         .describe(
           "Ranges in the timeline's frames before this command, in any order; overlapping or touching ranges count as one",
         ),
@@ -1281,7 +1283,7 @@ export const CommandSchema = z.discriminatedUnion("type", [
           }),
         )
         .min(1)
-        .max(10_000),
+        .max(MAX_REMOVE_RANGES),
     })
     .describe(
       "Set transitions on several explicit cuts in one pass. Each cut must be on one track, and each transition must fit exactly. To choose default transitions between selected clips and skip cuts without handles, use timeline_add_transitions.",
