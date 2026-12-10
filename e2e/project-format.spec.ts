@@ -321,3 +321,38 @@ test("the first drop offers a supported rate near variable-rate footage's averag
     )
     .toEqual({ num: 60000, den: 1001 });
 });
+
+test("Escape leaves the format dialog open while a format change is applying", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Busy format", width: 960, height: 540 },
+      })
+    ).json(),
+  );
+  await page.goto(`/#project/${project.id}`);
+  await page.getByRole("button", { name: "Edit project format" }).click();
+  const format = page.getByRole("dialog", { name: "Project format" });
+  await format.getByLabel("Width").fill("768");
+  const apply = format.getByRole("button", { name: "Apply format" });
+  await expect(apply).toBeEnabled();
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route(`**/api/cutroom/projects/${project.id}/commands`, (route) =>
+    route.request().method() === "POST"
+      ? held.then(() => route.continue())
+      : route.continue(),
+  );
+  await apply.click();
+  await expect(format.getByRole("button", { name: "Applying…" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(format).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(format).toBeVisible();
+  await expect(format.getByRole("button", { name: "Applying…" })).toBeVisible();
+  release();
+  await expect(format).toBeHidden();
+});

@@ -1663,6 +1663,20 @@ export const RippleCutsSchema = z.array(
 );
 export type RippleCut = z.infer<typeof RippleCutsSchema>[number];
 
+/** A place a pending agent ripple closed, and what it took out. */
+export const AgentMarkSchema = z.object({
+  frame,
+  /** The edit's label, the agent's own words when it gave them. */
+  label: z.string(),
+  /** Frames the cut removed, for a ripple range delete or Script cut. */
+  length: z.number().int().positive().optional(),
+  /** Script words the cut removed, shortened past 60 characters. */
+  words: z.string().optional(),
+});
+export type AgentMark = z.infer<typeof AgentMarkSchema>;
+export const CutMarkSchema = AgentMarkSchema.omit({ label: true });
+export type CutMark = z.infer<typeof CutMarkSchema>;
+
 export const TimelineViewSchema = z.object({
   notices: z.array(z.string()).optional(),
   rippleCuts: RippleCutsSchema.optional(),
@@ -1670,7 +1684,7 @@ export const TimelineViewSchema = z.object({
     .array(z.object({ clipId, label: label.nullable(), reason: z.string() }))
     .optional(),
   agentChanges: z.array(z.string()).optional(),
-  agentFrames: z.array(frame).optional(),
+  agentMarks: z.array(AgentMarkSchema).optional(),
   clipEdits: z.array(ClipEditSchema).optional(),
   /** Active review entry keys for attributing outside edits without the full ledger. */
   reviewEntries: z.array(z.string()).optional(),

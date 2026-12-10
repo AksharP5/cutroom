@@ -32,7 +32,7 @@ import {
   MAX_BATCH_COMMANDS,
   MAX_REMOVE_RANGES,
 } from "../../shared/timeline/schema";
-import type { Timeline } from "../../shared/timeline/schema";
+import type { CutMark, Timeline } from "../../shared/timeline/schema";
 import { TimelineError } from "../../shared/timeline/errors";
 import { readTimeline } from "../timeline/read";
 import { usedClipIds } from "../projects/ids";
@@ -294,7 +294,7 @@ export function createTranscriptService(
     who?: HistoryWho,
   ) => {
     // What review marks: the pieces the cut changed and where footage left, not every piece it moved.
-    let review: { shifted?: ReadonlySet<string>; frames?: number[] } = {};
+    let review: { shifted?: ReadonlySet<string>; marks?: CutMark[] } = {};
     // Other tracks the edit also cut, or left empty time on, as a ripple delete names them.
     let ripples = "";
     const label = () =>
@@ -392,18 +392,8 @@ export function createTranscriptService(
             ? new HttpError(422, error.message)
             : error;
         });
-        // Review marks where each cut closed: a range's start, less the ranges before it.
-        let closed = 0;
-        const frames = removed.map(({ from, to }) => {
-          const at = from - closed;
-          closed += to - from;
-          return at;
-        });
         ripples = edited.ripples;
-        review = {
-          shifted: edited.shiftedClipIds,
-          frames: frames.length ? frames : edited.frames,
-        };
+        review = { shifted: edited.shiftedClipIds, marks: edited.marks };
         return result(edited.timeline);
       },
       who,

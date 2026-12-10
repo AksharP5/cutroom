@@ -1,7 +1,13 @@
 import type { Transcript, TranscriptWord } from "../../shared/project";
 import { HttpError } from "../../shared/errors";
 import { localMediaPath } from "../../shared/media";
-import { apply, rangeTracks, trackLabel } from "../../shared/timeline/apply";
+import {
+  apply,
+  mergeRanges,
+  rangeTracks,
+  toSeconds,
+  trackLabel,
+} from "../../shared/timeline/apply";
 import { resolveClip } from "../../shared/timeline/clipTiming";
 import { clipName } from "../../shared/timeline/labels";
 import {
@@ -21,6 +27,7 @@ import { CommandSchema, isAudioKind } from "../../shared/timeline/schema";
 import type {
   Clip,
   CommandInput,
+  CutMark,
   Fps,
   Timeline,
 } from "../../shared/timeline/schema";
@@ -193,6 +200,62 @@ function wordPlaces(transcript: Transcript, timeline: Timeline) {
 
 type Places = ReturnType<typeof wordPlaces>;
 type Placed = Places["pieces"][number];
+
+const WORDS_LIMIT = 60;
+
+/**
+ * Where a ripple delete of `ranges` (in `before`'s frames) leaves review marks: one per merged
+ * range, at its start less the ranges closed before it, with the frames it removed and the
+ * script words it cut. A word is cut by a range wherever its midpoint plays in it, so a word a
+ * cold open repeats is named at both cuts, and picture and sound playing it together name it once.
+ */
+export function cutMarks(
+  ranges: readonly { from: number; to: number }[],
+  before: Timeline,
+  transcripts: readonly Transcript[],
+): CutMark[] {
+  const merged = mergeRanges(
+    ranges.map(
+      ({ from, to }) => [from, Math.min(to, before.duration)] as const,
+    ),
+  ).filter(([from, to]) => to > from);
+  const seconds = merged.map(([from, to]) => [
+    toSeconds(from, before.fps),
+    toSeconds(to, before.fps),
+  ]);
+  const cut = merged.map(() => new Map<TranscriptWord, number>());
+  // Speech on a track the ripple leaves alone still plays.
+  const tracks = rangeTracks(before, true);
+  for (const transcript of transcripts) {
+    const { places } = wordPlaces(transcript, before);
+    transcript.words.forEach((word, index) => {
+      for (const piece of places[index]!) {
+        if (!tracks.has(piece.clip.track)) continue;
+        const at = secondsAtSource(piece.line, middle(word));
+        const range = seconds.findIndex(
+          ([from, to]) => at >= from! && at < to!,
+        );
+        if (range >= 0 && !cut[range]!.has(word)) cut[range]!.set(word, at);
+      }
+    });
+  }
+  let closed = 0;
+  return merged.map(([from, to], index) => {
+    const frame = from - closed;
+    closed += to - from;
+    const texts = [...cut[index]!]
+      .toSorted(([, a], [, b]) => a - b)
+      .map(([word]) => word.text.trim())
+      .filter(Boolean);
+    let words = texts[0]?.slice(0, WORDS_LIMIT) ?? "";
+    for (const text of texts.slice(1)) {
+      if (words.length + 1 + text.length > WORDS_LIMIT) break;
+      words += ` ${text}`;
+    }
+    if (words && words !== texts.join(" ")) words += "…";
+    return { frame, length: to - from, ...(words && { words }) };
+  });
+}
 
 /** A transcript's words as the timeline plays them, each at the place the script shows it. */
 export function transcriptView(transcript: Transcript, timeline: Timeline) {
