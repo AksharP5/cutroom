@@ -31,8 +31,8 @@ export function registerExportTools(
     "export_start",
     {
       description:
-        "Start an MP4, MOV, WebM, GIF, or DaVinci Resolve export and return a jobId to poll with export_status. Resolve writes the whole timeline as FCPXML, rendered ProRes layers, marker EDL, and Summary.txt. Set copyMedia to include copies. Omit filename for Resolve. For other formats the defaults are marked In to Out when both exist, otherwise the whole timeline, Standard quality, composition size and rate, and the next free project name in .cutroom/renders. Explicit ranges are half-open. Choose an absolute existing directory. Only one export can run across all projects and clients.",
-      inputSchema: ExportStartSchema.extend({ projectId: z.string() }),
+        "Start an MP4, MOV, WebM, GIF, or DaVinci Resolve export and return a jobId to poll with export_status. Resolve writes the whole timeline as FCPXML, rendered ProRes layers, marker EDL, and Summary.txt. Set copyMedia to include copies. For Resolve, filename names the folder. For other formats the defaults are marked In to Out when both exist, otherwise the whole timeline, Standard quality, composition size and rate, and the next free project name in .cutroom/renders. Explicit ranges are half-open. Choose an absolute existing directory. Only one export can run across all projects and clients.",
+      inputSchema: ExportStartSchema.safeExtend({ projectId: z.string() }),
       annotations: edit,
     },
     async ({ projectId, ...input }) => {

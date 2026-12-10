@@ -82,7 +82,7 @@ When anything the preview uses changes on disk (HTML, CSS, scripts, or media), w
 
 On Home, a project with an empty timeline has a quiet Cutroom mark in its poster.
 
-The project menu's button counts HyperFrames lint errors and warnings after the project's name, in red when any is an error, checked when the project opens and again after each source change. Code, in that menu, opens the code panel. The code panel lists the findings under the file, errors first, with any fix hint on hover. Choosing one whose element is a clip on the timeline selects that clip and moves the playhead to its start; any other finding opens its file at its line. Agents read the same findings with `project_lint`.
+When HyperFrames lint finds errors, a red error count appears beside the project menu button and opens the code panel; lint is checked when the project opens and again after each source change. Code, in the project menu, also opens the code panel. The code panel lists every finding under the file, errors first, with counts for every listed severity in its heading and any fix hint on hover. Choosing one whose element is a clip on the timeline selects that clip and moves the playhead to its start; any other finding opens its file at its line. Agents read the same findings with `project_lint`.
 
 ### Code
 

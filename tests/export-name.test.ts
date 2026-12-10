@@ -4,6 +4,7 @@ import { mkdir, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   ExportDestinationSchema,
+  ExportStartSchema,
   compositionExportName,
 } from "../src/shared/export";
 import { projectFixture } from "./project-fixture";
@@ -63,4 +64,33 @@ test("a timeline is exported under the project's name once, even when it is name
   expect(
     compositionExportName("Interview", "compositions/lower-third.html"),
   ).toBe("Interview lower-third");
+});
+
+test("a Resolve export takes a plain folder name and a video export keeps its extension", () => {
+  const accepts = (format: string, filename: string) =>
+    ExportStartSchema.safeParse({ format, filename }).success;
+  for (const name of ["review9-resolve", "Night shoot v2", "x.mp4"])
+    expect(accepts("resolve", name)).toBe(true);
+  for (const name of [
+    ".",
+    "..",
+    "../out",
+    "a/b",
+    "a\\b",
+    ".hidden",
+    "trailing.",
+    "tab\tname",
+  ])
+    expect(accepts("resolve", name)).toBe(false);
+  expect(
+    ExportStartSchema.parse({ format: "resolve", filename: " cut " }).filename,
+  ).toBe("cut");
+
+  expect(accepts("mp4", "Cut.mp4")).toBe(true);
+  expect(accepts("gif", "Cut.GIF")).toBe(true);
+  for (const name of ["review9-resolve", "../Cut.mp4", "a/Cut.mov", "Cut.mkv"])
+    expect(accepts("mp4", name)).toBe(false);
+  expect(
+    ExportStartSchema.safeParse({ filename: "review9-resolve" }).success,
+  ).toBe(false);
 });
