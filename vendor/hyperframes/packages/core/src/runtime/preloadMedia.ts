@@ -1,12 +1,12 @@
 // Modified by Cutroom to decide on a proxy when a clip is loaded, not when it is discovered, and to
-// leave audio unloaded in a render.
+// leave audio unloaded on a capture page that holds it.
 import { parseStrictFiniteTimingNumber, readMediaStart } from "./playbackRate";
 import { createRuntimeStartTimeResolver } from "./startResolver";
 import { readMediaRenderId } from "./renderFrameSibling";
 import { defersMedia } from "./timedClipHide";
 import { swallow } from "./diagnostics";
 import { isWebKit, mediaElementTime } from "./mediaClock";
-import { isRenderMode, proxyBeforeLoad } from "./mediaProxy";
+import { proxyBeforeLoad } from "./mediaProxy";
 
 const MEDIA_EDGE_SECONDS = 0.1;
 
@@ -19,9 +19,10 @@ export function isRenderFrameVideo(
 }
 
 export function preloadMedia(media: HTMLMediaElement): void {
-  // A render mixes sound from the source files, so its page never needs an audio element's data.
-  // Buffering each one took a 1,000-clip render's page past 7 GB.
-  if (isRenderFrameVideo(media) || (media.tagName === "AUDIO" && isRenderMode(media))) return;
+  // A capture page that mixes sound from the source files holds its audio unloaded. Buffering
+  // each one took a 1,000-clip render's page past 7 GB.
+  const holdsAudio = (window as Window & { __HF_HOLD_AUDIO?: boolean }).__HF_HOLD_AUDIO;
+  if (isRenderFrameVideo(media) || (media.tagName === "AUDIO" && holdsAudio)) return;
   if (media.preload !== "auto") media.preload = "auto";
   // The proxy check runs before load(), so a known-hostile asset never loads the original.
   proxyBeforeLoad(media);

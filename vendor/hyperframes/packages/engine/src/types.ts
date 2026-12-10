@@ -1,3 +1,4 @@
+// Modified by Cutroom. See THIRD_PARTY_NOTICES.md.
 /**
  * @hyperframes/engine — Protocol Types
  *
@@ -224,6 +225,11 @@ export interface CaptureOptions {
    * intrinsic media dimensions.
    */
   skipReadinessVideoIds?: readonly string[];
+  /**
+   * The page reads sound lengths, as the probe does for variable-bound or runtime-set sources.
+   * Other capture pages leave every `<audio>` unfetched, since the mix reads the source files.
+   */
+  readsSoundLengths?: boolean;
   /** Pass one object to every session of a render; see `SubTimelineWaitMemo`. */
   subTimelineWaitMemo?: SubTimelineWaitMemo;
   /**
