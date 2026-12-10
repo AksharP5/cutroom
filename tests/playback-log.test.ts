@@ -38,6 +38,13 @@ test("a 30 fps timeline on a 60 Hz display is due once every other display frame
   expect(count.take(60 * display)).toMatchObject({ due: 30, onTime: 30 });
 });
 
+test("a 30 Hz display playing a timeline no faster than itself counts every frame on time", () => {
+  const count = createPlaybackCount();
+  for (let tick = 0; tick <= 30; tick++)
+    count.tick((tick * 1000) / 30, tick, 30 / 1000, false);
+  expect(count.take(1000)).toMatchObject({ due: 30, onTime: 30 });
+});
+
 test("on the GPU path a frame is on time when a new picture lands before the next display frame", () => {
   const count = createPlaybackCount();
   count.tick(0, 0, at60, true);
