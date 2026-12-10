@@ -1234,3 +1234,106 @@ test("a ripple trim that lengthens a talking head lengthens the bed under it, un
     await mcp.close();
   }
 });
+
+test("a slower speed lengthens the bed under it, rejoins after speeding up, undoes, and an agent's names the gap it left", async () => {
+  const mcp = await connect();
+  try {
+    const ffmpeg = Bun.spawnSync([
+      "ffmpeg",
+      "-v",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      "sine=frequency=440:duration=8",
+      "-c:a",
+      "aac",
+      join(mcp.project.path, "bed.m4a"),
+    ]);
+    expect(ffmpeg.exitCode).toBe(0);
+    await writeFile(
+      join(mcp.project.path, "index.html"),
+      `<main data-composition-id="main" data-width="96" data-height="54" data-fps="30" data-duration="4"><video id="head" src="head.mp4" muted data-start="0" data-duration="2" data-track-index="0"></video><video id="next" src="next.mp4" muted data-start="2" data-duration="2" data-track-index="0"></video><audio id="bed" src="bed.m4a" data-start="0" data-duration="4" data-track-index="1"></audio><video id="before" src="a.mp4" muted data-start="1" data-duration="1" data-track-index="2"></video><video id="after" src="b.mp4" muted data-start="2" data-duration="1" data-track-index="2"></video></main>`,
+    );
+    const before = await mcp.read();
+    const slow = { type: "setSpeed", clipId: "head", speed: 0.5 };
+    const layout = (view: typeof before) =>
+      view.timeline.clips.map(({ id, start, duration }) => [
+        id,
+        start,
+        duration,
+      ]);
+    const slowed = [
+      ["head", 0, 120],
+      ["next", 120, 60],
+      ["bed", 0, 180],
+      ["before", 30, 30],
+      ["after", 120, 30],
+    ];
+    const owner = await mcp.request(
+      `/projects/${mcp.project.id}/commands`,
+      "POST",
+      {
+        expectedRevision: before.revision,
+        commands: [slow],
+      },
+    );
+    expect(owner.status).toBe(200);
+    expect(layout(await mcp.read())).toEqual(slowed);
+    await mcp.request(`/projects/${mcp.project.id}/history/undo`, "POST", {});
+    expect((await mcp.read()).timeline).toEqual(before.timeline);
+    await mcp.request(`/projects/${mcp.project.id}/history/redo`, "POST", {});
+    expect(layout(await mcp.read())).toEqual(slowed);
+    await mcp.request(`/projects/${mcp.project.id}/history/undo`, "POST", {});
+
+    // Speeding up cuts the bed (1.5x trims only part of V2's clip); slowing back to 100% rejoins it into one clip again.
+    const faster = await mcp.request(
+      `/projects/${mcp.project.id}/commands`,
+      "POST",
+      {
+        expectedRevision: (await mcp.read()).revision,
+        commands: [{ type: "setSpeed", clipId: "head", speed: 1.5 }],
+      },
+    );
+    expect(faster.status).toBe(200);
+    expect(
+      (await mcp.read()).timeline.clips.filter(({ track }) => track === 1),
+    ).toHaveLength(2);
+    const restored = await mcp.request(
+      `/projects/${mcp.project.id}/commands`,
+      "POST",
+      {
+        expectedRevision: (await mcp.read()).revision,
+        commands: [{ type: "setSpeed", clipId: "head", speed: 1 }],
+      },
+    );
+    expect(restored.status).toBe(200);
+    expect(
+      (await mcp.read()).timeline.clips
+        .filter(({ track }) => track === 1)
+        .map(({ id, start, duration }) => [id, start, duration]),
+    ).toEqual([["bed", 0, 120]]);
+    await mcp.request(`/projects/${mcp.project.id}/history/undo`, "POST", {});
+    await mcp.request(`/projects/${mcp.project.id}/history/undo`, "POST", {});
+
+    // The reply's last line, which the agent panel shows, names the gap the speed change left on V2.
+    const agent = z
+      .object({ content: z.array(z.object({ text: z.string() })) })
+      .parse(
+        await mcp.client.callTool({
+          name: "timeline_edit",
+          arguments: {
+            projectId: mcp.project.id,
+            expectedRevision: (await mcp.read()).revision,
+            commands: [slow],
+          },
+        }),
+      );
+    expect(layout(await mcp.read())).toEqual(slowed);
+    expect(agent.content.at(-1)!.text).toBe(
+      "Set speed to 50% for head.mp4, left a gap on V2 in 1 place",
+    );
+  } finally {
+    await mcp.close();
+  }
+});

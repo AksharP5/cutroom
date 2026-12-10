@@ -142,7 +142,13 @@ export function createCaptionRoutes(
             ...timeline.clips.map((clip) => clip.track),
           ) + 1;
         return [
-          { type: "setTrack", index: track, kind: "video", name: "Captions" },
+          {
+            type: "setTrack",
+            index: track,
+            kind: "video",
+            name: "Captions",
+            autoSelect: false,
+          },
           {
             type: "insert",
             track,

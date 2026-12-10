@@ -586,6 +586,87 @@ test("a captions split the owner made stays through Script cuts and restores, it
   }
 });
 
+test("a Script cut takes a captions piece it covers alone, leaving its linked footage and other clips", async () => {
+  const { fixture, project, json } = await captionsFixture();
+  try {
+    const transcript = TranscriptSchema.parse(
+      await json("/transcripts/import", "POST", {
+        mediaPath: "talk.mp4",
+        words,
+      }),
+    );
+    const { clipId } = CaptionsViewSchema.parse(
+      await json("/captions", "POST", {
+        action: "generate",
+        transcriptId: transcript.id,
+      }),
+    );
+    const view = async () => TimelineViewSchema.parse(await json("/timeline"));
+    const edit = async (...commands: unknown[]) =>
+      json("/commands", "POST", {
+        expectedRevision: (await view()).revision,
+        commands,
+      });
+    await edit(
+      { type: "split", at: 180, clipIds: [clipId] },
+      { type: "split", at: 90, clipIds: [clipId] },
+    );
+    // The middle piece, 3 s to 6 s, is linked to the 12 s talk.
+    const { timeline } = await view();
+    const track = timeline.clips.find((clip) => clip.id === clipId)!.track;
+    const middle = timeline.clips.find(
+      (clip) => clip.track === track && clip.start === 90,
+    )!;
+    await edit({ type: "link", clipIds: [middle.id, "talk"] });
+    const cut = (...wordIds: string[]) =>
+      fixture.request(
+        `/projects/${project.id}/transcripts/${transcript.id}/cuts`,
+        "POST",
+        {
+          action: "cut",
+          wordIds,
+        },
+      );
+
+    // A title of the owner's on another track that only follows still refuses the cut.
+    await edit(
+      {
+        type: "setTrack",
+        index: 5,
+        kind: "video",
+        name: "Titles",
+        autoSelect: false,
+      },
+      {
+        type: "insert",
+        track: 5,
+        at: 100,
+        clip: { kind: "title", id: "held", text: "Held", duration: 30 },
+      },
+    );
+    const refused = await cut("w3", "w4", "w5", "w6");
+    expect(refused.status).toBe(422);
+    expect(await refused.text()).toContain(
+      "Would also remove 1 clip on Titles",
+    );
+    await edit({ type: "remove", clipIds: ["held"] });
+
+    // "now." to "Keep", 2.1 s to 7.4 s, covers the middle piece: it goes, and the talk only
+    // loses the cut time.
+    const response = await cut("w3", "w4", "w5", "w6");
+    expect(response.status, await response.text()).toBe(200);
+    const talk = (await view()).timeline.clips.filter(
+      (clip) => clip.src === "talk.mp4",
+    );
+    expect(talk.map((clip) => [clip.start, clip.duration])).toEqual([
+      [0, 63],
+      [63, 360 - 63 - 159],
+    ]);
+  } finally {
+    await fixture.close();
+  }
+});
+
 test("caption word transforms merge by property and follow words through Cut, Restore and Undo", async () => {
   const { fixture, project, json } = await captionsFixture();
   try {
