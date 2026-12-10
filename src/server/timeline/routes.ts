@@ -898,6 +898,7 @@ export function createTimelineRoutes(
       },
       summary,
       encodedSummary,
+      cutSuffix,
       formatPreview: plan?.preview,
       // A range delete's row sits at its In point even when it only splits a single clip.
       frame: batch.commands.find((command) => command.type === "removeRange")
@@ -1011,7 +1012,8 @@ export function createTimelineRoutes(
     project: Project,
     composition: string,
     commands: (timeline: Timeline) => CommandInput[],
-    agent: boolean,
+    /** Name the other tracks the edit cut or left a gap on, as an agent's edit does. */
+    ripples: boolean,
   ) => {
     const current = await read(project, composition);
     const prepared = await prepareEdit(
@@ -1021,11 +1023,16 @@ export function createTimelineRoutes(
         expectedRevision: current.revision,
         commands: commands(current.parsed.timeline),
       }),
-      agent,
+      ripples,
       undefined,
       current,
     );
-    return prepared.save();
+    return {
+      ...(await prepared.save()),
+      shiftedClipIds: prepared.shiftedClipIds,
+      frames: prepared.frames,
+      ripples: prepared.cutSuffix,
+    };
   };
 
   const api = new Hono();

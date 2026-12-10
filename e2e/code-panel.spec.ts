@@ -192,6 +192,26 @@ test("the code panel saves an edit as one undo step, and the preview and buffer 
   expect(errors).toEqual([]);
 });
 
+test("the close button hides the code panel, keeps unsaved edits, and hands the keyboard to the timeline", async ({
+  page,
+  request,
+}) => {
+  const { project } = await cardsProject(request);
+  await page.goto(`/#project/${project.id}`);
+  const code = await openCode(page);
+  await find(page, code, "Card one");
+  await page.keyboard.type("Card edited");
+  await expect(code.getByText("Edited", { exact: true })).toBeVisible();
+
+  await code.getByRole("button", { name: "Close code" }).click();
+  await expect(code).toBeHidden();
+  await expect(page.locator(".edit-timeline")).toBeFocused();
+
+  await page.keyboard.press("Control+Alt+C");
+  await expect(code.getByText("Edited", { exact: true })).toBeVisible();
+  await expect(code.locator(".cm-content")).toContainText("Card edited");
+});
+
 test("selecting a clip shows its element in the source without taking the keyboard", async ({
   page,
   request,
