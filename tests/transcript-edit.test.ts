@@ -2632,3 +2632,68 @@ test("a restore lengthens a bed only to the end of its file", async () => {
     await fixture.close();
   }
 });
+
+test("tighten reaches every pause when a passage plays before the words ahead of it", async () => {
+  const piece = (id: string, start: number, mediaStart: number) =>
+    `<video id="${id}" src="footage.mp4" muted data-start="${start}" data-duration="15" data-track-index="0" data-media-start="${mediaStart}" data-link="lk-${id}"></video><audio id="${id}-sound" src="footage.mp4" data-start="${start}" data-duration="15" data-track-index="1" data-media-start="${mediaStart}" data-link="lk-${id}"></audio>`;
+  // The take's second half plays first, so its words come later in the script than they play.
+  const { fixture, service, project } = await offsetProject(
+    "Moved passage",
+    `<!doctype html><html><head></head><body><main id="main" data-composition-id="main" data-width="1920" data-height="1080" data-fps="30" data-duration="30">${piece("late", 0, 15)}${piece("early", 15, 0)}</main></body></html>`,
+  );
+  try {
+    const transcript = await service.importTranscript(project, {
+      sourceFile: "index.html",
+      mediaPath: "footage.mp4",
+      language: "en",
+      words: Array.from({ length: 20 }, (_, i) => ({
+        id: `w${i}`,
+        text: "word",
+        start: i * 1.5,
+        end: i * 1.5 + 0.9,
+      })),
+    });
+    const tighten = () =>
+      service.cutWords(project, transcript.id, {
+        action: "tighten",
+        leave: 0.25,
+        wordIds: undefined,
+      });
+    // Nine pauses in each half; the two halves meet with no pause between w9 and w10.
+    expect((await tighten()).value.removed).toHaveLength(18);
+    expect((await tighten()).value.removed).toHaveLength(0);
+  } finally {
+    await service.dispose();
+    await fixture.close();
+  }
+});
+
+test("tighten refuses a take on a locked track rather than cutting only the music under it", async () => {
+  const { fixture, service, project, commands } = await offsetProject(
+    "Locked voice",
+    '<!doctype html><html><head></head><body><main id="main" data-composition-id="main" data-width="1920" data-height="1080" data-fps="30" data-duration="10"><audio id="voice" src="footage.mp4" data-start="0" data-duration="10" data-track-index="0" data-media-start="0"></audio><audio id="bed" src="bed.m4a" data-start="0" data-duration="10" data-track-index="1" data-media-start="0"></audio></main></body></html>',
+  );
+  try {
+    const transcript = await service.importTranscript(project, {
+      sourceFile: "index.html",
+      mediaPath: "footage.mp4",
+      language: "en",
+      words: [
+        { id: "a", text: "a", start: 0, end: 1 },
+        { id: "b", text: "b", start: 2, end: 3 },
+      ],
+    });
+    await writeFile(join(project.path, "bed.m4a"), "media");
+    await commands([{ type: "setTrack", index: 0, locked: true }]);
+    await expect(
+      service.cutWords(project, transcript.id, {
+        action: "tighten",
+        leave: 0.25,
+        wordIds: undefined,
+      }),
+    ).rejects.toThrow("is locked, or has auto-select and sync lock off");
+  } finally {
+    await service.dispose();
+    await fixture.close();
+  }
+});

@@ -378,6 +378,9 @@ function quietEdge(
   return quietest(candidates, frame, levelAt(frame).db);
 }
 
+const leftAlone = (timeline: Timeline, track: number, change: string) =>
+  `${trackLabel(timeline, track)} is locked, or has auto-select and sync lock off, so a ripple delete leaves it alone. Change that to ${change}.`;
+
 /**
  * A Script cut as one ripple `removeRanges` over every stretch of the timeline that plays the
  * selected words, each range as this timeline has it.
@@ -541,7 +544,7 @@ export function cutCommands(
       if (!tracks.has(clip.track))
         throw new HttpError(
           422,
-          `${trackLabel(timeline, clip.track)} is locked, or has auto-select and sync lock off, so a ripple delete leaves it alone. Change that to cut these words.`,
+          leftAlone(timeline, clip.track, "cut these words"),
         );
       const end = clip.start + clip.duration;
       for (const { from, to } of removed) {
@@ -644,8 +647,7 @@ export function tightenCommands(
     return low < midpoints.length && midpoints[low]! < to - NEAR;
   };
   const reach = Math.floor(QUIET_REACH * rate);
-  type Range = { from: number; to: number; also: boolean };
-  const removed: Range[] = [];
+  const candidates: { from: number; to: number; clips: Clip[] }[] = [];
   for (const [index, before] of placed.entries()) {
     const after = placed[index + 1];
     if (!after) break;
@@ -685,9 +687,32 @@ export function tightenCommands(
       );
       slide = quietest(offsets, 0, db(0));
     }
+    candidates.push({
+      from: from + slide,
+      to: from + slide + count,
+      clips: [before.piece.clip, after.piece.clip],
+    });
+  }
+  // Words play in source order, but a moved passage plays them out of timeline order.
+  type Range = { from: number; to: number; also: boolean };
+  const removed: Range[] = [];
+  const tracks = rangeTracks(timeline, true);
+  for (const { from, to, clips } of candidates.toSorted(
+    (a, b) => a.from - b.from,
+  )) {
     const last = removed.at(-1);
-    if (last && from + slide < last.to) continue;
-    removed.push({ from: from + slide, to: from + slide + count, also: false });
+    if (last && from < last.to) continue;
+    for (const cut of clips)
+      for (const clip of timeline.clips)
+        if (
+          (clip === cut || (cut.link !== null && clip.link === cut.link)) &&
+          !tracks.has(clip.track)
+        )
+          throw new HttpError(
+            422,
+            leftAlone(timeline, clip.track, "tighten these pauses"),
+          );
+    removed.push({ from, to, also: false });
   }
   const commands: CommandInput[] = removed.length
     ? [
