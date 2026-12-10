@@ -121,6 +121,29 @@ test("a take whose file goes missing shows a sign in its box while the clips und
   await expect.poll(() => shownAt(page, 0.7, 0.4)).toEqual(SIGN);
 });
 
+test("a missing take that starts later is signed during playback, before any pause reaches it", async ({
+  page,
+  request,
+}) => {
+  const { project, missing } = await withTake(request, () => [
+    { type: "move", clipIds: ["take"], by: 60 },
+  ]);
+  await missing();
+  await page.goto(`/#project/${project.id}`);
+  await expect(
+    page.frameLocator(".edit-frame[data-live]").getByText("Offline take", {
+      exact: true,
+    }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Play", exact: true }).click();
+  await expect
+    .poll(() => shownAt(page, 0.9, 0.1), { timeout: 5000 })
+    .toEqual(SIGN);
+  await expect(
+    page.getByRole("button", { name: "Play", exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
+});
+
 test("timeline_view draws a frame around a missing take and names it, and Save Frame refuses it", async ({
   request,
   baseURL,

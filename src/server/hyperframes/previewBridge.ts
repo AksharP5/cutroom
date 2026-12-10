@@ -2411,7 +2411,7 @@ function installPreviewBridge(
     const width = Number(root?.getAttribute("data-width")) || 1920;
     if (!offlineStyle) {
       offlineStyle = document.createElement("style");
-      offlineStyle.textContent = `video[data-cutroom-offline]{background-color:${offlineSign.body};box-shadow:inset 0 0 0 ${Math.max(1, Math.round(width / 960))}px ${offlineSign.edge};}`;
+      offlineStyle.textContent = `video[data-cutroom-offline]{background-color:${offlineSign.body}!important;box-shadow:inset 0 0 0 ${Math.max(1, Math.round(width / 960))}px ${offlineSign.edge}!important;}`;
       document.head.append(offlineStyle);
     }
     const id = String(offlineStyle.childNodes.length);
@@ -2422,7 +2422,7 @@ function installPreviewBridge(
     const text = shown.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 64"><g font-family="Inter, system-ui, sans-serif" text-anchor="middle"><text x="240" y="26" font-size="24" fill="${offlineSign.words}">Media offline</text><text x="240" y="54" font-size="20" fill="${offlineSign.name}">${text}</text></g></svg>`;
     offlineStyle.append(
-      `video[data-cutroom-offline="${id}"]{background:url("data:image/svg+xml,${encodeURIComponent(svg)}") center/min(90%,${width / 4}px) auto no-repeat ${offlineSign.body};}`,
+      `video[data-cutroom-offline="${id}"]{background:url("data:image/svg+xml,${encodeURIComponent(svg)}") center/min(90%,${width / 4}px) auto no-repeat ${offlineSign.body}!important;}`,
     );
   };
   /**
@@ -2450,6 +2450,18 @@ function installPreviewBridge(
       if (!capturePage) signOffline(video);
     }
   };
+  // A clip that fails while it is hidden or during playback is signed as soon as it fails, not at
+  // the next paused picture, which reports any failure other than a missing file.
+  if (!capturePage)
+    document.addEventListener(
+      "error",
+      (event) => {
+        const video = event.target;
+        if (!(video instanceof HTMLVideoElement) || offline.has(video)) return;
+        void setAsideOffline([video], () => "").catch(() => {});
+      },
+      true,
+    );
   const runtimeHold = () =>
     document.documentElement.hasAttribute("data-hf-preview-seek-hold");
   const hasPendingFootage = (visible?: HTMLVideoElement[]) =>
