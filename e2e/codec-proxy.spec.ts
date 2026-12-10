@@ -1087,3 +1087,53 @@ test("a recording placed while its proxy is made shows the new timeline at once 
   expect(await shownFrame(page, 16)).toBe(900);
   await expect(page.getByText("did not")).toHaveCount(0);
 });
+
+test("the footage pipeline parking an editing proxy during sample lookup does not taint preview capture", async ({
+  page,
+  request,
+}) => {
+  const project = await proxyTimeline(
+    request,
+    "Pipeline parks proxy",
+    1,
+    3,
+    () => 0,
+  );
+  await expect
+    .poll(
+      async () =>
+        (
+          await request.get(
+            `/api/cutroom/projects/${project.id}/media/proxy?path=recording.mkv`,
+          )
+        ).status(),
+      { timeout: 60_000 },
+    )
+    .toBe(200);
+  // Hold the pipeline plan until the iframe is inside proxySampleAt, then let the
+  // pipeline activate and park the video while the sample lookup is still in flight.
+  const samplesStarted = Promise.withResolvers<void>();
+  let delayedSamples = 0;
+  await page.route(
+    (url) => url.pathname === `/api/cutroom/projects/${project.id}/pipeline`,
+    async (route) => {
+      await samplesStarted.promise;
+      await route.continue();
+    },
+  );
+  await page.route(
+    (url) => url.pathname.endsWith("/proxy-samples"),
+    async (route) => {
+      delayedSamples++;
+      samplesStarted.resolve();
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      await route.continue();
+    },
+  );
+  await page.goto(`/#project/${project.id}`);
+  const stage = page.locator(".edit-stage");
+  await expect(stage).toHaveAttribute("data-pipeline", "on");
+  await expect(stage).toHaveAttribute("data-preview-ready", /\d/);
+  expect(delayedSamples).toBeGreaterThan(0);
+  await expect(page.getByText("tainted")).toHaveCount(0);
+});

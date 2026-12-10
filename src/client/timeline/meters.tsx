@@ -102,7 +102,9 @@ export function meterPainter(
           const lit = Math.round(height * segments);
           if (lit !== item.shown) {
             item.shown = lit;
-            item.lit.style.transform = `translateY(${(segments - lit) * 3}px)`;
+            item.lit.style.transform = lit
+              ? `translateY(${(segments - lit) * 3}px)`
+              : "translateY(100%)";
           }
         } else if (height !== item.shown) {
           item.shown = height;

@@ -357,7 +357,11 @@ export function joinSourceCheck(
         return refuse(
           "the source style may depend on the media element's place in the document",
         );
-      if (!sameWindow(a.attrs, from) || !sameWindow(b.attrs, to))
+      // Each element is checked against the clip it was read as: an earlier command in the batch,
+      // such as the ripple trim a Script restore makes before rejoining, may have moved it since.
+      const read = (clip: Clip) =>
+        parsed.timeline.clips.find(({ id }) => id === clip.id) ?? clip;
+      if (!sameWindow(a.attrs, read(from)) || !sameWindow(b.attrs, read(to)))
         return refuse(
           "the source timing, fades, or animation do not match the timeline cut",
         );

@@ -2516,6 +2516,7 @@ function installPreviewBridge(
     const videos = Array.from(document.querySelectorAll("video")).filter(
       (video) =>
         (!pipelineActive || !drawnByPipeline(video)) &&
+        !parked.has(video) &&
         video.checkVisibility({
           checkOpacity: true,
           checkVisibilityCSS: true,
@@ -2593,6 +2594,7 @@ function installPreviewBridge(
           // The capture draws unsupported local sources from their exact indexed picture.
           // Waiting for the runtime's pending whole-video proxy would hold every frame behind it,
           // and so would an editing proxy's piece that is still being made.
+          findUnmade();
           let settled = false;
           const unmadeFound = (async () => {
             while (current() && !settled && !unmade.size) {
@@ -2668,8 +2670,8 @@ function installPreviewBridge(
             if (!current()) return;
             // The footage pipeline can take a video while its index loads; it no longer shows
             // natively, so look again at which videos do before checking where they rest.
-            const nowVisible = visibleVideos(true);
-            const nowShowing = nowVisible.filter(canCaptureVideo);
+            let nowVisible = visibleVideos(true);
+            let nowShowing = nowVisible.filter(canCaptureVideo);
             if (
               nowShowing.length !== showing.length ||
               nowShowing.some((video, index) => video !== showing[index])
@@ -2738,6 +2740,15 @@ function installPreviewBridge(
               }),
             );
             if (!current()) return;
+            // The footage pipeline can park a video while its sample table loads; capturing a
+            // parked element's empty MediaStream throws a tainted-source error in Chromium.
+            nowVisible = visibleVideos(true);
+            nowShowing = nowVisible.filter(canCaptureVideo);
+            if (
+              nowShowing.length !== showing.length ||
+              nowShowing.some((video, index) => video !== showing[index])
+            )
+              continue;
             if (videos.some((video) => video.seeking)) continue;
             // Each source file's own pictures must be the ones export writes. Chromium can show
             // another picture at a seek, as FFmpeg can before an open-GOP keyframe.

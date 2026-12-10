@@ -6,6 +6,7 @@ import { HttpError } from "../src/shared/errors";
 import { createProjectRoutes } from "../src/server/projects/routes";
 import { createReviewService } from "../src/server/projects/review";
 import { createProjectStore } from "../src/server/projects/store";
+import { createTimelineRoutes } from "../src/server/timeline/routes";
 
 export async function projectFixture() {
   const directory = await mkdtemp(join(tmpdir(), "cutroom-test-"));
@@ -36,6 +37,8 @@ export async function projectFixture() {
     directory,
     review,
     store,
+    /** For a transcript service: Script cuts edit the timeline through it. */
+    editInWindow: createTimelineRoutes(store, review).editInWindow,
     app,
     request,
     async close() {

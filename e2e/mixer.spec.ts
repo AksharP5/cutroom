@@ -413,7 +413,7 @@ test("a strip's rack stays open while an effect is chosen from its menu, and clo
     .toEqual(["compressor"]);
   // Opening the effect's knobs keeps the rack too; a press on the timeline closes it.
   await rack.getByRole("button", { name: "Compressor", exact: true }).click();
-  await expect(rack.getByText("Threshold")).toBeVisible();
+  await expect(rack.getByRole("slider", { name: "Evenness" })).toBeVisible();
   await page.locator(".tl-lanes").click({ position: { x: 5, y: 5 } });
   await expect(rack).toBeHidden();
 });
@@ -500,6 +500,227 @@ test("a strip that reaches 0 dBFS lights its clip mark until it is clicked", asy
   await expect(mark).toBeEnabled();
   await mark.click();
   await expect(mark).toBeDisabled();
+});
+
+test("strips collapse empty FX and members bands, grow together across Main, and keep New bus a 28px rail", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Mixer density", duration: 4 },
+      })
+    ).json(),
+  );
+  await writeFile(
+    join(project.path, "index.html"),
+    `<!doctype html><html><body><main data-composition-id="main" data-no-timeline data-width="320" data-height="240" data-fps="30" data-duration="4"><audio id="a" src="a.wav" data-start="0" data-duration="4" data-track-index="1"></audio><audio id="b" src="b.wav" data-start="0" data-duration="4" data-track-index="2"></audio></main></body></html>`,
+  );
+  for (const [file, frequency] of [
+    ["a.wav", 440],
+    ["b.wav", 220],
+  ] as const)
+    await promisify(execFile)("ffmpeg", [
+      "-v",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      `aevalsrc=${amplitude}*sin(2*PI*${frequency}*t):s=48000:d=4`,
+      join(project.path, file),
+    ]);
+
+  const mixer = await openMixer(page, project.id);
+  const measure = () =>
+    mixer.evaluate((el) => {
+      const style = getComputedStyle(el);
+      const strips = [...el.querySelectorAll<HTMLElement>(".mixer-strip")].map(
+        (strip) => ({
+          width: Math.round(strip.getBoundingClientRect().width),
+          fx: Math.round(
+            strip.querySelector(".mixer-fx")!.getBoundingClientRect().height,
+          ),
+          members: Math.round(
+            strip.querySelector(".mixer-members")!.getBoundingClientRect()
+              .height,
+          ),
+          switchesTop: Math.round(
+            strip.querySelector(".mixer-switches")!.getBoundingClientRect().top,
+          ),
+        }),
+      );
+      const rail = el.querySelector<HTMLElement>(".mixer-new")!;
+      return {
+        fxRows: style.getPropertyValue("--mixer-fx-rows").trim(),
+        membersVar: style.getPropertyValue("--mixer-members").trim(),
+        railWidth: Math.round(rail.getBoundingClientRect().width),
+        strips,
+      };
+    });
+
+  // Empty state: 1 FX row (26px), 0px members row, 88px strips, 28px New bus rail.
+  const empty = await measure();
+  expect(empty.fxRows).toBe("1");
+  expect(empty.membersVar).toBe("0px");
+  expect(empty.railWidth).toBe(28);
+  expect(empty.strips.map((s) => s.width)).toEqual([88, 88, 88]);
+  expect(empty.strips.map((s) => s.fx)).toEqual([26, 26, 26]);
+  expect(empty.strips.map((s) => s.members)).toEqual([0, 0, 0]);
+  expect(new Set(empty.strips.map((s) => s.switchesTop)).size).toBe(1);
+
+  const newBus = mixer.getByRole("button", { name: "New bus" });
+  await expect(newBus).toHaveAttribute("title", "New bus");
+  await expect(newBus).toBeDisabled();
+
+  // Route a clip through a bus and add two effects, then four (+2 more): every strip stays level.
+  const apply = async (commands: unknown[]) => {
+    const { revision } = TimelineViewSchema.parse(
+      await (
+        await request.get(`/api/cutroom/projects/${project.id}/timeline`)
+      ).json(),
+    );
+    const response = await request.post(
+      `/api/cutroom/projects/${project.id}/commands`,
+      { data: { expectedRevision: revision, commands } },
+    );
+    expect(response.ok(), await response.text()).toBe(true);
+  };
+  await apply([
+    { type: "routeAudioGroup", clipIds: ["b"], group: { label: "Music Bus" } },
+    {
+      type: "setTrack",
+      index: 1,
+      kind: "audio",
+      fx: [{ type: "highpass" }, { type: "compressor" }],
+    },
+  ]);
+
+  await expect
+    .poll(async () => {
+      const m = await measure();
+      return {
+        fxRows: m.fxRows,
+        membersVar: m.membersVar,
+        widths: m.strips.map((s) => s.width),
+        fx: m.strips.map((s) => s.fx),
+        members: m.strips.map((s) => s.members),
+        aligned: new Set(m.strips.map((s) => s.switchesTop)).size === 1,
+      };
+    })
+    .toEqual({
+      fxRows: "2",
+      membersVar: "20px",
+      widths: [88, 88, 88, 88],
+      fx: [44, 44, 44, 44],
+      members: [20, 20, 20, 20],
+      aligned: true,
+    });
+
+  await apply([
+    {
+      type: "setTrack",
+      index: 1,
+      kind: "audio",
+      fx: [
+        { type: "highpass" },
+        { type: "compressor" },
+        { type: "limiter" },
+        { type: "lowpass" },
+      ],
+    },
+  ]);
+
+  await expect
+    .poll(async () => {
+      const m = await measure();
+      return {
+        fxRows: m.fxRows,
+        fx: m.strips.map((s) => s.fx),
+        aligned: new Set(m.strips.map((s) => s.switchesTop)).size === 1,
+      };
+    })
+    .toEqual({
+      fxRows: "3",
+      fx: [62, 62, 62, 62],
+      aligned: true,
+    });
+});
+
+test("changing FX rows remeasures strip meters so silent bars stay unlit and playing peaks track the new height", async ({
+  page,
+  request,
+}) => {
+  const { project } = await bench(request, "Mixer meter remeasure");
+  const setA1Fx = async (fx: Array<{ type: string }>) => {
+    const { revision } = TimelineViewSchema.parse(
+      await (
+        await request.get(`/api/cutroom/projects/${project.id}/timeline`)
+      ).json(),
+    );
+    const response = await request.post(
+      `/api/cutroom/projects/${project.id}/commands`,
+      {
+        data: {
+          expectedRevision: revision,
+          commands: [{ type: "setTrack", index: 1, kind: "audio", fx }],
+        },
+      },
+    );
+    expect(response.ok(), await response.text()).toBe(true);
+  };
+  await setA1Fx([
+    { type: "highpass" },
+    { type: "compressor" },
+    { type: "limiter" },
+  ]);
+
+  const mixer = await openMixer(page, project.id);
+  const meterState = (stripKey: string) =>
+    mixer.locator(`[data-strip="${stripKey}"]`).evaluate((strip) => {
+      const bar = strip.querySelector<HTMLElement>(".mixer-channel i")!;
+      const lit = strip.querySelector<HTMLElement>(".mixer-channel i > span")!;
+      const peak = strip.querySelector<HTMLElement>(".mixer-channel i > b")!;
+      const barRect = bar.getBoundingClientRect();
+      const litRect = lit.getBoundingClientRect();
+      const peakRect = peak.getBoundingClientRect();
+      return {
+        height: Math.round(barRect.height),
+        litRatio: (barRect.bottom - litRect.top) / barRect.height,
+        peakHidden: peak.hidden,
+        peakRatio: peak.hidden
+          ? 0
+          : (barRect.bottom - peakRect.top) / barRect.height,
+      };
+    });
+
+  // At frame 60, A1 is silent while B plays at -18 dBFS (~0.70 of the -60..0 dBFS meter).
+  await seekFrame(page, 60);
+  await page.getByRole("button", { name: "Play", exact: true }).click();
+  await expect
+    .poll(async () => (await meterState("main")).litRatio)
+    .toBeCloseTo(0.7, 1);
+  const shortMain = await meterState("main");
+  expect((await meterState("track:1")).litRatio).toBeLessThanOrEqual(0.01);
+
+  // Removing A1's effects shrinks the FX band from 3 rows to 1, enlarging every meter bar.
+  await setA1Fx([]);
+  await expect
+    .poll(async () => (await meterState("main")).height)
+    .toBeGreaterThan(shortMain.height + 30);
+
+  // Silent A1 must remain completely unlit across the taller bar, and Main's level and peak must rescale.
+  await expect
+    .poll(async () => (await meterState("track:1")).litRatio)
+    .toBeLessThanOrEqual(0.01);
+  await expect
+    .poll(async () => (await meterState("main")).litRatio)
+    .toBeCloseTo(0.7, 1);
+  await expect
+    .poll(async () => (await meterState("main")).peakRatio)
+    .toBeCloseTo(0.7, 1);
+
+  await page.getByRole("button", { name: "Play", exact: true }).click();
 });
 
 async function encodedPeak(path: string, time: number) {

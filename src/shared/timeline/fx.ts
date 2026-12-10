@@ -18,6 +18,10 @@ import {
   HF_AUDIO_FX_PRESET_IDS,
   getAudioFxPreset,
 } from "@hyperframes/core/audio-fx-presets";
+import {
+  HF_AUDIO_FX_JOBS,
+  getAudioFxJob,
+} from "@hyperframes/core/audio-fx-jobs";
 import { z } from "zod";
 
 /** A chain this long is far past any rack a person builds, and keeps a document's graph bounded. */
@@ -81,7 +85,9 @@ export const FxNodeSchema = z
   );
 export type FxNode = z.infer<typeof FxNodeSchema>;
 
-/** An effect or a preset as a command lists it. */
+const jobIds = HF_AUDIO_FX_JOBS.map((job) => job.id).join(", ");
+
+/** An effect, a preset or a job as a command lists it. */
 export const FxInputSchema = z.union([
   z
     .object({
@@ -94,6 +100,19 @@ export const FxInputSchema = z.union([
     })
     .strict()
     .describe("Adds the preset's effects, in order, under its name"),
+  z
+    .object({
+      job: z
+        .string()
+        .refine((id) => getAudioFxJob(id) !== undefined, {
+          message: `Unknown job. Use one of: ${jobIds}.`,
+        })
+        .describe(`Job: ${jobIds}`),
+    })
+    .strict()
+    .describe(
+      "Adds one effect set for a common problem, such as tame-boominess, named for it",
+    ),
   z
     .object({
       id: fxId
@@ -117,7 +136,7 @@ export const FxChainInputSchema = z
   .array(FxInputSchema)
   .max(MAX_FX_NODES)
   .describe(
-    "The whole effect chain in signal order; [] removes every effect. Each entry is an effect {type, params, enabled, id} or a preset {preset}",
+    "The whole effect chain in signal order; [] removes every effect. Each entry is an effect {type, params, enabled, id}, a preset {preset} or a job {job}",
   );
 
 export const asHfChain = (nodes: readonly FxNode[]): HfAudioFxChain => ({

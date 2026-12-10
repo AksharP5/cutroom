@@ -77,15 +77,34 @@ async function open(
     selected: page
       .getByRole("complementary", { name: "Inspector" })
       .locator(".inspector-clip strong"),
-    /** Where the preview draws a clip, in composition pixels. */
-    drawn: (id: string) =>
-      page
-        .frameLocator("iframe[data-live]")
-        .locator(`#${id}`)
-        .evaluate((element) => {
-          const { left, top, width, height } = element.getBoundingClientRect();
-          return { left, top, width, height };
-        }),
+    /**
+     * Where the preview draws a clip, in composition pixels. Retries when a
+     * double-buffered preview swap detaches the outgoing live iframe mid-read.
+     */
+    drawn: async (id: string) => {
+      for (let attempt = 0; ; attempt++) {
+        try {
+          return await page
+            .frameLocator("iframe[data-live]")
+            .locator(`#${id}`)
+            .evaluate((element) => {
+              const { left, top, width, height } =
+                element.getBoundingClientRect();
+              return { left, top, width, height };
+            });
+        } catch (error) {
+          if (
+            page.isClosed() ||
+            attempt >= 5 ||
+            !(error instanceof Error) ||
+            !/Frame was detached|Execution context was destroyed|Element is not attached|Target .* has been closed|Session closed/i.test(
+              error.message,
+            )
+          )
+            throw error;
+        }
+      }
+    },
     /** The outline's box, back in composition pixels. */
     outlined: async (layer = ".edit-select-outline") => {
       const edges = page.locator(`${layer} i`);

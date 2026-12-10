@@ -7,6 +7,7 @@ import {
   COLOR_GRADING_WHEEL_KEYS,
   validateColorGradingContract,
 } from "@hyperframes/parsers/color-grading-contract";
+import { HF_COLOR_GRADING_PRESETS } from "@hyperframes/core/color-grading";
 import { z } from "zod";
 import type { Clip } from "./schema.ts";
 
@@ -224,8 +225,25 @@ export const GradeSchema = z
   );
 export type Grade = z.infer<typeof GradeSchema>;
 
+const neutral = HF_COLOR_GRADING_PRESETS.find(({ id }) => id === "neutral")!;
+const sameValues = (a: Record<string, number>, b: Record<string, number>) =>
+  Object.entries(a).every(([key, value]) => b[key] === value);
+/** HyperFrames' built-in looks that differ from Neutral only in basic correction, which a grade holds. */
+export const GRADE_PRESETS = HF_COLOR_GRADING_PRESETS.filter(
+  (preset) =>
+    preset.intensity === neutral.intensity &&
+    sameValues(preset.details, neutral.details) &&
+    sameValues(preset.effects, neutral.effects),
+);
+
 export const GradeEditSchema = z
   .object({
+    preset: z
+      .enum(GRADE_PRESETS.map(({ id }) => id))
+      .optional()
+      .describe(
+        "A built-in look: sets every basic correction to the preset's values, with adjust in the same edit applied on top. Other stages keep their values",
+      ),
     intensity: gradeFields.intensity,
     adjust: AdjustSchema.optional().describe(
       "Basic correction to change; fields left out keep their values, 0 resets one",
@@ -354,9 +372,12 @@ export function editGrade(
   const next = {
     ...current,
     ...(edit.intensity !== undefined && { intensity: edit.intensity }),
-    adjust: edit.adjust
-      ? { ...current.adjust, ...edit.adjust }
-      : current.adjust,
+    adjust: {
+      ...(edit.preset
+        ? GRADE_PRESETS.find(({ id }) => id === edit.preset)!.adjust
+        : current.adjust),
+      ...edit.adjust,
+    },
     wheels: edit.wheels
       ? { ...current.wheels, ...edit.wheels }
       : current.wheels,
