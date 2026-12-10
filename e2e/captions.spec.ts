@@ -400,6 +400,62 @@ test("a long take's karaoke and highlight captions animate only the line on scre
   }
 });
 
+test("an export that starts inside a caption line marks the word spoken on its first frame", async ({
+  request,
+}, testInfo) => {
+  const project = await footageProject(request, "Caption word edge");
+  // "omega" starts 0.13 ms before frame 46 (1.53333 s), less than a millisecond.
+  const imported = await request.post(
+    `/api/cutroom/projects/${project.id}/transcripts/import`,
+    {
+      data: {
+        mediaPath: "talk.mp4",
+        elementId: "talk",
+        words: [
+          { id: "w1", text: "alpha", start: 1, end: 1.5332 },
+          { id: "w2", text: "omega", start: 1.5332, end: 2 },
+        ],
+      },
+    },
+  );
+  expect(imported.ok(), await imported.text()).toBe(true);
+  const { id: transcriptId } = z
+    .object({ id: z.string() })
+    .parse(await imported.json());
+  const generated = await request.post(
+    `/api/cutroom/projects/${project.id}/captions`,
+    { data: { action: "generate", transcriptId, style: "highlight" } },
+  );
+  expect(generated.ok(), await generated.text()).toBe(true);
+  const markAt = async (frame: number) => {
+    const response = await request.get(
+      `/api/projects/${project.id}/thumbnail/index.html?t=${frame / FPS}&format=png&output=source`,
+    );
+    expect(response.status(), await response.text()).toBe(200);
+    const path = testInfo.outputPath(`edge-${frame}.png`);
+    await writeFile(path, await response.body());
+    return (await highlightCentre(path)).x;
+  };
+  const alpha = await markAt(35);
+  const omega = await markAt(55);
+  // The export's first capture reaches the line while it is still hidden.
+  const started = await request.post(`/api/projects/${project.id}/export`, {
+    data: { range: { start: 46, end: 48 }, quality: "high" },
+  });
+  expect(started.ok(), await started.text()).toBe(true);
+  const { jobId } = z.object({ jobId: z.string() }).parse(await started.json());
+  const job = async () =>
+    ExportJobSchema.parse(
+      await (await request.get(`/api/render/${jobId}`)).json(),
+    );
+  await expect
+    .poll(async () => (await job()).status, { timeout: 120_000 })
+    .toBe("complete");
+  const exported = (await highlightCentre((await job()).outputPath!, 0)).x;
+  expect(omega - alpha).toBeGreaterThan(100);
+  expect(Math.abs(exported - omega)).toBeLessThanOrEqual(4);
+});
+
 test("a script cut takes a linked picture and its sound out together, and undo puts both back", async ({
   page,
   request,
