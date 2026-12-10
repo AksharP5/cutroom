@@ -75,8 +75,10 @@ export function structureMarkup(
   const attributesOf = (element: Element): [string, string][] | null => {
     if (element === omit) return null;
     const attributes = new Map<string, string>();
-    for (const { name, value } of element.attributes)
-      attributes.set(name, value);
+    // Names then values: iterating `attributes` makes an Attr object for each one, which was
+    // most of a walk on a large timeline.
+    for (const name of element.getAttributeNames())
+      attributes.set(name, element.getAttribute(name)!);
     const set = (name: string, value: string | null) =>
       value === null ? attributes.delete(name) : attributes.set(name, value);
     const saved = grades.get(element);
