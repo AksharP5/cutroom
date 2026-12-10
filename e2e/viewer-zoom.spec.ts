@@ -212,3 +212,29 @@ test("the selection outline stays on its clip while the picture is panned", asyn
   expect((await pictureBox(page)).x).toBe(box.x - 200);
   await expectOnTitle();
 });
+
+test("Space over a zoomed picture types into an open note instead of panning or playing", async ({
+  page,
+  request,
+}) => {
+  const stage = await open(page, request);
+  await choose(page, "200%");
+  const centre = {
+    x: stage.x + stage.width / 2,
+    y: stage.y + stage.height / 2,
+  };
+  await page.getByRole("button", { name: "Comment", exact: true }).click();
+  await page.mouse.click(centre.x, centre.y);
+  const field = page.getByLabel("What should change?");
+  await field.fill("Keep");
+  await page.getByRole("button", { name: /^Select/ }).click();
+  await page.mouse.move(centre.x - 200, centre.y - 100);
+  const play = page.getByRole("button", { name: "Play", exact: true });
+  await page.keyboard.down("Space");
+  await expect(page.locator(".edit-stage")).not.toHaveAttribute("data-hand");
+  await page.keyboard.up("Space");
+  expect(await play.getAttribute("aria-pressed")).toBe("false");
+  await page.keyboard.type("it");
+  await expect(field).toHaveValue("Keep it");
+  await expect(play).toHaveAttribute("aria-pressed", "false");
+});

@@ -1314,6 +1314,7 @@ export function Viewer({
     scale,
     zoomed,
     onZoom,
+    draftId,
   };
   const view = useRef(shownView);
   view.current = shownView;
@@ -1369,6 +1370,8 @@ export function Viewer({
       if (
         !view.current.zoomed ||
         !hovered.current ||
+        // An open note draft takes typed keys, Space included.
+        view.current.draftId ||
         useSource.getState().shown ||
         actionFor(event) !== "controlPlayToggle"
       )
@@ -1382,6 +1385,10 @@ export function Viewer({
       spaceHeld.current = false;
       if (!pan.current) setHand(null);
     };
+    const leave = () => {
+      pan.current = null;
+      release();
+    };
     const up = (event: KeyboardEvent) => {
       if (event.code !== "Space" || !spaceHeld.current) return;
       release();
@@ -1389,11 +1396,11 @@ export function Viewer({
     };
     window.addEventListener("keydown", down, true);
     window.addEventListener("keyup", up, true);
-    window.addEventListener("blur", release);
+    window.addEventListener("blur", leave);
     return () => {
       window.removeEventListener("keydown", down, true);
       window.removeEventListener("keyup", up, true);
-      window.removeEventListener("blur", release);
+      window.removeEventListener("blur", leave);
     };
   }, []);
   const endPan = (event: React.PointerEvent) => {
@@ -1482,6 +1489,7 @@ export function Viewer({
       }}
       onPointerUp={endPan}
       onPointerCancel={endPan}
+      onLostPointerCapture={endPan}
       // A press on the stage around the picture selects nothing.
       onPointerDown={(event) => {
         if (
