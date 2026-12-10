@@ -152,6 +152,16 @@
   min-height: 0;
   overflow: hidden;
 }
+/* Over every picture tool while Space or a middle-button drag pans the picture. */
+.edit-hand {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  cursor: grab;
+}
+.edit-hand[data-grabbing] {
+  cursor: grabbing;
+}
 .edit-picture {
   position: absolute;
   overflow: hidden;
