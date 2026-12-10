@@ -968,6 +968,11 @@ test("a clip that names no length keeps none only where HyperFrames would end it
   expect(
     edit(following, [{ type: "move", clipIds: ["bg"], by: 30 }]),
   ).toContain(`<main data-composition-id="main" data-duration="7"`);
+  // Its start can refer to the root or any other element, which the edit leaves where it was.
+  const afterRoot = `<main id="main" data-composition-id="main" data-duration="6" data-fps="30">\n<div id="bg" class="clip" data-start="0" data-duration="6" data-track-index="0">Background</div>\n<div id="card" class="clip" data-start="main" data-track-index="1">Card</div>\n</main>\n`;
+  expect(
+    edit(afterRoot, [{ type: "setClip", clipId: "bg", label: "Plate" }]),
+  ).toContain(`<div id="card" class="clip" data-start="main"`);
   // Bringing it on screen would change the render the editor can't show, so it is refused.
   expect(() => edit(late, [{ type: "move", clipIds: ["bg"], by: 60 }])).toThrow(
     "card names no length and starts after the composition ends",
@@ -994,12 +999,14 @@ test("random edits around clips that name no length read back as the editor made
       random(2)
         ? `<div id="note" class="clip" data-start="card${random(2) ? " + 1" : ""}" data-duration="${1 + random(2)}" data-track-index="3">Note</div>`
         : "",
+      // An element that isn't a clip, which a start can refer to.
+      `<span id="beat" data-duration="${2 + random(6)}"></span>`,
       // Often after the end, so it shows nothing until an edit moves the end past it.
       random(2)
-        ? `<div id="tail" class="clip" data-start="bg${random(2) ? ` + ${random(2)}` : ""}" data-track-index="4">Tail</div>`
+        ? `<div id="tail" class="clip" data-start="${["bg", "main", "beat"][random(3)]}${random(2) ? ` + ${random(2)}` : ""}" data-track-index="4">Tail</div>`
         : "",
     ].filter(Boolean);
-    const html = `<main data-composition-id="main"${random(2) ? ` data-duration="${4 + random(6)}"` : ""} data-fps="30">\n${body.join("\n")}\n</main>\n`;
+    const html = `<main id="main" data-composition-id="main"${random(2) ? ` data-duration="${4 + random(6)}"` : ""} data-fps="30">\n${body.join("\n")}\n</main>\n`;
     const { timeline } = parseComposition(html, emptyTimelineSettings());
     const ids = timeline.clips.map(({ id }) => id);
     const any = () => ids[random(ids.length)]!;
