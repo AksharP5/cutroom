@@ -111,6 +111,12 @@ const wanted = (job: MediaJob) =>
   !!job.work &&
   (job.work.waiting > 0 || performance.now() - job.work.polledAt < 3000);
 const SHARED_WORKERS = 2;
+/**
+ * Frames and the probes they wait on have their own workers, so a picture the viewer waits on
+ * never queues behind a proxy or a filmstrip. Two keep a newest frame from waiting on a stale one.
+ */
+const FRAME_WORKERS = 2;
+const framed = (kind: MediaKind) => kind === "frame" || kind === "probe";
 const SHORT_FILMSTRIP_SECONDS = 30;
 const background = (kind: MediaKind) =>
   kind === "filmstrip" ||
@@ -251,13 +257,18 @@ export function createMediaService(
           ? b.sequence - a.sequence
           : a.sequence - b.sequence),
     );
-    while (!closing && running.size < SHARED_WORKERS + 1 && queue.length) {
-      const regular = [...running.keys()].filter((job) => !job.shortFilmstrip);
-      const shortRunning = regular.length < running.size;
+    while (!closing && queue.length) {
+      const active = [...running.keys()];
+      const regular = active.filter(
+        (job) => !job.shortFilmstrip && !framed(job.kind),
+      );
+      const shortRunning = active.some((job) => job.shortFilmstrip);
+      const frames = active.filter((job) => framed(job.kind)).length;
       const index = queue.findIndex((job) => {
         // A short strip has its own slot. Even a running whole-file pass and a wanted
         // proxy can't block it. Short jobs never take one of the shared slots.
         if (job.shortFilmstrip) return !shortRunning;
+        if (framed(job.kind)) return frames < FRAME_WORKERS;
         if (regular.length >= SHARED_WORKERS) return false;
         // One editing proxy can use the worker reserved by the ordinary background passes.
         if (job.kind === "proxy")
@@ -380,12 +391,14 @@ export function createMediaService(
   };
   /**
    * A proxy nobody waits on is background work: after its piece it gives way to a proxy the
-   * preview waits on, and to the short jobs (frames, probes, peaks, plans) the queue holds back.
+   * preview waits on, and to the short jobs (peaks, plans) the shared slots hold back.
    */
   const givesWay = (job: MediaJob) =>
     !wanted(job) &&
     queue.some((other) =>
-      other.kind === "proxy" ? wanted(other) : !background(other.kind),
+      other.kind === "proxy"
+        ? wanted(other)
+        : !background(other.kind) && !framed(other.kind),
     );
   const runProxy = async (
     job: MediaJob,
