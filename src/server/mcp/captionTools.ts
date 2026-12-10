@@ -1,7 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
-import { transcriptChange } from "./transcriptReply";
+import { transcriptImported } from "./transcriptReply";
 import {
   CaptionsEditSchema,
   SubtitleFormatSchema,
@@ -73,13 +73,13 @@ export function registerCaptionTools(
     "subtitles_import",
     {
       description:
-        "Attach an SRT or WebVTT file to a local media element as its transcript, as transcript_import does for word timings. Cue times are seconds into the media file. Each cue's words share its time by length, so script cuts and captions work at word level. Styling tags are dropped. Files are limited to 2 MB, 20,000 cues and 24 hours. Returns the transcript's id, word count and duration; read its words with transcripts_list.",
+        "Attach an SRT or WebVTT file to a media file a timeline plays as its transcript, as transcript_import does for word timings, replacing the file's words when it has a script. Cue times are seconds into the media file. Each cue's words share its time by length, so script cuts and captions work at word level. Styling tags are dropped. Files are limited to 2 MB, 20,000 cues and 24 hours. Returns the transcript's id, word count and duration, `replaced`, and `captionCorrectionsCleared`; read its words with transcripts_list.",
       inputSchema: SubtitleImportSchema.extend({ projectId }),
       annotations: edit,
     },
     ({ projectId: id, ...input }) =>
       request(`${project(id)}/transcripts/subtitles`, "POST", input, {
-        reply: transcriptChange,
+        reply: transcriptImported,
       }),
   );
 }

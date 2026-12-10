@@ -1,6 +1,13 @@
 import { expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { chmod, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  mkdir,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { join } from "node:path";
 import { stampHfIdsInPlace } from "@hyperframes/parsers/hf-ids";
 import { parseSourceDocument } from "@hyperframes/studio-server";
@@ -43,7 +50,6 @@ test("a kept word that touches a fractional source end does not block a cut", as
     const transcript = await service.importTranscript(project, {
       sourceFile: "index.html",
       mediaPath: "speech.wav",
-      elementId: "speech",
       language: "en",
       words: [
         { id: "cut", text: "Cut", start: 0.1, end: 0.3 },
@@ -74,7 +80,6 @@ test("a transcript read is a 304 until the words or their place on the timeline 
     const transcript = await service.importTranscript(project, {
       sourceFile: "index.html",
       mediaPath: "footage.mp4",
-      elementId: "footage",
       language: "en",
       words,
     });
@@ -116,7 +121,6 @@ test("script cuts protect a kept word inside a gap the cut union merges", async 
     const transcript = await service.importTranscript(project, {
       sourceFile: "index.html",
       mediaPath: "footage.mp4",
-      elementId: "footage",
       language: "en",
       words: [
         { id: "before", text: "Before", start: 3, end: 4 },
@@ -146,7 +150,6 @@ test("restoring a word refuses to bring back part of an overlapping word that st
     const transcript = await service.importTranscript(project, {
       sourceFile: "index.html",
       mediaPath: "footage.mp4",
-      elementId: "footage",
       language: "en",
       words: [
         { id: "yes", text: "Yes", start: 3, end: 4.2 },
@@ -194,7 +197,7 @@ test("a script cut is a ripple delete of the words' frames, one undo step, and r
     const imported = await fixture.request(
       `/projects/${project.id}/transcripts/import`,
       "POST",
-      { mediaPath: "footage.mp4", elementId: "footage", words },
+      { mediaPath: "footage.mp4", words },
     );
     expect(imported.status).toBe(201);
     const transcript = TranscriptSchema.parse(await imported.json());
@@ -291,7 +294,7 @@ test("script edits reject unknown words and stale versions", async () => {
         await fixture.request(
           `/projects/${project.id}/transcripts/import`,
           "POST",
-          { mediaPath: "footage.mp4", elementId: "footage", words },
+          { mediaPath: "footage.mp4", words },
         )
       ).json(),
     );
@@ -334,7 +337,6 @@ test("words a cut took with their whole clip come back before the next piece of 
     const transcript = await service.importTranscript(project, {
       mediaPath: "speech.wav",
       sourceFile: "index.html",
-      elementId: "speech",
       language: "en",
       words: [
         { id: "first", text: "First", start: 0, end: 2 },
@@ -403,7 +405,6 @@ test.skipIf(!localMedia)(
       const job = await service.start(project, {
         mediaPath: "speech.wav",
         sourceFile: "index.html",
-        elementId: "speech",
         language: "en",
       });
       const deadline = Date.now() + 120_000;
@@ -455,7 +456,6 @@ test("transcription admission is exclusive and shutdown prevents a late start", 
     const input = {
       mediaPath: "footage.mp4",
       sourceFile: "index.html",
-      elementId: "footage",
       language: "en",
     };
     const first = service.start(project, input);
@@ -505,7 +505,6 @@ test("a cancelled transcription cannot import a late successful engine result", 
     const job = await service.start(project, {
       mediaPath: "footage.mp4",
       sourceFile: "index.html",
-      elementId: "footage",
       language: "en",
     });
     await entered.waiting;
@@ -548,7 +547,6 @@ test("a cancelled transcript import waiting for a history transaction makes no e
       {
         mediaPath: "footage.mp4",
         sourceFile: "index.html",
-        elementId: "footage",
         language: "en",
         words,
       },
@@ -579,7 +577,6 @@ test("notebook refreshes exclude transcript words and only revise when script da
     const transcript = await service.importTranscript(project, {
       mediaPath: "footage.mp4",
       sourceFile: "index.html",
-      elementId: "footage",
       language: "en",
       words,
     });
@@ -625,36 +622,26 @@ test("transcript views share a current source snapshot and refresh after outside
     });
     await writeFile(join(project.path, "index.html"), source);
     await writeFile(join(project.path, "footage.mp4"), "unchanged source");
+    // The first word plays in the first clip and the last in the one after it.
     const first = await service.importTranscript(project, {
       mediaPath: "footage.mp4",
       sourceFile: "index.html",
-      elementId: "footage",
       language: "en",
-      words,
+      words: [...words, { id: "next", text: "Next", start: 12, end: 13 }],
     });
-    await service.importTranscript(project, {
-      mediaPath: "footage.mp4",
-      sourceFile: "index.html",
-      elementId: "following",
-      language: "en",
-      words: [{ id: "next", text: "Next", start: 12, end: 13 }],
-    });
-    expect(
-      (await service.list(project)).transcripts.map(
-        (item) => item.words[0]?.timelineStart,
-      ),
-    ).toEqual([0, 12]);
+    const ends = async () =>
+      (await service.list(project)).transcripts.flatMap(({ words }) => [
+        words[0]?.timelineStart,
+        words.at(-1)?.timelineStart,
+      ]);
+    expect(await ends()).toEqual([0, 12]);
     await writeFile(
       join(project.path, "index.html"),
       source
         .replace('data-start="10"', 'data-start="12"')
         .replace('data-start="0"', 'data-start="3"'),
     );
-    expect(
-      (await service.list(project)).transcripts.map(
-        (item) => item.words[0]?.timelineStart,
-      ),
-    ).toEqual([3, 14]);
+    expect(await ends()).toEqual([3, 14]);
     const { value: unchanged } = await service.cutWords(project, first.id, {
       wordIds: ["one"],
       action: "restore",
@@ -678,7 +665,6 @@ test("script cuts ripple implicit track zero without moving a nested scene's int
     const transcript = await service.importTranscript(project, {
       mediaPath: "speech.mp4",
       sourceFile: "index.html",
-      elementId: "speech",
       language: "en",
       words: [{ id: "cut", text: "cut", start: 1, end: 2 }],
     });
@@ -774,7 +760,6 @@ test("a sound a frame later in its source stays in sync with its picture through
     const transcript = await service.importTranscript(project, {
       sourceFile: "index.html",
       mediaPath: "footage.mp4",
-      elementId: "take",
       language: "en",
       words: srtWords,
     });
@@ -849,7 +834,6 @@ test("a script cut keeps a razor cut the owner made", async () => {
     const transcript = await service.importTranscript(project, {
       sourceFile: "index.html",
       mediaPath: "footage.mp4",
-      elementId: "take",
       language: "en",
       words: srtWords,
     });
@@ -877,7 +861,6 @@ test("Script reads the words every piece of the take plays, and greys out what a
     const transcript = await service.importTranscript(project, {
       sourceFile: "index.html",
       mediaPath: "footage.mp4",
-      elementId: "take",
       language: "en",
       words: srtWords,
     });
@@ -939,7 +922,6 @@ test("a voiceover's words play beside a clip HyperFrames sizes from its file", a
     await service.importTranscript(project, {
       sourceFile: "index.html",
       mediaPath: "voice.wav",
-      elementId: "voice",
       language: "en",
       words: [
         { id: "a", text: "Hello", start: 1, end: 2 },
@@ -975,14 +957,12 @@ test("a composition the editor can't read leaves out only its own script, and im
     const take = await service.importTranscript(project, {
       sourceFile: "index.html",
       mediaPath: "footage.mp4",
-      elementId: "footage",
       language: "en",
       words: word,
     });
     await service.importTranscript(project, {
       sourceFile: "scene.html",
       mediaPath: "b.wav",
-      elementId: "b",
       language: "en",
       words: word,
     });
@@ -1003,7 +983,6 @@ test("a composition the editor can't read leaves out only its own script, and im
       service.importTranscript(project, {
         sourceFile: "scene.html",
         mediaPath: "c.wav",
-        elementId: "c",
         language: "en",
         words: word,
       });
@@ -1044,7 +1023,6 @@ test("a Script cut of a word a cold open repeats takes it from both, and restori
     const transcript = await service.importTranscript(project, {
       sourceFile: "index.html",
       mediaPath: "footage.mp4",
-      elementId: "take",
       language: "en",
       words: srtWords,
     });
@@ -1118,7 +1096,6 @@ test("a word a J cut's picture and sound both play is one ripple delete, with no
     const transcript = await service.importTranscript(project, {
       sourceFile: "index.html",
       mediaPath: "footage.mp4",
-      elementId: "take-sound",
       language: "en",
       // Its middle plays in both pieces; its start is before the picture's first frame.
       words: [{ id: "j", text: "j", start: 1.95, end: 2.2 }],
@@ -1153,7 +1130,6 @@ test("an agent's lines read forward after pieces of the take swap places, with c
     const transcript = await service.importTranscript(project, {
       sourceFile: "index.html",
       mediaPath: "footage.mp4",
-      elementId: "take",
       language: "en",
       words: srtWords.slice(0, 24),
     });
@@ -1207,7 +1183,6 @@ test("word seeking follows outside trims and playback-rate changes, and restorin
     const transcript = await service.importTranscript(project, {
       sourceFile: "index.html",
       mediaPath: "footage.mp4",
-      elementId: "footage",
       language: "en",
       words,
     });
@@ -1246,7 +1221,7 @@ test("word seeking follows outside trims and playback-rate changes, and restorin
   }
 });
 
-test("transcript imports use canonical source and media identity instead of path or index aliases", async () => {
+test("a file has one script per timeline: importing it again, under any name, replaces its words and keeps its id", async () => {
   const fixture = await projectFixture();
   const service = createTranscriptService(fixture.store, fixture.editInWindow);
   try {
@@ -1256,52 +1231,35 @@ test("transcript imports use canonical source and media identity instead of path
     const first = await service.importTranscript(project, {
       sourceFile: "./index.html",
       mediaPath: "./footage.mp4",
-      elementId: "media:0",
       language: "en",
       words,
     });
-    expect(first.sourceFile).toBe("index.html");
-    expect(first.mediaPath).toBe("footage.mp4");
-    expect(first.elementId).toBe("footage");
-    await expect(
-      service.importTranscript(project, {
-        sourceFile: "index.html",
-        mediaPath: "footage.mp4",
-        elementId: "footage",
-        language: "en",
-        words,
-      }),
-    ).rejects.toThrow("already has a transcript");
-    await symlink("index.html", join(project.path, "alias.html"));
-    await expect(
-      service.importTranscript(project, {
-        sourceFile: "alias.html",
-        mediaPath: "footage.mp4",
-        elementId: "footage",
-        language: "en",
-        words,
-      }),
-    ).rejects.toThrow("already has a transcript");
+    expect(first).toMatchObject({
+      sourceFile: "index.html",
+      mediaPath: "footage.mp4",
+      replaced: false,
+    });
     await service.cutWords(project, first.id, {
       wordIds: ["three"],
       action: "cut",
     });
-    // The cut splits the take; the piece after the cut plays the same script.
-    const current = parseSourceDocument(
-      await readFile(join(project.path, "index.html"), "utf8"),
-    ).document;
-    const pieces = [...current.querySelectorAll('video[src="footage.mp4"]')];
-    expect(pieces.map(({ id }) => id).slice(0, 1)).toEqual(["footage"]);
-    const splitId = pieces[1]!.id;
-    await expect(
-      service.importTranscript(project, {
-        sourceFile: "index.html",
-        mediaPath: "footage.mp4",
-        elementId: splitId,
-        language: "en",
-        words,
-      }),
-    ).rejects.toThrow("already has a transcript");
+    // A timeline aliased by a link is the same timeline, so this replaces the first import.
+    await symlink("index.html", join(project.path, "alias.html"));
+    const again = await service.importTranscript(project, {
+      sourceFile: "alias.html",
+      mediaPath: "footage.mp4",
+      language: "en",
+      words: words.map((word) => ({ ...word, text: word.text.toUpperCase() })),
+    });
+    expect(again).toMatchObject({ id: first.id, replaced: true });
+    // The cut is on the timeline, so the new words read it as the old ones did.
+    expect(again.words.map(({ text, cut }) => [text, cut])).toEqual([
+      ["KEEP", false],
+      ["THIS", false],
+      ["REMOVE", true],
+      ["PHRASE", false],
+      ["CONTINUE", false],
+    ]);
     expect((await fixture.store.document(project)).transcripts).toHaveLength(1);
   } finally {
     await service.dispose();
@@ -1309,7 +1267,7 @@ test("transcript imports use canonical source and media identity instead of path
   }
 });
 
-test("anonymous media gains stable transcript identity before another clip is split", async () => {
+test("a script maps through every clip of its file, and importing it leaves the composition as written", async () => {
   const fixture = await projectFixture();
   const service = createTranscriptService(fixture.store, fixture.editInWindow);
   try {
@@ -1318,49 +1276,24 @@ test("anonymous media gains stable transcript identity before another clip is sp
       '<html><body><main data-composition-id="main" data-duration="12"><audio src="speech.wav" class="clip" data-start="0" data-duration="4"></audio><audio src="speech.wav" class="clip" data-start="8" data-duration="4" data-media-start="4"></audio></main></body></html>';
     await writeFile(join(project.path, "index.html"), html);
     await writeFile(join(project.path, "speech.wav"), "unchanged source");
-    const first = await service.importTranscript(project, {
+    const transcript = await service.importTranscript(project, {
       sourceFile: "index.html",
       mediaPath: "speech.wav",
-      elementId: "media:0",
       language: "en",
-      words: [{ id: "a", text: "A", start: 1, end: 2 }],
+      words: [
+        { id: "a", text: "A", start: 1, end: 2 },
+        { id: "b", text: "B", start: 4, end: 5 },
+      ],
     });
-    const second = await service.importTranscript(project, {
-      sourceFile: "index.html",
-      mediaPath: "speech.wav",
-      elementId: "media:1",
-      language: "en",
-      words: [{ id: "b", text: "B", start: 4, end: 5 }],
-    });
-    expect(first.elementId).not.toBe("media:0");
-    expect(second.elementId).not.toBe("media:1");
-    await service.cutWords(project, first.id, {
-      wordIds: ["a"],
-      action: "cut",
-    });
+    expect(transcript.words.map((word) => word.timelineStart)).toEqual([1, 8]);
+    expect(transcript.start).toBe(0);
+    expect(await readFile(join(project.path, "index.html"), "utf8")).toBe(html);
     expect(
-      (await service.list(project)).transcripts.find(
-        (item) => item.id === second.id,
-      )?.words[0]?.timelineStart,
-    ).toBe(7);
-    const { value: cut } = await service.cutWords(project, second.id, {
-      wordIds: ["b"],
-      action: "cut",
-    });
-    expect(cut.words[0]?.cut).toBe(true);
-    const document = parseSourceDocument(
-      await readFile(join(project.path, "index.html"), "utf8"),
-    ).document;
-    // The second clip keeps its id, and the word's second is cut from its head.
-    const clip = document.getElementById(second.elementId);
-    expect(
-      ["data-start", "data-duration", "data-media-start"].map((name) =>
-        clip?.getAttribute(name),
-      ),
-    ).toEqual(["7", "3", "5"]);
-    expect(await readFile(join(project.path, "speech.wav"), "utf8")).toBe(
-      "unchanged source",
-    );
+      (await listMedia(project)).map(({ mediaPath, uses }) => [
+        mediaPath,
+        uses,
+      ]),
+    ).toEqual([["speech.wav", 2]]);
   } finally {
     await service.dispose();
     await fixture.close();
@@ -1379,7 +1312,6 @@ test("a fully cut take's script stays listed, and restoring its words asks for t
     const transcript = await service.importTranscript(project, {
       sourceFile: "index.html",
       mediaPath: "speech.wav",
-      elementId: "speech",
       language: "en",
       words: [
         { id: "first", text: "First", start: 0, end: 2 },
@@ -1391,8 +1323,11 @@ test("a fully cut take's script stays listed, and restoring its words asks for t
       action: "cut",
     });
     expect(
-      (await listMedia(project)).map((clip) => [clip.elementId, clip.duration]),
-    ).toEqual([["speech", 2]]);
+      (await listMedia(project)).map(({ mediaPath, uses }) => [
+        mediaPath,
+        uses,
+      ]),
+    ).toEqual([["speech.wav", 1]]);
     await service.cutWords(project, transcript.id, {
       wordIds: ["last"],
       action: "cut",
@@ -1426,20 +1361,100 @@ test("malformed media URLs do not hide valid footage or escape the import bounda
     );
     await writeFile(join(project.path, "index.html"), html);
     await writeFile(join(project.path, "footage.mp4"), "unchanged source");
-    expect((await listMedia(project)).map((clip) => clip.elementId)).toEqual([
-      "footage",
-      "following",
-    ]);
+    expect(
+      (await listMedia(project)).map(({ mediaPath, uses }) => [
+        mediaPath,
+        uses,
+      ]),
+    ).toEqual([["footage.mp4", 2]]);
     await expect(
       service.importTranscript(project, {
         sourceFile: "index.html",
-        mediaPath: "footage.mp4",
-        elementId: "bad",
+        mediaPath: "bad%",
         language: "en",
         words,
       }),
-    ).rejects.toThrow("valid local project media");
+    ).rejects.toThrow("bad% is not a project file.");
+    await expect(
+      service.importTranscript(project, {
+        sourceFile: "index.html",
+        mediaPath: "../footage.mp4",
+        language: "en",
+        words,
+      }),
+    ).rejects.toThrow();
     expect((await fixture.store.document(project)).transcripts).toHaveLength(0);
+  } finally {
+    await service.dispose();
+    await fixture.close();
+  }
+});
+
+test("other clips' unusable media paths do not block importing a script", async () => {
+  const fixture = await projectFixture();
+  const service = createTranscriptService(fixture.store, fixture.editInWindow);
+  const project = await fixture.store.create({ name: "Unusable clips" });
+  const locked = join(project.path, "locked");
+  try {
+    // A null byte, a path under a file, a symlink loop, a name too long, and an unreadable folder.
+    const unusable = [
+      "bad%00.wav",
+      "footage.mp4/missing.wav",
+      "loop.wav",
+      `${"x".repeat(300)}.wav`,
+      "locked/take.wav",
+    ];
+    await writeFile(
+      join(project.path, "index.html"),
+      source.replace(
+        "</main>",
+        `${unusable
+          .map(
+            (src, index) =>
+              `<audio id="other-${index}" src="${src}" data-start="${index}" data-duration="1" data-track-index="1"></audio>`,
+          )
+          .join("")}</main>`,
+      ),
+    );
+    await writeFile(join(project.path, "footage.mp4"), "unchanged source");
+    await symlink("loop.wav", join(project.path, "loop.wav"));
+    await mkdir(locked);
+    await writeFile(join(locked, "take.wav"), "take");
+    await chmod(locked, 0o000);
+    const imported = await service.importTranscript(project, {
+      sourceFile: "index.html",
+      mediaPath: "footage.mp4",
+      language: "en",
+      words,
+    });
+    expect(imported.mediaPath).toBe("footage.mp4");
+  } finally {
+    await chmod(locked, 0o755).catch(() => undefined);
+    await service.dispose();
+    await fixture.close();
+  }
+});
+
+test("a script attaches to the file its path names, even where a URL would decode the name", async () => {
+  const fixture = await projectFixture();
+  const service = createTranscriptService(fixture.store, fixture.editInWindow);
+  try {
+    const project = await fixture.store.create({ name: "Escaped names" });
+    // "a%2520b.wav" plays the file named "a%20b.wav"; "a%20b.wav" plays "a b.wav".
+    await writeFile(
+      join(project.path, "index.html"),
+      '<html><body><main data-composition-id="main" data-duration="8"><audio id="spaced" src="a%20b.wav" data-start="0" data-duration="4" data-track-index="0"></audio><audio id="escaped" src="a%2520b.wav" data-start="4" data-duration="4" data-track-index="0"></audio></main></body></html>',
+    );
+    for (const name of ["a b.wav", "a%20b.wav"])
+      await writeFile(join(project.path, name), name);
+    const imported = await service.importTranscript(project, {
+      sourceFile: "index.html",
+      mediaPath: "a%20b.wav",
+      language: "en",
+      words: [{ id: "w0", text: "Hi", start: 1, end: 2 }],
+    });
+    expect(imported.mediaPath).toBe("a%20b.wav");
+    expect(imported.words[0]?.timelineStart).toBe(5);
   } finally {
     await service.dispose();
     await fixture.close();
@@ -1479,7 +1494,6 @@ test("a cancellation arriving after a transcript write commits still reports its
     const job = await service.start(project, {
       mediaPath: "footage.mp4",
       sourceFile: "index.html",
-      elementId: "footage",
       language: "en",
     });
     await entered.waiting;
@@ -1545,7 +1559,6 @@ test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
       const job = await service.start(project, {
         mediaPath: "footage.mp4",
         sourceFile: "index.html",
-        elementId: "footage",
         language: "en",
       });
       await entered.waiting;
@@ -1585,7 +1598,7 @@ test("an agent's script cut marks the pieces it changed and where footage left, 
         await fixture.request(
           `/projects/${project.id}/transcripts/import`,
           "POST",
-          { mediaPath: "footage.mp4", elementId: "footage", words },
+          { mediaPath: "footage.mp4", words },
         )
       ).json(),
     );
@@ -1648,7 +1661,6 @@ async function wordsProject(
   const transcript = await service.importTranscript(project, {
     sourceFile: "index.html",
     mediaPath: "footage.mp4",
-    elementId: "take",
     language: "en",
     words,
   });
@@ -2030,7 +2042,6 @@ test("a Script cut too big for one timeline edit is refused, saying so", async (
     const transcript = await service.importTranscript(project, {
       sourceFile: "index.html",
       mediaPath: "footage.mp4",
-      elementId: "take",
       language: "en",
       words,
     });
@@ -2054,11 +2065,22 @@ test("a project Script cut before cuts went through the timeline still lists and
   const { service, fixture, project, index, edit } =
     await wordsProject("Older project");
   try {
-    // An older Script cut left a stored list of cut words and an empty marker of the take.
+    // An older Script cut left a stored list of cut words, the clip it was of, and an empty
+    // marker of the take.
     const path = join(project.path, "cutroom.json");
     const stored = JSON.parse(await readFile(path, "utf8"));
-    stored.transcripts[0].cutWordIds = ["w2"];
-    stored.transcripts[0].original.partners = [{ id: "take-sound" }];
+    Object.assign(stored.transcripts[0], {
+      cutWordIds: ["w2"],
+      elementId: "take",
+      original: {
+        html: '<video id="take" src="take.mp4"></video>',
+        start: 0,
+        duration: 30,
+        mediaStart: 0,
+        playbackRate: 1,
+        partners: [{ id: "take-sound" }],
+      },
+    });
     await writeFile(path, JSON.stringify(stored));
     await writeFile(
       index,
@@ -2094,7 +2116,6 @@ test("a script cut moves B-roll, titles and the music bed on sync-locked tracks,
     const transcript = await service.importTranscript(project, {
       sourceFile: "index.html",
       mediaPath: "footage.mp4",
-      elementId: "take",
       language: "en",
       words: srtWords,
     });

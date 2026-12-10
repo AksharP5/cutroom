@@ -2,6 +2,7 @@ import { z } from "zod";
 import { cueOf } from "../captions/subtitles.ts";
 import {
   TranscriptListSchema,
+  TranscriptImportedSchema,
   TranscriptViewSchema,
 } from "../../shared/project.ts";
 import type { TranscriptView } from "../../shared/project.ts";
@@ -92,7 +93,6 @@ const summary = (transcript: TranscriptView) => ({
   id: transcript.id,
   mediaPath: transcript.mediaPath,
   sourceFile: transcript.sourceFile,
-  elementId: transcript.elementId,
   language: transcript.language,
   duration: transcript.duration,
   wordCount: transcript.words.length,
@@ -150,3 +150,10 @@ export function transcriptsReply(
 /** What an import or a script cut left: the transcript's counts and length, not its words. */
 export const transcriptChange = (result: unknown) =>
   summary(TranscriptViewSchema.parse(result));
+
+/** An import's counts, and whether it replaced the file's words and cleared caption corrections. */
+export const transcriptImported = (result: unknown) => {
+  const { replaced, captionCorrectionsCleared, ...view } =
+    TranscriptImportedSchema.parse(result);
+  return { ...summary(view), replaced, captionCorrectionsCleared };
+};

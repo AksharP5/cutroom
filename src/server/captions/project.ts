@@ -57,12 +57,14 @@ export interface PlacedCaptions {
 
 /**
  * The captions clips in a composition: hosts marked as a captions track whose file Cutroom wrote.
- * Other scenes and files that cannot be read as captions are not captions.
+ * Other scenes and files that cannot be read as captions are not captions, unless `strict`:
+ * then a captions track whose file is missing or unreadable refuses, since it may be one of these.
  */
 export async function placedCaptions(
   project: Project,
   sourceFile: string,
   source: string | ParsedComposition,
+  strict = false,
 ): Promise<PlacedCaptions[]> {
   // A caller that has parsed the composition already passes the parse.
   const hosts =
@@ -90,6 +92,11 @@ export async function placedCaptions(
     if (!file || file.startsWith("../") || !id) continue;
     const written = await readSource(project, file).catch(() => null);
     const read = written && readCaptions(written.content);
+    if (strict && !read)
+      throw new HttpError(
+        409,
+        `The captions file ${file} is missing or was changed outside Cutroom, so it cannot be read back. Undo that change, or remove its captions clip, then try again.`,
+      );
     if (!written || !read) continue;
     const number = (name: string) => Number(attribute(name) ?? "0");
     placed.push({
@@ -338,21 +345,52 @@ export async function followTranscript(
   style?: CaptionStyle,
   /** Clip ids before the edit these captions follow; a captions piece with a new id is its split. */
   before?: ReadonlySet<string>,
-): Promise<{ html: string; files: FileMutationInput[] } | null> {
-  const [placed, ...pieces] = (await placedCaptions(project, sourceFile, html))
+  /**
+   * The words a re-import replaced. Their ids name other words now, so the corrections and
+   * transforms kept by those ids go; `cleared` counts the words that had any.
+   */
+  replaced?: Transcript["words"],
+): Promise<{
+  html: string;
+  files: FileMutationInput[];
+  cleared: number;
+} | null> {
+  const [placed, ...pieces] = (
+    await placedCaptions(project, sourceFile, html, replaced !== undefined)
+  )
     .filter((item) => item.captions.transcriptId === transcript.id)
     .toSorted((a, b) => a.start - b.start);
   if (!placed) return null;
+  // A duplicated timeline gives each piece of split captions its own file. New words replace
+  // every one of them, or the others would show the old words by ids that now name others, and
+  // their pieces follow the new words as one clip's do.
+  const others = replaced
+    ? [
+        ...new Map(
+          pieces
+            .filter((piece) => piece.file !== placed.file)
+            .map((piece) => [piece.file, piece]),
+        ).values(),
+      ]
+    : [];
   const composition = compositionFrame(html);
   const { fps } = composition;
   const { parsed } = await readTimeline(project, sourceFile, html, settings);
   const view = transcriptView(transcript, parsed.timeline);
+  const cleared = replaced
+    ? new Set(
+        [placed, ...others].flatMap(({ captions }) => [
+          ...captionEdits(captions, { words: replaced }).keys(),
+          ...Object.keys(captions.wordTransforms),
+        ]),
+      ).size
+    : 0;
   const layout = layoutCaptions(
     view,
     style ?? placed.captions.style,
-    captionEdits(placed.captions, transcript),
+    replaced ? new Map() : captionEdits(placed.captions, transcript),
     composition,
-    placed.captions.wordTransforms,
+    replaced ? {} : placed.captions.wordTransforms,
   );
   const placement = layout.placement;
   // An edit that opens time inside the captions clip splits it; they follow the words as one clip.
@@ -362,7 +400,7 @@ export async function followTranscript(
   const split = new Set<string>();
   const kept = [placed];
   for (const piece of pieces) {
-    if (piece.file !== placed.file) continue;
+    if (piece.file !== placed.file && !replaced) continue;
     const start = toFrames(piece.start, fps);
     if (before && !before.has(piece.clipId)) split.add(piece.clipId);
     else if (!placement) kept.push(piece);
@@ -409,10 +447,17 @@ export async function followTranscript(
           new Map(),
         )
       : html;
+  const writes = (duration?: number) =>
+    Promise.all(
+      [placed, ...others].map((file) =>
+        captionsWrite(project, file, layout.captions, duration),
+      ),
+    );
   if (!placement)
     return {
       html: whole,
-      files: [await captionsWrite(project, placed, layout.captions)],
+      files: await writes(),
+      cleared,
     };
   let patched: string | null = whole;
   for (const [index, { id, start, end }] of spans.entries())
@@ -434,7 +479,8 @@ export async function followTranscript(
   const duration = toSeconds(placement.durationFrames, fps);
   return {
     html: patched,
-    files: [await captionsWrite(project, placed, layout.captions, duration)],
+    files: await writes(duration),
+    cleared,
   };
 }
 

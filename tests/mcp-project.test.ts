@@ -342,7 +342,6 @@ test("MCP transcription status retains the legacy job shape through successful a
       const job = await service.start(project, {
         sourceFile: "index.html",
         mediaPath: "speech.wav",
-        elementId: "speech",
         language: "en",
       });
       const deadline = performance.now() + 3000;
