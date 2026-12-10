@@ -797,7 +797,39 @@ test.skipIf(!tools)(
       dataDir: root,
       projectsDir: join(root, "projects"),
     });
-    const media = createMediaService();
+    const orderPath = join(root, "piece-order.log");
+    const wrapperPath = join(root, "recording-worker.ts");
+    const realWorker = join(process.cwd(), "src/server/media/worker.ts");
+    await writeFile(
+      wrapperPath,
+      [
+        'import { appendFileSync } from "node:fs";',
+        "const input = await new Response(Bun.stdin.stream()).text();",
+        `const child = Bun.spawn([process.execPath, ${JSON.stringify(realWorker)}], { stdin: "pipe", stdout: "pipe", stderr: "inherit" });`,
+        'process.on("SIGTERM", () => child.kill("SIGTERM"));',
+        "child.stdin.write(input);",
+        "child.stdin.end();",
+        "const decoder = new TextDecoder();",
+        'let pending = "";',
+        "for await (const chunk of child.stdout) {",
+        "  pending += decoder.decode(chunk, { stream: true });",
+        '  for (let nl = pending.indexOf("\\n"); nl !== -1; nl = pending.indexOf("\\n")) {',
+        "    const line = pending.slice(0, nl);",
+        "    pending = pending.slice(nl + 1);",
+        "    try {",
+        "      const event = JSON.parse(line);",
+        `      if (event?.type === "piece") appendFileSync(${JSON.stringify(orderPath)}, event.index + "\\n");`,
+        "    } catch {}",
+        '    process.stdout.write(line + "\\n");',
+        "  }",
+        "}",
+        "if (pending) process.stdout.write(pending);",
+        "process.exitCode = await child.exited;",
+      ].join("\n"),
+    );
+    const media = createMediaService({
+      workerUrl: new URL(`file://${wrapperPath}`),
+    });
     try {
       const project = await projects.create({ name: "Piece scheduling" });
       const encoded = Bun.spawnSync([
@@ -815,20 +847,13 @@ test.skipIf(!tools)(
         await Bun.sleep(20);
         poll = await media.proxyPoll(project, "long.mp4");
       }
-      const total = poll.pieces.cuts.length + 1;
-      expect(total).toBeGreaterThanOrEqual(12);
-      const madePieces = async () => {
-        const done: number[] = [];
-        for (let i = 0; i < total; i++) {
-          const sample = await media.proxySamples(
-            project,
-            "long.mp4",
-            i * 4 + 0.5,
-          );
-          if (sample?.made) done.push(i);
-        }
-        return done;
-      };
+      expect(poll.pieces.cuts.length + 1).toBeGreaterThanOrEqual(12);
+      const completedOrder = async () =>
+        (await Bun.file(orderPath).text())
+          .trim()
+          .split("\n")
+          .filter(Boolean)
+          .map(Number);
 
       // An aborted later request must not leave the encoder encoding from that cursor
       // while an earlier piece still has a live waiter.
@@ -843,7 +868,10 @@ test.skipIf(!tools)(
       superseded.abort(new Error("superseded"));
       await piece7;
       expect(await piece3).toBeTruthy();
-      expect(await madePieces()).not.toContain(8);
+      const orderAfter3 = await completedOrder();
+      const at3 = orderAfter3.indexOf(3);
+      expect(at3).toBeGreaterThanOrEqual(0);
+      expect(orderAfter3.slice(0, at3)).not.toContain(8);
 
       // Two live waiters: after the later piece finishes, the earlier waiting piece
       // runs next instead of waiting for every piece after the later one.
@@ -862,7 +890,10 @@ test.skipIf(!tools)(
       );
       expect(await piece9).toBeTruthy();
       expect(await piece5).toBeTruthy();
-      expect(await madePieces()).not.toContain(11);
+      const orderAfter5 = await completedOrder();
+      const at5 = orderAfter5.indexOf(5);
+      expect(at5).toBeGreaterThanOrEqual(0);
+      expect(orderAfter5.slice(0, at5)).not.toContain(11);
     } finally {
       await media.dispose();
       await projects.close();
