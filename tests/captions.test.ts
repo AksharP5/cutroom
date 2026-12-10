@@ -720,3 +720,101 @@ test("caption word transforms merge by property and follow words through Cut, Re
     await fixture.close();
   }
 });
+
+test("captions follow a ripple delete on the timeline in the same undo step, unless their track is locked", async () => {
+  const { fixture, project, json } = await captionsFixture();
+  try {
+    const transcript = TranscriptSchema.parse(
+      await json("/transcripts/import", "POST", {
+        mediaPath: "talk.mp4",
+        words,
+      }),
+    );
+    const { clipId } = CaptionsViewSchema.parse(
+      await json("/captions", "POST", {
+        action: "generate",
+        transcriptId: transcript.id,
+      }),
+    );
+    const read = async () =>
+      z
+        .object({ captions: z.array(CaptionsViewSchema) })
+        .parse(await json("/captions")).captions[0]!;
+    const edit = async (...commands: unknown[]) =>
+      json("/commands", "POST", {
+        expectedRevision: TimelineViewSchema.parse(await json("/timeline"))
+          .revision,
+        commands,
+      });
+    const before = await read();
+    // Shift+X over 4 s to 5.5 s takes "Cut this" out; "Keep going" now plays 1.5 s sooner.
+    await edit({ type: "removeRange", from: 120, to: 165, ripple: true });
+    await expect(read()).resolves.toMatchObject({
+      stale: false,
+      cues: [
+        { start: 1, end: 3.2, text: "Make room now." },
+        { start: 5.5, end: 7.1, text: "Keep going" },
+      ],
+    });
+    expect(
+      (await fixture.request(`/projects/${project.id}/history/undo`, "POST"))
+        .status,
+    ).toBe(200);
+    await expect(read()).resolves.toEqual(before);
+
+    // A locked captions track stays as it is, and says so.
+    const { timeline } = TimelineViewSchema.parse(await json("/timeline"));
+    const track = timeline.tracks.find(
+      ({ index }) =>
+        index === timeline.clips.find(({ id }) => id === clipId)!.track,
+    )!;
+    await edit({ type: "setTrack", index: track.index, locked: true });
+    await edit({ type: "removeRange", from: 120, to: 165, ripple: true });
+    await expect(read()).resolves.toMatchObject({
+      stale: true,
+      cues: before.cues,
+    });
+  } finally {
+    await fixture.close();
+  }
+});
+
+test("a ripple leaves captions alone while any of their pieces sits on a locked track", async () => {
+  const { fixture, project, json } = await captionsFixture();
+  try {
+    const transcript = TranscriptSchema.parse(
+      await json("/transcripts/import", "POST", {
+        mediaPath: "talk.mp4",
+        words,
+      }),
+    );
+    const { clipId, file } = CaptionsViewSchema.parse(
+      await json("/captions", "POST", {
+        action: "generate",
+        transcriptId: transcript.id,
+      }),
+    );
+    const view = async () => TimelineViewSchema.parse(await json("/timeline"));
+    const edit = async (...commands: unknown[]) =>
+      json("/commands", "POST", {
+        expectedRevision: (await view()).revision,
+        commands,
+      });
+    await edit({ type: "split", at: 180, clipIds: [clipId] });
+    const { timeline } = await view();
+    const track = timeline.clips.find((clip) => clip.id === clipId)!.track;
+    const second = timeline.clips.find(
+      (clip) => clip.track === track && clip.id !== clipId,
+    )!;
+    await edit(
+      { type: "setTrack", index: track + 1, kind: "video", name: "Held" },
+      { type: "move", clipIds: [second.id], trackBy: 1 },
+      { type: "setTrack", index: track + 1, locked: true },
+    );
+    const captions = await readFile(join(project.path, file), "utf8");
+    await edit({ type: "removeRange", from: 120, to: 165, ripple: true });
+    expect(await readFile(join(project.path, file), "utf8")).toBe(captions);
+  } finally {
+    await fixture.close();
+  }
+});

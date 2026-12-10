@@ -215,7 +215,7 @@ export function createCaptionRoutes(
         sourceFile,
         source.content,
         await trackSettings(project, sourceFile),
-        input.style,
+        { style: input.style },
       );
       files = [
         ...followed!.files,
