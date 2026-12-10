@@ -377,6 +377,44 @@ test("the signature of other project files belongs to the document revision", ()
   );
 });
 
+/** A compiled preview with a captions scene and a scene that plays video, as the scene manifest names them. */
+const scenes = ({
+  captions = "Hello there",
+  captionsHash = "c1",
+  broll = "b.mp4",
+  brollHash = "b1",
+  shared = "s1",
+} = {}) =>
+  `<html><head><meta name="hf-scene-parts" content='{"shared":"${shared}","scenes":{"captions":"${captionsHash}","broll":"${brollHash}"}}'><style data-hf-scene="captions">.word{color:white}</style></head><body><main data-composition-id="main" data-duration="10"><div id="title" class="clip" data-start="0" data-duration="2">Words</div><div data-hf-scene="captions" data-composition-file="compositions/captions.html" data-composition-id="captions" data-start="0" data-duration="10"><div class="caption-group">${captions}</div></div><div data-hf-scene="broll" data-composition-file="compositions/broll.html" data-composition-id="broll" data-start="2" data-duration="4"><video src="${broll}"></video></div></main></body></html>`;
+
+test("a scene the page can swap is not structure: its parts and its file change only its hash, but a scene with media reloads", () => {
+  const files = (captions: string) =>
+    `compositions/broll.html\0b\ncompositions/captions.html\0${captions}`;
+  const before = previewDocument(scenes(), "index.html", files("1"));
+  const after = previewDocument(
+    scenes({ captions: "Hello there again", captionsHash: "c2", shared: "s2" }),
+    "index.html",
+    files("2"),
+  );
+  expect(after.timing?.structure).toBe(before.timing!.structure);
+  expect(after.timing?.revision).not.toBe(before.timing!.revision);
+  expect(after.timing?.scenes).toEqual({ captions: "c2" });
+  expect(after.sceneParts.get("captions")).toContain("Hello there again");
+  expect(after.sceneParts.get("captions")).toContain(".word{color:white}");
+  const media = previewDocument(
+    scenes({ broll: "c.mp4", brollHash: "b2" }),
+    "index.html",
+    files("1"),
+  );
+  expect(media.timing?.structure).not.toBe(before.timing!.structure);
+  const otherFile = previewDocument(
+    scenes(),
+    "index.html",
+    files("1").replace("broll.html\0b", "broll.html\0c"),
+  );
+  expect(otherFile.timing?.structure).not.toBe(before.timing!.structure);
+});
+
 const titleSource = (font: string | null = null) => {
   const attrs = titleAttributes(
     { ...defaultTitle({ num: 30, den: 1 }), font },
@@ -589,7 +627,7 @@ test("scripted preview responses skip dependency and timing work, including forg
   // Spies call the real implementations. The eligible response below proves the
   // counters observe the same bindings used by the HTTP pipeline.
   const dependencies = spyOn(timingWork, "previewDependencies");
-  const snapshot = spyOn(timingWork, "previewTiming");
+  const snapshot = spyOn(timingWork, "servedTiming");
   try {
     const project = await store.create({
       name: "Reload only",

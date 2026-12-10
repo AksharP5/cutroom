@@ -16,7 +16,7 @@ import { compositionClipLocations } from "../timeline/composition";
 import type { CompositionScope } from "../timeline/composition";
 import { TimelineError } from "../../shared/timeline/apply";
 import { canonicalText } from "../../shared/timeline/schema";
-import { previewTiming, snappedPreviewWindow } from "./previewTiming";
+import { servedTiming, snappedPreviewWindow } from "./previewTiming";
 import { PREVIEW_FRAME_TIMEOUT } from "../../shared/preview";
 import type { PreviewTiming } from "../../shared/preview";
 import type { EditFrame } from "../../shared/preview";
@@ -130,6 +130,8 @@ interface PreviewWindow extends DiagnosticWindow {
   __clipManifest?: unknown;
   /** Without `videoFrames`, it settles everything except native video decodes. */
   __hfDiscoverAdapters?: () => void;
+  /** Swaps changed scenes in from a document of their parts and its scene manifest. */
+  __hfSwapScenes?: (html: string) => Promise<void>;
   __hfWaitForSeekCompletion?: (options?: {
     videoFrames?: boolean;
   }) => Promise<void>;
@@ -223,7 +225,12 @@ function installPreviewBridge(
   initialTiming:
     | (Pick<
         PreviewTiming,
-        "structure" | "revision" | "titleStyle" | "regionStyle" | "duration"
+        | "structure"
+        | "revision"
+        | "titleStyle"
+        | "regionStyle"
+        | "duration"
+        | "scenes"
       > & {
         clips: (LiveClip & {
           titleAttributes: string[] | null;
@@ -245,6 +252,7 @@ function installPreviewBridge(
   const animatedTitles = new Set<string>();
   const titleAnimations = new Map<string, Set<Animation>>();
   let timingRevision = initialTiming?.revision;
+  let timingScenes = initialTiming?.scenes ?? {};
   let titleStyle = initialTiming?.titleStyle;
   let regionStyle = initialTiming?.regionStyle;
   // The clips and length of the document as last confirmed; edits can add and remove clips.
@@ -1644,7 +1652,7 @@ function installPreviewBridge(
         source: "cutroom-preview",
         id,
         state: state(),
-        ...(timingRevision ? { timingRevision } : {}),
+        ...(timingRevision ? { timingRevision, timingScenes } : {}),
         error,
         hits,
         boxes,
@@ -4227,6 +4235,35 @@ function installPreviewBridge(
             throw new Error("The preview document changed.");
           const nextDuration = timing.duration;
           const nextLookDuration = timing.lookDuration;
+          // A scene the runtime can swap is not structure: each changed one arrives with its
+          // served parts and is swapped in once the clips have their new timing.
+          const nextScenes: Record<string, string> = {};
+          const sceneParts =
+            "scenes" in data && data.scenes && typeof data.scenes === "object"
+              ? data.scenes
+              : {};
+          const shownNames = Object.keys(timingScenes);
+          const swapScenes = win.__hfSwapScenes;
+          if (
+            !("scenes" in timing) ||
+            !timing.scenes ||
+            typeof timing.scenes !== "object" ||
+            Object.keys(timing.scenes).length !== shownNames.length
+          )
+            throw new Error("The preview document changed.");
+          for (const name of shownNames) {
+            const hash: unknown = Reflect.get(timing.scenes, name);
+            if (typeof hash !== "string")
+              throw new Error("The preview document changed.");
+            nextScenes[name] = hash;
+          }
+          const sceneSwaps = shownNames.flatMap((name) => {
+            if (nextScenes[name] === timingScenes[name]) return [];
+            const parts: unknown = Reflect.get(sceneParts, name);
+            if (typeof parts !== "string" || !swapScenes)
+              throw new Error("The preview document changed.");
+            return [parts];
+          });
           const looks = document.querySelectorAll("[data-cutroom-look]");
           const look = looks.length === 1 ? looks[0] : undefined;
           if (nextLookDuration !== null && !look)
@@ -4853,6 +4890,32 @@ function installPreviewBridge(
                 throw new Error("The preview timing update was superseded.");
               win.__hfDiscoverAdapters!();
             }
+            if (swapScenes && sceneSwaps.length) {
+              // The server matched everything outside the scenes, and the clips now have its
+              // timing, so the swap may keep the page's own hash of the rest of the film.
+              const live: unknown = JSON.parse(
+                document
+                  .querySelector('meta[name="hf-scene-parts"]')
+                  ?.getAttribute("content") ?? "null",
+              );
+              if (
+                !live ||
+                typeof live !== "object" ||
+                !("scenes" in live) ||
+                !live.scenes ||
+                typeof live.scenes !== "object"
+              )
+                throw new Error("The preview scenes cannot be swapped.");
+              const manifest = JSON.stringify({
+                ...live,
+                scenes: { ...live.scenes, ...nextScenes },
+              })
+                .replaceAll("&", "&amp;")
+                .replaceAll('"', "&quot;");
+              await swapScenes(
+                `<!doctype html><html><head><meta name="hf-scene-parts" content="${manifest}"></head><body>${sceneSwaps.join("")}</body></html>`,
+              );
+            }
             // The table of the timing just written; without one, the runtime's times stand.
             pictureTable = pictures.readPictureTable(
               "pictures" in data ? data.pictures : null,
@@ -4895,6 +4958,7 @@ function installPreviewBridge(
               ...clip,
             }));
             timingRevision = timing.revision;
+            timingScenes = nextScenes;
             titleStyle = nextTitleStyle;
             regionStyle = nextRegionStyle;
             parkRootVideos();
@@ -5462,10 +5526,11 @@ export function previewDocument(
     }
   }
   const normalized = applyPreviewEdits(html, edits);
-  const timing =
+  const served =
     dependencies === null
       ? null
-      : previewTiming(normalized, dependencies, regionCss);
+      : servedTiming(normalized, dependencies, regionCss);
+  const timing = served?.timing ?? null;
   const pictures =
     placement && html.includes("<video")
       ? pictureTable(placement.placed, placement.fps)
@@ -5504,6 +5569,7 @@ export function previewDocument(
   return {
     html: normalized.slice(0, insertion) + bridge + normalized.slice(insertion),
     timing,
+    sceneParts: served?.sceneParts ?? new Map<string, string[]>(),
     pictures,
   };
 }

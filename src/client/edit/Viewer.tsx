@@ -529,7 +529,9 @@ export function Viewer({
           if (
             picture &&
             preview?.timingAllowed &&
-            (change.path === ROOT_COMPOSITION ||
+            // A scene's own file can change with the root, as captions do with a ripple; the
+            // page swaps the scene in place, or refuses and reloads.
+            (/\.html?$/i.test(change.path) ||
               change.path === PROJECT_DOCUMENT_PATH) &&
             documentCompositions.current.get(picture.gen) ===
               ROOT_COMPOSITION &&

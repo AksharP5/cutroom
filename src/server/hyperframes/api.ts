@@ -1536,6 +1536,9 @@ export function createHyperframesApi(
     }
     const timingOnly = url.searchParams.has("cutroom-timing");
     url.searchParams.delete("cutroom-timing");
+    // The scene hashes the page shows: a timing reply carries only the scenes that differ.
+    const shownScenes = new Set(url.searchParams.getAll("cutroom-scene"));
+    url.searchParams.delete("cutroom-scene");
     const loaded = timingDocuments.get(documentId ?? "");
     if (timingOnly && (loaded?.projectId !== projectId || !loaded.allowed))
       return c.json({ error: "This document requires a reload." }, 409);
@@ -1860,11 +1863,17 @@ export function createHyperframesApi(
         dependencies,
         sourceAfter.version,
       );
+      const timingScenes = document.timing.scenes;
       if (checked && documentId && timingDocuments.get(documentId) === loaded)
         rememberSourceTiming(documentId, checked);
       return c.json({
         version: sourceBefore.version,
         timing: document.timing,
+        scenes: Object.fromEntries(
+          [...document.sceneParts].filter(
+            ([name]) => !shownScenes.has(timingScenes[name] ?? ""),
+          ),
+        ),
         pictures: document.pictures,
         mix,
         live:
