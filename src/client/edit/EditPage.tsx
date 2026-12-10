@@ -25,6 +25,8 @@ import {
 import type { Action } from "../keymap";
 import { ProjectTimeline } from "../timeline/ProjectTimeline";
 import { gapStarts, selectedSpan } from "../timeline/selection";
+import { agentSpans } from "../timeline/math";
+import type { AgentSpan } from "../timeline/math";
 import { subscribeProjectEvents } from "../api";
 import {
   NO_COMPOSITION_ROOT,
@@ -520,6 +522,29 @@ export function EditPage({
     showSource(false);
     transport.seek(frame);
   };
+  /** Agent work is the timeline's, so its keys show it even while a source is up. */
+  const agentChange = (
+    to: (spans: AgentSpan[], frame: number) => AgentSpan | undefined,
+    side: "before" | "after",
+  ) => {
+    const view = useTimeline.getState().view;
+    if (!view) return;
+    const spans = agentSpans(
+      view.timeline.clips,
+      new Set(view.agentChanges),
+      view.agentFrames,
+    );
+    const span = to(spans, transport.use.getState().frame);
+    if (!span)
+      return void notice(
+        spans.length
+          ? `No agent change ${side} the playhead.`
+          : "No agent changes to review.",
+      );
+    showSource(false);
+    transport.seek(span.from);
+    useTimeline.setState({ reveal: { from: span.from, to: span.to } });
+  };
   /** [ and ] step through the selected clips' keyframes, or every clip's when none is selected. */
   const keyframe = (
     to: (frames: number[], frame: number) => number | undefined,
@@ -687,6 +712,16 @@ export function EditPage({
       gap((starts, frame) => starts.findLast((at) => at < frame), "before"),
     controlGapNext: () =>
       gap((starts, frame) => starts.find((at) => at > frame), "after"),
+    cutroomPreviousAgentChange: () =>
+      agentChange(
+        (spans, frame) => spans.findLast((span) => span.from < frame),
+        "before",
+      ),
+    cutroomNextAgentChange: () =>
+      agentChange(
+        (spans, frame) => spans.find((span) => span.from > frame),
+        "after",
+      ),
     controlMarkersPrev: () =>
       marker(
         (frames, frame) => frames.findLast((at) => at < frame),
