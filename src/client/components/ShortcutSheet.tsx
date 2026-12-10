@@ -70,6 +70,7 @@ export function ShortcutSheet({ onClose }: { onClose: () => void }) {
             setPicked(null);
           }}
           onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing) return;
             if (event.key === "Enter") {
               if (!highlighted) return;
               event.preventDefault();
