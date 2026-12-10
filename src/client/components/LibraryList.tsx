@@ -9,7 +9,7 @@ import {
   librarySearch,
 } from "../../shared/library";
 import type { LibraryCategory, LibraryItem } from "../../shared/library";
-import { frameTimecode, subscribeProjectEvents } from "../api";
+import { subscribeProjectEvents } from "../api";
 import {
   librarySource,
   loadLibrary,
@@ -19,13 +19,11 @@ import {
 } from "../edit/library";
 import { openSource as showSource, useSource } from "../edit/source";
 import { useTimeline } from "../edit/timeline";
-import { listStep } from "../home";
+import { durationLabel, listStep } from "../home";
 import { focusByKeyboard, reachedByKeyboard } from "../keymap";
 import { MEDIA_DRAG_TYPE, setMediaDrag } from "../timeline/mediaDrag";
-import { useFps } from "../workspace";
 import { openContextMenu } from "./ContextMenu";
 import { SelectMenu } from "./SelectMenu";
-import { TimecodeText } from "./TimecodeText";
 
 type Filter = "all" | LibraryCategory | "project";
 const FILTERS: readonly { value: Filter; label: string }[] = [
@@ -99,7 +97,6 @@ const LibraryRow = memo(function LibraryRow({
   posters: Posters;
   onFocus(name: string): void;
 }) {
-  const fps = useFps();
   const size = useTimeline((state) => state.view?.size);
   const row = useRef<HTMLLIElement>(null);
   // Posters load only for rows that have been in the list's view.
@@ -215,7 +212,7 @@ const LibraryRow = memo(function LibraryRow({
       ) : (
         item.duration !== undefined && (
           <span className="media-duration mono">
-            <TimecodeText timecode={frameTimecode(item.duration, fps)} />
+            {durationLabel(item.duration)}
           </span>
         )
       )}

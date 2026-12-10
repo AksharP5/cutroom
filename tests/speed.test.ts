@@ -65,6 +65,7 @@ const clip = (extra: Partial<Clip> = {}): Clip => ({
   transitionOut: null,
   automation: null,
   fx: [],
+  carve: null,
   grade: null,
   background: null,
   enabled: true,
