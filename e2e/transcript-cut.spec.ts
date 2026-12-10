@@ -237,3 +237,77 @@ test("cutting a take's first word keeps the Script panel on the take", async ({
     "take.webm",
   );
 });
+
+test("a Script cut shows from its reply, without waiting for the panel's refresh", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Cut from the reply" },
+      })
+    ).json(),
+  );
+  execFileSync("ffmpeg", [
+    "-v",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "color=c=blue:s=320x180:r=30",
+    "-t",
+    "3",
+    "-c:v",
+    "libvpx",
+    "-pix_fmt",
+    "yuv420p",
+    join(project.path, "take.webm"),
+  ]);
+  await writeFile(
+    join(project.path, "index.html"),
+    '<!doctype html><html><body><main data-composition-id="main" data-width="320" data-height="180" data-fps="30" data-duration="3"><video id="take" class="clip" src="take.webm" data-start="0" data-duration="3" data-track-index="0"></video></main></body></html>',
+  );
+  const imported = await request.post(
+    `/api/cutroom/projects/${project.id}/transcripts/import`,
+    {
+      data: {
+        mediaPath: "take.webm",
+        elementId: "take",
+        words: [
+          { id: "one", text: "One", start: 0, end: 1 },
+          { id: "two", text: "two", start: 1, end: 2 },
+          { id: "three", text: "three", start: 2, end: 3 },
+        ],
+      },
+    },
+  );
+  expect(imported.ok()).toBe(true);
+
+  await page.goto(`/#project/${project.id}`);
+  await page.getByRole("button", { name: "Script", exact: true }).click();
+  const panel = page.getByRole("region", { name: "Script editor" });
+  const word = (name: string) =>
+    panel.getByRole("button", { name, exact: true });
+  await expect(word("two")).toBeVisible();
+  // The refresh an edit starts waits behind the timeline and preview reloads on a long take.
+  // Hold it, so only the cut's own reply can show the change.
+  const held: (() => Promise<void>)[] = [];
+  const list = `**/api/cutroom/projects/${project.id}/transcripts`;
+  await page.route(list, (route) => {
+    // A refresh the panel aborted is already handled, so there is nothing to release.
+    held.push(() => route.continue().catch(() => {}));
+  });
+  for (const action of ["Cut", "Restore"] as const) {
+    await word("two").click();
+    await panel.getByRole("button", { name: action, exact: true }).click();
+    if (action === "Cut") await expect(word("two")).toHaveClass(/word-cut/);
+    else await expect(word("two")).not.toHaveClass(/word-cut/);
+  }
+  expect(held.length).toBeGreaterThan(0);
+  await page.unroute(list);
+  await Promise.all(held.map((release) => release()));
+  // The refreshes that began before the restore's reply leave the script as the reply had it.
+  await page.waitForTimeout(500);
+  await expect(word("two")).not.toHaveClass(/word-cut/);
+});

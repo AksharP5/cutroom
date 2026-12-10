@@ -144,6 +144,9 @@ export const ScriptPanel = memo(function ScriptPanel({
   const pendingTranscript = useRef<string | null>(null);
 
   const refreshRequest = useRef<AbortController | null>(null);
+  // Counts transcripts taken from a cut's reply. A refresh that began before one may carry the
+  // script from before the cut, so it leaves the scripts alone.
+  const cutReplies = useRef(0);
   const recordJob = useCallback(
     (value: TranscriptJob | null) => {
       if (value?.status === "running") pendingTranscript.current = null;
@@ -166,6 +169,7 @@ export const ScriptPanel = memo(function ScriptPanel({
     refreshRequest.current?.abort();
     const request = new AbortController();
     refreshRequest.current = request;
+    const replies = cutReplies.current;
     try {
       const [clips, scripts, placed] = await Promise.all([
         api(`/projects/${projectId}/media`, MediaListSchema, {
@@ -180,8 +184,10 @@ export const ScriptPanel = memo(function ScriptPanel({
       ]);
       if (request.signal.aborted) return;
       setMedia(clips.media);
-      setViews(scripts.transcripts);
-      setUnreadable(scripts.unreadable);
+      if (replies === cutReplies.current) {
+        setViews(scripts.transcripts);
+        setUnreadable(scripts.unreadable);
+      }
       setCaptions(placed.captions);
       const completed = scripts.transcripts.find(
         (transcript) => transcript.id === pendingTranscript.current,
@@ -366,7 +372,7 @@ export const ScriptPanel = memo(function ScriptPanel({
         `/projects/${projectId}/source?path=${encodeURIComponent(active.sourceFile)}`,
         SourceSchema,
       );
-      await api(
+      const view = await api(
         `/projects/${projectId}/transcripts/${active.id}/cuts`,
         TranscriptViewSchema,
         json("POST", {
@@ -375,8 +381,14 @@ export const ScriptPanel = memo(function ScriptPanel({
           expectedVersion: source.version,
         }),
       );
-      await onChange();
+      // The reply is the script after the cut, so it shows now rather than after the refresh
+      // the edit starts, which waits behind the timeline and preview reloads.
+      cutReplies.current++;
+      setViews((current) =>
+        current.map((item) => (item.id === view.id ? view : item)),
+      );
       setSelected([]);
+      await onChange();
     } catch (error) {
       setError(error instanceof Error ? error.message : String(error));
     } finally {
