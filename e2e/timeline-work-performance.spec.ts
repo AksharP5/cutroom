@@ -20,7 +20,7 @@ import {
  * Budgets for the work each gesture causes on 500 clips. Each is the count measured on main
  * (in the comment, from three runs and runs at 4x and 6x CPU throttling) plus a margin for
  * browser versions, well under what one extra layout, restyle or render per input or frame
- * adds. docs/performance.md, Work counts, has the table and what each budget caught.
+ * adds.
  */
 const budgets = {
   // 16 Ctrl+wheel steps, one per two frames. Each step forces one style and one layout.

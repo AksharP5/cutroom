@@ -238,7 +238,7 @@ const gpu = process.env.CUTROOM_E2E_GPU === "1";
  * frames swing between runs of the same code, so the log keeps every one and the gate counts
  * stalls. An edit commits with about three stalls on GitHub's software runner, and W with four,
  * so there the ceiling is five; with the GPU it stays three. A third of drag starts there stall
- * once, so their ceiling is one. docs/performance.md has the numbers.
+ * once, so their ceiling is one.
  */
 const editStalls = gpu ? 3 : 5;
 const paintBudgets = {
