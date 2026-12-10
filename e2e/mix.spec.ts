@@ -2030,6 +2030,92 @@ test("Duck under voice lowers a music bed only while the voice speaks, Normalize
   );
 });
 
+test("Carve under voice cuts a music bed only in the voice's bands, plays the cut in preview and export, and undoes in one step", async ({
+  page,
+  request,
+}, info) => {
+  test.setTimeout(240_000);
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Carve", duration: 10 },
+      })
+    ).json(),
+  );
+  // A voice loudest at 2.5 kHz on the left; on the right, music at 2.5 kHz and -6 dBFS.
+  for (const [name, expression] of [
+    [
+      "Narration.wav",
+      "(0.2*sin(2*PI*2500*t)+0.02*sin(2*PI*200*t))*(between(t,1,3)+between(t,6,8))|0",
+    ],
+    ["Music.wav", "0|0.5*sin(2*PI*2500*t)"],
+  ] as const)
+    await exec("ffmpeg", [
+      "-v",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      `aevalsrc='${expression}':d=10:s=48000`,
+      join(project.path, name),
+    ]);
+  await writeFile(
+    join(project.path, "index.html"),
+    '<!doctype html><html><body><main data-composition-id="main" data-width="320" data-height="240" data-duration="10" data-fps="30"><audio id="narration" src="Narration.wav" data-start="0" data-duration="10" data-track-index="1"></audio><audio id="music" src="Music.wav" data-start="0" data-duration="10" data-track-index="2"></audio></main></body></html>',
+  );
+  const api = `/api/cutroom/projects/${project.id}`;
+  const read = async () =>
+    TimelineViewSchema.parse(
+      await (await request.get(`${api}/timeline`)).json(),
+    ).timeline;
+  const music = async () =>
+    (await read()).clips.find((each) => each.id === "music")!;
+  await defaultAudioRows(request, api);
+  await page.goto(`/#project/${project.id}`);
+  await expect(page.locator("iframe[data-live]")).toBeVisible();
+  await settledPpf(page);
+  const initial = await read();
+
+  await page
+    .locator('[data-clip="music"]')
+    .click({ button: "right", position: { x: 40, y: 7 } });
+  await page.getByRole("menuitem", { name: "Carve under voice" }).click();
+  await expect
+    .poll(async () => (await music()).carve)
+    .toEqual({
+      sources: ["narration"],
+      strength: 0.25,
+      enabled: true,
+    });
+  const cuts = (await music()).fx;
+  expect(cuts.every((node) => node.type === "peaking" && node.carve)).toBe(
+    true,
+  );
+  expect(cuts.map((node) => node.params.frequency)).toContain(2500);
+  const html = await readFile(join(project.path, "index.html"), "utf8");
+  expect(html).toContain("data-fx-carve=");
+  expect(html).toContain("fromCarve");
+
+  await page
+    .locator('[data-clip="music"]')
+    .click({ position: { x: 40, y: 7 } });
+  const rack = page.getByRole("group", { name: "Effects" });
+  await expect(
+    rack.getByRole("button", { name: "Carve 2.5 kHz", exact: true }),
+  ).toBeVisible();
+  await page.screenshot({ path: info.outputPath("carved.png") });
+
+  await page.keyboard.press("Control+z");
+  await expect.poll(read).toEqual(initial);
+  await page.keyboard.press("Control+Shift+z");
+  await expect.poll(async () => (await music()).fx).toEqual(cuts);
+
+  // Between phrases the music alone plays, cut where the voice speaks.
+  const [between] = await meterAgainstExport(page, request, info, [4.5]);
+  expect(between!.exportDb[1]!).toBeLessThan(-10);
+  expect(between!.exportDb[1]!).toBeGreaterThan(-20);
+});
+
 test("clip normalization exports mono and stereo clips at -16 LUFS", async ({
   page,
   request,
