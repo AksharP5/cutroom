@@ -444,6 +444,7 @@ export function createTimelineRoutes(
     origin?: string,
     /** The composition as the caller read it in the same window. */
     known?: Awaited<ReturnType<typeof read>>,
+    rippleTakes?: ReadonlySet<string>,
   ) => {
     const { composition } = batch;
     const current = known ?? (await read(project, composition));
@@ -606,6 +607,7 @@ export function createTimelineRoutes(
         applyAll(current.parsed.timeline, batch.commands, {
           composition,
           joinSourceRefusal,
+          rippleTakes,
           canRejoin: rejoinSourceCheck(current.parsed, origins, snapshots),
           onCreate: (id, origin) => origins.set(id, origin),
           onRippleCut: agent
@@ -1014,6 +1016,8 @@ export function createTimelineRoutes(
     commands: (timeline: Timeline) => CommandInput[],
     /** Name the other tracks the edit cut or left a gap on, as an agent's edit does. */
     ripples: boolean,
+    /** Clips a ripple range may take whole from a track that only follows through sync lock. */
+    rippleTakes?: ReadonlySet<string>,
   ) => {
     const current = await read(project, composition);
     const prepared = await prepareEdit(
@@ -1026,6 +1030,7 @@ export function createTimelineRoutes(
       ripples,
       undefined,
       current,
+      rippleTakes,
     );
     return {
       ...(await prepared.save()),
