@@ -2092,10 +2092,11 @@ export function stepHistory(
     }
     painted = null;
   };
-  const run = queueHistoryStep(projectId, () => {
-    if (ownWrite) awaitingReceipt.delete(ownWrite);
-    return clipboardTask.then(() => ({
-      run: enqueue(async () => {
+  const run = queueHistoryStep(projectId, (noteChanges) =>
+    clipboardTask.then(() =>
+      enqueue(async () => {
+        await noteChanges;
+        if (ownWrite) awaitingReceipt.delete(ownWrite);
         const read = dueRead;
         dueRead = null;
         await read?.();
@@ -2378,8 +2379,8 @@ export function stepHistory(
         } else if (timelineNotice ?? elsewhere)
           showToast(timelineNotice ?? elsewhere!, null, { tone: "info" });
       }),
-    }));
-  });
+    ),
+  );
   let history = pendingHistory.get(projectId);
   if (!history) {
     history = new Set();

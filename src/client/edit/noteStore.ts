@@ -63,43 +63,31 @@ export function queueNoteChange<T>(
 ) {
   const result = (changes.get(projectId) ?? Promise.resolve()).then(change);
   // A refused change must not block the next one in this project.
-  const settled = result.then(ignore, ignore);
-  queued(projectId, settled, settled);
+  queued(projectId, result.then(ignore, ignore));
   return result;
 }
 
 /**
- * Starts a history step after earlier note saves have finished. Earlier steps only need to have
- * joined the timeline queue, which keeps them in order, so a step joins it at its keypress and
- * an edit pressed after it cannot overtake it. `start` joins that queue and returns its run.
+ * Starts a history step at its keypress. `start` joins the timeline queue at once, so an edit
+ * pressed after the step cannot overtake it, and its run waits for `noteChanges`, the note saves
+ * queued before it. Every queued note change is a request that never waits for the timeline
+ * queue, or a source edit that joined it first, so the wait cannot deadlock.
  */
 export function queueHistoryStep<T>(
   projectId: string,
-  start: () => Promise<{ run: Promise<T> }>,
+  start: (noteChanges: Promise<void>) => Promise<T>,
 ) {
-  const joined = (stepGates.get(projectId) ?? Promise.resolve()).then(start);
-  const result = joined.then(({ run }) => run);
-  const settled = Promise.allSettled([changes.get(projectId), result]).then(
-    ignore,
-  );
-  queued(projectId, settled, joined.then(ignore, ignore));
+  const noteChanges = changes.get(projectId) ?? Promise.resolve();
+  const result = start(noteChanges);
+  queued(projectId, Promise.allSettled([noteChanges, result]).then(ignore));
   return result;
 }
 
-const stepGates = new Map<string, Promise<void>>();
 const ignore = () => {};
 
-function queued(
-  projectId: string,
-  settled: Promise<void>,
-  gate: Promise<void>,
-) {
+function queued(projectId: string, settled: Promise<void>) {
   changes.set(projectId, settled);
-  stepGates.set(projectId, gate);
   void settled.then(() => {
     if (changes.get(projectId) === settled) changes.delete(projectId);
-  });
-  void gate.then(() => {
-    if (stepGates.get(projectId) === gate) stepGates.delete(projectId);
   });
 }
