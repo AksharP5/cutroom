@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { previewDependencies } from "../src/server/hyperframes/previewTiming";
+import { replaceFileAtomically } from "@hyperframes/core/atomic-file";
 import { test, expect, spyOn } from "bun:test";
 import { Hono } from "hono";
 import * as timingWork from "../src/server/hyperframes/previewTiming";
@@ -518,6 +519,34 @@ test("app state does not invalidate timing, but other source files do", async ()
     expect(await previewDependencies(dir, "index.html")).toBe(before);
     await writeFile(join(dir, "scene.html"), "Changed scene");
     expect(await previewDependencies(dir, "index.html")).not.toBe(before);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("saving cutroom.json while dependencies are scanned keeps the fingerprint", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "cutroom-preview-save-"));
+  try {
+    await writeFile(join(dir, "index.html"), source);
+    await writeFile(join(dir, "scene.html"), "Original scene");
+    await writeFile(join(dir, "cutroom.json"), "{}");
+    const before = await previewDependencies(dir, "index.html");
+    let saving = true;
+    const saves = (async () => {
+      for (let save = 0; saving; save++) {
+        replaceFileAtomically(
+          join(dir, "cutroom.json"),
+          JSON.stringify({ save }),
+        );
+        await Bun.sleep(0);
+      }
+    })();
+    const scans = [];
+    for (let scan = 0; scan < 200; scan++)
+      scans.push(await previewDependencies(dir, "index.html"));
+    saving = false;
+    await saves;
+    expect(scans.filter((scan) => scan !== before)).toEqual([]);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

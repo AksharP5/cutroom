@@ -1,6 +1,7 @@
 import { STUDIO_SIGNATURE_MANIFEST_PATHS } from "@hyperframes/studio-server";
 import { unfingerprinted } from "./previewTimingPolicy";
 import { lstat, readdir, readFile } from "node:fs/promises";
+import { isAtomicTempPath } from "@hyperframes/core/atomic-file";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { ensureHfIds } from "@hyperframes/parsers/hf-ids";
@@ -816,7 +817,13 @@ export async function previewDependencies(dir: string, composition: string) {
     for (const entry of entries) {
       if (unfingerprinted(entry.name)) continue;
       const path = relative ? `${relative}/${entry.name}` : entry.name;
-      if (path === composition || path === "cutroom.json") continue;
+      // An atomic write's temp sibling is renamed over its file mid-scan; the file itself is hashed.
+      if (
+        path === composition ||
+        path === "cutroom.json" ||
+        isAtomicTempPath(entry.name)
+      )
+        continue;
       if (entry.isDirectory()) {
         await visit(path);
         continue;
