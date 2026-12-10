@@ -526,7 +526,9 @@ test("with captions placed, a razor through the footage and its undo keep the do
   page,
   request,
 }) => {
-  const project = await footageProject(request, "Captions live timing", true);
+  const project = await footageProject(request, "Captions live timing", {
+    linked: true,
+  });
   const edit = async (commands: CommandInput[]) => {
     const { revision } = TimelineViewSchema.parse(
       await (
