@@ -222,6 +222,10 @@ export interface ParsedComposition {
   owned: OwnedBytes[];
   /** The adjustment layer the timeline's look is written as, outside clips and tracks. */
   lookElement?: SourceElement;
+  /** Clips that name no length, so HyperFrames ends them where the composition ends. */
+  lengthless: Set<string>;
+  /** Clips that name no length and start after the composition ends, so nothing shows them. */
+  hidden: { element: SourceElement; start: number }[];
 }
 
 /**
@@ -691,6 +695,16 @@ export function compositionWindows(html: string, scope: CompositionScope) {
   );
 }
 
+/**
+ * Where HyperFrames ends a clip that names no length: the root's length, or else where the clips
+ * with a length end, though offline media without a root length has no end to follow.
+ */
+const lengthlessEnd = (
+  rootEnd: number | null,
+  clipsEnd: number | null,
+  tag: string,
+) => rootEnd ?? (tag === "video" || tag === "audio" ? null : clipsEnd);
+
 function projectComposition(
   { scope, all }: CompositionMarkup,
   {
@@ -720,7 +734,9 @@ function projectComposition(
     start: number;
     end: number | null;
     edges: ReturnType<typeof readTransitions>;
+    lengthless: boolean;
   }[] = [];
+  const hidden: { element: SourceElement; start: number }[] = [];
   const clipIds = new Map<SourceElement, string>();
   const used = new Set<string>();
   const anonymous = new Set<string>();
@@ -752,18 +768,19 @@ function projectComposition(
       read.finish === null ? null : Number(firstFrame(read.finish, fps));
     // A sub-composition's length comes from its own timeline, so only other clips run to the end.
     // In a root without a length, offline media keeps a fixed stand-in instead, so edits elsewhere
-    // can't move its end before its file is back. With nothing to end on, a clip takes
-    // HyperFrames' default image length.
-    if (end === null && !isSubCompositionHost(element)) {
-      const media = element.tag === "video" || element.tag === "audio";
-      const until = rootEnd ?? (media ? null : clipsEnd);
+    // can't move its end before its file is back. With no end known, a clip takes HyperFrames'
+    // default image length.
+    const lengthless = end === null && !isSubCompositionHost(element);
+    if (lengthless)
       end =
-        until !== null && until > start
-          ? until
-          : start + toFrames(DEFAULT_IMAGE_TIMELINE_DURATION_SECONDS, fps);
+        lengthlessEnd(rootEnd, clipsEnd, element.tag) ??
+        start + toFrames(DEFAULT_IMAGE_TIMELINE_DURATION_SECONDS, fps);
+    // Shorter than a frame is never on screen, and the editor cannot address it. That includes a
+    // clip that names no length and starts where the composition has already ended.
+    if (end !== null && end <= start) {
+      if (lengthless) hidden.push({ element, start });
+      continue;
     }
-    // Shorter than a frame is never on screen, and the editor cannot address it.
-    if (end !== null && end <= start) continue;
     // The clip is the element less the media it plays under its transitions.
     let edges = takesTransition({ kind: clipKind(element) })
       ? readTransitions(element.attrs, fps)
@@ -781,7 +798,7 @@ function projectComposition(
     if (!element.attrs.id) anonymous.add(id);
     used.add(id);
     clipIds.set(element, id);
-    rows.push({ id, element, read, start, end, edges });
+    rows.push({ id, element, read, start, end, edges, lengthless });
   }
 
   return {
@@ -789,6 +806,7 @@ function projectComposition(
     fps,
     byId,
     rows,
+    hidden,
     anonymous,
     clipIds,
     timing,
@@ -1144,6 +1162,7 @@ function projectMarkup(
     fps,
     byId,
     rows: projected,
+    hidden,
     anonymous,
     clipIds,
     timing,
@@ -1441,6 +1460,10 @@ function projectMarkup(
     rootDurationAuthored,
     textLayout,
     elements: new Map(rows.map(({ id, element }) => [id, element])),
+    lengthless: new Set(
+      rows.flatMap(({ id, lengthless }) => (lengthless ? [id] : [])),
+    ),
+    hidden,
     anonymous,
     ids: new Set(byId.keys()),
     nodes,
@@ -1829,6 +1852,10 @@ function clipChanges(
   mix: TrackMix,
   rewriteTiming = false,
   incomingHandle = 0,
+  /** For a clip that names no length, whether it keeps none: see `implicitLengths`. */
+  implicitLength?: boolean,
+  /** Its start refers to a clip whose end moves, so it is written as a time. */
+  restart = false,
 ): AttributeChange[] {
   const has = (name: string) => element.attrs[name] !== undefined;
   const changes: AttributeChange[] = [];
@@ -1845,6 +1872,7 @@ function clipChanges(
       (changedAutomation && parseRateLane(after.automation) !== null));
   const writeStart =
     rewriteTiming ||
+    restart ||
     (after.startRef === null &&
       (before.start !== after.start || before.startRef !== null || regrid));
   const writeAutomation =
@@ -1874,18 +1902,11 @@ function clipChanges(
     ((!before.versions && after.versions) ||
       before.src !== after.src ||
       before.mediaStart !== after.mediaStart);
-  // A clip that names no length runs to the composition's end: a graphic always, and an
-  // offline clip until its file is back. That length is a stand-in, so only a trim writes one.
-  const lengthUnknown =
-    (after.kind === "element" ||
-      ((after.kind === "video" || isAudioKind(after.kind)) &&
-        before.sourceDuration === null)) &&
-    !has("data-duration") &&
-    !has("data-end");
   // A new source must keep the same slot even when the old length was inferred from its file.
   if (
-    before.duration !== after.duration ||
-    (!lengthUnknown && (writeStart || pinSourceWindow))
+    implicitLength === undefined
+      ? before.duration !== after.duration || writeStart || pinSourceWindow
+      : !implicitLength
   ) {
     changes.push(["data-duration", String(toSeconds(after.duration, fps))]);
     if (has("data-end")) changes.push(["data-end", null]);
@@ -2653,6 +2674,7 @@ function copyMarkup(
   mix: TrackMix,
   under: { in: boolean; out: boolean },
   hosted: (src: string) => HostedComposition,
+  implicitLength: boolean | undefined,
 ): string {
   const element = parsed.elements.get(template.id)!;
   if (template.sourceRestrictions?.copy)
@@ -2679,6 +2701,9 @@ function copyMarkup(
         parsed.timeline.fps,
         normalizeTracks,
         mix,
+        false,
+        0,
+        implicitLength,
       ),
       ...versionChanges(template, clip, element.attrs, hosted),
       ...transitionChanges(element.attrs, clip, under, parsed.timeline.fps),
@@ -3316,6 +3341,108 @@ export function refreshGeneratedStyles(parsed: ParsedComposition) {
  * new clips. Anonymous clips the edit touches or renumbers get their stand-in id written, so the
  * result reads back with the same ids.
  */
+/**
+ * Whether each clip that names no length, kept or copied, keeps none in the source: only where
+ * HyperFrames would end it exactly where the editor does. The rest get their length written.
+ * Without a root length such a clip ends where the clips with one end, so writing one length can
+ * move that end for the others; this settles once no more need writing. A clip that names no
+ * length and shows nothing, because it starts after the composition ends, would show once the
+ * edit moved that end past its start, so the edit is refused instead.
+ */
+function implicitLengths(
+  parsed: ParsedComposition,
+  after: Timeline,
+  origins: ReadonlyMap<string, ClipOrigin>,
+  clipboards: ReadonlyMap<string, ParsedComposition>,
+): Map<string, boolean> {
+  const { fps } = after;
+  const lengthless = after.clips.filter((clip) => {
+    const origin = origins.get(clip.id);
+    if (!origin) return parsed.lengthless.has(clip.id);
+    if ("copyOf" in origin) return parsed.lengthless.has(origin.copyOf);
+    return (
+      "clipboardId" in origin &&
+      clipboards.get(origin.clipboardId)!.lengthless.has(origin.clipId)
+    );
+  });
+  const ids = new Set(lengthless.map((clip) => clip.id));
+  const window = (clip: Clip) => {
+    const { start, duration } = elementClip(clip, fps);
+    return { start, end: start + duration };
+  };
+  // The root keeps naming a length, unless the edit leaves it at none, which reads as unnamed.
+  const rootEnd =
+    parsed.rootDurationAuthored && after.duration > 0 ? after.duration : null;
+  let clipsEnd: number | null = null;
+  for (const clip of after.clips)
+    if (!ids.has(clip.id)) clipsEnd = Math.max(clipsEnd ?? 0, window(clip).end);
+  const kept = new Map(lengthless.map((clip) => [clip.id, true]));
+  for (let settled = false; !settled;) {
+    settled = true;
+    for (const clip of lengthless) {
+      if (!kept.get(clip.id)) continue;
+      const { start, end } = window(clip);
+      const tag = isAudioKind(clip.kind) ? "audio" : clip.kind;
+      const shown =
+        lengthlessEnd(rootEnd, clipsEnd, tag) ??
+        start + toFrames(DEFAULT_IMAGE_TIMELINE_DURATION_SECONDS, fps);
+      if (shown === end) continue;
+      kept.set(clip.id, false);
+      clipsEnd = Math.max(clipsEnd ?? 0, end);
+      settled = false;
+    }
+  }
+  for (const { element, start } of parsed.hidden) {
+    const end = lengthlessEnd(rootEnd, clipsEnd, element.tag);
+    if (
+      end === null ||
+      end > toFrames(toSeconds(start, parsed.timeline.fps), fps)
+    )
+      throw new TimelineError(
+        "unsupported",
+        `Clip ${element.attrs.id || element.attrs["data-hf-id"] || "clip"} names no length and starts after the composition ends, so nothing shows it. This edit would bring it on screen; give it a data-duration first.`,
+      );
+  }
+  return kept;
+}
+
+/**
+ * Clips whose start refers to a clip that names no length, which HyperFrames resolves from where
+ * that clip starts. When the edit moves it, writes its length or removes it, they take their
+ * start as a time instead, so they stay where the editor puts them.
+ */
+function startsAfterRetimed(
+  parsed: ParsedComposition,
+  after: Timeline,
+  implicit: ReadonlyMap<string, boolean>,
+): Set<string> {
+  const next = new Map(after.clips.map((clip) => [clip.id, clip]));
+  const previous = new Map(
+    parsed.timeline.clips.map((clip) => [clip.id, clip]),
+  );
+  const startOf = (clip: Clip, fps: Fps) => elementClip(clip, fps).start;
+  const retimed = (id: string) => {
+    const clip = next.get(id);
+    return (
+      parsed.lengthless.has(id) &&
+      (!clip ||
+        !implicit.get(id) ||
+        startOf(clip, after.fps) !==
+          startOf(previous.get(id)!, parsed.timeline.fps))
+    );
+  };
+  return new Set(
+    [...parsed.elements].flatMap(([id, element]) => {
+      const start = readClipTiming({
+        getAttribute: (name) => element.attrs[name] ?? null,
+      }).startExpression;
+      return next.has(id) && start?.kind === "reference" && retimed(start.refId)
+        ? [id]
+        : [];
+    }),
+  );
+}
+
 export function patchComposition(
   parsed: ParsedComposition,
   after: Timeline,
@@ -3359,8 +3486,8 @@ export function patchComposition(
   ];
   const regionClips = new Set(regions?.clips);
   const under = dissolveLayers(parsed, after, origins);
-  const rootLength =
-    (parseNumeric(parsed.root.attrs["data-duration"]) ?? 0) > 0;
+  const implicit = implicitLengths(parsed, after, origins, clipboards);
+  const restarts = startsAfterRetimed(parsed, after, implicit);
   const removedIds = new Set<string>();
   for (const clip of before.clips) {
     const element = parsed.elements.get(clip.id)!;
@@ -3376,26 +3503,12 @@ export function patchComposition(
           mix,
           rewriteTiming,
           next.transitionIn ? framesBefore(next.transitionIn) : 0,
+          implicit.get(next.id),
+          restarts.has(next.id),
         ),
         ...versionChanges(clip, next, element.attrs, hostedComposition),
         ...transitionChanges(element.attrs, next, under(next.id), fps),
       ];
-      // In a root without a length, a clip that names none ends where the other clips end, which
-      // moves with every edit to them. Saving writes the length the editor shows, so HyperFrames
-      // renders what the edit made. Offline media keeps its fixed stand-in instead.
-      if (
-        !rootLength &&
-        element.tag !== "video" &&
-        element.tag !== "audio" &&
-        !isSubCompositionHost(element) &&
-        element.attrs["data-duration"] === undefined &&
-        element.attrs["data-end"] === undefined &&
-        !changes.some(([name]) => name === "data-duration")
-      )
-        changes.push([
-          "data-duration",
-          String(toSeconds(elementClip(next, fps).duration, fps)),
-        ]);
       if (
         parsed.anonymous.has(clip.id) &&
         (changes.length ||
@@ -3517,7 +3630,7 @@ export function patchComposition(
         : parsed.root.openEnd;
       inserts.set(at, [
         ...(inserts.get(at) ?? []),
-        `\n${copyMarkup(snapshot, template, clip, stacking !== null, mix, under(clip.id), hostedComposition)}`,
+        `\n${copyMarkup(snapshot, template, clip, stacking !== null, mix, under(clip.id), hostedComposition, implicit.get(clip.id))}`,
       ]);
       continue;
     }
@@ -3526,7 +3639,7 @@ export function patchComposition(
     const at = elementEnd(parsed, element, template.id);
     inserts.set(at, [
       ...(inserts.get(at) ?? []),
-      `\n${indentOf(html, element.start)}${copyMarkup(parsed, template, clip, stacking !== null, mix, under(clip.id), hostedComposition)}`,
+      `\n${indentOf(html, element.start)}${copyMarkup(parsed, template, clip, stacking !== null, mix, under(clip.id), hostedComposition, implicit.get(clip.id))}`,
     ]);
   }
   // The look carries the root's own length string: the preview clamps a look that outlasts the

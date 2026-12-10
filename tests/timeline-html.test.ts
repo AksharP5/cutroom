@@ -1,8 +1,10 @@
 import { expect, test } from "bun:test";
 import { isClipOnScreenAt } from "@hyperframes/core/runtime/clip-window";
 import {
+  TimelineError,
   applyAll,
   canonicalTimeline,
+  copyClips,
   toSeconds,
 } from "../src/shared/timeline/apply";
 import type { ClipOrigin } from "../src/shared/timeline/apply";
@@ -52,6 +54,8 @@ const edit = (
   html: string,
   commands: CommandInput[],
   scope: CompositionScope = "document",
+  /** Clips copied before the edit, which a paste names as clipboard `copy`. */
+  copied: string[] = [],
 ) => {
   const parsed = parseComposition(html, emptyTimelineSettings(), { scope });
   const origins = new Map<string, ClipOrigin>();
@@ -62,10 +66,16 @@ const edit = (
       {
         onCreate: (id, origin) => origins.set(id, origin),
         newId: countingIds,
+        clipboards: new Map([["copy", copyClips(parsed.timeline, copied)]]),
       },
     ),
   );
-  const output = patchComposition(parsed, timeline, origins);
+  const output = patchComposition(
+    parsed,
+    timeline,
+    origins,
+    new Map([["copy", parsed]]),
+  );
   expect(
     timelineContent(
       parseComposition(output, settingsOf(timeline), { scope }).timeline,
@@ -865,8 +875,8 @@ test("a graphic that names no length runs to the composition's end, as HyperFram
   const open = html.replace(' data-duration="10"', "");
   expect(shown(open)).toMatchObject({ start: 30, duration: 90 });
   expect(read(open).duration).toBe(120);
-  // The root's length follows the timeline, so a move, a ripple or another clip's edit keeps
-  // the card running to the end unwritten. A trim writes its length.
+  // A move, a ripple or another clip's edit that leaves the card ending where the root ends
+  // keeps it without a length. A trim to 5 s shortens the root with it, so that too.
   expect(edit(html, [{ type: "move", clipIds: ["card"], by: 30 }])).toContain(
     `<div id="card" class="clip" data-start="2" data-track-index="1">Card</div>`,
   );
@@ -880,18 +890,143 @@ test("a graphic that names no length runs to the composition's end, as HyperFram
   );
   expect(
     edit(html, [{ type: "trim", clipId: "card", edge: "end", to: 150 }]),
-  ).toContain('data-duration="4"');
-  // Without a root length, the card's end would follow every edit to the other clips, so any
-  // edit writes the length the editor shows.
+  ).toContain(`data-duration="5"`);
+  // Without a root length, moving the card ends it past the other clips, so its length is written.
   expect(edit(open, [{ type: "move", clipIds: ["card"], by: 30 }])).toContain(
     `<div id="card" class="clip" data-start="2" data-track-index="1" data-duration="3">Card</div>`,
   );
-  expect(edit(open, [{ type: "move", clipIds: ["card"], by: -15 }])).toContain(
-    `<div id="card" class="clip" data-start="0.5" data-track-index="1" data-duration="3">Card</div>`,
+});
+
+test("a clip that names no length keeps none only where HyperFrames would end it as the editor does", () => {
+  const root = (length: string, body: string) =>
+    `<main data-composition-id="main"${length} data-fps="30">\n${body}\n</main>\n`;
+  const card = (start: number, track = 1) =>
+    `<div id="card" class="clip" data-start="${start}" data-track-index="${track}">Card</div>`;
+  // The root grows past the card's end: the card keeps the length it had.
+  expect(
+    edit(
+      root(
+        ' data-duration="6"',
+        `<div id="bg" class="clip" data-start="0" data-duration="6" data-track-index="0">Background</div>\n${card(1)}`,
+      ),
+      [{ type: "move", clipIds: ["bg"], by: 30 }],
+    ),
+  ).toContain(
+    `<div id="card" class="clip" data-start="1" data-track-index="1" data-duration="5">`,
   );
-  expect(edit(open, [{ type: "move", clipIds: ["bg"], by: 60 }])).toContain(
-    `<div id="card" class="clip" data-start="1" data-track-index="1" data-duration="3">Card</div>`,
+  // A pasted copy ends where its source did, not at the root's end.
+  const pasted = edit(
+    root(
+      ' data-duration="10"',
+      `<div id="bg" class="clip" data-start="0" data-duration="10" data-track-index="0">Background</div>\n${card(7)}`,
+    ),
+    [{ type: "paste", clipboardId: "copy", at: 0, ids: { card: ["copy"] } }],
+    "document",
+    ["card"],
   );
+  expect(pasted).toContain(`id="copy" class="clip" data-start="0"`);
+  expect(pasted).toContain(`data-duration="3"`);
+  // A start that refers to the card counts from where the card starts while it has no length, so
+  // writing one writes that start as a time.
+  const referring = edit(
+    root(
+      "",
+      `${card(1)}\n<div id="bg" class="clip" data-start="card" data-duration="3" data-track-index="0">Background</div>`,
+    ),
+    [{ type: "move", clipIds: ["card"], by: 30 }],
+  );
+  expect(referring).toContain(
+    `<div id="bg" class="clip" data-start="1" data-duration="3" data-track-index="0">`,
+  );
+  expect(referring).toContain(
+    `data-start="2" data-track-index="1" data-duration="3"`,
+  );
+  // A card that starts after the others end shows nothing, and the composition stays 4 s.
+  const late = root(
+    "",
+    `<div id="bg" class="clip" data-start="0" data-duration="4" data-track-index="0">Background</div>\n${card(5)}`,
+  );
+  const lateTimeline = parseComposition(late, emptyTimelineSettings()).timeline;
+  expect(lateTimeline.duration).toBe(120);
+  expect(lateTimeline.clips.map(({ id }) => id)).toEqual(["bg"]);
+  expect(
+    edit(late, [{ type: "setClip", clipId: "bg", label: "Plate" }]),
+  ).toContain(card(5));
+  // Bringing it on screen would change the render the editor can't show, so it is refused.
+  expect(() => edit(late, [{ type: "move", clipIds: ["bg"], by: 60 }])).toThrow(
+    "card names no length and starts after the composition ends",
+  );
+});
+
+// Edits around clips that name no length must read back as the editor made them, with and without
+// a root length, with starts that refer to them, and through moves, trims, cuts, ripples and pastes.
+test("random edits around clips that name no length read back as the editor made them", () => {
+  let seed = 11;
+  const random = (below: number) => {
+    seed = (seed * 48271) % 2147483647;
+    return seed % below;
+  };
+  let applied = 0;
+  for (let round = 0; round < 400; round++) {
+    const body = [
+      `<div id="intro" class="clip" data-start="0" data-duration="1" data-track-index="0">Intro</div>`,
+      `<div id="bg" class="clip" data-start="1" data-duration="${2 + random(4)}" data-track-index="0">Background</div>`,
+      `<div id="card" class="clip" data-start="${random(5)}" data-track-index="1">Card</div>`,
+      random(2)
+        ? `<div id="badge" class="clip" data-start="${random(6)}" data-track-index="2">Badge</div>`
+        : "",
+      random(2)
+        ? `<div id="note" class="clip" data-start="card${random(2) ? " + 1" : ""}" data-duration="${1 + random(2)}" data-track-index="3">Note</div>`
+        : "",
+    ].filter(Boolean);
+    const html = `<main data-composition-id="main"${random(2) ? ` data-duration="${4 + random(6)}"` : ""} data-fps="30">\n${body.join("\n")}\n</main>\n`;
+    const { timeline } = parseComposition(html, emptyTimelineSettings());
+    const ids = timeline.clips.map(({ id }) => id);
+    const any = () => ids[random(ids.length)]!;
+    const commands: CommandInput[] = Array.from(
+      { length: 1 + random(2) },
+      () => {
+        switch (random(7)) {
+          case 0:
+            return { type: "move", clipIds: [any()], by: random(120) - 45 };
+          case 1:
+            return {
+              type: "trim",
+              clipId: any(),
+              edge: random(2) ? "end" : "start",
+              to: 15 + random(240),
+            };
+          case 2:
+            return { type: "split", at: 15 + random(240), clipIds: [any()] };
+          case 3:
+            return { type: "remove", clipIds: [any()], ripple: true };
+          case 4: {
+            const from = random(200);
+            return {
+              type: "removeRange",
+              from,
+              to: from + 5 + random(40),
+              ripple: true,
+            };
+          }
+          case 5:
+            return { type: "paste", clipboardId: "copy", at: random(240) };
+          default:
+            return { type: "setClip", clipId: any(), label: "Renamed" };
+        }
+      },
+    );
+    const copied = ids.includes("card") ? ["card"] : [ids[0]!];
+    try {
+      // The helper checks that the written source reads back as the edited timeline.
+      edit(html, commands, "document", copied);
+      applied++;
+    } catch (error) {
+      if (!(error instanceof TimelineError)) throw error;
+    }
+  }
+  // Most rounds must edit, not just be refused.
+  expect(applied).toBeGreaterThan(250);
 });
 
 test("position captures both native baselines and clearing one axis keeps the other offset exact", () => {
