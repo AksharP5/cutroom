@@ -1462,6 +1462,7 @@ export function createHyperframesApi(
             asset.run,
             asset.frames,
             record.pins,
+            true,
           );
           if (
             prepared.key === rampFile &&
