@@ -176,6 +176,7 @@ interface Batch {
   canRejoin?: (left: Clip, right: Clip) => boolean;
   onRippleCut?: RippleCutObserver;
   onRippleGap?: RippleGapObserver;
+  rippleTakes: ReadonlySet<string>;
 }
 /**
  * Options for applying commands; `mediaLengths` holds measured source lengths by `src`, and
@@ -198,6 +199,8 @@ interface ApplyOptions {
   onRippleCut?: RippleCutObserver;
   /** Observe empty frames a lengthening ripple leaves on another track. */
   onRippleGap?: RippleGapObserver;
+  /** Clips a ripple range may take whole from a track that only follows through sync lock. */
+  rippleTakes?: Batch["rippleTakes"];
   onCreate?: OnCreate;
   mediaLengths?: ReadonlyMap<string, number>;
   silentMedia?: ReadonlySet<string>;
@@ -404,6 +407,7 @@ export function apply(
     canRejoin,
     onRippleCut,
     onRippleGap,
+    rippleTakes = new Set(),
     onCreate = () => {},
     mediaLengths = new Map(),
     silentMedia = new Set(),
@@ -424,6 +428,7 @@ export function apply(
     canRejoin,
     onRippleCut,
     onRippleGap,
+    rippleTakes,
     onCreate,
     mediaLengths,
     silentMedia,
@@ -448,6 +453,7 @@ export function applyAll(
     canRejoin,
     onRippleCut,
     onRippleGap,
+    rippleTakes = new Set(),
     onCreate = () => {},
     mediaLengths = new Map(),
     silentMedia = new Set(),
@@ -469,6 +475,7 @@ export function applyAll(
     canRejoin,
     onRippleCut,
     onRippleGap,
+    rippleTakes,
     mediaLengths,
     silentMedia,
     mediaRates,
@@ -1124,7 +1131,18 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
       ).every((clip) => own.has(clip.track));
       refuseWholeRemovals(
         timeline,
-        new Map([...whole].filter(([index]) => !trackAt(index)?.autoSelect)),
+        new Map(
+          [...whole]
+            .filter(([index]) => !trackAt(index)?.autoSelect)
+            .map(
+              ([index, taken]) =>
+                [
+                  index,
+                  taken.filter((clip) => !batch.rippleTakes.has(clip.id)),
+                ] as const,
+            )
+            .filter(([, taken]) => taken.length),
+        ),
         lifts ? "range" : "linkedRange",
       );
       return { ...timeline, clips: next };
