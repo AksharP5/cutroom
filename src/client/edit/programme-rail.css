@@ -72,7 +72,7 @@
   top: calc((100% - var(--programme-line)) / 2 - var(--space-1, 4px));
   height: var(--stroke-rail, 2px);
   min-width: var(--stroke-rail, 2px);
-  background: var(--agent, #42baff);
+  background: var(--agent);
 }
 
 .programme-tick,
@@ -85,7 +85,7 @@
 .programme-tick {
   width: var(--stroke-rail, 2px);
   margin-left: calc(-1 * var(--programme-half-tick));
-  background: var(--playhead, #ff4f3a);
+  background: var(--playhead);
 }
 
 .programme-window-layer {

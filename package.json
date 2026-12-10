@@ -17,7 +17,7 @@
     "dev": "bun scripts/dev.ts",
     "start": "bun src/server/index.ts",
     "build": "bun run build:hyperframes && vite build",
-    "check": "tsc --noEmit",
+    "check": "tsc --noEmit && oxlint --deny-warnings src scripts tests e2e vite.config.ts playwright.config.ts",
     "test": "bun test tests",
     "test:e2e": "bun run build && playwright test --grep-invert @performance",
     "test:perf": "bun run build && playwright test --grep @performance",
@@ -75,6 +75,7 @@
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "4.7.0",
     "electron": "45.2.3",
+    "oxlint": "1.97.0",
     "prettier": "3.9.10",
     "typescript": "7.0.2",
     "vite": "6.4.2"

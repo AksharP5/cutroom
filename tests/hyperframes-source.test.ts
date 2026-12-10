@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { readdir } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 
 const root = resolve(import.meta.dir, "..");
 
@@ -55,4 +55,52 @@ test("patches contains no HyperFrames package entries", async () => {
     throw error;
   });
   expect(patches.filter((path) => path.includes("@hyperframes"))).toEqual([]);
+});
+
+const vendor = join(root, "vendor/hyperframes");
+const vendorFiles = [
+  ...new Bun.Glob("**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs,json}").scanSync({
+    cwd: vendor,
+    dot: true,
+  }),
+].filter(
+  (file) =>
+    !file.split("/").some((part) => part === "node_modules" || part === "dist"),
+);
+
+test("vendored HyperFrames never imports Cutroom; the engine reaches Cutroom through RenderHost", async () => {
+  const specifier =
+    /(?:\bfrom\s*|\bimport\s*\(\s*|\brequire\s*\(\s*|^\s*import\s+)(["'`])([^"'`]+)\1/gm;
+  const outside: string[] = [];
+  for (const file of vendorFiles.filter((file) => !file.endsWith(".json"))) {
+    const source = await Bun.file(join(vendor, file)).text();
+    for (const [, , path] of source.matchAll(specifier)) {
+      const local = path.startsWith(".") || isAbsolute(path);
+      if (
+        /^cutroom\b/i.test(path) ||
+        (local &&
+          relative(
+            vendor,
+            resolve(dirname(join(vendor, file)), path),
+          ).startsWith(".."))
+      )
+        outside.push(`vendor/hyperframes/${file} imports ${path}`);
+    }
+  }
+  expect(outside).toEqual([]);
+});
+
+test("every vendored file Cutroom changed says so at its top, and changed manifests carry x-cutroom-modified", async () => {
+  const unmarked: string[] = [];
+  for (const file of vendorFiles) {
+    const source = await Bun.file(join(vendor, file)).text();
+    if (!/cutroom/i.test(source)) continue;
+    const marked = file.endsWith(".json")
+      ? !file.endsWith("package.json") || source.includes("x-cutroom-modified")
+      : /(?:\/\/|\/\*|^\s*\*).*cutroom/im.test(
+          source.split("\n").slice(0, 3).join("\n"),
+        );
+    if (!marked) unmarked.push(`vendor/hyperframes/${file}`);
+  }
+  expect(unmarked).toEqual([]);
 });
