@@ -65,6 +65,7 @@ import {
   trackGainWarning,
   windowMix,
   withVolumePoints,
+  withoutFxLanes,
 } from "./mix";
 import { MAX_FX_NODES, asHfChain } from "./fx";
 import type { FxInput, FxNode } from "./fx";
@@ -76,6 +77,8 @@ import {
   audioFxPresetNodes,
   getAudioFxPreset,
 } from "@hyperframes/core/audio-fx-presets";
+import { carveBandsToChain } from "@hyperframes/core/audio-carve";
+import type { HfCarveBand } from "@hyperframes/core/audio-carve";
 import { audioFxJobNode, getAudioFxJob } from "@hyperframes/core/audio-fx-jobs";
 import {
   framesAfter,
@@ -285,6 +288,7 @@ function buildFxChain(
       enabled: input.enabled ?? kept?.enabled ?? true,
       label: input.label !== undefined ? input.label : (kept?.label ?? null),
       preset: kept?.preset ?? null,
+      ...(kept?.carve && { carve: true }),
       params: normalizeAudioFxParams(input.type, {
         ...kept?.params,
         ...input.params,
@@ -297,6 +301,32 @@ function buildFxChain(
       `A chain holds up to ${MAX_FX_NODES} effects.`,
     );
   return nodes;
+}
+
+/** The chain with a carve's cuts where the last carve's were, or at its end. */
+function carveChain(chain: readonly FxNode[], bands: readonly HfCarveBand[]) {
+  const at = chain.findIndex((node) => node.carve);
+  const kept = chain.filter((node) => !node.carve);
+  const cuts: FxNode[] = [];
+  for (const node of carveBandsToChain([...bands]).nodes) {
+    const frequency = Number(node.params?.frequency);
+    cuts.push({
+      id: mintAudioFxNodeId(asHfChain([...kept, ...cuts])),
+      type: node.type,
+      enabled: true,
+      label: `Carve ${frequency < 1000 ? `${frequency} Hz` : `${frequency / 1000} kHz`}`,
+      preset: null,
+      carve: true,
+      params: normalizeAudioFxParams(node.type, node.params),
+    });
+  }
+  const next = kept.toSpliced(at < 0 ? kept.length : at, 0, ...cuts);
+  if (next.length > MAX_FX_NODES)
+    throw new TimelineError(
+      "unsupported",
+      `A chain holds up to ${MAX_FX_NODES} effects.`,
+    );
+  return next;
 }
 
 /**
@@ -971,6 +1001,7 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
         transitionOut: replace ? video.transitionOut : null,
         automation: null,
         fx: [],
+        carve: null,
         // The still is the source's frame, so the same grade draws it as the clip showed it.
         grade: video.grade,
         background: null,
@@ -1411,6 +1442,7 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
         transitionOut: null,
         automation: null,
         fx: [],
+        carve: null,
         grade: null,
         background: null,
         enabled: true,
@@ -2186,12 +2218,13 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
             `${clipName(target)} keeps its background. Set background.mode to "remove" first.`,
           );
       }
-      if (command.fx !== undefined && !target.hasAudio)
+      const processes = command.fx !== undefined || command.carve !== undefined;
+      if (processes && !target.hasAudio)
         throw new TimelineError(
           "unsupported",
           `${clipName(target)} has no sound to process.`,
         );
-      if (command.fx !== undefined && target.sourceRestrictions?.fx)
+      if (processes && target.sourceRestrictions?.fx)
         throw new TimelineError("unsupported", target.sourceRestrictions.fx);
       if (command.automation?.volume.length && !target.hasAudio)
         throw new TimelineError(
@@ -2222,14 +2255,35 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
             ...(command.fx !== undefined && {
               fx: buildFxChain(clip.fx, command.fx),
             }),
-            ...(command.automation !== undefined && {
-              automation: command.automation
-                ? withVolumePoints(
-                    clip.automation,
-                    command.automation.volume,
-                    timeline.fps,
-                  )
-                : clearAudioAutomation(clip.automation),
+            ...(command.carve && {
+              fx: carveChain(
+                command.fx ? buildFxChain(clip.fx, command.fx) : clip.fx,
+                command.carve.bands,
+              ),
+              carve: {
+                sources: command.carve.sources,
+                strength: command.carve.strength,
+                enabled: true,
+              },
+            }),
+            ...((command.automation !== undefined || command.carve) && {
+              // A replaced cut's lanes go, so a new cut minted with its id starts static.
+              automation: withoutFxLanes(
+                command.automation === undefined
+                  ? clip.automation
+                  : command.automation
+                    ? withVolumePoints(
+                        clip.automation,
+                        command.automation.volume,
+                        timeline.fps,
+                      )
+                    : clearAudioAutomation(clip.automation),
+                new Set(
+                  command.carve
+                    ? clip.fx.filter((node) => node.carve).map(({ id }) => id)
+                    : [],
+                ),
+              ),
             }),
             ...(command.x !== undefined && { x: command.x }),
             ...(command.y !== undefined && { y: command.y }),

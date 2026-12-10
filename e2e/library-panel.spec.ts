@@ -63,7 +63,7 @@ test("the Library tab browses, filters and adds items as clips, and Undo takes t
   // Ctrl+6 lands on the list's current row.
   await expect(rows.first()).toBeFocused();
   await expect(rows.first()).toHaveAttribute("title", "Lower Third, Fixture");
-  await expect(rows.first().locator(".media-duration")).toContainText("02:00");
+  await expect(rows.first().locator(".media-duration")).toHaveText("0:02");
   // A component has no length of its own.
   await expect(
     rows.filter({ hasText: "Fixture Word" }).locator(".media-duration"),

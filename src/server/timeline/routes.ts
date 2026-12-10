@@ -123,8 +123,10 @@ import {
   versionMedia,
 } from "../../shared/timeline/versions";
 import {
+  CarveRequestSchema,
   DuckRequestSchema,
   LoudnessRequestSchema,
+  carvePlan,
   duckPlan,
   loudnessPlan,
 } from "./audio";
@@ -1188,6 +1190,17 @@ export function createTimelineRoutes(
     const input = parseInput(DuckRequestSchema, await c.req.json());
     const { parsed } = await read(project, composition);
     return c.json(await duckPlan(project, composition, parsed.timeline, input));
+  });
+  api.post("/projects/:id/audio/carve", async (c) => {
+    const project = await store.get(c.req.param("id"));
+    const composition = canonicalProjectPath(
+      c.req.query("composition") ?? "index.html",
+    );
+    const input = parseInput(CarveRequestSchema, await c.req.json());
+    const { parsed } = await read(project, composition);
+    return c.json(
+      await carvePlan(project, composition, parsed.timeline, input),
+    );
   });
   api.post("/projects/:id/audio/loudness", async (c) => {
     const project = await store.get(c.req.param("id"));

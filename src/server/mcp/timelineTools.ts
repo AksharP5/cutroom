@@ -24,7 +24,11 @@ import {
 } from "../../shared/timeline/schema";
 import type { CommandInput, TimelineView } from "../../shared/timeline/schema";
 import { mixLoudnessFx } from "../../shared/timeline/fx";
-import { DuckRequestSchema, LoudnessRequestSchema } from "../timeline/audio";
+import {
+  CarveRequestSchema,
+  DuckRequestSchema,
+  LoudnessRequestSchema,
+} from "../timeline/audio";
 import { registerVersionTools } from "./versionTools";
 
 type JsonRequest = (
@@ -392,7 +396,7 @@ export function registerTimelineTools(
   const applyPlan = async (
     projectId: string,
     composition: string,
-    kind: "duck" | "loudness",
+    kind: "duck" | "carve" | "loudness",
     body: object,
   ) => {
     const before = await readView(projectId, composition);
@@ -482,6 +486,17 @@ export function registerTimelineTools(
     },
     ({ projectId, composition, ...duck }) =>
       applyPlan(projectId, composition, "duck", duck),
+  );
+  server.registerTool(
+    "audio_carve",
+    {
+      description:
+        "Carve a clip, such as a music bed, under the voice: cut the bed only in the frequency bands the voices speak in, so it keeps its low end and air instead of dropping whole. The bands are measured from what each voice clip plays and written as peaking effects on the bed (timeline_read fx entries marked carve), replacing any an earlier carve wrote, with the settings in HyperFrames' data-fx-carve. They are static, so they hold when the voice moves. One undo step. Reply: measured.voices (the clips listened to), measured.bands (each cut's freq, gainDb and q), and the edit's changes.",
+      inputSchema: { ...input, ...CarveRequestSchema.shape },
+      annotations: edits,
+    },
+    ({ projectId, composition, ...carve }) =>
+      applyPlan(projectId, composition, "carve", carve),
   );
   server.registerTool(
     "audio_loudness",
