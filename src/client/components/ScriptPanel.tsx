@@ -38,6 +38,7 @@ import {
 } from "./CaptionControls";
 import { ApiError, api, json, timecode } from "../api";
 import { queueNoteChange } from "../edit/noteStore";
+import { loadTimeline } from "../edit/timeline";
 import { compositionName, ROOT_COMPOSITION } from "../edit/timeline";
 
 function readJob(projectId: string) {
@@ -163,6 +164,14 @@ export const ScriptPanel = memo(function ScriptPanel({
   // Counts transcripts taken from a cut's reply. A refresh that began before one may carry the
   // script from before the cut, so it leaves the scripts alone.
   const cutReplies = useRef(0);
+  /** The editor's read of the timeline the shown words were placed on. */
+  const editorRead = useRef(Promise.resolve());
+  const closing = useRef(new AbortController());
+  useEffect(() => {
+    const controller = new AbortController();
+    closing.current = controller;
+    return () => controller.abort();
+  }, []);
   const recordJob = useCallback(
     (value: TranscriptJob | null) => {
       if (value?.status === "running") pendingTranscript.current = null;
@@ -291,8 +300,10 @@ export const ScriptPanel = memo(function ScriptPanel({
   const onWordClick = useCallback(
     (word: TranscriptWord, extend: boolean) => {
       if (!active) return;
-      if (word.timelineStart !== null)
-        onSeek(word.timelineStart, active.sourceFile);
+      const { timelineStart } = word;
+      const { sourceFile } = active;
+      if (timelineStart !== null)
+        void editorRead.current.then(() => onSeek(timelineStart, sourceFile));
       if (extend && anchor.current) {
         const from = active.words.findIndex(
           (item) => item.id === anchor.current,
@@ -422,11 +433,14 @@ export const ScriptPanel = memo(function ScriptPanel({
         },
       );
       // The reply is the script after the cut, so it shows now rather than after the refresh
-      // the edit starts, which waits behind the timeline and preview reloads.
+      // the edit starts, which waits behind the timeline and preview reloads. The editor reads
+      // the same timeline now, and a word click seeks after that read, so it lands where the
+      // reply placed the word rather than inside the timeline as it was.
       cutReplies.current++;
       setViews((current) =>
         current.map((item) => (item.id === view.id ? view : item)),
       );
+      editorRead.current = loadTimeline(projectId, closing.current.signal);
       const wordIds = selected;
       setSelected([]);
       // A word the timeline plays again, as a cold open does, was cut there too. Ranges are listed
