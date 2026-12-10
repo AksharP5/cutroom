@@ -110,7 +110,7 @@ import {
 } from "./composition";
 import type { HostedComposition, ParsedComposition } from "./composition";
 import type { HistoryWho } from "../history/historyLog";
-import { joinSourceCheck } from "./joinSource";
+import { joinSourceCheck, rejoinSourceCheck } from "./joinSource";
 import { animationFeedback } from "./animationFeedback";
 import { mediaFacts } from "./media";
 import { readTimeline } from "./read";
@@ -123,8 +123,10 @@ import {
   versionMedia,
 } from "../../shared/timeline/versions";
 import {
+  CarveRequestSchema,
   DuckRequestSchema,
   LoudnessRequestSchema,
+  carvePlan,
   duckPlan,
   loudnessPlan,
 } from "./audio";
@@ -444,6 +446,7 @@ export function createTimelineRoutes(
     origin?: string,
     /** The composition as the caller read it in the same window. */
     known?: Awaited<ReturnType<typeof read>>,
+    rippleTakes?: ReadonlySet<string>,
   ) => {
     const { composition } = batch;
     const current = known ?? (await read(project, composition));
@@ -606,6 +609,8 @@ export function createTimelineRoutes(
         applyAll(current.parsed.timeline, batch.commands, {
           composition,
           joinSourceRefusal,
+          rippleTakes,
+          canRejoin: rejoinSourceCheck(current.parsed, origins, snapshots),
           onCreate: (id, origin) => origins.set(id, origin),
           onRippleCut: agent
             ? (track, name, framesRemoved) => {
@@ -1013,6 +1018,8 @@ export function createTimelineRoutes(
     commands: (timeline: Timeline) => CommandInput[],
     /** Name the other tracks the edit cut or left a gap on, as an agent's edit does. */
     ripples: boolean,
+    /** Clips a ripple range may take whole from a track that only follows through sync lock. */
+    rippleTakes?: ReadonlySet<string>,
   ) => {
     const current = await read(project, composition);
     const prepared = await prepareEdit(
@@ -1025,6 +1032,7 @@ export function createTimelineRoutes(
       ripples,
       undefined,
       current,
+      rippleTakes,
     );
     return {
       ...(await prepared.save()),
@@ -1177,6 +1185,17 @@ export function createTimelineRoutes(
     const input = parseInput(DuckRequestSchema, await c.req.json());
     const { parsed } = await read(project, composition);
     return c.json(await duckPlan(project, composition, parsed.timeline, input));
+  });
+  api.post("/projects/:id/audio/carve", async (c) => {
+    const project = await store.get(c.req.param("id"));
+    const composition = canonicalProjectPath(
+      c.req.query("composition") ?? "index.html",
+    );
+    const input = parseInput(CarveRequestSchema, await c.req.json());
+    const { parsed } = await read(project, composition);
+    return c.json(
+      await carvePlan(project, composition, parsed.timeline, input),
+    );
   });
   api.post("/projects/:id/audio/loudness", async (c) => {
     const project = await store.get(c.req.param("id"));

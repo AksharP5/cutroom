@@ -23,6 +23,7 @@ import type {
 import { freezeExportSource } from "../hyperframes/freezeSources";
 import { ensureHfIds } from "@hyperframes/parsers/hf-ids";
 import { readFadeSeconds } from "@hyperframes/core/audio-fade";
+import { HF_AUDIO_CARVE_ATTR } from "@hyperframes/core/audio-carve";
 import {
   framesAfter,
   framesBefore,
@@ -74,6 +75,7 @@ import {
 } from "../../shared/timeline/mix";
 import {
   mainChain,
+  readCarve,
   readFxChain,
   readMain,
   writeFxChain,
@@ -1380,6 +1382,10 @@ function projectMarkup(
       transitionOut: edges.out,
       fx:
         hasAudio || audioClip ? readableFx(element.attrs["data-fx-chain"]) : [],
+      carve:
+        hasAudio || audioClip
+          ? readCarve(element.attrs[HF_AUDIO_CARVE_ATTR])
+          : null,
       grade: canHaveGrade(kind, adjustment)
         ? readableGrade(element.attrs[GRADE_ATTRIBUTE])
         : null,
@@ -1995,6 +2001,11 @@ function clipChanges(
     changes.push([
       "data-fx-chain",
       writeFxChain(after.fx, element.attrs["data-fx-chain"]),
+    ]);
+  if (!Bun.deepEquals(before.carve, after.carve))
+    changes.push([
+      HF_AUDIO_CARVE_ATTR,
+      after.carve && JSON.stringify(after.carve),
     ]);
   if (before.label !== after.label) {
     if (after.label === null)

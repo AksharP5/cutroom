@@ -5,6 +5,8 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { z } from "zod";
 import { parseAutomation } from "@hyperframes/core/audio-automation";
+import { normalizeCarveSettings } from "@hyperframes/core/audio-carve";
+import { parseAudioFxChain } from "@hyperframes/core/audio-fx";
 import { volumePoints } from "../src/shared/timeline/mix";
 import {
   ProjectDocumentSchema,
@@ -1096,6 +1098,219 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
     }
   },
 );
+
+test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
+  "a slower speed over linked B-roll cut at the edit for its dissolve lands cleanly and undoes",
+  async () => {
+    const fixture = await projectFixture();
+    fixture.app.route(
+      "/api/cutroom",
+      createTimelineRoutes(fixture.store, fixture.review),
+    );
+    try {
+      const project = await fixture.store.create({ name: "Speed Dissolve" });
+      const make = (name: string, seconds: number, sound: boolean) => {
+        const picture = [
+          "-f",
+          "lavfi",
+          "-i",
+          `color=c=gray:s=32x18:r=30:d=${seconds}`,
+        ];
+        const tone = [
+          "-f",
+          "lavfi",
+          "-i",
+          `sine=frequency=440:duration=${seconds}`,
+        ];
+        const made = Bun.spawnSync(
+          [
+            "ffmpeg",
+            "-v",
+            "error",
+            ...picture,
+            ...(sound ? tone : []),
+            "-shortest",
+            join(project.path, name),
+          ],
+          { stderr: "pipe" },
+        );
+        expect(made.stderr.toString()).toBe("");
+      };
+      make("broll.mp4", 6, true);
+      make("head.mp4", 20, false);
+      const html = `<main data-composition-id="main" data-width="32" data-height="18" data-fps="30" data-duration="12"><video id="head" src="head.mp4" muted data-start="0" data-duration="${100 / 30}" data-track-index="0"></video><video id="later" src="head.mp4" muted data-start="${100 / 30}" data-duration="3" data-media-start="10" data-track-index="0"></video><video id="bv" src="broll.mp4" muted data-start="0" data-duration="5" data-media-start="0.5" data-link="b" data-track-index="1"></video><video id="nx" src="head.mp4" muted data-start="5" data-duration="2" data-media-start="15" data-track-index="1"></video><audio id="ba" src="broll.mp4" data-start="0" data-duration="5" data-media-start="0.5" data-link="b" data-track-index="2"></audio></main>`;
+      const api = `/projects/${project.id}`;
+      const read = async () =>
+        TimelineViewSchema.parse(
+          await (await fixture.request(`${api}/timeline`)).json(),
+        );
+      const edit = async (command: CommandInput) => {
+        const response = await fixture.request(`${api}/commands`, "POST", {
+          expectedRevision: (await read()).revision,
+          commands: [command],
+        });
+        expect(response.status, await response.clone().text()).toBe(200);
+      };
+      for (const speed of [0.6, 0.5]) {
+        await writeFile(join(project.path, "index.html"), html);
+        await edit({
+          type: "setTransition",
+          from: "bv",
+          to: "nx",
+          transition: { duration: 10 },
+        });
+        const before = await read();
+        await edit({
+          type: "setSpeed",
+          clipId: "head",
+          speed,
+        });
+        const after = await read();
+        const headEnd = after.timeline.clips.find(
+          (clip) => clip.id === "head",
+        )!.duration;
+        const added = headEnd - 100;
+        const spans = (track: number) =>
+          after.timeline.clips
+            .filter((clip) => clip.track === track)
+            .map((clip) => [clip.start, clip.duration]);
+        expect(spans(2)).toEqual([
+          [0, 100],
+          [100 + added, 50],
+        ]);
+        expect(spans(1).slice(0, 2)).toEqual(spans(2));
+        await fixture.request(`${api}/history/undo`, "POST", {});
+        expect((await read()).timeline).toEqual(before.timeline);
+      }
+    } finally {
+      await fixture.close();
+    }
+  },
+);
+
+test("lengthening speed changes and ripple trims keep pieces with different authored HTML separate", async () => {
+  const fixture = await projectFixture();
+  fixture.app.route(
+    "/api/cutroom",
+    createTimelineRoutes(fixture.store, fixture.review),
+  );
+  try {
+    const project = await fixture.store.create({ name: "Rejoin HTML" });
+    const html = `<main data-composition-id="main" data-width="32" data-height="18" data-fps="30" data-duration="6"><video id="head" src="head.mp4" muted data-start="0" data-duration="1" data-track-index="0"></video><video id="left" src="broll.mp4" muted class="plain" data-start="0" data-duration="1" data-media-start="0" data-track-index="1"></video><video id="right" src="broll.mp4" muted class="callout" data-note="keep" data-start="1" data-duration="1" data-media-start="2" data-track-index="1"></video></main>`;
+    const api = `/projects/${project.id}`;
+    const read = async () =>
+      TimelineViewSchema.parse(
+        await (await fixture.request(`${api}/timeline`)).json(),
+      );
+    for (const command of [
+      { type: "setSpeed", clipId: "head", speed: 0.5 },
+      { type: "trim", clipId: "head", edge: "end", to: 60, ripple: true },
+    ] satisfies CommandInput[]) {
+      await writeFile(join(project.path, "index.html"), html);
+      const response = await fixture.request(`${api}/commands`, "POST", {
+        expectedRevision: (await read()).revision,
+        commands: [command],
+      });
+      expect(response.status, await response.clone().text()).toBe(200);
+      const after = await read();
+      expect(
+        after.timeline.clips
+          .filter((clip) => clip.track === 1)
+          .map((clip) => [clip.id, clip.start, clip.duration]),
+      ).toEqual([
+        ["left", 0, 30],
+        ["right", 60, 30],
+      ]);
+      const saved = await readFile(join(project.path, "index.html"), "utf8");
+      expect(saved).toContain('id="right"');
+      expect(saved).toContain('class="callout"');
+      expect(saved).toContain('data-note="keep"');
+    }
+
+    // Stylesheet targeting #left or using :nth-child must not let an automatic rejoin change styling.
+    for (const style of [
+      "<style>#left{outline:4px solid red}</style>",
+      "<style>video:nth-child(2){opacity:0.5}</style>",
+    ]) {
+      await writeFile(
+        join(project.path, "index.html"),
+        `<!doctype html><html><head>${style}</head><body><main data-composition-id="main" data-width="32" data-height="18" data-fps="30" data-duration="6"><video id="head" src="head.mp4" muted data-start="0" data-duration="1" data-track-index="0"></video><video id="left" src="broll.mp4" muted data-start="0" data-duration="1" data-media-start="0" data-track-index="1"></video><video id="right" src="broll.mp4" muted data-start="1" data-duration="1" data-media-start="2" data-track-index="1"></video></main></body></html>`,
+      );
+      const response = await fixture.request(`${api}/commands`, "POST", {
+        expectedRevision: (await read()).revision,
+        commands: [{ type: "setSpeed", clipId: "head", speed: 0.5 }],
+      });
+      expect(response.status, await response.clone().text()).toBe(200);
+      expect(
+        (await read()).timeline.clips
+          .filter((clip) => clip.track === 1)
+          .map((clip) => [clip.id, clip.start, clip.duration]),
+      ).toEqual([
+        ["left", 0, 30],
+        ["right", 60, 30],
+      ]);
+    }
+
+    // Same-batch paste of differently authored HTML followed by slow-down must not absorb the pasted clip.
+    await writeFile(
+      join(project.path, "index.html"),
+      `<main data-composition-id="main" data-width="32" data-height="18" data-fps="30" data-duration="6"><video id="head" src="head.mp4" muted data-start="0" data-duration="1" data-track-index="0"></video><video id="left" src="broll.mp4" muted class="plain" data-start="0" data-duration="1" data-media-start="0" data-track-index="1"></video><video id="donor" src="broll.mp4" muted class="callout" data-note="pasted" data-start="4" data-duration="1" data-media-start="2" data-track-index="1"></video></main>`,
+    );
+    const copied = await fixture.request(`${api}/timeline/copy`, "POST", {
+      expectedRevision: (await read()).revision,
+      clipIds: ["donor"],
+    });
+    expect(copied.status, await copied.clone().text()).toBe(200);
+    const { id: clipboardId } = (await copied.json()) as { id: string };
+    const batch = await fixture.request(`${api}/commands`, "POST", {
+      expectedRevision: (await read()).revision,
+      commands: [
+        {
+          type: "paste",
+          clipboardId,
+          at: 30,
+          mode: "overwrite",
+          ids: { donor: ["pasted"] },
+        },
+        { type: "setSpeed", clipId: "head", speed: 0.5 },
+      ],
+    });
+    expect(batch.status, await batch.clone().text()).toBe(200);
+    expect(
+      (await read()).timeline.clips
+        .filter((clip) => clip.track === 1 && clip.id !== "donor")
+        .map((clip) => [clip.id, clip.start, clip.duration]),
+    ).toEqual([
+      ["left", 0, 30],
+      ["pasted", 60, 30],
+    ]);
+    const batchHtml = await readFile(join(project.path, "index.html"), "utf8");
+    expect(batchHtml).toContain('id="pasted"');
+    expect(batchHtml).toContain('class="callout"');
+    expect(batchHtml).toContain('data-note="pasted"');
+
+    // Positive control: a same-batch split (copyOf left) and slow-back-down still rejoins cleanly.
+    await writeFile(
+      join(project.path, "index.html"),
+      `<main data-composition-id="main" data-width="32" data-height="18" data-fps="30" data-duration="6"><video id="head" src="head.mp4" muted data-start="0" data-duration="2" data-track-index="0"></video><video id="bed" src="broll.mp4" muted class="plain" data-start="0" data-duration="4" data-media-start="0" data-track-index="1"></video></main>`,
+    );
+    const roundTrip = await fixture.request(`${api}/commands`, "POST", {
+      expectedRevision: (await read()).revision,
+      commands: [
+        { type: "setSpeed", clipId: "head", speed: 2 },
+        { type: "setSpeed", clipId: "head", speed: 1 },
+      ],
+    });
+    expect(roundTrip.status, await roundTrip.clone().text()).toBe(200);
+    expect(
+      (await read()).timeline.clips
+        .filter((clip) => clip.track === 1)
+        .map((clip) => [clip.id, clip.start, clip.duration]),
+    ).toEqual([["bed", 0, 120]]);
+  } finally {
+    await fixture.close();
+  }
+});
 
 test("a scene edit declares the entry layer in the same undo step", async () => {
   const fixture = await timelineFixture();
@@ -2395,6 +2610,156 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
       await stepMcp(client, project.id);
       await stepMcp(client, project.id);
       expect(await timeline()).toEqual(initial);
+    } finally {
+      await client.close();
+      server.stop(true);
+      await fixture.close();
+    }
+  },
+);
+
+test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
+  "agents carve a bed under a voice in the bands it speaks in, replacing a carve HyperFrames Studio wrote, in one undo step",
+  async () => {
+    const fixture = await timelineFixture();
+    const { project } = fixture;
+    // A voice loudest around 2.5 kHz, speaking 1-2 s and 5-6 s over a 7 s bed.
+    for (const [name, expression] of [
+      [
+        "voice.wav",
+        "(0.2*sin(2*PI*2500*t)+0.02*sin(2*PI*200*t))*(between(t,1,2)+between(t,5,6))",
+      ],
+      ["music.wav", "0.3*sin(2*PI*110*t)"],
+    ])
+      expect(
+        Bun.spawnSync([
+          "ffmpeg",
+          "-v",
+          "error",
+          "-f",
+          "lavfi",
+          "-i",
+          `aevalsrc='${expression}':d=7:s=48000`,
+          join(project.path, name!),
+        ]).exitCode,
+      ).toBe(0);
+    // Studio's carve from before its one-knob settings: one voice and a 6 dB depth.
+    const studioChain = {
+      version: 1,
+      nodes: [
+        { type: "compressor", id: "n1" },
+        {
+          type: "peaking",
+          id: "n2",
+          fromCarve: true,
+          params: { frequency: 400, gain: -6, q: 1.4 },
+        },
+        {
+          type: "peaking",
+          id: "n3",
+          fromCarve: true,
+          params: { frequency: 630, gain: -3, q: 1.4 },
+        },
+        { type: "gain", id: "n4", params: { gain: -3 } },
+      ],
+    };
+    await writeFile(
+      join(project.path, "index.html"),
+      `<main data-composition-id="main" data-duration="7" data-fps="30"><audio id="voice" src="voice.wav" data-start="0" data-duration="7" data-track-index="0"></audio><audio id="music" src="music.wav" data-start="0" data-duration="7" data-track-index="1" data-fx-chain='${JSON.stringify(studioChain)}' data-fx-carve='{"source":"voice","maxCutDb":6}'></audio></main>`,
+    );
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: createMcpHttpHandler({
+        fetch: (url, init) => fixture.app.request(url, init),
+      }),
+    });
+    const client = new Client({ name: "audio-test", version: "1" });
+    try {
+      await client.connect(
+        new StreamableHTTPClientTransport(
+          new URL(`http://127.0.0.1:${server.port}/mcp`),
+        ),
+      );
+      const music = async () =>
+        TimelineViewSchema.parse(
+          await (
+            await fixture.request(`/projects/${project.id}/timeline`)
+          ).json(),
+        ).timeline.clips.find(({ id }) => id === "music")!;
+      const before = await music();
+      expect(before.carve).toEqual({
+        enabled: true,
+        sources: ["voice"],
+        strength: 0.25,
+      });
+      expect(before.fx.map((node) => node.carve ?? false)).toEqual([
+        false,
+        true,
+        true,
+        false,
+      ]);
+      const carved = z
+        .object({
+          structuredContent: z.object({
+            result: z.looseObject({
+              measured: z.object({
+                voices: z.array(z.string()),
+                bands: z.array(
+                  z.object({
+                    freq: z.number(),
+                    gainDb: z.number(),
+                    q: z.number(),
+                  }),
+                ),
+              }),
+            }),
+          }),
+        })
+        .parse(
+          await client.callTool({
+            name: "audio_carve",
+            arguments: { projectId: project.id, bed: "music", strength: 0.5 },
+          }),
+        ).structuredContent.result.measured;
+      expect(carved.voices).toEqual(["voice"]);
+      const deepest = carved.bands.toSorted((a, b) => a.gainDb - b.gainDb)[0]!;
+      expect(deepest.freq).toBe(2500);
+      const after = await music();
+      expect(after.carve).toEqual({
+        enabled: true,
+        sources: ["voice"],
+        strength: 0.5,
+      });
+      // The new cuts take the old ones' place; the hand-made effects around them stay.
+      expect(
+        after.fx.map(({ id, type, carve }) => [type, carve ?? false]),
+      ).toEqual([
+        ["compressor", false],
+        ...carved.bands.map(() => ["peaking", true]),
+        ["gain", false],
+      ]);
+      expect(
+        after.fx
+          .filter((node) => node.carve)
+          .map(({ params }) => [params.frequency, params.gain, params.q]),
+      ).toEqual(carved.bands.map(({ freq, gainDb, q }) => [freq, gainDb, q]));
+      // What Studio reads back from the file.
+      const html = await readFile(join(project.path, "index.html"), "utf8");
+      const attribute = (name: string) =>
+        JSON.parse(
+          new RegExp(`id="music"[^>]*${name}='([^']*)'`).exec(html)![1]!,
+        );
+      expect(normalizeCarveSettings(attribute("data-fx-carve"))).toEqual(
+        after.carve!,
+      );
+      expect(
+        parseAudioFxChain(JSON.stringify(attribute("data-fx-chain"))).nodes.map(
+          (node) => node.fromCarve ?? false,
+        ),
+      ).toEqual(after.fx.map((node) => node.carve ?? false));
+      await stepMcp(client, project.id);
+      expect(await music()).toEqual(before);
     } finally {
       await client.close();
       server.stop(true);

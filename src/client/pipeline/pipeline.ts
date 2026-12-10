@@ -23,6 +23,7 @@ import { acquireGrades } from "./grades";
 import type { GradeTexture } from "./grades";
 import { afterPaint, useTimeline } from "../edit/timeline";
 import { useTransport } from "../edit/transport";
+import { pictureDrawn } from "../edit/playbackLog";
 import { createCompositor } from "./compositor";
 import type { Layer } from "./compositor";
 import { SourceDecoder, nextDraw } from "./decoder";
@@ -187,13 +188,11 @@ export function attachPipeline(
   let planned: { source: string; timeline: string } | null = null;
   const sourceColours = new Map<string, FootageColour>();
   const explained = new Set<string>();
-  let stopped: string | null = null;
   const stop = (reason: string) => {
     // Why the composition stays with HyperFrames, for whoever tries the setting, said once.
-    if (!closing.signal.aborted && stopped !== reason)
+    if (!closing.signal.aborted && usePipeline.getState().stopped !== reason)
       console.info(`[pipeline] off: ${reason}`);
-    stopped = reason;
-    usePipeline.setState({ active: false });
+    usePipeline.setState({ active: false, stopped: reason });
     aboveCanvas.hidden = true;
   };
 
@@ -273,7 +272,7 @@ export function attachPipeline(
       if (response.status === 202) {
         if (!preparing.has(signal))
           void proxyReady(url, signal).catch(() => {});
-        throw new Error(`${path} is being prepared for editing`);
+        throw new Error("a video is being prepared for editing");
       }
       if (!response.ok) throw error;
       return openSource(url, signal);
@@ -989,17 +988,17 @@ export function attachPipeline(
       if (!canPaint()) return;
       canvas.dataset.standin = String(standIn);
       canvas.dataset.frame = String(frame);
+      pictureDrawn(frame);
       // Which saved source this picture shows, when its plan describes the timeline drawn.
       canvas.dataset.source =
         view.revision === saved?.timeline ? saved.source : "";
-      stopped = null;
       const htmlUngraded = shown.htmlUngraded ?? [];
       const current = usePipeline.getState();
       if (
         !current.active ||
         current.htmlUngraded.join("\0") !== htmlUngraded.join("\0")
       )
-        usePipeline.setState({ active: true, htmlUngraded });
+        usePipeline.setState({ active: true, stopped: null, htmlUngraded });
       if (
         state.kind === "stopped" &&
         auditionAtDraw.hovered !== null &&
@@ -1279,7 +1278,7 @@ export function attachPipeline(
       aboveCanvas.hidden = true;
       grades.dispose();
       for (const stop of unsubscribe) stop();
-      usePipeline.setState({ active: false });
+      usePipeline.setState({ active: false, stopped: null });
       for (const path of lifetimes.keys()) discardFootage(path);
     },
   };
