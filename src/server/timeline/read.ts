@@ -22,15 +22,10 @@ export async function readTimeline(
   // One scope for reading, media discovery, and the readback after an edit.
   const scope = compositionScope(composition);
   const markup = compositionMarkup(html, scope);
-  const [facts, inheritedFonts] = await Promise.all([
+  const [facts, fonts] = await Promise.all([
     mediaFacts(project, composition, markup.sources({ versions: true })),
-    composition === "index.html"
-      ? []
-      : readSource(project, "index.html").then(({ content }) =>
-          declaredFonts(content),
-        ),
+    compositionFonts(project, composition, html),
   ]);
-  const fonts = new Set([...declaredFonts(html), ...inheritedFonts]);
   return {
     scope,
     facts,
@@ -41,4 +36,17 @@ export async function readTimeline(
       fonts,
     }),
   };
+}
+
+/** Families a composition can use: its own `@font-face` rules and those of index.html. */
+export async function compositionFonts(
+  project: Project,
+  composition: string,
+  html: string,
+) {
+  const inherited =
+    composition === "index.html"
+      ? []
+      : declaredFonts((await readSource(project, "index.html")).content);
+  return new Set([...declaredFonts(html), ...inherited]);
 }

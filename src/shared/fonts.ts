@@ -1,6 +1,9 @@
 import { z } from "zod";
 import { fontFamily } from "./timeline/elementStyle.ts";
 
+/** The family a new project's pages are set in, which captions with no font of their own use. */
+export const PROJECT_FONT = "Instrument Sans";
+
 /** The static weights Cutroom downloads from Google Fonts, one file each. */
 export const GOOGLE_FONT_WEIGHTS = [
   100, 200, 300, 400, 500, 600, 700, 800, 900,

@@ -9,6 +9,8 @@ import type {
 } from "../../shared/captions";
 import { canonicalSeconds } from "../../shared/timeline/apply";
 import { captionInset } from "../../shared/safeZones";
+import { PROJECT_FONT } from "../../shared/fonts";
+import { declaredFonts } from "../timeline/titles";
 import { cueOf } from "./subtitles";
 
 /** Marks a captions composition's root; the value is the file format's version. */
@@ -157,6 +159,13 @@ const STYLE_RULES: Record<CaptionStyle, { weight: number; word: string }> = {
 };
 
 /**
+ * The font for captions given none on a page that does not declare the project font, in place of
+ * the browser's serif. Export rewrites a bare system stack to Inter, so naming it keeps the
+ * preview and export alike.
+ */
+const FALLBACK_FONT = "Inter,system-ui,sans-serif";
+
+/**
  * The captions stylesheet. Lines sit where `captionInset` puts them, the zone the viewer's
  * safe-zone overlay draws.
  *
@@ -166,11 +175,17 @@ const STYLE_RULES: Record<CaptionStyle, { weight: number; word: string }> = {
  * frame. Lines the runtime hides leave the layout, so only the lines on screen hold a live
  * animation however long the captions run.
  */
-function stylesheet(style: CaptionStyle, frame: CaptionsFrame) {
+function stylesheet(
+  style: CaptionStyle,
+  font: string | null,
+  frame: CaptionsFrame,
+) {
   const scope = `[data-composition-id="${frame.id}"]`;
   const size = Math.round(Math.min(frame.width, frame.height) * 0.056);
   const inset = captionInset(frame);
   const { weight, word } = STYLE_RULES[style];
+  // A family passed the font schema, so it holds no quote, backslash or markup.
+  const family = font === null ? FALLBACK_FONT : `"${font}",sans-serif`;
   // 0 before a time and 1 from it on. The 20 microsecond ramp below each edge absorbs float
   // error in the seeked clock and is far shorter than any frame.
   const reached = (time: string) =>
@@ -180,7 +195,7 @@ function stylesheet(style: CaptionStyle, frame: CaptionsFrame) {
     `@keyframes cutroom-caption-clock{from{--cutroom-caption-t:0s}to{--cutroom-caption-t:var(--l)}}`,
     `${scope}{position:absolute;inset:0;overflow:visible;pointer-events:none}`,
     `${scope} .caption-stage{position:absolute;left:${inset.side}%;right:${inset.side}%;top:0;bottom:${inset.bottom}%}`,
-    `${scope} .caption-group{position:absolute;left:0;right:0;bottom:0;max-width:100%;margin:0;text-align:center;font-size:${size}px;line-height:1.25;font-weight:${weight};color:#fff;overflow-wrap:anywhere}`,
+    `${scope} .caption-group{position:absolute;left:0;right:0;bottom:0;max-width:100%;margin:0;text-align:center;font-family:${family};font-size:${size}px;line-height:1.25;font-weight:${weight};color:#fff;overflow-wrap:anywhere}`,
     `${scope} .caption-group[${CLIP_HIDDEN_ATTR}]{display:none}`,
     `${scope} .caption-word{display:inline-block;padding:0 .12em;border-radius:.16em;text-shadow:0 .05em .2em rgba(0,0,0,.8),0 0 .08em rgba(0,0,0,.9)}`,
     ...(word
@@ -207,11 +222,16 @@ function wordTransformStyle({
   ].join("");
 }
 
-/** A HyperFrames sub-composition that shows the captions, one timed line after another. */
+/**
+ * A HyperFrames sub-composition that shows the captions, one timed line after another. Captions
+ * with no font of their own use the project font where `page`, the timeline they play in, declares
+ * it, and Inter otherwise.
+ */
 export function renderCaptions(
   captions: Captions,
   frame: CaptionsFrame,
   duration: number,
+  page: string,
 ): string {
   const groups = captions.groups.map((group, line) => {
     const words = group.words.map((word, index) => {
@@ -237,13 +257,16 @@ export function renderCaptions(
         : "",
     )
     .join("");
+  const font =
+    captions.font ??
+    (declaredFonts(page).includes(PROJECT_FONT) ? PROJECT_FONT : null);
   return `<!doctype html>
 <html lang="en"><head><meta charset="UTF-8"><title>Captions</title></head>
 <body><template>
 <style>
-${stylesheet(captions.style, frame)}
+${stylesheet(captions.style, font, frame)}
 </style>
-<div data-composition-id="${frame.id}" data-width="${frame.width}" data-height="${frame.height}" data-duration="${seconds(duration)}" ${CAPTIONS_ATTRIBUTE}="${CAPTIONS_VERSION}" data-caption-style="${captions.style}" data-caption-transcript="${escapeHtml(captions.transcriptId)}"${overrides}>
+<div data-composition-id="${frame.id}" data-width="${frame.width}" data-height="${frame.height}" data-duration="${seconds(duration)}" ${CAPTIONS_ATTRIBUTE}="${CAPTIONS_VERSION}" data-caption-style="${captions.style}"${captions.font === null ? "" : ` data-caption-font="${captions.font}"`} data-caption-transcript="${escapeHtml(captions.transcriptId)}"${overrides}>
 <div class="caption-stage">
 ${groups.join("\n")}
 </div>
@@ -267,13 +290,19 @@ function captionsRoot(html: string) {
 }
 
 /** The same captions file under another composition id, following another transcript. */
-export function copyCaptions(html: string, id: string, transcriptId: string) {
+export function copyCaptions(
+  html: string,
+  id: string,
+  transcriptId: string,
+  page: string,
+) {
   const read = readCaptions(html);
   if (!read) return null;
   return renderCaptions(
     { ...read.captions, transcriptId },
     { ...read.frame, id },
     Number(captionsRoot(html)!.getAttribute("data-duration")),
+    page,
   );
 }
 
@@ -308,6 +337,7 @@ export function readCaptions(
     edits: readOverrides("data-caption-word-edits"),
     wordTransforms: readOverrides("data-caption-word-transforms"),
     style: root.getAttribute("data-caption-style"),
+    font: root.getAttribute("data-caption-font"),
     transcriptId: root.getAttribute("data-caption-transcript"),
     groups: [...root.querySelectorAll(".caption-group")].map((group) => {
       const start = Number(group.getAttribute("data-start"));
