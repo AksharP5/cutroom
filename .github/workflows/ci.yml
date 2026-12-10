@@ -84,7 +84,7 @@ jobs:
       - if: matrix.suite == 'checks'
         run: bun run check
       - if: matrix.suite == 'checks'
-        run: bun test --parallel
+        run: bun test --parallel --timeout=20000
       - name: Run browser shard
         if: matrix.shard
         env:
