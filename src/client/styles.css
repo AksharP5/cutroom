@@ -129,6 +129,7 @@ kbd {
   .select-label,
   .logo-button,
   .project-switcher,
+  .project-lint-errors,
   .note-seek,
   .note-thumb,
   .chat-tool summary,
@@ -181,6 +182,7 @@ kbd {
   .send-button,
   .logo-button,
   .project-switcher,
+  .project-lint-errors,
   .edit-tool,
   .edit-icon,
   .edit-zoom,
@@ -446,16 +448,29 @@ option {
   flex: none;
   color: var(--text-tertiary);
 }
-/* Lint errors and warnings, which Code lists; red while any is an error. */
-.project-switcher .project-lint-count {
+.project-switcher-group {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+}
+/* Separate from the project switcher so lint errors never read as part of the project name. */
+.project-lint-errors {
   flex: none;
-  overflow: visible;
-  color: var(--text-secondary);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  height: 26px;
+  padding: 0 6px;
+  border-radius: var(--radius-control);
+  color: var(--danger);
+  font-family: var(--font-num);
   font-size: var(--type-xs);
+  font-weight: var(--weight-medium);
   font-variant-numeric: tabular-nums;
 }
-.project-lint-count[data-errors] {
-  color: var(--danger);
+.project-lint-errors svg {
+  flex: none;
 }
 
 /* Toasts live in the empty centre of the header, never over the picture. */
