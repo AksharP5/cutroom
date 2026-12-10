@@ -537,7 +537,7 @@ export function EditPage({
     const stops = agentSpans(
       view.timeline.clips,
       new Set(view.agentChanges),
-      view.agentFrames,
+      view.agentMarks,
     ).map((span) => ({
       span,
       at: Math.max(0, Math.min(span.from, duration - 1)),
