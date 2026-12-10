@@ -135,8 +135,10 @@ import {
   writeClipSource,
 } from "../../shared/timeline/clipTiming";
 import {
+  add,
   attrMicros,
   decode,
+  decodeLocal,
   encode,
   firstFrame,
   frames,
@@ -3392,12 +3394,52 @@ function implicitLengths(
       settled = false;
     }
   }
-  for (const { element, start } of parsed.hidden) {
+  // Where each such clip starts after the edit: a start that refers to a clip follows its end,
+  // or its start while it names no length, as HyperFrames resolves it; a missing one reads as 0.
+  const next = new Map(after.clips.map((clip) => [clip.id, clip]));
+  const hidden = new Map(
+    parsed.hidden.map((entry) => [entry.element.attrs.id, entry]),
+  );
+  const resolving = new Set<SourceElement>();
+  const startOf = ({
+    element,
+    start,
+  }: (typeof parsed.hidden)[number]): number => {
+    const expression = readClipTiming({
+      getAttribute: (name) => element.attrs[name] ?? null,
+    }).startExpression;
+    if (expression?.kind !== "reference")
+      return toFrames(toSeconds(start, parsed.timeline.fps), fps);
+    if (resolving.has(element)) return 0;
+    resolving.add(element);
+    const target = next.get(expression.refId);
+    const other = hidden.get(expression.refId);
+    const base = target
+      ? kept.get(target.id)
+        ? window(target).start
+        : window(target).end
+      : other
+        ? startOf(other)
+        : null;
+    resolving.delete(element);
+    if (base === null) return 0;
+    return Math.max(
+      0,
+      Number(
+        firstFrame(
+          add(
+            frames(base, fps),
+            decodeLocal(attrMicros(expression.offset), fps),
+          ),
+          fps,
+        ),
+      ),
+    );
+  };
+  for (const entry of parsed.hidden) {
+    const { element } = entry;
     const end = lengthlessEnd(rootEnd, clipsEnd, element.tag);
-    if (
-      end === null ||
-      end > toFrames(toSeconds(start, parsed.timeline.fps), fps)
-    )
+    if (end === null || end > startOf(entry))
       throw new TimelineError(
         "unsupported",
         `Clip ${element.attrs.id || element.attrs["data-hf-id"] || "clip"} names no length and starts after the composition ends, so nothing shows it. This edit would bring it on screen; give it a data-duration first.`,

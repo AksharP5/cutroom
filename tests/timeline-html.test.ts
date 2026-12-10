@@ -952,6 +952,22 @@ test("a clip that names no length keeps none only where HyperFrames would end it
   expect(
     edit(late, [{ type: "setClip", clipId: "bg", label: "Plate" }]),
   ).toContain(card(5));
+  // An edit that leaves the referred card where it was leaves the start as written.
+  const renamed = root(
+    "",
+    `${card(1)}\n<div id="bg" class="clip" data-start="card" data-duration="3" data-track-index="0">Background</div>`,
+  );
+  expect(
+    edit(renamed, [{ type: "setClip", clipId: "bg", label: "Plate" }]),
+  ).toContain(`${card(1)}\n<div id="bg" class="clip" data-start="card"`);
+  // A card after the end that starts from another clip stays off screen when both move on.
+  const following = root(
+    ' data-duration="6"',
+    `<div id="bg" class="clip" data-start="0" data-duration="6" data-track-index="0">Background</div>\n<div id="card" class="clip" data-start="bg" data-track-index="1">Card</div>`,
+  );
+  expect(
+    edit(following, [{ type: "move", clipIds: ["bg"], by: 30 }]),
+  ).toContain(`<main data-composition-id="main" data-duration="7"`);
   // Bringing it on screen would change the render the editor can't show, so it is refused.
   expect(() => edit(late, [{ type: "move", clipIds: ["bg"], by: 60 }])).toThrow(
     "card names no length and starts after the composition ends",
@@ -977,6 +993,10 @@ test("random edits around clips that name no length read back as the editor made
         : "",
       random(2)
         ? `<div id="note" class="clip" data-start="card${random(2) ? " + 1" : ""}" data-duration="${1 + random(2)}" data-track-index="3">Note</div>`
+        : "",
+      // Often after the end, so it shows nothing until an edit moves the end past it.
+      random(2)
+        ? `<div id="tail" class="clip" data-start="bg${random(2) ? ` + ${random(2)}` : ""}" data-track-index="4">Tail</div>`
         : "",
     ].filter(Boolean);
     const html = `<main data-composition-id="main"${random(2) ? ` data-duration="${4 + random(6)}"` : ""} data-fps="30">\n${body.join("\n")}\n</main>\n`;
@@ -1023,10 +1043,33 @@ test("random edits around clips that name no length read back as the editor made
       applied++;
     } catch (error) {
       if (!(error instanceof TimelineError)) throw error;
+      // Refusing because a clip off screen would come on is right only when it would: make the
+      // edit without that clip, put it back, and it must show.
+      const off = /^Clip (\S+) names no length and starts after/.exec(
+        error.message,
+      )?.[1];
+      if (!off) continue;
+      const line = body.find((markup) => markup.includes(`id="${off}"`))!;
+      let output: string;
+      try {
+        output = edit(
+          html.replace(`${line}\n`, ""),
+          commands,
+          "document",
+          copied,
+        );
+      } catch {
+        continue;
+      }
+      const shown = parseComposition(
+        output.replace("</main>", `${line}\n</main>`),
+        emptyTimelineSettings(),
+      ).timeline.clips.some(({ id }) => id === off);
+      expect({ round, off, shown }).toEqual({ round, off, shown: true });
     }
   }
   // Most rounds must edit, not just be refused.
-  expect(applied).toBeGreaterThan(250);
+  expect(applied).toBeGreaterThan(200);
 });
 
 test("position captures both native baselines and clearing one axis keeps the other offset exact", () => {
