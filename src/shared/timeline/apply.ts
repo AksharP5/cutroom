@@ -173,6 +173,7 @@ interface Batch {
   onSkip: (clip: Clip, reason: string) => void;
   onNotice: (notice: string) => void;
   joinSourceRefusal?: (pairs: readonly [Clip, Clip][]) => string | undefined;
+  canRejoin?: (left: Clip, right: Clip) => boolean;
   onRippleCut?: RippleCutObserver;
   onRippleGap?: RippleGapObserver;
 }
@@ -191,9 +192,11 @@ interface ApplyOptions {
   onNotice?: Batch["onNotice"];
   /** The server checks the authored elements for every pair in a linked join. */
   joinSourceRefusal?: Batch["joinSourceRefusal"];
+  /** The server checks authored HTML compatibility before an automatic ripple rejoin deletes `right`. */
+  canRejoin?: Batch["canRejoin"];
   /** Agent ripples cover every unlocked track. Observe cuts outside the command target. */
   onRippleCut?: RippleCutObserver;
-  /** Observe empty frames a ripple trim leaves on another track. */
+  /** Observe empty frames a lengthening ripple leaves on another track. */
   onRippleGap?: RippleGapObserver;
   onCreate?: OnCreate;
   mediaLengths?: ReadonlyMap<string, number>;
@@ -398,6 +401,7 @@ export function apply(
     onSkip = () => {},
     onNotice = () => {},
     joinSourceRefusal,
+    canRejoin,
     onRippleCut,
     onRippleGap,
     onCreate = () => {},
@@ -417,6 +421,7 @@ export function apply(
     onSkip,
     onNotice,
     joinSourceRefusal,
+    canRejoin,
     onRippleCut,
     onRippleGap,
     onCreate,
@@ -440,6 +445,7 @@ export function applyAll(
     onSkip = () => {},
     onNotice = () => {},
     joinSourceRefusal,
+    canRejoin,
     onRippleCut,
     onRippleGap,
     onCreate = () => {},
@@ -460,6 +466,7 @@ export function applyAll(
     onSkip,
     onNotice,
     joinSourceRefusal,
+    canRejoin,
     onRippleCut,
     onRippleGap,
     mediaLengths,
@@ -688,6 +695,7 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
           copies,
           onRippleCut: batch.onRippleCut,
           onRippleGap: batch.onRippleGap,
+          canRejoin: batch.canRejoin,
         }),
       };
     }
@@ -761,6 +769,7 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
               copies,
               onRippleCut: batch.onRippleCut,
               onRippleGap: batch.onRippleGap,
+              canRejoin: batch.canRejoin,
             })
           : next,
       };
@@ -1964,6 +1973,8 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
       const own = [...edges.keys()];
       const tracks = rippleTracks(timeline, [target.track]);
       const report = rippleObserver(timeline, own, batch.onRippleCut);
+      const gap = gapObserver(timeline, own, batch.onRippleGap);
+      const joined = new Map<string, string>();
       const whole =
         change < 0
           ? reportRemovedTime(
@@ -1986,7 +1997,7 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
               mint,
               fixed,
             )
-          : insertTime(
+          : openTime(
               retimed,
               tracks,
               editPoint,
@@ -1995,7 +2006,20 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
               mint,
               fixed,
               report,
+              gap,
+              joined,
+              batch.canRejoin,
             );
+      if (change > 0)
+        assertLinksInStep(
+          retimed,
+          next,
+          tracks,
+          copies,
+          joined,
+          timeline.fps,
+          "speed change",
+        );
       assertRippleSync(
         timeline,
         next,
@@ -3598,6 +3622,7 @@ function rippleTrim(
     copies,
     onRippleCut,
     onRippleGap,
+    canRejoin,
   }: {
     edge: "start" | "end";
     at: number;
@@ -3608,6 +3633,7 @@ function rippleTrim(
     copies: ReadonlyMap<string, string>;
     onRippleCut?: RippleCutObserver;
     onRippleGap?: RippleGapObserver;
+    canRejoin?: Batch["canRejoin"];
   },
 ): Clip[] {
   const own = [...edits.keys()];
@@ -3680,6 +3706,7 @@ function rippleTrim(
             report,
             gap,
             joined,
+            canRejoin,
           );
     if (change > 0)
       assertLinksInStep(
@@ -3717,6 +3744,7 @@ function assertLinksInStep(
   copies: ReadonlyMap<string, string>,
   joined: ReadonlyMap<string, string>,
   fps: Fps,
+  edit = "trim",
 ) {
   const pieces = new Map<string, Clip[]>();
   for (const clip of after) {
@@ -3778,7 +3806,7 @@ function assertLinksInStep(
         )
           throw new TimelineError(
             "unsupported",
-            `Rippling this trim would put ${clipName(a.clip)} out of step with ${clipName(b.clip)}, which is linked to it.`,
+            `Rippling this ${edit} would put ${clipName(a.clip)} out of step with ${clipName(b.clip)}, which is linked to it.`,
           );
 }
 
@@ -3987,6 +4015,41 @@ function samePiece(a: Clip, b: Clip): boolean {
 }
 
 /**
+ * Whether `right`'s version list continues `left`'s across `gap` missing frames: same takes and
+ * metadata, with each take's in-point matching `versionsAtEdge` within a microsecond.
+ */
+function sameVersions(left: Clip, right: Clip, gap: number, fps: Fps): boolean {
+  if (!left.versions && !right.versions) return true;
+  if (
+    !left.versions ||
+    !right.versions ||
+    left.versions.length !== right.versions.length
+  )
+    return false;
+  const expected = versionsAtEdge(
+    left,
+    right.mediaStart,
+    frames(left.start, fps),
+    frames(clipEnd(left) + gap, fps),
+    fps,
+  )!;
+  const media = mediaVersions(left.kind);
+  const meta = ({ fits: _f, shortBy: _s, sourceIn: _i, ...rest }: Version) =>
+    rest;
+  return expected.every((version, index) => {
+    const other = right.versions![index]!;
+    if (
+      JSON.stringify(canonical(meta(version))) !==
+      JSON.stringify(canonical(meta(other)))
+    )
+      return false;
+    return media
+      ? Math.abs(versionStart(version, fps) - versionStart(other, fps)) <= 1e-6
+      : version.sourceIn === other.sourceIn;
+  });
+}
+
+/**
  * Puts `duration` frames back at `at` on tracks that follow, the way an editor expects a restored
  * cut to look:
  * - A clip ending at `at` whose next piece on its track picks up `g` frames later in the same
@@ -4009,6 +4072,7 @@ function restoreTime(
   report?: (track: number, frames: number) => void,
   held: ReadonlySet<string> = new Set(),
   joined?: Map<string, string>,
+  canRejoin?: Batch["canRejoin"],
 ): Clip[] {
   const { fps } = timeline;
   const follows = (clip: Clip) =>
@@ -4018,7 +4082,7 @@ function restoreTime(
     if (!tracks.has(clip.track) || fixed.has(clip.id)) return clip;
     if (clip.start >= at) return { ...clip, start: clip.start + duration };
     const on = !held.has(clip.id)
-      ? playOn(clip, clips, at, duration, fps, follows)
+      ? playOn(clip, clips, at, duration, fps, follows, canRejoin)
       : undefined;
     if (!on) return clip;
     const { room, after } = on;
@@ -4112,6 +4176,7 @@ function playOn(
   duration: number,
   fps: Fps,
   follows: (clip: Clip) => boolean,
+  canRejoin?: Batch["canRejoin"],
 ) {
   const end = clipEnd(clip);
   if (clip.start >= at || end < at || !follows(clip)) return;
@@ -4135,7 +4200,16 @@ function playOn(
           ),
         ) - end
       : 0;
-  const after = next && gap > 0 ? { next, gap } : undefined;
+  const after =
+    next &&
+    gap > 0 &&
+    sameVersions(clip, next, gap, fps) &&
+    !clip.sourceRestrictions?.copy &&
+    !next.sourceRestrictions?.copy &&
+    !next.sourceRestrictions?.remove &&
+    (!canRejoin || canRejoin(clip, next))
+      ? { next, gap }
+      : undefined;
   if (end === at && !after) return;
   const room =
     clip.mediaStart === null || clip.loop
@@ -4157,7 +4231,7 @@ type Outcome =
   | { kind: "rejoins"; frames: number; fill: number }
   /** Its frames from the edge on move later by all of the added time, cut there when it crosses. */
   | { kind: "moves" }
-  /** The clip the trim lengthens, which no partner on a track that follows can match. */
+  /** The clip the edit lengthens, which no partner on a track that follows can match. */
   | { kind: "trimmed" };
 
 function sameOutcome(a: Outcome, b: Outcome): boolean {
@@ -4187,13 +4261,14 @@ function heldBack(
   duration: number,
   fps: Fps,
   fixed: ReadonlySet<string>,
+  canRejoin?: Batch["canRejoin"],
 ) {
   const follows = (clip: Clip) =>
     !fixed.has(clip.id) && tracks.has(clip.track) && !hasRamp(clip);
   const plans = new Map(
     clips.map((clip) => [
       clip,
-      playOn(clip, clips, at(clip.track), duration, fps, follows),
+      playOn(clip, clips, at(clip.track), duration, fps, follows, canRejoin),
     ]),
   );
   const crosses = (clip: Clip) =>
@@ -4331,9 +4406,10 @@ function rejoined(
 }
 
 /**
- * Lengthening a ripple trim puts time in at the old edge as a restored cut does (see
- * `restoreTime`): a clip playing across it plays on, and two pieces of one clip meet again.
- * Clips `heldBack` keeps from playing on are cut there instead, and their later pieces move.
+ * Lengthening a clip with ripple (a trim or speed change) puts time in at the old edge as a
+ * restored cut does (see `restoreTime`): a clip playing across it plays on, and two pieces of one
+ * clip meet again. Clips `heldBack` keeps from playing on are cut there instead, and their later
+ * pieces move.
  */
 function openTime(
   clips: Clip[],
@@ -4346,8 +4422,17 @@ function openTime(
   report?: ReportCut,
   gap?: (track: number, frames: number) => void,
   joined?: Map<string, string>,
+  canRejoin?: Batch["canRejoin"],
 ): Clip[] {
-  const held = heldBack(clips, tracks, at, duration, timeline.fps, fixed);
+  const held = heldBack(
+    clips,
+    tracks,
+    at,
+    duration,
+    timeline.fps,
+    fixed,
+    canRejoin,
+  );
   let next = clips;
   for (const track of tracks) {
     const point = at(track);
@@ -4374,49 +4459,9 @@ function openTime(
       gap,
       held,
       joined,
+      canRejoin,
     );
   return next;
-}
-
-/** Changing a clip's speed opens time at its old end, cutting overlapping clips there. */
-function insertTime(
-  clips: Clip[],
-  tracks: ReadonlySet<number>,
-  at: (track: number) => number,
-  duration: number,
-  timeline: Timeline,
-  mint: Minting,
-  fixed: ReadonlySet<string>,
-  report?: ReportCut,
-): Clip[] {
-  for (const clip of clips)
-    if (
-      !fixed.has(clip.id) &&
-      tracks.has(clip.track) &&
-      clip.start < at(clip.track) &&
-      at(clip.track) < clipEnd(clip) &&
-      clip.sourceRestrictions?.copy
-    )
-      refuseRippleCut(clip, timeline);
-  let next = clips;
-  for (const track of tracks) {
-    const targets = next.filter(
-      (clip) =>
-        !fixed.has(clip.id) &&
-        clip.track === track &&
-        clip.start < at(track) &&
-        at(track) < clipEnd(clip),
-    );
-    if (targets.length) report?.(track, 0);
-    next = splitClips(next, targets, at(track), timeline.fps, mint);
-  }
-  return next.map((clip) =>
-    !fixed.has(clip.id) &&
-    tracks.has(clip.track) &&
-    clip.start >= at(clip.track)
-      ? { ...clip, start: clip.start + duration }
-      : clip,
-  );
 }
 
 /** Protected clips stay unchanged; a link cannot pull one into a ripple. */
