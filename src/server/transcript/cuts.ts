@@ -390,34 +390,68 @@ export function cutCommands(
     return ranges;
   };
   // Kept words are checked against the cut their own times make; quiet edges then move within
-  // the words' midpoints, which keeps every word cut or kept as it was.
+  // the words' midpoints, and are used only if every word is still cut or kept as it was.
   const timed = merge(stretches);
-  const removed = levels
-    ? merge(
-        stretches.map((stretch) => {
-          const { piece, run } = stretch;
-          const middle = (word: TranscriptWord | undefined, or: number) =>
-            word ? (word.start + word.end) / 2 : or;
-          return {
-            ...stretch,
-            from:
-              piece.from < run.from - NEAR
-                ? quietEdge(piece, fps, levels, stretch.from, run.from, {
-                    after: middle(run.before, -Infinity),
-                    upTo: middle(run.words[0], run.to),
-                  })
-                : stretch.from,
-            to:
-              piece.to > run.to + NEAR
-                ? quietEdge(piece, fps, levels, stretch.to, run.to, {
-                    after: middle(run.words.at(-1), run.from),
-                    upTo: middle(run.after, Infinity),
-                  })
-                : stretch.to,
-          };
-        }),
+  const quiet =
+    levels &&
+    merge(
+      stretches.map((stretch) => {
+        const { piece, run } = stretch;
+        const midpoint = (word: TranscriptWord | undefined, or: number) =>
+          word ? middle(word) : or;
+        return {
+          ...stretch,
+          from:
+            piece.from < run.from - NEAR
+              ? quietEdge(piece, fps, levels, stretch.from, run.from, {
+                  after: midpoint(run.before, -Infinity),
+                  upTo: midpoint(run.words[0], run.to),
+                })
+              : stretch.from,
+          to:
+            piece.to > run.to + NEAR
+              ? quietEdge(piece, fps, levels, stretch.to, run.to, {
+                  after: midpoint(run.words.at(-1), run.from),
+                  upTo: midpoint(run.after, Infinity),
+                })
+              : stretch.to,
+        };
+      }),
+    );
+  const keepsScript = (ranges: Range[]) => {
+    const seconds = ranges.map(({ from, to }) => ({
+      from: secondsOf(frames(from, fps)),
+      to: secondsOf(frames(to, fps)),
+    }));
+    /** Whether a time is cut, or null when it is too close to an edge to call either way. */
+    const cutAt = (at: number) => {
+      let low = 0;
+      let high = seconds.length;
+      while (low < high) {
+        const half = (low + high) >> 1;
+        if (seconds[half]!.from <= at + NEAR) low = half + 1;
+        else high = half;
+      }
+      const range = seconds[low - 1];
+      const next = seconds[low];
+      if (
+        (range &&
+          (Math.abs(at - range.from) <= NEAR ||
+            Math.abs(at - range.to) <= NEAR)) ||
+        (next && Math.abs(at - next.from) <= NEAR)
       )
-    : timed;
+        return null;
+      return !!range && at < range.to;
+    };
+    return transcript.words.every((word, index) =>
+      places[index]!.every(
+        (piece) =>
+          cutAt(secondsAtSource(piece.line, middle(word))) ===
+          wordIds.has(word.id),
+      ),
+    );
+  };
+  const removed = quiet && keepsScript(quiet) ? quiet : timed;
   // The cut takes each piece's linked picture or sound with it. A clip refuses the cuts a razor
   // or ripple delete would refuse it for: inside it, or all of it. Say why, not the ripple's reason.
   for (const { clip: cut } of new Set(stretches.map(({ piece }) => piece)))

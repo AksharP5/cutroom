@@ -92,6 +92,30 @@ test.skipIf(!ready)(
       // Cut at the transcriber's times, an edge lands in a burst at every join; moved to quiet, none does.
       expect(timed).toMatchObject({ joins: 5, loud: 5 });
       expect(quiet).toMatchObject({ joins: 5, loud: 0 });
+
+      // Moving w1's end into quiet would take frames 38 and 39 with it, where another track plays
+      // w4, a kept word heard nowhere else. That cut keeps its word times.
+      await writeFile(
+        join(project.path, "index.html"),
+        `<main data-composition-id="main" data-fps="30" data-duration="6"><audio id="talk" class="clip" src="talk.wav" data-start="0" data-duration="2" data-media-start="0" data-track-index="0"></audio><audio id="aside" class="clip" src="talk.wav" data-start="${38 / 30}" data-duration="${2 / 30}" data-media-start="${(words[4]!.start + words[4]!.end) / 2 - 1 / 30}" data-track-index="1"></audio></main>`,
+      );
+      const transcripts = createTranscriptService(
+        fixture.store,
+        fixture.editInWindow,
+        { media },
+      );
+      const transcript = await transcripts.importTranscript(project, {
+        mediaPath: "talk.wav",
+        sourceFile: "index.html",
+        language: "en",
+        words,
+      });
+      const aside = await transcripts.cutWords(project, transcript.id, {
+        action: "cut",
+        wordIds: ["w1"],
+      });
+      const cut = new Map(aside.value.words.map(({ id, cut }) => [id, cut]));
+      expect([cut.get("w1"), cut.get("w4")]).toEqual([true, false]);
     } finally {
       await media.dispose();
       await fixture.close();
