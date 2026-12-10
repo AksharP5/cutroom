@@ -23,9 +23,13 @@ test("captions Cutroom writes for a long take are not flagged as too large, a cu
     end,
     words: words.map(({ id, text, start }) => ({ id, text, start })),
   }));
+  const mount = (file: string, track: number) =>
+    `<div id="${file}" class="clip" data-composition-src="compositions/${file}.html" data-start="0" data-duration="1500" data-track-index="${track}"></div>`;
+  const page = `<!doctype html><html><body><main data-composition-id="main" data-width="1920" data-height="1080" data-duration="1500">${mount("captions", 1)}${mount("custom", 2)}</main></body></html>`;
   const captions = renderCaptions(
     {
       style: "karaoke",
+      font: null,
       transcriptId: "t",
       groups,
       edits: {},
@@ -33,20 +37,16 @@ test("captions Cutroom writes for a long take are not flagged as too large, a cu
     },
     frame,
     1500,
+    page,
   );
   const custom = captions.replace(`${CAPTIONS_ATTRIBUTE}="1"`, "");
-  const mount = (file: string, track: number) =>
-    `<div id="${file}" class="clip" data-composition-src="compositions/${file}.html" data-start="0" data-duration="1500" data-track-index="${track}"></div>`;
   const dir = await mkdtemp(join(tmpdir(), "cutroom-captions-lint-"));
   const linter = createLinter();
   try {
     await mkdir(join(dir, "compositions"));
     await writeFile(join(dir, "compositions/captions.html"), captions);
     await writeFile(join(dir, "compositions/custom.html"), custom);
-    await writeFile(
-      join(dir, "index.html"),
-      `<!doctype html><html><body><main data-composition-id="main" data-width="1920" data-height="1080" data-duration="1500">${mount("captions", 1)}${mount("custom", 2)}</main></body></html>`,
-    );
+    await writeFile(join(dir, "index.html"), page);
     const { results } = await linter.project(dir);
     const tooLarge = (file: string) =>
       results

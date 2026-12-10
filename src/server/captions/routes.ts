@@ -25,7 +25,8 @@ import { historyWho, parseInput } from "../projects/routes";
 import { isMissing, readSource } from "../projects/store";
 import type { ProjectStore } from "../projects/store";
 import { transcriptView } from "../transcript/cuts";
-import { readTimeline } from "../timeline/read";
+import { compositionFonts, readTimeline } from "../timeline/read";
+import { undeclaredFontReason } from "../timeline/titles";
 import { emptyTimelineSettings } from "../../shared/timeline/schema";
 import type { TranscriptService } from "../transcript/service";
 import type { createTimelineRoutes } from "../timeline/routes";
@@ -47,6 +48,7 @@ import { cueWords, formatSubtitles, parseSubtitles } from "./subtitles";
 const LABELS: Record<CaptionsEdit["action"], string> = {
   generate: "Add captions",
   style: "Restyle captions",
+  font: "Change caption font",
   word: "Edit a caption word",
   transform: "Transform caption words",
 };
@@ -128,6 +130,7 @@ export function createCaptionRoutes(
           layout.captions,
           { id, width: composition.width, height: composition.height },
           toSeconds(duration, composition.fps),
+          html,
         ),
     );
     const src = sourceUrl(sourceFile, file);
@@ -189,9 +192,10 @@ export function createCaptionRoutes(
     const transcript = await transcriptOf(project, input.transcriptId);
     const { sourceFile } = transcript;
     const source = await readSource(project, sourceFile);
-    const placed = (
+    const pieces = (
       await placedCaptions(project, sourceFile, source.content)
-    ).find((item) => item.captions.transcriptId === transcript.id);
+    ).filter((item) => item.captions.transcriptId === transcript.id);
+    const placed = pieces[0];
     if (input.action === "generate" && !placed) {
       await add(
         project,
@@ -229,11 +233,39 @@ export function createCaptionRoutes(
       ];
     } else if (input.action === "style") {
       files = [
-        await captionsWrite(project, placed, {
-          ...placed.captions,
-          style: input.style,
-        }),
+        await captionsWrite(
+          project,
+          placed,
+          { ...placed.captions, style: input.style },
+          source.content,
+        ),
       ];
+    } else if (input.action === "font") {
+      if (input.font !== null) {
+        const declared = await compositionFonts(
+          project,
+          sourceFile,
+          source.content,
+        );
+        if (!declared.has(input.font))
+          throw new HttpError(422, undeclaredFontReason(input.font, declared));
+      }
+      // A duplicated timeline gives each piece of split captions its own file.
+      files = await Promise.all(
+        pieces
+          .filter(
+            (piece, index) =>
+              pieces.findIndex(({ file }) => file === piece.file) === index,
+          )
+          .map((piece) =>
+            captionsWrite(
+              project,
+              piece,
+              { ...piece.captions, font: input.font },
+              source.content,
+            ),
+          ),
+      );
     } else if (input.action === "transform") {
       const known = new Set(transcript.words.map(({ id }) => id));
       const unknown = input.wordIds.find((id) => !known.has(id));
@@ -256,10 +288,15 @@ export function createCaptionRoutes(
         else transforms.delete(id);
       }
       files = [
-        await captionsWrite(project, placed, {
-          ...placed.captions,
-          wordTransforms: Object.fromEntries(transforms),
-        }),
+        await captionsWrite(
+          project,
+          placed,
+          {
+            ...placed.captions,
+            wordTransforms: Object.fromEntries(transforms),
+          },
+          source.content,
+        ),
       ];
     } else {
       const groups = placed.captions.groups.map((group) => ({
@@ -279,10 +316,15 @@ export function createCaptionRoutes(
         );
       const captions = { ...placed.captions, groups };
       files = [
-        await captionsWrite(project, placed, {
-          ...captions,
-          edits: Object.fromEntries(captionEdits(captions, transcript)),
-        }),
+        await captionsWrite(
+          project,
+          placed,
+          {
+            ...captions,
+            edits: Object.fromEntries(captionEdits(captions, transcript)),
+          },
+          source.content,
+        ),
       ];
     }
     store.writeFiles(

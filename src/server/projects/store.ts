@@ -48,6 +48,7 @@ import type {
   ProjectDocument,
 } from "../../shared/project";
 import { HttpError } from "../../shared/errors";
+import { PROJECT_FONT } from "../../shared/fonts";
 import { guardFreezeHistory } from "./freezeHistory";
 import { rememberTimelineWrite } from "../timeline/watch";
 import { guardSceneRemoval } from "./historyDependencies";
@@ -109,7 +110,7 @@ function escapeHtml(value: string): string {
  */
 const PROJECT_FONTS = [
   {
-    family: "Instrument Sans",
+    family: PROJECT_FONT,
     file: "InstrumentSans-var.woff2",
     source: new URL(
       "../../client/fonts/InstrumentSans-var.woff2",
@@ -158,7 +159,7 @@ const timelineCss = (background: string) => `${PROJECT_FONTS.map(
 `,
 ).join("")}* { box-sizing: border-box; }
 html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; }
-body { color: #ededed; background: ${background}; font-family: "Instrument Sans", system-ui, sans-serif; }
+body { color: #ededed; background: ${background}; font-family: "${PROJECT_FONT}", system-ui, sans-serif; }
 .stage { position: relative; width: 100%; height: 100%; overflow: hidden; }
 `;
 
