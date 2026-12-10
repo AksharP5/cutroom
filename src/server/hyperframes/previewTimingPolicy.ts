@@ -2,6 +2,7 @@ import { readFileSync, realpathSync } from "node:fs";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseHTML } from "linkedom";
+import { decodedUrlPath } from "@hyperframes/parsers/asset-paths";
 
 const gsap = readFileSync(
   fileURLToPath(import.meta.resolve("gsap/dist/gsap.min.js")),
@@ -34,10 +35,11 @@ export function previewTimingPolicy(dir: string) {
     );
   };
   const read = (file: string, source?: string) => {
+    // A live document is only checked against the files its fingerprint reads, whatever their type.
+    if (relative(dir, file).split(sep).some(unfingerprinted)) allowed = false;
     if (!allowed || !/\.html?$/i.test(file)) return;
     try {
       const path = realpathSync(file);
-      // A live document is only checked against the files its fingerprint reads.
       if (
         unsigned(path) ||
         relative(root, path).split(sep).some(unfingerprinted)
@@ -67,7 +69,8 @@ export function previewTimingPolicy(dir: string) {
           )
             allowed = false;
           const scene = attrs.get("data-composition-src");
-          if (scene && !/\.html?(?:[?#].*)?$/i.test(scene)) allowed = false;
+          if (scene && !/\.html?$/i.test(decodedUrlPath(scene)))
+            allowed = false;
           if (tag === "script") {
             const src = attrs.get("src");
             const inline = node.textContent?.trim();

@@ -1306,8 +1306,8 @@ test("with a named scene mounted, razors and undos stay in place with the scene'
 });
 
 // A bare host's in-point moves the media mounted in it, so its edits take the compiler. A dot
-// folder is outside the fingerprint, so a document reading one, even through another scene,
-// always reloads.
+// folder is outside the fingerprint, so a document reading one, through another scene or a URL
+// suffix, always reloads.
 const reloadScene =
   '<!doctype html><html><body><template><div data-composition-id="scene" data-width="320" data-height="240" data-duration="4"><div id="line" class="clip" data-start="0" data-duration="2">Make room</div></div></template></body></html>';
 for (const [label, host, files, [file, from, to], outcome] of [
@@ -1327,6 +1327,13 @@ for (const [label, host, files, [file, from, to], outcome] of [
       ".scenes/scene.html": reloadScene,
     },
     [".scenes/scene.html", "Make room", "New words"],
+    "reloads",
+  ],
+  [
+    "a dot-folder scene behind a URL fragment",
+    '<div id="scene" class="clip" data-composition-id="scene" data-composition-src=".scenes/scene#scene.html" data-start="0" data-duration="4"></div>',
+    { ".scenes/scene": reloadScene },
+    [".scenes/scene", "Make room", "New words"],
     "reloads",
   ],
 ] as const)
