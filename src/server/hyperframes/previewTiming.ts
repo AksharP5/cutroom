@@ -89,10 +89,11 @@ function titleContract(
     DefaultTreeAdapterTypes.Element,
     NonNullable<PreviewTiming["clips"][number]["title"]>
   >();
-  let expectedStyle: string | null = null;
+  let expectedStyles: string[] = [];
   if (roots.length === 1 && titles.length) {
     const fps = parseFpsWithDefault(attribute(roots[0]!, "data-fps"));
-    const fonts = new Set(declaredFonts(html));
+    const declared = declaredFonts(html);
+    const fonts = new Set(declared);
     const usedFonts = new Set<string>();
     for (const node of titles) {
       const attrs = Object.fromEntries(
@@ -147,10 +148,11 @@ function titleContract(
         text,
       });
     }
-    if (titleData.size === titles.length) expectedStyle = titleStyle(usedFonts);
+    if (titleData.size === titles.length)
+      expectedStyles = [titleStyle(usedFonts, declared), titleStyle(usedFonts)];
     else titleData.clear();
   }
-  return { titleData, expectedStyle, styles, elements };
+  return { titleData, expectedStyles, styles, elements };
 }
 
 /** Compare the compiled document, including scripts, styles and nested compositions.
@@ -287,22 +289,31 @@ function timingOf(
     );
     return generatedReferences.has(id);
   };
-  const { titleData, expectedStyle, styles, elements } = titleContract(
+  const { titleData, expectedStyles, styles, elements } = titleContract(
     document,
     html,
     isReferenced,
   );
   // The compiler may merge the owned rules into an adjacent stylesheet. Match only
   // the exact generated CSS, once, and retain everything around it in the structure hash.
-  const css = expectedStyle
-    ?.slice(expectedStyle.indexOf(">") + 1, -"</style>".length)
-    .trim();
   const allStyles = elements.filter((node) => node.tagName === "style");
-  const matches = css
-    ? allStyles.filter((node) => serialize(node).includes(css))
+  // The compiler can hoist Instrument Sans from a scene that the title's source didn't declare.
+  const expectedCss = [...new Set(expectedStyles)].map((style) =>
+    style.slice(style.indexOf(">") + 1, -"</style>".length).trim(),
+  );
+  const matches = expectedCss.length
+    ? allStyles.flatMap((node) => {
+        const content = serialize(node);
+        return expectedCss.flatMap((css) =>
+          content.includes(css) ? [{ css, content, node }] : [],
+        );
+      })
     : [];
-  const managedStyle = matches.length === 1 ? matches[0] : undefined;
-  const content = managedStyle && serialize(managedStyle);
+  const {
+    css,
+    content,
+    node: managedStyle,
+  } = matches.length === 1 ? matches[0]! : {};
   const allowed = Boolean(
     css &&
     managedStyle &&

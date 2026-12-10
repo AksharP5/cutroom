@@ -2,6 +2,7 @@ import { toFrames, toSeconds } from "../../shared/timeline/apply";
 import { transform } from "lightningcss";
 import { TitleSchema } from "../../shared/timeline/schema";
 import type { Fps, Title } from "../../shared/timeline/schema";
+import { PROJECT_FONT } from "../../shared/fonts";
 import { KEYFRAME_ANIMATION } from "./keyframes";
 import { REGION_ANIMATION } from "../../shared/timeline/regionStyle";
 
@@ -71,9 +72,13 @@ const TITLE_RULES = [
  * rule, because HyperFrames resolves the fonts a render needs from `font-family` values it can
  * read. A family passed the title schema, so it holds no quote, backslash or markup.
  */
-export const titleStyle = (fonts: Iterable<string>) =>
+export const titleStyle = (
+  fonts: Iterable<string>,
+  declared: readonly string[] = [],
+) =>
   `<style data-cutroom-titles="${TITLE_VERSION}">\n${[
     ...TITLE_RULES,
+    `[${TITLE_ATTRIBUTE}]{font-family:${defaultFontFamily(declared)}}`,
     ...[...new Set(fonts)]
       .sort()
       .map(
@@ -226,3 +231,8 @@ export function declaredFonts(html: string): string[] {
   }
   return [...families];
 }
+
+export const defaultFontFamily = (declared: readonly string[]) =>
+  declared.includes(PROJECT_FONT)
+    ? `"${PROJECT_FONT}",sans-serif`
+    : "Inter,system-ui,sans-serif";

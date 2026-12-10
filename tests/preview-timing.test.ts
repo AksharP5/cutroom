@@ -452,6 +452,13 @@ test("title snapshots carry the exact validated attribute and decoded text value
   expect(font.titleStyle).toContain(
     '[data-title-font="Test"]{font-family:"Test",sans-serif}',
   );
+  const withSceneFont = snapshot(
+    source.replace(
+      "</head>",
+      '<style>@font-face{font-family:"Instrument Sans";src:url(scene-font.woff2)}</style></head>',
+    ),
+  );
+  expect(withSceneFont.titleStyle).toBe(before.titleStyle);
 });
 
 test("compiled title rules may share a sheet, but surrounding CSS, conditions and referenced break identities remain significant", () => {

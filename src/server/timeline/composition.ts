@@ -3297,7 +3297,10 @@ function generatedStyleEdits(
       parsed,
       "data-cutroom-titles",
       clips.some((clip) => clip.title)
-        ? titleStyle(clips.flatMap((clip) => clip.title?.font ?? []))
+        ? titleStyle(
+            clips.flatMap((clip) => clip.title?.font ?? []),
+            declaredFonts(parsed.html),
+          )
         : null,
     ),
     ...managedStyleEdits(
