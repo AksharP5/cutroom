@@ -2119,9 +2119,7 @@ export function stepHistory(
           expectedHistoryId ??
           takes?.historyId ??
           (notePending
-            ? ((step === "undo"
-                ? unobservedNoteHistory.get(projectId)
-                : undefined) ?? nextId(await readHistory(projectId)))
+            ? (ownNext(emptyHistory) ?? nextId(await readHistory(projectId)))
             : (priorStep || editPending) && !unseenUndo
               ? queued
               : seen);
