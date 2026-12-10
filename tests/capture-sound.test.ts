@@ -2,16 +2,8 @@ import { expect, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-  closeCaptureSession,
-  createCaptureSession,
-  initializeSession,
-} from "@hyperframes/engine";
-import { createFileServer } from "@hyperframes/producer";
 import { createRenderWorkers } from "../src/server/hyperframes/jobs";
 import { browserExecutable } from "../src/server/hyperframes/render";
-
-const fps = { num: 30, den: 1 };
 
 test("a capture page leaves the sounds an export mixes from their files unfetched", async () => {
   const dir = await mkdtemp(join(tmpdir(), "cutroom-capture-sound-"));
@@ -28,23 +20,22 @@ test("a capture page leaves the sounds an export mixes from their files unfetche
 ${sounds}
 </main></body></html>`,
   );
-  const server = await createFileServer({ projectDir: dir, port: 0, fps });
-  const session = await createCaptureSession(server.url, join(dir, "frames"), {
-    width: 320,
-    height: 180,
-    fps,
-    format: "jpeg",
-  });
-  const fetched: string[] = [];
-  session.page.on("request", (request) => {
-    if (request.url().endsWith(".m4a")) fetched.push(request.url());
-  });
+  // The page runs in its own process: its node:http file server inside the test runner
+  // left every later Bun server in the run answering with Bun's placeholder page on CI.
+  const page = Bun.spawn(
+    [
+      process.execPath,
+      join(import.meta.dir, "fixtures/capture-sound-page.ts"),
+      dir,
+      join(dir, "frames"),
+    ],
+    { stdout: "pipe", stderr: "inherit" },
+  );
   try {
-    await initializeSession(session);
-    expect(fetched).toEqual([]);
+    const output = await new Response(page.stdout).text();
+    expect(await page.exited).toBe(0);
+    expect(JSON.parse(output.trim().split("\n").at(-1)!)).toEqual([]);
   } finally {
-    await closeCaptureSession(session);
-    server.close();
     await rm(dir, { recursive: true, force: true });
   }
 }, 60_000);
