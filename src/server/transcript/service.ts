@@ -24,14 +24,11 @@ import type {
 } from "../../shared/project";
 import { HttpError } from "../../shared/errors";
 import { createJobMachine } from "../../shared/jobs";
-import {
-  parseSourceDocument,
-  patchElementInHtml,
-} from "@hyperframes/studio-server";
 import type { HistoryWho } from "../history/historyLog";
-import { clipEnd, randomClipId, toSeconds } from "../../shared/timeline/apply";
+import { randomClipId, toSeconds } from "../../shared/timeline/apply";
 import {
   emptyTimelineSettings,
+  isAudioKind,
   MAX_BATCH_COMMANDS,
   MAX_REMOVE_RANGES,
 } from "../../shared/timeline/schema";
@@ -41,18 +38,11 @@ import { readTimeline } from "../timeline/read";
 import { usedClipIds } from "../projects/ids";
 import type { createTimelineRoutes } from "../timeline/routes";
 import { projectPath, readSource } from "../projects/store";
-import { projectWritePath } from "../projects/path";
+import { canonicalAssetPath, projectWritePath } from "../projects/path";
 import type { ProjectStore } from "../projects/store";
 import { localMediaPath } from "../../shared/media";
 import { followTranscript, placedCaptions } from "../captions/project";
-import {
-  cutCommands,
-  originalClip,
-  mediaElement,
-  restoreCommands,
-  playsWordsOf,
-  transcriptView,
-} from "./cuts";
+import { cutCommands, restoreCommands, transcriptView } from "./cuts";
 
 const NormalizedWordsSchema = z.array(WordSchema);
 export type TranscriptionJob = TranscriptJob;
@@ -140,187 +130,154 @@ export function createTranscriptService(
           : error;
       },
     );
-  const readClip = async (
+  /**
+   * The composition, by its canonical path, and the file as its clips name it. Refused when no
+   * clip in it plays the file, by any name.
+   */
+  const readTarget = async (
     project: Project,
-    input: Pick<TranscriptImport, "sourceFile" | "mediaPath" | "elementId">,
+    input: Pick<TranscriptImport, "sourceFile" | "mediaPath">,
+    document: ProjectDocument,
   ) => {
-    const [root, sourcePath] = await Promise.all([
+    const [root, sourcePath, wanted] = await Promise.all([
       realpath(project.path),
       projectPath(project, input.sourceFile),
+      canonicalAssetPath(project, input.mediaPath),
     ]);
+    if (!wanted)
+      throw new HttpError(404, `${input.mediaPath} is not a project file.`);
     const sourceFile = relative(root, sourcePath).split(sep).join("/");
-    const [source, mediaPath] = await Promise.all([
-      readSource(project, sourceFile),
-      projectPath(project, input.mediaPath),
-    ]);
-    const original = originalClip(source.content, input.elementId);
-    const media = parseSourceDocument(original.html).document.querySelector(
-      "video, audio",
+    const source = await readSource(project, sourceFile);
+    const timeline = await played(
+      project,
+      sourceFile,
+      source.content,
+      document,
     );
-    const src =
-      media?.getAttribute("src") ??
-      media?.querySelector("source")?.getAttribute("src");
-    const localPath = src && localMediaPath(sourceFile, src);
-    if (!localPath)
+    const named = [
+      ...new Set(
+        timeline.clips.flatMap((clip) =>
+          (clip.kind === "video" || isAudioKind(clip.kind)) && clip.src
+            ? (localMediaPath(sourceFile, clip.src) ?? [])
+            : [],
+        ),
+      ),
+    ];
+    // By the file itself, so a link to it, or a name a URL would decode, finds the right one.
+    // Only the requested path is checked strictly. Another clip's path that can't be resolved,
+    // for whatever reason, is not this file.
+    const mediaPath = (
+      await Promise.all(
+        named.map(async (path) =>
+          (await canonicalAssetPath(project, path).catch(() => null)) === wanted
+            ? path
+            : null,
+        ),
+      )
+    ).find((path) => path !== null);
+    if (!mediaPath)
       throw new HttpError(
         422,
-        "Script editing supports valid local project media.",
+        `No clip in ${sourceFile} plays ${input.mediaPath}.`,
       );
-    const authoredPath = await projectPath(project, localPath);
-    if (authoredPath !== mediaPath)
-      throw new HttpError(
-        400,
-        "The transcript media must match the selected source element.",
-      );
-    return {
-      original,
-      source,
-      sourceFile,
-      sourcePath,
-      mediaPath,
-      mediaFile: relative(root, mediaPath).split(sep).join("/"),
-      elementId: media?.id || input.elementId,
-      transcriptId: media?.getAttribute("data-cutroom-transcript"),
-    };
+    return { sourceFile, mediaPath, source, timeline };
   };
   const importTranscript = async (
     project: Project,
     input: TranscriptImport,
     { signal, who }: { signal?: AbortSignal; who?: HistoryWho } = {},
   ) => {
-    const save = async () => {
-      signal?.throwIfAborted();
-      const clip = await readClip(project, input);
-      const document = await store.document(project);
-      if (
-        document.transcripts.some(
-          (transcript) => transcript.id === clip.transcriptId,
-        )
+    if (new Set(input.words.map((word) => word.id)).size !== input.words.length)
+      throw new HttpError(400, "Transcript word IDs must be unique.");
+    if (
+      input.words.some(
+        (word, index) =>
+          index > 0 && word.start < input.words[index - 1]!.start,
       )
-        throw new HttpError(
-          409,
-          "This clip already has a transcript. Keep its existing script to preserve cuts.",
-        );
-      let parsedSource: Document | undefined;
-      for (const transcript of document.transcripts) {
-        if (
-          transcript.elementId !== clip.elementId &&
-          !/^media:\d+$/.test(transcript.elementId)
-        )
-          continue;
-        const sameSource =
-          transcript.sourceFile === clip.sourceFile ||
-          (await projectPath(project, transcript.sourceFile).then(
-            (path) => path === clip.sourcePath,
-            (error: unknown) => {
-              if (error instanceof HttpError && error.status === 404)
-                return false;
-              throw error;
-            },
-          ));
-        if (!sameSource) continue;
-        parsedSource ??= parseSourceDocument(clip.source.content).document;
-        const existingId =
-          mediaElement(parsedSource, transcript.elementId)?.id ||
-          transcript.elementId;
-        if (existingId === clip.elementId)
-          throw new HttpError(
-            409,
-            "This clip already has a transcript. Keep its existing script to preserve cuts.",
-          );
-      }
-      if (
-        new Set(input.words.map((word) => word.id)).size !== input.words.length
-      )
-        throw new HttpError(400, "Transcript word IDs must be unique.");
-      if (
-        input.words.some(
-          (word, index) =>
-            index > 0 && word.start < input.words[index - 1]!.start,
-        )
-      )
-        throw new HttpError(
-          400,
-          "Transcript words must be ordered by their source timestamps.",
-        );
-      let elementId = clip.elementId;
-      let original = clip.original;
-      let after = clip.source.content;
-      if (
-        !parseSourceDocument(original.html).document.querySelector(
-          "video, audio",
-        )?.id
-      ) {
-        const index = /^media:(\d+)$/.exec(input.elementId)?.[1];
-        if (index === undefined)
-          throw new HttpError(
-            422,
-            "Choose a media element from the current composition.",
-          );
-        const patched = patchElementInHtml(
-          after,
-          { selector: "video, audio", selectorIndex: Number(index) },
-          [
-            {
-              type: "ensure-id",
-              property: "id",
-              value: `cutroom-media-${randomUUID()}`,
-            },
-          ],
-        );
-        if (!patched.matched || !patched.elementId)
-          throw new HttpError(
-            409,
-            "The selected media clip changed before its transcript could be imported.",
-          );
-        elementId = patched.elementId;
-        after = patched.html;
-        original = originalClip(after, elementId);
-      }
-      const transcript = {
-        ...input,
-        sourceFile: clip.sourceFile,
-        mediaPath: clip.mediaFile,
-        elementId,
-        id: randomUUID(),
-        createdAt: new Date().toISOString(),
-        original,
-      };
-      // Read before saving, so a timeline that can't be read refuses the import and saves nothing.
-      const timeline = await played(project, clip.sourceFile, after, document);
-      // A piece of a take, such as one a cut split off, plays its script's words already.
-      if (
-        document.transcripts.some(
-          (other) =>
-            other.sourceFile === clip.sourceFile &&
-            playsWordsOf(other, timeline, elementId),
-        )
-      )
-        throw new HttpError(
-          409,
-          "This clip already has a transcript. Keep its existing script to preserve cuts.",
-        );
-      const view = transcriptView(transcript, timeline);
-      document.transcripts.push(transcript);
-      signal?.throwIfAborted();
-      await store.writeDocument(
-        project,
-        document,
-        after === clip.source.content
-          ? []
-          : [
-              {
-                sourceFile: clip.sourceFile,
-                absPath: clip.sourcePath,
-                before: clip.source.content,
-                after,
-                expectedVersion: clip.source.version,
-              },
-            ],
+    )
+      throw new HttpError(
+        400,
+        "Transcript words must be ordered by their source timestamps.",
       );
-      return view;
-    };
-    return store.mutate(project, "Import transcript", save, who);
+    let cleared = 0;
+    let replaced = false;
+    const label = () =>
+      !replaced
+        ? "Import transcript"
+        : cleared
+          ? `Replace transcript, clearing ${cleared} caption ${cleared === 1 ? "correction" : "corrections"}`
+          : "Replace transcript";
+    const { value } = await store.mutateWithEntry(
+      project,
+      label(),
+      async () => {
+        signal?.throwIfAborted();
+        const document = await store.document(project);
+        const { sourceFile, mediaPath, source, timeline } = await readTarget(
+          project,
+          input,
+          document,
+        );
+        // One script per file per timeline: importing again replaces its words and keeps its id.
+        const existing = document.transcripts.find(
+          (transcript) =>
+            transcript.sourceFile === sourceFile &&
+            transcript.mediaPath === mediaPath,
+        );
+        const transcript = {
+          id: existing?.id ?? randomUUID(),
+          sourceFile,
+          mediaPath,
+          language: input.language,
+          words: input.words,
+          createdAt: existing?.createdAt ?? new Date().toISOString(),
+        };
+        if (!existing) {
+          document.transcripts.push(transcript);
+          signal?.throwIfAborted();
+          await store.writeDocument(project, document);
+          return transcriptView(transcript, timeline);
+        }
+        document.transcripts[document.transcripts.indexOf(existing)] =
+          transcript;
+        // Its captions follow the new words in the same step. Captions that can't be read back
+        // refuse the import: left as they are, they would name the old words by ids that now
+        // name others.
+        const captions = await followTranscript(
+          project,
+          transcript,
+          sourceFile,
+          source.content,
+          document.timelines[sourceFile] ?? emptyTimelineSettings(),
+          undefined,
+          undefined,
+          existing.words,
+        );
+        replaced = true;
+        cleared = captions?.cleared ?? 0;
+        signal?.throwIfAborted();
+        await store.writeDocument(
+          project,
+          document,
+          captions
+            ? [
+                ...captions.files,
+                {
+                  sourceFile,
+                  absPath: await projectWritePath(project, sourceFile),
+                  before: source.content,
+                  after: captions.html,
+                  expectedVersion: source.version,
+                },
+              ]
+            : [],
+        );
+        return transcriptView(transcript, timeline);
+      },
+      who,
+      { relabel: label },
+    );
+    return { ...value, replaced, captionCorrectionsCleared: cleared };
   };
   const cutWords = async (
     project: Project,
@@ -500,7 +457,12 @@ export function createTranscriptService(
           "This language needs an installed multilingual Whisper model.",
         );
       const model = modelName.replace(/^ggml-/, "").replace(/\.bin$/, "");
-      const { mediaPath: inputPath } = await readClip(project, input);
+      const { mediaPath } = await readTarget(
+        project,
+        input,
+        await store.document(project),
+      );
+      const inputPath = await projectPath(project, mediaPath);
       if (disposed)
         throw new HttpError(503, "The transcription service is shutting down.");
       const machine = createJobMachine();

@@ -149,10 +149,6 @@ export async function duplicateTimeline(
             ...structuredClone(transcript),
             id: transcripts.get(transcript.id)!,
             sourceFile: path,
-            original: {
-              ...transcript.original,
-              html: rewrite(transcript.original.html),
-            },
           });
         await store.writeDocument(project, document);
       }

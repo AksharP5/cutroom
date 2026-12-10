@@ -61,6 +61,7 @@ import { registerMatteTools } from "./matteTools";
 import {
   TranscriptDetailSchema,
   transcriptChange,
+  transcriptImported,
   transcriptsReply,
 } from "./transcriptReply";
 import { compactLint } from "../../shared/lint";
@@ -756,13 +757,13 @@ export function createMcpServer(options: McpOptions = {}) {
     "transcript_import",
     {
       description:
-        "Attach a word-timed transcript to a local media element. Returns the transcript's id, word count and duration; read its words with transcripts_list.",
+        "Attach a word-timed transcript to a media file a timeline plays. One script per file per timeline: importing again replaces its words, keeps its id, and makes its captions follow, clearing their per-word corrections and transforms. Returns the transcript's id, word count and duration, `replaced`, and `captionCorrectionsCleared`; read its words with transcripts_list.",
       inputSchema: TranscriptImportSchema.extend(project),
       annotations: edit,
     },
     ({ projectId, ...input }) =>
       request(`/projects/${id(projectId)}/transcripts/import`, "POST", input, {
-        reply: transcriptChange,
+        reply: transcriptImported,
       }),
   );
   registry.registerTool(
@@ -800,7 +801,7 @@ export function createMcpServer(options: McpOptions = {}) {
     "transcription_start",
     {
       description:
-        "Start local-only Whisper transcription. Requires an already installed runtime and model.",
+        "Start local-only Whisper transcription of a media file a timeline plays. Requires an already installed runtime and model. A file that has a script gets its words replaced, as transcript_import does.",
       inputSchema: TranscribeInputSchema.extend(project),
       annotations: edit,
     },

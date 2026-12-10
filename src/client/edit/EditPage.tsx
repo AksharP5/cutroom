@@ -90,7 +90,7 @@ import { FullscreenControls, TransportBar } from "./TransportBar";
 import { transport, useTransport } from "./transport";
 import { startScrubAudio } from "../scrubAudio/engine";
 import type { SaveNote } from "./NoteLayer";
-import { Viewer } from "./Viewer";
+import { Viewer, ZOOM_STEPS } from "./Viewer";
 import { useFollowVariables } from "./variables";
 import type { Zoom } from "./Viewer";
 
@@ -110,7 +110,8 @@ const projectFileEventSchema = z.object({
 });
 
 const report = (error: unknown) => reportEditorError("timeline", error);
-const zoomLabels = { fit: "Fit", actual: "100%" } as const;
+const zoomLabel = (zoom: Zoom) =>
+  zoom === "fit" ? "Fit" : `${Math.round(zoom)}%`;
 const notice = (text: string) =>
   showToast(text, null, { tone: "info", transient: true });
 
@@ -873,8 +874,8 @@ export function EditPage({
               label="Viewer"
               title="Zoom, safe zones and grid"
               items={(): MenuItem[] => [
-                ...(["fit", "actual"] as const).map((value): MenuItem => ({
-                  label: zoomLabels[value],
+                ...(["fit", ...ZOOM_STEPS] as const).map((value): MenuItem => ({
+                  label: zoomLabel(value),
                   radio: true,
                   checked: zoom === value,
                   run: () => setZoom(value),
@@ -900,7 +901,7 @@ export function EditPage({
                 },
               ]}
             >
-              {zoomLabels[zoom]}
+              {zoomLabel(zoom)}
               <CaretDown size={9} weight="bold" />
             </MenuButton>
             <button
@@ -939,6 +940,7 @@ export function EditPage({
             composition={composition}
             change={previewChange}
             zoom={zoom}
+            onZoom={setZoom}
             mode={mode}
             fullscreen={fullscreen}
             notes={notes}

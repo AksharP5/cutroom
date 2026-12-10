@@ -1,9 +1,14 @@
 import { expect, test } from "bun:test";
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parseSourceDocument } from "@hyperframes/studio-server";
+import { z } from "zod";
 import { CaptionsViewSchema } from "../src/shared/captions";
-import { TranscriptSchema, TranscriptViewSchema } from "../src/shared/project";
+import {
+  TranscriptImportedSchema,
+  TranscriptSchema,
+  TranscriptViewSchema,
+} from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import { groupWords } from "../src/server/captions/captions";
 import { createCaptionRoutes } from "../src/server/captions/routes";
@@ -67,7 +72,6 @@ test("captions follow script cuts in the same undo step, and keep a corrected wo
     const transcript = TranscriptSchema.parse(
       await json("/transcripts/import", "POST", {
         mediaPath: "talk.mp4",
-        elementId: "talk",
         words,
       }),
     );
@@ -149,6 +153,139 @@ test("captions follow script cuts in the same undo step, and keep a corrected wo
   }
 });
 
+test("importing a script again makes its captions follow the new words and clears their corrections, in one undo step", async () => {
+  const { fixture, project, json } = await captionsFixture();
+  try {
+    const transcript = TranscriptSchema.parse(
+      await json("/transcripts/import", "POST", {
+        mediaPath: "talk.mp4",
+        words,
+      }),
+    );
+    await json("/captions", "POST", {
+      action: "generate",
+      transcriptId: transcript.id,
+    });
+    await json("/captions", "POST", {
+      action: "word",
+      transcriptId: transcript.id,
+      wordId: "w6",
+      text: "Keeps",
+    });
+    await json("/captions", "POST", {
+      action: "transform",
+      transcriptId: transcript.id,
+      wordIds: ["w4"],
+      transform: { x: 24 },
+    });
+    const captions = async () =>
+      CaptionsViewSchema.parse(
+        ((await json("/captions")) as { captions: unknown[] }).captions[0],
+      );
+    const corrected = await captions();
+    // A fresh transcription numbers its words from the start again, so "w6" names another word.
+    const retranscribed = words.map((word) => ({
+      ...word,
+      text: word.text.toLowerCase(),
+    }));
+    const replaced = TranscriptImportedSchema.parse(
+      await json("/transcripts/import", "POST", {
+        mediaPath: "talk.mp4",
+        words: retranscribed,
+      }),
+    );
+    expect(replaced).toMatchObject({
+      id: transcript.id,
+      replaced: true,
+      captionCorrectionsCleared: 2,
+    });
+    const followed = await captions();
+    expect(followed).toMatchObject({ edits: {}, wordTransforms: {} });
+    expect(followed.cues.map((cue) => cue.text)).toEqual([
+      "make room now.",
+      "cut this",
+      "keep going",
+    ]);
+    const history = z
+      .object({ entries: z.array(z.object({ label: z.string() })) })
+      .parse(await json("/history")).entries;
+    expect(history.at(-1)?.label).toBe(
+      "Replace transcript, clearing 2 caption corrections",
+    );
+    // One undo brings back the words, the captions and their corrections.
+    expect(
+      (await fixture.request(`/projects/${project.id}/history/undo`, "POST"))
+        .status,
+    ).toBe(200);
+    expect(await captions()).toEqual(corrected);
+  } finally {
+    await fixture.close();
+  }
+});
+
+const damages = {
+  "a hand edit breaks their corrections": (html: string) =>
+    html.replace(
+      "data-caption-style=",
+      'data-caption-word-edits="{broken" data-caption-style=',
+    ),
+  "their file is gone": () => null,
+  "a hand edit removes their marker": (html: string) =>
+    html.replace("data-cutroom-captions=", "data-other="),
+};
+
+test.each(Object.entries(damages))(
+  "importing a script again is refused while its captions can't be read back, and changes nothing: %s",
+  async (_, damage) => {
+    const { fixture, project, json } = await captionsFixture();
+    try {
+      const transcript = TranscriptSchema.parse(
+        await json("/transcripts/import", "POST", {
+          mediaPath: "talk.mp4",
+          words,
+        }),
+      );
+      const placed = CaptionsViewSchema.parse(
+        await json("/captions", "POST", {
+          action: "generate",
+          transcriptId: transcript.id,
+        }),
+      );
+      const file = join(project.path, placed.file);
+      const damaged = damage(await readFile(file, "utf8"));
+      if (damaged === null) await rm(file);
+      else await writeFile(file, damaged);
+      const before = await Promise.all(
+        ["index.html", "cutroom.json"].map((file) =>
+          readFile(join(project.path, file), "utf8"),
+        ),
+      );
+      const response = await fixture.request(
+        `/projects/${project.id}/transcripts/import`,
+        "POST",
+        {
+          mediaPath: "talk.mp4",
+          words: words.map((word) => ({
+            ...word,
+            text: word.text.toLowerCase(),
+          })),
+        },
+      );
+      expect(response.status).toBe(409);
+      expect(await response.text()).toContain("cannot be read back");
+      expect(
+        await Promise.all(
+          ["index.html", "cutroom.json"].map((file) =>
+            readFile(join(project.path, file), "utf8"),
+          ),
+        ),
+      ).toEqual(before);
+    } finally {
+      await fixture.close();
+    }
+  },
+);
+
 test("transcript text is written as text, never as markup", async () => {
   const { fixture, project, json } = await captionsFixture();
   try {
@@ -157,7 +294,6 @@ test("transcript text is written as text, never as markup", async () => {
     const transcript = TranscriptSchema.parse(
       await json("/transcripts/import", "POST", {
         mediaPath: "talk.mp4",
-        elementId: "talk",
         words: [{ id: 'a"b<c>', text: hostile, start: 1, end: 2 }],
       }),
     );
@@ -241,7 +377,6 @@ test("imported subtitles keep their cues as caption lines, timed as written, in 
     const transcript = TranscriptSchema.parse(
       await json("/transcripts/subtitles", "POST", {
         mediaPath: "talk.mp4",
-        elementId: "talk",
         format: "srt",
         text: srt,
       }),
@@ -260,7 +395,6 @@ test("imported subtitles keep their cues as caption lines, timed as written, in 
       "POST",
       {
         mediaPath: "talk.mp4",
-        elementId: "talk",
         format: "vtt",
         text: "00:00.000 --> 00:01.000\nNo header\n",
       },
@@ -277,7 +411,6 @@ test("restoring script words brings back their caption corrections", async () =>
     const transcript = TranscriptSchema.parse(
       await json("/transcripts/import", "POST", {
         mediaPath: "talk.mp4",
-        elementId: "talk",
         words,
       }),
     );
@@ -334,7 +467,6 @@ test("cutting every script word clears the captions and can be undone", async ()
     const transcript = TranscriptSchema.parse(
       await json("/transcripts/import", "POST", {
         mediaPath: "talk.mp4",
-        elementId: "talk",
         words,
       }),
     );
@@ -372,7 +504,6 @@ test("a captions split the owner made stays through Script cuts and restores, it
     const transcript = TranscriptSchema.parse(
       await json("/transcripts/import", "POST", {
         mediaPath: "talk.mp4",
-        elementId: "talk",
         words,
       }),
     );
@@ -461,7 +592,6 @@ test("a Script cut takes a captions piece it covers alone, leaving its linked fo
     const transcript = TranscriptSchema.parse(
       await json("/transcripts/import", "POST", {
         mediaPath: "talk.mp4",
-        elementId: "talk",
         words,
       }),
     );
@@ -543,7 +673,6 @@ test("caption word transforms merge by property and follow words through Cut, Re
     const transcript = TranscriptSchema.parse(
       await json("/transcripts/import", "POST", {
         mediaPath: "talk.mp4",
-        elementId: "talk",
         words,
       }),
     );
