@@ -27,7 +27,7 @@ test("a long transcript reads as lines, a stretch of it as words, and edits answ
       createCaptionRoutes(
         fixture.store,
         fixture.review,
-        createTranscriptService(fixture.store),
+        createTranscriptService(fixture.store, fixture.editInWindow),
         timeline.editInWindow,
       ),
     );
@@ -126,8 +126,19 @@ test("a long transcript reads as lines, a stretch of it as words, and edits answ
       action: "cut",
       wordIds: ["cue-6-2", "cue-6-3"],
     });
-    const after = counts.extend({ revision: z.string() }).parse(cut.result);
+    const after = counts
+      .extend({
+        revision: z.string(),
+        removed: z.array(
+          z.object({ start: z.number(), end: z.number(), also: z.boolean() }),
+        ),
+      })
+      .parse(cut.result);
     expect(after.cutCount).toBe(2);
+    // The one stretch it took, where the timeline played it.
+    expect(after.removed).toHaveLength(1);
+    expect(after.removed[0]!.also).toBe(false);
+    expect(after.removed[0]!.start).toBeGreaterThan(10);
     expect(after.duration).toBeLessThan(600);
     expect(cut.bytes).toBeLessThan(1024);
     const { revision } = z
