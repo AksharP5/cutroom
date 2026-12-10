@@ -835,7 +835,12 @@ export const CommandSchema = z.discriminatedUnion("type", [
       type: z.literal("trim"),
       clipId,
       edge: z.enum(["start", "end"]),
-      to: frame.describe("Timeline frame the edge moves to"),
+      to: z
+        .number()
+        .int()
+        .describe(
+          "Timeline frame the edge moves to. A ripple trim keeps the clip's start, so a start edge may go below 0 to show earlier source from where the clip begins",
+        ),
       ripple: z
         .boolean()
         .default(false)
@@ -1527,6 +1532,9 @@ export const CommandSchema = z.discriminatedUnion("type", [
     .describe("Set or clear (null) the in and out points. Out is exclusive."),
 ]);
 
+/** The most commands one timeline edit carries. */
+export const MAX_BATCH_COMMANDS = 1_000;
+
 export const CommandBatchSchema = z.object({
   noteId: z
     .string()
@@ -1536,7 +1544,7 @@ export const CommandBatchSchema = z.object({
       "The claimed review note this edit addresses; required when several notes are claimed",
     ),
   composition: z.string().min(1).default("index.html"),
-  commands: z.array(CommandSchema).min(1).max(1_000),
+  commands: z.array(CommandSchema).min(1).max(MAX_BATCH_COMMANDS),
   expectedRevision: z
     .string()
     .min(1)

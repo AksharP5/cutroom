@@ -12,7 +12,7 @@ import type {
   ReactNode,
   RefObject,
 } from "react";
-import { Faders } from "@phosphor-icons/react";
+import { Faders, Plus } from "@phosphor-icons/react";
 import { getAudioFxDef } from "@hyperframes/core/audio-fx";
 import {
   MAX_AUDIO_GAIN,
@@ -98,6 +98,11 @@ const plural = (count: number, word: string) =>
 
 const fxName = (node: FxNode) =>
   node.label ?? getAudioFxDef(node.type)?.label ?? node.type;
+
+const visibleFx = (fx: readonly FxNode[]) => {
+  const shown = fx.slice(0, fx.length > 3 ? 2 : 3);
+  return { shown, more: fx.length - shown.length };
+};
 
 interface StripModel {
   /** The meter and live-gain key: `track:<index>`, `bus:<id>` or `main`. */
@@ -408,8 +413,27 @@ export function Mixer({
       rootRef={root}
     />
   );
+  const fxRows = Math.max(
+    1,
+    ...strips.map(({ fx }) => {
+      const { shown, more } = visibleFx(fx);
+      return shown.length + (more > 0 ? 1 : 0);
+    }),
+  );
+  const membersHeight = strips.some(({ members }) => members !== null)
+    ? "20px"
+    : "0px";
   return (
-    <div className="mixer" role="region" aria-label="Mixer" ref={root}>
+    <div
+      className="mixer"
+      role="region"
+      aria-label="Mixer"
+      ref={root}
+      style={{
+        "--mixer-fx-rows": fxRows,
+        "--mixer-members": membersHeight,
+      }}
+    >
       <div className="mixer-scroll">
         {tracks.map(strip)}
         {buses.length > 0 && <i className="mixer-seam" />}
@@ -418,11 +442,13 @@ export function Mixer({
         <div className="mixer-new">
           <button
             type="button"
-            className="text-button"
+            className="icon-button"
+            aria-label="New bus"
+            title="New bus"
             disabled={!usable.length}
             onClick={newBus}
           >
-            New bus
+            <Plus aria-hidden />
           </button>
         </div>
       </div>
@@ -474,8 +500,7 @@ function Strip({
   onClose?(): void;
   rootRef: RefObject<HTMLDivElement | null>;
 }) {
-  const shown = model.fx.slice(0, model.fx.length > 3 ? 2 : 3);
-  const more = model.fx.length - shown.length;
+  const { shown, more } = visibleFx(model.fx);
   return (
     <div
       className={`mixer-strip${model.kind === "main" ? " main" : ""}`}
@@ -915,26 +940,27 @@ function useMeters(
 ) {
   const keys = strips.map(({ key }) => key).join("\n");
   useEffect(() => {
+    const byBar = new Map<Element, ReturnType<typeof meterPainter>>();
     const meters = [
       ...(root.current?.querySelectorAll<HTMLElement>("[data-strip]") ?? []),
-    ].map((strip) => ({
-      key: strip.dataset.strip!,
-      painter: meterPainter(
-        [...strip.querySelectorAll<HTMLElement>(".mixer-channel")].map(
-          (element) => ({
-            element,
-            lit: element.querySelector<HTMLElement>("i > span")!,
-            peak: element.querySelector<HTMLElement>("i > b")!,
-            clip: element.querySelector<HTMLButtonElement>(".mixer-clip")!,
-          }),
-        ),
-        { draw: "slide" },
-      ),
-    }));
-    const resized = new ResizeObserver(() => {
-      for (const { painter } of meters) painter.measure();
+    ].map((strip) => {
+      const channels = [
+        ...strip.querySelectorAll<HTMLElement>(".mixer-channel"),
+      ].map((element) => ({
+        element,
+        lit: element.querySelector<HTMLElement>("i > span")!,
+        peak: element.querySelector<HTMLElement>("i > b")!,
+        clip: element.querySelector<HTMLButtonElement>(".mixer-clip")!,
+      }));
+      const painter = meterPainter(channels, { draw: "slide" });
+      const bar = channels[0]?.lit.parentElement;
+      if (bar) byBar.set(bar, painter);
+      return { key: strip.dataset.strip!, painter };
     });
-    if (root.current) resized.observe(root.current);
+    const resized = new ResizeObserver((entries) => {
+      for (const entry of entries) byBar.get(entry.target)?.measure();
+    });
+    for (const bar of byBar.keys()) resized.observe(bar);
     const unsubscribe = audioLevels.subscribe((level) => {
       const now = performance.now();
       for (const { key, painter } of meters) {

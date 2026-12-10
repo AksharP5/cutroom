@@ -1,10 +1,11 @@
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import type { MouseEvent, PointerEvent } from "react";
-import { CaretRight } from "@phosphor-icons/react";
+import { CaretRight, X } from "@phosphor-icons/react";
 import { z } from "zod";
 import { protectedPath } from "../../../shared/sourcePaths";
 import { subscribeProjectEvents } from "../../api";
 import { openContextMenu, revealRows } from "../../components/ContextMenu";
+import { focusPanel } from "../../keymap";
 import { showToast, useWorkspace } from "../../workspace";
 import { inspectorSubject } from "../inspector/fields";
 import { useTimeline } from "../timeline";
@@ -240,7 +241,7 @@ export function CodePanel({
   // Closing the panel from inside it hands the keyboard back to the timeline.
   useEffect(() => {
     if (open || !panel.current?.contains(document.activeElement)) return;
-    document.querySelector<HTMLElement>(".edit-timeline")?.focus();
+    focusPanel(document.querySelector<HTMLElement>(".edit-timeline"));
   }, [open]);
 
   const menu = (event: MouseEvent<HTMLElement>, path: string) =>
@@ -298,22 +299,33 @@ export function CodePanel({
         />
       </nav>
       <div className="code-file">
-        {file && (
-          <header>
-            <span className="code-path" title={file.path}>
-              {file.path}
-            </span>
-            {edited && <span className="code-edited">Edited</span>}
-            <button
-              className="code-save"
-              disabled={!edited || saving}
-              title="Save (Ctrl+S)"
-              onClick={() => void saveFile()}
-            >
-              Save
-            </button>
-          </header>
-        )}
+        <header>
+          {file && (
+            <>
+              <span className="code-path" title={file.path}>
+                {file.path}
+              </span>
+              {edited && <span className="code-edited">Edited</span>}
+              <button
+                className="code-save"
+                disabled={!edited || saving}
+                title="Save (Ctrl+S)"
+                onClick={() => void saveFile()}
+              >
+                Save
+              </button>
+            </>
+          )}
+          <button
+            type="button"
+            className="icon-button code-close"
+            aria-label="Close code"
+            title="Close code"
+            onClick={() => useWorkspace.setState({ code: false })}
+          >
+            <X size={14} />
+          </button>
+        </header>
         {outside && (
           <div className="code-outside" role="alert">
             <span>

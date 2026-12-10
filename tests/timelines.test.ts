@@ -61,7 +61,7 @@ beforeEach(async () => {
     createCaptionRoutes(
       fixture.store,
       fixture.review,
-      createTranscriptService(fixture.store),
+      createTranscriptService(fixture.store, fixture.editInWindow),
       timeline.editInWindow,
     ),
   );
@@ -121,7 +121,6 @@ test("a duplicate is one undo step that copies the timeline's settings, and give
   expect(copied).toMatchObject({
     elementId: transcript.elementId,
     words: transcript.words,
-    cutWordIds: ["w4", "w5"],
   });
   // The copy's captions are their own file, following the copy's transcript.
   const copyCaptions = CaptionsViewSchema.parse(

@@ -769,11 +769,11 @@ input.tl-track-gain {
   --clip-head-meta: var(--text-secondary);
   --text-quiet: inherit;
 }
-.tl-label:is(.on-audio, .run) :is(.tl-name, .tl-length) {
+.tl-label:is(.on-audio, .run):not(.tag) :is(.tl-name, .tl-length) {
   border-radius: var(--radius-clip);
   background: var(--head);
 }
-.tl-label:is(.on-audio, .run) .tl-name {
+.tl-label:is(.on-audio, .run):not(.tag) .tl-name {
   padding-inline: 2px;
 }
 .tl-label.run {
@@ -784,14 +784,11 @@ input.tl-track-gain {
 .tl-label.run.offline {
   --clip-head-text: var(--danger);
 }
-/* A name sits on its family's dark tone, as Resolve's names do, over the picture or the wave. */
-.tl-label:not(.tag, .titled) > .tl-name,
-.tl-label.tag:not(.selected) {
-  background: var(--head);
-  border-radius: 0 0 var(--radius-clip) 0;
-}
+/* A name sits on its family's dark tone over the picture or the wave. */
 .tl-label:not(.tag, .titled) > .tl-name {
   padding: 0 4px;
+  border-radius: 0 0 var(--radius-clip) 0;
+  background: var(--head);
   line-height: var(--size-clip-name);
 }
 /* The count wraps whole below the strip when the source name leaves too little room. */
@@ -842,13 +839,11 @@ input.tl-track-gain {
   --text-quiet: var(--text-tertiary);
   background: var(--surface-hud);
 }
-.tl-label.selected:is([data-kind="video"], [data-kind="image"]):not(
-    .tag,
-    .titled,
-    [data-held]
-  )
-  > .tl-length {
+.tl-label.selected:not(.tag, .titled, .on-audio, [data-held]) > .tl-length {
+  border-radius: 0 0 0 var(--radius-clip);
+  padding: 0 clamp(0px, (100% - 189px) * 9999, 4px);
   background: var(--selection);
+  line-height: var(--size-clip-name);
 }
 .tl-count {
   margin-left: 6px;
@@ -860,21 +855,18 @@ input.tl-track-gain {
   font-variant-numeric: tabular-nums;
 }
 /*
-  A bare clip says what it is when it is pointed at or selected alone: its name and duration hang
-  from its left edge, as wide as they need, on its kind's strip or on paper. lanes.ts moves the
-  one hovered tag by transform.
+  A narrow selected clip or hovered bare clip shows its name and duration in a dark callout
+  anchored at its left edge. lanes.ts moves the one hovered tag by transform.
 */
 .tl-label.tag {
-  z-index: 1;
+  z-index: 2;
   width: max-content;
   border-radius: var(--radius-clip);
-  background: var(--head);
-}
-.tl-label.tag.selected {
-  background: var(--selection);
-}
-.tl-label.tag.on-audio :is(.tl-name, .tl-length) {
-  background: none;
+  background: var(--clip-name-backing);
+  box-shadow: 0 0 0 var(--stroke-hair) var(--line);
+  --clip-head-text: var(--text-primary);
+  --clip-head-meta: var(--text-secondary);
+  --text-quiet: var(--text-tertiary);
 }
 .tl-label.tag.hover {
   top: 0;
@@ -893,15 +885,15 @@ input.tl-track-gain {
   animation: none;
 }
 /* The duration's backing goes with it under the width it shows at. */
-.tl-label.on-audio .tl-length {
+.tl-label.on-audio:not(.tag) .tl-length {
   padding: 1px clamp(0px, (100% - 189px) * 9999, 2px);
 }
-.tl-label.on-audio.selected {
+.tl-label.on-audio.selected:not(.tag) {
   --clip-head-text: var(--on-selection);
   --clip-head-meta: var(--on-selection-meta);
   --text-quiet: var(--on-selection-quiet);
 }
-.tl-label.on-audio.selected :is(.tl-name, .tl-length) {
+.tl-label.on-audio.selected:not(.tag) :is(.tl-name, .tl-length) {
   background: var(--selection);
 }
 .tl-label.on-audio.offline:not(.selected) {
@@ -1124,12 +1116,12 @@ input.tl-track-gain {
 .tl-clip[data-held] {
   z-index: var(--z-clip-selected);
 }
-.tl-label[data-held] {
+.tl-label:not(.tag)[data-held] {
   z-index: 1;
   background: var(--head);
   box-shadow: inset 0 var(--stroke-rail) 0 var(--rail);
 }
-.tl-label.on-audio[data-held] {
+.tl-label.on-audio:not(.tag)[data-held] {
   background: none;
   box-shadow: none;
 }
@@ -1138,16 +1130,16 @@ input.tl-track-gain {
   held edge, over the end of a name that no longer fits. Under the width a duration shows at, it
   hides whole.
 */
-.tl-label[data-held] .tl-length {
+.tl-label:not(.tag)[data-held] .tl-length {
   translate: var(--grow, 0px);
   background: var(--head);
   box-shadow: -6px 0 0 var(--head);
 }
-.tl-label.on-audio[data-held] .tl-length {
+.tl-label.on-audio:not(.tag)[data-held] .tl-length {
   background: var(--clip-name-backing);
   box-shadow: none;
 }
-.tl-label.on-audio.selected[data-held] .tl-length {
+.tl-label.on-audio.selected:not(.tag)[data-held] .tl-length {
   background: var(--selection);
 }
 .tl-label[data-short] .tl-length {

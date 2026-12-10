@@ -369,7 +369,7 @@ test("transcription cancellation checks the job's project before cancelling it",
   const { HttpError } = await import("../src/shared/errors");
   const own = await fixture.store.create({ name: "Caller" });
   const other = await fixture.store.create({ name: "Transcribing" });
-  const service = createTranscriptService(fixture.store, {
+  const service = createTranscriptService(fixture.store, fixture.editInWindow, {
     availability: async () => ({
       available: true,
       binary: "/installed/whisper",
