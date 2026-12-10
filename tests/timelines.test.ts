@@ -688,3 +688,42 @@ test("a font picked for a duplicate's split captions reaches every file they pla
   for (const file of files)
     expect(await text(file)).toContain('data-caption-font="Brand Sans"');
 });
+
+test("restyling, correcting or transforming a duplicate's split captions reaches every file they play", async () => {
+  const transcript = TranscriptSchema.parse(
+    await json("/transcripts/import", "POST", { mediaPath: "talk.mp4", words }),
+  );
+  const { clipId } = CaptionsViewSchema.parse(
+    await json("/captions", "POST", {
+      action: "generate",
+      transcriptId: transcript.id,
+    }),
+  );
+  const { revision } = TimelineViewSchema.parse(await json("/timeline"));
+  await json("/commands", "POST", {
+    expectedRevision: revision,
+    commands: [{ type: "split", at: 180, clipIds: [clipId] }],
+  });
+  const copy = await duplicate({ composition: "index.html" });
+  const transcriptId = (await document()).transcripts.find(
+    (item) => item.sourceFile === copy.composition,
+  )!.id;
+  for (const edit of [
+    { action: "style", style: "plain" },
+    { action: "word", wordId: "w6", text: "Keeps" },
+    { action: "transform", wordIds: ["w7"], transform: { y: -18 } },
+  ])
+    await json("/captions", "POST", { ...edit, transcriptId });
+  const files = [
+    ...(await text(copy.composition)).matchAll(
+      /data-composition-src="([^"]+)"/g,
+    ),
+  ].map(([, file]) => file!);
+  expect(new Set(files).size).toBe(2);
+  for (const file of files) {
+    const html = await text(file);
+    expect(html).toContain('data-caption-style="plain"');
+    expect(html).toContain(">Keeps</span>");
+    expect(html).toContain("translate:0px -18px");
+  }
+});

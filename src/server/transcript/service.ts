@@ -44,10 +44,12 @@ import { localMediaPath } from "../../shared/media";
 import { followTranscript, placedCaptions } from "../captions/project";
 import {
   cutCommands,
+  cutEdges,
   restoreCommands,
   tightenCommands,
   transcriptView,
 } from "./cuts";
+import { readCutNotes, writeCutNotes } from "./cutNotes";
 import { fileLevels } from "../media/levels";
 import type { MediaService } from "../media/service";
 
@@ -268,6 +270,12 @@ export function createTranscriptService(
         );
         replaced = true;
         cleared = captions?.cleared ?? 0;
+        // New words may reuse the old ones' ids, so the old words' cut notes go.
+        const notes = await readCutNotes(project);
+        if (notes[transcript.id]) {
+          delete notes[transcript.id];
+          await writeCutNotes(project, notes);
+        }
         signal?.throwIfAborted();
         await store.writeDocument(
           project,
@@ -337,13 +345,24 @@ export function createTranscriptService(
         );
         const { timeline } = parsed;
         const wordIds = new Set(input.wordIds);
+        const notes = await readCutNotes(project);
         // A copy takes an id no clip in the project has had, as timeline edits do.
         const used = new Set([
           ...(await usedClipIds(project)),
           ...timeline.clips.map((clip) => clip.id),
         ]);
+        const cut =
+          input.action === "cut"
+            ? cutCommands(
+                transcript,
+                timeline,
+                wordIds,
+                await quietLevels(project, transcript.mediaPath),
+              )
+            : undefined;
         const { commands, removed } =
-          input.action === "tighten"
+          cut ??
+          (input.action === "tighten"
             ? tightenCommands(
                 transcript,
                 timeline,
@@ -351,26 +370,21 @@ export function createTranscriptService(
                 input.wordIds && wordIds,
                 await quietLevels(project, transcript.mediaPath),
               )
-            : input.action === "cut"
-              ? cutCommands(
+            : {
+                commands: restoreCommands(
                   transcript,
                   timeline,
                   wordIds,
+                  (base) => {
+                    const id = randomClipId(base, base, used);
+                    used.add(id);
+                    return id;
+                  },
                   await quietLevels(project, transcript.mediaPath),
-                )
-              : {
-                  commands: restoreCommands(
-                    transcript,
-                    timeline,
-                    wordIds,
-                    (base) => {
-                      const id = randomClipId(base, base, used);
-                      used.add(id);
-                      return id;
-                    },
-                  ),
-                  removed: [],
-                };
+                  notes[transcript.id],
+                ),
+                removed: [],
+              });
         const result = (after: Timeline) => ({
           ...transcriptView(transcript, after),
           removed: removed.map(({ from, to, also }) => ({
@@ -411,6 +425,27 @@ export function createTranscriptService(
         });
         ripples = edited.ripples;
         review = { shifted: edited.shiftedClipIds, marks: edited.marks };
+        // A cut notes the clip edges it trimmed for Restore, in place of any older notes for
+        // these words. Restore leaves notes alone, so undoing it finds them again.
+        if (cut) {
+          const kept = (notes[transcript.id] ?? []).filter(
+            ({ words }) => !words.some((id) => wordIds.has(id)),
+          );
+          const added = cutEdges(
+            timeline,
+            edited.timeline,
+            cut.removed,
+            captionIds,
+          );
+          if (
+            added.length ||
+            kept.length !== (notes[transcript.id]?.length ?? 0)
+          )
+            await writeCutNotes(project, {
+              ...notes,
+              [transcript.id]: [...kept, ...added],
+            });
+        }
         return result(edited.timeline);
       },
       who,
