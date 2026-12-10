@@ -4,7 +4,7 @@ import {
   HF_COLOR_CURVE_MAX_POINTS,
   normalizeHfColorGrading,
 } from "@hyperframes/core/color-grading";
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import type { KeyboardEvent, PointerEvent } from "react";
 
 export type CurvePoint = [number, number];
@@ -310,60 +310,65 @@ export function GradeCurvePlot({
   const output = (y: number) =>
     Math.round(hue ? (y * 2 - 1) * (hueRange === 180 ? 180 : 100) : y * 100);
   return (
-    <svg
-      ref={svg}
-      viewBox={`0 0 ${SIZE} ${SIZE}`}
-      role="group"
-      aria-label={`${label} curve`}
-      aria-disabled={disabled}
-      onPointerDown={press}
-      // The plot captures the pointer, so a double-click lands here, not on the point.
-      onDoubleClick={(event) => {
-        const near = nearest(...at(event));
-        if (near !== -1) remove(near);
-      }}
-      onPointerMove={move}
-      onPointerUp={(event) => {
-        if (drag.current?.pointer === event.pointerId) finish(true);
-      }}
-      onPointerCancel={cancelPointer}
-      onLostPointerCapture={cancelPointer}
-    >
-      {[0.25, 0.5, 0.75].map((line) => (
-        <g key={line} className="inspector-curve-grid">
-          <line x1={line * SIZE} x2={line * SIZE} y1={0} y2={SIZE} />
-          <line y1={line * SIZE} y2={line * SIZE} x1={0} x2={SIZE} />
+    <div className="inspector-curve-plot">
+      <svg
+        ref={svg}
+        viewBox={`0 0 ${SIZE} ${SIZE}`}
+        role="group"
+        aria-label={`${label} curve`}
+        aria-disabled={disabled}
+        onPointerDown={press}
+        // The plot captures the pointer, so a double-click lands here, not on the point.
+        onDoubleClick={(event) => {
+          const near = nearest(...at(event));
+          if (near !== -1) remove(near);
+        }}
+        onPointerMove={move}
+        onPointerUp={(event) => {
+          if (drag.current?.pointer === event.pointerId) finish(true);
+        }}
+        onPointerCancel={cancelPointer}
+        onLostPointerCapture={cancelPointer}
+      >
+        <g className="inspector-curve-grid">
+          <rect x={0} y={0} width={SIZE} height={SIZE} />
+          {[0.25, 0.5, 0.75].map((line) => (
+            <Fragment key={line}>
+              <line x1={line * SIZE} x2={line * SIZE} y1={0} y2={SIZE} />
+              <line y1={line * SIZE} y2={line * SIZE} x1={0} x2={SIZE} />
+            </Fragment>
+          ))}
         </g>
-      ))}
-      <line
-        className="inspector-curve-neutral"
-        x1={0}
-        y1={hue ? SIZE / 2 : SIZE}
-        x2={SIZE}
-        y2={hue ? SIZE / 2 : 0}
-      />
-      <path className="inspector-curve-line" d={path} />
-      {shown.map(([x, y], index) => (
-        <circle
-          key={index}
-          className="inspector-curve-point"
-          cx={x * SIZE}
-          cy={(1 - y) * SIZE}
-          r={4}
-          tabIndex={disabled ? -1 : 0}
-          role="slider"
-          aria-label={`${label} point ${index + 1}`}
-          aria-valuetext={
-            hue
-              ? `Hue ${Math.round(x * 360)} degrees, change ${output(y)}${hueRange === 180 ? " degrees" : " percent"}`
-              : `input ${Math.round(x * 100)}, output ${output(y)}`
-          }
-          aria-valuenow={output(y)}
-          aria-valuemin={hue ? output(0) : 0}
-          aria-valuemax={output(1)}
-          onKeyDown={(event) => key(event, index)}
+        <line
+          className="inspector-curve-neutral"
+          x1={0}
+          y1={hue ? SIZE / 2 : SIZE}
+          x2={SIZE}
+          y2={hue ? SIZE / 2 : 0}
         />
-      ))}
-    </svg>
+        <path className="inspector-curve-line" d={path} />
+        {shown.map(([x, y], index) => (
+          <circle
+            key={index}
+            className="inspector-curve-point"
+            cx={x * SIZE}
+            cy={(1 - y) * SIZE}
+            r={4}
+            tabIndex={disabled ? -1 : 0}
+            role="slider"
+            aria-label={`${label} point ${index + 1}`}
+            aria-valuetext={
+              hue
+                ? `Hue ${Math.round(x * 360)} degrees, change ${output(y)}${hueRange === 180 ? " degrees" : " percent"}`
+                : `input ${Math.round(x * 100)}, output ${output(y)}`
+            }
+            aria-valuenow={output(y)}
+            aria-valuemin={hue ? output(0) : 0}
+            aria-valuemax={output(1)}
+            onKeyDown={(event) => key(event, index)}
+          />
+        ))}
+      </svg>
+    </div>
   );
 }
