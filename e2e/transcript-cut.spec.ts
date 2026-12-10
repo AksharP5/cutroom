@@ -156,15 +156,23 @@ test("Script and MCP protect overlapping words and allow editing them together",
   expect(await readFile(index, "utf8")).toBe(during);
   expect(await history()).toEqual(cutHistory);
 
+  // Script shows the restored words from the restore's reply. Hold the editor's timeline read,
+  // so a click on a restored word comes before the editor has the longer timeline.
+  const held: (() => Promise<void>)[] = [];
+  const timeline = `**${url}/timeline`;
+  await page.route(timeline, (route) => {
+    held.push(() => route.continue().catch(() => {}));
+  });
   await word("go").click({ modifiers: ["Shift"] });
   await restore.click();
   await expect(word("um")).not.toHaveClass(/word-cut/);
-  await waitForPreview(page, { after: cutPreview });
-  // Script can show the restored words before the editor has the longer timeline, and a seek
-  // past the timeline's end stops at its last frame.
-  await expect(page.locator(".edit-duration")).toHaveText("00:00:03:00");
   await word("go").click();
+  await expect(page.locator(".edit-duration")).toHaveText("00:00:00:15");
+  await page.unroute(timeline);
+  await Promise.all(held.map((release) => release()));
+  await expect(page.locator(".edit-duration")).toHaveText("00:00:03:00");
   await expect(playhead).toHaveText("00:00:01:21");
+  await waitForPreview(page, { after: cutPreview });
   expect(await readFile(media)).toEqual(beforeMedia);
 
   const views = z.object({ transcripts: z.array(TranscriptViewSchema) });
