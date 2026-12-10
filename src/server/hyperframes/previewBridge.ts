@@ -5655,7 +5655,7 @@ export function previewDocument(
   return {
     html: normalized.slice(0, insertion) + bridge + normalized.slice(insertion),
     timing,
-    sceneParts: served?.sceneParts ?? new Map<string, string[]>(),
+    sceneParts: served?.sceneParts ?? new Map<string, string>(),
     pictures,
   };
 }

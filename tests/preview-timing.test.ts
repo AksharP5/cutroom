@@ -1,6 +1,7 @@
 import {
   mkdtemp,
   mkdir,
+  readdir,
   readFile,
   writeFile,
   rm,
@@ -929,6 +930,125 @@ test("an approved root resumes fast timing after a compiled structural edit", as
     expect(signature).not.toHaveBeenCalled();
   } finally {
     signature.mockRestore();
+    await editor.dispose();
+    await store.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a timing read that repeats from the source still carries the changed scene the page lacks", async () => {
+  const root = await mkdtemp(join(tmpdir(), "cutroom-scene-timing-"));
+  const store = await createProjectStore({
+    dataDir: root,
+    projectsDir: join(root, "projects"),
+  });
+  const editor = createHyperframesApi(store, createReviewService(store));
+  const app = new Hono().route("/api", editor);
+  const signature = spyOn(hyperframes, "createProjectSignatureAsync");
+  try {
+    const project = await store.create({
+      name: "Scene timing",
+      width: 320,
+      height: 240,
+      duration: 4,
+    });
+    const path = join(project.path, "index.html");
+    const captionsPath = join(project.path, "compositions", "captions.html");
+    const html =
+      '<html><head></head><body><main data-composition-id="main" data-width="320" data-height="240" data-duration="4"><div id="words" class="clip" data-start="0" data-duration="2">Words</div><div id="captions" class="clip" data-composition-id="captions" data-composition-src="compositions/captions.html" data-start="0" data-duration="4"></div></main></body></html>';
+    const captions = (words: string) =>
+      `<!doctype html><html><head></head><body><template><style>[data-composition-id="captions"] .caption-group{color:#fff}</style><div data-composition-id="captions" data-width="320" data-height="240"><div class="caption-group">${words}</div></div></template></body></html>`;
+    await mkdir(join(project.path, "compositions"), { recursive: true });
+    await writeFile(path, html);
+    await writeFile(captionsPath, captions("Hello there"));
+    const redirected = await app.request(
+      `/api/projects/${project.id}/isolated-preview?document=scene-timing`,
+    );
+    const url = redirected.headers.get("location")!;
+    const loaded = await app.request(url, {
+      headers: { "sec-fetch-dest": "iframe", "sec-fetch-site": "same-origin" },
+    });
+    expect(loaded.status).toBe(200);
+    const reply = z.object({
+      timing: PreviewTimingSchema,
+      scenes: z.record(z.string(), z.string()),
+    });
+    const readTiming = async (shown: string) => {
+      const response = await app.request(
+        `${url}&cutroom-timing=1&cutroom-scene=${shown}`,
+      );
+      expect(response.status).toBe(200);
+      return reply.parse(await response.json());
+    };
+    const before = (await readTiming("")).timing.scenes.captions!;
+    expect(before).toBeString();
+
+    // A ripple writes both files; the page has applied neither.
+    await writeFile(
+      path,
+      html.replace(
+        'data-start="0" data-duration="2"',
+        'data-start="1" data-duration="2"',
+      ),
+    );
+    await writeFile(captionsPath, captions("Hello there again"));
+    const compiled = await readTiming(before);
+    expect(compiled.timing.scenes.captions).not.toBe(before);
+    expect(compiled.scenes.captions).toContain("Hello there again");
+    signature.mockClear();
+    const repeated = await readTiming(before);
+    expect(signature).not.toHaveBeenCalled();
+    expect(repeated.timing.revision).toBe(compiled.timing.revision);
+    expect(repeated.scenes.captions).toBe(compiled.scenes.captions);
+    expect((await readTiming(compiled.timing.scenes.captions!)).scenes).toEqual(
+      {},
+    );
+  } finally {
+    signature.mockRestore();
+    await editor.dispose();
+    await store.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a project whose root is its only fingerprinted file keeps live timing", async () => {
+  const root = await mkdtemp(join(tmpdir(), "cutroom-root-only-"));
+  const store = await createProjectStore({
+    dataDir: root,
+    projectsDir: join(root, "projects"),
+  });
+  const editor = createHyperframesApi(store, createReviewService(store));
+  const app = new Hono().route("/api", editor);
+  try {
+    const project = await store.create({
+      name: "Root only",
+      width: 320,
+      height: 240,
+      duration: 4,
+    });
+    const path = join(project.path, "index.html");
+    for (const entry of await readdir(project.path))
+      if (entry !== "index.html" && entry !== "cutroom.json")
+        await rm(join(project.path, entry), { recursive: true, force: true });
+    expect(await previewDependencies(project.path, "index.html")).toBe("");
+    const html =
+      '<html><head></head><body><main data-composition-id="main" data-width="320" data-height="240" data-duration="4"><div id="words" class="clip" data-start="0" data-duration="2">Words</div></main></body></html>';
+    await writeFile(path, html);
+    const redirected = await app.request(
+      `/api/projects/${project.id}/isolated-preview?document=root-only`,
+    );
+    const url = redirected.headers.get("location")!;
+    await app.request(url, {
+      headers: { "sec-fetch-dest": "iframe", "sec-fetch-site": "same-origin" },
+    });
+    await writeFile(path, html.replace('data-start="0"', 'data-start="1"'));
+    const response = await app.request(`${url}&cutroom-timing=1`);
+    expect(response.status).toBe(200);
+    const { timing } = z
+      .object({ timing: PreviewTimingSchema })
+      .parse(await response.json());
+    expect(timing.clips[0]?.values["data-start"]).toBe("1");
+  } finally {
     await editor.dispose();
     await store.close();
     await rm(root, { recursive: true, force: true });
