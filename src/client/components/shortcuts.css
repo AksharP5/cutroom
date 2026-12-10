@@ -63,26 +63,38 @@
   font-size: var(--type-xs);
   font-weight: var(--weight-semibold);
 }
-.shortcut-areas dl {
-  margin: 0;
-}
-.shortcut-areas dl > div {
+.shortcut-areas [role="option"] {
+  position: relative;
   display: flex;
   align-items: baseline;
   justify-content: space-between;
   gap: var(--space-3);
-  padding: var(--space-1) 0;
+  margin: 0 calc(-1 * var(--space-2));
+  padding: var(--space-1) var(--space-2);
   border-top: var(--stroke-hair) solid var(--line-subtle);
+  border-radius: var(--radius-inner);
   line-height: var(--leading-body);
-}
-.shortcut-areas dt {
   color: var(--text-secondary);
 }
-.shortcut-areas dd {
+.shortcut-areas [aria-selected="true"] {
+  background: var(--surface-active);
+}
+.shortcut-areas [aria-disabled="false"]::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--overlay-hover);
+  opacity: 0;
+  pointer-events: none;
+}
+.shortcut-areas [aria-disabled="false"]:hover::before {
+  opacity: 1;
+}
+.shortcut-keys {
   flex: none;
   display: flex;
   gap: var(--space-3);
-  margin: 0;
 }
 .shortcut-areas kbd,
 .settings-content kbd {
