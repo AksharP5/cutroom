@@ -452,6 +452,9 @@ test("with captions placed, a razor through the footage and its undo keep the do
   await page.getByRole("button", { name: "Add captions" }).click();
   const preview = page.frameLocator("iframe[data-live]");
   await shownAt(page, preview, 30, "Make [room] for this");
+  // Adding captions saves the clip, then marks its track, and the mark reloads the preview.
+  // Start from a document that has both.
+  await page.reload();
   await waitForPreview(page, { timing: true });
   const stage = page.locator(".edit-stage");
   const document = await page.locator("iframe[data-live]").getAttribute("src");
