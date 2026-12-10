@@ -1277,6 +1277,468 @@ test("a ripple extension over a linked pair cut at the edit is never refused at 
     }
 });
 
+test("a slower speed lengthens what plays across its old edge on other tracks without copying restricted titles", () => {
+  const state = timeline([
+    clip("edit", 0, 30, 30, { mediaStart: 1, sourceDuration: 60 }),
+    clip("next", 0, 60, 30),
+    clip("bed", 1, 0, 90, { kind: "audio", mediaStart: 2, sourceDuration: 60 }),
+    clip("title", 2, 20, 60, {
+      kind: "element",
+      src: null,
+      mediaStart: null,
+      text: "Grace Hopper",
+      sourceRestrictions: { copy: "Animated by id." },
+    }),
+  ]);
+  for (const command of [
+    { type: "setTiming", clipId: "edit", playbackRate: 0.5 },
+    { type: "setSpeed", clipId: "edit", speed: 0.5 },
+  ] satisfies CommandInput[]) {
+    const result = run(state, command);
+    expect(positions(result)).toEqual({
+      edit: [0, 30, 60],
+      next: [0, 90, 30],
+      bed: [1, 0, 120],
+      title: [2, 20, 90],
+    });
+    expect(result.clips.find((item) => item.id === "bed")?.mediaStart).toBe(2);
+  }
+});
+
+test("a slower speed plays a bed on only as far as its file and later pieces allow, shifts volume and keyframes, and names gaps", () => {
+  const fps = { num: 30, den: 1 } as const;
+  const fade = withVolumePoints(
+    null,
+    [
+      { frame: 0, gain: 1 },
+      { frame: 80, gain: 1 },
+      { frame: 89, gain: 0 },
+    ],
+    fps,
+  );
+  const slow = (bed: Clip[]) => {
+    const gaps: [number, string, number][] = [];
+    const result = applyAll(
+      timeline([
+        clip("edit", 0, 30, 30, { sourceDuration: 60 }),
+        clip("next", 0, 60, 30),
+        ...bed,
+        clip("before", 2, 40, 20, { src: "a.mp4" }),
+        clip("after", 2, 60, 20, { src: "b.mp4" }),
+        clip("overlay", 3, 20, 60, {
+          src: "overlay.mp4",
+          sourceDuration: 60,
+          keyframes: {
+            opacity: [
+              { frame: 10, value: 1, ease: "linear" },
+              { frame: 45, value: 1, ease: "linear" },
+              { frame: 55, value: 0, ease: "linear" },
+            ],
+          },
+        }),
+      ]),
+      [CommandSchema.parse({ type: "setSpeed", clipId: "edit", speed: 0.5 })],
+      {
+        newId: countingIds,
+        onRippleGap: (track, name, frames) => gaps.push([track, name, frames]),
+      },
+    );
+    const track = (index: number) =>
+      result.clips
+        .filter((item) => item.track === index)
+        .map((item) => [item.start, item.duration]);
+    return { result, gaps, track };
+  };
+  const ending = slow([
+    clip("bed", 1, 0, 90, {
+      kind: "audio",
+      src: "bed.m4a",
+      sourceDuration: 3.2,
+      automation: fade,
+    }),
+  ]);
+  expect(ending.track(1)).toEqual([[0, 96]]);
+  expect(
+    volumePoints(
+      ending.result.clips.find((item) => item.id === "bed")!.automation,
+      fps,
+    ),
+  ).toEqual([
+    { frame: 0, gain: 1 },
+    { frame: 86, gain: 1 },
+    { frame: 95, gain: 0 },
+  ]);
+  expect(
+    ending.result.clips.find((item) => item.id === "overlay")!.keyframes
+      ?.opacity,
+  ).toEqual([
+    { frame: 10, value: 1, ease: "linear" },
+    { frame: 40, value: 1, ease: "linear" },
+    { frame: 70, value: 1, ease: "linear" },
+    { frame: 75, value: 1, ease: "linear" },
+    { frame: 85, value: 0, ease: "linear" },
+  ]);
+  expect(ending.track(2)).toEqual([
+    [40, 20],
+    [90, 20],
+  ]);
+  expect(ending.gaps).toEqual([[2, "V2", 30]]);
+
+  const later = slow([
+    clip("bed", 1, 0, 90, { kind: "audio", src: "bed.m4a" }),
+    clip("bed-later", 1, 90, 30, {
+      kind: "audio",
+      src: "bed.m4a",
+      mediaStart: 3,
+    }),
+  ]);
+  expect(later.track(1)).toEqual([
+    [0, 90],
+    [120, 30],
+  ]);
+  expect(later.gaps).toEqual([
+    [1, "A1", 30],
+    [2, "V2", 30],
+  ]);
+});
+
+test("speeding a clip up and slowing it back down restores every other track, rejoining its bed and linked B-roll", () => {
+  const state = timeline([
+    clip("shot", 0, 60, 60, { sourceDuration: 60 }),
+    clip("later", 0, 120, 60),
+    clip("bed", 1, 0, 180, {
+      kind: "audio",
+      src: "bed.m4a",
+      sourceDuration: 60,
+    }),
+    clip("title", 2, 80, 60, {
+      kind: "element",
+      src: null,
+      mediaStart: null,
+      text: "Title",
+    }),
+    clip("broll", 3, 150, 20, { src: "broll.mp4", link: "b" }),
+    clip("broll-sound", 4, 150, 20, {
+      kind: "audio",
+      src: "broll.mp4",
+      link: "b",
+    }),
+    clip("span", 5, 80, 60, {
+      src: "span.mp4",
+      link: "s",
+      sourceDuration: 60,
+    }),
+    clip("span-sound", 6, 80, 60, {
+      kind: "audio",
+      src: "span.mp4",
+      link: "s",
+      sourceDuration: 60,
+    }),
+  ]);
+  const faster = run(state, { type: "setSpeed", clipId: "shot", speed: 2 });
+  expect(
+    faster.clips.filter((item) => item.track === 1).map((item) => item.id),
+  ).toHaveLength(2);
+  const others = (result: Timeline) =>
+    result.clips.filter((item) => item.track > 0);
+  expect(
+    others(run(faster, { type: "setSpeed", clipId: "shot", speed: 1 })),
+  ).toEqual(others(state));
+  expect(
+    positions(run(state, { type: "setSpeed", clipId: "shot", speed: 0.5 })),
+  ).toMatchObject({
+    shot: [0, 60, 120],
+    later: [0, 180, 60],
+    bed: [1, 0, 240],
+    title: [2, 80, 120],
+    span: [5, 80, 120],
+    "span-sound": [6, 80, 120],
+    broll: [3, 210, 20],
+    "broll-sound": [4, 210, 20],
+  });
+});
+
+test("a slower speed preserves #745 safety invariants: cuts ramps, keeps dissolves, refuses restricted cuts, leaves offline beds unextended", () => {
+  const ramp = JSON.stringify({
+    version: 1,
+    lanes: [
+      {
+        target: "rate",
+        points: [
+          { t: 0, v: 0.5 },
+          { t: 2, v: 2 },
+        ],
+      },
+    ],
+  });
+  const dissolve = {
+    kind: "dissolve",
+    duration: 10,
+    alignment: "center",
+  } as const;
+  const cuts: [number, string, number][] = [];
+  const result = applyAll(
+    timeline([
+      clip("edit", 0, 0, 100, { sourceDuration: 60 }),
+      clip("ramped", 1, 0, 120, { src: "ramp.mp4", automation: ramp }),
+      clip("a", 2, 0, 120, {
+        src: "a.mp4",
+        sourceDuration: 4.5,
+        transitionOut: dissolve,
+      }),
+      clip("b", 2, 120, 60, {
+        src: "b.mp4",
+        mediaStart: 2,
+        sourceDuration: 20,
+        transitionIn: dissolve,
+      }),
+      clip("bed", 3, 0, 120, { kind: "audio", src: "missing.m4a" }),
+    ]),
+    [CommandSchema.parse({ type: "setSpeed", clipId: "edit", speed: 0.5 })],
+    {
+      newId: countingIds,
+      onRippleCut: (track, name, framesRemoved) =>
+        cuts.push([track, name, framesRemoved]),
+    },
+  );
+  const track = (index: number) =>
+    result.clips
+      .filter((item) => item.track === index)
+      .map((item) => [item.start, item.duration])
+      .toSorted((a, b) => a[0]! - b[0]!);
+  expect(track(1)).toEqual([
+    [0, 100],
+    [200, 20],
+  ]);
+  expect(track(2)).toEqual([
+    [0, 100],
+    [200, 20],
+    [220, 60],
+  ]);
+  expect(track(3)).toEqual([[0, 120]]);
+  const piece = result.clips.find(
+    (item) => item.track === 2 && item.start === 200,
+  )!;
+  expect(piece.transitionOut).toEqual(dissolve);
+  expect(result.clips.find((item) => item.id === "b")?.transitionIn).toEqual(
+    dissolve,
+  );
+  expect(cuts).toEqual([
+    [1, "V2", 0],
+    [2, "V3", 0],
+  ]);
+
+  // A held-back clip that cannot be copied still refuses when a copy is required.
+  expect(() =>
+    run(
+      timeline([
+        clip("edit", 0, 0, 100, { sourceDuration: 60 }),
+        clip("ramped", 1, 0, 120, {
+          src: "ramp.mp4",
+          label: "Ramped shot",
+          automation: ramp,
+          sourceRestrictions: { copy: "Animated by id." },
+        }),
+      ]),
+      { type: "setSpeed", clipId: "edit", speed: 0.5 },
+    ),
+  ).toThrow(
+    "Ramped shot on V2 can't be cut here. Turn off sync lock on V2 to ripple without it.",
+  );
+});
+
+test("a slower speed keeps linked clips in step across L-cuts, unlinked targets, mismatched lengths, and odd frame rates", () => {
+  const media = { sourceDuration: 60 };
+  const sound = { ...media, kind: "audio" as const };
+  // Slowing a linked L-cut clears both tails, keeps the following linked pair in sync, and plays the bed on.
+  const lcut = run(
+    timeline([
+      clip("v1", 0, 10, 85, { ...media, mediaStart: 10 / 30, link: "L1" }),
+      clip("v2", 0, 95, 60, { ...media, mediaStart: 5, link: "L2" }),
+      clip("a1", 1, 0, 105, { ...sound, link: "L1" }),
+      clip("a2", 1, 105, 60, { ...sound, mediaStart: 5, link: "L2" }),
+      clip("bed", 2, 0, 160, { ...sound, src: "bed.m4a" }),
+    ]),
+    { type: "setSpeed", clipId: "v1", speed: 0.5 },
+  );
+  expect(positions(lcut)).toEqual({
+    v1: [0, 20, 170],
+    v2: [0, 200, 60],
+    a1: [1, 0, 210],
+    a2: [1, 210, 60],
+    bed: [2, 0, 265],
+  });
+
+  // Slowing one clip of a linked pair (linked: false) keeps its partner fixed without rejoining, while the bed plays on.
+  const unlinked = run(
+    timeline([
+      clip("e1", 0, 0, 100, { ...media, link: "L1" }),
+      clip("e2", 0, 100, 100, { ...media, mediaStart: 5, link: "L2" }),
+      clip("a1", 1, 0, 100, { ...sound, link: "L1" }),
+      clip("a2", 1, 100, 100, { ...sound, mediaStart: 5, link: "L2" }),
+      clip("bed", 2, 0, 180, { ...sound, src: "bed.m4a" }),
+    ]),
+    { type: "setSpeed", clipId: "e1", speed: 0.5, linked: false },
+  );
+  expect(positions(unlinked)).toEqual({
+    e1: [0, 0, 200],
+    e2: [0, 200, 100],
+    a1: [1, 0, 100],
+    a2: [1, 200, 100],
+    bed: [2, 0, 280],
+  });
+  expect(unlinked.clips.find((item) => item.id === "a2")?.link).toBe("L2");
+
+  // Linked B-roll whose sound ends at the clip's out cuts both tracks together at every frame rate.
+  for (const fps of [
+    { num: 24, den: 1 },
+    { num: 25, den: 1 },
+    { num: 30000, den: 1001 },
+    { num: 30, den: 1 },
+    { num: 60, den: 1 },
+  ])
+    for (const rate of [0.75, 0.5, 0.35]) {
+      const state = normalizeTimeline({
+        ...timeline([
+          clip("head", 0, 0, 80, { sourceDuration: 600 }),
+          clip("bv", 1, 0, 160, {
+            src: "broll.mp4",
+            sourceDuration: 600,
+            link: "b",
+          }),
+          clip("ba", 2, 0, 160, {
+            kind: "audio",
+            src: "broll.wav",
+            sourceDuration: (160 * fps.den) / fps.num,
+            link: "b",
+          }),
+        ]),
+        fps,
+      });
+      const result = run(state, {
+        type: "setSpeed",
+        clipId: "head",
+        speed: rate,
+      });
+      const spans = (track: number) =>
+        result.clips
+          .filter((item) => item.track === track)
+          .map((item) => [item.start, item.duration])
+          .toSorted((a, b) => a[0]! - b[0]!);
+      expect(spans(2)).toEqual(spans(1));
+    }
+});
+
+test("lengthening ripples keep pieces with different alternate versions separate, and still rejoin split takes", () => {
+  const sameMedia = { src: "a.mp4", sourceDuration: 10 };
+  const state = timeline([
+    clip("head", 0, 0, 30, { sourceDuration: 10 }),
+    clip("left", 1, 0, 30, {
+      ...sameMedia,
+      mediaStart: 0,
+      versionIndex: 0,
+      versions: [
+        { name: "Main", src: "a.mp4", sourceIn: 0, sourceFps: 30 },
+        { name: "Alt A", src: "alt-a.mp4", sourceIn: 0, sourceFps: 30 },
+      ],
+    }),
+    clip("right", 1, 30, 30, {
+      ...sameMedia,
+      mediaStart: 2,
+      versionIndex: 0,
+      versions: [
+        { name: "Main", src: "a.mp4", sourceIn: 60, sourceFps: 30 },
+        { name: "Alt B", src: "alt-b.mp4", sourceIn: 0, sourceFps: 30 },
+      ],
+    }),
+  ]);
+  for (const command of [
+    { type: "setSpeed", clipId: "head", speed: 0.5 },
+    { type: "trim", clipId: "head", edge: "end", to: 60, ripple: true },
+  ] satisfies CommandInput[]) {
+    const result = run(state, command);
+    expect(positions(result)).toEqual({
+      head: [0, 0, 60],
+      left: [1, 0, 30],
+      right: [1, 60, 30],
+    });
+    expect(
+      result.clips.find((item) => item.id === "right")?.versions,
+    ).toMatchObject(state.clips[2]!.versions!);
+  }
+
+  // Linked pair where only the picture's pieces differ in inactive versions: neither track rejoins.
+  const linkedMismatch = run(
+    timeline([
+      clip("head", 0, 0, 30, { sourceDuration: 10 }),
+      clip("vL", 1, 0, 30, {
+        ...sameMedia,
+        mediaStart: 0,
+        link: "p1",
+        versionIndex: 0,
+        versions: [
+          { name: "Main", src: "a.mp4", sourceIn: 0, sourceFps: 30 },
+          { name: "Alt A", src: "alt-a.mp4", sourceIn: 0, sourceFps: 30 },
+        ],
+      }),
+      clip("vR", 1, 30, 30, {
+        ...sameMedia,
+        mediaStart: 2,
+        link: "p2",
+        versionIndex: 0,
+        versions: [
+          { name: "Main", src: "a.mp4", sourceIn: 60, sourceFps: 30 },
+          { name: "Alt B", src: "alt-b.mp4", sourceIn: 0, sourceFps: 30 },
+        ],
+      }),
+      clip("aL", 2, 0, 30, {
+        ...sameMedia,
+        kind: "audio",
+        mediaStart: 0,
+        link: "p1",
+      }),
+      clip("aR", 2, 30, 30, {
+        ...sameMedia,
+        kind: "audio",
+        mediaStart: 2,
+        link: "p2",
+      }),
+    ]),
+    { type: "setSpeed", clipId: "head", speed: 0.5 },
+  );
+  expect(positions(linkedMismatch)).toEqual({
+    head: [0, 0, 60],
+    vL: [1, 0, 30],
+    vR: [1, 60, 30],
+    aL: [2, 0, 30],
+    aR: [2, 60, 30],
+  });
+
+  // Positive case: a versioned clip split by speeding up rejoins cleanly when slowed back down.
+  const splitAndBack = timeline([
+    clip("head", 0, 0, 60, { sourceDuration: 10 }),
+    clip("bed", 1, 0, 120, {
+      ...sameMedia,
+      mediaStart: 0,
+      versionIndex: 0,
+      versions: [
+        { name: "Main", src: "a.mp4", sourceIn: 0, sourceFps: 30 },
+        { name: "Alt A", src: "alt-a.mp4", sourceIn: 15, sourceFps: 30 },
+      ],
+    }),
+  ]);
+  const faster = run(splitAndBack, {
+    type: "setSpeed",
+    clipId: "head",
+    speed: 2,
+  });
+  expect(faster.clips.filter((item) => item.track === 1)).toHaveLength(2);
+  const restored = run(faster, { type: "setSpeed", clipId: "head", speed: 1 });
+  expect(restored.clips.filter((item) => item.track === 1)).toMatchObject(
+    splitAndBack.clips.filter((item) => item.track === 1),
+  );
+});
+
 test("an unlinked ripple trim over an L-cut cuts the sound tail at the edit and moves it with what follows", () => {
   const result = run(
     timeline([

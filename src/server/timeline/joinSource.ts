@@ -6,6 +6,7 @@ import {
   parseStartExpression,
 } from "@hyperframes/parsers";
 import { toSeconds } from "../../shared/timeline/apply";
+import type { ClipOrigin } from "../../shared/timeline/apply";
 import { elementClip } from "../../shared/timeline/element";
 import {
   REGION_STYLE_ATTRIBUTE,
@@ -26,6 +27,7 @@ import {
 } from "./keyframes";
 import { titleStyle } from "./titles";
 import { transitionStyle } from "./transitions";
+import { VERSIONS_ATTRIBUTE } from "./versions";
 
 type SourceElement = ParsedComposition["root"];
 
@@ -204,6 +206,121 @@ const joinWindow = new Set([
   "data-fade-out",
   KEYFRAMES_ATTRIBUTE,
 ]);
+
+const rejoinWindow = new Set([
+  ...joinWindow,
+  "data-end",
+  VERSIONS_ATTRIBUTE,
+  "data-cutroom-speed-span",
+  "data-transition-in",
+  "data-transition-in-duration",
+  "data-transition-in-align",
+  "data-transition-in-under",
+  "data-transition-out",
+  "data-transition-out-duration",
+  "data-transition-out-align",
+  "data-transition-out-under",
+]);
+
+/**
+ * Whether an automatic ripple rejoin can remove `right`'s element without dropping authored HTML
+ * or changing stylesheet-dependent presentation (classes, custom attributes, inner markup, CSS ID
+ * rules on either piece, unstable/external stylesheets, or start references). Resolves batch-new
+ * clips through `origins` and `clipboards` instead of assuming unknown IDs are clones, and lazily
+ * indexes document styles and references only when a candidate pair actually matches on attributes.
+ */
+export function rejoinSourceCheck(
+  parsed: ParsedComposition,
+  origins?: ReadonlyMap<string, ClipOrigin>,
+  clipboards?: ReadonlyMap<string, ParsedComposition>,
+) {
+  let refs: {
+    stable: boolean;
+    cssIds: Set<string>;
+    startReferences: Set<string>;
+  } | null = null;
+  const documentRefs = () => {
+    if (refs) return refs;
+    const elements = scopeElements(parsed.roots, parsed.scope);
+    const externalStylesheet = elements.some(
+      ({ tag, attrs }) =>
+        tag === "link" &&
+        attrs.rel?.toLowerCase().split(/\s+/).includes("stylesheet"),
+    );
+    const css = joinStyles(parsed, elements);
+    const startReferences = new Set(
+      elements.flatMap(({ attrs }) => {
+        const start = parseStartExpression(attrs["data-start"]);
+        return start?.kind === "reference" ? [start.refId] : [];
+      }),
+    );
+    refs = {
+      stable: !externalStylesheet && css.stable,
+      cssIds: css.ids,
+      startReferences,
+    };
+    return refs;
+  };
+  const sourceOf = (
+    id: string,
+  ): { doc: ParsedComposition; element: SourceElement } | null => {
+    const existing = parsed.elements.get(id);
+    if (existing) return { doc: parsed, element: existing };
+    const origin = origins?.get(id);
+    if (!origin) return null;
+    if ("copyOf" in origin) {
+      const copied = parsed.elements.get(origin.copyOf);
+      return copied ? { doc: parsed, element: copied } : null;
+    }
+    if ("clipboardId" in origin) {
+      const snapshot = clipboards?.get(origin.clipboardId);
+      const copied = snapshot?.elements.get(origin.clipId);
+      return snapshot && copied ? { doc: snapshot, element: copied } : null;
+    }
+    return null;
+  };
+  const attrsOf = (element: SourceElement) =>
+    Object.fromEntries(
+      Object.entries(element.attrs).filter(([name]) => !rejoinWindow.has(name)),
+    );
+  return (left: Clip, right: Clip): boolean => {
+    const a = sourceOf(left.id);
+    const b = sourceOf(right.id);
+    if (!a || !b) return false;
+    if (
+      a.element.tag !== b.element.tag ||
+      a.element.inner !== b.element.inner ||
+      !a.doc.nodes[a.element.index]?.own[1] ||
+      !b.doc.nodes[b.element.index]?.own[1]
+    )
+      return false;
+    if (!Bun.deepEquals(attrsOf(a.element), attrsOf(b.element))) return false;
+    const aOrigin = a.element.attrs["data-sync-origin"];
+    const bOrigin = b.element.attrs["data-sync-origin"];
+    if (
+      aOrigin !== bOrigin &&
+      !(
+        left.link &&
+        right.link &&
+        aOrigin === left.link &&
+        bOrigin === right.link
+      )
+    )
+      return false;
+    const { stable, cssIds, startReferences } = documentRefs();
+    if (!stable) return false;
+    if (startReferences.has(left.id) || startReferences.has(right.id))
+      return false;
+    if (
+      [a.element, b.element].some(
+        ({ attrs }) =>
+          cssIds.has(attrs.id ?? "") || cssIds.has(attrs["data-hf-id"] ?? ""),
+      )
+    )
+      return false;
+    return true;
+  };
+}
 
 /** Prove that deleting the second source element preserves the media's authored presentation. */
 export function joinSourceCheck(

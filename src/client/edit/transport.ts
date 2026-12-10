@@ -150,6 +150,7 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
   /** The start waiting on `ready`, until it runs or any other transport change replaces it. */
   let waiting = 0;
   let starts = 0;
+  let observer: ((now: number) => void) | null = null;
 
   const clamp = (frame: number) =>
     Math.max(0, Math.min(get().duration - 1, frame));
@@ -224,6 +225,7 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
       set({ frame });
       if (state.kind !== "playing") show(frame);
     }
+    observer?.(now);
     tick = requestAnimationFrame(advance);
   }
 
@@ -319,6 +321,10 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
      */
     waitToStart(next: (() => Promise<void> | null) | null) {
       ready = next;
+    },
+    /** Calls `next` on every display frame of playback, once the playhead has moved. */
+    observe(next: ((now: number) => void) | null) {
+      observer = next;
     },
     setMomentary(momentary: boolean) {
       if (get().momentary !== momentary) set({ momentary });
