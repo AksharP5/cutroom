@@ -720,6 +720,8 @@ export const ScriptPanel = memo(function ScriptPanel({
               const from = { x: event.clientX, y: event.clientY };
               let over: string | null = null;
               const move = (moved: MouseEvent) => {
+                // A release outside the window, such as after switching apps, never reaches it.
+                if (!(moved.buttons & 1)) return stop();
                 if (
                   over === null &&
                   Math.hypot(moved.clientX - from.x, moved.clientY - from.y) <
@@ -733,16 +735,21 @@ export const ScriptPanel = memo(function ScriptPanel({
                 extendTo(word);
               };
               const release = () => {
-                window.removeEventListener("mousemove", move);
-                window.removeEventListener("mouseup", release);
+                stop();
                 if (over === null) return;
                 // The browser sends that click in this same task.
                 dragged.current = true;
                 setTimeout(() => (dragged.current = false));
                 seekTo(active.words.find((word) => word.id === over));
               };
+              const stop = () => {
+                window.removeEventListener("mousemove", move);
+                window.removeEventListener("mouseup", release);
+                window.removeEventListener("blur", stop);
+              };
               window.addEventListener("mousemove", move);
               window.addEventListener("mouseup", release);
+              window.addEventListener("blur", stop);
             }}
           >
             {chunks.map((words) => (

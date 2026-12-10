@@ -126,6 +126,28 @@ test("dragging across words selects them live", async ({ page, request }) => {
   await expect(
     page.getByRole("region", { name: "Script editor" }).getByText("3 words"),
   ).toBeVisible();
+
+  // A drag whose release lands outside the window ends at the next move without the button.
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(to.x, to.y, { steps: 8 });
+  await page.evaluate((at) => {
+    document.elementFromPoint(at.x, at.y)!.dispatchEvent(
+      new MouseEvent("mousemove", {
+        bubbles: true,
+        buttons: 0,
+        clientX: at.x,
+        clientY: at.y,
+      }),
+    );
+  }, back);
+  expect(await selectedWords(page)).toEqual([
+    "charlie",
+    "delta",
+    "echo",
+    "foxtrot",
+  ]);
+  await page.mouse.up();
 });
 
 test("a drag across words starts no browser text selection", async ({
