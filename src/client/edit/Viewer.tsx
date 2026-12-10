@@ -1455,6 +1455,8 @@ export function Viewer({
         fullscreen ? "edit-stage" : "edit-stage edit-stage-with-programme"
       }
       data-handoff={handoff.kind}
+      // A captured pan takes its cursor from the stage, not the overlay under the pointer.
+      style={hand ? { cursor: hand } : undefined}
       onPointerEnter={() => (hovered.current = true)}
       onPointerLeave={() => (hovered.current = false)}
       onPointerDownCapture={(event) => {

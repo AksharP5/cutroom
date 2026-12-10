@@ -151,6 +151,12 @@ test("Space-drag and middle-drag pan a zoomed picture, and a Space tap still pla
   expect(middle.x - panned.x).toBe(-100);
   expect(middle.y - panned.y).toBe(-40);
 
+  // The stage holds the pointer during a pan, so it carries the cursor.
+  await page.mouse.move(centre.x, centre.y);
+  await page.mouse.down({ button: "middle" });
+  await expect(page.locator(".edit-stage")).toHaveCSS("cursor", "grabbing");
+  await page.mouse.up({ button: "middle" });
+
   // The picture's edge stops at the stage's edge.
   await drag(page, centre, { x: 5000, y: 5000 }, "middle");
   const edge = await pictureBox(page);
