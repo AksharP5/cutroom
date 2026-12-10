@@ -64,7 +64,7 @@ test("lint errors get a sibling red button that opens Code, a finding jumps to i
   await expect(findings.getByRole("heading")).toHaveText("1 error");
 });
 
-test("an authored timeline still seeks while lint warns about root script and CSS", async ({
+test("an authored timeline still seeks while lint notes its root script and CSS", async ({
   page,
   request,
 }, testInfo) => {
@@ -89,7 +89,7 @@ test("an authored timeline still seeks while lint warns about root script and CS
   await page.goto(`/#project/${project.id}`);
   const switcher = page.locator(".project-switcher");
   await expect(switcher).toHaveText("Authored timeline");
-  await expect(switcher).toHaveAccessibleDescription("2 warnings");
+  await expect(switcher).not.toHaveAccessibleDescription(/warning/);
   await expect(page.locator(".project-lint-errors")).toHaveCount(0);
   const title = page.frameLocator("iframe[data-live]").locator("#title");
   await expect(title).toHaveCSS("color", "rgb(40, 120, 200)");
@@ -101,6 +101,7 @@ test("an authored timeline still seeks while lint warns about root script and CS
   await expect(title).toHaveCSS("opacity", "0.5");
   await (await menuRow(page, "Project", "Code")).click();
   const findings = page.getByRole("region", { name: "Lint findings" });
+  await expect(findings.getByRole("heading")).toHaveText("2 notes");
   const script = findings.getByRole("button", {
     name: /Move custom JavaScript/,
   });
@@ -167,7 +168,7 @@ test("warnings with notes leave the header clean and Code's heading counts every
     join(project.path, "index.html"),
     [
       '<!doctype html><html><head><script src="assets/vendor/gsap.min.js"></script>',
-      "<style>#title { color: rgb(235, 235, 240); font-size: 48px; }</style></head>",
+      "<style>#title { color: rgb(235, 235, 240); font-size: 48px; transition: opacity 1s; }</style></head>",
       '<body><main id="main" data-composition-id="main" data-width="1920" data-height="1080" data-fps="30" data-duration="4">',
       '<div id="title" class="clip" data-start="0" data-duration="4" data-track-index="0">Title</div></main>',
       "<script>window.__custom = true;</script>",
@@ -177,13 +178,13 @@ test("warnings with notes leave the header clean and Code's heading counts every
   await page.goto(`/#project/${project.id}`);
   const switcher = page.locator(".project-switcher");
   await expect(switcher).toHaveText("Authored cut");
-  await expect(switcher).toHaveAccessibleDescription("2 warnings");
+  await expect(switcher).toHaveAccessibleDescription("1 warning");
   await expect(page.locator(".project-lint-errors")).toHaveCount(0);
 
   await (await menuRow(page, "Project", "Code")).click();
   const findings = page.getByRole("region", { name: "Lint findings" });
-  await expect(findings.getByRole("heading")).toHaveText("2 warnings, 1 note");
-  await expect(findings.getByRole("button")).toHaveCount(3);
+  await expect(findings.getByRole("heading")).toHaveText("1 warning, 3 notes");
+  await expect(findings.getByRole("button")).toHaveCount(4);
 });
 
 test("mixed errors and warnings show only the error count in the header while Code counts both", async ({
@@ -201,7 +202,7 @@ test("mixed errors and warnings show only the error count in the header while Co
     join(project.path, "index.html"),
     [
       '<!doctype html><html><body><main data-composition-id="main" data-fps="30" data-width="1920" data-height="1080" data-duration="6" data-no-timeline>',
-      '  <div id="title" class="clip" style="place-items:center" data-start="0" data-duration="2" data-track-index="1">Title</div>',
+      '  <div id="title" class="clip" style="place-items:center; transition: opacity 1s" data-start="0" data-duration="2" data-track-index="1">Title</div>',
       '  <video id="broll" class="clip" data-start="2" data-duration="3" data-track-index="0" src="assets/broll.mp4"></video>',
       "</main></body></html>",
     ].join("\n"),
@@ -217,6 +218,8 @@ test("mixed errors and warnings show only the error count in the header while Co
 
   await errorButton.click();
   const findings = page.getByRole("region", { name: "Lint findings" });
-  await expect(findings.getByRole("heading")).toHaveText("2 errors, 1 warning");
-  await expect(findings.getByRole("button")).toHaveCount(3);
+  await expect(findings.getByRole("heading")).toHaveText(
+    "2 errors, 1 warning, 1 note",
+  );
+  await expect(findings.getByRole("button")).toHaveCount(4);
 });

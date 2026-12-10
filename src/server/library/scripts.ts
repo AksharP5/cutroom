@@ -11,11 +11,19 @@ export const gsapDist = dirname(
   fileURLToPath(import.meta.resolve("gsap/dist/gsap.min.js")),
 );
 
-/** GSAP from the CDN registry items use, which a project can load from its own copy instead. */
-const CDN_GSAP =
-  /(["'])https:\/\/cdn\.jsdelivr\.net\/npm\/gsap@[\d.]+\/dist\/([A-Za-z0-9]+(?:\.min)?\.js)\1/g;
+/** GSAP from the CDN registry items and stock HyperFrames examples use, which Cutroom ships. */
+const CDN_GSAP_URL =
+  /https:\/\/cdn\.jsdelivr\.net\/npm\/gsap@[\d.]+\/dist\/([A-Za-z0-9]+(?:\.min)?\.js)/;
+const CDN_GSAP = new RegExp(`(["'])${CDN_GSAP_URL.source}\\1`, "g");
+const CDN_GSAP_ONLY = new RegExp(`^${CDN_GSAP_URL.source}$`);
 
 const vendorable = (file: string) => existsSync(join(gsapDist, file));
+
+/** The bundled GSAP file a CDN GSAP URL names, when Cutroom ships it. */
+export function bundledGsapFile(url: string) {
+  const file = CDN_GSAP_ONLY.exec(url.trim())?.[1];
+  return file && vendorable(file) ? file : undefined;
+}
 
 /**
  * The network URLs an item's HTML, CSS or script would load: scripts, stylesheets, imports,
@@ -45,13 +53,7 @@ export function onlineReferences(text: string) {
       ),
       ...links,
     ]),
-  ].filter((url) => {
-    const gsap =
-      /^https:\/\/cdn\.jsdelivr\.net\/npm\/gsap@[\d.]+\/dist\/([A-Za-z0-9]+(?:\.min)?\.js)$/.exec(
-        url,
-      );
-    return !(gsap && vendorable(gsap[1]!));
-  });
+  ].filter((url) => !bundledGsapFile(url));
 }
 
 /** An item's HTML with GSAP and its plugins loaded from the project's own copies, and which. */
