@@ -5,6 +5,8 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { z } from "zod";
 import { parseAutomation } from "@hyperframes/core/audio-automation";
+import { normalizeCarveSettings } from "@hyperframes/core/audio-carve";
+import { parseAudioFxChain } from "@hyperframes/core/audio-fx";
 import { volumePoints } from "../src/shared/timeline/mix";
 import {
   ProjectDocumentSchema,
@@ -2395,6 +2397,156 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
       await stepMcp(client, project.id);
       await stepMcp(client, project.id);
       expect(await timeline()).toEqual(initial);
+    } finally {
+      await client.close();
+      server.stop(true);
+      await fixture.close();
+    }
+  },
+);
+
+test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
+  "agents carve a bed under a voice in the bands it speaks in, replacing a carve HyperFrames Studio wrote, in one undo step",
+  async () => {
+    const fixture = await timelineFixture();
+    const { project } = fixture;
+    // A voice loudest around 2.5 kHz, speaking 1-2 s and 5-6 s over a 7 s bed.
+    for (const [name, expression] of [
+      [
+        "voice.wav",
+        "(0.2*sin(2*PI*2500*t)+0.02*sin(2*PI*200*t))*(between(t,1,2)+between(t,5,6))",
+      ],
+      ["music.wav", "0.3*sin(2*PI*110*t)"],
+    ])
+      expect(
+        Bun.spawnSync([
+          "ffmpeg",
+          "-v",
+          "error",
+          "-f",
+          "lavfi",
+          "-i",
+          `aevalsrc='${expression}':d=7:s=48000`,
+          join(project.path, name!),
+        ]).exitCode,
+      ).toBe(0);
+    // Studio's carve from before its one-knob settings: one voice and a 6 dB depth.
+    const studioChain = {
+      version: 1,
+      nodes: [
+        { type: "compressor", id: "n1" },
+        {
+          type: "peaking",
+          id: "n2",
+          fromCarve: true,
+          params: { frequency: 400, gain: -6, q: 1.4 },
+        },
+        {
+          type: "peaking",
+          id: "n3",
+          fromCarve: true,
+          params: { frequency: 630, gain: -3, q: 1.4 },
+        },
+        { type: "gain", id: "n4", params: { gain: -3 } },
+      ],
+    };
+    await writeFile(
+      join(project.path, "index.html"),
+      `<main data-composition-id="main" data-duration="7" data-fps="30"><audio id="voice" src="voice.wav" data-start="0" data-duration="7" data-track-index="0"></audio><audio id="music" src="music.wav" data-start="0" data-duration="7" data-track-index="1" data-fx-chain='${JSON.stringify(studioChain)}' data-fx-carve='{"source":"voice","maxCutDb":6}'></audio></main>`,
+    );
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: createMcpHttpHandler({
+        fetch: (url, init) => fixture.app.request(url, init),
+      }),
+    });
+    const client = new Client({ name: "audio-test", version: "1" });
+    try {
+      await client.connect(
+        new StreamableHTTPClientTransport(
+          new URL(`http://127.0.0.1:${server.port}/mcp`),
+        ),
+      );
+      const music = async () =>
+        TimelineViewSchema.parse(
+          await (
+            await fixture.request(`/projects/${project.id}/timeline`)
+          ).json(),
+        ).timeline.clips.find(({ id }) => id === "music")!;
+      const before = await music();
+      expect(before.carve).toEqual({
+        enabled: true,
+        sources: ["voice"],
+        strength: 0.25,
+      });
+      expect(before.fx.map((node) => node.carve ?? false)).toEqual([
+        false,
+        true,
+        true,
+        false,
+      ]);
+      const carved = z
+        .object({
+          structuredContent: z.object({
+            result: z.looseObject({
+              measured: z.object({
+                voices: z.array(z.string()),
+                bands: z.array(
+                  z.object({
+                    freq: z.number(),
+                    gainDb: z.number(),
+                    q: z.number(),
+                  }),
+                ),
+              }),
+            }),
+          }),
+        })
+        .parse(
+          await client.callTool({
+            name: "audio_carve",
+            arguments: { projectId: project.id, bed: "music", strength: 0.5 },
+          }),
+        ).structuredContent.result.measured;
+      expect(carved.voices).toEqual(["voice"]);
+      const deepest = carved.bands.toSorted((a, b) => a.gainDb - b.gainDb)[0]!;
+      expect(deepest.freq).toBe(2500);
+      const after = await music();
+      expect(after.carve).toEqual({
+        enabled: true,
+        sources: ["voice"],
+        strength: 0.5,
+      });
+      // The new cuts take the old ones' place; the hand-made effects around them stay.
+      expect(
+        after.fx.map(({ id, type, carve }) => [type, carve ?? false]),
+      ).toEqual([
+        ["compressor", false],
+        ...carved.bands.map(() => ["peaking", true]),
+        ["gain", false],
+      ]);
+      expect(
+        after.fx
+          .filter((node) => node.carve)
+          .map(({ params }) => [params.frequency, params.gain, params.q]),
+      ).toEqual(carved.bands.map(({ freq, gainDb, q }) => [freq, gainDb, q]));
+      // What Studio reads back from the file.
+      const html = await readFile(join(project.path, "index.html"), "utf8");
+      const attribute = (name: string) =>
+        JSON.parse(
+          new RegExp(`id="music"[^>]*${name}='([^']*)'`).exec(html)![1]!,
+        );
+      expect(normalizeCarveSettings(attribute("data-fx-carve"))).toEqual(
+        after.carve!,
+      );
+      expect(
+        parseAudioFxChain(JSON.stringify(attribute("data-fx-chain"))).nodes.map(
+          (node) => node.fromCarve ?? false,
+        ),
+      ).toEqual(after.fx.map((node) => node.carve ?? false));
+      await stepMcp(client, project.id);
+      expect(await music()).toEqual(before);
     } finally {
       await client.close();
       server.stop(true);

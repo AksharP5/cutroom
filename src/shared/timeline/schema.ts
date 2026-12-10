@@ -8,6 +8,7 @@ import { MAX_AUTOMATION_POINTS } from "@hyperframes/core/audio-automation";
 // The export worker loads this file in Node, which needs the extension.
 import {
   canonicalMainVolume,
+  CarveSettingsSchema,
   FxChainInputSchema,
   FxNodeSchema,
   MAX_FX_NODES,
@@ -505,6 +506,11 @@ export const ClipSchema = z.object({
     .default([])
     .describe(
       "Audio effects on the clip's sound, in signal order, from HyperFrames' data-fx-chain. enabled false is bypassed. Change them with setClip.fx",
+    ),
+  carve: CarveSettingsSchema.nullable()
+    .default(null)
+    .describe(
+      "The voices this bed is carved under, from HyperFrames' data-fx-carve; its bands are the fx entries marked carve. null for none. Carve with audio_carve",
     ),
   versions: z
     .array(TimelineVersionSchema)
@@ -1110,6 +1116,23 @@ export const CommandSchema = z.discriminatedUnion("type", [
       fx: FxChainInputSchema.optional().describe(
         "Replace the clip's audio effects, in signal order. Each entry is an effect {type, params, enabled, id} or a preset {preset}; an entry naming an existing id keeps the values it leaves out. [] removes them",
       ),
+      carve: CarveSettingsSchema.omit({ enabled: true })
+        .extend({
+          bands: z
+            .array(
+              z.object({
+                freq: z.number().min(20).max(20_000),
+                gainDb: z.number().min(-40).max(0),
+                q: z.number().min(0.1).max(20),
+              }),
+            )
+            .min(1)
+            .max(6),
+        })
+        .optional()
+        .describe(
+          "Carve the clip under voices: these peaking cuts replace the ones an earlier carve wrote, and the settings are saved in data-fx-carve. audio_carve measures them",
+        ),
       opacity: opacity.nullable().optional(),
       x: position.optional(),
       y: position.optional(),

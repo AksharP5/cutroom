@@ -18,6 +18,7 @@ import {
   HF_AUDIO_FX_PRESET_IDS,
   getAudioFxPreset,
 } from "@hyperframes/core/audio-fx-presets";
+import { normalizeCarveSettings } from "@hyperframes/core/audio-carve";
 import { z } from "zod";
 
 /** A chain this long is far past any rack a person builds, and keeps a document's graph bounded. */
@@ -74,6 +75,8 @@ export const FxNodeSchema = z
     label: z.string().max(200).nullable(),
     /** The preset that added this node, which the rack groups it under. */
     preset: z.string().nullable(),
+    /** One of the peaking filters a voice carve wrote, which the next carve replaces. */
+    carve: z.literal(true).optional(),
     params: fxParams,
   })
   .superRefine(({ type, params }, context) =>
@@ -155,13 +158,14 @@ export function readFxChain(attribute: string | undefined): FxNode[] {
     enabled: node.enabled !== false,
     label: node.label ?? null,
     preset: node.fromPreset ?? null,
+    ...(node.fromCarve && { carve: true as const }),
     params: normalizeAudioFxParams(node.type, node.params),
   }));
 }
 
 /**
  * Timeline effects as a `data-fx-chain` attribute, or null for none. Nodes keep what Cutroom does
- * not edit from the chain they replace, by id: a carve's or an EQ's marks, and a preset's amount.
+ * not edit from the chain they replace, by id: an EQ's and the leveller's marks, and a preset's amount.
  */
 export function writeFxChain(
   nodes: readonly FxNode[],
@@ -181,7 +185,7 @@ export function writeFxChain(
         (each) => each.id === node.id && each.type === node.type,
       );
       return {
-        ...(old?.fromCarve && { fromCarve: true }),
+        ...(node.carve && { fromCarve: true }),
         ...(old?.fromEq && { fromEq: old.fromEq }),
         ...(old?.fromLeveller && { fromLeveller: true }),
         ...(old?.presetAmount !== undefined &&
@@ -211,8 +215,31 @@ export function compactFxNode(node: FxNode) {
     ...(!node.enabled && { enabled: false }),
     ...(node.label && { label: node.label }),
     ...(node.preset && { preset: node.preset }),
+    ...(node.carve && { carve: true }),
     ...(Object.keys(params).length && { params }),
   };
+}
+
+/** HyperFrames' `data-fx-carve`: which voices a bed makes room for, and how hard. */
+export const CarveSettingsSchema = z.object({
+  sources: z
+    .array(z.string().min(1))
+    .describe(
+      "The voice clips, or the bus holding them, the bed was carved against",
+    ),
+  strength: z.number().min(0).max(1).describe("How hard to carve, 0 to 1"),
+  enabled: z.boolean(),
+});
+export type CarveSettings = z.infer<typeof CarveSettingsSchema>;
+
+/** A `data-fx-carve` attribute as HyperFrames reads it, or null when there is none or it is not JSON. */
+export function readCarve(attribute: string | undefined): CarveSettings | null {
+  if (attribute === undefined) return null;
+  try {
+    return normalizeCarveSettings(JSON.parse(attribute));
+  } catch {
+    return null;
+  }
 }
 
 /** The master bus effect that carries the mix's loudness normalization. */
