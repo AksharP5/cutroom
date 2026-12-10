@@ -95,7 +95,7 @@ jobs:
         env:
           SHARD: ${{ matrix.shard }}
           # Give render-heavy shards fewer tests to balance wall time.
-          PWTEST_SHARD_WEIGHTS: "30:21:11:17.6:9.8:10.6"
+          PWTEST_SHARD_WEIGHTS: "299:212:109:176:98:106"
         run: bun run test:e2e --shard="$SHARD" --reporter=list,./e2e/teardown-watchdog.ts --global-timeout=2520000
       - name: Run performance shard
         if: matrix.perf
