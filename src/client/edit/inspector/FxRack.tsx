@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
-import type { MouseEvent } from "react";
+import type { MouseEvent, ReactNode } from "react";
 import { CaretRight, Power, X } from "@phosphor-icons/react";
 import { HF_AUDIO_FX, getAudioFxDef } from "@hyperframes/core/audio-fx";
 import type { HfAudioFxParam } from "@hyperframes/core/audio-fx";
@@ -7,11 +7,19 @@ import {
   HF_AUDIO_FX_PRESETS,
   HF_AUDIO_FX_PRESET_FAMILIES,
 } from "@hyperframes/core/audio-fx-presets";
+import {
+  applyAudioFxProfile,
+  audioFxProfileStrength,
+  getAudioFxProfile,
+} from "@hyperframes/core/audio-fx-profiles";
+import type { HfAudioFxProfile } from "@hyperframes/core/audio-fx-profiles";
+import { HF_AUDIO_FX_JOBS } from "@hyperframes/core/audio-fx-jobs";
 import { fxInput } from "../../../shared/timeline/fx";
 import type { FxInput, FxNode } from "../../../shared/timeline/fx";
 import { openContextMenu } from "../../components/ContextMenu";
 import type { MenuItem } from "../../components/menu";
 import { SelectMenu } from "../../components/SelectMenu";
+import { GradeSlider } from "./ColorSection";
 
 const GROUPS = ["filter", "dynamics", "nonlinear", "time"] as const;
 
@@ -58,8 +66,13 @@ export function FxRack({
     );
   const add = (label: string, entry: FxInput) =>
     onChange(label, [...inputs, entry]);
-  const effects = () =>
-    grouped(
+  const effects = (): MenuItem[] => [
+    ...HF_AUDIO_FX_JOBS.map((job) => ({
+      label: job.label,
+      run: () => add(`Add ${job.label}`, { job: job.id }),
+    })),
+    "separator",
+    ...grouped(
       GROUPS,
       HF_AUDIO_FX,
       (def) => def.group,
@@ -67,7 +80,8 @@ export function FxRack({
         label: def.label,
         run: () => add(`Add ${def.label}`, { type: def.id }),
       }),
-    );
+    ),
+  ];
   // The menu hangs from its button, as the menu key opens a context menu.
   const menu = (
     event: MouseEvent<HTMLButtonElement>,
@@ -109,6 +123,25 @@ export function FxRack({
         const def = getAudioFxDef(node.type)!;
         const name = node.label ?? def.label;
         const expanded = open === node.id;
+        const profile = getAudioFxProfile(node.type);
+        const edit = (label: string, params: FxNode["params"]) =>
+          onChange(label, replace(node.id, { params }));
+        const params = def.params.map((param) => (
+          <FxParam
+            key={`${node.id}:${param.key}`}
+            param={param}
+            value={node.params[param.key]!}
+            disabled={disabled}
+            onCommit={(value) =>
+              edit(
+                param.label === name
+                  ? `Edit ${name}`
+                  : `Edit ${name} ${param.label.toLowerCase()}`,
+                { ...node.params, [param.key]: value },
+              )
+            }
+          />
+        ));
         return (
           <div
             key={node.id}
@@ -156,25 +189,21 @@ export function FxRack({
                 <X size={12} />
               </button>
             </div>
-            {expanded &&
-              def.params.map((param) => (
-                <FxParam
-                  key={`${node.id}:${param.key}`}
-                  param={param}
-                  value={node.params[param.key]!}
+            {expanded && !profile && params}
+            {expanded && profile && (
+              <>
+                <FxProfile
+                  type={node.type}
+                  profile={profile}
+                  params={node.params}
                   disabled={disabled}
-                  onCommit={(value) =>
-                    onChange(
-                      param.label === name
-                        ? `Edit ${name}`
-                        : `Edit ${name} ${param.label.toLowerCase()}`,
-                      replace(node.id, {
-                        params: { ...node.params, [param.key]: value },
-                      }),
-                    )
+                  onCommit={(params) =>
+                    edit(`Edit ${name} ${profile.label.toLowerCase()}`, params)
                   }
                 />
-              ))}
+                <FxAdvanced>{params}</FxAdvanced>
+              </>
+            )}
           </div>
         );
       })}
@@ -206,6 +235,82 @@ export function FxRack({
         >
           Add preset
         </button>
+      </div>
+    </div>
+  );
+}
+
+/** An effect's own settings, folded under its one knob. */
+function FxAdvanced({ children }: { children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button
+        className="inspector-fx-advanced"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+      >
+        <CaretRight size={10} aria-hidden />
+        Advanced
+      </button>
+      {open && children}
+    </>
+  );
+}
+
+/** The one knob over an effect's settings, 0 to 100% between its two ends. */
+function FxProfile({
+  type,
+  profile,
+  params,
+  disabled,
+  onCommit,
+}: {
+  type: string;
+  profile: HfAudioFxProfile;
+  params: FxNode["params"];
+  disabled: boolean;
+  onCommit(params: FxNode["params"]): void;
+}) {
+  const { label, ends, derives } = profile;
+  const same = (a: FxNode["params"], b: FxNode["params"]) =>
+    derives.every((key) => a[key] === b[key]);
+  // A profile rounds what it sets, so neighbouring strengths can save the same settings and the
+  // chain cannot say which was picked. The one picked shows while the settings are its own.
+  const [held, setHeld] = useState<{
+    strength: number;
+    params: FxNode["params"];
+  } | null>(null);
+  const strength =
+    held && same(held.params, params)
+      ? held.strength
+      : audioFxProfileStrength(type, params);
+  const [live, setLive] = useState<number | null>(null);
+  useEffect(() => setLive(null), [strength]);
+  const commit = (next: number) => {
+    const applied = applyAudioFxProfile(type, next, params);
+    setHeld({ strength: next, params: applied });
+    if (!same(applied, params)) onCommit(applied);
+  };
+  return (
+    <div
+      className="inspector-field inspector-fx-profile"
+      title={`${ends.low} to ${ends.high}`}
+    >
+      <label onDoubleClick={() => commit(0.5)}>{label}</label>
+      <div className="inspector-value">
+        <GradeSlider
+          label={label}
+          value={strength}
+          min={0}
+          max={1}
+          step={0.01}
+          disabled={disabled}
+          onPreview={setLive}
+          onCommit={commit}
+          onReset={() => commit(0.5)}
+        />
+        <output>{Math.round((live ?? strength) * 100)}%</output>
       </div>
     </div>
   );
