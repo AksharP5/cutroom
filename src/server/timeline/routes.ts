@@ -719,8 +719,10 @@ export function createTimelineRoutes(
       composition,
       current.parsed,
       edited,
-      rippleTakes &&
-        new Set(current.parsed.timeline.clips.map((clip) => clip.id)),
+      rippleTakes && {
+        before: new Set(current.parsed.timeline.clips.map((clip) => clip.id)),
+        captions: rippleTakes,
+      },
     );
     const freezes = new Map(
       timeline.clips.flatMap(({ id }) => {

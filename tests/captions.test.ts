@@ -778,3 +778,43 @@ test("captions follow a ripple delete on the timeline in the same undo step, unl
     await fixture.close();
   }
 });
+
+test("a ripple leaves captions alone while any of their pieces sits on a locked track", async () => {
+  const { fixture, project, json } = await captionsFixture();
+  try {
+    const transcript = TranscriptSchema.parse(
+      await json("/transcripts/import", "POST", {
+        mediaPath: "talk.mp4",
+        words,
+      }),
+    );
+    const { clipId, file } = CaptionsViewSchema.parse(
+      await json("/captions", "POST", {
+        action: "generate",
+        transcriptId: transcript.id,
+      }),
+    );
+    const view = async () => TimelineViewSchema.parse(await json("/timeline"));
+    const edit = async (...commands: unknown[]) =>
+      json("/commands", "POST", {
+        expectedRevision: (await view()).revision,
+        commands,
+      });
+    await edit({ type: "split", at: 180, clipIds: [clipId] });
+    const { timeline } = await view();
+    const track = timeline.clips.find((clip) => clip.id === clipId)!.track;
+    const second = timeline.clips.find(
+      (clip) => clip.track === track && clip.id !== clipId,
+    )!;
+    await edit(
+      { type: "setTrack", index: track + 1, kind: "video", name: "Held" },
+      { type: "move", clipIds: [second.id], trackBy: 1 },
+      { type: "setTrack", index: track + 1, locked: true },
+    );
+    const captions = await readFile(join(project.path, file), "utf8");
+    await edit({ type: "removeRange", from: 120, to: 165, ripple: true });
+    expect(await readFile(join(project.path, file), "utf8")).toBe(captions);
+  } finally {
+    await fixture.close();
+  }
+});

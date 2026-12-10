@@ -560,9 +560,10 @@ export async function followTranscript(
 
 /**
  * Captions that follow a timeline edit of the composition `parsed`, which leaves `timeline`. A
- * transcript's captions follow when the edit changed a clip or track its words could play on,
- * and their track is unlocked with sync lock on, as a ripple would move them; `before`, the
- * clip ids before a Script edit, makes them follow regardless, merging pieces the edit split.
+ * transcript's captions follow when the edit changed a clip, track or bus its words could play
+ * on, and every track holding them is unlocked with sync lock on, as a ripple would move them.
+ * A Script edit's own captions, named in `script.captions`, follow regardless, merging pieces the
+ * edit split from the clips `script.before` held.
  */
 export async function followEdit(
   project: Project,
@@ -570,7 +571,7 @@ export async function followEdit(
   sourceFile: string,
   parsed: ParsedComposition,
   timeline: Timeline,
-  before?: ReadonlySet<string>,
+  script?: { before: ReadonlySet<string>; captions: ReadonlySet<string> },
 ) {
   const files: FileMutationInput[] = [];
   const own = transcripts.filter(
@@ -603,32 +604,38 @@ export async function followEdit(
       : [];
   });
   if (!placed.length) return { timeline, files };
-  const tracksChanged = !Bun.deepEquals(
-    parsed.timeline.tracks,
-    timeline.tracks,
-  );
+  const mixChanged =
+    !Bun.deepEquals(parsed.timeline.tracks, timeline.tracks) ||
+    !Bun.deepEquals(
+      parsed.timeline.authoredAudioGroups,
+      timeline.authoredAudioGroups,
+    );
   let followed = timeline;
   for (const transcript of own) {
     const captions = placed.filter(
       (item) => item.captions.transcriptId === transcript.id,
     );
     if (!captions.length) continue;
-    if (!before) {
+    const scripted = captions.some(({ clipId }) =>
+      script?.captions.has(clipId),
+    );
+    if (!scripted) {
       const plays = (list: readonly Clip[]) =>
         list.filter(
           (clip) =>
             clip.src !== null &&
             localMediaPath(sourceFile, clip.src) === transcript.mediaPath,
         );
-      const track = timeline.tracks.find(
-        (track) =>
-          track.index ===
-          timeline.clips.find(({ id }) => id === captions[0]!.clipId)!.track,
+      const held = new Set(
+        captions.map(
+          ({ clipId }) => timeline.clips.find(({ id }) => id === clipId)!.track,
+        ),
       );
       if (
-        track?.locked ||
-        track?.syncLock === false ||
-        (!tracksChanged &&
+        timeline.tracks.some(
+          (track) => held.has(track.index) && (track.locked || !track.syncLock),
+        ) ||
+        (!mixChanged &&
           Bun.deepEquals(plays(parsed.timeline.clips), plays(timeline.clips)))
       )
         continue;
@@ -639,7 +646,7 @@ export async function followEdit(
       followed,
       captionsFrame(parsed, followed),
       captions,
-      { before },
+      { before: scripted ? script?.before : undefined },
     );
     if (!result) continue;
     followed = result.timeline;
