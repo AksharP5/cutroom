@@ -26,6 +26,7 @@ import {
 } from "./keyframes";
 import { titleStyle } from "./titles";
 import { transitionStyle } from "./transitions";
+import { VERSIONS_ATTRIBUTE } from "./versions";
 
 type SourceElement = ParsedComposition["root"];
 
@@ -204,6 +205,78 @@ const joinWindow = new Set([
   "data-fade-out",
   KEYFRAMES_ATTRIBUTE,
 ]);
+
+const rejoinWindow = new Set([
+  ...joinWindow,
+  "data-end",
+  VERSIONS_ATTRIBUTE,
+  "data-cutroom-speed-span",
+  "data-transition-in",
+  "data-transition-in-duration",
+  "data-transition-in-align",
+  "data-transition-in-under",
+  "data-transition-out",
+  "data-transition-out-duration",
+  "data-transition-out-align",
+  "data-transition-out-under",
+]);
+
+/**
+ * Whether an automatic ripple rejoin can remove `right`'s element without dropping authored HTML
+ * (classes, custom attributes, inner markup, CSS ID rules, or start references). Lazily indexes
+ * document styles and references only when a candidate pair actually matches on attributes.
+ */
+export function rejoinSourceCheck(parsed: ParsedComposition) {
+  let refs: { cssIds: Set<string>; startReferences: Set<string> } | null = null;
+  const documentRefs = () => {
+    if (refs) return refs;
+    const elements = scopeElements(parsed.roots, parsed.scope);
+    const css = joinStyles(parsed, elements);
+    const startReferences = new Set(
+      elements.flatMap(({ attrs }) => {
+        const start = parseStartExpression(attrs["data-start"]);
+        return start?.kind === "reference" ? [start.refId] : [];
+      }),
+    );
+    refs = { cssIds: css.ids, startReferences };
+    return refs;
+  };
+  const attrsOf = (element: SourceElement) =>
+    Object.fromEntries(
+      Object.entries(element.attrs).filter(([name]) => !rejoinWindow.has(name)),
+    );
+  return (left: Clip, right: Clip): boolean => {
+    const a = parsed.elements.get(left.id);
+    const b = parsed.elements.get(right.id);
+    // A piece created earlier in the same batch is already a clone of `left`.
+    if (!a || !b) return true;
+    if (
+      a.tag !== b.tag ||
+      a.inner !== b.inner ||
+      !parsed.nodes[a.index]?.own[1] ||
+      !parsed.nodes[b.index]?.own[1]
+    )
+      return false;
+    if (!Bun.deepEquals(attrsOf(a), attrsOf(b))) return false;
+    const aOrigin = a.attrs["data-sync-origin"];
+    const bOrigin = b.attrs["data-sync-origin"];
+    if (
+      aOrigin !== bOrigin &&
+      !(
+        left.link &&
+        right.link &&
+        aOrigin === left.link &&
+        bOrigin === right.link
+      )
+    )
+      return false;
+    const { cssIds, startReferences } = documentRefs();
+    if (startReferences.has(right.id)) return false;
+    if (cssIds.has(b.attrs.id ?? "") || cssIds.has(b.attrs["data-hf-id"] ?? ""))
+      return false;
+    return true;
+  };
+}
 
 /** Prove that deleting the second source element preserves the media's authored presentation. */
 export function joinSourceCheck(

@@ -1629,6 +1629,116 @@ test("a slower speed keeps linked clips in step across L-cuts, unlinked targets,
     }
 });
 
+test("lengthening ripples keep pieces with different alternate versions separate, and still rejoin split takes", () => {
+  const sameMedia = { src: "a.mp4", sourceDuration: 10 };
+  const state = timeline([
+    clip("head", 0, 0, 30, { sourceDuration: 10 }),
+    clip("left", 1, 0, 30, {
+      ...sameMedia,
+      mediaStart: 0,
+      versionIndex: 0,
+      versions: [
+        { name: "Main", src: "a.mp4", sourceIn: 0, sourceFps: 30 },
+        { name: "Alt A", src: "alt-a.mp4", sourceIn: 0, sourceFps: 30 },
+      ],
+    }),
+    clip("right", 1, 30, 30, {
+      ...sameMedia,
+      mediaStart: 2,
+      versionIndex: 0,
+      versions: [
+        { name: "Main", src: "a.mp4", sourceIn: 60, sourceFps: 30 },
+        { name: "Alt B", src: "alt-b.mp4", sourceIn: 0, sourceFps: 30 },
+      ],
+    }),
+  ]);
+  for (const command of [
+    { type: "setSpeed", clipId: "head", speed: 0.5 },
+    { type: "trim", clipId: "head", edge: "end", to: 60, ripple: true },
+  ] satisfies CommandInput[]) {
+    const result = run(state, command);
+    expect(positions(result)).toEqual({
+      head: [0, 0, 60],
+      left: [1, 0, 30],
+      right: [1, 60, 30],
+    });
+    expect(
+      result.clips.find((item) => item.id === "right")?.versions,
+    ).toMatchObject(state.clips[2]!.versions!);
+  }
+
+  // Linked pair where only the picture's pieces differ in inactive versions: neither track rejoins.
+  const linkedMismatch = run(
+    timeline([
+      clip("head", 0, 0, 30, { sourceDuration: 10 }),
+      clip("vL", 1, 0, 30, {
+        ...sameMedia,
+        mediaStart: 0,
+        link: "p1",
+        versionIndex: 0,
+        versions: [
+          { name: "Main", src: "a.mp4", sourceIn: 0, sourceFps: 30 },
+          { name: "Alt A", src: "alt-a.mp4", sourceIn: 0, sourceFps: 30 },
+        ],
+      }),
+      clip("vR", 1, 30, 30, {
+        ...sameMedia,
+        mediaStart: 2,
+        link: "p2",
+        versionIndex: 0,
+        versions: [
+          { name: "Main", src: "a.mp4", sourceIn: 60, sourceFps: 30 },
+          { name: "Alt B", src: "alt-b.mp4", sourceIn: 0, sourceFps: 30 },
+        ],
+      }),
+      clip("aL", 2, 0, 30, {
+        ...sameMedia,
+        kind: "audio",
+        mediaStart: 0,
+        link: "p1",
+      }),
+      clip("aR", 2, 30, 30, {
+        ...sameMedia,
+        kind: "audio",
+        mediaStart: 2,
+        link: "p2",
+      }),
+    ]),
+    { type: "setSpeed", clipId: "head", speed: 0.5 },
+  );
+  expect(positions(linkedMismatch)).toEqual({
+    head: [0, 0, 60],
+    vL: [1, 0, 30],
+    vR: [1, 60, 30],
+    aL: [2, 0, 30],
+    aR: [2, 60, 30],
+  });
+
+  // Positive case: a versioned clip split by speeding up rejoins cleanly when slowed back down.
+  const splitAndBack = timeline([
+    clip("head", 0, 0, 60, { sourceDuration: 10 }),
+    clip("bed", 1, 0, 120, {
+      ...sameMedia,
+      mediaStart: 0,
+      versionIndex: 0,
+      versions: [
+        { name: "Main", src: "a.mp4", sourceIn: 0, sourceFps: 30 },
+        { name: "Alt A", src: "alt-a.mp4", sourceIn: 15, sourceFps: 30 },
+      ],
+    }),
+  ]);
+  const faster = run(splitAndBack, {
+    type: "setSpeed",
+    clipId: "head",
+    speed: 2,
+  });
+  expect(faster.clips.filter((item) => item.track === 1)).toHaveLength(2);
+  const restored = run(faster, { type: "setSpeed", clipId: "head", speed: 1 });
+  expect(restored.clips.filter((item) => item.track === 1)).toMatchObject(
+    splitAndBack.clips.filter((item) => item.track === 1),
+  );
+});
+
 test("an unlinked ripple trim over an L-cut cuts the sound tail at the edit and moves it with what follows", () => {
   const result = run(
     timeline([

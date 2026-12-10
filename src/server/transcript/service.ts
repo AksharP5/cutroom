@@ -49,6 +49,7 @@ import {
   refreshGeneratedStyles,
   timelineReadbackMatches,
 } from "../timeline/composition";
+import { rejoinSourceCheck } from "../timeline/joinSource";
 import { compositionMediaFacts } from "../timeline/media";
 import { lockedCompositionTracks } from "../projects/lockedCompositionTracks";
 import { recordClipIds, usedClipIds } from "../projects/ids";
@@ -488,6 +489,7 @@ export function createTranscriptService(
                 onCreate: (id, origin) => origins.set(id, origin),
                 onRippleCut: count(cuts),
                 onGap: count(gaps),
+                canRejoin: rejoinSourceCheck(parsed),
               },
             );
             // Clips on other tracks that only moved are not changes to review.

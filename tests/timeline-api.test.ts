@@ -1186,6 +1186,49 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
   },
 );
 
+test("lengthening speed changes and ripple trims keep pieces with different authored HTML separate", async () => {
+  const fixture = await projectFixture();
+  fixture.app.route(
+    "/api/cutroom",
+    createTimelineRoutes(fixture.store, fixture.review),
+  );
+  try {
+    const project = await fixture.store.create({ name: "Rejoin HTML" });
+    const html = `<main data-composition-id="main" data-width="32" data-height="18" data-fps="30" data-duration="6"><video id="head" src="head.mp4" muted data-start="0" data-duration="1" data-track-index="0"></video><video id="left" src="broll.mp4" muted class="plain" data-start="0" data-duration="1" data-media-start="0" data-track-index="1"></video><video id="right" src="broll.mp4" muted class="callout" data-note="keep" data-start="1" data-duration="1" data-media-start="2" data-track-index="1"></video></main>`;
+    const api = `/projects/${project.id}`;
+    const read = async () =>
+      TimelineViewSchema.parse(
+        await (await fixture.request(`${api}/timeline`)).json(),
+      );
+    for (const command of [
+      { type: "setSpeed", clipId: "head", speed: 0.5 },
+      { type: "trim", clipId: "head", edge: "end", to: 60, ripple: true },
+    ] satisfies CommandInput[]) {
+      await writeFile(join(project.path, "index.html"), html);
+      const response = await fixture.request(`${api}/commands`, "POST", {
+        expectedRevision: (await read()).revision,
+        commands: [command],
+      });
+      expect(response.status, await response.clone().text()).toBe(200);
+      const after = await read();
+      expect(
+        after.timeline.clips
+          .filter((clip) => clip.track === 1)
+          .map((clip) => [clip.id, clip.start, clip.duration]),
+      ).toEqual([
+        ["left", 0, 30],
+        ["right", 60, 30],
+      ]);
+      const saved = await readFile(join(project.path, "index.html"), "utf8");
+      expect(saved).toContain('id="right"');
+      expect(saved).toContain('class="callout"');
+      expect(saved).toContain('data-note="keep"');
+    }
+  } finally {
+    await fixture.close();
+  }
+});
+
 test("a scene edit declares the entry layer in the same undo step", async () => {
   const fixture = await timelineFixture();
   const { project } = fixture;
