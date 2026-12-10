@@ -69,50 +69,6 @@ function firstAtOrAfter(words: readonly TranscriptWord[], source: number) {
   return low;
 }
 
-/** A clip's source line, wrapping where an authored loop restarts. */
-const clipLine = (clip: Clip, fps: Fps) =>
-  resolveClip(
-    clip,
-    fps,
-    false,
-    clip.loop && clip.sourceDuration !== null
-      ? decimalFraction(clip.sourceDuration)
-      : undefined,
-  );
-
-/** The loudest the source plays between two points of the clip, across any loop restart. */
-function windowPeak(
-  levels: Levels,
-  line: ReturnType<typeof clipLine>,
-  from: ExactTime,
-  to: ExactTime,
-  looped: boolean,
-) {
-  const first = sourceSeconds(sourceAt(line, from));
-  const last = sourceSeconds(sourceAt(line, to));
-  if (!looped) return levels.peak(first, last);
-  const span = secondsOf(subtract(to, from));
-  const steps = Math.max(1, Math.ceil(span / 0.002));
-  let peak = -Infinity;
-  let previous = first;
-  for (let step = 1; step <= steps; step++) {
-    const source = sourceSeconds(
-      sourceAt(line, add(from, decimalFraction((span * step) / steps))),
-    );
-    peak = Math.max(
-      peak,
-      source >= previous
-        ? levels.peak(previous, source)
-        : Math.max(
-            levels.peak(previous, previous),
-            levels.peak(source, source),
-          ),
-    );
-    previous = source;
-  }
-  return peak;
-}
-
 /** One clip's side of a join: its level, the word its edge cuts and the pause it keeps. */
 function measureSide(
   clip: Clip,
@@ -121,8 +77,8 @@ function measureSide(
   sound: Sound,
   transcript: Script | undefined,
 ) {
-  const looped = clip.loop === true && clip.sourceDuration !== null;
-  const line = clipLine(clip, fps);
+  // Source times here run on without wrapping; a loop's pass \`k\` plays its window shifted by k lengths.
+  const line = resolveClip(clip, fps);
   const start = frames(clip.start, fps);
   const end = frames(clip.start + clip.duration, fps);
   const at = edge === "out" ? end : start;
@@ -134,19 +90,43 @@ function measureSide(
       : secondsOf(add(start, EDGE)) > secondsOf(end)
         ? end
         : add(start, EDGE);
-  const level =
-    "levels" in sound
-      ? {
-          levelDb:
-            edge === "out"
-              ? windowPeak(sound.levels, line, inner, at, looped)
-              : windowPeak(sound.levels, line, at, inner, looped),
-        }
-      : { levelDb: null, peaks: sound.missing };
-  const side = { clipId: clip.id, src: clip.src, ...level };
+  const sourceOf = (position: ExactTime) =>
+    sourceSeconds(sourceAt(line, position));
+  const first = sourceOf(start);
+  const last = sourceOf(end);
+  const loop =
+    clip.loop && clip.sourceDuration !== null && clip.sourceDuration > first
+      ? clip.sourceDuration - first
+      : Infinity;
+  /** The pass a source time is in; an interval's end belongs to the pass it ends. */
+  const pass = (source: number, closing: boolean) =>
+    loop === Infinity
+      ? 0
+      : closing
+        ? Math.max(0, Math.ceil((source - first) / loop) - 1)
+        : Math.floor((source - first) / loop);
+  const level = () => {
+    if (!("levels" in sound)) return { levelDb: null, peaks: sound.missing };
+    const [from, to] = [sourceOf(inner), sourceOf(at)].sort((a, b) => a - b);
+    let levelDb = -Infinity;
+    for (let cycle = pass(from!, false); cycle <= pass(to!, true); cycle++) {
+      const shift = cycle * loop || 0;
+      levelDb = Math.max(
+        levelDb,
+        sound.levels.peak(
+          Math.max(from!, first + shift) - shift,
+          Math.min(to!, first + shift + loop) - shift,
+        ),
+      );
+    }
+    return { levelDb };
+  };
+  const side = { clipId: clip.id, src: clip.src, ...level() };
   if (!transcript) return { ...side, word: null, gapMs: null };
   const { words, reach } = transcript;
-  const source = sourceSeconds(sourceAt(line, at));
+  const edgeSource = sourceOf(at);
+  const shift = pass(edgeSource, edge === "out") * loop || 0;
+  const source = edgeSource - shift;
   const next = firstAtOrAfter(words, source);
   if (next && reach[next - 1]! > source + NEAR) {
     // The word losing most to the edge, of those it passes through.
@@ -170,24 +150,48 @@ function measureSide(
       gapMs: 0,
     };
   }
-  // The clip plays from \`far\` up to the edge, or from the edge on to the end of its source
-  // when a loop wraps before it reaches \`far\`.
-  const far = sourceSeconds(sourceAt(line, edge === "out" ? start : end));
-  const bound =
-    edge === "in" && looped && far < source ? clip.sourceDuration! : far;
-  const neighbour =
-    edge === "out"
-      ? next && reach[next - 1]! > bound
-        ? reach[next - 1]!
-        : null
-      : words[next] && words[next]!.start < bound
-        ? words[next]!.start
-        : null;
+  // The nearest word the clip plays on that side, in this pass or, through a loop, the one before or after.
+  const windowEnd = first + loop;
+  const latestEnd = (before: number) => {
+    const index = firstAtOrAfter(words, Math.min(before, windowEnd)) - 1;
+    return index >= 0 && reach[index]! > first
+      ? Math.min(reach[index]!, windowEnd)
+      : null;
+  };
+  const earliestStart = (after: number) => {
+    const word = words[firstAtOrAfter(words, after)];
+    return word && word.start < windowEnd ? word.start : null;
+  };
+  let neighbour: number | null;
+  if (edge === "out") {
+    const here = latestEnd(source);
+    const before =
+      here === null && loop !== Infinity ? latestEnd(Infinity) : null;
+    neighbour =
+      here !== null
+        ? here + shift
+        : before !== null
+          ? before + shift - loop
+          : null;
+    if (neighbour !== null && neighbour <= first) neighbour = null;
+  } else {
+    const here = earliestStart(source);
+    const after =
+      here === null && loop !== Infinity ? earliestStart(first) : null;
+    neighbour =
+      here !== null
+        ? here + shift
+        : after !== null
+          ? after + shift + loop
+          : null;
+    if (neighbour !== null && neighbour >= last) neighbour = null;
+  }
   if (neighbour === null) return { ...side, word: null, gapMs: null };
-  const gap = looped
-    ? Math.abs(source - neighbour) / clip.playbackRate
-    : Math.abs(secondsOf(at) - secondsAtSource(line, neighbour));
-  return { ...side, word: null, gapMs: ms(gap) };
+  return {
+    ...side,
+    word: null,
+    gapMs: ms(Math.abs(secondsOf(at) - secondsAtSource(line, neighbour))),
+  };
 }
 
 type Side = ReturnType<typeof measureSide>;
@@ -335,8 +339,8 @@ function playsOn(before: Clip, after: Clip, fps: Fps) {
   const at = frames(after.start, fps);
   return (
     Math.abs(
-      sourceSeconds(sourceAt(clipLine(before, fps), at)) -
-        sourceSeconds(sourceAt(clipLine(after, fps), at)),
+      sourceSeconds(sourceAt(resolveClip(before, fps), at)) -
+        sourceSeconds(sourceAt(resolveClip(after, fps), at)),
     ) < NEAR
   );
 }

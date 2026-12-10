@@ -284,6 +284,36 @@ test.skipIf(!ready)(
       });
       expect(looped.joins[0]!.out!.levelDb).toBeCloseTo(-6, 0);
 
+      // Loops measure the pass that plays: a 2x loop's pauses through the wrap, and an edge on a wrap
+      // hears the pass it ends, not the next one's loud start.
+      await Bun.$`ffmpeg -v error -nostdin -ss 0.5 -i ${join(project.path, "talk.wav")} -t 1 ${join(project.path, "burst-first.wav")}`;
+      await writeFile(
+        join(project.path, "passes.html"),
+        composition(4, [
+          '<audio id="fast" class="clip" src="loop.wav" loop data-start="1" data-duration="1.1" data-media-start="0" data-playback-rate="2" data-track-index="0"></audio>',
+          '<audio id="wrap" class="clip" src="burst-first.wav" loop data-start="1" data-duration="2" data-media-start="0" data-track-index="1"></audio>',
+        ]),
+      );
+      await script("passes.html", "loop.wav", words.slice(0, 1));
+      await script("passes.html", "burst-first.wav", [
+        { id: "u0", text: "first", start: 0, end: 0.3 },
+      ]);
+      let passes = await call({ composition: "passes.html", all: true });
+      for (let tries = 0; passes.summary.unmeasured && tries < 200; tries++) {
+        await Bun.sleep(50);
+        passes = await call({ composition: "passes.html", all: true });
+      }
+      // Source 0 to 0.5 at 2x before w0, and from w0's end in the second pass to source 0.2 in the third.
+      expect(passes.joins).toMatchObject([
+        { frame: 30, in: { clipId: "fast", word: null, gapMs: 250 } },
+        { frame: 30, in: { clipId: "wrap", word: null, gapMs: 0 } },
+        { frame: 63, out: { clipId: "fast", word: null, gapMs: 200 } },
+        {
+          frame: 90,
+          out: { clipId: "wrap", levelDb: -90.3, word: null, gapMs: 700 },
+        },
+      ]);
+
       // A thousand cuts, every one through a word, answer with a page, not the lot.
       await writeFile(
         join(project.path, "long.html"),
