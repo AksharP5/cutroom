@@ -10,6 +10,7 @@ import {
 } from "../../shared/captions";
 import type {
   CaptionStyle,
+  Captions,
   CaptionsEdit,
   CaptionsView,
 } from "../../shared/captions";
@@ -43,6 +44,7 @@ import {
   placedCaptions,
   createCaptionsFile,
 } from "./project";
+import type { PlacedCaptions } from "./project";
 import { cueWords, formatSubtitles, parseSubtitles } from "./subtitles";
 
 const LABELS: Record<CaptionsEdit["action"], string> = {
@@ -184,6 +186,75 @@ export function createCaptionRoutes(
     ]);
   };
 
+  /** What one edit does to a captions file's captions, checked against the first piece. */
+  const changeOf = async (
+    project: Project,
+    transcript: Transcript,
+    input: Exclude<CaptionsEdit, { action: "generate" }>,
+    placed: PlacedCaptions,
+    page: string,
+  ): Promise<(captions: Captions) => Captions> => {
+    if (input.action === "style")
+      return (captions) => ({ ...captions, style: input.style });
+    if (input.action === "font") {
+      if (input.font !== null) {
+        const declared = await compositionFonts(
+          project,
+          transcript.sourceFile,
+          page,
+        );
+        if (!declared.has(input.font))
+          throw new HttpError(422, undeclaredFontReason(input.font, declared));
+      }
+      return (captions) => ({ ...captions, font: input.font });
+    }
+    if (input.action === "transform") {
+      const known = new Set(transcript.words.map(({ id }) => id));
+      const unknown = input.wordIds.find((id) => !known.has(id));
+      if (unknown !== undefined)
+        throw new HttpError(404, `No transcript word has ID ${unknown}.`);
+      return (captions) => {
+        const transforms = new Map(Object.entries(captions.wordTransforms));
+        for (const id of input.wordIds) {
+          const value = input.transform && {
+            ...transforms.get(id),
+            ...input.transform,
+          };
+          if (value) {
+            for (const key of ["x", "y", "scale", "rotation"] as const)
+              if (value[key] === CAPTION_WORD_TRANSFORM_DEFAULTS[key])
+                delete value[key];
+          }
+          if (value && Object.keys(value).length) transforms.set(id, value);
+          else transforms.delete(id);
+        }
+        return { ...captions, wordTransforms: Object.fromEntries(transforms) };
+      };
+    }
+    if (
+      !placed.captions.groups.some((group) =>
+        group.words.some((word) => word.id === input.wordId),
+      )
+    )
+      throw new HttpError(
+        404,
+        "That word is not in the captions. It may be cut.",
+      );
+    return (captions) => {
+      const groups = captions.groups.map((group) => ({
+        ...group,
+        words: group.words.map((word) =>
+          word.id === input.wordId ? { ...word, text: input.text } : word,
+        ),
+      }));
+      const changed = { ...captions, groups };
+      return {
+        ...changed,
+        edits: Object.fromEntries(captionEdits(changed, transcript)),
+      };
+    };
+  };
+
   const edit = async (
     project: Project,
     input: CaptionsEdit,
@@ -231,25 +302,14 @@ export function createCaptionRoutes(
           expectedVersion: source.version,
         },
       ];
-    } else if (input.action === "style") {
-      files = [
-        await captionsWrite(
-          project,
-          placed,
-          { ...placed.captions, style: input.style },
-          source.content,
-        ),
-      ];
-    } else if (input.action === "font") {
-      if (input.font !== null) {
-        const declared = await compositionFonts(
-          project,
-          sourceFile,
-          source.content,
-        );
-        if (!declared.has(input.font))
-          throw new HttpError(422, undeclaredFontReason(input.font, declared));
-      }
+    } else {
+      const change = await changeOf(
+        project,
+        transcript,
+        input,
+        placed,
+        source.content,
+      );
       // A duplicated timeline gives each piece of split captions its own file.
       files = await Promise.all(
         pieces
@@ -261,71 +321,11 @@ export function createCaptionRoutes(
             captionsWrite(
               project,
               piece,
-              { ...piece.captions, font: input.font },
+              change(piece.captions),
               source.content,
             ),
           ),
       );
-    } else if (input.action === "transform") {
-      const known = new Set(transcript.words.map(({ id }) => id));
-      const unknown = input.wordIds.find((id) => !known.has(id));
-      if (unknown !== undefined)
-        throw new HttpError(404, `No transcript word has ID ${unknown}.`);
-      const transforms = new Map(
-        Object.entries(placed.captions.wordTransforms),
-      );
-      for (const id of input.wordIds) {
-        const value = input.transform && {
-          ...transforms.get(id),
-          ...input.transform,
-        };
-        if (value) {
-          for (const key of ["x", "y", "scale", "rotation"] as const)
-            if (value[key] === CAPTION_WORD_TRANSFORM_DEFAULTS[key])
-              delete value[key];
-        }
-        if (value && Object.keys(value).length) transforms.set(id, value);
-        else transforms.delete(id);
-      }
-      files = [
-        await captionsWrite(
-          project,
-          placed,
-          {
-            ...placed.captions,
-            wordTransforms: Object.fromEntries(transforms),
-          },
-          source.content,
-        ),
-      ];
-    } else {
-      const groups = placed.captions.groups.map((group) => ({
-        ...group,
-        words: group.words.map((word) =>
-          word.id === input.wordId ? { ...word, text: input.text } : word,
-        ),
-      }));
-      if (
-        !groups.some((group) =>
-          group.words.some((word) => word.id === input.wordId),
-        )
-      )
-        throw new HttpError(
-          404,
-          "That word is not in the captions. It may be cut.",
-        );
-      const captions = { ...placed.captions, groups };
-      files = [
-        await captionsWrite(
-          project,
-          placed,
-          {
-            ...captions,
-            edits: Object.fromEntries(captionEdits(captions, transcript)),
-          },
-          source.content,
-        ),
-      ];
     }
     store.writeFiles(
       project,

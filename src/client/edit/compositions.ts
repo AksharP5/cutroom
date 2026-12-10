@@ -12,6 +12,7 @@ import { api, json } from "../api";
 import { showToast } from "../workspace";
 import {
   ROOT_COMPOSITION,
+  currentCompositionEpoch,
   onCompositionGone,
   onTimelineRenamed,
   showComposition,
@@ -59,12 +60,20 @@ function go(
     parents,
     levels.get(level(projectId, composition)) ?? emptySelection,
   );
-  // A composition seen before shows at once; a new one once it is read.
-  const opened = useTimeline.getState().composition === composition;
-  if (opened) seek();
-  void (opened ? reading : reading.then(seek)).catch((error: unknown) =>
-    showToast(error instanceof Error ? error.message : String(error)),
-  );
+  const epoch = currentCompositionEpoch();
+  const { composition: open, view } = useTimeline.getState();
+  const seekNow =
+    open === composition &&
+    view !== null &&
+    (!frame || frame(view.timeline.fps) < view.timeline.duration);
+  if (seekNow) seek();
+  void reading
+    .then(() => {
+      if (!seekNow && currentCompositionEpoch() === epoch) seek();
+    })
+    .catch((error: unknown) =>
+      showToast(error instanceof Error ? error.message : String(error)),
+    );
   // The project reopens on the timeline last shown.
   if (!parents.length)
     void api(

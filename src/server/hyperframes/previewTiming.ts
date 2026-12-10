@@ -5,7 +5,13 @@ import { isAtomicTempPath } from "@hyperframes/core/atomic-file";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { ensureHfIds } from "@hyperframes/parsers/hf-ids";
-import { parse, parseFragment, serialize, serializeOuter } from "parse5";
+import {
+  defaultTreeAdapter,
+  parse,
+  parseFragment,
+  serialize,
+  serializeOuter,
+} from "parse5";
 import type { DefaultTreeAdapterTypes } from "parse5";
 import { parseFpsWithDefault } from "@hyperframes/core";
 import {
@@ -30,6 +36,15 @@ import type { PreviewTiming } from "../../shared/preview";
 import { LOOK_ATTRIBUTE } from "../../shared/timeline/look";
 import { REGION_STYLE_ATTRIBUTE } from "../../shared/timeline/regionStyle";
 import { soundSrc } from "./soundPreview";
+import { z } from "zod";
+
+/** HyperFrames' marks of a scene's parts and their manifest in a preview document. */
+const SCENE_PART_ATTR = "data-hf-scene";
+const SCENE_NO_SWAP_ATTR = "data-hf-scene-no-swap";
+const SCENE_PARTS_META = "hf-scene-parts";
+const SceneHashesSchema = z.object({
+  scenes: z.record(z.string(), z.string()),
+});
 
 /** Only these attributes are re-read by the pinned runtime's timing observer. */
 const timingAttributes = [
@@ -151,8 +166,91 @@ export function previewTiming(
   dependencies = "",
   /** The source's zoom stylesheet text, which the compiler merges into another stylesheet. */
   regionCss: string | null = null,
-): PreviewTiming {
+) {
+  return servedTiming(html, dependencies, regionCss).timing;
+}
+
+/** A served document's timing, and the markup of each scene it can swap in place. */
+export function servedTiming(
+  html: string,
+  dependencies: string,
+  regionCss: string | null,
+) {
   return timingOf(parse(html), html, dependencies, regionCss);
+}
+
+/**
+ * Takes the parts of each scene the runtime can swap in place out of `document`, leaving a
+ * marker where each part was. A scene swaps when the document's scene manifest lists it, its
+ * parts are one host and its styles, and the host holds no video, audio or script and is not
+ * marked against swapping; any other scene stays in the structure.
+ */
+function takeSwappableScenes(document: DefaultTreeAdapterTypes.Document) {
+  const parts = new Map<string, DefaultTreeAdapterTypes.Element[]>();
+  let manifest: string | undefined;
+  const visit = (node: DefaultTreeAdapterTypes.ParentNode) => {
+    for (const child of node.childNodes) {
+      if (!("tagName" in child)) continue;
+      const attrs = new Map(
+        child.attrs.map(({ name, value }) => [name, value]),
+      );
+      const scene = attrs.get(SCENE_PART_ATTR);
+      if (child.tagName === "meta" && attrs.get("name") === SCENE_PARTS_META)
+        manifest = attrs.get("content");
+      if (scene !== undefined)
+        parts.set(scene, [...(parts.get(scene) ?? []), child]);
+      else visit(child);
+    }
+  };
+  visit(document);
+  // Without a manifest the runtime cannot swap, so every scene stays structure.
+  const hashes = (() => {
+    try {
+      return SceneHashesSchema.safeParse(JSON.parse(manifest ?? "null")).data
+        ?.scenes;
+    } catch {
+      return undefined;
+    }
+  })();
+  const holds = (
+    node: DefaultTreeAdapterTypes.Element,
+    tags: string[],
+  ): boolean =>
+    node.childNodes.some(
+      (child) =>
+        "tagName" in child &&
+        (tags.includes(child.tagName) || holds(child, tags)),
+    );
+  const scenes = new Map<
+    string,
+    { hash: string; file: string | undefined; parts: string[] }
+  >();
+  for (const [name, elements] of parts) {
+    const hosts = elements.filter((element) => element.tagName !== "style");
+    const host = hosts[0];
+    const hash = hashes?.[name];
+    if (
+      !host ||
+      hash === undefined ||
+      hosts.length !== 1 ||
+      host.attrs.some(({ name }) => name === SCENE_NO_SWAP_ATTR) ||
+      holds(host, ["video", "audio", "script"])
+    )
+      continue;
+    scenes.set(name, {
+      hash,
+      file: host.attrs.find(({ name }) => name === "data-composition-file")
+        ?.value,
+      parts: elements.map((element) => serializeOuter(element)),
+    });
+    for (const element of elements) {
+      const parent = element.parentNode!;
+      const marker = defaultTreeAdapter.createCommentNode(`hf-scene:${name}`);
+      marker.parentNode = parent;
+      parent.childNodes[parent.childNodes.indexOf(element)] = marker;
+    }
+  }
+  return scenes;
 }
 
 /** The text of the zoom stylesheet a source holds, as Cutroom writes it. */
@@ -169,7 +267,11 @@ function timingOf(
   html: string,
   dependencies: string,
   regionCss: string | null,
-): PreviewTiming {
+): {
+  timing: PreviewTiming;
+  sceneParts: ReadonlyMap<string, string>;
+} {
+  const swappable = takeSwappableScenes(document);
   const clips: PreviewTiming["clips"] = [];
   // The pinned compiler stamps short base-36 IDs. Look for all of those
   // substrings in one pass, including in CSS or JavaScript and inside longer IDs.
@@ -352,7 +454,8 @@ function timingOf(
         node.attrs = node.attrs.filter(({ name }) => name !== "data-volume");
       if (
         node.tagName === "meta" &&
-        attrs.get("name") === "hyperframes-project-signature"
+        (attrs.get("name") === "hyperframes-project-signature" ||
+          attrs.get("name") === SCENE_PARTS_META)
       )
         node.attrs = node.attrs.filter(({ name }) => name !== "content");
       const hfId = attrs.get("data-hf-id");
@@ -426,23 +529,39 @@ function timingOf(
       };
   }
   // A live document must install capture when its first adjustment arrives.
+  // A swappable scene's own file is its served parts, which its hash covers.
+  const files = new Set([...swappable.values()].map(({ file }) => file));
   const structure = hash(
-    dependencies + serialize(document) + (hasAdjustment ? "\0adjustment" : ""),
+    dependencies
+      .split("\n")
+      .filter((entry) => !files.has(entry.slice(0, entry.indexOf("\0"))))
+      .join("\n") +
+      serialize(document) +
+      (hasAdjustment ? "\0adjustment" : ""),
   );
-
+  const scenes = Object.fromEntries(
+    [...swappable].map(([name, { hash }]) => [name, hash]),
+  );
   return {
-    structure,
-    revision: hash(
-      structure +
-        JSON.stringify(clips) +
-        JSON.stringify([sheet, regionStyle]) +
-        JSON.stringify([duration, lookDuration]),
+    timing: {
+      structure,
+      revision: hash(
+        structure +
+          JSON.stringify(clips) +
+          JSON.stringify([sheet, regionStyle]) +
+          JSON.stringify([duration, lookDuration]) +
+          JSON.stringify(scenes),
+      ),
+      clips,
+      titleStyle: sheet,
+      regionStyle,
+      duration,
+      lookDuration,
+      scenes,
+    },
+    sceneParts: new Map(
+      [...swappable].map(([name, { parts }]) => [name, parts.join("")]),
     ),
-    clips,
-    titleStyle: sheet,
-    regionStyle,
-    duration,
-    lookDuration,
   };
 }
 
@@ -630,7 +749,7 @@ export function previewSourceTiming(
     node.attrs.push({ name: "data-hf-cutroom-clip-id", value: id });
   }
   return {
-    timing: timingOf(document, html, "", sourceRegionCss(html)),
+    timing: timingOf(document, html, "", sourceRegionCss(html)).timing,
     shapes,
     pieces,
   };
@@ -821,7 +940,13 @@ export function updatePreviewSourceTiming(
  * An unavailable fingerprint disables live timing without blocking a full preview.
  */
 export async function previewDependencies(dir: string, composition: string) {
-  const hash = createHash("sha256");
+  /** One line per file, so a document's structure can leave out the files its scenes are. */
+  const fingerprints: string[] = [];
+  const fingerprint = (path: string, ...parts: (string | Uint8Array)[]) => {
+    const digest = createHash("sha256");
+    for (const part of parts) digest.update(part);
+    fingerprints.push(`${path}\0${digest.digest("hex")}`);
+  };
   const visit = async (relative: string) => {
     const entries = await readdir(join(dir, relative), { withFileTypes: true });
     entries.sort((a, b) => a.name.localeCompare(b.name));
@@ -842,14 +967,14 @@ export async function previewDependencies(dir: string, composition: string) {
       if (!entry.isFile()) continue;
       const file = Bun.file(join(dir, path));
       const info = await file.stat();
-      hash.update(path + "\0" + info.size + "\0");
-      if (
+      fingerprint(
+        path,
+        `${info.size}\0`,
         /\.(html?|css|m?[jt]sx?|json|svg|srt|vtt)$/i.test(path) &&
-        info.size <= 2_000_000
-      )
-        hash.update(await readFile(join(dir, path)));
-      else
-        hash.update(`${info.mtimeMs}:${info.ctimeMs}:${info.ino}:${info.dev}`);
+          info.size <= 2_000_000
+          ? await readFile(join(dir, path))
+          : `${info.mtimeMs}:${info.ctimeMs}:${info.ino}:${info.dev}`,
+      );
     }
   };
   try {
@@ -865,10 +990,9 @@ export async function previewDependencies(dir: string, composition: string) {
           return null;
         throw error;
       });
-      if (info?.isFile())
-        hash.update(path + "\0" + (await readFile(join(dir, path), "utf8")));
+      if (info?.isFile()) fingerprint(path, await readFile(join(dir, path)));
     }
-    return hash.digest("hex");
+    return fingerprints.join("\n");
   } catch (error) {
     console.warn(
       "Preview timing fingerprint unavailable; using document reload.",
