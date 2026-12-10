@@ -15,6 +15,7 @@ import type {
 } from "../../shared/variables";
 import { api, json, subscribeProjectEvents } from "../api";
 import { reportEditorError, showToast } from "../workspace";
+import { queueNoteChange } from "./noteStore";
 
 /** The open composition's declarations and the overrides its viewer previews. */
 export const useVariables = create<{
@@ -155,11 +156,13 @@ export function makeDefault(projectId: string, id: string) {
   const { state } = useVariables.getState();
   const value = state?.preview[id];
   if (!state || value === undefined) return;
-  return send(projectId, "/default", "POST", {
-    composition: state.composition,
-    id,
-    value,
-  });
+  return queueNoteChange(projectId, () =>
+    send(projectId, "/default", "POST", {
+      composition: state.composition,
+      id,
+      value,
+    }),
+  );
 }
 
 /** Declares a variable, bound to a clip when given, one undo step. */
@@ -170,11 +173,13 @@ export function declareVariable(
 ) {
   const { state } = useVariables.getState();
   if (!state) return;
-  return send(projectId, "/declare", "POST", {
-    composition: state.composition,
-    variable,
-    bind,
-  });
+  return queueNoteChange(projectId, () =>
+    send(projectId, "/declare", "POST", {
+      composition: state.composition,
+      variable,
+      bind,
+    }),
+  );
 }
 
 /** Binds a declared variable to a clip in one source/history edit. */
@@ -185,9 +190,11 @@ export function bindVariable(
 ) {
   const { state } = useVariables.getState();
   if (!state) return;
-  return send(projectId, "/bind", "POST", {
-    composition: state.composition,
-    id,
-    bind,
-  });
+  return queueNoteChange(projectId, () =>
+    send(projectId, "/bind", "POST", {
+      composition: state.composition,
+      id,
+      bind,
+    }),
+  );
 }

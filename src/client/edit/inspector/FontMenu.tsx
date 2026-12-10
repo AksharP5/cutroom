@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { DragEvent } from "react";
 import { z } from "zod";
 import { ApiError, api, json, reportCommittedEntry } from "../../api";
+import { queueNoteChange } from "../noteStore";
 import { Modal } from "../../components/Modal";
 import { SelectMenu } from "../../components/SelectMenu";
 import {
@@ -43,7 +44,8 @@ const googleFamilies = () => {
 
 /**
  * The font picker for titles and text: the project's families, and Add font, which downloads a
- * Google font or imports font files into the project and then applies the new family.
+ * Google font or imports font files into the project and then applies the new family, unless the
+ * dialog was closed while it was added.
  */
 export function FontMenu({
   projectId,
@@ -118,14 +120,15 @@ function AddFontDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [dragging, setDragging] = useState(false);
+  const open = useRef(true);
   useEffect(() => {
-    let open = true;
+    open.current = true;
     googleFamilies().then(
-      (list) => open && setFamilies(list),
-      (failure: unknown) => open && setError(message(failure)),
+      (list) => open.current && setFamilies(list),
+      (failure: unknown) => open.current && setError(message(failure)),
     );
     return () => {
-      open = false;
+      open.current = false;
     };
   }, []);
   const matches = useMemo(() => {
@@ -147,8 +150,10 @@ function AddFontDialog({
     setBusy(true);
     setError("");
     try {
-      const added = await work();
-      onAdded(added.families[0]!);
+      // An Undo pressed before the reply waits for it, so it takes back this font.
+      const added = await queueNoteChange(projectId, work);
+      // Closing the dialog first leaves the clip's font alone.
+      if (open.current) onAdded(added.families[0]!);
     } catch (failure) {
       setError(message(failure));
       setBusy(false);
