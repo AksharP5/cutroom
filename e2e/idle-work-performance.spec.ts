@@ -4,8 +4,7 @@ import { waitForPreview } from "./preview-ready";
 
 /**
  * A parked preview reads its animations' lengths about once a second. Each read is a page-wide
- * getAnimations(), about 2.5 ms at 1,000 clips, and the parked runtime took one every 80 ms
- * for as long as the project stayed open (docs/performance.md, A preview at rest).
+ * getAnimations().
  */
 test(
   "a parked preview at 1,000 clips reads its animations about once a second",

@@ -1,5 +1,4 @@
 // Headed Linux playback measured at the Wayland compositor, including XWayland clients.
-// See docs/performance.md for the prerequisites and the validation run.
 import { spawn, execFileSync, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { cp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";

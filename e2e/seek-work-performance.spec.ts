@@ -6,9 +6,7 @@ import { TimelineViewSchema } from "../src/shared/timeline/schema";
 
 /**
  * A paused frame step reads the attributes of the clips near the playhead, not of every clip.
- * Reading all 1,000 clips' timing on each step and on each frame it waited for cost the preview
- * about 36 ms a step. The count depends on the code, not the runner (docs/performance.md,
- * Seeking at 1,000 clips).
+ * The count depends on the code, not the runner.
  */
 test(
   "a frame step at 1,000 clips reads only the clips near the playhead",
