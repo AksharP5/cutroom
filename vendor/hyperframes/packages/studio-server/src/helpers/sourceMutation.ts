@@ -1,3 +1,4 @@
+// Modified by Cutroom to stamp ids into the source as written and to export the CSS rule helpers.
 import { replacementTimelineAssetId } from "@hyperframes/core/timeline-asset-id";
 import { parseHTML } from "linkedom";
 import { removeElementWithGsapCascade } from "@hyperframes/parsers";

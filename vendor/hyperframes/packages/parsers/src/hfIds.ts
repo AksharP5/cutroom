@@ -1,3 +1,4 @@
+// Modified by Cutroom so stampHfIdsInPlace returns an already-stamped file untouched.
 /**
  * Stable hf- element id minting (R1). Node-safe (linkedom only, not browser DOM).
  *
