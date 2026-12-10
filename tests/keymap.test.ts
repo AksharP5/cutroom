@@ -39,6 +39,27 @@ test("every combo in the keymap is bound to exactly one action", () => {
   expect(new Set(keys).size).toBe(keys.length);
 });
 
+test("tooltips name keymap combos through hint, so a rebind cannot leave them stale", async () => {
+  const combos = Object.values(keymap)
+    .flatMap((binding) => binding.keys)
+    .filter((combo) => /^(?:Ctrl|Alt|Shift)\+./.test(combo));
+  const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const pattern = new RegExp(
+    `(?<![\\w+])(?:${combos.map(escape).join("|")})(?![\\w+])`,
+  );
+  const written: string[] = [];
+  const client = new URL("../src/client/", import.meta.url).pathname;
+  for (const file of new Bun.Glob("**/*.{ts,tsx}").scanSync(client)) {
+    if (file === "keymap.ts") continue;
+    const lines = (await readFile(client + file, "utf8")).split("\n");
+    lines.forEach((line, index) => {
+      if (/^\s*(?:\/\/|\/?\*)/.test(line)) return;
+      if (pattern.test(line)) written.push(`src/client/${file}:${index + 1}`);
+    });
+  }
+  expect(written).toEqual([]);
+});
+
 /** Table rows as trimmed cells, so column padding from the formatter does not matter. */
 const rows = (markdown: string) =>
   markdown
