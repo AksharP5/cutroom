@@ -157,7 +157,6 @@ async function timelineWithRecords() {
   const transcript = TranscriptSchema.parse(
     await json("/transcripts/import", "POST", {
       mediaPath: "talk.mp4",
-      elementId: "talk",
       words,
     }),
   );

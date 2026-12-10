@@ -169,7 +169,6 @@ export const SUBTITLE_LIMITS = {
 export const SubtitleImportSchema = z.object({
   mediaPath: z.string().min(1),
   sourceFile: z.string().default("index.html"),
-  elementId: z.string().min(1),
   language: z.string().default("en"),
   format: SubtitleFormatSchema,
   text: z

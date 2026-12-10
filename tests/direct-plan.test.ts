@@ -195,7 +195,6 @@ test("a Script cut exports from its sources, linked or not, and an older project
         "POST",
         {
           mediaPath: "talk.mp4",
-          elementId: "talk",
           words: Array.from({ length: 10 }, (_, index) => ({
             id: `w${index}`,
             text: "word",
