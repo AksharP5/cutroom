@@ -418,6 +418,30 @@ test("a captions split the owner made stays through Script cuts and restores, it
       [1, 6, 0],
       [6, 8.6, 5],
     ]);
+    // A word in the second piece, cut and restored again and again, leaves it as long as it was.
+    for (let round = 0; round < 3; round++) {
+      await edit("cut", "w6");
+      await edit("restore", "w6");
+    }
+    expect(await pieces()).toEqual([
+      [1, 6, 0],
+      [6, 8.6, 5],
+    ]);
+    // So does a word in each of three pieces.
+    await json("/commands", "POST", {
+      expectedRevision: TimelineViewSchema.parse(await json("/timeline"))
+        .revision,
+      commands: [{ type: "split", at: 90, clipIds: [clipId] }],
+    });
+    const three = await pieces();
+    expect(three).toEqual([
+      [1, 3, 0],
+      [3, 6, 2],
+      [6, 8.6, 5],
+    ]);
+    await edit("cut", "w2", "w4", "w6");
+    await edit("restore", "w2", "w4", "w6");
+    expect(await pieces()).toEqual(three);
     // With every word of the first piece cut, the second shows the captions from their first line.
     const { words: left } = TranscriptViewSchema.parse(
       await edit("cut", "w1", "w2", "w3", "w4", "w5"),

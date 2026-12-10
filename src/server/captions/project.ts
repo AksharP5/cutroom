@@ -385,28 +385,31 @@ export async function followTranscript(
       html: whole,
       files: [await captionsWrite(project, placed, layout.captions)],
     };
-  const [first, ...later] = kept;
-  const end = later[0]
-    ? toFrames(later[0].start, fps)
-    : placement.startFrame + placement.durationFrames;
-  let patched: string | null = setElementAttributes(whole, first!.clipId, [
-    ["data-start", String(toSeconds(placement.startFrame, fps))],
-    ["data-duration", String(toSeconds(end - placement.startFrame, fps))],
-    ["data-playback-start", null],
-    ["data-media-start", null],
-  ]);
-  for (const piece of later)
+  // Each piece plays until the next one starts, and the last until the captions end, so a cut
+  // and its restore leave every piece as long as it was.
+  const startOf = (index: number) =>
+    index ? toFrames(kept[index]!.start, fps) : placement.startFrame;
+  let patched: string | null = whole;
+  for (const [index, piece] of kept.entries()) {
+    const start = startOf(index);
+    const end =
+      index + 1 < kept.length
+        ? startOf(index + 1)
+        : placement.startFrame + placement.durationFrames;
     patched =
       patched &&
       setElementAttributes(patched, piece.clipId, [
+        ...(index
+          ? []
+          : ([["data-start", String(toSeconds(start, fps))]] as const)),
+        ["data-duration", String(toSeconds(end - start, fps))],
         [
           "data-playback-start",
-          String(
-            toSeconds(toFrames(piece.start, fps) - placement.startFrame, fps),
-          ),
+          index ? String(toSeconds(start - placement.startFrame, fps)) : null,
         ],
         ["data-media-start", null],
       ]);
+  }
   if (patched === null)
     throw new HttpError(409, "The captions clip changed. Try again.");
   const duration = toSeconds(placement.durationFrames, fps);
