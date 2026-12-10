@@ -1064,7 +1064,7 @@ These results remove the reviewed large burst penalty without establishing an in
 
 Revised bursts completed eight navigations each, matching main's replacement behavior; one main 8/s sample completed seven because a candidate was superseded before navigation committed. Both builds saved all eight edits. Scripted pages made zero timing or eligibility requests. Alternating the bridge-only transformation on the same compiled interview HTML, 35 measured pairs after warm-up, gave 29.9 ms main and 29.5 ms revised, compared with the review's 27.8/33.1 ms regression.
 
-[Paired raw measurements](measurements/preview-scripted.json) include all 120 samples, paired differences, actual input cadence, navigation counts and bridge samples. Local drivers, complete event traces, logs and screenshots remain in `/home/akshar/.cache/cutroom-preview-r3-evidence/`.
+Paired raw measurements include all 120 samples, paired differences, actual input cadence, navigation counts and bridge samples. Local drivers, complete event traces, logs and screenshots remain in `/home/akshar/.cache/cutroom-preview-r3-evidence/`.
 
 ### Visible live-path budget
 
@@ -1078,7 +1078,7 @@ Full validation on `1c0feeb` passed 767 unit tests with five optional Electron/W
 
 All nine standalone performance checks passed in the repository's standard SwiftShader configuration, including the existing budgets. Hardware ANGLE passed seven of nine; the unchanged Position gates failed at +0.0698 added playback late-frame rate versus <0.05 and 88 ms selection paint versus ≤50 ms. A clean main `a3c7a6e` hardware comparison also failed selection at 132.8 ms; its Position observation case passed, with unselected/selected playback late-frame rates of 0.303/0.224 versus the revised run's 0.113/0.183. These unpaired diagnostic runs show substantial hardware timing variation and do not establish a Position regression or improvement. No existing limits changed. Both renderer configurations passed the new timing budget and repeated-edit resource checks on the revised build.
 
-For context, the earlier five-run hardware comparison on main `6ea9beb` measured 835/420 ms for a plain 500-clip timing edit. That historical input used an offscreen title. Its interview result was 330/346 ms with full reloads. [Earlier raw measurements](measurements/preview-timing.json) remain labeled with their measured base; they are not the revised visible budget or the paired scripted table above.
+For context, the earlier five-run hardware comparison on main `6ea9beb` measured 835/420 ms for a plain 500-clip timing edit. That historical input used an offscreen title. Its interview result was 330/346 ms with full reloads. Earlier raw measurements remain labeled with their measured base; they are not the revised visible budget or the paired scripted table above.
 
 The parity test retains its patched page and uses a second page for every fresh comparison. Tests cover rational 30000/1001 cut boundaries, linked source-in/rate and duration changes, titles, undo/redo, authored scripts, live DOM divergence, MCP/disk edits in two tabs, source races, refused saves and missing/failed/late acknowledgments. Burst tests hold the first real navigation behind a barrier until all eight saves complete: eligible documents have at most one active and one latest pending refresh; scripted documents replace the blocked candidate immediately. Both preserve every undo step. A shared pending compiler result can lack eligibility proof for one tab; the disk-edit check permits that safe reload and requires both tabs to confirm the final canonical source-in value. The preceding MCP edit still requires both documents to remain live.
 
@@ -1132,7 +1132,7 @@ Main `34ae629` reloads for title edits. Its normal approved path verifies the up
 | Interview with Cutroom titles |                 361.6 ms | 135.5 ms |         379.6 ms |         35.7% |
 | 500 clips with Cutroom titles |               1,139.4 ms | 513.3 ms |       1,081.6 ms |         47.5% |
 
-Both new cases require the live median below 80% of direct reload. The original visible 500-clip timing case keeps its limit and method. No existing budget changed. [Raw measurements](measurements/preview-title.json) retain every completed sample and outlier, earlier runs, validation and load snapshots. Local samples used one worker, Bun 1.4.4 and installed Chromium 155.0.8059.84, muted headless at 1720x1050 and DPR 1 with no renderer override. The owner was running a Rust build and browsers on the shared Intel Core i5-14400F with 32 GB RAM. These are loaded-machine measurements. The metric includes save, watcher, compilation, decoded hold and paint confirmation, not physical display scan-out.
+Both new cases require the live median below 80% of direct reload. The original visible 500-clip timing case keeps its limit and method. No existing budget changed. Raw measurements retain every completed sample and outlier, earlier runs, validation and load snapshots. Local samples used one worker, Bun 1.4.4 and installed Chromium 155.0.8059.84, muted headless at 1720x1050 and DPR 1 with no renderer override. The owner was running a Rust build and browsers on the shared Intel Core i5-14400F with 32 GB RAM. These are loaded-machine measurements. The metric includes save, watcher, compilation, decoded hold and paint confirmation, not physical display scan-out.
 
 For live-supported edits, byte-identical live/fresh PNG comparisons cover all inspector control families and None, Fade, Slide and Wipe at entrance, hold and exit frames, plus cut boundaries, multiline HTML-like words, fonts, plates, undo/redo and MCP edits in two tabs. Edits involving Scale reload because scaled font/motion and plate changes did not pass the pixel comparison. A fresh/fresh diagnostic also differed despite equal computed state and geometry. This does not relax any live-path PNG assertion. Scale regressions require canonical replacement for font, size, plate and words. Enabling motion without proven initial animation discovery also reloads.
 
@@ -1469,10 +1469,6 @@ The chart has moving saturated edges, smooth gradients, six skin-tone patches an
 | 4K 8-bit     |  83.3 / 29.2 / 1.34 → 31.0 / 9.0 / 1.02 |  41.1 / 8.4 / 0.92 → 11.3 / 4.2 / 0.88 | 18.3 / 4.9 / 0.83 → 19.5 / 4.6 / 0.84 | 27.2 / 13.5 / 3.23 → 25.4 / 13.4 / 3.21 |
 | 4K 10-bit    | 89.7 / 29.6 / 1.14 → 45.5 / 10.2 / 0.84 |  38.2 / 8.6 / 0.90 → 26.4 / 4.2 / 0.86 | 17.2 / 4.9 / 0.87 → 20.4 / 4.4 / 0.85 | 27.3 / 13.3 / 3.21 → 28.0 / 13.2 / 3.19 |
 
-The enlarged crop shows the decoded source and then the two decoded exports.
-
-![The same enlarged edge from the source, the original MP4 and the new MP4, left to right](measurements/export-chroma-edge.png)
-
 The benchmark forces browser capture with a cold extraction cache. Each pair was exported three times with the order alternated. Time includes the worker's startup, capture, encode and output publication. Memory is the median of each run's peak summed proportional set size for Cutroom's benchmark process, the render worker and its Chrome and FFmpeg children, sampled every 200 ms.
 
 | SDR source   | Export time, s | Peak memory, GiB | Extracted frames, MiB |
@@ -1483,8 +1479,6 @@ The benchmark forces browser capture with a cold extraction cache. Each pair was
 | 4K 10-bit    |  13.61 → 13.71 |      5.64 → 5.66 |           58.7 → 67.2 |
 
 The PNG extraction control kept the existing JPEG browser capture. On the 4K 8-bit input it used 415 MiB of temporary frames and took 20.27 s. On 4K 10-bit it used 857 MiB and took 23.46 s. Its peak memory was 6.26 and 6.82 GiB respectively. PNG lowered mean grain error on three of the four charts. The 4:4:4 JPEG kept extraction much smaller and lowered the 99.9th-percentile edge error on the 4K chart. The direct control on the 1080p 8-bit chart measured 54.9 / 6.7 / 0.72 on hard edges.
-
-[Individual runs and pixel measurements](measurements/export-chroma.json)
 
 ### PNG capture experiment
 
