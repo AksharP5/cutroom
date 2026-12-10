@@ -9,7 +9,7 @@ import { createMcpServer } from "../src/server/mcp/server";
 import { LintReportSchema } from "../src/shared/lint";
 import { projectFixture } from "./project-fixture";
 
-test("MCP and editor lint include root timeline warnings alongside HyperFrames findings", async () => {
+test("MCP and editor lint include root timeline notes alongside HyperFrames findings", async () => {
   const project = await projectFixture();
   const editor = createHyperframesApi(project.store, project.review);
   project.app.route("/api", editor);
@@ -118,7 +118,7 @@ test("MCP and editor lint include root timeline warnings alongside HyperFrames f
         file: alternate,
         line,
         actionable: true,
-        severity: "warning",
+        severity: "info",
       })),
     );
 

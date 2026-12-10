@@ -362,7 +362,7 @@ export function createMcpServer(options: McpOptions = {}) {
     "project_lint",
     {
       description:
-        "Run HyperFrames lint over every composition. Returns error and warning counts and each finding's severity, code, message, file, line, element id and fix hint.",
+        "Run HyperFrames lint over every composition. Returns error and warning counts and each finding's severity, code, message, file, line, element id and fix hint. Cutroom's root-timeline advice (cutroom_root_timeline_* codes) is listed as info and not counted.",
       inputSchema: project,
       annotations: readOnly,
     },
