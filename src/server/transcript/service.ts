@@ -42,7 +42,13 @@ import { canonicalAssetPath, projectWritePath } from "../projects/path";
 import type { ProjectStore } from "../projects/store";
 import { localMediaPath } from "../../shared/media";
 import { followTranscript, placedCaptions } from "../captions/project";
-import { cutCommands, cutEdges, restoreCommands, transcriptView } from "./cuts";
+import {
+  cutCommands,
+  cutEdges,
+  restoreCommands,
+  tightenCommands,
+  transcriptView,
+} from "./cuts";
 import { readCutNotes, writeCutNotes } from "./cutNotes";
 import { fileLevels } from "../media/levels";
 import type { MediaService } from "../media/service";
@@ -304,8 +310,11 @@ export function createTranscriptService(
     let review: { shifted?: ReadonlySet<string>; marks?: CutMark[] } = {};
     // Other tracks the edit also cut, or left empty time on, as a ripple delete names them.
     let ripples = "";
+    let tightened = 0;
     const label = () =>
-      `${input.action === "cut" ? "Cut" : "Restore"} script words${ripples}`;
+      input.action === "tighten"
+        ? `Tighten ${tightened} ${tightened === 1 ? "pause" : "pauses"} to ${input.leave} s${ripples}`
+        : `${input.action === "cut" ? "Cut" : "Restore"} script words${ripples}`;
     const result = await store.mutateWithEntry(
       project,
       label(),
@@ -316,7 +325,7 @@ export function createTranscriptService(
         );
         if (!transcript) throw new HttpError(404, "Transcript not found.");
         const validIds = new Set(transcript.words.map((word) => word.id));
-        if (input.wordIds.some((id) => !validIds.has(id)))
+        if (input.wordIds?.some((id) => !validIds.has(id)))
           throw new HttpError(
             400,
             "A selected word is not in this transcript.",
@@ -342,12 +351,23 @@ export function createTranscriptService(
           ...(await usedClipIds(project)),
           ...timeline.clips.map((clip) => clip.id),
         ]);
-        const { commands, removed } =
+        const cut =
           input.action === "cut"
             ? cutCommands(
                 transcript,
                 timeline,
                 wordIds,
+                await quietLevels(project, transcript.mediaPath),
+              )
+            : undefined;
+        const { commands, removed } =
+          cut ??
+          (input.action === "tighten"
+            ? tightenCommands(
+                transcript,
+                timeline,
+                input.leave,
+                input.wordIds && wordIds,
                 await quietLevels(project, transcript.mediaPath),
               )
             : {
@@ -364,7 +384,7 @@ export function createTranscriptService(
                   notes[transcript.id],
                 ),
                 removed: [],
-              };
+              });
         const result = (after: Timeline) => ({
           ...transcriptView(transcript, after),
           removed: removed.map(({ from, to, also }) => ({
@@ -373,6 +393,7 @@ export function createTranscriptService(
             also,
           })),
         });
+        tightened = removed.length;
         if (!commands.length) return result(timeline);
         if (removed.length > MAX_REMOVE_RANGES)
           throw new HttpError(
@@ -406,14 +427,14 @@ export function createTranscriptService(
         review = { shifted: edited.shiftedClipIds, marks: edited.marks };
         // A cut notes the clip edges it trimmed for Restore, in place of any older notes for
         // these words. Restore leaves notes alone, so undoing it finds them again.
-        if (input.action === "cut") {
+        if (cut) {
           const kept = (notes[transcript.id] ?? []).filter(
             ({ words }) => !words.some((id) => wordIds.has(id)),
           );
           const added = cutEdges(
             timeline,
             edited.timeline,
-            removed,
+            cut.removed,
             captionIds,
           );
           if (

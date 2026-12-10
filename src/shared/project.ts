@@ -238,7 +238,14 @@ export const TranscriptImportSchema = z.object({
   language: z.string().default("en"),
   words: z.array(WordSchema).min(1).max(200_000),
 });
-export const CutWordsSchema = z.object({
+/** The script edits a word selection takes: cut, restore, or tighten the pauses between its words. */
+/** The seconds a tighten may leave of each pause. */
+export const TIGHTEN_LEAVE = { min: 0.05, max: 2, initial: 0.25 } as const;
+/** Whole frames a tighten takes out of a pause so `leave` seconds of it stay. */
+export const tightenFrames = (pause: number, leave: number, rate: number) =>
+  Math.floor((pause - leave) * rate + 1e-6);
+
+export const ScriptEditFieldsSchema = z.object({
   noteId: z
     .string()
     .min(1)
@@ -246,10 +253,46 @@ export const CutWordsSchema = z.object({
     .describe(
       "The claimed review note this edit addresses; required when several notes are claimed",
     ),
-  wordIds: z.array(z.string()).min(1).max(200_000),
-  action: z.enum(["cut", "restore"]),
+  wordIds: z
+    .array(z.string())
+    .min(1)
+    .max(200_000)
+    .optional()
+    .describe(
+      "The words to cut or restore. For tighten, the stretch whose pauses to tighten; omit for the whole script",
+    ),
+  action: z.enum(["cut", "restore", "tighten"]),
+  leave: z
+    .number()
+    .min(TIGHTEN_LEAVE.min)
+    .max(TIGHTEN_LEAVE.max)
+    .optional()
+    .describe(
+      `For tighten: the seconds of pause to keep, ${TIGHTEN_LEAVE.min} to ${TIGHTEN_LEAVE.max}`,
+    ),
   expectedVersion: z.string().optional(),
 });
+export const CutWordsSchema = ScriptEditFieldsSchema.transform(
+  ({ wordIds, leave, ...input }, context) => {
+    if (input.action === "tighten") {
+      if (leave !== undefined)
+        return { ...input, action: input.action, leave, wordIds };
+      context.addIssue({
+        code: "custom",
+        path: ["leave"],
+        message: "Tighten needs the seconds of pause to leave.",
+      });
+      return z.NEVER;
+    }
+    if (wordIds) return { ...input, action: input.action, wordIds };
+    context.addIssue({
+      code: "custom",
+      path: ["wordIds"],
+      message: `${input.action === "cut" ? "Cut" : "Restore"} needs the words.`,
+    });
+    return z.NEVER;
+  },
+);
 export const TranscribeInputSchema = TranscriptImportSchema.omit({
   words: true,
 });

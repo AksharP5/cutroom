@@ -2880,6 +2880,33 @@ button.chat-steps[data-finished]:hover {
   color: var(--text-secondary);
   font-size: var(--type-xs);
 }
+.script-tighten {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+/* A well on the float bar takes a ring, as the caption field beside it does. */
+.script-tighten .inspector-cell {
+  width: 88px;
+  height: 22px;
+  box-shadow: inset 0 0 0 var(--stroke-hair) var(--line);
+}
+.script-tighten .inspector-cell label {
+  color: var(--text-secondary);
+  font-size: var(--type-2xs);
+}
+.script-tighten .inspector-cell input[type="text"] {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0 var(--space-1) 0 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  text-align: right;
+  font: var(--weight-medium) var(--type-sm) / var(--leading-tight)
+    var(--font-num);
+}
 .transcription-status {
   display: flex;
   flex-direction: column;
