@@ -110,7 +110,7 @@ import {
 } from "./composition";
 import type { HostedComposition, ParsedComposition } from "./composition";
 import type { HistoryWho } from "../history/historyLog";
-import { joinSourceCheck } from "./joinSource";
+import { joinSourceCheck, rejoinSourceCheck } from "./joinSource";
 import { animationFeedback } from "./animationFeedback";
 import { mediaFacts } from "./media";
 import { readTimeline } from "./read";
@@ -606,6 +606,7 @@ export function createTimelineRoutes(
         applyAll(current.parsed.timeline, batch.commands, {
           composition,
           joinSourceRefusal,
+          canRejoin: rejoinSourceCheck(current.parsed, origins, snapshots),
           onCreate: (id, origin) => origins.set(id, origin),
           onRippleCut: agent
             ? (track, name, framesRemoved) => {
