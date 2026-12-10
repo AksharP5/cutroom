@@ -625,6 +625,10 @@
   color: var(--text-secondary);
   font-size: var(--type-xs);
 }
+.inspector-bus-note {
+  color: var(--text-tertiary);
+  font-size: var(--type-2xs);
+}
 .inspector-warning > svg {
   flex-shrink: 0;
   align-self: flex-start;
@@ -667,7 +671,6 @@
 .inspector-segments {
   display: flex;
   gap: var(--stroke-hair);
-  margin-left: auto;
   border-radius: var(--radius-control);
   background: var(--surface-raised);
 }
@@ -863,6 +866,22 @@
 .inspector-fx-node[data-bypassed] .inspector-fx-name {
   color: var(--text-tertiary);
   text-decoration: line-through;
+}
+/* An effect with one knob keeps its own settings folded under it. */
+.inspector-fx-advanced {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: var(--size-inspector-row);
+  padding: 0 var(--space-1);
+  color: var(--text-secondary);
+  font-size: var(--type-xs);
+}
+.inspector-fx-advanced:hover {
+  color: var(--text-primary);
+}
+.inspector-fx-advanced[aria-expanded="true"] > svg {
+  rotate: 90deg;
 }
 .inspector-fx-number {
   display: flex;
@@ -1241,9 +1260,6 @@
 .matte-row .inspector-value {
   gap: var(--space-1);
 }
-.matte-row .inspector-segments {
-  margin-left: 0;
-}
 .matte-row .inspector-segments button {
   width: auto;
   padding: 0 var(--space-2);
@@ -1293,14 +1309,14 @@
   white-space: pre-wrap;
 }
 
-/* Refine rows: grade-style sliders with their value. */
-.matte-slider .inspector-value {
+/* Refine rows and an effect's one knob: grade-style sliders with their value. */
+:is(.matte-slider, .inspector-fx-profile) .inspector-value {
   gap: var(--space-2);
 }
-.matte-slider input[type="range"] {
+:is(.matte-slider, .inspector-fx-profile) input[type="range"] {
   flex: 1;
 }
-.matte-slider output {
+:is(.matte-slider, .inspector-fx-profile) output {
   width: var(--size-inspector-value);
   color: var(--text-primary);
   font: var(--weight-medium) var(--type-2xs) / 1 var(--font-num);
@@ -1395,9 +1411,6 @@
   color: var(--text-secondary);
   font-size: var(--type-xs);
   white-space: nowrap;
-}
-.speed-ease .inspector-segments {
-  margin-left: 0;
 }
 .speed-ease svg,
 .speed-glyph {

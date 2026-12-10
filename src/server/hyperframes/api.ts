@@ -585,11 +585,6 @@ export function createHyperframesApi(
     const composition = exportedComposition(input.composition);
     const { format } = input;
     if (format === "resolve") {
-      if (input.filename)
-        throw new HttpError(
-          400,
-          "A Resolve export is a folder named after the project; leave out filename.",
-        );
       checkResolveJob();
       const running = renders.active();
       if (running)
@@ -633,6 +628,7 @@ export function createHyperframesApi(
               },
               {
                 directory: input.directory,
+                folder: input.filename,
                 copyMedia: input.copyMedia,
                 signal,
                 onAssemble: () => update("Writing Resolve package", 95),
@@ -1462,6 +1458,7 @@ export function createHyperframesApi(
             asset.run,
             asset.frames,
             record.pins,
+            true,
           );
           if (
             prepared.key === rampFile &&

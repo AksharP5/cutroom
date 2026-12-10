@@ -572,3 +572,62 @@ test("history and approvals name a grade edit in plain words", () => {
   ).toBe("Set temperature to 0.3; Set look LUT to teal.cube");
   expect(label(null)).toBe("Removed grade");
 });
+
+test("a preset sets every basic correction and keeps the other stages", () => {
+  const graded = edit(page(shot), [
+    { type: "setClip", clipId: "shot", grade: look },
+  ]);
+  const warm = edit(graded, [
+    {
+      type: "setClip",
+      clipId: "shot",
+      grade: { preset: "warm-daylight", adjust: { saturation: 0.2 } },
+    },
+  ]);
+  expect(clip(warm, "shot").grade).toEqual({
+    adjust: {
+      exposure: 0.06,
+      contrast: 0.07,
+      highlights: -0.06,
+      shadows: 0.08,
+      temperature: 0.18,
+      saturation: 0.2,
+    },
+    curves: look.curves,
+    lut: look.lut,
+  } satisfies Grade);
+  const neutral = edit(warm, [
+    {
+      type: "setClip",
+      clipId: "shot",
+      grade: { preset: "neutral", curves: { master: null }, lut: null },
+    },
+  ]);
+  expect(neutral).not.toContain("data-color-grading");
+});
+
+test("presets with grain, vignette or effects are not offered", () => {
+  const preset = (id: string) =>
+    CommandSchema.safeParse({
+      type: "setClip",
+      clipId: "shot",
+      grade: { preset: id },
+    }).success;
+  expect(preset("mono-clean")).toBe(true);
+  expect(preset("vintage-wash")).toBe(false);
+  expect(preset("vhs-playback")).toBe(false);
+  const { timeline } = parse(page(shot));
+  expect(
+    editLabel(
+      [
+        CommandSchema.parse({
+          type: "setClip",
+          clipId: "shot",
+          grade: { preset: "mono-clean" },
+        }),
+      ],
+      timeline,
+      "Edit",
+    ),
+  ).toBe("Apply Mono Clean preset");
+});

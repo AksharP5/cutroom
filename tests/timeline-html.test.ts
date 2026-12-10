@@ -30,6 +30,7 @@ import {
   sourceAt,
 } from "../src/shared/timeline/piece";
 import { countingIds } from "./clip-ids";
+import { timelinePage } from "../src/server/projects/store";
 
 const talk = `<video id="talk" src="talk.mp4" muted data-link="lk-1" data-sync-origin="lk-1" data-start="0" data-duration="6" data-media-start="1" data-track-index="0"></video>`;
 const voice = `<audio id="voice" src="talk.mp4" data-link="lk-1" data-sync-origin="lk-1" data-start="0" data-duration="6" data-media-start="1" data-track-index="2"></audio>`;
@@ -147,6 +148,47 @@ test("overwrite moves read back exactly at 30000/1001 with linked cuts and sourc
     ["sound", 40, 10, 1.234567],
     ["bed-tail", 50, 40, 3.458122],
   ]);
+});
+
+test("a new project's root takes its length from the clips edited onto it", () => {
+  const rootLength = (html: string) =>
+    html.match(/<main [^>]*data-duration="([^"]*)"/)?.[1];
+  const page = timelinePage({
+    name: "New",
+    width: 1920,
+    height: 1080,
+    fps: { num: 30, den: 1 },
+    duration: 0,
+  });
+  expect(rootLength(page)).toBe("0");
+  let html = edit(page, [
+    {
+      type: "insert",
+      track: 0,
+      at: 0,
+      clip: { id: "talk", kind: "video", src: "talk.mp4", duration: 90 },
+      linkedAudio: { id: "voice" },
+    },
+  ]);
+  // Export reads this length; at 0 it has to start a browser to measure the timeline.
+  expect(rootLength(html)).toBe("3");
+  html = edit(html, [
+    {
+      type: "insert",
+      track: 2,
+      at: 60,
+      clip: { kind: "title", text: "Name", duration: 90 },
+    },
+  ]);
+  expect(rootLength(html)).toBe("5");
+  html = edit(html, [{ type: "split", at: 45 }]);
+  expect(rootLength(html)).toBe("5");
+  const ids = parseComposition(
+    html,
+    emptyTimelineSettings(),
+  ).timeline.clips.map(({ id }) => id);
+  html = edit(html, [{ type: "remove", clipIds: ids, ripple: false }]);
+  expect(rootLength(html)).toBe("0");
 });
 
 test("the projection reads clips, references, and fps from HTML", () => {

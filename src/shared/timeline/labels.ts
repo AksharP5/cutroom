@@ -7,6 +7,7 @@ import { gapAt, toFrames } from "./apply";
 import { SPEED_PRESETS } from "./speed";
 import { firstTextLine, isAudioKind } from "./schema";
 import type { Clip, Command, Timeline } from "./schema";
+import { GRADE_PRESETS } from "./grade";
 import type { GradeEdit } from "./grade";
 import { audioTrackRoleLabels } from "./tracks";
 import { formatTimecode } from "./timecode";
@@ -37,10 +38,15 @@ const STYLE_NAMES = new Map<string, string>(
 
 /** What a grade edit changes, in the inspector's words, as setClip and setLook name it. */
 function gradeParts(
-  { adjust, lut, intensity, ...stages }: GradeEdit,
+  { preset, adjust, lut, intensity, ...stages }: GradeEdit,
   pending: boolean,
 ) {
   const parts = [
+    ...(preset === undefined
+      ? []
+      : [
+          `Apply ${GRADE_PRESETS.find(({ id }) => id === preset)!.label} preset`,
+        ]),
     ...Object.entries(adjust ?? {}).map(([control, value]) =>
       value ? `Set ${control} to ${value}` : `Reset ${control}`,
     ),

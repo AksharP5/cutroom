@@ -1,7 +1,7 @@
 import type { EditorContext, SelectedClip } from "../../shared/editor";
 import { clipEnd, frameTime } from "../../shared/timeline/apply";
 import { clipName } from "../../shared/timeline/labels";
-import type { Clip, TimelineView } from "../../shared/timeline/schema";
+import type { Clip, Fps, TimelineView } from "../../shared/timeline/schema";
 import { frameCaptureUrl } from "../review";
 import { pictureBox } from "./preview";
 import { useTimeline } from "./timeline";
@@ -20,9 +20,12 @@ const describe = (clip: Clip, view: TimelineView): SelectedClip => ({
   end: frameTime(clipEnd(clip), view.timeline.fps),
 });
 
-/** What the agent is told about the editor with each message: the open composition and the clips selected in it. */
+const seconds = (frame: number | null, fps: Fps) =>
+  frame === null ? null : frameTime(frame, fps);
+
+/** What the agent is told about the editor with each message: the open composition, the clips selected in it, and the In and Out marks. */
 export function editorContext(): EditorContext {
-  const { frame, fps, duration, state } = useTransport.getState();
+  const { frame, fps, duration, state, range } = useTransport.getState();
   const { view, composition } = useTimeline.getState();
   const clips = view
     ? selectedClips(view).map((clip) => describe(clip, view))
@@ -34,6 +37,9 @@ export function editorContext(): EditorContext {
     compositionPath: composition,
     selectedElementIds: clips.map((clip) => clip.id),
     selectedClips: clips,
+    ...((range.in !== null || range.out !== null) && {
+      range: { in: seconds(range.in, fps), out: seconds(range.out, fps) },
+    }),
   };
 }
 

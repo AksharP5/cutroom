@@ -1,4 +1,5 @@
-// Modified by Cutroom to let the render host prepare capture pages and frames.
+// Modified by Cutroom to let the render host prepare capture pages and frames, and to leave
+// sounds unfetched.
 // fallow-ignore-file complexity code-duplication
 /**
  * Frame Capture Service
@@ -1468,6 +1469,20 @@ export async function completeDeferredDrawElementInit(session: CaptureSession): 
  */
 async function installMediaPageHooks(page: Page, options: CaptureOptions): Promise<void> {
   await installMediaRenderIdBridge(page);
+  if (options.readsSoundLengths) return;
+  // Sound is mixed from the source files, so a capture page never needs it. Held from parse, as
+  // Chromium ignores a later none: a page fetching each sound of a 1,000-clip timeline never loads.
+  await page.evaluateOnNewDocument(() => {
+    (window as Window & { __HF_HOLD_AUDIO?: boolean }).__HF_HOLD_AUDIO = true;
+    new MutationObserver((records) => {
+      for (const record of records)
+        for (const node of record.addedNodes) {
+          if (!(node instanceof Element)) continue;
+          if (node instanceof HTMLAudioElement) node.preload = "none";
+          for (const audio of node.querySelectorAll("audio")) audio.preload = "none";
+        }
+    }).observe(document, { childList: true, subtree: true });
+  });
   if (options.skipReadinessVideoIds?.length) {
     await page.evaluateOnNewDocument(
       holdRenderFrameVideos,
