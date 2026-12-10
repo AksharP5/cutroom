@@ -65,6 +65,7 @@ import {
   trackGainWarning,
   windowMix,
   withVolumePoints,
+  withoutFxLanes,
 } from "./mix";
 import { MAX_FX_NODES, asHfChain } from "./fx";
 import type { FxInput, FxNode } from "./fx";
@@ -2170,6 +2171,12 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
               fx: carveChain(
                 command.fx ? buildFxChain(clip.fx, command.fx) : clip.fx,
                 command.carve.bands,
+              ),
+              automation: withoutFxLanes(
+                clip.automation,
+                new Set(
+                  clip.fx.filter((node) => node.carve).map(({ id }) => id),
+                ),
               ),
               carve: {
                 sources: command.carve.sources,
