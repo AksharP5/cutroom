@@ -720,3 +720,61 @@ test("caption word transforms merge by property and follow words through Cut, Re
     await fixture.close();
   }
 });
+
+test("captions follow a ripple delete on the timeline in the same undo step, unless their track is locked", async () => {
+  const { fixture, project, json } = await captionsFixture();
+  try {
+    const transcript = TranscriptSchema.parse(
+      await json("/transcripts/import", "POST", {
+        mediaPath: "talk.mp4",
+        words,
+      }),
+    );
+    const { clipId } = CaptionsViewSchema.parse(
+      await json("/captions", "POST", {
+        action: "generate",
+        transcriptId: transcript.id,
+      }),
+    );
+    const read = async () =>
+      z
+        .object({ captions: z.array(CaptionsViewSchema) })
+        .parse(await json("/captions")).captions[0]!;
+    const edit = async (...commands: unknown[]) =>
+      json("/commands", "POST", {
+        expectedRevision: TimelineViewSchema.parse(await json("/timeline"))
+          .revision,
+        commands,
+      });
+    const before = await read();
+    // Shift+X over 4 s to 5.5 s takes "Cut this" out; "Keep going" now plays 1.5 s sooner.
+    await edit({ type: "removeRange", from: 120, to: 165, ripple: true });
+    await expect(read()).resolves.toMatchObject({
+      stale: false,
+      cues: [
+        { start: 1, end: 3.2, text: "Make room now." },
+        { start: 5.5, end: 7.1, text: "Keep going" },
+      ],
+    });
+    expect(
+      (await fixture.request(`/projects/${project.id}/history/undo`, "POST"))
+        .status,
+    ).toBe(200);
+    await expect(read()).resolves.toEqual(before);
+
+    // A locked captions track stays as it is, and says so.
+    const { timeline } = TimelineViewSchema.parse(await json("/timeline"));
+    const track = timeline.tracks.find(
+      ({ index }) =>
+        index === timeline.clips.find(({ id }) => id === clipId)!.track,
+    )!;
+    await edit({ type: "setTrack", index: track.index, locked: true });
+    await edit({ type: "removeRange", from: 120, to: 165, ripple: true });
+    await expect(read()).resolves.toMatchObject({
+      stale: true,
+      cues: before.cues,
+    });
+  } finally {
+    await fixture.close();
+  }
+});

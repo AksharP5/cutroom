@@ -133,6 +133,7 @@ import {
 import { undeclaredFontReason } from "./titles";
 import { GradeLutSaveSchema } from "../../shared/timeline/grade";
 import { bakeGrade, readCube, saveLut } from "../grade/luts";
+import { followEdit } from "../captions/project";
 
 /** One revision covers both halves of the timeline: composition HTML and its sidecar settings. */
 const revisionOf = (sourceVersion: string, settings: TimelineSettings) =>
@@ -604,7 +605,7 @@ export function createTimelineRoutes(
       );
     }
     // Each command reads and writes the source map at the clip’s current frame.
-    const timeline = canonicalTimeline(
+    const edited = canonicalTimeline(
       plan?.timeline ??
         applyAll(current.parsed.timeline, batch.commands, {
           composition,
@@ -709,6 +710,17 @@ export function createTimelineRoutes(
     );
     if (!applied.length && batch.commands.every(({ type }) => type === "join"))
       throw new TimelineError("unsupported", [...notices].join(" "));
+    // Captions follow where their words play now, in the same undo step. A Script edit names
+    // the captions it may take whole, and they follow it whatever their track allows.
+    const { timeline, files: captionFiles } = await followEdit(
+      project,
+      current.document.transcripts,
+      composition,
+      current.parsed,
+      edited,
+      rippleTakes &&
+        new Set(current.parsed.timeline.clips.map((clip) => clip.id)),
+    );
     const freezes = new Map(
       timeline.clips.flatMap(({ id }) => {
         const origin = origins.get(id);
@@ -947,8 +959,8 @@ export function createTimelineRoutes(
             clips.map((clip) => clip.id),
           ),
         );
-        const files =
-          html === current.source.content
+        const files = [
+          ...(html === current.source.content
             ? []
             : [
                 {
@@ -958,7 +970,9 @@ export function createTimelineRoutes(
                   after: html,
                   expectedVersion: current.source.version,
                 },
-              ];
+              ]),
+          ...captionFiles,
+        ];
         if (
           files.length &&
           composition !== "index.html" &&
