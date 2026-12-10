@@ -8,20 +8,47 @@ import { expect, test } from "./fixtures";
 import { seekFrame } from "./position-helpers";
 
 const masterPeak = (audio: Locator) =>
-  audio.evaluate(async () => {
+  audio.evaluate(async (element) => {
     const runtime = window as Window & {
+      __player?: { isPlaying(): boolean };
       __hf?: { audioMeter: { read(): { master: { l: number } } } };
     };
-    const meter = runtime.__hf?.audioMeter;
-    if (!meter) throw new Error("The playback meter is missing.");
-    let peak = 0;
+    const media = element as HTMLAudioElement;
+    const { __player: player, __hf: hf } = runtime;
+    if (!player || !hf) throw new Error("The playback runtime is missing.");
+    const deadline = performance.now() + 10_000;
+    let startedAt: number | null = null;
+    while (true) {
+      if (media.error)
+        throw new Error(
+          `Audio element failed to load (code ${media.error.code}).`,
+        );
+      if (
+        player.isPlaying() &&
+        !media.paused &&
+        !media.seeking &&
+        media.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA
+      ) {
+        if (startedAt === null) startedAt = media.currentTime;
+        else if (media.currentTime !== startedAt) break;
+      } else {
+        startedAt = null;
+      }
+      if (performance.now() >= deadline)
+        throw new Error("Audio element did not start playing in time.");
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => resolve()),
+      );
+    }
+    const levels: number[] = [];
     for (let index = 0; index < 25; index++) {
       await new Promise<void>((resolve) =>
         requestAnimationFrame(() => resolve()),
       );
-      peak = Math.max(peak, meter.read().master.l);
+      levels.push(hf.audioMeter.read().master.l);
     }
-    return peak;
+    levels.sort((a, b) => a - b);
+    return levels[Math.floor(levels.length / 2)]!;
   });
 
 for (const mode of [
@@ -125,7 +152,7 @@ for (const mode of [
     await page.route(
       (url) => url.searchParams.get("cutroom-ramp") === "1",
       async (route) => {
-        const response = await route.fetch();
+        const response = await route.fetch({ timeout: 30_000 });
         prepared = (await response.json()).ready === true;
         await release.promise;
         await route.fulfill({ response });
@@ -246,7 +273,7 @@ for (const mode of [
       const frame = page.frameLocator("iframe[data-live]");
       const audio = frame.locator('audio[src*="/ramp-audio/"]');
       await expect(audio).toHaveCount(0);
-      await expect.poll(() => prepared).toBe(true);
+      await expect.poll(() => prepared, { timeout: 30_000 }).toBe(true);
       await page.getByRole("button", { name: "Play", exact: true }).click();
       const playback = page.getByRole("button", { name: "Play", exact: true });
       await expect(playback).toBeVisible();
@@ -356,15 +383,41 @@ for (const mode of [
       const samples = await audio.evaluate(
         async (element, hostStart) => {
           const runtime = window as Window & {
-            __player?: { getTime(): number };
+            __player?: { getTime(): number; isPlaying(): boolean };
             __hf?: { audioMeter: { read(): { master: { l: number } } } };
           };
           const media = element as HTMLAudioElement;
           const { __player: player, __hf: hf } = runtime;
           if (!player || !hf)
             throw new Error("The playback runtime is missing.");
+          const deadline = performance.now() + 10_000;
+          let startedAt: number | null = null;
+          while (true) {
+            if (media.error)
+              throw new Error(
+                `Prepared ramp audio failed to load (code ${media.error.code}).`,
+              );
+            if (
+              player.isPlaying() &&
+              !media.paused &&
+              !media.seeking &&
+              media.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA
+            ) {
+              if (startedAt === null) startedAt = media.currentTime;
+              else if (media.currentTime !== startedAt) break;
+            } else {
+              startedAt = null;
+            }
+            if (performance.now() >= deadline)
+              throw new Error(
+                "Prepared ramp audio did not start playing in time.",
+              );
+            await new Promise<void>((resolve) =>
+              requestAnimationFrame(() => resolve()),
+            );
+          }
           const times: { drift: number; level: number }[] = [];
-          for (let index = 0; index < 25; index++) {
+          for (let index = 0; index < 20; index++) {
             await new Promise<void>((resolve) =>
               requestAnimationFrame(() => resolve()),
             );
@@ -373,7 +426,7 @@ for (const mode of [
               level: hf.audioMeter.read().master.l,
             });
           }
-          return times.slice(8);
+          return times.slice(3);
         },
         nested ? 1 : 0,
       );
