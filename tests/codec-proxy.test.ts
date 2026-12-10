@@ -788,3 +788,86 @@ test.skipIf(!tools)(
   },
   60_000,
 );
+
+test.skipIf(!tools)(
+  "a superseded or concurrent proxy piece request never starves an earlier waiting piece",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "cutroom-piece-order-"));
+    const projects = await createProjectStore({
+      dataDir: root,
+      projectsDir: join(root, "projects"),
+    });
+    const media = createMediaService();
+    try {
+      const project = await projects.create({ name: "Piece scheduling" });
+      const encoded = Bun.spawnSync([
+        ...["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i"],
+        "testsrc2=size=320x180:rate=30:duration=48",
+        ...["-c:v", "libx265", "-preset", "ultrafast", "-tag:v", "hvc1"],
+        ...["-x265-params", "log-level=error:pools=1:frame-threads=1"],
+        join(project.path, "long.mp4"),
+      ]);
+      if (encoded.exitCode !== 0)
+        throw new Error(encoded.stderr.toString() || "ffmpeg failed");
+
+      let poll = await media.proxyPoll(project, "long.mp4");
+      while (!poll.pieces) {
+        await Bun.sleep(20);
+        poll = await media.proxyPoll(project, "long.mp4");
+      }
+      const total = poll.pieces.cuts.length + 1;
+      expect(total).toBeGreaterThanOrEqual(12);
+      const madePieces = async () => {
+        const done: number[] = [];
+        for (let i = 0; i < total; i++) {
+          const sample = await media.proxySamples(
+            project,
+            "long.mp4",
+            i * 4 + 0.5,
+          );
+          if (sample?.made) done.push(i);
+        }
+        return done;
+      };
+
+      // An aborted later request must not leave the encoder encoding from that cursor
+      // while an earlier piece still has a live waiter.
+      const keep = new AbortController();
+      const superseded = new AbortController();
+      const piece3 = media.proxyPiece(project, "long.mp4", 3, keep.signal);
+      await Bun.sleep(10);
+      const piece7 = media
+        .proxyPiece(project, "long.mp4", 7, superseded.signal)
+        .catch(() => null);
+      await Bun.sleep(20);
+      superseded.abort(new Error("superseded"));
+      await piece7;
+      expect(await piece3).toBeTruthy();
+      expect(await madePieces()).not.toContain(8);
+
+      // Two live waiters: after the later piece finishes, the earlier waiting piece
+      // runs next instead of waiting for every piece after the later one.
+      const piece5 = media.proxyPiece(
+        project,
+        "long.mp4",
+        5,
+        new AbortController().signal,
+      );
+      await Bun.sleep(10);
+      const piece9 = media.proxyPiece(
+        project,
+        "long.mp4",
+        9,
+        new AbortController().signal,
+      );
+      expect(await piece9).toBeTruthy();
+      expect(await piece5).toBeTruthy();
+      expect(await madePieces()).not.toContain(11);
+    } finally {
+      await media.dispose();
+      await projects.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+  60_000,
+);
