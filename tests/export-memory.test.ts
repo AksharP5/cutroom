@@ -55,6 +55,7 @@ test("a capture document keeps its elements and detaches only idle video sources
   <video id="late" muted src="late.mp4" data-start="20" data-duration="10" data-transition-in="dissolve" data-transition-in-duration="1"></video>
   <video id="after" muted src="after.mp4" style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain" data-start="40" data-duration="10"></video>
   <video id="voice" src="voice.mp4" style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain" data-start="40" data-duration="10"></video>
+  <video id="off" src="off.mp4" style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain" data-start="10" data-duration="20" data-hidden></video>
   <img id="still" src="still.png" data-start="0" data-duration="5">
   <audio id="sound" data-start="0" data-duration="50"></audio>
   <div id="title" class="clip" data-start="intro + 10" data-duration="1.5"><span>Title</span></div>
@@ -75,6 +76,7 @@ test("a capture document keeps its elements and detaches only idle video sources
       "late",
       "after",
       "voice",
+      "off",
       "still",
       "sound",
       "title",
@@ -86,6 +88,8 @@ test("a capture document keeps its elements and detaches only idle video sources
   expect(kept).toContain('id="late" muted src="late.mp4"');
   expect(kept).toContain('id="still" src="still.png"');
   expect(kept).toContain('id="voice" src="voice.mp4"');
+  // Disabled, as a Resolve layer leaves every other clip: neither drawn nor heard, even in range.
+  expect(kept).toContain('id="off" data-cutroom-idle-src="off.mp4"');
   expect(loadedMedia(kept, true)).toBe(5);
   expect(kept).toContain(
     '<div id="title" class="clip" data-start="intro + 10"',

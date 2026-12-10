@@ -22,17 +22,16 @@ export const ExportRangeSchema = z
   })
   .refine(({ start, end }) => end > start, "Out must follow In.");
 
+const FilenameSchema = z.string().trim().min(1).max(200);
+const videoFilename = /^[^/\\\x00-\x1f]+\.(mp4|mov|webm|gif)$/i;
+const videoFilenameMessage =
+  "Use an MP4, MOV, WebM or GIF file name without folders.";
+/** One path segment that can't climb out of the chosen folder or be hidden or trimmed by the system. */
+const folderName = /^(?!\.)[^/\\\x00-\x1f\x7f]+(?<!\.)$/;
+
 /** Extra intent on the existing Studio render request. Omit it for Studio's usual defaults. */
 export const ExportOptionsSchema = z.object({
-  filename: z
-    .string()
-    .trim()
-    .min(1)
-    .max(200)
-    .regex(
-      /^[^/\\\x00-\x1f]+\.(mp4|mov|webm|gif)$/i,
-      "Use an MP4, MOV, WebM or GIF file name without folders.",
-    ),
+  filename: FilenameSchema.regex(videoFilename, videoFilenameMessage),
   directory: z.string().trim().min(1),
   /** In the composition's frames. */
   range: ExportRangeSchema.nullable(),
@@ -118,47 +117,72 @@ export function retimeFrames(
   return { start: at(frames.start), end: at(frames.end) };
 }
 
-export const ExportStartSchema = ExportDestinationSchema.partial().extend({
-  composition: z
-    .string()
-    .min(1)
-    .optional()
-    .describe(
-      "The composition to render, such as compositions/intro.html; the root, index.html, when omitted. Ranges, marks, size and rate are that composition's",
+export const ExportStartSchema = ExportDestinationSchema.partial()
+  .extend({
+    filename: FilenameSchema.optional().describe(
+      "The video's file name, or for resolve the package folder's name",
     ),
-  range: z.union([z.enum(["timeline", "marks"]), ExportRangeSchema]).optional(),
-  quality: ExportQualitySchema.default("standard"),
-  format: z
-    .enum([...exportFormats, "resolve"])
-    .default("mp4")
-    .describe(
-      "resolve writes a folder for DaVinci Resolve instead of rendering: the timeline as FCPXML linked to the original media, its markers, and a summary of what Resolve can't show",
+    composition: z
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "The composition to render, such as compositions/intro.html; the root, index.html, when omitted. Ranges, marks, size and rate are that composition's",
+      ),
+    range: z
+      .union([z.enum(["timeline", "marks"]), ExportRangeSchema])
+      .optional(),
+    quality: ExportQualitySchema.default("standard"),
+    format: z
+      .enum([...exportFormats, "resolve"])
+      .default("mp4")
+      .describe(
+        "resolve writes a folder for DaVinci Resolve instead of rendering: the timeline as FCPXML linked to the original media, its markers, and a summary of what Resolve can't show",
+      ),
+    copyMedia: z
+      .boolean()
+      .default(false)
+      .describe(
+        "resolve only: copy the media into the folder instead of linking it where it is",
+      ),
+    gifLoop: GifLoopSchema.optional().describe(
+      "GIF loop count. Zero or omitted repeats forever.",
     ),
-  copyMedia: z
-    .boolean()
-    .default(false)
-    .describe(
-      "resolve only: copy the media into the folder instead of linking it where it is",
+    size: ExportSizeSchema.default("project").describe(
+      "project renders at the composition's size; 1080p and 4K draw the page at that size in its orientation, so a 4K export of a 1080p project is sharp",
     ),
-  gifLoop: GifLoopSchema.optional().describe(
-    "GIF loop count. Zero or omitted repeats forever.",
-  ),
-  size: ExportSizeSchema.default("project").describe(
-    "project renders at the composition's size; 1080p and 4K draw the page at that size in its orientation, so a 4K export of a 1080p project is sharp",
-  ),
-  fps: ExportRateSchema.optional().describe(
-    "Frames per second; the composition's own rate when omitted. GIF stops at 30",
-  ),
-  gpu: z
-    .boolean()
-    .default(true)
-    .describe(
-      "Encode on an NVIDIA GPU when every frame is drawn from the sources and NVENC works",
+    fps: ExportRateSchema.optional().describe(
+      "Frames per second; the composition's own rate when omitted. GIF stops at 30",
     ),
-  variables: VariableValuesSchema.optional().describe(
-    "Composition variable overrides by id, as variables_list declares them, like hyperframes render --variables. Each value must fit its declaration; omitted variables render their defaults. The preview's overrides are not applied unless passed here",
-  ),
-});
+    gpu: z
+      .boolean()
+      .default(true)
+      .describe(
+        "Encode on an NVIDIA GPU when every frame is drawn from the sources and NVENC works",
+      ),
+    variables: VariableValuesSchema.optional().describe(
+      "Composition variable overrides by id, as variables_list declares them, like hyperframes render --variables. Each value must fit its declaration; omitted variables render their defaults. The preview's overrides are not applied unless passed here",
+    ),
+  })
+  .superRefine(({ format, filename }, context) => {
+    if (filename === undefined) return;
+    if (format === "resolve") {
+      if (!folderName.test(filename))
+        context.addIssue({
+          code: "custom",
+          path: ["filename"],
+          message:
+            "Use a folder name without slashes, and without a dot at its start or end.",
+        });
+      return;
+    }
+    if (!videoFilename.test(filename))
+      context.addIssue({
+        code: "custom",
+        path: ["filename"],
+        message: videoFilenameMessage,
+      });
+  });
 
 /** What a Resolve export wrote: a new folder holding the timeline, its markers and a summary. */
 export const ResolveExportSchema = z.object({

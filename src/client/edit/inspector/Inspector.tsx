@@ -599,7 +599,7 @@ export function Inspector({
                 timeline={timeline}
               />
               {sound.some((clip) => clip.trackGainWarning) && (
-                <p className="inspector-warning" role="note">
+                <p className="inspector-warning inspector-bus-note" role="note">
                   Track gain does not apply to selected clips with an authored
                   audio group.
                 </p>
@@ -965,7 +965,10 @@ export function Inspector({
                   />
                 )}
                 {audio.trackGainWarning && (
-                  <p className="inspector-warning" role="note">
+                  <p
+                    className="inspector-warning inspector-bus-note"
+                    role="note"
+                  >
                     Track gain does not apply to this clip's bus.
                   </p>
                 )}
