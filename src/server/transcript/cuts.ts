@@ -28,6 +28,7 @@ import { TimelineError } from "../../shared/timeline/errors";
 import { hasRamp } from "../../shared/timeline/speed";
 import { formatTimecode } from "../../shared/timeline/timecode";
 import { mixHides, mixSilences, trackMix } from "../../shared/timeline/tracks";
+import type { Levels } from "../media/levels";
 
 const round = (number: number) => Math.round(number * 1_000_000) / 1_000_000;
 
@@ -224,6 +225,79 @@ export function transcriptView(transcript: Transcript, timeline: Timeline) {
   };
 }
 
+/** How far from a word boundary a cut's edge looks for quiet, the window it listens to, and how much quieter counts. */
+const QUIET_REACH = 0.12;
+const QUIET_WINDOW = 0.01;
+const QUIET_DB = 3;
+
+/**
+ * A cut edge's frame, moved off sound: where the word boundary at \`boundary\` (source seconds)
+ * lands on sound, the edge goes to the middle of the nearest quietest stretch within
+ * \`QUIET_REACH\` of it, judged by the peak over \`QUIET_WINDOW\` around each frame it could cut at.
+ * The edge stays after the midpoint \`after\` and at or before \`upTo\`, so each word on either side
+ * keeps or loses its midpoint as the boundary had it.
+ */
+function quietEdge(
+  piece: Placed,
+  fps: Fps,
+  levels: Levels,
+  frame: number,
+  boundary: number,
+  { after, upTo }: { after: number; upTo: number },
+) {
+  // A constant speed plays source in step with frames, which spares an exact lookup per frame.
+  const base = sourceSeconds(sourceAt(piece.line, frames(frame, fps)));
+  const { line } = piece.line;
+  const perFrame =
+    line.kind === "exact" ? (secondsOf(line.rate) * fps.den) / fps.num : null;
+  const sourceOf = (at: number) =>
+    perFrame === null
+      ? sourceSeconds(sourceAt(piece.line, frames(at, fps)))
+      : base + perFrame * (at - frame);
+  const levelAt = (at: number) => {
+    const source = sourceOf(at);
+    return {
+      at,
+      source,
+      db: levels.peak(source - QUIET_WINDOW / 2, source + QUIET_WINDOW / 2),
+    };
+  };
+  const reach = Math.ceil((QUIET_REACH * fps.num) / fps.den) + 1;
+  const candidates = Array.from({ length: reach * 2 + 1 }, (_, index) =>
+    levelAt(frame - reach + index),
+  ).filter(
+    ({ at, source }) =>
+      at >= piece.clip.start &&
+      at <= piece.clip.start + piece.clip.duration &&
+      Math.abs(source - boundary) <= QUIET_REACH &&
+      source > after &&
+      source <= upTo,
+  );
+  if (!candidates.length) return frame;
+  const quietest = Math.min(...candidates.map(({ db }) => db));
+  if (levelAt(frame).db <= quietest + QUIET_DB) return frame;
+  // Frames in a row that are about as quiet as the quietest; the run nearest the boundary.
+  let best: (typeof candidates)[number][] = [];
+  let current: (typeof candidates)[number][] = [];
+  const distance = (group: typeof current) =>
+    Math.min(...group.map(({ at }) => Math.abs(at - frame)));
+  for (const candidate of [...candidates, undefined]) {
+    if (
+      candidate &&
+      candidate.db <= quietest + QUIET_DB &&
+      (!current.length || candidate.at === current.at(-1)!.at + 1)
+    ) {
+      current.push(candidate);
+      continue;
+    }
+    if (current.length && (!best.length || distance(current) < distance(best)))
+      best = current;
+    current =
+      candidate && candidate.db <= quietest + QUIET_DB ? [candidate] : [];
+  }
+  return best[Math.floor((best.length - 1) / 2)]!.at;
+}
+
 /**
  * A Script cut as one ripple `removeRanges` over every stretch of the timeline that plays the
  * selected words, each range as this timeline has it.
@@ -242,28 +316,51 @@ export function cutCommands(
   transcript: Transcript,
   timeline: Timeline,
   wordIds: ReadonlySet<string>,
+  levels?: Levels,
 ) {
+  const { fps } = timeline;
   const { pieces, places, shown, frameAt } = wordPlaces(transcript, timeline);
   const tracks = rangeTracks(timeline, true);
-  type Run = { from: number; to: number; words: number[] };
+  /** Selected words that play together, in source time, with the words either side. */
+  type Run = {
+    from: number;
+    to: number;
+    words: TranscriptWord[];
+    shown: number[];
+    before?: TranscriptWord;
+    after?: TranscriptWord;
+  };
   const runs: Run[] = [];
   let run: Run | undefined;
   let cutBefore: TranscriptWord | undefined;
+  let previous: TranscriptWord | undefined;
   for (const { word, index } of inSourceOrder(transcript)) {
     const cut = !places[index]!.length;
     if (!wordIds.has(word.id)) {
-      if (cut && run) run.to = Math.max(run.to, word.start);
+      if (run) {
+        run.after = word;
+        if (cut) run.to = Math.max(run.to, word.start);
+      }
       run = undefined;
       cutBefore = cut ? word : undefined;
+      previous = word;
       continue;
     }
     if (!run) {
-      run = { from: cutBefore?.end ?? word.start, to: word.end, words: [] };
+      run = {
+        from: cutBefore?.end ?? word.start,
+        to: word.end,
+        words: [],
+        shown: [],
+        before: previous,
+      };
       runs.push(run);
     }
     run.to = Math.max(run.to, word.end);
-    run.words.push(index);
+    run.words.push(word);
+    run.shown.push(index);
     cutBefore = cut ? word : undefined;
+    previous = word;
   }
   type Range = { from: number; to: number; also: boolean };
   const stretches = runs.flatMap((run) =>
@@ -271,23 +368,56 @@ export function cutCommands(
       .filter((piece) => piece.from < run.to && piece.to > run.from)
       .map((piece) => ({
         piece,
+        run,
         from: frameAt(piece, run.from),
         to: frameAt(piece, run.to),
-        also: !run.words.some((index) => shown[index] === piece),
+        also: !run.shown.some((index) => shown[index] === piece),
       }))
       .filter(({ from, to }) => to > from),
   );
-  const removed: Range[] = [];
-  for (const stretch of stretches.toSorted((a, b) => a.from - b.from)) {
-    const last = removed.at(-1);
-    if (last && stretch.from <= last.to) {
-      last.to = Math.max(last.to, stretch.to);
-      last.also &&= stretch.also;
-    } else if (stretch.to > stretch.from) {
-      const { from, to, also } = stretch;
-      removed.push({ from, to, also });
+  const merge = (list: typeof stretches) => {
+    const ranges: Range[] = [];
+    for (const stretch of list.toSorted((a, b) => a.from - b.from)) {
+      const last = ranges.at(-1);
+      if (last && stretch.from <= last.to) {
+        last.to = Math.max(last.to, stretch.to);
+        last.also &&= stretch.also;
+      } else if (stretch.to > stretch.from) {
+        const { from, to, also } = stretch;
+        ranges.push({ from, to, also });
+      }
     }
-  }
+    return ranges;
+  };
+  // Kept words are checked against the cut their own times make; quiet edges then move within
+  // the words' midpoints, which keeps every word cut or kept as it was.
+  const timed = merge(stretches);
+  const removed = levels
+    ? merge(
+        stretches.map((stretch) => {
+          const { piece, run } = stretch;
+          const middle = (word: TranscriptWord | undefined, or: number) =>
+            word ? (word.start + word.end) / 2 : or;
+          return {
+            ...stretch,
+            from:
+              piece.from < run.from - NEAR
+                ? quietEdge(piece, fps, levels, stretch.from, run.from, {
+                    after: middle(run.before, -Infinity),
+                    upTo: middle(run.words[0], run.to),
+                  })
+                : stretch.from,
+            to:
+              piece.to > run.to + NEAR
+                ? quietEdge(piece, fps, levels, stretch.to, run.to, {
+                    after: middle(run.words.at(-1), run.from),
+                    upTo: middle(run.after, Infinity),
+                  })
+                : stretch.to,
+          };
+        }),
+      )
+    : timed;
   // The cut takes each piece's linked picture or sound with it. A clip refuses the cuts a razor
   // or ripple delete would refuse it for: inside it, or all of it. Say why, not the ripple's reason.
   for (const { clip: cut } of new Set(stretches.map(({ piece }) => piece)))
@@ -313,7 +443,7 @@ export function cutCommands(
   // A kept word that shares a frame with a cut stretch would lose some of its sound. Only one
   // within a frame of a cut can, so only those take exact frames.
   const frame = secondsOf(frames(1, timeline.fps));
-  const near = removed.map(({ from, to }) => ({
+  const near = timed.map(({ from, to }) => ({
     from: secondsOf(frames(from, timeline.fps)) - frame,
     to: secondsOf(frames(to, timeline.fps)) + frame,
   }));
@@ -332,7 +462,7 @@ export function cutCommands(
       if (!near.some((range) => start < range.to && end > range.from)) continue;
       const from = frameAt(piece, word.start);
       const to = frameAt(piece, word.end);
-      if (removed.some((range) => from < range.to && to > range.from))
+      if (timed.some((range) => from < range.to && to > range.from))
         throw new HttpError(
           422,
           `Cut would remove audio from the kept word "${word.text}". Select the overlapping words together.`,

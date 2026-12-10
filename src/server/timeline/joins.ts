@@ -19,8 +19,8 @@ import type { ExactTime } from "../../shared/timeline/piece";
 import type { Clip, Fps, Timeline } from "../../shared/timeline/schema";
 import { formatTimecode } from "../../shared/timeline/timecode";
 import { mixHides, mixSilences, trackMix } from "../../shared/timeline/tracks";
-import { readLevels } from "../media/levels";
-import type { Levels } from "../media/levels";
+import { fileLevels } from "../media/levels";
+import type { Levels, Sound } from "../media/levels";
 import type { MediaService } from "../media/service";
 import { canonicalProjectPath } from "../projects/path";
 import type { ProjectStore } from "../projects/store";
@@ -40,9 +40,6 @@ export const JoinsQuerySchema = z.object({
   all: z.stringbool().default(false),
   page: z.coerce.number().int().min(1).default(1),
 });
-
-/** A source's peaks, or why its joins have no level. */
-type Sound = { levels: Levels } | { missing: string };
 
 const ms = (seconds: number) => Math.round(seconds * 1000);
 
@@ -366,28 +363,9 @@ async function sounds(
   );
   return new Map(
     await Promise.all(
-      [...paths].map(async (path): Promise<[string, Sound]> => {
-        try {
-          const { artifact, state } = await media.request(
-            project,
-            path,
-            "peaks",
-          );
-          if (artifact) return [path, { levels: await readLevels(artifact) }];
-          return [
-            path,
-            {
-              missing:
-                state.status === "failed"
-                  ? `peaks failed: ${state.error}`
-                  : "peaks building",
-            },
-          ];
-        } catch (error) {
-          if (!(error instanceof HttpError)) throw error;
-          return [path, { missing: error.message }];
-        }
-      }),
+      [...paths].map(
+        async (path) => [path, await fileLevels(media, project, path)] as const,
+      ),
     ),
   );
 }
