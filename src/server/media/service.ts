@@ -825,8 +825,9 @@ export function createMediaService(
   };
   /**
    * A ramp run of a source file, built once per key. Holding it in `pins` first keeps it
-   * from being evicted while the document or export that asked for it is open. An export asks
-   * in the foreground, ahead of background passes.
+   * from being evicted while the document or export that asked for it is open. An export, or
+   * an active slice request rebuilding a missing run, asks in the foreground, ahead of
+   * background passes.
    */
   const rampRun = async (
     project: Project,
