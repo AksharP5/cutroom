@@ -1,9 +1,17 @@
 import { useEffect, useState } from "react";
-import type { ShownClip } from "../../shared/preview";
+import type { PictureBox } from "../../shared/preview";
+import { elementBounds } from "../../shared/timeline/clipTiming";
 import { useOfflinePictures } from "./offlineMedia";
 import { shownClips } from "./preview";
 import { useTimeline } from "./timeline";
 import { useTransport } from "./transport";
+
+interface Sign {
+  clipId: string;
+  box: PictureBox;
+  /** The boxes of shown clips on higher tracks, which draw over this one. */
+  above: PictureBox[];
+}
 
 /** Below these screen widths the sign drops its file name, then its words. */
 const NAME_PX = 160;
@@ -42,42 +50,61 @@ function Signs({
 }) {
   const clips = useTimeline((state) => state.view?.timeline.clips);
   const revision = useTimeline((state) => state.view?.revision);
-  const under = useTransport(({ frame }) =>
-    (clips ?? [])
-      .filter(
-        (clip) =>
-          offline.has(clip.id) &&
-          clip.start <= frame &&
-          frame < clip.start + clip.duration,
-      )
-      .map((clip) => clip.id)
-      .join("\n"),
-  );
-  // A resting playhead asks for boxes again, since the clip may move across its span.
-  const resting = useTransport(({ frame, state }) =>
-    state.kind === "stopped" ? frame : null,
-  );
-  const [boxes, setBoxes] = useState<ShownClip[]>([]);
+  // The frame and the offline clips drawn at it, or nothing while none is.
+  const under = useTransport(({ frame }) => {
+    const ids = (clips ?? [])
+      .filter((clip) => {
+        const { start, end } = elementBounds(clip);
+        return offline.has(clip.id) && start <= frame && frame < end;
+      })
+      .map((clip) => clip.id);
+    return ids.length ? [frame, ...ids].join(" ") : "";
+  });
+  const [boxes, setBoxes] = useState<Sign[]>([]);
   useEffect(() => {
-    if (!under) {
+    if (!under || !clips) {
       setBoxes([]);
       return;
     }
     let current = true;
-    const ids = new Set(under.split("\n"));
+    const ids = new Set(under.split(" ").slice(1));
+    const tracks = new Map(clips.map((clip) => [clip.id, clip.track]));
+    // Asked again each frame: an offline clip can move, fade in or slip under another layer.
     void shownClips().then((shown) => {
-      if (current) setBoxes(shown.filter((clip) => ids.has(clip.clipId)));
+      if (!current) return;
+      setBoxes(
+        shown
+          .filter(({ clipId }) => ids.has(clipId))
+          .map(({ clipId, box }) => {
+            const track = tracks.get(clipId) ?? 0;
+            return {
+              clipId,
+              box,
+              above: shown
+                .filter(({ clipId: other }) => (tracks.get(other) ?? 0) > track)
+                .map((other) => other.box),
+            };
+          }),
+      );
     });
     return () => {
       current = false;
     };
-  }, [under, resting, revision, picture.gen]);
+  }, [under, clips, revision, picture.gen]);
   if (!boxes.length) return null;
   const scale = box.width / picture.width;
   return (
     <div className="edit-offline" style={box}>
-      {boxes.map(({ clipId, box: clip }) => {
+      {boxes.map(({ clipId, box: clip, above }) => {
         const width = clip.width * scale;
+        const height = clip.height * scale;
+        // Layers above the offline clip still show through its sign.
+        const holes = above
+          .map(
+            (hole) =>
+              `M${(hole.x - clip.x) * scale} ${(hole.y - clip.y) * scale}h${hole.width * scale}v${hole.height * scale}h${-hole.width * scale}Z`,
+          )
+          .join("");
         const name = (offline.get(clipId) ?? "").split("/").at(-1) ?? "";
         return (
           <div
@@ -88,7 +115,10 @@ function Signs({
               left: clip.x * scale,
               top: clip.y * scale,
               width,
-              height: clip.height * scale,
+              height,
+              clipPath: holes
+                ? `path(evenodd, "M0 0H${width}V${height}H0Z${holes}")`
+                : undefined,
             }}
           >
             {width >= WORDS_PX && <span>Media offline</span>}

@@ -332,8 +332,8 @@
   width: 100%;
 }
 /*
- * An offline picture clip under the playhead, in its box. Square like the picture frame, and
- * static: it changes only when the clip, its file or the playhead's clip does.
+ * An offline picture clip under the playhead, in its box, square like the picture frame. Layers
+ * above it show through.
  */
 .edit-offline {
   position: absolute;

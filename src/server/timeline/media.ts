@@ -22,6 +22,8 @@ import type {
   VariableValues,
 } from "../../shared/variables";
 import { projectPath, unavailableProjectFile } from "../projects/path";
+import { readSource } from "../projects/store";
+import { elementBounds } from "../../shared/timeline/clipTiming";
 import { compositionScope, mediaSources } from "./composition";
 import { localMediaInputOptions } from "../media/input";
 
@@ -328,10 +330,10 @@ export async function missingMediaPaths(
 }
 
 /**
- * The missing files of these enabled clips. A clip bound to an image variable shows its value
- * in `values`, or else its default.
+ * The missing files of these enabled clips, including those a mounted scene plays. A clip bound
+ * to an image variable shows its value in `values`, or else its default.
  */
-export function offlineClipFiles(
+export async function offlineClipFiles(
   project: Project,
   composition: string,
   clips: readonly Clip[],
@@ -345,24 +347,39 @@ export function offlineClipFiles(
       const value = values?.[variable.id] ?? variableDefaultValue(variable);
       if (typeof value === "string" && value) images.set(variable.id, value);
     }
-  return missingMediaPaths(
+  const shown = clips.flatMap((clip) => {
+    if (!clip.enabled) return [];
+    const image = clip.variableBindings?.image;
+    const src = (image ? images.get(image) : undefined) ?? clip.src;
+    return src ? [{ clip, src }] : [];
+  });
+  const missing = await missingMediaPaths(
     project,
     composition,
-    clips.flatMap((clip) => {
-      if (!clip.enabled || clip.kind === "composition") return [];
-      const image = clip.variableBindings?.image;
-      const src = (image ? images.get(image) : undefined) ?? clip.src;
-      return src ? [src] : [];
+    shown.map(({ src }) => src),
+  );
+  const scenes = await Promise.all(
+    shown.map(async ({ clip, src }) => {
+      const scene = localMediaPath(composition, src);
+      if (clip.kind !== "composition" || !scene || missing.includes(scene))
+        return [];
+      const { content } = await readSource(project, scene);
+      return missingMediaPaths(
+        project,
+        scene,
+        mediaSources(content, compositionScope(scene), { images: true }),
+      );
     }),
   );
+  return [...new Set([...missing, ...scenes.flat()])].sort();
 }
 
-/** The enabled picture clips that span `frame`. */
+/** The enabled picture clips drawn at `frame`, transition handles included. */
 export const picturesAt = (clips: readonly Clip[], frame: number) =>
   clips.filter(
     (clip) =>
       clip.enabled &&
       !isAudioKind(clip.kind) &&
-      clip.start <= frame &&
-      frame < clip.start + clip.duration,
+      elementBounds(clip).start <= frame &&
+      frame < elementBounds(clip).end,
   );

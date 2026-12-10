@@ -653,7 +653,7 @@ export function registerTimelineTools(
           { type: "text", text: `Frame ${at} (${seconds.toFixed(3)}s)` },
           ...missing.map(({ track, path }) => ({
             type: "text" as const,
-            text: `Media offline on ${track}: ${path} is missing, so its clip draws nothing in this frame.`,
+            text: `Media offline on ${track}: ${path} is missing and draws nothing in this frame.`,
           })),
         );
       }
