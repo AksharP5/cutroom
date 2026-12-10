@@ -29,8 +29,9 @@ type CutNotes = z.infer<typeof CutNotesSchema>;
 
 /**
  * Each transcript's cut notes. They live outside undo history: a note checks itself against the
- * timeline before Restore uses it, so one left behind by an undo is inert. A missing or unreadable
- * file is no notes; Restore then works from the timeline alone.
+ * timeline before Restore uses it, so one left behind by an undo is inert unless its clip is again
+ * exactly as that cut left it. A missing or unreadable file is no notes; Restore then works from
+ * the timeline alone.
  */
 export async function readCutNotes(project: Project): Promise<CutNotes> {
   const raw = await projectStatePath(project, CUT_NOTES_PATH, true)
