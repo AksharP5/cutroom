@@ -373,10 +373,11 @@ test("a script cut takes a linked picture and its sound out together, and undo p
   await expect(page.locator(".transcript-words")).toHaveText(
     /Make room for this Cut these words Keep the ending/,
   );
-  // Copying takes the rendered text, so the words must keep their spaces there too.
-  expect(await page.locator(".transcript-words").innerText()).toContain(
-    "Make room for this",
-  );
+  // Copying takes the rendered text, so the words must keep their spaces there too. The words
+  // render on the frame after they arrive, so their rendered text is read once they are drawn.
+  await expect
+    .poll(() => page.locator(".transcript-words").innerText())
+    .toContain("Make room for this");
   await page.locator(".transcript-words button", { hasText: /^Cut/ }).click();
   await page
     .locator(".transcript-words button", { hasText: /^words/ })
