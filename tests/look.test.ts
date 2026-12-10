@@ -334,7 +334,6 @@ test("script cuts and restores keep the look as long as the timeline, in the vie
     const transcript = await service.importTranscript(project, {
       sourceFile: "index.html",
       mediaPath: "talk.mp4",
-      elementId: "a",
       language: "en",
       words: [
         { id: "one", text: "Keep", start: 1, end: 2 },

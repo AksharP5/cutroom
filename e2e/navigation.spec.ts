@@ -279,7 +279,7 @@ test("folder navigation cannot attach a file from the previous listing", async (
   }
 });
 
-test("an anonymous second media clip keeps its script selected through a cut and restore", async ({
+test("Footage keeps a file's script selected through a cut and restore", async ({
   page,
   request,
 }) => {
@@ -344,61 +344,38 @@ test("an anonymous second media clip keeps its script selected through a cut and
     mimeType: "application/json",
     buffer: Buffer.from(
       JSON.stringify([
-        { id: "keep", text: "keep", start: 0, end: 1 },
-        { id: "room", text: "room", start: 1, end: 2 },
+        { id: "keep", text: "keep", start: 0, end: 0.6 },
+        { id: "room", text: "room", start: 0.6, end: 1.2 },
+        { id: "more", text: "more", start: 1.2, end: 2 },
       ]),
     ),
   });
   await expect(
     page.getByRole("button", { name: "keep", exact: true }),
   ).toBeVisible();
-  const canonicalMedia = MediaListSchema.parse(
-    await (
-      await request.get(`/api/cutroom/projects/${project.id}/media`)
-    ).json(),
-  );
-  const canonical = canonicalMedia.media.find(
-    (clip) => clip.mediaPath === second.mediaPath,
-  );
-  if (!canonical) throw new Error("The imported clip is missing.");
-  expect(canonical.elementId).not.toBe(second.elementId);
-  await expect(footage).toHaveAttribute(
-    "value",
-    `${canonical.sourceFile}:${canonical.elementId}`,
-  );
-  // A restore lengthens a piece of the file, so "keep" stays to bring "room" back into.
+  // Footage names the file, so the picker stays on it however the cut splits its clips.
+  const file = `${second.sourceFile}:${second.mediaPath}`;
+  await expect(footage).toHaveAttribute("value", file);
+  const uses = async () =>
+    MediaListSchema.parse(
+      await (
+        await request.get(`/api/cutroom/projects/${project.id}/media`)
+      ).json(),
+    )
+      .media.filter((clip) => clip.mediaPath === second.mediaPath)
+      .map((clip) => clip.uses);
+  // Cutting "room" leaves two clips of the file, listed once.
   await page.getByRole("button", { name: "room", exact: true }).click();
   await page.getByRole("button", { name: "Cut", exact: true }).click();
   await expect(page.locator(".word-cut")).toHaveCount(1);
-  await expect(footage).toHaveAttribute(
-    "value",
-    `${canonical.sourceFile}:${canonical.elementId}`,
-  );
-  const afterCut = MediaListSchema.parse(
-    await (
-      await request.get(`/api/cutroom/projects/${project.id}/media`)
-    ).json(),
-  );
-  expect(
-    afterCut.media.find((clip) => clip.elementId === canonical.elementId)
-      ?.duration,
-  ).toBe(canonical.duration - 1);
+  await expect(footage).toHaveAttribute("value", file);
+  expect(await uses()).toEqual([2]);
   await page.getByRole("button", { name: "room", exact: true }).click();
   await page.getByRole("button", { name: "Restore", exact: true }).click();
   await expect(page.locator(".word-cut")).toHaveCount(0);
-  await expect(footage).toHaveAttribute(
-    "value",
-    `${canonical.sourceFile}:${canonical.elementId}`,
-  );
-  const restored = MediaListSchema.parse(
-    await (
-      await request.get(`/api/cutroom/projects/${project.id}/media`)
-    ).json(),
-  );
-  expect(
-    restored.media.find((clip) => clip.elementId === canonical.elementId)
-      ?.duration,
-  ).toBe(canonical.duration);
+  await expect(footage).toHaveAttribute("value", file);
+  // The starter composition's styles keep Join Clips from joining the pieces; still one entry.
+  expect(await uses()).toEqual([2]);
 });
 
 test("a project an agent creates after the page loads opens without a reload", async ({

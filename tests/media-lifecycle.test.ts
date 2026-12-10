@@ -151,8 +151,6 @@ test.skipIf(!Bun.which("ffmpeg"))(
     const f = await controlledFixture("frames");
     const strip = (path: string) =>
       f.media.request(f.project, path, "filmstrip");
-    const frame = (time: number) =>
-      f.media.request(f.project, "frame.mp4", "frame", time);
     try {
       for (const name of ["short-one.mp4", "short-two.mp4"]) {
         await writeFile(join(f.project.path, name), "source");
@@ -163,26 +161,21 @@ test.skipIf(!Bun.which("ffmpeg"))(
       }
 
       // This fixture holds every pass but a strip until its time is released; scrub proxies
-      // run at time 0, which no frame here asks for.
-      await writeFile(`${f.release}-0`, "release scrub proxies");
+      // and peaks run at time 0.
       // Asking for one.mp4's strip starts its scrub proxy, the long background pass.
       expect((await strip("one.mp4")).state.status).toBe("queued");
       expect(
         (await f.media.request(f.project, "one.mp4", "scrub")).state.status,
       ).toBe("running");
-      expect((await frame(1)).state.status).toBe("running");
+      expect(
+        (await f.media.request(f.project, "audio.wav", "peaks")).state.status,
+      ).toBe("running");
       expect((await strip("two.mp4")).state.status).toBe("queued");
       expect((await strip("short-one.mp4")).state.status).toBe("running");
       expect((await strip("short-two.mp4")).state.status).toBe("queued");
-      expect((await frame(2)).state.status).toBe("queued");
-
-      await writeFile(`${f.release}-1`, "release worker");
-      await until(
-        () => frame(2),
-        (result) => result.state.status === "running",
-      );
 
       // The next long pass, two.mp4's scrub proxy, never takes the short strips' slot.
+      await writeFile(`${f.release}-0`, "release scrub proxies and peaks");
       await writeFile(`${f.release}-one.mp4`, "release long pass");
       await until(
         () => f.media.request(f.project, "two.mp4", "scrub"),
@@ -299,25 +292,49 @@ test.skipIf(!Bun.which("ffmpeg"))(
 );
 
 test.skipIf(!Bun.which("ffmpeg"))(
-  "a cold probe gets the next worker before queued Media thumbnails",
+  "frames and the probes they wait on never queue behind the shared workers",
   async () => {
     const f = await controlledFixture("frames");
+    const frame = (path: string, time: number) =>
+      f.media.request(f.project, path, "frame", time);
     try {
-      await f.media.request(f.project, "frame.mp4", "frame", 1);
-      await f.media.request(f.project, "frame.mp4", "frame", 2);
+      // A long background pass and a peaks job hold both shared workers until time 0 is released.
       expect(
-        (await f.media.request(f.project, "one.mp4", "thumbnail")).state.status,
+        (await f.media.request(f.project, "one.mp4", "scrub")).state.status,
+      ).toBe("running");
+      expect(
+        (await f.media.request(f.project, "audio.wav", "peaks")).state.status,
+      ).toBe("running");
+      expect(
+        (await f.media.request(f.project, "two.mp4", "peaks")).state.status,
       ).toBe("queued");
+
+      // A file nobody has probed yet still gets its probe, then its frame.
       await writeFile(join(f.project.path, "new.mp4"), "source");
-      expect(
-        (await f.media.request(f.project, "new.mp4", "probe")).state.status,
-      ).toBe("queued");
-      await writeFile(`${f.release}-1`, "release worker");
-      const probe = await until(
+      await until(
         () => f.media.request(f.project, "new.mp4", "probe"),
         (result) => !!result.artifact,
       );
-      expect(probe.state.status).toBe("done");
+      expect((await frame("new.mp4", 1)).state.status).toBe("running");
+      expect((await frame("frame.mp4", 2)).state.status).toBe("running");
+      expect((await frame("frame.mp4", 3)).state.status).toBe("queued");
+
+      await writeFile(`${f.release}-1`, "release frame");
+      expect(
+        (
+          await until(
+            () => frame("new.mp4", 1),
+            (result) => !!result.artifact,
+          )
+        ).state.status,
+      ).toBe("done");
+      await until(
+        () => frame("frame.mp4", 3),
+        (result) => result.state.status === "running",
+      );
+      expect(
+        (await f.media.request(f.project, "two.mp4", "peaks")).state.status,
+      ).toBe("queued");
     } finally {
       await f.close();
     }

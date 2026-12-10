@@ -56,24 +56,18 @@ export const WordSchema = z
   })
   .refine((word) => word.end > word.start, "Word end must follow its start");
 
-const ClipOriginalSchema = z.object({
-  html: z.string(),
-  start: z.number(),
-  duration: z.number().positive(),
-  mediaStart: z.number().nonnegative(),
-  playbackRate: z.number().positive(),
-});
+/** A file's script in one timeline. `mediaPath` is the file as that timeline's clips name it. */
 export const TranscriptSchema = z.object({
   id: z.string(),
   mediaPath: z.string(),
   sourceFile: z.string(),
-  elementId: z.string(),
   language: z.string(),
   words: z.array(WordSchema),
   createdAt: z.string(),
-  original: ClipOriginalSchema,
 });
 export const TranscriptViewSchema = TranscriptSchema.extend({
+  /** Where the file first plays on the timeline; null when it plays nowhere. */
+  start: z.number().nullable(),
   words: z.array(
     WordSchema.extend({
       cut: z.boolean(),
@@ -83,6 +77,11 @@ export const TranscriptViewSchema = TranscriptSchema.extend({
     }),
   ),
   duration: z.number().nonnegative(),
+});
+/** An import's result: the script, whether it replaced the file's earlier words, and how many caption words lost corrections then. */
+export const TranscriptImportedSchema = TranscriptViewSchema.extend({
+  replaced: z.boolean(),
+  captionCorrectionsCleared: z.number().int().nonnegative(),
 });
 /** A Script cut's or restore's result: the script after it, and each stretch of the timeline a cut removed, in order. */
 export const TranscriptEditSchema = TranscriptViewSchema.extend({
@@ -229,9 +228,13 @@ export const DuplicateJobSchema = z.object({
 });
 export type DuplicateJob = z.infer<typeof DuplicateJobSchema>;
 export const TranscriptImportSchema = z.object({
-  mediaPath: z.string().min(1),
+  mediaPath: z
+    .string()
+    .min(1)
+    .describe(
+      "The project file the script is of, as media_list names it. Importing again replaces its words",
+    ),
   sourceFile: z.string().default("index.html"),
-  elementId: z.string().min(1),
   language: z.string().default("en"),
   words: z.array(WordSchema).min(1).max(200_000),
 });
@@ -282,14 +285,14 @@ export const TranscriptJobSchema = z.object({
   transcriptId: z.string().optional(),
   error: z.string().optional(),
 });
+/** A file a timeline plays, however many clips play it. */
 export const MediaClipSchema = z.object({
-  elementId: z.string(),
   mediaPath: z.string(),
   sourceFile: z.string(),
   label: z.string(),
   kind: z.enum(["video", "audio"]),
-  start: z.number(),
-  duration: z.number(),
+  /** Clips playing it. */
+  uses: z.number().int().positive(),
   /**
    * The editing proxy the preview plays for a video the browser cannot decode, such as HEVC or
    * ProRes. Absent for a video that plays as it is.

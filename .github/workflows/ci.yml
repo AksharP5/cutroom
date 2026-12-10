@@ -88,8 +88,11 @@ jobs:
         run: bun run format:check
       - if: matrix.suite == 'checks'
         run: bun run check
+      # A file is timed when a test in it passes or fails on elapsed time; it runs alone after the rest share the runner.
       - if: matrix.suite == 'checks'
-        run: bun test --parallel --timeout=20000
+        run: bun test --parallel --timeout=20000 --path-ignore-patterns='**/*.timed.test.ts'
+      - if: matrix.suite == 'checks'
+        run: bun test .timed.test.
       - name: Run browser shard
         if: matrix.shard
         env:
