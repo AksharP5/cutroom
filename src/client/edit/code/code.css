@@ -132,6 +132,7 @@
   transform: scale(var(--press-scale));
 }
 .code-close {
+  margin-left: auto;
   width: var(--size-icon-button-sm);
   height: var(--size-icon-button-sm);
 }

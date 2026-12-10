@@ -299,31 +299,33 @@ export function CodePanel({
         />
       </nav>
       <div className="code-file">
-        {file && (
-          <header>
-            <span className="code-path" title={file.path}>
-              {file.path}
-            </span>
-            {edited && <span className="code-edited">Edited</span>}
-            <button
-              className="code-save"
-              disabled={!edited || saving}
-              title="Save (Ctrl+S)"
-              onClick={() => void saveFile()}
-            >
-              Save
-            </button>
-            <button
-              type="button"
-              className="icon-button code-close"
-              aria-label="Close code"
-              title="Close code"
-              onClick={() => useWorkspace.setState({ code: false })}
-            >
-              <X size={14} />
-            </button>
-          </header>
-        )}
+        <header>
+          {file && (
+            <>
+              <span className="code-path" title={file.path}>
+                {file.path}
+              </span>
+              {edited && <span className="code-edited">Edited</span>}
+              <button
+                className="code-save"
+                disabled={!edited || saving}
+                title="Save (Ctrl+S)"
+                onClick={() => void saveFile()}
+              >
+                Save
+              </button>
+            </>
+          )}
+          <button
+            type="button"
+            className="icon-button code-close"
+            aria-label="Close code"
+            title="Close code"
+            onClick={() => useWorkspace.setState({ code: false })}
+          >
+            <X size={14} />
+          </button>
+        </header>
         {outside && (
           <div className="code-outside" role="alert">
             <span>
