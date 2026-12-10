@@ -1,4 +1,5 @@
 import { STUDIO_SIGNATURE_MANIFEST_PATHS } from "@hyperframes/studio-server";
+import { unfingerprinted } from "./previewTimingPolicy";
 import { lstat, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
@@ -558,13 +559,11 @@ export function previewSourceTiming(
   const pieces = new Map<string, { of: string; hfId: string }>();
   for (const node of children(root)) {
     const id = attribute(node, "id")?.value;
-    const src = attribute(node, "data-composition-src")?.value;
+    const scene = attribute(node, "data-composition-src") !== undefined;
     const named = attribute(node, "data-composition-id") !== undefined;
-    // A scene from a file stays structure in its host, as a compile leaves a named host. Its file
-    // must be one the dependency fingerprint reads.
-    const scene =
-      src !== undefined && named && !src.split(/[/\\]/).some(unsignedName);
-    if (!scene && (src !== undefined || named)) return null;
+    // A scene from a file stays structure in a host with its own composition id, as a compile
+    // leaves that host.
+    if (scene !== named) return null;
     if (!id) continue;
     if (!scene) {
       const shape = shapeOf(node);
@@ -806,10 +805,6 @@ export function updatePreviewSourceTiming(
   };
 }
 
-/** App state, dependencies and renders, which the timing fingerprint does not read. */
-const unsignedName = (name: string) =>
-  name.startsWith(".") || ["node_modules", "renders"].includes(name);
-
 /** App state/history must not invalidate timing; every other project file does.
  * An unavailable fingerprint disables live timing without blocking a full preview.
  */
@@ -819,7 +814,7 @@ export async function previewDependencies(dir: string, composition: string) {
     const entries = await readdir(join(dir, relative), { withFileTypes: true });
     entries.sort((a, b) => a.name.localeCompare(b.name));
     for (const entry of entries) {
-      if (unsignedName(entry.name)) continue;
+      if (unfingerprinted(entry.name)) continue;
       const path = relative ? `${relative}/${entry.name}` : entry.name;
       if (path === composition || path === "cutroom.json") continue;
       if (entry.isDirectory()) {

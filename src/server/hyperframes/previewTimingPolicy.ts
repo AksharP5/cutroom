@@ -13,6 +13,10 @@ export const isPinnedGsap = (source: string) => source === gsap;
 /** Cutroom's own state: media caches, review and view state, attachments, exports. */
 export const APP_STATE_DIR = ".cutroom";
 
+/** A file or folder name the preview timing fingerprint skips: app state, dependencies, renders. */
+export const unfingerprinted = (name: string) =>
+  name.startsWith(".") || ["node_modules", "renders"].includes(name);
+
 /** The sole policy for live attribute updates, including script-free Cutroom titles.
  * Project markup cannot opt arbitrary scripts in.
  * Run on the compiler's source reads, before it adds its runtime and bootstrap scripts.
@@ -33,7 +37,11 @@ export function previewTimingPolicy(dir: string) {
     if (!allowed || !/\.html?$/i.test(file)) return;
     try {
       const path = realpathSync(file);
-      if (unsigned(path)) {
+      // A live document is only checked against the files its fingerprint reads.
+      if (
+        unsigned(path) ||
+        relative(root, path).split(sep).some(unfingerprinted)
+      ) {
         allowed = false;
         return;
       }

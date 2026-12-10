@@ -1305,26 +1305,32 @@ test("with a named scene mounted, razors and undos stay in place with the scene'
   }
 });
 
-// A bare host's in-point moves the media mounted in it, and a dot folder is outside the fingerprint.
-for (const [label, host, change] of [
+// A bare host's in-point moves the media mounted in it, so its edits take the compiler. A dot
+// folder is outside the fingerprint, so a document reading one, even through another scene,
+// always reloads.
+const reloadScene =
+  '<!doctype html><html><body><template><div data-composition-id="scene" data-width="320" data-height="240" data-duration="4"><div id="line" class="clip" data-start="0" data-duration="2">Make room</div></div></template></body></html>';
+for (const [label, host, files, [file, from, to], outcome] of [
   [
     "a bare scene's in-point",
     '<div id="scene" class="clip" data-composition-src="compositions/scene.html" data-start="0" data-duration="4" data-media-start="0"></div>',
-    (html: string, scene: string) => [
-      html.replace('data-media-start="0"', 'data-media-start="1"'),
-      scene,
-    ],
+    { "compositions/scene.html": reloadScene },
+    ["index.html", 'data-media-start="0"', 'data-media-start="1"'],
+    "compiles",
   ],
   [
     "a scene in a dot folder",
-    '<div id="scene" class="clip" data-composition-id="scene" data-composition-src=".scenes/scene.html" data-start="0" data-duration="4"></div>',
-    (html: string, scene: string) => [
-      html,
-      scene.replace("Make room", "New words"),
-    ],
+    '<div id="scene" class="clip" data-composition-id="wrapper" data-composition-src="compositions/wrapper.html" data-start="0" data-duration="4"></div>',
+    {
+      "compositions/wrapper.html":
+        '<!doctype html><html><body><template><div data-composition-id="wrapper" data-width="320" data-height="240" data-duration="4"><div id="inner" class="clip" data-composition-id="scene" data-composition-src="../.scenes/scene.html" data-start="0" data-duration="4"></div></div></template></body></html>',
+      ".scenes/scene.html": reloadScene,
+    },
+    [".scenes/scene.html", "Make room", "New words"],
+    "reloads",
   ],
 ] as const)
-  test(`${label} takes the compiler`, async () => {
+  test(`${label} ${outcome === "compiles" ? "takes the compiler" : "always reloads"}`, async () => {
     const root = await mkdtemp(join(tmpdir(), "cutroom-scene-reload-"));
     const store = await createProjectStore({
       dataDir: root,
@@ -1340,17 +1346,16 @@ for (const [label, host, change] of [
         height: 240,
         duration: 4,
       });
-      const path = join(project.path, "index.html");
-      const file = join(
-        project.path,
-        /data-composition-src="([^"]+)"/.exec(host)![1]!,
+      const write = async (path: string, content: string) => {
+        await mkdir(join(project.path, path, ".."), { recursive: true });
+        await writeFile(join(project.path, path), content);
+      };
+      await write(
+        "index.html",
+        `<html><body><main data-composition-id="main" data-width="320" data-height="240" data-duration="4"><div id="words" class="clip" data-start="0" data-duration="4">Words</div>${host}</main></body></html>`,
       );
-      const html = `<html><body><main data-composition-id="main" data-width="320" data-height="240" data-duration="4"><div id="words" class="clip" data-start="0" data-duration="4">Words</div>${host}</main></body></html>`;
-      const scene =
-        '<!doctype html><html><body><template><div data-composition-id="scene" data-width="320" data-height="240" data-duration="4"><div id="line" class="clip" data-start="0" data-duration="2">Make room</div></div></template></body></html>';
-      await mkdir(join(file, ".."), { recursive: true });
-      await writeFile(file, scene);
-      await writeFile(path, html);
+      for (const [path, content] of Object.entries(files))
+        await write(path, content);
       const redirect = await app.request(
         `/api/projects/${project.id}/isolated-preview?document=scene-reload`,
       );
@@ -1362,13 +1367,15 @@ for (const [label, host, change] of [
         },
       });
       expect(loaded.status).toBe(200);
-      const [nextHtml, nextScene] = change(html, scene);
-      await writeFile(path, nextHtml);
-      await writeFile(file, nextScene);
+      const path = join(project.path, file);
+      await writeFile(path, (await readFile(path, "utf8")).replace(from, to));
       signature.mockClear();
       const response = await app.request(`${url}&cutroom-timing=1`);
-      expect(response.status).toBe(200);
-      expect(signature).toHaveBeenCalled();
+      if (outcome === "reloads") expect(response.status).toBe(409);
+      else {
+        expect(response.status).toBe(200);
+        expect(signature).toHaveBeenCalled();
+      }
     } finally {
       signature.mockRestore();
       await editor.dispose();
