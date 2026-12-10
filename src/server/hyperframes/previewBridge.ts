@@ -3135,9 +3135,12 @@ function installPreviewBridge(
                 moved = true;
               }
             }
-          // A picture held without the index, or on its way, is held again on it.
-          if (moved && !win.__player?.isPlaying())
-            void refreshPicture().catch(reportFrameFailure);
+          // The index refines the same picture, so don't invalidate a draw waiting for it.
+          if (moved && !win.__player?.isPlaying()) {
+            const version = pictureVersion;
+            picture = picture.then(() => holdPaused(version));
+            void picture.catch(reportFrameFailure);
+          }
           return found;
         });
       pictureSources.set(path, pending);
