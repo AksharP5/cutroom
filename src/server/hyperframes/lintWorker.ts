@@ -1,5 +1,5 @@
 import { parentPort } from "node:worker_threads";
-import { relative, resolve } from "node:path";
+import { resolve } from "node:path";
 import { lintHyperframeHtml, lintProject } from "@hyperframes/core/lint";
 import { readTextFile } from "@hyperframes/parsers/asset-resolution";
 import { defaultTreeAdapter, parse } from "parse5";
@@ -7,6 +7,7 @@ import type { DefaultTreeAdapterTypes } from "parse5";
 import { isTimelinePath } from "../../shared/sourcePaths";
 import { ADJUSTMENT_ATTRIBUTE } from "../../shared/timeline/regionStyle";
 import { emptyTimelineSettings } from "../../shared/timeline/schema";
+import { readCaptions } from "../captions/captions";
 import { parseComposition } from "../timeline/composition";
 import { lintRootTimeline } from "./rootTimelineLint";
 
@@ -15,8 +16,8 @@ export type LintTask =
   | { task: "html"; args: Parameters<typeof lintHyperframeHtml> };
 export type LintRequest = LintTask & { id: number };
 
-/** HyperFrames code-authoring lints that are expected on a Cutroom-managed root timeline. */
-const MANAGED_TIMELINE_AUTHORING_LINTS: ReadonlySet<string> = new Set([
+/** HyperFrames code-authoring lints that are expected on a root timeline or captions Cutroom writes. */
+const MANAGED_AUTHORING_LINTS: ReadonlySet<string> = new Set([
   "composition_file_too_large",
   "timeline_track_too_dense",
   "missing_timeline_registry",
@@ -68,7 +69,16 @@ function transitionPairs(html: string) {
   return pairs;
 }
 
-function applyRootTimelinePolicy(
+function generatedCaptions(html: string) {
+  try {
+    return readCaptions(html) !== null;
+  } catch {
+    // A captions file changed past reading is the author's now, and keeps every finding.
+    return false;
+  }
+}
+
+function applyCutroomPolicy(
   result: Awaited<ReturnType<typeof lintHyperframeHtml>>,
   html: string,
   file: string,
@@ -84,10 +94,11 @@ function applyRootTimelinePolicy(
       warningsDelta--;
     }
   };
-  if (isTimelinePath(file)) {
+  const timeline = isTimelinePath(file);
+  if (timeline || generatedCaptions(html))
     for (const finding of result.findings) {
       if (
-        !MANAGED_TIMELINE_AUTHORING_LINTS.has(finding.code) ||
+        !MANAGED_AUTHORING_LINTS.has(finding.code) ||
         finding.severity === "info"
       )
         continue;
@@ -95,6 +106,7 @@ function applyRootTimelinePolicy(
       finding.severity = "info";
       result.infoCount++;
     }
+  if (timeline) {
     // HyperFrames grades only media, but Cutroom draws an adjustment layer's grade itself.
     let adjustments: Set<string> | undefined;
     result.findings = result.findings.filter((finding) => {
@@ -129,15 +141,17 @@ function applyRootTimelinePolicy(
 }
 
 async function lintTimelineProject(...args: Parameters<typeof lintProject>) {
-  const [dir, entry = resolve(dir, "index.html")] = args;
-  const file = relative(dir, entry);
-  const html = isTimelinePath(file) ? readTextFile(entry) : undefined;
+  const [dir] = args;
   const project = await lintProject(...args);
-  const root = project.results.find((result) => result.file === file);
-  if (root && html !== undefined) {
-    const { errorsDelta, warningsDelta } = applyRootTimelinePolicy(
-      root.result,
-      html,
+  for (const { file, result } of project.results) {
+    if (
+      !isTimelinePath(file) &&
+      !result.findings.some(({ code }) => MANAGED_AUTHORING_LINTS.has(code))
+    )
+      continue;
+    const { errorsDelta, warningsDelta } = applyCutroomPolicy(
+      result,
+      readTextFile(resolve(dir, file)),
       file,
     );
     project.totalErrors = Math.max(0, project.totalErrors + errorsDelta);
@@ -152,7 +166,7 @@ async function lintTimelineHtml(
   const [html, options] = args;
   const result = await lintHyperframeHtml(...args);
   if (options?.compSrcPath)
-    applyRootTimelinePolicy(result, html, options.compSrcPath);
+    applyCutroomPolicy(result, html, options.compSrcPath);
   return result;
 }
 

@@ -66,8 +66,7 @@ type ProxyWork = {
   waiting: number;
   /** When the preview last asked whether it is ready, by `performance.now()`. */
   polledAt: number;
-  /** The piece asked for last, and when, by request order. */
-  asked?: number;
+  /** When a piece was last asked for, by request order. */
   askedAt: number;
   /** Where the encoder goes on when nothing is asked: after its last run. */
   cursor: number;
@@ -314,16 +313,26 @@ export function createMediaService(
    * The preview waits for a piece of this proxy, or for any piece: the piece is made next,
    * and this proxy takes the encoder from one nobody waits on.
    */
+  const onItsWay = (work: ProxyWork, piece: number) =>
+    !!work.run &&
+    piece >= work.run.next &&
+    piece <= work.run.next + 1 &&
+    piece < work.run.end;
+  /** Most recently requested missing piece that still has an active waiter. */
+  const wantedPiece = (work: ProxyWork) => {
+    let latest: number | undefined;
+    for (const [key, waiters] of work.waiters)
+      if (typeof key === "number" && waiters.size > 0 && !work.done.has(key))
+        latest = key;
+    return latest;
+  };
   const demand = (job: MediaJob, piece?: number) => {
     const work = job.work!;
     work.askedAt = sequence++;
     if (piece !== undefined) {
-      work.asked = piece;
-      const run = work.run;
       // A piece the current run makes next, or the one after, is on its way.
-      if (run && piece >= run.next && piece <= run.next + 1 && piece < run.end)
-        return;
-      run?.stop();
+      if (onItsWay(work, piece)) return;
+      work.run?.stop();
     }
     if (!running.has(job))
       for (const other of running.keys())
@@ -420,7 +429,9 @@ export function createMediaService(
                   )) /
                 pieces.end,
             });
-          if (givesWay(job)) work.run?.stop();
+          const next = wantedPiece(work);
+          if (givesWay(job) || (next !== undefined && !onItsWay(work, next)))
+            work.run?.stop();
         },
       );
     let failure: string | undefined;
@@ -441,15 +452,15 @@ export function createMediaService(
           queue.push(job);
           return;
         }
-        // The piece asked for last, else the next one on from the last run, so the pieces
+        // The last still-waiting piece, else the next one on from the last run, so the pieces
         // after the playhead follow it.
         const missing = (index: number) => !work.done.has(index);
         const first =
-          work.asked !== undefined && missing(work.asked)
-            ? work.asked
-            : ([...spans.keys()].find(
-                (index) => index >= work.cursor && missing(index),
-              ) ?? [...spans.keys()].find(missing)!);
+          wantedPiece(work) ??
+          [...spans.keys()].find(
+            (index) => index >= work.cursor && missing(index),
+          ) ??
+          [...spans.keys()].find(missing)!;
         let end = first + 1;
         while (end < spans.length && missing(end)) end++;
         const worker = task({ step: "encode", pieces, first, end });
@@ -1018,9 +1029,12 @@ export function createMediaService(
       const made = () =>
         piece === "init" ? work.done.size > 0 : work.done.has(piece);
       if (!made()) {
+        if (signal.aborted) throw signal.reason;
         const waiter = Promise.withResolvers<void>();
         const key = piece === "init" ? "first" : piece;
         const waiters = work.waiters.get(key) ?? new Set();
+        // Move the demanded piece to the end so Map order tracks demand recency.
+        work.waiters.delete(key);
         work.waiters.set(key, waiters.add(waiter));
         const abort = () => waiter.reject(signal.reason);
         signal.addEventListener("abort", abort, { once: true });
@@ -1031,7 +1045,16 @@ export function createMediaService(
         } finally {
           work.waiting--;
           waiters.delete(waiter);
+          if (!waiters.size) work.waiters.delete(key);
           signal.removeEventListener("abort", abort);
+          if (
+            signal.aborted &&
+            (job.machine.state.status === "running" ||
+              job.machine.state.status === "queued")
+          ) {
+            const next = wantedPiece(work);
+            if (next !== undefined) demand(job, next);
+          }
         }
       }
       return Bun.file(
