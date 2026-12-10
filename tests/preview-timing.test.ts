@@ -1181,3 +1181,113 @@ ${clips.join("\n")}
     await rm(root, { recursive: true, force: true });
   }
 });
+
+// Captions name their own composition on the host; a compile leaves that host's timing structure.
+for (const [label, own, moves] of [
+  ["a captions scene", ' data-composition-id="captions"', false],
+  ["a scene without its own composition id", "", true],
+] as const)
+  test(`${label} keeps razors and undos in place${moves ? " and moves in place too" : ""}, but a change to the scene or its host reloads`, async () => {
+    const root = await mkdtemp(join(tmpdir(), "cutroom-scene-timing-"));
+    const store = await createProjectStore({
+      dataDir: root,
+      projectsDir: join(root, "projects"),
+    });
+    const editor = createHyperframesApi(store, createReviewService(store));
+    const app = new Hono().route("/api", editor);
+    const signature = spyOn(hyperframes, "createProjectSignatureAsync");
+    try {
+      const project = await store.create({
+        name: "Scene timing",
+        width: 320,
+        height: 240,
+        duration: 4,
+      });
+      const path = join(project.path, "index.html");
+      const scenes = join(project.path, "compositions");
+      const scene = (words: string) =>
+        `<!doctype html><html><body><template><div data-composition-id="captions" data-width="320" data-height="240" data-duration="4"><div id="captions-line-1" class="caption-group clip" data-start="0.5" data-duration="2">${words}</div></div></template></body></html>`;
+      const host = (start = "0") =>
+        `<div id="captions" class="clip"${own} data-composition-src="compositions/captions.html" data-start="${start}" data-duration="4" data-track-index="2" data-width="320" data-height="240" data-track-kind="captions"></div>`;
+      const words = (start: string, duration: string, id = "words") =>
+        `<div id="${id}" class="clip" data-start="${start}" data-duration="${duration}" data-track-index="0">Words</div>`;
+      const composition = (clips: string) =>
+        `<html><body><main data-composition-id="main" data-width="320" data-height="240" data-duration="4">${clips}</main></body></html>`;
+      const original = composition(words("0", "4") + host());
+      const moved = composition(words("0", "4") + host("1"));
+      await mkdir(scenes);
+      await writeFile(join(scenes, "captions.html"), scene("Make room"));
+      await writeFile(join(scenes, "other.html"), scene("Make room"));
+      await writeFile(path, original);
+      const load = async (document: string) => {
+        const redirect = await app.request(
+          `/api/projects/${project.id}/isolated-preview?document=${document}`,
+        );
+        const url = redirect.headers.get("location")!;
+        const response = await app.request(url, {
+          headers: {
+            "sec-fetch-dest": "iframe",
+            "sec-fetch-site": "same-origin",
+          },
+        });
+        expect(response.status).toBe(200);
+        return url;
+      };
+      const read = async (url: string) => {
+        const response = await app.request(`${url}&cutroom-timing=1`);
+        expect(response.status).toBe(200);
+        return z
+          .object({ timing: PreviewTimingSchema })
+          .parse(await response.json()).timing;
+      };
+      const loaded = await load("scene-timing");
+      const approved = await read(loaded);
+
+      const live: [string, string][] = [
+        [
+          "razor",
+          composition(words("0", "2") + words("2", "2", "words-r1") + host()),
+        ],
+        ["undo", original],
+      ];
+      for (const [name, html] of moves ? [...live, ["move", moved]] : live) {
+        await writeFile(path, html!);
+        signature.mockClear();
+        const timing = await read(loaded);
+        expect(signature, name).not.toHaveBeenCalled();
+        const fresh = await read(await load(`scene-timing-${name}`));
+        expect(timing.structure).toBe(approved.structure);
+        expect(timing.clips.map(({ id, values }) => ({ id, values }))).toEqual(
+          fresh.clips.map(({ id, values }) => ({ id, values })),
+        );
+      }
+
+      const reloads: [string, () => Promise<void>][] = [
+        [
+          "new words",
+          () => writeFile(join(scenes, "captions.html"), scene("Other words")),
+        ],
+        [
+          "another scene",
+          () =>
+            writeFile(path, original.replace("captions.html", "other.html")),
+        ],
+        ["removed", () => writeFile(path, composition(words("0", "4")))],
+      ];
+      for (const [name, change] of moves
+        ? reloads
+        : [...reloads, ["move", () => writeFile(path, moved)] as const]) {
+        await change();
+        signature.mockClear();
+        expect((await read(loaded)).structure, name).not.toBe(
+          approved.structure,
+        );
+        expect(signature, name).toHaveBeenCalled();
+      }
+    } finally {
+      signature.mockRestore();
+      await editor.dispose();
+      await store.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  });

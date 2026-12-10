@@ -10,7 +10,9 @@ import { CaptionsViewSchema } from "../src/shared/captions";
 import { ExportJobSchema } from "../src/shared/export";
 import { ProjectSchema, SourceSchema } from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
+import type { CommandInput } from "../src/shared/timeline/schema";
 import { expect, test } from "./fixtures";
+import { waitForPreview } from "./preview-ready";
 
 const FPS = 30;
 const SRT = [
@@ -398,6 +400,96 @@ test("a script cut takes a linked picture and its sound out together, and undo p
   expect(picture![1]![2]).not.toBe("talk");
   await page.keyboard.press("Control+z");
   await expect.poll(lanes).toEqual([[[0, 240, "talk"]], [[0, 240, "talk"]]]);
+});
+
+test("with captions placed, a razor through the footage and its undo keep the document, and the captions stay in time through a move", async ({
+  page,
+  request,
+}) => {
+  const project = await footageProject(request, "Captions live timing", true);
+  const edit = async (commands: CommandInput[]) => {
+    const { revision } = TimelineViewSchema.parse(
+      await (
+        await request.get(`/api/cutroom/projects/${project.id}/timeline`)
+      ).json(),
+    );
+    const response = await request.post(
+      `/api/cutroom/projects/${project.id}/commands`,
+      {
+        data: {
+          composition: "index.html",
+          expectedRevision: revision,
+          commands,
+        },
+      },
+    );
+    expect(response.ok(), await response.text()).toBe(true);
+  };
+  // The starter rule shares V1 with the footage.
+  await edit([{ type: "remove", clipIds: ["rule"], ripple: false }]);
+  await page.goto(`/#project/${project.id}`);
+  await page.getByRole("button", { name: "Script", exact: true }).click();
+  await expect(page.getByLabel("Footage", { exact: true })).toHaveText(
+    "talk.mp4",
+  );
+  await page.locator('.script-panel input[type="file"]').setInputFiles({
+    name: "talk.srt",
+    mimeType: "text/plain",
+    buffer: Buffer.from(SRT),
+  });
+  await page.getByRole("button", { name: "Add captions" }).click();
+  const preview = page.frameLocator("iframe[data-live]");
+  await shownAt(page, preview, 30, "Make [room] for this");
+  await waitForPreview(page, { timing: true });
+  const stage = page.locator(".edit-stage");
+  const document = await page.locator("iframe[data-live]").getAttribute("src");
+  const inPlace = async (change: () => Promise<unknown>) => {
+    const previous = await stage.getAttribute("data-preview-ready");
+    await change();
+    await waitForPreview(page, { after: previous });
+    expect(await page.locator("iframe[data-live]").getAttribute("src")).toBe(
+      document,
+    );
+  };
+  const undo = () =>
+    page
+      .getByRole("button", { name: /^Current time/ })
+      .focus()
+      .then(() => page.keyboard.press("Control+z"));
+  const { timeline } = TimelineViewSchema.parse(
+    await (
+      await request.get(`/api/cutroom/projects/${project.id}/timeline`)
+    ).json(),
+  );
+  const captions = timeline.clips.find((clip) => clip.kind === "composition")!;
+
+  await inPlace(() =>
+    edit([{ type: "split", at: 45, clipIds: ["talk", "talk-audio"] }]),
+  );
+  // Undo takes the razor once the timeline shows it.
+  const clips = page.locator(
+    ".tl-lanes [data-clip], .tl-lanes [data-clip-description]",
+  );
+  await expect(clips).toHaveCount(5);
+  await shownAt(page, preview, 30, "Make [room] for this");
+  await shownAt(page, preview, 110, "Cut these [words]");
+  await inPlace(undo);
+  await expect(clips).toHaveCount(3);
+  await shownAt(page, preview, 30, "Make [room] for this");
+
+  // A moved captions clip takes a fresh document; its words still play where they are spoken.
+  let previous = await stage.getAttribute("data-preview-ready");
+  await edit([
+    { type: "move", clipIds: [captions.id], by: 15, mode: "overwrite" },
+  ]);
+  await waitForPreview(page, { after: previous });
+  await shownAt(page, preview, 45, "Make [room] for this");
+  await shownAt(page, preview, 125, "Cut these [words]");
+  previous = await stage.getAttribute("data-preview-ready");
+  await undo();
+  await waitForPreview(page, { after: previous });
+  await shownAt(page, preview, 30, "Make [room] for this");
+  await shownAt(page, preview, 110, "Cut these [words]");
 });
 
 test("an agent's captions render the same in the export as in the preview, and export as SRT", async ({

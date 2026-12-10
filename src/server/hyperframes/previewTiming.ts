@@ -275,7 +275,9 @@ function timingOf(
     if (
       isClip(node) &&
       timingAttributes.every((name) => validTiming(attribute(node, name))) &&
-      !nested(node)
+      !nested(node) &&
+      // A scene's host holds what a compile mounts in it, so it cannot come and go in place.
+      attribute(node, "data-composition-file") === undefined
     )
       movable.set(node, serializeOuter(node));
   const hash = (value: string) =>
@@ -558,28 +560,31 @@ export function previewSourceTiming(
   const pieces = new Map<string, { of: string; hfId: string }>();
   for (const node of children(root)) {
     const id = attribute(node, "id")?.value;
-    if (
-      attribute(node, "data-composition-src") ||
-      attribute(node, "data-composition-id")
-    )
-      return null;
+    const scene = attribute(node, "data-composition-src");
+    if (scene ? !id : attribute(node, "data-composition-id")) return null;
     if (!id) continue;
-    const shape = shapeOf(node);
-    if (clipIds.has(id)) {
-      if (!shapes.has(shape)) shapes.set(shape, id);
-    } else {
-      const of = cutFrom.get(shape);
-      // A piece with nested elements would share their HF ids with its source.
-      if (
-        of === undefined ||
-        node.childNodes.some((child) => "tagName" in child)
-      )
-        continue;
-      const hfId = /\sdata-hf-id="([^"]+)"/.exec(
-        ensureHfIds(serializeOuter(node)),
-      )?.[1];
-      if (!hfId) continue;
-      pieces.set(id, { of, hfId });
+    // A compile mounts the scene in its host and names its file as below. The file is a
+    // dependency and the rest of the host is structure, as is a host's timing when it has its
+    // own composition id.
+    if (scene) scene.name = "data-composition-file";
+    else {
+      const shape = shapeOf(node);
+      if (clipIds.has(id)) {
+        if (!shapes.has(shape)) shapes.set(shape, id);
+      } else {
+        const of = cutFrom.get(shape);
+        // A piece with nested elements would share their HF ids with its source.
+        if (
+          of === undefined ||
+          node.childNodes.some((child) => "tagName" in child)
+        )
+          continue;
+        const hfId = /\sdata-hf-id="([^"]+)"/.exec(
+          ensureHfIds(serializeOuter(node)),
+        )?.[1];
+        if (!hfId) continue;
+        pieces.set(id, { of, hfId });
+      }
     }
     // Relative starts and inferred spans can change when a neighbour moves.
     const start = attribute(node, "data-start");
