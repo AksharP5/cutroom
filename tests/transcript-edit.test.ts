@@ -2372,7 +2372,8 @@ test("a script cut between two earlier ones takes the bed's piece with it, and r
 });
 
 // Three linked pieces of one take, each 3.125 s with 0.625 s of the file left out between them,
-// words every 0.5431 s, and a bed, B-roll and a title the cuts move. The title starts inside w16.
+// words every 0.5431 s, and a bed, B-roll and a title the cuts move. The title starts inside w16
+// and ends inside w18.
 async function piecesProject(name: string) {
   const pieces = [0, 1, 2]
     .map(
@@ -2382,7 +2383,7 @@ async function piecesProject(name: string) {
     .join("");
   const { fixture, service, project, index } = await offsetProject(
     name,
-    `<!doctype html><html><body><main data-composition-id="main" data-width="1920" data-height="1080" data-fps="30" data-duration="9.375">${pieces}<video id="broll" src="broll.mp4" muted style="position:absolute;inset:0" data-start="8" data-duration="1" data-track-index="2" data-media-start="0"></video><div id="title" class="clip" data-start="7.7" data-duration="0.6" data-track-index="3">Title</div><audio id="bed" src="bed.m4a" data-start="0" data-duration="9.375" data-track-index="4" data-media-start="0"></audio></main></body></html>`,
+    `<!doctype html><html><body><main data-composition-id="main" data-width="1920" data-height="1080" data-fps="30" data-duration="9.375">${pieces}<video id="broll" src="broll.mp4" muted style="position:absolute;inset:0" data-start="8" data-duration="1" data-track-index="2" data-media-start="0"></video><div id="title" class="clip" data-start="7.7" data-duration="1.1" data-track-index="3">Title</div><audio id="bed" src="bed.m4a" data-start="0" data-duration="9.375" data-track-index="4" data-media-start="0"></audio></main></body></html>`,
   );
   for (const file of ["broll.mp4", "bed.m4a"])
     await writeFile(join(project.path, file), "media");
@@ -2397,8 +2398,8 @@ async function piecesProject(name: string) {
       end: Number((0.467 + i * 0.5431).toFixed(3)),
     })),
   });
-  const edit = (action: "cut" | "restore", id: string) =>
-    service.cutWords(project, transcript.id, { action, wordIds: [id] });
+  const edit = (action: "cut" | "restore", ...wordIds: string[]) =>
+    service.cutWords(project, transcript.id, { action, wordIds });
   const timeline = async () => {
     const { clips, duration } = TimelineViewSchema.parse(
       await (await fixture.request(`/projects/${project.id}/timeline`)).json(),
@@ -2418,29 +2419,57 @@ test("cutting and restoring a word gives back the timeline exactly, beside the e
     // w9 is mid-piece; w7 and w14 each start a piece, with the editor's lead-in before them; the
     // editor's cuts run through w5 and w19, and w19 ends the timeline, so its cut trims the bed's
     // tail; cutting w16 trims the title's head.
-    for (const word of ["w9", "w7", "w14", "w5", "w19", "w16"]) {
+    for (const words of [["w9"], ["w7"], ["w14"], ["w5"], ["w19"], ["w16"]]) {
       await writeFile(index, html);
-      await edit("cut", word);
-      await edit("restore", word);
-      expect(await timeline(), word).toEqual(original);
+      await edit("cut", ...words);
+      await edit("restore", ...words);
+      expect(await timeline(), words.join()).toEqual(original);
     }
+    // One cut through both of the title's edges notes both.
+    await writeFile(index, html);
+    await edit("cut", "w16", "w18");
+    await edit("restore", "w16", "w18");
+    expect(await timeline()).toEqual(original);
     // A clip changed since the cut comes back by the timeline alone.
+    const commands = async (list: unknown[]) => {
+      const { revision } = TimelineViewSchema.parse(
+        await (
+          await fixture.request(`/projects/${project.id}/timeline`)
+        ).json(),
+      );
+      const response = await fixture.request(
+        `/projects/${project.id}/commands`,
+        "POST",
+        { expectedRevision: revision, commands: list },
+      );
+      expect(response.status).toBe(200);
+    };
     await writeFile(index, html);
     await edit("cut", "w16");
-    const { revision } = TimelineViewSchema.parse(
-      await (await fixture.request(`/projects/${project.id}/timeline`)).json(),
-    );
-    expect(
-      (
-        await fixture.request(`/projects/${project.id}/commands`, "POST", {
-          expectedRevision: revision,
-          commands: [{ type: "trim", clipId: "title", edge: "end", to: 260 }],
-        })
-      ).status,
-    ).toBe(200);
+    await commands([{ type: "trim", clipId: "title", edge: "end", to: 260 }]);
     const { value } = await edit("restore", "w16");
     expect(value.words.find(({ id }) => id === "w16")?.cut).toBe(false);
     expect((await timeline()).duration).toBe(original.duration);
+    // So does a piece slowed since, even when it is trimmed back to the length the cut left. The
+    // third piece starts inside w14 here, so cutting w14 notes that piece's head.
+    await writeFile(index, html);
+    const third = (await timeline()).clips.find(({ id }) => id === "a2")!;
+    await commands([
+      { type: "trim", clipId: "a2", edge: "start", to: third.start + 8 },
+    ]);
+    await edit("cut", "w14");
+    const piece = (await timeline()).clips.find(({ id }) => id === "a2")!;
+    await commands([{ type: "setSpeed", clipId: "a2", speed: 0.5 }]);
+    await commands([
+      {
+        type: "trim",
+        clipId: "a2",
+        edge: "end",
+        to: piece.start + piece.duration,
+      },
+    ]);
+    const slowed = await edit("restore", "w14");
+    expect(slowed.value.words.find(({ id }) => id === "w14")?.cut).toBe(false);
     // Cut one at a time, the second cut takes the pause between them, and restoring it puts it back.
     // A cut that trims no clip's edge leaves the project's settings as they were.
     await writeFile(index, html);

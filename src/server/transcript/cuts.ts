@@ -685,6 +685,17 @@ export function cutEdges(
 ) {
   const tracks = rangeTracks(before, true);
   const cut = new Map(after.clips.map((clip) => [clip.id, clip]));
+  /** Frames the whole cut took from a clip, across every range. */
+  const taken = (clip: Clip) =>
+    removed.reduce(
+      (sum, { from, to }) =>
+        sum +
+        Math.max(
+          0,
+          Math.min(to, clip.start + clip.duration) - Math.max(from, clip.start),
+        ),
+      0,
+    );
   return removed
     .filter(({ also }) => !also)
     .map(({ from, to, words }) => ({
@@ -699,7 +710,7 @@ export function cutEdges(
               ? ({ edge: "start", frames: to - clip.start } as const)
               : undefined;
         const left = cut.get(clip.id);
-        if (!edge || left?.duration !== clip.duration - edge.frames) return [];
+        if (!edge || left?.duration !== clip.duration - taken(clip)) return [];
         // Where a razor's two pieces meet inside the cut, the cut took both sides of the join.
         const at = edge.edge === "end" ? end : clip.start;
         const joined =
@@ -719,6 +730,7 @@ export function cutEdges(
             ...edge,
             duration: left.duration,
             mediaStart: left.mediaStart,
+            playbackRate: left.playbackRate,
           },
         ];
       }),
@@ -939,6 +951,21 @@ export function restoreCommands(
       run({ type: "slip", clipId: other.id, by: length - gap });
     }
   };
+  /**
+   * Whether a noted clip is as the cut left it when this restore starts. Stretches restore latest
+   * first, so an earlier one still finds the edge it noted where the cut left it.
+   */
+  const intact = (edge: CutEdge) => {
+    const clip = timeline.clips.find(({ id }) => id === edge.clipId);
+    return (
+      clip !== undefined &&
+      clip.duration === edge.duration &&
+      clip.playbackRate === edge.playbackRate &&
+      (clip.mediaStart === null || edge.mediaStart === null
+        ? clip.mediaStart === edge.mediaStart
+        : Math.abs(clip.mediaStart - edge.mediaStart) <= NEAR)
+    );
+  };
   const order = inSourceOrder(transcript);
   for (const stretch of stretches.toReversed()) {
     const first = stretch[0]!;
@@ -1067,10 +1094,7 @@ export function restoreCommands(
         return (
           point !== undefined &&
           now !== undefined &&
-          now.duration === edge.duration &&
-          (now.mediaStart === null || edge.mediaStart === null
-            ? now.mediaStart === edge.mediaStart
-            : Math.abs(now.mediaStart - edge.mediaStart) <= NEAR) &&
+          intact(edge) &&
           (edge.edge === "end" ? now.start + now.duration : now.start) === point
         );
       });
@@ -1088,13 +1112,16 @@ export function restoreCommands(
       own?.frames ?? frameOn(clip, to, fps) - frameOn(clip, from, fps);
     if (length < 1) continue;
     /** Gives back the edges the cut noted on other media, such as a title that started inside it. */
+    const lengths = new Map(
+      state.clips.map(({ id, duration }) => [id, duration]),
+    );
     const regainEdges = (at: number) => {
       for (const edge of noted) {
         const now = state.clips.find((other) => other.id === edge.clipId);
         if (
           !now ||
           ofTake(now) ||
-          now.duration !== edge.duration ||
+          now.duration !== lengths.get(now.id) ||
           edge.frames > length
         )
           continue;

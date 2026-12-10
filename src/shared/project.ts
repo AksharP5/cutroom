@@ -66,6 +66,7 @@ export const CutEdgeSchema = z.object({
   frames: z.number().int().positive(),
   duration: z.number().int().positive(),
   mediaStart: z.number().nullable(),
+  playbackRate: z.number(),
 });
 export type CutEdge = z.infer<typeof CutEdgeSchema>;
 
