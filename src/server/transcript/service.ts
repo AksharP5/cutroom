@@ -353,6 +353,7 @@ export function createTranscriptService(
                     used.add(id);
                     return id;
                   },
+                  await quietLevels(project, transcript.mediaPath),
                 ),
                 removed: [],
               };

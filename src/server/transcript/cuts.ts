@@ -179,6 +179,17 @@ function wordPlaces(transcript: Transcript, timeline: Timeline) {
       ),
     );
   };
+  /** The frames a piece plays along with the pieces it plays straight on through. */
+  const reach = (piece: Placed) => {
+    let first = piece;
+    let last = piece;
+    while (playsOnFrom.has(first)) first = playsOnFrom.get(first)!;
+    while (playsOnInto.has(last)) last = playsOnInto.get(last)!;
+    return {
+      start: first.clip.start,
+      end: last.clip.start + last.clip.duration,
+    };
+  };
   /** The frame nearest where a source time plays in a piece. */
   const frameAt = (piece: Placed, source: number) =>
     Math.min(
@@ -188,7 +199,7 @@ function wordPlaces(transcript: Transcript, timeline: Timeline) {
         Number(nearestFrame(positionAtSource(piece.line, source), fps)),
       ),
     );
-  return { pieces, places, shown, at, frameAt };
+  return { pieces, places, shown, at, frameAt, reach };
 }
 
 type Places = ReturnType<typeof wordPlaces>;
@@ -235,7 +246,7 @@ const QUIET_DB = 3;
  * lands on sound, the edge goes to the middle of the nearest quietest stretch within
  * \`QUIET_REACH\` of it, judged by the peak over \`QUIET_WINDOW\` around each frame it could cut at.
  * The edge stays after the midpoint \`after\` and at or before \`upTo\`, so each word on either side
- * keeps or loses its midpoint as the boundary had it.
+ * keeps or loses its midpoint as the boundary had it, and on frames \`within\`.
  */
 function quietEdge(
   piece: Placed,
@@ -244,6 +255,7 @@ function quietEdge(
   frame: number,
   boundary: number,
   { after, upTo }: { after: number; upTo: number },
+  within: [number, number],
 ) {
   // A constant speed plays source in step with frames, which spares an exact lookup per frame.
   const base = sourceSeconds(sourceAt(piece.line, frames(frame, fps)));
@@ -267,8 +279,8 @@ function quietEdge(
     levelAt(frame - reach + index),
   ).filter(
     ({ at, source }) =>
-      at >= piece.clip.start &&
-      at <= piece.clip.start + piece.clip.duration &&
+      at >= within[0] &&
+      at <= within[1] &&
       Math.abs(source - boundary) <= QUIET_REACH &&
       source > after &&
       source <= upTo,
@@ -299,12 +311,45 @@ function quietEdge(
 }
 
 /**
+ * The frame on a piece's line where a cut of \`word\` leaves its edge facing \`kept\`, the word
+ * across the pause from it: the word's own time, moved to quiet as a cut moves it, whether or not
+ * the piece reaches that frame.
+ */
+function cutEdge(
+  piece: Placed,
+  fps: Fps,
+  word: TranscriptWord,
+  kept: TranscriptWord,
+  levels: Levels | undefined,
+) {
+  const keptLater = middle(kept) > middle(word);
+  const boundary = keptLater ? word.end : word.start;
+  const frame = Number(
+    nearestFrame(positionAtSource(piece.line, boundary), fps),
+  );
+  if (!levels) return frame;
+  return quietEdge(
+    piece,
+    fps,
+    levels,
+    frame,
+    boundary,
+    keptLater
+      ? { after: middle(word), upTo: middle(kept) }
+      : { after: middle(kept), upTo: middle(word) },
+    [-Infinity, Infinity],
+  );
+}
+
+/**
  * A Script cut as one ripple `removeRanges` over every stretch of the timeline that plays the
  * selected words, each range as this timeline has it.
  *
  * The words go as stretches of source: each run of selected words between kept ones, from the
- * first one's start to the last one's end. The silence between a run and a word already cut goes
- * with it, so words cut one at a time leave no sliver between them. Every piece of the file that
+ * first one's start to the last one's end. The pause between a run and a word already cut goes
+ * with it where a piece plays it from that word's own cut edge, so words cut one at a time leave
+ * no sliver between them. A piece that starts or ends partway into the pause keeps what it plays
+ * of it, since Restore could not tell where that edge was. Every piece of the file that
  * plays any of a stretch loses that part, so a word a cold open repeats leaves both places, and a
  * razor inside a word or a pause leaves none of it behind. Selected words already cut change
  * nothing.
@@ -319,7 +364,10 @@ export function cutCommands(
   levels?: Levels,
 ) {
   const { fps } = timeline;
-  const { pieces, places, shown, frameAt } = wordPlaces(transcript, timeline);
+  const { pieces, places, shown, frameAt, reach } = wordPlaces(
+    transcript,
+    timeline,
+  );
   const tracks = rangeTracks(timeline, true);
   /** Selected words that play together, in source time, with the words either side. */
   type Run = {
@@ -329,6 +377,9 @@ export function cutCommands(
     shown: number[];
     before?: TranscriptWord;
     after?: TranscriptWord;
+    /** The word beside the run on that side, when it is already cut. */
+    cutBefore?: TranscriptWord;
+    cutAfter?: TranscriptWord;
   };
   const runs: Run[] = [];
   let run: Run | undefined;
@@ -339,7 +390,10 @@ export function cutCommands(
     if (!wordIds.has(word.id)) {
       if (run) {
         run.after = word;
-        if (cut) run.to = Math.max(run.to, word.start);
+        if (cut) {
+          run.to = Math.max(run.to, word.start);
+          run.cutAfter = word;
+        }
       }
       run = undefined;
       cutBefore = cut ? word : undefined;
@@ -353,6 +407,7 @@ export function cutCommands(
         words: [],
         shown: [],
         before: previous,
+        cutBefore,
       };
       runs.push(run);
     }
@@ -363,14 +418,63 @@ export function cutCommands(
     previous = word;
   }
   type Range = { from: number; to: number; also: boolean };
+  /**
+   * A run's frames in a piece. Beside a cut word, the edge goes to where a cut of that word left
+   * the piece, or stays at the run's own word when the piece's edge lies partway into the pause.
+   * Quiet never moves an edge onto the piece's own first or last frame, which would erase it.
+   * Razors are not edges: the pieces a razor leaves count as one.
+   */
+  const edges = (piece: Placed, run: Run, quiet?: Levels) => {
+    const start = piece.clip.start;
+    const end = start + piece.clip.duration;
+    const whole = reach(piece);
+    const first = run.words[0]!;
+    const last = run.words.at(-1)!;
+    const midpoint = (word: TranscriptWord | undefined, or: number) =>
+      word ? middle(word) : or;
+    const own = (
+      boundary: number,
+      reaches: boolean,
+      bounds: { after: number; upTo: number },
+    ) => {
+      const frame = frameAt(piece, boundary);
+      if (!quiet || !reaches) return frame;
+      const moved = quietEdge(piece, fps, quiet, frame, boundary, bounds, [
+        start,
+        end,
+      ]);
+      return (moved === whole.start || moved === whole.end) && moved !== frame
+        ? frame
+        : moved;
+    };
+    const before =
+      run.cutBefore && cutEdge(piece, fps, run.cutBefore, first, quiet);
+    const after =
+      run.cutAfter && cutEdge(piece, fps, run.cutAfter, last, quiet);
+    return {
+      from:
+        before !== undefined && before >= whole.start
+          ? Math.min(end, Math.max(start, before))
+          : own(first.start, piece.from < first.start - NEAR, {
+              after: midpoint(run.before, -Infinity),
+              upTo: middle(first),
+            }),
+      to:
+        after !== undefined && after <= whole.end
+          ? Math.max(start, Math.min(end, after))
+          : own(last.end, piece.to > last.end + NEAR, {
+              after: middle(last),
+              upTo: midpoint(run.after, Infinity),
+            }),
+    };
+  };
   const stretches = runs.flatMap((run) =>
     pieces
       .filter((piece) => piece.from < run.to && piece.to > run.from)
       .map((piece) => ({
         piece,
         run,
-        from: frameAt(piece, run.from),
-        to: frameAt(piece, run.to),
+        ...edges(piece, run),
         also: !run.shown.some((index) => shown[index] === piece),
       }))
       .filter(({ from, to }) => to > from),
@@ -395,28 +499,10 @@ export function cutCommands(
   const quiet =
     levels &&
     merge(
-      stretches.map((stretch) => {
-        const { piece, run } = stretch;
-        const midpoint = (word: TranscriptWord | undefined, or: number) =>
-          word ? middle(word) : or;
-        return {
-          ...stretch,
-          from:
-            piece.from < run.from - NEAR
-              ? quietEdge(piece, fps, levels, stretch.from, run.from, {
-                  after: midpoint(run.before, -Infinity),
-                  upTo: midpoint(run.words[0], run.to),
-                })
-              : stretch.from,
-          to:
-            piece.to > run.to + NEAR
-              ? quietEdge(piece, fps, levels, stretch.to, run.to, {
-                  after: midpoint(run.words.at(-1), run.from),
-                  upTo: midpoint(run.after, Infinity),
-                })
-              : stretch.to,
-        };
-      }),
+      stretches.map((stretch) => ({
+        ...stretch,
+        ...edges(stretch.piece, stretch.run, levels),
+      })),
     );
   const keepsScript = (ranges: Range[]) => {
     const seconds = ranges.map(({ from, to }) => ({
@@ -516,12 +602,13 @@ export function cutCommands(
 }
 
 /**
- * A Script restore as engine commands. Each stretch of selected cut words comes back from its
- * neighbour: the kept piece just before the words in source time, or, when none is earlier, the
- * first one after them. When nothing but silence lies between, the neighbour plays on into the
- * words, a ripple trim, and rejoins the piece after it where the file runs on. Otherwise a copy of
- * the neighbour, with its settings, plays them as its own piece, ripple-inserted at its end, or
- * before it when it is the later one. Restoring past a speed ramp is refused, since a ramp has no rate to extend by.
+ * A Script restore as engine commands, the inverse of a cut. Each stretch of selected cut words
+ * comes back with the silence beside it: up to a kept piece it touches, or up to the edge a cut of
+ * the cut word beside it leaves. The piece it touches plays on into the words, a ripple trim: the
+ * kept piece just before them in source time, which rejoins the piece after it where the file runs
+ * on, or else the first one after them. Otherwise a copy of the nearest piece, with its settings,
+ * plays them as its own piece, ripple-inserted at its end, or before it when it is the later one.
+ * Restoring past a speed ramp is refused, since a ramp has no rate to extend by.
  *
  * A stretch is the selected words in one stretch of source no piece plays, up to a cut word left
  * out of the selection. Stretches are planned latest first, each on the timeline the ones before
@@ -532,6 +619,7 @@ export function restoreCommands(
   timeline: Timeline,
   wordIds: ReadonlySet<string>,
   newId: (base: string) => string,
+  levels?: Levels,
 ): CommandInput[] {
   const { fps } = timeline;
   const { pieces, places } = wordPlaces(transcript, timeline);
@@ -747,7 +835,17 @@ export function restoreCommands(
       (piece) => piece.from,
       after,
     );
-    const neighbour = earlier ?? later;
+    // Silence touching a kept piece comes back with the words; a cut word left out keeps them apart.
+    const apart = (from: number, to: number) =>
+      transcript.words.some(
+        (word) =>
+          !stretch.includes(word) && middle(word) >= from && middle(word) < to,
+      );
+    const touchesEarlier =
+      earlier && !apart(earlier.to, first.start) ? earlier : undefined;
+    const touchesLater =
+      later && !apart(last.end, later.from) ? later : undefined;
+    const neighbour = touchesEarlier ?? touchesLater ?? earlier ?? later;
     if (!neighbour)
       throw new HttpError(
         422,
@@ -766,22 +864,43 @@ export function restoreCommands(
         422,
         `Restoring "${first.text}" would lengthen ${clipName(ramped)}, which has a speed ramp. Remove the ramp, or trim the clip on the timeline.`,
       );
-    // Silence touching a kept piece comes back with the words; a cut word left out keeps them apart.
-    const apart = (from: number, to: number) =>
-      transcript.words.some(
-        (word) =>
-          !stretch.includes(word) && middle(word) >= from && middle(word) < to,
+    const { clip } = neighbour;
+    /**
+     * Where the words come back to beside a word left out: the edge a cut of it leaves, when it
+     * is cut, in source seconds. `quiet` moves that edge as the cut did.
+     */
+    const beside = (
+      entry: (typeof order)[number] | undefined,
+      word: TranscriptWord,
+      own: number,
+      outer: (own: number, edge: number) => number,
+      quiet: Levels | undefined,
+    ) => {
+      if (!entry || places[entry.index]!.length) return own;
+      const frame = cutEdge(neighbour, fps, entry.word, word, quiet);
+      return outer(
+        own,
+        sourceSeconds(sourceAt(neighbour.line, frames(frame, fps))),
       );
-    const from =
-      earlier && !apart(earlier.to, first.start) ? earlier.to : first.start;
-    const to = later && !apart(last.end, later.from) ? later.from : last.end;
-    // A word that stays cut would be partly heard again.
+    };
+    const span = (quiet: Levels | undefined) => ({
+      from:
+        touchesEarlier?.to ??
+        beside(order[at - 1], first, first.start, Math.min, quiet),
+      to:
+        touchesLater?.from ??
+        beside(order[at + stretch.length], last, last.end, Math.max, quiet),
+    });
+    const { from, to } = span(levels);
+    // A word that stays cut would be partly heard again, judged by word times in frames.
+    const timed = span(undefined);
+    const frameOf = (source: number) => frameOn(clip, source, fps);
     const uncut = transcript.words.find(
       (word, index) =>
         !wordIds.has(word.id) &&
         !places[index]!.length &&
-        word.start < to &&
-        word.end > from,
+        frameOf(word.start) < frameOf(timed.to) &&
+        frameOf(word.end) > frameOf(timed.from),
     );
     if (uncut) {
       const restored =
@@ -793,10 +912,9 @@ export function restoreCommands(
         `Restoring "${restored.text}" would bring back part of "${uncut.text}", which stays cut. Select the overlapping words together.`,
       );
     }
-    const { clip } = neighbour;
     const length = frameOn(clip, to, fps) - frameOn(clip, from, fps);
     if (length < 1) continue;
-    if (neighbour === earlier && from === earlier.to) {
+    if (touchesEarlier) {
       run({
         type: "trim",
         clipId: clip.id,
@@ -812,7 +930,16 @@ export function restoreCommands(
     const startingThere = state.clips.filter(
       (other) => other.start === edge && other.id !== clip.id,
     );
-    if (neighbour === later && to === later.from) {
+    if (touchesLater) {
+      // The words come back at the head of the piece after them, so media the cut took there, such
+      // as a bed's head, comes back on that piece too, not by playing on the piece before it.
+      const endingThere = state.clips.filter(
+        (other) =>
+          other.start + other.duration === edge &&
+          startingThere.some(
+            (next) => next.track === other.track && next.src === other.src,
+          ),
+      );
       run({
         type: "trim",
         clipId: clip.id,
@@ -820,6 +947,16 @@ export function restoreCommands(
         to: clip.start - length,
         ripple: true,
       });
+      for (const { id, track } of endingThere) {
+        const ender = state.clips.find((other) => other.id === id);
+        const apart = startingThere.some(
+          (next) =>
+            next.track === track &&
+            state.clips.some((other) => other.id === next.id),
+        );
+        if (ender && apart && ender.start + ender.duration > edge)
+          run({ type: "trim", clipId: id, edge: "end", to: edge });
+      }
       regainHeads(startingThere, edge, length, length);
       continue;
     }
