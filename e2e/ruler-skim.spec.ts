@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import type { Request } from "@playwright/test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { z } from "zod";
@@ -499,30 +500,28 @@ test(
     });
 
     // Track in-flight and polling (202) media requests so waveforms finish before timing.
-    let inFlightMedia = 0;
+    // The app cancels each 202 body, which reports the request as failed while its job still
+    // polls, so only a later non-202 answer for that URL ends the poll. The scrub proxy is asked
+    // for again only when a draw wants it, so its 202 starts no poll.
+    const inFlightMedia = new Set<Request>();
     const pending202Media = new Set<string>();
     let lastMediaActivity = Date.now();
     page.on("request", (req) => {
-      if (/\/media\//.test(req.url())) {
-        inFlightMedia++;
-        lastMediaActivity = Date.now();
-      }
+      if (!/\/media\//.test(req.url())) return;
+      inFlightMedia.add(req);
+      lastMediaActivity = Date.now();
     });
     page.on("response", (res) => {
       const url = res.url();
-      if (!/\/media\//.test(url)) return;
+      if (!/\/media\//.test(url) || /\/media\/scrub\?/.test(url)) return;
       if (res.status() === 202) pending202Media.add(url);
       else pending202Media.delete(url);
-      inFlightMedia = Math.max(0, inFlightMedia - 1);
-      lastMediaActivity = Date.now();
     });
-    page.on("requestfailed", (req) => {
-      const url = req.url();
-      if (!/\/media\//.test(url)) return;
-      pending202Media.delete(url);
-      inFlightMedia = Math.max(0, inFlightMedia - 1);
-      lastMediaActivity = Date.now();
-    });
+    const finished = (req: Request) => {
+      if (inFlightMedia.delete(req)) lastMediaActivity = Date.now();
+    };
+    page.on("requestfinished", finished);
+    page.on("requestfailed", finished);
 
     await page.goto(`/#project/${project.id}`);
     await expect(page.locator(".edit-stage[data-preview-ready]")).toBeVisible();
@@ -531,7 +530,7 @@ test(
     await expect
       .poll(
         () =>
-          inFlightMedia === 0 &&
+          inFlightMedia.size === 0 &&
           pending202Media.size === 0 &&
           Date.now() - lastMediaActivity > 800,
         {
