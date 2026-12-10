@@ -656,11 +656,7 @@ export const ScriptPanel = memo(function ScriptPanel({
       }}
     >
       <div className="script-controls" hidden={!selectedClip}>
-        <label className="field-label" htmlFor="script-media">
-          Footage
-        </label>
         <SelectMenu
-          id="script-media"
           label="Footage"
           value={selectedClip ? clipKey(selectedClip) : ""}
           disabled={busy || !clips.length}
@@ -768,10 +764,7 @@ export const ScriptPanel = memo(function ScriptPanel({
       )}
       {active && (
         <>
-          <div className="script-meta">
-            <span>{active.mediaPath.split("/").at(-1)}</span>
-            <span>{active.words.length} words</span>
-          </div>
+          <p className="script-meta">{active.words.length} words</p>
           <CaptionControls
             projectId={projectId}
             transcriptId={active.id}
@@ -835,9 +828,6 @@ export const ScriptPanel = memo(function ScriptPanel({
               />
             ))}
           </div>
-          <p className="script-hint">
-            Select a word. Shift-click to select a passage.
-          </p>
         </>
       )}
       {active && (

@@ -2711,8 +2711,6 @@ button.chat-steps[data-finished]:hover {
   width: 100%;
   height: 28px;
   padding: 0 8px;
-  border: var(--stroke-hair) solid var(--line);
-  border-radius: var(--radius-control);
   background: var(--surface-raised);
   font-size: var(--type-sm);
 }
@@ -2727,23 +2725,12 @@ button.chat-steps[data-finished]:hover {
   margin-left: -8px;
 }
 .script-meta {
-  display: flex;
-  justify-content: space-between;
-  gap: 8px;
-  margin-top: 12px;
+  margin: 12px 0 0;
   padding: 8px 0;
   border-top: var(--stroke-hair) solid var(--line-subtle);
   color: var(--text-secondary);
-  font-size: var(--type-xs);
-}
-.script-meta span:first-child {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.script-meta span:last-child {
-  white-space: nowrap;
   font-family: var(--font-num);
+  font-size: var(--type-xs);
   font-variant-numeric: tabular-nums;
 }
 .script-captions {
@@ -2764,6 +2751,10 @@ button.chat-steps[data-finished]:hover {
 .script-captions-export {
   display: flex;
   margin-left: auto;
+}
+.script-captions-export .text-button {
+  color: var(--text-secondary);
+  font-weight: var(--weight-regular);
 }
 .script-captions-stale {
   display: flex;
@@ -2823,12 +2814,6 @@ button.chat-steps[data-finished]:hover {
   display: flex;
   justify-content: flex-end;
   grid-column: 1 / -1;
-}
-.script-hint {
-  margin-top: 12px;
-  color: var(--text-tertiary);
-  font-size: var(--type-xs);
-  line-height: var(--leading-body);
 }
 .transcript-chunk {
   content-visibility: auto;
