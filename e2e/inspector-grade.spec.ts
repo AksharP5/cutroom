@@ -1513,3 +1513,122 @@ test("a hue drag leaves a newer edit to that curve intact", async ({
   expect(await steps()).toBe(before + 1);
   expect((await grade("a"))?.hueCurves).toEqual(external);
 });
+
+test("inspector section carets, padded curve plots and quiet colour pickers keep alignment and accurate endpoint drags", async ({
+  page,
+  request,
+}) => {
+  const { project, grade } = await gradeProject(request);
+  await page.goto(`/#project/${project.id}`);
+  await waitForPreview(page, { timing: true });
+  await page.locator('.tl-lanes [data-clip="a"]').click();
+  const inspector = page.getByRole("complementary", { name: "Inspector" });
+
+  // Closed sections show their caret at rest; open sections hide it until hovered.
+  const transform = inspector.locator("details.inspector-section", {
+    has: page.locator("summary", { hasText: /^Transform/ }),
+  });
+  const colour = inspector.locator("details.inspector-section", {
+    has: page.locator("summary", { hasText: /^Colour/ }),
+  });
+  if ((await transform.getAttribute("open")) !== null)
+    await transform.locator("summary").click();
+  if ((await colour.getAttribute("open")) === null)
+    await colour.locator("summary").click();
+  await page.mouse.move(10, 10);
+  await expect(transform.locator(":scope > summary > svg")).toHaveCSS(
+    "opacity",
+    "1",
+  );
+  await expect(colour.locator(":scope > summary > svg")).toHaveCSS(
+    "opacity",
+    "0",
+  );
+  await colour.locator("summary").hover();
+  await expect(colour.locator(":scope > summary > svg")).toHaveCSS(
+    "opacity",
+    "1",
+  );
+  await page.mouse.move(10, 10);
+
+  // Wheel and hue-curve pickers sit tight beside their chevron, aligned with field labels.
+  const labelLeft = (await inspector
+    .locator(".inspector-color .inspector-field label")
+    .first()
+    .boundingBox())!.x;
+  for (const name of ["Colour wheels", "Hue curves"]) {
+    const trigger = inspector.getByRole("combobox", { name });
+    await trigger.scrollIntoViewIfNeeded();
+    const box = (await trigger.boundingBox())!;
+    const span = (await trigger.locator("span").boundingBox())!;
+    const chevron = (await trigger.locator("svg").boundingBox())!;
+    expect(Math.abs(span.x - labelLeft)).toBeLessThanOrEqual(1);
+    expect(chevron.x - (span.x + span.width)).toBeLessThanOrEqual(8);
+    expect(box.width).toBeLessThan(130);
+    await expect(trigger).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  }
+
+  // Curve endpoint circles stay inside the padded well and the spectrum lines up with the plot.
+  const masterSvg = inspector.getByRole("group", { name: "Master curve" });
+  await masterSvg.scrollIntoViewIfNeeded();
+  const masterWell = (await masterSvg.locator("..").boundingBox())!;
+  const masterBox = (await masterSvg.boundingBox())!;
+  expect(masterBox.x - masterWell.x).toBeCloseTo(8, 0);
+  expect(
+    masterWell.x + masterWell.width - (masterBox.x + masterBox.width),
+  ).toBeCloseTo(8, 0);
+  for (const pointName of ["Master point 1", "Master point 2"]) {
+    const circle = (await masterSvg
+      .getByRole("slider", { name: pointName })
+      .boundingBox())!;
+    expect(circle.x).toBeGreaterThanOrEqual(masterWell.x);
+    expect(circle.y).toBeGreaterThanOrEqual(masterWell.y);
+    expect(circle.x + circle.width).toBeLessThanOrEqual(
+      masterWell.x + masterWell.width,
+    );
+    expect(circle.y + circle.height).toBeLessThanOrEqual(
+      masterWell.y + masterWell.height,
+    );
+  }
+
+  const hueSvg = inspector.getByRole("group", { name: "Hue vs hue curve" });
+  await hueSvg.scrollIntoViewIfNeeded();
+  const hueWell = (await hueSvg.locator("..").boundingBox())!;
+  const hueBox = (await hueSvg.boundingBox())!;
+  const spectrum = (await inspector
+    .locator(".inspector-hue-spectrum")
+    .boundingBox())!;
+  expect(Math.abs(spectrum.x - hueBox.x)).toBeLessThanOrEqual(1);
+  expect(Math.abs(spectrum.width - hueBox.width)).toBeLessThanOrEqual(1);
+  const hueZero = (await hueSvg
+    .getByRole("slider", { name: "Hue vs hue point 1" })
+    .boundingBox())!;
+  expect(hueZero.x).toBeGreaterThanOrEqual(hueWell.x);
+
+  // Dragging curve endpoints maps pointer coordinates through the SVG box with zero offset.
+  await masterSvg.scrollIntoViewIfNeeded();
+  const plot = (await masterSvg.boundingBox())!;
+  await page.mouse.move(plot.x, plot.y + plot.height);
+  await page.mouse.down();
+  await page.mouse.move(plot.x, plot.y + plot.height * 0.75, { steps: 4 });
+  await page.mouse.up();
+  await expect
+    .poll(
+      async () =>
+        ((await grade("a"))?.curves as { master?: number[][] })?.master?.[0],
+    )
+    .toEqual([0, expect.closeTo(0.25, 2)]);
+
+  await page.mouse.move(plot.x + plot.width, plot.y);
+  await page.mouse.down();
+  await page.mouse.move(plot.x + plot.width, plot.y + plot.height * 0.25, {
+    steps: 4,
+  });
+  await page.mouse.up();
+  await expect
+    .poll(
+      async () =>
+        ((await grade("a"))?.curves as { master?: number[][] })?.master?.[1],
+    )
+    .toEqual([1, expect.closeTo(0.75, 2)]);
+});
