@@ -580,12 +580,8 @@ test("Ctrl+Alt+K lists every binding from the keymap, searchable, and closes wit
   const sheet = page.getByRole("dialog", { name: "Keyboard shortcuts" });
   const binding = (action: Action) =>
     sheet
-      .locator("dl > div")
-      .filter({
-        has: page
-          .locator("dt")
-          .getByText(keymap[action].label, { exact: true }),
-      })
+      .getByRole("option")
+      .filter({ has: page.getByText(keymap[action].label, { exact: true }) })
       .locator("kbd");
 
   // Shift+/ is Resolve's Play Around Current Clip, so it is left alone.
@@ -593,15 +589,17 @@ test("Ctrl+Alt+K lists every binding from the keymap, searchable, and closes wit
   await expect(sheet).toBeHidden();
   await page.keyboard.press("Control+Alt+k");
   await expect(sheet).toBeVisible();
-  await expect(sheet.locator("dt")).toHaveCount(Object.keys(keymap).length);
+  await expect(sheet.getByRole("option")).toHaveCount(
+    Object.keys(keymap).length,
+  );
   await expect(binding("editDelete")).toHaveText(["Shift+X", "Delete"]);
   await expect(
-    sheet.getByRole("region", { name: "Edit" }).locator("dt").first(),
-  ).toHaveText(keymap.editCopy.label);
+    sheet.getByRole("group", { name: "Edit" }).getByRole("option").first(),
+  ).toContainText(keymap.editCopy.label);
 
   // The search field has focus, so typing filters and never runs a shortcut.
   await page.keyboard.type("ripple");
-  await expect(sheet.locator("dt")).toHaveText([
+  await expect(sheet.getByRole("option")).toContainText([
     keymap.trimRippleStartToPlayhead.label,
     keymap.trimRippleEndToPlayhead.label,
     keymap.editDelete.label,
