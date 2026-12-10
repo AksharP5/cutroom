@@ -1832,6 +1832,66 @@ test("a compressor opens on one Evenness knob with its settings under Advanced, 
   });
 });
 
+test("Space keeps the step it was set to through save, undo and reload, and resetting it undoes changes made under Advanced", async ({
+  page,
+  request,
+}) => {
+  const { read, music } = await openTone(page, request, "Space");
+  await page
+    .locator('[data-clip="music"]')
+    .click({ position: { x: 40, y: 7 } });
+  const rack = page.getByRole("group", { name: "Effects" });
+  await rack.getByRole("button", { name: "Add effect" }).click();
+  await page.getByRole("menuitem", { name: "Reverb", exact: true }).click();
+  await expect.poll(async () => (await music()).fx.length).toBe(1);
+  const added = (await read()).timeline;
+  await rack.getByRole("button", { name: "Reverb", exact: true }).click();
+  const space = rack.getByRole("slider", { name: "Space" });
+  const output = rack.locator(".inspector-fx-profile output");
+  // The thumb and the percentage beside it always say the same thing.
+  const agree = async () =>
+    expect(output).toHaveText(
+      `${Math.round(Number(await space.inputValue()) * 100)}%`,
+    );
+
+  // 51% and 52% both save room size 0.56; the step picked is the one that stays.
+  await space.fill("0.52");
+  await space.blur();
+  await expect
+    .poll(async () => (await music()).fx[0]?.params)
+    .toMatchObject({ size: 0.56, wet: 0.31, dry: 0.82 });
+  await expect(space).toHaveValue("0.52");
+  await expect(output).toHaveText("52%");
+  await page.keyboard.press("Control+z");
+  await expect.poll(async () => (await read()).timeline).toEqual(added);
+  await expect(space).not.toHaveValue("0.52");
+  await agree();
+  await page.keyboard.press("Control+Shift+z");
+  await expect(space).toHaveValue("0.52");
+  await agree();
+  await page.reload();
+  await expect(page.locator("iframe[data-live]")).toBeVisible();
+  await page
+    .locator('[data-clip="music"]')
+    .click({ position: { x: 40, y: 7 } });
+  await rack.getByRole("button", { name: "Reverb", exact: true }).click();
+  expect((await music()).fx[0]?.params).toMatchObject({ wet: 0.31 });
+  await agree();
+
+  // At 50%, Wet changed by hand, then a double-click on Space puts the profile's Wet back.
+  await space.fill("0.5");
+  await space.blur();
+  await expect.poll(async () => (await music()).fx[0]?.params.wet).toBe(0.3);
+  await rack.getByRole("button", { name: "Advanced" }).click();
+  const wet = rack.getByLabel("Wet", { exact: true });
+  await wet.fill("0.9");
+  await wet.press("Enter");
+  await expect.poll(async () => (await music()).fx[0]?.params.wet).toBe(0.9);
+  await expect(output).toHaveText("50%");
+  await rack.locator(".inspector-fx-profile label").dblclick();
+  await expect.poll(async () => (await music()).fx[0]?.params.wet).toBe(0.3);
+});
+
 test("Duck under voice lowers a music bed only while the voice speaks, Normalize loudness sets clip gain, and a measured export normalizes the mix to -16 LUFS", async ({
   page,
   request,

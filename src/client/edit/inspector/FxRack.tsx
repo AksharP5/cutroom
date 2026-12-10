@@ -12,6 +12,7 @@ import {
   audioFxProfileStrength,
   getAudioFxProfile,
 } from "@hyperframes/core/audio-fx-profiles";
+import type { HfAudioFxProfile } from "@hyperframes/core/audio-fx-profiles";
 import { HF_AUDIO_FX_JOBS } from "@hyperframes/core/audio-fx-jobs";
 import { fxInput } from "../../../shared/timeline/fx";
 import type { FxInput, FxNode } from "../../../shared/timeline/fx";
@@ -192,15 +193,12 @@ export function FxRack({
             {expanded && profile && (
               <>
                 <FxProfile
-                  label={profile.label}
-                  ends={profile.ends}
-                  strength={audioFxProfileStrength(node.type, node.params)}
+                  type={node.type}
+                  profile={profile}
+                  params={node.params}
                   disabled={disabled}
-                  onCommit={(strength) =>
-                    edit(
-                      `Edit ${name} ${profile.label.toLowerCase()}`,
-                      applyAudioFxProfile(node.type, strength, node.params),
-                    )
+                  onCommit={(params) =>
+                    edit(`Edit ${name} ${profile.label.toLowerCase()}`, params)
                   }
                 />
                 <FxAdvanced>{params}</FxAdvanced>
@@ -262,22 +260,37 @@ function FxAdvanced({ children }: { children: ReactNode }) {
 
 /** The one knob over an effect's settings, 0 to 100% between its two ends. */
 function FxProfile({
-  label,
-  ends,
-  strength,
+  type,
+  profile,
+  params,
   disabled,
   onCommit,
 }: {
-  label: string;
-  ends: { low: string; high: string };
-  strength: number;
+  type: string;
+  profile: HfAudioFxProfile;
+  params: FxNode["params"];
   disabled: boolean;
-  onCommit(strength: number): void;
+  onCommit(params: FxNode["params"]): void;
 }) {
+  const { label, ends, derives } = profile;
+  const same = (a: FxNode["params"], b: FxNode["params"]) =>
+    derives.every((key) => a[key] === b[key]);
+  // A profile rounds what it sets, so neighbouring strengths can save the same settings and the
+  // chain cannot say which was picked. The one picked shows while the settings are its own.
+  const [held, setHeld] = useState<{
+    strength: number;
+    params: FxNode["params"];
+  } | null>(null);
+  const strength =
+    held && same(held.params, params)
+      ? held.strength
+      : audioFxProfileStrength(type, params);
   const [live, setLive] = useState<number | null>(null);
   useEffect(() => setLive(null), [strength]);
   const commit = (next: number) => {
-    if (next !== strength) onCommit(next);
+    const applied = applyAudioFxProfile(type, next, params);
+    setHeld({ strength: next, params: applied });
+    if (!same(applied, params)) onCommit(applied);
   };
   return (
     <div
