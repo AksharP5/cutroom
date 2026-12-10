@@ -699,7 +699,7 @@ Captions stay in step with edits this way:
 
 - Script cuts and restores (`transcript_edit`, or Cut in the Script panel) are timeline edits: a ripple range delete of the words' frames, and a ripple trim of the piece beside them. They rewrite the transcript's captions in the same Undo step. Corrections stay with their word IDs. Cutting every word returns an empty cue list until words are restored.
 - Importing a transcript again rewrites its captions to the new words in the same Undo step, and clears their corrections and transforms, which named the old words.
-- Other timeline edits to the footage, such as a razor, ripple delete, move or trim, leave the captions as they were, and `captions_list` reports `stale: true`. Call `generate` again. The Script panel shows **Update captions**.
+- Other timeline edits that change where the words play, such as a ripple delete, move, trim or mute of the footage, rewrite the captions the same way in the same Undo step. A razor leaves them as they are. On a locked Captions track, or one with sync lock off, they stay as they were and `captions_list` reports `stale: true`; call `generate` again. The Script panel shows **Update captions**.
 - Regenerating moves the captions clip to hold the lines and rewrites the file, so hand edits to the captions file are replaced. Word corrections, the style, and the clip's look in the inspector stay. A captions file Cutroom cannot read back is refused rather than overwritten; undo the hand edit, or remove the captions clip and generate again.
 
 `captions_export` returns `{ format, filename, text }` for `format` `srt` or `vtt`: one cue per line, in the seconds of the composition the captions play in, clipped to the captions clip if it was trimmed. WebVTT escapes `&`, `<` and `>`.
