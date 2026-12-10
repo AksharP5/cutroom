@@ -501,27 +501,46 @@ test(
 
     // Track in-flight and polling (202) media requests so waveforms finish before timing.
     // The app cancels each 202 body, which reports the request as failed while its job still
-    // polls, so only a later non-202 answer for that URL ends the poll. The scrub proxy is asked
-    // for again only when a draw wants it, so its 202 starts no poll.
+    // polls, so only a later non-202 answer for that asset ends the poll. A media listing that
+    // lands mid-poll changes the asset's `v` and the poll moves to the new URL, so polls are
+    // keyed without it. The scrub proxy is asked for again only when a draw wants it, so its
+    // 202 starts no poll.
     const inFlightMedia = new Set<Request>();
     const pending202Media = new Set<string>();
     let lastMediaActivity = Date.now();
+    let waveformAnswered = false;
     page.on("request", (req) => {
       if (!/\/media\//.test(req.url())) return;
       inFlightMedia.add(req);
       lastMediaActivity = Date.now();
     });
     page.on("response", (res) => {
-      const url = res.url();
-      if (!/\/media\//.test(url) || /\/media\/scrub\?/.test(url)) return;
-      if (res.status() === 202) pending202Media.add(url);
-      else pending202Media.delete(url);
+      const url = new URL(res.url());
+      if (
+        !/\/media\//.test(url.pathname) ||
+        url.pathname.endsWith("/media/scrub")
+      )
+        return;
+      if (url.pathname.endsWith("/media/peaks")) waveformAnswered = true;
+      url.searchParams.delete("v");
+      if (res.status() === 202) pending202Media.add(url.href);
+      else pending202Media.delete(url.href);
     });
     const finished = (req: Request) => {
       if (inFlightMedia.delete(req)) lastMediaActivity = Date.now();
     };
     page.on("requestfinished", finished);
     page.on("requestfailed", finished);
+
+    // Hold the media listing until a waveform has answered, so its versions replace URLs
+    // the timeline is already polling.
+    await page.route(
+      /\/api\/projects\/[^/?]+\?mediaComposition=/,
+      async (route) => {
+        await expect.poll(() => waveformAnswered).toBe(true);
+        await route.continue();
+      },
+    );
 
     await page.goto(`/#project/${project.id}`);
     await expect(page.locator(".edit-stage[data-preview-ready]")).toBeVisible();
