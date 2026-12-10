@@ -1,3 +1,4 @@
+// Modified by Cutroom to export dropCssRulesForId and duplicateCssRulesForId.
 export { createStudioApi } from "./createStudioApi.js";
 export { MAX_UPLOAD_BYTES } from "./routes/files.js";
 export {
