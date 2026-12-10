@@ -178,8 +178,6 @@ export interface TimelineProps {
   onOpenAgentSpan?(span: AgentSpan): void;
   /** What the agent said of a span's work, for its tooltip. */
   agentSpanLabel?(span: AgentSpan): Promise<string | null>;
-  /** Frames to bring into view, as a new object per request. The playhead stays where it is. */
-  reveal?: FrameRange | null;
   selection: Selection;
   linkedSelection?: boolean;
   onSelect(selection: Selection): void;
@@ -647,7 +645,6 @@ const Ruler = memo(function Ruler({
   pins,
   spans,
   ppf,
-  reveal,
   range,
   labels,
   onSeek,
@@ -667,8 +664,6 @@ const Ruler = memo(function Ruler({
   spans: readonly AgentSpan[];
   /** Pixels per frame of the mounted marks, which decides how a span draws. */
   ppf: number;
-  /** The span Show asked for, whose fill fades once. */
-  reveal: FrameRange | null;
   range: TimelineData["range"];
   onSeek(frame: number): void;
   onOpenPin(id: string): void;
@@ -680,7 +675,9 @@ const Ruler = memo(function Ruler({
     span: AgentSpan;
     title: string;
   }>();
-  // Each Show fades its span once, now or when the scroll mounts it.
+  // Each Show fades its span once, now or when the scroll mounts it. Read here, not passed down,
+  // so a Show redraws the ruler alone and not the whole timeline.
+  const reveal = useTimeline((state) => state.reveal);
   const [flash, setFlash] = useState<FrameRange | null>(null);
   const [revealed, setRevealed] = useState(reveal);
   if (reveal !== revealed) {
@@ -1140,7 +1137,6 @@ export function Timeline({
   agentFrames,
   onOpenAgentSpan,
   agentSpanLabel,
-  reveal,
   selection,
   linkedSelection = true,
   onSelect,
@@ -1813,9 +1809,13 @@ export function Timeline({
       fps: { num: fps.num, den: fps.den },
     });
   }, [frames, fps.num, fps.den]);
-  useLayoutEffect(() => {
-    if (reveal) viewport.current?.reveal(reveal);
-  }, [reveal]);
+  useEffect(
+    () =>
+      useTimeline.subscribe(({ reveal }, prior) => {
+        if (reveal && reveal !== prior.reveal) viewport.current?.reveal(reveal);
+      }),
+    [],
+  );
   // The tooltip: what the agent said, then where, then how many clips.
   const describeSpan = useCallback(
     async (span: AgentSpan) => {
@@ -2168,7 +2168,6 @@ export function Timeline({
                 pins={pins}
                 spans={spans}
                 ppf={mounted.marksPpf}
-                reveal={reveal ?? null}
                 range={timeline.range}
                 labels={tickLabels}
                 onSeek={onSeek}
