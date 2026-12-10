@@ -1383,7 +1383,7 @@ test("malformed media URLs do not hide valid footage or escape the import bounda
   }
 });
 
-test("another clip's unusable media URL does not block importing a script", async () => {
+test("other clips' unusable media paths do not block importing a script", async () => {
   const fixture = await projectFixture();
   const service = createTranscriptService(fixture.store, fixture.editInWindow);
   try {
@@ -1392,7 +1392,7 @@ test("another clip's unusable media URL does not block importing a script", asyn
       join(project.path, "index.html"),
       source.replace(
         "</main>",
-        '<audio id="bad" src="bad%00.wav" data-start="0" data-duration="4" data-track-index="1"></audio></main>',
+        '<audio id="bad" src="bad%00.wav" data-start="0" data-duration="4" data-track-index="1"></audio><audio id="under" src="footage.mp4/missing.wav" data-start="4" data-duration="4" data-track-index="1"></audio></main>',
       ),
     );
     await writeFile(join(project.path, "footage.mp4"), "unchanged source");

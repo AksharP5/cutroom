@@ -108,17 +108,44 @@ test("importing a script again in a duplicate replaces the words in every file o
   expect(copied).toHaveLength(2);
   expect(new Set(copied).size).toBe(2);
 
-  const replaced = (await json("/transcripts/import", "POST", {
-    sourceFile: copy.composition,
-    mediaPath: "talk.mp4",
-    words: words.map((word) => ({ ...word, text: word.text.toLowerCase() })),
-  })) as { captionCorrectionsCleared: number };
+  // New words a second later; the copy's pieces must follow them as the original's do.
+  const retranscribed = words.map((word) => ({
+    ...word,
+    text: word.text.toLowerCase(),
+    start: word.start + 1,
+    end: word.end + 1,
+  }));
+  const reimport = async (sourceFile: string) =>
+    (await json("/transcripts/import", "POST", {
+      sourceFile,
+      mediaPath: "talk.mp4",
+      words: retranscribed,
+    })) as { id: string; captionCorrectionsCleared: number };
+  const original = await reimport("index.html");
+  const replaced = await reimport(copy.composition);
   expect(replaced.captionCorrectionsCleared).toBe(1);
-  for (const file of await captionsOf(copy.composition)) {
-    expect(file).toContain("make");
-    expect(file).not.toContain("Make");
-    expect(file).not.toContain("Keeps");
-  }
+  const pieces = async (composition: string) =>
+    [
+      ...(await text(composition)).matchAll(
+        /<[^>]*data-track-kind="captions"[^>]*>/g,
+      ),
+    ].map(([host]) =>
+      ["data-start", "data-duration", "data-playback-start"].map(
+        (name) => host.match(new RegExp(`${name}="([^"]*)"`))?.[1] ?? null,
+      ),
+    );
+  expect(await pieces(copy.composition)).toEqual(await pieces("index.html"));
+  expect((await pieces("index.html"))[0]![0]).toBe("2");
+  const shape = (html: string) =>
+    html
+      .replaceAll(original.id, "transcript")
+      .replaceAll(replaced.id, "transcript")
+      .replace(/captions(-\d+)?(?=[-"])/g, "captions");
+  const [expected] = (await captionsOf("index.html")).map(shape);
+  const copiedFiles = (await captionsOf(copy.composition)).map(shape);
+  expect(copiedFiles).toEqual([expected!, expected!]);
+  expect(expected).toContain("make");
+  expect(expected).not.toContain("Keeps");
 });
 
 test("a duplicate is one undo step that copies the timeline's settings, and gives its script and captions new ids", async () => {

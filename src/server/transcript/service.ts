@@ -37,7 +37,11 @@ import { readTimeline } from "../timeline/read";
 import { usedClipIds } from "../projects/ids";
 import type { createTimelineRoutes } from "../timeline/routes";
 import { projectPath, readSource } from "../projects/store";
-import { canonicalAssetPath, projectWritePath } from "../projects/path";
+import {
+  canonicalAssetPath,
+  projectWritePath,
+  unavailableProjectFile,
+} from "../projects/path";
 import type { ProjectStore } from "../projects/store";
 import { localMediaPath } from "../../shared/media";
 import { followTranscript } from "../captions/project";
@@ -168,7 +172,8 @@ export function createTranscriptService(
       await Promise.all(
         named.map(async (path) =>
           (await canonicalAssetPath(project, path).catch((error: unknown) => {
-            if (error instanceof HttpError) return null;
+            if (error instanceof HttpError || unavailableProjectFile(error))
+              return null;
             throw error;
           })) === wanted
             ? path

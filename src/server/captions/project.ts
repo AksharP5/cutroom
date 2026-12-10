@@ -362,7 +362,8 @@ export async function followTranscript(
     .toSorted((a, b) => a.start - b.start);
   if (!placed) return null;
   // A duplicated timeline gives each piece of split captions its own file. New words replace
-  // every one of them, or the others would show the old words by ids that now name others.
+  // every one of them, or the others would show the old words by ids that now name others, and
+  // their pieces follow the new words as one clip's do.
   const others = replaced
     ? [
         ...new Map(
@@ -399,7 +400,7 @@ export async function followTranscript(
   const split = new Set<string>();
   const kept = [placed];
   for (const piece of pieces) {
-    if (piece.file !== placed.file) continue;
+    if (piece.file !== placed.file && !replaced) continue;
     const start = toFrames(piece.start, fps);
     if (before && !before.has(piece.clipId)) split.add(piece.clipId);
     else if (!placement) kept.push(piece);
@@ -446,16 +447,16 @@ export async function followTranscript(
           new Map(),
         )
       : html;
-  const otherFiles = await Promise.all(
-    others.map((other) => captionsWrite(project, other, layout.captions)),
-  );
+  const writes = (duration?: number) =>
+    Promise.all(
+      [placed, ...others].map((file) =>
+        captionsWrite(project, file, layout.captions, duration),
+      ),
+    );
   if (!placement)
     return {
       html: whole,
-      files: [
-        await captionsWrite(project, placed, layout.captions),
-        ...otherFiles,
-      ],
+      files: await writes(),
       cleared,
     };
   let patched: string | null = whole;
@@ -478,10 +479,7 @@ export async function followTranscript(
   const duration = toSeconds(placement.durationFrames, fps);
   return {
     html: patched,
-    files: [
-      await captionsWrite(project, placed, layout.captions, duration),
-      ...otherFiles,
-    ],
+    files: await writes(duration),
     cleared,
   };
 }
