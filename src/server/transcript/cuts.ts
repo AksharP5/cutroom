@@ -203,14 +203,37 @@ function wordPlaces(transcript: Transcript, timeline: Timeline) {
     if (place) previous = place;
     shown[index] = place?.piece;
   }
-  /** Where a source time plays in a piece, in timeline seconds. */
-  const at = (piece: Placed, source: number) =>
-    round(
+  // Pieces that play straight on from one another, as a razor leaves them.
+  const byStart = new Map(
+    pieces.map((piece) => [`${piece.clip.track}:${piece.clip.start}`, piece]),
+  );
+  const playsOnInto = new Map<Placed, Placed>();
+  const playsOnFrom = new Map<Placed, Placed>();
+  for (const piece of pieces) {
+    const after = byStart.get(
+      `${piece.clip.track}:${piece.clip.start + piece.clip.duration}`,
+    );
+    if (!after || Math.abs(after.from - piece.to) > NEAR) continue;
+    playsOnInto.set(piece, after);
+    playsOnFrom.set(after, piece);
+  }
+  /**
+   * Where a source time plays, in timeline seconds: in a piece, or the pieces it plays straight
+   * on through, so a word a razor splits keeps its own times.
+   */
+  const at = (piece: Placed, source: number) => {
+    let playing = piece;
+    while (source < playing.from && playsOnFrom.has(playing))
+      playing = playsOnFrom.get(playing)!;
+    while (source > playing.to && playsOnInto.has(playing))
+      playing = playsOnInto.get(playing)!;
+    return round(
       Math.min(
-        piece.end,
-        Math.max(piece.start, secondsAtSource(piece.line, source)),
+        playing.end,
+        Math.max(playing.start, secondsAtSource(playing.line, source)),
       ),
     );
+  };
   /** The frame nearest where a source time plays in a piece. */
   const frameAt = (piece: Placed, source: number) =>
     Math.min(
@@ -271,13 +294,15 @@ export function transcriptView(transcript: Transcript, timeline: Timeline) {
 }
 
 /**
- * A Script cut as engine commands: one ripple range delete per stretch of selected words that
- * play together, latest first, so each range is still where this timeline has it. A word cuts
- * everywhere any of it plays, so a word a cold open repeats leaves both, and so does the part of a
- * word on the far side of a razor or at a cold open's edge. A stretch ends at a kept word or
- * where its words leave a piece. The silence between it and a word already cut goes with it, so
- * words cut one at a time leave no sliver between them, and so does the silence between two
- * selected words, even across a razor in it. Selected words already cut change nothing.
+ * A Script cut as engine commands: one ripple range delete per stretch of the timeline that plays
+ * the selected words, latest first, so each range is still where this timeline has it.
+ *
+ * The words go as stretches of source: each run of selected words between kept ones, from the
+ * first one's start to the last one's end. The silence between a run and a word already cut goes
+ * with it, so words cut one at a time leave no sliver between them. Every piece of the file that
+ * plays any of a stretch loses that part, so a word a cold open repeats leaves both places, and a
+ * razor inside a word or a pause leaves none of it behind. Selected words already cut change
+ * nothing.
  *
  * `removed` is each range in frames, as the timeline is before the cut; `also` marks one the
  * script shows none of these words in, such as the cold open's copy.
@@ -289,50 +314,38 @@ export function cutCommands(
 ) {
   const { pieces, places, shown, frameAt } = wordPlaces(transcript, timeline);
   const tracks = rangeTracks(timeline, true);
-  /** The pieces that play any frame of a word, beside the ones that count it as playing. */
-  const touching = (word: TranscriptWord, index: number, among = pieces) => [
-    ...new Set([
-      ...places[index]!,
-      ...among.filter(
-        (piece) =>
-          piece.from < word.end &&
-          piece.to > word.start &&
-          frameAt(piece, word.start) < frameAt(piece, word.end),
-      ),
-    ]),
-  ];
-  type Range = { from: number; to: number; also: boolean };
-  const stretches: (Range & { piece: Placed })[] = [];
-  const open = new Map<Placed, Range>();
-  // The word before, when it is cut or selected: the pause after it goes too, on every piece.
-  let goneBefore: TranscriptWord | undefined;
+  type Run = { from: number; to: number; words: number[] };
+  const runs: Run[] = [];
+  let run: Run | undefined;
+  let cutBefore: TranscriptWord | undefined;
   for (const { word, index } of inSourceOrder(transcript)) {
     const cut = !places[index]!.length;
-    const selected = wordIds.has(word.id);
-    if (cut || selected)
-      for (const [piece, stretch] of open)
-        stretch.to = Math.max(stretch.to, frameAt(piece, word.start));
-    if (!selected) {
-      open.clear();
-      goneBefore = cut ? word : undefined;
+    if (!wordIds.has(word.id)) {
+      if (cut && run) run.to = Math.max(run.to, word.start);
+      run = undefined;
+      cutBefore = cut ? word : undefined;
       continue;
     }
-    for (const piece of touching(word, index)) {
-      const also = piece !== shown[index];
-      const to = frameAt(piece, word.end);
-      const stretch = open.get(piece);
-      if (stretch) {
-        stretch.to = Math.max(stretch.to, to);
-        stretch.also &&= also;
-        continue;
-      }
-      const from = frameAt(piece, goneBefore?.end ?? word.start);
-      const opened = { from, to, also, piece };
-      open.set(piece, opened);
-      stretches.push(opened);
+    if (!run) {
+      run = { from: cutBefore?.end ?? word.start, to: word.end, words: [] };
+      runs.push(run);
     }
-    goneBefore = word;
+    run.to = Math.max(run.to, word.end);
+    run.words.push(index);
+    cutBefore = cut ? word : undefined;
   }
+  type Range = { from: number; to: number; also: boolean };
+  const stretches = runs.flatMap((run) =>
+    pieces
+      .filter((piece) => piece.from < run.to && piece.to > run.from)
+      .map((piece) => ({
+        piece,
+        from: frameAt(piece, run.from),
+        to: frameAt(piece, run.to),
+        also: !run.words.some((index) => shown[index] === piece),
+      }))
+      .filter(({ from, to }) => to > from),
+  );
   const removed: Range[] = [];
   for (const stretch of stretches.toSorted((a, b) => a.from - b.from)) {
     const last = removed.at(-1);
@@ -375,8 +388,14 @@ export function cutCommands(
   }));
   const cutPieces = [...new Set(stretches.map(({ piece }) => piece))];
   for (const [index, word] of transcript.words.entries()) {
-    if (wordIds.has(word.id)) continue;
-    for (const piece of touching(word, index, cutPieces)) {
+    if (wordIds.has(word.id) || !places[index]!.length) continue;
+    // Any piece the cut changes, as well as the ones that count the word as playing.
+    for (const piece of new Set([
+      ...places[index]!,
+      ...cutPieces.filter(
+        (piece) => piece.from < word.end && piece.to > word.start,
+      ),
+    ])) {
       const start = secondsAtSource(piece.line, word.start);
       const end = secondsAtSource(piece.line, word.end);
       if (!near.some((range) => start < range.to && end > range.from)) continue;
@@ -526,14 +545,15 @@ export function restoreCommands(
     length: number,
     gap: number,
   ) => {
-    const moved = startingThere
-      .map(({ id }) => find(id))
-      .filter(
-        (other) =>
-          other.start === edge + length &&
-          other.mediaStart !== null &&
-          !hasRamp(other),
-      );
+    // A piece the trim joined to the one before it played on and is gone.
+    const ids = new Set(startingThere.map(({ id }) => id));
+    const moved = state.clips.filter(
+      (other) =>
+        ids.has(other.id) &&
+        other.start === edge + length &&
+        other.mediaStart !== null &&
+        !hasRamp(other),
+    );
     const done = new Set<string>();
     for (const other of moved) {
       if (done.has(other.id)) continue;
@@ -555,8 +575,26 @@ export function restoreCommands(
               ),
         ),
       );
+      // Frames of free track before each one: a piece that ends at the edge can play on into the
+      // trim, and then what was there before the cut is already playing.
+      const free = Math.min(
+        ...group.map(
+          (partner) =>
+            partner.start -
+            Math.max(
+              0,
+              ...state.clips
+                .filter(
+                  (before) =>
+                    before.track === partner.track &&
+                    before.start < partner.start,
+                )
+                .map((before) => before.start + before.duration),
+            ),
+        ),
+      );
       if (gap === length) {
-        const back = Math.min(room, length);
+        const back = Math.min(room, free, length);
         if (back > 0)
           run({
             type: "trim",
@@ -566,7 +604,7 @@ export function restoreCommands(
           });
         continue;
       }
-      if (room < gap) continue;
+      if (room < gap || free < length) continue;
       run({ type: "trim", clipId: other.id, edge: "start", to: edge });
       run({
         type: "split",
