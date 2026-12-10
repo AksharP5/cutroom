@@ -18,8 +18,11 @@ const propertyOf = (declaration: Declaration) =>
       ? declaration.value.propertyId.property
       : declaration.property;
 
-// Lightning CSS turns hex, rgb() and hsl() into "rgb"; other spaces keep their own channels.
+// Lightning CSS turns hex, rgb() and hsl() into "rgb"; other spaces, and hsl() or hwb() with a
+// `none` component, keep their own channels.
 const SPACES = new Set([
+  "hsl",
+  "hwb",
   "lab",
   "lch",
   "oklab",
@@ -60,7 +63,8 @@ const containsIdent = (value: unknown, ident: string): boolean =>
   (("type" in value &&
     value.type === "ident" &&
     "value" in value &&
-    value.value === ident) ||
+    typeof value.value === "string" &&
+    value.value.toLowerCase() === ident) ||
     Object.values(value).some((child) => containsIdent(child, ident)));
 
 const hue = ({ r, g, b }: Rgb) => {
