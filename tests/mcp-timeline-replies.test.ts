@@ -1147,3 +1147,84 @@ test("timeline_edit refuses a ripple delete that would remove unselected clips a
     await mcp.close();
   }
 });
+
+test("a ripple trim that lengthens a talking head lengthens the bed under it, undoes, and an agent's names the gap it left", async () => {
+  const mcp = await connect();
+  try {
+    // A talking head and the next shot, a bed under both, and two B-roll shots meeting at the cut.
+    // The bed is 6 s of music, room to play on.
+    const ffmpeg = Bun.spawnSync([
+      "ffmpeg",
+      "-v",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      "sine=frequency=440:duration=6",
+      "-c:a",
+      "aac",
+      join(mcp.project.path, "bed.m4a"),
+    ]);
+    expect(ffmpeg.exitCode).toBe(0);
+    await writeFile(
+      join(mcp.project.path, "index.html"),
+      `<main data-composition-id="main" data-width="96" data-height="54" data-fps="30" data-duration="4"><video id="head" src="head.mp4" muted data-start="0" data-duration="2" data-track-index="0"></video><video id="next" src="next.mp4" muted data-start="2" data-duration="2" data-track-index="0"></video><audio id="bed" src="bed.m4a" data-start="0" data-duration="4" data-track-index="1"></audio><video id="before" src="a.mp4" muted data-start="1" data-duration="1" data-track-index="2"></video><video id="after" src="b.mp4" muted data-start="2" data-duration="1" data-track-index="2"></video></main>`,
+    );
+    const before = await mcp.read();
+    const trim = {
+      type: "trim",
+      clipId: "head",
+      edge: "end",
+      to: 90,
+      ripple: true,
+    };
+    const layout = (view: typeof before) =>
+      view.timeline.clips.map(({ id, start, duration }) => [
+        id,
+        start,
+        duration,
+      ]);
+    const lengthened = [
+      ["head", 0, 90],
+      ["next", 90, 60],
+      ["bed", 0, 150],
+      ["before", 30, 30],
+      ["after", 90, 30],
+    ];
+    const owner = await mcp.request(
+      `/projects/${mcp.project.id}/commands`,
+      "POST",
+      {
+        expectedRevision: before.revision,
+        commands: [trim],
+      },
+    );
+    expect(owner.status).toBe(200);
+    expect(layout(await mcp.read())).toEqual(lengthened);
+    await mcp.request(`/projects/${mcp.project.id}/history/undo`, "POST", {});
+    expect((await mcp.read()).timeline).toEqual(before.timeline);
+    await mcp.request(`/projects/${mcp.project.id}/history/redo`, "POST", {});
+    expect(layout(await mcp.read())).toEqual(lengthened);
+    await mcp.request(`/projects/${mcp.project.id}/history/undo`, "POST", {});
+
+    // The reply's last line, which the agent panel shows, names the gap the trim left on V2.
+    const agent = z
+      .object({ content: z.array(z.object({ text: z.string() })) })
+      .parse(
+        await mcp.client.callTool({
+          name: "timeline_edit",
+          arguments: {
+            projectId: mcp.project.id,
+            expectedRevision: (await mcp.read()).revision,
+            commands: [trim],
+          },
+        }),
+      );
+    expect(layout(await mcp.read())).toEqual(lengthened);
+    expect(agent.content.at(-1)!.text).toBe(
+      "Extended head.mp4 by 1 s, with ripple, left a gap on V2 in 1 place",
+    );
+  } finally {
+    await mcp.close();
+  }
+});

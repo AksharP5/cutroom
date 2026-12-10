@@ -2379,11 +2379,16 @@ test("restored words play their own sound after it was unlinked from the picture
 });
 
 test("restoring words cut before the bed was placed lengthens the bed, and a gap it opens is named", async () => {
-  const { service, fixture, index, edit, track } =
+  const { service, fixture, project, index, edit, track } =
     await wordsProject("Bed placed later");
   try {
     await edit("cut", "w10");
-    // Placed after the cut: the bed under all of it, and two shots that meet where the words were.
+    // Placed after the cut: 30 s of music under all of it, and two shots that meet where the words
+    // were.
+    execFileSync("ffmpeg", [
+      ...["-v", "error", "-f", "lavfi", "-i", "sine=frequency=220"],
+      ...["-t", "30", "-c:a", "aac", join(project.path, "bed.m4a")],
+    ]);
     await writeFile(
       index,
       (await readFile(index, "utf8")).replace(
@@ -2398,6 +2403,27 @@ test("restoring words cut before the bed was placed lengthens the bed, and a gap
       [240, 60, 0],
       [327, 60, 0],
     ]);
+  } finally {
+    await service.dispose();
+    await fixture.close();
+  }
+});
+
+test("restoring words under an offline bed leaves it as long as it was, never past what's known of its file", async () => {
+  const { service, fixture, index, edit, track } =
+    await wordsProject("Offline bed");
+  try {
+    await edit("cut", "w10");
+    // A bed whose file isn't there, so nobody knows how long it runs.
+    await writeFile(
+      index,
+      (await readFile(index, "utf8")).replace(
+        "</main>",
+        `<audio id="bed" src="offline.m4a" data-start="0" data-duration="29.1" data-track-index="2" data-media-start="0"></audio></main>`,
+      ),
+    );
+    await edit("restore", "w10");
+    expect(await track(2)).toEqual([[0, 873, 0]]);
   } finally {
     await service.dispose();
     await fixture.close();

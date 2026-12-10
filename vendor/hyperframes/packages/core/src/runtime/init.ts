@@ -6046,8 +6046,8 @@ export function initSandboxRuntimeModular(): void {
    *    (`state.bridgeMaxPostIntervalMs`; a second after `set-idle-heartbeat`,
    *    once the whole timeline is bound) so a paused timeline confirms its position.
    * 2. Re-read everything nothing can push (`readParkedPollWitness`) on that
-   *    same beat: a timer, not a frame loop, is what keeps a paused runtime
-   *    cheap.
+   *    same beat, the duration floor at most once a second: a timer, not a
+   *    frame loop, is what keeps a paused runtime cheap.
    */
   /**
    * Everything a parked transport still has to LOOK at, because no observer
@@ -6064,9 +6064,22 @@ export function initSandboxRuntimeModular(): void {
    * Calling `readCompositionTimingRevision` here is also what DRAINS the
    * mutation observer, so a record that arrived without its callback running
    * is caught on this path too.
+   *
+   * The floor takes a page-wide `getAnimations()`, about 2.5 ms at a thousand
+   * clips, so on the parked beat (`atRest`) it is read at most once a second,
+   * as playback polls it. Parking reads it fresh.
    */
-  const readParkedPollWitness = (): string =>
-    `${readCompositionTimingRevision()}|${resolveAdapterDurationFloorSeconds() ?? ""}`;
+  let floorReadAtMs = Number.NEGATIVE_INFINITY;
+  let floorWitness = "";
+  const readParkedPollWitness = (atRest = false): string => {
+    const revision = readCompositionTimingRevision();
+    const now = Date.now();
+    if (!atRest || now - floorReadAtMs >= PLAYING_POLL_INTERVAL_MS) {
+      floorReadAtMs = now;
+      floorWitness = String(resolveAdapterDurationFloorSeconds() ?? "");
+    }
+    return `${revision}|${floorWitness}`;
+  };
 
   const armParkTimer = () => {
     transportParkTimerId = wallSetTimeout(
@@ -6085,7 +6098,7 @@ export function initSandboxRuntimeModular(): void {
     // Stop rather than re-arm: there is nothing left to report a state change
     // to, and every read below would throw on a missing global.
     if (typeof window === "undefined" || typeof document === "undefined") return;
-    if (readParkedPollWitness() !== parkedPollWitness) {
+    if (readParkedPollWitness(true) !== parkedPollWitness) {
       // Through wakeTransport, not straight to rAF: reading the witness can
       // itself wake us (the registry compare bumps the revision, and that
       // invalidation hook calls wakeTransport).

@@ -55,6 +55,19 @@ A root that declares no length (`data-duration="0"`, which deleting every clip l
 
 Compiled timing indexes the compiler's short IDs referenced in the document. On the 1,000-clip camera fixture, building the same timing snapshot from compiled markup dropped from 93 ms to 23 ms over 20 warmed samples per build. This measures the snapshot calculation in isolation, excluding compilation, network time and drawing.
 
+## Script cuts on a long take
+
+A Script cut shows the word struck through when the cut request answers. The panel takes the script from the cut's reply. Before, it waited for the refresh the edit starts, whose `/transcripts` request queues behind the timeline, history and preview reloads of the same edit.
+
+Measured on December 9, 2026 on lane D's synthetic 25-minute take: 3,223 words, 460 single words cut beforehand, 922 clips. Headless Chromium, server at nice 5, load 3.4 to 4.2, from pointerdown on Cut or Restore to the word's class changing. Three words per run, interleaved, two rounds each:
+
+| Action  | Waiting for the refresh |      From the reply |
+| ------- | ----------------------: | ------------------: |
+| Cut     |     660 ms (629 to 704) | 277 ms (263 to 326) |
+| Restore |     431 ms (412 to 484) | 234 ms (226 to 247) |
+
+The rest is the cut request itself.
+
 ## Export from long recordings
 
 The fixture stands in for an OBS recording: a 30-minute 1080p60 HEVC take in Matroska, 1 ms timestamps, B-frames, a 2 s GOP, a frame number burned into an 18-bit stripe along the top, and gated noise for sound. One timeline cuts it into 55 pieces (125 clips with b-roll, titles, a cutout and music), another into 528 (1,078 clips). An export's pictures are read back from the stripe and its sound is compared with the take's.
@@ -654,6 +667,19 @@ Wheel zoom's restyle count depends on the width of the lanes. The workload's cli
 Every edit forces about 750 style recalculations in the preview, one or two per clip, on every run. That is the current in-place edit path's cost on 480 media elements, and the budget holds it there.
 
 The frame-time budgets above and in Trim preview, Position preview and Track heights stay. They measure what a user sees, and some regressions (a slow style pass over the same elements) change time without changing any count. The counts catch the common regressions on any runner; the ceilings catch the rest when it is large. The noisiest timing assertion, Position's added late-frame rate during playback, pairs with the observation rate and the box-read count. It now counts frames that missed two or more refreshes, as described under Position.
+
+## A preview at rest
+
+A paused preview keeps polling what no event reports: the timeline registry a composition script writes into, and how long the page's animations run. The second takes a page-wide `getAnimations()`, about 2.5 ms at 1,000 clips, and the runtime took it on every 80 ms beat for as long as the project stayed open. HyperFrames slows that beat to a second only after it has captured a GSAP timeline, and Cutroom's documents have none. The beat now stays at 80 ms for the registry and the paused state post, and reads the animations at most once a second, as playback already does. Parking reads them fresh.
+
+On review-8 (1,000 clips, a look, titles, punch-ins and dissolves), parked after a razor and undo, the preview frame's CPU in 5 s windows (headless GPU, load 1.2 to 1.8, main `ad95d862` and the change interleaved):
+
+|                         | main           | this change  |
+| ----------------------- | -------------- | ------------ |
+| Preview busy per 5 s    | 177 ms, 196 ms | 22 ms, 20 ms |
+| Animation scans per 5 s | 60 to 62       | 5            |
+
+The editor page stays at about 15 ms per 5 s either way. `e2e/idle-work-performance.spec.ts` counts the scans of a parked preview at 1,000 clips: at least 3 and under 15 in 5 s, where main took 62.
 
 ## Timeline reads
 
