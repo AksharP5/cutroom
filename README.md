@@ -55,7 +55,9 @@ bun run test:e2e
 bun run format:check
 ```
 
-Name a test file `*.timed.test.ts` when a test in it passes or fails on elapsed time. CI runs those files alone, after the rest run in parallel. Set `CUTROOM_BROWSER_PATH` if the tests need a specific Chromium executable. Run `bun run package` to build the Linux archive. [Architecture and dependency upgrades](docs/architecture.md).
+Name a test file `*.timed.test.ts` when a test in it passes or fails on elapsed time. CI runs those files alone, after the rest run in parallel. Set `CUTROOM_BROWSER_PATH` if the tests need a specific Chromium executable. Run `bun run package` to build the Linux archive.
+
+[Architecture](docs/architecture.md) · [Updating HyperFrames](docs/hyperframes.md)
 
 ## License
 

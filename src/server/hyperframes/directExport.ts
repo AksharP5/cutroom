@@ -217,9 +217,8 @@ export async function prepareDirectExport(
   // per stack: the clip's grade and the adjustments above it when nothing resizes, zooms or places
   // the picture between them, and otherwise each stack alone. A grade that would make the fold
   // steep starts another lookup. Each distinct grade is baked once at 65 points, and its cube is
-  // parsed once if a fold needs it: the text is 7.4 MB and takes 114 ms to parse. One cube per
-  // distinct run is written where every part's FFmpeg reads it. After the last stack that uses a
-  // grade, its parsed cube goes, and so does its file unless a run uses it alone.
+  // parsed once if a fold needs it. Write one cube per distinct run for its FFmpeg parts. Drop
+  // each parsed cube after its last stack, and delete its file unless a run uses it alone.
   const baked = new Map<string, string>();
   const grades = layers.flatMap(({ grade, adjustments, overTitle }) => [
     ...(grade ? [grade] : []),

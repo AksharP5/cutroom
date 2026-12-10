@@ -1,6 +1,6 @@
 # Native agents
 
-Cutroom drives installed agents rather than creating its own model loop. Install and authenticate at least one provider before using chat.
+Install and authenticate Codex or Claude Code before using chat. Cutroom uses the provider's installed tools and configuration.
 
 | Provider    | Connection                                      | Project permissions                               |
 | ----------- | ----------------------------------------------- | ------------------------------------------------- |
@@ -27,7 +27,7 @@ Use **Refresh agents** at the bottom of the chat list after installing a skill o
 
 When Cutroom starts or resumes a native session, it tells the agent where the HyperFrames project is and to use the Cutroom tools and relevant installed skills. Each turn starts with your message, followed by a context block with the project name and path, playhead, open composition, selected clips, and any review digest. Clip context includes each selected clip’s id, name, kind, and start and end in seconds. When In or Out is set, the context also carries `range` with both marks in seconds, and `null` for a mark that is not set. Attached file paths follow the context. The first selected clip is also published where `hyperframes preview --context --json --context-fields selection --port <Cutroom's port>` reads it, so an agent can check the current selection mid-turn; it carries only that clip's project data. Captured frames of new review notes are sent as images. Files explicitly chosen outside the project are copied into `.cutroom/attachments/` before use; files already inside the project stay in place.
 
-The MCP instructions ask agents to create each animated title as its own sub-composition file with `source_write` and `expectedVersion: null`, so timeline edits carry its animation with it. New projects load their local `assets/vendor/gsap.min.js`; keep that script tag in the root HTML. [Animated titles](mcp.md#animated-titles) has the pattern. Asked for several versions of one thing, an agent writes each as such a file and puts them all on one clip with `clip_versions_set`, so you can compare them there and keep one; [Versions](mcp.md#versions) has the steps.
+For animated titles that stay editable on the timeline, see [Animated titles](mcp.md#animated-titles). Keep the local `assets/vendor/gsap.min.js` script tag in the root HTML of new projects. Ask for [versions](mcp.md#versions) to compare alternatives on one clip.
 
 Chat history is stored in Cutroom's data folder. Native session IDs allow a resumed chat to use the provider's existing context. Unsent composer text and attachments are saved in browser storage for each project.
 
@@ -55,11 +55,11 @@ Clips changed through Cutroom's timeline, script, or HTML source tools are marke
 
 ## Review queue
 
-Sending a message queues every new review note. The server then adds a digest of every unfinished note to that message: its ID, status, time, composition, element, frame path, a one-line summary, your replies and send-back notes, and any question or completion note. An unrelated follow-up still carries earlier notes, so the agent never loses them.
+Sending a message queues new review notes. Unfinished notes stay in context on later messages, along with their pinned frames, replies and status.
 
 Choose **Send now** in chat to send your draft with the notes. With a blank composer it sends "Work through my review notes." If the chat is working, the message goes into its follow-up queue. **Use notes in chat** in Review opens and focuses the composer.
 
-The digest asks the agent to reconcile the message with the queue first. Newer intent wins: when the message cancels or replaces a note, the agent withdraws it with a reason instead of doing it, and the server records which message withdrew it. A message can also answer a note the agent blocked on; the agent then claims it with that answer, which is saved on the note as a chat answer, and continues. The agent works through the queue with the [review tools](mcp.md#review-queue). When a run ends, fails, or is stopped, notes it claimed but did not finish return to the queue. Claims left by a closed app return on the next read.
+You can ask the agent to withdraw or replace a note, or answer a question it left on one. Unfinished claims return to the queue when a run ends. See the [review tools](mcp.md#review-queue) for how agents update notes.
 
 While the agent runs, its status and elapsed time appear above the composer, followed by any approval and queued follow-ups. **Stop agent** sits beside **Queue follow-up**, which saves your message for that chat. Follow-ups run in order after the current turn finishes, each with the current review queue. Remove a message using the cross next to it. After you stop the agent, close Cutroom, or a turn fails, pending follow-ups stay saved until you choose **Resume queue**. An interrupted follow-up stays queued as well. Check any partial edits before running it again.
 
@@ -75,16 +75,6 @@ Use **Find a thread** to search all thread titles or **Show 20 more** to keep br
 
 Cutroom mirrors the thread's recent messages and status while the chat is open. It sends your message, one line naming the project, the current video context, and a digest of unfinished review notes. Attachments and note frames go as absolute local file paths. A busy T3 Code thread queues the message for its next turn. The attached paths and context also appear in T3 Code's transcript.
 
-All paths below are under `/api/cutroom`.
-
-- `GET /projects/:id/t3-threads` returns `{ available, threads, reason? }`. Each thread has `threadId`, `title`, `status`, `providerInstanceId`, `model`, `createdAt`, and `updatedAt`. A folder missing from T3 Code returns an empty list. When the CLI or app is unavailable, `available` is false and `reason` explains why.
-- `POST /projects/:id/t3-threads/link` takes `{ threadId }` and returns the linked session with HTTP 201, including on repeat requests. Session summaries and snapshots include `t3Thread: { threadId }` for linked chats. The existing `provider` field identifies the underlying provider.
-- Use the existing session `/events` stream for snapshots, messages and status. Send through `/turns` or `/follow-ups`. Both return the session plus `queued: boolean` for T3 Code's delivery. Use `/turns` and the same `text`, `context`, and `attachments` fields for Send notes. T3 Code manages the queue and skills, so Cutroom's queue and model controls do not apply. `/interrupt` returns 409 with “Stop this run in T3 Code.” A chat awaiting approval or an answer reports `waiting` and shows “Answer in T3 Code.”
-
 Select **Continue a session** from the chat list, then choose a Codex or Claude Code terminal chat for this project. To branch instead, hover or focus the session and choose **Branch**, or press B on its row. Cutroom shows the latest 200 messages and tool rows, and reports how many older rows it left out. The provider keeps the full context. **Branch** starts a separate chat with a copy of that context and leaves the original chat alone. Turns you run in Cutroom use its usual approval rules.
 
 Codex refuses to continue a chat that another app has open for writing. Close it there or choose Branch. Claude Code allows two apps to write the same chat, so Cutroom checks for outside changes before each send. If the chat changed elsewhere in the last two minutes, wait for that window to pass or choose **Branch** beside the error. Cutroom opens the branch with your unsent draft ready to send.
-
-- `GET /projects/:id/native-sessions` returns `{ sessions, unavailable }`. Each session has `provider`, `id`, `title`, and `updatedAt` in ISO format. Each unavailable provider has `{ provider, reason }`. The list includes up to 50 entries per provider, newest first.
-- `POST /projects/:id/native-sessions/continue` and `POST /projects/:id/native-sessions/branch` take `{ provider, sessionId }` and return an agent session with HTTP 201. Continue returns the existing Cutroom session on repeat requests. Branch creates a new native session on each request. Imported sessions include `nativeImport.mode` and `nativeImport.omittedMessages`.
-- Send through the existing `/agents/sessions/:id/turns` endpoint and read updates from `/events`. A writer conflict returns HTTP 409 with `{ error, code: "native_session_conflict" }`. An automatic follow-up that hits the same guard stays queued and emits the same code on its error event. Offer Branch with the native session ID.

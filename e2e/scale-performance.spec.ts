@@ -212,8 +212,7 @@ for (const pipeline of [false, true]) {
       await page.keyboard.press("Space");
       await expect.poll(() => playhead(page)).toBeGreaterThan(at + 8);
       const firstPicture = await picture();
-      // One 1.25 s window reads anywhere from 43 to 72 fps on CI as clock corrections
-      // land at its edges, so the budget takes the median of five windows in a row.
+      // Use the median so a clock correction at a sample boundary doesn't dominate.
       const reads = await page
         .getByRole("button", { name: /^Current time/ })
         .evaluate(async (clock) => {
@@ -265,9 +264,7 @@ for (const pipeline of [false, true]) {
       expect(loaded).toBeLessThanOrEqual(16);
 
       const offset = 24;
-      // Native playback can fall back to reloading and decoding the edited document. With the
-      // pipeline, the first late ripple runs up to 1.7 s on CI's software runner; the median and
-      // 80th percentile below catch a slower ripple.
+      // Native playback can fall back to reloading and decoding the edited document.
       const rippleBudgetMs = pipeline ? 2500 : 8000;
       const ripple = async (shot: number) => {
         const frame = shots[shot]!.start + offset;
@@ -464,8 +461,7 @@ for (const pipeline of [false, true]) {
                 },
                 { id: watched, span: SPAN },
               );
-            // On a real 1,000-clip project each Undo took about 300 ms. This fixture answers
-            // faster, so each answer is held to let presses queue up behind it.
+            // Hold each response so key presses can queue up behind it.
             if (phase !== "w") await page.route(`**${endpoint}`, slowStep);
             const { handledAt, ...input } = await sendEditBurst(
               page,
@@ -603,8 +599,7 @@ for (const pipeline of [false, true]) {
             statuses.undo.push(response.status());
         };
         page.on("response", answered);
-        // On a real 1,000-clip project a razor took 400 to 1,400 ms to save. This fixture saves
-        // faster, so each razor is held to keep it saving through the Undo and the next razor.
+        // Keep the save pending through Undo and the next razor.
         const slowSave = async (route: Route) => {
           await delay(700);
           await route.continue();
@@ -900,9 +895,6 @@ test(
         ).toBeAttached();
       }
       console.log(JSON.stringify({ undoAfterAgentCommitMs: undoMs }));
-      // Before the fix the press waited on the agent's lint and timeline reads: 650 to 850 ms.
-      // Each press above already committed before the engine answered; this bounds that update,
-      // which takes 40 to 100 ms on a quiet runner and up to 350 ms on a slow one.
       expect(undoMs.toSorted((a, b) => a - b)[1]!).toBeLessThan(400);
     } finally {
       await agent.close();
@@ -1022,10 +1014,7 @@ test(
         ).toEqual([]);
       }
       console.log(JSON.stringify({ agentEditPlaybackFreezesMs: freezes }));
-      // Without a GPU, the replacement document competes for the CPU and can freeze any one
-      // edit for several hundred ms whatever the clock does. Main froze every edit there, 580 to
-      // 950 ms on four cores. Carried through the load, the best of three stays under 300 ms
-      // (283 ms on CI), and on a GPU every edit does (60 to 120 ms, main 220 to 690 ms).
+      // A replacement document can contend for CPU on a software renderer.
       expect(
         Math.min(...freezes),
         "shortest playhead freeze of three agent edits, ms",
