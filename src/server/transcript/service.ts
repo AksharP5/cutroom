@@ -30,6 +30,7 @@ import {
   emptyTimelineSettings,
   isAudioKind,
   MAX_BATCH_COMMANDS,
+  MAX_REMOVE_RANGES,
 } from "../../shared/timeline/schema";
 import type { Timeline } from "../../shared/timeline/schema";
 import { TimelineError } from "../../shared/timeline/errors";
@@ -349,10 +350,15 @@ export function createTranscriptService(
           })),
         });
         if (!commands.length) return result(timeline);
+        if (removed.length > MAX_REMOVE_RANGES)
+          throw new HttpError(
+            422,
+            `Cutting these words takes ${removed.length} separate cuts, and one Script edit makes at most ${MAX_REMOVE_RANGES}. Select fewer words at once.`,
+          );
         if (commands.length > MAX_BATCH_COMMANDS)
           throw new HttpError(
             422,
-            `${input.action === "cut" ? "Cutting" : "Restoring"} these words takes ${commands.length} timeline edits, and one Script edit makes at most ${MAX_BATCH_COMMANDS}. Select fewer words at once.`,
+            `Restoring these words takes ${commands.length} timeline edits, and one Script edit makes at most ${MAX_BATCH_COMMANDS}. Select fewer words at once.`,
           );
         // Captions follow their words, so the cut may take a piece of them whole, though their
         // track leaves auto-select off; the captions are placed again below.

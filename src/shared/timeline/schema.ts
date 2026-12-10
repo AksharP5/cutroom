@@ -27,6 +27,8 @@ const frame = z.number().int().nonnegative();
 const frames = z.number().int().positive();
 const clipId = z.string().min(1).max(200);
 const label = z.string().max(500);
+/** The most ranges one `removeRanges` takes. */
+export const MAX_REMOVE_RANGES = 10_000;
 /** Static gain as written to `data-volume`: 0 is silence, MAX_AUDIO_GAIN is +12 dB. */
 const volume = z
   .number()
@@ -960,6 +962,30 @@ export const CommandSchema = z.discriminatedUnion("type", [
     ),
   z
     .object({
+      type: z.literal("removeRanges"),
+      ranges: z
+        .array(
+          z.object({
+            from: frame.describe("First timeline frame to remove"),
+            to: frame.describe("Frame after the last one to remove"),
+          }),
+        )
+        .min(1)
+        .max(MAX_REMOVE_RANGES)
+        .describe(
+          "Ranges in the timeline's frames before this command, in any order; overlapping or touching ranges count as one",
+        ),
+      ripple: z
+        .boolean()
+        .default(false)
+        .describe("Close the removed time instead of leaving gaps"),
+      ids: pieceIds,
+    })
+    .describe(
+      "removeRange for several ranges at once, each given as the timeline is now, so none needs adjusting for the others. Ripple delete cuts them last first.",
+    ),
+  z
+    .object({
       type: z.literal("join"),
       from: clipId,
       to: clipId.describe("The clip that starts where `from` ends"),
@@ -1280,7 +1306,7 @@ export const CommandSchema = z.discriminatedUnion("type", [
           }),
         )
         .min(1)
-        .max(10_000),
+        .max(MAX_REMOVE_RANGES),
     })
     .describe(
       "Set transitions on several explicit cuts in one pass. Each cut must be on one track, and each transition must fit exactly. To choose default transitions between selected clips and skip cuts without handles, use timeline_add_transitions.",

@@ -138,12 +138,15 @@ export function seamsOf(
           ranges.push({ timeline, from: clip.start, to: end(clip) });
     }
     // A range is cut out of the longer timeline: the edit's before, or its Undo's after.
-    if (command.type === "removeRange")
-      ranges.push({
-        timeline: length(after) > length(before) ? after : before,
-        from: command.from,
-        to: command.to,
-      });
+    if (command.type === "removeRange" || command.type === "removeRanges")
+      for (const { from, to } of command.type === "removeRange"
+        ? [command]
+        : command.ranges)
+        ranges.push({
+          timeline: length(after) > length(before) ? after : before,
+          from,
+          to,
+        });
     if (command.type === "closeGap")
       for (const timeline of timelines) {
         const gap = gapAt(timeline, command.track, command.at);

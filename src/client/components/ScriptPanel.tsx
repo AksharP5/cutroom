@@ -37,6 +37,7 @@ import {
   editCaptions,
 } from "./CaptionControls";
 import { ApiError, api, json, timecode } from "../api";
+import { queueNoteChange } from "../edit/noteStore";
 
 function readJob(projectId: string) {
   try {
@@ -392,18 +393,24 @@ export const ScriptPanel = memo(function ScriptPanel({
     setNotice("");
     setAlsoCut(null);
     try {
-      const source = await api(
-        `/projects/${projectId}/source?path=${encodeURIComponent(active.sourceFile)}`,
-        SourceSchema,
-      );
-      const { removed, ...view } = await api(
-        `/projects/${projectId}/transcripts/${active.id}/cuts`,
-        TranscriptEditSchema,
-        json("POST", {
-          wordIds: selected,
-          action,
-          expectedVersion: source.version,
-        }),
+      // An Undo pressed before the reply waits for it, so it takes back this cut.
+      const { removed, ...view } = await queueNoteChange(
+        projectId,
+        async () => {
+          const source = await api(
+            `/projects/${projectId}/source?path=${encodeURIComponent(active.sourceFile)}`,
+            SourceSchema,
+          );
+          return api(
+            `/projects/${projectId}/transcripts/${active.id}/cuts`,
+            TranscriptEditSchema,
+            json("POST", {
+              wordIds: selected,
+              action,
+              expectedVersion: source.version,
+            }),
+          );
+        },
       );
       // The reply is the script after the cut, so it shows now rather than after the refresh
       // the edit starts, which waits behind the timeline and preview reloads.

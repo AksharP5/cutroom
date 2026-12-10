@@ -1,5 +1,5 @@
 import { readFileSync, realpathSync } from "node:fs";
-import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseHTML } from "linkedom";
 
@@ -12,6 +12,10 @@ export const isPinnedGsap = (source: string) => source === gsap;
 
 /** Cutroom's own state: media caches, review and view state, attachments, exports. */
 export const APP_STATE_DIR = ".cutroom";
+
+/** A file or folder name the preview timing fingerprint skips: app state, dependencies, renders. */
+export const unfingerprinted = (name: string) =>
+  name.startsWith(".") || ["node_modules", "renders"].includes(name);
 
 /** The sole policy for live attribute updates, including script-free Cutroom titles.
  * Project markup cannot opt arbitrary scripts in.
@@ -29,14 +33,30 @@ export function previewTimingPolicy(dir: string) {
       within.split(sep)[0] === APP_STATE_DIR
     );
   };
+  // Live timing trusts the dependency fingerprint, so a compile may read only files it hashes:
+  // inside the project, outside the folders it skips, and not through a link it does not follow.
+  const fingerprinted = (file: string) => {
+    const within = relative(dir, file);
+    if (isAbsolute(within) || within.split(sep).some(unfingerprinted))
+      return false;
+    try {
+      return realpathSync(file) === join(root, within);
+    } catch (error) {
+      // A file the compile looked for and did not find joins the fingerprint when it appears.
+      return (
+        error instanceof Error && "code" in error && error.code === "ENOENT"
+      );
+    }
+  };
   const read = (file: string, source?: string) => {
-    if (!allowed || !/\.html?$/i.test(file)) return;
+    if (!allowed) return;
+    if (!fingerprinted(file)) {
+      allowed = false;
+      return;
+    }
+    if (!/\.html?$/i.test(file)) return;
     try {
       const path = realpathSync(file);
-      if (unsigned(path)) {
-        allowed = false;
-        return;
-      }
       const visit = (parent: ParentNode) => {
         for (const node of parent.children) {
           const tag = node.localName.toLowerCase();
@@ -59,7 +79,9 @@ export function previewTimingPolicy(dir: string) {
           )
             allowed = false;
           const scene = attrs.get("data-composition-src");
-          if (scene && !/\.html?(?:[?#].*)?$/i.test(scene)) allowed = false;
+          // Only a plain path names the same file however the compiler resolves it, so that
+          // file is read, fingerprinted and inspected here as HTML.
+          if (scene && !/^[^?#%\\]*\.html?$/i.test(scene)) allowed = false;
           if (tag === "script") {
             const src = attrs.get("src");
             const inline = node.textContent?.trim();
