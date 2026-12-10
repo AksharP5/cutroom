@@ -9,9 +9,10 @@ on:
 permissions:
   contents: read
 
+# A newer push replaces the older run on the same ref; main's newest head covers what it skipped.
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   verify:
