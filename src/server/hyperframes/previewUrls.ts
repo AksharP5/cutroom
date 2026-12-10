@@ -6,6 +6,7 @@ import {
   resolvePreviewCompositionSrc,
 } from "@hyperframes/core/compiler";
 import { decodeAuthoredAttribute } from "@hyperframes/parsers";
+import { GSAP_CDN_VERSION } from "@hyperframes/core/gsap-cdn";
 import {
   decodedUrlPath,
   rewriteSrcsetUrls,
@@ -14,6 +15,7 @@ import {
   parseDeclarations,
   rewriteImageDeclarationUrls,
 } from "../../shared/variables";
+import { bundledGsapFile } from "../library/scripts";
 import { sceneMountId } from "../projects/sceneSources";
 import { sceneImageIds } from "./imageVariables";
 
@@ -46,6 +48,7 @@ const VENDOR_ROOT = "/api/vendor/npm";
 const VENDOR_BASE = `${VENDOR_ROOT}/`;
 const GSAP_BASE_URL_META = "hyperframes-gsap-base-url";
 const GSAP_FALLBACK_ATTR = "data-hf-gsap-fallback";
+const CDN_GSAP = "https://cdn.jsdelivr.net/npm/gsap@";
 const EARLY_ERRORS_PREFIX = "(function(){var seen=window.__hfPreviewErrors=";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -632,7 +635,7 @@ export function rewriteIsolatedPreviewUrls(
     value.includes(RUNTIME_URL) ||
     value.includes(VENDOR_ROOT);
 
-  if (!hasTargetPrefix(html)) {
+  if (!hasTargetPrefix(html) && !html.includes(CDN_GSAP)) {
     return html;
   }
 
@@ -916,6 +919,15 @@ export function rewriteIsolatedPreviewUrls(
       element(el) {
         scriptBuffer = "";
         scriptChunked = false;
+        // The sandbox cannot reach the CDN, and the tag must load before the scripts after it run.
+        const gsap = bundledGsapFile(el.getAttribute("src") ?? "");
+        if (gsap) {
+          el.setAttribute(
+            "src",
+            `${isolatedVendorBase}gsap@${GSAP_CDN_VERSION}/dist/${gsap}`,
+          );
+          el.removeAttribute("integrity");
+        }
         const type = el.getAttribute("type")?.trim().toLowerCase();
         if (type === "importmap") {
           scriptKind = "importmap";

@@ -10,6 +10,7 @@ import {
 } from "../../shared/timeline/elementStyle";
 import { emptyTimelineSettings } from "../../shared/timeline/schema";
 import { REGION_STYLE_ATTRIBUTE } from "../../shared/timeline/regionStyle";
+import { bundledGsapFile } from "../library/scripts";
 import { starterTimelineCssVersions } from "../projects/store";
 import { parseComposition } from "../timeline/composition";
 import {
@@ -165,7 +166,7 @@ export function lintRootTimeline(
     const values = Object.fromEntries(
       attrs.map(({ name, value }) => [name, value]),
     );
-    const warn = (
+    const note = (
       kind: "script" | "handler" | "stylesheet" | "inline_style",
       message: string,
       fixHint: string,
@@ -173,7 +174,7 @@ export function lintRootTimeline(
     ) =>
       findings.push({
         code: `cutroom_root_timeline_${kind}`,
-        severity: "warning",
+        severity: "info",
         file,
         line,
         elementId: values.id,
@@ -191,8 +192,12 @@ export function lintRootTimeline(
         : "";
     if (tagName === "script") {
       // This conventional bootstrap slot is also used by the offline scene authoring recipe.
-      if (values.src?.replace(/^\.\//, "") !== bootstrap || content)
-        warn(
+      const src = values.src ?? "";
+      const loadsGsap =
+        src.replace(/^\.\//, "") === bootstrap ||
+        bundledGsapFile(src) === "gsap.min.js";
+      if (!loadsGsap || content)
+        note(
           "script",
           "Move custom JavaScript into a scene file.",
           "Save the script with its markup under compositions/ and place the scene as a clip on this timeline.",
@@ -216,7 +221,7 @@ export function lintRootTimeline(
           values["data-cutroom-fonts"] !== undefined,
         ))
     ) {
-      warn(
+      note(
         "stylesheet",
         "Move custom stylesheets into a scene file.",
         "Use the timeline inspector for clip styling, or put this stylesheet with the markup it styles under compositions/.",
@@ -229,7 +234,7 @@ export function lintRootTimeline(
         (["href", "src", "action", "formaction"].includes(name) &&
           /^javascript:/i.test(value.replace(/[\u0000-\u0020]/g, "")))
       ) {
-        warn(
+        note(
           "handler",
           `Move JavaScript in the ${name} attribute into a scene file.`,
           "Put the element and its event handler in a scene under compositions/.",
@@ -241,7 +246,7 @@ export function lintRootTimeline(
         inlineStyles.set(value, unsupportedInlineStyle(value));
       const unsupported = inlineStyles.get(value);
       if (unsupported)
-        warn(
+        note(
           "inline_style",
           `Move custom inline CSS (${unsupported}) into a scene file.`,
           "Use the timeline inspector for clip style and motion, or put the element and its CSS in a scene under compositions/.",

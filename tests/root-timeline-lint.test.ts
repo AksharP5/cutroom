@@ -307,3 +307,39 @@ test("a look's track stacking is Cutroom's own, with an empty track above the cl
   expect(graded).toContain('data-track-index="4"');
   expect(lintRootTimeline(graded, "index.html")).toEqual([]);
 });
+
+test("a stock HyperFrames root lints as HyperFrames does, with Cutroom's advice as notes", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "cutroom-stock-lint-"));
+  await writeFile(
+    join(directory, "index.html"),
+    [
+      '<!doctype html><html><head><script src="https://cdn.jsdelivr.net/npm/gsap@3.14.2/dist/gsap.min.js"></script>',
+      "<style>#title { color: #111; }</style></head><body>",
+      '<div id="root" data-composition-id="main" data-width="1920" data-height="1080" data-start="0" data-duration="4">',
+      '<div id="title" class="clip" data-start="0" data-duration="4" data-track-index="1">Title</div>',
+      '<script>window.__timelines = window.__timelines || {}; const tl = gsap.timeline({ paused: true }); tl.from("#title", { opacity: 0, duration: 1 }, 0); window.__timelines["main"] = tl;</script>',
+      "</div></body></html>",
+    ].join("\n"),
+  );
+  const linter = createLinter();
+  try {
+    const hyperframes = await lintProject(directory);
+    const cutroom = await linter.project(directory);
+    expect([cutroom.totalErrors, cutroom.totalWarnings]).toEqual([
+      hyperframes.totalErrors,
+      hyperframes.totalWarnings,
+    ]);
+    expect(
+      cutroom.results
+        .flatMap(({ result }) => result.findings)
+        .filter(({ code }) => code.startsWith("cutroom_"))
+        .map(({ code, severity, line }) => [code, severity, line]),
+    ).toEqual([
+      ["cutroom_root_timeline_stylesheet", "info", 2],
+      ["cutroom_root_timeline_script", "info", 5],
+    ]);
+  } finally {
+    await linter.close();
+    await rm(directory, { recursive: true });
+  }
+});
