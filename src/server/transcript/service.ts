@@ -37,11 +37,7 @@ import { readTimeline } from "../timeline/read";
 import { usedClipIds } from "../projects/ids";
 import type { createTimelineRoutes } from "../timeline/routes";
 import { projectPath, readSource } from "../projects/store";
-import {
-  canonicalAssetPath,
-  projectWritePath,
-  unavailableProjectFile,
-} from "../projects/path";
+import { canonicalAssetPath, projectWritePath } from "../projects/path";
 import type { ProjectStore } from "../projects/store";
 import { localMediaPath } from "../../shared/media";
 import { followTranscript } from "../captions/project";
@@ -167,15 +163,12 @@ export function createTranscriptService(
       ),
     ];
     // By the file itself, so a link to it, or a name a URL would decode, finds the right one.
-    // Another clip's path that names no project file is not this file.
+    // Only the requested path is checked strictly. Another clip's path that can't be resolved,
+    // for whatever reason, is not this file.
     const mediaPath = (
       await Promise.all(
         named.map(async (path) =>
-          (await canonicalAssetPath(project, path).catch((error: unknown) => {
-            if (error instanceof HttpError || unavailableProjectFile(error))
-              return null;
-            throw error;
-          })) === wanted
+          (await canonicalAssetPath(project, path).catch(() => null)) === wanted
             ? path
             : null,
         ),

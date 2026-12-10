@@ -1,6 +1,13 @@
 import { expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { chmod, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  mkdir,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { join } from "node:path";
 import { stampHfIdsInPlace } from "@hyperframes/parsers/hf-ids";
 import { parseSourceDocument } from "@hyperframes/studio-server";
@@ -1386,16 +1393,34 @@ test("malformed media URLs do not hide valid footage or escape the import bounda
 test("other clips' unusable media paths do not block importing a script", async () => {
   const fixture = await projectFixture();
   const service = createTranscriptService(fixture.store, fixture.editInWindow);
+  const project = await fixture.store.create({ name: "Unusable clips" });
+  const locked = join(project.path, "locked");
   try {
-    const project = await fixture.store.create({ name: "Unusable clip" });
+    // A null byte, a path under a file, a symlink loop, a name too long, and an unreadable folder.
+    const unusable = [
+      "bad%00.wav",
+      "footage.mp4/missing.wav",
+      "loop.wav",
+      `${"x".repeat(300)}.wav`,
+      "locked/take.wav",
+    ];
     await writeFile(
       join(project.path, "index.html"),
       source.replace(
         "</main>",
-        '<audio id="bad" src="bad%00.wav" data-start="0" data-duration="4" data-track-index="1"></audio><audio id="under" src="footage.mp4/missing.wav" data-start="4" data-duration="4" data-track-index="1"></audio></main>',
+        `${unusable
+          .map(
+            (src, index) =>
+              `<audio id="other-${index}" src="${src}" data-start="${index}" data-duration="1" data-track-index="1"></audio>`,
+          )
+          .join("")}</main>`,
       ),
     );
     await writeFile(join(project.path, "footage.mp4"), "unchanged source");
+    await symlink("loop.wav", join(project.path, "loop.wav"));
+    await mkdir(locked);
+    await writeFile(join(locked, "take.wav"), "take");
+    await chmod(locked, 0o000);
     const imported = await service.importTranscript(project, {
       sourceFile: "index.html",
       mediaPath: "footage.mp4",
@@ -1404,6 +1429,7 @@ test("other clips' unusable media paths do not block importing a script", async 
     });
     expect(imported.mediaPath).toBe("footage.mp4");
   } finally {
+    await chmod(locked, 0o755).catch(() => undefined);
     await service.dispose();
     await fixture.close();
   }
