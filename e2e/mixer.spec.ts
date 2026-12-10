@@ -647,6 +647,82 @@ test("strips collapse empty FX and members bands, grow together across Main, and
     });
 });
 
+test("changing FX rows remeasures strip meters so silent bars stay unlit and playing peaks track the new height", async ({
+  page,
+  request,
+}) => {
+  const { project } = await bench(request, "Mixer meter remeasure");
+  const setA1Fx = async (fx: Array<{ type: string }>) => {
+    const { revision } = TimelineViewSchema.parse(
+      await (
+        await request.get(`/api/cutroom/projects/${project.id}/timeline`)
+      ).json(),
+    );
+    const response = await request.post(
+      `/api/cutroom/projects/${project.id}/commands`,
+      {
+        data: {
+          expectedRevision: revision,
+          commands: [{ type: "setTrack", index: 1, kind: "audio", fx }],
+        },
+      },
+    );
+    expect(response.ok(), await response.text()).toBe(true);
+  };
+  await setA1Fx([
+    { type: "highpass" },
+    { type: "compressor" },
+    { type: "limiter" },
+  ]);
+
+  const mixer = await openMixer(page, project.id);
+  const meterState = (stripKey: string) =>
+    mixer.locator(`[data-strip="${stripKey}"]`).evaluate((strip) => {
+      const bar = strip.querySelector<HTMLElement>(".mixer-channel i")!;
+      const lit = strip.querySelector<HTMLElement>(".mixer-channel i > span")!;
+      const peak = strip.querySelector<HTMLElement>(".mixer-channel i > b")!;
+      const barRect = bar.getBoundingClientRect();
+      const litRect = lit.getBoundingClientRect();
+      const peakRect = peak.getBoundingClientRect();
+      return {
+        height: Math.round(barRect.height),
+        litRatio: (barRect.bottom - litRect.top) / barRect.height,
+        peakHidden: peak.hidden,
+        peakRatio: peak.hidden
+          ? 0
+          : (barRect.bottom - peakRect.top) / barRect.height,
+      };
+    });
+
+  // At frame 60, A1 is silent while B plays at -18 dBFS (~0.70 of the -60..0 dBFS meter).
+  await seekFrame(page, 60);
+  await page.getByRole("button", { name: "Play", exact: true }).click();
+  await expect
+    .poll(async () => (await meterState("main")).litRatio)
+    .toBeCloseTo(0.7, 1);
+  const shortMain = await meterState("main");
+  expect((await meterState("track:1")).litRatio).toBeLessThanOrEqual(0.01);
+
+  // Removing A1's effects shrinks the FX band from 3 rows to 1, enlarging every meter bar.
+  await setA1Fx([]);
+  await expect
+    .poll(async () => (await meterState("main")).height)
+    .toBeGreaterThan(shortMain.height + 30);
+
+  // Silent A1 must remain completely unlit across the taller bar, and Main's level and peak must rescale.
+  await expect
+    .poll(async () => (await meterState("track:1")).litRatio)
+    .toBeLessThanOrEqual(0.01);
+  await expect
+    .poll(async () => (await meterState("main")).litRatio)
+    .toBeCloseTo(0.7, 1);
+  await expect
+    .poll(async () => (await meterState("main")).peakRatio)
+    .toBeCloseTo(0.7, 1);
+
+  await page.getByRole("button", { name: "Play", exact: true }).click();
+});
+
 async function encodedPeak(path: string, time: number) {
   const { stdout } = await promisify(execFile)(
     "ffmpeg",

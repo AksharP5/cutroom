@@ -940,26 +940,27 @@ function useMeters(
 ) {
   const keys = strips.map(({ key }) => key).join("\n");
   useEffect(() => {
+    const byBar = new Map<Element, ReturnType<typeof meterPainter>>();
     const meters = [
       ...(root.current?.querySelectorAll<HTMLElement>("[data-strip]") ?? []),
-    ].map((strip) => ({
-      key: strip.dataset.strip!,
-      painter: meterPainter(
-        [...strip.querySelectorAll<HTMLElement>(".mixer-channel")].map(
-          (element) => ({
-            element,
-            lit: element.querySelector<HTMLElement>("i > span")!,
-            peak: element.querySelector<HTMLElement>("i > b")!,
-            clip: element.querySelector<HTMLButtonElement>(".mixer-clip")!,
-          }),
-        ),
-        { draw: "slide" },
-      ),
-    }));
-    const resized = new ResizeObserver(() => {
-      for (const { painter } of meters) painter.measure();
+    ].map((strip) => {
+      const channels = [
+        ...strip.querySelectorAll<HTMLElement>(".mixer-channel"),
+      ].map((element) => ({
+        element,
+        lit: element.querySelector<HTMLElement>("i > span")!,
+        peak: element.querySelector<HTMLElement>("i > b")!,
+        clip: element.querySelector<HTMLButtonElement>(".mixer-clip")!,
+      }));
+      const painter = meterPainter(channels, { draw: "slide" });
+      const bar = channels[0]?.lit.parentElement;
+      if (bar) byBar.set(bar, painter);
+      return { key: strip.dataset.strip!, painter };
     });
-    if (root.current) resized.observe(root.current);
+    const resized = new ResizeObserver((entries) => {
+      for (const entry of entries) byBar.get(entry.target)?.measure();
+    });
+    for (const bar of byBar.keys()) resized.observe(bar);
     const unsubscribe = audioLevels.subscribe((level) => {
       const now = performance.now();
       for (const { key, painter } of meters) {
