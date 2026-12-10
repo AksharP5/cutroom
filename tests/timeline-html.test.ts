@@ -56,8 +56,12 @@ const edit = (
   scope: CompositionScope = "document",
   /** Clips copied before the edit, which a paste names as clipboard `copy`. */
   copied: string[] = [],
+  mediaLengths?: ReadonlyMap<string, number>,
 ) => {
-  const parsed = parseComposition(html, emptyTimelineSettings(), { scope });
+  const parsed = parseComposition(html, emptyTimelineSettings(), {
+    scope,
+    mediaLengths,
+  });
   const origins = new Map<string, ClipOrigin>();
   const timeline = canonicalTimeline(
     applyAll(
@@ -67,6 +71,7 @@ const edit = (
         onCreate: (id, origin) => origins.set(id, origin),
         newId: countingIds,
         clipboards: new Map([["copy", copyClips(parsed.timeline, copied)]]),
+        mediaLengths,
       },
     ),
   );
@@ -78,7 +83,8 @@ const edit = (
   );
   expect(
     timelineContent(
-      parseComposition(output, settingsOf(timeline), { scope }).timeline,
+      parseComposition(output, settingsOf(timeline), { scope, mediaLengths })
+        .timeline,
     ),
   ).toEqual(timelineContent(timeline));
   return output;
@@ -977,6 +983,58 @@ test("a clip that names no length keeps none only where HyperFrames would end it
   expect(() => edit(late, [{ type: "move", clipIds: ["bg"], by: 60 }])).toThrow(
     "card names no length and starts after the composition ends",
   );
+});
+
+test("omitted measured media keeps its length through visibility checks and track mix writes", () => {
+  const mediaLengths = new Map([
+    ["ten.mp4", 10],
+    ["bg.mp4", 6],
+  ]);
+  const tiny = `<video id="tiny" src="ten.mp4" data-start="0.01" data-media-start="9.99" data-track-index="2"></video>`;
+  const card = `<div id="card" class="clip" data-start="6" data-track-index="1">Card</div>`;
+  const html = `<main data-composition-id="main" data-duration="6" data-fps="30">
+<div id="bg" class="clip" data-start="0" data-duration="6" data-track-index="0">Background</div>
+${card}
+${tiny}
+</main>
+`;
+  expect(
+    parseComposition(html, emptyTimelineSettings(), {
+      mediaLengths,
+    }).timeline.clips.map(({ id }) => id),
+  ).toEqual(["bg"]);
+  const renamed = edit(
+    html,
+    [{ type: "setClip", clipId: "bg", label: "Plate" }],
+    "document",
+    [],
+    mediaLengths,
+  );
+  expect(renamed).toContain(tiny);
+  expect(renamed).toContain(card);
+  expect(() =>
+    edit(
+      html,
+      [{ type: "move", clipIds: ["bg"], by: 30 }],
+      "document",
+      [],
+      mediaLengths,
+    ),
+  ).toThrow("card names no length and starts after the composition ends");
+
+  const mixed = edit(
+    `<main data-composition-id="main" data-duration="6" data-fps="30">
+<video id="bg" src="bg.mp4" data-start="0" data-duration="6" data-track-index="0"></video>
+${tiny}
+</main>
+`,
+    [{ type: "setTrack", index: 0, volume: 0.5 }],
+    "document",
+    [],
+    mediaLengths,
+  );
+  expect(mixed).toContain(tiny);
+  expect(mixed).not.toContain('data-cutroom-track="2"');
 });
 
 // Edits around clips that name no length must read back as the editor made them, with and without

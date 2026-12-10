@@ -211,6 +211,8 @@ export interface ParsedComposition {
   scripts: string[];
   scriptsAndStyles: string[];
   fonts: ReadonlySet<string>;
+  /** Measured source lengths in seconds, by `src`. */
+  mediaLengths: ReadonlyMap<string, number>;
   /** Source line breaks stay visible when CSS might preserve them; uncertain cascades refuse edits. */
   textLayout: Map<SourceElement, { preserveLines: boolean; reason?: string }>;
   /** Source range of every element (start tag through end tag) and text node, in tree order. */
@@ -1156,6 +1158,7 @@ function projectMarkup(
     mediaFiles,
   }: ProjectionOptions = {},
 ): ParsedComposition {
+  const lengths = new Map(mediaLengths);
   const { html, scope, roots, nodes, owned, all } = markup;
   const {
     root,
@@ -1167,7 +1170,7 @@ function projectMarkup(
     clipIds,
     timing,
     lengthOf,
-  } = projectComposition(markup, { mediaLengths, rootId });
+  } = projectComposition(markup, { mediaLengths: lengths, rootId });
   const rows = projected.map(withDuration);
 
   const textLayout = readTextLayout(
@@ -1227,12 +1230,7 @@ function projectMarkup(
     );
     if (list.versions && mediaVersions(kind))
       list.versions = list.versions.map((version) =>
-        versionMedia(
-          version,
-          mediaLengths ?? new Map(),
-          silentMedia,
-          mediaFiles,
-        ),
+        versionMedia(version, lengths, silentMedia, mediaFiles),
       );
     const authoredSource = {
       playbackRate,
@@ -1485,6 +1483,7 @@ function projectMarkup(
       )
       .map((element) => html.slice(element.openEnd, element.end)),
     fonts,
+    mediaLengths: lengths,
   };
   parsed.timeline = updateVersionFits({
     ...timeline,
@@ -3769,13 +3768,14 @@ export function patchComposition(
       ),
     );
   const output = applyEdits(html, edits);
-  const mediaLengths = new Map(
-    after.clips.flatMap((clip) =>
-      clip.src && clip.sourceDuration
-        ? [[clip.src, clip.sourceDuration] as const]
-        : [],
-    ),
-  );
+  const mediaLengths = new Map(parsed.mediaLengths);
+  for (const clip of after.clips) {
+    for (const version of clip.versions ?? [])
+      if (version.sourceDuration && !mediaLengths.has(version.src))
+        mediaLengths.set(version.src, version.sourceDuration);
+    if (clip.src && clip.sourceDuration && !mediaLengths.has(clip.src))
+      mediaLengths.set(clip.src, clip.sourceDuration);
+  }
   // A clip that names no length and starts after the composition ends shows nothing. Once the
   // edit moves that end past its start HyperFrames shows it, which the edit didn't make, so it is
   // refused. The written source decides that, read as any later read will.
@@ -3871,15 +3871,9 @@ export function rebaseClipboard(
       scope: parsed.scope,
       fonts: parsed.fonts,
       mediaLengths: new Map(
-        parsed.timeline.clips.flatMap((clip) => [
-          ...(clip.src !== null && clip.sourceDuration !== null
-            ? [[rewrite(clip.src), clip.sourceDuration] as const]
-            : []),
-          ...(clip.versions ?? []).flatMap(({ src, sourceDuration }) =>
-            sourceDuration === undefined
-              ? []
-              : [[rewrite(src), sourceDuration] as const],
-          ),
+        [...parsed.mediaLengths].map(([src, duration]) => [
+          rewrite(src),
+          duration,
         ]),
       ),
       silentMedia: new Set(
