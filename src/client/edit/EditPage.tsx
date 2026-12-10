@@ -25,6 +25,8 @@ import {
 import type { Action } from "../keymap";
 import { ProjectTimeline } from "../timeline/ProjectTimeline";
 import { gapStarts, selectedSpan } from "../timeline/selection";
+import { agentSpans } from "../timeline/math";
+import type { AgentSpan } from "../timeline/math";
 import { subscribeProjectEvents } from "../api";
 import {
   NO_COMPOSITION_ROOT,
@@ -520,6 +522,39 @@ export function EditPage({
     showSource(false);
     transport.seek(frame);
   };
+  /** Agent work is the timeline's, so its keys show it even while a source is up. */
+  const agentChange = (
+    to: (
+      stops: { span: AgentSpan; at: number }[],
+      frame: number,
+    ) => { span: AgentSpan; at: number } | undefined,
+    side: "before" | "after",
+  ) => {
+    const view = useTimeline.getState().view;
+    if (!view) return;
+    const { frame, duration } = transport.use.getState();
+    // A cut at the very end marks the frame after the last one, so the playhead stops on the last.
+    const stops = agentSpans(
+      view.timeline.clips,
+      new Set(view.agentChanges),
+      view.agentFrames,
+    ).map((span) => ({
+      span,
+      at: Math.max(0, Math.min(span.from, duration - 1)),
+    }));
+    const stop = to(stops, frame);
+    if (!stop)
+      return void notice(
+        stops.length
+          ? `No agent change ${side} the playhead.`
+          : "No agent changes to review.",
+      );
+    showSource(false);
+    transport.seek(stop.at);
+    useTimeline.setState({
+      reveal: { from: stop.span.from, to: stop.span.to },
+    });
+  };
   /** [ and ] step through the selected clips' keyframes, or every clip's when none is selected. */
   const keyframe = (
     to: (frames: number[], frame: number) => number | undefined,
@@ -687,6 +722,16 @@ export function EditPage({
       gap((starts, frame) => starts.findLast((at) => at < frame), "before"),
     controlGapNext: () =>
       gap((starts, frame) => starts.find((at) => at > frame), "after"),
+    cutroomPreviousAgentChange: () =>
+      agentChange(
+        (stops, frame) => stops.findLast(({ at }) => at < frame),
+        "before",
+      ),
+    cutroomNextAgentChange: () =>
+      agentChange(
+        (stops, frame) => stops.find(({ at }) => at > frame),
+        "after",
+      ),
     controlMarkersPrev: () =>
       marker(
         (frames, frame) => frames.findLast((at) => at < frame),

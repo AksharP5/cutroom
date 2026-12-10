@@ -126,7 +126,6 @@ export function ProjectTimeline({
     state.kind === "recording" ? state : null,
   );
   const view = useTimeline((state) => state.view);
-  const reveal = useTimeline((state) => state.reveal);
   const agentChanges = view?.agentChanges;
   const changed = useMemo(() => new Set(agentChanges), [agentChanges]);
   const composition = view?.composition;
@@ -807,7 +806,6 @@ export function ProjectTimeline({
           useWorkspace.setState({ inspector: true });
         }}
         agentSpanLabel={agentSpanLabel}
-        reveal={reveal}
         selection={selection}
         onSelect={setSelection}
         tool={tool}
