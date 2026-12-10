@@ -43,6 +43,7 @@ const reads = [
   "layer_text_list",
   "fonts_list",
   "luts_list",
+  "timeline_joins",
   "library_search",
   "matte_status",
   "history_list",
