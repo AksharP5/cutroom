@@ -135,3 +135,124 @@ test("Inspector, R, and MCP resize linked clips, ripple the cut, with undo for t
     await client.close();
   }
 });
+
+test("slowing a clip in the Inspector and through MCP plays a bed under it on and names a gap in Changes", async ({
+  page,
+  request,
+  baseURL,
+}) => {
+  const created = await request.post("/api/cutroom/projects", {
+    data: {
+      name: "Speed ripple bed",
+      width: 320,
+      height: 240,
+      duration: 6,
+    },
+  });
+  expect(created.ok(), await created.text()).toBe(true);
+  const project = ProjectSchema.parse(await created.json());
+  execFileSync("ffmpeg", [
+    "-v",
+    "error",
+    "-nostdin",
+    "-f",
+    "lavfi",
+    "-i",
+    "testsrc2=s=320x240:r=30:d=8",
+    "-c:v",
+    "libx264",
+    "-pix_fmt",
+    "yuv420p",
+    "-preset",
+    "ultrafast",
+    "-threads",
+    "1",
+    join(project.path, "take.mp4"),
+  ]);
+  execFileSync("ffmpeg", [
+    "-v",
+    "error",
+    "-nostdin",
+    "-f",
+    "lavfi",
+    "-i",
+    "sine=frequency=440:sample_rate=48000:d=12",
+    "-c:a",
+    "aac",
+    join(project.path, "bed.m4a"),
+  ]);
+  const file = join(project.path, "index.html");
+  const original = `<!doctype html><html><head><style>video{position:absolute;width:320px;height:240px}</style></head><body><main data-composition-id="main" data-width="320" data-height="240" data-fps="30" data-duration="6">
+<video id="shot" src="take.mp4" muted data-start="0" data-duration="2" data-track-index="0"></video>
+<video id="next" src="take.mp4" muted data-start="2" data-duration="2" data-media-start="2" data-track-index="0"></video>
+<audio id="bed" src="bed.m4a" data-start="0" data-duration="6" data-track-index="1"></audio>
+<video id="before" src="take.mp4" muted data-start="1" data-duration="1" data-media-start="4" data-track-index="2"></video>
+<video id="after" src="take.mp4" muted data-start="2" data-duration="1" data-media-start="5" data-track-index="2"></video>
+</main></body></html>`;
+  await writeFile(file, original);
+  const read = async () =>
+    TimelineViewSchema.parse(
+      await (
+        await request.get(`/api/cutroom/projects/${project.id}/timeline`)
+      ).json(),
+    );
+  const spans = async () =>
+    (await read()).timeline.clips.map(({ id, start, duration }) => [
+      id,
+      start,
+      duration,
+    ]);
+  const slowed = [
+    ["shot", 0, 120],
+    ["next", 120, 60],
+    ["bed", 0, 240],
+    ["before", 30, 30],
+    ["after", 120, 30],
+  ];
+
+  await page.goto(`/#project/${project.id}`);
+  await page.locator('[data-clip="shot"]').click();
+  const speed = page.getByRole("textbox", { name: "Speed", exact: true });
+  await speed.fill("50%");
+  await speed.press("Enter");
+  await expect.poll(spans).toEqual(slowed);
+  await expect(page.locator('[data-clip="bed"]')).toHaveCount(1);
+
+  await historyStep(page, "Undo");
+  await expect.poll(() => readFile(file, "utf8")).toBe(original);
+  await historyStep(page, "Redo");
+  await expect.poll(spans).toEqual(slowed);
+  await historyStep(page, "Undo");
+  await expect.poll(() => readFile(file, "utf8")).toBe(original);
+
+  const client = new Client({ name: "speed-ripple-bed", version: "1" });
+  try {
+    await client.connect(
+      new StreamableHTTPClientTransport(new URL("/mcp", baseURL!), {
+        requestInit: { headers: { origin: baseURL! } },
+      }),
+    );
+    const reply = await client.callTool({
+      name: "timeline_edit",
+      arguments: {
+        projectId: project.id,
+        expectedRevision: (await read()).revision,
+        commands: [{ type: "setSpeed", clipId: "shot", speed: 0.5 }],
+      },
+    });
+    expect(reply.isError, JSON.stringify(reply.content)).toBeFalsy();
+    await expect.poll(spans).toEqual(slowed);
+    const content = reply.content as Array<{ text?: string }>;
+    expect(content.at(-1)?.text).toBe(
+      "Set speed to 50% for take.mp4, left a gap on V2 in 1 place",
+    );
+    await page.getByRole("button", { name: "Review", exact: true }).click();
+    const row = page
+      .getByRole("list", { name: "Agent changes" })
+      .getByRole("listitem")
+      .filter({ hasText: "Set speed to 50%" });
+    await expect(row).toContainText("left a gap on V2 in 1 place");
+  } finally {
+    await client.close();
+  }
+});
