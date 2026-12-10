@@ -1,6 +1,9 @@
 import { posix } from "node:path";
 import { parseFpsWithDefault } from "@hyperframes/core";
-import { parseSourceDocument } from "@hyperframes/studio-server";
+import {
+  fileContentVersion,
+  parseSourceDocument,
+} from "@hyperframes/studio-server";
 import type { FileMutationInput } from "@hyperframes/studio-server";
 import { HttpError } from "../../shared/errors";
 import { captionText } from "../../shared/captions";
@@ -18,6 +21,7 @@ import {
   toSeconds,
 } from "../../shared/timeline/apply";
 import type {
+  Clip,
   Fps,
   Timeline,
   TimelineSettings,
@@ -25,10 +29,7 @@ import type {
 import { readSource } from "../projects/store";
 import type { ProjectStore } from "../projects/store";
 import { projectWritePath } from "../projects/path";
-import {
-  patchComposition,
-  setElementAttributes,
-} from "../timeline/composition";
+import { compositionSize, patchComposition } from "../timeline/composition";
 import type { ParsedComposition } from "../timeline/composition";
 import { transcriptView } from "../transcript/cuts";
 import { readTimeline } from "../timeline/read";
@@ -50,10 +51,32 @@ export interface PlacedCaptions {
   /** Seconds into the captions the clip starts, after a head trim. */
   offset: number;
   file: string;
+  content: string;
   version: string;
   captions: Captions;
   frame: CaptionsFrame;
 }
+
+/**
+ * Captions files read back, by content version. Every edit to a captioned timeline reads its
+ * captions file, and parsing one of a long take costs more than the edit, so the captions Cutroom
+ * writes are kept as written and a file is parsed only when something else changed it.
+ */
+const readBack = new Map<string, ReturnType<typeof readCaptions>>();
+const READ_BACK_LIMIT = 16;
+
+function remember(version: string, read: ReturnType<typeof readCaptions>) {
+  readBack.delete(version);
+  readBack.set(version, read);
+  if (readBack.size > READ_BACK_LIMIT)
+    readBack.delete(readBack.keys().next().value!);
+  return read;
+}
+
+const readCaptionsAt = (version: string, content: string) =>
+  readBack.has(version)
+    ? remember(version, readBack.get(version)!)
+    : remember(version, readCaptions(content));
 
 /**
  * The captions clips in a composition: hosts marked as a captions track whose file Cutroom wrote.
@@ -91,7 +114,12 @@ export async function placedCaptions(
     const file = localMediaPath(sourceFile, attribute("data-composition-src")!);
     if (!file || file.startsWith("../") || !id) continue;
     const written = await readSource(project, file).catch(() => null);
-    const read = written && readCaptions(written.content);
+    let read: ReturnType<typeof readCaptions> = null;
+    try {
+      read = written && readCaptionsAt(written.version, written.content);
+    } catch (error) {
+      if (!(error instanceof HttpError)) throw error;
+    }
     if (strict && !read)
       throw new HttpError(
         409,
@@ -109,11 +137,25 @@ export async function placedCaptions(
           : "data-media-start",
       ),
       file,
+      content: written.content,
       version: written.version,
       ...read,
     });
   }
   return placed;
+}
+
+/** The frame and length captions lay out for in a parsed composition, as `timeline` plays it. */
+export function captionsFrame(
+  parsed: Pick<ParsedComposition, "root" | "rootDurationAuthored">,
+  timeline: Timeline,
+) {
+  return {
+    ...compositionSize(parsed.root),
+    duration: parsed.rootDurationAuthored
+      ? toSeconds(timeline.duration, timeline.fps)
+      : Infinity,
+  };
 }
 
 /** What a composition's root says about its frame and length, as captions need them. */
@@ -319,49 +361,53 @@ export async function captionsWrite(
   captions: Captions,
   duration = placed.duration,
 ): Promise<FileMutationInput> {
-  const source = await readSource(project, placed.file);
-  if (source.version !== placed.version)
-    throw new HttpError(409, "The captions file changed. Try again.");
+  const after = renderCaptions(captions, placed.frame, duration);
+  remember(fileContentVersion(after), { captions, frame: placed.frame });
   return {
     sourceFile: placed.file,
     absPath: await projectWritePath(project, placed.file),
-    before: source.content,
-    after: renderCaptions(captions, placed.frame, duration),
-    expectedVersion: source.version,
+    before: placed.content,
+    after,
+    expectedVersion: placed.version,
   };
 }
 
 /**
- * Rewrites a transcript's placed captions to follow its words where they play now, in the
- * composition `html`: the file gets the new lines, and the clip moves to hold them from their
- * first frame. Returns null when the composition has no readable captions of this transcript.
+ * A transcript's placed captions laid out where its words play in `timeline`: the clips move to
+ * hold the lines from their first frame, and the files get the new lines. `files` is empty when
+ * the captions already show this layout. Returns null when no captions of this transcript are
+ * placed.
  */
-export async function followTranscript(
+export async function followCaptions(
   project: Project,
   transcript: Transcript,
-  sourceFile: string,
-  html: string,
-  settings: TimelineSettings,
-  style?: CaptionStyle,
-  /** Clip ids before the edit these captions follow; a captions piece with a new id is its split. */
-  before?: ReadonlySet<string>,
-  /**
-   * The words a re-import replaced. Their ids name other words now, so the corrections and
-   * transforms kept by those ids go; `cleared` counts the words that had any.
-   */
-  replaced?: Transcript["words"],
+  timeline: Timeline,
+  frame: { width: number; height: number; duration: number },
+  placedAll: readonly PlacedCaptions[],
+  {
+    style,
+    before,
+    replaced,
+  }: {
+    style?: CaptionStyle;
+    /** Clip ids before the edit these captions follow; a captions piece with a new id is its split. */
+    before?: ReadonlySet<string>;
+    /**
+     * The words a re-import replaced. Their ids name other words now, so the corrections and
+     * transforms kept by those ids go; `cleared` counts the words that had any.
+     */
+    replaced?: Transcript["words"];
+  } = {},
 ): Promise<{
-  html: string;
+  timeline: Timeline;
   files: FileMutationInput[];
   cleared: number;
 } | null> {
-  const { parsed } = await readTimeline(project, sourceFile, html, settings);
-  const [placed, ...pieces] = (
-    await placedCaptions(project, sourceFile, parsed, replaced !== undefined)
-  )
+  const [placed, ...pieces] = placedAll
     .filter((item) => item.captions.transcriptId === transcript.id)
     .toSorted((a, b) => a.start - b.start);
   if (!placed) return null;
+  const { fps } = timeline;
   // A duplicated timeline gives each piece of split captions its own file. New words replace
   // every one of them, or the others would show the old words by ids that now name others, and
   // their pieces follow the new words as one clip's do.
@@ -374,9 +420,6 @@ export async function followTranscript(
         ).values(),
       ]
     : [];
-  const composition = compositionFrame(html);
-  const { fps } = composition;
-  const view = transcriptView(transcript, parsed.timeline);
   const cleared = replaced
     ? new Set(
         [placed, ...others].flatMap(({ captions }) => [
@@ -386,10 +429,10 @@ export async function followTranscript(
       ).size
     : 0;
   const layout = layoutCaptions(
-    view,
+    transcriptView(transcript, timeline),
     style ?? placed.captions.style,
     replaced ? new Map() : captionEdits(placed.captions, transcript),
-    composition,
+    { fps, ...frame },
     replaced ? {} : placed.captions.wordTransforms,
   );
   const placement = layout.placement;
@@ -412,76 +455,204 @@ export async function followTranscript(
   }
   // Each piece plays until the next one starts, and the last until the captions end, so a cut
   // and its restore leave every piece as long as it was.
-  const spans = placement
-    ? kept
-        .map((piece, at) => ({
-          id: piece.clipId,
-          start: at ? toFrames(piece.start, fps) : placement.startFrame,
-        }))
-        .map((span, at, all) => ({
-          ...span,
-          end:
-            all[at + 1]?.start ??
-            placement.startFrame + placement.durationFrames,
-        }))
-    : [];
-  const clips = parsed.timeline.clips
-    .filter((clip) => !split.has(clip.id))
-    .map((clip) => {
-      const span = spans.find(({ id }) => id === clip.id);
-      return span
-        ? { ...clip, start: span.start, duration: span.end - span.start }
-        : clip;
+  const spans = new Map(
+    placement
+      ? kept
+          .map((piece, at) => ({
+            id: piece.clipId,
+            start: at ? toFrames(piece.start, fps) : placement.startFrame,
+          }))
+          .map((span, at, all) => [
+            span.id,
+            {
+              start: span.start,
+              end:
+                all[at + 1]?.start ??
+                placement.startFrame + placement.durationFrames,
+            },
+          ])
+      : [],
+  );
+  const unchanged =
+    !split.size &&
+    !replaced &&
+    sameCaptions(layout.captions, placed.captions) &&
+    kept.every(({ clipId, start, duration, offset }, at) => {
+      const span = spans.get(clipId);
+      if (!span) return true;
+      return (
+        Math.abs(start - toSeconds(span.start, fps)) < 0.0005 &&
+        Math.abs(duration - toSeconds(span.end - span.start, fps)) < 0.0005 &&
+        Math.abs(
+          offset -
+            (at ? toSeconds(span.start - placement!.startFrame, fps) : 0),
+        ) < 0.0005
+      );
     });
-  // The root keeps its tail after the last clip, as it does when a timeline edit moves the end.
-  const length = durationAfter(parsed.timeline, clips);
-  const whole =
-    split.size || length !== parsed.timeline.duration
-      ? patchComposition(
-          parsed,
-          {
-            ...parsed.timeline,
-            duration: length,
-            clips: parsed.timeline.clips.filter((clip) => !split.has(clip.id)),
-          },
-          new Map(),
-        )
-      : html;
-  const writes = (duration?: number) =>
-    Promise.all(
+  if (unchanged) return { timeline, files: [], cleared };
+  const clips = timeline.clips.flatMap((clip) => {
+    if (split.has(clip.id)) return [];
+    const span = spans.get(clip.id);
+    if (!span || !placement) return [clip];
+    return [
+      {
+        ...clip,
+        start: span.start,
+        duration: span.end - span.start,
+        mediaStart: canonicalSeconds(
+          toSeconds(span.start - placement.startFrame, fps),
+        ),
+      },
+    ];
+  });
+  const duration = placement
+    ? toSeconds(placement.durationFrames, fps)
+    : undefined;
+  return {
+    // The root keeps its tail after the last clip, as it does when a timeline edit moves the end.
+    timeline: { ...timeline, clips, duration: durationAfter(timeline, clips) },
+    files: await Promise.all(
       [placed, ...others].map((file) =>
         captionsWrite(project, file, layout.captions, duration),
       ),
-    );
-  if (!placement)
-    return {
-      html: whole,
-      files: await writes(),
-      cleared,
-    };
-  let patched: string | null = whole;
-  for (const [index, { id, start, end }] of spans.entries())
-    patched =
-      patched &&
-      setElementAttributes(patched, id, [
-        ...(index
-          ? []
-          : ([["data-start", String(toSeconds(start, fps))]] as const)),
-        ["data-duration", String(toSeconds(end - start, fps))],
-        [
-          "data-playback-start",
-          index ? String(toSeconds(start - placement.startFrame, fps)) : null,
-        ],
-        ["data-media-start", null],
-      ]);
-  if (patched === null)
-    throw new HttpError(409, "The captions clip changed. Try again.");
-  const duration = toSeconds(placement.durationFrames, fps);
-  return {
-    html: patched,
-    files: await writes(duration),
+    ),
     cleared,
   };
+}
+
+/**
+ * Rewrites a transcript's placed captions to follow its words where they play now, in the
+ * composition `html`, as one write of the composition and the captions files. Returns null when
+ * the composition has no readable captions of this transcript.
+ */
+export async function followTranscript(
+  project: Project,
+  transcript: Transcript,
+  sourceFile: string,
+  html: string,
+  settings: TimelineSettings,
+  options: { style?: CaptionStyle; replaced?: Transcript["words"] } = {},
+) {
+  const { parsed } = await readTimeline(project, sourceFile, html, settings);
+  const followed = await followCaptions(
+    project,
+    transcript,
+    parsed.timeline,
+    captionsFrame(parsed, parsed.timeline),
+    await placedCaptions(
+      project,
+      sourceFile,
+      parsed,
+      options.replaced !== undefined,
+    ),
+    options,
+  );
+  if (!followed) return null;
+  return {
+    html:
+      followed.timeline === parsed.timeline
+        ? html
+        : patchComposition(parsed, followed.timeline, new Map()),
+    files: followed.files,
+    cleared: followed.cleared,
+  };
+}
+
+/**
+ * Captions that follow a timeline edit of the composition `parsed`, which leaves `timeline`. A
+ * transcript's captions follow when the edit changed a clip, track or bus its words could play
+ * on, and every track holding them is unlocked with sync lock on, as a ripple would move them.
+ * A Script edit's own captions, named in `script.captions`, follow regardless, merging pieces the
+ * edit split from the clips `script.before` held.
+ */
+export async function followEdit(
+  project: Project,
+  transcripts: readonly Transcript[],
+  sourceFile: string,
+  parsed: ParsedComposition,
+  timeline: Timeline,
+  script?: { before: ReadonlySet<string>; captions: ReadonlySet<string> },
+) {
+  const files: FileMutationInput[] = [];
+  const own = transcripts.filter(
+    (transcript) => transcript.sourceFile === sourceFile,
+  );
+  if (!own.length) return { timeline, files };
+  // Placed as the edit left them: a ripple shortens or moves the captions clips, and an edit
+  // that opens time inside one splits it into pieces that play the same file.
+  const byFile = new Map(
+    (await placedCaptions(project, sourceFile, parsed)).map((item) => [
+      item.file,
+      item,
+    ]),
+  );
+  const placed = timeline.clips.flatMap((clip) => {
+    const item =
+      clip.kind === "composition" &&
+      clip.src !== null &&
+      byFile.get(localMediaPath(sourceFile, clip.src) ?? "");
+    return item
+      ? [
+          {
+            ...item,
+            clipId: clip.id,
+            start: toSeconds(clip.start, timeline.fps),
+            duration: toSeconds(clip.duration, timeline.fps),
+            offset: clip.mediaStart ?? 0,
+          },
+        ]
+      : [];
+  });
+  if (!placed.length) return { timeline, files };
+  const mixChanged =
+    !Bun.deepEquals(parsed.timeline.tracks, timeline.tracks) ||
+    !Bun.deepEquals(
+      parsed.timeline.authoredAudioGroups,
+      timeline.authoredAudioGroups,
+    );
+  let followed = timeline;
+  for (const transcript of own) {
+    const captions = placed.filter(
+      (item) => item.captions.transcriptId === transcript.id,
+    );
+    if (!captions.length) continue;
+    const scripted = captions.some(({ clipId }) =>
+      script?.captions.has(clipId),
+    );
+    if (!scripted) {
+      const plays = (list: readonly Clip[]) =>
+        list.filter(
+          (clip) =>
+            clip.src !== null &&
+            localMediaPath(sourceFile, clip.src) === transcript.mediaPath,
+        );
+      const held = new Set(
+        captions.map(
+          ({ clipId }) => timeline.clips.find(({ id }) => id === clipId)!.track,
+        ),
+      );
+      if (
+        timeline.tracks.some(
+          (track) => held.has(track.index) && (track.locked || !track.syncLock),
+        ) ||
+        (!mixChanged &&
+          Bun.deepEquals(plays(parsed.timeline.clips), plays(timeline.clips)))
+      )
+        continue;
+    }
+    const result = await followCaptions(
+      project,
+      transcript,
+      followed,
+      captionsFrame(parsed, followed),
+      captions,
+      { before: scripted ? script?.before : undefined },
+    );
+    if (!result) continue;
+    followed = result.timeline;
+    files.push(...result.files);
+  }
+  return { timeline: followed, files };
 }
 
 /** A new captions file beside `sourceFile`, `compositions/captions.html` unless that is taken. */
