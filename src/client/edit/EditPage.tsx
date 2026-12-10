@@ -538,7 +538,10 @@ export function EditPage({
       view.timeline.clips,
       new Set(view.agentChanges),
       view.agentFrames,
-    ).map((span) => ({ span, at: Math.min(span.from, duration - 1) }));
+    ).map((span) => ({
+      span,
+      at: Math.max(0, Math.min(span.from, duration - 1)),
+    }));
     const stop = to(stops, frame);
     if (!stop)
       return void notice(
