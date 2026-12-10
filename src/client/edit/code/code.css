@@ -131,6 +131,14 @@
 :is(.code-save, .code-outside button):not(:disabled):active {
   transform: scale(var(--press-scale));
 }
+.code-close {
+  width: var(--size-icon-button-sm);
+  height: var(--size-icon-button-sm);
+}
+.code-close svg {
+  width: var(--icon-md);
+  height: var(--icon-md);
+}
 .code-save:disabled {
   opacity: 1;
   box-shadow: none;
