@@ -583,20 +583,26 @@ export function speedsAt(
 export const curvePosition = (piece: Piece, curveTime: number) =>
   add(piece.line.curveZero, decimalFraction(curveTime));
 
+/** Curve seconds at a source time in seconds, on the unwrapped, monotone line. */
+function curveSecondsAt({ line, zero }: Piece, source: number) {
+  const elapsed = source - zero / Number(MICROS);
+  return line.kind === "exact"
+    ? (elapsed * Number(line.rate.d)) / Number(line.rate.n)
+    : timeAtSourceTime(line.rate, elapsed);
+}
+
+/**
+ * Timeline seconds at a source time, in floating point: for showing and ordering times, where
+ * `positionAtSource`'s exact fractions cost thousands of times more and decide nothing.
+ */
+export const secondsAtSource = (piece: Piece, source: number) =>
+  secondsOf(piece.line.curveZero) + curveSecondsAt(piece, source);
+
 /** Timeline position at a source time on the unwrapped, monotone line. */
 export function positionAtSource(piece: Piece, source: SourceTime): ExactTime {
   const { line } = piece;
-  if (typeof source === "number") {
-    const elapsed = source - piece.zero / Number(MICROS);
-    return add(
-      line.curveZero,
-      decimalFraction(
-        line.kind === "exact"
-          ? (elapsed * Number(line.rate.d)) / Number(line.rate.n)
-          : timeAtSourceTime(line.rate, elapsed),
-      ),
-    );
-  }
+  if (typeof source === "number")
+    return add(line.curveZero, decimalFraction(curveSecondsAt(piece, source)));
   const elapsed = subtract(source, micros(piece.zero));
   const time =
     line.kind === "exact"

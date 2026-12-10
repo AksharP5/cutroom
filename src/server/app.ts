@@ -93,7 +93,6 @@ export async function createApp(
     undefined,
     matteService,
   );
-  const transcripts = createTranscriptService(projects);
   const app = new Hono();
   let closing = false;
   let shutdown: Promise<void> | undefined;
@@ -170,6 +169,7 @@ export async function createApp(
       busy(project, "duplicate it", native ? "agent" : undefined),
   );
   const timeline = createTimelineRoutes(projects, review);
+  const transcripts = createTranscriptService(projects, timeline.editInWindow);
   const mattes = createMatteRoutes(
     projects,
     timeline.timelineSnapshot,

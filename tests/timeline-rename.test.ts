@@ -142,7 +142,7 @@ beforeEach(async () => {
     createCaptionRoutes(
       fixture.store,
       fixture.review,
-      createTranscriptService(fixture.store),
+      createTranscriptService(fixture.store, fixture.editInWindow),
       timeline.editInWindow,
     ),
   );

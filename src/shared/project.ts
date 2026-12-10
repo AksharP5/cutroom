@@ -62,10 +62,6 @@ const ClipOriginalSchema = z.object({
   duration: z.number().positive(),
   mediaStart: z.number().nonnegative(),
   playbackRate: z.number().positive(),
-  /** Clips linked to the transcript's clip when it was first cut, which Script cuts with it. */
-  partners: z
-    .array(z.object({ elementId: z.string(), html: z.string() }))
-    .optional(),
 });
 export const TranscriptSchema = z.object({
   id: z.string(),
@@ -74,7 +70,6 @@ export const TranscriptSchema = z.object({
   elementId: z.string(),
   language: z.string(),
   words: z.array(WordSchema),
-  cutWordIds: z.array(z.string()),
   createdAt: z.string(),
   original: ClipOriginalSchema,
 });
@@ -88,6 +83,18 @@ export const TranscriptViewSchema = TranscriptSchema.extend({
     }),
   ),
   duration: z.number().nonnegative(),
+});
+/** A Script cut's or restore's result: the script after it, and each stretch of the timeline a cut removed, in order. */
+export const TranscriptEditSchema = TranscriptViewSchema.extend({
+  removed: z.array(
+    z.object({
+      /** Timeline seconds, as the timeline was before the cut. */
+      start: z.number(),
+      end: z.number(),
+      /** A place the script shows none of the cut words, such as a cold open's copy of them. */
+      also: z.boolean(),
+    }),
+  ),
 });
 /** A project's scripts as the timeline plays them, and the compositions whose timeline can't be read. */
 export const TranscriptListSchema = z.object({
