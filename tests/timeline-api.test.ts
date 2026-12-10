@@ -920,9 +920,14 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
       const configured = process.env.HYPERFRAMES_FFPROBE_PATH;
       process.env.HYPERFRAMES_FFPROBE_PATH = join(path, "missing-ffprobe");
       try {
-        const unmeasured = await read();
-        expect(unmeasured.status).toBe(422);
-        expect(await unmeasured.text()).toContain("could not be measured");
+        const unmeasured = TimelineViewSchema.parse(
+          await (await read()).json(),
+        );
+        expect(unmeasured.timeline.clips[0]).toMatchObject({
+          id: "bed",
+          duration: 90,
+          sourceDuration: null,
+        });
       } finally {
         if (configured === undefined)
           delete process.env.HYPERFRAMES_FFPROBE_PATH;
@@ -944,7 +949,7 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
 );
 
 test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
-  "timeline reads refuse HLS playlists that reference outside files or network media",
+  "timeline reads never measure HLS playlists that reference outside files or network media",
   async () => {
     const fixture = await timelineFixture();
     let networkReads = 0;
@@ -994,8 +999,9 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
         const response = await fixture.request(
           `/projects/${fixture.project.id}/timeline`,
         );
-        expect(response.status, name).toBe(422);
-        expect(await response.text()).toContain("could not be measured");
+        // Never measured, the clip stands in as offline.
+        const { timeline } = TimelineViewSchema.parse(await response.json());
+        expect(timeline.clips[0]?.sourceDuration, name).toBeNull();
       }
       expect(networkReads).toBe(0);
     } finally {
