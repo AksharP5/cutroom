@@ -85,6 +85,7 @@ import {
   joinEditLabels,
   ridesAlong,
   rippleCutSuffix,
+  rippleGapSuffix,
   agentLabelSuffix,
 } from "../../shared/timeline/labels";
 import {
@@ -582,6 +583,7 @@ export function createTimelineRoutes(
       : [];
     const summaries = [...labels];
     const cuts = new Map<number, RippleCut>();
+    const gaps = new Map<number, { name: string; count: number }>();
     const applied: Command[] = [];
     const hasScript = [current.parsed, ...snapshots.values()].some((source) =>
       /<script\b/i.test(source.html),
@@ -615,6 +617,13 @@ export function createTimelineRoutes(
                   framesRemoved: (previous?.framesRemoved ?? 0) + framesRemoved,
                 });
               }
+            : undefined,
+          onRippleGap: agent
+            ? (track, name) =>
+                gaps.set(track, {
+                  name,
+                  count: (gaps.get(track)?.count ?? 0) + 1,
+                })
             : undefined,
           onApply: (before, after, command) => {
             if (command.type === "join" && before === after) return;
@@ -824,7 +833,11 @@ export function createTimelineRoutes(
       ? joinEditLabels(labels, "Edited timeline") + agentLabel
       : (batch.label ?? joinEditLabels(labels, "Edited timeline"));
     const rippleCuts = [...cuts.values()].sort((a, b) => a.track - b.track);
-    const cutSuffix = rippleCutSuffix(rippleCuts);
+    const cutSuffix =
+      rippleCutSuffix(rippleCuts) +
+      rippleGapSuffix(
+        [...gaps].sort(([a], [b]) => a - b).map(([, gap]) => gap),
+      );
     const factual = joinEditLabels(summaries, "Edited timeline");
     const summary = factual + cutSuffix + agentLabel;
     // Encode before any project write or history window. A label failure cannot follow a saved edit.

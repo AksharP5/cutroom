@@ -668,6 +668,19 @@ Every edit forces about 750 style recalculations in the preview, one or two per 
 
 The frame-time budgets above and in Trim preview, Position preview and Track heights stay. They measure what a user sees, and some regressions (a slow style pass over the same elements) change time without changing any count. The counts catch the common regressions on any runner; the ceilings catch the rest when it is large. The noisiest timing assertion, Position's added late-frame rate during playback, pairs with the observation rate and the box-read count. It now counts frames that missed two or more refreshes, as described under Position.
 
+## A preview at rest
+
+A paused preview keeps polling what no event reports: the timeline registry a composition script writes into, and how long the page's animations run. The second takes a page-wide `getAnimations()`, about 2.5 ms at 1,000 clips, and the runtime took it on every 80 ms beat for as long as the project stayed open. HyperFrames slows that beat to a second only after it has captured a GSAP timeline, and Cutroom's documents have none. The beat now stays at 80 ms for the registry and the paused state post, and reads the animations at most once a second, as playback already does. Parking reads them fresh.
+
+On review-8 (1,000 clips, a look, titles, punch-ins and dissolves), parked after a razor and undo, the preview frame's CPU in 5 s windows (headless GPU, load 1.2 to 1.8, main `ad95d862` and the change interleaved):
+
+|                         | main           | this change  |
+| ----------------------- | -------------- | ------------ |
+| Preview busy per 5 s    | 177 ms, 196 ms | 22 ms, 20 ms |
+| Animation scans per 5 s | 60 to 62       | 5            |
+
+The editor page stays at about 15 ms per 5 s either way. `e2e/idle-work-performance.spec.ts` counts the scans of a parked preview at 1,000 clips: at least 3 and under 15 in 5 s, where main took 62.
+
 ## Timeline reads
 
 One edit can write several project files, including the composition, `cutroom.json`, `.cutroom/review.json`, and their temporary copies. The editor used to read the timeline and history for each project file event. It now gathers events for 100 ms and answers them with one queued read. Edit responses carry a timeline, and Undo and Redo responses carry the active timeline and history. After an Undo or Redo rewrites only the open composition, the initiating tab can skip the redundant read if the notification matches the exact file it wrote. Changes from other tabs and outside editors still queue a read. Preview invalidation uses its own file events.

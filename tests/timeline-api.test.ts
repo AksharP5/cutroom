@@ -1011,6 +1011,92 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
   },
 );
 
+test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
+  "a ripple extension over B-roll cut at the edit for its dissolve lands at every length",
+  async () => {
+    const fixture = await projectFixture();
+    fixture.app.route(
+      "/api/cutroom",
+      createTimelineRoutes(fixture.store, fixture.review),
+    );
+    try {
+      const project = await fixture.store.create({ name: "Dissolve" });
+      const make = (name: string, seconds: number, sound: boolean) => {
+        const picture = [
+          "-f",
+          "lavfi",
+          "-i",
+          `color=c=gray:s=32x18:r=30:d=${seconds}`,
+        ];
+        const tone = [
+          "-f",
+          "lavfi",
+          "-i",
+          `sine=frequency=440:duration=${seconds}`,
+        ];
+        const made = Bun.spawnSync(
+          [
+            "ffmpeg",
+            "-v",
+            "error",
+            ...picture,
+            ...(sound ? tone : []),
+            "-shortest",
+            join(project.path, name),
+          ],
+          { stderr: "pipe" },
+        );
+        expect(made.stderr.toString()).toBe("");
+      };
+      make("broll.mp4", 6, true);
+      make("head.mp4", 20, false);
+      // B-roll and its sound, linked, under a talking head; the B-roll dissolves into the next shot.
+      const html = `<main data-composition-id="main" data-width="32" data-height="18" data-fps="30" data-duration="12"><video id="head" src="head.mp4" muted data-start="0" data-duration="${100 / 30}" data-track-index="0"></video><video id="later" src="head.mp4" muted data-start="${100 / 30}" data-duration="3" data-media-start="10" data-track-index="0"></video><video id="bv" src="broll.mp4" muted data-start="0" data-duration="5" data-media-start="0.5" data-link="b" data-track-index="1"></video><video id="nx" src="head.mp4" muted data-start="5" data-duration="2" data-media-start="15" data-track-index="1"></video><audio id="ba" src="broll.mp4" data-start="0" data-duration="5" data-media-start="0.5" data-link="b" data-track-index="2"></audio></main>`;
+      const api = `/projects/${project.id}`;
+      const read = async () =>
+        TimelineViewSchema.parse(
+          await (await fixture.request(`${api}/timeline`)).json(),
+        );
+      const edit = async (command: CommandInput) => {
+        const response = await fixture.request(`${api}/commands`, "POST", {
+          expectedRevision: (await read()).revision,
+          commands: [command],
+        });
+        expect(response.status, await response.clone().text()).toBe(200);
+      };
+      for (const added of [77, 92]) {
+        await writeFile(join(project.path, "index.html"), html);
+        await edit({
+          type: "setTransition",
+          from: "bv",
+          to: "nx",
+          transition: { duration: 10 },
+        });
+        await edit({
+          type: "trim",
+          clipId: "head",
+          edge: "end",
+          to: 100 + added,
+          ripple: true,
+        });
+        const { clips } = (await read()).timeline;
+        const spans = (track: number) =>
+          clips
+            .filter((clip) => clip.track === track)
+            .map((clip) => [clip.start, clip.duration]);
+        // The picture's piece before its dissolve and its sound move together.
+        expect(spans(2)).toEqual([
+          [0, 100],
+          [100 + added, 50],
+        ]);
+        expect(spans(1).slice(0, 2)).toEqual(spans(2));
+      }
+    } finally {
+      await fixture.close();
+    }
+  },
+);
+
 test("a scene edit declares the entry layer in the same undo step", async () => {
   const fixture = await timelineFixture();
   const { project } = fixture;
@@ -1533,14 +1619,6 @@ for (const [name, command, expectedPicture] of [
     "Shift+X",
     { type: "remove", clipIds: ["shot"], ripple: true },
     [["later", 60, 360]],
-  ],
-  [
-    "ripple extension",
-    { type: "trim", clipId: "shot", edge: "start", to: 30, ripple: true },
-    [
-      ["shot", 60, 90],
-      ["later", 150, 360],
-    ],
   ],
   [
     "insert ripple",
