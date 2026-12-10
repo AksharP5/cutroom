@@ -1786,6 +1786,30 @@ test("cutting a word a razor splits takes all of it, whichever side holds its mi
   }
 });
 
+test("cutting two words with a razor in the pause between them takes the pause too", async () => {
+  // w5 ends at 5.9 s, frame 177, and w6 starts at 6 s, frame 180. Cut together with no razor,
+  // they take frames 150 to 207.
+  for (const razor of [178, 179]) {
+    const { service, fixture, commands, edit, track } = await wordsProject(
+      `Pause razor ${razor}`,
+    );
+    try {
+      await commands([{ type: "split", at: razor, clipIds: ["take"] }]);
+      const { value } = await edit("cut", "w5", "w6");
+      expect(
+        value.removed.map(({ start, end }) => [start * 30, end * 30]),
+      ).toEqual([[150, 207]]);
+      expect(await track(0)).toEqual([
+        [0, 150, 0],
+        [150, 693, 207],
+      ]);
+    } finally {
+      await service.dispose();
+      await fixture.close();
+    }
+  }
+});
+
 test("cutting a word a cold open starts partway through takes that part from the cold open too", async () => {
   // The take plays from 2 s. Before it, a cold open plays 5.6 s to 7.6 s of the file: the end of
   // w5, whose midpoint is 5.45 s, then w6 and w7.
@@ -1829,6 +1853,26 @@ test("restoring the take's first word gives a music bed that started with it its
   } finally {
     await service.dispose();
     await fixture.close();
+  }
+});
+
+test("restoring the take's first two words gives the bed its head back in any order", async () => {
+  for (const order of [["w0", "w1"], ["w1", "w0"], ["w0 w1"]]) {
+    const { service, fixture, project, edit, track } = await wordsProject(
+      `Head ${order.join(" then ")}`,
+      `<audio id="bed" src="bed.m4a" data-start="0" data-duration="30" data-track-index="2" data-media-start="0"></audio>`,
+    );
+    try {
+      await writeFile(join(project.path, "bed.m4a"), "media");
+      await edit("cut", "w0", "w1");
+      expect(await track(2)).toEqual([[0, 843, 57]]);
+      for (const words of order) await edit("restore", ...words.split(" "));
+      expect(await track(0)).toEqual([[0, 900, 0]]);
+      expect(await track(2)).toEqual([[0, 900, 0]]);
+    } finally {
+      await service.dispose();
+      await fixture.close();
+    }
   }
 });
 

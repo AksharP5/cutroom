@@ -276,7 +276,8 @@ export function transcriptView(transcript: Transcript, timeline: Timeline) {
  * everywhere any of it plays, so a word a cold open repeats leaves both, and so does the part of a
  * word on the far side of a razor or at a cold open's edge. A stretch ends at a kept word or
  * where its words leave a piece. The silence between it and a word already cut goes with it, so
- * words cut one at a time leave no sliver between them. Selected words already cut change nothing.
+ * words cut one at a time leave no sliver between them, and so does the silence between two
+ * selected words, even across a razor in it. Selected words already cut change nothing.
  *
  * `removed` is each range in frames, as the timeline is before the cut; `also` marks one the
  * script shows none of these words in, such as the cold open's copy.
@@ -303,15 +304,17 @@ export function cutCommands(
   type Range = { from: number; to: number; also: boolean };
   const stretches: (Range & { piece: Placed })[] = [];
   const open = new Map<Placed, Range>();
-  let cutBefore: TranscriptWord | undefined;
+  // The word before, when it is cut or selected: the pause after it goes too, on every piece.
+  let goneBefore: TranscriptWord | undefined;
   for (const { word, index } of inSourceOrder(transcript)) {
     const cut = !places[index]!.length;
-    if (cut)
+    const selected = wordIds.has(word.id);
+    if (cut || selected)
       for (const [piece, stretch] of open)
         stretch.to = Math.max(stretch.to, frameAt(piece, word.start));
-    if (!wordIds.has(word.id)) {
+    if (!selected) {
       open.clear();
-      cutBefore = cut ? word : undefined;
+      goneBefore = cut ? word : undefined;
       continue;
     }
     for (const piece of touching(word, index)) {
@@ -323,12 +326,12 @@ export function cutCommands(
         stretch.also &&= also;
         continue;
       }
-      const from = frameAt(piece, cutBefore?.end ?? word.start);
+      const from = frameAt(piece, goneBefore?.end ?? word.start);
       const opened = { from, to, also, piece };
       open.set(piece, opened);
       stretches.push(opened);
     }
-    cutBefore = cut ? word : undefined;
+    goneBefore = word;
   }
   const removed: Range[] = [];
   for (const stretch of stretches.toSorted((a, b) => a.from - b.from)) {
@@ -511,6 +514,71 @@ export function restoreCommands(
     run({ type: "split", at: cutAt, clipIds: [clip.id], ids });
     return at === "end" ? ids[clip.id]![0]! : clip.id;
   };
+  /**
+   * Gives back the head a cut took from media that started at `edge` with the take, such as a
+   * music bed, which the restore pushed `length` frames later. As the take does, it plays from
+   * `gap` frames earlier in its source: one clip again when the words reach the take's next piece
+   * (`gap` is `length`), otherwise a piece of its own that restoring the words between rejoins.
+   */
+  const regainHeads = (
+    startingThere: Clip[],
+    edge: number,
+    length: number,
+    gap: number,
+  ) => {
+    const moved = startingThere
+      .map(({ id }) => find(id))
+      .filter(
+        (other) =>
+          other.start === edge + length &&
+          other.mediaStart !== null &&
+          !hasRamp(other),
+      );
+    const done = new Set<string>();
+    for (const other of moved) {
+      if (done.has(other.id)) continue;
+      const group = state.clips.filter(
+        (partner) =>
+          partner === other ||
+          (other.link !== null && partner.link === other.link),
+      );
+      for (const partner of group) done.add(partner.id);
+      if (group.some((partner) => !moved.includes(partner))) continue;
+      // Frames of source before each one's in point.
+      const room = Math.min(
+        ...group.map((partner) =>
+          partner.loop
+            ? Infinity
+            : partner.start -
+              Number(
+                firstFrame(positionAtSource(resolveClip(partner, fps), 0), fps),
+              ),
+        ),
+      );
+      if (gap === length) {
+        const back = Math.min(room, length);
+        if (back > 0)
+          run({
+            type: "trim",
+            clipId: other.id,
+            edge: "start",
+            to: other.start - back,
+          });
+        continue;
+      }
+      if (room < gap) continue;
+      run({ type: "trim", clipId: other.id, edge: "start", to: edge });
+      run({
+        type: "split",
+        at: edge + length,
+        clipIds: [other.id],
+        ids: Object.fromEntries(
+          group.map((partner) => [partner.id, [newId(partner.id)]]),
+        ),
+      });
+      run({ type: "slip", clipId: other.id, by: length - gap });
+    }
+  };
   const order = inSourceOrder(transcript);
   for (const stretch of stretches.toReversed()) {
     const first = stretch[0]!;
@@ -603,11 +671,12 @@ export function restoreCommands(
       rejoin(clip.id);
       continue;
     }
+    // Media that started with the take at its head lost its own head to the cut.
+    const edge = clip.start;
+    const startingThere = state.clips.filter(
+      (other) => other.start === edge && other.id !== clip.id,
+    );
     if (neighbour === later && to === later.from) {
-      const edge = clip.start;
-      const startingThere = state.clips.filter(
-        (other) => other.start === edge && other.id !== clip.id,
-      );
       run({
         type: "trim",
         clipId: clip.id,
@@ -615,48 +684,7 @@ export function restoreCommands(
         to: clip.start - length,
         ripple: true,
       });
-      // The cut took the head of media that started with the take, such as a music bed. It gets
-      // its head back as far as its file reaches, as media a restore mid-take crosses plays on.
-      const moved = startingThere
-        .map(({ id }) => find(id))
-        .filter(
-          (other) =>
-            other.start === edge + length &&
-            other.mediaStart !== null &&
-            !hasRamp(other),
-        );
-      const done = new Set<string>();
-      for (const other of moved) {
-        if (done.has(other.id)) continue;
-        const group = state.clips.filter(
-          (partner) =>
-            partner === other ||
-            (other.link !== null && partner.link === other.link),
-        );
-        for (const partner of group) done.add(partner.id);
-        if (group.some((partner) => !moved.includes(partner))) continue;
-        const room = Math.min(
-          length,
-          ...group.map((partner) =>
-            partner.loop
-              ? length
-              : partner.start -
-                Number(
-                  firstFrame(
-                    positionAtSource(resolveClip(partner, fps), 0),
-                    fps,
-                  ),
-                ),
-          ),
-        );
-        if (room > 0)
-          run({
-            type: "trim",
-            clipId: other.id,
-            edge: "start",
-            to: other.start - room,
-          });
-      }
+      regainHeads(startingThere, edge, length, length);
       continue;
     }
     const id = copy(clip, neighbour === earlier ? "end" : "start", length);
@@ -667,6 +695,13 @@ export function restoreCommands(
       clipId: id,
       by: frameOn(piece, from, fps) - piece.start,
     });
+    if (neighbour === later)
+      regainHeads(
+        startingThere,
+        edge,
+        length,
+        frameOn(clip, later.from, fps) - frameOn(clip, from, fps),
+      );
   }
   return commands;
 }
