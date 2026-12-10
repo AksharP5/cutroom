@@ -224,10 +224,13 @@ export function cutMarks(
     toSeconds(to, before.fps),
   ]);
   const cut = merged.map(() => new Map<TranscriptWord, number>());
+  // Speech on a track the ripple leaves alone still plays.
+  const tracks = rangeTracks(before, true);
   for (const transcript of transcripts) {
     const { places } = wordPlaces(transcript, before);
     transcript.words.forEach((word, index) => {
       for (const piece of places[index]!) {
+        if (!tracks.has(piece.clip.track)) continue;
         const at = secondsAtSource(piece.line, middle(word));
         const range = seconds.findIndex(
           ([from, to]) => at >= from! && at < to!,
