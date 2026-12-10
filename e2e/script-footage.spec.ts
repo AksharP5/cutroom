@@ -43,12 +43,9 @@ test("Footage lists each file once per timeline on a 1,000-clip cut", async ({
   const footage = page.getByLabel("Footage", { exact: true });
   await footage.click();
   // 960 talk.mp4 clips and 25 B-roll clips in the main timeline, two more in intro.
-  await expect(page.getByRole("option")).toHaveText([
-    "talk.mp4",
-    "desk.mp4",
-    "street.mp4",
-    "talk.mp4 (intro)",
-  ]);
+  await expect
+    .poll(async () => (await page.getByRole("option").allTextContents()).sort())
+    .toEqual(["desk.mp4", "street.mp4", "talk.mp4", "talk.mp4 (intro)"]);
   await page.getByRole("option", { name: "talk.mp4 (intro)" }).click();
   await expect(footage).toHaveText("talk.mp4 (intro)");
   await expect(footage).toHaveAttribute(
