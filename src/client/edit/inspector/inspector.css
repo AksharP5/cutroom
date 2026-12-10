@@ -232,15 +232,19 @@
 .inspector-section summary::-webkit-details-marker {
   display: none;
 }
-.inspector-section summary > svg {
+.inspector-section > summary > svg {
   order: 1;
   margin-left: auto;
   flex: none;
-  color: var(--text-tertiary);
+  color: var(--glyph);
   opacity: 0;
   transition: opacity var(--duration-hover) var(--ease-fade);
 }
-.inspector-section summary:is(:hover, :focus-visible) > svg {
+.inspector-section:not([open]) > summary > svg {
+  opacity: 1;
+}
+.inspector-section > summary:is(:hover, :focus-visible) > svg {
+  color: var(--text-secondary);
   opacity: 1;
 }
 .inspector-section[open] > summary > svg {
@@ -1064,11 +1068,23 @@
 }
 
 .inspector-wheel-header {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  display: flex;
   align-items: center;
   gap: var(--space-2);
   margin-block-start: var(--space-3);
+}
+.inspector-wheel-header .select-trigger {
+  flex: none;
+  gap: var(--space-1);
+  height: var(--size-field);
+  margin-left: calc(-1 * var(--space-1));
+  padding: 0 var(--space-1);
+  color: var(--text-primary);
+  font-size: var(--type-xs);
+  font-weight: var(--weight-semibold);
+}
+.inspector-wheel-header .inspector-curve-reset {
+  margin-left: auto;
 }
 .inspector-wheel {
   display: grid;
@@ -1129,6 +1145,7 @@
 
 .inspector-hue-spectrum {
   block-size: var(--space-1);
+  margin-inline: var(--space-2);
   background: linear-gradient(to right, var(--grade-hues));
 }
 
@@ -1154,11 +1171,15 @@
   background: var(--surface-active);
   color: var(--text-primary);
 }
+.inspector-curve-plot {
+  padding: var(--space-2);
+  border-radius: var(--radius-control);
+  background: var(--surface-raised);
+}
 .inspector-curve svg {
+  display: block;
   width: 100%;
   aspect-ratio: 1;
-  background: var(--surface-raised);
-  border-radius: var(--radius-control);
   touch-action: none;
   overflow: visible;
 }
@@ -1168,7 +1189,8 @@
   stroke: var(--glyph-faint);
   cursor: default;
 }
-.inspector-curve-grid line {
+.inspector-curve-grid :is(line, rect) {
+  fill: none;
   stroke: var(--line-subtle);
   stroke-width: 1;
   vector-effect: non-scaling-stroke;
