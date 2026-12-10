@@ -1,6 +1,9 @@
 // Modified by Cutroom. See THIRD_PARTY_NOTICES.md.
 import { decodedUrlPath } from "@hyperframes/parsers/asset-paths";
-import { decodeAuthoredAttribute } from "@hyperframes/parsers/html-attribute-spans";
+import {
+  decodeAuthoredAttribute,
+  scanHtmlOpeningTags,
+} from "@hyperframes/parsers/html-attribute-spans";
 // fallow-ignore-file code-duplication complexity
 /**
  * HTML Compiler for Producer
@@ -1548,14 +1551,21 @@ export async function localizeRemoteBackgroundImages(
   html: string,
   downloadDir: string,
 ): Promise<{ html: string; remoteMediaAssets: Map<string, string> }> {
+  // A style attribute writes its URLs with character references; style sheet text is raw.
+  const styleAttributes = scanHtmlOpeningTags(html).flatMap((tag) =>
+    tag.attributes.filter((attribute) => attribute.kind === "value" && attribute.name === "style"),
+  );
   const urls = new Map<string, string>();
   const re = new RegExp(REMOTE_BG_URL_RE.source, REMOTE_BG_URL_RE.flags);
   let m: RegExpExecArray | null;
   while ((m = re.exec(html)) !== null) {
     if (!m[1] || isGoogleFontsUrl(m[1])) continue;
-    // Inside a tag the URL is in a style attribute, written with character references; style sheet text is raw.
-    const inTag = html.indexOf(">", html.lastIndexOf("<", m.index)) > m.index;
-    urls.set(m[1], inTag ? decodeAuthoredAttribute(m[1]) : m[1]);
+    const at = m.index;
+    const inAttribute = styleAttributes.some(
+      (attribute) =>
+        attribute.kind === "value" && attribute.valueStart <= at && at < attribute.valueEnd,
+    );
+    urls.set(m[1], inAttribute ? decodeAuthoredAttribute(m[1]) : m[1]);
   }
   return downloadAndRewriteUrls(
     urls,

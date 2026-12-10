@@ -56,7 +56,7 @@ test("export downloads a remote image whose query string the saved file escapes"
 test("export decodes a background URL in a style attribute but keeps style sheet text as written", async () => {
   using downloads = serveDownloads();
   const html =
-    '<!doctype html><html><head><style>.a { background: url("https://media.example.com/a&amp;b.png") }</style></head>' +
+    '<!doctype html><html><head><style>.a::before { content: \"<\" } .a { background: url("https://media.example.com/a&amp;b.png") }</style></head>' +
     '<body><div style="background: url(https://media.example.com/c.png?x=1&amp;y=2)"></div></body></html>';
   const dir = await mkdtemp(join(tmpdir(), "cutroom-remote-"));
   try {
