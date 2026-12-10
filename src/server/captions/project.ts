@@ -13,6 +13,7 @@ import type { Project, Transcript, TranscriptView } from "../../shared/project";
 import { localMediaPath } from "../../shared/media";
 import {
   canonicalSeconds,
+  durationAfter,
   toFrames,
   toSeconds,
 } from "../../shared/timeline/apply";
@@ -356,49 +357,68 @@ export async function followTranscript(
   const placement = layout.placement;
   // An edit that opens time inside the captions clip splits it; they follow the words as one clip.
   // A split the owner made stays: its pieces play the file in step, the first from the first line.
-  // A piece left holding only time before the first line has nothing to show, so it goes.
+  // A piece left holding only time before the first line or after the last has nothing to show,
+  // so it goes.
   const split = new Set<string>();
   const kept = [placed];
   for (const piece of pieces) {
     if (piece.file !== placed.file) continue;
+    const start = toFrames(piece.start, fps);
     if (before && !before.has(piece.clipId)) split.add(piece.clipId);
-    else if (
-      placement &&
-      toFrames(piece.start, fps) <= placement.startFrame &&
-      kept.length === 1
-    )
+    else if (!placement) kept.push(piece);
+    else if (start >= placement.startFrame + placement.durationFrames)
+      split.add(piece.clipId);
+    else if (start <= placement.startFrame && kept.length === 1)
       split.add(kept.splice(0, 1, piece)[0]!.clipId);
     else kept.push(piece);
   }
-  const whole = split.size
-    ? patchComposition(
-        parsed,
-        {
-          ...parsed.timeline,
-          clips: parsed.timeline.clips.filter((clip) => !split.has(clip.id)),
-        },
-        new Map(),
-      )
-    : html;
+  // Each piece plays until the next one starts, and the last until the captions end, so a cut
+  // and its restore leave every piece as long as it was.
+  const spans = placement
+    ? kept
+        .map((piece, at) => ({
+          id: piece.clipId,
+          start: at ? toFrames(piece.start, fps) : placement.startFrame,
+        }))
+        .map((span, at, all) => ({
+          ...span,
+          end:
+            all[at + 1]?.start ??
+            placement.startFrame + placement.durationFrames,
+        }))
+    : [];
+  const clips = parsed.timeline.clips
+    .filter((clip) => !split.has(clip.id))
+    .map((clip) => {
+      const span = spans.find(({ id }) => id === clip.id);
+      return span
+        ? { ...clip, start: span.start, duration: span.end - span.start }
+        : clip;
+    });
+  // The root keeps its tail after the last clip, as it does when a timeline edit moves the end.
+  const length = durationAfter(parsed.timeline, clips);
+  const whole =
+    split.size || length !== parsed.timeline.duration
+      ? patchComposition(
+          parsed,
+          {
+            ...parsed.timeline,
+            duration: length,
+            clips: parsed.timeline.clips.filter((clip) => !split.has(clip.id)),
+          },
+          new Map(),
+        )
+      : html;
   if (!placement)
     return {
       html: whole,
       files: [await captionsWrite(project, placed, layout.captions)],
     };
-  // Each piece plays until the next one starts, and the last until the captions end, so a cut
-  // and its restore leave every piece as long as it was.
-  const startOf = (index: number) =>
-    index ? toFrames(kept[index]!.start, fps) : placement.startFrame;
   let patched: string | null = whole;
-  for (const [index, piece] of kept.entries()) {
-    const start = startOf(index);
-    const end =
-      index + 1 < kept.length
-        ? startOf(index + 1)
-        : placement.startFrame + placement.durationFrames;
+  for (const [index, { id, start, end }] of spans.entries())
     patched =
       patched &&
-      setElementAttributes(patched, piece.clipId, [
+      setElementAttributes(patched, id, [
         ...(index
           ? []
           : ([["data-start", String(toSeconds(start, fps))]] as const)),
@@ -409,7 +429,6 @@ export async function followTranscript(
         ],
         ["data-media-start", null],
       ]);
-  }
   if (patched === null)
     throw new HttpError(409, "The captions clip changed. Try again.");
   const duration = toSeconds(placement.durationFrames, fps);

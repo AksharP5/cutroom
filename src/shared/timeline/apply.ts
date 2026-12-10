@@ -300,6 +300,26 @@ export const toFrames = (seconds: number, fps: Fps) =>
   Math.ceil((seconds * fps.num) / fps.den - 1e-3) + 0;
 export const clipEnd = (clip: Clip) => clip.start + clip.duration;
 
+/**
+ * The root's length once an edit moves where its clips end: the authored tail after the last clip
+ * is kept. A root kept shorter than its content never grows on its own, and an empty root is space
+ * to fill, not a tail.
+ */
+export function durationAfter(
+  before: Timeline,
+  clips: readonly Clip[],
+  unmoved = before.duration,
+) {
+  const contentEnd = (list: readonly Clip[]) =>
+    list.reduce((end, clip) => Math.max(end, clipEnd(clip)), 0);
+  const beforeEnd = contentEnd(before.clips);
+  const afterEnd = contentEnd(clips);
+  const tail = before.duration - beforeEnd;
+  if (afterEnd === beforeEnd) return unmoved;
+  if (!before.clips.length) return Math.max(before.duration, afterEnd);
+  return tail >= 0 ? afterEnd + tail : Math.min(before.duration, afterEnd);
+}
+
 // Plain clips have no persisted source in-point. Track their window only while observing a batch.
 const animationSource = Symbol("animation source offset");
 type ObservedClip = Clip & { [animationSource]?: number };
@@ -2645,23 +2665,9 @@ function settle(before: Timeline, after: Timeline): Timeline {
       undefined,
       overlap.clip.track,
     );
-  const contentEnd = (clips: Clip[]) =>
-    clips.reduce((end, clip) => Math.max(end, clipEnd(clip)), 0);
-  const beforeEnd = contentEnd(before.clips);
-  const afterEnd = contentEnd(after.clips);
-  const tail = before.duration - beforeEnd;
   return normalizeTimeline({
     ...after,
-    // The authored tail after the last clip is kept, as script cuts do. A root kept shorter than
-    // its content never grows on its own, and an empty root is space to fill, not a tail.
-    duration:
-      afterEnd === beforeEnd
-        ? after.duration
-        : before.clips.length === 0
-          ? Math.max(before.duration, afterEnd)
-          : tail >= 0
-            ? afterEnd + tail
-            : Math.min(before.duration, afterEnd),
+    duration: durationAfter(before, after.clips, after.duration),
     clips: after.clips.map((clip) => {
       if (!clip.startRef) return clip;
       const target = current.get(clip.startRef.clipId);
