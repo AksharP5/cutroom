@@ -10,10 +10,10 @@ import {
 import { createLinter } from "../src/server/hyperframes/lint";
 
 test("captions Cutroom writes for a long take are not flagged as too large, a custom file that size is", async () => {
-  // About 25 minutes of speech.
-  const words = Array.from({ length: 3750 }, (_, index) => ({
+  // Every word ends a sentence, so each gets its own caption line: past HyperFrames' 300-line limit.
+  const words = Array.from({ length: 360 }, (_, index) => ({
     id: `w${index}`,
-    text: index % 12 === 11 ? "end." : "word",
+    text: "Right.",
     start: index * 0.4,
     end: index * 0.4 + 0.3,
   }));

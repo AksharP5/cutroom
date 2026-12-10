@@ -26,3 +26,34 @@ export function compactLint(raw: unknown) {
     findings.filter((finding) => finding.severity === severity).length;
   return { errors: count("error"), warnings: count("warning"), findings };
 }
+
+export type CompactLint = ReturnType<typeof compactLint>;
+
+const plural = (count: number, word: string) =>
+  `${count} ${word}${count === 1 ? "" : "s"}`;
+
+/** Errors and warnings in a few words; info findings alone are advice, not problems. */
+export function lintSummary(lint: Pick<CompactLint, "errors" | "warnings">) {
+  return [
+    lint.errors && plural(lint.errors, "error"),
+    lint.warnings && plural(lint.warnings, "warning"),
+  ]
+    .filter(Boolean)
+    .join(", ");
+}
+
+/** Comma-separated counts for every severity listed in the Code lint section. */
+export function lintHeading(
+  lint: Pick<CompactLint, "errors" | "warnings" | "findings">,
+) {
+  const notes = lint.findings.filter(
+    (finding) => finding.severity === "info",
+  ).length;
+  return [
+    lint.errors && plural(lint.errors, "error"),
+    lint.warnings && plural(lint.warnings, "warning"),
+    notes && plural(notes, "note"),
+  ]
+    .filter(Boolean)
+    .join(", ");
+}
