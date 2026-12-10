@@ -1314,7 +1314,8 @@ export function Viewer({
     scale,
     zoomed,
     onZoom,
-    draftId,
+    // NoteLayer, which takes typed keys while a draft is open, is not mounted in fullscreen.
+    noteTyping: !!draftId && !fullscreen,
   };
   const view = useRef(shownView);
   view.current = shownView;
@@ -1370,8 +1371,7 @@ export function Viewer({
       if (
         !view.current.zoomed ||
         !hovered.current ||
-        // An open note draft takes typed keys, Space included.
-        view.current.draftId ||
+        view.current.noteTyping ||
         useSource.getState().shown ||
         actionFor(event) !== "controlPlayToggle"
       )

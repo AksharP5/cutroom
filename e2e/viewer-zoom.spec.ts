@@ -237,4 +237,16 @@ test("Space over a zoomed picture types into an open note instead of panning or 
   await page.keyboard.type("it");
   await expect(field).toHaveValue("Keep it");
   await expect(play).toHaveAttribute("aria-pressed", "false");
+
+  // Fullscreen keeps the draft but hides it, so Space is the hand again.
+  await page.getByRole("button", { name: "Fullscreen", exact: true }).click();
+  const full = (await page.locator(".edit-stage").boundingBox())!;
+  const middle = { x: full.x + full.width / 2, y: full.y + full.height / 2 };
+  await page.mouse.move(middle.x, middle.y);
+  const before = await pictureBox(page);
+  await page.keyboard.down("Space");
+  await drag(page, middle, { x: 120, y: 60 }, "left");
+  await page.keyboard.up("Space");
+  expect((await pictureBox(page)).x - before.x).toBe(120);
+  expect(await play.getAttribute("aria-pressed")).not.toBe("true");
 });
