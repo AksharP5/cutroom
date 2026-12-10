@@ -176,17 +176,24 @@ test("grabbing a clip mid-return cancels the slide and follows the pointer immed
   );
   expect(lockRes.ok()).toBe(true);
   await expect(timeline.locator('[data-clip="title"]')).toHaveClass(/locked/);
+  await page.addStyleTag({
+    content: ".tl-lanes { --duration-settle: 2500ms; }",
+  });
   const from = await at(300, "V1");
   const refused = await at(450, "V2");
   await page.mouse.move(from.x, from.y);
   await page.mouse.down();
   await page.mouse.move(refused.x, refused.y, { steps: 10 });
   await expect(lanes).toHaveAttribute("data-refused", "");
+  const dropBox = (await clip.boundingBox())!;
 
   await page.mouse.up();
   await expect(lanes).toHaveAttribute("data-sliding", "");
 
-  // Grab the clip while it is still mid-return.
+  // Wait for the return slide to move, then grab the clip mid-return.
+  await expect
+    .poll(async () => (await clip.boundingBox())!.x)
+    .toBeLessThan(dropBox.x - 1);
   const mid = (await clip.boundingBox())!;
   expect(mid.x).toBeGreaterThan(home.x + 20);
   const grabX = mid.x + mid.width / 2;
