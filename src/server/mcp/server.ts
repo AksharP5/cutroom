@@ -49,6 +49,7 @@ import type { AnimationFeedback } from "../../shared/timeline/schema";
 import type { MediaFileDetails } from "../../shared/media";
 import { animationEvents } from "./animationFollowup";
 import { registerTimelineTools } from "./timelineTools";
+import { registerJoinTools } from "./joinTools";
 import { registerExportTools } from "./exportTools";
 import { registerCaptionTools } from "./captionTools";
 import { registerVariableTools } from "./variableTools";
@@ -823,6 +824,7 @@ export function createMcpServer(options: McpOptions = {}) {
   registerLayerTextTools(registry, request);
   registerFontTools(registry, request);
   registerGradeTools(registry, request);
+  registerJoinTools(registry, request);
   registerLibraryTools(registry, request);
   registerMatteTools(registry, request);
   registry.registerTool(
