@@ -2676,7 +2676,8 @@ button.chat-steps[data-finished]:hover {
 .script-panel {
   padding-top: 12px;
 }
-.script-empty {
+.script-empty,
+.script-notice {
   margin: 0;
   color: var(--text-secondary);
   line-height: var(--leading-body);
