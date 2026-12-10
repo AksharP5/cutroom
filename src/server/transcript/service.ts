@@ -34,7 +34,7 @@ import {
   emptyTimelineSettings,
   MAX_BATCH_COMMANDS,
 } from "../../shared/timeline/schema";
-import type { CommandInput, Timeline } from "../../shared/timeline/schema";
+import type { Timeline } from "../../shared/timeline/schema";
 import { TimelineError } from "../../shared/timeline/errors";
 import { readTimeline } from "../timeline/read";
 import { usedClipIds } from "../projects/ids";
@@ -367,7 +367,7 @@ export function createTranscriptService(
           ...(await usedClipIds(project)),
           ...timeline.clips.map((clip) => clip.id),
         ]);
-        const { commands: edits, removed } =
+        const { commands, removed } =
           input.action === "cut"
             ? cutCommands(transcript, timeline, wordIds)
             : {
@@ -391,38 +391,25 @@ export function createTranscriptService(
             also,
           })),
         });
-        // Captions follow their words, so a captions piece the cut covers goes with it, though
-        // its track leaves auto-select off and a ripple delete would refuse to take it whole.
-        const captionIds = new Set(
-          removed.length
-            ? (await placedCaptions(project, sourceFile, source.content))
-                .filter((item) => item.captions.transcriptId === transcript.id)
-                .map((item) => item.clipId)
-            : [],
-        );
-        const covered = timeline.clips
-          .filter(
-            (clip) =>
-              captionIds.has(clip.id) &&
-              removed.some(
-                ({ from, to }) => clip.start >= from && clipEnd(clip) <= to,
-              ),
-          )
-          .map((clip) => clip.id);
-        const commands: CommandInput[] = covered.length
-          ? [{ type: "remove", clipIds: covered, ripple: false }, ...edits]
-          : edits;
         if (!commands.length) return result(timeline);
         if (commands.length > MAX_BATCH_COMMANDS)
           throw new HttpError(
             422,
             `${input.action === "cut" ? "Cutting" : "Restoring"} these words takes ${commands.length} timeline edits, and one Script edit makes at most ${MAX_BATCH_COMMANDS}. Select fewer words at once.`,
           );
+        // Captions follow their words, so the cut may take a piece of them whole, though their
+        // track leaves auto-select off; the captions are placed again below.
+        const captionIds = new Set(
+          (await placedCaptions(project, sourceFile, source.content))
+            .filter((item) => item.captions.transcriptId === transcript.id)
+            .map((item) => item.clipId),
+        );
         const edited = await editInWindow(
           project,
           sourceFile,
           () => commands,
           true,
+          captionIds,
         ).catch((error: unknown) => {
           throw error instanceof TimelineError
             ? new HttpError(422, error.message)
