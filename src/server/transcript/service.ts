@@ -42,7 +42,12 @@ import { canonicalAssetPath, projectWritePath } from "../projects/path";
 import type { ProjectStore } from "../projects/store";
 import { localMediaPath } from "../../shared/media";
 import { followTranscript, placedCaptions } from "../captions/project";
-import { cutCommands, restoreCommands, transcriptView } from "./cuts";
+import {
+  cutCommands,
+  restoreCommands,
+  tightenCommands,
+  transcriptView,
+} from "./cuts";
 import { fileLevels } from "../media/levels";
 import type { MediaService } from "../media/service";
 
@@ -297,8 +302,11 @@ export function createTranscriptService(
     let review: { shifted?: ReadonlySet<string>; marks?: CutMark[] } = {};
     // Other tracks the edit also cut, or left empty time on, as a ripple delete names them.
     let ripples = "";
+    let tightened = 0;
     const label = () =>
-      `${input.action === "cut" ? "Cut" : "Restore"} script words${ripples}`;
+      input.action === "tighten"
+        ? `Tighten ${tightened} ${tightened === 1 ? "pause" : "pauses"} to ${input.leave} s${ripples}`
+        : `${input.action === "cut" ? "Cut" : "Restore"} script words${ripples}`;
     const result = await store.mutateWithEntry(
       project,
       label(),
@@ -309,7 +317,7 @@ export function createTranscriptService(
         );
         if (!transcript) throw new HttpError(404, "Transcript not found.");
         const validIds = new Set(transcript.words.map((word) => word.id));
-        if (input.wordIds.some((id) => !validIds.has(id)))
+        if (input.wordIds?.some((id) => !validIds.has(id)))
           throw new HttpError(
             400,
             "A selected word is not in this transcript.",
@@ -335,26 +343,34 @@ export function createTranscriptService(
           ...timeline.clips.map((clip) => clip.id),
         ]);
         const { commands, removed } =
-          input.action === "cut"
-            ? cutCommands(
+          input.action === "tighten"
+            ? tightenCommands(
                 transcript,
                 timeline,
-                wordIds,
+                input.leave,
+                input.wordIds && wordIds,
                 await quietLevels(project, transcript.mediaPath),
               )
-            : {
-                commands: restoreCommands(
+            : input.action === "cut"
+              ? cutCommands(
                   transcript,
                   timeline,
                   wordIds,
-                  (base) => {
-                    const id = randomClipId(base, base, used);
-                    used.add(id);
-                    return id;
-                  },
-                ),
-                removed: [],
-              };
+                  await quietLevels(project, transcript.mediaPath),
+                )
+              : {
+                  commands: restoreCommands(
+                    transcript,
+                    timeline,
+                    wordIds,
+                    (base) => {
+                      const id = randomClipId(base, base, used);
+                      used.add(id);
+                      return id;
+                    },
+                  ),
+                  removed: [],
+                };
         const result = (after: Timeline) => ({
           ...transcriptView(transcript, after),
           removed: removed.map(({ from, to, also }) => ({
@@ -363,6 +379,7 @@ export function createTranscriptService(
             also,
           })),
         });
+        tightened = removed.length;
         if (!commands.length) return result(timeline);
         if (removed.length > MAX_REMOVE_RANGES)
           throw new HttpError(

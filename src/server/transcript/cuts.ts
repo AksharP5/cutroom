@@ -293,12 +293,62 @@ const QUIET_REACH = 0.12;
 const QUIET_WINDOW = 0.01;
 const QUIET_DB = 3;
 
+/** The sound around each frame of a piece, as source seconds and the peak over `QUIET_WINDOW`. */
+function frameLevels(piece: Placed, fps: Fps, levels: Levels, frame: number) {
+  // A constant speed plays source in step with frames, which spares an exact lookup per frame.
+  const base = sourceSeconds(sourceAt(piece.line, frames(frame, fps)));
+  const { line } = piece.line;
+  const perFrame =
+    line.kind === "exact" ? (secondsOf(line.rate) * fps.den) / fps.num : null;
+  return (at: number) => {
+    const source =
+      perFrame === null
+        ? sourceSeconds(sourceAt(piece.line, frames(at, fps)))
+        : base + perFrame * (at - frame);
+    return {
+      source,
+      db: levels.peak(source - QUIET_WINDOW / 2, source + QUIET_WINDOW / 2),
+    };
+  };
+}
+
 /**
- * A cut edge's frame, moved off sound: where the word boundary at \`boundary\` (source seconds)
- * lands on sound, the edge goes to the middle of the nearest quietest stretch within
- * \`QUIET_REACH\` of it, judged by the peak over \`QUIET_WINDOW\` around each frame it could cut at.
- * The edge stays after the midpoint \`after\` and at or before \`upTo\`, so each word on either side
- * keeps or loses its midpoint as the boundary had it.
+ * Of candidate positions in order, `origin` when it is about as quiet as the quietest; otherwise
+ * the middle of the run of about-as-quiet positions nearest it.
+ */
+function quietest(
+  candidates: readonly { at: number; db: number }[],
+  origin: number,
+  originDb: number,
+) {
+  if (!candidates.length) return origin;
+  const floor = Math.min(...candidates.map(({ db }) => db)) + QUIET_DB;
+  if (originDb <= floor) return origin;
+  let best: typeof candidates = [];
+  let current: (typeof candidates)[number][] = [];
+  const distance = (group: typeof candidates) =>
+    Math.min(...group.map(({ at }) => Math.abs(at - origin)));
+  for (const candidate of [...candidates, undefined]) {
+    if (
+      candidate &&
+      candidate.db <= floor &&
+      (!current.length || candidate.at === current.at(-1)!.at + 1)
+    ) {
+      current.push(candidate);
+      continue;
+    }
+    if (current.length && (!best.length || distance(current) < distance(best)))
+      best = current;
+    current = candidate && candidate.db <= floor ? [candidate] : [];
+  }
+  return best[Math.floor((best.length - 1) / 2)]!.at;
+}
+
+/**
+ * A cut edge's frame, moved off sound: where the word boundary at `boundary` (source seconds)
+ * lands on sound, the edge goes to the quietest frame within `QUIET_REACH` of it, by
+ * `quietest`. The edge stays after the midpoint `after` and at or before `upTo`, so each
+ * word on either side keeps or loses its midpoint as the boundary had it.
  */
 function quietEdge(
   piece: Placed,
@@ -308,27 +358,12 @@ function quietEdge(
   boundary: number,
   { after, upTo }: { after: number; upTo: number },
 ) {
-  // A constant speed plays source in step with frames, which spares an exact lookup per frame.
-  const base = sourceSeconds(sourceAt(piece.line, frames(frame, fps)));
-  const { line } = piece.line;
-  const perFrame =
-    line.kind === "exact" ? (secondsOf(line.rate) * fps.den) / fps.num : null;
-  const sourceOf = (at: number) =>
-    perFrame === null
-      ? sourceSeconds(sourceAt(piece.line, frames(at, fps)))
-      : base + perFrame * (at - frame);
-  const levelAt = (at: number) => {
-    const source = sourceOf(at);
-    return {
-      at,
-      source,
-      db: levels.peak(source - QUIET_WINDOW / 2, source + QUIET_WINDOW / 2),
-    };
-  };
+  const levelAt = frameLevels(piece, fps, levels, frame);
   const reach = Math.ceil((QUIET_REACH * fps.num) / fps.den) + 1;
-  const candidates = Array.from({ length: reach * 2 + 1 }, (_, index) =>
-    levelAt(frame - reach + index),
-  ).filter(
+  const candidates = Array.from({ length: reach * 2 + 1 }, (_, index) => {
+    const at = frame - reach + index;
+    return { at, ...levelAt(at) };
+  }).filter(
     ({ at, source }) =>
       at >= piece.clip.start &&
       at <= piece.clip.start + piece.clip.duration &&
@@ -336,29 +371,7 @@ function quietEdge(
       source > after &&
       source <= upTo,
   );
-  if (!candidates.length) return frame;
-  const quietest = Math.min(...candidates.map(({ db }) => db));
-  if (levelAt(frame).db <= quietest + QUIET_DB) return frame;
-  // Frames in a row that are about as quiet as the quietest; the run nearest the boundary.
-  let best: (typeof candidates)[number][] = [];
-  let current: (typeof candidates)[number][] = [];
-  const distance = (group: typeof current) =>
-    Math.min(...group.map(({ at }) => Math.abs(at - frame)));
-  for (const candidate of [...candidates, undefined]) {
-    if (
-      candidate &&
-      candidate.db <= quietest + QUIET_DB &&
-      (!current.length || candidate.at === current.at(-1)!.at + 1)
-    ) {
-      current.push(candidate);
-      continue;
-    }
-    if (current.length && (!best.length || distance(current) < distance(best)))
-      best = current;
-    current =
-      candidate && candidate.db <= quietest + QUIET_DB ? [candidate] : [];
-  }
-  return best[Math.floor((best.length - 1) / 2)]!.at;
+  return quietest(candidates, frame, levelAt(frame).db);
 }
 
 /**
@@ -565,6 +578,112 @@ export function cutCommands(
           `Cut would remove audio from the kept word "${word.text}". Select the overlapping words together.`,
         );
     }
+  }
+  const commands: CommandInput[] = removed.length
+    ? [
+        {
+          type: "removeRanges",
+          ranges: removed.map(({ from, to }) => ({ from, to })),
+          ripple: true,
+        },
+      ]
+    : [];
+  return { commands, removed };
+}
+
+/**
+ * Pause tightening as one ripple `removeRanges`: every pause longer than `leave` seconds, between
+ * two neighbouring placed words as the timeline plays them, loses whole frames until `leave` is
+ * left within a frame, from its middle, so the silence it keeps sits evenly either side. With
+ * `wordIds`, only the pauses between two of those words. Two words whose stretch holds the
+ * midpoint of another word that plays, such as a sentence moved between them, have no pause.
+ * Where an edge lands on sound, the stretch slides whole to the quietest place in the pause.
+ * Tightening again changes nothing.
+ */
+export function tightenCommands(
+  transcript: Transcript,
+  timeline: Timeline,
+  leave: number,
+  wordIds?: ReadonlySet<string>,
+  levels?: Levels,
+) {
+  const { fps } = timeline;
+  const rate = fps.num / fps.den;
+  const { places, shown, at } = wordPlaces(transcript, timeline);
+  const placed = transcript.words.flatMap((word, index) => {
+    const piece = shown[index];
+    return piece
+      ? [
+          {
+            word,
+            piece,
+            start: at(piece, word.start),
+            end: at(piece, word.end),
+          },
+        ]
+      : [];
+  });
+  // Where every word plays its midpoint: a pause has none inside it.
+  const midpoints = transcript.words
+    .flatMap((word, index) =>
+      places[index]!.map((piece) => secondsAtSource(piece.line, middle(word))),
+    )
+    .sort((a, b) => a - b);
+  const holdsMidpoint = (from: number, to: number) => {
+    let low = 0;
+    let high = midpoints.length;
+    while (low < high) {
+      const half = (low + high) >> 1;
+      if (midpoints[half]! <= from + NEAR) low = half + 1;
+      else high = half;
+    }
+    return low < midpoints.length && midpoints[low]! < to - NEAR;
+  };
+  const reach = Math.floor(QUIET_REACH * rate);
+  type Range = { from: number; to: number; also: boolean };
+  const removed: Range[] = [];
+  for (const [index, before] of placed.entries()) {
+    const after = placed[index + 1];
+    if (!after) break;
+    if (wordIds && !(wordIds.has(before.word.id) && wordIds.has(after.word.id)))
+      continue;
+    const pause = after.start - before.end;
+    const count = Math.floor((pause - leave) * rate + NEAR);
+    if (count <= 0 || holdsMidpoint(before.end, after.start)) continue;
+    const from = Math.round((before.end + (pause - count / rate) / 2) * rate);
+    // Sliding whole, not edge by edge, keeps `leave` exact, so tightening again changes nothing.
+    let slide = 0;
+    if (levels) {
+      const level = (piece: Placed, frame: number) =>
+        frame >= piece.clip.start &&
+        frame <= piece.clip.start + piece.clip.duration
+          ? frameLevels(piece, fps, levels, frame)
+          : null;
+      const left = level(before.piece, from) ?? level(after.piece, from);
+      const right =
+        level(after.piece, from + count) ?? level(before.piece, from + count);
+      const db = (offset: number) =>
+        Math.max(
+          left?.(from + offset).db ?? -Infinity,
+          right?.(from + count + offset).db ?? -Infinity,
+        );
+      const lowest = Math.max(
+        -reach,
+        Math.ceil(before.end * rate - NEAR) - from,
+      );
+      const highest = Math.min(
+        reach,
+        Math.floor(after.start * rate + NEAR) - from - count,
+      );
+      const offsets = Array.from(
+        { length: Math.max(0, highest - lowest + 1) },
+        (_, step) => ({ at: lowest + step, db: db(lowest + step) }),
+      );
+      slide = quietest(offsets, 0, db(0));
+    }
+    const last = removed.at(-1);
+    if (last && from + slide < last.to) continue;
+    removed.push({ from: from + slide, to: from + slide + count, also: false });
   }
   const commands: CommandInput[] = removed.length
     ? [

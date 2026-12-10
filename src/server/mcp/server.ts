@@ -16,7 +16,7 @@ import {
   AnnotationInputSchema,
   AnnotationPatchSchema,
   CreateProjectSchema,
-  CutWordsSchema,
+  ScriptEditFieldsSchema,
   DuplicateTimelineSchema,
   HistoryPageSchema,
   ImportProjectSchema,
@@ -771,8 +771,8 @@ export function createMcpServer(options: McpOptions = {}) {
     "transcript_edit",
     {
       description:
-        "Cut or restore selected word IDs. A cut is a ripple delete of every place the words play, a cold open's copy included; a restore lengthens the piece beside them. Each cut edge moves up to 120 ms off its word boundary to the quietest frame nearby, using the file's waveform peaks once made, and never past the midpoint of a word on either side. Edits are undoable and preserve original media. Returns the transcript's counts and duration after the edit, `removed` (each stretch a cut took, in timeline seconds before the cut, with `also` on one the script doesn't show these words in), and the timeline revision to pass to timeline_edit; read the words with transcripts_list. The reply's last line says which other tracks a cut also cut, or where a restore left a gap.",
-      inputSchema: CutWordsSchema.extend(transcript),
+        "Cut or restore selected word IDs, or tighten pauses. A cut is a ripple delete of every place the words play, a cold open's copy included; a restore lengthens the piece beside them. Each cut edge moves up to 120 ms off its word boundary to the quietest frame nearby, using the file's waveform peaks once made, and never past the midpoint of a word on either side. Edits are undoable and preserve original media. Returns the transcript's counts and duration after the edit, `removed` (each stretch a cut took, in timeline seconds before the cut, with `also` on one the script doesn't show these words in), and the timeline revision to pass to timeline_edit; read the words with transcripts_list. Tighten with `leave` seconds shortens every pause longer than that between two neighbouring words to `leave`, within a frame, as one ripple delete and one undo step: the pauses between the given wordIds, or the whole script without them. Leave a word out to keep the pauses either side of it. Where the shortened pause's edge would land on sound, the stretch it removes slides to the quietest place in the pause. Tightening again changes nothing. Its reply gives `tightened`, the number of pauses shortened, and `removedSeconds` in place of `removed`. The reply's last line says which other tracks a cut also cut, or where a restore left a gap.",
+      inputSchema: ScriptEditFieldsSchema.extend(transcript),
       annotations: edit,
     },
     ({ projectId, transcriptId, ...input }) =>
@@ -785,6 +785,19 @@ export function createMcpServer(options: McpOptions = {}) {
           reply: async (result) => {
             const change = transcriptChange(result);
             const { removed } = TranscriptEditSchema.parse(result);
+            const edit =
+              input.action === "tighten"
+                ? {
+                    tightened: removed.length,
+                    removedSeconds:
+                      Math.round(
+                        removed.reduce(
+                          (total, { start, end }) => total + end - start,
+                          0,
+                        ) * 1000,
+                      ) / 1000,
+                  }
+                : { removed };
             const timeline = await requestLocal(
               `/api/cutroom/projects/${id(projectId)}/timeline?composition=${id(change.sourceFile)}`,
             );
@@ -793,7 +806,7 @@ export function createMcpServer(options: McpOptions = {}) {
                   .object({ revision: z.string() })
                   .safeParse(await timeline.json()).data?.revision
               : undefined;
-            return { ...change, removed, ...(revision && { revision }) };
+            return { ...change, ...edit, ...(revision && { revision }) };
           },
         },
       ),
