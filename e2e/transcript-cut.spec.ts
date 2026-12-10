@@ -398,13 +398,28 @@ for (const laterNote of [false, true])
         return;
       }
       // Another tab leaves a note before the reply arrives. The Undo was pressed for the cut, so
-      // it is refused rather than taking the note.
+      // it is refused rather than taking the note, even when the read the note starts lands
+      // after the reply and already lists the cut.
+      let refreshed!: () => void;
+      const refreshing = new Promise<void>((resolve) => (refreshed = resolve));
+      let finishRefresh!: () => void;
+      const refreshHeld = new Promise<void>(
+        (resolve) => (finishRefresh = resolve),
+      );
+      await page.route(`**${url}/history`, async (route) => {
+        refreshed();
+        await refreshHeld;
+        await route.continue();
+      });
       const note = await request.post(`${url}/annotations`, {
         data: { kind: "comment", body: "From another tab", time: 0 },
       });
       const noteEntry = note.headers()["x-cutroom-history-entry"];
       expect(noteEntry).toBeTruthy();
+      await refreshing;
       release();
+      await expect(word("two")).toHaveClass(/word-cut/);
+      finishRefresh();
 
       await expect(
         page.getByText(

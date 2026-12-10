@@ -134,8 +134,12 @@ let unobservedTimelineHistory:
 // Any owner write here, not only a timeline command, is the next Undo before history is read again.
 /** Entries this tab wrote in the open project. A queued Undo may reach them before a press saw them. */
 const committedHere = new Set<string>();
+/** Undo presses waiting behind a note save or Script cut take the last entry this tab commits first. */
+const awaitingReceipt = new Set<{ projectId: string; entryId?: string }>();
 onCommittedEntry((projectId, entryId) => {
   if (useTimeline.getState().projectId !== projectId) return;
+  for (const press of awaitingReceipt)
+    if (press.projectId === projectId) press.entryId = entryId;
   committedHere.add(entryId);
   unobservedNoteHistory.delete(projectId);
   unobservedTimelineHistory = { projectId, entryId };
@@ -2029,6 +2033,12 @@ export function stepHistory(
           : undefined))
       : undefined) ?? nextId(history);
   const seen = ownNext(observed);
+  // A refresh can mark the write as observed before this press runs, so its entry is kept here.
+  const ownWrite =
+    notePending && step === "undo"
+      ? { projectId, entryId: ownNext(emptyHistory) ?? undefined }
+      : undefined;
+  if (ownWrite) awaitingReceipt.add(ownWrite);
   const pressed = ++presses;
   // An Undo pressed while this tab's newest edit saves takes back that edit. It hides at once, so
   // the next edit is made on the timeline the owner expects.
@@ -2076,8 +2086,9 @@ export function stepHistory(
     }
     painted = null;
   };
-  const run = queueHistoryStep(projectId, () =>
-    clipboardTask.then(() => ({
+  const run = queueHistoryStep(projectId, () => {
+    if (ownWrite) awaitingReceipt.delete(ownWrite);
+    return clipboardTask.then(() => ({
       run: enqueue(async () => {
         const read = dueRead;
         dueRead = null;
@@ -2119,7 +2130,7 @@ export function stepHistory(
           expectedHistoryId ??
           takes?.historyId ??
           (notePending
-            ? (ownNext(emptyHistory) ?? nextId(await readHistory(projectId)))
+            ? (ownWrite?.entryId ?? nextId(await readHistory(projectId)))
             : (priorStep || editPending) && !unseenUndo
               ? queued
               : seen);
@@ -2358,8 +2369,8 @@ export function stepHistory(
         } else if (timelineNotice ?? elsewhere)
           showToast(timelineNotice ?? elsewhere!, null, { tone: "info" });
       }),
-    })),
-  );
+    }));
+  });
   let history = pendingHistory.get(projectId);
   if (!history) {
     history = new Set();
