@@ -482,6 +482,65 @@ test.skipIf(!tools)(
 );
 
 test.skipIf(!tools)(
+  "the slice route rebuilds an evicted run in the foreground, ahead of queued background passes",
+  async () => {
+    const api = await server();
+    try {
+      await api.write(0);
+      await api.open("first");
+      const key = (await api.made(0)).replace(/\.wav$/, "");
+      const { html } = await api.open("second");
+      const src = /src="([^"]*ramp-audio\/[a-f0-9]{64}-\d+-\d+\.wav)"/.exec(
+        html,
+      )![1]!;
+      await rm(
+        join(api.project.path, ".cutroom/cache/ramp-runs", `${key}.wav`),
+      );
+      await tone(join(api.project.path, "long.wav"), 400);
+      const long = documentRampRuns(
+        placedMedia(
+          page(
+            `<audio id="snd" src="long.wav" data-start="0" data-duration="300" data-media-start="1" data-track-index="0" data-automation='${RAMP}'></audio>`,
+          ),
+        ),
+      ).get("audio:snd")!;
+      const finished: string[] = [];
+      const background = await api.media.rampRun(
+        api.project,
+        "long.wav",
+        long.run,
+        long.frames,
+      );
+      const queued = await api.media.rampRun(
+        api.project,
+        "tone.wav",
+        runOf(2).run,
+        runOf(2).frames,
+      );
+      const served = fetch(new URL(src, api.base));
+      const [response] = await Promise.all([
+        served.then((res) => {
+          finished.push("slice");
+          return res;
+        }),
+        background.pending?.then(() => {
+          finished.push("background");
+        }),
+        queued.pending?.then(() => {
+          finished.push("queued");
+        }),
+      ]);
+      expect(response.status).toBe(200);
+      expect(finished[0]).toBe("slice");
+      expect(finished.at(-1)).toBe("queued");
+    } finally {
+      await api.close();
+    }
+  },
+  120_000,
+);
+
+test.skipIf(!tools)(
   "a covered ramp run stays immediately available while a longer extension for the same key is in flight",
   async () => {
     const dir = await mkdtemp(join(tmpdir(), "ramp-run-extend-"));

@@ -315,7 +315,7 @@ test("an export with a look draws the footage from source, with the look's grade
 /** A Script cut leaves an empty anchor and stamps `data-hf-id` on every element, the look's too. */
 test("script cuts and restores keep the look as long as the timeline, in the viewer and the export from source", async () => {
   const fixture = await projectFixture();
-  const service = createTranscriptService(fixture.store);
+  const service = createTranscriptService(fixture.store, fixture.editInWindow);
   try {
     const project = await fixture.store.create({ name: "Look script cut" });
     const index = join(project.path, "index.html");
