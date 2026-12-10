@@ -1,10 +1,9 @@
 import type { CDPSession, Page } from "@playwright/test";
 
 /**
- * Counts per gesture, after Powermove's structural performance tests (an idea only; see
- * docs/performance.md, Work counts). How much work the editor does for an input or a frame
- * depends on the code, not on how fast the runner is, so budgets on these counts hold on any
- * machine where frame-time budgets need repeats and still fail on slow runners.
+ * Counts per gesture (see docs/performance.md, Work counts). How much work the editor does for
+ * an input or a frame depends on the code, not on how fast the runner is, so budgets on these
+ * counts hold on any machine where frame-time budgets need repeats and still fail on slow runners.
  */
 export async function installWorkCounters(page: Page) {
   await page.addInitScript(() => {

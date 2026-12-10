@@ -934,6 +934,14 @@ export function runAction(action: Action) {
   return false;
 }
 
+/** Whether `runAction` can run the action: a handler is on screen and the action needs no key index. */
+export function canRun(action: Action) {
+  const binding: Binding = keymap[action];
+  if (binding.series) return false;
+  for (const handlers of mounted) if (handlers.current[action]) return true;
+  return false;
+}
+
 /** Runs the handler bound to each key press. Handlers may change between renders. */
 export function useKeymap(handlers: Handlers) {
   const latest = useRef(handlers);
