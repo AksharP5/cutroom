@@ -1,0 +1,332 @@
+import { execFileSync } from "node:child_process";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import type { APIRequestContext, Page } from "@playwright/test";
+import { ProjectSchema } from "../src/shared/project";
+import { expect, test } from "./fixtures";
+import { waitForPreview } from "./preview-ready";
+
+const NAMES = [
+  "alpha",
+  "bravo",
+  "charlie",
+  "delta",
+  "echo",
+  "foxtrot",
+  "golf",
+  "hotel",
+  "india",
+  "juliet",
+  "kilo",
+  "lima",
+];
+
+/** A take whose script has `count` words, each `length` seconds long. */
+async function openScript(
+  page: Page,
+  request: APIRequestContext,
+  text: (index: number) => string,
+  count: number,
+  length: number,
+) {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Script drag select" },
+      })
+    ).json(),
+  );
+  const seconds = Math.ceil(count * length);
+  execFileSync("ffmpeg", [
+    "-v",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "color=c=blue:s=64x36:r=30",
+    "-f",
+    "lavfi",
+    "-i",
+    "sine=frequency=440",
+    "-t",
+    String(seconds),
+    "-c:v",
+    "libvpx",
+    "-pix_fmt",
+    "yuv420p",
+    "-c:a",
+    "libopus",
+    join(project.path, "speech.webm"),
+  ]);
+  await writeFile(
+    join(project.path, "index.html"),
+    `<!doctype html><html><body><main data-composition-id="main" data-width="64" data-height="36" data-fps="30" data-duration="${seconds}"><video id="speech" class="clip" src="speech.webm" data-start="0" data-duration="${seconds}" data-track-index="0"></video></main></body></html>`,
+  );
+  const imported = await request.post(
+    `/api/cutroom/projects/${project.id}/transcripts/import`,
+    {
+      data: {
+        mediaPath: "speech.webm",
+        words: Array.from({ length: count }, (_, index) => ({
+          id: `w${index}`,
+          text: text(index),
+          start: index * length,
+          end: (index + 1) * length,
+        })),
+      },
+    },
+  );
+  expect(imported.ok()).toBe(true);
+  await page.goto(`/#project/${project.id}`);
+  await page.getByRole("button", { name: "Script", exact: true }).click();
+  const panel = page.getByRole("region", { name: "Script editor" });
+  await expect(panel.getByText(`${count} words`)).toBeVisible();
+  return panel;
+}
+
+async function centre(page: Page, name: string) {
+  const box = await page
+    .getByRole("region", { name: "Script editor" })
+    .getByRole("button", { name, exact: true })
+    .boundingBox();
+  if (!box) throw new Error(`The word ${name} is not on screen.`);
+  return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+}
+
+async function selectedWords(page: Page) {
+  return page
+    .getByRole("region", { name: "Script editor" })
+    .locator(".transcript-words button[aria-pressed=true]")
+    .allTextContents();
+}
+
+test("dragging across words selects them live", async ({ page, request }) => {
+  await openScript(page, request, (index) => NAMES[index]!, 12, 0.5);
+  await waitForPreview(page);
+  const playhead = page.getByRole("button", {
+    name: "Current time. Click to type a time.",
+  });
+  const from = await centre(page, "charlie");
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  const to = await centre(page, "foxtrot");
+  await page.mouse.move(to.x, to.y, { steps: 8 });
+  await expect
+    .poll(() => selectedWords(page))
+    .toEqual(["charlie", "delta", "echo", "foxtrot"]);
+  const back = await centre(page, "bravo");
+  await page.mouse.move(back.x, back.y, { steps: 8 });
+  await expect.poll(() => selectedWords(page)).toEqual(["bravo", "charlie"]);
+  const end = await centre(page, "echo");
+  await page.mouse.move(end.x, end.y, { steps: 8 });
+  await page.mouse.up();
+  expect(await selectedWords(page)).toEqual(["charlie", "delta", "echo"]);
+  // The drag ends where a click on its first word and a Shift-click on its last would.
+  await expect(playhead).toHaveText("00:00:02:00");
+  await expect(
+    page.getByRole("region", { name: "Script editor" }).getByText("3 words"),
+  ).toBeVisible();
+
+  // A drag whose release lands outside the window ends at the next move without the button.
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(to.x, to.y, { steps: 8 });
+  await page.evaluate((at) => {
+    document.elementFromPoint(at.x, at.y)!.dispatchEvent(
+      new MouseEvent("mousemove", {
+        bubbles: true,
+        buttons: 0,
+        clientX: at.x,
+        clientY: at.y,
+      }),
+    );
+  }, back);
+  expect(await selectedWords(page)).toEqual([
+    "charlie",
+    "delta",
+    "echo",
+    "foxtrot",
+  ]);
+  await page.mouse.up();
+});
+
+test("a drag across words starts no browser text selection", async ({
+  page,
+  request,
+}) => {
+  await openScript(page, request, (index) => NAMES[index]!, 12, 0.5);
+  const from = await centre(page, "charlie");
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  const to = await centre(page, "foxtrot");
+  await page.mouse.move(to.x, to.y, { steps: 8 });
+  const text = () => page.evaluate(() => getSelection()?.toString());
+  expect(await text()).toBe("");
+  await page.mouse.up();
+  expect(await text()).toBe("");
+});
+
+test("a press that moves under 3 px is a click; from 3 px it drags", async ({
+  page,
+  request,
+}) => {
+  await openScript(page, request, (index) => NAMES[index]!, 12, 0.5);
+  await page.getByRole("button", { name: "delta", exact: true }).click();
+  await page
+    .getByRole("button", { name: "golf", exact: true })
+    .click({ modifiers: ["Shift"] });
+  expect(await selectedWords(page)).toEqual([
+    "delta",
+    "echo",
+    "foxtrot",
+    "golf",
+  ]);
+
+  const word = await centre(page, "bravo");
+  await page.mouse.move(word.x, word.y);
+  await page.mouse.down();
+  await page.mouse.move(word.x + 2, word.y);
+  await page.mouse.move(word.x, word.y + 2);
+  // Still a click: nothing changes until the release.
+  expect(await selectedWords(page)).toEqual([
+    "delta",
+    "echo",
+    "foxtrot",
+    "golf",
+  ]);
+  await page.mouse.up();
+  expect(await selectedWords(page)).toEqual(["bravo"]);
+
+  await page.getByRole("button", { name: "delta", exact: true }).click();
+  await page
+    .getByRole("button", { name: "golf", exact: true })
+    .click({ modifiers: ["Shift"] });
+  await page.mouse.move(word.x, word.y);
+  await page.mouse.down();
+  await page.mouse.move(word.x + 3, word.y);
+  await expect.poll(() => selectedWords(page)).toEqual(["bravo"]);
+  await page.mouse.up();
+  expect(await selectedWords(page)).toEqual(["bravo"]);
+});
+
+test("Shift+Left and Shift+Right extend the selection one word from the anchor", async ({
+  page,
+  request,
+}) => {
+  await openScript(page, request, (index) => NAMES[index]!, 12, 0.5);
+  await waitForPreview(page);
+  const playhead = page.getByRole("button", {
+    name: "Current time. Click to type a time.",
+  });
+  await page.getByRole("button", { name: "delta", exact: true }).click();
+  await expect(playhead).toHaveText("00:00:01:15");
+  await page.keyboard.press("Shift+ArrowRight");
+  await page.keyboard.press("Shift+ArrowRight");
+  expect(await selectedWords(page)).toEqual(["delta", "echo", "foxtrot"]);
+  // The key moves the playhead to the word it reached, not one second on.
+  await expect(playhead).toHaveText("00:00:02:15");
+  for (let press = 0; press < 4; press++)
+    await page.keyboard.press("Shift+ArrowLeft");
+  // Past the anchor the selection grows the other way.
+  expect(await selectedWords(page)).toEqual(["bravo", "charlie", "delta"]);
+  await expect(
+    page.getByRole("button", { name: "bravo", exact: true }),
+  ).toBeFocused();
+
+  // A Shift-click and a drag move the same end the keys move.
+  await page
+    .getByRole("button", { name: "foxtrot", exact: true })
+    .click({ modifiers: ["Shift"] });
+  await page.keyboard.press("Shift+ArrowRight");
+  expect(await selectedWords(page)).toEqual([
+    "delta",
+    "echo",
+    "foxtrot",
+    "golf",
+  ]);
+});
+
+test(
+  "a drag across 24 words of a 10,000-word script stays under one frame per pointer move",
+  { tag: "@performance" },
+  async ({ page, request }, info) => {
+    test.setTimeout(240_000);
+    const runs = Number(process.env.CUTROOM_PERF_RUNS ?? 5);
+    if (!Number.isInteger(runs) || runs < 1)
+      throw new Error("CUTROOM_PERF_RUNS must be a positive integer.");
+    const panel = await openScript(
+      page,
+      request,
+      (index) => `word${index}`,
+      10_000,
+      0.1,
+    );
+    const results: number[] = [];
+    for (let run = 0; run < runs; run++) {
+      const first = 4_000 + run * 100;
+      const start = panel.getByRole("button", {
+        name: `word${first}`,
+        exact: true,
+      });
+      await start.scrollIntoViewIfNeeded();
+      const from = await centre(page, `word${first}`);
+      await page.mouse.move(from.x, from.y);
+      await page.mouse.down();
+      // Real input drives the press; the moves are timed in the page, each from its event to
+      // the end of the layout it causes.
+      const times = await page.evaluate(async (first) => {
+        const tick = () =>
+          new Promise<void>((resolve) => {
+            const channel = new MessageChannel();
+            channel.port1.onmessage = () => resolve();
+            channel.port2.postMessage(null);
+          });
+        const frame = () =>
+          new Promise<void>((resolve) =>
+            requestAnimationFrame(() => resolve()),
+          );
+        const words = document.querySelectorAll(".transcript-words button");
+        const times: number[] = [];
+        for (let index = first + 1; index <= first + 24; index++) {
+          const word = words[index]!;
+          const box = word.getBoundingClientRect();
+          const x = box.x + box.width / 2;
+          const y = box.y + box.height / 2;
+          await frame();
+          const began = performance.now();
+          document.elementFromPoint(x, y)!.dispatchEvent(
+            new MouseEvent("mousemove", {
+              bubbles: true,
+              buttons: 1,
+              clientX: x,
+              clientY: y,
+            }),
+          );
+          await tick();
+          await tick();
+          void document.body.offsetHeight;
+          times.push(performance.now() - began);
+        }
+        return times;
+      }, first);
+      await page.mouse.up();
+      expect.soft(await selectedWords(page)).toHaveLength(25);
+      const sorted = times.toSorted((a, b) => a - b);
+      results.push(sorted[Math.floor(sorted.length * 0.95)]!);
+      console.log(
+        JSON.stringify({
+          run: run + 1,
+          p95: results.at(-1),
+          max: sorted.at(-1),
+        }),
+      );
+    }
+    const medianP95 = results.toSorted((a, b) => a - b)[Math.floor(runs / 2)]!;
+    console.log(JSON.stringify({ words: 10_000, runs, medianP95 }));
+    await info.attach("script-drag-select.json", {
+      body: JSON.stringify({ medianP95, results }, null, 2),
+      contentType: "application/json",
+    });
+    expect(medianP95).toBeLessThan(1000 / 60);
+  },
+);
