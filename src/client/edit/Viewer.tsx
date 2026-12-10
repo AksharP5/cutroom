@@ -41,6 +41,8 @@ import {
 import { emptySelection } from "../timeline/selection";
 import type { SaveNote } from "./NoteLayer";
 import { transport, useTransport } from "./transport";
+import { useSource } from "./source";
+import { actionFor } from "../keymap";
 import { preparedAt, usePreparation } from "./preparation";
 import { recordPlayback } from "./playbackLog";
 import { connectPreview, usePreparing } from "./preview";
@@ -64,7 +66,25 @@ import type { attachPipeline } from "../pipeline/pipeline";
 
 import "./viewer-wait.css";
 
-export type Zoom = "fit" | "actual";
+/** Fit, or a percentage where 100 shows one composition pixel per CSS pixel. */
+export type Zoom = "fit" | number;
+export const ZOOM_STEPS = [50, 100, 200, 400] as const;
+const MAX_ZOOM = 400;
+// Chromium reports a pinch as Ctrl+wheel steps of -100 * ln(scale), so this follows the
+// fingers exactly. A mouse wheel notch is 100 or more; capping it makes a notch about 1.27x.
+const WHEEL_STEP = 24;
+const CENTRE = { x: 0.5, y: 0.5 };
+
+/**
+ * The picture's offset along one stage axis. A picture that fits is centred; a larger one
+ * puts `focus` (0 to 1 across the picture) at the middle without uncovering either edge.
+ */
+function place(start: number, end: number, size: number, focus: number) {
+  if (size <= end - start) return Math.floor((start + end - size) / 2);
+  return Math.round(
+    Math.min(start, Math.max(end - size, (start + end) / 2 - focus * size)),
+  );
+}
 
 /** Includes live verification, navigation, preparation, and the first fully visible paint. */
 const READY_TIMEOUT = 15_000;
@@ -77,6 +97,7 @@ export function Viewer({
   composition,
   change,
   zoom,
+  onZoom,
   mode,
   fullscreen,
   notes,
@@ -90,6 +111,7 @@ export function Viewer({
   /** The preview watcher owns invalidation, including edits from other tabs and disk. */
   change: { revision: number; path: string; version: string | null };
   zoom: Zoom;
+  onZoom(zoom: Zoom): void;
   mode: EditorMode;
   fullscreen: boolean;
   notes: readonly ReviewItem[];
@@ -189,6 +211,18 @@ export function Viewer({
     null,
   );
   const [stageSize, setStageSize] = useState({ width: 0, height: 0 });
+  const [focus, setFocus] = useState(CENTRE);
+  if (zoom === "fit" && focus !== CENTRE) setFocus(CENTRE);
+  const [hand, setHand] = useState<"grab" | "grabbing" | null>(null);
+  const hovered = useRef(false);
+  const spaceHeld = useRef(false);
+  const panned = useRef(false);
+  const pan = useRef<{
+    id: number;
+    x: number;
+    y: number;
+    focus: { x: number; y: number };
+  } | null>(null);
   const [handoff, transition] = useReducer(transitionHandoff, {
     kind: "showing",
     confirmed: null,
@@ -1254,31 +1288,131 @@ export function Viewer({
   };
 
   const fit = live ?? { width: 1920, height: 1080 };
-  const scale =
-    zoom === "actual" && !reserveNote
-      ? 1
-      : fullscreen
-        ? Math.min(stageSize.width / fit.width, stageSize.height / fit.height)
-        : Math.min(
-            (stageSize.width - (reserveNote ? POPOVER_WIDTH + 48 : 24)) /
-              fit.width,
-            (stageSize.height - 12) / fit.height,
-          );
+  const fitScale = fullscreen
+    ? Math.min(stageSize.width / fit.width, stageSize.height / fit.height)
+    : Math.min(
+        (stageSize.width - (reserveNote ? POPOVER_WIDTH + 48 : 24)) / fit.width,
+        (stageSize.height - 12) / fit.height,
+      );
+  const zoomed = typeof zoom === "number" && !reserveNote;
+  const scale = zoomed ? zoom / 100 : fitScale;
   const width = Math.max(0, Math.floor(fit.width * scale));
   const height = Math.max(0, Math.floor(fit.height * scale));
   useLayoutEffect(() => {
     for (const connection of connections.current.values()) connection.resize();
   }, [width, height, fit.width, fit.height]);
+  const top = fullscreen ? 0 : 12;
   const box = {
     width,
     height,
     left:
       reserveNote && !fullscreen
         ? 12
-        : Math.floor((stageSize.width - width) / 2),
-    top: fullscreen
-      ? Math.floor((stageSize.height - height) / 2)
-      : Math.floor((stageSize.height - height + 12) / 2),
+        : place(0, stageSize.width, width, focus.x),
+    top: place(top, stageSize.height, height, focus.y),
+  };
+  const shownView = {
+    box,
+    top,
+    stageSize,
+    fit,
+    fitScale,
+    scale,
+    zoomed,
+    onZoom,
+    // NoteLayer, which takes typed keys while a draft is open, is not mounted in fullscreen.
+    noteTyping: !!draftId && !fullscreen,
+  };
+  const view = useRef(shownView);
+  view.current = shownView;
+
+  // Ctrl+wheel and pinch zoom about the pointer, one step per frame.
+  useEffect(() => {
+    const element = stage.current;
+    if (!element) return;
+    let wheel: { factor: number; x: number; y: number } | null = null;
+    const onWheel = (event: WheelEvent) => {
+      if (!event.ctrlKey) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const delta = Math.max(-WHEEL_STEP, Math.min(WHEEL_STEP, event.deltaY));
+      const pending = wheel;
+      wheel = {
+        factor: Math.exp(-delta / 100) * (pending?.factor ?? 1),
+        x: event.clientX,
+        y: event.clientY,
+      };
+      if (pending) return;
+      requestAnimationFrame(() => {
+        if (!wheel) return;
+        const { factor, x, y } = wheel;
+        wheel = null;
+        const { box, top, stageSize, fit, fitScale, scale, onZoom } =
+          view.current;
+        const next = Math.min(MAX_ZOOM / 100, scale * factor);
+        if (next <= fitScale) return onZoom("fit");
+        const origin = element.getBoundingClientRect();
+        const px = x - origin.left;
+        const py = y - origin.top;
+        setFocus({
+          x:
+            (px - box.left) / box.width +
+            (stageSize.width / 2 - px) / (fit.width * next),
+          y:
+            (py - box.top) / box.height +
+            ((top + stageSize.height) / 2 - py) / (fit.height * next),
+        });
+        onZoom(next * 100);
+      });
+    };
+    element.addEventListener("wheel", onWheel, { passive: false });
+    return () => element.removeEventListener("wheel", onWheel);
+  }, []);
+
+  // Over a zoomed picture Space is the hand: playback toggles on release, unless it panned.
+  useEffect(() => {
+    const down = (event: KeyboardEvent) => {
+      if (event.code !== "Space") return;
+      if (spaceHeld.current) return event.preventDefault();
+      if (
+        !view.current.zoomed ||
+        !hovered.current ||
+        view.current.noteTyping ||
+        useSource.getState().shown ||
+        actionFor(event) !== "controlPlayToggle"
+      )
+        return;
+      event.preventDefault();
+      spaceHeld.current = true;
+      panned.current = false;
+      setHand("grab");
+    };
+    const release = () => {
+      spaceHeld.current = false;
+      if (!pan.current) setHand(null);
+    };
+    const leave = () => {
+      pan.current = null;
+      release();
+    };
+    const up = (event: KeyboardEvent) => {
+      if (event.code !== "Space" || !spaceHeld.current) return;
+      release();
+      if (!panned.current) transport.dispatch({ type: "toggle" });
+    };
+    window.addEventListener("keydown", down, true);
+    window.addEventListener("keyup", up, true);
+    window.addEventListener("blur", leave);
+    return () => {
+      window.removeEventListener("keydown", down, true);
+      window.removeEventListener("keyup", up, true);
+      window.removeEventListener("blur", leave);
+    };
+  }, []);
+  const endPan = (event: React.PointerEvent) => {
+    if (pan.current?.id !== event.pointerId) return;
+    pan.current = null;
+    setHand(spaceHeld.current ? "grab" : null);
   };
   const railWidth = Math.min(
     Math.max(0, Math.floor(stageSize.width) - 24),
@@ -1327,6 +1461,42 @@ export function Viewer({
         fullscreen ? "edit-stage" : "edit-stage edit-stage-with-programme"
       }
       data-handoff={handoff.kind}
+      // A captured pan takes its cursor from the stage, not the overlay under the pointer.
+      style={hand ? { cursor: hand } : undefined}
+      onPointerEnter={() => (hovered.current = true)}
+      onPointerLeave={() => (hovered.current = false)}
+      onPointerDownCapture={(event) => {
+        if (
+          !zoomed ||
+          !(event.button === 1 || (event.button === 0 && spaceHeld.current))
+        )
+          return;
+        event.preventDefault();
+        event.stopPropagation();
+        event.currentTarget.setPointerCapture(event.pointerId);
+        pan.current = {
+          id: event.pointerId,
+          x: event.clientX,
+          y: event.clientY,
+          focus: {
+            x: (stageSize.width / 2 - box.left) / width,
+            y: ((top + stageSize.height) / 2 - box.top) / height,
+          },
+        };
+        panned.current = true;
+        setHand("grabbing");
+      }}
+      onPointerMove={(event) => {
+        const start = pan.current;
+        if (start?.id !== event.pointerId) return;
+        setFocus({
+          x: start.focus.x - (event.clientX - start.x) / width,
+          y: start.focus.y - (event.clientY - start.y) / height,
+        });
+      }}
+      onPointerUp={endPan}
+      onPointerCancel={endPan}
+      onLostPointerCapture={endPan}
       // A press on the stage around the picture selects nothing.
       onPointerDown={(event) => {
         if (
@@ -1445,6 +1615,12 @@ export function Viewer({
           notes={notes}
           onOpenNote={onOpenNote}
           onSave={onSaveNote}
+        />
+      )}
+      {hand && (
+        <div
+          className="edit-hand"
+          data-grabbing={hand === "grabbing" || undefined}
         />
       )}
     </div>

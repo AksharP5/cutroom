@@ -78,7 +78,6 @@ test("a long transcript reads as lines, a stretch of it as words, and edits answ
     // The import answers with the transcript's counts, not its 2,400 words.
     const imported = await call("subtitles_import", {
       mediaPath: "talk.mp4",
-      elementId: "talk",
       format: "srt",
       text: srt,
     });

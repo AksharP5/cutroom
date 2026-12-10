@@ -1,7 +1,3 @@
-import {
-  findTargetElement,
-  parseSourceDocument,
-} from "@hyperframes/studio-server";
 import type { Transcript, TranscriptWord } from "../../shared/project";
 import { HttpError } from "../../shared/errors";
 import { localMediaPath } from "../../shared/media";
@@ -59,49 +55,6 @@ const inSourceOrder = (transcript: Transcript) =>
     .map((word, index) => ({ word, index }))
     .sort((a, b) => a.word.start - b.word.start);
 
-export function mediaElement(
-  document: Document,
-  elementId: string,
-): Element | null {
-  const selected = findTargetElement(document, { id: elementId });
-  if (selected) return selected;
-  const index = /^media:(\d+)$/.exec(elementId)?.[1];
-  return index === undefined
-    ? null
-    : (document.querySelectorAll("video, audio").item(Number(index)) ?? null);
-}
-
-export function originalClip(source: string, elementId: string) {
-  const { document } = parseSourceDocument(source);
-  const media = mediaElement(document, elementId);
-  if (!media || !["VIDEO", "AUDIO"].includes(media.tagName.toUpperCase()))
-    throw new HttpError(
-      422,
-      "Choose the video or audio element to edit its script.",
-    );
-  const start = Number(media.getAttribute("data-start") ?? "0");
-  const duration = Number(media.getAttribute("data-duration"));
-  const mediaStart = Number(
-    media.getAttribute("data-media-start") ??
-      media.getAttribute("data-playback-start") ??
-      "0",
-  );
-  const playbackRate = Number(media.getAttribute("data-playback-rate") ?? "1");
-  if (
-    ![start, duration, mediaStart, playbackRate].every(Number.isFinite) ||
-    start < 0 ||
-    duration <= 0 ||
-    mediaStart < 0 ||
-    playbackRate <= 0
-  ) {
-    throw new HttpError(
-      422,
-      "Script editing needs a media clip with numeric start, duration, and playback rate.",
-    );
-  }
-  return { html: media.outerHTML, start, duration, mediaStart, playbackRate };
-}
-
 /**
  * Where each of a transcript's words plays on the timeline. Every piece of the transcript's file
  * counts, however it got there. A word plays wherever a piece plays its midpoint, earliest first,
@@ -113,15 +66,6 @@ export function originalClip(source: string, elementId: string) {
  */
 function wordPlaces(transcript: Transcript, timeline: Timeline) {
   const { fps } = timeline;
-  // Pieces name the file as the transcript's clip did, so compare their paths as written.
-  const media = parseSourceDocument(
-    transcript.original.html,
-  ).document.querySelector("video, audio");
-  const src =
-    media?.getAttribute("src") ??
-    media?.querySelector("source")?.getAttribute("src");
-  const file =
-    (src && localMediaPath(transcript.sourceFile, src)) ?? transcript.mediaPath;
   // A disabled track plays nothing; a muted or soloed-out one plays no sound.
   const mix = trackMix(timeline);
   const ofFile = timeline.clips.filter(
@@ -131,7 +75,7 @@ function wordPlaces(transcript: Transcript, timeline: Timeline) {
       (clip.kind === "video" || isAudioKind(clip.kind)) &&
       clip.mediaStart !== null &&
       clip.src !== null &&
-      localMediaPath(transcript.sourceFile, clip.src) === file,
+      localMediaPath(transcript.sourceFile, clip.src) === transcript.mediaPath,
   );
   // Words are heard where the file's sound plays and the mix lets it through. A muted picture
   // plays them only when the file is heard nowhere, as when a separate recording carries it.
@@ -249,16 +193,6 @@ function wordPlaces(transcript: Transcript, timeline: Timeline) {
 type Places = ReturnType<typeof wordPlaces>;
 type Placed = Places["pieces"][number];
 
-/** Whether a clip plays any of a transcript's words, as a piece of its take does. */
-export const playsWordsOf = (
-  transcript: Transcript,
-  timeline: Timeline,
-  clipId: string,
-) =>
-  wordPlaces(transcript, timeline).places.some((places) =>
-    places.some(({ clip }) => clip.id === clipId),
-  );
-
 /** A transcript's words as the timeline plays them, each at the place the script shows it. */
 export function transcriptView(transcript: Transcript, timeline: Timeline) {
   const { pieces, shown, at } = wordPlaces(transcript, timeline);
@@ -282,12 +216,9 @@ export function transcriptView(transcript: Transcript, timeline: Timeline) {
   }
   return {
     ...transcript,
-    original: {
-      ...transcript.original,
-      start: pieces.length
-        ? Math.min(...pieces.map((piece) => piece.start))
-        : transcript.original.start,
-    },
+    start: pieces.length
+      ? Math.min(...pieces.map((piece) => piece.start))
+      : null,
     words,
     duration: round(duration),
   };

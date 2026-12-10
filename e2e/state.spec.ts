@@ -179,13 +179,11 @@ test("a transcription job survives leaving its project and retries a temporary p
       json: {
         media: [
           {
-            elementId: "speech",
             mediaPath: "speech.wav",
             sourceFile: "index.html",
             label: "Speech",
             kind: "audio",
-            start: 0,
-            duration: 12,
+            uses: 1,
           },
         ],
       },

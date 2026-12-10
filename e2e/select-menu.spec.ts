@@ -140,18 +140,18 @@ test("chat history, footage and viewer pickers support mouse and keyboard select
     expect(response.status()).toBe(201);
   }
   await mkdir(join(project.path, "assets"), { recursive: true });
-  const media = join(project.path, "assets/voice.wav");
-  await promisify(execFile)("ffmpeg", [
-    "-v",
-    "error",
-    "-f",
-    "lavfi",
-    "-i",
-    "anullsrc=r=16000:cl=mono",
-    "-t",
-    "1",
-    media,
-  ]);
+  for (const name of ["first", "second"])
+    await promisify(execFile)("ffmpeg", [
+      "-v",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      "anullsrc=r=16000:cl=mono",
+      "-t",
+      "1",
+      join(project.path, `assets/${name}.wav`),
+    ]);
   const source = SourceSchema.parse(
     await (
       await request.get(`/api/cutroom/projects/${project.id}/source`)
@@ -165,7 +165,7 @@ test("chat history, footage and viewer pickers support mouse and keyboard select
         expectedVersion: source.version,
         content: source.content.replace(
           "</main>",
-          '<audio id="first" aria-label="first" src="assets/voice.wav" data-start="0" data-duration="0.5" data-track-index="3"></audio><audio id="second" aria-label="second" src="assets/voice.wav" data-start="0.5" data-duration="0.5" data-track-index="3"></audio></main>',
+          '<audio id="first" src="assets/first.wav" data-start="0" data-duration="0.5" data-track-index="3"></audio><audio id="second" src="assets/second.wav" data-start="0.5" data-duration="0.5" data-track-index="3"></audio></main>',
         ),
       },
     },
@@ -193,12 +193,12 @@ test("chat history, footage and viewer pickers support mouse and keyboard select
   await page.getByRole("button", { name: "Script", exact: true }).click();
   const footage = page.getByLabel("Footage", { exact: true });
   await footage.click();
-  await page.getByRole("option", { name: "second", exact: true }).click();
-  await expect(footage).toHaveText("second");
+  await page.getByRole("option", { name: "second.wav", exact: true }).click();
+  await expect(footage).toHaveText("second.wav");
   await footage.press("ArrowDown");
   await page.keyboard.press("ArrowUp");
   await page.keyboard.press("Enter");
-  await expect(footage).toHaveText("first");
+  await expect(footage).toHaveText("first.wav");
   await expect(footage).toBeFocused();
   const zoom = page.locator(".shell-fit");
   await (await menuRow(page, "Viewer", "100%")).click();

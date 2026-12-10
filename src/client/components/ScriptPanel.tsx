@@ -19,9 +19,9 @@ import {
   MediaListSchema,
   SourceSchema,
   TranscriptEditSchema,
+  TranscriptImportedSchema,
   TranscriptJobSchema,
   TranscriptListSchema,
-  TranscriptViewSchema,
   WordSchema,
   type MediaClip,
   type TranscriptJob,
@@ -55,8 +55,15 @@ function readJob(projectId: string) {
   }
 }
 
-const clipKey = (clip: Pick<MediaClip, "sourceFile" | "elementId">) =>
-  `${clip.sourceFile}:${clip.elementId}`;
+/** A words file: the words, or an object holding them. */
+const WordsFileSchema = z
+  .union([z.array(WordSchema), z.object({ words: z.array(WordSchema) })])
+  .transform((file) => (Array.isArray(file) ? file : file.words));
+
+/** Footage lists each file a timeline plays once; it has at most one script there. */
+type Footage = Pick<MediaClip, "sourceFile" | "mediaPath" | "label">;
+const clipKey = (clip: Pick<Footage, "sourceFile" | "mediaPath">) =>
+  `${clip.sourceFile}:${clip.mediaPath}`;
 
 type TranscriptWord = TranscriptView["words"][number];
 
@@ -219,18 +226,17 @@ export const ScriptPanel = memo(function ScriptPanel({
   useEffect(() => () => refreshRequest.current?.abort(), []);
 
   const clips = useMemo(() => {
-    const all = new Map((media ?? []).map((clip) => [clipKey(clip), clip]));
+    const all = new Map<string, Footage>(
+      (media ?? []).map((clip) => [clipKey(clip), clip]),
+    );
+    // A script stays reachable after every clip of its file leaves the timeline.
     for (const transcript of views) {
       const key = clipKey(transcript);
       if (!all.has(key))
         all.set(key, {
-          elementId: transcript.elementId,
           sourceFile: transcript.sourceFile,
           mediaPath: transcript.mediaPath,
           label: transcript.mediaPath.split("/").at(-1) ?? transcript.mediaPath,
-          kind: "video",
-          start: transcript.original.start,
-          duration: transcript.duration,
         });
     }
     return [...all.values()];
@@ -435,7 +441,9 @@ export const ScriptPanel = memo(function ScriptPanel({
     if (!active || !selectedWords.length) return;
     const time =
       selectedWords.find((word) => word.timelineStart !== null)
-        ?.timelineStart ?? active.original.start;
+        ?.timelineStart ??
+      active.start ??
+      0;
     onAsk(
       `At ${timecode(time)}, about this passage from ${active.mediaPath} in ${active.sourceFile}:\n\n"${selectedWords.map((word) => word.text).join(" ")}"\n\n`,
     );
@@ -530,36 +538,32 @@ export const ScriptPanel = memo(function ScriptPanel({
             if (!file || !selectedClip || busy) return;
             setBusy(true);
             setError("");
+            setNotice("");
             const format = /\.(srt|vtt)$/i.exec(file.name)?.[1]?.toLowerCase();
             void file
               .text()
               .then(async (text) => {
-                if (format) {
-                  const imported = await api(
-                    `/projects/${projectId}/transcripts/subtitles`,
-                    TranscriptViewSchema,
-                    json("POST", { ...selectedClip, format, text }),
-                  );
-                  setSelectedClipKey(clipKey(imported));
-                  await onChange();
-                  return;
-                }
-                const value: unknown = JSON.parse(text);
-                const parsed = z
-                  .union([
-                    z.array(WordSchema),
-                    z.object({ words: z.array(WordSchema) }),
-                  ])
-                  .parse(value);
                 const imported = await api(
-                  `/projects/${projectId}/transcripts/import`,
-                  TranscriptViewSchema,
-                  json("POST", {
-                    ...selectedClip,
-                    words: Array.isArray(parsed) ? parsed : parsed.words,
-                  }),
+                  `/projects/${projectId}/transcripts/${format ? "subtitles" : "import"}`,
+                  TranscriptImportedSchema,
+                  json(
+                    "POST",
+                    format
+                      ? { ...selectedClip, format, text }
+                      : {
+                          ...selectedClip,
+                          words: WordsFileSchema.parse(JSON.parse(text)),
+                        },
+                  ),
                 );
                 setSelectedClipKey(clipKey(imported));
+                const cleared = imported.captionCorrectionsCleared;
+                if (imported.replaced)
+                  setNotice(
+                    cleared
+                      ? `Replaced the script. ${cleared} caption ${cleared === 1 ? "correction was" : "corrections were"} cleared.`
+                      : "Replaced the script.",
+                  );
                 await onChange();
               })
               .catch((error: unknown) =>
