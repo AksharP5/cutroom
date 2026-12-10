@@ -20,8 +20,7 @@
  *
  * Runs under Node, not Bun: Playwright's library loses its browser under Bun. Each invocation
  * starts the editor's own server on a private port, copies the project for it, launches one
- * browser, and stops both before it exits. See docs/performance.md, "Cutroom vs HyperFrames
- * Studio".
+ * browser, and stops both before it exits.
  */
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
