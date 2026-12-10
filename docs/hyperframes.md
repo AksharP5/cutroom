@@ -17,4 +17,4 @@ Keep upstream license and copyright notices. Mark every upstream file Cutroom ed
 
 Change engine and producer behaviour in their vendored source too. When the change needs Cutroom code, such as its ramp audio, add a member to `RenderHost` in `vendor/hyperframes/packages/engine/src/services/renderHost.ts` and have the engine call it; vendored code never imports Cutroom. `registerRenderIsolation` sets the host as it registers its hooks, through the `@hyperframes/engine/render-host` entry point, which is the module the engine itself imports. A member that needs the engine imports its Cutroom module when first called.
 
-Change the browser runtime in `vendor/hyperframes/packages/core/src`, never by editing its built text: the minifier renames hundreds of names after any source edit, so a string patch against the build breaks on the next change. Cutroom serves the built runtime unchanged to the editor and to Library previews, and both routes have tests that compare the response to the vendor build.
+Change the browser runtime in `vendor/hyperframes/packages/core/src` and run `bun run build:hyperframes`.
