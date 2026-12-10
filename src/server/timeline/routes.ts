@@ -35,6 +35,7 @@ import type { Context } from "hono";
 import { fileContentVersion } from "@hyperframes/studio-server";
 import { HttpError } from "../../shared/errors";
 import { isTimelinePath } from "../../shared/sourcePaths";
+import type { OfflinePictures } from "../../shared/preview";
 import type { Project, ProjectSummary } from "../../shared/project";
 import {
   TimelineError,
@@ -44,6 +45,7 @@ import {
   canonicalTimeline,
   toSeconds,
   copyClips,
+  trackLabel,
 } from "../../shared/timeline/apply";
 import type { ClipOrigin } from "../../shared/timeline/apply";
 import {
@@ -108,12 +110,13 @@ import {
   timelineContent,
   timelineReadbackMatches,
   settingsOf,
+  sourceVariables,
 } from "./composition";
 import type { HostedComposition, ParsedComposition } from "./composition";
 import type { HistoryWho } from "../history/historyLog";
 import { joinSourceCheck, rejoinSourceCheck } from "./joinSource";
 import { animationFeedback } from "./animationFeedback";
-import { mediaFacts } from "./media";
+import { mediaFacts, offlineClipFiles, picturesAt } from "./media";
 import { readTimeline } from "./read";
 import { prepareFrozenFrames, saveFrozenFrames } from "./freeze";
 import { freezeCompanion } from "../projects/freezeAssets";
@@ -1124,6 +1127,37 @@ export function createTimelineRoutes(
       c.req.query("clipEdits") === "1",
     );
     return c.json(snapshot, snapshot.error === undefined ? 200 : 422);
+  });
+  // The picture clips at a frame whose file is missing. The frame itself draws without them.
+  api.get("/projects/:id/timeline/offline", async (c) => {
+    const project = await store.get(c.req.param("id"));
+    const composition = canonicalProjectPath(
+      c.req.query("composition") ?? "index.html",
+    );
+    const { frame } = parseInput(
+      z.object({ frame: z.coerce.number().int().nonnegative() }),
+      c.req.query(),
+    );
+    const { source, scope, parsed } = await read(project, composition);
+    const { timeline } = parsed;
+    const declarations = () =>
+      sourceVariables(source.content, scope).declarations;
+    const clips = await Promise.all(
+      picturesAt(timeline.clips, frame).map(async (clip) => ({
+        track: trackLabel(timeline, clip.track),
+        files: await offlineClipFiles(
+          project,
+          composition,
+          [clip],
+          declarations,
+        ),
+      })),
+    );
+    return c.json(
+      clips.flatMap(({ track, files }) =>
+        files.map((path) => ({ track, path })),
+      ) satisfies OfflinePictures,
+    );
   });
   api.post("/projects/:id/timeline/changes", async (c) => {
     const project = await store.get(c.req.param("id"));
