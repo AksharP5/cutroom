@@ -3,13 +3,14 @@ import { join } from "node:path";
 import type { APIRequestContext, Page } from "@playwright/test";
 import { z } from "zod";
 import { ProjectSchema } from "../src/shared/project";
+import { blockFont } from "../tests/test-font";
 import { expect, test } from "./fixtures";
 import { waitForPreview } from "./preview-ready";
 
 type Write = {
   /** The write's route under the project's API path. */
   route: string;
-  /** The project's index.html, or the composition file and its contents. */
+  /** Files written over the new project, such as its index.html. */
   files: Record<string, string>;
   /** The file the write changes. */
   file: string;
@@ -127,6 +128,32 @@ const writes: Record<string, Write> = {
     file: "index.html",
     edit: (page) => wordsVariable(page, "New variable…"),
   },
+  // The dialog keeps Undo out until the font is added, unless it is closed first.
+  "font import": {
+    route: "/fonts/import",
+    files: {},
+    file: "index.html",
+    edit: async (page) => {
+      await page.locator('.tl-lanes [data-clip="headline"]').click();
+      await inspector(page)
+        .locator("summary", { hasText: /^Style$/ })
+        .click();
+      await inspector(page)
+        .getByRole("combobox", { name: "Font", exact: true })
+        .click();
+      await page
+        .getByRole("option", { name: "Add font...", exact: true })
+        .click();
+      const dialog = page.getByRole("dialog", { name: "Add font" });
+      await dialog.getByLabel("Font files").setInputFiles({
+        name: "block.ttf",
+        mimeType: "font/ttf",
+        buffer: Buffer.from(blockFont({ family: "Cutroom Block" })),
+      });
+      await page.keyboard.press("Escape");
+      await expect(dialog).toBeHidden();
+    },
+  },
 };
 
 async function open(request: APIRequestContext, name: string, write: Write) {
@@ -153,7 +180,7 @@ for (const [name, write] of Object.entries(writes))
         const project = await open(request, name, write);
         const url = `/api/cutroom/projects/${project.id}`;
         const file = join(project.path, write.file);
-        const before = write.files[write.file]!;
+        const before = await readFile(file, "utf8");
         await page.goto(`/#project/${project.id}`);
         await waitForPreview(page);
         // The server makes the write, but its reply reaches the page only after Undo is pressed.

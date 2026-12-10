@@ -369,7 +369,7 @@ Titles an agent wrote as sub-composition files or root scripts are left as they 
 - Search Google Fonts, pick a family and tick the weights you want, then Add. Cutroom downloads one file per weight.
 - Or choose **Import files**, or drop files on the dialog: `.ttf`, `.otf`, `.woff` or `.woff2`, up to 20 MB each. The family, weight and italic come from the font file itself; a variable font keeps its whole weight range.
 
-Either way the files are copied into the project's `assets/fonts` folder and declared with `@font-face` in `index.html`, so the viewer and every export use those files, with no network needed after the download. The family then shows in every Font menu and agents can use it. Adding a font is one undo step, and undo removes its files too. A family `index.html` already declares by hand is refused, so an added font never shadows one you wrote. Without a connection, the Google search and download say so and nothing is written.
+Either way the files are copied into the project's `assets/fonts` folder and declared with `@font-face` in `index.html`, so the viewer and every export use those files, with no network needed after the download. The family then shows in every Font menu and agents can use it. Adding a font is one undo step, and undo removes its files too. Closing the dialog before the font is added still adds it, but leaves the clip's font as it was. A family `index.html` already declares by hand is refused, so an added font never shadows one you wrote. Without a connection, the Google search and download say so and nothing is written.
 
 ### Transitions
 
