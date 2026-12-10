@@ -153,7 +153,7 @@ Alt+V pastes the copied clip's transform and keyframes, grade, region, and const
 
 Shift+R holds the whole video clip on the current frame, keeping its original position, length, fades, and keyframes. Linked sound stays in place. Freeze frame in the clip menu still inserts a silent two-second freeze.
 
-Ctrl+Alt+K opens a sheet of every shortcut by area, generated from this table. Type to search names and keys; Esc closes it. Settings has a button for it too. The key is the one the owner's Resolve preset gives Keyboard Customization, `resolveCustomizedActions`, which is also Resolve's default. The sheet lists the keys and does not change them.
+Ctrl+Alt+K opens a sheet of every shortcut by area, generated from this table. Type to search names and keys; Up and Down move through the actions the current screen can run, and Enter or a click closes the sheet and runs one on the panel that had focus. Esc closes it. Settings has a button for it too. The key is the one the owner's Resolve preset gives Keyboard Customization, `resolveCustomizedActions`, which is also Resolve's default. The sheet lists the keys and does not change them.
 
 Alt+Shift+S shows or hides the viewer's safe zones and Shift+G its thirds grid. Resolve's Safe Area toggle, `viewSafeAreaToggle`, has no key in the owner's preset and Resolve has no grid action, so both keys are Cutroom's choice: neither is bound in that preset or in Cutroom.
 
