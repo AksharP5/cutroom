@@ -85,7 +85,7 @@ import {
   type LockedRenderConfig,
   recomputePlanHashFromPlanDir,
 } from "../render/stages/freezePlan.js";
-import { sha256Hex } from "../render/stages/planHash.js";
+import { sha256File, sha256Hex } from "../render/stages/planHash.js";
 import { applyRuntimeEnvSnapshot } from "../render/runtimeEnvSnapshot.js";
 import {
   VIRTUAL_TIME_SHIM,
@@ -477,7 +477,7 @@ export { readWebGlVendorInfoFromCanvas } from "@hyperframes/engine";
  * compare across retries to enforce the byte-identical-retry contract.
  */
 function hashChunkOutput(outputPath: string, kind: "file" | "frame-dir"): string {
-  if (kind === "file") return sha256Hex(readFileSync(outputPath));
+  if (kind === "file") return sha256File(outputPath);
   const entries = readdirSync(outputPath)
     .filter((name) => /\.(png|jpg|jpeg)$/i.test(name))
     .sort();
