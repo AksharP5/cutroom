@@ -42,7 +42,7 @@ import { canonicalAssetPath, projectWritePath } from "../projects/path";
 import type { ProjectStore } from "../projects/store";
 import { localMediaPath } from "../../shared/media";
 import { followTranscript, placedCaptions } from "../captions/project";
-import { cutCommands, restoreCommands, transcriptView } from "./cuts";
+import { cutCommands, cutEdges, restoreCommands, transcriptView } from "./cuts";
 import { fileLevels } from "../media/levels";
 import type { MediaService } from "../media/service";
 
@@ -422,6 +422,27 @@ export function createTranscriptService(
               expectedVersion: cut.version,
             },
           ]);
+        // A cut notes the clip edges it trimmed for Restore; any cut or restore of these words
+        // drops the notes it had for them.
+        const saved = await store.document(project);
+        const script = saved.transcripts.find(({ id }) => id === transcript.id);
+        if (script) {
+          const kept = (script.cutEdges ?? []).filter(
+            ({ words }) => !words.some((id) => wordIds.has(id)),
+          );
+          const added =
+            input.action === "cut"
+              ? cutEdges(timeline, edited.timeline, removed, captionIds).map(
+                  (note) => ({ id: randomUUID(), ...note }),
+                )
+              : [];
+          if (added.length || kept.length !== (script.cutEdges ?? []).length) {
+            const notes = [...kept, ...added];
+            if (notes.length) script.cutEdges = notes;
+            else delete script.cutEdges;
+            await store.writeDocument(project, saved);
+          }
+        }
         return result(edited.timeline);
       },
       who,

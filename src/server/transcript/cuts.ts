@@ -1,4 +1,4 @@
-import type { Transcript, TranscriptWord } from "../../shared/project";
+import type { CutEdge, Transcript, TranscriptWord } from "../../shared/project";
 import { HttpError } from "../../shared/errors";
 import { localMediaPath } from "../../shared/media";
 import {
@@ -289,8 +289,9 @@ export function transcriptView(transcript: Transcript, timeline: Timeline) {
     duration += Math.max(0, piece.end - Math.max(piece.start, reached));
     reached = Math.max(reached, piece.end);
   }
+  const { cutEdges: _cutEdges, ...script } = transcript;
   return {
-    ...transcript,
+    ...script,
     start: pieces.length
       ? Math.min(...pieces.map((piece) => piece.start))
       : null,
@@ -417,8 +418,8 @@ function cutEdge(
  * razor inside a word or a pause leaves none of it behind. Selected words already cut change
  * nothing.
  *
- * `removed` is each range in frames, as the timeline is before the cut; `also` marks one the
- * script shows none of these words in, such as the cold open's copy.
+ * `removed` is each range in frames, as the timeline is before the cut, with the ids of the words
+ * it takes; `also` marks one the script shows none of these words in, such as the cold open's copy.
  */
 export function cutCommands(
   transcript: Transcript,
@@ -480,7 +481,7 @@ export function cutCommands(
     cutBefore = cut ? word : undefined;
     previous = word;
   }
-  type Range = { from: number; to: number; also: boolean };
+  type Range = { from: number; to: number; also: boolean; words: Set<string> };
   /**
    * A run's frames in a piece. Beside a cut word, the edge goes to where a cut of that word left
    * the piece, or stays at the run's own word when the piece's edge lies partway into the pause.
@@ -549,9 +550,15 @@ export function cutCommands(
       if (last && stretch.from <= last.to) {
         last.to = Math.max(last.to, stretch.to);
         last.also &&= stretch.also;
+        for (const word of stretch.run.words) last.words.add(word.id);
       } else if (stretch.to > stretch.from) {
-        const { from, to, also } = stretch;
-        ranges.push({ from, to, also });
+        const { from, to, also, run } = stretch;
+        ranges.push({
+          from,
+          to,
+          also,
+          words: new Set(run.words.map(({ id }) => id)),
+        });
       }
     }
     return ranges;
@@ -665,6 +672,61 @@ export function cutCommands(
 }
 
 /**
+ * The clip edges a Script cut trimmed, for Restore to give back: a clip with one edge inside a
+ * range the cut removed, such as a piece that played only part of a word, or a title, B-roll or bed
+ * that started or ended inside the cut. Each note keeps the clip as the cut left it. `skip` names
+ * clips that follow the words by other means, such as captions.
+ */
+export function cutEdges(
+  before: Timeline,
+  after: Timeline,
+  removed: ReturnType<typeof cutCommands>["removed"],
+  skip: ReadonlySet<string>,
+) {
+  const tracks = rangeTracks(before, true);
+  const cut = new Map(after.clips.map((clip) => [clip.id, clip]));
+  return removed
+    .filter(({ also }) => !also)
+    .map(({ from, to, words }) => ({
+      words: [...words],
+      edges: before.clips.flatMap((clip): CutEdge[] => {
+        if (!tracks.has(clip.track) || skip.has(clip.id)) return [];
+        const end = clip.start + clip.duration;
+        const edge =
+          clip.start < from && from < end && end <= to
+            ? ({ edge: "end", frames: end - from } as const)
+            : from <= clip.start && clip.start < to && to < end
+              ? ({ edge: "start", frames: to - clip.start } as const)
+              : undefined;
+        const left = cut.get(clip.id);
+        if (!edge || left?.duration !== clip.duration - edge.frames) return [];
+        // Where a razor's two pieces meet inside the cut, the cut took both sides of the join.
+        const at = edge.edge === "end" ? end : clip.start;
+        const joined =
+          from < at &&
+          at < to &&
+          before.clips.some(
+            (other) =>
+              other.track === clip.track &&
+              (edge.edge === "end"
+                ? other.start === at
+                : other.start + other.duration === at),
+          );
+        if (joined) return [];
+        return [
+          {
+            clipId: clip.id,
+            ...edge,
+            duration: left.duration,
+            mediaStart: left.mediaStart,
+          },
+        ];
+      }),
+    }))
+    .filter(({ edges }) => edges.length);
+}
+
+/**
  * A Script restore as engine commands, the inverse of a cut. Each stretch of selected cut words
  * comes back with the silence beside it: up to a kept piece it touches, or up to the edge a cut of
  * the cut word beside it leaves. The piece it touches plays on into the words, a ripple trim: the
@@ -725,6 +787,24 @@ export function restoreCommands(
     commands.push(command);
   };
   const find = (id: string) => state.clips.find((clip) => clip.id === id)!;
+  const ofFile = (clip: Clip) =>
+    clip.src !== null &&
+    localMediaPath(transcript.sourceFile, clip.src) === transcript.mediaPath;
+  /** A piece of the script's file, or a clip linked to one, which lengthening the piece moves. */
+  const ofTake = (clip: Clip) =>
+    ofFile(clip) ||
+    (clip.link !== null &&
+      state.clips.some((other) => other.link === clip.link && ofFile(other)));
+  /** Runs a step the restore can do without, such as a join the engine refuses. */
+  const attempt = (command: CommandInput) => {
+    try {
+      state = apply(state, CommandSchema.parse(command));
+    } catch (error) {
+      if (error instanceof TimelineError) return;
+      throw error;
+    }
+    commands.push(command);
+  };
   /**
    * Joins a clip with the piece after it on its track where its file runs on, as Join Clips does.
    * Pieces Join Clips refuses, such as ones whose gain differs, stay two pieces.
@@ -740,19 +820,12 @@ export function restoreCommands(
         other.id !== clip.id,
     );
     if (!next) return;
-    const join: CommandInput = {
+    attempt({
       type: "join",
       from: id,
       to: next.id,
       skipUnsupportedSource: true,
-    };
-    try {
-      state = apply(state, CommandSchema.parse(join));
-    } catch (error) {
-      if (error instanceof TimelineError) return;
-      throw error;
-    }
-    commands.push(join);
+    });
   };
   /** Ripple-inserts a copy of `clip` at `at`, its start or end, playing `length` frames. */
   const copy = (clip: Clip, at: "start" | "end", length: number) => {
@@ -975,23 +1048,86 @@ export function restoreCommands(
         `Restoring "${restored.text}" would bring back part of "${uncut.text}", which stays cut. Select the overlapping words together.`,
       );
     }
-    const length = frameOn(clip, to, fps) - frameOn(clip, from, fps);
+    // Where the words come back when they touch a kept piece, and the edges the cut that took
+    // exactly these words noted there, while each clip is still as that cut left it.
+    const point = touchesEarlier
+      ? clip.start + clip.duration
+      : touchesLater
+        ? clip.start
+        : undefined;
+    const ids = new Set(stretch.map(({ id }) => id));
+    const noted = (transcript.cutEdges ?? [])
+      .filter(
+        ({ words }) =>
+          words.length === ids.size && words.every((id) => ids.has(id)),
+      )
+      .flatMap(({ edges }) => edges)
+      .filter((edge) => {
+        const now = state.clips.find((other) => other.id === edge.clipId);
+        return (
+          point !== undefined &&
+          now !== undefined &&
+          now.duration === edge.duration &&
+          (now.mediaStart === null || edge.mediaStart === null
+            ? now.mediaStart === edge.mediaStart
+            : Math.abs(now.mediaStart - edge.mediaStart) <= NEAR) &&
+          (edge.edge === "end" ? now.start + now.duration : now.start) === point
+        );
+      });
+    // Between two kept pieces the words fill the gap exactly; beside a cut word, the piece gets
+    // back what the cut took from its edge.
+    const own =
+      touchesEarlier && touchesLater
+        ? undefined
+        : noted.find(
+            (edge) =>
+              edge.clipId === clip.id &&
+              edge.edge === (touchesEarlier ? "end" : "start"),
+          );
+    const length =
+      own?.frames ?? frameOn(clip, to, fps) - frameOn(clip, from, fps);
     if (length < 1) continue;
+    /** Gives back the edges the cut noted on other media, such as a title that started inside it. */
+    const regainEdges = (at: number) => {
+      for (const edge of noted) {
+        const now = state.clips.find((other) => other.id === edge.clipId);
+        if (
+          !now ||
+          ofTake(now) ||
+          now.duration !== edge.duration ||
+          edge.frames > length
+        )
+          continue;
+        attempt({
+          type: "trim",
+          clipId: edge.clipId,
+          edge: edge.edge,
+          to:
+            edge.edge === "end" ? at + edge.frames : at + length - edge.frames,
+        });
+      }
+    };
     if (touchesEarlier) {
+      const end = clip.start + clip.duration;
       run({
         type: "trim",
         clipId: clip.id,
         edge: "end",
-        to: clip.start + clip.duration + length,
+        to: end + length,
         ripple: true,
       });
       rejoin(clip.id);
+      regainEdges(end);
       continue;
     }
     // Media that started with the take at its head lost its own head to the cut.
     const edge = clip.start;
     const startingThere = state.clips.filter(
       (other) => other.start === edge && other.id !== clip.id,
+    );
+    // An edge the cut noted comes back as noted, not as a head regained.
+    const headless = startingThere.filter(
+      (other) => !noted.some(({ clipId }) => clipId === other.id),
     );
     if (touchesLater) {
       // The words come back at the head of the piece after them, so media the cut took there, such
@@ -1020,7 +1156,8 @@ export function restoreCommands(
         if (ender && apart && ender.start + ender.duration > edge)
           run({ type: "trim", clipId: id, edge: "end", to: edge });
       }
-      regainHeads(startingThere, edge, length, length);
+      regainHeads(headless, edge, length, length);
+      regainEdges(edge);
       continue;
     }
     const id = copy(clip, neighbour === earlier ? "end" : "start", length);
@@ -1033,7 +1170,7 @@ export function restoreCommands(
     });
     if (neighbour === later)
       regainHeads(
-        startingThere,
+        headless,
         edge,
         length,
         frameOn(clip, later.from, fps) - frameOn(clip, from, fps),

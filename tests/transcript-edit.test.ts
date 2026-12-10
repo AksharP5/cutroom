@@ -2371,9 +2371,9 @@ test("a script cut between two earlier ones takes the bed's piece with it, and r
   }
 });
 
-test("cutting and restoring a word gives back the timeline exactly, beside the editor's cuts and Script's own", async () => {
-  // Three linked pieces of one take, each 3.125 s with 0.625 s of the file left out between them,
-  // words every 0.5431 s, and a bed, B-roll and a title the cuts move.
+// Three linked pieces of one take, each 3.125 s with 0.625 s of the file left out between them,
+// words every 0.5431 s, and a bed, B-roll and a title the cuts move. The title starts inside w16.
+async function piecesProject(name: string) {
   const pieces = [0, 1, 2]
     .map(
       (k) =>
@@ -2381,45 +2381,72 @@ test("cutting and restoring a word gives back the timeline exactly, beside the e
     )
     .join("");
   const { fixture, service, project, index } = await offsetProject(
-    "Round trip",
-    `<!doctype html><html><body><main data-composition-id="main" data-width="1920" data-height="1080" data-fps="30" data-duration="9.375">${pieces}<video id="broll" src="broll.mp4" muted style="position:absolute;inset:0" data-start="8" data-duration="1" data-track-index="2" data-media-start="0"></video><div id="title" class="clip" data-start="8.6" data-duration="0.6" data-track-index="3">Title</div><audio id="bed" src="bed.m4a" data-start="0" data-duration="9.375" data-track-index="4" data-media-start="0"></audio></main></body></html>`,
+    name,
+    `<!doctype html><html><body><main data-composition-id="main" data-width="1920" data-height="1080" data-fps="30" data-duration="9.375">${pieces}<video id="broll" src="broll.mp4" muted style="position:absolute;inset:0" data-start="8" data-duration="1" data-track-index="2" data-media-start="0"></video><div id="title" class="clip" data-start="7.7" data-duration="0.6" data-track-index="3">Title</div><audio id="bed" src="bed.m4a" data-start="0" data-duration="9.375" data-track-index="4" data-media-start="0"></audio></main></body></html>`,
   );
+  for (const file of ["broll.mp4", "bed.m4a"])
+    await writeFile(join(project.path, file), "media");
+  const transcript = await service.importTranscript(project, {
+    sourceFile: "index.html",
+    mediaPath: "footage.mp4",
+    language: "en",
+    words: Array.from({ length: 20 }, (_, i) => ({
+      id: `w${i}`,
+      text: "word",
+      start: Number((0.137 + i * 0.5431).toFixed(3)),
+      end: Number((0.467 + i * 0.5431).toFixed(3)),
+    })),
+  });
+  const edit = (action: "cut" | "restore", id: string) =>
+    service.cutWords(project, transcript.id, { action, wordIds: [id] });
+  const timeline = async () => {
+    const { clips, duration } = TimelineViewSchema.parse(
+      await (await fixture.request(`/projects/${project.id}/timeline`)).json(),
+    ).timeline;
+    return { clips, duration };
+  };
+  return { fixture, service, project, index, edit, timeline };
+}
+
+test("cutting and restoring a word gives back the timeline exactly, beside the editor's cuts and Script's own", async () => {
+  const { fixture, service, project, index, edit, timeline } =
+    await piecesProject("Round trip");
   try {
-    for (const file of ["broll.mp4", "bed.m4a"])
-      await writeFile(join(project.path, file), "media");
-    const transcript = await service.importTranscript(project, {
-      sourceFile: "index.html",
-      mediaPath: "footage.mp4",
-      language: "en",
-      words: Array.from({ length: 20 }, (_, i) => ({
-        id: `w${i}`,
-        text: "word",
-        start: Number((0.137 + i * 0.5431).toFixed(3)),
-        end: Number((0.467 + i * 0.5431).toFixed(3)),
-      })),
-    });
-    const edit = (action: "cut" | "restore", id: string) =>
-      service.cutWords(project, transcript.id, { action, wordIds: [id] });
-    const timeline = async () => {
-      const { clips, duration } = TimelineViewSchema.parse(
-        await (
-          await fixture.request(`/projects/${project.id}/timeline`)
-        ).json(),
-      ).timeline;
-      return { clips, duration };
-    };
     const html = await readFile(index, "utf8");
     const original = await timeline();
-    // w9 is mid-piece; w7 and w14 each start a piece, with the editor's lead-in before them.
-    for (const word of ["w9", "w7", "w14"]) {
+    const settings = join(project.path, "cutroom.json");
+    // w9 is mid-piece; w7 and w14 each start a piece, with the editor's lead-in before them; the
+    // editor's cuts run through w5 and w19, and w19 ends the timeline, so its cut trims the bed's
+    // tail; cutting w16 trims the title's head.
+    for (const word of ["w9", "w7", "w14", "w5", "w19", "w16"]) {
       await writeFile(index, html);
       await edit("cut", word);
       await edit("restore", word);
       expect(await timeline(), word).toEqual(original);
     }
-    // Cut one at a time, the second cut takes the pause between them, and restoring it puts it back.
+    // A clip changed since the cut comes back by the timeline alone.
     await writeFile(index, html);
+    await edit("cut", "w16");
+    const { revision } = TimelineViewSchema.parse(
+      await (await fixture.request(`/projects/${project.id}/timeline`)).json(),
+    );
+    expect(
+      (
+        await fixture.request(`/projects/${project.id}/commands`, "POST", {
+          expectedRevision: revision,
+          commands: [{ type: "trim", clipId: "title", edge: "end", to: 260 }],
+        })
+      ).status,
+    ).toBe(200);
+    const { value } = await edit("restore", "w16");
+    expect(value.words.find(({ id }) => id === "w16")?.cut).toBe(false);
+    expect((await timeline()).duration).toBe(original.duration);
+    // Cut one at a time, the second cut takes the pause between them, and restoring it puts it back.
+    // A cut that trims no clip's edge leaves the project's settings as they were.
+    await writeFile(index, html);
+    const before = await readFile(settings, "utf8");
     await edit("cut", "w9");
+    expect(await readFile(settings, "utf8")).toBe(before);
     const one = await timeline();
     await edit("cut", "w10");
     await edit("restore", "w10");
