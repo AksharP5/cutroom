@@ -127,7 +127,7 @@ test("Space-drag and middle-drag pan a zoomed picture, and a Space tap still pla
   const stage = await open(page, request);
   await choose(page, "200%");
   const play = page.getByRole("button", { name: "Play", exact: true });
-  const hand = page.locator(".edit-stage");
+  const hand = page.locator(".edit-hand");
   const centre = {
     x: stage.x + stage.width / 2,
     y: stage.y + stage.height / 2,
@@ -136,7 +136,7 @@ test("Space-drag and middle-drag pan a zoomed picture, and a Space tap still pla
 
   await page.mouse.move(centre.x, centre.y);
   await page.keyboard.down("Space");
-  await expect(hand).toHaveAttribute("data-hand", "grab");
+  await expect(hand).toBeVisible();
   await drag(page, centre, { x: 150, y: 80 }, "left");
   await page.keyboard.up("Space");
   const panned = await pictureBox(page);
@@ -144,7 +144,7 @@ test("Space-drag and middle-drag pan a zoomed picture, and a Space tap still pla
   expect(panned.y - start.y).toBe(80);
   // The press panned, so releasing Space leaves playback alone.
   await expect(play).toHaveAttribute("aria-pressed", "false");
-  await expect(hand).not.toHaveAttribute("data-hand");
+  await expect(hand).toHaveCount(0);
 
   await drag(page, centre, { x: -100, y: -40 }, "middle");
   const middle = await pictureBox(page);
@@ -231,7 +231,7 @@ test("Space over a zoomed picture types into an open note instead of panning or 
   await page.mouse.move(centre.x - 200, centre.y - 100);
   const play = page.getByRole("button", { name: "Play", exact: true });
   await page.keyboard.down("Space");
-  await expect(page.locator(".edit-stage")).not.toHaveAttribute("data-hand");
+  await expect(page.locator(".edit-hand")).toHaveCount(0);
   await page.keyboard.up("Space");
   expect(await play.getAttribute("aria-pressed")).toBe("false");
   await page.keyboard.type("it");

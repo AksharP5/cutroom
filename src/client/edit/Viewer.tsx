@@ -1455,7 +1455,6 @@ export function Viewer({
         fullscreen ? "edit-stage" : "edit-stage edit-stage-with-programme"
       }
       data-handoff={handoff.kind}
-      data-hand={hand ?? undefined}
       onPointerEnter={() => (hovered.current = true)}
       onPointerLeave={() => (hovered.current = false)}
       onPointerDownCapture={(event) => {
@@ -1608,6 +1607,12 @@ export function Viewer({
           notes={notes}
           onOpenNote={onOpenNote}
           onSave={onSaveNote}
+        />
+      )}
+      {hand && (
+        <div
+          className="edit-hand"
+          data-grabbing={hand === "grabbing" || undefined}
         />
       )}
     </div>

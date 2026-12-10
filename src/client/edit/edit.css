@@ -152,14 +152,14 @@
   min-height: 0;
   overflow: hidden;
 }
-/* The hand overrides the cursors picture tools set inline. */
-.edit-stage[data-hand="grab"],
-.edit-stage[data-hand="grab"] * {
-  cursor: grab !important;
+/* Over every picture tool while Space or a middle-button drag pans the picture. */
+.edit-hand {
+  position: absolute;
+  inset: 0;
+  cursor: grab;
 }
-.edit-stage[data-hand="grabbing"],
-.edit-stage[data-hand="grabbing"] * {
-  cursor: grabbing !important;
+.edit-hand[data-grabbing] {
+  cursor: grabbing;
 }
 .edit-picture {
   position: absolute;
