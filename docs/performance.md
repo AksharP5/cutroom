@@ -1117,6 +1117,23 @@ For live-supported edits, byte-identical live/fresh PNG comparisons cover all in
 
 The local full unit run passed 779 tests with five optional skips; the full functional run ran once with 445/448 passing. The scaled case became an explicit reload and the export/trim timeouts passed reruns. CI on `4599690` passed all 779 units, 449 functional tests and 11 performance cases before the final Scale restriction and main integration. On the integrated code, types, 56 focused units, 30 timing/title/gain workflows and both latency cases passed. The latest-main recheck passed 13 title/handoff workflows, including moved-playhead and playback continuity cases. The title/gain regression changes style, words, linked source timing and a fader in one operation, then retains the document for another title edit after a gain-only change. Final-head CI is linked in the PR.
 
+## Bus lookups at 1,000 clips
+
+The runtime checks every grouped media element's bus for a mute each time it syncs its media: when a timing update commits, and on playback ticks. Each check looked for a render-stamped bus with a selector over the whole document, then fell back to the author id. The live preview has no stamps, so every scan came back empty. On review-8, 478 grouped members and 2 buses, the 478 lookups took 9.7 ms in the preview frame. The lookup now walks the browser's live list of `hf-audio-group` elements, which takes 0.2 ms and finds the same bus for every member.
+
+Measured on December 9, 2026 with a CPU profile of the preview frame. Each build made two razors at a-16 and undid each one, interleaved, two rounds, with the 1-minute load at 5.2 to 6.4:
+
+| Step        | Runtime commit, selector |     By tag | Frame busy, selector |   By tag |
+| ----------- | -----------------------: | ---------: | -------------------: | -------: |
+| First E     |            41.5, 42.2 ms | 28.8, 26.7 |          304, 315 ms | 289, 265 |
+| First undo  |            31.5, 31.6 ms | 19.3, 18.1 |          226, 224 ms | 187, 208 |
+| Second E    |            31.3, 31.0 ms | 20.1, 18.7 |          244, 236 ms | 230, 220 |
+| Second undo |            30.5, 30.6 ms | 18.5, 17.9 |          200, 201 ms | 188, 204 |
+
+Over 4 seconds of playback from a-16, the frame's main thread was busy for 1,406 to 1,580 ms with the selector and 1,305 to 1,377 ms by tag, three runs each.
+
+The bridge's live-document check walks the preview page three times per timing update. Reading each element's attributes through `element.attributes` made an `Attr` object per attribute, 17,214 of them on review-8, and took 8.4 ms of a 10.0 ms walk. Reading names and then values takes the walk to 7.3 ms, median of 36 interleaved walks in the preview frame, with the same markup.
+
 ## Mixer
 
 The mixer must not cost playback, must be heard within about 50 ms of a fader move, and must paint every frame of a drag. Measured on November 20, 2026 on the shared i5-14400F, with other agents' browser runs between ours.
