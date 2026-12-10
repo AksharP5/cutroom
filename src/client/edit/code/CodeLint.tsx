@@ -33,7 +33,7 @@ async function reveal(finding: LintFinding) {
 
 /** HyperFrames lint findings for the project, rechecked whenever a source file changes. */
 export function LintFindings({ projectId }: { projectId: string }) {
-  const { lint, failure, summary } = useProblems(projectId);
+  const { lint, failure, heading } = useProblems(projectId);
   if (failure)
     return (
       <section className="code-lint" aria-label="Lint findings">
@@ -42,10 +42,7 @@ export function LintFindings({ projectId }: { projectId: string }) {
         </h3>
       </section>
     );
-  if (!lint || (!summary && !lint.findings.length)) return null;
-  const heading =
-    summary ||
-    `${lint.findings.length} ${lint.findings.length === 1 ? "note" : "notes"}`;
+  if (!lint || !heading) return null;
   return (
     <section className="code-lint" aria-label="Lint findings">
       <h3>{heading}</h3>

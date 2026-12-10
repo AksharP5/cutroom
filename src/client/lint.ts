@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { z } from "zod";
 import { create } from "zustand";
-import { compactLint } from "../shared/lint";
+import { compactLint, lintHeading, lintSummary } from "../shared/lint";
 import { useTimeline } from "./edit/timeline";
 import { subscribeProjectEvents } from "./api";
 
@@ -116,18 +116,11 @@ export function useLint(projectId: string) {
   return shown ? { lint, failure } : { lint: null, failure: null };
 }
 
-const plural = (count: number, word: string) =>
-  `${count} ${word}${count === 1 ? "" : "s"}`;
-
-/** Errors and warnings counted and in a few words; info findings alone are advice, not problems. */
+/** Lint counts and labels: summary covers errors and warnings; heading covers every listed finding. */
 export function useProblems(projectId: string) {
   const { lint, failure } = useLint(projectId);
-  const count = (lint?.errors ?? 0) + (lint?.warnings ?? 0);
-  const summary = [
-    lint?.errors && plural(lint.errors, "error"),
-    lint?.warnings && plural(lint.warnings, "warning"),
-  ]
-    .filter(Boolean)
-    .join(", ");
-  return { lint, failure, count, summary };
+  const errors = lint?.errors ?? 0;
+  const summary = lint ? lintSummary(lint) : "";
+  const heading = lint ? lintHeading(lint) : "";
+  return { lint, failure, errors, summary, heading };
 }
