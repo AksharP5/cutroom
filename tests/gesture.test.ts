@@ -67,6 +67,7 @@ const clip = (
   transitionOut: null,
   automation: null,
   fx: [],
+  carve: null,
   grade: null,
   background: null,
   enabled: true,

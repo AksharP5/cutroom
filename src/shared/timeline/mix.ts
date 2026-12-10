@@ -6,6 +6,7 @@ import {
   gainedVolume,
   isBentSegment,
   parseAutomation,
+  parseAutomationTarget,
   sampleAutomationLane,
   serializeAutomation,
 } from "@hyperframes/core/audio-automation";
@@ -222,6 +223,21 @@ export function clearAudioAutomation(automation: string | null) {
   if (lanes.length === parsed.lanes.length) return automation;
   if (!lanes.length) return null;
   return serializeAutomation({ ...parsed, lanes });
+}
+
+/** Automation without the lanes of removed effects, so a new effect minted with one of their ids starts clean. */
+export function withoutFxLanes(
+  automation: string | null,
+  ids: ReadonlySet<string>,
+) {
+  if (!automation || !ids.size) return automation;
+  const parsed = parseAutomation(automation);
+  const lanes = parsed.lanes.filter((lane) => {
+    const target = parseAutomationTarget(lane.target);
+    return target?.kind !== "fx" || !ids.has(target.nodeId);
+  });
+  if (lanes.length === parsed.lanes.length) return automation;
+  return lanes.length ? serializeAutomation({ ...parsed, lanes }) : null;
 }
 
 /** Effective fades, in frames, using the same proportional clamp as preview and render. */
