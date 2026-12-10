@@ -29,7 +29,7 @@ import {
   patchElementInHtml,
 } from "@hyperframes/studio-server";
 import type { HistoryWho } from "../history/historyLog";
-import { randomClipId, toSeconds } from "../../shared/timeline/apply";
+import { clipEnd, randomClipId, toSeconds } from "../../shared/timeline/apply";
 import {
   emptyTimelineSettings,
   MAX_BATCH_COMMANDS,
@@ -43,7 +43,7 @@ import { projectPath, readSource } from "../projects/store";
 import { projectWritePath } from "../projects/path";
 import type { ProjectStore } from "../projects/store";
 import { localMediaPath } from "../../shared/media";
-import { followTranscript } from "../captions/project";
+import { followTranscript, placedCaptions } from "../captions/project";
 import {
   cutCommands,
   originalClip,
@@ -397,11 +397,19 @@ export function createTranscriptService(
             422,
             `${input.action === "cut" ? "Cutting" : "Restoring"} these words takes ${commands.length} timeline edits, and one Script edit makes at most ${MAX_BATCH_COMMANDS}. Select fewer words at once.`,
           );
+        // Captions follow their words, so the cut may take a piece of them whole, though their
+        // track leaves auto-select off; the captions are placed again below.
+        const captionIds = new Set(
+          (await placedCaptions(project, sourceFile, source.content))
+            .filter((item) => item.captions.transcriptId === transcript.id)
+            .map((item) => item.clipId),
+        );
         const edited = await editInWindow(
           project,
           sourceFile,
           () => commands,
           true,
+          captionIds,
         ).catch((error: unknown) => {
           throw error instanceof TimelineError
             ? new HttpError(422, error.message)

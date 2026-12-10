@@ -156,8 +156,10 @@ test("a person imports subtitles, adds captions, restyles and corrects them, and
     /Make room for this Cut these words Keep the ending/,
   );
   // Copying takes the rendered text, so the words must keep their spaces there too.
-  expect(await page.locator(".transcript-words").innerText()).toContain(
+  // Each chunk is content-visibility: auto, so its rendered text arrives a frame after the words.
+  await expect(page.locator(".transcript-words")).toContainText(
     "Make room for this",
+    { useInnerText: true },
   );
   await page.getByRole("button", { name: "Add captions" }).click();
   const style = page.getByRole("combobox", { name: "Caption style" });
@@ -376,8 +378,10 @@ test("a script cut takes a linked picture and its sound out together, and undo p
     /Make room for this Cut these words Keep the ending/,
   );
   // Copying takes the rendered text, so the words must keep their spaces there too.
-  expect(await page.locator(".transcript-words").innerText()).toContain(
+  // Each chunk is content-visibility: auto, so its rendered text arrives a frame after the words.
+  await expect(page.locator(".transcript-words")).toContainText(
     "Make room for this",
+    { useInnerText: true },
   );
   await page.locator(".transcript-words button", { hasText: /^Cut/ }).click();
   await page
@@ -505,6 +509,74 @@ test("with captions placed, a razor through the footage and its undo keep the do
   await waitForPreview(page, { after: previous });
   await shownAt(page, preview, 30, "Make [room] for this");
   await shownAt(page, preview, 110, "Cut these [words]");
+});
+
+test("the razor leaves generated captions whole until a person targets them", async ({
+  page,
+  request,
+}) => {
+  const project = await footageProject(request, "Captions razor");
+  const lanes = async () => {
+    const { timeline } = TimelineViewSchema.parse(
+      await (
+        await request.get(`/api/cutroom/projects/${project.id}/timeline`)
+      ).json(),
+    );
+    const captions = timeline.tracks.find((track) => track.name === "Captions");
+    const starts = (track?: number) =>
+      timeline.clips
+        .filter((clip) => clip.track === track)
+        .map((clip) => clip.start)
+        .sort((a, b) => a - b);
+    return {
+      talk: starts(timeline.clips.find((clip) => clip.id === "talk")?.track),
+      captions: starts(captions?.index),
+    };
+  };
+  await page.goto(`/#project/${project.id}`);
+  await page.getByRole("button", { name: "Script", exact: true }).click();
+  await expect(page.getByLabel("Footage", { exact: true })).toHaveText(
+    "talk.mp4",
+  );
+  await page.locator('.script-panel input[type="file"]').setInputFiles({
+    name: "talk.srt",
+    mimeType: "text/plain",
+    buffer: Buffer.from(SRT),
+  });
+  await page.getByRole("button", { name: "Add captions" }).click();
+  await expect.poll(lanes).toEqual({ talk: [0], captions: [15] });
+  const timeline = page.getByRole("region", { name: "Timeline" });
+  const autoSelect = timeline.getByRole("button", { name: "Auto-select V2" });
+  await expect(autoSelect).toHaveAttribute("aria-pressed", "false");
+
+  // E cuts the footage under the playhead and leaves the captions in one piece.
+  await seek(page, 60);
+  await page.keyboard.press("e");
+  await expect.poll(lanes).toEqual({ talk: [0, 60], captions: [15] });
+
+  // Selecting the captions clip targets it.
+  const { captions } = z
+    .object({ captions: z.array(CaptionsViewSchema) })
+    .parse(
+      await (
+        await request.get(`/api/cutroom/projects/${project.id}/captions`)
+      ).json(),
+    );
+  await timeline.locator(`[data-clip="${captions[0]!.clipId}"]`).click();
+  await seek(page, 90);
+  await page.keyboard.press("e");
+  await expect.poll(lanes).toEqual({ talk: [0, 60], captions: [15, 90] });
+
+  // Turning auto-select on puts the track back in every razor.
+  await autoSelect.click();
+  await expect(autoSelect).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("Escape");
+  await seek(page, 150);
+  await page.keyboard.press("e");
+  await expect.poll(lanes).toEqual({
+    talk: [0, 60, 150],
+    captions: [15, 90, 150],
+  });
 });
 
 test("an agent's captions render the same in the export as in the preview, and export as SRT", async ({
