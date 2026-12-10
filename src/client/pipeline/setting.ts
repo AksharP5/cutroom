@@ -22,6 +22,8 @@ export const drawsHtml =
 export const usePipeline = create(() => ({
   enabled: localStorage.getItem(SETTING) !== "false",
   active: false,
+  /** Why the pipeline last stopped drawing, until it draws again. */
+  stopped: null as string | null,
   htmlUngraded: [] as readonly string[],
   drawn: [] as readonly string[],
   native: [] as readonly string[],
