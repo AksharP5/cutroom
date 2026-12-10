@@ -3908,6 +3908,47 @@ const shortensThrough = (clip: Clip) =>
   clip.kind === "composition" ||
   (clip.kind === "element" && (clip.text !== null || clip.textPreview));
 
+/** Clips by end, latest first: a binary max-heap. */
+class EndHeap {
+  private readonly items: Clip[] = [];
+  constructor(clips: readonly Clip[]) {
+    for (const clip of clips) this.push(clip);
+  }
+  peek(): Clip | undefined {
+    return this.items[0];
+  }
+  push(clip: Clip) {
+    const { items } = this;
+    let index = items.push(clip) - 1;
+    while (index > 0) {
+      const parent = (index - 1) >> 1;
+      if (clipEnd(items[parent]!) >= clipEnd(clip)) break;
+      items[index] = items[parent]!;
+      index = parent;
+    }
+    items[index] = clip;
+  }
+  pop() {
+    const { items } = this;
+    const last = items.pop();
+    if (!items.length || !last) return;
+    let index = 0;
+    for (;;) {
+      const left = index * 2 + 1;
+      if (left >= items.length) break;
+      const right = left + 1;
+      const child =
+        right < items.length && clipEnd(items[right]!) > clipEnd(items[left]!)
+          ? right
+          : left;
+      if (clipEnd(items[child]!) <= clipEnd(last)) break;
+      items[index] = items[child]!;
+      index = child;
+    }
+    items[index] = last;
+  }
+}
+
 /**
  * Ripple deletes `ranges`, sorted and apart in the original timeline's frames, exactly as
  * `removeTime` for each from the last back. Taken right to left, a range reaches only clips that
@@ -3949,12 +3990,22 @@ function removeTimes(
     if (link) linked.set(link, (linked.get(link) ?? new Set()).add(id));
   };
   clips.forEach(join);
+  // Clips that ripple, latest end first. A range reaches those ending after its start; one that
+  // starts at or after the range's end is past every range still to come.
+  const ending = new EndHeap(clips.filter((clip) => tracks.has(clip.track)));
   for (const [from, to] of ranges.toReversed()) {
-    // Read the live clips: an earlier cut can shorten one or regroup its link.
-    const reached = [...live.values()].filter(
-      (clip) =>
-        tracks.has(clip.track) && clip.start < to && clipEnd(clip) > from,
-    );
+    const reached: Clip[] = [];
+    const later: Clip[] = [];
+    for (
+      let clip = ending.peek();
+      clip && clipEnd(clip) > from;
+      clip = ending.peek()
+    ) {
+      ending.pop();
+      // An earlier cut replaced it.
+      if (live.get(clip.id) !== clip) continue;
+      (clip.start < to ? reached : later).push(clip);
+    }
     if (!reached.length) continue;
     const ids = new Set(reached.map((clip) => clip.id));
     for (const clip of reached)
@@ -3971,6 +4022,7 @@ function removeTimes(
       if (!order.has(clip.id)) order.set(clip.id, order.size);
       live.set(clip.id, clip);
       join(clip);
+      if (tracks.has(clip.track)) ending.push(clip);
     }
   }
   // Each clip moves left by the ranges that end at or before its start.
@@ -5233,11 +5285,17 @@ export function mergeRanges(
   return merged;
 }
 
+/** Each set's next number to try per base. A set only grows, so every name below it is taken. */
+const nextNames = new WeakMap<Set<string>, Map<string, number>>();
+
 function uniqueName(taken: Set<string>, base: string, first: number): string {
-  let n = first;
+  const next = nextNames.get(taken) ?? new Map<string, number>();
+  nextNames.set(taken, next);
+  let n = Math.max(first, next.get(base) ?? first);
   let name = `${base}-${n++}`;
   while (taken.has(name)) name = `${base}-${n++}`;
   taken.add(name);
+  next.set(base, n);
   return name;
 }
 

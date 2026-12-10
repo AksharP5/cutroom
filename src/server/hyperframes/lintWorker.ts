@@ -133,10 +133,9 @@ function applyCutroomPolicy(
       return false;
     });
   }
-  const warnings = lintRootTimeline(html, file);
-  for (const warning of warnings) result.findings.push(warning);
-  result.warningCount += warnings.length;
-  warningsDelta += warnings.length;
+  const notes = lintRootTimeline(html, file);
+  result.findings.push(...notes);
+  result.infoCount += notes.length;
   return { errorsDelta, warningsDelta };
 }
 
