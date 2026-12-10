@@ -70,7 +70,8 @@ export function ShortcutSheet({ onClose }: { onClose: () => void }) {
             setPicked(null);
           }}
           onKeyDown={(event) => {
-            if (event.nativeEvent.isComposing) return;
+            // Safari reports the key that ends a composition as 229 without isComposing.
+            if (event.nativeEvent.isComposing || event.keyCode === 229) return;
             if (event.key === "Enter") {
               if (!highlighted) return;
               event.preventDefault();

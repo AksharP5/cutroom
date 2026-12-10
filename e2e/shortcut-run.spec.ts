@@ -47,6 +47,30 @@ test("an action found by name in the shortcut sheet runs on the timeline with En
   );
   await expect(search).toBeFocused();
 
+  // An Enter or arrow that confirms or steers an input method composition leaves the sheet alone.
+  for (const key of ["Enter", "ArrowDown"])
+    for (const composing of [{ isComposing: true }, { keyCode: 229 }])
+      await search.evaluate(
+        (field, { key, composing }) => {
+          const event = new KeyboardEvent("keydown", {
+            key,
+            bubbles: true,
+            cancelable: true,
+            isComposing: composing.isComposing,
+          });
+          if (composing.keyCode)
+            Object.defineProperty(event, "keyCode", {
+              value: composing.keyCode,
+            });
+          field.dispatchEvent(event);
+        },
+        { key, composing },
+      );
+  await expect(sheet).toBeVisible();
+  await expect(highlighted).toContainText(
+    keymap.trimRippleStartToPlayhead.label,
+  );
+
   await page.keyboard.press("Enter");
   await expect(sheet).toBeHidden();
   await expect(timeline).toBeFocused();
