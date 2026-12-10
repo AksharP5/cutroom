@@ -68,6 +68,19 @@ Measured on December 9, 2026 on lane D's synthetic 25-minute take: 3,223 words, 
 
 The rest is the cut request itself.
 
+## Script cuts with captions
+
+A Script cut or restore used to re-read the timeline and parse, lay out and rewrite the whole captions file after the edit, which on a 25-minute take cost about three times the cut itself. The captions now follow inside the edit's own save, from the timeline it already parsed, and the file Cutroom last wrote is kept parsed by content version, so only the layout (about 10 ms for 3,312 words) and the file write remain.
+
+Measured on December 10, 2026 on a synthetic 25-minute take: 480 linked picture and sound pieces, B-roll, titles and a music bed, a 3,312-word transcript and karaoke captions, 1,007 clips. `POST /transcripts/:id/cuts` for one word, median of 11, cut then restore, with and without captions interleaved, two rounds each, branch and `main` alternating:
+
+| Action  | `main`, captions |  Now, captions |   No captions |
+| ------- | ---------------: | -------------: | ------------: |
+| Cut     |   681 and 768 ms | 176 and 243 ms | 172 to 254 ms |
+| Restore |   684 and 778 ms | 193 and 254 ms | 152 to 235 ms |
+
+A ripple delete on the timeline now lays the captions out too, which adds about 25 ms to it.
+
 ## Export from long recordings
 
 The fixture stands in for an OBS recording: a 30-minute 1080p60 HEVC take in Matroska, 1 ms timestamps, B-frames, a 2 s GOP, a frame number burned into an 18-bit stripe along the top, and gated noise for sound. One timeline cuts it into 55 pieces (125 clips with b-roll, titles, a cutout and music), another into 528 (1,078 clips). An export's pictures are read back from the stripe and its sound is compared with the take's.
