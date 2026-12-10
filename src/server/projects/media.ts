@@ -1,10 +1,9 @@
-import { readFile, readdir, stat } from "node:fs/promises";
-import { basename, join, normalize, relative } from "node:path";
+import { readdir, stat } from "node:fs/promises";
+import { basename, join, relative } from "node:path";
 import { collectSubCompositionSrcs } from "@hyperframes/parsers/asset-resolution";
 import { parseSourceDocument } from "@hyperframes/studio-server";
 import { inMediaTrash, localMediaPath } from "../../shared/media";
 import type { MediaClip, Project } from "../../shared/project";
-import { ProjectDocumentSchema } from "../../shared/project";
 import { projectPath, readSource } from "./store";
 import { resolveProjectPath, unavailableProjectFile } from "./path";
 
@@ -86,7 +85,6 @@ export async function* compositionSources(
 export async function listMedia(project: Project): Promise<MediaClip[]> {
   const sources = await compositionFiles(project);
   const media: MediaClip[] = [];
-  let metadata: ReturnType<typeof ProjectDocumentSchema.parse> | undefined;
   for (const sourceFile of sources) {
     const source = await readSource(project, sourceFile);
     const { document } = parseSourceDocument(source.content);
@@ -99,60 +97,10 @@ export async function listMedia(project: Project): Promise<MediaClip[]> {
       group.push(element);
       groups.set(id, group);
     }
-    const displayedTranscripts = new Set(
-      elements
-        .filter((element) => !element.id.includes("-cut-"))
-        .map((element) => element.getAttribute("data-cutroom-transcript")),
-    );
-    const missing = [
-      ...document.querySelectorAll("template[data-cutroom-anchor]"),
-    ].filter(
-      (anchor) =>
-        !displayedTranscripts.has(anchor.getAttribute("data-cutroom-anchor")),
-    );
-    if (missing.length) {
-      metadata ??= ProjectDocumentSchema.parse(
-        JSON.parse(
-          await readFile(await projectPath(project, "cutroom.json"), "utf8"),
-        ),
-      );
-      for (const anchor of missing) {
-        const transcript = metadata.transcripts.find(
-          (item) =>
-            item.id === anchor.getAttribute("data-cutroom-anchor") &&
-            normalize(item.sourceFile) === normalize(sourceFile),
-        );
-        if (!transcript) continue;
-        const original = parseSourceDocument(
-          transcript.original.html,
-        ).document.querySelector("video, audio");
-        if (!original) continue;
-        const pieces = groups.get(transcript.id) ?? [];
-        const start = pieces.length
-          ? Math.min(
-              ...pieces.map((element) =>
-                Number(element.getAttribute("data-start") ?? 0),
-              ),
-            )
-          : Number(
-              anchor.getAttribute("data-cutroom-start") ??
-                transcript.original.start,
-            );
-        const duration = pieces.reduce(
-          (sum, element) =>
-            sum + Number(element.getAttribute("data-duration") ?? 0),
-          0,
-        );
-        original.setAttribute("id", transcript.elementId);
-        original.setAttribute("data-start", String(start));
-        original.setAttribute("data-duration", String(duration));
-        original.removeAttribute("data-cutroom-transcript");
-        elements.push(original);
-      }
-    }
     for (let index = 0; index < elements.length; index++) {
       const element = elements[index]!;
-      // A clip linked to a transcript's clip is cut with it and shows through it.
+      // Footage lists an older project's Script cut once: its pieces and their partners are the
+      // transcript's clip.
       if (element.hasAttribute("data-cutroom-partner")) continue;
       if (
         element.hasAttribute("data-cutroom-transcript") &&

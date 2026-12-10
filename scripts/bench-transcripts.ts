@@ -2,11 +2,16 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createProjectStore } from "../src/server/projects/store";
+import { createReviewService } from "../src/server/projects/review";
+import { createTimelineRoutes } from "../src/server/timeline/routes";
 import { createTranscriptService } from "../src/server/transcript/service";
 
 const directory = await mkdtemp(join(tmpdir(), "cutroom-transcript-bench-"));
 const store = await createProjectStore({ dataDir: directory });
-const service = createTranscriptService(store);
+const service = createTranscriptService(
+  store,
+  createTimelineRoutes(store, createReviewService(store)).editInWindow,
+);
 const workloads = [
   { clips: 1, wordsPerClip: 10_000 },
   { clips: 100, wordsPerClip: 50 },
@@ -18,7 +23,7 @@ try {
     const clips = Array.from(
       { length: workload.clips },
       (_, index) =>
-        `<audio id="clip-${index}" class="clip" src="source.wav" data-start="${index}" data-duration="1" data-track-index="0"></audio>`,
+        `<audio id="clip-${index}" class="clip" src="source.wav" data-start="${index}" data-duration="1" data-media-start="${index}" data-track-index="0"></audio>`,
     );
     await writeFile(
       join(project.path, "index.html"),
@@ -33,16 +38,15 @@ try {
       words: Array.from({ length: workload.wordsPerClip }, (_, word) => ({
         id: `word-${word}`,
         text: "word",
-        start: word / workload.wordsPerClip,
-        end: (word + 1) / workload.wordsPerClip,
+        start: index + word / workload.wordsPerClip,
+        end: index + (word + 1) / workload.wordsPerClip,
       })),
-      cutWordIds: [],
       createdAt: new Date().toISOString(),
       original: {
         html,
         start: index,
         duration: 1,
-        mediaStart: 0,
+        mediaStart: index,
         playbackRate: 1,
       },
     }));
