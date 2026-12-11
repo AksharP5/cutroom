@@ -460,6 +460,15 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
         arguments: { projectId: project.id },
       });
       expect(mcp.structuredContent).toEqual({ result: list });
+      const latest = await client.callTool({
+        name: "export_status",
+        arguments: { projectId: project.id },
+      });
+      expect(
+        z
+          .object({ result: ResolveExportJobSchema })
+          .parse(latest.structuredContent).result.result,
+      ).toEqual(ResolveExportSchema.parse(body));
       expect({
         renders: list.renders.map(({ path, format }) => [path, format]),
         files: (await readdir(directory)).sort(),

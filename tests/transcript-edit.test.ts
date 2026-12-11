@@ -1942,6 +1942,28 @@ test("restoring the take's first word gives a music bed that started with it its
   }
 });
 
+test("Script cuts keep splitting an unlinked screen recording that plays alongside the take", async () => {
+  const { service, fixture, project, edit, track } = await wordsProject(
+    "Screen",
+    `<video id="screen" src="screen.mp4" muted data-start="1" data-duration="17" data-track-index="2" data-media-start="0"></video><audio id="screen-sound" src="./screen.mp4" data-start="1" data-duration="17" data-track-index="3" data-media-start="0"></audio>`,
+  );
+  try {
+    await writeFile(join(project.path, "screen.mp4"), "media");
+    await edit("cut", "w5", "w6", "w7", "w8", "w9", "w10", "w11", "w12");
+    // Most of the screen recording is cut now, but what the cut took out of both still counts.
+    await edit("cut", "w14");
+    expect(await track(2)).toEqual([
+      [30, 120, 0],
+      [150, 33, 357],
+      [183, 93, 417],
+    ]);
+    expect(await track(3)).toEqual(await track(2));
+  } finally {
+    await service.dispose();
+    await fixture.close();
+  }
+});
+
 test("restoring the take's first two words gives the bed its head back in any order", async () => {
   for (const order of [["w0", "w1"], ["w1", "w0"], ["w0 w1"]]) {
     const { service, fixture, project, edit, track } = await wordsProject(

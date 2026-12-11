@@ -246,6 +246,34 @@ test("a reload opens the timeline at the playhead, zoom and scroll it was left a
   await expect(timeline.locator("[data-clip]")).not.toHaveCount(0);
   await expect.poll(place).toEqual(left);
 
+  // Scrolled away from the playhead, it keeps that stretch through switches to another
+  // timeline and back, and a reload.
+  await scroller.evaluate(
+    (element) => (element.scrollLeft = Math.round(element.scrollLeft / 2)),
+  );
+  const away = await place();
+  await page.keyboard.press("Control+n");
+  const path = page.getByRole("navigation", { name: "Composition" });
+  await expect(path).toHaveText("Timeline 2");
+  const media = page.getByRole("region", { name: "Media", exact: true });
+  await media.getByRole("button", { name: /^Compositions/ }).click();
+  const row = (file: string) =>
+    media
+      .getByRole("list", { name: "Compositions" })
+      .locator(`[data-path="${file}"]`);
+  for (let round = 0; round < 2; round++) {
+    await row("index.html").dblclick();
+    await expect(path).toHaveCount(0);
+    await expect.poll(place).toEqual(away);
+    await row("Timeline 2.html").dblclick();
+    await expect(path).toHaveText("Timeline 2");
+  }
+  await row("index.html").dblclick();
+  await expect.poll(place).toEqual(away);
+  await page.reload();
+  await expect(timeline.locator("[data-clip]")).not.toHaveCount(0);
+  await expect.poll(place).toEqual(away);
+
   // Opening another project keeps this one's place for its next opening.
   await clock.click();
   await page

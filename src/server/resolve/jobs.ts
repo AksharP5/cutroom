@@ -31,6 +31,12 @@ export function createResolveJobs() {
       prune();
       return jobs.get(jobId);
     },
+    latest(projectId: string) {
+      prune();
+      return [...jobs.values()].findLast(
+        (job) => job.state.projectId === projectId,
+      );
+    },
     start(
       projectId: string,
       composition: string,
