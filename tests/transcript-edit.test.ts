@@ -16,6 +16,7 @@ import { NotebookSchema } from "../src/shared/review";
 import { createTranscriptService } from "../src/server/transcript/service";
 import { transcriptsReply } from "../src/server/mcp/transcriptReply";
 import { cutMarks } from "../src/server/transcript/cuts";
+import { volumePoints } from "../src/shared/timeline/mix";
 import { listMedia } from "../src/server/projects/media";
 import {
   EDIT_SUMMARY_HEADER,
@@ -1717,7 +1718,29 @@ async function wordsProject(
   return { fixture, service, project, index, commands, view, edit, track };
 }
 
-test("a Script cut is the editor's range delete of its words' frames on every track, in one undo", async () => {
+function makeCutaway(path: string) {
+  execFileSync("ffmpeg", [
+    "-v",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "color=s=32x32:r=30",
+    "-f",
+    "lavfi",
+    "-i",
+    "sine=frequency=373",
+    "-t",
+    "31",
+    "-c:v",
+    "libx264",
+    "-c:a",
+    "aac",
+    path,
+  ]);
+}
+
+test("a Script cut ripples the take like the editor, shortens spanning followers, and undoes in one step", async () => {
   // B-roll after the cut, B-roll and its sound across it, a title, a music bed, a cutaway inside the
   // words, a clip on a locked track and one on a track with auto-select and sync lock off.
   const extra = `<video id="broll" src="broll.mp4" muted data-start="15" data-duration="3" data-track-index="2" data-media-start="2"></video><video id="span" src="broll.mp4" muted data-start="8" data-duration="6" data-track-index="3" data-media-start="1" data-link="lk-9"></video><audio id="span-sound" src="broll.mp4" data-start="8" data-duration="6" data-track-index="7" data-media-start="1" data-link="lk-9"></audio><div id="title" class="clip" data-start="20" data-duration="2" data-track-index="4">Title</div><audio id="bed" src="bed.m4a" data-start="0" data-duration="30" data-track-index="5" data-media-start="0"></audio><div id="locked" class="clip" data-start="18" data-duration="2" data-track-index="6">Locked</div><div id="free" class="clip" data-start="22" data-duration="2" data-track-index="8">Free</div><div id="cutaway" class="clip" data-start="10.2" data-duration="0.5" data-track-index="9">Cutaway</div>`;
@@ -1756,7 +1779,17 @@ test("a Script cut is the editor's range delete of its words' frames on every tr
           mediaStart,
         }))
         .toSorted((a, b) => a.track - b.track || a.start - b.start);
-    expect(await shape(script)).toEqual(await shape(range));
+    const scriptClips = await shape(script);
+    const rangeClips = await shape(range);
+    const spans = (piece: string) =>
+      ["span", "span-sound", "bed"].includes(piece);
+    expect(scriptClips.filter(({ piece }) => !spans(piece))).toEqual(
+      rangeClips.filter(({ piece }) => !spans(piece)),
+    );
+    expect(await script.track(3)).toEqual([[240, 123, 30]]);
+    expect(await script.track(7)).toEqual(await script.track(3));
+    expect(await script.track(5)).toEqual([[0, 816, 0]]);
+    expect(rangeClips.filter(({ piece }) => piece === "bed")).toHaveLength(3);
     // Locked tracks, and ones with auto-select and sync lock off, stay put; the cutaway inside the words goes with them.
     const placed = (await shape(script)).map(({ piece, start }) => [
       piece,
@@ -2156,7 +2189,7 @@ test("a project Script cut before cuts went through the timeline still lists and
   }
 });
 
-test("a script cut moves B-roll, titles and the music bed on sync-locked tracks, as a ripple delete does", async () => {
+test("a Script cut moves B-roll and titles on sync-locked tracks and shortens a spanning bed", async () => {
   const duration = (900 * 1001) / 30000;
   const { fixture, service, project, index, commands } = await offsetProject(
     "Script with B-roll",
@@ -2166,8 +2199,7 @@ test("a script cut moves B-roll, titles and the music bed on sync-locked tracks,
     ),
   );
   try {
-    // The bed is its own recording: the take's file would be the take heard twice.
-    await writeFile(join(project.path, "music.mp4"), "music");
+    makeCutaway(join(project.path, "music.mp4"));
     const transcript = await service.importTranscript(project, {
       sourceFile: "index.html",
       mediaPath: "footage.mp4",
@@ -2206,11 +2238,7 @@ test("a script cut moves B-roll, titles and the music bed on sync-locked tracks,
     expect(removed).toBeGreaterThan(0);
     expect(cut.broll).toEqual([[300 - removed, 90, 0]]);
     expect(cut.title).toEqual([[360 - removed, 60, 0]]);
-    // The bed is cut where the words left, and plays on from the same place in the music.
-    expect(cut.bed).toEqual([
-      [0, second![0]!, 0],
-      [second![0]!, 900 - removed - second![0]!, second![0]! + removed],
-    ]);
+    expect(cut.bed).toEqual([[0, 900 - removed, 0]]);
     // A range delete leaves the note's track alone, so it stays where it was.
     expect(cut.note).toEqual(before.note);
     expect(cut.root).toBe(900 - removed);
@@ -2219,7 +2247,6 @@ test("a script cut moves B-roll, titles and the music bed on sync-locked tracks,
     const restored = await read();
     expect(restored.broll).toEqual(before.broll);
     expect(restored.title).toEqual(before.title);
-    // The bed's two pieces are one clip again, playing through the restored words.
     expect(restored.bed).toEqual(before.bed);
 
     // A clip that lies wholly inside the cut words goes with them, as in a range delete, and the
@@ -2241,13 +2268,14 @@ test("a script cut moves B-roll, titles and the music bed on sync-locked tracks,
   }
 });
 
-test("a script cut matches Shift+X on the selected clip, and restoring the words puts every other track back", async () => {
+test("a Script cut keeps a ducked bed continuous and moves its volume points with the words", async () => {
   // B-roll after the cut, B-roll and its linked sound across it, a title, a ducked bed, a clip on a
   // locked track and one on a track with sync lock off.
-  const extra = `<video id="broll" src="broll.mp4" muted data-start="15" data-duration="3" data-track-index="2" data-media-start="2"></video><video id="span" src="broll.mp4" muted data-start="8" data-duration="6" data-track-index="3" data-media-start="1" data-link="lk-9"></video><audio id="span-sound" src="broll.mp4" data-start="8" data-duration="6" data-track-index="7" data-media-start="1" data-link="lk-9"></audio><div id="title" class="clip" data-start="20" data-duration="2" data-track-index="4">Title</div><audio id="bed" src="bed.m4a" data-start="0" data-duration="30" data-track-index="5" data-media-start="0"></audio><div id="locked" class="clip" data-start="18" data-duration="2" data-track-index="6">Locked</div><div id="free" class="clip" data-start="22" data-duration="2" data-track-index="8">Free</div>`;
+  const extra = `<video id="broll" src="broll.mp4" muted data-start="15" data-duration="3" data-track-index="2" data-media-start="2"></video><video id="span" src="broll.mp4" muted data-start="8" data-duration="6" data-track-index="3" data-media-start="1" data-link="lk-9"></video><audio id="span-sound" src="broll.mp4" data-start="8" data-duration="6" data-track-index="7" data-media-start="1" data-link="lk-9"></audio><div id="title" class="clip" data-start="20" data-duration="2" data-track-index="4">Title</div><audio id="bed" src="broll.mp4" data-start="0" data-duration="30" data-track-index="5" data-media-start="0"></audio><div id="locked" class="clip" data-start="18" data-duration="2" data-track-index="6">Locked</div><div id="free" class="clip" data-start="22" data-duration="2" data-track-index="8">Free</div>`;
   const script = await wordsProject("Script", extra);
   const shiftX = await wordsProject("Shift+X", extra);
   try {
+    makeCutaway(join(script.project.path, "broll.mp4"));
     for (const { commands } of [script, shiftX])
       await commands([
         {
@@ -2256,8 +2284,7 @@ test("a script cut matches Shift+X on the selected clip, and restoring the words
           automation: {
             volume: [
               { frame: 0, gain: 1 },
-              { frame: 290, gain: 1 },
-              { frame: 300, gain: 0.3 },
+              { frame: 290, gain: 0.3 },
               { frame: 600, gain: 0.3 },
               { frame: 610, gain: 1 },
             ],
@@ -2273,7 +2300,7 @@ test("a script cut matches Shift+X on the selected clip, and restoring the words
     const original = await others(script);
     const cut = await script.edit("cut", "w10", "w11");
     expect(cut.label).toBe(
-      "Cut script words, also cut V3 in 1 place, A2 in 1 place, A3 in 1 place",
+      "Cut script words, also shortened 1 clip on V3, 1 clip on A2, 1 clip on A3",
     );
     // Undo names it the same way.
     const history = (await (
@@ -2291,13 +2318,15 @@ test("a script cut matches Shift+X on the selected clip, and restoring the words
       .map((clip) => clip.id);
     await shiftX.commands([{ type: "split", at: to, clipIds: right }]);
     await shiftX.commands([{ type: "remove", clipIds: right, ripple: true }]);
-    const shape = (clips: Awaited<ReturnType<typeof others>>) =>
-      clips.map(({ id, link, ...clip }) => ({
-        ...clip,
-        piece: id.replace(/-[a-z0-9]{6}$/, ""),
-        linked: link !== null,
-      }));
-    expect(shape(await others(script))).toEqual(shape(await others(shiftX)));
+    expect(await script.track(0)).toEqual(await shiftX.track(0));
+    expect(await script.track(5)).toEqual([[0, 843, 0]]);
+    expect(await shiftX.track(5)).toHaveLength(2);
+    const bed = (await others(script)).find(({ id }) => id === "bed")!;
+    expect(
+      volumePoints(bed.automation, { num: 30, den: 1 })?.map(
+        ({ frame }) => frame,
+      ),
+    ).toEqual([0, 290, 543, 553]);
     // Review marks the clips the cut changed, not the B-roll and title it only moved.
     expect([...(cut.review.shifted ?? [])]).toEqual(
       expect.arrayContaining(["broll", "title"]),
@@ -2330,7 +2359,7 @@ test("a Script cut's Changes row says what its reply says, naming the other trac
     const summary = decodeURIComponent(
       response.headers.get(EDIT_SUMMARY_HEADER)!,
     );
-    expect(summary).toStartWith("Cut script words, also cut");
+    expect(summary).toBe("Cut script words, also shortened 1 clip on A2");
     const { rows } = (await (
       await fixture.request(
         `/projects/${project.id}/timeline/changes?composition=index.html`,
@@ -2345,26 +2374,27 @@ test("a Script cut's Changes row says what its reply says, naming the other trac
   }
 });
 
-test("a script cut between two earlier ones takes the bed's piece with it, and restores in any order leave one bed", async () => {
-  const { service, fixture, edit, track } = await wordsProject(
-    "Bed pieces",
-    `<audio id="bed" src="bed.m4a" data-start="0" data-duration="30" data-track-index="2" data-media-start="0"></audio>`,
+test("Script cuts shorten a spanning shot and bed without splicing them, and Restore gives their tails back", async () => {
+  const { service, fixture, project, edit, track, view } = await wordsProject(
+    "Continuous cutaways",
+    `<audio id="bed" src="cutaway.mp4" data-start="0" data-duration="30" data-track-index="2" data-media-start="0" data-fade-out="0.5"></audio><video id="shot" src="cutaway.mp4" muted data-start="4" data-duration="10" data-track-index="3" data-media-start="1"></video>`,
   );
   try {
+    makeCutaway(join(project.path, "cutaway.mp4"));
+    const before = await view();
     await edit("cut", "w5");
-    await edit("cut", "w10");
-    expect(await track(2)).toHaveLength(3);
-    // The bed's middle piece lies wholly inside these words, as the two cuts left it.
-    await edit("cut", "w6", "w7", "w8", "w9");
-    expect(await track(2)).toEqual([
-      [0, 150, 0],
-      [150, 573, 327],
-    ]);
-    for (const word of ["w8", "w5", "w10", "w6", "w9", "w7"]) {
-      const { label } = await edit("restore", word);
-      expect(label).toBe("Restore script words");
-    }
+    const { label } = await edit("cut", "w10");
+    expect(await track(2)).toEqual([[0, 846, 0]]);
+    expect(await track(3)).toEqual([[120, 246, 30]]);
+    expect((await view()).clips.find(({ id }) => id === "bed")?.fadeOut).toBe(
+      15,
+    );
+    expect(label).toContain("also shortened");
+    await edit("restore", "w5");
+    await edit("restore", "w10");
     expect(await track(2)).toEqual([[0, 900, 0]]);
+    expect(await track(3)).toEqual([[120, 300, 30]]);
+    expect((await view()).clips).toEqual(before.clips);
   } finally {
     await service.dispose();
     await fixture.close();
@@ -2383,10 +2413,9 @@ async function piecesProject(name: string) {
     .join("");
   const { fixture, service, project, index } = await offsetProject(
     name,
-    `<!doctype html><html><body><main data-composition-id="main" data-width="1920" data-height="1080" data-fps="30" data-duration="9.375">${pieces}<video id="broll" src="broll.mp4" muted style="position:absolute;inset:0" data-start="8" data-duration="1" data-track-index="2" data-media-start="0"></video><div id="title" class="clip" data-start="7.7" data-duration="1.1" data-track-index="3">Title</div><audio id="bed" src="bed.m4a" data-start="0" data-duration="9.375" data-track-index="4" data-media-start="0"></audio></main></body></html>`,
+    `<!doctype html><html><body><main data-composition-id="main" data-width="1920" data-height="1080" data-fps="30" data-duration="9.375">${pieces}<video id="broll" src="broll.mp4" muted style="position:absolute;inset:0" data-start="8" data-duration="1" data-track-index="2" data-media-start="0"></video><div id="title" class="clip" data-start="7.7" data-duration="1.1" data-track-index="3">Title</div><audio id="bed" src="broll.mp4" data-start="0" data-duration="9.375" data-track-index="4" data-media-start="0"></audio></main></body></html>`,
   );
-  for (const file of ["broll.mp4", "bed.m4a"])
-    await writeFile(join(project.path, file), "media");
+  makeCutaway(join(project.path, "broll.mp4"));
   const transcript = await service.importTranscript(project, {
     sourceFile: "index.html",
     mediaPath: "footage.mp4",

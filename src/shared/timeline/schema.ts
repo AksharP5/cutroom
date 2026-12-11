@@ -979,6 +979,11 @@ export const CommandSchema = z.discriminatedUnion("type", [
         .boolean()
         .default(false)
         .describe("Close the removed time instead of leaving gaps"),
+      shortenThrough: clipIds
+        .optional()
+        .describe(
+          "When rippling, trim these clips from their tails instead of splitting them where they span a whole range. Speed ramps and changing envelopes still split. Linked clips must agree.",
+        ),
       ids: pieceIds,
     })
     .describe(
