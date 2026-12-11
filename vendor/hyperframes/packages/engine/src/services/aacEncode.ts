@@ -1,3 +1,4 @@
+// Modified by Cutroom to take the AAC bitrate from the render host.
 /**
  * AAC for the mixed 48 kHz audio. One encoder is single-threaded (about 60x real time),
  * so long audio is encoded as frame-aligned segments in parallel and their frames joined.
