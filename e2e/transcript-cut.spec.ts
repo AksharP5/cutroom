@@ -187,6 +187,93 @@ test("Script and MCP protect overlapping words and allow editing them together",
   expect(await cutIds()).toEqual([]);
 });
 
+test("restoring a word inside a captioned take rejoins its original linked clips", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Captioned word round trip" },
+      })
+    ).json(),
+  );
+  execFileSync("ffmpeg", [
+    "-v",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "color=c=blue:s=320x180:r=30",
+    "-f",
+    "lavfi",
+    "-i",
+    "sine=frequency=440",
+    "-t",
+    "3",
+    "-c:v",
+    "libvpx",
+    "-pix_fmt",
+    "yuv420p",
+    "-c:a",
+    "libopus",
+    join(project.path, "speech.webm"),
+  ]);
+  await writeFile(
+    join(project.path, "index.html"),
+    `<!doctype html><html><body><main data-composition-id="main" data-width="320" data-height="180" data-fps="30" data-duration="3">
+      <video id="picture" src="speech.webm" muted style="position:absolute;inset:0" data-start="0" data-duration="3" data-track-index="0" data-link="take"></video>
+      <audio id="sound" src="speech.webm" data-start="0" data-duration="3" data-track-index="1" data-link="take"></audio>
+    </main></body></html>`,
+  );
+  const url = `/api/cutroom/projects/${project.id}`;
+  const transcript = TranscriptSchema.parse(
+    await (
+      await request.post(`${url}/transcripts/import`, {
+        data: {
+          mediaPath: "speech.webm",
+          words: [
+            { id: "yes", text: "Yes", start: 0.1, end: 0.9 },
+            { id: "um", text: "um", start: 1.1, end: 1.9 },
+            { id: "go", text: "go", start: 2.1, end: 2.9 },
+          ],
+        },
+      })
+    ).json(),
+  );
+  const captions = await request.post(`${url}/captions`, {
+    data: { action: "generate", transcriptId: transcript.id },
+  });
+  expect(captions.ok()).toBe(true);
+  const footage = async () =>
+    TimelineViewSchema.parse(
+      await (await request.get(`${url}/timeline`)).json(),
+    ).timeline.clips.filter(({ src }) => src === "speech.webm");
+  const before = await footage();
+  expect(before.map(({ id, link }) => [id, link])).toEqual([
+    ["picture", "take"],
+    ["sound", "take"],
+  ]);
+
+  await page.goto(`/#project/${project.id}`);
+  await page.getByRole("button", { name: "Script", exact: true }).click();
+  const panel = page.getByRole("region", { name: "Script editor" });
+  const word = panel.getByRole("button", { name: "um", exact: true });
+  await word.click();
+  await panel.getByRole("button", { name: "Cut", exact: true }).click();
+  await expect(word).toHaveClass(/word-cut/);
+  expect(await footage()).toHaveLength(4);
+  await word.click();
+  await panel.getByRole("button", { name: "Restore", exact: true }).click();
+  await expect(word).not.toHaveClass(/word-cut/);
+  expect(await footage()).toEqual(before);
+  await expect(
+    page.locator(
+      '.tl-lanes [data-clip^="picture"], .tl-lanes [data-clip^="sound"]',
+    ),
+  ).toHaveCount(2);
+});
+
 test("a restored Script word opens its timeline at the word, past the cached end", async ({
   page,
   request,
