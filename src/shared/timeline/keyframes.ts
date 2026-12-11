@@ -200,6 +200,42 @@ export function openKeyframes(
   );
 }
 
+/** Returns undefined if closing the range would change a curve or discard a point. */
+export function closeKeyframes(
+  clip: Pick<Clip, "keyframes">,
+  from: number,
+  to: number,
+): Keyframes | null | undefined {
+  if (!clip.keyframes) return null;
+  const close = <P extends KeyframeProperty>(
+    property: P,
+  ): Tracks | undefined => {
+    const track = tracksOf(clip)[property];
+    if (!track) return {};
+    const next = track.findIndex(({ frame }) => frame >= from);
+    if (next < 0) return { [property]: track };
+    const before = track[next - 1];
+    const after = track[next]!;
+    if (
+      after.frame < to ||
+      (before && JSON.stringify(before.value) !== JSON.stringify(after.value))
+    )
+      return undefined;
+    return {
+      [property]: track.map((point, index) =>
+        index < next ? point : { ...point, frame: point.frame - (to - from) },
+      ),
+    };
+  };
+  const tracks: Tracks = {};
+  for (const property of KEYFRAME_PROPERTIES) {
+    const shifted = close(property);
+    if (!shifted) return undefined;
+    Object.assign(tracks, shifted);
+  }
+  return tracks;
+}
+
 /**
  * One clip's keyframes from two pieces': the first's before its `end`, holding its values there,
  * then the second's from `at`, both in frames into the first.
