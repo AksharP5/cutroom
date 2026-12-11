@@ -387,6 +387,22 @@ const failure = (action: () => unknown) => {
   throw new Error("Expected a timeline error.");
 };
 
+test("insert refuses a video as an image and an image as a video", () => {
+  const insert = (kind: "image" | "video", src: string) => () =>
+    run(timeline([]), {
+      type: "insert",
+      track: 0,
+      at: 0,
+      clip: { kind, src, duration: 30 },
+    });
+  expect(insert("image", "media/screen.mp4")).toThrow(
+    "screen.mp4 is a video. Insert it as video.",
+  );
+  expect(insert("video", "media/still.png")).toThrow(
+    "still.png is an image. Insert it as image.",
+  );
+});
+
 const edit = timeline([
   clip("a", 0, 0, 30),
   clip("b", 0, 30, 30),

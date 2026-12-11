@@ -116,11 +116,11 @@ for (const [width, height] of [
         await expect(picture.locator(".tl-head-id")).toHaveText("V1");
         // The code's tooltip preserves the full name and says what a click does.
         await expect(picture.locator(".tl-head-id")).toHaveAttribute(
-          "title",
+          "data-tip",
           "Interview picture: turn off V1 for Insert and Overwrite",
         );
         await expect(audio.locator(".tl-head-id")).toHaveAttribute(
-          "title",
+          "data-tip",
           "Dialogue and voiceover: turn off A1 for Insert and Overwrite",
         );
         const name = audio.getByRole("textbox", { name: "Name A1" });

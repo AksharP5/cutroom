@@ -141,7 +141,7 @@ export function BackgroundRow({
               className="icon-button"
               aria-label="Show matte"
               aria-pressed={showing}
-              title="Show matte"
+              data-tip="Show matte"
               onClick={() =>
                 useMatteView.setState({ shown: showing ? null : clip.id })
               }
