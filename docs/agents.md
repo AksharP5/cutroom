@@ -1,80 +1,74 @@
 # Native agents
 
-Install and authenticate Codex or Claude Code before using chat. Cutroom uses the provider's installed tools and configuration.
+Install and sign in to Codex or Claude Code before using chat. Cutroom runs the provider you have installed, with its own configuration and approvals.
 
 | Provider    | Connection                                      | Project permissions                               |
 | ----------- | ----------------------------------------------- | ------------------------------------------------- |
 | Codex       | `codex app-server` over stdio                   | Workspace writes, with native approval requests   |
 | Claude Code | Agent SDK and the installed `claude` executable | Default permission mode and native tool approvals |
 
-Both providers read their own user and project configuration. Cutroom adds a local `cutroom_studio` MCP connection for the running workspace. It does not rewrite global agent settings or copy credentials.
+Cutroom adds a local `cutroom_studio` MCP connection for the running workspace. It does not change global agent settings or copy credentials.
 
 ## Skills and models
 
-Ask for an edit in your own words. The agent loads relevant installed HyperFrames skills on its own. You can also type `$` in the composer to choose an enabled native skill. Codex receives explicit skill items with their native paths. Claude receives its native skill command; additional selected skills are requested through its Skill tool. If two installed skills share a name, the picker shows both paths and remembers the one you choose with the draft. A name typed without choosing a path uses the first enabled match returned by the native runtime.
+Ask for an edit in your own words. The agent loads relevant installed HyperFrames skills on its own. To pick one yourself, type `$` in the composer. When two installed skills share a name, the picker shows both paths and remembers the one you choose. A name typed without choosing uses the first enabled match.
 
-Open the model control beside the attachment button to see each installed provider's models. **Default** uses the provider's default model. When the model offers reasoning efforts, choose one under **Effort**, or choose **Auto** to use the provider's setting. Changing the model or effort within a provider keeps the chat and native session. If the new model doesn't support the previous effort, Cutroom returns to Auto.
+The model control beside the attachment button lists each installed provider's models. **Default** uses the provider's default model. Where a model offers reasoning efforts, choose one under **Effort**, or **Auto** to use the provider's setting. Changing model or effort within a provider keeps the chat. If the new model lacks the previous effort, Cutroom returns to Auto.
 
-Choosing a model from another provider opens a new chat. Cutroom remembers your last choice for each provider in this project and uses it as the starting point for new chats. The first message starts the new native session with the choices shown in the composer. The model control locks while the chat is opening or working. Text typed for the next message stays in the composer.
+Choosing a model from another provider opens a new chat. Cutroom remembers your last choice for each provider in the project and starts new chats with it. The model control locks while a chat is opening or working, and text you typed stays in the composer.
 
-Each project has its own chats. Select the chat title to switch, rename, or delete a chat. The list marks chats that are working or waiting for you. You can switch while a run continues and return to it to respond or stop it. A working chat must be stopped before you can delete it. Deleting a chat removes Cutroom's history for that chat. The provider keeps its native session.
+Each project has its own chats. Select the chat title to switch, rename or delete a chat. The list marks chats that are working or waiting for you, and you can switch away while a run continues. Stop a working chat before deleting it. Deleting removes Cutroom's history for the chat; the provider keeps its own session. The plus button opens a new chat and shows up to five recent ones. Cutroom reopens the last chat you used in each project.
 
-The plus button opens a new chat and shows up to five recent chats. Cutroom remembers the last saved chat you opened in each project. If it is gone, Cutroom opens the most recent remaining chat.
-
-Use **Refresh agents** at the bottom of the chat list after installing a skill or signing in. While the chosen agent is not installed, the chat shows why with **Refresh agents** under it, and the message box stays off until you refresh or pick another agent from the model menu. The open chat must be idle to refresh or change the model or effort.
+Use **Refresh agents** at the bottom of the chat list after installing a skill or signing in. When the chosen agent is not installed, the chat says why and offers **Refresh agents**, and the message box stays off until you refresh or pick another agent from the model menu. The chat must be idle to refresh or change the model or effort.
 
 ## Local context
 
-When Cutroom starts or resumes a native session, it tells the agent where the HyperFrames project is and to use the Cutroom tools and relevant installed skills. Each turn starts with your message, followed by a context block with the project name and path, playhead, open composition, selected clips, and any review digest. Clip context includes each selected clip’s id, name, kind, and start and end in seconds. When In or Out is set, the context also carries `range` with both marks in seconds, and `null` for a mark that is not set. Attached file paths follow the context. The first selected clip is also published where `hyperframes preview --context --json --context-fields selection --port <Cutroom's port>` reads it, so an agent can check the current selection mid-turn; it carries only that clip's project data. Captured frames of new review notes are sent as images. Files explicitly chosen outside the project are copied into `.cutroom/attachments/` before use; files already inside the project stay in place.
+Each message carries a context block after your words: the project name and path, the playhead, the open composition, the selected clips (id, name, kind, start and end in seconds), the In and Out marks as `range` when either is set, and a digest of review notes. Attached file paths follow, and frames captured for new review notes go as images. Files you attach from outside the project are copied into `.cutroom/attachments/` first.
 
-For animated titles that stay editable on the timeline, see [Animated titles](mcp.md#animated-titles). Keep the local `assets/vendor/gsap.min.js` script tag in the root HTML of new projects. Ask for [versions](mcp.md#versions) to compare alternatives on one clip.
+Agents can also read the first selected clip mid-turn with `hyperframes preview --context --json --context-fields selection --port <Cutroom's port>`.
 
-Chat history is stored in Cutroom's data folder. Native session IDs allow a resumed chat to use the provider's existing context. Unsent composer text and attachments are saved in browser storage for each project.
+For titles that stay editable on the timeline, see [Animated titles](mcp.md#animated-titles). Ask for [versions](mcp.md#versions) to compare alternatives on one clip.
 
-The composer shows how many new review notes will go with your next message. Select a frame to open its note in Review.
+Chat history is kept in Cutroom's data folder, and resumed chats reuse the provider's session. Unsent text and attachments are saved in browser storage for each project.
 
-If a native run needs approval or an answer, the chat shows that request. Stopping a run cancels its pending questions. Closing Cutroom ends active runs; reopening retains the chat and permits another message.
+If a run needs approval or an answer, the chat shows the request. Stopping a run cancels its pending questions. Closing Cutroom ends active runs; the chat is still there when you reopen it.
 
 ## Transcript
 
-Agents mention review notes when that turn changed one, when you explicitly ask about notes, or when a note is needed to explain a blocker. Otherwise they skip recaps of untouched queued notes.
+The tool calls between two replies fold into one line, such as "Read 6 files, ran 3 commands, 2 more". Select it to see every call, and select a call to see its output. A call that failed, or one that changed the project, always keeps its own row. Hover a code block to **Copy code**.
 
-Your messages have a paper rule, and project edits have a blue rule. A finished turn shows its elapsed time at its end when timestamps are available. Hover a code block or tab to **Copy code** to copy its contents. The tool calls between two replies fold into one line, such as "Read 6 files, ran 3 commands, 2 more", whose counts grow while the agent works. Select it to see every call in order, and any call to see its output. Two kinds of call always keep their own row: one that failed, with the reason, and one that changed the project, naming the files or clips.
-
-Messages sent from Cutroom show the files they carried, including review frames. Select an image to see it large and press Escape to return to the thumbnail.
+Messages show the files they carried, including review frames. Select an image to see it large; Escape returns to the thumbnail.
 
 ## Approvals and changed clips
 
-`timeline_view` and other Cutroom reads run without approval unless your native settings ask. So does queue bookkeeping: claiming a note, finishing it, asking a question about it, or releasing it changes only its status, never the project. Edits, withdrawals, and exports ask; [MCP approvals](mcp.md#approvals) lists every tool.
+Cutroom's reads and review bookkeeping run without asking. Edits, withdrawals and exports ask; [MCP approvals](mcp.md#approvals) lists every tool. Your native ask rules still apply.
 
-A timeline approval lists each command in plain words, such as "Move Call to action to 00:00:24:00". Other approvals use a short question, such as "Run this command?" with the command in full. Long command lists scroll while Allow and Deny stay visible. **Details** shows the exact request. On an edit approval, choose **Always allow Cutroom edits** to allow Cutroom's own edit tools for this project. Shell commands and other MCP servers keep their own permissions. Project creation and import always prompt separately. Your native ask rules still apply. The Agent panel shows the saved choice and **Revoke**; revoking stops any active run too.
+A timeline approval lists each command in plain words, such as "Move Call to action to 00:00:24:00". Other approvals ask a short question, such as "Run this command?", with the command in full. **Details** shows the exact request. On an edit approval, choose **Always allow Cutroom edits** to allow Cutroom's own edit tools for this project. Shell commands and other MCP servers keep their own permissions, and project creation and import still ask. The Agent panel shows the saved choice with **Revoke**, which also stops any active run.
 
-Source editing is limited to composition HTML, CSS, JavaScript, TypeScript, SVG, and JSON. Hidden paths, agent instructions, and native tooling configuration are protected for everyone, even after a one-time approval. Change those files outside Cutroom through your native editor's permissions.
+Cutroom only lets agents edit composition HTML, CSS, JavaScript, TypeScript, SVG and JSON. Hidden paths, agent instructions and tooling configuration are refused even after an approval; edit those outside Cutroom.
 
-Clips changed through Cutroom's timeline, script, or HTML source tools are marked in the timeline ruler by a blue span, one for each unbroken run of changed clips. A ripple delete leaves a cut mark where it closed. Hover a cut mark to read the edit's label and, for a range delete or Script cut, how much it removed and the script words it took, such as `Cut every pause · 0.4 s · "um,"`. Cut marks closer together than their width draw as one, whose label gives the count and total length. Alt+' and Alt+; move the playhead to the start of the next or previous span or cut mark, which flashes once; the selection stays as it was. Accept a completed review note to clear the edits attributed to it. Use **Accept all agent changes** in Review to accept all pending agent edits in the project, including direct chat edits. Review notes keep their statuses. Returning a clip to its accepted bytes also clears its span. When several notes are claimed, the agent passes `noteId` on each edit.
+The timeline ruler marks clips an agent changed with a blue span, one per unbroken run of changed clips. A ripple delete leaves a cut mark where it closed. Hover a cut mark for the edit's label and, for a range delete or Script cut, how much it removed and which words, such as `Cut every pause · 0.4 s · "um,"`. Alt+' and Alt+; jump to the next or previous span or cut mark.
+
+Accepting a completed review note clears the marks of the edits made for it. **Accept all agent changes** in Review accepts every pending agent edit in the project, including direct chat edits, and leaves note statuses alone. Returning a clip to its accepted state also clears its span.
 
 ## Review queue
 
-Sending a message queues new review notes. Unfinished notes stay in context on later messages, along with their pinned frames, replies and status.
+Sending a message sends the new review notes with it. Unfinished notes stay in context on later messages, with their frames, replies and status.
 
-Choose **Send now** in chat to send your draft with the notes. With a blank composer it sends "Work through my review notes." If the chat is working, the message goes into its follow-up queue. **Use notes in chat** in Review opens and focuses the composer.
+**Send now** in chat sends your draft with the notes; with an empty composer it sends "Work through my review notes." **Use N notes in chat** in Review focuses the composer. You can ask the agent to withdraw or replace a note, or answer a question it left on one. Unfinished claims return to the queue when a run ends. See the [review tools](mcp.md#review-queue).
 
-You can ask the agent to withdraw or replace a note, or answer a question it left on one. Unfinished claims return to the queue when a run ends. See the [review tools](mcp.md#review-queue) for how agents update notes.
+While the agent runs, its status and elapsed time sit above the composer. **Queue follow-up** saves your message for that chat; follow-ups run in order after the current turn, each with the current review queue. Remove one with the cross beside it. If you stop the agent, close Cutroom, or a turn fails, pending follow-ups wait until you choose **Resume queue**. Check any partial edits before resuming an interrupted one.
 
-While the agent runs, its status and elapsed time appear above the composer, followed by any approval and queued follow-ups. **Stop agent** sits beside **Queue follow-up**, which saves your message for that chat. Follow-ups run in order after the current turn finishes, each with the current review queue. Remove a message using the cross next to it. After you stop the agent, close Cutroom, or a turn fails, pending follow-ups stay saved until you choose **Resume queue**. An interrupted follow-up stays queued as well. Check any partial edits before running it again.
+Cutroom runs one chat at a time per project. Sending from a second chat while another works returns an error. Review actions by Cutroom's agent are credited to the running message; any other MCP client is recorded as an outside agent.
 
-Cutroom runs one chat at a time per project. Sending from a second chat while another is working returns an error until it finishes or is stopped. Each chat's native agent gets a private token on its MCP connection, so its review actions are credited to the running message, and the token is refused on other projects or once the run ends. Any other MCP client, even one active during that run, is recorded as an outside agent.
-
-Hover a Review row to move it up or down in the queue, or withdraw it. The order and withdrawal reason survive restarting Cutroom.
+Hover a Review row to move it up or down, or withdraw it. The order and withdrawal reason survive restarts.
 
 ## Shared chats
 
-Select the chat title, then **Link a T3 Code thread** to pick up a chat you already started there. Cutroom lists threads by project folder and also accepts a bare thread ID from another folder. T3 Code runs the agent with its own settings. Answer questions, approve tool calls, and stop runs in T3 Code.
+Select the chat title, then **Link a T3 Code thread** to continue a chat you started there. Cutroom lists threads for the project folder and also accepts a bare thread ID. Use **Find a thread** to search titles or **Show 20 more** to browse. T3 Code runs the agent with its own settings, so answer questions, approve tool calls and stop runs there.
 
-Use **Find a thread** to search all thread titles or **Show 20 more** to keep browsing, with threads already linked to this project listed first.
+While the chat is open, Cutroom mirrors the thread's recent messages and status. It sends your message with the project, the video context and a digest of unfinished review notes; attachments and note frames go as local file paths. A busy thread queues the message for its next turn.
 
-Cutroom mirrors the thread's recent messages and status while the chat is open. It sends your message, one line naming the project, the current video context, and a digest of unfinished review notes. Attachments and note frames go as absolute local file paths. A busy T3 Code thread queues the message for its next turn. The attached paths and context also appear in T3 Code's transcript.
+**Continue a session** in the chat list picks up a Codex or Claude Code terminal chat for this project. To branch instead, choose **Branch** on the session or press B on its row; the branch gets a copy of the context and leaves the original alone. Cutroom shows the latest 200 messages and tool rows. Turns you run in Cutroom use its approval rules.
 
-Select **Continue a session** from the chat list, then choose a Codex or Claude Code terminal chat for this project. To branch instead, hover or focus the session and choose **Branch**, or press B on its row. Cutroom shows the latest 200 messages and tool rows, and reports how many older rows it left out. The provider keeps the full context. **Branch** starts a separate chat with a copy of that context and leaves the original chat alone. Turns you run in Cutroom use its usual approval rules.
-
-Codex refuses to continue a chat that another app has open for writing. Close it there or choose Branch. Claude Code allows two apps to write the same chat, so Cutroom checks for outside changes before each send. If the chat changed elsewhere in the last two minutes, wait for that window to pass or choose **Branch** beside the error. Cutroom opens the branch with your unsent draft ready to send.
+Codex refuses to continue a chat another app has open for writing; close it there or choose **Branch**. Claude Code allows it, so Cutroom refuses to send if the chat changed elsewhere in the last two minutes. Wait, or choose **Branch** beside the error, which opens the branch with your draft ready.
