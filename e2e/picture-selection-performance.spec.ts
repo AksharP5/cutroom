@@ -182,7 +182,7 @@ test(
         await page.mouse.click(
           // The workload's titles sit lower left; title-0 is offset 40 px right.
           picture.x + (title ? 220 : 900) * scale,
-          picture.y + (title ? 827 : 600) * scale,
+          picture.y + (title ? 751 : 600) * scale,
         );
         // Check the inspector once the paint is stamped. Its locator walks the whole page on
         // the editor's main thread and would otherwise be timed as selection work.

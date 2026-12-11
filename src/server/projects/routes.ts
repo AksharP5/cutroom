@@ -8,7 +8,7 @@ import { projectMutationGuard } from "./authorization";
 import { Hono } from "hono";
 import type { Context } from "hono";
 import { mkdir, realpath, writeFile } from "node:fs/promises";
-import { dirname, isAbsolute } from "node:path";
+import { basename, dirname, isAbsolute } from "node:path";
 import { z } from "zod";
 import { formatValidationError } from "../../shared/validationError";
 import { fileContentVersion } from "@hyperframes/studio-server";
@@ -48,7 +48,7 @@ import { HttpError } from "../../shared/errors";
 import { ExportDestinationSchema } from "../../shared/export";
 import { MediaRemoveSchema, MediaRenameSchema } from "../../shared/media";
 import type { JobState } from "../../shared/jobs";
-import type { Project } from "../../shared/project";
+import type { MediaClip, Project } from "../../shared/project";
 import { nextExportName } from "../hyperframes/exportName";
 import { createTranscriptService } from "../transcript/service";
 import type { TranscriptService } from "../transcript/service";
@@ -67,6 +67,7 @@ import {
 import { projectViews } from "./view";
 import { isTimelinePath } from "../../shared/sourcePaths";
 import {
+  canonicalAssetPath,
   canonicalProjectPath,
   listTimelines,
   projectStatePath,
@@ -203,7 +204,31 @@ export function createProjectRoutes(
   });
   api.get("/projects/:id/media", async (c) => {
     const project = await store.get(c.req.param("id"));
-    const media = await listMedia(project);
+    // A file a timeline plays under several names, through links, is one take there.
+    const files = new Map<string, MediaClip>();
+    for (const clip of await listMedia(project)) {
+      const owned =
+        (await canonicalAssetPath(project, clip.mediaPath)) ?? clip.mediaPath;
+      const key = `${clip.sourceFile}\0${owned}`;
+      const file = files.get(key);
+      if (!file) {
+        files.set(key, { ...clip, mediaPath: owned, label: basename(owned) });
+        continue;
+      }
+      file.uses += clip.uses;
+      if (clip.kind === "video") file.kind = clip.kind;
+    }
+    const media = [...files.values()];
+    // Two files of one name in different folders read by their paths.
+    const named = new Map<string, number>();
+    for (const { sourceFile, label } of media)
+      named.set(
+        `${sourceFile}\0${label}`,
+        (named.get(`${sourceFile}\0${label}`) ?? 0) + 1,
+      );
+    for (const file of media)
+      if (named.get(`${file.sourceFile}\0${file.label}`)! > 1)
+        file.label = file.mediaPath;
     const videos = [
       ...new Set(
         media.flatMap((clip) =>

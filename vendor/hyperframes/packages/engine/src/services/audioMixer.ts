@@ -1,6 +1,6 @@
 // Modified by Cutroom to read embedded audio from mix-owned scratch files, place tracks on the
 // sample grid, read local audio to the sample, let the host stretch ramped sound, and mix a range
-// window with its buses side by side.
+// window with its buses side by side, and keep a mix as float PCM without encoding it.
 // fallow-ignore-file complexity code-duplication
 import { isSelfOrAncestorHidden, memberGroupKey, isMemberGroupHidden } from "./mediaHidden.js";
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, rmSync, writeFileSync } from "fs";
@@ -1448,6 +1448,7 @@ async function mixThroughFloatSum(
   signal?: AbortSignal,
   config?: MixConfig & {
     keepEncoderInputAt?: string;
+    skipEncode?: boolean;
   },
 ): Promise<MixResult> {
   const sumPath = join(workDir, "master-sum.wav");
@@ -1465,6 +1466,14 @@ async function mixThroughFloatSum(
       ).path
     : sumPath;
   const encodeStart = Date.now();
+  if (config?.skipEncode && config.keepEncoderInputAt) {
+    renameWithRetry(encoderInput, config.keepEncoderInputAt, { copyFallback: true });
+    return {
+      ...sum,
+      outputPath,
+      phaseMs: { mix: masterStart - mixStart, master: encodeStart - masterStart },
+    };
+  }
   const encoded = await encodeAac(encoderInput, outputPath, totalDuration, {
     signal,
     timeout: config?.ffmpegProcessTimeout ?? DEFAULT_CONFIG.ffmpegProcessTimeout,
@@ -1511,6 +1520,8 @@ export async function processCompositionAudio(
     urlByAbsentLocalPath?: ReadonlyMap<string, string>;
     audioSidecarUrlByLocalPath?: ReadonlyMap<string, string>;
     keepEncoderInputAt?: string;
+    /** Leave the mix at `keepEncoderInputAt` as float PCM and write no `outputPath`. */
+    skipEncode?: boolean;
     onProgress?: AudioProgress;
   },
   compiledDir?: string,
