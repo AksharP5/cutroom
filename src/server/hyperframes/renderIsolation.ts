@@ -127,6 +127,7 @@ async function encodeCaptured<Input extends ChunkEncode>(
   let encoded = 0;
   const report = () => {
     job.currentStage = `Encoding frame ${encoded}/${total}`;
+    job.progress = 75 + (15 * encoded) / total;
     job.stageProgress = { code: "encode", done: encoded, total };
     publishRangeProgress(job);
   };
@@ -245,8 +246,10 @@ function publishRangeProgress(job: RenderProgress) {
   if (!rangeProgress) return;
   const now = Date.now();
   const stage = job.stageProgress;
+  if (listed && stage?.code === "encode" && stage.done === undefined) return;
   if (
     stage?.code === reportedCode?.code &&
+    stage?.done !== 0 &&
     stage?.done !== stage?.total &&
     now - reportedAt < 250
   )
@@ -360,8 +363,12 @@ export function registerRenderIsolation(
           return kind !== "video" && kind !== "audio";
         },
         mixAudio: async (plan, run) => {
-          const { mixRangeAudio } = await import("./rangeAudio.ts");
-          return mixRangeAudio(plan, span, run).catch((error: unknown) => {
+          const { mixRangeAudio, rangeAudioProgress } =
+            await import("./rangeAudio.ts");
+          const onProgress = rangeAudioProgress(20, 25, publishRangeProgress);
+          return mixRangeAudio(plan, span, (stage) =>
+            run({ ...stage, onProgress }),
+          ).catch((error: unknown) => {
             throw new ExportStageError("process_audio", error);
           });
         },
@@ -379,6 +386,11 @@ export function registerRenderIsolation(
           signal,
           stitchMp4,
         }) => {
+          publishRangeProgress({
+            progress: 96,
+            currentStage: "Assembling",
+            stageProgress: { code: "assemble" },
+          });
           try {
             if (format === "mp4") await stitchMp4(parts, videoPath);
             else if (parts.length === 1) renameSync(parts[0]!, videoPath);

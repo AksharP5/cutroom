@@ -23,6 +23,8 @@ export const trackGainWarning = (group: string) =>
 const microseconds = (seconds: number) => Math.round(seconds * 1e6) / 1e6;
 const frameSeconds = (frames: number, fps: Fps) =>
   microseconds((frames * fps.den) / fps.num);
+const automationFrame = (seconds: number, fps: Fps) =>
+  Math.round(((seconds * fps.num) / fps.den) * 1e3) / 1e3;
 
 /**
  * A lane on a clip that starts `offset` seconds later in its source: its points move earlier, and
@@ -95,6 +97,49 @@ export function openAutomation(
       };
     }),
   });
+}
+
+/** Returns undefined if the range cannot close without changing its automation. */
+export function closeAutomation(
+  automation: string | null,
+  from: number,
+  to: number,
+  fps: Fps,
+) {
+  if (!automation) return automation;
+  const parsed = parseAutomation(automation);
+  const lanes: HfAutomationLane[] = [];
+  for (const lane of parsed.lanes) {
+    const next =
+      lane.target === RATE_TARGET
+        ? -1
+        : lane.points.findIndex(({ t }) => automationFrame(t, fps) >= from);
+    if (next < 0) {
+      lanes.push(lane);
+      continue;
+    }
+    const before = lane.points[next - 1];
+    const after = lane.points[next]!;
+    if (
+      automationFrame(after.t, fps) < to ||
+      (before && (before.v !== after.v || isBentSegment(before)))
+    )
+      return undefined;
+    const seconds = ((to - from) * fps.den) / fps.num;
+    const points = lane.points.map((point, index) =>
+      index < next ? point : { ...point, t: microseconds(point.t - seconds) },
+    );
+    if (
+      points.some(
+        ({ t }, index) =>
+          index > 0 &&
+          automationFrame(t, fps) <= automationFrame(points[index - 1]!.t, fps),
+      )
+    )
+      return undefined;
+    lanes.push({ ...lane, points });
+  }
+  return serializeAutomation({ ...parsed, lanes });
 }
 
 /**
@@ -182,7 +227,7 @@ export function volumePoints(
   );
   return (
     lane?.points.map((point) => ({
-      frame: Math.round(((point.t * fps.num) / fps.den) * 1e3) / 1e3,
+      frame: automationFrame(point.t, fps),
       gain: Math.round(point.v * 1e6) / 1e6,
     })) ?? null
   );
