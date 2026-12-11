@@ -44,6 +44,7 @@ Cutroom serves MCP over local HTTP at `/mcp` and accepts only loopback origins. 
 | `timeline_rename`                                               | Rename a timeline other than `index.html`, as one undo step.                   |
 | `timeline_create`                                               | Add an empty timeline at the main timeline's format, as one undo step.         |
 | `timeline_format_preview`                                       | Check a proposed project format and report clip edge movement.                 |
+| `timeline_sync`                                                 | Line up camera and screen recordings of one take by their sound.               |
 | `timeline_add_transitions`                                      | Add transitions and fades between selected clips.                              |
 | `timeline_destinations`                                         | Read or set the destination tracks for Insert and Overwrite.                   |
 | `timeline_copy`                                                 | Copy clips and linked partners into the in-app clipboard.                      |
@@ -477,6 +478,14 @@ A transition sits on a cut between two video, image or audio clips on one track.
 Reads keep both clips' start and length at the cut and give the transition as `transitionOut` on the first and `transitionIn` on the second. A transition plays media past each clip's edit point, half each way for `center`. A length that does not fit is refused with `out_of_bounds` and the longest that does, such as "Only 13 frames fit at this cut: talk.mp4 has 6 frames of media before its in point." Stills have no limit.
 
 A transition owns the fades on its edges, so `setClip.fadeIn` or `fadeOut` there is refused. It stays through a roll, a razor elsewhere in either clip, and moves and ripples that keep the clips together; a trim that leaves less room shortens it. Moving either clip away, opening a gap or deleting either clip removes it.
+
+### Sync by sound
+
+`timeline_sync` lines up recordings of one take, such as a camera and a screen recording, by their sound, as one undo step named "Sync by sound". Pass `clipIds` naming clips of two or more files, their linked partners come too, and `expectedRevision` from `timeline_read`. `cameraId` names a clip of the file that stays put; without it, the file whose role is `camera`, else the one on the upper picture track. Each file must be uncut and at normal speed.
+
+The offset comes from the files' sound levels, matched over their whole overlap at 10 ms and refined at 2 ms. Every other file slides so the same moment plays together: whole frames by moving, the rest in its source in. When the camera's picture sits below the screen's and both picture tracks hold nothing else, the two trade tracks, so the camera is on the upper one. Every file is then linked into one group, cut where a file starts or ends so each piece holds every file or one. `setSource` records each file's take and, where it has none, its role: `camera` for the camera, `screen` for the rest. `timeline_read` returns them as `timeline.sources`, by `src`; `setSource {src, take, role}` changes one, and `null` clears a field.
+
+The reply's `measured.synced` lists each other file's `offset` in seconds after the camera's start (negative is before), the same in `frames`, `confidence`, how many times the match beats any other, and `drift`, how far the last 60 seconds of the overlap land from the offset, in seconds. `measured.notice` says it in a line, such as "Synced. screen.mkv starts 3.40 s after camera.mkv." When no match beats every other by 1.5 times, the sync is refused with "Could not match the sound of camera.mkv and screen.mkv." In a synced take each file's clips measure their `syncOffset` against the camera's picture or sound in their link group, so an angle moved or slipped alone reads out of sync.
 
 ### Keyframes
 
