@@ -13,15 +13,6 @@
 .vo-record:disabled {
   color: var(--glyph-faint);
 }
-/* A compact header has room for one of the two: record while armed, recovery after a failed save. */
-.tl-head[data-compact] .vo-input:not(.vo-recover):has(+ .vo-record),
-.tl-head[data-compact] .vo-recover + .vo-record {
-  display: none;
-}
-.tl-head[data-compact] .vo-record {
-  width: var(--size-track-button);
-  height: var(--size-track-button);
-}
 .vo-record-mark {
   display: inline-flex;
   align-items: center;
@@ -42,7 +33,8 @@
 :is(.vo-input, .vo-record) {
   display: grid;
   place-items: center;
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
   width: var(--icon-lg);
   height: var(--icon-lg);
   padding: 0;
@@ -112,11 +104,12 @@
   padding: var(--space-4);
   color: var(--text-secondary);
 }
-.tl-head.audio .tl-head-title {
-  padding-right: var(--space-1);
-}
-.tl-head.audio .tl-head-buttons {
+.tl-head.audio:not([data-compact]) .tl-head-buttons {
   gap: 0;
+}
+/* The armed track's last slot holds Record. */
+.tl-head:has(.vo-arm.armed) .tl-track-fx {
+  display: none;
 }
 .vo-ghost-head {
   color: var(--text-secondary);
