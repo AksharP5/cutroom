@@ -5,9 +5,11 @@ import { localMediaPath, mediaSettings } from "../../shared/media";
 import type { Project } from "../../shared/project";
 import { TimelineError } from "../../shared/timeline/errors";
 import { syncCommands, syncFiles } from "../../shared/timeline/sync";
-import { canonicalProjectPath } from "../projects/path";
 import type { ProjectStore } from "../projects/store";
 import type { createTimelineRoutes } from "../timeline/routes";
+import { secondsOf } from "../../shared/timeline/piece";
+import { canonicalProjectPath, projectPath } from "../projects/path";
+import { firstSoundTime } from "./pictureIndex";
 import type { MediaService } from "./service";
 
 /** Seconds per value of the finest peak level: 2 ms at 48 kHz. */
@@ -21,8 +23,9 @@ const apart = Math.round(0.5 / (fine * coarse));
 const floorDb = -60;
 
 /**
- * A file's sound level in dB above -60 dBFS, one value per 2 ms, from its peaks file (CRPK, see
- * `encodePeaks`). Levels in dB match a voice recorded loud on one file and quiet on another.
+ * A file's sound level in dB above -60 dBFS, one value per 2 ms from its first decoded sound, read
+ * from its peaks file (CRPK, see `encodePeaks`), and that sound's media time in seconds. Levels in
+ * dB match a voice recorded loud on one file and quiet on another.
  */
 async function envelope(media: MediaService, project: Project, path: string) {
   let result = await media.request(project, path, "peaks");
@@ -48,7 +51,12 @@ async function envelope(media: MediaService, project: Project, path: string) {
     );
     levels[index] = Math.max(0, 20 * Math.log10(peak / 32768) - floorDb);
   }
-  return levels;
+  const source = await projectPath(project, path);
+  const ffprobe = Bun.which("ffprobe")!;
+  const start = await firstSoundTime((args) =>
+    Bun.$`${ffprobe} -v error ${args} ${source}`.text(),
+  );
+  return { levels, start: secondsOf(start) };
 }
 
 /** In-place radix-2 FFT; `inverse` leaves the result unscaled. */
@@ -280,6 +288,7 @@ export function createSyncRoutes(
     );
     return c.json({
       label: "Sync by sound",
+      revision: snapshot.revision,
       commands: syncCommands(
         timeline,
         files,
@@ -308,11 +317,13 @@ export async function soundOffset(
     envelope(media, project, reference),
     envelope(media, project, other),
   ]);
-  const match = matchSound(a, b);
+  const match = matchSound(a.levels, b.levels);
   if (!match)
     throw new HttpError(
       422,
       `Could not match the sound of ${reference} and ${other}.`,
     );
-  return match;
+  // The levels start at each file's first sound, which can sit after its media clock's zero.
+  const offset = match.offset + a.start - b.start;
+  return { ...match, offset: Math.round(offset * 1e6) / 1e6 };
 }

@@ -505,7 +505,12 @@ export function registerTimelineTools(
         },
       );
       if (!planned.ok) return failedResponse(planned);
-      const { label, commands, ...measured } = z
+      const {
+        label,
+        commands,
+        revision: _,
+        ...measured
+      } = z
         .looseObject({ label: z.string(), commands: z.array(CommandSchema) })
         .parse(await planned.json());
       return commit(projectId, before.view, label, commands, measured, noteId);

@@ -19,6 +19,8 @@ const PlanSchema = z.object({
   label: z.string(),
   commands: z.array(CommandSchema),
   notice: z.string().optional(),
+  /** The revision the plan was measured on; its moves are relative to it. */
+  revision: z.string().optional(),
 });
 
 /**
@@ -39,6 +41,14 @@ async function applyPlan(
       PlanSchema,
       json("POST", request),
     );
+    if (
+      plan.revision &&
+      plan.revision !== useTimeline.getState().view?.revision
+    ) {
+      dismiss();
+      showToast("The timeline changed while it was measured. Try again.");
+      return;
+    }
     const applied = await editTimeline(
       projectId,
       plan.label,

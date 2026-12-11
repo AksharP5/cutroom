@@ -328,10 +328,28 @@ export function syncCommands(
     );
   }
   const all = [...moves.keys()];
-  commands.push({ type: "link", clipIds: all.map(({ id }) => id) });
   const startOf = (clip: Clip) => clip.start + moves.get(clip)!;
   const endOf = (clip: Clip) =>
     startOf(clip) + (lengths.get(clip) ?? clip.duration);
+  // Clips that play together share a group; pieces already cut keep their own, so the groups are
+  // made afresh rather than merged, then the cuts at file edges below split them further.
+  commands.push({ type: "unlink", clipIds: all.map(({ id }) => id) });
+  let group: Clip[] = [];
+  let end = -Infinity;
+  const link = () => {
+    if (group.length > 1)
+      commands.push({ type: "link", clipIds: group.map(({ id }) => id) });
+  };
+  for (const clip of all.toSorted((a, b) => startOf(a) - startOf(b))) {
+    if (startOf(clip) >= end) {
+      link();
+      group = [];
+      end = -Infinity;
+    }
+    group.push(clip);
+    end = Math.max(end, endOf(clip));
+  }
+  link();
   const edges = new Set(
     [camera, ...others].flatMap(({ clips }) => [
       Math.min(...clips.map(startOf)),
