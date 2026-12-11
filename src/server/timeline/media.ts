@@ -227,6 +227,8 @@ export interface MediaFacts {
   /** Every `src` that was read and holds no audio stream. */
   silent: Set<string>;
   rates: Map<string, number>;
+  /** Picture sizes in pixels, by `src`. */
+  sizes: Map<string, { width: number; height: number }>;
   files: Set<string>;
   footageRefusals: Map<string, string>;
   footageColours: Map<string, FootageColour>;
@@ -243,6 +245,7 @@ export async function mediaFacts(
     lengths: new Map(),
     silent: new Set(),
     rates: new Map(),
+    sizes: new Map(),
     files: new Set(),
     footageRefusals: new Map(),
     footageColours: new Map(),
@@ -261,6 +264,11 @@ export async function mediaFacts(
       if (!result) return;
       if (result.seconds) facts.lengths.set(src, result.seconds);
       if (result.rate) facts.rates.set(src, result.rate);
+      if (result.picture)
+        facts.sizes.set(src, {
+          width: result.picture.width,
+          height: result.picture.height,
+        });
       if (result.silent) facts.silent.add(src);
       if (result.colour) facts.footageColours.set(src, result.colour);
       if (result.footageRefusal)

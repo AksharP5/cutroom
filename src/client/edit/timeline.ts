@@ -1042,7 +1042,8 @@ function name(
       command.type !== "trimPlayhead" &&
       command.type !== "remove" &&
       command.type !== "removeRange" &&
-      command.type !== "move"
+      command.type !== "move" &&
+      command.type !== "setScene"
     ) {
       current = apply(current, command, { onRippleCut });
       return command;
