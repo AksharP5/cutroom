@@ -789,7 +789,7 @@ export function Inspector({
                 type="button"
                 className="inspector-section-reset"
                 aria-label="Reset transform"
-                title="Reset transform. Keyframed rows keep their keyframes. Double-click a row's label to reset just that row."
+                data-tip="Reset transform"
                 disabled={
                   [clip.x, clip.y, clip.scaleX, clip.rotation, clip.crop].every(
                     (value) => value === null,
@@ -877,7 +877,7 @@ export function Inspector({
                 type="button"
                 className="inspector-section-reset"
                 aria-label="Reset composite"
-                title="Reset composite. Opacity goes back to Auto unless it has keyframes; Background goes back to Keep."
+                data-tip="Reset composite"
                 disabled={
                   (clip.opacity === null && !clip.background) ||
                   track?.track.locked

@@ -104,7 +104,8 @@ function RecordButton({ session }: { session: VoiceoverSession }) {
       aria-label={recording ? "Stop voiceover" : "Record voiceover"}
       aria-pressed={recording}
       disabled={state.kind === "arming" || state.kind === "saving"}
-      title={hint("cutroomRecordVoiceover")}
+      data-tip={keymap.cutroomRecordVoiceover.label}
+      data-tip-keys={keymap.cutroomRecordVoiceover.keys.join(", ")}
       onClick={session.toggleRecord}
     >
       {recording ? (
@@ -221,7 +222,7 @@ export function VoiceoverHeader({
         className={`tl-track-button vo-arm${active ? " armed" : ""}`}
         aria-label={`Arm ${id}`}
         aria-pressed={active}
-        title="Arm microphone track. Takes stop after 30 minutes."
+        data-tip="Arm microphone track"
         disabled={(!active && track.locked) || busy}
         onClick={() => session.toggleArm(track)}
       >
@@ -234,7 +235,7 @@ export function VoiceoverHeader({
         ref={input}
         className={`vo-input${active && state.kind === "save-failed" ? " vo-recover" : ""}`}
         aria-label={`Microphone input ${id}`}
-        title={
+        data-tip={
           state.kind === "save-failed" && active
             ? "Recover voiceover take"
             : "Choose microphone"

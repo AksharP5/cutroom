@@ -180,7 +180,7 @@ export function HslSecondaries({
           type="button"
           className="icon-button"
           aria-label="Add secondary"
-          title="Add secondary"
+          data-tip="Add secondary"
           disabled={
             disabled || secondaries.length >= COLOR_GRADING_MAX_SECONDARIES
           }
@@ -199,7 +199,7 @@ export function HslSecondaries({
             type="button"
             className="icon-button"
             aria-label="Remove secondary"
-            title="Remove secondary"
+            data-tip="Remove secondary"
             disabled={disabled}
             onClick={() => {
               void save("Remove secondary", (entries) =>
