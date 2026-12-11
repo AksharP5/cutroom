@@ -1378,11 +1378,27 @@ export const CommandSchema = z.discriminatedUnion("type", [
             transition: TransitionSchema,
           }),
         )
-        .min(1)
         .max(MAX_REMOVE_RANGES),
+      fades: z
+        .array(
+          z.object({
+            clipId,
+            fadeIn: frames.optional(),
+            fadeOut: frames.optional(),
+          }),
+        )
+        .max(MAX_REMOVE_RANGES)
+        .default([])
+        .describe(
+          "Fade lengths in frames to add on clip edges without a transition, applied after the cuts",
+        ),
     })
+    .refine(
+      ({ cuts, fades }) => cuts.length > 0 || fades.length > 0,
+      "Give at least one cut or fade.",
+    )
     .describe(
-      "Set transitions on several explicit cuts in one pass. Each cut must be on one track, and each transition must fit exactly. To choose default transitions between selected clips and skip cuts without handles, use timeline_add_transitions.",
+      "Set transitions on several explicit cuts, and fades on several clip edges, in one pass. Each cut must be on one track, and each transition must fit exactly. To choose default transitions between selected clips and skip cuts without handles, use timeline_add_transitions.",
     ),
   z
     .object({

@@ -111,6 +111,12 @@ Hover an icon button to see its name and shortcut. Ctrl+Alt+K, or the button in 
 | Turn clips on or off                         | `Alt+D`                                                                                                        | `editClipEnabled`                                      |
 | Show the clip's next version                 | `Ctrl+Alt+]`                                                                                                   | `cutroomNextVersion`                                   |
 | Show the clip's previous version             | `Ctrl+Alt+[`                                                                                                   | `cutroomPreviousVersion`                               |
+| Camera scene                                 | `1`                                                                                                            | `cutroomSceneCamera`                                   |
+| Screen scene                                 | `2`                                                                                                            | `cutroomSceneScreen`                                   |
+| Side by side scene                           | `5`                                                                                                            | `cutroomSceneSide`                                     |
+| Inset scene                                  | `6`                                                                                                            | `cutroomSceneInset`                                    |
+| Camera half scene                            | `7`                                                                                                            | `cutroomSceneHalf`                                     |
+| No scene                                     |                                                                                                                | `cutroomSceneNone`                                     |
 | Nudge or trim one frame left                 | `,`                                                                                                            | `editNudgeTrimStepNudgeReverse`                        |
 | Nudge or trim one frame right                | `.`                                                                                                            | `editNudgeTrimStepNudgeForward`                        |
 | Nudge or trim five frames left               | `Shift+,`                                                                                                      | `editNudgeTrimStepTrimMultiFrameLeft`                  |
@@ -204,6 +210,8 @@ Ctrl+Alt+L unlinks the selected clips when any is linked and links them otherwis
 
 Shift+R holds the whole video clip under the playhead on the current frame, keeping its position, length, fades and keyframes. Freeze frame in the clip menu inserts a two-second freeze instead. Alt+D turns the selected clips off or on. A clip that is off stays on the timeline, dimmed, and preview and export leave it out.
 
+1, 2, 5, 6 and 7 set the Camera, Screen, Side by side, Inset and Camera half scenes of a synced take, while 3 and 4 still play reverse and forward. With synced pieces selected they set each run of them; otherwise they set the scene from the playhead to the next scene change. They work during playback without stopping it. [How scenes work](editing.md).
+
 Alt+Shift+T adds a five-second lower-left title at the playhead on the first unlocked video track above the video destination that is free for those five seconds, or on a new top track when none is. The inspector opens on its Text field, so type the words and press Enter. One undo removes the title and any track it added.
 
 ## Copy and paste
@@ -246,7 +254,7 @@ A line along the top edge marks the panel with the keyboard.
 
 Right-click a clip, an empty lane, a track header, a file in Media, the picture or a project on home to open its menu. The menu key and Shift+F10 open it from the keyboard for the selected clips or the focused header, file or project. Up and Down move between rows, Home and End jump, letters search, Enter or Space chooses, and Esc closes the menu. A click outside closes it without acting on what is under it. A row with a shortcut shows its key and does the same as the key. Unavailable rows stay in the menu, dimmed, and are skipped.
 
-A right-click on a clip selects it with its linked partners unless it is already selected, so the menu acts on the whole selection. A right-click on an empty lane clears the selection. On the picture, with Select, a right-click picks the clip under the pointer.
+A right-click on a clip selects it with its linked partners unless it is already selected, so the menu acts on the whole selection. A right-click on an empty lane clears the selection. On the picture, with Select, a right-click picks the clip under the pointer. With synced camera or screen pieces selected, the clip menu lists the scenes and No scene, with the selected pieces' scene checked.
 
 A track header's menu holds Lock, Sync lock, Auto-select, and Enable on video or Mute, Solo and Arm on audio. An audio header adds Set gain..., Effects..., Reset gain and the track role. Every header's menu has the track density (Compact, Normal, Tall), Add title, Add adjustment layer, Add video track, Add audio track and Remove empty track.
 

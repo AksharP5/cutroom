@@ -104,6 +104,8 @@ A project's timelines are its root-level compositions. `index.html` is the main 
 
 Keep root timelines to clip markup and timing data, the starter stylesheet and the local GSAP script tag. Set clip style and motion with `timeline_edit`, and add fonts with `fonts_add`. Put custom stylesheets, scripts and event handlers in a scene under `compositions/` and place it as a clip. `project_lint` lists this advice as notes, not warnings, so a stock HyperFrames folder lints as `hyperframes lint` does.
 
+`project_lint` also warns, on a timeline, about edits that read as mistakes, each message naming the timecode: `sliver_gap` for one to three empty frames between clips on a track, listed once per gap with the clip after it; `scene_head_cropped` when a scene's camera box cannot show a head box set with `setSource`, once per file and scene with how many pieces share it; and `scene_empty_lead_in` when a run of Camera half pieces starts more than 0.25 s before a clip on a higher video track appears over it, or nothing does. Adjustment layers and captions do not count as that graphic.
+
 `timeline_edit` never rewrites animation scripts. Root GSAP tweens sit at absolute composition seconds, so moving or cutting a clip can leave its animation behind. When that happens, the server sends the MCP caller a `notifications/message` warning from logger `cutroom.animation` with `event: "animation-left-behind"`, `projectId`, the originating `requestId`, `revision`, `composition`, and the clips' ids and labels. When you make such an edit in the editor, your tab shows a notice with **Ask agent**, which adds a review note. Detection is best-effort. Put bespoke animation in a clip-local scene instead, as [Animated titles](#animated-titles) shows.
 
 Each edit reply ends with a sentence saying what the edit did, such as "Extended still.png by 1 s", which the agent panel shows as the call's row. An optional `label`, up to 120 characters, follows it as `Agent label: "..."` and names the edit in history. Without one, the edit is named from its commands, such as "Moved 15 frames right".
@@ -477,7 +479,7 @@ A transition sits on a cut between two video, image or audio clips on one track.
 
 `kind` is `dissolve` (the default) or `dip`, to black and back. `duration` is in frames. `alignment` is `center` (the default), `start`, which begins on the cut, or `end`, which finishes on it. `transition: null` removes it. Linked partners that meet at the same frame get the same transition, so a shot's sound crossfades with its picture; `linked: false` sets only the named cut. Sound always crossfades on equal-power curves.
 
-`setTransitions` sets several cuts in one command: `cuts` is a list of `{from, to, transition}` with a complete `transition`. List picture and sound cuts separately to set both. If one fails, nothing changes.
+`setTransitions` sets several cuts in one command: `cuts` is a list of `{from, to, transition}` with a complete `transition`. List picture and sound cuts separately to set both. An optional `fades` list of `{clipId, fadeIn, fadeOut}` in frames adds fades on clip edges without a transition, after the cuts. If one fails, nothing changes.
 
 `timeline_add_transitions` adds default transitions, as Ctrl+T and Shift+T do in the editor. Pass `clipIds`, `expectedRevision` and a `scope` of `both`, `video` or `audio`; `both` includes linked partners. Each cut between two of those clips on an unlocked track gets one second on picture and a 2-frame crossfade on sound, except where the sound runs straight on in the same file. A selected sound clip whose start or end touches nothing fades in or out over 3 frames. Pass `fades: {in, cross, out}` in frames to change the sound lengths, or 0 to skip one. Existing transitions and fades stay. The reply's `measured` counts `added`, `kept`, `skipped` (no room), `shortened`, `fadesIn` and `fadesOut`. It is one undo step, named Batch fades for scope `audio`.
 
@@ -495,7 +497,7 @@ The reply's `measured.synced` lists each other file's `offset` in seconds after 
 
 ### Scenes
 
-A synced camera and screen switch between five scenes. `setScene {from, to, scene}` sets one from frame `from` to frame `to` (exclusive), as one undo step:
+A synced camera and screen switch between five scenes. `setScene {from, to, scene}` sets one from frame `from` to frame `to` (exclusive). To match **Inspector > Scene** on a selection with gaps, send one command per selected run in a single `timeline_edit` batch. The whole batch is one undo step.
 
 ```json
 { "type": "setScene", "from": 1800, "to": 2400, "scene": "side" }

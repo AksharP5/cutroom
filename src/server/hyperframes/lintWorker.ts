@@ -1,14 +1,20 @@
+import { readFileSync } from "node:fs";
 import { parentPort } from "node:worker_threads";
-import { resolve } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import { lintHyperframeHtml, lintProject } from "@hyperframes/core/lint";
 import { readTextFile } from "@hyperframes/parsers/asset-resolution";
 import { defaultTreeAdapter, parse } from "parse5";
 import type { DefaultTreeAdapterTypes } from "parse5";
+import {
+  PROJECT_DOCUMENT_PATH,
+  ProjectDocumentSchema,
+} from "../../shared/project";
 import { isTimelinePath } from "../../shared/sourcePaths";
 import { ADJUSTMENT_ATTRIBUTE } from "../../shared/timeline/regionStyle";
 import { emptyTimelineSettings } from "../../shared/timeline/schema";
 import { readCaptions } from "../captions/captions";
 import { parseComposition } from "../timeline/composition";
+import { lintEdit } from "./editLint";
 import { lintRootTimeline } from "./rootTimelineLint";
 
 export type LintTask =
@@ -78,10 +84,26 @@ function generatedCaptions(html: string) {
   }
 }
 
+/** A timeline's tracks and its files' roles and head boxes, which cutroom.json holds. */
+function timelineSettings(dir: string | undefined, file: string) {
+  if (dir === undefined) return emptyTimelineSettings();
+  try {
+    return (
+      ProjectDocumentSchema.parse(
+        JSON.parse(readFileSync(join(dir, PROJECT_DOCUMENT_PATH), "utf8")),
+      ).timelines[file] ?? emptyTimelineSettings()
+    );
+  } catch {
+    // Without a readable cutroom.json the timeline has default tracks and no roles.
+    return emptyTimelineSettings();
+  }
+}
+
 function applyCutroomPolicy(
   result: Awaited<ReturnType<typeof lintHyperframeHtml>>,
   html: string,
   file: string,
+  dir: string | undefined,
 ) {
   let errorsDelta = 0;
   let warningsDelta = 0;
@@ -132,6 +154,10 @@ function applyCutroomPolicy(
       uncount(finding);
       return false;
     });
+    const warnings = lintEdit(html, file, timelineSettings(dir, file));
+    result.findings.push(...warnings);
+    result.warningCount += warnings.length;
+    warningsDelta += warnings.length;
   }
   const notes = lintRootTimeline(html, file);
   result.findings.push(...notes);
@@ -152,6 +178,7 @@ async function lintTimelineProject(...args: Parameters<typeof lintProject>) {
       result,
       readTextFile(resolve(dir, file)),
       file,
+      dir,
     );
     project.totalErrors = Math.max(0, project.totalErrors + errorsDelta);
     project.totalWarnings = Math.max(0, project.totalWarnings + warningsDelta);
@@ -165,7 +192,15 @@ async function lintTimelineHtml(
   const [html, options] = args;
   const result = await lintHyperframeHtml(...args);
   if (options?.compSrcPath)
-    applyCutroomPolicy(result, html, options.compSrcPath);
+    applyCutroomPolicy(
+      result,
+      html,
+      options.compSrcPath,
+      // The editor lints a timeline by its absolute path; timelines sit at the project root.
+      options.filePath && isAbsolute(options.filePath)
+        ? dirname(options.filePath)
+        : undefined,
+    );
   return result;
 }
 
