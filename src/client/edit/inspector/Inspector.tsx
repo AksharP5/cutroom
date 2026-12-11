@@ -73,6 +73,8 @@ import {
 import { useInspectorChanges } from "../reviewChanges";
 import { pendingEdit } from "../../../shared/timeline/reviewChanges";
 import { SelectionSummary } from "./SelectionSummary";
+import { SceneSection } from "./SceneSection";
+import { SourceSection } from "./SourceSection";
 import { ChangeList } from "./ChangeList";
 import { TimelineOverview } from "./TimelineOverview";
 import { transport } from "../transport";
@@ -361,6 +363,7 @@ export function Inspector({
   // The timeline's look keeps its own choice, apart from a clip's Colour.
   const [lookOpen, setLookOpen] = useState(false);
   const [timingOpen, setTimingOpen] = useState(true);
+  const [sourceOpen, setSourceOpen] = useState(true);
   useEffect(() => {
     // Timeline presses prevent the browser's usual blur. Commit before they change selection.
     const blur = (event: PointerEvent) => {
@@ -407,6 +410,15 @@ export function Inspector({
               ?.locked,
         )
       : [];
+  const selected =
+    timeline?.clips.filter((item) => selection.ids.has(item.id)) ?? [];
+  const sources = [
+    ...new Set(
+      subject?.members.flatMap((item) =>
+        item.kind === "video" && item.src !== null ? [item.src] : [],
+      ),
+    ),
+  ];
   const mixedGain = sound.some(
     (item) => (item.volume ?? 1) !== (sound[0]!.volume ?? 1),
   );
@@ -581,6 +593,11 @@ export function Inspector({
             fps={timeline.fps}
           />
           {reviewFirst && changeList}
+          <SceneSection
+            projectId={projectId}
+            timeline={timeline}
+            clips={selected}
+          />
           {sound.length > 0 && (
             <details
               open={audioOpen}
@@ -775,6 +792,23 @@ export function Inspector({
               disabled={track?.track.locked ?? false}
             />
           )}
+          <SceneSection
+            projectId={projectId}
+            timeline={timeline}
+            clips={selected}
+          />
+          {sources.map((src) => (
+            <SourceSection
+              key={src}
+              projectId={projectId}
+              timeline={timeline}
+              src={src}
+              frame={view!.size}
+              fps={timeline.fps}
+              open={sourceOpen}
+              onToggle={setSourceOpen}
+            />
+          ))}
           {!isAudioKind(clip.kind) && !clip.adjustment && (
             <details
               open={transformOpen}
