@@ -399,7 +399,7 @@ export function ReviewPanel({
                   <button
                     className="icon-button"
                     aria-label="Move note up"
-                    title="Move note up"
+                    data-tip="Move note up"
                     disabled={at === 0}
                     onClick={() =>
                       void run(() => onReorder(item.id, queued[at - 1]!.id))
@@ -410,7 +410,7 @@ export function ReviewPanel({
                   <button
                     className="icon-button"
                     aria-label="Move note down"
-                    title="Move note down"
+                    data-tip="Move note down"
                     disabled={at === queued.length - 1}
                     onClick={() =>
                       void run(() =>
@@ -426,7 +426,7 @@ export function ReviewPanel({
                 <button
                   className="icon-button"
                   aria-label="Restore to queue"
-                  title="Restore to queue"
+                  data-tip="Restore to queue"
                   onClick={() =>
                     void run(() => onAct(item, { type: "restore" }))
                   }
@@ -438,7 +438,7 @@ export function ReviewPanel({
                 <button
                   className="icon-button"
                   aria-label="Return to queue"
-                  title="Return to queue"
+                  data-tip="Return to queue"
                   onClick={() =>
                     void run(() => onAct(item, { type: "release" }))
                   }
@@ -450,7 +450,7 @@ export function ReviewPanel({
                 <button
                   className="icon-button"
                   aria-label="Withdraw"
-                  title="Withdraw"
+                  data-tip="Withdraw"
                   onClick={() =>
                     void run(() =>
                       onAct(item, {
@@ -467,7 +467,7 @@ export function ReviewPanel({
                 <button
                   className="icon-button"
                   aria-label="Delete note"
-                  title="Delete"
+                  data-tip="Delete"
                   onClick={() => void run(() => onDelete(item))}
                 >
                   <Trash />
