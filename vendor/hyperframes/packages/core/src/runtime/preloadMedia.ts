@@ -18,11 +18,16 @@ export function isRenderFrameVideo(
   return media.tagName === "VIDEO" && ids?.includes(readMediaRenderId(media) ?? "") === true;
 }
 
+/** A capture page that mixes sound from the source files holds its audio unloaded. */
+export function isHeldSound(media: Pick<Element, "tagName">): boolean {
+  return (
+    media.tagName === "AUDIO" &&
+    (window as Window & { __HF_HOLD_AUDIO?: boolean }).__HF_HOLD_AUDIO === true
+  );
+}
+
 export function preloadMedia(media: HTMLMediaElement): void {
-  // A capture page that mixes sound from the source files holds its audio unloaded. Buffering
-  // each one took a 1,000-clip render's page past 7 GB.
-  const holdsAudio = (window as Window & { __HF_HOLD_AUDIO?: boolean }).__HF_HOLD_AUDIO;
-  if (isRenderFrameVideo(media) || (media.tagName === "AUDIO" && holdsAudio)) return;
+  if (isRenderFrameVideo(media) || isHeldSound(media)) return;
   if (media.preload !== "auto") media.preload = "auto";
   // The proxy check runs before load(), so a known-hostile asset never loads the original.
   proxyBeforeLoad(media);

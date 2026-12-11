@@ -750,26 +750,29 @@ export async function renderChunk(
       encoder,
       videoCount: planVideos?.videos.length ?? 0,
       html: readFileSync(join(compiledDir, "index.html"), "utf-8"),
-      // A scoped render sizes video from the extractor. Otherwise the plan
-      // ships a deferred source only to chunks that show it.
-      skipReadinessVideoIds: span?.useSourceDimensions
-        ? collectVideoReadinessSkipIds(
-            new Set(
-              planVideos?.videos
+      // A video drawn from extracted frames never loads its source, which a long timeline's page
+      // would otherwise buffer clip by clip. A scoped render sizes video from the extractor.
+      // Otherwise the plan ships a deferred source only to chunks that show it, and every
+      // extracted video is sized from its metadata.
+      skipReadinessVideoIds: collectVideoReadinessSkipIds(
+        new Set(
+          span?.useSourceDimensions
+            ? planVideos?.videos
                 .filter((video) => !shownFrames.get(video.id)?.size)
-                .map((video) => video.id),
-            ),
-            planVideos?.extracted ?? [],
-          )
-        : deferredVideos
-            .filter(
-              (video) => !shownFrames.get(video.videoId)?.size || remoteVideoIds.has(video.videoId),
-            )
-            .map((video) => video.videoId),
+                .map((video) => video.id)
+            : deferredVideos
+                .filter(
+                  (video) =>
+                    !shownFrames.get(video.videoId)?.size || remoteVideoIds.has(video.videoId),
+                )
+                .map((video) => video.videoId),
+        ),
+        planVideos?.extracted ?? [],
+      ),
       videoMetadataHints: collectVideoMetadataHints(
         span?.useSourceDimensions
           ? (planVideos?.extracted.filter((video) => shownFrames.get(video.videoId)?.size) ?? [])
-          : deferredVideos.filter((video) => remoteVideoIds.has(video.videoId)),
+          : (planVideos?.extracted ?? []),
       ),
     });
 

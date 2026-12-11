@@ -13,13 +13,10 @@ export const PARALLEL_ENCODES = Math.max(
 const sourceEncoderBytes = (pixels: number) =>
   0.8 * GiB * Math.max(1, pixels / (1920 * 1080));
 /**
- * One capture browser. Chromium PSS was 0.72 GiB plus about 11 MB per loaded video or audio clip:
- * 0.90, 2.08 and 3.82 GiB at 16, 120 and 280 clips. A marked render defers unused videos but
- * still loads the full document. On 1,038 clips, four initializing browsers plus source encoders
- * reached 11.35 GiB with 42 clips in the capture runs. Allow for the rest of the document.
+ * One capture browser. Its videos draw extracted frames and never load their sources, so it holds
+ * the same however many clips the document has.
  */
-const browserBytes = (mediaClips: number, outsideRange: number) =>
-  (0.75 + 0.012 * mediaClips + 0.0025 * outsideRange) * GiB;
+const browserBytes = 1.25 * GiB;
 /**
  * Each further browser counts double: two browsers on 280 clips had passed 2.2 times one
  * browser's memory, and were still climbing, when they were stopped.
@@ -52,16 +49,12 @@ const tenths = (bytes: number, round: (value: number) => number) =>
  */
 export function planCaptureBrowsers({
   available,
-  mediaClips,
-  mediaClipsOutsideRange = 0,
   frames,
   sourcePixels = 0,
   outputPixels = 0,
   prores = false,
 }: {
   available: number;
-  mediaClips: number;
-  mediaClipsOutsideRange?: number;
   frames: number;
   /** The frame size, when FFmpeg encodes source parts while the browsers capture. */
   sourcePixels?: number;
@@ -70,13 +63,12 @@ export function planCaptureBrowsers({
   /** The captured frames encode as ProRes 4444: a MOV, or the MOV a GIF is made from. */
   prores?: boolean;
 }): { browsers: number; encoders: number } | { refusal: string } {
-  const first = browserBytes(mediaClips, mediaClipsOutsideRange);
   const encoder = sourcePixels ? sourceEncoderBytes(sourcePixels) : 0;
   const capture =
     reserveBytes +
     encoderBytes(outputPixels, prores) +
     cacheBytes(frames) +
-    first;
+    browserBytes;
   if (available < capture + encoder)
     return {
       // Rounded apart, so the message never reads as asking for what is free.
@@ -87,7 +79,7 @@ export function planCaptureBrowsers({
     : PARALLEL_ENCODES;
   const further = Math.floor(
     (available - capture - (encoder && encoders * encoder)) /
-      (first * furtherBrowserShare),
+      (browserBytes * furtherBrowserShare),
   );
   return {
     browsers: Math.max(
@@ -117,7 +109,6 @@ export function planTitleCapture({
 }): { browsers: number; overlap: boolean } | { refusal: string } {
   const plan = {
     available,
-    mediaClips: 0,
     frames,
     outputPixels: pixels,
     prores: true,

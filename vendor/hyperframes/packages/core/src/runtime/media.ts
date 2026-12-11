@@ -1,5 +1,6 @@
 // Modified by Cutroom to apply the monitor volume and silence hidden media without
-// either write being mistaken for an authored volume edit.
+// either write being mistaken for an authored volume edit, and to leave held sound unloaded and
+// unseeked on a capture page.
 import { wallClearTimeout, wallSetTimeout } from "./wallClock";
 import { swallow } from "./diagnostics";
 import { isClipVisibleAt, isInClipWindow } from "./clipWindow";
@@ -15,7 +16,7 @@ import { clampAudioGain, clipGain, gainTimesLane } from "../audioGain.js";
 import { isMemberGroupHidden } from "../audioGroups.js";
 import { findInjectedRenderFrame } from "./renderFrameSibling.js";
 import { ownsPausedVideoTime } from "./pausedVideoFrames";
-import { isRenderFrameVideo } from "./preloadMedia.js";
+import { isHeldSound, isRenderFrameVideo } from "./preloadMedia.js";
 import { registerSeekCompletion } from "./adapters/seek-dispatch.js";
 import { cutToHostSlots, type HostSlot } from "../mediaTiming.js";
 import {
@@ -611,7 +612,8 @@ export function syncRuntimeMedia(params: {
   playheadWasRunning = params.playing && params.clockAdvancing !== false;
   for (const clip of params.clips) {
     const { el } = clip;
-    if (!el.isConnected) continue;
+    // Seeking a held sound would load its source, and the export mixes it from the file anyway.
+    if (!el.isConnected || isHeldSound(el)) continue;
     dropSilentAudioTrack(el);
     const clipRate = clip.rate ?? clip.playbackRate;
     const origin = clip.origin ?? clip.start;
