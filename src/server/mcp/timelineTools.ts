@@ -77,6 +77,55 @@ async function scaleJpeg(jpeg: Uint8Array, width: number, signal: AbortSignal) {
   return scaled;
 }
 
+/** Each channel's 1st, 50th and 99th percentiles and mean, 0 to 255, read with FFmpeg. */
+async function readLevels(jpeg: Uint8Array, signal: AbortSignal) {
+  const ffmpeg = Bun.which("ffmpeg");
+  if (!ffmpeg) throw new Error("Install FFmpeg to read timeline_view levels.");
+  const child = Bun.spawn(
+    [
+      ffmpeg,
+      "-v",
+      "error",
+      "-f",
+      "jpeg_pipe",
+      "-i",
+      "pipe:0",
+      "-f",
+      "rawvideo",
+      "-pix_fmt",
+      "rgb24",
+      "pipe:1",
+    ],
+    { stdin: jpeg, stdout: "pipe", stderr: "pipe", signal },
+  );
+  const [pixels, error, code] = await Promise.all([
+    new Response(child.stdout).bytes(),
+    new Response(child.stderr).text(),
+    child.exited,
+  ]);
+  if (code !== 0) throw new Error(`FFmpeg could not read the frame: ${error}`);
+  const count = pixels.length / 3;
+  const channel = (offset: number) => {
+    const histogram = new Array<number>(256).fill(0);
+    let sum = 0;
+    for (let at = offset; at < pixels.length; at += 3) {
+      histogram[pixels[at]!]!++;
+      sum += pixels[at]!;
+    }
+    const percentile = (fraction: number) => {
+      let seen = 0;
+      return histogram.findIndex((n) => (seen += n) >= fraction * count);
+    };
+    return {
+      p1: percentile(0.01),
+      p50: percentile(0.5),
+      p99: percentile(0.99),
+      mean: Math.round((sum / count) * 10) / 10,
+    };
+  };
+  return { red: channel(0), green: channel(1), blue: channel(2) };
+}
+
 const input = {
   projectId: z.string().describe("Project ID returned by projects_list"),
   composition: z
@@ -613,7 +662,7 @@ export function registerTimelineTools(
   server.registerTool(
     "timeline_view",
     {
-      description: `Render timeline frames as JPEG images, each followed by its frame number and time. Pass frame for one, or frames for up to ${MAX_VIEW_FRAMES} in one call. width scales each image down, keeping its aspect ratio; omit it for the composition's full size. A few hundred pixels is enough to check layout and timing. Captures use saved source pictures and work while editing proxies are still being made. A clip whose file is missing draws nothing, and a line after the frame names its track and file. Composition script and load failures, and a visible video that cannot be decoded, return an error naming the file instead of a misleading frame.`,
+      description: `Render timeline frames as JPEG images, each followed by its frame number and time. Pass frame for one, or frames for up to ${MAX_VIEW_FRAMES} in one call. width scales each image down, keeping its aspect ratio; omit it for the composition's full size. A few hundred pixels is enough to check layout and timing. Captures use saved source pictures and work while editing proxies are still being made. A clip whose file is missing draws nothing, and a line after the frame names its track and file. Composition script and load failures, and a visible video that cannot be decoded, return an error naming the file instead of a misleading frame. levels adds a JSON line after each frame number with the full frame's red, green and blue levels, what the RGB parade shows: {levels: {red: {p1, p50, p99, mean}, green, blue}}, 0 to 255.`,
       inputSchema: {
         ...input,
         frame: z.number().int().nonnegative().optional(),
@@ -630,12 +679,18 @@ export function registerTimelineTools(
           .max(3840)
           .optional()
           .describe("Image width in pixels; never larger than the composition"),
+        levels: z
+          .boolean()
+          .default(false)
+          .describe(
+            "Add each frame's red, green and blue 1st, 50th and 99th percentiles and means, 0 to 255",
+          ),
       },
       // The thumbnail route captures in the capability-scoped, opaque renderer.
       annotations: readOnly,
     },
     async (
-      { projectId, composition, frame, frames, width },
+      { projectId, composition, frame, frames, width, levels },
       extra,
     ): Promise<CallToolResult> => {
       const wanted =
@@ -674,6 +729,16 @@ export function registerTimelineTools(
             mimeType: "image/jpeg",
           },
           { type: "text", text: `Frame ${at} (${seconds.toFixed(3)}s)` },
+          ...(levels
+            ? [
+                {
+                  type: "text" as const,
+                  text: JSON.stringify({
+                    levels: await readLevels(jpeg, extra.signal),
+                  }),
+                },
+              ]
+            : []),
           ...missing.map(({ track, path }) => ({
             type: "text" as const,
             text: `Media offline on ${track}: ${path} is missing and draws nothing in this frame.`,
