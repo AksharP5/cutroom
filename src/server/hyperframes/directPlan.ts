@@ -492,6 +492,7 @@ export function planDirectExport(
   fps: Fps,
   range: Frames | null,
   libraries?: ReadonlySet<string>,
+  captions?: ReadonlySet<string>,
 ): DirectPlan | DirectPlanRefusal {
   const document = parse(html);
   const page = elements(document).find((element) => element.tagName === "html");
@@ -555,9 +556,13 @@ export function planDirectExport(
   let zoomed:
     | ((id: string, frame: number) => ReturnType<typeof zoomAt> | undefined)
     | undefined;
+  const isCaptions = (element: Element) =>
+    captions?.has(attribute(element, "id") ?? "") === true;
   const titleCandidates = new Set(
     elements(root).filter(
-      (element) => attribute(element, TITLE_ATTRIBUTE) !== undefined,
+      (element) =>
+        attribute(element, TITLE_ATTRIBUTE) !== undefined ||
+        isCaptions(element),
     ),
   );
   const titleSheet = titleCandidates.size
@@ -667,6 +672,7 @@ export function planDirectExport(
       if (id) ids.add(id);
       if (
         !hidden &&
+        !isCaptions(element) &&
         (attribute(element, "data-composition-src") !== undefined ||
           attribute(element, "data-composition-id") !== undefined)
       )
@@ -741,7 +747,9 @@ export function planDirectExport(
       start: first,
       end: last,
       title: titleCandidates.has(element)
-        ? foregroundId(element, fps)
+        ? isCaptions(element)
+          ? id
+          : foregroundId(element, fps)
         : undefined,
     });
     if (transitions) {
@@ -854,9 +862,10 @@ export function planDirectExport(
     const activeAdjustments = adjustments.filter(
       (layer) => layer.start <= start && start < layer.end,
     );
-    const title = titleCandidates.size
-      ? showing.find(({ element }) => titleCandidates.has(element))
-      : undefined;
+    const foregrounds = titleCandidates.size
+      ? showing.filter(({ element }) => titleCandidates.has(element))
+      : [];
+    const title = foregrounds[0];
     // A title paints over the highest clip beneath it, which must hide every lower one.
     const underneath =
       title && topmost(showing.filter((clip) => clip !== title));
@@ -922,6 +931,11 @@ export function planDirectExport(
       drawn = {
         reason: `${showing.map(({ element }) => `"${attribute(element, "id") ?? element.tagName}"`).join(", ")} have authored layer order`,
       };
+    else if (
+      foregrounds.length > 1 &&
+      foregrounds.some(({ element }) => isCaptions(element))
+    )
+      drawn = { reason: "Captions and another foreground clip overlap" };
     // A title under an opaque full-frame clip is hidden, like any other lower clip.
     else if (title && top === title) {
       const label =
@@ -932,7 +946,7 @@ export function planDirectExport(
         underneath?.element.tagName === "video" ? place(underneath) : undefined;
       const unsupported =
         foregroundRefusal ??
-        (!hasTitleSheet || !title.title
+        ((!hasTitleSheet && !isCaptions(title.element)) || !title.title
           ? "its title markup or stylesheet is customized"
           : undefined) ??
         (!base || "reason" in base

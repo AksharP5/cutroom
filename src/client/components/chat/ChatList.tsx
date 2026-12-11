@@ -361,7 +361,7 @@ export const ChatList = memo(function ChatList({
         type="button"
         className="icon-button"
         aria-label="New chat"
-        title="New chat"
+        data-tip="New chat"
         disabled={restoring}
         onClick={newChat}
       >
@@ -512,7 +512,7 @@ export const ChatList = memo(function ChatList({
                           className="icon-button"
                           role="menuitem"
                           aria-label="Rename chat"
-                          title="Rename chat"
+                          data-tip="Rename chat"
                           disabled={saving}
                           onClick={() =>
                             setEdit({
@@ -529,7 +529,9 @@ export const ChatList = memo(function ChatList({
                           className="icon-button"
                           role="menuitem"
                           aria-label="Delete chat"
-                          title={working ? "Stop the run first" : "Delete chat"}
+                          data-tip={
+                            working ? "Stop the run first" : "Delete chat"
+                          }
                           disabled={working || saving}
                           onClick={() =>
                             setEdit({ kind: "delete", id: chat.id })

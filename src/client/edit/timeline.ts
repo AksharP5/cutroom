@@ -606,14 +606,18 @@ function isRefusal(error?: unknown) {
 }
 
 /**
- * A refused non-keyboard edit answers in one neutral sentence that the next key clears. Anything
- * else failed: it shows red and stays until something replaces it.
+ * A refused non-keyboard edit answers in one neutral sentence that leaves on its own, or sooner
+ * at the next press or key. Anything else failed: it shows red and stays until something
+ * replaces it.
  */
 function showRefusal(error?: unknown) {
   const refusal = isRefusal(error);
   refusedAt = performance.now();
   refused = refusal ? lastToast : "";
-  showToast(lastToast, null, { tone: refusal ? "info" : "error" });
+  showToast(lastToast, null, {
+    tone: refusal ? "info" : "error",
+    transient: refusal,
+  });
 }
 
 /**

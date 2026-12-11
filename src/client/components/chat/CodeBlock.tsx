@@ -63,7 +63,7 @@ export const CodeBlock = memo(function CodeBlock({
         type="button"
         className="chat-copy"
         aria-label={copied ? "Copied code" : "Copy code"}
-        title={copied ? "Copied" : "Copy code"}
+        data-tip={copied ? "Copied" : "Copy code"}
         onClick={() => void copy().catch(console.error)}
       >
         {copied ? <Check /> : <Copy />}
