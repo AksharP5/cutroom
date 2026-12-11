@@ -259,6 +259,7 @@ test("completed review notes compare their saved frame with the current cut at t
   await show.click();
   await started.promise;
   await close.click();
+  await expect(dialog).toHaveCount(0);
   release.resolve();
   expect((await cancelled).failure()?.errorText).toContain("ERR_ABORTED");
 
