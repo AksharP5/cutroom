@@ -1,4 +1,3 @@
-import { useEffect, useRef, useState } from "react";
 import {
   ChatCircle,
   Cursor,
@@ -9,7 +8,6 @@ import {
 } from "@phosphor-icons/react";
 import type { EditorMode } from "../../shared/editor";
 import { keymap } from "../keymap";
-import { cssMilliseconds } from "../timeline/math";
 
 /** Tools that act on the timeline, for the bar beside it. */
 export const timelineTools = [
@@ -27,13 +25,9 @@ export const pictureTools = [
 
 type Tool = (typeof timelineTools)[number] | (typeof pictureTools)[number];
 
-/** A tooltip asked for this soon after the last one closed opens at once. */
-const TOOLTIP_REOPEN = 300;
-
 /**
- * Icon buttons named by a tooltip. The first tooltip waits --delay-tooltip, so a pointer
- * passing by shows nothing; once one is up, or just after, the next opens at once. Every group
- * shares one mode, so one tool is armed on screen at a time.
+ * Icon buttons named by the tooltip. Every group shares one mode, so one tool is armed on screen
+ * at a time.
  */
 export function ToolButtons({
   tools,
@@ -44,50 +38,8 @@ export function ToolButtons({
   mode: EditorMode;
   onMode(mode: Tool["mode"]): void;
 }) {
-  const tip = useRef<HTMLSpanElement>(null);
-  const timer = useRef<number>(undefined);
-  const closed = useRef(-Infinity);
-  const [shown, setShown] = useState<{
-    tool: Tool;
-    left: number;
-    top: number;
-    /** The trigger's centre, so the tooltip grows out of it. */
-    origin: number;
-  } | null>(null);
-  useEffect(() => {
-    if (shown) tip.current?.showPopover();
-    else tip.current?.hidePopover();
-  }, [shown]);
-  useEffect(() => () => window.clearTimeout(timer.current), []);
-  const show = (tool: Tool, button: HTMLElement, wait: boolean) => {
-    window.clearTimeout(timer.current);
-    const place = () => {
-      const box = button.getBoundingClientRect();
-      setShown({
-        tool,
-        left: box.left,
-        top: box.bottom + 4,
-        origin: box.width / 2,
-      });
-    };
-    if (!wait || performance.now() - closed.current < TOOLTIP_REOPEN)
-      return place();
-    const delay = getComputedStyle(document.documentElement).getPropertyValue(
-      "--delay-tooltip",
-    );
-    timer.current = window.setTimeout(place, cssMilliseconds(delay) || 500);
-  };
-  const close = () => {
-    window.clearTimeout(timer.current);
-    setShown(null);
-  };
-  // Only a pointer moving on opens the next tooltip at once; a press is not that.
-  const hide = () => {
-    if (shown) closed.current = performance.now();
-    close();
-  };
   return (
-    <div className="edit-tool-group" onPointerLeave={hide}>
+    <div className="edit-tool-group">
       {tools.map((tool) => (
         <button
           key={tool.mode}
@@ -95,43 +47,13 @@ export function ToolButtons({
           data-mode={tool.mode}
           aria-label={`${keymap[tool.action].label} ${keymap[tool.action].keys[0]}`}
           aria-pressed={mode === tool.mode}
+          data-tip={keymap[tool.action].label}
+          data-tip-keys={keymap[tool.action].keys[0]}
           onClick={() => onMode(tool.mode)}
-          onPointerEnter={(event) =>
-            show(tool, event.currentTarget, shown === null)
-          }
-          onPointerDown={close}
-          onFocus={(event) => {
-            if (event.currentTarget.matches(":focus-visible"))
-              show(tool, event.currentTarget, false);
-          }}
-          onBlur={hide}
         >
           <tool.icon weight={mode === tool.mode ? "fill" : "regular"} />
         </button>
       ))}
-      {/* The button's own name already says this; the tooltip is for sighted pointer users. */}
-      <span
-        ref={tip}
-        popover="manual"
-        aria-hidden="true"
-        className="edit-tooltip"
-        style={
-          shown
-            ? {
-                left: shown.left,
-                top: shown.top,
-                transformOrigin: `${shown.origin}px -4px`,
-              }
-            : undefined
-        }
-      >
-        {shown && (
-          <>
-            {keymap[shown.tool.action].label}
-            <kbd>{keymap[shown.tool.action].keys[0]}</kbd>
-          </>
-        )}
-      </span>
     </div>
   );
 }
