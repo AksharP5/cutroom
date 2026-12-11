@@ -926,3 +926,68 @@ test("a title added with default settings sits above the caption line", async ({
     .evaluate((element) => element.getBoundingClientRect().top);
   expect(title).toBeLessThan(caption);
 });
+
+test("a caption in capitals that wraps to two lines stays below a default title", async ({
+  page,
+  request,
+}) => {
+  const project = await footageProject(request, "Long captions and a title");
+  const path = `/api/cutroom/projects/${project.id}`;
+  const imported = await request.post(`${path}/transcripts/subtitles`, {
+    data: {
+      mediaPath: "talk.mp4",
+      elementId: "talk",
+      format: "srt",
+      text: "1\n00:00:00,500 --> 00:00:05,500\nMEASURE TWICE AND CUT ONCE WHEN YOU RECORD\n",
+    },
+  });
+  expect(imported.ok(), await imported.text()).toBe(true);
+  const { id: transcriptId } = z
+    .object({ id: z.string() })
+    .parse(await imported.json());
+  const generated = await request.post(`${path}/captions`, {
+    data: { action: "generate", transcriptId, style: "highlight" },
+  });
+  expect(generated.ok(), await generated.text()).toBe(true);
+  const { revision, timeline } = TimelineViewSchema.parse(
+    await (await request.get(`${path}/timeline`)).json(),
+  );
+  const inserted = await request.post(`${path}/commands`, {
+    data: {
+      composition: "index.html",
+      expectedRevision: revision,
+      commands: [
+        {
+          type: "insert",
+          track: Math.max(...timeline.tracks.map((track) => track.index)) + 1,
+          at: 0,
+          clip: {
+            kind: "title",
+            text: "Chapter 5\nKey point number 5",
+            duration: 180,
+          },
+        },
+      ],
+    },
+  });
+  expect(inserted.ok(), await inserted.text()).toBe(true);
+
+  await page.goto(`/#project/${project.id}`);
+  const preview = page.frameLocator("iframe[data-live]");
+  await shownAt(
+    page,
+    preview,
+    90,
+    "MEASURE TWICE AND [CUT] ONCE WHEN YOU RECORD",
+  );
+  const title = await preview
+    .locator("[data-cutroom-title]")
+    .evaluate((element) => element.getBoundingClientRect().bottom);
+  const words = await preview
+    .locator(".caption-group:visible .caption-word")
+    .evaluateAll((words) =>
+      words.map((word) => word.getBoundingClientRect().top),
+    );
+  expect(new Set(words).size).toBe(2);
+  expect(title).toBeLessThan(Math.min(...words));
+});

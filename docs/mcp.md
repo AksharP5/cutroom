@@ -337,7 +337,7 @@ A title is words on screen with a preset entrance and exit: a lower third, a nam
 | `in`       | `{ "preset": "none" \| "fade" \| "slide" \| "scale" \| "wipe", "frames": n }`         | fade, 0.4 s  |
 | `out`      | the same                                                                              | fade, 0.3 s  |
 
-The lower positions put the title's bottom edge 20% up a wide or square frame, above the captions, and 10% up a vertical one. The default size suits 1920x1080. `font: null` uses Instrument Sans where the timeline declares it and Inter otherwise. A font no `@font-face` rule declares is refused with the declared families. New projects declare Instrument Sans, Oswald, Fraunces and Martian Mono; add others with [`fonts_add`](#fonts).
+The lower positions put the title's bottom edge 27% up a wide or square frame, above two caption lines, and 10% up a vertical one. The default size suits 1920x1080. `font: null` uses Instrument Sans where the timeline declares it and Inter otherwise. A font no `@font-face` rule declares is refused with the declared families. New projects declare Instrument Sans, Oswald, Fraunces and Martian Mono; add others with [`fonts_add`](#fonts).
 
 `timeline_read` returns `title` on title clips, and `timeline.fonts` lists the families `title.font` accepts. Change the look with `setClip.title`, which keeps the fields you leave out, and the words with `setClip.text`:
 
@@ -686,7 +686,7 @@ Captions follow edits:
 
 `captions_export` returns `{ format, filename, text }` for `format` `srt` or `vtt`: one cue per line, in the composition's seconds, clipped to the captions clip if it was trimmed.
 
-`transcript_import` and `transcription_start` take `mediaPath`, the file as `media_list` names it, and `sourceFile`, the timeline whose clips play it (`index.html` by default). A file has one script per timeline: importing again replaces the words, keeps the transcript's id, and clears its captions' corrections and transforms. The reply's `replaced` and `captionCorrectionsCleared` say whether that happened.
+`transcript_import` and `transcription_start` take `mediaPath`, the file as `media_list` names it, and `sourceFile`, the timeline whose clips play it (`index.html` by default). A file has one script per timeline, and a clip that plays it through a link plays its words. Importing again replaces the words, keeps the transcript's id, and clears its captions' corrections and transforms. The reply's `replaced` and `captionCorrectionsCleared` say whether that happened.
 
 `subtitles_import` takes the file as `transcript_import` does, with `format` and the file's `text`. Cue times are seconds into the media file. Each cue's words share its time in proportion to their length, so Script cuts and karaoke work word by word, roughly. Styling tags are dropped. A file is refused, with the line at fault, when a time is malformed or past 24 hours, a cue ends before it starts, an SRT cue has no number, a WebVTT file lacks its `WEBVTT` header, a cue holds over 2,000 characters, or the file is over 2 MB or 20,000 cues.
 

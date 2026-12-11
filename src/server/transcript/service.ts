@@ -49,6 +49,7 @@ import {
   tightenCommands,
   transcriptView,
 } from "./cuts";
+import { playedTranscript } from "./played";
 import { readCutNotes, writeCutNotes } from "./cutNotes";
 import { fileLevels } from "../media/levels";
 import type { MediaService } from "../media/service";
@@ -236,11 +237,21 @@ export function createTranscriptService(
           document,
         );
         // One script per file per timeline: importing again replaces its words and keeps its id.
-        const existing = document.transcripts.find(
-          (transcript) =>
-            transcript.sourceFile === sourceFile &&
-            transcript.mediaPath === mediaPath,
-        );
+        const existing = (
+          await Promise.all(
+            document.transcripts.map(async (transcript) => {
+              if (transcript.sourceFile !== sourceFile) return null;
+              const played = await playedTranscript(
+                project,
+                transcript,
+                timeline.clips,
+              );
+              return played.files.get(mediaPath) === played.mediaPath
+                ? transcript
+                : null;
+            }),
+          )
+        ).find((transcript) => transcript !== null);
         const transcript = {
           id: existing?.id ?? randomUUID(),
           sourceFile,
@@ -253,7 +264,10 @@ export function createTranscriptService(
           document.transcripts.push(transcript);
           signal?.throwIfAborted();
           await store.writeDocument(project, document);
-          return transcriptView(transcript, timeline);
+          return transcriptView(
+            await playedTranscript(project, transcript, timeline.clips),
+            timeline,
+          );
         }
         document.transcripts[document.transcripts.indexOf(existing)] =
           transcript;
@@ -293,7 +307,10 @@ export function createTranscriptService(
               ]
             : [],
         );
-        return transcriptView(transcript, timeline);
+        return transcriptView(
+          await playedTranscript(project, transcript, timeline.clips),
+          timeline,
+        );
       },
       who,
       { relabel: label },
@@ -320,17 +337,17 @@ export function createTranscriptService(
       label(),
       async () => {
         const document = await store.document(project);
-        const transcript = document.transcripts.find(
+        const stored = document.transcripts.find(
           (item) => item.id === transcriptId,
         );
-        if (!transcript) throw new HttpError(404, "Transcript not found.");
-        const validIds = new Set(transcript.words.map((word) => word.id));
+        if (!stored) throw new HttpError(404, "Transcript not found.");
+        const validIds = new Set(stored.words.map((word) => word.id));
         if (input.wordIds?.some((id) => !validIds.has(id)))
           throw new HttpError(
             400,
             "A selected word is not in this transcript.",
           );
-        const { sourceFile } = transcript;
+        const { sourceFile } = stored;
         const source = await readSource(project, sourceFile);
         if (input.expectedVersion && input.expectedVersion !== source.version)
           throw new HttpError(
@@ -344,6 +361,11 @@ export function createTranscriptService(
           document,
         );
         const { timeline } = parsed;
+        const transcript = await playedTranscript(
+          project,
+          stored,
+          timeline.clips,
+        );
         const wordIds = new Set(input.wordIds);
         const notes = await readCutNotes(project);
         // A copy takes an id no clip in the project has had, as timeline edits do.
@@ -670,7 +692,10 @@ export function createTranscriptService(
           const read = await timeline;
           return typeof read === "string"
             ? null
-            : transcriptView(transcript, read);
+            : transcriptView(
+                await playedTranscript(project, transcript, read.clips),
+                read,
+              );
         }),
       );
       const unreadable: TranscriptList["unreadable"] = [];

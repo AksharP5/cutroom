@@ -171,6 +171,12 @@ function stylesheet(style: CaptionStyle, family: string, frame: CaptionsFrame) {
   const scope = `[data-composition-id="${frame.id}"]`;
   const size = Math.round(Math.min(frame.width, frame.height) * 0.056);
   const inset = captionInset(frame);
+  // A wide frame's lower-third titles rest just above two lines, so lines past the second grow
+  // down. A vertical frame's titles sit below its captions, so they grow up, away from them.
+  const anchor =
+    frame.width >= frame.height
+      ? "top:calc(100% - 2.5em);min-height:2.5em;align-content:end"
+      : "bottom:0";
   const { weight, word } = STYLE_RULES[style];
   // 0 before a time and 1 from it on. The 20 microsecond ramp below each edge absorbs float
   // error in the seeked clock and is far shorter than any frame.
@@ -181,7 +187,7 @@ function stylesheet(style: CaptionStyle, family: string, frame: CaptionsFrame) {
     `@keyframes cutroom-caption-clock{from{--cutroom-caption-t:0s}to{--cutroom-caption-t:var(--l)}}`,
     `${scope}{position:absolute;inset:0;overflow:visible;pointer-events:none}`,
     `${scope} .caption-stage{position:absolute;left:${inset.side}%;right:${inset.side}%;top:0;bottom:${inset.bottom}%}`,
-    `${scope} .caption-group{position:absolute;left:0;right:0;bottom:0;max-width:100%;margin:0;text-align:center;font-family:${family};font-size:${size}px;line-height:1.25;font-weight:${weight};color:#fff;overflow-wrap:anywhere}`,
+    `${scope} .caption-group{position:absolute;left:0;right:0;${anchor};max-width:100%;margin:0;text-align:center;font-family:${family};font-size:${size}px;line-height:1.25;font-weight:${weight};color:#fff;overflow-wrap:anywhere}`,
     `${scope} .caption-group[${CLIP_HIDDEN_ATTR}]{display:none}`,
     `${scope} .caption-word{display:inline-block;padding:0 .12em;border-radius:.16em;text-shadow:0 .05em .2em rgba(0,0,0,.8),0 0 .08em rgba(0,0,0,.9)}`,
     ...(word

@@ -1053,7 +1053,7 @@ test(
     const viewer = (await page.locator(".edit-picture").boundingBox())!;
     const corner = {
       x: Math.ceil(viewer.x + viewer.width * 0.03),
-      y: Math.ceil(viewer.y + viewer.height * 0.66),
+      y: Math.ceil(viewer.y + viewer.height * 0.59),
       width: Math.floor(viewer.width * 0.3),
       height: Math.floor(viewer.height * 0.18),
     };

@@ -73,6 +73,7 @@ import type {
   Track,
 } from "../../shared/timeline/schema";
 import { cutMarks } from "../transcript/cuts";
+import { playedTranscript } from "../transcript/played";
 import { recordClipIds, usedClipIds } from "../projects/ids";
 import { historyWho, parseInput } from "../projects/routes";
 import { isMissing, readSource } from "../projects/store";
@@ -968,8 +969,16 @@ export function createTimelineRoutes(
         ? cutMarks(
             rangeCut,
             current.parsed.timeline,
-            current.document.transcripts.filter(
-              (transcript) => transcript.sourceFile === composition,
+            await Promise.all(
+              current.document.transcripts
+                .filter((transcript) => transcript.sourceFile === composition)
+                .map((transcript) =>
+                  playedTranscript(
+                    project,
+                    transcript,
+                    current.parsed.timeline.clips,
+                  ),
+                ),
             ),
           )
         : diff.frames.map((frame) => ({ frame })),
