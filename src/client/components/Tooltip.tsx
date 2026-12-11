@@ -85,8 +85,12 @@ export function Tooltip() {
     const focusIn = (event: FocusEvent) => {
       if (!(event.target instanceof Element)) return;
       const trigger = event.target.closest("[data-tip]");
-      if (trigger && event.target.matches(":focus-visible"))
-        show(trigger, false);
+      if (!trigger || !event.target.matches(":focus-visible")) return;
+      // Focus can land here inside a popover's own show or hide, where opening another throws.
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        if (trigger.contains(document.activeElement)) place(trigger, true);
+      });
     };
     const focusOut = (event: FocusEvent) => {
       if (shown && shown !== hovered && event.target === shown) hide(false);

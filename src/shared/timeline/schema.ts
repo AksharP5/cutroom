@@ -728,7 +728,11 @@ export const InsertClipSchema = z.object({
     .describe(
       "Element id, never used before in this project; when omitted, the file name and a random suffix",
     ),
-  kind: z.enum(["video", "audio", "voiceover", "image"]),
+  kind: z
+    .enum(["video", "audio", "voiceover", "image"])
+    .describe(
+      "The kind media_files returns for the file; a video inserted as image, or an image as video, is refused",
+    ),
   src: z
     .string()
     .min(1)

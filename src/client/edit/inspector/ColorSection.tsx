@@ -493,7 +493,7 @@ export function ColorSection({
         type="button"
         className="inspector-section-reset"
         aria-label="Reset grade"
-        title="Reset grade. Every control goes back to neutral."
+        data-tip="Reset grade"
         disabled={!grade || locked}
         onClick={() => void save("Reset grade", null)}
       >

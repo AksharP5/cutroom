@@ -570,7 +570,7 @@ test("strips collapse empty FX and members bands, grow together across Main, and
   expect(new Set(empty.strips.map((s) => s.switchesTop)).size).toBe(1);
 
   const newBus = mixer.getByRole("button", { name: "New bus" });
-  await expect(newBus).toHaveAttribute("title", "New bus");
+  await expect(newBus).toHaveAttribute("data-tip", "New bus");
   await expect(newBus).toBeDisabled();
 
   // Route a clip through a bus and add two effects, then four (+2 more): every strip stays level.
