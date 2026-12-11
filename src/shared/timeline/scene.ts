@@ -169,8 +169,29 @@ export function angleOf(
   return source?.role && { ...source, src, role: source.role };
 }
 
+export function scenePartners(timeline: Timeline) {
+  const groups = new Map<string, Record<Role, Clip[]>>();
+  for (const clip of timeline.clips) {
+    if (!clip.link) continue;
+    const role = angleOf(timeline, clip)?.role;
+    if (!role) continue;
+    const group = groups.get(clip.link) ?? { camera: [], screen: [] };
+    group[role].push(clip);
+    groups.set(clip.link, group);
+  }
+  return (clip: Clip, role: Role) => {
+    const group = clip.link && groups.get(clip.link);
+    if (!group) return [];
+    return group[role === "camera" ? "screen" : "camera"].filter(
+      (other) =>
+        other.start < clip.start + clip.duration &&
+        clip.start < other.start + other.duration,
+    );
+  };
+}
+
 /**
- * Writes every scene's fields into its clips. A piece whose linked group lacks the other angle
+ * Writes every scene's fields into its clips. A piece without an overlapping linked angle
  * shows the angle it has, full frame. A source's stored size wins over `sizes`, measured by the
  * caller; clips whose size is unknown either way are left as they are.
  */
@@ -181,12 +202,7 @@ export function placeScenes(
 ): Timeline {
   if (!frame || !timeline.sources || !timeline.clips.some((clip) => clip.scene))
     return timeline;
-  const angles = new Map<string, Set<Role>>();
-  for (const clip of timeline.clips) {
-    const role = angleOf(timeline, clip)?.role;
-    if (role && clip.link)
-      angles.set(clip.link, (angles.get(clip.link) ?? new Set()).add(role));
-  }
+  const partners = scenePartners(timeline);
   let changed = false;
   const clips = timeline.clips.map((clip) => {
     const angle = angleOf(timeline, clip);
@@ -194,9 +210,8 @@ export function placeScenes(
     const { role, head = DEFAULT_HEAD } = angle;
     const size = angle.size ?? sizes?.get(angle.src);
     if (!size) return clip;
-    const other = role === "camera" ? "screen" : "camera";
     const placed = scenePlacement(
-      clip.link && angles.get(clip.link)?.has(other) ? clip.scene : role,
+      partners(clip, role).length ? clip.scene : role,
       role,
       head,
       size,
