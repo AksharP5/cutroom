@@ -68,6 +68,9 @@ function Timecode({
   const [digits, setDigits] = useState<string | null>(null);
   const fps = player.use((state) => state.fps);
   const duration = player.use((state) => state.duration);
+  const loaded = useTimeline(
+    (state) => player !== transport || state.view !== null,
+  );
   useFrameText(player, ({ frame, fps }) => {
     const { lead, value } = quietTimecode(formatTimecode(frame, fps));
     // Only a part that changed is written, so playback mostly touches the frames.
@@ -121,7 +124,7 @@ function Timecode({
         />
       )}
       <span className="edit-duration">
-        <TimecodeText timecode={formatTimecode(duration, fps)} />
+        {loaded && <TimecodeText timecode={formatTimecode(duration, fps)} />}
       </span>
       {/* After the clock, so starting a take never moves the timecode. */}
       {voiceover && <VoiceoverRecordMark session={voiceover} />}
@@ -254,6 +257,7 @@ export function TransportBar({
   );
   const snapping = useTimeline((state) => state.snapping);
   const linkedSelection = useTimeline((state) => state.linkedSelection);
+  const loaded = useTimeline((state) => state.view !== null);
   const playing = state.kind !== "stopped" && state.kind !== "scrubbing";
   const armedPicture = pictureTools.find((tool) => tool.mode === mode);
   // The timeline's marks are on its ruler; a source's have no other place on screen.
@@ -397,7 +401,16 @@ export function TransportBar({
         >
           <LinkSimple />
         </button>
-        <span ref={zoomSlot} className="shell-zoom" />
+        <span ref={zoomSlot} className="shell-zoom">
+          {!loaded && (
+            <span
+              className="tl-zoom"
+              role="slider"
+              aria-label="Zoom"
+              aria-disabled="true"
+            />
+          )}
+        </span>
         <MenuButton
           className="edit-icon"
           label="More"

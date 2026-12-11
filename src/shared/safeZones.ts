@@ -14,3 +14,13 @@ export const captionInset = (frame: { width: number; height: number }) => ({
   side: SAFE_INSET.title,
   bottom: frame.width >= frame.height ? SAFE_INSET.title : 28,
 });
+
+/**
+ * How far up lower-third titles rest. A wide or square frame puts them above the caption line
+ * (title-safe, a 7% caption line and a 3% gap), so a title never covers captions. A vertical
+ * frame lifts its captions higher instead, so its lower thirds keep to title-safe.
+ */
+export const LOWER_THIRD_INSET = {
+  wide: 20,
+  vertical: SAFE_INSET.title,
+} as const;

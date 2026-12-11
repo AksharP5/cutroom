@@ -1369,11 +1369,18 @@ option {
   font-size: var(--type-xs);
 }
 .chat-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
   margin: 0;
   color: var(--text-secondary);
   font-size: var(--type-sm);
   line-height: var(--leading-body);
   overflow-wrap: anywhere;
+}
+.chat-empty .text-button {
+  margin-inline-start: -8px;
 }
 /* Who spoke reads from side and surface: your words sit on a well at the right, the agent's lie flat on the panel. */
 .message-user {
