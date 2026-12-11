@@ -27,6 +27,8 @@ Select **Export** to render the open timeline or scene, either in full or from I
 - **WebM:** VP9 with alpha and Opus audio.
 - **GIF:** No audio, on-or-off transparency, up to 30 fps. Set **Loop count** to `0` to repeat forever, or enter a count from `1` to `65535`.
 
+An MP4 draws footage straight from its sources and lays titles, captions and Library blocks over it, each on its own transparent layer. The dialog lists any stretch that still captures the whole frame in the browser, and why: a block that blends with the picture beneath it, a dip, or a blur or highlight.
+
 MOV, WebM and GIF leave areas the composition doesn't draw transparent. Hide or remove full-frame background clips to export a transparent title or overlay. MP4 and WebM offer Draft, Standard and High quality. Export at the composition's size or at a compatible 1080p or 4K size. Frame rate can match the composition or use 24, 25, 30 or 60 fps; changing it keeps the times set by In and Out.
 
 The export dialog shows what Cutroom is working on. A time estimate, when available, is for the current step, not the whole export.
@@ -84,6 +86,8 @@ Colour wheels adjust shadows, midtones and highlights separately. Drag the handl
 Hue curves change a chosen range of colours. Hue vs hue rotates those colours, Hue vs saturation changes their intensity, and Hue vs luma changes their brightness. The middle line is neutral. The colour strip shows which hue each point controls, and red wraps between the two ends.
 
 HSL secondary lets you adjust a selected part of a clip's colour. Add up to four selections. Hue center and range pick colours around the wheel, including across red at 0°. Saturation and Luma narrow that range, and softness fades each edge. The Correction values affect only the colours in the selection. Drag a value label or enter a number to make a change. The viewer follows a drag, and release saves one undo step. Corrections run in the order shown in the menu. Remove secondary deletes the selected key and its correction. [MCP uses the same settings](mcp.md#colour-grade).
+
+Scopes (G) shows an RGB parade and a vectorscope at the foot of the inspector, and opens the inspector if it is closed. The parade draws the red, green and blue of every column of the picture from 0% at the bottom to 100% at the top, so a neutral grey wall reads as three level traces. The vectorscope plots BT.709 colour around its centre, with a line at 123° where skin tones sit. Both read the graded footage the viewer draws, follow a Colour drag as it moves, and update up to 12 times a second while playing and on every frame while paused or scrubbing. They need the GPU footage pipeline: when HyperFrames draws the frame instead, the panel says "Scopes need GPU playback". The panel stays open or closed as you left it. Agents read the same levels with `timeline_view` and `levels: true`.
 
 The viewer fits the composition inside the stage with a 12px margin, on whole pixels. The zoom menu offers Fit, 50%, 100%, 200% and 400%, where 100% is one composition pixel per screen pixel. Over the picture, Ctrl+wheel and a trackpad pinch zoom at the cursor up to 400%, and zooming out past the fit returns to Fit. A picture larger than the stage pans by dragging with the middle button or with Space held, and stops at its edges. Selection outlines, notes and guides stay on the picture as it pans. While the picture is zoomed and the pointer is over it, Space plays or stops on release, and a Space press that panned leaves playback alone.
 

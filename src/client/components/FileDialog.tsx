@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { ArrowUp, File, Folder, FolderOpen } from "@phosphor-icons/react";
 import { z } from "zod";
 import { api } from "../api";
-import { Modal } from "./Modal";
+import { closeModal, Modal } from "./Modal";
 
 const directorySchema = z.object({
   path: z.string(),
@@ -152,7 +152,7 @@ export function FileDialog({
         )}
       </div>
       <footer className="modal-actions">
-        <button className="secondary-button" onClick={onClose}>
+        <button className="secondary-button" onClick={closeModal}>
           Cancel
         </button>
         <button
