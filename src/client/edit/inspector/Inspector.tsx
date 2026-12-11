@@ -20,6 +20,7 @@ import { z } from "zod";
 import { toFrames } from "../../../shared/timeline/apply";
 import { api, json } from "../../api";
 import { EditorToolsContext } from "../editorTools";
+import { Scopes } from "../scopes/Scopes";
 import { trackRows } from "../../timeline/math";
 import {
   focusByKeyboard,
@@ -1147,6 +1148,7 @@ export function Inspector({
       onBlur={(event) => setFieldFocused(isField(event.relatedTarget))}
     >
       {content}
+      <Scopes />
     </aside>
   );
 }

@@ -138,6 +138,7 @@ Projects → New project focuses Project name, so typing and Enter create the pr
 | Safe zones                                   | `Alt+Shift+S`                                                                                                  | `viewSafeAreaToggle`                                   |
 | Grid                                         | `Shift+G`                                                                                                      | `cutroomToggleGrid`                                    |
 | Bypass grades                                | `Shift+D`                                                                                                      | `viewBypassColorGrades`                                |
+| Scopes                                       | `G`                                                                                                            | `cutroomScopes`                                        |
 | Save frame as PNG                            | `Ctrl+Alt+G`                                                                                                   | `viewStillsStillGrab`                                  |
 | Keyboard shortcuts                           | `Ctrl+Alt+K`                                                                                                   | `resolveCustomizedActions`                             |
 

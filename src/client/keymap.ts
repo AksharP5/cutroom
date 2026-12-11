@@ -611,6 +611,7 @@ export const keymap = {
     label: "Bypass grades",
     keys: ["Shift+D"],
   },
+  cutroomScopes: { area: "View", label: "Scopes", keys: ["G"] },
   viewStillsStillGrab: {
     area: "View",
     label: "Save frame as PNG",
