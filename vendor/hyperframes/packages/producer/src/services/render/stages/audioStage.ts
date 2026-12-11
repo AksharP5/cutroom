@@ -18,7 +18,7 @@
  *   - `perfStages.audioProcessMs` is set whether or not the call ran.
  */
 
-import { renderHost } from "@hyperframes/engine/render-host";
+import { renderHost, type AudioProgress } from "@hyperframes/engine/render-host";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { Fps } from "@hyperframes/core";
@@ -38,6 +38,7 @@ import { limitDeliveryPeaks } from "../audioDeliveryLimit.js";
 import { constrainAacTruePeak } from "../audioPadTrim.js";
 
 export interface AudioStageInput {
+  onProgress?: AudioProgress;
   projectDir: string;
   workDir: string;
   /** `join(workDir, "compiled")`; passed through to the audio mixer for asset resolution. */
@@ -119,6 +120,7 @@ async function runAudioStageScoped(input: AudioStageInput): Promise<AudioStageRe
     let audioLoweredDb: number | undefined;
     if (result.hasAudio) {
       const guardStart = Date.now();
+      input.onProgress?.("check", 0, 1);
       const guard = await guardDeliveryPeaks(
         input,
         result.audioOutputPath,
@@ -126,6 +128,7 @@ async function runAudioStageScoped(input: AudioStageInput): Promise<AudioStageRe
         duration,
       );
       audioLoweredDb = guard.loweredDb;
+      input.onProgress?.("check", 1, 1);
       input.log?.info("[audio] phases", { ...result.audioPhaseMs, guard: Date.now() - guardStart });
       if (input.keepDeliverySource && !guard.sourceStale && existsSync(pcmSourcePath)) {
         deliverySourcePath = pcmSourcePath;
@@ -217,6 +220,7 @@ async function mixAudioForDelivery(
           urlByAbsentLocalPath,
           audioSidecarUrlByLocalPath,
           keepEncoderInputAt: pcmSourcePath,
+          onProgress: input.onProgress,
         },
         compiledDir,
       );

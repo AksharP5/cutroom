@@ -120,6 +120,8 @@ function JobProgress({ job }: { job: ExportJob }) {
   const percent = Math.floor(job.progress);
   const stageFrames =
     active &&
+    job.stageProgress?.code !== "process_audio" &&
+    job.stageProgress?.code !== "assemble" &&
     job.stageProgress?.done !== undefined &&
     job.stageProgress?.total !== undefined
       ? `frame ${job.stageProgress.done.toLocaleString()} of ${job.stageProgress.total.toLocaleString()}`
@@ -157,11 +159,9 @@ function JobProgress({ job }: { job: ExportJob }) {
             ? `Took ${humanDuration(elapsed)}`
             : `${humanDuration(elapsed)} so far`}
         </span>
-        {active && (
+        {remaining && (
           <span>
-            {remaining === null
-              ? "estimating time left"
-              : `about ${humanDuration(remaining.milliseconds)} left`}
+            {`about ${humanDuration(remaining.milliseconds)} left in this step`}
           </span>
         )}
       </div>
