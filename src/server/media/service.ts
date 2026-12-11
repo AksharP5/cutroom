@@ -10,7 +10,11 @@ import {
 } from "node:fs/promises";
 import { availableParallelism } from "node:os";
 import { join } from "node:path";
-import { MediaInfoSchema, makesProxy } from "../../shared/media";
+import {
+  MediaInfoSchema,
+  makesProxy,
+  needsVideoProxy,
+} from "../../shared/media";
 import { HttpError } from "../../shared/errors";
 import { createJobMachine } from "../../shared/jobs";
 import type { JobState } from "../../shared/jobs";
@@ -113,6 +117,7 @@ const priority = {
   proxy: 2,
   ramp: 2,
   sound: 2,
+  copy: 2,
   pcm: 3,
   scrub: 3,
   filmstrip: 4,
@@ -636,12 +641,15 @@ export function createMediaService(
         (kind === "filmstrip" ||
           kind === "scrub" ||
           kind === "proxy" ||
-          kind === "pieces") &&
+          kind === "pieces" ||
+          kind === "copy") &&
         !info.video
       )
         throw new HttpError(422, "The media has no video stream.");
       if ((kind === "proxy" || kind === "pieces") && !makesProxy(info.video!))
         throw new HttpError(422, "This video needs no editing proxy.");
+      if (kind === "copy" && needsVideoProxy(info.video!.codec))
+        throw new HttpError(422, "This video needs an editing proxy.");
       if (kind === "sound" && !info.soundCopy)
         throw new HttpError(422, "This media has no sound to copy.");
       if (kind === "frame" || kind === "thumbnail") {
