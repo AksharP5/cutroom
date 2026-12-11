@@ -1533,8 +1533,13 @@ export function Timeline({
   const offline = useMemo(() => new Set(offlineIds.split("\n")), [offlineIds]);
   const speedShown = useSpeedShown((state) => state.ids);
   const offsets = useMemo(
-    () => syncOffsets({ clips: timeline.clips, fps: timeline.fps }),
-    [timeline.clips, timeline.fps],
+    () =>
+      syncOffsets({
+        clips: timeline.clips,
+        fps: timeline.fps,
+        sources: timeline.sources,
+      }),
+    [timeline.clips, timeline.fps, timeline.sources],
   );
   const synced = useMemo(() => {
     const pictures = new Map(

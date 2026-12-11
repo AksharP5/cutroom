@@ -1454,6 +1454,7 @@ function projectMarkup(
     ...(authoredAudioGroups.length && { authoredAudioGroups }),
     ...(main && { main }),
     ...(look && { look }),
+    ...(settings.sources && { sources: settings.sources }),
   });
   const parsed: ParsedComposition = {
     html,
@@ -1589,6 +1590,7 @@ export function settingsOf(timeline: Timeline): TimelineSettings {
     soloAudioGroups: (timeline.authoredAudioGroups ?? []).flatMap(
       ({ id, solo }) => (solo ? [id] : []),
     ),
+    ...(timeline.sources && { sources: timeline.sources }),
   };
 }
 
