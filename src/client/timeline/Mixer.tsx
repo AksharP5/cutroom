@@ -451,7 +451,7 @@ export function Mixer({
             type="button"
             className="icon-button"
             aria-label="New bus"
-            title="New bus"
+            data-tip="New bus"
             disabled={!usable.length}
             onClick={newBus}
           >
@@ -548,21 +548,20 @@ function Strip({
       ) : (
         <div
           className="mixer-name"
-          title={model.title ?? model.name}
           onContextMenu={model.onName}
           onDoubleClick={() => {
             if (model.onRename && !model.locked) onRenaming(true);
           }}
         >
           {model.code && <b>{model.code}</b>}
-          <span>{model.name}</span>
+          <span title={model.title ?? model.name}>{model.name}</span>
           {onClose && (
             <button
               type="button"
               className="icon-button mixer-toggle"
               aria-label="Mixer"
               aria-pressed="true"
-              title="Mixer"
+              data-tip="Mixer"
               onClick={onClose}
             >
               <Faders size={16} />
@@ -611,7 +610,7 @@ function Strip({
             className={`tl-track-button${model.muted ? " exception" : ""}`}
             aria-pressed={!!model.muted}
             aria-label={`Mute ${model.code ?? model.name}`}
-            title={model.locked ?? "Mute"}
+            data-tip={model.locked ?? "Mute"}
             disabled={!!model.locked}
             onClick={model.onMute}
           >
@@ -624,7 +623,7 @@ function Strip({
             className={`tl-track-button${model.solo ? " exception" : ""}`}
             aria-pressed={!!model.solo}
             aria-label={`Solo ${model.code ?? model.name}`}
-            title={model.locked ?? "Solo (also in export)"}
+            data-tip={model.locked ?? "Solo (also in export)"}
             disabled={!!model.locked}
             onClick={model.onSolo}
           >
@@ -955,7 +954,7 @@ function Fader({ model, scope }: { model: StripModel; scope: MixScope }) {
                 type="button"
                 className="mixer-clip"
                 aria-label={`Clear ${model.code ?? model.name} ${side} clipping indicator`}
-                title={`Clear ${side} clipping indicator`}
+                data-tip={`Clear ${side} clipping indicator`}
                 disabled
               />
               <i aria-hidden>
