@@ -226,6 +226,8 @@ export interface ParsedComposition {
   owned: OwnedBytes[];
   /** The adjustment layer the timeline's look is written as, outside clips and tracks. */
   lookElement?: SourceElement;
+  /** Cutroom's `<hf-color-group>` for each graded source, by the source's path. */
+  sourceGradeGroups: Map<string, SourceElement>;
   /** Clips that name no length, so HyperFrames ends them where the composition ends. */
   lengthless: Set<string>;
   /** Some clip names no length and starts after the composition ends, so nothing shows it. */
@@ -1185,6 +1187,20 @@ function projectMarkup(
     managedAudioGroups(root).map((bus) => bus.attrs.id),
   );
   const authoredMembers = new Set<SourceElement>();
+  const sourceGradeGroups = new Map(
+    root.children.flatMap((element) => {
+      const src = element.attrs[SOURCE_GRADE_ATTRIBUTE];
+      return element.tag === "hf-color-group" && element.attrs.id && src
+        ? [[src, element] as const]
+        : [];
+    }),
+  );
+  const groupGrades = new Map(
+    [...sourceGradeGroups.values()].map((element) => [
+      element.attrs.id!,
+      readableGrade(element.attrs[GRADE_ATTRIBUTE]),
+    ]),
+  );
   const clips = rows.map(({ id, element, read, start, end, edges }): Clip => {
     const kind = clipKind(element);
     const title =
@@ -1212,6 +1228,11 @@ function projectMarkup(
     const versionSilent = element.attrs[VERSION_SILENT_ATTRIBUTE] !== undefined;
     const audioClip = isAudioKind(kind);
     const hasAudio = audioClip ? !versionSilent : hasVideoAudio(element);
+    const sourceGrade =
+      (kind === "video" || kind === "image") &&
+      element.attrs[GRADE_ATTRIBUTE] === undefined
+        ? groupGrades.get(element.attrs[COLOR_GROUP_ATTRIBUTE] ?? "")
+        : null;
     if (authoredGroup && (hasAudio || audioClip)) authoredMembers.add(element);
     const colorVariable = readColourVariable(element.attrs.style);
     const adjustment =
@@ -1387,8 +1408,9 @@ function projectMarkup(
           ? readCarve(element.attrs[HF_AUDIO_CARVE_ATTR])
           : null,
       grade: canHaveGrade(kind, adjustment)
-        ? readableGrade(element.attrs[GRADE_ATTRIBUTE])
+        ? (sourceGrade ?? readableGrade(element.attrs[GRADE_ATTRIBUTE]))
         : null,
+      ...(sourceGrade && { gradeFrom: "source" as const }),
       background:
         kind === "video" && !adjustment
           ? readBackground(element.attrs[BACKGROUND_ATTRIBUTE])
@@ -1454,6 +1476,14 @@ function projectMarkup(
     ...(authoredAudioGroups.length && { authoredAudioGroups }),
     ...(main && { main }),
     ...(look && { look }),
+    ...(sourceGradeGroups.size && {
+      sourceGrades: Object.fromEntries(
+        [...sourceGradeGroups].flatMap(([src, element]) => {
+          const grade = groupGrades.get(element.attrs.id!);
+          return grade ? [[src, grade]] : [];
+        }),
+      ),
+    }),
   });
   const parsed: ParsedComposition = {
     html,
@@ -1473,6 +1503,7 @@ function projectMarkup(
     nodes,
     owned,
     lookElement,
+    sourceGradeGroups,
     scripts: all
       .filter((element) => element.tag === "script")
       .map((element) => html.slice(element.openEnd, element.end)),
@@ -1738,6 +1769,9 @@ const isManagedAudioGroup = (element: SourceElement) =>
   element.attrs["data-cutroom-track"] !== undefined;
 const ROUTED_AUDIO_GROUP = "data-cutroom-audio-group";
 const MAIN_GAIN_ATTRIBUTE = "data-cutroom-main-gain";
+const COLOR_GROUP_ATTRIBUTE = "data-color-group";
+/** Marks Cutroom's `<hf-color-group>` for one source file and names the file. */
+const SOURCE_GRADE_ATTRIBUTE = "data-cutroom-grade-source";
 
 function audioGroupElements(elements: SourceElement[]) {
   const mountedTemplates = new Set<string>();
@@ -1993,8 +2027,9 @@ function clipChanges(
         after[field] ? String(toSeconds(after[field], fps)) : null,
       ]);
   if (writeAutomation) changes.push(["data-automation", after.automation]);
-  if (!Bun.deepEquals(before.grade, after.grade))
-    changes.push([GRADE_ATTRIBUTE, writeGrade(after.grade)]);
+  const ownGrade = (clip: Clip) => (clip.gradeFrom ? null : clip.grade);
+  if (!Bun.deepEquals(ownGrade(before), ownGrade(after)))
+    changes.push([GRADE_ATTRIBUTE, writeGrade(ownGrade(after))]);
   if (!Bun.deepEquals(before.background, after.background))
     changes.push([BACKGROUND_ATTRIBUTE, writeBackground(after.background)]);
   if (!Bun.deepEquals(before.fx, after.fx))
@@ -2608,7 +2643,10 @@ function sourceRestrictions(
   const grade = canHaveGrade(clip.kind, clip.adjustment)
     ? "restriction" in graded
       ? graded.restriction
-      : element.attrs["data-color-group"]
+      : element.attrs[COLOR_GROUP_ATTRIBUTE] &&
+          ![...parsed.sourceGradeGroups.values()].some(
+            (group) => group.attrs.id === element.attrs[COLOR_GROUP_ATTRIBUTE],
+          )
         ? "It takes its grade from a colour group. Edit the group in the source."
         : undefined
     : undefined;
@@ -2685,6 +2723,7 @@ function copyMarkup(
   under: { in: boolean; out: boolean },
   hosted: (src: string) => HostedComposition,
   implicitLength: boolean | undefined,
+  colorGroup: string | undefined,
 ): string {
   const element = parsed.elements.get(template.id)!;
   if (template.sourceRestrictions?.copy)
@@ -2721,6 +2760,9 @@ function copyMarkup(
       clip.link !== null &&
       clip.link !== template.link
         ? [["data-sync-origin", clip.link] as const]
+        : []),
+      ...(colorGroup !== element.attrs[COLOR_GROUP_ATTRIBUTE]
+        ? [[COLOR_GROUP_ATTRIBUTE, colorGroup ?? null] as const]
         : []),
     ]),
     ...inner.flatMap((span) =>
@@ -2939,6 +2981,7 @@ function insertMarkup(
   transitions: AttributeChange[],
   template?: SourceElement["attrs"],
   exportSrc?: string,
+  colorGroup?: string,
 ): string {
   const authoredStyle = template
     ? template.style
@@ -2959,12 +3002,7 @@ function insertMarkup(
     : authoredStyle;
   const classes = new Set((template?.class ?? "").split(/\s+/).filter(Boolean));
   if (clip.kind === "image") classes.add("clip");
-  const inherited = [
-    "width",
-    "height",
-    "data-color-grading",
-    "data-color-group",
-  ];
+  const inherited = ["width", "height", "data-color-grading"];
   const keyframes = keyframesAttribute(clip.keyframes, fps);
   const attributes: AttributeChange[] = [
     ["id", clip.id],
@@ -2980,6 +3018,7 @@ function insertMarkup(
       const value = template?.[name];
       return value === undefined ? [] : [[name, value] as const];
     }),
+    ...(colorGroup ? [[COLOR_GROUP_ATTRIBUTE, colorGroup] as const] : []),
     ...positionAttributes(template ?? {}, clip).filter(
       ([, value]) => value !== null,
     ),
@@ -3485,6 +3524,33 @@ export function patchComposition(
     ...generatedStyleEdits(parsed, after, regions),
   ];
   const regionClips = new Set(regions?.clips);
+  const taken = new Set([...parsed.ids, ...current.keys()]);
+  const sourceGroups = new Map(
+    Object.keys(after.sourceGrades ?? {}).map((src) => {
+      const existing = parsed.sourceGradeGroups.get(src)?.attrs.id;
+      if (existing) return [src, existing];
+      const name = src
+        .split("/")
+        .at(-1)!
+        .replace(/\.[^.]*$/, "")
+        .replace(/[^\w-]+/g, "-");
+      let id = `grade-${name}`;
+      for (let n = 2; taken.has(id); n++) id = `grade-${name}-${n}`;
+      taken.add(id);
+      return [src, id];
+    }),
+  );
+  const cutroomGroups = new Set([
+    ...[...parsed.sourceGradeGroups.values()].map(({ attrs }) => attrs.id),
+    ...sourceGroups.values(),
+  ]);
+  /** The colour group a clip's element joins: its file's, unless an authored group holds it. */
+  const colorGroupOf = (clip: Clip, current: string | undefined) =>
+    (clip.kind !== "video" && clip.kind !== "image") ||
+    clip.sourceRestrictions?.grade ||
+    (current !== undefined && !cutroomGroups.has(current))
+      ? current
+      : (clip.src !== null && sourceGroups.get(clip.src)) || undefined;
   const under = dissolveLayers(parsed, after, origins);
   const implicit = implicitLengths(parsed, after, origins, clipboards);
   const restarts = startsAfterRetimed(parsed, after, implicit);
@@ -3509,6 +3575,12 @@ export function patchComposition(
         ...versionChanges(clip, next, element.attrs, hostedComposition),
         ...transitionChanges(element.attrs, next, under(next.id), fps),
       ];
+      const colorGroup = colorGroupOf(
+        next,
+        element.attrs[COLOR_GROUP_ATTRIBUTE],
+      );
+      if (colorGroup !== element.attrs[COLOR_GROUP_ATTRIBUTE])
+        changes.push([COLOR_GROUP_ATTRIBUTE, colorGroup ?? null]);
       if (
         parsed.anonymous.has(clip.id) &&
         (changes.length ||
@@ -3579,6 +3651,11 @@ export function patchComposition(
       const indent = last ? indentOf(html, last[1].start) : "";
       const attrs = template?.attrs ??
         snapshot?.attrs ?? { style: fittedMedia };
+      // A still of a clip that follows its source grade keeps that grade as its own.
+      const followed =
+        clip.grade &&
+        attrs[GRADE_ATTRIBUTE] === undefined &&
+        cutroomGroups.has(attrs[COLOR_GROUP_ATTRIBUTE]);
       inserts.set(at, [
         ...(inserts.get(at) ?? []),
         `\n${indent}${insertMarkup(
@@ -3587,8 +3664,11 @@ export function patchComposition(
           fps,
           mix,
           transitionChanges({}, clip, under(clip.id), fps),
-          attrs,
+          followed
+            ? { ...attrs, [GRADE_ATTRIBUTE]: writeGrade(clip.grade)! }
+            : attrs,
           freezeExports.get(clip.src!),
+          colorGroupOf(clip, attrs[COLOR_GROUP_ATTRIBUTE]),
         )}`,
       ]);
       continue;
@@ -3615,6 +3695,7 @@ export function patchComposition(
                     transitionChanges({}, clip, under(clip.id), fps),
                     undefined,
                     freezeExports.get(origin.insert.src),
+                    colorGroupOf(clip, undefined),
                   )
         }`,
       ]);
@@ -3628,18 +3709,23 @@ export function patchComposition(
       const at = lastClip
         ? elementEnd(parsed, lastClip[1], lastClip[0])
         : parsed.root.openEnd;
+      const colorGroup = colorGroupOf(
+        clip,
+        snapshot.elements.get(template.id)!.attrs[COLOR_GROUP_ATTRIBUTE],
+      );
       inserts.set(at, [
         ...(inserts.get(at) ?? []),
-        `\n${copyMarkup(snapshot, template, clip, stacking !== null, mix, under(clip.id), hostedComposition, implicit.get(clip.id))}`,
+        `\n${copyMarkup(snapshot, template, clip, stacking !== null, mix, under(clip.id), hostedComposition, implicit.get(clip.id), colorGroup)}`,
       ]);
       continue;
     }
     const template = previous.get(origin.copyOf)!;
     const element = parsed.elements.get(template.id)!;
     const at = elementEnd(parsed, element, template.id);
+    const colorGroup = colorGroupOf(clip, element.attrs[COLOR_GROUP_ATTRIBUTE]);
     inserts.set(at, [
       ...(inserts.get(at) ?? []),
-      `\n${indentOf(html, element.start)}${copyMarkup(parsed, template, clip, stacking !== null, mix, under(clip.id), hostedComposition, implicit.get(clip.id))}`,
+      `\n${indentOf(html, element.start)}${copyMarkup(parsed, template, clip, stacking !== null, mix, under(clip.id), hostedComposition, implicit.get(clip.id), colorGroup)}`,
     ]);
   }
   // The look carries the root's own length string: the preview clamps a look that outlasts the
@@ -3653,6 +3739,43 @@ export function patchComposition(
   edits.push(
     ...lookEdits(parsed, after, spans, inserts, lastClip, rootDuration),
   );
+  for (const [src, element] of parsed.sourceGradeGroups) {
+    const grade = after.sourceGrades?.[src];
+    if (!grade) {
+      const lineStart = html.lastIndexOf("\n", element.start - 1);
+      const ownLine =
+        lineStart >= 0 &&
+        /^[\t ]*$/.test(html.slice(lineStart + 1, element.start));
+      edits.push({
+        start: ownLine ? lineStart : element.start,
+        end: Math.max(element.openEnd, element.end),
+        text: "",
+      });
+    } else if (!Bun.deepEquals(before.sourceGrades?.[src], grade))
+      edits.push(
+        ...attributeEdits(openingTag(spans, element, element.attrs.id!), html, [
+          [GRADE_ATTRIBUTE, writeGrade(grade)],
+        ]),
+      );
+  }
+  const newGroups = [...sourceGroups].filter(
+    ([src]) => !parsed.sourceGradeGroups.has(src),
+  );
+  if (newGroups.length) {
+    const at = parsed.root.openEnd;
+    const indent = indentOf(html, parsed.root.start) + "  ";
+    inserts.set(at, [
+      ...newGroups.map(
+        ([src, id]) =>
+          `\n${indent}<hf-color-group${attributeMarkup([
+            ["id", id],
+            [SOURCE_GRADE_ATTRIBUTE, src],
+            [GRADE_ATTRIBUTE, writeGrade(after.sourceGrades![src]!)!],
+          ])}></hf-color-group>`,
+      ),
+      ...(inserts.get(at) ?? []),
+    ]);
+  }
   for (const [at, texts] of inserts)
     edits.push({ start: at, end: at, text: texts.join("") });
 

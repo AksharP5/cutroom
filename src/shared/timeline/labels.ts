@@ -687,6 +687,15 @@ export function editLabel(
             ? `${parts.join("; ")} for the look`
             : `${pending ? "Change" : "Changed"} the look`;
         }
+        case "setSourceGrade": {
+          const file = command.src.split("/").at(-1);
+          if (command.grade === null)
+            return `${pending ? "Remove" : "Removed"} the grade of all of ${file}`;
+          const parts = gradeParts(command.grade, pending);
+          return parts.length
+            ? `${parts.join("; ")} for all of ${file}`
+            : `${pending ? "Change" : "Changed"} the grade of all of ${file}`;
+        }
         case "setMaster":
           return command.volume !== undefined && command.fx === undefined
             ? `Set Main gain to ${decibelText(command.volume)}`

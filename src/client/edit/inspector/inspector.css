@@ -1036,6 +1036,28 @@
   color: var(--text-secondary);
   font-size: var(--type-xs);
 }
+.inspector-color-scope {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-2);
+}
+.inspector-color-scope .inspector-segments {
+  min-width: 0;
+}
+.inspector-color-scope .inspector-segments button {
+  display: block;
+  width: auto;
+  min-width: 0;
+  padding: 0 var(--space-2);
+  overflow: hidden;
+  font-size: var(--type-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.inspector-color-scope .text-button {
+  flex: none;
+}
 
 .inspector-secondaries {
   margin-block-start: var(--space-3);

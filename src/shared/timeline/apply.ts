@@ -2330,6 +2330,7 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
             }),
             ...(command.grade !== undefined && {
               grade: graded ? graded.grade : null,
+              gradeFrom: undefined,
             }),
             ...(command.background !== undefined && {
               background: editBackground(clip.background, command.background),
@@ -2631,6 +2632,40 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
       const { look: _, ...rest } = timeline;
       return edited.grade ? { ...rest, look: edited.grade } : rest;
     }
+    case "setSourceGrade": {
+      const { src } = command;
+      if (
+        !timeline.clips.some(
+          (clip) =>
+            (clip.kind === "video" || clip.kind === "image") &&
+            clip.src === src,
+        )
+      )
+        throw new TimelineError(
+          "not_found",
+          `No video or image clip plays ${src}.`,
+        );
+      const edited =
+        command.grade === null
+          ? { grade: null }
+          : editGrade(timeline.sourceGrades?.[src] ?? null, command.grade);
+      if ("refusal" in edited)
+        throw new TimelineError("unsupported", edited.refusal);
+      const { [src]: _, ...others } = timeline.sourceGrades ?? {};
+      const sourceGrades = edited.grade
+        ? { ...timeline.sourceGrades, [src]: edited.grade }
+        : others;
+      const { sourceGrades: __, ...rest } = timeline;
+      return {
+        ...rest,
+        ...(Object.keys(sourceGrades).length && { sourceGrades }),
+        clips: timeline.clips.map((clip) =>
+          clip.gradeFrom && clip.src === src
+            ? { ...clip, grade: edited.grade }
+            : clip,
+        ),
+      };
+    }
     case "removeTrack": {
       const track = timeline.tracks.find(
         (track) => track.index === command.index,
@@ -2811,7 +2846,8 @@ function settle(before: Timeline, after: Timeline): Timeline {
   return normalizeTimeline({
     ...after,
     duration: durationAfter(before, after.clips, after.duration),
-    clips: after.clips.map((clip) => {
+    clips: after.clips.map((each) => {
+      const clip = followSourceGrade(each, after.sourceGrades);
       if (!clip.startRef) return clip;
       const target = current.get(clip.startRef.clipId);
       return target && clip.start === clipEnd(target) + clip.startRef.offset
@@ -2819,6 +2855,24 @@ function settle(before: Timeline, after: Timeline): Timeline {
         : { ...clip, startRef: null };
     }),
   });
+}
+
+/** A clip with no grade of its own takes its file's source grade, and loses it with the source grade. */
+function followSourceGrade(clip: Clip, grades: Timeline["sourceGrades"]): Clip {
+  const source =
+    (clip.kind === "video" || clip.kind === "image") &&
+    clip.src !== null &&
+    !clip.sourceRestrictions?.grade
+      ? grades?.[clip.src]
+      : undefined;
+  if (clip.gradeFrom) {
+    if (source) return clip;
+    const { gradeFrom: _, ...own } = clip;
+    return { ...own, grade: null };
+  }
+  return source && clip.grade === null
+    ? { ...clip, grade: source, gradeFrom: "source" }
+    : clip;
 }
 
 function editVersions(

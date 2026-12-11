@@ -49,11 +49,14 @@ const stored = (value: number) => Number(value.toFixed(4));
 export function HslSecondaries({
   projectId,
   clip,
+  media,
   fps,
   disabled,
 }: {
   projectId: string;
+  /** The clip whose grade the selections show: with `media`, that file's source grade. */
   clip: Clip;
+  media?: string;
   fps: Fps;
   disabled: boolean;
 }) {
@@ -79,13 +82,13 @@ export function HslSecondaries({
     expected = version,
   ) =>
     editTimeline(projectId, label, (timeline) => {
-      const current = savedGrade(timeline, clip.id);
+      const current = savedGrade(timeline, clip.id, media);
       if (current === undefined) return [];
       const entries = current?.secondaries ?? [];
       // Secondary slots have no IDs. A changed list may put a different key at this index.
       if (JSON.stringify(entries) !== expected)
         throw new Error("The HSL selections changed. Try the edit again.");
-      return [gradeCommand(clip.id, { secondaries: change(entries) })];
+      return [gradeCommand(clip.id, { secondaries: change(entries) }, media)];
     });
 
   const field = (
