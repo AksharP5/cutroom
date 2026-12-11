@@ -154,17 +154,18 @@ export function createTimelineMedia(
 
   /**
    * One value per key, loaded on first read. A key that failed or has nothing stays null and is
-   * not asked for again. With `bytes`, pictures past that many decoded bytes are closed, least
+   * not asked for again; a load that gives up with undefined is asked for again on the next
+   * read. With `bytes`, pictures past that many decoded bytes are closed, least
    * recently drawn first, except those the latest paint drew: a view that needs more than the
    * limit keeps what it shows.
    */
   function cache<T>(load: (key: string) => Promise<T | null>): Cache<T>;
   function cache(
-    load: (key: string) => Promise<ImageBitmap | null>,
+    load: (key: string) => Promise<ImageBitmap | null | undefined>,
     bytes: number,
   ): Cache<ImageBitmap>;
   function cache<T>(
-    load: (key: string) => Promise<T | null>,
+    load: (key: string) => Promise<T | null | undefined>,
     bytes = Infinity,
   ): Cache<T> {
     const values = new Map<string, T | null>();
@@ -185,6 +186,7 @@ export function createTimelineMedia(
         })
         .then((value) => {
           loading.delete(key);
+          if (value === undefined) return;
           if (closing.signal.aborted) return drop(value);
           values.set(key, value);
           held += weigh(value);
@@ -214,6 +216,7 @@ export function createTimelineMedia(
       },
       get(key: string): T | undefined {
         if (!values.has(key) && !loading.has(key)) void start(key);
+        drawn.add(key);
         return this.peek(key);
       },
       clear() {
@@ -232,8 +235,9 @@ export function createTimelineMedia(
     url: string,
     pollMs: number,
     options?: ImageBitmapOptions,
+    signal = closing.signal,
   ) => {
-    const response = await fetchMediaReady(url, closing.signal, pollMs);
+    const response = await fetchMediaReady(url, signal, pollMs);
     if (!response) return null;
     const blob = await response.blob();
     if (blob.type !== "image/svg+xml") return createImageBitmap(blob, options);
@@ -243,13 +247,29 @@ export function createTimelineMedia(
     try {
       image.src = source;
       await image.decode();
-      closing.signal.throwIfAborted();
+      signal.throwIfAborted();
       return await createImageBitmap(image, options);
     } finally {
       URL.revokeObjectURL(source);
     }
   };
-  const pictures = cache((url) => loadPicture(url, POLL_MS), SHEET_BYTES);
+  /** Sheets the server is still making, polled only while a paint shows them. */
+  const polling = new Map<string, AbortController>();
+  const pictures = cache((url) => {
+    const stop = new AbortController();
+    polling.set(url, stop);
+    return loadPicture(
+      url,
+      POLL_MS,
+      undefined,
+      AbortSignal.any([closing.signal, stop.signal]),
+    )
+      .catch((error: unknown) => {
+        if (!stop.signal.aborted) throw error;
+        return undefined;
+      })
+      .finally(() => polling.delete(url));
+  }, SHEET_BYTES);
   const stills = cache(
     (url) =>
       loadPicture(url, POLL_MS, {
@@ -320,6 +340,12 @@ export function createTimelineMedia(
     beginPaint(settled: boolean) {
       drawn.clear();
       grades.beginPaint(settled);
+      // The server makes the sheets polled most recently first, so a sheet scrolled off screen
+      // stops polling: back in view, it asks anew and goes ahead. A paint draws synchronously,
+      // so by the next microtask it has read every sheet it shows.
+      queueMicrotask(() => {
+        for (const [url, stop] of polling) if (!drawn.has(url)) stop.abort();
+      });
     },
     grades,
     grade(grade: Grade) {
