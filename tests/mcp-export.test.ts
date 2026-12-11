@@ -209,6 +209,15 @@ test("MCP exports share dialog defaults, frame ranges, naming and cancel cleanup
       );
       expect(final.status).toBe("cancelled");
       expect(final.finishedAt).toBeNumber();
+      expect(
+        result(
+          ExportJobSchema,
+          await f.client.callTool({
+            name: "export_status",
+            arguments: { projectId: p.id },
+          }),
+        ),
+      ).toEqual(final);
       expect(await readdir(directory)).toEqual(["MCP cut.mp4"]);
     }
   } finally {
