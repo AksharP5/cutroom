@@ -218,6 +218,8 @@ export interface RenderHost {
     html: string,
     subCompositions: ReadonlyMap<string, string>,
   ) => void | Promise<void>;
+  /** AAC bitrate in FFmpeg's `-b:a` form; 192k when unset. */
+  aacBitrate?: string;
   /** Duration to fit the audio stage to on the host's sample grid. */
   audioDuration?: (frames: number, fps: Fps) => number;
   /** Resolves a capture request within one root. Null tries the next root. */
