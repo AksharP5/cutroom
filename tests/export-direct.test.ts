@@ -137,8 +137,8 @@ const frameNumber = (frame: Uint8Array, drawn: Drawn = (x, y) => [x, y]) => {
 };
 
 type Clip = { src: string; start: number; frames: number; mediaStart: number };
-/** Where a lower-left title of one 64 px line draws: 6% from the left, 10% from the bottom. */
-const TITLE_BOX = { left: 36, top: 252, right: 368, bottom: 320 };
+/** Where a lower-left title of one 64 px line draws: 6% from the left, 20% from the bottom. */
+const TITLE_BOX = { left: 36, top: 216, right: 368, bottom: 284 };
 
 /**
  * The document Cutroom writes for linked cuts over a music bed, at the given rate, with optional

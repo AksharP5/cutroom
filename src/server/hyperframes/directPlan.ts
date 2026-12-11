@@ -60,6 +60,8 @@ export const LIBRARY_SCRIPTS = new Set(["assets/vendor/gsap.min.js"]);
 /**
  * Declarations that may reach the page, body or composition root. A full-frame opaque video
  * covers whatever these paint, so only layout that could move or resize the video is pinned.
+ * Custom properties are free too: they paint nothing, and a pinned property that reads one is
+ * still checked.
  */
 const FREE_PROPERTIES = new Set([
   "box-sizing",
@@ -351,6 +353,7 @@ export function checkStylesheet(
             ? declaration.property === "box-sizing" ||
               declaration.property === "z-index"
             : FREE_PROPERTIES.has(declaration.property) ||
+              declaration.property === "custom" ||
               pinned.has(key(declaration));
           if (!allowed) {
             refusal = `a stylesheet sets ${declaration.property} on <${element.tagName}>`;
