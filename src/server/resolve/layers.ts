@@ -156,7 +156,7 @@ export function layerHtml(parsed: ParsedComposition, layer: LayerTrack) {
   const id = parsed.root.attrs["data-composition-id"];
   const clear = replacesPicture
     ? "<style>html{background-color:#000}</style>"
-    : `<style>html,body${id ? `,[data-composition-id=${cssString(id)}]` : ""}{background:transparent!important}</style>`;
+    : transparentLayerStyle(id);
   const html = applyTrackMix(
     {
       ...parsed,
@@ -184,3 +184,6 @@ export function layerHtml(parsed: ParsedComposition, layer: LayerTrack) {
 /** A CSS string; `<` is escaped too, so the value can never close the style element. */
 const cssString = (value: string) =>
   `"${value.replace(/[\0-\x1f\x7f"\\<]/g, (character) => `\\${character.charCodeAt(0).toString(16)} `)}"`;
+
+export const transparentLayerStyle = (id: string | undefined) =>
+  `<style>html,body${id ? `,[data-composition-id=${cssString(id)}]` : ""}{background:transparent!important}</style>`;
