@@ -141,7 +141,11 @@ async function checkDelivery(
   let reduction = 0;
   for (let pass = 0; pass <= 3; pass++) {
     signal.throwIfAborted();
-    const { lufs, truePeak } = await measureLoudness(delivery);
+    const { lufs, truePeak } = await measureLoudness(
+      delivery,
+      undefined,
+      signal,
+    );
     if (truePeak === null || lufs === null)
       throw new Error("Could not measure the encoded audio.");
     if (truePeak <= -1) {
@@ -475,8 +479,7 @@ export function createRenderWorkers(configuration: {
       );
       let scratch: string | undefined;
       let staging: string | undefined;
-      /** Stops a wait for mattes or a cutout render when the export is cancelled. */
-      const mattes = new AbortController();
+      const cancellation = new AbortController();
       let matteCleanup: (() => Promise<void>) | undefined;
       let rampRuns: Awaited<
         ReturnType<NonNullable<typeof configuration.prepareRampRuns>>
@@ -512,7 +515,7 @@ export function createRenderWorkers(configuration: {
             progress: job.state.progress,
           });
           stopWorker();
-          mattes.abort();
+          cancellation.abort();
         }
         return task.then(() => {
           if (cleanupFailure) throw new Error(cleanupFailure);
@@ -603,7 +606,7 @@ export function createRenderWorkers(configuration: {
                         end: frameTime(output.range.end, options.fps),
                       }
                     : undefined,
-                  signal: mattes.signal,
+                  signal: cancellation.signal,
                   onWait: (progress) => {
                     state.stage = `Waiting for background mattes ${Math.floor(progress * 100)}%`;
                   },
@@ -618,7 +621,7 @@ export function createRenderWorkers(configuration: {
           (await configuration.prepareRampRuns?.({
             projectId: options.project.id,
             composition: options.composition ?? "index.html",
-            signal: mattes.signal,
+            signal: cancellation.signal,
             onWait: (progress) => {
               state.stage = `Preparing ramp audio ${Math.floor(progress * 100)}%`;
             },
@@ -1025,7 +1028,7 @@ export function createRenderWorkers(configuration: {
             rendered,
             deliveredGain,
             state,
-            mattes.signal,
+            cancellation.signal,
           );
           if (isCancelling()) return;
         }
