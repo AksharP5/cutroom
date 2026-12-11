@@ -4,6 +4,22 @@ import { addStarterClips } from "../tests/starter-clips";
 
 /** API test setup is a native client; browser Origin headers remain browser-owned. */
 export const test = base.extend({
+  // CI installs no agent, and an unavailable agent turns the composer off. Specs that need
+  // another answer route it on the page, which wins over this context route.
+  context: async ({ context }, use) => {
+    await context.route("**/api/cutroom/agents/capabilities?**", (route) =>
+      route.fulfill({
+        json: {
+          provider: new URL(route.request().url()).searchParams.get("provider"),
+          available: true,
+          skills: [],
+          models: [],
+          mcpServers: [],
+        },
+      }),
+    );
+    await use(context);
+  },
   request: async ({ playwright, baseURL }, use) => {
     const request = await playwright.request.newContext({
       baseURL,

@@ -206,3 +206,65 @@ test("a model from another provider starts a new chat and remembers its choices"
   });
   await expect(composer).toHaveValue("");
 });
+
+test("an uninstalled agent offers a refresh and leaves the model menu as the way out", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "No agent" },
+      })
+    ).json(),
+  );
+  const missing =
+    "Codex is not installed. Install and sign in to Codex, then refresh.";
+  const refreshes: string[] = [];
+  await page.route("**/api/cutroom/agents/capabilities?**", (route) => {
+    const url = new URL(route.request().url());
+    const claude = url.searchParams.get("provider") === "claude";
+    if (url.searchParams.has("refresh"))
+      refreshes.push(url.searchParams.get("provider") ?? "");
+    return route.fulfill({
+      json: claude
+        ? {
+            provider: "claude",
+            available: true,
+            skills: [],
+            models: [{ id: "opus", name: "Opus" }],
+          }
+        : {
+            provider: "codex",
+            available: false,
+            skills: [],
+            models: [],
+            error: missing,
+          },
+    });
+  });
+  await page.goto(`/#project/${project.id}`);
+  await page.getByRole("button", { name: "Agent", exact: true }).click();
+  const chat = page.getByRole("complementary", { name: "Agent chat" });
+  const composer = chat.getByRole("textbox", { name: "Message your agent" });
+  await expect(chat.locator(".chat-empty")).toContainText(missing);
+  await expect(composer).toBeDisabled();
+  for (const name of ["Attach a file", "Draw", "Comment"])
+    await expect(
+      chat.getByRole("button", { name, exact: true }),
+    ).toBeDisabled();
+
+  await chat.getByRole("button", { name: "Refresh agents" }).click();
+  await expect.poll(() => refreshes.toSorted()).toEqual(["claude", "codex"]);
+  await expect(composer).toBeDisabled();
+
+  await page.getByRole("button", { name: /^Model:/ }).click();
+  await page
+    .getByRole("dialog", { name: "Model and effort" })
+    .getByRole("option", { name: "Opus" })
+    .click();
+  await expect(composer).toBeEnabled();
+  await expect(
+    chat.getByRole("button", { name: "Refresh agents" }),
+  ).toBeHidden();
+});
