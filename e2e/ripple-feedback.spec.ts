@@ -572,10 +572,10 @@ test("a plain notice waits behind a toast with an action instead of replacing it
   await page.clock.install();
   const status = (text: string) =>
     page.getByRole("status").filter({ hasText: text });
-  // With no source open, the Source viewer key and Insert each answer with a plain notice.
-  const seen = status("Open a file from Media to see its source.");
+  // Bypassing grades answers with a plain notice, and so does Insert with no source open.
+  const seen = status("Grades bypassed");
   const waiting = status("Open a file from Media to place it.");
-  await page.keyboard.press("Control+3");
+  await page.keyboard.press("Shift+D");
   await expect(seen).toBeVisible();
   await page.clock.fastForward(2500);
   await page.keyboard.press("Shift+X");

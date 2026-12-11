@@ -320,18 +320,18 @@ test("fake microphone records over the cut, preserves audio, undoes once, and ex
   await expect(
     page.getByRole("button", { name: "Arm A1", exact: true }),
   ).toHaveAttribute("aria-pressed", "true");
+  await page.screenshot({ path: info.outputPath("armed.png") });
+  await page.getByRole("button", { name: "Microphone input A1" }).click();
+  const panel = page.locator(".vo-input-panel:popover-open");
   await expect
     .poll(async () =>
       Number(
-        await page
+        await panel
           .getByRole("meter", { name: "Microphone input level" })
           .getAttribute("aria-valuenow"),
       ),
     )
     .toBeGreaterThan(0);
-  await page.screenshot({ path: info.outputPath("armed.png") });
-  await page.getByRole("button", { name: "Microphone input A1" }).click();
-  const panel = page.locator(".vo-input-panel:popover-open");
   await expect(panel).toContainText("Input delay 10 ms");
   const timing = await panel.innerText();
   await page.screenshot({ path: info.outputPath("input.png") });
@@ -1093,7 +1093,7 @@ test("recording and failed-save controls stay visible through recovery", async (
             lock: head
               .querySelector(".tl-track-button")!
               .getBoundingClientRect().x,
-            buttons: head.querySelectorAll(".tl-head-buttons button").length,
+            buttons: head.querySelectorAll(".tl-head-buttons > button").length,
           },
         ];
       }),
@@ -1102,7 +1102,7 @@ test("recording and failed-save controls stay visible through recovery", async (
   expect(alignment.A1).toEqual({
     name: alignment.V1!.name,
     lock: alignment.V1!.lock,
-    buttons: 6,
+    buttons: 8,
   });
   expect(alignment.A1!.name).toBe(alignment.A1!.lock);
   await writeFile(
@@ -1386,13 +1386,10 @@ test("the compact microphone meter shows and clears clipping after the input fal
   );
   await page.goto(`/#project/${project.id}`);
   await page.getByRole("button", { name: "Arm A1", exact: true }).click();
-  const meter = page.getByRole("meter", { name: "Microphone input level" });
-  await expect(meter.locator('[data-clipping="true"]')).toBeVisible();
   await page.getByRole("button", { name: "Microphone input A1" }).click();
   const panel = page.locator(".vo-input-panel:popover-open");
-  await expect(
-    panel.getByRole("meter").locator('[data-clipping="true"]'),
-  ).toBeVisible();
+  const meter = panel.getByRole("meter", { name: "Microphone input level" });
+  await expect(meter.locator('[data-clipping="true"]')).toBeVisible();
   await page.evaluate(() =>
     window.dispatchEvent(new Event("test-quiet-input")),
   );
@@ -1646,15 +1643,8 @@ test("recording region follows live row resizing at 28 and 200px before release"
   await expect(
     page.getByRole("separator", { name: "Height V1" }),
   ).toHaveAttribute("aria-valuenow", "28");
-  const audioHead = page.getByRole("group", { name: /^A1: / });
-  await audioHead.hover();
-  await audioHead.getByRole("button", { name: "Arm A1", exact: true }).click();
-  await expect(
-    page.getByRole("button", { name: "Record voiceover", exact: true }),
-  ).toBeEnabled();
-  await page
-    .getByRole("button", { name: "Record voiceover", exact: true })
-    .click();
+  // A 28px head has no Record button: the shortcut starts the take.
+  await page.keyboard.press("Control+Alt+Shift+V");
   const region = page.getByLabel("Recording voiceover take");
   await expect(region).toBeVisible();
   for (const name of ["V1", "A1"]) {

@@ -6,7 +6,7 @@ import {
   planBatchTransitions,
   toFrames,
 } from "../../shared/timeline/apply";
-import { takesTransition } from "../../shared/timeline/transition";
+import { SOUND_FADES, takesTransition } from "../../shared/timeline/transition";
 import { resolveClip } from "../../shared/timeline/clipTiming";
 import { frameShowing, frames, sourceAt } from "../../shared/timeline/piece";
 import { TimelineError } from "../../shared/timeline/errors";
@@ -473,7 +473,8 @@ const moveTrack =
  * Ctrl+T, Alt+T and Shift+T: a one-second cross dissolve, centred on the cut nearest the playhead
  * between two clips on unlocked auto-select tracks, or touching the selected clips when there are
  * some. Ctrl+T takes a picture cut first and its linked sound with it; Alt+T only picture, Shift+T
- * only sound. Multiple selected clips take every cut between them. Where the media runs short it takes the longest that fits and says so.
+ * only sound, as a 2-frame crossfade. Multiple selected clips take every cut between them, and
+ * selected sound fades in and out where it touches nothing. Where the media runs short it takes the longest that fits and says so.
  */
 export function addTransition(
   timeline: Timeline,
@@ -488,12 +489,9 @@ export function addTransition(
       )
       .map((clip) => clip.id);
   if (onePerLink(selectedIn(timeline, target)).length > 1) {
-    const { cuts, kept, skipped, shortened } = planBatchTransitions(
-      timeline,
-      target.selection,
-      scope,
-    );
-    if (!cuts.length && !skipped && !kept)
+    const { cuts, edgeFades, kept, continued, skipped, shortened } =
+      planBatchTransitions(timeline, target.selection, scope);
+    if (!cuts.length && !edgeFades.length && !skipped && !kept && !continued)
       throw new TimelineError(
         "not_found",
         "No cuts between selected clips on the requested tracks.",
@@ -502,7 +500,7 @@ export function addTransition(
         undefined,
         scopedSelected(),
       );
-    if (!cuts.length && !kept)
+    if (!cuts.length && !edgeFades.length && !kept && !continued)
       throw new TimelineError(
         "out_of_bounds",
         `${skipped} selected ${skipped === 1 ? "cut had" : "cuts had"} too little media for a transition.`,
@@ -522,7 +520,10 @@ export function addTransition(
       .filter(Boolean)
       .join(" ");
     return {
-      commands: cuts.length ? [{ type: "setTransitions", cuts }] : [],
+      commands: [
+        ...(cuts.length ? [{ type: "setTransitions" as const, cuts }] : []),
+        ...edgeFades,
+      ],
       note: note || null,
     };
   }
@@ -571,8 +572,9 @@ export function addTransition(
       undefined,
       [cut.from.id, cut.to.id],
     );
-  const second = toFrames(1, timeline.fps);
-  const duration = Math.min(second, room.frames);
+  const requested =
+    scope === "audio" ? SOUND_FADES.cross : toFrames(1, timeline.fps);
+  const duration = Math.min(requested, room.frames);
   return {
     commands: [
       {
@@ -588,7 +590,7 @@ export function addTransition(
       },
     ],
     note:
-      duration < second
+      duration < requested
         ? `Shortened to ${duration} ${duration === 1 ? "frame" : "frames"}: ${room.reason}.`
         : null,
   };

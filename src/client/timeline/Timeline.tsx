@@ -224,7 +224,7 @@ export interface TimelineProps {
   audioControls?(
     track: Track,
     id: string,
-    part: "title" | "buttons",
+    part: "buttons" | "input",
   ): ReactNode;
   /** A pin was clicked; the playhead has already been sent to its frame. */
   onOpenPin(id: string): void;
@@ -993,22 +993,6 @@ const TrackHeads = memo(function TrackHeads({
               onGesture={onGesture}
             />
           )}
-          {track.fx.length > 0 && (
-            <button
-              className={`tl-track-fx${bypassed ? " bypassed" : ""}`}
-              aria-label={`Effects on ${id}${bypassed ? ", all bypassed" : ""}`}
-              title={track.fx
-                .map(
-                  (node) =>
-                    `${node.label ?? getAudioFxDef(node.type)?.label ?? node.type}${node.enabled ? "" : " (bypassed)"}`,
-                )
-                .join(", ")}
-              onClick={() => onTrackFx(track)}
-            >
-              FX
-            </button>
-          )}
-          {track.kind === "audio" && audioControls?.(track, id, "title")}
         </div>
         <div className="tl-head-buttons">
           <button
@@ -1026,7 +1010,7 @@ const TrackHeads = memo(function TrackHeads({
             )}
           </button>
           <button
-            className={`tl-track-button optional${track.autoSelect ? "" : " struck"}`}
+            className={`tl-track-button optional auto-select${track.autoSelect ? "" : " struck"}`}
             data-flash={flashing(track, "autoSelect")}
             aria-label={`Auto-select ${id}`}
             aria-pressed={track.autoSelect}
@@ -1090,7 +1074,23 @@ const TrackHeads = memo(function TrackHeads({
                 S
               </button>
               {audioControls?.(track, id, "buttons")}
+              {audioControls?.(track, id, "input")}
             </>
+          )}
+          {track.fx.length > 0 && (
+            <button
+              className={`tl-track-fx${bypassed ? " bypassed" : ""}`}
+              aria-label={`Effects on ${id}${bypassed ? ", all bypassed" : ""}`}
+              title={track.fx
+                .map(
+                  (node) =>
+                    `${node.label ?? getAudioFxDef(node.type)?.label ?? node.type}${node.enabled ? "" : " (bypassed)"}`,
+                )
+                .join(", ")}
+              onClick={() => onTrackFx(track)}
+            >
+              FX
+            </button>
           )}
         </div>
         <div

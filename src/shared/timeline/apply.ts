@@ -85,6 +85,7 @@ import {
   framesAfter,
   framesBefore,
   sameTransition,
+  SOUND_FADES,
   takesTransition,
 } from "./transition";
 import { newTrack, nextTrackIndex } from "./tracks";
@@ -5066,11 +5067,16 @@ type TransitionCut = Extract<
 >["cuts"][number];
 export type TransitionScope = Track["kind"] | "both";
 
-/** Default centred transitions at the cuts whose two clips were selected, in timeline order. */
+/**
+ * Default centred transitions at the cuts whose two clips were selected, in timeline order: one
+ * second on picture, `fades.cross` frames on sound, none where a sound clip runs straight on into
+ * more of itself. A selected sound clip whose start or end touches nothing fades in or out too.
+ */
 export function planBatchTransitions(
   { tracks, clips, fps }: Timeline,
   selected: ReadonlySet<string>,
   scope: TransitionScope,
+  fades = SOUND_FADES,
 ) {
   const enabled = new Set(
     tracks
@@ -5090,12 +5096,24 @@ export function planBatchTransitions(
           ).map(({ id }) => id),
         )
       : selected;
-  const requested = toFrames(1, fps);
+  const second = toFrames(1, fps);
   const ends = new Map<string, Clip>();
   const cuts: TransitionCut[] = [];
   let skipped = 0;
   let shortened = 0;
   let kept = 0;
+  let continued = 0;
+  const continues = (from: Clip, to: Clip) =>
+    from.src !== null &&
+    from.src === to.src &&
+    from.playbackRate === to.playbackRate &&
+    !hasRamp(from) &&
+    !hasRamp(to) &&
+    to.mediaStart !== null &&
+    Math.abs(
+      (windowClip(joinedClip(from, to), to.start, clipEnd(to), fps)
+        .mediaStart ?? NaN) - to.mediaStart,
+    ) <= 1e-6;
   for (const to of clips) {
     if (
       !enabled.has(to.track) ||
@@ -5105,8 +5123,15 @@ export function planBatchTransitions(
       continue;
     const from = ends.get(`${to.track}:${to.start}`);
     const end = `${to.track}:${clipEnd(to)}`;
+    const sound = isAudioKind(to.kind);
     if (!from || from.transitionOut || to.transitionIn) {
       if (from) kept++;
+      ends.set(end, to);
+      continue;
+    }
+    const requested = sound ? fades.cross : second;
+    if (!requested || (sound && continues(from, to))) {
+      if (requested) continued++;
       ends.set(end, to);
       continue;
     }
@@ -5131,7 +5156,48 @@ export function planBatchTransitions(
       fadeIn: 0,
     });
   }
-  return { cuts, kept, skipped, shortened };
+  const touches = (track: number, frame: number, edge: "start" | "end") =>
+    clips.some(
+      (clip) =>
+        clip.track === track &&
+        (edge === "start" ? clipEnd(clip) : clip.start) === frame,
+    );
+  const plannedIn = new Map(cuts.map((cut) => [cut.to, cut.transition]));
+  const plannedOut = new Map(cuts.map((cut) => [cut.from, cut.transition]));
+  const edgeFades = clips.flatMap((clip) => {
+    if (
+      !enabled.has(clip.track) ||
+      !selectedIds.has(clip.id) ||
+      !isAudioKind(clip.kind)
+    )
+      return [];
+    // A fade only takes the frames the transition at the clip's other end leaves free.
+    const transitionIn = clip.transitionIn ?? plannedIn.get(clip.id);
+    const transitionOut = clip.transitionOut ?? plannedOut.get(clip.id);
+    const fit = (frames: number, beside: number) =>
+      Math.min(frames, clip.duration - beside) || undefined;
+    const fadeIn =
+      fades.in && !clip.fadeIn && !touches(clip.track, clip.start, "start")
+        ? fit(fades.in, transitionOut ? framesBefore(transitionOut) : 0)
+        : undefined;
+    const fadeOut =
+      fades.out && !clip.fadeOut && !touches(clip.track, clipEnd(clip), "end")
+        ? fit(fades.out, transitionIn ? framesAfter(transitionIn) : 0)
+        : undefined;
+    return fadeIn || fadeOut
+      ? [{ type: "setClip" as const, clipId: clip.id, fadeIn, fadeOut }]
+      : [];
+  });
+  return {
+    cuts,
+    edgeFades,
+    kept,
+    continued,
+    skipped,
+    shortened,
+    fadesIn: edgeFades.filter(({ fadeIn }) => fadeIn).length,
+    fadesOut: edgeFades.filter(({ fadeOut }) => fadeOut).length,
+  };
 }
 
 /**
