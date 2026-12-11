@@ -20,13 +20,13 @@ export const scopesShown = () =>
 
 let worker: Worker | undefined;
 let reading = false;
-let waiting: ImageBitmap | null = null;
+let waiting: ImageBitmap[] | null = null;
 let lastRead = -Infinity;
 
-function read(frame: ImageBitmap) {
+function read(layers: ImageBitmap[]) {
   if (reading) {
-    waiting?.close();
-    waiting = frame;
+    for (const layer of waiting ?? []) layer.close();
+    waiting = layers;
     return;
   }
   reading = true;
@@ -42,18 +42,22 @@ function read(frame: ImageBitmap) {
       if (next) read(next);
     };
   }
-  worker.postMessage(frame, [frame]);
+  worker.postMessage(layers, layers);
 }
 
-/** Reads the graded frame the footage pipeline just drew on `canvas` into the open scopes. */
-export function tapScopes(canvas: HTMLCanvasElement, playing: boolean) {
+/** Reads the graded footage the pipeline just drew on `canvases`, bottom first, into the open scopes. */
+export function tapScopes(canvases: HTMLCanvasElement[], playing: boolean) {
   if (!scopesShown()) return;
   const now = performance.now();
   if (playing && now - lastRead < PLAYING_INTERVAL) return;
   lastRead = now;
-  void createImageBitmap(canvas, {
-    resizeWidth: READ_WIDTH,
-    resizeHeight: READ_HEIGHT,
-    resizeQuality: "medium",
-  }).then(read);
+  void Promise.all(
+    canvases.map((canvas) =>
+      createImageBitmap(canvas, {
+        resizeWidth: READ_WIDTH,
+        resizeHeight: READ_HEIGHT,
+        resizeQuality: "medium",
+      }),
+    ),
+  ).then(read);
 }

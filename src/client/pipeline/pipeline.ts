@@ -990,7 +990,10 @@ export function attachPipeline(
       canvas.dataset.standin = String(standIn);
       canvas.dataset.frame = String(frame);
       pictureDrawn(frame);
-      tapScopes(canvas, playing || state.kind === "shuttle");
+      tapScopes(
+        aboveDrawn ? [canvas, aboveCanvas] : [canvas],
+        playing || state.kind === "shuttle",
+      );
       // Which saved source this picture shows, when its plan describes the timeline drawn.
       canvas.dataset.source =
         view.revision === saved?.timeline ? saved.source : "";

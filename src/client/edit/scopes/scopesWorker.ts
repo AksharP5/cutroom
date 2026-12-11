@@ -3,9 +3,12 @@ import { READ_HEIGHT, READ_WIDTH, traceFrame } from "./traces";
 const reader = new OffscreenCanvas(READ_WIDTH, READ_HEIGHT).getContext("2d", {
   willReadFrequently: true,
 })!;
-self.onmessage = ({ data: frame }: MessageEvent<ImageBitmap>) => {
-  reader.drawImage(frame, 0, 0, READ_WIDTH, READ_HEIGHT);
-  frame.close();
+self.onmessage = ({ data: layers }: MessageEvent<ImageBitmap[]>) => {
+  reader.clearRect(0, 0, READ_WIDTH, READ_HEIGHT);
+  for (const layer of layers) {
+    reader.drawImage(layer, 0, 0, READ_WIDTH, READ_HEIGHT);
+    layer.close();
+  }
   const traces = traceFrame(
     reader.getImageData(0, 0, READ_WIDTH, READ_HEIGHT).data,
   );
