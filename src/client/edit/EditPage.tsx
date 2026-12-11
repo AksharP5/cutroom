@@ -215,7 +215,6 @@ export function EditPage({
     (state) => missingRoot && state.history.canUndo,
   );
   useFollowVariables(projectId, opened ? composition : null);
-  const source = useSource((state) => state.file !== null);
   const sourceShown = useSource((state) => state.shown);
   /** The transport keys and bar drive what the viewer shows. */
   const player = sourceShown ? sourcePlayer : transport;
@@ -781,15 +780,6 @@ export function EditPage({
     editInsertOverwriteActionPlaceOnTop: () => placeSource(projectId, "top"),
     // The one viewer is either panel: its key shows that side and takes the keyboard there.
     viewActiveWindowSelectionSourceViewer: () => {
-      if (!source)
-        return void showToast(
-          "Open a file from Media to see its source.",
-          null,
-          {
-            tone: "info",
-            transient: true,
-          },
-        );
       showSource(true);
       focusPanel(viewer.current);
     },

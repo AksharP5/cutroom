@@ -28,7 +28,7 @@ import { frameCacheSource } from "./frameCache.ts";
 import { PARALLEL_ENCODES } from "./exportMemory.ts";
 import { registerPuppeteerLaunch } from "./puppeteerLaunch.ts";
 import type { Fps } from "../../shared/timeline/schema.ts";
-import type { ExportOptions } from "../../shared/export.ts";
+import type { ExportOptions, ExportQuality } from "../../shared/export.ts";
 import type { EncodedPart } from "./directExport.ts";
 import { NvencError, type NvencSettings } from "./nvenc.ts";
 
@@ -324,6 +324,7 @@ export function registerRenderIsolation(
     projectDir: string;
     scopedMedia?: boolean;
     holds?: Holds;
+    quality: ExportQuality;
   },
   adjustment = false,
   /** Ramp audio runs the server prepared, by `runId`. */
@@ -367,6 +368,7 @@ export function registerRenderIsolation(
         rampRuns,
       );
     },
+    aacBitrate: range && range.quality !== "draft" ? "384k" : "192k",
     audioDuration: (frames, fps) =>
       audioFrameSample(frames, fps) / AUDIO_SAMPLE_RATE,
     resolveCaptureAsset: async (root, path) => {
