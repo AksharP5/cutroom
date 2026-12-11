@@ -31,6 +31,7 @@ import {
   LoudnessRequestSchema,
 } from "../timeline/audio";
 import { registerVersionTools } from "./versionTools";
+import { SyncRequestSchema } from "../media/sync";
 
 type JsonRequest = (
   path: string,
@@ -544,6 +545,44 @@ export function registerTimelineTools(
         measured,
         noteId,
       );
+    },
+  );
+  server.registerTool(
+    "timeline_sync",
+    {
+      description:
+        'Sync camera and screen recordings of one take by their sound, as one undo step "Sync by sound". Name clips of two or more files; their linked partners come too. Each file must be uncut and at normal speed. Every other file slides so the same moment plays together (whole frames by moving, the rest in its source in), the camera\'s pictures go on the upper of the two picture tracks when those hold nothing else, every file is linked into one group per piece, cut where a file starts or ends, and setSource records each file\'s take offset and its role (camera, the rest screen) where unset. From then on linked edits keep the angles together and a slipped angle shows its frame offset. Reply: measured.synced lists each other file\'s offset in seconds and frames after the camera (negative is before), confidence (how many times the match beats any other) and drift over the last 60 s in seconds; measured.notice says it in one line. Refused with "Could not match the sound of A and B" when no match stands out.',
+      inputSchema: {
+        ...input,
+        ...SyncRequestSchema.shape,
+        expectedRevision: CommandBatchSchema.shape.expectedRevision,
+        noteId: CommandBatchSchema.shape.noteId,
+      },
+      annotations: edits,
+    },
+    async ({ projectId, composition, expectedRevision, noteId, ...sync }) => {
+      const before = await readView(projectId, composition);
+      if (!before.ok) return before.failure;
+      if (before.view.revision !== expectedRevision)
+        return failed(409, "Timeline changed. Read it again before syncing.");
+      const planned = await fetchLocal(
+        `/api/cutroom/projects/${id(projectId)}/audio/sync?composition=${id(composition)}`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(sync),
+        },
+      );
+      if (!planned.ok) return failedResponse(planned);
+      const {
+        label,
+        commands,
+        revision: _,
+        ...measured
+      } = z
+        .looseObject({ label: z.string(), commands: z.array(CommandSchema) })
+        .parse(await planned.json());
+      return commit(projectId, before.view, label, commands, measured, noteId);
     },
   );
   server.registerTool(
