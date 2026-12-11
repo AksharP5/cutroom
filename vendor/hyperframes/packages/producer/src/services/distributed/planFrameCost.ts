@@ -1,3 +1,4 @@
+// Modified by Cutroom to serve and read a span plan's media from the project in place.
 import { join } from "node:path";
 import {
   closeCaptureSession,
@@ -33,6 +34,7 @@ import type { DistributedFormat, PlanVideosJson } from "./shared.js";
  */
 export async function measurePlanSecondsPerFrame(input: {
   planDir: string;
+  projectDir: string;
   workDir: string;
   html: string;
   planVideos: PlanVideosJson;
@@ -62,6 +64,7 @@ export async function measurePlanSecondsPerFrame(input: {
       fps: fpsRatio,
       outputRoot: join(workDir, "frame-cost-video-frames"),
       cfg: input.cfg,
+      projectDir: input.projectDir,
     })),
   ];
   const lookup =
@@ -70,7 +73,7 @@ export async function measurePlanSecondsPerFrame(input: {
       : null;
   const compiledDir = join(planDir, "compiled");
   const fileServer = await createFileServer({
-    projectDir: compiledDir,
+    projectDir: input.projectDir,
     compiledDir,
     port: 0,
     preHeadScripts: [VIRTUAL_TIME_SHIM],

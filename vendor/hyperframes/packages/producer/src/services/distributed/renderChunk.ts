@@ -85,7 +85,7 @@ import {
   type LockedRenderConfig,
   recomputePlanHashFromPlanDir,
 } from "../render/stages/freezePlan.js";
-import { sha256Hex } from "../render/stages/planHash.js";
+import { sha256File, sha256Hex } from "../render/stages/planHash.js";
 import { applyRuntimeEnvSnapshot } from "../render/runtimeEnvSnapshot.js";
 import {
   VIRTUAL_TIME_SHIM,
@@ -230,6 +230,8 @@ export interface RenderChunkOptions {
    */
   maxCaptureWorkers?: number;
   interleaveCapture?: boolean;
+  /** The project the plan was made from, on this machine: serves and reads the files a span plan leaves in place. */
+  projectDir?: string;
 }
 
 export function interleavesCapture(overlapping: boolean, options?: RenderChunkOptions): boolean {
@@ -475,7 +477,7 @@ export { readWebGlVendorInfoFromCanvas } from "@hyperframes/engine";
  * compare across retries to enforce the byte-identical-retry contract.
  */
 function hashChunkOutput(outputPath: string, kind: "file" | "frame-dir"): string {
-  if (kind === "file") return sha256Hex(readFileSync(outputPath));
+  if (kind === "file") return sha256File(outputPath);
   const entries = readdirSync(outputPath)
     .filter((name) => /\.(png|jpg|jpeg)$/i.test(name))
     .sort();
@@ -733,7 +735,7 @@ export async function renderChunk(
     // `Math.random` / `crypto.getRandomValues` are seeded from virtual
     // time so retries are pixel-identical.
     const fileServer: FileServerHandle = await createFileServer({
-      projectDir: compiledDir,
+      projectDir: options?.projectDir ?? compiledDir,
       compiledDir,
       port: 0,
       framesOnly: Boolean(span),
@@ -927,6 +929,7 @@ export async function renderChunk(
               cfg,
               remoteSources,
               shownBoxes,
+              projectDir: options?.projectDir,
             }).then((frames) => {
               videoExtractMs = Date.now() - extractStarted;
               return frames;

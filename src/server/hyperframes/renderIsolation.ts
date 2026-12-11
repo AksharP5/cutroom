@@ -18,7 +18,7 @@ import {
 } from "./audioClock.ts";
 import { useFreezeExportSources } from "./freezeSources.ts";
 import { ExportStageError } from "./renderFailure.ts";
-import { MEDIA_TRASH } from "../../shared/media.ts";
+import { MEDIA_TRASH, mediaKind } from "../../shared/media.ts";
 import { adjustmentCapture } from "./adjustmentCapture.ts";
 import { spanIndex } from "../../shared/timeline/spanIndex.ts";
 import { isolateCapturePage, previewPolicy } from "./isolation.ts";
@@ -355,7 +355,9 @@ export function registerRenderIsolation(
           const [name] = path.split(sep, 1);
           if (name === MEDIA_TRASH || name === ".cutroom") return false;
           await projectPath({ path: projectDir }, path);
-          return true;
+          // The render reads video and audio from the project in place.
+          const kind = mediaKind(path)?.kind;
+          return kind !== "video" && kind !== "audio";
         },
         mixAudio: async (plan, run) => {
           const { mixRangeAudio } = await import("./rangeAudio.ts");

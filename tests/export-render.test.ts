@@ -8,6 +8,7 @@ import {
   rm,
   stat,
   symlink,
+  truncate,
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -17,6 +18,7 @@ import { createRenderWorkers } from "../src/server/hyperframes/jobs";
 import { prepareStretch } from "../src/server/hyperframes/rampAudio";
 import { sourceTimeAt } from "@hyperframes/core/speed-ramp";
 import { browserExecutable } from "../src/server/hyperframes/render";
+import { renderFailure } from "../src/server/hyperframes/renderFailure";
 
 async function command(args: string[]) {
   const child = Bun.spawn(args, { stdout: "pipe", stderr: "pipe" });
@@ -237,41 +239,45 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
   120_000,
 );
 
-test("marked export planning refuses links outside the project before copying them", async () => {
-  const root = await mkdtemp(join(tmpdir(), "export-link-"));
-  const project = join(root, "project");
-  const workers = createRenderWorkers({ scratchDir: join(root, "scratch") });
-  try {
-    await mkdir(project);
-    await writeFile(join(root, "private.txt"), "outside the project");
-    await symlink(join(root, "private.txt"), join(project, "leak.txt"));
-    await writeFile(
-      join(project, "index.html"),
-      '<main data-composition-id="main" data-width="160" data-height="120" data-duration="1"></main>',
-    );
-    const state = workers.start(
-      {
-        project: { id: "link", dir: project },
-        outputPath: join(root, "out.mp4"),
-        format: "mp4",
-        fps: { num: 30, den: 1 },
-        quality: "draft",
-        jobId: "link",
-      },
-      { filename: "out.mp4", directory: root, range: { start: 5, end: 10 } },
-    );
-    const deadline = Date.now() + 10000;
-    while (state.status === "rendering" && Date.now() < deadline)
-      await Bun.sleep(20);
-    expect(state.status).toBe("failed");
-    expect(state.error).toContain(
-      "Links outside the project cannot be accessed",
-    );
-  } finally {
-    await workers.cancelAll();
-    await rm(root, { recursive: true, force: true });
-  }
-});
+// Video and audio stay in the project rather than the plan, and still may not lead outside it.
+test.each(["leak.txt", "leak.mp4"])(
+  "marked export planning refuses %s linked outside the project",
+  async (linked) => {
+    const root = await mkdtemp(join(tmpdir(), "export-link-"));
+    const project = join(root, "project");
+    const workers = createRenderWorkers({ scratchDir: join(root, "scratch") });
+    try {
+      await mkdir(project);
+      await writeFile(join(root, "private.txt"), "outside the project");
+      await symlink(join(root, "private.txt"), join(project, linked));
+      await writeFile(
+        join(project, "index.html"),
+        '<main data-composition-id="main" data-width="160" data-height="120" data-duration="1"></main>',
+      );
+      const state = workers.start(
+        {
+          project: { id: "link", dir: project },
+          outputPath: join(root, "out.mp4"),
+          format: "mp4",
+          fps: { num: 30, den: 1 },
+          quality: "draft",
+          jobId: "link",
+        },
+        { filename: "out.mp4", directory: root, range: { start: 5, end: 10 } },
+      );
+      const deadline = Date.now() + 10000;
+      while (state.status === "rendering" && Date.now() < deadline)
+        await Bun.sleep(20);
+      expect(state.status).toBe("failed");
+      expect(state.error).toContain(
+        "Links outside the project cannot be accessed",
+      );
+    } finally {
+      await workers.cancelAll();
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
 
 test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
   "whole and marked MP4s play through a nested audio cut at the expected source sample",
@@ -717,3 +723,91 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
   },
   120_000,
 );
+
+test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
+  "a marked export reads a take over 2 GiB in place",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "export-large-take-"));
+    const project = join(root, "project");
+    const workers = createRenderWorkers({ scratchDir: join(root, "scratch") });
+    try {
+      await mkdir(project);
+      const take = join(project, "take.mp4");
+      await command([
+        "ffmpeg",
+        "-v",
+        "error",
+        "-nostdin",
+        "-f",
+        "lavfi",
+        "-i",
+        "color=c=0x3a5f7f:s=160x120:r=30:d=2",
+        "-c:v",
+        "libx264",
+        "-preset",
+        "ultrafast",
+        "-pix_fmt",
+        "yuv420p",
+        "-movflags",
+        "+faststart",
+        take,
+      ]);
+      // Trailing bytes past the movie, so the file is a long take's size without its encode time.
+      await truncate(take, 2.25 * 1024 ** 3);
+      await writeFile(
+        join(project, "index.html"),
+        `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;overflow:hidden}video{position:absolute;inset:0;width:160px;height:120px}#line{position:absolute;bottom:8px;left:8px;color:white}</style></head><body><main data-composition-id="main" data-width="160" data-height="120" data-fps="30" data-duration="2" style="position:relative;width:160px;height:120px"><video id="talk" src="take.mp4" muted data-start="0" data-duration="2" data-track-index="0"></video><div id="line" class="clip" data-start="0" data-duration="2" data-track-index="1">words</div></main></body></html>`,
+      );
+      const state = workers.start(
+        {
+          project: { id: "large", dir: project },
+          outputPath: join(root, "out.mp4"),
+          format: "mp4",
+          fps: { num: 30, den: 1 },
+          quality: "draft",
+          jobId: "large",
+        },
+        { filename: "out.mp4", directory: root, range: { start: 15, end: 30 } },
+      );
+      const deadline = Date.now() + 60_000;
+      while (state.status === "rendering" && Date.now() < deadline)
+        await Bun.sleep(20);
+      expect(state.error).toBeUndefined();
+      expect(state.status).toBe("complete");
+      const [r, g, b] = await command([
+        "ffmpeg",
+        "-v",
+        "error",
+        "-i",
+        join(root, "out.mp4"),
+        "-vf",
+        "format=rgb24,crop=1:1:80:20",
+        "-frames:v",
+        "1",
+        "-f",
+        "rawvideo",
+        "-pix_fmt",
+        "rgb24",
+        "pipe:1",
+      ]);
+      // The take's picture, not an empty frame.
+      expect([r, g, b].map((value) => Math.round(value! / 16))).toEqual([
+        4, 6, 8,
+      ]);
+    } finally {
+      await workers.cancelAll();
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+  90_000,
+);
+
+test("a failed plan reaches the editor without the renderer's internals", () => {
+  const message = renderFailure(
+    "compile",
+    "Error: [plan] planDir size 2.75 GiB exceeds the configured ceiling 2.00 GiB (PLAN_TOO_LARGE). The default 2 GB cap fits inside AWS Lambda's 10 GB /tmp budget. To unblock: use the content-addressed `planV2()` transport, or use the in-process renderer (`executeRenderJob`).",
+  );
+  expect(message).toBe(
+    "Preparing the composition failed. Check that the project opens in the editor, then try again.",
+  );
+});

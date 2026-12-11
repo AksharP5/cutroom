@@ -1,3 +1,4 @@
+// Modified by Cutroom to read a span plan's video sources from the project in place.
 // What a chunk capture session is built from, shared with the planner's frame-cost measurement.
 import { existsSync, readdirSync } from "node:fs";
 import { extname, join } from "node:path";
@@ -198,6 +199,8 @@ export async function extractDeferredVideoFramesForChunk(input: {
   cfg: Pick<EngineConfig, "ffmpegProcessTimeout">;
   remoteSources?: PlanV2RemoteSources;
   shownBoxes?: ReadonlyMap<string, ShownBox>;
+  /** Where a span plan's `compiled/` sources that were left in the project live. */
+  projectDir?: string;
 }): Promise<ExtractedFrames[]> {
   const deferred = input.planVideos.extracted.filter((video) => video.deferredRange);
   const remoteSources = input.remoteSources ?? {};
@@ -226,8 +229,14 @@ export async function extractDeferredVideoFramesForChunk(input: {
     sourceOf: (video) => {
       const range = planned.get(video.videoId)!.deferredRange!;
       const remoteUrl = remoteSources[range.sourcePath];
-      const sourcePath = remoteUrl ?? join(input.planDir, ...range.sourcePath.split("/"));
-      if (remoteUrl === undefined && !existsSync(sourcePath)) {
+      if (remoteUrl !== undefined) return remoteUrl;
+      const inPlan = join(input.planDir, ...range.sourcePath.split("/"));
+      const inProject = range.sourcePath.match(/^compiled\/(.+)$/)?.[1];
+      const sourcePath =
+        input.projectDir && inProject && !existsSync(inPlan)
+          ? join(input.projectDir, ...inProject.split("/"))
+          : inPlan;
+      if (!existsSync(sourcePath)) {
         throw new RenderChunkValidationError(
           MISSING_PLAN_ARTIFACT,
           `[renderChunk] planDir is missing the source for video ${JSON.stringify(video.videoId)}: ${range.sourcePath}`,
