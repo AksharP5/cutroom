@@ -162,6 +162,7 @@ export function TransitionMark({
       onPointerCancel={() => end(false)}
       onLostPointerCapture={() => end(false)}
     >
+      <i className="tl-transition-face" aria-hidden />
       <i className="tl-transition-hover" aria-hidden />
     </i>
   );
