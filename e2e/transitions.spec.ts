@@ -194,3 +194,65 @@ test("selected cuts get transitions by scope in one edit and skip missing handle
     await expect(transitionIds).toHaveCount(0);
   }
 });
+
+test("in Trim, a press at a crossfaded sound cut rolls the cut instead of taking the crossfade", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: {
+          name: "Roll a crossfade",
+          width: 320,
+          height: 240,
+          duration: 4,
+        },
+      })
+    ).json(),
+  );
+  media(join(project.path, "red.mp4"), "red", 440);
+  const clips = [0, 1]
+    .map((index) => {
+      const timing = `data-start="${index * 2}" data-duration="2" data-media-start="1" data-link="l${index}"`;
+      return `<video id="v${index}" muted src="red.mp4" ${timing} data-track-index="0"></video><audio id="a${index}" src="red.mp4" ${timing} data-track-index="1"></audio>`;
+    })
+    .join("");
+  await writeFile(
+    join(project.path, "index.html"),
+    `<!doctype html><main data-composition-id="main" data-width="320" data-height="240" data-fps="30" data-duration="4">${clips}</main>`,
+  );
+  const read = async () =>
+    TimelineViewSchema.parse(
+      await (
+        await request.get(`/api/cutroom/projects/${project.id}/timeline`)
+      ).json(),
+    ).timeline.clips;
+  await page.goto(`/#project/${project.id}`);
+  await expect(page.locator(".tl-lanes [data-clip]")).toHaveCount(4);
+  await page.keyboard.press("Control+a");
+  await page.keyboard.press("Shift+t");
+  const mark = page.locator('[data-transition="a1"]');
+  await expect(mark).toBeVisible();
+  await page.keyboard.press("t");
+
+  const box = (await mark.boundingBox())!;
+  const cut = box.x + box.width / 2;
+  const ppf =
+    (await page.locator('[data-clip="a1"]').boundingBox())!.width / 60;
+  await page.mouse.move(cut + 1, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(cut - 10 * ppf, box.y + box.height / 2, { steps: 5 });
+  await page.mouse.up();
+
+  await expect
+    .poll(async () =>
+      (await read())
+        .filter((clip) => clip.id.endsWith("1"))
+        .map((clip) => clip.start),
+    )
+    .toEqual([50, 50]);
+  const crossfade = (await read()).find((clip) => clip.id === "a1")!;
+  expect(crossfade.transitionIn?.duration).toBe(2);
+  await expect(mark).not.toHaveClass(/selected/);
+});
