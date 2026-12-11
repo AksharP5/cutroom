@@ -43,7 +43,12 @@ import {
   validSourcePart,
 } from "./sourcePartCache.ts";
 import type { DirectPlan, Placement, SourceSegment } from "./directSchema.ts";
-import { contentRect, placeOnFrame, visibleRect } from "./directPlacement.ts";
+import {
+  contentRect,
+  placeOnFrame,
+  visibleRect,
+  wholePixels,
+} from "./directPlacement.ts";
 import type { Fps } from "../../shared/timeline/schema.ts";
 import type { ExportStage } from "../../shared/export.ts";
 import { frames, pictureAt, sourceAt } from "../../shared/timeline/piece.ts";
@@ -508,8 +513,10 @@ function placed({
     width: Math.round((shown.right - shown.left) / across),
     height: Math.round((shown.bottom - shown.top) / down),
   };
+  // Unrotated on whole pixels, it is resized to its box and laid there with no warp.
+  const target = wholePixels(placement, shown, frame);
   // Resample once to about the size it is drawn at, so the warp below moves it by less than a pixel.
-  const size = {
+  const size = target ?? {
     width: Math.max(
       1,
       Math.round((shown.right - shown.left) * placement.scaleX),
@@ -558,9 +565,13 @@ function placed({
     ...(size.width !== crop.width || size.height !== crop.height
       ? [`scale=${size.width}:${size.height}:flags=bicubic`]
       : []),
-    `pad=${canvas.width}:${canvas.height}:${MARGIN}:${MARGIN}:color=black@0`,
-    `perspective=x0=${x0}:y0=${y0}:x1=${x1}:y1=${y1}:x2=${x2}:y2=${y2}:x3=${x3}:y3=${y3}:sense=destination`,
-    `crop=${frame.width}:${frame.height}:${MARGIN}:${MARGIN}`,
+    ...(target
+      ? []
+      : [
+          `pad=${canvas.width}:${canvas.height}:${MARGIN}:${MARGIN}:color=black@0`,
+          `perspective=x0=${x0}:y0=${y0}:x1=${x1}:y1=${y1}:x2=${x2}:y2=${y2}:x3=${x3}:y3=${y3}:sense=destination`,
+          `crop=${frame.width}:${frame.height}:${MARGIN}:${MARGIN}`,
+        ]),
     // The clip is now where it paints in the lower composite. Keep its alpha
     // while grading so the page backdrop shows through with its own colour.
     ...adjustments,
@@ -578,8 +589,32 @@ function placed({
         ]),
     // The page colour never ends, so the picture ends the composite. Over a composite, a still's
     // last frame has no duration, so the composite beneath ends it.
-    `[${onto ?? `b${index}`}][q${index}]${[onto ? "overlay=format=gbrp" : "overlay=format=gbrp:shortest=1", ...after].join(",")}`,
+    `[${onto ?? `b${index}`}][q${index}]${[`overlay=format=gbrp${target ? `:x=${target.left}:y=${target.top}` : ""}${onto ? "" : ":shortest=1"}`, ...after].join(",")}`,
   ].join(";");
+}
+
+/**
+ * Where an opaque, ungraded video placed on whole, even pixels lands: it composites in the
+ * delivery's 4:2:0 YUV, as a plain cut does, without the trip through RGB. Null otherwise.
+ */
+function evenPlacement(piece: Piece, frame: { width: number; height: number }) {
+  const { placement } = piece;
+  if (!placement || piece.still || piece.cubes.length || placement.opacity < 1)
+    return null;
+  const box = { left: 0, top: 0, right: frame.width, bottom: frame.height };
+  const shown = visibleRect(box, placement.crop, frame);
+  const target = shown && wholePixels(placement, shown, frame);
+  if (!shown || !target) return null;
+  const crop = {
+    left: shown.left,
+    top: shown.top,
+    width: shown.right - shown.left,
+    height: shown.bottom - shown.top,
+  };
+  const even = [...Object.values(crop), ...Object.values(target)].every(
+    (value) => value % 2 === 0,
+  );
+  return even ? { crop, target } : null;
 }
 
 export type VideoEncoder = "libx264" | "h264_nvenc";
@@ -844,6 +879,24 @@ async function encodePartAttempt(
       adjustments.length || piece.zoom
         ? [...composite, deliveryMatrix, deliveryFormat]
         : [deliveryMatrix, ...format];
+    const even = !rgb && !adjustments.length && evenPlacement(piece, frame);
+    if (even) {
+      const { crop, target } = even;
+      // The page colour is converted once and held, one frame longer than the picture's run.
+      const canvas = `color=c=${(piece.placement!.beneath ?? "#000000").replace("#", "0x")}:s=${width}x${height}:r=${rate},format=gbrp,${deliveryMatrix},${deliveryFormat},trim=end_frame=1,loop=loop=${frames}:size=1[b${index}];[b${index}]`;
+      return [
+        `[${index}:${source.stream}]${[
+          ...layer,
+          deliveryMatrix,
+          deliveryFormat,
+          `crop=${crop.width}:${crop.height}:${crop.left}:${crop.top}`,
+          ...(target.width !== crop.width || target.height !== crop.height
+            ? [`scale=${target.width}:${target.height}:flags=bicubic`]
+            : []),
+        ].join(",")}[q${index}]`,
+        `${onto ? `[${onto}]` : canvas}[q${index}]${[`overlay=x=${target.left}:y=${target.top}${onto ? "" : ":shortest=1"}`, ...trim, deliveryTags].join(",")}`,
+      ].join(";");
+    }
     if (piece.placement)
       return placed({
         index,
@@ -865,21 +918,34 @@ async function encodePartAttempt(
   /**
    * The pictures composited bottom-up, each from its own input: the lowest drawn whole or over
    * the RGB composite labelled `onto`, each above placed over the ones before it. Unlabelled, like
-   * `draw`.
+   * `draw`. Delivered, several composite in YUV when every placed picture can.
    */
   const stack = (
     layers: { piece: Piece; input: number }[],
     adjustments: string[],
     rgb: boolean,
     onto?: string,
-  ) =>
-    layers.reduce<string | undefined>((below, { piece, input }, order) => {
-      const finish = order === layers.length - 1 ? rgb : true;
-      if (below === undefined)
-        return draw(piece, input, adjustments, finish, onto);
-      chains.push(`${below}[c${input}]`);
-      return draw(piece, input, adjustments, finish, `c${input}`);
-    }, undefined)!;
+  ) => {
+    const [only] = layers;
+    if (layers.length === 1)
+      return draw(only!.piece, only!.input, adjustments, rgb, onto);
+    const yuv =
+      !rgb &&
+      !adjustments.length &&
+      layers.every(({ piece }) =>
+        piece.placement ? evenPlacement(piece, frame) : !piece.still,
+      );
+    const composite = layers.reduce<string | undefined>(
+      (below, { piece, input }) => {
+        if (below === undefined)
+          return draw(piece, input, adjustments, !yuv, onto);
+        chains.push(`${below}[c${input}]`);
+        return draw(piece, input, adjustments, !yuv, `c${input}`);
+      },
+      undefined,
+    )!;
+    return yuv || rgb ? composite : `${composite},${delivered.join(",")}`;
+  };
   for (const [index, piece] of pieces.entries()) {
     const adjustments = piece.adjustmentCubes.map(gradeLookup);
     const layers = [
