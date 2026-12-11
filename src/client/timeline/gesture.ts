@@ -68,9 +68,16 @@ export type Intent =
   /** A clip's speed line: its constant speed, or the points either side of the press. */
   | { kind: "speedLine"; clipId: string }
   | { kind: "move"; clipId: string; alone: boolean }
-  | { kind: "trim"; clipId: string; edge: "start" | "end"; ripple: boolean }
-  /** `left` ends where `right` starts; the cut between them moves. */
-  | { kind: "roll"; left: string; right: string }
+  /** `alone` resizes only the pressed kind of the clip's link group; a ripple never goes alone. */
+  | {
+      kind: "trim";
+      clipId: string;
+      edge: "start" | "end";
+      ripple: boolean;
+      alone?: boolean;
+    }
+  /** `left` ends where `right` starts; the cut between them moves, alone for the pressed kind only. */
+  | { kind: "roll"; left: string; right: string; alone?: boolean }
   /** The clip shows another part of its source in the same place. */
   | { kind: "slip"; clipId: string }
   /** The clip moves between its neighbours, which trim to follow. */
@@ -241,7 +248,13 @@ export function intentAt(
   const reach = Math.min(EDGE_PX, width / 3);
   const edge = x < reach ? "start" : x >= width - reach ? "end" : null;
   if (tool === "pointer" && edge)
-    return { kind: "trim", clipId: clip.id, edge, ripple: false };
+    return {
+      kind: "trim",
+      clipId: clip.id,
+      edge,
+      ripple: false,
+      ...(alone && { alone }),
+    };
   if (tool === "pointer" && hit.speed === "line")
     return { kind: "speedLine", clipId: clip.id };
   if (tool === "pointer" && typeof hit.mix === "string" && clip.hasAudio)
@@ -264,9 +277,13 @@ export function intentAt(
       other.id !== clip.id,
   );
   if (neighbour && (edge === "start" ? x : width - x) <= ROLL_PX)
-    return edge === "start"
-      ? { kind: "roll", left: neighbour.id, right: clip.id }
-      : { kind: "roll", left: clip.id, right: neighbour.id };
+    return {
+      kind: "roll",
+      ...(edge === "start"
+        ? { left: neighbour.id, right: clip.id }
+        : { left: clip.id, right: neighbour.id }),
+      ...(alone && { alone }),
+    };
   return { kind: "trim", clipId: clip.id, edge, ripple: true };
 }
 
@@ -529,6 +546,22 @@ function furthest(
 
 const isAudio = (clip: Pick<Clip, "kind">) => isAudioKind(clip.kind);
 
+/**
+ * The clip and its partners of the same kind with `edge` on the same frame: what an unlinked
+ * resize or roll moves, so a take's angles of that kind stay together.
+ */
+function sameKindAt(timeline: Timeline, clip: Clip, edge: "start" | "end") {
+  const at = (item: Clip) => (edge === "start" ? item.start : clipEnd(item));
+  return timeline.clips.filter(
+    (item) =>
+      item.id === clip.id ||
+      (clip.link !== null &&
+        item.link === clip.link &&
+        isAudio(item) === isAudio(clip) &&
+        at(item) === at(clip)),
+  );
+}
+
 /** A drag under way: the timeline it started from and what it carries, fixed at the press. */
 export interface Drag {
   intent: Exclude<Intent, { kind: "marquee" }>;
@@ -591,9 +624,15 @@ export function beginDrag(
       else movingEdges.set(clipId, edge);
     };
     mark(clip.id);
+    // Alone, the other kind's cut stays where it is, a place to snap back to.
+    const alone = "alone" in intent && intent.alone;
     if (clip.link !== null)
       for (const partner of timeline.clips)
-        if (partner.link === clip.link) mark(partner.id);
+        if (
+          partner.link === clip.link &&
+          !(alone && isAudio(partner) !== isAudio(clip))
+        )
+          mark(partner.id);
   };
   if (intent.kind === "trim") {
     const clip = timeline.clips.find((item) => item.id === intent.clipId);
@@ -1005,25 +1044,30 @@ export function dragPreview(drag: Drag, input: DragInput): Preview {
       const clip = find(intent.clipId);
       const from = intent.edge === "start" ? clip.start : clipEnd(clip);
       const hit = snap([from + travel], targets, input.reach, input.snapped);
-      const command = (to: number): CommandInput => ({
-        type: "trim",
-        clipId: clip.id,
-        edge: intent.edge,
-        to,
-        ripple: intent.ripple,
-      });
+      const members = intent.alone
+        ? sameKindAt(timeline, clip, intent.edge)
+        : [clip];
+      const commands = (to: number): CommandInput[] =>
+        members.map((member) => ({
+          type: "trim",
+          clipId: member.id,
+          edge: intent.edge,
+          to,
+          ripple: intent.ripple,
+          ...(intent.alone && { linked: false }),
+        }));
       const wanted = Math.max(0, Math.round(from + travel + (hit?.by ?? 0)));
       // An edge stops at its media or a neighbour. A ripple that would take a whole clip off
       // another track isn't clamped: the edit shows as refused while held and on release.
       const to = furthest(from, wanted, (frame) => {
-        const error = refusal(timeline, [command(frame)]);
+        const error = refusal(timeline, commands(frame));
         return !error || error.reason === "removes_clips";
       });
       const growing = intent.edge === "start" ? to > wanted : to < wanted;
       return {
         ...edit(
           intent.ripple ? "Ripple trim" : "Resize",
-          to === from ? [] : [command(to)],
+          to === from ? [] : commands(to),
           to - from,
           hit?.at.frame === to ? hit.at : null,
         ),
@@ -1032,7 +1076,7 @@ export function dragPreview(drag: Drag, input: DragInput): Preview {
             ? undefined
             : limitOf(
                 timeline,
-                refusal(timeline, [command(to + Math.sign(wanted - to))]),
+                refusal(timeline, commands(to + Math.sign(wanted - to))),
                 { track: clip.track, growing, edge: intent.edge },
               ),
       };
@@ -1041,14 +1085,22 @@ export function dragPreview(drag: Drag, input: DragInput): Preview {
       const left = find(intent.left);
       const from = clipEnd(left);
       const hit = snap([from + travel], targets, input.reach, input.snapped);
-      const commands = (to: number): CommandInput[] => [
-        {
+      const cuts = intent.alone
+        ? sameKindAt(timeline, left, "end").flatMap((member) => {
+            const next = timeline.clips.find(
+              (other) =>
+                other.track === member.track && other.start === clipEnd(member),
+            );
+            return next ? [{ from: member.id, to: next.id }] : [];
+          })
+        : [{ from: intent.left, to: intent.right }];
+      const commands = (to: number): CommandInput[] =>
+        cuts.map((cut) => ({
           type: "roll",
-          from: intent.left,
-          to: intent.right,
+          ...cut,
           by: to - from,
-        },
-      ];
+          ...(intent.alone && { linked: false }),
+        }));
       const wanted = Math.max(0, Math.round(from + travel + (hit?.by ?? 0)));
       const to = furthest(
         from,
@@ -1062,6 +1114,16 @@ export function dragPreview(drag: Drag, input: DragInput): Preview {
       const shortened = right
         ? find(intent.right).duration - (refused - from)
         : left.duration - (from - refused);
+      // Held alone, the readout says how far the sound cut sits from the picture cut it left.
+      const other =
+        intent.alone &&
+        left.link !== null &&
+        timeline.clips.find(
+          (clip) => clip.link === left.link && isAudio(clip) !== isAudio(left),
+        );
+      const offset = other
+        ? (to - clipEnd(other)) * (isAudio(left) ? 1 : -1)
+        : 0;
       return {
         ...edit(
           "Roll",
@@ -1077,6 +1139,9 @@ export function dragPreview(drag: Drag, input: DragInput): Preview {
                 growing: shortened >= 1,
                 edge: right ? "end" : "start",
               }),
+        ...(offset && {
+          readout: `Sound ${Math.abs(offset)} f ${offset < 0 ? "early" : "late"}`,
+        }),
       };
     }
     case "slip": {
