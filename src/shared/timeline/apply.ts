@@ -4134,8 +4134,9 @@ function cutTime(
           clips.every(
             (other) =>
               other.link !== clip.link ||
-              other.start >= from(other.track) + duration ||
               clipEnd(other) <= from(other.track) ||
+              (other.start >= from(other.track) + duration &&
+                !tracks.has(other.track)) ||
               canShorten(other),
           ))
       )

@@ -106,18 +106,41 @@ export function closeAutomation(
   const parsed = parseAutomation(automation);
   const first = microseconds(from);
   const last = microseconds(to);
-  const lanes = parsed.lanes.flatMap((lane) => {
-    if (lane.target === RATE_TARGET) return [lane];
+  const lanes = parsed.lanes.map((lane) => {
+    if (lane.target === RATE_TARGET || !lane.points.length) return lane;
     const points = lane.points.flatMap((point) =>
       point.t < first
         ? [point]
         : point.t >= last
-          ? [{ ...point, t: microseconds(point.t - (to - from)) }]
+          ? [{ ...point, t: microseconds(first + point.t - last) }]
           : [],
     );
-    return points.length ? [{ ...lane, points }] : [];
+    const shortened = { ...lane, points };
+    const head = microseconds(first - 1e-6);
+    const left = sampleAutomationLane(lane, head);
+    const right = sampleAutomationLane(lane, last);
+    if (
+      points.length &&
+      sampleAutomationLane(shortened, head) === left &&
+      sampleAutomationLane(shortened, first) === right
+    )
+      return shortened;
+    const holds = [];
+    if (!points.some(({ t }) => t === head)) holds.push({ t: head, v: left });
+    if (
+      (points.length || left !== right) &&
+      !points.some(({ t }) => t === first)
+    )
+      holds.push({ t: first, v: right });
+    return {
+      ...lane,
+      points: [
+        ...points,
+        ...holds.slice(0, MAX_AUTOMATION_POINTS - points.length),
+      ].sort((a, b) => a.t - b.t),
+    };
   });
-  return lanes.length ? serializeAutomation({ ...parsed, lanes }) : null;
+  return serializeAutomation({ ...parsed, lanes });
 }
 
 /**

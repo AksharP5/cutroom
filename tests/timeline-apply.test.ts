@@ -15,6 +15,7 @@ import { editLabel } from "../src/shared/timeline/labels";
 import { countingIds } from "./clip-ids";
 import { syncOffsets } from "../src/shared/timeline/sync";
 import { volumePoints, withVolumePoints } from "../src/shared/timeline/mix";
+import { valueAt } from "../src/shared/timeline/keyframes";
 import { editKeys } from "../src/client/edit/keys";
 import { pasteAttributes } from "../src/client/edit/pasteAttributes";
 import { nearestEditPoint } from "../src/client/timeline/selection";
@@ -4364,12 +4365,69 @@ test("removeRanges shortens a spanning clip's tail and keeps linked clips on the
   }).clips;
   const shot = after.find(({ id }) => id === "shot")!;
   expect(shot.duration).toBe(100);
-  expect(shot.keyframes?.opacity?.map(({ frame }) => frame)).toEqual([10, 40]);
+  expect(shot.keyframes?.opacity?.at(-1)?.frame).toBe(40);
+  expect(valueAt(shot, "opacity", 29)).toBeCloseTo(0.62);
+  expect(valueAt(shot, "opacity", 30)).toBeCloseTo(0.8);
   const picture = after.filter(({ track }) => track === 2);
   expect(picture.map(({ duration }) => duration)).toEqual([30, 70]);
   const sound = after.find(({ track }) => track === 3)!;
   expect(sound.start).toBe(30);
   expect(sound.link).toBe(picture[1]!.link);
+});
+
+test("tail shortening keeps a linked partner that starts after the range in sync", () => {
+  const state = timeline([
+    clip("picture", 1, 0, 120, { link: "pair" }),
+    clip("sound", 2, 80, 40, {
+      kind: "audio",
+      link: "pair",
+      mediaStart: 80 / 30,
+    }),
+    clip("early-sound", 3, 0, 60, { kind: "audio", link: "pair" }),
+  ]);
+  const after = run(state, {
+    type: "removeRanges",
+    ranges: [{ from: 30, to: 50 }],
+    ripple: true,
+    shortenThrough: ["picture", "sound", "early-sound"],
+  }).clips;
+  const picture = after.filter(({ track }) => track === 1);
+  expect(picture).toHaveLength(2);
+  expect(after.filter(({ track }) => track === 3)).toHaveLength(2);
+  const sound = after.find(({ id }) => id === "sound")!;
+  const tail = picture[1]!;
+  expect(tail.link).toBe(sound.link);
+  expect(Math.round(tail.mediaStart! * 30) + sound.start - tail.start).toBe(
+    Math.round(sound.mediaStart! * 30),
+  );
+});
+
+test("tail shortening retains opacity and gain when all envelope points are inside the cut", () => {
+  const state = timeline([
+    clip("shot", 1, 0, 120, {
+      keyframes: { opacity: [{ frame: 35, value: 0.25, ease: "linear" }] },
+    }),
+    clip("bed", 2, 0, 120, {
+      kind: "audio",
+      automation: withVolumePoints(null, [{ frame: 35, gain: 0.35 }], {
+        num: 30,
+        den: 1,
+      }),
+    }),
+  ]);
+  const after = run(state, {
+    type: "removeRanges",
+    ranges: [{ from: 30, to: 50 }],
+    ripple: true,
+    shortenThrough: ["shot", "bed"],
+  }).clips;
+  const shot = after.find(({ id }) => id === "shot")!;
+  expect(valueAt(shot, "opacity", 0)).toBe(0.25);
+  expect(valueAt(shot, "opacity", 99)).toBe(0.25);
+  const bed = after.find(({ id }) => id === "bed")!;
+  const points = volumePoints(bed.automation, state.fps);
+  expect(points?.[0]?.gain).toBe(0.35);
+  expect(points?.at(-1)?.gain).toBe(0.35);
 });
 
 test("removeRanges keeps a picture linked to its sound when a later range regrouped their link", () => {

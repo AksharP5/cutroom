@@ -120,6 +120,7 @@ export const KeyframeValueSchemas = {
   crop: CropSchema,
   opacity,
 } as const;
+export const MAX_KEYFRAMES = 1_000;
 const track = <T extends z.ZodType>(value: T) =>
   z
     .array(
@@ -130,7 +131,7 @@ const track = <T extends z.ZodType>(value: T) =>
       }),
     )
     .min(1)
-    .max(1_000)
+    .max(MAX_KEYFRAMES)
     .refine(
       (keyframes) =>
         keyframes.every(
