@@ -159,14 +159,15 @@ export function scenePlacement(
   };
 }
 
-/** The role of a video clip's source, when its source has one. */
-export const roleOf = (
+/** A video clip's source with its file name, when the source is the camera or the screen. */
+export function angleOf(
   { sources }: Pick<Timeline, "sources">,
-  clip: Pick<Clip, "kind" | "src">,
-): Role | undefined =>
-  clip.kind === "video" && clip.src !== null
-    ? sources?.[clip.src]?.role
-    : undefined;
+  { kind, src }: Pick<Clip, "kind" | "src">,
+) {
+  if (kind !== "video" || src === null) return undefined;
+  const source = sources?.[src];
+  return source?.role && { ...source, src, role: source.role };
+}
 
 /**
  * Writes every scene's fields into its clips. A piece whose linked group lacks the other angle
@@ -178,27 +179,26 @@ export function placeScenes(
   frame?: Size,
   sizes?: ReadonlyMap<string, Size>,
 ): Timeline {
-  const { sources } = timeline;
-  if (!frame || !sources || !timeline.clips.some((clip) => clip.scene))
+  if (!frame || !timeline.sources || !timeline.clips.some((clip) => clip.scene))
     return timeline;
   const angles = new Map<string, Set<Role>>();
   for (const clip of timeline.clips) {
-    const role = roleOf(timeline, clip);
+    const role = angleOf(timeline, clip)?.role;
     if (role && clip.link)
       angles.set(clip.link, (angles.get(clip.link) ?? new Set()).add(role));
   }
   let changed = false;
   const clips = timeline.clips.map((clip) => {
-    const role = roleOf(timeline, clip);
-    if (!clip.scene || !role) return clip;
-    const source = sources[clip.src!]!;
-    const size = source.size ?? sizes?.get(clip.src!);
+    const angle = angleOf(timeline, clip);
+    if (!clip.scene || !angle) return clip;
+    const { role, head = DEFAULT_HEAD } = angle;
+    const size = angle.size ?? sizes?.get(angle.src);
     if (!size) return clip;
     const other = role === "camera" ? "screen" : "camera";
     const placed = scenePlacement(
       clip.link && angles.get(clip.link)?.has(other) ? clip.scene : role,
       role,
-      source.head ?? DEFAULT_HEAD,
+      head,
       size,
       frame,
     );

@@ -119,7 +119,7 @@ import {
   valueAt,
 } from "./keyframes";
 import type { KeyframeValues } from "./keyframes";
-import { placeScenes, roleOf } from "./scene";
+import { angleOf, placeScenes } from "./scene";
 import type { Scene } from "./scene";
 import { formatTimecode } from "./timecode";
 
@@ -2823,7 +2823,7 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
     case "setScene": {
       const { from, to, scene } = command;
       const open = (clip: Clip) => !trackAt(clip.track)?.locked;
-      const angle = (clip: Clip) => open(clip) && !!roleOf(timeline, clip);
+      const angle = (clip: Clip) => open(clip) && !!angleOf(timeline, clip);
       const angles = clips.filter(
         (clip) => angle(clip) && clip.start < to && from < clipEnd(clip),
       );
@@ -2838,12 +2838,12 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
           if (refusal) throw new TimelineError("unsupported", refusal);
           if (
             scene === "inset" &&
-            roleOf(timeline, clip) === "camera" &&
+            angleOf(timeline, clip)?.role === "camera" &&
             angles.some(
               (other) =>
                 other.link === clip.link &&
                 clip.link !== null &&
-                roleOf(timeline, other) === "screen" &&
+                angleOf(timeline, other)?.role === "screen" &&
                 other.track > clip.track,
             )
           )
