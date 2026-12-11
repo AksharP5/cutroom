@@ -493,7 +493,7 @@ The reply's `measured.synced` lists each other file's `offset` in seconds after 
 
 ### Scenes
 
-A synced camera and screen switch between five scenes. `setScene {from, to, scene}` sets one from frame `from` to frame `to` (exclusive), as one undo step:
+A synced camera and screen switch between five scenes. `setScene {from, to, scene}` sets one from frame `from` to frame `to` (exclusive). To match **Inspector > Scene** on a selection with gaps, send one command per selected run in a single `timeline_edit` batch. The whole batch is one undo step.
 
 ```json
 { "type": "setScene", "from": 1800, "to": 2400, "scene": "side" }
