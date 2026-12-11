@@ -838,7 +838,19 @@ test("a move snaps, stops at the timeline's start, and carries only its own kind
     { frame: 320, track: 2, reach: 0 },
   );
   expect(wrong.valid).toBe(false);
+  expect(wrong.limit).toBe("Picture can't go on A1");
   expect(places(wrong.shown).c).toEqual([2, 300, 100]);
+
+  const locked = dragPreview(
+    drag(
+      { kind: "move", clipId: "c", alone: false },
+      ["c"],
+      320,
+      sequence([{ index: 1, locked: true }]),
+    ),
+    { frame: 320, track: 1, reach: 0 },
+  );
+  expect(locked).toMatchObject({ valid: false, limit: "V2 is locked" });
 });
 
 test("an overwrite drag previews both surviving pieces and anchors the covered clip", () => {
@@ -1405,6 +1417,7 @@ test("media drops overwrite by default, insert explicitly, and refuse the wrong 
 
   const wrong = dropPreview(timeline, media, audio, 420, 0, 0);
   expect(wrong.valid).toBe(false);
+  expect(wrong.limit).toBe("Picture can't go on A1");
   expect(wrong.shown).toBe(timeline);
   // An empty placeholder row has no persisted track yet; its kind still constrains the drop.
   const placeholder = dropPreview(
@@ -1416,6 +1429,7 @@ test("media drops overwrite by default, insert explicitly, and refuse the wrong 
     0,
   );
   expect(() => committed(timeline, placeholder)).toThrow("an audio track");
+  expect(placeholder.limit).toBe("Picture can't go on A2");
   expect(
     dropPreview(
       timeline,

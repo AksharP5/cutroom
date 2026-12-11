@@ -31,7 +31,7 @@ export function registerExportTools(
     "export_start",
     {
       description:
-        "Start an MP4, MOV, WebM, GIF, or DaVinci Resolve export and return a jobId to poll with export_status. Resolve writes the whole timeline as FCPXML, rendered ProRes layers, marker EDL, and Summary.txt. Set copyMedia to include copies. For Resolve, filename names the folder. For other formats the defaults are marked In to Out when both exist, otherwise the whole timeline, Standard quality, composition size and rate, and the next free project name in .cutroom/renders. Explicit ranges are half-open. Choose an absolute existing directory. Only one export can run across all projects and clients.",
+        'Start an MP4, MOV, WebM, GIF, or DaVinci Resolve export and return a jobId to poll with export_status. With no range, exports use In to Out when both are marked, otherwise the whole timeline. Resolve only exports the whole timeline: pass range: "timeline" when In and Out are both marked. It writes FCPXML, rendered ProRes layers, marker EDL, and Summary.txt. Set copyMedia to include copies. For Resolve, filename names the folder. For other formats the defaults are Standard quality, composition size and rate, and the next free project name in .cutroom/renders. Explicit frame ranges are half-open. Choose an absolute existing directory. Only one export can run across all projects and clients.',
       inputSchema: ExportStartSchema.safeExtend({ projectId: z.string() }),
       annotations: edit,
     },
@@ -98,7 +98,7 @@ export function registerExportTools(
     "export_list",
     {
       description:
-        "List the project's finished renders, newest first: every export in its .cutroom/renders and the ones the editor or an agent saved to other folders, while each file is still the one Cutroom wrote. Each has its absolute path, format, byte size and modified time in milliseconds.",
+        "List the project's finished renders, newest first, including exports saved to other folders. Each has its absolute path, format, byte size and modified time in milliseconds. Timeline packages are listed by folder, without separate entries for their layers.",
       inputSchema: { projectId: z.string() },
       annotations: { ...edit, readOnlyHint: true },
     },

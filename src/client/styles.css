@@ -2748,10 +2748,7 @@ button.chat-steps[data-finished]:hover {
   font-size: var(--type-xs);
 }
 .script-captions-export {
-  display: flex;
   margin-left: auto;
-}
-.script-captions-export .text-button {
   color: var(--text-secondary);
   font-weight: var(--weight-regular);
 }
@@ -2853,11 +2850,10 @@ button.chat-steps[data-finished]:hover {
   align-items: center;
   flex-wrap: wrap;
   gap: 2px;
-  margin-top: 12px;
-  padding: 4px;
-  border-radius: var(--radius-float);
-  background: var(--surface-float);
-  box-shadow: inset 0 0 0 var(--stroke-hair) var(--line);
+  margin: 12px -12px -16px;
+  padding: 8px 12px;
+  border-top: var(--stroke-hair) solid var(--line-subtle);
+  background: var(--surface-panel);
 }
 .script-selection-bar > span {
   padding: 0 6px;
@@ -3307,14 +3303,23 @@ button.chat-steps[data-finished]:hover {
   opacity: 1;
   cursor: default;
 }
-:is(
-  .project-form input,
-  .file-location input,
-  .shortcuts > input,
-  .settings-toggle input
-):focus-visible {
-  outline: var(--focus-ring-width) solid var(--focus-ring-color);
-  outline-offset: var(--focus-ring-offset);
+.modal
+  :is(
+    input:not(
+      [type="checkbox"],
+      [type="radio"],
+      [type="range"],
+      [type="color"]
+    ),
+    textarea
+  ):focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 var(--stroke-hair) var(--glyph);
+
+  @media (prefers-contrast: more) {
+    outline: var(--focus-ring-width) solid var(--focus-ring-color);
+    outline-offset: var(--focus-ring-offset);
+  }
 }
 :is(.project-form input, .file-location input, .shortcuts > input):hover {
   box-shadow: inset 0 0 0 var(--stroke-hair) var(--line-strong);
@@ -3381,9 +3386,19 @@ button.chat-steps[data-finished]:hover {
 .format-fields > .field-help {
   grid-column: 1 / -1;
 }
-.format-fields .select-trigger {
+.modal .select-trigger {
   width: 100%;
-  height: 32px;
+  height: 28px;
+  padding: 0 10px;
+  border: 0;
+  background: var(--surface-raised);
+  color: var(--text-primary);
+}
+.modal .select-trigger > svg {
+  color: var(--glyph);
+}
+.modal .select-trigger:disabled {
+  opacity: 0.72;
 }
 .format-preview {
   min-height: var(--leading-body);

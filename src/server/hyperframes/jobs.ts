@@ -26,6 +26,7 @@ import { LIBRARY_SCRIPTS, planDirectExport } from "./directPlan";
 import { foregroundSpans } from "./directSchema";
 import type { DirectPlan, DirectPlanRefusal } from "./directSchema";
 import { foregroundDocument } from "./foregroundTitle";
+import { captionExport, captionHolds } from "./captionExport";
 import { isPinnedGsap } from "./previewTimingPolicy";
 import { projectPath } from "../projects/path";
 import { useFreezeExportSources } from "./freezeSources";
@@ -161,6 +162,24 @@ async function processGroupExited(pid: number, timeoutMs: number) {
   );
 }
 
+async function pinnedLibraries(
+  html: string,
+  projectDir: string,
+  sources: Record<string, string> | undefined,
+) {
+  const libraries = new Set<string>();
+  for (const library of LIBRARY_SCRIPTS) {
+    if (!html.includes(library)) continue;
+    const script =
+      sources?.[join(projectDir, library)] ??
+      (await projectPath({ path: projectDir }, library)
+        .then((file) => readFile(file, "utf8"))
+        .catch(() => undefined));
+    if (script && isPinnedGsap(script)) libraries.add(library);
+  }
+  return libraries;
+}
+
 /**
  * The plan for drawing the export straight from its sources, or undefined when any frame, setting
  * or document feature needs the browser. Logs why, so a slow export can be explained.
@@ -169,7 +188,15 @@ async function directPlan(
   options: RenderOptions,
   sources: Record<string, string> | undefined,
   output: ExportRequest | undefined,
-): Promise<{ plan: DirectPlan; html: string } | DirectPlanRefusal | undefined> {
+): Promise<
+  | {
+      plan: DirectPlan;
+      html: string;
+      captions: Awaited<ReturnType<typeof captionExport>>;
+    }
+  | DirectPlanRefusal
+  | undefined
+> {
   const entry = options.composition ?? "index.html";
   const unsupported = (
     [
@@ -205,21 +232,19 @@ async function directPlan(
     }));
   if (source === undefined) return undefined;
   const html = useFreezeExportSources(source);
-  const libraries = new Set<string>();
-  for (const library of LIBRARY_SCRIPTS) {
-    if (!html.includes(library)) continue;
-    const script =
-      sources?.[join(options.project.dir, library)] ??
-      (await projectPath({ path: options.project.dir }, library)
-        .then((file) => readFile(file, "utf8"))
-        .catch(() => undefined));
-    if (script && isPinnedGsap(script)) libraries.add(library);
-  }
+  const libraries = await pinnedLibraries(html, options.project.dir, sources);
+  const captions = await captionExport(
+    html,
+    options.project.dir,
+    sources,
+    libraries,
+  );
   const planned = planDirectExport(
     html,
     options.fps,
     output?.range ?? null,
     libraries,
+    captions && new Set(captions.hosts.keys()),
   );
   const plan =
     "reason" in planned
@@ -229,7 +254,7 @@ async function directPlan(
     console.info(`Exporting with frame capture: ${plan.reason}.`);
     return plan;
   }
-  return { plan, html };
+  return { plan, html, captions };
 }
 
 /** Producer runs in Node because its HTTP adapter changes globals that Bun's API server owns. */
@@ -349,7 +374,11 @@ export function createRenderWorkers(configuration: {
         subscribers.delete(listener);
       };
     },
-    start(options: RenderOptions, output?: ExportRequest): RenderState {
+    start(
+      options: RenderOptions,
+      output?: ExportRequest,
+      packageLayer = false,
+    ): RenderState {
       if (closing) throw new HttpError(503, "The renderer is shutting down.");
       const running = active();
       if (running)
@@ -375,6 +404,10 @@ export function createRenderWorkers(configuration: {
       const outputPath = output
         ? join(output.directory, output.filename)
         : options.outputPath;
+      const metadataPath = options.outputPath.replace(
+        /\.(mp4|webm|mov|gif)$/,
+        ".meta.json",
+      );
       let scratch: string | undefined;
       let staging: string | undefined;
       /** Stops a wait for mattes or a cutout render when the export is cancelled. */
@@ -535,6 +568,32 @@ export function createRenderWorkers(configuration: {
             : undefined;
         const entry = options.composition ?? "index.html";
         const entryPath = join(options.project.dir, entry);
+        let holds: number[] | undefined;
+        const layerHtml = sources?.[entryPath];
+        if (
+          options.format === "mov" &&
+          output?.range &&
+          layerHtml &&
+          (!options.pageMotionBlur || options.pageMotionBlur === "off") &&
+          !Object.keys(options.variables ?? {}).length
+        ) {
+          const captions = await captionExport(
+            layerHtml,
+            options.project.dir,
+            sources,
+            await pinnedLibraries(layerHtml, options.project.dir, sources),
+          );
+          if (captions?.layer.length) {
+            holds = captionHolds(captions.layer, output.range, options.fps);
+            if (holds)
+              sources = {
+                ...sources,
+                ...Object.fromEntries(
+                  captions.layer.map(({ path, source }) => [path, source]),
+                ),
+              };
+          }
+        }
         // One set of browsers captures every run the browser draws, sized to those frames.
         const titleRuns = direct ? foregroundSpans(direct.plan.segments) : [];
         const runs =
@@ -617,11 +676,12 @@ export function createRenderWorkers(configuration: {
           layerPlan.overlap;
         if (layerPlan && "refusal" in layerPlan)
           throw new Error(layerPlan.refusal);
+        const titles = [...new Set(titleRuns.map(({ title }) => title))];
         const layers =
           direct &&
           layerPlan &&
           Object.fromEntries(
-            [...new Set(titleRuns.map(({ title }) => title))].map((title) => [
+            titles.map((title) => [
               title,
               foregroundDocument(
                 direct.html,
@@ -630,6 +690,30 @@ export function createRenderWorkers(configuration: {
                 options.fps,
               ),
             ]),
+          );
+        const captionHosts = direct?.captions?.hosts;
+        const captionLayers =
+          direct &&
+          captionHosts &&
+          Object.fromEntries(
+            titles.flatMap((title) => {
+              const caption = captionHosts.get(title);
+              return caption
+                ? [
+                    [
+                      title,
+                      {
+                        holds: captionHolds(
+                          [caption],
+                          direct.plan.frames,
+                          options.fps,
+                        ),
+                        sources: { [caption.path]: caption.source },
+                      },
+                    ],
+                  ]
+                : [];
+            }),
           );
         if (runs.length)
           state.captureNotes = runs.map(({ start, end, reason }) => ({
@@ -742,6 +826,7 @@ export function createRenderWorkers(configuration: {
             outputPath: rendered,
             options: config,
             sources,
+            holds,
             rampRuns: rampRuns?.runs,
             range: output?.range,
             scopedMedia: workload?.timedMedia !== undefined,
@@ -752,10 +837,12 @@ export function createRenderWorkers(configuration: {
             freeBytes: configuration.freeBytes,
             gpu: (await nvenc) ?? false,
             direct: direct && {
-              ...direct,
+              plan: direct.plan,
+              html: direct.html,
               layers: layers &&
                 layerPlan && {
                   documents: layers,
+                  captions: captionLayers,
                   browsers: layerPlan.browsers,
                   overlap,
                 },
@@ -869,23 +956,25 @@ export function createRenderWorkers(configuration: {
           );
         });
         state.sizeBytes = (await stat(outputPath)).size;
-        // The file is already the person's; a failed record only drops it from the renders list.
-        await configuration
-          .published?.(options.project.id, outputPath)
-          .catch((error: unknown) =>
-            console.warn(
-              `Could not add ${basename(outputPath)} to the project's renders:`,
-              error instanceof Error ? error.message : error,
-            ),
+        if (!packageLayer) {
+          // The file is already the person's; a failed record only drops it from the renders list.
+          await configuration
+            .published?.(options.project.id, outputPath)
+            .catch((error: unknown) =>
+              console.warn(
+                `Could not add ${basename(outputPath)} to the project's renders:`,
+                error instanceof Error ? error.message : error,
+              ),
+            );
+          await writeFile(
+            metadataPath,
+            JSON.stringify({
+              status: "complete",
+              durationMs: Math.round(performance.now() - started),
+            }),
           );
+        }
         state.stage = "Finished";
-        await writeFile(
-          options.outputPath.replace(/\.(mp4|webm|mov|gif)$/, ".meta.json"),
-          JSON.stringify({
-            status: "complete",
-            durationMs: Math.round(performance.now() - started),
-          }),
-        );
       })()
         .catch((error: unknown) => {
           failure = error instanceof Error ? error.message : String(error);
@@ -907,16 +996,8 @@ export function createRenderWorkers(configuration: {
             await errors;
             const cleanup: Promise<unknown>[] = [];
             // Cleanup touches only what this job made; the destination is the user's once linked.
-            if (isCancelling() || failure)
-              cleanup.push(
-                rm(
-                  options.outputPath.replace(
-                    /\.(mp4|webm|mov|gif)$/,
-                    ".meta.json",
-                  ),
-                  { force: true },
-                ),
-              );
+            if (!packageLayer && (isCancelling() || failure))
+              cleanup.push(rm(metadataPath, { force: true }));
             if (scratch) cleanup.push(remove(scratch));
             if (matteCleanup) cleanup.push(matteCleanup());
             rampRuns?.release();

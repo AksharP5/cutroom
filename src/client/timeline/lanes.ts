@@ -1379,21 +1379,25 @@ export function useLaneGestures(options: LaneGestureOptions) {
 
   /**
    * Sets the readout for a drag that moves an edge or clips: how far, the length a trimmed clip
-   * will have, and what the edge snapped to, or the limit that stopped it.
+   * will have, and what the edge snapped to, or the limit that stopped it. A refused drag reads
+   * only why.
    */
   function writeTravel(next: Preview, fps: Fps, trimmed?: Clip) {
     const label = readout.current;
     const name = next.limit ?? next.snap?.name;
-    const text = `${next.delta}:${trimmed?.duration}:${next.limit}:${name}`;
+    const reason = next.valid ? undefined : next.limit;
+    const text = `${next.delta}:${trimmed?.duration}:${next.limit}:${name}:${reason}`;
     if (!label || readoutText.current === text) return;
     readoutText.current = text;
-    label.replaceChildren(
-      deltaReadout(next.delta, fps),
-      ...(trimmed
-        ? [span("tl-readout-quiet", formatTimecode(trimmed.duration, fps))]
-        : []),
-      ...(name ? [span("tl-readout-name", name)] : []),
-    );
+    if (reason) label.replaceChildren(span("tl-readout-reason", reason));
+    else
+      label.replaceChildren(
+        deltaReadout(next.delta, fps),
+        ...(trimmed
+          ? [span("tl-readout-quiet", formatTimecode(trimmed.duration, fps))]
+          : []),
+        ...(name ? [span("tl-readout-name", name)] : []),
+      );
     label.toggleAttribute("data-limit", next.limit !== undefined);
   }
 
@@ -2330,11 +2334,13 @@ export function useLaneGestures(options: LaneGestureOptions) {
     box.textContent = `${mode === "insert" ? "Insert" : "Overwrite"}: ${box.dataset.newTrack === "true" ? `${row.id}: ` : ""}${media.src.split("/").at(-1) ?? ""}`;
     const hint = readout.current;
     if (hint) {
-      writeReadout(
-        mode === "insert"
-          ? "Release Ctrl/Cmd+Shift to overwrite"
-          : "Ctrl/Cmd+Shift to insert",
-      );
+      if (drop.limit) writeTravel(drop, latest.current.timeline.fps);
+      else
+        writeReadout(
+          mode === "insert"
+            ? "Release Ctrl/Cmd+Shift to overwrite"
+            : "Ctrl/Cmd+Shift to insert",
+        );
       hint.hidden = false;
       placeReadout(local(event.clientX, event.clientY), {
         gap: 14,

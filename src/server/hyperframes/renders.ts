@@ -8,7 +8,7 @@ import {
   unlink,
   writeFile,
 } from "node:fs/promises";
-import { dirname, extname, join } from "node:path";
+import { basename, dirname, extname, join } from "node:path";
 import type { Stats } from "node:fs";
 import { z } from "zod";
 import { isMissing, projectStatePath } from "../projects/path";
@@ -20,6 +20,7 @@ import type { RenderFile } from "../../shared/export";
 const INDEX = ".cutroom/renders.json";
 const DEFAULT_DIRECTORY = ".cutroom/renders";
 const RENDER = /\.(mp4|mov|webm|gif)$/i;
+const LAYER = /^V\d+(?:-\d+)?\.mov$/;
 
 /** What a published file looked like, so a file replaced or edited since is no longer Cutroom's. */
 const IdentitySchema = z.object({
@@ -53,10 +54,25 @@ const fileAt = (path: string) =>
     },
   );
 
+async function packageBytes(folder: string): Promise<number> {
+  const entries = await readdir(folder, { withFileTypes: true }).catch(
+    (error: unknown) => {
+      if (isMissing(error)) return [];
+      throw error;
+    },
+  );
+  let bytes = 0;
+  for (const entry of entries) {
+    const path = join(folder, entry.name);
+    if (entry.isDirectory()) bytes += await packageBytes(path);
+    if (entry.isFile()) bytes += (await fileAt(path))?.size ?? 0;
+  }
+  return bytes;
+}
+
 /**
  * The renders Cutroom made for each project: every export in the project's own `.cutroom/renders`,
- * and the ones published to other folders, which `.cutroom/renders.json` records. Only these can be
- * deleted, and only while the file is still the one Cutroom wrote.
+ * and the ones published to other folders, which `.cutroom/renders.json` records.
  */
 export function createRenderIndex() {
   /** Index writes per project, in order. */
@@ -121,14 +137,37 @@ export function createRenderIndex() {
             : undefined;
         }),
     );
-    return [...inFolder, ...elsewhere]
+    const listed = await Promise.all(
+      [...inFolder, ...elsewhere]
+        .filter((render) => render !== undefined)
+        .map(async ({ path, info }): Promise<RenderFile | undefined> => {
+          const folder = dirname(path);
+          const modifiedAt = info.mtimeMs;
+          if (extname(path) === ".fcpxml")
+            return {
+              path: folder,
+              format: "resolve",
+              sizeBytes: await packageBytes(folder),
+              modifiedAt,
+            };
+          if (
+            basename(folder) === "Layers" &&
+            LAYER.test(basename(path)) &&
+            (await fileAt(join(dirname(folder), "Summary.txt")))
+          )
+            return undefined;
+          return {
+            path,
+            format: ExportFormatSchema.parse(
+              extname(path).slice(1).toLowerCase(),
+            ),
+            sizeBytes: info.size,
+            modifiedAt,
+          };
+        }),
+    );
+    return listed
       .filter((render) => render !== undefined)
-      .map(({ path, info }) => ({
-        path,
-        format: ExportFormatSchema.parse(extname(path).slice(1).toLowerCase()),
-        sizeBytes: info.size,
-        modifiedAt: info.mtimeMs,
-      }))
       .sort((a, b) => b.modifiedAt - a.modifiedAt);
   }
 
@@ -148,11 +187,14 @@ export function createRenderIndex() {
     /** Deletes a listed render. Anything else, including a file changed since, is refused. */
     remove: (project: Pick<Project, "path">, path: string) =>
       queued(project, async () => {
-        if (!(await list(project)).some((render) => render.path === path))
+        const render = (await list(project)).find((item) => item.path === path);
+        if (!render)
           throw new HttpError(
             404,
             "That file is not one of this project's renders, or it changed since Cutroom wrote it.",
           );
+        if (render.format === "resolve")
+          throw new HttpError(409, "Remove the package in your file manager.");
         await unlink(path);
         const index = await readIndex(project);
         const kept = index.renders.filter((render) => render.path !== path);

@@ -58,6 +58,7 @@ import type { Region, RegionEdit } from "./region";
 import { TimelineError } from "./errors";
 import {
   clearAudioAutomation,
+  closeAutomation,
   clipFades,
   CUTROOM_AUDIO_GROUP_PREFIX,
   joinAutomation,
@@ -103,6 +104,7 @@ import {
 import { canHaveGrade, editGrade } from "./grade";
 import { canRemoveBackground, editBackground } from "./background";
 import {
+  closeKeyframes,
   moveKeyframe,
   holdKeyframes,
   joinKeyframes,
@@ -179,6 +181,7 @@ interface Batch {
   canRejoin?: (left: Clip, right: Clip) => boolean;
   onRippleCut?: RippleCutObserver;
   onRippleGap?: RippleGapObserver;
+  onRippleShorten?: (clip: Clip) => void;
   rippleTakes: ReadonlySet<string>;
 }
 /**
@@ -202,6 +205,7 @@ interface ApplyOptions {
   onRippleCut?: RippleCutObserver;
   /** Observe empty frames a lengthening ripple leaves on another track. */
   onRippleGap?: RippleGapObserver;
+  onRippleShorten?: Batch["onRippleShorten"];
   /** Clips a ripple range may take whole from a track that only follows through sync lock. */
   rippleTakes?: Batch["rippleTakes"];
   onCreate?: OnCreate;
@@ -437,6 +441,7 @@ export function apply(
     canRejoin,
     onRippleCut,
     onRippleGap,
+    onRippleShorten,
     rippleTakes = new Set(),
     onCreate = () => {},
     mediaLengths = new Map(),
@@ -458,6 +463,7 @@ export function apply(
     canRejoin,
     onRippleCut,
     onRippleGap,
+    onRippleShorten,
     rippleTakes,
     onCreate,
     mediaLengths,
@@ -483,6 +489,7 @@ export function applyAll(
     canRejoin,
     onRippleCut,
     onRippleGap,
+    onRippleShorten,
     rippleTakes = new Set(),
     onCreate = () => {},
     mediaLengths = new Map(),
@@ -505,6 +512,7 @@ export function applyAll(
     canRejoin,
     onRippleCut,
     onRippleGap,
+    onRippleShorten,
     rippleTakes,
     mediaLengths,
     silentMedia,
@@ -1095,6 +1103,25 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
         marked.map(({ from, to }) => [from, to] as const),
       );
       const tracks = rangeTracks(timeline, command.ripple);
+      const shortened = new Map<number, Set<string>>();
+      const shortening: RangeShortening | undefined =
+        command.ripple &&
+        command.type === "removeRanges" &&
+        command.shortenThrough
+          ? {
+              ids: new Set(command.shortenThrough),
+              report: (from, clip) => {
+                shortened.set(
+                  from,
+                  (shortened.get(from) ?? new Set()).add(clip.id),
+                );
+                batch.onRippleShorten?.(clip);
+              },
+            }
+          : undefined;
+      const next = command.ripple
+        ? removeTimes(clips, tracks, ranges, timeline, mint, shortening)
+        : undefined;
       const cut: Clip[] = [];
       const whole = new Map<number, Clip[]>();
       for (const [from, to] of ranges.toReversed()) {
@@ -1148,18 +1175,17 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
           () => from,
           to - from,
           report,
-          undefined,
+          shortened.get(from),
           whole,
         );
       }
-      if (!command.ripple) {
-        let next = clips;
+      if (!next) {
+        let lifted = clips;
         for (const [from, to] of ranges.toReversed())
           for (const track of tracks)
-            next = clearRange(next, track, from, to, fps, mint);
-        return { ...timeline, clips: next };
+            lifted = clearRange(lifted, track, from, to, fps, mint);
+        return { ...timeline, clips: lifted };
       }
-      const next = removeTimes(clips, tracks, ranges, timeline, mint);
       assertRippleSync(timeline, next, tracks, copies);
       // The range is what In and Out mark on auto-select tracks; a track that only follows
       // through sync lock keeps its whole clips. Lifting is offered only when the lift would run.
@@ -3891,14 +3917,23 @@ function removeTime(
   timeline: Timeline,
   mint: Minting,
   fixed: ReadonlySet<string> = new Set(),
+  shortening?: RangeShortening,
 ): Clip[] {
-  return cutTime(clips, tracks, from, duration, timeline, mint, fixed).map(
-    (clip) =>
-      !fixed.has(clip.id) &&
-      tracks.has(clip.track) &&
-      clip.start >= from(clip.track) + duration
-        ? { ...clip, start: clip.start - duration }
-        : clip,
+  return cutTime(
+    clips,
+    tracks,
+    from,
+    duration,
+    timeline,
+    mint,
+    fixed,
+    shortening,
+  ).map((clip) =>
+    !fixed.has(clip.id) &&
+    tracks.has(clip.track) &&
+    clip.start >= from(clip.track) + duration
+      ? { ...clip, start: clip.start - duration }
+      : clip,
   );
 }
 
@@ -3907,6 +3942,11 @@ const shortensThrough = (clip: Clip) =>
   clip.kind === "image" ||
   clip.kind === "composition" ||
   (clip.kind === "element" && (clip.text !== null || clip.textPreview));
+
+type RangeShortening = {
+  ids: ReadonlySet<string>;
+  report: (from: number, clip: Clip) => void;
+};
 
 /** Clips by end, latest first: a binary max-heap. */
 class EndHeap {
@@ -3961,6 +4001,7 @@ function removeTimes(
   ranges: readonly (readonly [number, number])[],
   timeline: Timeline,
   mint: Minting,
+  shortening?: RangeShortening,
 ): Clip[] {
   const spansRange = (clip: Clip) => {
     const next = ranges.find(([from]) => from > clip.start);
@@ -3974,12 +4015,22 @@ function removeTimes(
       (clip) =>
         clip.link &&
         (!tracks.has(clip.track) ||
-          (shortensThrough(clip) && spansRange(clip))),
+          ((shortensThrough(clip) || shortening?.ids.has(clip.id)) &&
+            spansRange(clip))),
     )
   )
     return ranges.reduceRight(
       (next, [from, to]) =>
-        removeTime(next, tracks, () => from, to - from, timeline, mint),
+        removeTime(
+          next,
+          tracks,
+          () => from,
+          to - from,
+          timeline,
+          mint,
+          undefined,
+          shortening,
+        ),
       clips,
     );
   // The order a range at a time leaves the clips in: as they were, with new pieces after them.
@@ -4013,7 +4064,16 @@ function removeTimes(
     const pool = [...ids]
       .map((id) => live.get(id)!)
       .sort((a, b) => order.get(a.id)! - order.get(b.id)!);
-    const cut = cutTime(pool, tracks, () => from, to - from, timeline, mint);
+    const cut = cutTime(
+      pool,
+      tracks,
+      () => from,
+      to - from,
+      timeline,
+      mint,
+      undefined,
+      shortening,
+    );
     for (const clip of pool) {
       if (clip.link) linked.get(clip.link)!.delete(clip.id);
       live.delete(clip.id);
@@ -4055,7 +4115,47 @@ function cutTime(
   timeline: Timeline,
   mint: Minting,
   fixed: ReadonlySet<string> = new Set(),
+  shortening?: RangeShortening,
 ): Clip[] {
+  const spans = (clip: Clip) =>
+    clip.start < from(clip.track) &&
+    clipEnd(clip) > from(clip.track) + duration;
+  const trim = new Map<string, Pick<Clip, "keyframes" | "automation">>();
+  const spliceLinks = new Set<string>();
+  if (shortening) {
+    const { fps } = timeline;
+    for (const clip of clips) {
+      const at = from(clip.track);
+      const ripples = tracks.has(clip.track);
+      if (
+        shortening.ids.has(clip.id) &&
+        ripples &&
+        !hasRamp(clip) &&
+        spans(clip)
+      ) {
+        const first = at - clip.start;
+        const keyframes = closeKeyframes(clip, first, first + duration);
+        const automation = closeAutomation(
+          clip.automation,
+          first,
+          first + duration,
+          fps,
+        );
+        if (keyframes !== undefined && automation !== undefined) {
+          trim.set(clip.id, { keyframes, automation });
+          continue;
+        }
+      }
+      if (
+        clip.link &&
+        clipEnd(clip) > at &&
+        (ripples || clip.start < at + duration)
+      )
+        spliceLinks.add(clip.link);
+    }
+    for (const clip of clips)
+      if (clip.link && spliceLinks.has(clip.link)) trim.delete(clip.id);
+  }
   const shortened = new Set<string>();
   for (const clip of clips) {
     const start = from(clip.track),
@@ -4067,12 +4167,11 @@ function cutTime(
       clipEnd(clip) <= start
     )
       continue;
-    const spans = clip.start < start && clipEnd(clip) > end;
-    if (spans && shortensThrough(clip)) {
+    if (trim.has(clip.id) || (spans(clip) && shortensThrough(clip))) {
       shortened.add(clip.id);
       continue;
     }
-    const reason = spans
+    const reason = spans(clip)
       ? clip.sourceRestrictions?.copy
       : clip.start >= start && clipEnd(clip) <= end
         ? clip.sourceRestrictions?.remove
@@ -4094,17 +4193,21 @@ function cutTime(
     );
   return [
     ...fixedClips,
-    ...next.map((clip) =>
-      shortened.has(clip.id)
-        ? windowClip(
-            clip,
-            clip.start,
-            clipEnd(clip) - duration,
-            timeline.fps,
-            "trim",
-          )
-        : clip,
-    ),
+    ...next.map((clip) => {
+      if (!shortened.has(clip.id)) return clip;
+      const { fps } = timeline;
+      const shorter = windowClip(
+        clip,
+        clip.start,
+        clipEnd(clip) - duration,
+        fps,
+        "trim",
+      );
+      const envelopes = trim.get(clip.id);
+      if (!envelopes) return shorter;
+      shortening?.report(from(clip.track), clip);
+      return { ...shorter, ...envelopes };
+    }),
   ];
 }
 

@@ -55,6 +55,7 @@ export interface PlacedCaptions {
   version: string;
   captions: Captions;
   frame: CaptionsFrame;
+  fileDuration: number;
 }
 
 /**
@@ -143,6 +144,21 @@ export async function placedCaptions(
     });
   }
   return placed;
+}
+
+export async function generatedCaptionIds(
+  project: Project,
+  sourceFile: string,
+  parsed: ParsedComposition,
+) {
+  const placed = await placedCaptions(project, sourceFile, parsed);
+  return new Set(
+    placed.flatMap(({ clipId, content, captions, frame, fileDuration }) =>
+      content === renderCaptions(captions, frame, fileDuration, parsed.html)
+        ? [clipId]
+        : [],
+    ),
+  );
 }
 
 /** The frame and length captions lay out for in a parsed composition, as `timeline` plays it. */
@@ -369,7 +385,11 @@ export async function captionsWrite(
   duration = placed.duration,
 ): Promise<FileMutationInput> {
   const after = renderCaptions(captions, placed.frame, duration, page);
-  remember(fileContentVersion(after), { captions, frame: placed.frame });
+  remember(fileContentVersion(after), {
+    captions,
+    frame: placed.frame,
+    fileDuration: duration,
+  });
   return {
     sourceFile: placed.file,
     absPath: await projectWritePath(project, placed.file),

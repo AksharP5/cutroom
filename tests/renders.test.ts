@@ -84,6 +84,35 @@ test("the renders list holds only files Cutroom wrote, and delete refuses everyt
   }
 });
 
+test("legacy package layers are protected without hiding ordinary MOV exports in a Layers folder", async () => {
+  const f = await projectFixture();
+  try {
+    const project = await f.store.create({ name: "Old renders" });
+    const oldPackage = join(f.directory, "Old package");
+    const layerFolder = join(oldPackage, "Layers");
+    const deliveryFolder = join(f.directory, "Layers");
+    const layer = join(layerFolder, "V1-2.mov");
+    const movie = join(deliveryFolder, "V1-2.mov");
+    await mkdir(layerFolder, { recursive: true });
+    await mkdir(deliveryFolder);
+    await writeFile(join(oldPackage, "Summary.txt"), "Package summary");
+    await writeFile(layer, "layer");
+    await writeFile(movie, "movie");
+    const index = createRenderIndex();
+    await index.record(project, layer);
+    await index.record(project, movie);
+    expect((await index.list(project)).map(({ path }) => path)).toEqual([
+      movie,
+    ]);
+    await expect(index.remove(project, layer)).rejects.toThrow(
+      "not one of this project's renders",
+    );
+    expect(await readdir(layerFolder)).toEqual(["V1-2.mov"]);
+  } finally {
+    await f.close();
+  }
+});
+
 test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
   "an export saved to another folder is listed for agents, and only the owner can delete it",
   async () => {

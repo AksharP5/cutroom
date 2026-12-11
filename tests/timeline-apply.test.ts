@@ -1,5 +1,12 @@
 import { expect, test } from "bun:test";
 import {
+  HF_AUDIO_AUTOMATION_VERSION,
+  MAX_AUTOMATION_POINTS,
+  parseAutomation,
+  sampleAutomationLane,
+  serializeAutomation,
+} from "@hyperframes/core/audio-automation";
+import {
   TimelineError,
   applyAll,
   copyClips,
@@ -15,6 +22,7 @@ import { editLabel } from "../src/shared/timeline/labels";
 import { countingIds } from "./clip-ids";
 import { syncOffsets } from "../src/shared/timeline/sync";
 import { volumePoints, withVolumePoints } from "../src/shared/timeline/mix";
+import { valueAt } from "../src/shared/timeline/keyframes";
 import { editKeys } from "../src/client/edit/keys";
 import { pasteAttributes } from "../src/client/edit/pasteAttributes";
 import { nearestEditPoint } from "../src/client/timeline/selection";
@@ -4340,6 +4348,210 @@ test("removeRanges reads every range on the timeline before the edit and joins o
     "take-3": [0, 40, 130],
     "take-2": [0, 170, 70],
   });
+});
+
+test("removeRanges shortens a spanning clip's tail and keeps linked clips on the same cut", () => {
+  const state = timeline([
+    clip("shot", 1, 0, 120, {
+      keyframes: {
+        opacity: [
+          { frame: 10, value: 0.25, ease: "ease-in" },
+          { frame: 60, value: 0.25, ease: "ease-out" },
+          { frame: 90, value: 1, ease: "linear" },
+        ],
+      },
+    }),
+    clip("linked-picture", 2, 0, 120, { link: "pair" }),
+    clip("linked-sound", 3, 40, 80, { kind: "audio", link: "pair" }),
+  ]);
+  const after = run(state, {
+    type: "removeRanges",
+    ranges: [{ from: 30, to: 50 }],
+    ripple: true,
+    shortenThrough: ["shot", "linked-picture", "linked-sound"],
+  }).clips;
+  const shot = after.find(({ id }) => id === "shot")!;
+  expect(shot.duration).toBe(100);
+  expect(shot.keyframes?.opacity).toEqual([
+    { frame: 10, value: 0.25, ease: "ease-in" },
+    { frame: 40, value: 0.25, ease: "ease-out" },
+    { frame: 70, value: 1, ease: "linear" },
+  ]);
+  const picture = after.filter(({ track }) => track === 2);
+  expect(picture.map(({ duration }) => duration)).toEqual([30, 70]);
+  const sound = after.find(({ track }) => track === 3)!;
+  expect(sound.start).toBe(30);
+  expect(sound.link).toBe(picture[1]!.link);
+});
+
+test("tail shortening keeps a linked partner that starts after the range in sync", () => {
+  const state = timeline([
+    clip("picture", 1, 0, 120, { link: "pair" }),
+    clip("sound", 2, 80, 40, {
+      kind: "audio",
+      link: "pair",
+      mediaStart: 80 / 30,
+    }),
+    clip("early-sound", 3, 0, 60, { kind: "audio", link: "pair" }),
+  ]);
+  const after = run(state, {
+    type: "removeRanges",
+    ranges: [{ from: 30, to: 50 }],
+    ripple: true,
+    shortenThrough: ["picture", "sound", "early-sound"],
+  }).clips;
+  const picture = after.filter(({ track }) => track === 1);
+  expect(picture).toHaveLength(2);
+  expect(after.filter(({ track }) => track === 3)).toHaveLength(2);
+  const sound = after.find(({ id }) => id === "sound")!;
+  const tail = picture[1]!;
+  expect(tail.link).toBe(sound.link);
+  expect(Math.round(tail.mediaStart! * 30) + sound.start - tail.start).toBe(
+    Math.round(sound.mediaStart! * 30),
+  );
+});
+
+test("a range that crosses a curve or an envelope point splices the media and its linked partners", () => {
+  const curved = serializeAutomation({
+    version: HF_AUDIO_AUTOMATION_VERSION,
+    lanes: [
+      {
+        target: "volume",
+        points: [
+          { t: 0, v: 0, curve: 0.8 },
+          { t: 100 / 30, v: 1 },
+        ],
+      },
+    ],
+  });
+  const state = timeline([
+    clip("shot", 1, 0, 120, {
+      link: "pair",
+      keyframes: {
+        opacity: [
+          { frame: 0, value: 0, ease: "ease-in" },
+          { frame: 100, value: 1, ease: "linear" },
+        ],
+      },
+    }),
+    clip("sound", 2, 0, 120, { kind: "audio", link: "pair" }),
+    clip("bed", 3, 0, 120, { kind: "audio", automation: curved }),
+    clip("held", 4, 0, 120, {
+      keyframes: { opacity: [{ frame: 35, value: 0.25, ease: "linear" }] },
+    }),
+  ]);
+  const after = run(state, {
+    type: "removeRanges",
+    ranges: [{ from: 30, to: 50 }],
+    ripple: true,
+    shortenThrough: ["shot", "sound", "bed", "held"],
+  }).clips;
+  const tails = after
+    .filter(({ start }) => start === 30)
+    .toSorted((a, b) => a.track - b.track);
+  expect(tails.map(({ track }) => track)).toEqual([1, 2, 3, 4]);
+  const [shot, sound, bed, held] = tails;
+  expect(shot!.link).toBe(sound!.link);
+  expect(valueAt(shot!, "opacity", 20)).toBeCloseTo(
+    valueAt(state.clips[0]!, "opacity", 70),
+    10,
+  );
+  const gain = (automation: string, frame: number) =>
+    sampleAutomationLane(parseAutomation(automation).lanes[0]!, frame / 30);
+  expect(gain(bed!.automation!, 20)).toBeCloseTo(gain(curved, 70), 4);
+  expect(valueAt(held!, "opacity", 0)).toBe(0.25);
+});
+
+test("a bed stays editable after shortening through two held ranges and splicing one ramp", () => {
+  const fps = { num: 30, den: 1 };
+  const state = timeline([
+    clip("bed", 1, 0, 180, {
+      kind: "audio",
+      hasAudio: true,
+      automation: withVolumePoints(
+        null,
+        [
+          { frame: 0, gain: 0.2 },
+          { frame: 60, gain: 0.2 },
+          { frame: 90, gain: 0.9 },
+          { frame: 120, gain: 0.9 },
+        ],
+        fps,
+      ),
+    }),
+  ]);
+  const cut = run(state, {
+    type: "removeRanges",
+    ranges: [
+      { from: 30, to: 50 },
+      { from: 70, to: 80 },
+      { from: 100, to: 110 },
+    ],
+    ripple: true,
+    shortenThrough: ["bed"],
+  });
+  expect(
+    cut.clips.map(({ start, duration, mediaStart }) => [
+      start,
+      duration,
+      Math.round(mediaStart! * 30),
+    ]),
+  ).toEqual([
+    [0, 50, 0],
+    [50, 90, 80],
+  ]);
+  const tail = cut.clips[1]!;
+  const points = volumePoints(tail.automation, fps)!;
+  expect(points.map(({ frame }) => frame)).toEqual([0, 10, 30]);
+  const edited = run(cut, {
+    type: "setClip",
+    clipId: tail.id,
+    automation: { volume: [...points, { frame: 20, gain: 0.7 }] },
+  });
+  expect(volumePoints(edited.clips[1]!.automation, fps)).toContainEqual({
+    frame: 20,
+    gain: 0.7,
+  });
+});
+
+test("a full volume envelope keeps every point and does not flatten a ramp to fit", () => {
+  const fps = { num: 30, den: 1 };
+  const points = [
+    { frame: 0, gain: 0.5 },
+    ...Array.from({ length: MAX_AUTOMATION_POINTS - 1 }, (_, index) => ({
+      frame: 60 + index,
+      gain: index === 0 ? 0.5 : index === MAX_AUTOMATION_POINTS - 2 ? 0.8 : 1,
+    })),
+  ];
+  const remove = (volume: typeof points) =>
+    run(
+      timeline([
+        clip("bed", 1, 0, 600, {
+          kind: "audio",
+          automation: withVolumePoints(null, volume, fps),
+        }),
+      ]),
+      {
+        type: "removeRanges",
+        ranges: [{ from: 30, to: 50 }],
+        ripple: true,
+        shortenThrough: ["bed"],
+      },
+    );
+  const cut = remove(points);
+  expect(cut.clips).toHaveLength(1);
+  expect(volumePoints(cut.clips[0]!.automation, fps)).toEqual(
+    points.map(({ frame, gain }) => ({
+      frame: frame ? frame - 20 : frame,
+      gain,
+    })),
+  );
+  const ramp = remove([{ frame: 0, gain: 0 }, ...points.slice(1)]);
+  expect(ramp.clips).toHaveLength(2);
+  const tail = volumePoints(ramp.clips[1]!.automation, fps)!;
+  expect(tail).toHaveLength(MAX_AUTOMATION_POINTS);
+  expect(tail[0]!.gain).toBeCloseTo((0.5 * 50) / 60, 5);
+  expect(tail.at(-1)!.gain).toBe(0.8);
 });
 
 test("removeRanges keeps a picture linked to its sound when a later range regrouped their link", () => {

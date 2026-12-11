@@ -2035,6 +2035,60 @@ test.skipIf(!browserExecutable() || !Bun.which("node"))(
 );
 
 test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
+  "a mixed export reports audio work and encodes against the full output length",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "export-mixed-progress-"));
+    const scratchDir = root + "-scratch";
+    const workers = createRenderWorkers({ scratchDir });
+    try {
+      await source(join(root, "shot.mp4"), "640x360", "30", BT709, true);
+      await writeFile(
+        join(root, "index.html"),
+        `<!doctype html><html><head><style>
+        html,body{margin:0;width:100%;height:100%;overflow:hidden}
+        .stage{position:relative;width:100%;height:100%;overflow:hidden}
+        #title{position:absolute;inset:0;background:#f00}
+        </style></head><body><main id="main" class="stage" data-composition-id="main" data-no-timeline data-width="640" data-height="360" data-duration="3">
+        <video id="v1" muted src="shot.mp4" data-start="0" data-duration="2" data-track-index="0" style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain"></video>
+        <div id="title" class="clip" data-start="2" data-duration="1" data-track-index="1"></div>
+        <audio id="sound" src="shot.mp4" data-start="0" data-duration="3" data-track-index="2"></audio>
+        </main></body></html>`,
+      );
+      const state = workers.start(
+        {
+          project: { id: "mixed-progress", dir: root },
+          outputPath: join(root, "out.mp4"),
+          format: "mp4",
+          fps: { num: 30, den: 1 },
+          quality: "draft",
+          jobId: "mixed-progress",
+        },
+        { filename: "out.mp4", directory: root, range: null },
+      );
+      const stages = new Set<string>();
+      let encoded = 0;
+      while (state.status === "rendering") {
+        const stage = state.stageProgress;
+        if (stage) stages.add(stage.code);
+        if (stage?.code === "encode" && stage.total === 90)
+          encoded = Math.max(encoded, stage.done ?? 0);
+        await Bun.sleep(10);
+      }
+      expect(state.error).toBeUndefined();
+      expect(state.renderer).toBe("mixed");
+      expect(stages.has("process_audio")).toBe(true);
+      expect(encoded).toBeGreaterThanOrEqual(60);
+      expect(state.stageProgress?.code).toBe("assemble");
+    } finally {
+      await workers.cancelAll();
+      await rm(root, { recursive: true, force: true });
+      await rm(scratchDir, { recursive: true, force: true });
+    }
+  },
+  60_000,
+);
+
+test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
   "marked and mixed exports keep off-range elements in the page",
   async () => {
     const root = await mkdtemp(join(tmpdir(), "export-dom-"));

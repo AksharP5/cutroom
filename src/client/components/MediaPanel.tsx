@@ -51,6 +51,7 @@ import {
   actionFor,
   focusByKeyboard,
   hint,
+  keymap,
   reachedByKeyboard,
   useKeymap,
 } from "../keymap";
@@ -1046,7 +1047,7 @@ export function MediaPanel({
               ref={searchButton}
               className="icon-button"
               aria-label="Search media"
-              title="Search media"
+              data-tip="Search media"
               aria-expanded={searchOpen || !!query}
               aria-pressed={searchOpen || !!query}
               hidden={showing !== "media"}
@@ -1065,7 +1066,7 @@ export function MediaPanel({
               ref={importButton}
               className="icon-button"
               aria-label="Import media"
-              title="Import media"
+              data-tip="Import media"
               disabled={importing}
               hidden={showing !== "media"}
               onClick={() => picker.current?.click()}
@@ -1075,7 +1076,8 @@ export function MediaPanel({
             <button
               className="icon-button"
               aria-label="New timeline"
-              title={hint("fileNewTimeline")}
+              data-tip={keymap.fileNewTimeline.label}
+              data-tip-keys={keymap.fileNewTimeline.keys.join(", ")}
               hidden={showing !== "compositions"}
               onClick={() => newTimeline(projectId)}
             >

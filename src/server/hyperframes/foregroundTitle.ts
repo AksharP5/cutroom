@@ -51,13 +51,24 @@ export function foregroundId(element: Element, fps: Fps): string | undefined {
 
 /** Only the static page styles can survive removing the other clips. The caller
  * also checks which declarations may affect the page and the source video. */
-export function staticPageStyle(css: string) {
+export function staticPageStyle(css: string, allowDynamicStyles = true) {
   let safe = true;
   try {
     transform({
       filename: "timeline.css",
       code: Buffer.from(css),
       visitor: {
+        Declaration({ property }) {
+          // Custom declarations can override the caption clock, and var() values
+          // that read it are unparsed. Neither is safe to hold between word edges.
+          if (
+            !allowDynamicStyles &&
+            (property === "custom" ||
+              property === "unparsed" ||
+              /^(animation|transition)(-|$)/.test(property))
+          )
+            safe = false;
+        },
         Rule(rule) {
           if (rule.type === "font-face") return;
           if (
@@ -107,8 +118,7 @@ export function foregroundDocument(
   );
   const parsed = parseComposition(serialize(document), emptyTimelineSettings());
   const clip = parsed.timeline.clips.find((clip) => clip.id === id);
-  if (!clip?.title)
-    throw new Error(`Title "${id}" could not be isolated for capture.`);
+  if (!clip) throw new Error(`Clip "${id}" could not be isolated for capture.`);
   return layerHtml(parsed, {
     track: clip.track,
     start: clip.start,

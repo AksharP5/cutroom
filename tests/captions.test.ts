@@ -498,6 +498,61 @@ test("cutting every script word clears the captions and can be undone", async ()
   }
 });
 
+test("join still refuses a captions file with authored markup", async () => {
+  const { fixture, project, json } = await captionsFixture();
+  try {
+    await writeFile(
+      join(project.path, "index.html"),
+      source.replace('class="clip"', 'class="clip" style="position:absolute"'),
+    );
+    const transcript = TranscriptSchema.parse(
+      await json("/transcripts/import", "POST", {
+        mediaPath: "talk.mp4",
+        words,
+      }),
+    );
+    const { file } = CaptionsViewSchema.parse(
+      await json("/captions", "POST", {
+        action: "generate",
+        transcriptId: transcript.id,
+      }),
+    );
+    const { revision } = TimelineViewSchema.parse(await json("/timeline"));
+    const cut = TimelineViewSchema.parse(
+      await json("/commands", "POST", {
+        expectedRevision: revision,
+        commands: [{ type: "split", at: 90, clipIds: ["talk"] }],
+      }),
+    );
+    const [left, right] = cut.timeline.clips.filter(
+      ({ src }) => src === "talk.mp4",
+    );
+    const path = join(project.path, file);
+    const withScript = (await readFile(path, "utf8")).replace(
+      "</template>",
+      '<script>document.querySelectorAll("video")[1].style.opacity = "0.5"</script></template>',
+    );
+    await writeFile(path, withScript);
+
+    const joined = await fixture.request(
+      `/projects/${project.id}/commands`,
+      "POST",
+      {
+        expectedRevision: cut.revision,
+        commands: [{ type: "join", from: left!.id, to: right!.id }],
+      },
+    );
+    expect(joined.status).toBe(422);
+    expect(await joined.json()).toMatchObject({
+      code: "unsupported",
+      error: expect.stringContaining("the source uses a scene"),
+    });
+    expect(await readFile(path, "utf8")).toBe(withScript);
+  } finally {
+    await fixture.close();
+  }
+});
+
 test("a captions split the owner made stays through Script cuts and restores, its pieces in step", async () => {
   const { fixture, project, json } = await captionsFixture();
   try {

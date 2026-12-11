@@ -54,6 +54,8 @@ export interface RenderProgress {
   stageProgress?: RenderStageProgress;
 }
 
+export type AudioProgress = (step: "prepare" | "mix" | "check", done: number, total: number) => void;
+
 interface FrameRange {
   startFrame: number;
   endFrame: number;
@@ -82,6 +84,7 @@ interface SpanAudioStage {
   fps: Fps;
   audios: AudioElement[];
   keepDeliverySource: true;
+  onProgress?: AudioProgress;
 }
 
 export interface SpanDelivery {

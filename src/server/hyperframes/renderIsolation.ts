@@ -74,8 +74,13 @@ export function spliceSourceParts(
  * contiguous range from `base`, and capture index `base + k` draws composition frame `frames[k]`,
  * so one set of browsers loads the page once and seeks between runs.
  */
+type Holds = { frames: number[]; fps: Fps; signal: AbortSignal };
 let listed:
-  { base: number; frames: number[]; parts: EncodedPart[] } | undefined;
+  | ({ base: number; frames: number[] } & (
+      | { parts: EncodedPart[] }
+      | { holdTo: number; fps: Fps; signal: AbortSignal }
+    ))
+  | undefined;
 
 /** The composition frame a capture index draws. */
 function capturedFrame(index: number) {
@@ -86,12 +91,12 @@ function capturedFrame(index: number) {
   return frame;
 }
 
-/** Whether the chunk being captured walks a frame list, so it encodes one part per run. */
+/** Whether the host maps the captured frames back to their delivery positions. */
 const capturesList = () => listed !== undefined;
 
 /**
- * `renderChunk`'s encode stage. A listed capture holds every run's frames in one folder; each run
- * becomes its own closed-GOP part, encoded exactly as a chunk of that run alone would be.
+ * `renderChunk`'s encode stage. A listed capture holds every run's frames in one folder. Sparse
+ * caption states expand to one layer; mixed footage makes a closed-GOP part per captured run.
  */
 async function encodeCaptured<Input extends ChunkEncode>(
   input: Input,
@@ -100,6 +105,22 @@ async function encodeCaptured<Input extends ChunkEncode>(
 ) {
   const capture = listed;
   if (!capture) return encode(input);
+  if ("holdTo" in capture) {
+    const directory = join(input.framesDir, "..");
+    const samples = join(directory, "caption-samples.mov");
+    await encode({ ...input, outputPath: samples, videoOnlyPath: samples });
+    const { holdProRes } = await import("./holdProRes.ts");
+    await holdProRes({
+      samples,
+      directory,
+      output: input.videoOnlyPath,
+      frames: capture.frames,
+      end: capture.holdTo,
+      fps: capture.fps,
+      signal: capture.signal,
+    });
+    return;
+  }
   const runs: { first: number; frames: number }[] = [];
   for (const [index, frame] of capture.frames.entries()) {
     const run = runs.at(-1);
@@ -127,6 +148,7 @@ async function encodeCaptured<Input extends ChunkEncode>(
   let encoded = 0;
   const report = () => {
     job.currentStage = `Encoding frame ${encoded}/${total}`;
+    job.progress = 75 + (15 * encoded) / total;
     job.stageProgress = { code: "encode", done: encoded, total };
     publishRangeProgress(job);
   };
@@ -191,6 +213,7 @@ async function spanParts(
     range: FrameRange,
     index: number,
   ) => Promise<string>,
+  holds: Holds | undefined,
 ) {
   const parts: { start: number; path: string }[] = [];
   for (const slice of slices) {
@@ -198,14 +221,32 @@ async function spanParts(
     const to = Math.min(slice.endFrame, endFrame);
     if (to <= from) continue;
     if (!spliced) {
-      parts.push({
-        start: from,
-        path: await capture(
+      const frames = holds && [
+        from,
+        ...holds.frames.filter((frame) => frame > from && frame < to),
+      ];
+      if (holds && frames && frames.length < to - from)
+        listed = {
+          ...holds,
+          base: slice.startFrame,
+          frames,
+          holdTo: to,
+        };
+      try {
+        const path = await capture(
           slice,
-          { startFrame: from, endFrame: to },
+          listed
+            ? {
+                startFrame: listed.base,
+                endFrame: listed.base + listed.frames.length,
+              }
+            : { startFrame: from, endFrame: to },
           parts.length,
-        ),
-      });
+        );
+        parts.push({ start: from, path });
+      } finally {
+        listed = undefined;
+      }
       continue;
     }
     // Every run the browser draws in this slice, captured by one set of browsers.
@@ -245,8 +286,10 @@ function publishRangeProgress(job: RenderProgress) {
   if (!rangeProgress) return;
   const now = Date.now();
   const stage = job.stageProgress;
+  if (listed && stage?.code === "encode" && stage.done === undefined) return;
   if (
     stage?.code === reportedCode?.code &&
+    stage?.done !== 0 &&
     stage?.done !== stage?.total &&
     now - reportedAt < 250
   )
@@ -280,6 +323,7 @@ export function registerRenderIsolation(
     scratchDir: string;
     projectDir: string;
     scopedMedia?: boolean;
+    holds?: Holds;
   },
   adjustment = false,
   /** Ramp audio runs the server prepared, by `runId`. */
@@ -360,13 +404,18 @@ export function registerRenderIsolation(
           return kind !== "video" && kind !== "audio";
         },
         mixAudio: async (plan, run) => {
-          const { mixRangeAudio } = await import("./rangeAudio.ts");
-          return mixRangeAudio(plan, span, run).catch((error: unknown) => {
+          const { mixRangeAudio, rangeAudioProgress } =
+            await import("./rangeAudio.ts");
+          const onProgress = rangeAudioProgress(20, 25, publishRangeProgress);
+          return mixRangeAudio(plan, span, (stage) =>
+            run({ ...stage, onProgress }),
+          ).catch((error: unknown) => {
             throw new ExportStageError("process_audio", error);
           });
         },
         reportProgress: publishRangeProgress,
-        renderParts: spanParts,
+        renderParts: (slices, rangeFrames, capture) =>
+          spanParts(slices, rangeFrames, capture, range.holds),
         capturesList,
         encodeCaptured,
         assemble: async ({
@@ -379,6 +428,11 @@ export function registerRenderIsolation(
           signal,
           stitchMp4,
         }) => {
+          publishRangeProgress({
+            progress: 96,
+            currentStage: "Assembling",
+            stageProgress: { code: "assemble" },
+          });
           try {
             if (format === "mp4") await stitchMp4(parts, videoPath);
             else if (parts.length === 1) renameSync(parts[0]!, videoPath);
