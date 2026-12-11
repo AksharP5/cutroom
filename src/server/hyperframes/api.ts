@@ -623,7 +623,7 @@ export function createHyperframesApi(
             }
             // Ramp runs the viewer already made are shared, and kept until the package is written.
             const pins = media?.rampPins();
-            return exportResolve(
+            const result = await exportResolve(
               {
                 project,
                 composition,
@@ -727,6 +727,15 @@ export function createHyperframesApi(
                 },
               },
             ).finally(() => pins?.release());
+            await renderIndex
+              .record(project, result.timeline)
+              .catch((error: unknown) =>
+                console.warn(
+                  `Could not add ${result.outputPath} to the project's renders:`,
+                  error instanceof Error ? error.message : error,
+                ),
+              );
+            return result;
           }),
       );
       if (c.req.query("background") === "1")
@@ -1330,7 +1339,11 @@ export function createHyperframesApi(
       }),
     startRender: (options) => {
       checkResolveJob();
-      return renders.start(options, exportRequest.getStore());
+      return renders.start(
+        options,
+        exportRequest.getStore(),
+        layerSources.getStore() !== undefined,
+      );
     },
   };
 
@@ -2094,7 +2107,7 @@ export function createHyperframesApi(
     const path = z.string().min(1).parse(c.req.query("path"));
     const project = await store.get(c.req.param("id"));
     const render = (await renderIndex.list(project)).find(
-      (render) => render.path === path,
+      (render) => render.path === path && render.format !== "resolve",
     );
     if (!render) throw new HttpError(404, "Render not found.");
     const file = Bun.file(path);

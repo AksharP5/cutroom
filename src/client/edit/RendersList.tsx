@@ -7,6 +7,7 @@ const formatNames: Record<RenderFile["format"], string> = {
   mov: "MOV",
   webm: "WebM",
   gif: "GIF",
+  resolve: "Timeline package",
 };
 
 export const formatBytes = (bytes: number) =>
@@ -67,7 +68,18 @@ export function RendersList({ projectId }: { projectId: string }) {
                   · {when.format(render.modifiedAt)}
                 </span>
               </div>
-              {confirming === render.path ? (
+              {render.format === "resolve" ? (
+                desktop && (
+                  <div className="export-render-actions">
+                    <button
+                      className="secondary-button"
+                      onClick={() => act(desktop.reveal(render.path))}
+                    >
+                      Reveal
+                    </button>
+                  </div>
+                )
+              ) : confirming === render.path ? (
                 <div className="export-render-actions">
                   <button
                     className="secondary-button export-render-delete"

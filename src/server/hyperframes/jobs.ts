@@ -349,7 +349,11 @@ export function createRenderWorkers(configuration: {
         subscribers.delete(listener);
       };
     },
-    start(options: RenderOptions, output?: ExportRequest): RenderState {
+    start(
+      options: RenderOptions,
+      output?: ExportRequest,
+      packageLayer = false,
+    ): RenderState {
       if (closing) throw new HttpError(503, "The renderer is shutting down.");
       const running = active();
       if (running)
@@ -375,6 +379,10 @@ export function createRenderWorkers(configuration: {
       const outputPath = output
         ? join(output.directory, output.filename)
         : options.outputPath;
+      const metadataPath = options.outputPath.replace(
+        /\.(mp4|webm|mov|gif)$/,
+        ".meta.json",
+      );
       let scratch: string | undefined;
       let staging: string | undefined;
       /** Stops a wait for mattes or a cutout render when the export is cancelled. */
@@ -869,23 +877,25 @@ export function createRenderWorkers(configuration: {
           );
         });
         state.sizeBytes = (await stat(outputPath)).size;
-        // The file is already the person's; a failed record only drops it from the renders list.
-        await configuration
-          .published?.(options.project.id, outputPath)
-          .catch((error: unknown) =>
-            console.warn(
-              `Could not add ${basename(outputPath)} to the project's renders:`,
-              error instanceof Error ? error.message : error,
-            ),
+        if (!packageLayer) {
+          // The file is already the person's; a failed record only drops it from the renders list.
+          await configuration
+            .published?.(options.project.id, outputPath)
+            .catch((error: unknown) =>
+              console.warn(
+                `Could not add ${basename(outputPath)} to the project's renders:`,
+                error instanceof Error ? error.message : error,
+              ),
+            );
+          await writeFile(
+            metadataPath,
+            JSON.stringify({
+              status: "complete",
+              durationMs: Math.round(performance.now() - started),
+            }),
           );
+        }
         state.stage = "Finished";
-        await writeFile(
-          options.outputPath.replace(/\.(mp4|webm|mov|gif)$/, ".meta.json"),
-          JSON.stringify({
-            status: "complete",
-            durationMs: Math.round(performance.now() - started),
-          }),
-        );
       })()
         .catch((error: unknown) => {
           failure = error instanceof Error ? error.message : String(error);
@@ -907,16 +917,8 @@ export function createRenderWorkers(configuration: {
             await errors;
             const cleanup: Promise<unknown>[] = [];
             // Cleanup touches only what this job made; the destination is the user's once linked.
-            if (isCancelling() || failure)
-              cleanup.push(
-                rm(
-                  options.outputPath.replace(
-                    /\.(mp4|webm|mov|gif)$/,
-                    ".meta.json",
-                  ),
-                  { force: true },
-                ),
-              );
+            if (!packageLayer && (isCancelling() || failure))
+              cleanup.push(rm(metadataPath, { force: true }));
             if (scratch) cleanup.push(remove(scratch));
             if (matteCleanup) cleanup.push(matteCleanup());
             rampRuns?.release();

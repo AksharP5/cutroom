@@ -242,7 +242,7 @@ export const exportFilename = (name: string, format: ExportFormat = "mp4") =>
 /** A finished render Cutroom made for a project, wherever it was saved. */
 export const RenderFileSchema = z.object({
   path: z.string(),
-  format: ExportFormatSchema,
+  format: ExportFormatSchema.or(z.literal("resolve")),
   sizeBytes: z.number().nonnegative(),
   modifiedAt: z.number(),
 });
