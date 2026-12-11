@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { CaretDown } from "@phosphor-icons/react";
-import { closeOnOutsidePress, menuStep } from "./menu";
+import { closeOnOutsidePress, endMenuExits, menuStep } from "./menu";
 import { menuFocusTarget, restoreMenuFocus } from "../keymap";
 import "./select-menu.css";
 
@@ -68,6 +68,7 @@ export function SelectMenu<const Value extends string>({
   const show = (byKey: boolean) => {
     const list = menu.current;
     if (readOnly || !list || !trigger.current) return;
+    endMenuExits();
     list.toggleAttribute("data-instant", byKey);
     list.inert = false;
     list.showPopover();

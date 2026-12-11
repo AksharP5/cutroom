@@ -100,6 +100,12 @@ export function closeOnOutsidePress(menu: HTMLElement, close: () => void) {
   };
 }
 
+/** Ends the exit of any menu still fading out, for a menu that is opening. */
+export function endMenuExits() {
+  for (const menu of document.querySelectorAll(".select-menu[inert]"))
+    menu.setAttribute("data-instant", "");
+}
+
 /** Hides the rest of the current press, from the pointerdown being dispatched to its click. */
 function swallowPress(down: Event) {
   const types = ["mousedown", "pointerup", "mouseup", "click"];

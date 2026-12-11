@@ -3,7 +3,7 @@ import { Check } from "@phosphor-icons/react";
 import { create } from "zustand";
 import { menuFocusTarget, restoreMenuFocus, runAction } from "../keymap";
 import { showToast } from "../workspace";
-import { closeOnOutsidePress, itemText, menuStep } from "./menu";
+import { closeOnOutsidePress, endMenuExits, itemText, menuStep } from "./menu";
 import type { MenuItem } from "./menu";
 import "./select-menu.css";
 
@@ -92,6 +92,7 @@ function show(
   place: Pick<OpenMenu, "x" | "y" | "above" | "end">,
   focused = document.activeElement,
 ) {
+  endMenuExits();
   useContextMenu.setState(({ menu }) => ({
     menu: {
       id: (menu?.id ?? 0) + 1,
