@@ -538,7 +538,7 @@ input.edit-now {
   font-size: var(--type-xs);
   color: var(--text-tertiary);
 }
-.shell-zoom .tl-zoom[aria-disabled="true"] {
+.shell-zoom .tl-zoom[aria-hidden="true"] {
   cursor: default;
 }
 .edit-shuttle {
