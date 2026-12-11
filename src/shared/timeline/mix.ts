@@ -27,22 +27,62 @@ const automationFrame = (seconds: number, fps: Fps) =>
   Math.round(((seconds * fps.num) / fps.den) * 1e3) / 1e3;
 
 /**
+ * Straight runs from `start` to `end` that follow `value` within a ten-thousandth, ending on `end`.
+ * The point at `start` is the caller's.
+ */
+function linearRun(
+  value: (time: number) => number,
+  start: number,
+  end: number,
+  depth = 0,
+): HfAutomationLane["points"] {
+  const middle = (start + end) / 2;
+  if (
+    depth < 12 &&
+    [0.25, 0.5, 0.75].some(
+      (fraction) =>
+        Math.abs(
+          value(start + (end - start) * fraction) -
+            (value(start) + (value(end) - value(start)) * fraction),
+        ) > 0.0001,
+    )
+  )
+    return [
+      ...linearRun(value, start, middle, depth + 1),
+      ...linearRun(value, middle, end, depth + 1),
+    ];
+  return [{ t: end, v: value(end) }];
+}
+
+/**
  * A lane on a clip that starts `offset` seconds later in its source: its points move earlier, and
- * one at the new start holds the level it had there. A negative offset only moves them later.
+ * where the new start falls inside a segment, the rest of that segment keeps its shape. A negative
+ * offset only moves them later.
  */
 function startLaneAt(lane: HfAutomationLane, offset: number): HfAutomationLane {
   const moved = lane.points.map((point) => ({
     ...point,
     t: microseconds(point.t - offset),
   }));
-  if (offset <= 0) return { ...lane, points: moved };
-  return {
-    ...lane,
-    points: [
-      { t: 0, v: sampleAutomationLane(lane, offset) },
-      ...moved.filter((point) => point.t > 0),
-    ],
-  };
+  const kept = moved.filter((point) => point.t >= 0);
+  const crossing = moved.findLast((point) => point.t < 0);
+  if (!crossing || kept[0]?.t === 0) return { ...lane, points: kept };
+  const value = (time: number) => sampleAutomationLane(lane, time + offset);
+  const next = kept[0];
+  const head = { t: 0, v: value(0) };
+  const points = !next
+    ? [head, ...kept]
+    : crossing.ease === "hold"
+      ? [{ ...head, ease: crossing.ease }, ...kept]
+      : crossing.ease || isBentSegment(crossing)
+        ? [head, ...linearRun(value, 0, next.t).slice(0, -1), ...kept]
+        : [head, ...kept];
+  if (points.length > MAX_AUTOMATION_POINTS)
+    throw new TimelineError(
+      "unsupported",
+      "The cut would exceed HyperFrames' automation limit.",
+    );
+  return { ...lane, points };
 }
 
 /**
@@ -341,12 +381,7 @@ export function windowMix(
       ? lane
       : startLaneAt(lane, offset),
   );
-  const crossing = volume?.points.findLast((point) => point.t <= offset);
-  if (
-    partialIn ||
-    partialOut ||
-    (from > 0 && crossing && isBentSegment(crossing))
-  ) {
+  if (partialIn || partialOut) {
     const times = [
       ...new Set([
         0,
@@ -366,27 +401,9 @@ export function windowMix(
       );
     };
     const points: HfAutomationLane["points"] = [{ t: 0, v: value(0) }];
-    const append = (start: number, end: number, depth = 0) => {
-      const middle = (start + end) / 2;
-      // Native fades alone are linear. Existing volume curves may need extra breakpoints after multiplication.
-      if (
-        depth < 12 &&
-        [0.25, 0.5, 0.75].some(
-          (fraction) =>
-            Math.abs(
-              value(start + (end - start) * fraction) -
-                (value(start) + (value(end) - value(start)) * fraction),
-            ) > 0.0001,
-        )
-      ) {
-        append(start, middle, depth + 1);
-        append(middle, end, depth + 1);
-        return;
-      }
-      points.push({ t: end, v: value(end) });
-    };
+    // Native fades alone are linear. Existing volume curves may need extra breakpoints after multiplication.
     for (let index = 1; index < times.length; index++)
-      append(times[index - 1]!, times[index]!);
+      points.push(...linearRun(value, times[index - 1]!, times[index]!));
     if (points.length > MAX_AUTOMATION_POINTS)
       throw new TimelineError(
         "unsupported",

@@ -1,6 +1,9 @@
 import { fadeGain } from "@hyperframes/core/audio-fade";
 import { expect, test } from "bun:test";
-import { parseAutomation } from "@hyperframes/core/audio-automation";
+import {
+  parseAutomation,
+  sampleAutomationLane,
+} from "@hyperframes/core/audio-automation";
 import { audioDbToGain, MAX_AUDIO_GAIN } from "@hyperframes/core/audio-gain";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -828,5 +831,65 @@ test("the drawn fade follows core's linear amplitude ramp and reaches its knee a
       (100 + gainLevel(volume, body)) / 2,
       6,
     );
+  }
+});
+
+test("a Razor before a full 512-point volume lane keeps its last point and tail level", () => {
+  const points = Array.from({ length: 512 }, (_, index) => ({
+    t: (60 + index) / 30,
+    v: index === 511 ? 0.5 : 1,
+  }));
+  const automation = JSON.stringify({
+    version: 1,
+    lanes: [{ target: "volume", points }],
+  }).replaceAll('"', "&quot;");
+  const { timeline } = edited(
+    `<main data-composition-id="main" data-duration="40" data-fps="30"><audio id="bed" src="bed.wav" data-start="0" data-duration="40" data-automation="${automation}"></audio></main>`,
+    [{ type: "split", clipIds: ["bed"], at: 30 }],
+  );
+  const lane = parseAutomation(timeline.clips[1]!.automation!).lanes[0]!;
+  expect(lane.points).toHaveLength(512);
+  expect(lane.points.at(-1)).toEqual({ t: 18.033333, v: 0.5 });
+});
+
+test("the right side of a Razor or ripple delete keeps the authored easing", () => {
+  const source = (ease: string) => {
+    const automation = JSON.stringify({
+      version: 1,
+      lanes: [
+        {
+          target: "volume",
+          points: [
+            { t: 0, v: 0 },
+            { t: 50 / 30, v: 1, ease },
+            { t: 100 / 30, v: 0 },
+          ],
+        },
+      ],
+    }).replaceAll('"', "&quot;");
+    return `<main data-composition-id="main" data-duration="4" data-fps="30"><audio id="bed" src="bed.wav" data-start="0" data-duration="4" data-automation="${automation}"></audio></main>`;
+  };
+  const original = parseAutomation(
+    parseComposition(source("in"), emptyTimelineSettings()).timeline.clips[0]!
+      .automation!,
+  ).lanes[0]!;
+  const cases: [string, CommandInput, number][] = [
+    ["hold", { type: "split", clipIds: ["bed"], at: 50 }, 50],
+    ["hold", { type: "split", clipIds: ["bed"], at: 60 }, 60],
+    ["hold", { type: "removeRange", from: 30, to: 50, ripple: true }, 30],
+    ["in", { type: "split", clipIds: ["bed"], at: 60 }, 60],
+    ["in", { type: "removeRange", from: 30, to: 60, ripple: true }, 30],
+  ];
+  for (const [ease, command, start] of cases) {
+    const { timeline } = edited(source(ease), [command]);
+    const right = timeline.clips.find((clip) => clip.start === start)!;
+    const lane = parseAutomation(right.automation!).lanes[0]!;
+    for (const frame of [65, 70, 85])
+      expect(
+        sampleAutomationLane(lane, frame / 30 - right.mediaStart!),
+      ).toBeCloseTo(
+        ease === "hold" ? 1 : sampleAutomationLane(original, frame / 30),
+        3,
+      );
   }
 });

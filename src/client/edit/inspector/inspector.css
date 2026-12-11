@@ -828,6 +828,17 @@
 .clip-inspector .inspector-keyframe:hover:not(:disabled)::before {
   border-color: var(--text-primary);
 }
+@media (hover: hover) and (pointer: fine) {
+  .clip-inspector .inspector-keyframe[data-state="off"] {
+    opacity: 0;
+    transition: opacity var(--duration-hover) var(--ease-fade);
+  }
+  .clip-inspector
+    .inspector-field:is(:hover, :focus-within)
+    .inspector-keyframe {
+    opacity: 1;
+  }
+}
 /* The effect rack: one row per effect in signal order, its knobs under it when opened. */
 .inspector-fx {
   display: grid;
