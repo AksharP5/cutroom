@@ -184,7 +184,7 @@ export function SpeedRows({
       data-state={index >= 0 ? "on" : points ? "keyed" : "off"}
       aria-label="Speed point"
       aria-pressed={index >= 0}
-      title={
+      data-tip={
         !inside
           ? "Move the playhead into the clip to add a point."
           : index >= 0
@@ -307,7 +307,7 @@ export function SpeedRows({
                   role="radio"
                   aria-checked={eased.ease === ease}
                   aria-label={EASE_NAMES[ease]}
-                  title={EASE_NAMES[ease]}
+                  data-tip={EASE_NAMES[ease]}
                   disabled={disabled}
                   onClick={() => {
                     const next = inputs(points);

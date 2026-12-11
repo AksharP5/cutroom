@@ -320,7 +320,7 @@ export function CodePanel({
             type="button"
             className="icon-button code-close"
             aria-label="Close code"
-            title="Close code"
+            data-tip="Close code"
             onClick={() => useWorkspace.setState({ code: false })}
           >
             <X size={14} />

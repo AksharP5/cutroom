@@ -7,6 +7,7 @@ import { HttpError } from "../../shared/errors";
 import { localMediaPath } from "../../shared/media";
 import {
   apply,
+  clipEnd,
   mergeRanges,
   rangeTracks,
   toSeconds,
@@ -50,9 +51,23 @@ const frameOn = (clip: Clip, source: number, fps: Fps) =>
 
 const middle = (word: TranscriptWord) => (word.start + word.end) / 2;
 
-const ofTranscriptFile = (clip: Clip, transcript: Transcript) =>
-  clip.src !== null &&
-  localMediaPath(transcript.sourceFile, clip.src) === transcript.mediaPath;
+/**
+ * A transcript with the file each name its timeline's clips use plays, by the path it owns, so a
+ * clip that plays a file through a link plays the same file.
+ */
+export type PlayedTranscript = Transcript & {
+  files: ReadonlyMap<string, string>;
+};
+
+/** The file a clip plays, by the path it owns. */
+const fileOf = (clip: Clip, transcript: PlayedTranscript) => {
+  const path =
+    clip.src === null ? null : localMediaPath(transcript.sourceFile, clip.src);
+  return path === null ? null : (transcript.files.get(path) ?? path);
+};
+
+const ofTranscriptFile = (clip: Clip, transcript: PlayedTranscript) =>
+  fileOf(clip, transcript) === transcript.mediaPath;
 
 /** Floats order times; two within a microsecond are ordered by their exact values, so rounding never decides. */
 const NEAR = 1e-6;
@@ -81,7 +96,7 @@ const inSourceOrder = (transcript: Transcript) =>
  * one a cold open repeats, shows at the soonest one at or after the word before it, so the script
  * reads on through the take; with none after, at its earliest.
  */
-function wordPlaces(transcript: Transcript, timeline: Timeline) {
+function wordPlaces(transcript: PlayedTranscript, timeline: Timeline) {
   const { fps } = timeline;
   // A disabled track plays nothing; a muted or soloed-out one plays no sound.
   const mix = trackMix(timeline);
@@ -231,7 +246,7 @@ const WORDS_LIMIT = 60;
 export function cutMarks(
   ranges: readonly { from: number; to: number }[],
   before: Timeline,
-  transcripts: readonly Transcript[],
+  transcripts: readonly PlayedTranscript[],
 ): CutMark[] {
   const merged = mergeRanges(
     ranges.map(
@@ -277,7 +292,10 @@ export function cutMarks(
 }
 
 /** A transcript's words as the timeline plays them, each at the place the script shows it. */
-export function transcriptView(transcript: Transcript, timeline: Timeline) {
+export function transcriptView(
+  transcript: PlayedTranscript,
+  timeline: Timeline,
+) {
   const { pieces, shown, at } = wordPlaces(transcript, timeline);
   const words = transcript.words.map((word, index) => {
     const piece = shown[index];
@@ -297,8 +315,9 @@ export function transcriptView(transcript: Transcript, timeline: Timeline) {
     duration += Math.max(0, piece.end - Math.max(piece.start, reached));
     reached = Math.max(reached, piece.end);
   }
+  const { files: _files, ...stored } = transcript;
   return {
-    ...transcript,
+    ...stored,
     start: pieces.length
       ? Math.min(...pieces.map((piece) => piece.start))
       : null,
@@ -429,13 +448,76 @@ const leftAlone = (timeline: Timeline, track: number, change: string) =>
   `${trackLabel(timeline, track)} is locked, or has auto-select and sync lock off, so a ripple delete leaves it alone. Change that to ${change}.`;
 
 function scriptRanges(
-  transcript: Transcript,
+  transcript: PlayedTranscript,
   timeline: Timeline,
   ranges: { from: number; to: number }[],
 ): CommandInput[] {
   if (!ranges.length) return [];
-  const take = timeline.clips.filter((clip) =>
+  const { fps } = timeline;
+  const spans = (clips: Clip[]) =>
+    mergeRanges(clips.map((clip) => [clip.start, clipEnd(clip)] as const));
+  // Where a ripple cut closed up a clip: the frame its next piece starts on, and the frames of
+  // source skipped there.
+  const seams = (clips: Clip[]) => {
+    const starts = new Map(
+      clips.map((clip) => [`${clip.track}:${clip.start}`, clip]),
+    );
+    return new Map(
+      clips.flatMap((before) => {
+        const after = starts.get(`${before.track}:${clipEnd(before)}`);
+        if (!after || before.mediaStart === null || after.mediaStart === null)
+          return [];
+        const end = sourceAt(
+          resolveClip(before, fps),
+          frames(clipEnd(before), fps),
+        );
+        const skipped = after.start - frameOn(after, sourceSeconds(end), fps);
+        return skipped > 0 ? [[after.start, skipped] as const] : [];
+      }),
+    );
+  };
+  const takeClips = timeline.clips.filter((clip) =>
     ofTranscriptFile(clip, transcript),
+  );
+  const takeSpans = spans(takeClips);
+  const takeSeams = seams(takeClips);
+  const takeFrames =
+    takeSpans.reduce((sum, [from, to]) => sum + to - from, 0) +
+    [...takeSeams.values()].reduce((sum, skipped) => sum + skipped, 0);
+  // A file whose picture plays over most of the take, counting what earlier cuts took out of
+  // both, was recorded alongside it, as a screen recording or a second camera is, so it cuts in
+  // sync with the words like the take itself.
+  const pictures = timeline.clips.filter(({ kind }) => kind === "video");
+  const alongside = new Set(
+    [...new Set(pictures.map((clip) => fileOf(clip, transcript)))].filter(
+      (file) => {
+        if (file === null) return false;
+        const clips = pictures.filter(
+          (clip) => fileOf(clip, transcript) === file,
+        );
+        const overlap = spans(clips).reduce(
+          (sum, [from, to]) =>
+            sum +
+            takeSpans.reduce(
+              (covered, [start, end]) =>
+                covered +
+                Math.max(0, Math.min(to, end) - Math.max(from, start)),
+              0,
+            ),
+          0,
+        );
+        const cut = [...seams(clips).keys()].reduce(
+          (sum, frame) => sum + (takeSeams.get(frame) ?? 0),
+          0,
+        );
+        return (overlap + cut) * 2 > takeFrames;
+      },
+    ),
+  );
+  const take = timeline.clips.filter(
+    (clip) =>
+      ofTranscriptFile(clip, transcript) ||
+      alongside.has(fileOf(clip, transcript)),
   );
   const takeIds = new Set(take.map(({ id }) => id));
   const takeLinks = new Set(take.flatMap(({ link }) => (link ? [link] : [])));
@@ -477,7 +559,7 @@ function scriptRanges(
  * it takes; `also` marks one the script shows none of these words in, such as the cold open's copy.
  */
 export function cutCommands(
-  transcript: Transcript,
+  transcript: PlayedTranscript,
   timeline: Timeline,
   wordIds: ReadonlySet<string>,
   levels?: Levels,
@@ -728,7 +810,7 @@ export function cutCommands(
  * Tightening again changes nothing.
  */
 export function tightenCommands(
-  transcript: Transcript,
+  transcript: PlayedTranscript,
   timeline: Timeline,
   leave: number,
   wordIds?: ReadonlySet<string>,
@@ -919,7 +1001,7 @@ export function cutEdges(
  * left, which is what the engine applies the commands to. `newId` names the copies.
  */
 export function restoreCommands(
-  transcript: Transcript,
+  transcript: PlayedTranscript,
   timeline: Timeline,
   wordIds: ReadonlySet<string>,
   newId: (base: string) => string,

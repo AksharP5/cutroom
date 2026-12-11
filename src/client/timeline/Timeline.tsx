@@ -846,7 +846,9 @@ const Ruler = memo(function Ruler({
             className={`tl-pin ${pin.state}`}
             data-unscaled
             style={{ "--f": pin.frame }}
-            title={`Note ${pin.number}`}
+            data-tip={`Note ${pin.number}`}
+            // An empty title keeps the ruler's own hint off the pin.
+            title=""
             aria-label={`Review note ${pin.number} at ${formatTimecode(pin.frame, fps)}, ${pinLabels[pin.state]}`}
             onClick={() => {
               onSeek(pin.frame);
@@ -957,7 +959,7 @@ const TrackHeads = memo(function TrackHeads({
             className="tl-head-id"
             aria-label={`${id} destination`}
             aria-pressed={destination}
-            title={`${name}: ${destination ? "turn off" : "choose"} ${id} for Insert and Overwrite`}
+            data-tip={`${name}: ${destination ? "turn off" : "choose"} ${id} for Insert and Overwrite`}
             onClick={() => onDestination(track)}
           >
             {id}
@@ -1000,7 +1002,7 @@ const TrackHeads = memo(function TrackHeads({
             data-flash={flashing(track, "locked")}
             aria-label={`Lock ${id}`}
             aria-pressed={track.locked}
-            title={track.locked ? "Unlock track" : "Lock track"}
+            data-tip={track.locked ? "Unlock track" : "Lock track"}
             onClick={() => onToggleTrack(track, "locked")}
           >
             {track.locked ? (
@@ -1014,7 +1016,7 @@ const TrackHeads = memo(function TrackHeads({
             data-flash={flashing(track, "autoSelect")}
             aria-label={`Auto-select ${id}`}
             aria-pressed={track.autoSelect}
-            title={
+            data-tip={
               track.autoSelect ? "Turn auto-select off" : "Turn auto-select on"
             }
             onClick={() => onToggleTrack(track, "autoSelect")}
@@ -1029,7 +1031,9 @@ const TrackHeads = memo(function TrackHeads({
             data-flash={flashing(track, "syncLock")}
             aria-label={`Sync lock ${id}`}
             aria-pressed={track.syncLock}
-            title={track.syncLock ? "Turn sync lock off" : "Turn sync lock on"}
+            data-tip={
+              track.syncLock ? "Turn sync lock off" : "Turn sync lock on"
+            }
             onClick={() => onToggleTrack(track, "syncLock")}
           >
             <ArrowsLeftRight size={13} />
@@ -1040,7 +1044,7 @@ const TrackHeads = memo(function TrackHeads({
               data-flash={flashing(track, "enabled")}
               aria-label={`Enable ${id}`}
               aria-pressed={track.enabled}
-              title={
+              data-tip={
                 track.enabled ? "Disable video track" : "Enable video track"
               }
               onClick={() => onToggleTrack(track, "enabled")}
@@ -1058,7 +1062,7 @@ const TrackHeads = memo(function TrackHeads({
                 data-flash={flashing(track, "muted")}
                 aria-label={`Mute ${id}`}
                 aria-pressed={track.muted}
-                title="Mute track"
+                data-tip="Mute track"
                 onClick={() => onToggleTrack(track, "muted")}
               >
                 M
@@ -1068,7 +1072,7 @@ const TrackHeads = memo(function TrackHeads({
                 data-flash={flashing(track, "solo")}
                 aria-label={`Solo ${id}`}
                 aria-pressed={track.solo}
-                title="Solo track (also in export)"
+                data-tip="Solo track (also in export)"
                 onClick={() => onToggleTrack(track, "solo")}
               >
                 S
@@ -1081,7 +1085,7 @@ const TrackHeads = memo(function TrackHeads({
             <button
               className={`tl-track-fx${bypassed ? " bypassed" : ""}`}
               aria-label={`Effects on ${id}${bypassed ? ", all bypassed" : ""}`}
-              title={track.fx
+              data-tip={track.fx
                 .map(
                   (node) =>
                     `${node.label ?? getAudioFxDef(node.type)?.label ?? node.type}${node.enabled ? "" : " (bypassed)"}`,
@@ -1820,7 +1824,10 @@ export function Timeline({
     if (left !== null) leavePlace(source.projectId, left, view.placement());
     shownComposition.current = source.composition;
     view.measure({ frames, fps: { num: fps.num, den: fps.den } });
-    view.place(placeOf(source.projectId, source.composition) ?? null);
+    view.place(
+      placeOf(source.projectId, source.composition) ?? null,
+      clock.frame(),
+    );
   }, [source.projectId, source.composition]);
   useLayoutEffect(() => {
     viewport.current?.measure({
@@ -1886,7 +1893,12 @@ export function Timeline({
       playhead.current?.style.setProperty("--f", String(frame));
       playheadHead.current?.style.setProperty("--f", String(frame));
       markSpeedPlayhead(frame);
-      if (!scrubbing.current && !isAuditioning())
+      // A switch of timeline seeks before the view is the new timeline's; the old one stays put.
+      if (
+        !scrubbing.current &&
+        !isAuditioning() &&
+        useTimeline.getState().composition === shownComposition.current
+      )
         viewport.current?.follow(frame, clock.direction());
     };
     write();

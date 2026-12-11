@@ -88,11 +88,22 @@ export function registerExportTools(
     "export_status",
     {
       description:
-        "Poll the jobId from export_start for status, stage, progress from 0 to 100, failure cause, and final outputPath. A completed Resolve job also returns result with its package files and notes. Video jobs include byte size and estimated time for stages with enough frames measured.",
-      inputSchema: job,
+        "Poll the jobId from export_start for status, stage, progress from 0 to 100, failure cause, and final outputPath. Pass projectId instead for that project's latest export, running or finished in the last five minutes. A completed Resolve job also returns result with its package files and notes. Video jobs include byte size and estimated time for stages with enough frames measured.",
+      inputSchema: {
+        jobId: job.jobId.optional(),
+        projectId: z.string().optional(),
+      },
       annotations: { ...edit, readOnlyHint: true },
     },
-    ({ jobId }) => request(`/render/${encodeURIComponent(jobId)}`),
+    async ({ jobId, projectId }) => {
+      if (jobId) return request(`/render/${encodeURIComponent(jobId)}`);
+      if (projectId)
+        return request(`/projects/${encodeURIComponent(projectId)}/export`);
+      return {
+        content: [{ type: "text", text: "Pass jobId or projectId." }],
+        isError: true,
+      };
+    },
   );
   server.registerTool(
     "export_list",

@@ -468,6 +468,12 @@ export const ClipSchema = z.object({
     .describe(
       "The colour grade on a video, image or adjustment layer, from HyperFrames' data-color-grading: adjust, wheels, curves, hueCurves, secondaries and a look lut, mixed by intensity. null is ungraded. Change it with setClip.grade; sourceRestrictions.grade says why it cannot be changed.",
     ),
+  gradeFrom: z
+    .literal("source")
+    .optional()
+    .describe(
+      "Set when grade is the source grade of the clip's file, from setSourceGrade, rather than the clip's own. setClip.grade then starts the clip's own grade from it",
+    ),
   background: BackgroundSchema.nullable()
     .default(null)
     .describe(
@@ -695,6 +701,12 @@ export const TimelineSchema = z.object({
   look: GradeSchema.optional().describe(
     "The timeline's look: one colour grade over every frame of the whole timeline, titles included, applied after every track and clip grade, the picture's counterpart of main. Edits never split or shorten it. Omitted when the timeline has none. Change it with setLook",
   ),
+  sourceGrades: z
+    .record(z.string(), GradeSchema)
+    .optional()
+    .describe(
+      "Source grades by media path: one colour grade for every video or image clip of that file, as a HyperFrames <hf-color-group>. A clip's own grade overrides it. Change it with setSourceGrade",
+    ),
   sources: z
     .record(z.string(), SourceSchema)
     .optional()
@@ -716,7 +728,11 @@ export const InsertClipSchema = z.object({
     .describe(
       "Element id, never used before in this project; when omitted, the file name and a random suffix",
     ),
-  kind: z.enum(["video", "audio", "voiceover", "image"]),
+  kind: z
+    .enum(["video", "audio", "voiceover", "image"])
+    .describe(
+      "The kind media_files returns for the file; a video inserted as image, or an image as video, is refused",
+    ),
   src: z
     .string()
     .min(1)
@@ -905,7 +921,12 @@ export const CommandSchema = z.discriminatedUnion("type", [
       from: clipId,
       to: clipId,
       by: z.number().int(),
-      linked: z.boolean().default(true),
+      linked: z
+        .boolean()
+        .default(true)
+        .describe(
+          "False rolls only this cut, leaving linked partners' cuts where they are. For a J or L cut, send one per sound cut of the group with the same by",
+        ),
     })
     .describe(
       "Move the cut between two adjacent clips by this many frames, without rippling the timeline.",
@@ -1232,7 +1253,7 @@ export const CommandSchema = z.discriminatedUnion("type", [
       grade: GradeEditSchema.nullable()
         .optional()
         .describe(
-          "Change a video, image or adjustment layer's colour grade: fields left out keep their values; null removes the whole grade. Check the picture with timeline_view.",
+          "Change a video, image or adjustment layer's colour grade: fields left out keep their values; null removes the whole grade. On a clip whose file has a source grade, an edit starts the clip's own grade from the source grade and null returns the clip to it. Check the picture with timeline_view.",
         ),
       background: BackgroundEditSchema.nullable()
         .optional()
@@ -1513,6 +1534,20 @@ export const CommandSchema = z.discriminatedUnion("type", [
       ),
     })
     .describe("Set the master bus's gain or effects"),
+  z
+    .object({
+      type: z.literal("setSourceGrade"),
+      src: z
+        .string()
+        .min(1)
+        .describe("Media path of a video or image clip, as clip.src has it"),
+      grade: GradeEditSchema.nullable().describe(
+        "Change the file's source grade, as setClip.grade changes a clip's grade: fields left out keep their values; null removes it, and clips without their own grade go ungraded. Check the picture with timeline_view.",
+      ),
+    })
+    .describe(
+      "Grade every video and image clip of one source file at once: the grade lives in one HyperFrames <hf-color-group> that every clip of the file joins, so clips added, pasted or split from the file take it too. A clip's own grade overrides it; setClip.grade null returns that clip to the source grade. One undo step",
+    ),
   z
     .object({
       type: z.literal("setLook"),

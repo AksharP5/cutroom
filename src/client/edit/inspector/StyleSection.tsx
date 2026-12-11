@@ -308,7 +308,7 @@ export function StyleSection({
         type="button"
         className="inspector-section-reset"
         aria-label="Reset style"
-        title="Reset style. Every row goes back to Auto."
+        data-tip="Reset style"
         disabled={!fields.length || disabled}
         onClick={() =>
           set(Object.fromEntries(fields.map((field) => [field, null])))

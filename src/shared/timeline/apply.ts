@@ -91,7 +91,7 @@ import {
 import { newTrack, nextTrackIndex } from "./tracks";
 import { editTransform, hasTransformEdit } from "./transform";
 import { editStyle, takesStyleField } from "./elementStyle";
-import { FREEZE_DIR, localMediaPath, sourceUrl } from "../media";
+import { FREEZE_DIR, localMediaPath, mediaKind, sourceUrl } from "../media";
 import { parseRateLane } from "@hyperframes/core/speed-ramp";
 import {
   fitSlowMoHit,
@@ -1394,6 +1394,16 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
       const sourceName = generated
         ? null
         : (localMediaPath("index.html", input.src) ?? input.src);
+      const fileKind =
+        sourceName === null ? undefined : mediaKind(sourceName)?.kind;
+      if (
+        (input.kind === "image" && fileKind === "video") ||
+        (input.kind === "video" && fileKind === "image")
+      )
+        throw new TimelineError(
+          "unsupported",
+          `${input.src.split("/").at(-1)} is ${fileKind === "video" ? "a video" : "an image"}. Insert it as ${fileKind}.`,
+        );
       // A file name is quoted so it reads as written, never as a clip id.
       assertTrackKind(
         generated ? "element" : input.kind,
@@ -2331,6 +2341,7 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
             }),
             ...(command.grade !== undefined && {
               grade: graded ? graded.grade : null,
+              gradeFrom: undefined,
             }),
             ...(command.background !== undefined && {
               background: editBackground(clip.background, command.background),
@@ -2632,6 +2643,40 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
       const { look: _, ...rest } = timeline;
       return edited.grade ? { ...rest, look: edited.grade } : rest;
     }
+    case "setSourceGrade": {
+      const { src } = command;
+      if (
+        !timeline.clips.some(
+          (clip) =>
+            (clip.kind === "video" || clip.kind === "image") &&
+            clip.src === src,
+        )
+      )
+        throw new TimelineError(
+          "not_found",
+          `No video or image clip plays ${src}.`,
+        );
+      const edited =
+        command.grade === null
+          ? { grade: null }
+          : editGrade(timeline.sourceGrades?.[src] ?? null, command.grade);
+      if ("refusal" in edited)
+        throw new TimelineError("unsupported", edited.refusal);
+      const { [src]: _, ...others } = timeline.sourceGrades ?? {};
+      const sourceGrades = edited.grade
+        ? { ...timeline.sourceGrades, [src]: edited.grade }
+        : others;
+      const { sourceGrades: __, ...rest } = timeline;
+      return {
+        ...rest,
+        ...(Object.keys(sourceGrades).length && { sourceGrades }),
+        clips: timeline.clips.map((clip) =>
+          clip.gradeFrom && clip.src === src
+            ? { ...clip, grade: edited.grade }
+            : clip,
+        ),
+      };
+    }
     case "removeTrack": {
       const track = timeline.tracks.find(
         (track) => track.index === command.index,
@@ -2741,7 +2786,14 @@ const sameSourceSpan = (a: Clip, b: Clip) =>
   a.versionSilent === b.versionSilent;
 
 /** Validates the result of a command and settles derived state: references, duration, and order. */
-function settle(before: Timeline, after: Timeline): Timeline {
+function settle(before: Timeline, edited: Timeline): Timeline {
+  // Effective grades first, so a source grade obeys the same locks as a clip's own.
+  const after = {
+    ...edited,
+    clips: edited.clips.map((clip) =>
+      followSourceGrade(clip, edited.sourceGrades),
+    ),
+  };
   const previous = new Map(before.clips.map((clip) => [clip.id, clip]));
   const current = new Map(after.clips.map((clip) => [clip.id, clip]));
   const locked = new Set(
@@ -2834,6 +2886,29 @@ function settle(before: Timeline, after: Timeline): Timeline {
         : { ...clip, startRef: null };
     }),
   });
+}
+
+/** A clip with no grade of its own takes its file's source grade, and loses it with the source grade. */
+function followSourceGrade(clip: Clip, grades: Timeline["sourceGrades"]): Clip {
+  const source =
+    (clip.kind === "video" || clip.kind === "image") &&
+    clip.src !== null &&
+    !clip.sourceRestrictions?.grade
+      ? grades?.[clip.src]
+      : undefined;
+  if (clip.gradeFrom) {
+    // A pasted clip or a switched version can carry another source grade's value.
+    if (source)
+      return clip.grade === source ||
+        JSON.stringify(clip.grade) === JSON.stringify(source)
+        ? clip
+        : { ...clip, grade: source };
+    const { gradeFrom: _, ...own } = clip;
+    return { ...own, grade: null };
+  }
+  return source && clip.grade === null
+    ? { ...clip, grade: source, gradeFrom: "source" }
+    : clip;
 }
 
 function editVersions(

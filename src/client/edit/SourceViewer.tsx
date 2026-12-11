@@ -776,7 +776,7 @@ export function SourceViewer({
         <button
           className="edit-icon"
           aria-label="Close source"
-          title="Close source"
+          data-tip="Close source"
           onClick={closeSource}
         >
           <X size={14} />
