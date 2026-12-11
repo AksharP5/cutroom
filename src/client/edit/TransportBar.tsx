@@ -15,13 +15,7 @@ import {
 import { useShallow } from "zustand/react/shallow";
 import { VoiceoverRecordMark } from "../voiceover/Voiceover";
 import type { VoiceoverSession } from "../voiceover/session";
-import {
-  actionFor,
-  blurPointerButton,
-  hint,
-  keymap,
-  runAction,
-} from "../keymap";
+import { actionFor, blurPointerButton, keymap, runAction } from "../keymap";
 import { MenuButton } from "../components/MenuButton";
 import type { MenuItem } from "../components/menu";
 import { trackDensities } from "../../shared/timeline/view";
@@ -74,6 +68,9 @@ function Timecode({
   const [digits, setDigits] = useState<string | null>(null);
   const fps = player.use((state) => state.fps);
   const duration = player.use((state) => state.duration);
+  const loaded = useTimeline(
+    (state) => player !== transport || state.view !== null,
+  );
   useFrameText(player, ({ frame, fps }) => {
     const { lead, value } = quietTimecode(formatTimecode(frame, fps));
     // Only a part that changed is written, so playback mostly touches the frames.
@@ -127,7 +124,7 @@ function Timecode({
         />
       )}
       <span className="edit-duration">
-        <TimecodeText timecode={formatTimecode(duration, fps)} />
+        {loaded && <TimecodeText timecode={formatTimecode(duration, fps)} />}
       </span>
       {/* After the clock, so starting a take never moves the timecode. */}
       {voiceover && <VoiceoverRecordMark session={voiceover} />}
@@ -260,6 +257,7 @@ export function TransportBar({
   );
   const snapping = useTimeline((state) => state.snapping);
   const linkedSelection = useTimeline((state) => state.linkedSelection);
+  const loaded = useTimeline((state) => state.view !== null);
   const playing = state.kind !== "stopped" && state.kind !== "scrubbing";
   const armedPicture = pictureTools.find((tool) => tool.mode === mode);
   // The timeline's marks are on its ruler; a source's have no other place on screen.
@@ -342,7 +340,8 @@ export function TransportBar({
           className="edit-icon"
           aria-label="Play"
           aria-pressed={playing}
-          title={hint("controlPlayToggle")}
+          data-tip={keymap.controlPlayToggle.label}
+          data-tip-keys={keymap.controlPlayToggle.keys.join(", ")}
           onClick={() => player.dispatch({ type: "toggle" })}
         >
           {playing ? <Pause weight="fill" /> : <Play weight="fill" />}
@@ -375,7 +374,8 @@ export function TransportBar({
             className="edit-icon"
             aria-label="Loop"
             aria-pressed
-            title={hint("controlLoop")}
+            data-tip={keymap.controlLoop.label}
+            data-tip-keys={keymap.controlLoop.keys.join(", ")}
             onClick={() => player.toggleLoop()}
           >
             <Repeat weight="fill" />
@@ -385,7 +385,8 @@ export function TransportBar({
           className="edit-icon shell-switch"
           aria-label="Snapping"
           aria-pressed={snapping}
-          title={hint("editSnapping")}
+          data-tip={keymap.editSnapping.label}
+          data-tip-keys={keymap.editSnapping.keys.join(", ")}
           onClick={() => useTimeline.setState({ snapping: !snapping })}
         >
           <Magnet weight="fill" />
@@ -394,17 +395,27 @@ export function TransportBar({
           className="edit-icon shell-switch"
           aria-label="Linked selection"
           aria-pressed={linkedSelection}
-          title={hint("editLinkedSelection")}
+          data-tip={keymap.editLinkedSelection.label}
+          data-tip-keys={keymap.editLinkedSelection.keys.join(", ")}
           onClick={() => runAction("editLinkedSelection")}
         >
           <LinkSimple />
         </button>
-        <span ref={zoomSlot} className="shell-zoom" />
+        <span ref={zoomSlot} className="shell-zoom">
+          {!loaded && (
+            <span
+              className="tl-zoom"
+              role="slider"
+              aria-label="Zoom"
+              aria-disabled="true"
+            />
+          )}
+        </span>
         <MenuButton
           className="edit-icon"
           label="More"
           name="More"
-          title="Playback, track heights and the mixer"
+          tip="Playback, track heights and the mixer"
           end
           items={more}
         >
@@ -634,7 +645,8 @@ export function FullscreenControls({
           className="fs-btn fs-play"
           aria-label="Play"
           aria-pressed={playing}
-          title={hint("controlPlayToggle")}
+          data-tip={keymap.controlPlayToggle.label}
+          data-tip-keys={keymap.controlPlayToggle.keys.join(", ")}
           onClick={() => player.dispatch({ type: "toggle" })}
         >
           {playing ? <Pause weight="fill" /> : <Play weight="fill" />}
@@ -698,7 +710,7 @@ export function FullscreenControls({
             className="fs-btn"
             aria-label={percent === 0 ? "Unmute" : "Mute"}
             aria-pressed={percent === 0}
-            title={percent === 0 ? "Unmute" : "Mute"}
+            data-tip={percent === 0 ? "Unmute" : "Mute"}
             onClick={() => player.toggleMute()}
           >
             {speakerIcon}
@@ -744,7 +756,8 @@ export function FullscreenControls({
           className="fs-btn"
           aria-label="Loop"
           aria-pressed={loop}
-          title={hint("controlLoop")}
+          data-tip={keymap.controlLoop.label}
+          data-tip-keys={keymap.controlLoop.keys.join(", ")}
           onClick={() => player.toggleLoop()}
         >
           <Repeat weight={loop ? "fill" : "regular"} />
@@ -752,7 +765,8 @@ export function FullscreenControls({
         <button
           className="fs-btn"
           aria-label="Exit fullscreen"
-          title={hint("workspaceViewerModeCinemaViewer")}
+          data-tip={keymap.workspaceViewerModeCinemaViewer.label}
+          data-tip-keys={keymap.workspaceViewerModeCinemaViewer.keys.join(", ")}
           onClick={onExitFullscreen}
         >
           <CornersIn />

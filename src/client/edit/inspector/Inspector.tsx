@@ -24,6 +24,7 @@ import { trackRows } from "../../timeline/math";
 import {
   focusByKeyboard,
   focusPanel,
+  keymap,
   returnPointerFocus,
   useKeymap,
 } from "../../keymap";
@@ -104,6 +105,8 @@ export function InspectorToggle() {
       className="edit-icon"
       aria-label="Inspector"
       aria-controls="clip-inspector"
+      data-tip="Inspector"
+      data-tip-keys={keymap.viewActiveWindowSelectionInspector.keys.join(", ")}
       aria-pressed={open}
       onClick={() => useWorkspace.setState({ inspector: !open })}
     >
@@ -642,7 +645,7 @@ export function Inspector({
           timeline={timeline}
           incoming={selection.transition}
         />
-      ) : !timeline || !view ? null : !clip ? (
+      ) : !timeline || !view || !clip ? (
         <TimelineOverview
           projectId={projectId}
           name={projectName}

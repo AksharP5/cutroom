@@ -82,8 +82,7 @@
   color: var(--text-secondary);
   font-size: var(--type-xs);
 }
-.export-field input:not([type="radio"]),
-.export-field .select-trigger {
+.export-field input:not([type="radio"]) {
   width: 100%;
   min-width: 0;
   height: 28px;
@@ -96,17 +95,12 @@
   font: inherit;
 }
 .export-field
-  input:not([type="radio"]):hover:not(:disabled, [aria-invalid="true"]),
-.export-field .select-trigger:hover:not(:disabled) {
+  input:not([type="radio"]):hover:not(
+    :disabled,
+    :focus-visible,
+    [aria-invalid="true"]
+  ) {
   box-shadow: inset 0 0 0 var(--stroke-hair) var(--line-strong);
-}
-.export-field input:not([type="radio"]):focus-visible,
-.export-field .select-trigger:focus-visible {
-  outline: var(--focus-ring-width) solid var(--focus-ring-color);
-  outline-offset: var(--focus-ring-offset);
-}
-.export-field .select-trigger:disabled {
-  opacity: 0.72;
 }
 .export-filename-well,
 .export-folder-well {
@@ -129,8 +123,12 @@
 }
 .export-filename-well:has(input:focus-visible),
 .export-folder-well:has(input:focus-visible) {
-  outline: var(--focus-ring-width) solid var(--focus-ring-color);
-  outline-offset: var(--focus-ring-offset);
+  box-shadow: inset 0 0 0 var(--stroke-hair) var(--glyph);
+
+  @media (prefers-contrast: more) {
+    outline: var(--focus-ring-width) solid var(--focus-ring-color);
+    outline-offset: var(--focus-ring-offset);
+  }
 }
 .export-filename-well:has(input[aria-invalid="true"]),
 .export-folder-well:has(input[aria-invalid="true"]),

@@ -21,6 +21,7 @@ import {
   speedProjection,
 } from "../../shared/timeline/speed";
 import { formatTimecode } from "../../shared/timeline/timecode";
+import { newTrack, shownTracks } from "../../shared/timeline/tracks";
 import {
   MAX_PLAYBACK_RATE,
   MIN_PLAYBACK_RATE,
@@ -410,7 +411,7 @@ export interface Preview {
   snap: SnapTarget | null;
   /**
    * Why a trim or roll stopped short of the pointer, as the readout names it: the end of the
-   * clip's media, or the clip it would run into.
+   * clip's media, or the clip it would run into. For a refused move or drop, why it is refused.
    */
   limit?: string;
   /** Frames the dragged edge or clips travelled, for the readout. */
@@ -481,6 +482,28 @@ function limitOf(
   )
     return edge === "start" ? "Start of media" : "End of media";
   return undefined;
+}
+
+/**
+ * Why the engine refuses a move or drop onto `track`, as the readout names it: picture or sound
+ * on the other kind of track, a locked track, or else the engine's own sentence. `tracks` holds
+ * the ones the edit adds, so their lanes are named as they are shown.
+ */
+function refusalOf(
+  tracks: readonly Track[],
+  error: TimelineError | null,
+  track: number,
+) {
+  if (!error) return undefined;
+  const shown = { tracks: shownTracks(tracks) };
+  if (error.code === "track_kind") {
+    const audio =
+      shown.tracks.find((item) => item.index === track)?.kind === "audio";
+    return `${audio ? "Picture" : "Sound"} can't go on ${trackLabel(shown, track)}`;
+  }
+  if (error.code === "locked" || error.reason === "locked")
+    return `${trackLabel(shown, error.track ?? track)} is locked`;
+  return error.message;
 }
 
 /**
@@ -966,6 +989,13 @@ export function dragPreview(drag: Drag, input: DragInput): Preview {
             ),
           }),
         valid: result !== null,
+        limit: result
+          ? undefined
+          : refusalOf(
+              [...timeline.tracks, ...(input.create ?? [])],
+              refusal(timeline, commands),
+              input.track ?? grabbed.track,
+            ),
         pieces: result?.pieces,
         snap: hit && by === targetBy ? hit.at : null,
         delta: by,
@@ -1165,14 +1195,16 @@ export function dropPreview(
   );
   const targetAt = Math.round(frame + (hit?.by ?? 0));
   const at = Math.max(0, targetAt);
+  const added =
+    !timeline.tracks.some((item) => item.index === track.index) &&
+    !create.some((item) => item.index === track.index);
   const commands: CommandInput[] = [
     ...create.map((track): CommandInput => ({
       type: "setTrack",
       index: track.index,
       kind: track.kind,
     })),
-    ...(!timeline.tracks.some((item) => item.index === track.index) &&
-    !create.some((item) => item.index === track.index)
+    ...(added
       ? [{ type: "setTrack" as const, index: track.index, kind: track.kind }]
       : []),
     {
@@ -1199,6 +1231,17 @@ export function dropPreview(
     commands,
     shown: result?.timeline ?? timeline,
     valid: result !== null,
+    limit: result
+      ? undefined
+      : refusalOf(
+          [
+            ...timeline.tracks,
+            ...create,
+            ...(added ? [newTrack(track.index, track.kind)] : []),
+          ],
+          refusal(timeline, commands),
+          track.index,
+        ),
     snap: hit && at === targetAt ? hit.at : null,
     delta: 0,
     at,
