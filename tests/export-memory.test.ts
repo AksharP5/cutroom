@@ -80,7 +80,7 @@ test("a capture document keeps its elements and detaches only idle video sources
   expect(kept).toContain('id="late" muted src="late.mp4"');
   expect(kept).toContain('id="still" src="still.png"');
   expect(kept).toContain('id="voice" src="voice.mp4"');
-  // Disabled, as a Resolve layer leaves every other clip: neither drawn nor heard, even in range.
+  // A disabled clip is neither drawn nor heard, even in range.
   expect(kept).toContain('id="off" data-cutroom-idle-src="off.mp4"');
   expect(kept).toContain(
     '<div id="title" class="clip" data-start="intro + 10"',

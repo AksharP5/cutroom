@@ -17,7 +17,7 @@ const tools = Array.from(cutroomToolRegistry, ([name, tool]) => {
     name,
     readOnly: tool.annotations?.readOnlyHint === true,
     // These tools can read or write files outside the project. A library item is code from the
-    // network, so adding one asks even when the owner always allows project edits.
+    // network, so adding one asks even when project edits are always allowed.
     projectScoped:
       name !== "export_start" &&
       name !== "library_add" &&
@@ -33,7 +33,7 @@ const tools = Array.from(cutroomToolRegistry, ([name, tool]) => {
  * `.cutroom/review.json`, and the destination tracks in `.cutroom/view.json`. Both sit outside
  * project content and its undo history. Nothing a render, the timeline, or a file outside the
  * project shows can change, so they run without approval, as reads do.
- * Withdrawing stays out: it cancels a request the owner made.
+ * Withdrawing stays out: it cancels a review request.
  */
 const bookkeepingTools = new Set([
   "review_claim",
@@ -42,7 +42,7 @@ const bookkeepingTools = new Set([
   "review_release",
   "timeline_destinations",
 ]);
-/** Whether a tool runs without asking: reads, bookkeeping, and edits the owner always allows. */
+/** Whether a tool runs without asking: reads, bookkeeping, and edits that are always allowed. */
 const runsFreely = (tool: (typeof tools)[number], always: boolean) =>
   tool.readOnly ||
   bookkeepingTools.has(tool.name) ||

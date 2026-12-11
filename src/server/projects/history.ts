@@ -955,7 +955,7 @@ export async function replayHistory(
             const groupable =
               isOwner(who) && direction === "undo" && canGroup(original);
             if (input.withEntries) {
-              // The owner confirmed this exact group, so plan it once instead of searching again.
+              // The user confirmed this exact group, so plan it once instead of searching again.
               const confirmed = input.withEntries.flatMap(
                 (id) => entries.find((entry) => entry.id === id) ?? [],
               );

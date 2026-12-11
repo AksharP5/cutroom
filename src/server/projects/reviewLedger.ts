@@ -242,7 +242,7 @@ function writeMembers(
       last[1] = row.index;
     else entry.touched.push(row.index);
 
-    // Only agent work is compared with the state before it; the owner's rows need no baseline.
+    // Only agent work is compared with the state before it; direct edits need no baseline.
     if (metadata.by === "agent") {
       const before = rememberBaseline(ledger.targets[row.index]!, row.before);
       if (before !== 0) (entry.before ??= {})[ordinal] = before;

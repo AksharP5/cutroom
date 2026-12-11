@@ -116,7 +116,7 @@ const HistorySchema = z.object({
       id: z.string(),
       undone: z.boolean(),
       undoes: z.string().optional(),
-      /** The owner chose Skip on it, so Undo and Redo pass over it. */
+      /** If declined with Skip, Undo and Redo pass over it. */
       skipped: z.literal(true).optional(),
     }),
   ),
@@ -393,7 +393,7 @@ export const useTimeline = create(() => ({
   snapping: true,
   /** Whether selection expands to a clip’s linked partners. Session state. */
   linkedSelection: true,
-  /** What the Trim tool's comma and period do, switched with S as in Resolve. Session state. */
+  /** What the Trim tool's comma and period do, switched with S. Session state. */
   trimKeys: "slip" as "slip" | "slide",
   /** Frames the timeline should bring into view, a new object per request. */
   reveal: null as FrameRange | null,
@@ -621,7 +621,7 @@ function showRefusal(error?: unknown) {
 }
 
 /**
- * A refusal answers the press that made it. The owner's next shortcut or press answers for itself,
+ * A refusal answers the press that made it. The next shortcut or press answers for itself,
  * so it clears one shown before that event began, even when a control's own listener ran first.
  */
 export function clearRefusal(event: Event) {
@@ -1979,7 +1979,7 @@ export async function editTimeline(
       ...(shownView && { view: shownView }),
       history: historyControls(projectId),
     });
-    // The owner already took it back with Undo.
+    // The edit was already undone.
     if (edit?.undoneBy !== undefined) return accepted;
     const reason = humanReason(
       error instanceof Error ? error.message : String(error),
@@ -2051,7 +2051,7 @@ export function stepHistory(
   if (ownWrite) awaitingReceipt.add(ownWrite);
   const pressed = ++presses;
   // An Undo pressed while this tab's newest edit saves takes back that edit. It hides at once, so
-  // the next edit is made on the timeline the owner expects.
+  // the next edit is made on the expected timeline.
   const latest = pending.findLast((edit) => edit.projectId === projectId);
   const takes =
     step === "undo" &&

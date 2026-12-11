@@ -25,7 +25,7 @@ const annotations = {
 
 /**
  * The review queue over MCP. Any client works the queue. An outside client may also act for
- * the owner (recorded as an outside agent); Cutroom's own agent may not judge its own work.
+ * a user (recorded as an outside agent); Cutroom's own agent may not judge its own work.
  */
 export function registerReviewTools(
   server: Pick<McpServer, "registerTool">,

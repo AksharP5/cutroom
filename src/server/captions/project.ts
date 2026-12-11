@@ -466,7 +466,7 @@ export async function followCaptions(
   );
   const placement = layout.placement;
   // An edit that opens time inside the captions clip splits it; they follow the words as one clip.
-  // A split the owner made stays: its pieces play the file in step, the first from the first line.
+  // A manual split stays: its pieces play the file in step, the first from the first line.
   // A piece left holding only time before the first line or after the last has nothing to show,
   // so it goes.
   const split = new Set<string>();

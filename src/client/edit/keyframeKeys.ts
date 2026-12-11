@@ -18,10 +18,9 @@ export const keyframeFrames = (clips: readonly Clip[]) =>
   ].sort((a, b) => a - b);
 
 /**
- * The keyframe Ctrl+[ or Ctrl+] sets at a clip-local frame, as Resolve's Add Keyframe and Add Static
- * Keyframe do: on every property the clip already animates, or for its first on all of them but an
- * opacity the composition's styles control. Each takes the value the clip shows there; one already
- * there keeps its value and takes the ease.
+ * Ctrl+[ or Ctrl+] sets a keyframe on every property the clip animates. Its first keyframe
+ * covers all properties except opacity controlled by the composition's styles. Each keyframe
+ * takes the displayed value; an existing keyframe keeps its value and only changes ease.
  */
 export function keyAt(
   clip: Clip,
