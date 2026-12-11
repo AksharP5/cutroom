@@ -389,7 +389,13 @@ export function ColorSection({
     editTimeline(projectId, label, () => [
       gradeCommand(clip.id, change, source),
     ]);
+  // A source edit draws on this clip only when it follows the source grade; an override keeps its own.
+  const drafts =
+    source === undefined ||
+    clip.gradeFrom === "source" ||
+    (!sourceGrade && !clip.grade);
   const draft = (change: GradeEdit) => {
+    if (!drafts) return;
     const next = editGrade(grade, change);
     if ("grade" in next) previewGrade(clip.id, next.grade);
   };
@@ -824,6 +830,7 @@ export function ColorSection({
             projectId={projectId}
             clip={source === undefined ? clip : { ...clip, grade }}
             media={source}
+            drafts={drafts}
             fps={fps}
             disabled={locked}
           />

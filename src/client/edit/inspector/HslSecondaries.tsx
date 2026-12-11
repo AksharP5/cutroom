@@ -50,6 +50,7 @@ export function HslSecondaries({
   projectId,
   clip,
   media,
+  drafts,
   fps,
   disabled,
 }: {
@@ -57,6 +58,8 @@ export function HslSecondaries({
   /** The clip whose grade the selections show: with `media`, that file's source grade. */
   clip: Clip;
   media?: string;
+  /** Whether a change draws on this clip while it moves. */
+  drafts: boolean;
   fps: Fps;
   disabled: boolean;
 }) {
@@ -112,7 +115,7 @@ export function HslSecondaries({
       const edited = editGrade(clip.grade, {
         secondaries: replace(secondaries, change(stored(next))),
       });
-      if ("grade" in edited) previewGrade(clip.id, edited.grade);
+      if (drafts && "grade" in edited) previewGrade(clip.id, edited.grade);
       else cancelGradePreview(clip.id);
     },
     onCommit(next: number | null) {
