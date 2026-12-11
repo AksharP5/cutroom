@@ -439,9 +439,15 @@ function ExportDialog({
   } => {
     if (job) return { frames: job.frames, problem: "" };
     if (!timeline) return { frames: null, problem: "" };
+    if (forResolve && choice === "marks")
+      return {
+        frames: null,
+        problem:
+          "A DaVinci Resolve export covers the whole timeline. Choose Whole timeline, or pick another format to export In to out.",
+      };
     try {
       return {
-        frames: exportRange(timeline, forResolve ? "timeline" : choice),
+        frames: exportRange(timeline, choice),
         problem: "",
       };
     } catch (problem) {
@@ -608,7 +614,7 @@ function ExportDialog({
                 )}
               </div>
             )}
-            {!job && !resolveExport && !forResolve && (
+            {!job && !resolveExport && (
               <div className="export-group">
                 <div className="export-field">
                   <span className="export-label" id="export-range-label">
