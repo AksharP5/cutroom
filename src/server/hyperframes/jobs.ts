@@ -13,6 +13,7 @@ import { basename, dirname, join } from "node:path";
 import { freemem, tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
+import { runFfmpeg } from "@hyperframes/engine";
 import { encoderJobOptions } from "@hyperframes/studio-server/encoder-options";
 import type { StudioApiAdapter } from "@hyperframes/studio-server";
 import type { RenderRequestOptions } from "@hyperframes/producer";
@@ -128,6 +129,56 @@ const WorkerEvent = z.discriminatedUnion("type", [
     stage: ExportStageSchema.shape.code.optional(),
   }),
 ]);
+
+// Range alignment and Opus can encode again after the producer's AAC check.
+async function checkDelivery(
+  rendered: string,
+  gain: ExportDeliveryGain,
+  state: RenderState,
+  signal: AbortSignal,
+) {
+  let delivery = rendered;
+  let reduction = 0;
+  for (let pass = 0; pass <= 3; pass++) {
+    signal.throwIfAborted();
+    const { lufs, truePeak } = await measureLoudness(delivery);
+    if (truePeak === null || lufs === null)
+      throw new Error("Could not measure the encoded audio.");
+    if (truePeak <= -1) {
+      state.loudness = { lufs, truePeak, ...gain };
+      if (reduction)
+        state.audioLoweredDb = (state.audioLoweredDb ?? 0) + reduction;
+      return delivery;
+    }
+    if (pass === 3) break;
+    reduction += truePeak + 1.5;
+    delivery = join(dirname(rendered), `lowered-${basename(rendered)}`);
+    const webm = state.format === "webm";
+    const result = await runFfmpeg(
+      [
+        "-i",
+        rendered,
+        "-c:v",
+        "copy",
+        "-af",
+        `volume=-${reduction}dB`,
+        "-c:a",
+        webm ? "libopus" : "aac",
+        "-b:a",
+        webm ? "128k" : state.quality === "draft" ? "192k" : "384k",
+        ...(webm
+          ? []
+          : ["-movie_timescale", "48000", "-movflags", "+faststart"]),
+        "-y",
+        delivery,
+      ],
+      { signal },
+    );
+    if (!result.success)
+      throw new Error(`Could not lower the encoded audio: ${result.stderr}`);
+  }
+  throw new Error("The encoded audio still exceeds -1 dBTP.");
+}
 
 async function diagnostics(stream: ReadableStream<Uint8Array>) {
   let tail = "";
@@ -967,8 +1018,19 @@ export function createRenderWorkers(configuration: {
                 stderr.trim() || `Renderer exited with code ${exitCode}.`,
               ),
           );
+        let delivery = rendered;
+        if (deliveredGain) {
+          state.stage = "Checking audio levels";
+          delivery = await checkDelivery(
+            rendered,
+            deliveredGain,
+            state,
+            mattes.signal,
+          );
+          if (isCancelling()) return;
+        }
         publishing = true;
-        await link(rendered, outputPath).catch((error: unknown) => {
+        await link(delivery, outputPath).catch((error: unknown) => {
           const code =
             error instanceof Error && "code" in error ? String(error.code) : "";
           throw new Error(
@@ -978,12 +1040,6 @@ export function createRenderWorkers(configuration: {
           );
         });
         state.sizeBytes = (await stat(outputPath)).size;
-        // The figures the person reads are the delivered file's own.
-        if (deliveredGain) {
-          const { lufs, truePeak } = await measureLoudness(outputPath);
-          if (lufs !== null && truePeak !== null)
-            state.loudness = { lufs, truePeak, ...deliveredGain };
-        }
         if (!packageLayer) {
           // The file is already the person's; a failed record only drops it from the renders list.
           await configuration

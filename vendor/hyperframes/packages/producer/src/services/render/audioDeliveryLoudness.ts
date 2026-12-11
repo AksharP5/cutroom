@@ -1,3 +1,4 @@
+// Modified by Cutroom. See THIRD_PARTY_NOTICES.md.
 import { dirname, join } from "node:path";
 import {
   applyAudioFxChain,
@@ -10,7 +11,7 @@ import type { RenderHost } from "@hyperframes/engine/render-host";
 import { encoderFailureError } from "./encoderInterruption.js";
 
 /** Under the -1 dBTP delivery check, which AAC's own overshoot must also clear. */
-export const LOUDNESS_CEILING_DBTP = -1.5;
+const LOUDNESS_CEILING_DBTP = -1.5;
 /** ebur128 prints one decimal, so a smaller shortfall is not there to correct. */
 const MEASURE_STEP_LU = 0.1;
 
@@ -40,7 +41,7 @@ async function measure(
   const summary = result.stderr.slice(result.stderr.lastIndexOf("Summary:"));
   const lufs = Number(/I:\s+(-?[\d.]+) LUFS/.exec(summary)?.[1]);
   const peak = Number(/Peak:\s+(-?[\d.]+) dBFS/.exec(summary)?.[1]);
-  return Number.isFinite(lufs) && Number.isFinite(peak) ? { lufs, peak } : null;
+  return lufs > -70 && Number.isFinite(peak) ? { lufs, peak } : null;
 }
 
 /**
