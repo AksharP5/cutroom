@@ -143,12 +143,12 @@ test("the viewer and inspector keys show their panel and take the keyboard there
     .getByRole("button", { pressed: true });
   await clickTimeline();
 
-  // Nothing is loaded yet, so the source key says so and focus stays put.
+  // Nothing is loaded yet, so the source key shows the empty Source viewer.
   await page.keyboard.press("Control+3");
-  await expect(page.locator('.toast[role="status"] span')).toHaveText(
-    "Open a file from Media to see its source.",
-  );
-  await expect(viewer).not.toBeFocused();
+  await expect(shown).toHaveText("Source");
+  await expect(page.getByText("Open a file from Media")).toBeVisible();
+  await expect(page.locator(".toast")).toHaveCount(0);
+  await expect(viewer).toBeFocused();
 
   await file("talk.mp4").dblclick();
   await expect(shown).toHaveText("Source");
