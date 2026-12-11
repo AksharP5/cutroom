@@ -847,6 +847,8 @@ const Ruler = memo(function Ruler({
             data-unscaled
             style={{ "--f": pin.frame }}
             data-tip={`Note ${pin.number}`}
+            // An empty title keeps the ruler's own hint off the pin.
+            title=""
             aria-label={`Review note ${pin.number} at ${formatTimecode(pin.frame, fps)}, ${pinLabels[pin.state]}`}
             onClick={() => {
               onSeek(pin.frame);

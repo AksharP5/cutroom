@@ -541,14 +541,13 @@ function Strip({
       ) : (
         <div
           className="mixer-name"
-          title={model.title ?? model.name}
           onContextMenu={model.onName}
           onDoubleClick={() => {
             if (model.onRename && !model.locked) onRenaming(true);
           }}
         >
           {model.code && <b>{model.code}</b>}
-          <span>{model.name}</span>
+          <span title={model.title ?? model.name}>{model.name}</span>
           {onClose && (
             <button
               type="button"

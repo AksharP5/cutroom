@@ -400,10 +400,13 @@ export function FieldRow({
     <div className="inspector-field">
       <span
         className="inspector-label"
-        title={onReset && !disabled ? "Double-click to reset" : undefined}
         onDoubleClick={disabled ? undefined : onReset}
       >
-        {label}
+        <span
+          title={onReset && !disabled ? "Double-click to reset" : undefined}
+        >
+          {label}
+        </span>
         {extra}
         {keyframe}
       </span>
