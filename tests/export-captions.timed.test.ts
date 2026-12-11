@@ -64,11 +64,14 @@ test("authored motion and other drawable content cannot be held as generated cap
     const eligible = (html: string) =>
       captionExport(html, root, undefined, new Set());
     expect((await eligible(page))?.layer).toHaveLength(2);
-    expect(
-      await eligible(
-        page.replace("<style>", "<style>.stage{animation:fade 2s}"),
-      ),
-    ).toBeUndefined();
+    for (const rule of [
+      ".stage{animation:fade 2s}",
+      "*{--a:.75s!important}",
+      "*{opacity:clamp(0,calc(var(--cutroom-caption-t)/1s),1)}",
+    ])
+      expect(
+        await eligible(page.replace("<style>", `<style>${rule}`)),
+      ).toBeUndefined();
     expect(
       await eligible(page.replace("</head>", "<script>void 0</script></head>")),
     ).toBeUndefined();

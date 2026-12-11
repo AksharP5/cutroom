@@ -51,7 +51,7 @@ export function foregroundId(element: Element, fps: Fps): string | undefined {
 
 /** Only the static page styles can survive removing the other clips. The caller
  * also checks which declarations may affect the page and the source video. */
-export function staticPageStyle(css: string, allowMotion = true) {
+export function staticPageStyle(css: string, allowDynamicStyles = true) {
   let safe = true;
   try {
     transform({
@@ -59,7 +59,14 @@ export function staticPageStyle(css: string, allowMotion = true) {
       code: Buffer.from(css),
       visitor: {
         Declaration({ property }) {
-          if (!allowMotion && /^(animation|transition)(-|$)/.test(property))
+          // Custom declarations can override the caption clock, and var() values
+          // that read it are unparsed. Neither is safe to hold between word edges.
+          if (
+            !allowDynamicStyles &&
+            (property === "custom" ||
+              property === "unparsed" ||
+              /^(animation|transition)(-|$)/.test(property))
+          )
             safe = false;
         },
         Rule(rule) {
