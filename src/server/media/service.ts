@@ -816,7 +816,10 @@ export function createMediaService(
           if (film) {
             // Each sheet is served from the cache entry as soon as it is made; the strip's
             // metadata, written last, marks the entry complete.
-            await mkdir(directory, { recursive: true });
+            await mkdir(
+              await projectStatePath(project, `${cachePath}/${key}`, true),
+              { recursive: true },
+            );
             const making = new Map<number, Promise<void>>();
             let failed: unknown;
             const make = async (sheet: number) => {

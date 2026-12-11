@@ -790,11 +790,9 @@ try {
       const span = Math.min(sheet.count * interval, video.duration - from);
       const frames = `frames-${sheet.index}`;
       // One pass over the sheet's stretch: keyframes alone when one falls within a tile of
-      // every slot, else the frames others refer to, keeping the one on screen at each slot (a
-      // frame or two off at most, which a tile cannot show). A 2.002 s NTSC keyframe maps to its
+      // every slot, else the frames others refer to, keeping the last at or before each slot (a
+      // frame or two early at most, which a tile cannot show). A 2.002 s NTSC keyframe maps to its
       // 2 s slot.
-      const frame = 1 / video.fps;
-      const covering = `select='gt(t+${frame}\\,ld(0)+0.001)*st(0\\,${interval}*floor((t+${frame}-0.001)/${interval})+${interval})'`;
       const pass = async (keyframes: boolean) => {
         await rm(join(task.directory, frames), {
           recursive: true,
@@ -821,7 +819,7 @@ try {
             "0:v:0",
             "-an",
             "-vf",
-            `${keyframes ? `showinfo,fps=1/${interval}:start_time=0:round=near:eof_action=pass` : covering},${scaleFilter(video)}`,
+            `${keyframes ? "showinfo," : ""}fps=1/${interval}:start_time=0:round=${keyframes ? "near" : "up"}:eof_action=pass,${scaleFilter(video)}`,
             "-fps_mode",
             "passthrough",
             "-threads",

@@ -105,10 +105,12 @@ export function createMediaRoutes(
       if (!result.artifact && result.state.status === "failed")
         return c.json({ key: result.key, job: result.state }, 422);
       const etag = `"${result.key}"`;
-      // A filmstrip's layout answers at once; each sheet follows as it is made.
+      // A filmstrip's layout answers at once; each sheet follows as it is made. The finished
+      // strip can hold fewer tiles than the probe promised, so the tag names the count.
       if (result.metadata) {
-        const h = headers(etag, "application/json");
-        if (c.req.header("if-none-match") === etag)
+        const tag = `"${result.key}-${result.metadata.count}"`;
+        const h = headers(tag, "application/json");
+        if (c.req.header("if-none-match") === tag)
           return new Response(null, { status: 304, headers: h });
         return new Response(
           JSON.stringify({
