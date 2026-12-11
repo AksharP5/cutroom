@@ -48,6 +48,7 @@ import {
   trackLabel,
 } from "../../shared/timeline/apply";
 import type { ClipOrigin } from "../../shared/timeline/apply";
+import { placeScenes } from "../../shared/timeline/scene";
 import {
   AnimationFeedbackSchema,
   EDIT_HISTORY_HEADER,
@@ -577,6 +578,7 @@ export function createTimelineRoutes(
     const rates = new Map([...current.rates, ...addedMedia.rates]);
     const silent = new Set([...current.silent, ...addedMedia.silent]);
     const files = new Set([...current.files, ...addedMedia.files]);
+    const sizes = new Map([...current.sizes, ...addedMedia.sizes]);
     for (const parsed of snapshots.values())
       for (const clip of parsed.timeline.clips)
         if (
@@ -616,7 +618,7 @@ export function createTimelineRoutes(
     }
     // Each command reads and writes the source map at the clip’s current frame.
     const edited = canonicalTimeline(
-      plan?.timeline ??
+      (plan && format && placeScenes(plan.timeline, format, sizes)) ??
         applyAll(current.parsed.timeline, batch.commands, {
           composition,
           joinSourceRefusal,
@@ -721,6 +723,8 @@ export function createTimelineRoutes(
           silentMedia: silent,
           mediaRates: rates,
           mediaFiles: files,
+          mediaSizes: sizes,
+          frameSize: compositionSize(current.parsed.root),
           // No new clip takes an id the project used before, even one undone since.
           retired: await usedClipIds(project),
         }),

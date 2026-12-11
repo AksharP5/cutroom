@@ -793,7 +793,9 @@ export function Inspector({
                 disabled={
                   [clip.x, clip.y, clip.scaleX, clip.rotation, clip.crop].every(
                     (value) => value === null,
-                  ) || track?.track.locked
+                  ) ||
+                  track?.track.locked ||
+                  !!clip.scene
                 }
                 onClick={() => {
                   // Keyframed rows have no static value; their keyframes stay.
@@ -816,13 +818,17 @@ export function Inspector({
               >
                 <ArrowCounterClockwise size={12} aria-hidden />
               </button>
-              <PositionFields
-                projectId={projectId}
-                clip={clip}
-                fps={timeline.fps}
-                disabled={track?.track.locked}
-              />
-              {clip.sourceRestrictions?.transform ? (
+              {clip.scene ? (
+                <p className="inspector-reason">Placed by its scene</p>
+              ) : (
+                <PositionFields
+                  projectId={projectId}
+                  clip={clip}
+                  fps={timeline.fps}
+                  disabled={track?.track.locked}
+                />
+              )}
+              {clip.scene ? null : clip.sourceRestrictions?.transform ? (
                 <p className="inspector-reason">
                   {clip.sourceRestrictions.transform}
                 </p>
