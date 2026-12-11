@@ -21,7 +21,7 @@ Each project has its own chats. Select the chat title to switch, rename, or dele
 
 The plus button opens a new chat and shows up to five recent chats. Cutroom remembers the last saved chat you opened in each project. If it is gone, Cutroom opens the most recent remaining chat.
 
-Use **Refresh agents** at the bottom of the chat list after installing a skill or signing in. The open chat must be idle to refresh or change the model or effort.
+Use **Refresh agents** at the bottom of the chat list after installing a skill or signing in. While the chosen agent is not installed, the chat shows why with **Refresh agents** under it, and the message box stays off until you refresh or pick another agent from the model menu. The open chat must be idle to refresh or change the model or effort.
 
 ## Local context
 
