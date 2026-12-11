@@ -9,7 +9,7 @@ import {
 import type { ProjectFormat } from "../../../shared/projectFormat";
 import type { TimelineView } from "../../../shared/timeline/schema";
 import { FormatFields } from "../../components/FormatFields";
-import { Modal } from "../../components/Modal";
+import { closeModal, Modal } from "../../components/Modal";
 import { changeFormat, previewFormat } from "../projectFormat";
 import { useTimeline } from "../timeline";
 
@@ -127,7 +127,7 @@ export function FormatDialog({
             className="secondary-button"
             type="button"
             disabled={saving}
-            onClick={onClose}
+            onClick={closeModal}
           >
             Cancel
           </button>
