@@ -18,6 +18,9 @@ import { useTransport } from "./transport";
 const PlanSchema = z.object({
   label: z.string(),
   commands: z.array(CommandSchema),
+  notice: z.string().optional(),
+  /** The revision the plan was measured on; its moves are relative to it. */
+  revision: z.string().optional(),
 });
 
 /**
@@ -27,7 +30,7 @@ const PlanSchema = z.object({
 async function applyPlan(
   projectId: string,
   composition: string,
-  kind: "duck" | "carve" | "loudness",
+  kind: "duck" | "carve" | "loudness" | "sync",
   request: object,
   working: string,
 ) {
@@ -38,8 +41,21 @@ async function applyPlan(
       PlanSchema,
       json("POST", request),
     );
-    await editTimeline(projectId, plan.label, () => plan.commands);
+    if (
+      plan.revision &&
+      plan.revision !== useTimeline.getState().view?.revision
+    ) {
+      dismiss();
+      showToast("The timeline changed while it was measured. Try again.");
+      return;
+    }
+    const applied = await editTimeline(
+      projectId,
+      plan.label,
+      () => plan.commands,
+    );
     dismiss();
+    if (applied && plan.notice) showToast(plan.notice, null, { tone: "info" });
   } catch (error) {
     dismiss();
     if (!(error instanceof ApiError)) throw error;
@@ -139,6 +155,14 @@ export function openClipMenu(
             ...(voices.length && { voices: voices.map((voice) => voice.id) }),
           },
           `Carving ${clipName(bed)}…`,
+        ),
+      onSync: (clips) =>
+        void applyPlan(
+          projectId,
+          view.composition,
+          "sync",
+          { clipIds: clips.map((clip) => clip.id) },
+          "Syncing by sound…",
         ),
       onNormalize: (clips) =>
         void applyPlan(
