@@ -59,12 +59,13 @@ const Input = z.object({
       layers: z
         .object({
           documents: z.record(z.string(), z.string()),
-          captions: z
+          /** The frames each overlay changes on, and the sources it draws them from. */
+          holds: z
             .record(
               z.string(),
               z.object({
-                sources: z.record(z.string(), z.string()),
-                holds: z.array(z.int().nonnegative()).optional(),
+                sources: z.record(z.string(), z.string()).optional(),
+                holds: z.array(z.int().nonnegative()),
               }),
             )
             .optional(),
@@ -82,8 +83,8 @@ const Input = z.object({
     .optional(),
 });
 class TitleCaptureError extends Error {
-  constructor(title: string, cause: unknown) {
-    super(`Could not capture "${title}" on a transparent layer`, { cause });
+  constructor(overlay: string, cause: unknown) {
+    super(`Could not capture "${overlay}" on a transparent layer`, { cause });
   }
 }
 const abort = new AbortController();
@@ -287,16 +288,17 @@ try {
   const spans =
     pieces && layers && input.direct
       ? foregroundSpans(input.direct.plan.segments).map((span) => {
-          const caption = layers.captions?.[span.title];
-          const holds = caption?.holds && [
+          const held = layers.holds?.[span.overlay];
+          const holds = held && [
             span.start,
-            ...caption.holds.filter(
+            ...held.holds.filter(
               (frame) => frame > span.start && frame < span.end,
             ),
           ];
           return {
             ...span,
-            sources: caption?.sources,
+            // The parent's sources carry the timeline's track mix into each scene it plays.
+            sources: { ...input.sources, ...held?.sources },
             holds,
             frames: holds?.length ?? span.end - span.start,
           };
@@ -319,7 +321,8 @@ try {
     send({
       type: "progress",
       progress: withTitlesPercent(),
-      stage: titleStage === "capture" ? "Capturing titles" : "Encoding titles",
+      stage:
+        titleStage === "capture" ? "Capturing overlays" : "Encoding overlays",
       stageProgress: {
         code: titleStage,
         done:
@@ -338,9 +341,10 @@ try {
   const captureTitles = async () => {
     const found: TitleLayer[] = [];
     // One at a time, each in its own process with the browsers the memory plan allows.
-    for (const { title, start, end, sources, holds, frames } of spans) {
-      const html = layers?.documents[title];
-      if (!html) throw new Error(`Missing transparent layer for "${title}".`);
+    for (const [index, span] of spans.entries()) {
+      const { overlay, start, end, sources, holds, frames } = span;
+      const html = layers?.documents[overlay];
+      if (!html) throw new Error(`Missing transparent layer for "${overlay}".`);
       titleStage = "capture";
       const layer = await renderForeground({
         html,
@@ -350,7 +354,7 @@ try {
         end,
         projectDir: input.projectDir,
         entryFile: input.options.entryFile ?? "index.html",
-        scratchDir: input.scratchDir,
+        scratchDir: join(input.scratchDir, `overlay-${index}`),
         fps: input.options.fps,
         browsers: layers.browsers,
         signal: AbortSignal.any([abort.signal, titlesStop.signal]),
@@ -372,9 +376,9 @@ try {
         },
       }).catch((error: unknown) => {
         abort.signal.throwIfAborted();
-        throw new TitleCaptureError(title, error);
+        throw new TitleCaptureError(overlay, error);
       });
-      found.push({ ...layer, end });
+      found.push({ ...layer, end, overlay });
       titlesRendered += frames;
       titleFramesCaptured = titlesRendered;
       titleFramesEncoded = titlesRendered;

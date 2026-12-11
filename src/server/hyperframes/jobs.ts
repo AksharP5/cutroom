@@ -25,8 +25,8 @@ import { frameTime } from "../../shared/timeline/time";
 import { LIBRARY_SCRIPTS, planDirectExport } from "./directPlan";
 import { foregroundSpans } from "./directSchema";
 import type { DirectPlan, DirectPlanRefusal } from "./directSchema";
-import { foregroundDocument } from "./foregroundTitle";
-import { captionExport, captionHolds } from "./captionExport";
+import { foregroundDocument, titleMotion } from "./foregroundTitle";
+import { captionExport, captionHolds, sceneRefusals } from "./captionExport";
 import { isPinnedGsap } from "./previewTimingPolicy";
 import { projectPath } from "../projects/path";
 import { useFreezeExportSources } from "./freezeSources";
@@ -244,7 +244,7 @@ async function directPlan(
     options.fps,
     output?.range ?? null,
     libraries,
-    captions && new Set(captions.hosts.keys()),
+    await sceneRefusals(html, options.project.dir, sources),
   );
   const plan =
     "reason" in planned
@@ -595,7 +595,7 @@ export function createRenderWorkers(configuration: {
           }
         }
         // One set of browsers captures every run the browser draws, sized to those frames.
-        const titleRuns = direct ? foregroundSpans(direct.plan.segments) : [];
+        const overlayRuns = direct ? foregroundSpans(direct.plan.segments) : [];
         const runs =
           direct?.plan.segments.filter(
             (segment) => segment.kind === "capture",
@@ -650,7 +650,7 @@ export function createRenderWorkers(configuration: {
         };
         const fallback = browserPlan(
           marked ??
-            (direct && (runs.length || titleRuns.length)
+            (direct && (runs.length || overlayRuns.length)
               ? [direct.plan.frames]
               : undefined),
         );
@@ -660,11 +660,11 @@ export function createRenderWorkers(configuration: {
             : fallback;
         // Without whole-frame capture, titles may capture while the footage encodes.
         const layerPlan =
-          direct && titleRuns.length
+          direct && overlayRuns.length
             ? planTitleCapture({
                 available,
                 frames: Math.max(
-                  ...titleRuns.map(({ start, end }) => end - start),
+                  ...overlayRuns.map(({ start, end }) => end - start),
                 ),
                 pixels: direct.plan.width * direct.plan.height,
               })
@@ -676,39 +676,43 @@ export function createRenderWorkers(configuration: {
           layerPlan.overlap;
         if (layerPlan && "refusal" in layerPlan)
           throw new Error(layerPlan.refusal);
-        const titles = [...new Set(titleRuns.map(({ title }) => title))];
+        const overlays = [
+          ...new Set(overlayRuns.map(({ overlay }) => overlay)),
+        ];
         const layers =
           direct &&
           layerPlan &&
           Object.fromEntries(
-            titles.map((title) => [
-              title,
+            overlays.map((overlay) => [
+              overlay,
               foregroundDocument(
                 direct.html,
-                title,
+                overlay,
                 direct.plan.durationFrames,
                 options.fps,
               ),
             ]),
           );
-        const captionHosts = direct?.captions?.hosts;
-        const captionLayers =
+        // Captions change only between words and a managed title only while it enters and
+        // exits, so each holds one captured frame between those changes.
+        const holdLayers =
           direct &&
-          captionHosts &&
+          layerPlan &&
           Object.fromEntries(
-            titles.flatMap((title) => {
-              const caption = captionHosts.get(title);
-              return caption
+            overlays.flatMap((overlay) => {
+              const caption = direct.captions?.hosts.get(overlay);
+              const motion =
+                caption ?? titleMotion(direct.html, overlay, options.fps);
+              const holds =
+                motion &&
+                captionHolds([motion], direct.plan.frames, options.fps);
+              return holds
                 ? [
                     [
-                      title,
+                      overlay,
                       {
-                        holds: captionHolds(
-                          [caption],
-                          direct.plan.frames,
-                          options.fps,
-                        ),
-                        sources: { [caption.path]: caption.source },
+                        holds,
+                        sources: caption && { [caption.path]: caption.source },
                       },
                     ],
                   ]
@@ -842,7 +846,7 @@ export function createRenderWorkers(configuration: {
               layers: layers &&
                 layerPlan && {
                   documents: layers,
-                  captions: captionLayers,
+                  holds: holdLayers,
                   browsers: layerPlan.browsers,
                   overlap,
                 },

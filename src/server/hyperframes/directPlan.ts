@@ -31,7 +31,7 @@ import {
   titleStyle,
   TITLE_ATTRIBUTE,
 } from "../timeline/titles.ts";
-import { foregroundId, staticPageStyle } from "./foregroundTitle.ts";
+import { staticPageStyle } from "./foregroundTitle.ts";
 import { readPosition } from "../timeline/position.ts";
 import { readRegion } from "../timeline/regions.ts";
 import { readClipStyle } from "../timeline/style.ts";
@@ -494,7 +494,8 @@ export function planDirectExport(
   fps: Fps,
   range: Frames | null,
   libraries?: ReadonlySet<string>,
-  captions?: ReadonlySet<string>,
+  /** Why a scene needs the whole frame, by host id. */
+  scenes?: ReadonlyMap<string, string>,
 ): DirectPlan | DirectPlanRefusal {
   const document = parse(html);
   const page = elements(document).find((element) => element.tagName === "html");
@@ -558,16 +559,16 @@ export function planDirectExport(
   let zoomed:
     | ((id: string, frame: number) => ReturnType<typeof zoomAt> | undefined)
     | undefined;
-  const isCaptions = (element: Element) =>
-    captions?.has(attribute(element, "id") ?? "") === true;
-  const titleCandidates = new Set(
+  // Titles, captions and scenes each draw on their own transparent layer over the footage.
+  const overlayClips = new Set(
     elements(root).filter(
       (element) =>
         attribute(element, TITLE_ATTRIBUTE) !== undefined ||
-        isCaptions(element),
+        attribute(element, "data-composition-src") !== undefined ||
+        attribute(element, "data-composition-id") !== undefined,
     ),
   );
-  const titleSheet = titleCandidates.size
+  const titleSheet = overlayClips.size
     ? titleStyle([], declaredFonts(html))
     : undefined;
   const trackLayer =
@@ -583,7 +584,6 @@ export function planDirectExport(
           : [];
       }),
     );
-  let hasTitleSheet = false;
   let foregroundRefusal: string | undefined;
   for (const element of elements(head)) {
     if (element.tagName === "meta" || element.tagName === "title") continue;
@@ -624,8 +624,8 @@ export function planDirectExport(
           .filter(defaultTreeAdapter.isTextNode)
           .map(({ value }) => value)
           .join("")}</style>`;
-        if (sheet === titleSheet) hasTitleSheet = true;
-        else if (
+        if (
+          sheet !== titleSheet &&
           sheet !== trackLayer &&
           sheet !== trackSheet &&
           !staticPageStyle(css)
@@ -651,7 +651,7 @@ export function planDirectExport(
     return { reason: `the head has a <${element.tagName}>` };
   }
 
-  type Clip = { element: Element; start: number; end: number; title?: string };
+  type Clip = { element: Element; start: number; end: number };
   const visual: Clip[] = [];
   const dissolves: (Frames &
     Refusal & { element: Element; edge: "in" | "out" })[] = [];
@@ -672,13 +672,6 @@ export function planDirectExport(
       if (id && ids.has(id))
         foregroundRefusal = `"${id}" appears more than once`;
       if (id) ids.add(id);
-      if (
-        !hidden &&
-        !isCaptions(element) &&
-        (attribute(element, "data-composition-src") !== undefined ||
-          attribute(element, "data-composition-id") !== undefined)
-      )
-        foregroundRefusal = `the scene "${id ?? element.tagName}" can run its own script or styles`;
     }
     if (
       element.tagName === "audio" &&
@@ -744,16 +737,7 @@ export function planDirectExport(
       }
       continue;
     }
-    visual.push({
-      element,
-      start: first,
-      end: last,
-      title: titleCandidates.has(element)
-        ? isCaptions(element)
-          ? id
-          : foregroundId(element, fps)
-        : undefined,
-    });
+    visual.push({ element, start: first, end: last });
     if (transitions) {
       for (const edge of ["in", "out"] as const) {
         const kind = attribute(element, `data-transition-${edge}`);
@@ -864,13 +848,16 @@ export function planDirectExport(
     const activeAdjustments = adjustments.filter(
       (layer) => layer.start <= start && start < layer.end,
     );
-    const foregrounds = titleCandidates.size
-      ? showing.filter(({ element }) => titleCandidates.has(element))
-      : [];
-    const title = foregrounds[0];
-    // A title paints over the highest clip beneath it, which must hide every lower one.
-    const underneath =
-      title && topmost(showing.filter((clip) => clip !== title));
+    // Overlays paint over the highest picture beneath them, which must hide every lower one.
+    const stacked = showing.toSorted((a, b) => level(a) - level(b));
+    const below = stacked.findLastIndex(
+      ({ element }) => !overlayClips.has(element),
+    );
+    const foregrounds = stacked.slice(below + 1);
+    const underneath = stacked[below];
+    const overlayTracks = foregrounds.map(({ element }) =>
+      Number(attribute(element, "data-track-index")),
+    );
     const track = Number(top && attribute(top.element, "data-track-index"));
     const underneathTrack = Number(
       underneath && attribute(underneath.element, "data-track-index"),
@@ -919,7 +906,7 @@ export function planDirectExport(
         : undefined;
     };
     let picture = top;
-    let overlay: string | undefined;
+    let overlays: string[] | undefined;
     let drawn: ReturnType<typeof place>;
     let blend: SourceSegment["dissolve"];
     if (effect) drawn = effect;
@@ -933,29 +920,42 @@ export function planDirectExport(
       drawn = {
         reason: `${showing.map(({ element }) => `"${attribute(element, "id") ?? element.tagName}"`).join(", ")} have authored layer order`,
       };
-    else if (
-      foregrounds.length > 1 &&
-      foregrounds.some(({ element }) => isCaptions(element))
-    )
-      drawn = { reason: "Captions and another foreground clip overlap" };
-    // A title under an opaque full-frame clip is hidden, like any other lower clip.
-    else if (title && top === title) {
+    // An overlay under an opaque full-frame clip is hidden, like any other lower clip.
+    else if (foregrounds.length) {
+      // An overlay captured alone over transparency can't blend with the footage beneath it.
+      const blends = (element: Element): boolean =>
+        /mix-blend-mode|backdrop-filter/.test(
+          attribute(element, "style") ?? "",
+        ) || elements(element).some(blends);
+      const refusal = (element: Element) =>
+        scenes?.get(attribute(element, "id") ?? "") ??
+        (blends(element) ? "it blends with the picture beneath it" : undefined);
+      const backdrop = foregrounds.find(({ element }) => refusal(element));
+      const named = backdrop ?? foregrounds.at(-1)!;
       const label =
-        attribute(title.element, "data-timeline-label") ??
-        attribute(title.element, "id") ??
-        "Title";
+        attribute(named.element, "data-timeline-label") ??
+        attribute(named.element, "id") ??
+        "Overlay";
       const base =
         underneath?.element.tagName === "video" ? place(underneath) : undefined;
+      const lowest = Math.min(...overlayTracks);
       const unsupported =
         foregroundRefusal ??
-        ((!hasTitleSheet && !isCaptions(title.element)) || !title.title
-          ? "its title markup or stylesheet is customized"
+        (backdrop && refusal(backdrop.element)) ??
+        (foregrounds.some(({ element }) => !attribute(element, "id"))
+          ? "it has no id"
           : undefined) ??
         (!base || "reason" in base
           ? "it does not sit over a full-frame video"
           : undefined) ??
-        (activeAdjustments.length && !Number.isInteger(underneathTrack)
+        (activeAdjustments.length &&
+        ![underneathTrack, ...overlayTracks].every(Number.isInteger)
           ? "a colour adjustment has authored layer order"
+          : undefined) ??
+        (activeAdjustments.some(
+          (layer) => layer.track > lowest && layer.track < track,
+        )
+          ? "a colour adjustment lies between overlays"
           : undefined);
       const blended = fading.find(
         (span) => span.element === underneath?.element,
@@ -967,7 +967,7 @@ export function planDirectExport(
         };
       else {
         picture = underneath;
-        overlay = title.title;
+        overlays = foregrounds.map(({ element }) => attribute(element, "id")!);
         drawn = base;
       }
     } else if (dissolve) {
@@ -1018,11 +1018,8 @@ export function planDirectExport(
     // Names the zoomed picture the browser must draw, since another zoom may cover the frame too.
     const unzoomable =
       zooming && !("reason" in drawn)
-        ? overlay && title && zoomRuns(title)
-          ? title
-          : zoom && (drawn.placement || drawn.still)
-            ? picture
-            : undefined
+        ? ((overlays && foregrounds.find((clip) => zoomRuns(clip))) ??
+          (zoom && (drawn.placement || drawn.still) ? picture : undefined))
         : undefined;
     if (unzoomable) {
       const name =
@@ -1054,9 +1051,12 @@ export function planDirectExport(
           byTrack.set(layer.track, layer.grade);
       return [...byTrack].sort(([a], [b]) => a - b).map(([, grade]) => grade);
     };
-    const pictureTrack = overlay ? underneathTrack : track;
-    const grades = gradesBetween(pictureTrack, overlay ? track : Infinity);
-    const overTitle = overlay ? gradesBetween(track, Infinity) : [];
+    const pictureTrack = overlays ? underneathTrack : track;
+    const grades = gradesBetween(
+      pictureTrack,
+      overlays ? Math.min(...overlayTracks) : Infinity,
+    );
+    const overTitle = overlays ? gradesBetween(track, Infinity) : [];
     segments.push({
       kind: "source",
       start,
@@ -1064,7 +1064,7 @@ export function planDirectExport(
       src,
       mediaStart,
       ...(picture.start !== start && { clipStart: picture.start }),
-      ...(overlay && { title: overlay }),
+      ...(overlays && { overlays }),
       ...drawn,
       ...(blend && { dissolve: blend }),
       ...(zoom && { zoom }),

@@ -378,6 +378,7 @@ test("turning GPU footage off after a distant seek primes the next HEVC cut", as
     .getByRole("checkbox", { name: "Draw footage on the GPU" })
     .uncheck();
   await page.getByRole("button", { name: "Close dialog" }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(stage).not.toHaveAttribute("data-pipeline", "on");
   await expect(stage).toHaveAttribute("data-preview-ready");
   const played = watchCuts(page, 31, 2);
