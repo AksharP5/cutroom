@@ -235,6 +235,14 @@ test("the dialog exports a folder for DaVinci Resolve with its layers rendered",
     join(result.outputPath, "Layers", "V1.mov"),
   ]);
   expect(stdout.trim()).toMatch(/^prores,yuva444p/);
+  await dialog.getByRole("button", { name: "New export", exact: true }).click();
+  const renders = dialog.getByRole("region", { name: "Renders" });
+  await expect(renders.getByRole("listitem")).toHaveCount(1);
+  await expect(
+    renders.getByText("Export proof Resolve", { exact: true }),
+  ).toBeVisible();
+  await expect(renders.getByRole("button", { name: "Delete" })).toHaveCount(0);
+  await renders.screenshot({ path: info.outputPath("resolve-renders.png") });
   expect(errors).toEqual([]);
 });
 

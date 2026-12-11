@@ -656,13 +656,15 @@ export function planDirectExport(
   for (const element of elements(root)) {
     if (scriptAnchor(element)) continue;
     const id = attribute(element, "id");
+    const hidden = attribute(element, "data-hidden") !== undefined;
     if (titleSheet) {
       if (id && ids.has(id))
         foregroundRefusal = `"${id}" appears more than once`;
       if (id) ids.add(id);
       if (
-        attribute(element, "data-composition-src") !== undefined ||
-        attribute(element, "data-composition-id") !== undefined
+        !hidden &&
+        (attribute(element, "data-composition-src") !== undefined ||
+          attribute(element, "data-composition-id") !== undefined)
       )
         foregroundRefusal = `the scene "${id ?? element.tagName}" can run its own script or styles`;
     }
@@ -674,7 +676,7 @@ export function planDirectExport(
       foregroundRefusal = `"${id ?? "Audio"}" can draw on the timeline`;
     if (element.tagName === "hf-audio-group" && element.childNodes.length === 0)
       continue;
-    if (attribute(element, "data-hidden") !== undefined) continue;
+    if (hidden) continue;
     const start = seconds(attribute(element, "data-start"));
     const duration = seconds(attribute(element, "data-duration"));
     if (start === null || duration === null)
