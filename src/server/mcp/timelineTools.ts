@@ -525,10 +525,7 @@ export function registerTimelineTools(
         projectId,
         before.view,
         scope === "audio" ? "Batch fades" : "Add transitions",
-        [
-          ...(cuts.length ? [{ type: "setTransitions" as const, cuts }] : []),
-          ...edgeFades,
-        ],
+        [{ type: "setTransitions", cuts, fades: edgeFades }],
         measured,
         noteId,
       );

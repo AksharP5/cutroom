@@ -110,9 +110,9 @@ async function readStill(path: string): Promise<Still | string> {
 }
 
 /**
- * Reads each still the plan draws, on top or revealed by a dissolve, and gives it its size. A
- * still FFmpeg cannot draw as the browser does, or that would show what lies beneath it when
- * nothing known lies there, goes to the browser, and the server log says why.
+ * Reads each still the plan draws and gives it its size. A still FFmpeg cannot draw as the browser
+ * does, or that would show what lies beneath it when nothing known lies there, goes to the browser,
+ * and the server log says why. A still that hides everything beneath it drops the pictures there.
  */
 export async function placeStills(
   plan: DirectPlan,
@@ -123,8 +123,9 @@ export async function placeStills(
   const frame = { width: plan.width, height: plan.height };
   const size = async <Layer extends SourceLayer>(
     layer: Layer,
-  ): Promise<Layer | string> => {
-    if (!layer.still || !layer.placement) return layer;
+    lowest: boolean,
+  ): Promise<{ layer: Layer; covers: boolean } | string> => {
+    if (!layer.still || !layer.placement) return { layer, covers: false };
     let still = stills.get(layer.src);
     if (still === undefined) {
       // The browser asks the capture server for the decoded path, which this same boundary checks.
@@ -153,29 +154,50 @@ export async function placeStills(
         (content.bottom - content.top),
     ].every((edge) => Math.abs(edge - Math.round(edge)) < 1e-6);
     if (!exact) return `${layer.src} is cropped between its pixels`;
-    if (
-      !placement.beneath &&
-      (still.translucent || !coversFrame(placement, shown, frame))
-    )
+    const covers =
+      !still.translucent &&
+      !layer.dissolve &&
+      coversFrame(placement, shown, frame);
+    // Only the lowest picture may show the page colour; one above it must be opaque.
+    if (lowest ? !placement.beneath && !covers : still.translucent)
       return `${layer.src} shows what lies beneath it`;
     return {
-      ...layer,
-      still: { ...layer.still, width: still.width, height: still.height },
+      layer: {
+        ...layer,
+        still: { ...layer.still, width: still.width, height: still.height },
+      },
+      covers,
     };
   };
   for (const segment of plan.segments) {
     let refusal: string | undefined;
     let placed = segment;
     if (segment.kind === "source") {
-      const top = await size(segment);
-      const under = segment.dissolve && (await size(segment.dissolve.under));
+      const { under = [], ...picture } = segment;
+      const top = await size(picture, !under.length);
+      const beneath: { layer: (typeof under)[number]; covers: boolean }[] = [];
+      for (const [index, layer] of under.entries()) {
+        const sized = await size(layer, index === 0);
+        if (typeof sized === "string") {
+          refusal = sized;
+          break;
+        }
+        beneath.push(sized);
+      }
       if (typeof top === "string") refusal = top;
-      else if (typeof under === "string") refusal = under;
-      else
-        placed =
-          top.dissolve && under
-            ? { ...top, dissolve: { ...top.dissolve, under } }
-            : top;
+      else if (!refusal) {
+        const shown = top.covers
+          ? []
+          : beneath
+              .slice(
+                Math.max(
+                  0,
+                  beneath.findLastIndex(({ covers }) => covers),
+                ),
+              )
+              .map(({ layer }) => layer);
+        placed = shown.length ? { ...top.layer, under: shown } : top.layer;
+      }
     }
     if (refusal)
       console.info(

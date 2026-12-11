@@ -1804,7 +1804,10 @@ export async function editTimeline(
                   command.type === "swap"
                 ? [command.from, command.to]
                 : command.type === "setTransitions"
-                  ? command.cuts.flatMap(({ from, to }) => [from, to])
+                  ? [
+                      ...command.cuts.flatMap(({ from, to }) => [from, to]),
+                      ...(command.fades ?? []).map(({ clipId }) => clipId),
+                    ]
                   : [],
         ),
       ),

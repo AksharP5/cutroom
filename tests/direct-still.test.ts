@@ -162,12 +162,8 @@ test.skipIf(!Bun.which("ffmpeg"))(
             start: 0,
             end: 10,
             ...layer(top),
-            dissolve: {
-              under: { ...layer(under), clipStart: 0 },
-              start: 0,
-              frames: 10,
-              edge: "in",
-            },
+            dissolve: { start: 0, frames: 10, edge: "in" },
+            under: [{ ...layer(under), clipStart: 0 }],
           },
         ],
       });
@@ -182,7 +178,7 @@ test.skipIf(!Bun.which("ffmpeg"))(
         segments: [
           {
             kind: "source",
-            dissolve: { under: { still: { width: 640, height: 360 } } },
+            under: [{ still: { width: 640, height: 360 } }],
           },
         ],
       });
