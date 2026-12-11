@@ -686,6 +686,10 @@ input.edit-now {
   place-content: center;
   margin: 0 var(--space-3) var(--space-2);
 }
+.edit-source-empty {
+  margin: 0;
+  color: var(--text-tertiary);
+}
 /* The picture drags onto the timeline as the marked range. */
 .edit-source-media {
   position: relative;
