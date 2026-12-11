@@ -274,7 +274,7 @@ A title is words on screen with a preset entrance and exit: a lower third, a nam
 | `in`       | `{ "preset": "none" \| "fade" \| "slide" \| "scale" \| "wipe", "frames": n }`         | fade, 0.4 s  |
 | `out`      | the same                                                                              | fade, 0.3 s  |
 
-`lower-left`, `lower-center` and `lower-right` put the title's bottom edge 20% up a wide or square frame, above the caption line, and 10% up a vertical frame.
+`lower-left`, `lower-center` and `lower-right` put the title's bottom edge 27% up a wide or square frame, above two caption lines, and 10% up a vertical frame.
 
 The default size suits 1920x1080; pass a size for other compositions. `font: null` uses Instrument Sans if the timeline declares it and Inter otherwise. A font no `@font-face` rule in the composition or `index.html` declares is refused with the declared families, because preview and export can resolve a system font to different faces. New projects declare Instrument Sans, Oswald (condensed), Fraunces (serif) and Martian Mono (monospace). Add another with [`fonts_add`](#fonts).
 

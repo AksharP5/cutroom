@@ -15,7 +15,7 @@ import { expect, test } from "./fixtures";
 
 const FPS = 30;
 /** Inside the lower-left plate of a 64 px title on 1920x1080, clear of its rounded corners. */
-const PLATE = "crop=240:90:130:760";
+const PLATE = "crop=240:90:130:684";
 const BACKGROUND = 17;
 const WHITE_PLATE = "#ffffffff";
 
@@ -378,9 +378,9 @@ test("a title added over MCP keeps its entrance and exit on the clip through tri
 });
 
 /** Around a 96 px lower-left title, relative so a scaled viewer screenshot measures the same area. */
-const TITLE_AREA = "crop=iw*760/1920:ih*200/1080:iw*60/1920:ih*712/1080";
-/** A band just under a lower-left title's box, which ends 20% above the bottom. */
-const BELOW_TITLE = "crop=iw*500/1920:ih*12/1080:iw*120/1920:ih*864/1080";
+const TITLE_AREA = "crop=iw*760/1920:ih*200/1080:iw*60/1920:ih*636/1080";
+/** A band just under a lower-left title's box, which ends 27% above the bottom. */
+const BELOW_TITLE = "crop=iw*500/1920:ih*12/1080:iw*120/1920:ih*788/1080";
 /**
  * How far red and green stand above blue in the area around a 96 px lower-left title, 0 to 255.
  * White words and the grey background are neutral, so only a coloured stroke or shadow scores.
@@ -484,7 +484,7 @@ test("a title's shadow and stroke draw in the viewer, the frame capture and the 
     const [capture] = await tint(testInfo.outputPath("styled.png"));
     expect(capture!.red).toBeGreaterThan(4);
     expect(capture!.green).toBeGreaterThan(4);
-    // While a Wipe runs, the shadow below the title's box (bottom 20%) still shows: it is not
+    // While a Wipe runs, the shadow below the title's box (bottom 27%) still shows: it is not
     // cut off at the box and then popped in when the Wipe ends.
     await captured(request, project.id, 192, testInfo.outputPath("wipe.png"));
     const [wiping, holding] = await Promise.all(
