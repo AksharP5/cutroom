@@ -12,7 +12,7 @@ import {
   utimes,
   writeFile,
 } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { promisify } from "node:util";
 import { z } from "zod";
 import { parseAudioFxChain } from "@hyperframes/core/audio-fx";
@@ -44,7 +44,8 @@ const STRETCH = 3;
 
 const Input = z.object({
   projectDir: z.string(),
-  html: z.string(),
+  /** The composition's path in the project. */
+  entryFile: z.string(),
   sources: z.record(z.string(), z.string()),
   cacheDir: z.string(),
   fps: FpsSchema,
@@ -72,19 +73,30 @@ async function scan() {
   const input = Input.parse(JSON.parse(body));
   registerRenderIsolation(input.sources);
   // They import the engine, so they load only once the isolation hooks are registered.
-  const { collectRenderMedia } = await import("@hyperframes/producer");
+  const { compileForRender } = await import("@hyperframes/producer");
   const {
     applyAudioFxChain,
     getFfmpegBinary,
-    parseMasterFxChain,
     processCompositionAudio,
+    resolveProjectRelativeSrc,
   } = await import("@hyperframes/engine");
 
-  const audios = sampleGridAudio(
-    collectRenderMedia(input.html).audios,
-    input.html,
+  // Compiled as an export compiles it, so mounted compositions and their assets are heard.
+  await mkdir(input.cacheDir, { recursive: true });
+  const dir = await mkdtemp(join(input.cacheDir, ".work-"));
+  work = dir;
+  const compiled = await compileForRender(
+    input.projectDir,
+    join(input.projectDir, input.entryFile),
+    join(dir, "downloads"),
+    { entryFile: input.entryFile },
   );
-  const master = parseMasterFxChain(input.html);
+  const audios = sampleGridAudio(
+    compiled.audios,
+    compiled.html,
+    compiled.subCompositions,
+  );
+  const master = compiled.masterFxChain;
   const samples = audioFrameSample(input.durationFrames, input.fps);
   const seconds = samples / AUDIO_SAMPLE_RATE;
 
@@ -123,7 +135,7 @@ async function scan() {
   const fileStamp = (src: string) => {
     const stamp =
       files.get(src) ??
-      stat(resolve(input.projectDir, decodeURIComponent(src))).then(
+      stat(resolveProjectRelativeSrc(src, input.projectDir)).then(
         ({ size, mtimeMs }) => [size, mtimeMs],
         () => null,
       );
@@ -162,8 +174,6 @@ async function scan() {
 
   const unitsDir = join(input.cacheDir, "units");
   await mkdir(unitsDir, { recursive: true });
-  const dir = await mkdtemp(join(input.cacheDir, ".work-"));
-  work = dir;
   const signal = abort.signal;
   const unitPath = (key: string) => join(unitsDir, `${key}.wav`);
   await Promise.all(

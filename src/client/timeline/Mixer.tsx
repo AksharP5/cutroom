@@ -13,6 +13,7 @@ import type {
   RefObject,
 } from "react";
 import { Faders, Plus } from "@phosphor-icons/react";
+import { z } from "zod";
 import { getAudioFxDef } from "@hyperframes/core/audio-fx";
 import {
   MAX_AUDIO_GAIN,
@@ -645,6 +646,7 @@ function MainLoudness({ scope }: { scope: MixScope }) {
   const timeline = useTimeline((state) => state.view?.timeline);
   const [report, setReport] = useState<LoudnessReport | null>(null);
   const [stale, setStale] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
   const asked = useRef(false);
   useEffect(() => {
     if (!timeline) return;
@@ -657,18 +659,30 @@ function MainLoudness({ scope }: { scope: MixScope }) {
       let response: Response;
       do {
         response = await fetch(url, { signal: controller.signal });
-        if (!response.ok)
-          throw new Error(`Measuring the mix failed (${response.status}).`);
+        if (!response.ok) {
+          const body = await response.json().catch(() => null);
+          const error = z.object({ error: z.string() }).safeParse(body);
+          throw new Error(
+            error.success
+              ? error.data.error
+              : `Measuring the mix failed (${response.status}).`,
+          );
+        }
       } while (response.status !== 200);
       setReport(LoudnessReportSchema.parse(await response.json()));
-      window.clearTimeout(dim);
-      setStale(false);
+      setFailure(null);
     };
     const timer = window.setTimeout(
       () =>
-        void measure().catch((error: unknown) => {
-          if (!controller.signal.aborted) console.error(error);
-        }),
+        void measure()
+          .catch((error: unknown) => {
+            if (controller.signal.aborted) return;
+            setFailure(error instanceof Error ? error.message : String(error));
+          })
+          .finally(() => {
+            window.clearTimeout(dim);
+            if (!controller.signal.aborted) setStale(false);
+          }),
       asked.current ? 2000 : 0,
     );
     asked.current = true;
@@ -698,25 +712,30 @@ function MainLoudness({ scope }: { scope: MixScope }) {
     <button
       type="button"
       className="mixer-loudness"
-      data-stale={stale || !report ? "" : undefined}
+      data-stale={stale || failure || !report ? "" : undefined}
       aria-label="Loudness stretches"
+      title={failure ?? undefined}
       disabled={!items.length}
       onClick={(event) =>
         openContextMenu(event, "Loudness", items, event.currentTarget)
       }
     >
       <span>
-        {!report
-          ? "LUFS"
-          : report.lufs === null
-            ? "Silent"
-            : `${report.lufs.toFixed(1)} LUFS`}
+        {failure
+          ? "Not measured"
+          : !report
+            ? "LUFS"
+            : report.lufs === null
+              ? "Silent"
+              : `${report.lufs.toFixed(1)} LUFS`}
       </span>
-      <span>
-        {report?.truePeak == null
-          ? "dBTP"
-          : `${report.truePeak.toFixed(1)} dBTP`}
-      </span>
+      {!failure && (
+        <span>
+          {report?.truePeak == null
+            ? "dBTP"
+            : `${report.truePeak.toFixed(1)} dBTP`}
+        </span>
+      )}
     </button>
   );
 }

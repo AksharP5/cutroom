@@ -2178,19 +2178,15 @@ export function createHyperframesApi(
   api.get("/projects/:id/loudness", async (c) => {
     const project = await store.get(c.req.param("id"));
     const composition = exportedComposition(c.req.query("composition"));
-    const [{ timeline, parsed }, mixed] = await Promise.all([
+    const [{ timeline }, mixed] = await Promise.all([
       readComposition(project.id, composition),
       readTrackMix(store, project),
     ]);
-    const sources = Object.fromEntries(
-      mixed.map(({ path, html }) => [path, html]),
-    );
     const report = await scanLoudness({
       project,
       composition,
       timeline,
-      html: sources[resolve(project.path, composition)] ?? parsed.html,
-      sources,
+      sources: Object.fromEntries(mixed.map(({ path, html }) => [path, html])),
     });
     c.header("Cache-Control", "no-store");
     return report ? c.json(report) : c.json({ measuring: true }, 202);

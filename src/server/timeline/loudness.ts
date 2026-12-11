@@ -63,7 +63,6 @@ export async function scanLoudness(input: {
   project: Project;
   composition: string;
   timeline: Timeline;
-  html: string;
   /** Every composition as an export renders it, by absolute path. */
   sources: Record<string, string>;
 }) {
@@ -95,7 +94,7 @@ export async function scanLoudness(input: {
   worker.stdin.write(
     JSON.stringify({
       projectDir: input.project.path,
-      html: input.html,
+      entryFile: input.composition,
       sources: input.sources,
       cacheDir: join(input.project.path, ".cutroom", "cache", "loudness"),
       fps: input.timeline.fps,
