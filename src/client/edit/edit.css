@@ -64,46 +64,6 @@
   background: var(--selection);
   color: var(--on-selection);
 }
-.edit-tooltip {
-  position: fixed;
-  inset: auto;
-  margin: 0;
-  align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-1) var(--space-2);
-  border: 0;
-  border-radius: var(--radius-control);
-  background: var(--surface-float);
-  box-shadow: var(--shadow-float);
-  color: var(--text-primary);
-  font: var(--weight-medium) var(--type-xs) / var(--leading-tight)
-    var(--font-sans);
-  white-space: nowrap;
-  pointer-events: none;
-}
-.edit-tooltip:popover-open {
-  display: flex;
-  transition:
-    opacity var(--duration-panel-in) var(--ease-out),
-    transform var(--duration-panel-in) var(--ease-out);
-}
-/* It grows out of its trigger; with reduced motion it only fades. */
-@starting-style {
-  .edit-tooltip:popover-open {
-    opacity: 0;
-  }
-}
-@media (prefers-reduced-motion: no-preference) {
-  @starting-style {
-    .edit-tooltip:popover-open {
-      transform: scale(var(--menu-scale, 0.97));
-    }
-  }
-}
-.edit-tooltip kbd {
-  font: var(--weight-medium) var(--type-2xs) / 1 var(--font-sans);
-  color: var(--text-tertiary);
-}
 .edit-grow {
   flex: 1;
 }
