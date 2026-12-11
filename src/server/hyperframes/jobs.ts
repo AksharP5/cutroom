@@ -97,7 +97,6 @@ const WorkerEvent = z.discriminatedUnion("type", [
     progress: z.number(),
     stage: z.string().optional(),
     stageProgress: ExportStageSchema.optional(),
-    stepOnly: z.boolean().optional(),
     /** Titles capturing beside the encode report only their startup, under their own limit. */
     lane: z.literal("title").optional(),
   }),
@@ -373,7 +372,6 @@ export function createRenderWorkers(configuration: {
       let cleanupFailure: string | undefined;
       let task: Promise<void>;
       let rate: ExportRate | null = null;
-      let finalEncode = false;
       const outputPath = output
         ? join(output.directory, output.filename)
         : options.outputPath;
@@ -442,7 +440,7 @@ export function createRenderWorkers(configuration: {
         finishedAt: null,
         get estimate() {
           return job.state.status === "running"
-            ? estimateExportStage(rate, Date.now(), finalEncode)
+            ? estimateExportStage(rate, Date.now())
             : null;
         },
         get status() {
@@ -823,7 +821,6 @@ export function createRenderWorkers(configuration: {
               });
               state.stage = event.stage;
               state.stageProgress = event.stageProgress;
-              finalEncode = options.format !== "gif" && !event.stepOnly;
               reached = event.stageProgress?.code ?? reached;
               rate = sampleExportRate(rate, event.stageProgress, Date.now());
             }

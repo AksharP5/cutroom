@@ -61,7 +61,6 @@ type Progress = (event: {
   progress: number;
   stage: string;
   stageProgress?: ExportStage;
-  stepOnly?: boolean;
 }) => void;
 
 /** A part encodes this many frames at most, so a long clip still spreads across processes. */
@@ -1150,7 +1149,6 @@ export async function exportDirect(
       progress: 5 + (90 * encoded) / frames,
       stage: `Encoding frame ${encoded}/${frames} from the source`,
       stageProgress: { code: "encode", done: encoded, total: frames },
-      stepOnly: pendingAudio,
     });
   };
   report(0);

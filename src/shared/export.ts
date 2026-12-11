@@ -300,11 +300,7 @@ export const ExportJobSchema = z.object({
   /** What the export did differently from what was asked, for the user to read. */
   notes: z.array(z.string()).optional(),
   estimate: z
-    .object({
-      milliseconds: z.number(),
-      stage: z.string(),
-      covers: z.enum(["stage", "export"]),
-    })
+    .object({ milliseconds: z.number(), stage: z.string() })
     .nullable(),
   outputPath: z.string(),
   sizeBytes: z.number().nonnegative().nullable(),

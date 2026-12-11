@@ -161,7 +161,7 @@ function JobProgress({ job }: { job: ExportJob }) {
         </span>
         {remaining && (
           <span>
-            {`about ${humanDuration(remaining.milliseconds)} left${remaining.covers === "stage" ? " in this step" : ""}`}
+            {`about ${humanDuration(remaining.milliseconds)} left in this step`}
           </span>
         )}
       </div>

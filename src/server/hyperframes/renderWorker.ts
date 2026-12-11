@@ -297,7 +297,6 @@ try {
           titleStage === "capture" ? titleFramesCaptured : titleFramesEncoded,
         total: titleFrames,
       },
-      stepOnly: true,
     });
   // A failed encode stops the title captures; a failed title stops the encode and falls back.
   const titlesStop = new AbortController();

@@ -40,18 +40,13 @@ export function sampleExportRate(
   return { ...previous, done: stage.done, updatedAt: now };
 }
 
-export function estimateExportStage(
-  rate: ExportRate | null,
-  now: number,
-  finalEncode = true,
-) {
+export function estimateExportStage(rate: ExportRate | null, now: number) {
   if (!rate || now - rate.updatedAt > 3000) return null;
   const elapsed = rate.updatedAt - rate.firstAt;
   const frames = rate.done - rate.firstDone;
   if (elapsed < 1000 || frames < 5) return null;
   return {
     milliseconds: ((rate.total - rate.done) * elapsed) / frames,
-    covers: rate.code === "encode" && finalEncode ? "export" : "stage",
     stage:
       rate.code === "capture"
         ? "capture"
