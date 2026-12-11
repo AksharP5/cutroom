@@ -25,6 +25,7 @@ import { chromeColourGuess } from "../hyperframes/videoColour";
 import { localMediaInputOptions } from "./input";
 import { mediaArtifacts } from "./cacheKeys";
 import {
+  firstSoundTime,
   mediaClock,
   mediaClockOrigin,
   mediaStreamsArgs,
@@ -368,38 +369,8 @@ try {
       run([task.ffprobe, "-v", "error", ...args, task.source]).then((raw) =>
         z.string().parse(raw),
       );
-    const { zero } = mediaClock(await probe(mediaStreamsArgs));
-    // The first decoded sound, after any priming the container trims.
-    const first = z
-      .object({
-        streams: z.tuple([z.object({ time_base: z.string() })]),
-        frames: z.array(
-          z.object({ best_effort_timestamp: z.coerce.bigint().optional() }),
-        ),
-      })
-      .parse(
-        JSON.parse(
-          await probe([
-            ...localMediaInputOptions,
-            "-select_streams",
-            "a:0",
-            "-read_intervals",
-            "%+#8",
-            "-show_entries",
-            "stream=time_base:frame=best_effort_timestamp",
-            "-of",
-            "json",
-          ]),
-        ),
-      );
-    const [num, den] = first.streams[0].time_base.split("/").map(BigInt);
-    const pts = first.frames.find(
-      (frame) => frame.best_effort_timestamp !== undefined,
-    )?.best_effort_timestamp;
-    if (pts === undefined || !num || !den)
-      throw new Error("The audio stream has no timestamps.");
     // Sample k is media time k / 48000, so the time before the first sound is silence.
-    const lead = sampleOf(subtract(fraction(pts * num, den), zero));
+    const lead = sampleOf(await firstSoundTime(probe));
     const file = Bun.file(join(task.directory, "audio.pcm")).writer();
     const silence = new Uint8Array(1 << 20);
     for (let bytes = lead > 0n ? Number(lead) * 2 : 0; bytes > 0;) {

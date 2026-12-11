@@ -119,7 +119,7 @@ test("Cutroom's own cuts and b-roll export from the source, and a managed title 
           src: "b.mp4",
           mediaStart: 0.5,
           clipStart: 60,
-          title: expect.any(String),
+          overlays: [expect.any(String)],
         },
       ],
     });
@@ -138,11 +138,13 @@ test("Cutroom's own cuts and b-roll export from the source, and a managed title 
         captures: [{ start: 96, end: 110, reason: expect.any(String) }],
       });
     }
-    const scene =
-      '<div id="scene" data-composition-src="compositions/scene.html" data-start="0" data-duration="1" data-track-index="4"></div>';
+    // Captured alone over transparency, an overlay could not blend with the footage.
     expect(
       planDirectExport(
-        html.replace("</main>", `${scene}</main>`),
+        html.replace(
+          "data-cutroom-title=",
+          'style="mix-blend-mode:difference" data-cutroom-title=',
+        ),
         fps,
         { start: 96, end: 110 },
         LIBRARY_SCRIPTS,
@@ -152,7 +154,33 @@ test("Cutroom's own cuts and b-roll export from the source, and a managed title 
         {
           start: 96,
           end: 110,
-          reason: expect.stringContaining('scene "scene"'),
+          reason: expect.stringContaining("blends with the picture beneath it"),
+        },
+      ],
+    });
+    // A scene draws on its own layer too, unless its styles blend with the footage beneath it.
+    const scene =
+      '<div id="scene" data-composition-src="compositions/scene.html" data-start="0" data-duration="1" data-track-index="3"></div>';
+    const withScene = (scenes: [string, string][]) =>
+      planDirectExport(
+        html.replace("</main>", `${scene}</main>`),
+        fps,
+        { start: 0, end: 20 },
+        LIBRARY_SCRIPTS,
+        new Map(scenes),
+      );
+    expect(withScene([])).toMatchObject({
+      segments: [{ kind: "source", src: "a.mp4", overlays: ["scene"] }],
+    });
+    expect(
+      withScene([["scene", "it blends with the picture beneath it"]]),
+    ).toMatchObject({
+      captures: [
+        {
+          start: 0,
+          end: 20,
+          reason:
+            '"scene" needs the whole frame because it blends with the picture beneath it',
         },
       ],
     });
@@ -267,7 +295,13 @@ test("a title over graded footage or b-roll keeps every frame on the source, swi
     if ("reason" in plan) throw new Error(plan.reason);
     return plan.segments.map((run) =>
       run.kind === "source"
-        ? [run.start, run.end, run.src, run.title ?? null, !!run.grade]
+        ? [
+            run.start,
+            run.end,
+            run.src,
+            run.overlays?.join() ?? null,
+            !!run.grade,
+          ]
         : [run.start, run.end, run.reason],
     );
   };
@@ -306,7 +340,7 @@ test("a zoom punches into a full-frame video on the source, and a zoomed title o
     if ("reason" in plan) return plan.reason;
     return plan.segments.map((run) =>
       run.kind === "source"
-        ? [run.start, run.end, run.title ?? null, !!run.zoom]
+        ? [run.start, run.end, run.overlays?.join() ?? null, !!run.zoom]
         : [run.start, run.end, run.reason],
     );
   };
@@ -360,7 +394,7 @@ test("a look above a title grades the title with its footage, and one below grad
     return plan.segments.map((run) =>
       run.kind === "source"
         ? [
-            run.title ?? null,
+            run.overlays?.join() ?? null,
             run.adjustments?.map(({ adjust }) => adjust?.temperature) ?? [],
             run.overTitle?.map(({ adjust }) => adjust?.temperature) ?? [],
           ]
@@ -417,7 +451,7 @@ test("a hidden captions track does not force whole-frame capture for a title", (
   );
   const plan = planDirectExport(edit(page(), titles), fps, null);
   expect(plan).toMatchObject({
-    segments: [{ kind: "source", title: "title" }],
+    segments: [{ kind: "source", overlays: ["title"] }],
   });
   expect(planDirectExport(hiddenCaptions, fps, null)).toEqual(plan);
 });

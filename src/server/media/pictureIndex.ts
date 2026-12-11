@@ -113,6 +113,42 @@ export function mediaClock(raw: string) {
   return { av, format, ...mediaClockOrigin(av, format?.format_name) };
 }
 
+/** Media time of a file's first decoded sound, after any priming the container trims. */
+export async function firstSoundTime(
+  probe: (args: string[]) => Promise<string>,
+) {
+  const { zero } = mediaClock(await probe(mediaStreamsArgs));
+  const first = z
+    .object({
+      streams: z.tuple([z.object({ time_base: z.string() })]),
+      frames: z.array(
+        z.object({ best_effort_timestamp: z.coerce.bigint().optional() }),
+      ),
+    })
+    .parse(
+      JSON.parse(
+        await probe([
+          ...localMediaInputOptions,
+          "-select_streams",
+          "a:0",
+          "-read_intervals",
+          "%+#8",
+          "-show_entries",
+          "stream=time_base:frame=best_effort_timestamp",
+          "-of",
+          "json",
+        ]),
+      ),
+    );
+  const [num, den] = first.streams[0].time_base.split("/").map(BigInt);
+  const pts = first.frames.find(
+    (frame) => frame.best_effort_timestamp !== undefined,
+  )?.best_effort_timestamp;
+  if (pts === undefined || !num || !den)
+    throw new Error("The audio stream has no timestamps.");
+  return subtract(fraction(pts * num, den), zero);
+}
+
 export function mediaClockOrigin(
   streams: readonly {
     time_base?: string;

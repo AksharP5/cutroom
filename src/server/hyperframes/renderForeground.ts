@@ -34,9 +34,17 @@ export async function renderForeground(input: {
   signal: AbortSignal;
   progress: (event: Progress) => void;
 }) {
-  const { html, start, end, projectDir, entryFile, fps, signal, browsers } =
-    input;
-  const scratchDir = join(input.scratchDir, `title-${start}`);
+  const {
+    html,
+    start,
+    end,
+    projectDir,
+    entryFile,
+    scratchDir,
+    fps,
+    signal,
+    browsers,
+  } = input;
   signal.throwIfAborted();
   await mkdir(scratchDir);
   const outputPath = join(scratchDir, "layer.mov");
@@ -53,6 +61,9 @@ export async function renderForeground(input: {
         ...process.env,
         PRODUCER_MAX_WORKERS: String(browsers),
         PRODUCER_MIN_PARALLEL_FRAMES: String(Number.MAX_SAFE_INTEGER),
+        // Holds already skip an overlay's unchanged frames, and HyperFrames' own check for
+        // static frames can stall a Library block's capture for minutes before giving up.
+        HF_STATIC_DEDUP: "false",
       },
     },
   );
@@ -96,6 +107,6 @@ export async function renderForeground(input: {
   }
   signal.throwIfAborted();
   if (error || !complete || code !== 0)
-    throw new Error(error ?? "The transparent title render did not finish.");
+    throw new Error(error ?? "The transparent overlay render did not finish.");
   return { path: outputPath, start };
 }

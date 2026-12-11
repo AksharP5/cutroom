@@ -31,6 +31,7 @@ import {
   LoudnessRequestSchema,
 } from "../timeline/audio";
 import { registerVersionTools } from "./versionTools";
+import { SyncRequestSchema } from "../media/sync";
 
 type JsonRequest = (
   path: string,
@@ -75,6 +76,55 @@ async function scaleJpeg(jpeg: Uint8Array, width: number, signal: AbortSignal) {
   ]);
   if (code !== 0) throw new Error(`FFmpeg could not scale the frame: ${error}`);
   return scaled;
+}
+
+/** Each channel's 1st, 50th and 99th percentiles and mean, 0 to 255, read with FFmpeg. */
+async function readLevels(jpeg: Uint8Array, signal: AbortSignal) {
+  const ffmpeg = Bun.which("ffmpeg");
+  if (!ffmpeg) throw new Error("Install FFmpeg to read timeline_view levels.");
+  const child = Bun.spawn(
+    [
+      ffmpeg,
+      "-v",
+      "error",
+      "-f",
+      "jpeg_pipe",
+      "-i",
+      "pipe:0",
+      "-f",
+      "rawvideo",
+      "-pix_fmt",
+      "rgb24",
+      "pipe:1",
+    ],
+    { stdin: jpeg, stdout: "pipe", stderr: "pipe", signal },
+  );
+  const [pixels, error, code] = await Promise.all([
+    new Response(child.stdout).bytes(),
+    new Response(child.stderr).text(),
+    child.exited,
+  ]);
+  if (code !== 0) throw new Error(`FFmpeg could not read the frame: ${error}`);
+  const count = pixels.length / 3;
+  const channel = (offset: number) => {
+    const histogram = new Array<number>(256).fill(0);
+    let sum = 0;
+    for (let at = offset; at < pixels.length; at += 3) {
+      histogram[pixels[at]!]!++;
+      sum += pixels[at]!;
+    }
+    const percentile = (fraction: number) => {
+      let seen = 0;
+      return histogram.findIndex((n) => (seen += n) >= fraction * count);
+    };
+    return {
+      p1: percentile(0.01),
+      p50: percentile(0.5),
+      p99: percentile(0.99),
+      mean: Math.round((sum / count) * 10) / 10,
+    };
+  };
+  return { red: channel(0), green: channel(1), blue: channel(2) };
 }
 
 const input = {
@@ -501,6 +551,44 @@ export function registerTimelineTools(
     },
   );
   server.registerTool(
+    "timeline_sync",
+    {
+      description:
+        'Sync camera and screen recordings of one take by their sound, as one undo step "Sync by sound". Name clips of two or more files; their linked partners come too. Each file must be uncut and at normal speed. Every other file slides so the same moment plays together (whole frames by moving, the rest in its source in), the camera\'s pictures go on the upper of the two picture tracks when those hold nothing else, every file is linked into one group per piece, cut where a file starts or ends, and setSource records each file\'s take offset and its role (camera, the rest screen) where unset. From then on linked edits keep the angles together and a slipped angle shows its frame offset. Reply: measured.synced lists each other file\'s offset in seconds and frames after the camera (negative is before), confidence (how many times the match beats any other) and drift over the last 60 s in seconds; measured.notice says it in one line. Refused with "Could not match the sound of A and B" when no match stands out.',
+      inputSchema: {
+        ...input,
+        ...SyncRequestSchema.shape,
+        expectedRevision: CommandBatchSchema.shape.expectedRevision,
+        noteId: CommandBatchSchema.shape.noteId,
+      },
+      annotations: edits,
+    },
+    async ({ projectId, composition, expectedRevision, noteId, ...sync }) => {
+      const before = await readView(projectId, composition);
+      if (!before.ok) return before.failure;
+      if (before.view.revision !== expectedRevision)
+        return failed(409, "Timeline changed. Read it again before syncing.");
+      const planned = await fetchLocal(
+        `/api/cutroom/projects/${id(projectId)}/audio/sync?composition=${id(composition)}`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(sync),
+        },
+      );
+      if (!planned.ok) return failedResponse(planned);
+      const {
+        label,
+        commands,
+        revision: _,
+        ...measured
+      } = z
+        .looseObject({ label: z.string(), commands: z.array(CommandSchema) })
+        .parse(await planned.json());
+      return commit(projectId, before.view, label, commands, measured, noteId);
+    },
+  );
+  server.registerTool(
     "audio_duck",
     {
       description:
@@ -613,7 +701,7 @@ export function registerTimelineTools(
   server.registerTool(
     "timeline_view",
     {
-      description: `Render timeline frames as JPEG images, each followed by its frame number and time. Pass frame for one, or frames for up to ${MAX_VIEW_FRAMES} in one call. width scales each image down, keeping its aspect ratio; omit it for the composition's full size. A few hundred pixels is enough to check layout and timing. Captures use saved source pictures and work while editing proxies are still being made. A clip whose file is missing draws nothing, and a line after the frame names its track and file. Composition script and load failures, and a visible video that cannot be decoded, return an error naming the file instead of a misleading frame.`,
+      description: `Render timeline frames as JPEG images, each followed by its frame number and time. Pass frame for one, or frames for up to ${MAX_VIEW_FRAMES} in one call. width scales each image down, keeping its aspect ratio; omit it for the composition's full size. A few hundred pixels is enough to check layout and timing. Captures use saved source pictures and work while editing proxies are still being made. A clip whose file is missing draws nothing, and a line after the frame names its track and file. Composition script and load failures, and a visible video that cannot be decoded, return an error naming the file instead of a misleading frame. levels adds a JSON line after each frame number with the full frame's red, green and blue levels, what the RGB parade shows: {levels: {red: {p1, p50, p99, mean}, green, blue}}, 0 to 255.`,
       inputSchema: {
         ...input,
         frame: z.number().int().nonnegative().optional(),
@@ -630,12 +718,18 @@ export function registerTimelineTools(
           .max(3840)
           .optional()
           .describe("Image width in pixels; never larger than the composition"),
+        levels: z
+          .boolean()
+          .default(false)
+          .describe(
+            "Add each frame's red, green and blue 1st, 50th and 99th percentiles and means, 0 to 255",
+          ),
       },
       // The thumbnail route captures in the capability-scoped, opaque renderer.
       annotations: readOnly,
     },
     async (
-      { projectId, composition, frame, frames, width },
+      { projectId, composition, frame, frames, width, levels },
       extra,
     ): Promise<CallToolResult> => {
       const wanted =
@@ -674,6 +768,16 @@ export function registerTimelineTools(
             mimeType: "image/jpeg",
           },
           { type: "text", text: `Frame ${at} (${seconds.toFixed(3)}s)` },
+          ...(levels
+            ? [
+                {
+                  type: "text" as const,
+                  text: JSON.stringify({
+                    levels: await readLevels(jpeg, extra.signal),
+                  }),
+                },
+              ]
+            : []),
           ...missing.map(({ track, path }) => ({
             type: "text" as const,
             text: `Media offline on ${track}: ${path} is missing and draws nothing in this frame.`,

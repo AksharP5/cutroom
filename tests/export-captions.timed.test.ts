@@ -79,18 +79,22 @@ test("authored motion and other drawable content cannot be held as generated cap
       (await eligible(page.replace("</main>", "<div>Art</div></main>")))?.layer,
     ).toHaveLength(0);
     expect(
-      await eligible(
-        page.replace('id="first"', 'id="first" style="opacity:.8"'),
-      ),
-    ).toBeUndefined();
+      (
+        await eligible(
+          page.replace('id="first"', 'id="first" style="opacity:.8"'),
+        )
+      )?.layer,
+    ).toHaveLength(0);
     expect(
-      await eligible(
-        page.replace(
-          "</main>",
-          '<div data-hidden data-composition-src="custom.html"></div></main>',
-        ),
-      ),
-    ).toBeUndefined();
+      (
+        await eligible(
+          page.replace(
+            "</main>",
+            '<div data-hidden data-composition-src="custom.html"></div></main>',
+          ),
+        )
+      )?.layer,
+    ).toHaveLength(0);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -258,7 +262,7 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
         const deadline = Date.now() + 90_000;
         let captures = 0;
         while (state.status === "rendering" && Date.now() < deadline) {
-          if (state.stage === "Capturing titles")
+          if (state.stage === "Capturing overlays")
             captures = Math.max(captures, state.stageProgress?.total ?? 0);
           await Bun.sleep(10);
         }

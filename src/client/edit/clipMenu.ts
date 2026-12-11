@@ -37,6 +37,7 @@ export function clipMenuItems({
   onDuck,
   onCarve,
   onNormalize,
+  onSync,
   onFreeze,
   onAddVersion,
   onBackground,
@@ -68,6 +69,8 @@ export function clipMenuItems({
   onCarve(bed: Clip, voices: Clip[]): void;
   /** Sets each clip's gain so it measures -16 LUFS. */
   onNormalize(clips: Clip[]): void;
+  /** Lines up the clips' files by their sound and links them. */
+  onSync(clips: Clip[]): void;
   onFreeze(clip: Clip, frame: number): void;
   onAddVersion(clip: Clip): void;
   /** Removes or keeps the background of every video clip among the selection. */
@@ -173,6 +176,10 @@ export function clipMenuItems({
       disabled: clips.length < 2 && !clips.some((clip) => clip.link),
       checked: clips.some((clip) => clip.link !== null),
     },
+    ...(new Set(clips.map((clip) => clip.track)).size > 1 &&
+    new Set(clips.flatMap((clip) => clip.src ?? [])).size > 1
+      ? [{ label: "Sync by sound", run: () => onSync(clips) }]
+      : []),
     "separator",
     { action: "editSelectClipsSelectTrackAfter" },
     "separator",
