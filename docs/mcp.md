@@ -303,6 +303,8 @@ An entry is an effect, `{ type, params, enabled, label, id }`, or a preset, `{ p
 
 `audio_loudness` normalizes with an EBU R128 meter, as gain only. With `clipIds`, it sets each clip's gain so it reaches `target` LUFS (default -16), up to +12 dB; `measured.clips` gives each one's measured loudness, true peak and resulting level. With `jobId`, it measures a finished whole-timeline export from `export_start` and sets a Loudness gain effect (id `loudness`) on Main so the next export reaches `target`; export again to deliver it. A range export is refused. One undo step.
 
+With neither `clipIds` nor `jobId`, `audio_loudness` changes nothing and measures the timeline's mix, the same figures the Mixer's Main strip shows: `lufs` (integrated), `range` (LRA) and `truePeak` (dBTP) after Main; `loudest` and `quietest`, up to three 3-second stretches above -50 LUFS as `{start, end, lufs}` in frames; and `stems.dialogue`, `stems.music` and `stems.effects` before Main, each with `lufs`, `peak` and its `tracks`. A track's role picks its stem; without one, voice and camera sound is dialogue and other sound is music. `truePeak` is the mix before the export's peak guard. The first call on a long timeline waits for its sound to render; later fader or Main changes measure again in seconds.
+
 ### Titles
 
 A title is words on screen with a preset entrance and exit: a lower third, a name, a heading. Add one with an `insert` whose `clip.kind` is `"title"`, on a video track:
@@ -441,6 +443,8 @@ The stages run in that order on display-referred BT.709 RGB ([details](architect
 To grade the whole timeline, titles included, set its look: `{ "type": "setLook", "grade": { "adjust": { "temperature": 0.2 } } }`. `setLook.grade` changes `timeline.look` as `setClip.grade` changes a clip, and `null` removes it. The look runs after every clip and track and always covers every frame, whatever you cut. It is not listed as a clip or track. To turn an adjustment layer into the look, send `setLook` with its grade, `remove` the layer and `removeTrack` its emptied track in one call, as the layer menu's **Make this the look** does. A DaVinci Resolve export leaves the look out and says so in its notes.
 
 To grade several clips together, or part of the timeline, insert a clip with `kind: "adjustment"` and no `region`, and set its grade with `setClip.grade`. Each lower clip's own grade runs first.
+
+To grade every clip of one file, use `{ "type": "setSourceGrade", "src": "media/camera.mkv", "grade": { ... } }`, with `src` as `clip.src` has it. It edits `timeline.sourceGrades[src]` as `setClip.grade` edits a clip's grade, and `null` removes it. Every video and image clip of the file follows it, including pieces split, pasted or inserted later, and reads it as its `grade` with `gradeFrom: "source"`. A clip with its own grade keeps it; `setClip.grade` on a following clip starts its own grade from the source grade, and `setClip.grade: null` returns it to the source grade. Replies that change one carry `changes.sourceGrades`. A clip in a hand-written colour group has `sourceRestrictions.grade` and does not join.
 
 ### Remove background
 

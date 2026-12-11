@@ -131,6 +131,7 @@ import {
   withPreviewClipIdentities,
 } from "./previewBridge";
 import { readTrackMix, trackMixStamp } from "../timeline/mix";
+import { scanLoudness } from "../timeline/loudness";
 import {
   compositionScope,
   mixCompositionInstances,
@@ -2186,6 +2187,23 @@ export function createHyperframesApi(
       );
     c.header("Cache-Control", "no-store");
     return c.json(await measureLoudness(job.outputPath));
+  });
+  // The timeline's mix, rendered without pictures and measured with the EBU R128 meter.
+  api.get("/projects/:id/loudness", async (c) => {
+    const project = await store.get(c.req.param("id"));
+    const composition = exportedComposition(c.req.query("composition"));
+    const [{ timeline }, mixed] = await Promise.all([
+      readComposition(project.id, composition),
+      readTrackMix(store, project),
+    ]);
+    const report = await scanLoudness({
+      project,
+      composition,
+      timeline,
+      sources: Object.fromEntries(mixed.map(({ path, html }) => [path, html])),
+    });
+    c.header("Cache-Control", "no-store");
+    return report ? c.json(report) : c.json({ measuring: true }, 202);
   });
   api.post("/render/:jobId/cancel", async (c) => {
     const packageJob = resolveJobs.get(c.req.param("jobId"));
