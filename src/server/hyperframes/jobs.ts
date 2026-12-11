@@ -36,16 +36,20 @@ import {
   sweepOwnedDirectories,
 } from "./ownedDirectories";
 import { pruneFrameCache } from "./renderCache";
+import { measureLoudness } from "../timeline/audio";
 import { HttpError } from "../../shared/errors";
 import { isTimelinePath } from "../../shared/sourcePaths";
 import { createJobMachine } from "../../shared/jobs";
 import type {
   ExportCaptureNote,
+  ExportDeliveredLoudness,
+  ExportDeliveryGain,
   ExportFormat,
   ExportOptions,
 } from "../../shared/export";
 import {
   ExportCaptureNoteSchema,
+  ExportDeliveryGainSchema,
   ExportStageSchema,
   compositionExportName,
 } from "../../shared/export";
@@ -92,6 +96,7 @@ type RenderState = ReturnType<StudioApiAdapter["startRender"]> & {
   /** Why NVENC failed, when libx264 encoded the export instead. */
   gpuFailure?: string;
   sizeBytes?: number;
+  loudness?: ExportDeliveredLoudness;
   cancel: () => Promise<void>;
 };
 const WorkerEvent = z.discriminatedUnion("type", [
@@ -106,6 +111,7 @@ const WorkerEvent = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("complete"),
     audioLoweredDb: z.number().optional(),
+    deliveredGain: ExportDeliveryGainSchema.optional(),
     renderer: z.enum(["direct", "mixed", "capture", "layered"]).optional(),
     encoder: z.enum(["libx264", "h264_nvenc"]).optional(),
     gpuFailure: z.string().optional(),
@@ -842,6 +848,7 @@ export function createRenderWorkers(configuration: {
             holds,
             rampRuns: rampRuns?.runs,
             range: output?.range,
+            loudness: output?.loudness,
             scopedMedia: workload?.timedMedia !== undefined,
             scratchDir: scratch,
             frameCacheDir: configuration.frameCache?.maxBytes
@@ -879,6 +886,7 @@ export function createRenderWorkers(configuration: {
         const decoder = new TextDecoder();
         let remaining = "";
         let completed = false;
+        let deliveredGain: ExportDeliveryGain | undefined;
         // HyperFrames publishes its failure as a progress event with no stage, so remember the last one.
         let reached = state.stageProgress?.code;
         while (true) {
@@ -940,6 +948,7 @@ export function createRenderWorkers(configuration: {
             if (event.type === "complete") {
               completed = true;
               state.audioLoweredDb = event.audioLoweredDb;
+              deliveredGain = event.deliveredGain;
               state.renderer = event.renderer;
               state.encoder = event.encoder;
               state.gpuFailure = event.gpuFailure;
@@ -969,6 +978,12 @@ export function createRenderWorkers(configuration: {
           );
         });
         state.sizeBytes = (await stat(outputPath)).size;
+        // The figures the person reads are the delivered file's own.
+        if (deliveredGain) {
+          const { lufs, truePeak } = await measureLoudness(outputPath);
+          if (lufs !== null && truePeak !== null)
+            state.loudness = { lufs, truePeak, ...deliveredGain };
+        }
         if (!packageLayer) {
           // The file is already the person's; a failed record only drops it from the renders list.
           await configuration

@@ -22,6 +22,11 @@ export const ExportRangeSchema = z
   })
   .refine(({ start, end }) => end > start, "Out must follow In.");
 
+/** Integrated loudness an export's sound is gained to, in LUFS, before a true-peak limiter at -1.5 dBTP. */
+export const exportLoudnessTargets = [-16, -14] as const;
+export const ExportLoudnessSchema = z.literal(exportLoudnessTargets);
+export type ExportLoudness = z.infer<typeof ExportLoudnessSchema>;
+
 const FilenameSchema = z.string().trim().min(1).max(200);
 const videoFilename = /^[^/\\\x00-\x1f]+\.(mp4|mov|webm|gif)$/i;
 const videoFilenameMessage =
@@ -37,6 +42,8 @@ export const ExportOptionsSchema = z.object({
   range: ExportRangeSchema.nullable(),
   /** Encode on the GPU when the export is drawn wholly from its sources and NVENC works. */
   gpu: z.boolean().default(true),
+  /** Integrated loudness the sound is delivered at, in LUFS; unset leaves the mix as it is. */
+  loudness: ExportLoudnessSchema.optional(),
 });
 export type ExportOptions = z.infer<typeof ExportOptionsSchema>;
 
@@ -46,6 +53,12 @@ export const ExportDestinationSchema = ExportOptionsSchema.pick({
 });
 
 export type ExportDestination = z.infer<typeof ExportDestinationSchema>;
+
+/** Where the next export goes, and the loudness the Export dialog last used for the project. */
+export const ExportDefaultsSchema = ExportDestinationSchema.extend({
+  loudness: ExportLoudnessSchema.nullable(),
+});
+export type ExportDefaults = z.infer<typeof ExportDefaultsSchema>;
 
 export const exportQualities = ["draft", "standard", "high"] as const;
 export const ExportQualitySchema = z.enum(exportQualities);
@@ -166,16 +179,25 @@ export const ExportStartSchema = ExportDestinationSchema.partial()
     maxBitrate: ExportMaxBitrateSchema.optional().describe(
       "MP4 only: the most megabits per second the picture may use, on top of quality, for upload limits; omit for none",
     ),
+    loudness: ExportLoudnessSchema.optional().describe(
+      "Deliver the sound at -16 or -14 LUFS integrated: one gain measured over the exported range, then a true-peak limiter at -1.5 dBTP; the timeline's Main is unchanged. Omit to leave the mix as it is. Not for GIF or resolve",
+    ),
     variables: VariableValuesSchema.optional().describe(
       "Composition variable overrides by id, as variables_list declares them, like hyperframes render --variables. Each value must fit its declaration; omitted variables render their defaults. The preview's overrides are not applied unless passed here",
     ),
   })
-  .superRefine(({ format, filename, maxBitrate }, context) => {
+  .superRefine(({ format, filename, maxBitrate, loudness }, context) => {
     if (maxBitrate !== undefined && format !== "mp4")
       context.addIssue({
         code: "custom",
         path: ["maxBitrate"],
         message: "A bitrate limit applies to MP4 only.",
+      });
+    if (loudness !== undefined && (format === "gif" || format === "resolve"))
+      context.addIssue({
+        code: "custom",
+        path: ["loudness"],
+        message: "A loudness target applies to MP4, MOV and WebM.",
       });
     if (filename === undefined) return;
     if (format === "resolve") {
@@ -300,6 +322,20 @@ export const ExportCaptureNoteSchema = z.object({
 });
 export type ExportCaptureNote = z.infer<typeof ExportCaptureNoteSchema>;
 
+/** What a loudness target took: the gain applied, and the most the limiter then lowered a peak. */
+export const ExportDeliveryGainSchema = z.object({
+  gainDb: z.number(),
+  limitedDb: z.number(),
+});
+export type ExportDeliveryGain = z.infer<typeof ExportDeliveryGainSchema>;
+export const ExportDeliveredLoudnessSchema = ExportDeliveryGainSchema.extend({
+  lufs: z.number(),
+  truePeak: z.number(),
+});
+export type ExportDeliveredLoudness = z.infer<
+  typeof ExportDeliveredLoudnessSchema
+>;
+
 export const ExportJobSchema = z.object({
   jobId: z.string(),
   projectId: z.string(),
@@ -317,6 +353,8 @@ export const ExportJobSchema = z.object({
   outputPath: z.string(),
   sizeBytes: z.number().nonnegative().nullable(),
   audioLoweredDb: z.number().optional(),
+  /** The finished file's sound as measured, with the gain and limiting a loudness target took. */
+  loudness: ExportDeliveredLoudnessSchema.optional(),
   error: z.string().nullable(),
   startedAt: z.number(),
   finishedAt: z.number().nullable(),

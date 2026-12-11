@@ -24,7 +24,6 @@ import {
   TimelineViewSchema,
 } from "../../shared/timeline/schema";
 import type { CommandInput, TimelineView } from "../../shared/timeline/schema";
-import { mixLoudnessFx } from "../../shared/timeline/fx";
 import {
   CarveRequestSchema,
   DuckRequestSchema,
@@ -614,7 +613,7 @@ export function registerTimelineTools(
     "audio_loudness",
     {
       description:
-        "Normalize loudness with an EBU R128 meter (FFmpeg ebur128), as gain only. With clipIds, measure what each clip plays at its file's own level and set its clip gain so it reaches target LUFS (default -16), held at +12 dB; measured.clips gives each clip's measured LUFS, true peak, and the level it reaches. With jobId, measure a finished whole-timeline export from export_start and set a Loudness gain effect on the master bus (timeline main.fx, setMaster) so the next export reaches target; export again to deliver it. Each is one undo step. With neither, measure the timeline's mix without changing anything: an audio-only render of its sound, cached by everything that affects it, returns integrated lufs, range (LRA, LU) and truePeak (dBTP) after Main, the three loudest and three quietest 3-second stretches above -50 LUFS as frames {start, end, lufs}, and stems dialogue, music and effects measured before Main, each with lufs, sample peak (dBFS) and the tracks in it. A track's role picks its stem; without one, voice and picture sound is dialogue and other sound music. truePeak is before the export's peak guard, which lowers a mix above -1 dBTP. The first scan of a long timeline takes about as long as rendering its sound; after a fader or Main change it takes seconds.",
+        "Measure loudness with an EBU R128 meter (FFmpeg ebur128), and normalize clips as gain only. With clipIds, measure what each clip plays at its file's own level and set its clip gain so it reaches target LUFS (default -16), held at +12 dB, as one undo step; measured.clips gives each clip's measured LUFS, true peak, and the level it reaches. With jobId, measure a finished export's file and change nothing: lufs (integrated) and truePeak (dBTP). To deliver a mix at a loudness, pass loudness to export_start. With neither, measure the timeline's mix without changing anything: an audio-only render of its sound, cached by everything that affects it, returns integrated lufs, range (LRA, LU) and truePeak (dBTP) after Main, the three loudest and three quietest 3-second stretches above -50 LUFS as frames {start, end, lufs}, and stems dialogue, music and effects measured before Main, each with lufs, sample peak (dBFS) and the tracks in it. A track's role picks its stem; without one, voice and picture sound is dialogue and other sound music. truePeak is before the export's peak guard, which lowers a mix above -1 dBTP. The first scan of a long timeline takes about as long as rendering its sound; after a fader or Main change it takes seconds.",
       inputSchema: {
         ...input,
         target: LoudnessRequestSchema.shape.target,
@@ -623,7 +622,7 @@ export function registerTimelineTools(
           .string()
           .min(1)
           .optional()
-          .describe("A finished whole-timeline export to measure the mix from"),
+          .describe("A finished export whose file to measure"),
       },
       annotations: edits,
     },
@@ -652,34 +651,13 @@ export function registerTimelineTools(
           };
         await scan.body?.cancel();
       }
-      const before = await readView(projectId, composition);
-      if (!before.ok) return before.failure;
       const measuring = await fetchLocal(`/api/render/${id(jobId)}/loudness`);
       if (!measuring.ok) return failedResponse(measuring);
-      const measured = z
-        .object({
-          lufs: z.number().nullable(),
-          truePeak: z.number().nullable(),
-        })
-        .parse(await measuring.json());
-      if (measured.lufs === null)
-        return failed(422, "The export is silent under the meter's gate.");
-      return commit(
-        projectId,
-        before.view,
-        `Normalize mix to ${target} LUFS`,
-        [
-          {
-            type: "setMaster",
-            fx: mixLoudnessFx(
-              before.view.timeline.main?.fx ?? [],
-              measured.lufs,
-              target,
-            ),
-          },
+      return {
+        content: [
+          { type: "text", text: JSON.stringify(await measuring.json()) },
         ],
-        measured,
-      );
+      };
     },
   );
   server.registerTool(

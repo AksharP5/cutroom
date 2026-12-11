@@ -1,4 +1,3 @@
-import { MixLoudness } from "./MixLoudness";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { CaretRight } from "@phosphor-icons/react";
 import {
@@ -12,15 +11,18 @@ import {
   exportSize,
   exportSizes,
   ExportOptionsSchema,
-  ExportDestinationSchema,
+  ExportDefaultsSchema,
+  ExportLoudnessSchema,
+  exportLoudnessTargets,
   GifLoopSchema,
   ExportMaxBitrateSchema,
   exportRange,
   exportFilename,
 } from "../../shared/export";
 import type {
-  ExportDestination,
+  ExportDefaults,
   ExportFormat,
+  ExportLoudness,
   ExportQuality,
   ExportSize,
   ResolveExport,
@@ -53,6 +55,8 @@ import {
 } from "./ExportVariables";
 import { RendersList, formatBytes } from "./RendersList";
 import "./export.css";
+
+type LoudnessChoice = "off" | `${ExportLoudness}`;
 
 const formatNames: Record<ExportFormat, string> = {
   mp4: "MP4",
@@ -309,6 +313,7 @@ function ExportDialog({
       : null;
   const [gifLoop, setGifLoop] = useState("0");
   const [maxBitrate, setMaxBitrate] = useState("");
+  const [chosenLoudness, setChosenLoudness] = useState<ExportLoudness | null>();
   const [sizeChoice, setSizeChoice] = useState<ExportSize>("project");
   const [rate, setRate] = useState<RateChoice>("project");
   const [gpu, setGpu] = useState(true);
@@ -339,9 +344,7 @@ function ExportDialog({
     null,
   );
   const [directory, setDirectory] = useState<string | null>(null);
-  const [destination, setDestination] = useState<ExportDestination | null>(
-    null,
-  );
+  const [destination, setDestination] = useState<ExportDefaults | null>(null);
   const [destinationError, setDestinationError] = useState("");
   const [error, setError] = useState("");
   const [fileError, setFileError] = useState("");
@@ -367,7 +370,7 @@ function ExportDialog({
     if (directory !== null) query.set("directory", directory);
     void api(
       `/projects/${encodeURIComponent(projectId)}/export-defaults?${query}`,
-      ExportDestinationSchema,
+      ExportDefaultsSchema,
     )
       .then((destination) => {
         if (current) setDestination(destination);
@@ -472,6 +475,24 @@ function ExportDialog({
       ? ExportMaxBitrateSchema.safeParse(Number(maxBitrate))
       : null;
   const invalidBitrate = bitrate?.success === false;
+  const loudness =
+    format === "gif"
+      ? undefined
+      : ((chosenLoudness === undefined
+          ? destination?.loudness
+          : chosenLoudness) ?? undefined);
+  const chooseLoudness = (choice: LoudnessChoice) => {
+    const next =
+      choice === "off" ? null : ExportLoudnessSchema.parse(Number(choice));
+    setChosenLoudness(next);
+    void api(
+      `/projects/${encodeURIComponent(projectId)}/export-defaults`,
+      ExportDefaultsSchema.pick({ loudness: true }),
+      { method: "PUT", body: JSON.stringify({ loudness: next }) },
+    ).catch((error: unknown) =>
+      setError(error instanceof Error ? error.message : String(error)),
+    );
+  };
   const cannotExport =
     loading ||
     !!destinationError ||
@@ -522,6 +543,7 @@ function ExportDialog({
       directory: directory ?? destination?.directory,
       range: null,
       gpu,
+      loudness,
     });
     if (!parsed.success) {
       setError(parsed.error.issues[0].message);
@@ -815,6 +837,23 @@ function ExportDialog({
                       </p>
                     </>
                   )}
+                  {!forResolve && format !== "gif" && (
+                    <label className="export-field">
+                      <span className="export-label">Loudness</span>
+                      <SelectMenu<LoudnessChoice>
+                        label="Loudness"
+                        value={loudness === undefined ? "off" : `${loudness}`}
+                        onChange={chooseLoudness}
+                        options={[
+                          { value: "off", label: "Off" },
+                          ...exportLoudnessTargets.map((target) => ({
+                            value: `${target}` as const,
+                            label: `${target} LUFS`,
+                          })),
+                        ]}
+                      />
+                    </label>
+                  )}
                   {!forResolve && format === "gif" && (
                     <>
                       <label className="export-field">
@@ -1024,15 +1063,19 @@ function ExportDialog({
                         <dd className="mono">{formatBytes(job.sizeBytes)}</dd>
                       </>
                     )}
+                    {job.status === "complete" && job.loudness && (
+                      <>
+                        <dt>Loudness</dt>
+                        <dd className="mono">
+                          {`${job.loudness.lufs.toFixed(1)} LUFS, peaks ${job.loudness.truePeak.toFixed(1)} dBTP`}
+                          {job.loudness.limitedDb >= 0.05 &&
+                            `, limited by up to ${job.loudness.limitedDb.toFixed(1)} dB`}
+                        </dd>
+                      </>
+                    )}
                   </dl>
                 )}
                 <p className="export-path">{job.outputPath}</p>
-                {job.status === "complete" &&
-                  job.jobId &&
-                  !job.range &&
-                  job.projectId === projectId && (
-                    <MixLoudness projectId={projectId} jobId={job.jobId} />
-                  )}
                 {active || job.status === "complete" ? (
                   <JobProgress job={job} />
                 ) : null}

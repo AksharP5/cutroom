@@ -815,6 +815,7 @@ export function createHyperframesApi(
             filename,
             range: choice === "timeline" ? null : frames,
             gpu: input.gpu,
+            loudness: input.loudness,
           },
         }),
       },
@@ -925,6 +926,8 @@ export function createHyperframesApi(
       );
     if (!isAbsolute(cutroom.directory))
       throw new HttpError(400, "Enter an absolute output folder.");
+    if (cutroom.loudness !== undefined && format === "gif")
+      throw new HttpError(400, "A GIF has no sound to deliver at a loudness.");
     const project = await store.get(c.req.param("id"));
     const source = exportedComposition(composition);
     const {
@@ -2100,6 +2103,7 @@ export function createHyperframesApi(
     outputPath: job.outputPath,
     sizeBytes: job.sizeBytes ?? null,
     audioLoweredDb: job.audioLoweredDb,
+    loudness: job.loudness,
     error: job.error ?? null,
     startedAt: job.startedAt,
     finishedAt: job.finishedAt,
@@ -2174,17 +2178,12 @@ export function createHyperframesApi(
       );
     return c.json(snapshot(job));
   });
-  // The whole mix as an export wrote it, measured with FFmpeg's EBU R128 meter.
+  // The sound an export wrote, measured with FFmpeg's EBU R128 meter.
   api.get("/render/:jobId/loudness", async (c) => {
     const job = renders.get(c.req.param("jobId"));
     if (!job) throw new HttpError(404, "Export job not found.");
     if (job.status !== "complete")
       throw new HttpError(409, "The export has not finished.");
-    if (job.range)
-      throw new HttpError(
-        422,
-        "A range export holds part of the mix. Export the whole timeline to measure it.",
-      );
     c.header("Cache-Control", "no-store");
     return c.json(await measureLoudness(job.outputPath));
   });
@@ -2235,6 +2234,7 @@ export function createHyperframesApi(
             error: job.error,
             ...(job.status === "complete" && {
               audioLoweredDb: job.audioLoweredDb,
+              loudness: job.loudness,
               sizeBytes: job.sizeBytes,
             }),
           }),
