@@ -1680,11 +1680,13 @@ export async function processCompositionAudio(
           const length = samples
             ? (samples.end - samples.start) / AUDIO_SAMPLE_RATE
             : element.end - element.start;
-          // The mix stops at totalDuration, so a clip without effects is read only that far.
+          // The mix stops at totalDuration, so a clip without effects is read only that far. A rate
+          // lane is sliced by its read length, so it is read in full.
           const start = samples ? samples.start / AUDIO_SAMPLE_RATE : element.start;
-          const duration = element.fxChain
-            ? length
-            : Math.min(length, Math.max(1, totalDuration - start + 1));
+          const duration =
+            element.fxChain || typeof normalizeRateSpec(element.playbackRate) === "object"
+              ? length
+              : Math.min(length, Math.max(1, totalDuration - start + 1));
           let audioSrcPath = srcPath;
           if (element.type === "video") {
             const extractedPath = join(workDir, `${element.id}-extracted.wav`);

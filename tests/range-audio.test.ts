@@ -149,6 +149,31 @@ test("group automation reads the whole timeline, so it mixes in full", () => {
   ).toEqual({ startSample: 0, sampleCount: 960_000, audios: grouped });
 });
 
+test("a bus feeding Main warms up for both effects in turn", () => {
+  const mix = rangeMix({
+    audios: effected(),
+    masterFxChain: compressor,
+    durationSamples: 960_000,
+    startSample: 720_000,
+    endSample: 960_000,
+  });
+  expect(mix.startSample).toBe(0);
+});
+
+test("bus modulation runs on the composition's clock, so it mixes in full", () => {
+  const audios = effected();
+  expect(
+    rangeMix({
+      audios,
+      masterFxChain:
+        '{"version":1,"nodes":[{"type":"chorus","id":"n1","params":{}}]}',
+      durationSamples: 960_000,
+      startSample: 480_000,
+      endSample: 576_000,
+    }),
+  ).toEqual({ startSample: 0, sampleCount: 960_000, audios });
+});
+
 test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
   "the marked MP4 keeps the final sample when the absolute edges round apart",
   async () => {

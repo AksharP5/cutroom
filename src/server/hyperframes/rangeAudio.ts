@@ -1,7 +1,12 @@
 import { copyFile, rename } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { MAX_FX_TAIL_SECONDS } from "@hyperframes/core/audio-fx-tail";
-import { parseAudioFxChain } from "@hyperframes/core/audio-fx";
+import {
+  enabledAudioFxNodes,
+  getAudioFxDef,
+  parseAudioFxChain,
+} from "@hyperframes/core/audio-fx";
+import type { HfAudioFxChain } from "@hyperframes/core/audio-fx";
 import { runFfmpeg, windowPrerollSeconds } from "@hyperframes/engine";
 import type { AudioElement } from "@hyperframes/engine";
 import type {
@@ -57,7 +62,8 @@ type RangeMix = {
  * and sums tracks in authored order. Every other clip is silence at these
  * samples. A master or group bus effect starts early enough for its state to
  * match the full mix's, so the window holds the full mix's samples. Group
- * automation runs on the whole composition's clock; that mixes in full.
+ * automation and bus modulation run on the whole composition's clock; those
+ * mix in full.
  */
 export function rangeMix(input: {
   audios: AudioElement[];
@@ -72,23 +78,43 @@ export function rangeMix(input: {
     audios: input.audios,
   };
   if (input.audios.some((audio) => audio.groupAutomation)) return full;
-  const busChains = new Set(
-    [
-      input.masterFxChain,
-      ...input.audios.map((audio) => audio.groupFxChain),
-    ].filter((chain) => chain !== undefined),
+  const busChains = [
+    ...new Set(input.audios.map((audio) => audio.groupFxChain)),
+  ].map((chain) =>
+    chain === undefined ? undefined : parseAudioFxChain(chain),
   );
-  const preroll = Math.max(
-    0,
-    ...[...busChains].map(
+  const masterChain =
+    input.masterFxChain === undefined
+      ? undefined
+      : parseAudioFxChain(input.masterFxChain);
+  // These graph nodes take their phase from the time since the file started.
+  const phased = new Set([
+    "chorus-lfo",
+    "allpass-phaser",
+    "worklet-bitcrush",
+    "worklet-pitchshift",
+  ]);
+  if (
+    [masterChain, ...busChains].some(
       (chain) =>
-        windowPrerollSeconds(
-          parseAudioFxChain(chain),
+        chain &&
+        enabledAudioFxNodes(chain).some((node) =>
+          phased.has(getAudioFxDef(node.type)?.web ?? ""),
+        ),
+    )
+  )
+    return full;
+  const prerollOf = (chain: HfAudioFxChain | undefined) =>
+    chain === undefined
+      ? 0
+      : windowPrerollSeconds(
+          chain,
           BUS_PREROLL_SECONDS.floor,
           BUS_PREROLL_SECONDS.cap,
-        ).seconds,
-    ),
-  );
+        ).seconds;
+  // A group bus feeds Main, so their warm-ups add up along that path.
+  const preroll =
+    prerollOf(masterChain) + Math.max(0, ...busChains.map(prerollOf));
   const from =
     input.startSample -
     CONTEXT_SAMPLES -
