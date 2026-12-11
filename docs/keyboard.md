@@ -220,7 +220,7 @@ With two or more clips selected, these keys add a transition at every cut betwee
 
 ## View and review
 
-Alt+Shift+S shows the viewer's safe zones and Shift+G its thirds grid. Shift+D shows every graded clip ungraded in the viewer until you press it again, and the Colour section reads Bypassed meanwhile. Exports keep the grade. G shows an RGB parade and vectorscope in the inspector, opening it if needed. Scopes need GPU playback.
+Alt+Shift+S shows the viewer's safe zones and Shift+G its thirds grid. Shift+D shows every graded clip ungraded in the viewer until you press it again, and the Colour section reads Bypassed meanwhile. Exports keep the grade. G shows an RGB parade and vectorscope in the inspector, opening it if needed. Use the scopes to compare a source before and after **Colour → All of → Match**. Scopes need GPU playback.
 
 While typing a note, Enter adds it and Shift+Enter starts a new line. Esc discards the draft. Ctrl+Z undoes typing first, then strokes, and Ctrl+Shift+Z brings them back.
 

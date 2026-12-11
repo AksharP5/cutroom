@@ -36,7 +36,7 @@ Cutroom serves MCP over local HTTP at `/mcp` and accepts only loopback origins. 
 | `variables_instance_read`, `variables_instance_set`             | Read or save variable overrides on one mounted scene clip.                     |
 | `fonts_list`, `fonts_add`                                       | List the project's and Google's fonts; download a Google font into it.         |
 | `library_search`, `library_add`                                 | Find HyperFrames library items; add one as a scene clip with its files.        |
-| `luts_list`, `lut_import`, `grade_save_lut`                     | List the project's LUTs, import a `.cube`, or bake a clip's grade into one.    |
+| `luts_list`, `lut_import`, `grade_save_lut`, `grade_match`      | List, import or bake LUTs, or match a source to a reference still.             |
 | `matte_status`, `matte_cancel`, `matte_download`                | Follow or stop background removal, or download its model.                      |
 | `history_list`, `history_undo`, `history_redo`                  | Read project history and undo or redo this MCP session's edits.                |
 | `timeline_read`, `timeline_edit`                                | Read the timeline in frames and apply a batch of commands.                     |
@@ -439,6 +439,8 @@ Paint order is track order: a clip on a higher track draws over a lower one. Mov
 The stages run in that order on display-referred BT.709 RGB ([details](architecture.md#colour-grading)). To make a clip warmer, read its `grade` and raise `adjust.temperature`, then check with `timeline_view` and its `levels`. Audio, titles and other elements are refused with `unsupported`, as is a clip whose authored grade uses something Cutroom does not edit (`sourceRestrictions.grade` says what). Razor cuts and copies keep the grade.
 
 `lut_import` copies a `.cube` 3D LUT from a full path on this computer into `luts/` and returns its path for `grade.lut.src`. It takes up to 65 points per axis and 16 MB, every value a finite number within ±4. `luts_list` lists the LUTs in `luts/`. `grade_save_lut` bakes a clip's whole grade into a new LUT there, at `size` 33 or 65, to reuse the look on other clips or in another editor.
+
+`grade_match` takes `projectId`, `src` as in `clip.src`, a project-relative still path in `reference`, and optionally `composition` (default `index.html`). It compares the ungraded middle frame of the first clip of that source with the still and replaces the source grade in one undo step. Clip overrides stay in place. The reply gives the new `revision`, `path` of the 33-point LUT (`luts/match-camera.cube` for `camera.mkv`, numbered if taken), and Lab `anchors`. Each of `skin` and `rest` gives `before` (source) and `after` (target): `L` at the 5th, 50th and 95th percentiles and mean `a` and `b`. If either group covers less than 2% of either picture, `whole` replaces both.
 
 To grade the whole timeline, titles included, set its look: `{ "type": "setLook", "grade": { "adjust": { "temperature": 0.2 } } }`. `setLook.grade` changes `timeline.look` as `setClip.grade` changes a clip, and `null` removes it. The look runs after every clip and track and always covers every frame, whatever you cut. It is not listed as a clip or track. To turn an adjustment layer into the look, send `setLook` with its grade, `remove` the layer and `removeTrack` its emptied track in one call, as the layer menu's **Make this the look** does. A DaVinci Resolve export leaves the look out and says so in its notes.
 

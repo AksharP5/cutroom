@@ -137,7 +137,11 @@ import {
   loudnessPlan,
 } from "./audio";
 import { undeclaredFontReason } from "./titles";
-import { GradeLutSaveSchema } from "../../shared/timeline/grade";
+import {
+  GradeLutSaveSchema,
+  GradeMatchSchema,
+} from "../../shared/timeline/grade";
+import { matchGrade } from "../grade/match";
 import { bakeGrade, readCube, saveLut } from "../grade/luts";
 import { followEdit, generatedCaptionIds } from "../captions/project";
 
@@ -1634,12 +1638,14 @@ export function createTimelineRoutes(
     }
   });
 
-  api.post("/projects/:id/commands", async (c) => {
-    const project = await store.get(c.req.param("id"));
-    const input = parseInput(CommandBatchSchema, await c.req.json());
-    const composition = canonicalProjectPath(input.composition);
+  const commitBatch = async (
+    c: Context,
+    project: Project,
+    batch: CommandBatch,
+    match?: Awaited<ReturnType<typeof matchGrade>>,
+  ) => {
+    const { composition } = batch;
     try {
-      const batch = { ...input, composition };
       const origin =
         parseInput(
           TabOriginSchema.optional(),
@@ -1668,7 +1674,9 @@ export function createTimelineRoutes(
           const { value, entry } = await store.mutateWithEntry(
             project,
             prepared.label,
-            prepared.save,
+            match
+              ? () => match.save(prepared.save, store.captureHistoryCreation)
+              : prepared.save,
             historyWho(reviews, c, project),
             prepared.history,
           );
@@ -1705,6 +1713,12 @@ export function createTimelineRoutes(
       // Keep command metadata beside the timeline so a saved view matches a subsequent read.
       c.header(EDIT_SUMMARY_HEADER, encodedSummary);
       if (historyId) c.header(EDIT_HISTORY_HEADER, historyId);
+      if (match)
+        return c.json({
+          path: match.path,
+          anchors: match.anchors,
+          revision: result.revision,
+        });
       const followup = async () => {
         // Give the committed edit's response a turn to flush before running source inspection.
         await Bun.sleep(0);
@@ -1739,6 +1753,46 @@ export function createTimelineRoutes(
     } catch (error) {
       return refused(c, error);
     }
+  };
+  api.post("/projects/:id/commands", async (c) => {
+    const project = await store.get(c.req.param("id"));
+    const input = parseInput(CommandBatchSchema, await c.req.json());
+    return commitBatch(c, project, {
+      ...input,
+      composition: canonicalProjectPath(input.composition),
+    });
+  });
+  api.post("/projects/:id/grade/match", async (c) => {
+    const project = await store.get(c.req.param("id"));
+    const input = parseInput(GradeMatchSchema, await c.req.json());
+    const composition = canonicalProjectPath(input.composition);
+    const { src, reference } = input;
+    const { parsed, revision } = await read(project, composition);
+    const match = await matchGrade(
+      project,
+      parsed.timeline,
+      composition,
+      src,
+      reference,
+    );
+    const commands: CommandInput[] = [];
+    if (parsed.timeline.sourceGrades?.[src])
+      commands.push({ type: "setSourceGrade", src, grade: null });
+    commands.push({
+      type: "setSourceGrade",
+      src,
+      grade: { lut: { src: sourceUrl(composition, match.path) } },
+    });
+    return commitBatch(
+      c,
+      project,
+      CommandBatchSchema.parse({
+        composition,
+        expectedRevision: revision,
+        commands,
+      }),
+      match,
+    );
   });
   return Object.assign(api, {
     editInWindow,
