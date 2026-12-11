@@ -187,7 +187,7 @@ export function VoiceoverHeader({
   session: VoiceoverSession;
   track: Track;
   id: string;
-  part: "title" | "buttons";
+  part: "buttons" | "input";
 }) {
   const { state, devices, device, error, inputLatency, compensation } =
     useStore(session.store);
@@ -213,7 +213,7 @@ export function VoiceoverHeader({
     void session.refreshDevices().catch(() => {});
   };
   useEffect(() => {
-    if (part === "title" && active && state.kind === "save-failed") openPanel();
+    if (part === "input" && active && state.kind === "save-failed") openPanel();
   }, [part, active, state.kind]);
   if (part === "buttons")
     return (
@@ -230,7 +230,6 @@ export function VoiceoverHeader({
     );
   return (
     <>
-      {active && <InputLevel session={session} />}
       <button
         ref={input}
         className={`vo-input${active && state.kind === "save-failed" ? " vo-recover" : ""}`}

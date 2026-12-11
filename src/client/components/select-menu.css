@@ -91,13 +91,12 @@
 .versions-menu button[data-hovered]::before {
   opacity: 1;
 }
+:is(.select-menu, .versions-menu) button:active:not(:disabled)::before {
+  opacity: 1;
+  background: var(--overlay-press);
+  transition: none;
+}
 :is(.select-menu:not(.export-body .select-menu), .versions-menu) button {
-  transition: transform var(--duration-press) var(--ease-out);
-
-  &:active:not(:disabled) {
-    transform: scale(var(--press-scale));
-  }
-
   &:disabled {
     opacity: 1;
     color: var(--text-tertiary);
