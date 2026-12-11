@@ -5,6 +5,7 @@ import type { Fps, Title } from "../../shared/timeline/schema";
 import { PROJECT_FONT } from "../../shared/fonts";
 import { KEYFRAME_ANIMATION } from "./keyframes";
 import { REGION_ANIMATION } from "../../shared/timeline/regionStyle";
+import { LOWER_THIRD_INSET } from "../../shared/safeZones";
 
 /** Marks an element as a Cutroom title; the value is the attribute format's version. */
 export const TITLE_ATTRIBUTE = "data-cutroom-title";
@@ -17,8 +18,9 @@ const TITLE_VERSION = "1";
  * preview and render alike. Typed `attr()` needs Chromium 133 or newer.
  *
  * Motion is on `transform`, `opacity` and `clip-path`; Position offsets use `translate`, so the
- * two compose. Keyframe names and geometry are part of saved projects: bump the version to change.
+ * two compose. Keyframe names are part of saved projects: bump the version to change them.
  */
+const LOWER_THIRD = `bottom:calc(${LOWER_THIRD_INSET.vertical}% + ${LOWER_THIRD_INSET.wide - LOWER_THIRD_INSET.vertical}% * var(--cutroom-title-wide,1))`;
 const TITLE_RULES = [
   "@keyframes cutroom-title-fade-in{from{opacity:0}}",
   "@keyframes cutroom-title-fade-out{to{opacity:0}}",
@@ -56,9 +58,11 @@ const TITLE_RULES = [
   "[data-title-stroke]{-webkit-text-stroke:calc(2*attr(data-title-stroke-width type(<length>),0px)) attr(data-title-stroke type(<color>),#000);paint-order:stroke fill;--cutroom-title-stroke-reach:attr(data-title-stroke-width type(<length>),0px)}",
   '[data-title-align="center"]{text-align:center}',
   '[data-title-align="right"]{text-align:right}',
-  '[data-title-position="lower-left"]{left:6%;bottom:10%}',
-  '[data-title-position="lower-center"]{left:0;right:0;bottom:10%;margin-inline:auto}',
-  '[data-title-position="lower-right"]{right:6%;bottom:10%}',
+  // 1 inside a wide or square composition and 0 inside a vertical one.
+  "[data-composition-id][data-width][data-height]{--cutroom-title-wide:clamp(0,attr(data-width type(<number>)) - attr(data-height type(<number>)) + 1,1)}",
+  `[data-title-position="lower-left"]{left:6%;${LOWER_THIRD}}`,
+  `[data-title-position="lower-center"]{left:0;right:0;${LOWER_THIRD};margin-inline:auto}`,
+  `[data-title-position="lower-right"]{right:6%;${LOWER_THIRD}}`,
   '[data-title-position="center"]{inset:0;margin:auto;height:fit-content}',
   '[data-title-position="top"]{left:0;right:0;top:8%;margin-inline:auto;--cutroom-title-travel:-.6em}',
   ...(["fade", "slide", "scale", "wipe"] as const).flatMap((preset) => [

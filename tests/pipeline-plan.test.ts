@@ -107,6 +107,7 @@ test("whatever could change every clip keeps the composition on HyperFrames", ()
       "<style>video{filter:blur(4px)}</style>",
       "a stylesheet sets filter on <video>",
     ],
+    ["", "<style>main{zoom:2}</style>", "on <main>"],
     // Inside a clip, where only a walk of every element finds them.
     [
       card("<script>document.body.remove()</script>"),
