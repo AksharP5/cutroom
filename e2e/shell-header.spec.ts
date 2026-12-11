@@ -19,10 +19,10 @@ test("a notice stays readable beside the open code panel and covers no header co
   expect(await readRow(page, "Project", "Code")).toMatchObject({
     checked: true,
   });
-  // Source with nothing loaded says why in the header.
-  await page.getByRole("button", { name: "Source", exact: true }).click();
+  // Insert with nothing loaded says why in the header.
+  await page.keyboard.press("F9");
   const notice = page.locator(".shell-notice .toast");
-  await expect(notice).toContainText("Open a file from Media");
+  await expect(notice).toContainText("Open a file from Media to place it.");
 
   const layout = await notice.evaluate((toast) => {
     const box = toast.getBoundingClientRect();

@@ -833,7 +833,7 @@ option {
   position: absolute;
   inset: 0 auto 0 0;
   width: var(--stroke-rail);
-  background: var(--selection);
+  background: var(--glyph);
   pointer-events: none;
 }
 .composition-lint {
