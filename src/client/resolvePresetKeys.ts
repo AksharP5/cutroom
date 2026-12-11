@@ -1,4 +1,4 @@
-// Edit-page and global shortcuts from the Resolve preset Cutroom follows.
+// Known key combinations that can show the unsupported shortcut notice.
 const keysByModifier = {
   "": "' , - . / 1 2 3 4 5 6 7 8 9 ; = A B Backspace C D Delete Down E End F F10 F11 F12 F9 G Home I K Left M Numpad= NumpadAdd NumpadSubtract O P Q R Right S Space T U Up V W X Y Z [ ] `",
   Alt: ", . / 0 1 2 3 4 5 6 7 8 9 B Down E F F1 F2 F3 F4 F5 F6 F7 F8 F9 H I L Left M O Q R Right T U Up V W X Y \\ ]",

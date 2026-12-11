@@ -176,7 +176,7 @@ export function captureDocument(
     const start = seconds(attribute(clip, "data-start"));
     const length = seconds(attribute(clip, "data-duration"));
     if (start === null || length === null || length <= 0) continue;
-    // A disabled clip is neither drawn nor heard, as a Resolve layer disables every other clip.
+    // A disabled clip is neither drawn nor heard.
     const disabled = attribute(clip, "data-hidden") !== undefined;
     if (
       !disabled &&

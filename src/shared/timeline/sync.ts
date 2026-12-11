@@ -32,8 +32,8 @@ type Entry = {
 const lines = new WeakMap<Clip, Entry>();
 
 /**
- * How many frames each linked clip has drifted from its picture or sound, as Resolve's
- * out-of-sync badge shows it: positive when the clip plays its source later than its partner.
+ * How many frames each linked clip has drifted from its picture or sound. Positive means the
+ * clip plays its source later than its partner.
  * Only linked picture and sound of the same file on the same speed or speed curve can drift;
  * clips in sync are left out. The drift is read from the two clips' source maps.
  */

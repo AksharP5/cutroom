@@ -302,7 +302,7 @@ test("a slow add never takes the keyboard from the owner typing in the chat", as
     .poll(async () => (await timeline()).timeline.clips.length)
     .toBe(clips + 1);
   await landed(page);
-  // The clip is only placed: the words keep going where the owner was typing.
+  // The clip is only placed: typing stays in the same field.
   await expect(page.locator(".tl-clip.selected")).toHaveCount(0);
   await page.keyboard.type(" shorter please");
   await expect(composer).toBeFocused();
@@ -340,7 +340,7 @@ test("a slow add that lands during playback leaves Space to stop it", async ({
   const placed = (await timeline()).timeline.clips.find((clip) =>
     clip.src?.endsWith("lt-fixture.html"),
   )!;
-  // The clip landing leaves playback running, so the owner's Space stops it.
+  // The clip landing leaves playback running, so the next Space stops it.
   await expect(playing).toHaveAttribute("aria-pressed", "true");
   await page.keyboard.press("Space");
   await expect(playing).toHaveAttribute("aria-pressed", "false");
@@ -388,7 +388,7 @@ test("a slow add from the source viewer leaves the owner playing the source", as
   const placed = (await timeline()).timeline.clips.find((clip) =>
     clip.src?.endsWith("lt-fixture.html"),
   )!;
-  // The source stays in view and playing; the owner's next Space stops it, and Enter types nothing.
+  // The source stays in view and playing; the next Space press stops it, and Enter types nothing.
   await expect(source).toBeVisible();
   await expect(sourcePlaying).toHaveAttribute("aria-pressed", "true");
   await page.keyboard.press("Space");
@@ -432,7 +432,7 @@ test("a slow add leaves the playhead with the owner stepping the timeline", asyn
   await expect(
     page.getByRole("textbox", { name: "Name", exact: true }),
   ).toHaveCount(0);
-  // The selection is still what the owner's click made it.
+  // The selection is still what the click selected.
   expect(
     await selected.evaluateAll((clips) =>
       clips.map((clip) => clip.getAttribute("data-clip")),

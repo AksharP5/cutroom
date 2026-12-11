@@ -135,7 +135,7 @@ export interface Gap {
 }
 
 /**
- * The gap a click on an empty lane selects, as in Resolve: the empty time between two clips, or
+ * The gap a click on an empty lane selects: the empty time between two clips, or
  * before a track's first clip. Null after the last clip and on a locked track.
  */
 export function gapSelection(
@@ -182,7 +182,7 @@ const lockedTracks = (timeline: Timeline) =>
     timeline.tracks.filter((track) => track.locked).map((track) => track.index),
   );
 
-/** Clips on locked tracks cannot be selected, as in Resolve. */
+/** Clips on locked tracks cannot be selected. */
 const selectable = (timeline: Timeline) => {
   const locked = lockedTracks(timeline);
   return timeline.clips.filter((clip) => !locked.has(clip.track));

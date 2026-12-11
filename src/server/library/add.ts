@@ -397,7 +397,7 @@ export async function addLibraryItem({
 
           let scenePath = scene;
           for (const file of files) {
-            // An edited scene stays beside the new copy; an edited asset or GSAP is the owner's.
+            // An edited scene stays beside the new copy; edited assets and GSAP stay as authored.
             const placed = await place(
               file.path,
               file.bytes,

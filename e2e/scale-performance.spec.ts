@@ -826,7 +826,7 @@ test(
           )
           .toBe(false);
         const { revision } = await saved();
-        // The agent retitles a chapter ahead of the cut while the owner looks on.
+        // The agent retitles a chapter ahead of the cut while the editor is open.
         const edited = await agent.callTool({
           name: "timeline_edit",
           arguments: {

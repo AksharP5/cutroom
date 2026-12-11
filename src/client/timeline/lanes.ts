@@ -1501,8 +1501,7 @@ export function useLaneGestures(options: LaneGestureOptions) {
     latest.current.onTrackDrag(false);
 
     if (!active) {
-      // A marquee: a click on an empty lane without a modifier selects the gap there, as in
-      // Resolve, or deselects.
+      // A marquee: a click on an empty lane without a modifier selects the gap there or clears the selection.
       clear();
       if (outcome === "click" && marqueeBase.current === emptySelection) {
         if (pressedGap.current) onSelect(pressedGap.current);
@@ -1985,8 +1984,7 @@ export function useLaneGestures(options: LaneGestureOptions) {
 
   /**
    * Alt- or Ctrl-click on a gain line adds a volume point there at the level the line has, so
-   * the sound does not change; on a point, it deletes the point. Each is one undo step, as in
-   * Resolve, where Alt-click adds a keyframe on a clip's volume line.
+   * the sound does not change; on a point, it deletes the point. Each is one undo step.
    */
   function editPoint(hit: Hit, clientX: number) {
     const { timeline, onEdit } = latest.current;

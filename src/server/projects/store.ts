@@ -240,7 +240,7 @@ export async function createProjectStore(options: {
           await guardSceneRemoval({ path: projectDir }, changes, readBlob);
       },
       // A moved folder or a deleted .hyperframes/history-id looks like a gone project.
-      // Undo history is only removed by the owner, never on a timer.
+      // Undo history is removed on request, never on a timer.
       pruneGoneProjectsBudgetMs: 0,
     }),
   );

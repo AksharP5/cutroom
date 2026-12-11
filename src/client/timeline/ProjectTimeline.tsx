@@ -67,7 +67,7 @@ import type { Selection } from "./selection";
 import type { VoiceoverSession } from "../voiceover/session";
 import { VoiceoverHeader } from "../voiceover/Voiceover";
 
-/** Notes the agent still owes work on are the owner's mark; withdrawn notes leave the ruler. */
+/** Notes the agent still owes work on keep their marks; withdrawn notes leave the ruler. */
 const pinStates = {
   open: "queued",
   queued: "queued",
@@ -516,7 +516,7 @@ export function ProjectTimeline({
         transient: true,
       });
     },
-    // Pressed during a drag, it turns snapping off or on for the rest of it, as in Resolve.
+    // Pressed during a drag, it turns snapping off or on for the rest of it.
     editSnapping: () =>
       useTimeline.setState((state) => ({ snapping: !state.snapping })),
   });

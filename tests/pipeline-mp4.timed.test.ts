@@ -114,7 +114,7 @@ test.skipIf(!ffmpeg)(
       /^avc1\./,
       1,
     );
-    // DaVinci Resolve writes the same negative offsets in a version 0 box.
+    // Some files write the same negative offsets in a version 0 box.
     await compare(
       [
         ...["-c:v", "libx264", "-preset", "veryfast", "-g", "12", "-bf", "3"],

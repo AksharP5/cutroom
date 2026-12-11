@@ -139,7 +139,7 @@ export function createProjectRoutes(
     const { name } = parseInput(RenameProjectSchema, await c.req.json());
     return c.json(await store.rename(c.req.param("id"), name));
   });
-  // Removing only forgets the registry entry, and only the owner does it.
+  // Removing only forgets the registry entry and requires direct access.
   api.delete("/projects/:id", async (c) => {
     if (c.req.header(AGENT_HEADER) !== undefined)
       throw new HttpError(403, "Only the owner can remove a project.");
