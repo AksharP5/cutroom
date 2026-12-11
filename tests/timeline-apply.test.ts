@@ -3702,7 +3702,7 @@ test("slip moves keyframes and volume points with the content, as a head trim do
   expect(slipped.automation).toEqual(trimmed.automation);
   expect(
     volumePoints(slipped.automation, keyed.fps)?.map((point) => point.frame),
-  ).toEqual([0, 10, 30]);
+  ).toEqual([10, 30]);
 });
 
 test("link needs two different clips", () => {

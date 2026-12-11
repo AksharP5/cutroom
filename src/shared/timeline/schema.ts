@@ -909,7 +909,12 @@ export const CommandSchema = z.discriminatedUnion("type", [
       from: clipId,
       to: clipId,
       by: z.number().int(),
-      linked: z.boolean().default(true),
+      linked: z
+        .boolean()
+        .default(true)
+        .describe(
+          "False rolls only this cut, leaving linked partners' cuts where they are. For a J or L cut, send one per sound cut of the group with the same by",
+        ),
     })
     .describe(
       "Move the cut between two adjacent clips by this many frames, without rippling the timeline.",
