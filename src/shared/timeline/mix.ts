@@ -97,6 +97,29 @@ export function openAutomation(
   });
 }
 
+export function closeAutomation(
+  automation: string | null,
+  from: number,
+  to: number,
+) {
+  if (!automation) return automation;
+  const parsed = parseAutomation(automation);
+  const first = microseconds(from);
+  const last = microseconds(to);
+  const lanes = parsed.lanes.flatMap((lane) => {
+    if (lane.target === RATE_TARGET) return [lane];
+    const points = lane.points.flatMap((point) =>
+      point.t < first
+        ? [point]
+        : point.t >= last
+          ? [{ ...point, t: microseconds(point.t - (to - from)) }]
+          : [],
+    );
+    return points.length ? [{ ...lane, points }] : [];
+  });
+  return lanes.length ? serializeAutomation({ ...parsed, lanes }) : null;
+}
+
 /**
  * Drops each of `holds` where the level is already flat through it, so opening and joining time
  * over and over adds no points the user would have to drag. The user's own points all stay.

@@ -50,6 +50,10 @@ const frameOn = (clip: Clip, source: number, fps: Fps) =>
 
 const middle = (word: TranscriptWord) => (word.start + word.end) / 2;
 
+const ofTranscriptFile = (clip: Clip, transcript: Transcript) =>
+  clip.src !== null &&
+  localMediaPath(transcript.sourceFile, clip.src) === transcript.mediaPath;
+
 /** Floats order times; two within a microsecond are ordered by their exact values, so rounding never decides. */
 const NEAR = 1e-6;
 const sign = (time: ExactTime) => (time.n < 0n ? -1 : time.n > 0n ? 1 : 0);
@@ -87,8 +91,7 @@ function wordPlaces(transcript: Transcript, timeline: Timeline) {
       !mixHides(mix, clip) &&
       (clip.kind === "video" || isAudioKind(clip.kind)) &&
       clip.mediaStart !== null &&
-      clip.src !== null &&
-      localMediaPath(transcript.sourceFile, clip.src) === transcript.mediaPath,
+      ofTranscriptFile(clip, transcript),
   );
   // Words are heard where the file's sound plays and the mix lets it through. A muted picture
   // plays them only when the file is heard nowhere, as when a separate recording carries it.
@@ -425,6 +428,38 @@ function cutEdge(
 const leftAlone = (timeline: Timeline, track: number, change: string) =>
   `${trackLabel(timeline, track)} is locked, or has auto-select and sync lock off, so a ripple delete leaves it alone. Change that to ${change}.`;
 
+function scriptRanges(
+  transcript: Transcript,
+  timeline: Timeline,
+  ranges: { from: number; to: number }[],
+): CommandInput[] {
+  if (!ranges.length) return [];
+  const take = timeline.clips.filter((clip) =>
+    ofTranscriptFile(clip, transcript),
+  );
+  const takeIds = new Set(take.map(({ id }) => id));
+  const takeLinks = new Set(take.flatMap(({ link }) => (link ? [link] : [])));
+  const tracks = rangeTracks(timeline, true);
+  const shortenThrough = timeline.clips
+    .filter(
+      (clip) =>
+        tracks.has(clip.track) &&
+        (clip.kind === "video" || isAudioKind(clip.kind)) &&
+        !takeIds.has(clip.id) &&
+        (clip.link === null || !takeLinks.has(clip.link)) &&
+        !hasRamp(clip),
+    )
+    .map(({ id }) => id);
+  return [
+    {
+      type: "removeRanges",
+      ranges: ranges.map(({ from, to }) => ({ from, to })),
+      ripple: true,
+      ...(shortenThrough.length && { shortenThrough }),
+    },
+  ];
+}
+
 /**
  * A Script cut as one ripple `removeRanges` over every stretch of the timeline that plays the
  * selected words, each range as this timeline has it.
@@ -679,15 +714,7 @@ export function cutCommands(
         );
     }
   }
-  const commands: CommandInput[] = removed.length
-    ? [
-        {
-          type: "removeRanges",
-          ranges: removed.map(({ from, to }) => ({ from, to })),
-          ripple: true,
-        },
-      ]
-    : [];
+  const commands = scriptRanges(transcript, timeline, removed);
   return { commands, removed };
 }
 
@@ -807,15 +834,7 @@ export function tightenCommands(
           );
     removed.push({ from, to, also: false });
   }
-  const commands: CommandInput[] = removed.length
-    ? [
-        {
-          type: "removeRanges",
-          ranges: removed.map(({ from, to }) => ({ from, to })),
-          ripple: true,
-        },
-      ]
-    : [];
+  const commands = scriptRanges(transcript, timeline, removed);
   return { commands, removed };
 }
 
@@ -948,9 +967,7 @@ export function restoreCommands(
     commands.push(command);
   };
   const find = (id: string) => state.clips.find((clip) => clip.id === id)!;
-  const ofFile = (clip: Clip) =>
-    clip.src !== null &&
-    localMediaPath(transcript.sourceFile, clip.src) === transcript.mediaPath;
+  const ofFile = (clip: Clip) => ofTranscriptFile(clip, transcript);
   /** A piece of the script's file, or a clip linked to one, which lengthening the piece moves. */
   const ofTake = (clip: Clip) =>
     ofFile(clip) ||

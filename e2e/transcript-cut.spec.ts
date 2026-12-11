@@ -364,9 +364,30 @@ test("Tighten pauses counts the pauses in scope, remembers its length, and tight
     "yuv420p",
     join(project.path, "take.webm"),
   ]);
+  execFileSync("ffmpeg", [
+    "-v",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "color=c=green:s=320x180:r=30",
+    "-f",
+    "lavfi",
+    "-i",
+    "sine=frequency=373",
+    "-t",
+    "6",
+    "-c:v",
+    "libvpx",
+    "-pix_fmt",
+    "yuv420p",
+    "-c:a",
+    "libopus",
+    join(project.path, "cutaway.webm"),
+  ]);
   await writeFile(
     join(project.path, "index.html"),
-    '<!doctype html><html><body><main data-composition-id="main" data-width="320" data-height="180" data-fps="30" data-duration="6"><video id="take" class="clip" src="take.webm" data-start="0" data-duration="6" data-track-index="0"></video></main></body></html>',
+    '<!doctype html><html><body><main data-composition-id="main" data-width="320" data-height="180" data-fps="30" data-duration="6"><video id="take" class="clip" src="take.webm" data-start="0" data-duration="6" data-track-index="0"></video><video id="shot" class="clip" src="cutaway.webm" muted data-start="0.5" data-duration="2" data-media-start="1" data-track-index="1"></video><audio id="bed" class="clip" src="cutaway.webm" data-start="0" data-duration="6" data-track-index="2"></audio></main></body></html>',
   );
   const url = `/api/cutroom/projects/${project.id}`;
   const imported = await request.post(`${url}/transcripts/import`, {
@@ -411,6 +432,22 @@ test("Tighten pauses counts the pauses in scope, remembers its length, and tight
 
   await tighten(2).click();
   await expect(tighten(0)).toBeDisabled();
+  const timeline = TimelineViewSchema.parse(
+    await (await request.get(`${url}/timeline`)).json(),
+  ).timeline;
+  expect(
+    timeline.clips
+      .filter(({ src }) => src === "cutaway.webm")
+      .map(({ id, start, duration, mediaStart }) => ({
+        id,
+        start,
+        duration,
+        mediaStart,
+      })),
+  ).toEqual([
+    { id: "shot", start: 15, duration: 44, mediaStart: 1 },
+    { id: "bed", start: 0, duration: 142, mediaStart: 0 },
+  ]);
   const history = await (await request.get(`${url}/history`)).json();
   expect(JSON.stringify(history)).toContain("Tighten 2 pauses to 0.25 s");
   const pauses = TranscriptViewSchema.array()

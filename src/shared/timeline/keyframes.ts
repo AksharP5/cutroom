@@ -200,6 +200,29 @@ export function openKeyframes(
   );
 }
 
+export function closeKeyframes(
+  clip: Pick<Clip, "keyframes">,
+  from: number,
+  to: number,
+): Keyframes | null {
+  if (!clip.keyframes) return null;
+  const close = <P extends KeyframeProperty>(property: P): Tracks => {
+    const points = tracksOf(clip)[property]?.flatMap((keyframe) =>
+      keyframe.frame < from
+        ? [keyframe]
+        : keyframe.frame >= to
+          ? [{ ...keyframe, frame: keyframe.frame - (to - from) }]
+          : [],
+    );
+    return points?.length ? { [property]: points } : {};
+  };
+  const tracks = KEYFRAME_PROPERTIES.reduce<Tracks>(
+    (tracks, property) => ({ ...tracks, ...close(property) }),
+    {},
+  );
+  return Object.keys(tracks).length ? tracks : null;
+}
+
 /**
  * One clip's keyframes from two pieces': the first's before its `end`, holding its values there,
  * then the second's from `at`, both in frames into the first.

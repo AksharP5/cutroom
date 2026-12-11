@@ -591,6 +591,7 @@ export function createTimelineRoutes(
       : [];
     const summaries = [...labels];
     const cuts = new Map<number, RippleCut>();
+    const shortened = new Map<number, Set<string>>();
     const gaps = new Map<number, { name: string; count: number }>();
     const applied: Command[] = [];
     const hasScript = [current.parsed, ...snapshots.values()].some((source) =>
@@ -617,6 +618,13 @@ export function createTimelineRoutes(
           rippleTakes,
           canRejoin: rejoinSourceCheck(current.parsed, origins, snapshots),
           onCreate: (id, origin) => origins.set(id, origin),
+          onRippleShorten: agent
+            ? ({ track, id }) =>
+                shortened.set(
+                  track,
+                  (shortened.get(track) ?? new Set()).add(id),
+                )
+            : undefined,
           onRippleCut: agent
             ? (track, name, framesRemoved) => {
                 const previous = cuts.get(track);
@@ -858,6 +866,18 @@ export function createTimelineRoutes(
     const rippleCuts = [...cuts.values()].sort((a, b) => a.track - b.track);
     const cutSuffix =
       rippleCutSuffix(rippleCuts) +
+      (shortened.size
+        ? `, also shortened ${[...shortened]
+            .sort(([a], [b]) => a - b)
+            .map(([track, ids]) => {
+              const timeline = current.parsed.timeline;
+              const name =
+                timeline.tracks.find(({ index }) => index === track)?.name ??
+                trackLabel(timeline, track);
+              return `${ids.size} ${ids.size === 1 ? "clip" : "clips"} on ${name}`;
+            })
+            .join(", ")}`
+        : "") +
       rippleGapSuffix(
         [...gaps].sort(([a], [b]) => a - b).map(([, gap]) => gap),
       );

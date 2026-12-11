@@ -4342,6 +4342,36 @@ test("removeRanges reads every range on the timeline before the edit and joins o
   });
 });
 
+test("removeRanges shortens a spanning clip's tail and keeps linked clips on the same cut", () => {
+  const state = timeline([
+    clip("shot", 1, 0, 120, {
+      keyframes: {
+        opacity: [
+          { frame: 10, value: 1, ease: "linear" },
+          { frame: 35, value: 0.5, ease: "linear" },
+          { frame: 60, value: 1, ease: "linear" },
+        ],
+      },
+    }),
+    clip("linked-picture", 2, 0, 120, { link: "pair" }),
+    clip("linked-sound", 3, 40, 80, { kind: "audio", link: "pair" }),
+  ]);
+  const after = run(state, {
+    type: "removeRanges",
+    ranges: [{ from: 30, to: 50 }],
+    ripple: true,
+    shortenThrough: ["shot", "linked-picture", "linked-sound"],
+  }).clips;
+  const shot = after.find(({ id }) => id === "shot")!;
+  expect(shot.duration).toBe(100);
+  expect(shot.keyframes?.opacity?.map(({ frame }) => frame)).toEqual([10, 40]);
+  const picture = after.filter(({ track }) => track === 2);
+  expect(picture.map(({ duration }) => duration)).toEqual([30, 70]);
+  const sound = after.find(({ track }) => track === 3)!;
+  expect(sound.start).toBe(30);
+  expect(sound.link).toBe(picture[1]!.link);
+});
+
 test("removeRanges keeps a picture linked to its sound when a later range regrouped their link", () => {
   const pair = (id: string, start: number, sound = 50) => [
     clip(id, 0, start, 50, { link: "group" }),
