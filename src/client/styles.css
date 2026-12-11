@@ -181,33 +181,40 @@ kbd {
   .secondary-button,
   .send-button,
   .logo-button,
-  .project-switcher,
   .project-lint-errors,
   .edit-tool,
   .edit-icon,
   .edit-zoom,
   .edit-export,
-  .edit-path-step,
-  button.edit-now,
   button.tl-head-id,
-  button.tl-track-gain,
   .tl-track-button,
   .tl-track-fx,
   .vo-input,
   .vo-record,
-  .select-trigger
+  .toast button
 ) {
-  transition: transform var(--duration-press) var(--ease-out);
+  transition: transform var(--duration-fade) var(--ease-out);
 
   &:active:not(:disabled, [aria-disabled="true"]) {
     transform: scale(var(--press-scale));
+    transition-duration: var(--duration-press);
   }
+}
+:is(
+    .select-label,
+    .project-switcher,
+    .edit-path-step,
+    .project-row,
+    .file-row
+  ):active:not(:disabled, [aria-disabled="true"])::before {
+  opacity: 1;
+  background: var(--overlay-press);
+  transition: none;
 }
 
 /* Repeated rows and words only create a feedback layer under the pointer. */
 :is(.media-row, .script-panel .select-trigger, .transcript-words button) {
   position: relative;
-  transition: transform var(--duration-press) var(--ease-out);
 
   &:hover:not(:disabled, [aria-disabled="true"])::before {
     content: "";
@@ -223,8 +230,9 @@ kbd {
     }
   }
 
-  &:active:not(:disabled, [aria-disabled="true"]) {
-    transform: scale(var(--press-scale));
+  &:active:not(:disabled, [aria-disabled="true"])::before {
+    background: var(--overlay-press);
+    transition: none;
   }
 }
 .script-panel button:disabled {
@@ -998,10 +1006,6 @@ option {
   border-radius: var(--radius-control);
   color: var(--text-tertiary);
   font-weight: var(--weight-medium);
-  transition: transform var(--duration-press) var(--ease-out);
-}
-.workspace-tabs button:active {
-  transform: scale(var(--press-scale));
 }
 .workspace-tabs button:hover {
   color: var(--text-secondary);
@@ -3330,13 +3334,6 @@ button.chat-steps[data-finished]:hover {
 }
 :is(.project-form input, .file-location input, .shortcuts > input):hover {
   box-shadow: inset 0 0 0 var(--stroke-hair) var(--line-strong);
-}
-:is(.file-row, .project-row, .toast button) {
-  transition: transform var(--duration-press) var(--ease-out);
-
-  &:active:not(:disabled) {
-    transform: scale(var(--press-scale));
-  }
 }
 :is(.home-actions .primary-button, .project-form .primary-button) {
   position: relative;
