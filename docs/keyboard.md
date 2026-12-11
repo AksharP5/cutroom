@@ -239,7 +239,7 @@ A, T and B switch to Select, Trim and Blade. D switches to Draw and C to Comment
 
 Click the empty time between two clips, or before a track's first clip, to select that gap. Delete, Backspace, X or Shift+X closes it: everything after it moves earlier by its length on that track and on every unlocked track with sync lock on. If a clip on one of those tracks is in the gap's time, or a moving clip's linked partner is on a track that does not ripple, nothing changes and the header names the clip and the track whose sync lock needs to change. The space after a track's last clip is not a gap.
 
-Linked picture and sound that have drifted apart, after an Alt-drag, an Alt+`,` or a slip of one part alone, show a red badge by the name with how many frames each plays its source late (+) or early (-) against the other. Ctrl+Alt+L unlinks the selected clips, and links them again. Unlinked clips have no badge.
+Linked picture and sound that have drifted apart, after an Alt-drag, an Alt+`,` or a slip of one part alone, show a red badge by the name with how many frames each plays its source late (+) or early (-) against the other. In a take synced by sound, each file's picture and sound measure against the camera, so a screen recording moved or slipped alone shows its offset too. Ctrl+Alt+L unlinks the selected clips, and links them again. Unlinked clips have no badge.
 
 A transition shows as a box with a diagonal across its cut, or as a single grey line when zoomed out under 12px wide. Click it to select it alone; the inspector then shows its kind, length and alignment, and Delete or Backspace removes it. Drag either end to change its length about its alignment, up to the longest the media allows; the release is one undo step and Esc cancels.
 
