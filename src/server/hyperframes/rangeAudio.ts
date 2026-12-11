@@ -2,11 +2,36 @@ import { copyFile, rename } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { runFfmpeg } from "@hyperframes/engine";
 import type { AudioElement } from "@hyperframes/engine";
+import type {
+  AudioProgress,
+  RenderProgress,
+} from "@hyperframes/engine/render-host";
 import type { ExportOptions } from "../../shared/export.ts";
 import type { Fps } from "../../shared/timeline/schema.ts";
 import { AUDIO_SAMPLE_RATE, audioFrameSample } from "./audioClock.ts";
 
 type Frames = NonNullable<ExportOptions["range"]>;
+
+export function rangeAudioProgress(
+  start: number,
+  end: number,
+  report: (job: RenderProgress) => void,
+): AudioProgress {
+  return (step, done, total) => {
+    if (!total) return;
+    const [from, to, currentStage] =
+      step === "prepare"
+        ? [0, 0.6, `Preparing audio (${done}/${total} clips)`]
+        : step === "mix"
+          ? [0.6, 0.95, "Mixing audio"]
+          : [0.95, 1, "Checking audio levels"];
+    report({
+      currentStage,
+      progress: start + (end - start) * (from + ((to - from) * done) / total),
+      stageProgress: { code: "process_audio", done, total },
+    });
+  };
+}
 
 /** Mixed on each side of the range, so the delivery true-peak limiter (3 ms
  * look-ahead, 80 ms release) sees the same neighbourhood as in the full mix. */
