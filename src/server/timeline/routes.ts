@@ -137,7 +137,7 @@ import {
 import { undeclaredFontReason } from "./titles";
 import { GradeLutSaveSchema } from "../../shared/timeline/grade";
 import { bakeGrade, readCube, saveLut } from "../grade/luts";
-import { followEdit } from "../captions/project";
+import { followEdit, generatedCaptionIds } from "../captions/project";
 
 /** One revision covers both halves of the timeline: composition HTML and its sidecar settings. */
 const revisionOf = (sourceVersion: string, settings: TimelineSettings) =>
@@ -603,9 +603,13 @@ export function createTimelineRoutes(
         await projectPath(project, composition),
         current.source.content,
       );
+      const safeMarkup = policy.contract() !== null;
       joinSourceRefusal = joinSourceCheck(
         current.parsed,
-        policy.contract() !== null,
+        safeMarkup,
+        safeMarkup
+          ? await generatedCaptionIds(project, composition, current.parsed)
+          : undefined,
       );
     }
     // Each command reads and writes the source map at the clip’s current frame.

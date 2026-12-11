@@ -312,7 +312,7 @@ export function copyCaptions(
   return renderCaptions(
     { ...read.captions, transcriptId },
     { ...read.frame, id },
-    Number(captionsRoot(html)!.getAttribute("data-duration")),
+    read.fileDuration,
     page,
   );
 }
@@ -323,12 +323,9 @@ export function copyCaptions(
  */
 export function readCaptions(
   html: string,
-): { captions: Captions; frame: CaptionsFrame } | null {
+): { captions: Captions; frame: CaptionsFrame; fileDuration: number } | null {
   const root = captionsRoot(html);
-  return root && readCaptionRoot(root);
-}
-
-function readCaptionRoot(root: NonNullable<ReturnType<typeof captionsRoot>>) {
+  if (!root) return null;
   const id = root.getAttribute("data-composition-id") ?? "";
   const width = Number(root.getAttribute("data-width"));
   const height = Number(root.getAttribute("data-height"));
@@ -374,7 +371,11 @@ function readCaptionRoot(root: NonNullable<ReturnType<typeof captionsRoot>>) {
     }),
   });
   if (!parsed.success) throw unreadable();
-  return { captions: parsed.data, frame: { id, width, height } };
+  return {
+    captions: parsed.data,
+    frame: { id, width, height },
+    fileDuration: Number(root.getAttribute("data-duration")),
+  };
 }
 
 export function generatedCaptionChanges(
@@ -382,14 +383,13 @@ export function generatedCaptionChanges(
   page: string,
   id: string | undefined,
 ) {
-  const root = captionsRoot(source);
-  if (!root) return;
-  const { captions, frame } = readCaptionRoot(root);
-  const duration = Number(root.getAttribute("data-duration"));
+  const read = readCaptions(source);
+  if (!read) return;
+  const { captions, frame, fileDuration } = read;
   if (
     frame.id === id &&
-    Number.isFinite(duration) &&
-    source === renderCaptions(captions, frame, duration, page)
+    Number.isFinite(fileDuration) &&
+    source === renderCaptions(captions, frame, fileDuration, page)
   )
     return captionChangeTimes(captions);
 }

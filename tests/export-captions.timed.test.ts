@@ -76,12 +76,18 @@ test("authored motion and other drawable content cannot be held as generated cap
       (await eligible(page.replace("</main>", "<div>Art</div></main>")))?.layer,
     ).toHaveLength(0);
     expect(
-      (
-        await eligible(
-          page.replace('id="first"', 'id="first" style="opacity:.8"'),
-        )
-      )?.layer,
-    ).toHaveLength(0);
+      await eligible(
+        page.replace('id="first"', 'id="first" style="opacity:.8"'),
+      ),
+    ).toBeUndefined();
+    expect(
+      await eligible(
+        page.replace(
+          "</main>",
+          '<div data-hidden data-composition-src="custom.html"></div></main>',
+        ),
+      ),
+    ).toBeUndefined();
   } finally {
     await rm(root, { recursive: true, force: true });
   }

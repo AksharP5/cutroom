@@ -167,23 +167,27 @@ export async function captionExport(
       // A source that can't be proved identical still goes through the regular renderer.
     }
   }
-  if (!hosts.size) return;
-  const layer = clips.every((clip) => {
-    if (hosts.has(attribute(clip, "id") ?? "")) return true;
-    if (
-      attribute(clip, "data-composition-src") !== undefined ||
-      attribute(clip, "data-composition-id") !== undefined
+  // Another scene can load CSS or run a script even when its host is hidden.
+  if (
+    !hosts.size ||
+    clips.some(
+      (clip) =>
+        (attribute(clip, "data-composition-src") !== undefined ||
+          attribute(clip, "data-composition-id") !== undefined) &&
+        !hosts.has(attribute(clip, "id") ?? ""),
     )
-      return false;
-    return (
+  )
+    return;
+  const layer = clips.every(
+    (clip) =>
+      hosts.has(attribute(clip, "id") ?? "") ||
       attribute(clip, "data-hidden") !== undefined ||
       (clip.tagName === "audio" &&
         attribute(clip, "controls") === undefined &&
         attribute(clip, "style") === undefined) ||
       (clip.tagName === "hf-audio-group" && !clip.childNodes.length) ||
-      scriptAnchor(clip)
-    );
-  });
+      scriptAnchor(clip),
+  );
   const visible = clips.flatMap((clip) => {
     const host = hosts.get(attribute(clip, "id") ?? "");
     return host && attribute(clip, "data-hidden") === undefined ? [host] : [];
