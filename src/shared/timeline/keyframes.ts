@@ -1,9 +1,5 @@
 import type { z } from "zod";
-import {
-  KEYFRAME_PROPERTIES,
-  KeyframeValueSchemas,
-  MAX_KEYFRAMES,
-} from "./schema";
+import { KEYFRAME_PROPERTIES, KeyframeValueSchemas } from "./schema";
 import type { Clip, KeyframeEase, KeyframeProperty, Keyframes } from "./schema";
 import { transformStyle } from "./transform";
 
@@ -147,23 +143,15 @@ export function valueAt<P extends KeyframeProperty>(
   property: P,
   frame: number,
 ): KeyframeValues[P] {
+  const spec = PROPERTIES[property];
   const track = tracksOf(clip)[property];
-  return track
-    ? sampleTrack(property, track, frame)
-    : PROPERTIES[property].read(clip);
-}
-
-function sampleTrack<P extends KeyframeProperty>(
-  property: P,
-  track: readonly Keyframe<P>[],
-  frame: number,
-): KeyframeValues[P] {
+  if (!track) return spec.read(clip);
   const next = track.findIndex((keyframe) => keyframe.frame > frame);
   if (next === 0) return track[0]!.value;
   if (next === -1) return track.at(-1)!.value;
   const from = track[next - 1]!;
   const to = track[next]!;
-  return PROPERTIES[property].mix(
+  return spec.mix(
     from.value,
     to.value,
     easeProgress(from.ease, (frame - from.frame) / (to.frame - from.frame)),
@@ -212,53 +200,40 @@ export function openKeyframes(
   );
 }
 
+/** Returns undefined if closing the range would change a curve or discard a point. */
 export function closeKeyframes(
   clip: Pick<Clip, "keyframes">,
   from: number,
   to: number,
-): Keyframes | null {
+): Keyframes | null | undefined {
   if (!clip.keyframes) return null;
-  const close = <P extends KeyframeProperty>(property: P): Tracks => {
+  const close = <P extends KeyframeProperty>(
+    property: P,
+  ): Tracks | undefined => {
     const track = tracksOf(clip)[property];
     if (!track) return {};
-    const points = track.flatMap((keyframe) =>
-      keyframe.frame < from
-        ? [keyframe]
-        : keyframe.frame >= to
-          ? [{ ...keyframe, frame: keyframe.frame - (to - from) }]
-          : [],
-    );
-    const head = from - 1;
-    const left = sampleTrack(property, track, head);
-    const right = sampleTrack(property, track, to);
+    const next = track.findIndex(({ frame }) => frame >= from);
+    if (next < 0) return { [property]: track };
+    const before = track[next - 1];
+    const after = track[next]!;
     if (
-      points.length &&
-      JSON.stringify(sampleTrack(property, points, head)) ===
-        JSON.stringify(left) &&
-      JSON.stringify(sampleTrack(property, points, from)) ===
-        JSON.stringify(right)
+      after.frame < to ||
+      (before && JSON.stringify(before.value) !== JSON.stringify(after.value))
     )
-      return { [property]: points };
-    const holds: Keyframe<P>[] = [];
-    if (!points.some(({ frame }) => frame === head))
-      holds.push({ frame: head, value: left, ease: "linear" });
-    if (
-      (points.length || JSON.stringify(left) !== JSON.stringify(right)) &&
-      !points.some(({ frame }) => frame === from)
-    )
-      holds.push({ frame: from, value: right, ease: "linear" });
+      return undefined;
     return {
-      [property]: [
-        ...points,
-        ...holds.slice(0, MAX_KEYFRAMES - points.length),
-      ].sort((a, b) => a.frame - b.frame),
+      [property]: track.map((point, index) =>
+        index < next ? point : { ...point, frame: point.frame - (to - from) },
+      ),
     };
   };
-  const tracks = KEYFRAME_PROPERTIES.reduce<Tracks>(
-    (tracks, property) => ({ ...tracks, ...close(property) }),
-    {},
-  );
-  return Object.keys(tracks).length ? tracks : null;
+  const tracks: Tracks = {};
+  for (const property of KEYFRAME_PROPERTIES) {
+    const shifted = close(property);
+    if (!shifted) return undefined;
+    Object.assign(tracks, shifted);
+  }
+  return tracks;
 }
 
 /**

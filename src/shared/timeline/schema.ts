@@ -120,7 +120,6 @@ export const KeyframeValueSchemas = {
   crop: CropSchema,
   opacity,
 } as const;
-export const MAX_KEYFRAMES = 1_000;
 const track = <T extends z.ZodType>(value: T) =>
   z
     .array(
@@ -131,7 +130,7 @@ const track = <T extends z.ZodType>(value: T) =>
       }),
     )
     .min(1)
-    .max(MAX_KEYFRAMES)
+    .max(1_000)
     .refine(
       (keyframes) =>
         keyframes.every(
@@ -983,7 +982,7 @@ export const CommandSchema = z.discriminatedUnion("type", [
       shortenThrough: clipIds
         .optional()
         .describe(
-          "When rippling, trim these clips from their tails instead of splitting them where they span a whole range. Linked clips must agree.",
+          "When rippling, trim these clips from their tails instead of splitting them where they span a whole range. Speed ramps and changing envelopes still split. Linked clips must agree.",
         ),
       ids: pieceIds,
     })

@@ -4120,27 +4120,42 @@ function cutTime(
   const spans = (clip: Clip) =>
     clip.start < from(clip.track) &&
     clipEnd(clip) > from(clip.track) + duration;
-  const canShorten = (clip: Clip) =>
-    shortening?.ids.has(clip.id) &&
-    tracks.has(clip.track) &&
-    !hasRamp(clip) &&
-    spans(clip);
-  const trim = new Set<string>();
-  if (shortening)
-    for (const clip of clips)
+  const trim = new Map<string, Pick<Clip, "keyframes" | "automation">>();
+  const spliceLinks = new Set<string>();
+  if (shortening) {
+    const { fps } = timeline;
+    for (const clip of clips) {
+      const at = from(clip.track);
+      const ripples = tracks.has(clip.track);
       if (
-        canShorten(clip) &&
-        (!clip.link ||
-          clips.every(
-            (other) =>
-              other.link !== clip.link ||
-              clipEnd(other) <= from(other.track) ||
-              (other.start >= from(other.track) + duration &&
-                !tracks.has(other.track)) ||
-              canShorten(other),
-          ))
+        shortening.ids.has(clip.id) &&
+        ripples &&
+        !hasRamp(clip) &&
+        spans(clip)
+      ) {
+        const first = at - clip.start;
+        const keyframes = closeKeyframes(clip, first, first + duration);
+        const automation = closeAutomation(
+          clip.automation,
+          first,
+          first + duration,
+          fps,
+        );
+        if (keyframes !== undefined && automation !== undefined) {
+          trim.set(clip.id, { keyframes, automation });
+          continue;
+        }
+      }
+      if (
+        clip.link &&
+        clipEnd(clip) > at &&
+        (ripples || clip.start < at + duration)
       )
-        trim.add(clip.id);
+        spliceLinks.add(clip.link);
+    }
+    for (const clip of clips)
+      if (clip.link && spliceLinks.has(clip.link)) trim.delete(clip.id);
+  }
   const shortened = new Set<string>();
   for (const clip of clips) {
     const start = from(clip.track),
@@ -4188,19 +4203,10 @@ function cutTime(
         fps,
         "trim",
       );
-      if (!trim.has(clip.id)) return shorter;
-      const at = from(clip.track);
-      shortening?.report(at, clip);
-      const first = at - clip.start;
-      return {
-        ...shorter,
-        automation: closeAutomation(
-          clip.automation,
-          frameTime(first, fps),
-          frameTime(first + duration, fps),
-        ),
-        keyframes: closeKeyframes(clip, first, first + duration),
-      };
+      const envelopes = trim.get(clip.id);
+      if (!envelopes) return shorter;
+      shortening?.report(from(clip.track), clip);
+      return { ...shorter, ...envelopes };
     }),
   ];
 }

@@ -23,6 +23,8 @@ export const trackGainWarning = (group: string) =>
 const microseconds = (seconds: number) => Math.round(seconds * 1e6) / 1e6;
 const frameSeconds = (frames: number, fps: Fps) =>
   microseconds((frames * fps.den) / fps.num);
+const automationFrame = (seconds: number, fps: Fps) =>
+  Math.round(((seconds * fps.num) / fps.den) * 1e3) / 1e3;
 
 /**
  * A lane on a clip that starts `offset` seconds later in its source: its points move earlier, and
@@ -97,49 +99,46 @@ export function openAutomation(
   });
 }
 
+/** Returns undefined if the range cannot close without changing its automation. */
 export function closeAutomation(
   automation: string | null,
   from: number,
   to: number,
+  fps: Fps,
 ) {
   if (!automation) return automation;
   const parsed = parseAutomation(automation);
-  const first = microseconds(from);
-  const last = microseconds(to);
-  const lanes = parsed.lanes.map((lane) => {
-    if (lane.target === RATE_TARGET || !lane.points.length) return lane;
-    const points = lane.points.flatMap((point) =>
-      point.t < first
-        ? [point]
-        : point.t >= last
-          ? [{ ...point, t: microseconds(first + point.t - last) }]
-          : [],
+  const lanes: HfAutomationLane[] = [];
+  for (const lane of parsed.lanes) {
+    const next =
+      lane.target === RATE_TARGET
+        ? -1
+        : lane.points.findIndex(({ t }) => automationFrame(t, fps) >= from);
+    if (next < 0) {
+      lanes.push(lane);
+      continue;
+    }
+    const before = lane.points[next - 1];
+    const after = lane.points[next]!;
+    if (
+      automationFrame(after.t, fps) < to ||
+      (before && (before.v !== after.v || isBentSegment(before)))
+    )
+      return undefined;
+    const seconds = ((to - from) * fps.den) / fps.num;
+    const points = lane.points.map((point, index) =>
+      index < next ? point : { ...point, t: microseconds(point.t - seconds) },
     );
-    const shortened = { ...lane, points };
-    const head = microseconds(first - 1e-6);
-    const left = sampleAutomationLane(lane, head);
-    const right = sampleAutomationLane(lane, last);
     if (
-      points.length &&
-      sampleAutomationLane(shortened, head) === left &&
-      sampleAutomationLane(shortened, first) === right
+      points.some(
+        ({ t }, index) =>
+          index > 0 &&
+          automationFrame(t, fps) <= automationFrame(points[index - 1]!.t, fps),
+      )
     )
-      return shortened;
-    const holds = [];
-    if (!points.some(({ t }) => t === head)) holds.push({ t: head, v: left });
-    if (
-      (points.length || left !== right) &&
-      !points.some(({ t }) => t === first)
-    )
-      holds.push({ t: first, v: right });
-    return {
-      ...lane,
-      points: [
-        ...points,
-        ...holds.slice(0, MAX_AUTOMATION_POINTS - points.length),
-      ].sort((a, b) => a.t - b.t),
-    };
-  });
+      return undefined;
+    lanes.push({ ...lane, points });
+  }
   return serializeAutomation({ ...parsed, lanes });
 }
 
@@ -228,7 +227,7 @@ export function volumePoints(
   );
   return (
     lane?.points.map((point) => ({
-      frame: Math.round(((point.t * fps.num) / fps.den) * 1e3) / 1e3,
+      frame: automationFrame(point.t, fps),
       gain: Math.round(point.v * 1e6) / 1e6,
     })) ?? null
   );
