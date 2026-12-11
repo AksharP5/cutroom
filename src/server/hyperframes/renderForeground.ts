@@ -18,8 +18,8 @@ const Event = z.discriminatedUnion("type", [
 ]);
 type Progress = Extract<z.infer<typeof Event>, { type: "progress" }>;
 
-/** The span renderer's capture hooks are process-local, so the transparent Resolve-style span
- * renders in its own process, beside the source encoders or before frame capture. */
+/** The span renderer's capture hooks are process-local, so a transparent overlay span renders in
+ * its own process, in its own scratch folder, beside the source encoders or before frame capture. */
 export async function renderForeground(input: {
   html: string;
   sources?: Record<string, string>;
@@ -34,9 +34,17 @@ export async function renderForeground(input: {
   signal: AbortSignal;
   progress: (event: Progress) => void;
 }) {
-  const { html, start, end, projectDir, entryFile, fps, signal, browsers } =
-    input;
-  const scratchDir = join(input.scratchDir, `title-${start}`);
+  const {
+    html,
+    start,
+    end,
+    projectDir,
+    entryFile,
+    scratchDir,
+    fps,
+    signal,
+    browsers,
+  } = input;
   signal.throwIfAborted();
   await mkdir(scratchDir);
   const outputPath = join(scratchDir, "layer.mov");
@@ -53,6 +61,9 @@ export async function renderForeground(input: {
         ...process.env,
         PRODUCER_MAX_WORKERS: String(browsers),
         PRODUCER_MIN_PARALLEL_FRAMES: String(Number.MAX_SAFE_INTEGER),
+        // Holds already skip an overlay's unchanged frames, and HyperFrames' own check for
+        // static frames can stall a Library block's capture for minutes before giving up.
+        HF_STATIC_DEDUP: "false",
       },
     },
   );
@@ -96,6 +107,6 @@ export async function renderForeground(input: {
   }
   signal.throwIfAborted();
   if (error || !complete || code !== 0)
-    throw new Error(error ?? "The transparent title render did not finish.");
+    throw new Error(error ?? "The transparent overlay render did not finish.");
   return { path: outputPath, start };
 }

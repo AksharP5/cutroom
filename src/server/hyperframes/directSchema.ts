@@ -66,12 +66,13 @@ const SourceLayerSchema = z.object({
     )
     .optional(),
 });
-/** A run drawn from one source, optionally with a managed title over it. */
+/** A run drawn from one source, optionally under overlays captured on their own layers. */
 const SourceSegmentSchema = SourceLayerSchema.extend({
   kind: z.literal("source"),
   start: frame,
   end: frame,
-  title: z.string().optional(),
+  /** The ids of the clips drawn over the picture, each a transparent layer, in track order. */
+  overlays: z.array(z.string()).min(1).optional(),
   clipStart: frame.optional(),
   /**
    * A cross dissolve between this picture and the covering clip beneath it, drawn as the browser
@@ -89,7 +90,7 @@ const SourceSegmentSchema = SourceLayerSchema.extend({
     .optional(),
   /** Lower-track composite grades, applied after placement, in track order. */
   adjustments: z.array(GradeSchema).optional(),
-  /** Grades on tracks above the title, applied to the footage and title together, in track order. */
+  /** Grades on tracks above the overlays, applied to the footage and overlays together, in track order. */
   overTitle: z.array(GradeSchema).optional(),
 });
 /** A run of frames the browser draws. */
@@ -118,20 +119,16 @@ export type CaptureSegment = z.infer<typeof CaptureSegmentSchema>;
 
 export type DirectPlanRefusal = { reason: string; captures?: CaptureSegment[] };
 
-/** Render one transparent span even when a title continues across a source cut. */
+/** Render one transparent span per overlay, even when it continues across a source cut. */
 export function foregroundSpans(segments: DirectPlan["segments"]) {
-  const spans: (DirectPlan["frames"] & { title: string })[] = [];
+  const spans: (DirectPlan["frames"] & { overlay: string })[] = [];
   for (const segment of segments) {
-    if (segment.kind !== "source" || segment.title === undefined) continue;
-    const previous = spans.at(-1);
-    if (previous?.title === segment.title && previous.end === segment.start)
-      previous.end = segment.end;
-    else
-      spans.push({
-        start: segment.start,
-        end: segment.end,
-        title: segment.title,
-      });
+    if (segment.kind !== "source") continue;
+    for (const overlay of segment.overlays ?? []) {
+      const previous = spans.findLast((span) => span.overlay === overlay);
+      if (previous?.end === segment.start) previous.end = segment.end;
+      else spans.push({ start: segment.start, end: segment.end, overlay });
+    }
   }
   return spans;
 }

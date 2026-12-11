@@ -81,14 +81,20 @@ type Piece = SourceSegment &
   MediaInput & {
     /** Lookups for the clip's grade, and the adjustments above it when they follow at once. */
     cubes: string[];
-    foreground?: TitleLayer;
+    /** The overlays' layers, in track order. */
+    foregrounds?: TitleLayer[];
     adjustmentCubes: string[];
     overTitleCubes: string[];
     /** The covering picture a dissolve fades this one over. */
     under?: Piece;
   };
-/** A title captured on its own transparent layer, over the export's frames start to end. */
-export type TitleLayer = { path: string; start: number; end: number };
+/** An overlay captured on its own transparent layer, over the export's frames start to end. */
+export type TitleLayer = {
+  overlay: string;
+  path: string;
+  start: number;
+  end: number;
+};
 /** An encoded run of frames, in the export's frame numbers. */
 export type EncodedPart = { start: number; end: number; path: string };
 
@@ -109,8 +115,8 @@ function partition(pieces: Piece[]) {
         inputs + opens > PART_INPUTS ||
         (part.length &&
           (part.at(-1)!.end !== start ||
-            piece.title !== undefined ||
-            part.at(-1)!.title !== undefined))
+            piece.overlays ||
+            part.at(-1)!.overlays))
       ) {
         parts.push(part);
         part = [];
@@ -625,7 +631,7 @@ type EncodePart = {
 
 function plainVideo(piece: SourceSegment) {
   return (
-    piece.title === undefined &&
+    !piece.overlays &&
     !piece.still &&
     !piece.placement &&
     !piece.grade &&
@@ -838,36 +844,42 @@ async function encodePartAttempt(
     // the browser does and as an untitled frame grades. Otherwise a title blends in matching
     // BT.709 YUV so fully clear title pixels leave the normalized source samples alone.
     const overTitle = piece.overTitleCubes.map(gradeLookup);
-    const rgb = !!piece.foreground && overTitle.length > 0;
+    const rgb = !!piece.foregrounds && overTitle.length > 0;
     const base = draw(piece, index, adjustments, rgb);
-    if (!piece.foreground) {
+    if (!piece.foregrounds) {
       chains.push(`${base}[p${index}]`);
       continue;
     }
-    const layer = opened++;
-    const offset = piece.start - piece.foreground.start;
-    // The layer is intra-frame. Seek to its packet, not a fractional frame that can round back.
-    inputs[layer] = [
-      ...(offset > 0
-        ? ["-ss", `${Math.floor((offset * fps.den * 1e6) / fps.num)}us`]
-        : []),
-      "-i",
-      piece.foreground.path,
-    ];
-    const title = `[${layer}:v]trim=end_frame=${piece.end - piece.start},settb=1/${fps.num},setpts=N*${fps.den}`;
-    chains.push(`${base}[base${index}]`);
-    // The title layer is limited-range BT.709 with straight alpha; naming the matrix keeps the
-    // conversion from depending on how FFmpeg carries the tag.
-    if (rgb)
-      chains.push(
-        `${title},scale=in_color_matrix=bt709:in_range=tv:flags=accurate_rnd,format=gbrap[title${index}]`,
-        `[base${index}][title${index}]${["overlay=shortest=1:format=gbrp:alpha=straight", ...overTitle, ...delivered].join(",")}[p${index}]`,
-      );
-    else
-      chains.push(
-        `${title},${deliveryMatrix},format=yuva420p[title${index}]`,
-        `[base${index}][title${index}]overlay=shortest=1:format=yuv420:alpha=straight,${deliveryTags}[p${index}]`,
-      );
+    chains.push(`${base}[s${index}_0]`);
+    // Each overlay draws over the ones below it, as the browser stacks their tracks.
+    for (const [order, foreground] of piece.foregrounds.entries()) {
+      const layer = opened++;
+      const offset = piece.start - foreground.start;
+      // The layer is intra-frame. Seek to its packet, not a fractional frame that can round back.
+      inputs[layer] = [
+        ...(offset > 0
+          ? ["-ss", `${Math.floor((offset * fps.den * 1e6) / fps.num)}us`]
+          : []),
+        "-i",
+        foreground.path,
+      ];
+      const title = `[${layer}:v]trim=end_frame=${piece.end - piece.start},settb=1/${fps.num},setpts=N*${fps.den}`;
+      const below = `[s${index}_${order}]`;
+      const last = order === piece.foregrounds.length - 1;
+      const above = last ? `[p${index}]` : `[s${index}_${order + 1}]`;
+      // The title layer is limited-range BT.709 with straight alpha; naming the matrix keeps the
+      // conversion from depending on how FFmpeg carries the tag.
+      if (rgb)
+        chains.push(
+          `${title},scale=in_color_matrix=bt709:in_range=tv:flags=accurate_rnd,format=gbrap[title${index}_${order}]`,
+          `${below}[title${index}_${order}]${["overlay=shortest=1:format=gbrp:alpha=straight", ...(last ? [...overTitle, ...delivered] : [])].join(",")}${above}`,
+        );
+      else
+        chains.push(
+          `${title},${deliveryMatrix},format=yuva420p[title${index}_${order}]`,
+          `${below}[title${index}_${order}]overlay=shortest=1:format=yuv420:alpha=straight${last ? `,${deliveryTags}` : ""}${above}`,
+        );
+    }
   }
   const total = pieces.reduce((sum, piece) => sum + piece.end - piece.start, 0);
   // Each piece is tagged BT.709 limited-range 4:2:0, as the capture path writes.
@@ -1013,7 +1025,7 @@ export async function encodeSourceParts(
     path: join(partsDir, `source-${String(index).padStart(4, "0")}.mp4`),
   }));
   const titled = (part: (typeof parts)[number]) =>
-    part.pieces.some((piece) => piece.title !== undefined);
+    part.pieces.some((piece) => piece.overlays);
   // Untitled parts go first, so they encode while the title layers are captured.
   const queue = [
     ...parts.filter((part) => !titled(part)),
@@ -1023,13 +1035,19 @@ export async function encodeSourceParts(
     if (!titled(part)) return part.pieces;
     const layers = (await input.titles) ?? [];
     return part.pieces.map((piece) => {
-      if (piece.title === undefined) return piece;
-      const foreground = layers.find(
-        ({ start, end }) => start <= piece.start && piece.start < end,
-      );
-      if (!foreground)
-        throw new Error(`Missing transparent layer for "${piece.title}".`);
-      return { ...piece, foreground };
+      if (!piece.overlays) return piece;
+      const foregrounds = piece.overlays.map((overlay) => {
+        const layer = layers.find(
+          (layer) =>
+            layer.overlay === overlay &&
+            layer.start <= piece.start &&
+            piece.start < layer.end,
+        );
+        if (!layer)
+          throw new Error(`Missing transparent layer for "${overlay}".`);
+        return layer;
+      });
+      return { ...piece, foregrounds };
     });
   };
   const encodeAll = async (encoder: VideoEncoder) => {

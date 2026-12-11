@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { defaultTreeAdapter, parse, serializeOuter } from "parse5";
+import type { DefaultTreeAdapterTypes } from "parse5";
 import { generatedCaptionChanges } from "../captions/captions";
 import { projectPath } from "../projects/path";
 import { transparentLayerStyle } from "../resolve/layers";
@@ -167,27 +168,25 @@ export async function captionExport(
       // A source that can't be proved identical still goes through the regular renderer.
     }
   }
+  if (!hosts.size) return;
   // Another scene can load CSS or run a script even when its host is hidden.
-  if (
-    !hosts.size ||
-    clips.some(
+  const layer =
+    !clips.some(
       (clip) =>
         (attribute(clip, "data-composition-src") !== undefined ||
           attribute(clip, "data-composition-id") !== undefined) &&
         !hosts.has(attribute(clip, "id") ?? ""),
-    )
-  )
-    return;
-  const layer = clips.every(
-    (clip) =>
-      hosts.has(attribute(clip, "id") ?? "") ||
-      attribute(clip, "data-hidden") !== undefined ||
-      (clip.tagName === "audio" &&
-        attribute(clip, "controls") === undefined &&
-        attribute(clip, "style") === undefined) ||
-      (clip.tagName === "hf-audio-group" && !clip.childNodes.length) ||
-      scriptAnchor(clip),
-  );
+    ) &&
+    clips.every(
+      (clip) =>
+        hosts.has(attribute(clip, "id") ?? "") ||
+        attribute(clip, "data-hidden") !== undefined ||
+        (clip.tagName === "audio" &&
+          attribute(clip, "controls") === undefined &&
+          attribute(clip, "style") === undefined) ||
+        (clip.tagName === "hf-audio-group" && !clip.childNodes.length) ||
+        scriptAnchor(clip),
+    );
   const visible = clips.flatMap((clip) => {
     const host = hosts.get(attribute(clip, "id") ?? "");
     return host && attribute(clip, "data-hidden") === undefined ? [host] : [];
@@ -196,7 +195,7 @@ export async function captionExport(
 }
 
 export function captionHolds(
-  hosts: readonly CaptionHost[],
+  hosts: readonly Pick<CaptionHost, "start" | "end" | "edges">[],
   range: NonNullable<ExportOptions["range"]>,
   fps: Fps,
 ) {
@@ -219,4 +218,34 @@ export function captionHolds(
   }
   if (frames.size < range.end - range.start)
     return [...frames].sort((a, b) => a - b);
+}
+
+/** Scenes whose own markup blends with or filters the picture beneath them, which only the whole frame draws. */
+export async function backdropScenes(
+  html: string,
+  projectDir: string,
+  sources: Record<string, string> | undefined,
+) {
+  const found = new Set<string>();
+  if (!html.includes("data-composition-src")) return found;
+  const visit = async (node: DefaultTreeAdapterTypes.ParentNode) => {
+    for (const element of elements(node)) {
+      const id = attribute(element, "id");
+      const src = attribute(element, "data-composition-src");
+      if (id && src) {
+        const source = await projectPath({ path: projectDir }, src)
+          .then((path) => sources?.[path] ?? readFile(path, "utf8"))
+          .catch(() => "");
+        if (
+          /mix-blend-mode|backdrop-filter|mixBlendMode|backdropFilter/.test(
+            source,
+          )
+        )
+          found.add(id);
+      }
+      await visit(element);
+    }
+  };
+  await visit(parse(html));
+  return found;
 }

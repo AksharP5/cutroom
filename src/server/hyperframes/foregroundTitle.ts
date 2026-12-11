@@ -128,3 +128,41 @@ export function foregroundDocument(
     handles: new Map(),
   });
 }
+
+/**
+ * A managed title's span and the times its picture changes, in composition seconds: each frame of
+ * its entrance and exit. Between them it holds, so one captured frame covers the rest.
+ */
+export function titleMotion(html: string, id: string, fps: Fps) {
+  const find = (
+    node: DefaultTreeAdapterTypes.ParentNode,
+  ): Element | undefined => {
+    for (const child of node.childNodes) {
+      if (!defaultTreeAdapter.isElementNode(child)) continue;
+      if (child.attrs.some(({ name, value }) => name === "id" && value === id))
+        return child;
+      const found = find(child);
+      if (found) return found;
+    }
+  };
+  const element = find(parse(html));
+  if (!element || foregroundId(element, fps) !== id) return;
+  const attrs = Object.fromEntries(
+    element.attrs.map(({ name, value }) => [name, value]),
+  );
+  const start = Number(attrs["data-start"]);
+  const duration = Number(attrs["data-duration"]);
+  const entrance = Number(attrs["data-title-in-duration"]);
+  const exit = Number(attrs["data-title-out-duration"]);
+  // The stylesheet shrinks an entrance and exit longer than the clip together.
+  const fit = Math.min(1, duration / Math.max(entrance + exit, 0.001));
+  const frame = fps.den / fps.num;
+  const frames = Math.round(duration / frame);
+  const entering = Math.ceil((entrance * fit) / frame);
+  const exiting = Math.floor((duration - exit * fit) / frame);
+  const edges: number[] = [];
+  for (let index = 0; index < frames; index++)
+    if (index <= entering || index >= exiting)
+      edges.push(start + index * frame);
+  return { start, end: start + duration, edges };
+}
