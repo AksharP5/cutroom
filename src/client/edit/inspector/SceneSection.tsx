@@ -1,8 +1,8 @@
-import { SCENES, SCENE_NAMES, angleOf } from "../../../shared/timeline/scene";
+import { SCENES, SCENE_NAMES } from "../../../shared/timeline/scene";
 import type { Scene } from "../../../shared/timeline/scene";
 import type { Clip, Timeline } from "../../../shared/timeline/schema";
 import { SelectMenu } from "../../components/SelectMenu";
-import { sceneCommands } from "../keys";
+import { sceneCommands, selectedScenes } from "../keys";
 import { editTimeline } from "../timeline";
 import { transport } from "../transport";
 import { FieldRow } from "./ValueField";
@@ -22,12 +22,10 @@ export function SceneSection({
   timeline: Timeline;
   clips: readonly Clip[];
 }) {
-  const scenes = new Set<Scene | "none">(
-    clips.flatMap((clip) =>
-      angleOf(timeline, clip) ? [clip.scene ?? "none"] : [],
-    ),
-  );
-  const [value = "none"] = scenes;
+  const { scenes, onlySynced } = selectedScenes(timeline, clips);
+  if (!onlySynced || !scenes.size) return null;
+  const [first] = scenes;
+  const value = first ?? "none";
   const mixed = scenes.size > 1;
   return (
     <section className="inspector-section inspector-scene">

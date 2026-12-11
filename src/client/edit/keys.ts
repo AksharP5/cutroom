@@ -3,6 +3,7 @@ import {
   apply,
   clipEnd,
   cutRoom,
+  mergeRanges,
   planBatchTransitions,
   toFrames,
 } from "../../shared/timeline/apply";
@@ -234,16 +235,39 @@ function trimEditPoint(
 }
 
 /** Synced camera and screen pictures, and every clip linked to one, such as their sound. */
-export function rolePieces(timeline: Timeline, clips: readonly Clip[]) {
+function selectedRuns(timeline: Timeline, clips: readonly Clip[]) {
   const links = new Set(
     timeline.clips.flatMap((clip) =>
       clip.link && angleOf(timeline, clip) ? [clip.link] : [],
     ),
   );
-  return clips.filter(
+  const pieces = clips.filter(
     (clip) =>
       !!angleOf(timeline, clip) || (clip.link !== null && links.has(clip.link)),
   );
+  return {
+    runs: mergeRanges(pieces.map((clip) => [clip.start, clipEnd(clip)])),
+    onlySynced: pieces.length === clips.length,
+  };
+}
+
+function editableAngles(timeline: Timeline) {
+  const locked = new Set(
+    timeline.tracks.filter((track) => track.locked).map((track) => track.index),
+  );
+  return timeline.clips.filter(
+    (clip) => !locked.has(clip.track) && angleOf(timeline, clip),
+  );
+}
+
+export function selectedScenes(timeline: Timeline, clips: readonly Clip[]) {
+  const { runs, onlySynced } = selectedRuns(timeline, clips);
+  const scenes = new Set<Scene | null>();
+  if (runs.length)
+    for (const clip of editableAngles(timeline))
+      if (runs.some(([from, to]) => clip.start < to && clipEnd(clip) > from))
+        scenes.add(clip.scene ?? null);
+  return { scenes, onlySynced };
 }
 
 /**
@@ -256,7 +280,7 @@ export function sceneCommands(
   target: EditTarget,
   scene: Scene | null,
 ): CommandInput[] {
-  const angles = timeline.clips.filter((clip) => angleOf(timeline, clip));
+  const angles = editableAngles(timeline);
   const settled = (from: number, to: number) =>
     angles.every(
       (clip) =>
@@ -264,24 +288,16 @@ export function sceneCommands(
         clipEnd(clip) <= from ||
         (clip.scene ?? null) === scene,
     );
-  const selected = rolePieces(timeline, selectedIn(timeline, target)).toSorted(
-    (a, b) => a.start - b.start,
-  );
-  if (selected.length) {
-    const runs: { from: number; to: number }[] = [];
-    for (const clip of selected) {
-      const last = runs.at(-1);
-      if (last && clip.start <= last.to)
-        last.to = Math.max(last.to, clipEnd(clip));
-      else runs.push({ from: clip.start, to: clipEnd(clip) });
-    }
+  const { runs } = selectedRuns(timeline, selectedIn(timeline, target));
+  if (runs.length) {
     return runs
-      .filter(({ from, to }) => !settled(from, to))
-      .map((run) => ({ type: "setScene", ...run, scene }));
+      .filter(([from, to]) => !settled(from, to))
+      .map(([from, to]) => ({ type: "setScene", from, to, scene }));
   }
   const { frame } = target;
   const camera = (clip: Clip) => angleOf(timeline, clip)?.role === "camera";
-  const lead = angles.find((clip) => camera(clip) && spans(clip, frame));
+  const cameras = timeline.clips.filter(camera);
+  const lead = cameras.find((clip) => spans(clip, frame));
   if (!lead)
     throw new TimelineError(
       "not_found",
@@ -293,7 +309,7 @@ export function sceneCommands(
     );
   const current = lead.scene ?? null;
   let to = clipEnd(lead);
-  for (const clip of angles.toSorted((a, b) => a.start - b.start))
+  for (const clip of cameras.toSorted((a, b) => a.start - b.start))
     if (
       clip.src === lead.src &&
       clip.start === to &&

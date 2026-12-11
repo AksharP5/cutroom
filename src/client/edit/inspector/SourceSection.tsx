@@ -1,8 +1,9 @@
 import { CaretRight } from "@phosphor-icons/react";
+import { useRef } from "react";
 import { clipEnd } from "../../../shared/timeline/apply";
 import { DEFAULT_HEAD, placeScenes } from "../../../shared/timeline/scene";
 import type { Box } from "../../../shared/timeline/scene";
-import type { Fps, Timeline } from "../../../shared/timeline/schema";
+import type { Clip, Fps, Timeline } from "../../../shared/timeline/schema";
 import { SelectMenu } from "../../components/SelectMenu";
 import {
   cancelPositionPreview,
@@ -51,6 +52,7 @@ export function SourceSection({
   const source = timeline.sources?.[src];
   const head = source?.head ?? DEFAULT_HEAD;
   const name = src.split("/").at(-1);
+  const previewed = useRef<Clip | undefined>(undefined);
   const piece = () => {
     const at = transport.use.getState().frame;
     return timeline.clips.find(
@@ -62,10 +64,19 @@ export function SourceSection({
         at < clipEnd(clip),
     );
   };
+  const cancel = () => {
+    const shown = previewed.current;
+    if (!shown) return;
+    previewed.current = undefined;
+    cancelPositionPreview(shown.id, shown.x ?? 0, shown.y ?? 0);
+    cancelTransformPreview(shown.id, shown);
+  };
   /** Draws the scene piece under the playhead as the server will place it, ahead of the reload. */
   const draft = (next: Box) => {
     const shown = piece();
+    if (shown?.id !== previewed.current?.id) cancel();
     if (!shown || !source || !frame) return undefined;
+    previewed.current = shown;
     const placed = placeScenes(
       {
         ...timeline,
@@ -77,20 +88,16 @@ export function SourceSection({
     previewTransform(shown.id, placed, shown);
     return shown;
   };
-  const cancel = () => {
-    const shown = piece();
-    if (!shown) return;
-    cancelPositionPreview(shown.id, shown.x ?? 0, shown.y ?? 0);
-    cancelTransformPreview(shown.id, shown);
-  };
   const setHead = async (next: Box | null) => {
     const shown = draft(next ?? DEFAULT_HEAD);
+    previewed.current = undefined;
     const saved = editTimeline(projectId, "Set head box", () => [
       { type: "setSource", src, head: next },
     ]);
+    if (!shown) return saved;
     await Promise.all([
       commitPositionPreview(() => saved),
-      shown && commitTransformPreview(shown, () => saved),
+      commitTransformPreview(shown, () => saved),
     ]);
   };
   return (

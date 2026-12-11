@@ -7,7 +7,12 @@ import type {
   Timeline,
   Track,
 } from "../src/shared/timeline/schema";
-import { editKeys, matchFrame, editedPlayhead } from "../src/client/edit/keys";
+import {
+  editKeys,
+  matchFrame,
+  editedPlayhead,
+  selectedScenes,
+} from "../src/client/edit/keys";
 import { countingIds } from "./clip-ids";
 
 const clip = (
@@ -525,6 +530,19 @@ test("scene keys paint forward from the playhead like a switcher, or set the sel
   ).toEqual(["camera", "screen", "camera", "side"]);
   // A tap that changes nothing adds no cut and no undo step.
   expect(press("cutroomSceneSide", painted, 240)).toEqual([]);
+  const voice = painted.clips.find(
+    (item) => item.kind === "audio" && item.start === 60,
+  )!;
+  expect(selectedScenes(painted, [voice]).scenes).toEqual(new Set(["screen"]));
+  expect(press("cutroomSceneNone", painted, 240, [voice.id])).toEqual([
+    { type: "setScene", from: 60, to: 120, scene: null },
+  ]);
+  const locked = {
+    ...take,
+    tracks: sequence([{ index: 0, locked: true }]).tracks,
+  };
+  const side = tap(locked, "cutroomSceneSide", 60);
+  expect(press("cutroomSceneSide", side, 120)).toEqual([]);
 
   const screenRun = painted.clips.find(
     (item) => item.src === "camera.mp4" && item.start === 60,

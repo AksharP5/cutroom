@@ -75,7 +75,6 @@ import { pendingEdit } from "../../../shared/timeline/reviewChanges";
 import { SelectionSummary } from "./SelectionSummary";
 import { SceneSection } from "./SceneSection";
 import { SourceSection } from "./SourceSection";
-import { rolePieces } from "../keys";
 import { ChangeList } from "./ChangeList";
 import { TimelineOverview } from "./TimelineOverview";
 import { transport } from "../transport";
@@ -413,13 +412,6 @@ export function Inspector({
       : [];
   const selected =
     timeline?.clips.filter((item) => selection.ids.has(item.id)) ?? [];
-  // Scene shows while every selected clip is a synced piece.
-  const sceneClips =
-    timeline &&
-    selected.length &&
-    rolePieces(timeline, selected).length === selected.length
-      ? selected
-      : null;
   const sources = [
     ...new Set(
       subject?.members.flatMap((item) =>
@@ -601,13 +593,11 @@ export function Inspector({
             fps={timeline.fps}
           />
           {reviewFirst && changeList}
-          {sceneClips && (
-            <SceneSection
-              projectId={projectId}
-              timeline={timeline}
-              clips={sceneClips}
-            />
-          )}
+          <SceneSection
+            projectId={projectId}
+            timeline={timeline}
+            clips={selected}
+          />
           {sound.length > 0 && (
             <details
               open={audioOpen}
@@ -802,13 +792,11 @@ export function Inspector({
               disabled={track?.track.locked ?? false}
             />
           )}
-          {sceneClips && (
-            <SceneSection
-              projectId={projectId}
-              timeline={timeline}
-              clips={sceneClips}
-            />
-          )}
+          <SceneSection
+            projectId={projectId}
+            timeline={timeline}
+            clips={selected}
+          />
           {sources.map((src) => (
             <SourceSection
               key={src}
