@@ -11,7 +11,7 @@ import type {
 export const HOLD_MS = 250;
 
 /**
- * J, K and L as Resolve plays them together. Alone, J and L shuttle and K stops. While K is
+ * How J, K and L work together. Alone, J and L shuttle and K stops. While K is
  * held, a tap of J or L steps one frame that way, and holding it plays at half speed. Releasing
  * either key stops that half-speed play.
  */

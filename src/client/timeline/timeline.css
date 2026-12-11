@@ -1032,7 +1032,7 @@ input.tl-track-gain {
 .tl-label:not([data-held]) > .tl-name {
   z-index: 1;
 }
-/* Linked picture and sound that drifted apart, by how many frames, as Resolve marks them. */
+/* Linked picture and sound that drifted apart, by how many frames. */
 .tl-sync {
   flex: none;
   padding: 1px 3px;
@@ -1243,6 +1243,13 @@ input.tl-track-gain {
   top: calc(var(--size-clip-name) + 1px);
   bottom: 1px;
   z-index: var(--z-clip-selected);
+  container-type: inline-size;
+  pointer-events: auto;
+  cursor: pointer;
+}
+.tl-transition-face {
+  position: absolute;
+  inset: 0;
   border-inline: var(--stroke-hair) solid var(--transition-line);
   background:
     linear-gradient(
@@ -1252,8 +1259,7 @@ input.tl-track-gain {
       transparent calc(50% + 1px)
     ),
     var(--transition-fill);
-  pointer-events: auto;
-  cursor: pointer;
+  pointer-events: none;
 }
 .tl-transition-hover {
   position: absolute;
@@ -1269,7 +1275,22 @@ input.tl-track-gain {
 .tl-transition.selected {
   --transition-fill: var(--transition-fill-selected);
   --transition-line: var(--selection);
+}
+.tl-transition.selected .tl-transition-face {
   box-shadow: inset 0 0 0 var(--stroke-hair) var(--selection);
+}
+/* Under 12px a transition is one line at its cut, so a zoomed-out lane of them reads as plain ticks. */
+@container (width < 12px) {
+  .tl-transition-face {
+    inset: 0 auto 0 calc(50% - var(--stroke-hair) / 2);
+    width: var(--stroke-hair);
+    border: 0;
+    background: var(--glyph);
+    box-shadow: none;
+  }
+  .tl-transition.selected .tl-transition-face {
+    background: var(--selection);
+  }
 }
 .tl-transition.on-audio,
 .tl-transition-length.on-audio {

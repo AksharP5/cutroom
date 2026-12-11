@@ -119,7 +119,7 @@ export function useInspectorChanges(
   );
 }
 
-/** The open timeline's agent passes that wait on the owner, for Review and its tab's count. */
+/** The open timeline's agent passes waiting for review, for Review and its tab's count. */
 export function useProjectReviewChanges(projectId: string, visible: boolean) {
   return useDetails(
     projectId,

@@ -683,7 +683,7 @@ test("a Script cut takes a captions piece it covers alone, leaving its linked fo
         },
       );
 
-    // A title of the owner's on another track that only follows still refuses the cut.
+    // A hand-placed title on another track that only follows still refuses the cut.
     await edit(
       {
         type: "setTrack",

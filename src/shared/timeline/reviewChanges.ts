@@ -66,7 +66,7 @@ export function ledgerChanges(edits: ClipEdits, clipIds?: ReadonlySet<string>) {
 }
 
 /**
- * Agent passes still waiting for the owner: pending edits grouped by the history entry that
+ * Agent passes still waiting for review: pending edits grouped by the history entry that
  * made them, one row per pass however many clips it touched.
  */
 export const pendingPasses = (edits: ClipEdits) =>
@@ -83,7 +83,7 @@ export type InspectorChange = z.infer<typeof InspectorChangeSchema>;
 export const ReviewChangesSchema = z.object({
   /** Any agent edit waits, including one made for a note. */
   hasChanges: z.boolean(),
-  /** Passes that wait on the owner, except those waiting as a note still in play: they count as the note. */
+  /** Passes that wait for review, except those waiting as a note still in play: they count as the note. */
   pending: z.number().int().nonnegative(),
   changes: z.array(InspectorChangeSchema),
 });

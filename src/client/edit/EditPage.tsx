@@ -665,7 +665,7 @@ export function EditPage({
         from: frame,
         to: frame,
       };
-      // Resolve's default pre-roll and post-roll.
+      // Play Around uses two seconds of pre-roll and post-roll.
       const roll = toFrames(2, fps);
       player.playAround(span.from - roll, span.to + roll);
     },

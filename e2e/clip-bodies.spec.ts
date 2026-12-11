@@ -129,7 +129,7 @@ for (const dpr of [1, 2])
         .poll(async () => (await drawn("bed", middle)).alpha)
         .toBe(255);
       expect((await drawn("bed", 3)).alpha).toBe(0);
-      // Sound is green, as in Resolve, and a music bed sits a step darker than the speech recorded
+      // Sound is green, and a music bed sits a step darker than the speech recorded
       // with a picture.
       const bed = await drawn("bed", middle);
       expect(bed.green).toBeGreaterThan(Math.max(bed.red, bed.blue));

@@ -316,7 +316,7 @@ export function previewMix(scope: MixScope, strip: string, volume: number) {
   for (const target of mixTargets) target(draft);
 }
 
-/** Shift+D shows every clip ungraded in the viewer, as Resolve's bypass does, until pressed again. */
+/** Shift+D shows every clip ungraded in the viewer until pressed again. */
 export const useGradeBypass = create<{ bypass: boolean }>(() => ({
   bypass: false,
 }));
@@ -389,7 +389,7 @@ export function connectPreview(
     string,
     { resolve(reply: Reply): void; reject(error: Error): void; timer: number }
   >();
-  /** Requests given up on, whose late replies are expected and say nothing to the owner. */
+  /** Requests given up on, whose late replies are expected and show no error. */
   const abandoned = new Set<string>();
   let copies: PreviewCopies = null;
   let footagePending = false;

@@ -18,13 +18,13 @@ import { projectFixture } from "./project-fixture";
 
 /**
  * Random takes run through Script the way a person would use it: razors in the take, often several
- * in one pause, a music bed and B-roll before, at or inside the take, captions the owner split, and
+ * in one pause, a music bed and B-roll before, at or inside the take, manually split captions, and
  * cuts and restores in random order. Every edit must succeed and leave a timeline the editor reads
  * back as the engine wrote it, with no empty clip, linked clips in step, every kept word whole and
  * nothing left of a cut word. Restoring every word gives back the timeline as it was, razors aside.
  *
  * Two kinds of clip are left out of that last check, since a restore can't tell what the cut did
- * from what the owner did by hand: a clip with an edge inside a stretch a cut took (its head or
+ * from manual edits: a clip with an edge inside a stretch a cut took (its head or
  * tail went with the cut, or was trimmed), and captions once every word was cut (they went with the
  * words, or were deleted).
  *
@@ -384,7 +384,7 @@ async function runCase(seed: number, media: string) {
             changed.add(base(clip.id));
       }
       // With every word cut nothing is left to caption, and the cut takes the captions clip with
-      // it; a restore can't tell that from the owner deleting them.
+      // it; a restore can't tell that from a manual deletion.
       if (reply.words.every(({ cut }) => cut))
         for (const clip of before)
           if (clip.kind === "composition") changed.add(base(clip.id));

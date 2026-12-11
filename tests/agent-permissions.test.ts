@@ -100,7 +100,7 @@ test("claiming, finishing, blocking, and releasing a note and choosing destinati
     "project_import",
   ])
     expect(asks(name)).toEqual({ claude: true, codex: true });
-  // The owner's own native rule still wins over Cutroom's default.
+  // A native permission rule still wins over Cutroom's default.
   expect(
     codexToolPermissions(false, [
       { tools: { review_claim: { approval_mode: "prompt" } } },

@@ -14,6 +14,7 @@ import {
   ExportOptionsSchema,
   ExportDestinationSchema,
   GifLoopSchema,
+  ExportMaxBitrateSchema,
   exportRange,
   exportFilename,
 } from "../../shared/export";
@@ -275,7 +276,7 @@ function ExportDialog({
   onClose(): void;
 }) {
   const timeline = useTimeline((state) => state.view?.timeline);
-  // The dialog renders the composition the editor shows, as Resolve delivers the open timeline.
+  // The dialog renders the composition the editor shows.
   const name = compositionExportName(
     projectName,
     useTimeline((state) => state.composition),
@@ -307,6 +308,7 @@ function ExportDialog({
       ? resolveExport
       : null;
   const [gifLoop, setGifLoop] = useState("0");
+  const [maxBitrate, setMaxBitrate] = useState("");
   const [sizeChoice, setSizeChoice] = useState<ExportSize>("project");
   const [rate, setRate] = useState<RateChoice>("project");
   const [gpu, setGpu] = useState(true);
@@ -465,8 +467,18 @@ function ExportDialog({
       ? GifLoopSchema.safeParse(gifLoop.trim() ? Number(gifLoop) : NaN)
       : null;
   const invalidLoop = loop?.success === false;
+  const bitrate =
+    format === "mp4" && maxBitrate.trim()
+      ? ExportMaxBitrateSchema.safeParse(Number(maxBitrate))
+      : null;
+  const invalidBitrate = bitrate?.success === false;
   const cannotExport =
-    loading || !!destinationError || !timeline || !frames || invalidLoop;
+    loading ||
+    !!destinationError ||
+    !timeline ||
+    !frames ||
+    invalidLoop ||
+    invalidBitrate;
   const marksDisabled =
     timeline?.range.in === null || timeline?.range.out === null;
   const displayedFilename =
@@ -536,6 +548,7 @@ function ExportDialog({
       format,
       gifLoop: loop?.data,
       fps: outputFps,
+      maxBitrate: bitrate?.data,
       size: outputSize,
       resolution: sizeOptions.find((option) => option.value === sizeChoice)
         ?.size.resolution,
@@ -774,6 +787,33 @@ function ExportDialog({
                         options={rateOptions}
                       />
                     </label>
+                  )}
+                  {!forResolve && format === "mp4" && (
+                    <>
+                      <label className="export-field">
+                        <span className="export-label">Bitrate limit</span>
+                        <input
+                          type="number"
+                          min={0}
+                          step="any"
+                          placeholder="None"
+                          value={maxBitrate}
+                          aria-invalid={invalidBitrate || undefined}
+                          aria-describedby="export-bitrate-hint"
+                          onChange={(event) =>
+                            setMaxBitrate(event.target.value)
+                          }
+                        />
+                      </label>
+                      <p
+                        className="export-hint export-hint-indent"
+                        id="export-bitrate-hint"
+                      >
+                        {invalidBitrate
+                          ? "Enter a number of Mbps above 0."
+                          : "Mbps"}
+                      </p>
+                    </>
                   )}
                   {!forResolve && format === "gif" && (
                     <>

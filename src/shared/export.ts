@@ -102,6 +102,9 @@ export function exportSize(
 export const exportRates = [24, 25, 30, 60] as const;
 export const ExportRateSchema = z.literal(exportRates);
 
+/** An MP4's picture bitrate cap in Mbps, on top of its quality. */
+export const ExportMaxBitrateSchema = z.number().positive();
+
 /** The rate an export plays at. GIF stops at 30 fps, as HyperFrames' render route does. */
 export const exportFps = (format: ExportFormat, fps: Fps): Fps =>
   format === "gif" && fps.num / fps.den > 30 ? { num: 30, den: 1 } : fps;
@@ -160,11 +163,20 @@ export const ExportStartSchema = ExportDestinationSchema.partial()
       .describe(
         "Encode on an NVIDIA GPU when every frame is drawn from the sources and NVENC works",
       ),
+    maxBitrate: ExportMaxBitrateSchema.optional().describe(
+      "MP4 only: the most megabits per second the picture may use, on top of quality, for upload limits; omit for none",
+    ),
     variables: VariableValuesSchema.optional().describe(
       "Composition variable overrides by id, as variables_list declares them, like hyperframes render --variables. Each value must fit its declaration; omitted variables render their defaults. The preview's overrides are not applied unless passed here",
     ),
   })
-  .superRefine(({ format, filename }, context) => {
+  .superRefine(({ format, filename, maxBitrate }, context) => {
+    if (maxBitrate !== undefined && format !== "mp4")
+      context.addIssue({
+        code: "custom",
+        path: ["maxBitrate"],
+        message: "A bitrate limit applies to MP4 only.",
+      });
     if (filename === undefined) return;
     if (format === "resolve") {
       if (!folderName.test(filename))
