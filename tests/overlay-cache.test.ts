@@ -11,7 +11,6 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  localOverlay,
   overlayCache,
   type Overlay,
 } from "../src/server/hyperframes/overlayCache";
@@ -23,7 +22,7 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
     const dir = join(projectDir, ".cutroom/cache/overlays");
     const scene = join(projectDir, "scenes/card.html");
     const font = join(projectDir, "font.woff2");
-    const output = join(projectDir, "render.mov");
+    const output = join(projectDir, ".cutroom/render.mov");
     const signal = new AbortController().signal;
     const layer: Overlay = {
       projectDir,
@@ -37,9 +36,11 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
       sources: {},
     };
     const cache = (changes: Partial<Overlay> = {}) =>
-      overlayCache(localOverlay({ ...layer, ...changes }), signal);
+      overlayCache({ ...layer, ...changes }, signal);
     try {
       await mkdir(join(projectDir, "scenes"));
+      await mkdir(join(projectDir, ".cutroom"));
+      await writeFile(join(projectDir, layer.entryFile), layer.html);
       await writeFile(scene, '<template><link href="card.css"></template>');
       await writeFile(
         join(projectDir, "scenes/card.css"),
@@ -59,7 +60,9 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
         holds: [96, 98],
         sources: { [join(projectDir, "other.html")]: "unrelated" },
       });
-      expect(await moved.restore(join(projectDir, "moved.mov"))).toBe(true);
+      expect(await moved.restore(join(projectDir, ".cutroom/moved.mov"))).toBe(
+        true,
+      );
       for (const change of [
         { start: 37, end: 40, holds: [37, 39] },
         { quality: "high" as const },
@@ -89,6 +92,32 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
       expect(await Bun.file(join(dir, "other.mov")).text()).toBe(
         "not a cache entry",
       );
+
+      const image = join(projectDir, "card.png");
+      await writeFile(image, "pink");
+      await writeFile(
+        scene,
+        `<div style="background-image:image-set('/card.png' 1x)"></div>`,
+      );
+      await (await cache()).save(output);
+      await writeFile(image, "green");
+      expect(await (await cache()).restore(join(dir, "stale.mov"))).toBe(false);
+
+      await writeFile(
+        scene,
+        `<script>window.addEventListener('hf-seek', e => draw(e.detail.time, '/card' + '.png'))</script>`,
+      );
+      await (await cache()).save(output);
+      expect(await (await cache()).restore(join(dir, "same.mov"))).toBe(true);
+      const later = await cache({
+        html: layer.html.replace('data-start="1"', 'data-start="3"'),
+        start: 96,
+        end: 99,
+        holds: [96, 98],
+      });
+      expect(await later.restore(join(dir, "shifted.mov"))).toBe(false);
+      await writeFile(image, "pink");
+      expect(await (await cache()).restore(join(dir, "stale.mov"))).toBe(false);
     } finally {
       await rm(projectDir, { recursive: true, force: true });
     }

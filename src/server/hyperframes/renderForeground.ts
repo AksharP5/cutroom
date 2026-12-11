@@ -5,7 +5,7 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { ExportStageSchema } from "../../shared/export.ts";
-import { localOverlay, overlayCache, type Overlay } from "./overlayCache.ts";
+import { overlayCache, type Overlay } from "./overlayCache.ts";
 
 const Event = z.discriminatedUnion("type", [
   z.object({
@@ -32,14 +32,13 @@ export async function renderForeground(
   const { projectDir, entryFile, scratchDir, fps, signal, browsers } = input;
   signal.throwIfAborted();
   await mkdir(scratchDir);
-  const layer = localOverlay(input);
-  const { html, start, end, holds } = layer;
+  const { html, start, end, holds } = input;
   const cacheError = (error: unknown) => {
     signal.throwIfAborted();
     console.warn("Could not cache the transparent overlay:", error);
   };
   const cache =
-    input.cache && (await overlayCache(layer, signal).catch(cacheError));
+    input.cache && (await overlayCache(input, signal).catch(cacheError));
   const restored = join(scratchDir, "cached.mov");
   if (cache && (await cache.restore(restored).catch(cacheError)))
     return { path: restored, start: input.start, reused: true };

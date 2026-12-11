@@ -33,7 +33,8 @@ export function sourceReferences(source: string, path: string): string[] {
           ].includes(attr.name)
         )
           references.push(attr.value);
-        if (attr.name === "style") references.push(...css(attr.value));
+        if (attr.name === "style")
+          references.push(...css(attr.value), ...quoted(attr.value));
         if (attr.name === "srcset")
           for (const entry of attr.value.split(","))
             references.push(entry.trim().split(/\s+/)[0]!);

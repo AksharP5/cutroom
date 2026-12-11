@@ -18,10 +18,12 @@ import hyperframes from "hyperframes/package.json" with { type: "json" };
 import { defaultTreeAdapter, parse, serialize } from "parse5";
 import type { DefaultTreeAdapterTypes } from "parse5";
 import type { ExportQuality } from "../../shared/export.ts";
+import { MEDIA_TRASH } from "../../shared/media.ts";
 import { projectSourceTypes } from "../../shared/sourcePaths.ts";
 import type { Fps } from "../../shared/timeline/schema.ts";
 import { sourceReferences } from "../projects/edited.ts";
 import { projectPath, projectStatePath } from "../projects/path.ts";
+import { APP_STATE_DIR, previewTimingPolicy } from "./previewTimingPolicy.ts";
 import { restoreSourcePart, saveSourcePart } from "./sourcePartCache.ts";
 
 const maxBytes = 10_000_000_000;
@@ -38,8 +40,8 @@ export type Overlay = {
   quality: ExportQuality;
 };
 
-/** Render on the layer's own clock, including when the export starts halfway through it. */
-export function localOverlay(input: Overlay) {
+/** A declarative layer depends on the frames within its host, not the host's placement. */
+function localOverlay(input: Overlay) {
   const document = parse(input.html);
   const children = (node: DefaultTreeAdapterTypes.ParentNode) =>
     node.childNodes.filter(defaultTreeAdapter.isElementNode);
@@ -64,24 +66,28 @@ export function localOverlay(input: Overlay) {
   };
 }
 
-async function overlayKey(layer: Overlay) {
-  const { projectDir, entryFile, html, sources } = layer;
+async function overlayKey(input: Overlay) {
+  const { projectDir, entryFile, html, sources } = input;
   const hash = createHash("sha256");
-  hash.update(
-    JSON.stringify([
-      hyperframes.version,
-      entryFile,
-      html,
-      layer.start,
-      layer.end,
-      layer.holds,
-      layer.fps,
-      layer.quality,
-    ]),
-  );
+  const fingerprint = async (path: string, absolute: string) => {
+    const info = await stat(absolute, { bigint: true });
+    if (!info.isFile()) return;
+    hash.update(
+      JSON.stringify([
+        path,
+        String(info.size),
+        String(info.mtimeNs),
+        sources[absolute],
+      ]),
+    );
+    return true;
+  };
+  const timing = previewTimingPolicy(projectDir);
   const pending = new Map([[entryFile, html]]);
   const seen = new Set([entryFile]);
   for (const [owner, source] of pending) {
+    timing.read(join(projectDir, owner), source);
+    if (!timing.contract()) break;
     const scenes = new Set(
       /\.html?$/i.test(owner) ? collectSubCompositionSrcs(source) : [],
     );
@@ -97,21 +103,56 @@ async function overlayKey(layer: Overlay) {
       if (seen.has(path)) continue;
       seen.add(path);
       const absolute = await projectPath({ path: projectDir }, path);
-      const info = await stat(absolute, { bigint: true });
-      if (!info.isFile()) continue;
-      const override = sources[absolute];
-      hash.update(
-        JSON.stringify([
-          path,
-          String(info.size),
-          String(info.mtimeNs),
-          override,
-        ]),
-      );
+      if (!(await fingerprint(path, absolute))) continue;
       if (projectSourceTypes.has(extname(path).toLowerCase()))
-        pending.set(path, override ?? (await readFile(absolute, "utf8")));
+        pending.set(
+          path,
+          sources[absolute] ?? (await readFile(absolute, "utf8")),
+        );
     }
   }
+  // Scripts can read the root clock and construct URLs that appear nowhere in the markup.
+  if (!timing.contract()) {
+    const visit = async (dir: string) => {
+      const entries = await readdir(join(projectDir, dir), {
+        withFileTypes: true,
+      });
+      for (const entry of entries.sort((a, b) =>
+        a.name.localeCompare(b.name),
+      )) {
+        const path = join(dir, entry.name);
+        if (
+          [
+            entryFile,
+            APP_STATE_DIR,
+            MEDIA_TRASH,
+            ".git",
+            "node_modules",
+          ].includes(path)
+        )
+          continue;
+        if (entry.isSymbolicLink())
+          throw new Error("Cannot track linked scene assets.");
+        if (entry.isDirectory()) await visit(path);
+        else if (entry.isFile() && !seen.has(path))
+          await fingerprint(path, join(projectDir, path));
+      }
+    };
+    await visit("");
+  }
+  const layer = timing.contract() ? localOverlay(input) : input;
+  hash.update(
+    JSON.stringify([
+      hyperframes.version,
+      entryFile,
+      layer.html,
+      layer.start,
+      layer.end,
+      layer.holds,
+      layer.fps,
+      layer.quality,
+    ]),
+  );
   return hash.digest("hex");
 }
 
