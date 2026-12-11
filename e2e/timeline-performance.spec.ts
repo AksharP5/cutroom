@@ -210,6 +210,7 @@ declare global {
         eventTiming: number | null;
         dropped: number;
         stalls: number;
+        blocked: number;
         frames: number;
         interval: number;
       };
@@ -236,18 +237,25 @@ const gpu = process.env.CUTROOM_E2E_GPU === "1";
  * A stall is two or more refreshes in a row that drew nothing new; single dropped
  * frames swing between runs of the same code, so the log keeps every one and the gate counts
  * stalls. An edit commits with about three stalls on GitHub's software runner, and W with four,
- * so there the ceiling is five; with the GPU it stays three. A third of drag starts there stall
- * once, so their ceiling is one.
+ * so there the ceiling is five; with the GPU it stays three. For the zoom keys and the drag start
+ * the software renderer skips two refreshes in a row on about half of presses while the main
+ * thread is idle, so there their gate is instead on frames that kept the main thread busy past
+ * 50 ms (a long animation frame with blocking time), which hold up the next key or pointer move.
  */
 const editStalls = gpu ? 3 : 5;
+const responseStalls = gpu ? 0 : undefined;
 const paintBudgets = {
   "E razor": { paint: gpu ? 32 : 136, stalls: editStalls },
   "X lift": { paint: gpu ? 32 : 136, stalls: editStalls },
   "W ripple trim": { paint: gpu ? 32 : 136, stalls: editStalls },
   "Shift+X ripple delete": { paint: gpu ? 40 : 136, stalls: editStalls },
-  "Ctrl+= zoom": { paint: gpu ? 40 : 64, stalls: 0 },
-  "Ctrl+- zoom": { paint: gpu ? 40 : 64, stalls: 0 },
-  "trim drag start": { paint: gpu ? 32 : 48, stalls: gpu ? 0 : 1 },
+  "Ctrl+= zoom": { paint: gpu ? 40 : 64, stalls: responseStalls, blocked: 0 },
+  "Ctrl+- zoom": { paint: gpu ? 40 : 64, stalls: responseStalls, blocked: 0 },
+  "trim drag start": {
+    paint: gpu ? 32 : 48,
+    stalls: responseStalls,
+    blocked: 0,
+  },
 };
 
 test(
@@ -270,6 +278,15 @@ test(
               duration: entry.duration,
             });
       }).observe(timing);
+      // Starts of frames that kept the main thread busy past 50 ms. The DOM library has no type
+      // for Long Animation Frame entries yet.
+      const blocking: number[] = [];
+      new PerformanceObserver((list) => {
+        for (const entry of list.getEntries() as (PerformanceEntry & {
+          blockingDuration: number;
+        })[])
+          if (entry.blockingDuration > 0) blocking.push(entry.startTime);
+      }).observe({ type: "long-animation-frame" });
       let frames: number[] = [];
       let armed = 0;
       let inputAt = 0;
@@ -363,6 +380,7 @@ test(
             ),
             // Frames that missed two refreshes or more: a hitch, not runner noise.
             stalls: gaps.filter((gap) => gap > interval * 2.5).length,
+            blocked: blocking.filter((start) => start >= since).length,
             frames: frames.length,
             interval,
           };
@@ -516,19 +534,30 @@ test(
           eventTiming: median(runs.map((run) => run.eventTiming ?? 0)),
           dropped: median(runs.map((run) => run.dropped)),
           stalls: median(runs.map((run) => run.stalls)),
+          blocked: median(runs.map((run) => run.blocked)),
           runs,
         },
       ]),
     );
     console.log(JSON.stringify({ gpu, inputToPaint: summary }));
-    for (const [name, budget] of Object.entries(paintBudgets)) {
-      const { paint, stalls } = summary[name]!;
+    for (const [name, budget] of Object.entries<{
+      paint: number;
+      stalls?: number;
+      blocked?: number;
+    }>(paintBudgets)) {
+      const { paint, stalls, blocked } = summary[name]!;
       expect(paint, `${name}: median input to paint, ms`).toBeLessThanOrEqual(
         budget.paint,
       );
-      expect(stalls, `${name}: median stalls`).toBeLessThanOrEqual(
-        budget.stalls,
-      );
+      if (budget.stalls !== undefined)
+        expect(stalls, `${name}: median stalls`).toBeLessThanOrEqual(
+          budget.stalls,
+        );
+      if (budget.blocked !== undefined)
+        expect(
+          blocked,
+          `${name}: median frames that blocked the main thread`,
+        ).toBeLessThanOrEqual(budget.blocked);
     }
   },
 );
