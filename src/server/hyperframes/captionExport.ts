@@ -1,0 +1,218 @@
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { defaultTreeAdapter, parse, serializeOuter } from "parse5";
+import { generatedCaptionChanges } from "../captions/captions";
+import { projectPath } from "../projects/path";
+import { transparentLayerStyle } from "../resolve/layers";
+import { trackStackingStyle } from "../timeline/composition";
+import { declaredFonts, titleStyle } from "../timeline/titles";
+import { transitionStyle } from "../timeline/transitions";
+import type { ExportOptions } from "../../shared/export";
+import type { Fps } from "../../shared/timeline/schema";
+import {
+  activeContent,
+  attribute,
+  elements,
+  ROOT_ATTRIBUTES,
+  scriptAnchor,
+} from "./directPlan";
+import { staticPageStyle } from "./foregroundTitle";
+
+const HOST_ATTRIBUTES = new Set([
+  "id",
+  "class",
+  "data-composition-id",
+  "data-composition-src",
+  "data-start",
+  "data-duration",
+  "data-playback-start",
+  "data-media-start",
+  "data-track-index",
+  "data-track-kind",
+  "data-width",
+  "data-height",
+  "data-timeline-label",
+  "data-hf-id",
+  "data-hidden",
+  "data-cutroom-track-hidden",
+]);
+
+type CaptionHost = {
+  start: number;
+  end: number;
+  edges: number[];
+  path: string;
+  source: string;
+};
+
+/** Only files we can reproduce from Cutroom's caption data have predictable picture changes. */
+export async function captionExport(
+  html: string,
+  projectDir: string,
+  sources: Record<string, string> | undefined,
+  libraries: ReadonlySet<string>,
+) {
+  if (!html.includes("data-track-kind")) return;
+  const page = elements(parse(html)).find(({ tagName }) => tagName === "html");
+  const head = page && elements(page).find(({ tagName }) => tagName === "head");
+  const body = page && elements(page).find(({ tagName }) => tagName === "body");
+  const root = body && elements(body)[0];
+  const id = root && attribute(root, "data-composition-id");
+  if (
+    !page ||
+    !head ||
+    !body ||
+    !root ||
+    !id ||
+    elements(body).length !== 1 ||
+    [body, root].some((node) =>
+      node.childNodes.some(
+        (child) => defaultTreeAdapter.isTextNode(child) && child.value.trim(),
+      ),
+    ) ||
+    [page, head, body].some((node) =>
+      node.attrs.some(({ name }) => name !== "lang"),
+    ) ||
+    root.attrs.some(({ name }) => !ROOT_ATTRIBUTES.has(name)) ||
+    activeContent(root)
+  )
+    return;
+  const clips = elements(root);
+  const tracks = clips.flatMap((clip) => {
+    const track = Number(attribute(clip, "data-track-index"));
+    return clip.tagName !== "audio" && Number.isInteger(track) ? [track] : [];
+  });
+  const knownStyles = new Set([
+    `<style data-cutroom-track-layer="">@layer cutroom-tracks;</style>`,
+    trackStackingStyle(id, tracks),
+    titleStyle([], declaredFonts(html)),
+    transitionStyle(),
+    transparentLayerStyle(id),
+  ]);
+  for (const element of elements(head)) {
+    if (
+      element.tagName === "title" ||
+      (element.tagName === "meta" &&
+        attribute(element, "http-equiv") === undefined)
+    )
+      continue;
+    if (
+      element.tagName === "script" &&
+      element.attrs.length === 1 &&
+      !element.childNodes.length &&
+      libraries.has(attribute(element, "src") ?? "")
+    )
+      continue;
+    if (
+      element.tagName === "style" &&
+      (knownStyles.has(serializeOuter(element)) ||
+        staticPageStyle(
+          element.childNodes
+            .filter(defaultTreeAdapter.isTextNode)
+            .map(({ value }) => value)
+            .join(""),
+          false,
+        ))
+    )
+      continue;
+    return;
+  }
+  const hosts = new Map<string, CaptionHost>();
+  for (const clip of clips) {
+    const name = attribute(clip, "id");
+    const src = attribute(clip, "data-composition-src");
+    if (
+      !name ||
+      clip.tagName !== "div" ||
+      attribute(clip, "class") !== "clip" ||
+      attribute(clip, "data-track-kind") !== "captions" ||
+      !src ||
+      !/^[\w./-]+\.html$/.test(src) ||
+      clip.childNodes.length ||
+      clip.attrs.some(({ name }) => !HOST_ATTRIBUTES.has(name)) ||
+      clips.some((other) => other !== clip && attribute(other, "id") === name)
+    )
+      continue;
+    const times = [
+      attribute(clip, "data-start"),
+      attribute(clip, "data-duration"),
+      attribute(clip, "data-playback-start") ??
+        attribute(clip, "data-media-start") ??
+        "0",
+    ] as const;
+    if (times.some((value) => !/^\d+(?:\.\d+)?$/.test(value ?? ""))) continue;
+    const start = Number(times[0]);
+    const duration = Number(times[1]);
+    const offset = Number(times[2]);
+    if (![start, duration, offset].every(Number.isFinite) || duration === 0)
+      continue;
+    try {
+      const path = await projectPath({ path: projectDir }, src);
+      if (path !== join(projectDir, src)) continue;
+      const source = sources?.[path] ?? (await readFile(path, "utf8"));
+      const edges = generatedCaptionChanges(
+        source,
+        html,
+        attribute(clip, "data-composition-id"),
+      );
+      if (!edges) continue;
+      hosts.set(name, {
+        start,
+        end: start + duration,
+        edges: edges.map((time) => start - offset + time),
+        path,
+        source,
+      });
+    } catch {
+      // A source that can't be proved identical still goes through the regular renderer.
+    }
+  }
+  if (!hosts.size) return;
+  const layer = clips.every((clip) => {
+    if (hosts.has(attribute(clip, "id") ?? "")) return true;
+    if (
+      attribute(clip, "data-composition-src") !== undefined ||
+      attribute(clip, "data-composition-id") !== undefined
+    )
+      return false;
+    return (
+      attribute(clip, "data-hidden") !== undefined ||
+      (clip.tagName === "audio" &&
+        attribute(clip, "controls") === undefined &&
+        attribute(clip, "style") === undefined) ||
+      (clip.tagName === "hf-audio-group" && !clip.childNodes.length) ||
+      scriptAnchor(clip)
+    );
+  });
+  const visible = clips.flatMap((clip) => {
+    const host = hosts.get(attribute(clip, "id") ?? "");
+    return host && attribute(clip, "data-hidden") === undefined ? [host] : [];
+  });
+  return { hosts, layer: layer ? visible : [] };
+}
+
+export function captionHolds(
+  hosts: readonly CaptionHost[],
+  range: NonNullable<ExportOptions["range"]>,
+  fps: Fps,
+) {
+  if (fps.num / fps.den > 240) return;
+  const frames = new Set([range.start]);
+  const add = (frame: number) => {
+    if (frame > range.start && frame < range.end) frames.add(frame);
+  };
+  for (const { start, end, edges } of hosts) {
+    for (const time of [start, end, ...edges]) {
+      if (time < start || time > end) continue;
+      const edge = (time * fps.num) / fps.den;
+      // Draw the frame on the clock edge and the settled frame after it. Near an
+      // edge the CSS ramp and runtime rounding can both affect which word shows.
+      const guard = 0.05;
+      const frame = Math.ceil(edge - guard);
+      add(frame);
+      if (frame - edge < guard) add(frame + 1);
+    }
+  }
+  if (frames.size < range.end - range.start)
+    return [...frames].sort((a, b) => a - b);
+}

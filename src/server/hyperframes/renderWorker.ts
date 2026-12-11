@@ -36,6 +36,7 @@ const Input = z.object({
     entryFile: z.string().optional(),
   }),
   sources: z.record(z.string(), z.string()).default({}),
+  holds: z.array(z.int().nonnegative()).optional(),
   /** Ramp audio runs the server prepared, by `runId`. */
   rampRuns: z.record(z.string(), z.string()).default({}),
   range: ExportRangeSchema.nullish(),
@@ -56,6 +57,15 @@ const Input = z.object({
       layers: z
         .object({
           documents: z.record(z.string(), z.string()),
+          captions: z
+            .record(
+              z.string(),
+              z.object({
+                sources: z.record(z.string(), z.string()),
+                holds: z.array(z.int().nonnegative()).optional(),
+              }),
+            )
+            .optional(),
           browsers: z.int().positive(),
           /** Memory allows capturing them while the footage encodes. */
           overlap: z.boolean().default(false),
@@ -221,6 +231,11 @@ try {
       progress,
       scratchDir: input.scratchDir,
       projectDir: input.projectDir,
+      holds: input.holds && {
+        frames: input.holds,
+        fps: input.options.fps,
+        signal: abort.signal,
+      },
       scopedMedia: input.scopedMedia,
     },
     adjustment,
@@ -283,8 +298,14 @@ try {
     for (const { title, start, end } of spans) {
       const html = layers?.documents[title];
       if (!html) throw new Error(`Missing transparent layer for "${title}".`);
+      const caption = layers?.captions?.[title];
       const layer = await renderForeground({
         html,
+        sources: caption?.sources,
+        holds: caption?.holds && [
+          start,
+          ...caption.holds.filter((frame) => frame > start && frame < end),
+        ],
         start,
         end,
         projectDir: input.projectDir,
