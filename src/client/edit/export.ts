@@ -86,6 +86,8 @@ function receiveExport(job: z.infer<typeof ExportJobSchema>) {
   const current = useExport.getState().job;
   const sameJob = current?.jobId === job.jobId;
   if (current?.status === "starting") return;
+  // The server sends every job rendering before it finishes, so an unknown finished job is one the editor already dismissed.
+  if (!sameJob && job.status !== "rendering") return;
   const open = useTimeline.getState();
   const timeline =
     open.projectId === job.projectId ? open.view?.timeline : undefined;

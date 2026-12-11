@@ -79,3 +79,47 @@ export function menuStep(
   );
   return offset < 0 ? null : (index + 1 + offset) % count;
 }
+
+/**
+ * Closes an open menu on a press or a wheel anywhere outside it, its own trigger included, and
+ * returns what stops listening. A primary press belongs to the menu: nothing under the pointer
+ * sees it, so dismissing never selects, focuses or seeks. A secondary press and a wheel carry on,
+ * so the next context menu opens in the same press.
+ */
+export function closeOnOutsidePress(menu: HTMLElement, close: () => void) {
+  const outside = (event: PointerEvent | WheelEvent) => {
+    if (event.target instanceof Node && menu.contains(event.target)) return;
+    close();
+    if (event.type === "pointerdown" && event.button === 0) swallowPress(event);
+  };
+  window.addEventListener("pointerdown", outside, true);
+  window.addEventListener("wheel", outside, { capture: true, passive: true });
+  return () => {
+    window.removeEventListener("pointerdown", outside, true);
+    window.removeEventListener("wheel", outside, true);
+  };
+}
+
+/** Ends the exit of any menu still fading out, for a menu that is opening. */
+export function endMenuExits() {
+  for (const menu of document.querySelectorAll(".select-menu[inert]"))
+    menu.setAttribute("data-instant", "");
+}
+
+/** Hides the rest of the current press, from the pointerdown being dispatched to its click. */
+function swallowPress(down: Event) {
+  const types = ["mousedown", "pointerup", "mouseup", "click"];
+  const swallow = (event: Event) => {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    // The click, when there is one, is dispatched in the same task as the release.
+    if (event.type === "pointerup") setTimeout(end);
+  };
+  const end = () => {
+    for (const type of types) window.removeEventListener(type, swallow, true);
+    window.removeEventListener("pointercancel", end, true);
+  };
+  swallow(down);
+  for (const type of types) window.addEventListener(type, swallow, true);
+  window.addEventListener("pointercancel", end, true);
+}
