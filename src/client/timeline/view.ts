@@ -95,6 +95,12 @@ export function createViewport(
    * the longer timeline is measured.
    */
   let owed: number | null = null;
+  /**
+   * A placed view keeps its place while the transport catches up: stopped follows still at the
+   * playhead it was placed under, or at the frame it was left at, which the transport seeks to
+   * next, do not move it. Reaching that frame, any other frame or playback ends this.
+   */
+  let placed: { playhead: number; frame: number } | null = null;
 
   const measureOrigin = () => {
     const box = scroller.getBoundingClientRect();
@@ -365,10 +371,11 @@ export function createViewport(
      * Shows a timeline at the zoom and scroll it was left at, or fitted when it has none, as a
      * project opening does. The new timeline must be measured first.
      */
-    place(placement: ViewPlacement | null) {
+    place(placement: TimelinePlace | null, playhead: number) {
       release();
       owed = null;
       beforeFit = null;
+      placed = placement && { playhead, frame: placement.frame };
       if (!placement || placement.fitted) {
         write(fit);
         scrollTo(0);
@@ -403,6 +410,12 @@ export function createViewport(
      */
     follow(frame: number, direction: 1 | 0 | -1) {
       owed = null;
+      const held =
+        !direction &&
+        placed !== null &&
+        (frame === placed.playhead || frame === placed.frame);
+      if (!held || frame === placed?.frame) placed = null;
+      if (held) return;
       const x = frame * ppf - scroll;
       if (!direction) {
         if (x < 0 || x > width) centre(frame);

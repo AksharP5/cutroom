@@ -186,7 +186,7 @@ Script cuts (`transcript_edit`) are one ripple `removeRanges` over the words' fr
 
 A linked picture and sound that play different moments of their file carry `syncOffset`, the frames the clip plays its source later than its partner; moving it by `-syncOffset`, or slipping it by `syncOffset`, puts it back in sync.
 
-`roll {from, to, by}` moves the cut between adjacent clips by a signed number of frames. `swap {from, to}` exchanges adjacent clips without changing their lengths and refuses cuts with a transition. Both, and `trim`, include linked partners unless `linked: false`. `trimPlayhead {clipIds, edge, at, ripple}` trims clips on several tracks to the playhead. Ripple refuses edits that would break linked sync.
+`roll {from, to, by}` moves the cut between adjacent clips by a signed number of frames. `swap {from, to}` exchanges adjacent clips without changing their lengths and refuses cuts with a transition. Both, and `trim`, include linked partners unless `linked: false`. For a J or L cut on a synced take, send one `roll` with `linked: false` per sound cut, all with the same `by`, in one `timeline_edit`: the sound moves and the picture stays, as an Alt-drag does. `trimPlayhead {clipIds, edge, at, ripple}` trims clips on several tracks to the playhead. Ripple refuses edits that would break linked sync.
 
 `freeze {clipId, at}` inserts a two-second still of the source frame at `at`, which must fall strictly inside the clip, and ripples the affected tracks; sound pauses through the still. With `mode: "replace"` it holds that frame for the clip's original length instead, keeping its position, linked audio, fades, transform and keyframes. Undo and redo include the generated PNG.
 
@@ -679,7 +679,7 @@ Lines break at sentence ends, at pauses of half a second, and at the end of each
 
 Captions follow edits:
 
-- Script cuts and restores (`transcript_edit`, or Cut in the Script panel) rewrite the transcript's captions in the same undo step. Corrections stay with their words.
+- Script cuts and restores (`transcript_edit`, or Cut in the Script panel) rewrite the transcript's captions in the same undo step. Corrections stay with their words. Media linked to the take cuts in sync with it, and so does footage whose picture runs alongside more than half of the take, such as an unlinked screen recording or second camera, with its sound.
 - Importing a transcript again rewrites its captions to the new words and clears their corrections and transforms.
 - Other edits that change where the words play, such as a ripple delete, move, trim or mute of the footage, rewrite the captions in the same undo step. A razor leaves them alone. On a locked Captions track, or one with sync lock off, they stay put and `captions_list` reports `stale: true`; call `generate` again, or choose **Update captions** in the Script panel.
 - Regenerating rewrites the file, replacing hand edits to it, and keeps word corrections, the style, the font and the clip's look. A captions file Cutroom cannot read back is refused rather than overwritten.
@@ -742,7 +742,7 @@ When a run has several claimed notes, pass `noteId` to `source_write`, `timeline
 
 One export runs at a time across all projects, from the editor or MCP. A second start is refused with the running export's project, filename and job ID.
 
-`export_status` takes `jobId` and returns `status` (`complete`, `failed` or `cancelled` when done), `stage`, `progress` from 0 to 100, `estimate` (`{ milliseconds, stage }` or null), `outputPath`, `sizeBytes`, `error` with a next step, `format`, `size`, `fps`, `range`, and once an export drawn from its sources finishes, `encoder`, with `gpuFailure` when NVENC failed and libx264 took over. When a span needs the whole frame captured, such as a dip or blur over footage, `captureNotes` lists it with the reason. Finished jobs stay readable for five minutes. Jobs started in the editor show here too, and agent jobs show in the editor's Export indicator.
+`export_status` takes `jobId`, or `projectId` alone for that project's latest export, and returns `status` (`complete`, `failed` or `cancelled` when done), `stage`, `progress` from 0 to 100, `estimate` (`{ milliseconds, stage }` or null), `outputPath`, `sizeBytes`, `error` with a next step, `format`, `size`, `fps`, `range`, and once an export drawn from its sources finishes, `encoder`, with `gpuFailure` when NVENC failed and libx264 took over. When a span needs the whole frame captured, such as a dip or blur over footage, `captureNotes` lists it with the reason. Finished jobs stay readable for five minutes. Jobs started in the editor show here too, and agent jobs show in the editor's Export indicator.
 
 `export_cancel` takes `jobId` and returns `cancelled` once the render has stopped and its partial file is removed. A file already published stays. A native Cutroom agent can start and cancel exports only for its own run's project.
 

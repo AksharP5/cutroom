@@ -256,8 +256,8 @@ A Media file's menu opens it in the source viewer, and Insert at playhead and Ov
 
 A, T and B switch to Select, Trim and Blade, and D and C to Draw and Comment.
 
-- **Select (A).** Drag a clip's body to move it, along its track or to another. Drag an edge to resize it. Nothing else moves.
-- **Trim (T).** Drag an edge to ripple trim it, or a cut between two clips to roll it. Drag a clip's body to slip it, showing another part of its source. Drag its name strip to slide it between its neighbours. The viewer shows the new In and Out while you drag.
+- **Select (A).** Drag a clip's body to move it, along its track or to another. Drag an edge to resize it, and its linked partners' same edge moves with it. With Alt held or linked selection off, only partners of the same kind, sound or picture, move.
+- **Trim (T).** Drag an edge to ripple trim it, or a cut between two clips to roll it. Hold Alt at the press, or turn linked selection off, to roll only the sound or only the picture for a J or L cut; the readout says how far the sound cut sits from the picture cut, such as Sound 12 f early. Drag a clip's body to slip it, showing another part of its source. Drag its name strip to slide it between its neighbours. The viewer shows the new In and Out while you drag.
 - **Blade (B).** Click a clip to razor it at that frame.
 
 Each drag is one undo step and Esc cancels it. Linked clips move together; hold Alt at the press to move one alone. A move onto another clip overwrites the frames it covers. Locked tracks refuse a move, and picture cannot go on an audio track. Beside the held edge a readout shows how far it moved, the clip's new length and what it snapped to. When the edge stops short, the readout turns red and says why, such as End of media.
@@ -286,4 +286,4 @@ In the [mixer](editing.md#mixer), Tab reaches every strip control. A focused fad
 
 On an audio track, the R button arms the microphone, and the microphone icon chooses the input. The armed header shows a level meter and a Record button. Record, or Ctrl+Alt+Shift+V, plays and records from the playhead. A take stops at the end of the timeline or after 30 minutes and goes on empty space on the armed track, or on a new audio track where it would overlap. One undo removes it.
 
-Drag the divider beside the left column, the seam above the timeline, or the seam under Media to resize them. Focused, the arrow keys move them, Home and End jump to the limits, and Enter or a double-click restores the default. Drag the bottom border of a track header to resize that track, or focus it and use Up and Down. Esc cancels a height drag. Compact, Normal and Tall in the bar's More menu set every track and clear single-track sizes.
+Drag the divider beside the left column (300 to 560 px, kept across reloads and new windows), the seam above the timeline, or the seam under Media to resize them. Focused, the arrow keys move them, Home and End jump to the limits, and Enter or a double-click restores the default. Drag the bottom border of a track header to resize that track, or focus it and use Up and Down. Esc cancels a height drag. Compact, Normal and Tall in the bar's More menu set every track and clear single-track sizes.
