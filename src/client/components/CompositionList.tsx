@@ -3,7 +3,7 @@ import { WarningCircle } from "@phosphor-icons/react";
 import { z } from "zod";
 import { frameTime } from "../../shared/timeline/apply";
 import { TimelineViewSchema } from "../../shared/timeline/schema";
-import { api, frameTimecode, subscribeProjectEvents } from "../api";
+import { api, subscribeProjectEvents } from "../api";
 import { isTimelinePath } from "../../shared/sourcePaths";
 import {
   duplicateTimeline,
@@ -19,10 +19,10 @@ import {
 import { useLint } from "../lint";
 import { MEDIA_DRAG_TYPE, setMediaDrag } from "../timeline/mediaDrag";
 import type { MediaDrag } from "../timeline/mediaDrag";
-import { showToast, useFps } from "../workspace";
+import { durationLabel } from "../home";
+import { showToast } from "../workspace";
 import { openContextMenu } from "./ContextMenu";
 import { RenameField } from "./RenameField";
-import { TimecodeText } from "./TimecodeText";
 
 const ListingSchema = z.object({ compositions: z.array(z.string()) });
 const FileChangeSchema = z.object({
@@ -199,7 +199,6 @@ export function CompositionList({
   paths: readonly string[];
 }) {
   const length = useLengths(projectId, paths);
-  const fps = useFps();
   const open = useTimeline((state) => state.composition);
   const { lint } = useLint(projectId);
   const [focused, setFocused] = useState<string>();
@@ -370,9 +369,7 @@ export function CompositionList({
               </span>
             )}
             <span className="media-duration mono">
-              {seconds !== null && (
-                <TimecodeText timecode={frameTimecode(seconds, fps)} />
-              )}
+              {seconds !== null && durationLabel(seconds)}
             </span>
           </li>
         );

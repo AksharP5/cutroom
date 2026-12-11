@@ -268,7 +268,7 @@ test("the composition list shows each scene's lint, opens it, and places it at t
   const row = (path: string) => list.locator(`[data-path="${path}"]`);
   await expect(list.getByRole("listitem")).toHaveCount(3);
   await expect(row("index.html")).toHaveAttribute("aria-current", "true");
-  await expect(row("compositions/intro.html")).toContainText("00:00:06:00");
+  await expect(row("compositions/intro.html")).toContainText("0:06");
   await expect(
     row("compositions/outro.html").getByLabel("1 lint findings"),
   ).toBeVisible();
