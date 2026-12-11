@@ -610,10 +610,10 @@ export function addTransition(
       .filter(Boolean)
       .join(" ");
     return {
-      commands: [
-        ...(cuts.length ? [{ type: "setTransitions" as const, cuts }] : []),
-        ...edgeFades,
-      ],
+      commands:
+        cuts.length || edgeFades.length
+          ? [{ type: "setTransitions", cuts, fades: edgeFades }]
+          : [],
       note: note || null,
     };
   }
