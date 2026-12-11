@@ -26,6 +26,7 @@ import { historyWho, parseInput } from "../projects/routes";
 import { isMissing, readSource } from "../projects/store";
 import type { ProjectStore } from "../projects/store";
 import { transcriptView } from "../transcript/cuts";
+import { playedTranscript } from "../transcript/played";
 import { compositionFonts, readTimeline } from "../timeline/read";
 import { undeclaredFontReason } from "../timeline/titles";
 import { emptyTimelineSettings } from "../../shared/timeline/schema";
@@ -89,15 +90,15 @@ export function createCaptionRoutes(
     const placed = (
       await placedCaptions(project, transcript.sourceFile, content)
     ).find((item) => item.captions.transcriptId === transcript.id);
-    return placed
-      ? captionsView(
-          placed,
-          transcript,
-          transcript.sourceFile,
-          content,
-          await played(project, transcript.sourceFile, content),
-        )
-      : null;
+    if (!placed) return null;
+    const timeline = await played(project, transcript.sourceFile, content);
+    return captionsView(
+      placed,
+      await playedTranscript(project, transcript, timeline.clips),
+      transcript.sourceFile,
+      content,
+      timeline,
+    );
   };
 
   /** New captions: a file, and a clip on a new Captions track above every other. */
@@ -110,8 +111,12 @@ export function createCaptionRoutes(
   ) => {
     const { sourceFile } = transcript;
     const composition = compositionFrame(html);
+    const timeline = await played(project, sourceFile, html);
     const layout = layoutCaptions(
-      transcriptView(transcript, await played(project, sourceFile, html)),
+      transcriptView(
+        await playedTranscript(project, transcript, timeline.clips),
+        timeline,
+      ),
       style,
       new Map(),
       composition,
