@@ -8,6 +8,7 @@ import {
   stat,
   utimes,
 } from "node:fs/promises";
+import { availableParallelism } from "node:os";
 import { join } from "node:path";
 import { MediaInfoSchema, makesProxy } from "../../shared/media";
 import { HttpError } from "../../shared/errors";
@@ -22,8 +23,14 @@ import {
   mediaCacheKey,
   mediaFingerprint,
 } from "./cacheKeys";
-import { FilmstripSchema, PiecesSchema } from "./protocol";
-import type { MediaKind, MediaTask, Pieces, RampTask } from "./protocol";
+import { FilmstripSchema, PiecesSchema, filmstripLayout } from "./protocol";
+import type {
+  Filmstrip,
+  MediaKind,
+  MediaTask,
+  Pieces,
+  RampTask,
+} from "./protocol";
 import { RUN_MARGIN_SAMPLES } from "../../shared/timeline/rampRuns";
 import type { RampRun } from "../../shared/timeline/rampRuns";
 import {
@@ -72,23 +79,31 @@ type ProxyWork = {
   cursor: number;
   run?: { next: number; end: number; stop(): void };
 };
+/** A filmstrip made a sheet at a time, the sheets the timeline asks for first. */
+type FilmWork = {
+  layout: Filmstrip;
+  done: Set<number>;
+  /** Tiles up to where the decoded video ends, which the probe can overstate. */
+  end: number;
+  /** Sheets asked for: when first, and when last polled, by `performance.now()`. */
+  asked: Map<number, { at: number; polledAt: number }>;
+};
 type MediaJob = {
   kind: MediaKind;
-  shortFilmstrip: boolean;
   sequence: number;
   machine: ReturnType<typeof createJobMachine>;
   run: () => Promise<void>;
   cancel?: () => void;
   retryAt?: number;
   work?: ProxyWork;
+  film?: FilmWork;
   ready?: ReturnType<typeof Promise.withResolvers<boolean>>;
   /** A ramp run an export waits for: it goes ahead of the background passes. */
   foreground?: boolean;
 };
 /**
  * A clip with no editing proxy shows no picture at all, so its proxy comes before strips. A
- * long take's filmstrip takes minutes, and until its scrub proxy exists every ruler click waits
- * for the exact frame, so the scrub proxy goes first.
+ * filmstrip takes seconds a sheet and a scrub proxy minutes, so strips go first.
  */
 const priority = {
   frame: 0,
@@ -117,7 +132,27 @@ const SHARED_WORKERS = 2;
  */
 const FRAME_WORKERS = 2;
 const framed = (kind: MediaKind) => kind === "frame" || kind === "probe";
-const SHORT_FILMSTRIP_SECONDS = 30;
+/** A sheet the timeline polled this recently is still on screen. */
+const SHEET_POLL_MS = 3000;
+/** A paint asks for the sheets it shows together, within this long of each other. */
+const SHEET_VIEW_MS = 1000;
+/** The first sheet of the latest view the timeline still polls, else the first not made. */
+const nextSheet = (film: FilmWork, making: ReadonlyMap<number, unknown>) => {
+  const now = performance.now();
+  const open = film.layout.sheets.filter(
+    ({ index, start }) =>
+      !film.done.has(index) && !making.has(index) && start < film.end,
+  );
+  const polled = open.flatMap(({ index }) => {
+    const ask = film.asked.get(index);
+    return ask && now - ask.polledAt < SHEET_POLL_MS
+      ? [{ index, at: ask.at }]
+      : [];
+  });
+  const latest = Math.max(...polled.map(({ at }) => at));
+  return (polled.find(({ at }) => at > latest - SHEET_VIEW_MS) ?? open[0])
+    ?.index;
+};
 const background = (kind: MediaKind) =>
   kind === "filmstrip" ||
   kind === "scrub" ||
@@ -157,6 +192,20 @@ export function createMediaService(
   const overBudget = new Set<string>();
   let nvenc: Promise<boolean> | undefined;
   const jobs = new Map<string, MediaJob>();
+  /** Filmstrips being made, by cache key. */
+  const films = new Map<string, FilmWork>();
+  /** Sheet decodes running across every strip: one single-threaded FFmpeg per CPU. */
+  let decoding = 0;
+  const decoderWaiters: (() => void)[] = [];
+  const decoder = async () => {
+    if (decoding < availableParallelism()) decoding++;
+    else await new Promise<void>((resolve) => decoderWaiters.push(resolve));
+  };
+  const freeDecoder = () => {
+    const next = decoderWaiters.shift();
+    if (next) next();
+    else decoding--;
+  };
   const queue: MediaJob[] = [];
   const running = new Map<MediaJob, Promise<void>>();
   let lastFinished = -Infinity;
@@ -260,14 +309,16 @@ export function createMediaService(
     while (!closing && queue.length) {
       const active = [...running.keys()];
       const regular = active.filter(
-        (job) => !job.shortFilmstrip && !framed(job.kind),
+        (job) => job.kind !== "filmstrip" && !framed(job.kind),
       );
-      const shortRunning = active.some((job) => job.shortFilmstrip);
+      const strips = [...active, ...queue].some(
+        (job) => job.kind === "filmstrip",
+      );
       const frames = active.filter((job) => framed(job.kind)).length;
       const index = queue.findIndex((job) => {
-        // A short strip has its own slot. Even a running whole-file pass and a wanted
-        // proxy can't block it. Short jobs never take one of the shared slots.
-        if (job.shortFilmstrip) return !shortRunning;
+        // Strips share the sheet decoders rather than a slot, and hold the other background
+        // passes back until they are made.
+        if (job.kind === "filmstrip") return true;
         if (framed(job.kind)) return frames < FRAME_WORKERS;
         if (regular.length >= SHARED_WORKERS) return false;
         // One editing proxy can use the worker reserved by the ordinary background passes.
@@ -276,7 +327,7 @@ export function createMediaService(
         return (
           job.foreground ||
           !background(job.kind) ||
-          !regular.some((other) => background(other.kind))
+          (!strips && !regular.some((other) => background(other.kind)))
         );
       });
       if (index === -1) break;
@@ -591,12 +642,6 @@ export function createMediaService(
         throw new HttpError(422, "The media has no video stream.");
       if ((kind === "proxy" || kind === "pieces") && !makesProxy(info.video!))
         throw new HttpError(422, "This video needs no editing proxy.");
-      // The timeline asks for a video's filmstrip as it opens, before the viewer first draws
-      // and asks for the scrub proxy, and a running job keeps its slot. Queueing the scrub proxy
-      // here puts it first. Transparent video scrubs from its source. The viewer's own request
-      // reports any failure.
-      if (kind === "filmstrip" && !info.video!.alpha)
-        await request(project, path, "scrub").catch(() => {});
       if (kind === "sound" && !info.soundCopy)
         throw new HttpError(422, "This media has no sound to copy.");
       if (kind === "frame" || kind === "thumbnail") {
@@ -696,7 +741,13 @@ export function createMediaService(
     if (existing) {
       if (kind === "frame" && existing.machine.state.status === "queued")
         existing.sequence = Math.max(existing.sequence, requestSequence);
-      return { key, pieces, state: existing.machine.state, job: existing };
+      return {
+        key,
+        pieces,
+        metadata: existing.film?.layout,
+        state: existing.machine.state,
+        job: existing,
+      };
     }
     const ffmpeg = Bun.which("ffmpeg");
     const ffprobe = Bun.which("ffprobe");
@@ -706,13 +757,8 @@ export function createMediaService(
         "FFmpeg and ffprobe are required for timeline media previews.",
       );
     const machine = createJobMachine();
-    const videoDuration = info?.video?.duration ?? 0;
     const job: MediaJob = {
       kind,
-      shortFilmstrip:
-        kind === "filmstrip" &&
-        videoDuration > 0 &&
-        Math.max(videoDuration, info?.duration ?? 0) <= SHORT_FILMSTRIP_SECONDS,
       sequence: requestSequence,
       machine,
       ready: ramp ? Promise.withResolvers<boolean>() : undefined,
@@ -722,39 +768,122 @@ export function createMediaService(
         let failure: string | undefined;
         let cleanupFailure: string | undefined;
         try {
-          scratch = await mkdtemp(join(cache, ".media-"));
+          const made = (scratch = await mkdtemp(join(cache, ".media-")));
           if (machine.state.status === "cancelling") return;
-          const worker = startMediaWorker(
-            {
-              kind,
-              source,
-              directory: scratch,
-              ...(kind === "pieces" && { projectDir: project.path }),
-              ffmpeg,
-              ffprobe,
-              info,
-              time,
-              ramp: ramp && { run: ramp.run, frames: ramp.frames },
-            },
-            workerUrl,
-            options.stopTimeoutMs ?? 1000,
-            (event) => {
-              if (
-                event.type === "progress" &&
-                machine.state.status === "running"
-              )
+          // A strip runs a worker per sheet, several at once; cancelling stops them all.
+          const cancels = new Set<() => void>();
+          job.cancel = () => {
+            for (const cancel of cancels) cancel();
+          };
+          const work = async (sheet?: number) => {
+            let tiles = 0;
+            const worker = startMediaWorker(
+              {
+                kind,
+                source,
+                directory: made,
+                ...(kind === "pieces" && { projectDir: project.path }),
+                ffmpeg,
+                ffprobe,
+                info,
+                time,
+                ramp: ramp && { run: ramp.run, frames: ramp.frames },
+                sheet,
+              },
+              workerUrl,
+              options.stopTimeoutMs ?? 1000,
+              (event) => {
+                if (event.type === "tiles") tiles = event.count;
+                if (
+                  event.type === "progress" &&
+                  machine.state.status === "running"
+                )
+                  machine.transition({
+                    status: "running",
+                    progress: event.progress,
+                  });
+              },
+            );
+            cancels.add(worker.cancel);
+            try {
+              await worker.done;
+            } finally {
+              cancels.delete(worker.cancel);
+            }
+            return tiles;
+          };
+          const { film } = job;
+          if (film) {
+            // Each sheet is served from the cache entry as soon as it is made; the strip's
+            // metadata, written last, marks the entry complete.
+            await mkdir(directory, { recursive: true });
+            const making = new Map<number, Promise<void>>();
+            let failed: unknown;
+            const make = async (sheet: number) => {
+              try {
+                const tiles = await work(sheet);
+                if (machine.state.status !== "running") return;
+                const { start, count } = film.layout.sheets[sheet]!;
+                if (tiles < count) film.end = Math.min(film.end, start + tiles);
+                const name = `sprite-${sheet}.jpg`;
+                if (tiles)
+                  await rename(join(made, name), join(directory, name));
+                film.done.add(sheet);
                 machine.transition({
                   status: "running",
-                  progress: event.progress,
+                  progress: film.done.size / film.layout.sheets.length,
                 });
-            },
-          );
-          job.cancel = worker.cancel;
-          try {
-            await worker.done;
-          } finally {
-            job.cancel = undefined;
-          }
+              } catch (error) {
+                failed ??= error;
+              } finally {
+                making.delete(sheet);
+                freeDecoder();
+              }
+            };
+            for (;;) {
+              // Strips being made share the decoders evenly.
+              if (
+                making.size >= Math.ceil(availableParallelism() / films.size)
+              ) {
+                await Promise.race(making.values());
+                continue;
+              }
+              await decoder();
+              const sheet =
+                machine.state.status === "running" && failed === undefined
+                  ? nextSheet(film, making)
+                  : undefined;
+              if (sheet !== undefined) {
+                making.set(sheet, make(sheet));
+                continue;
+              }
+              freeDecoder();
+              if (!making.size) break;
+              await Promise.race(making.values());
+            }
+            if (failed !== undefined) throw failed;
+            if (machine.state.status !== "running") return;
+            const { end, layout } = film;
+            if (!end) throw new Error("The media has no decoded video frames.");
+            // The probe can count a container's length for a shorter video stream.
+            await Bun.write(
+              join(made, mediaArtifacts.filmstrip),
+              JSON.stringify(
+                end === layout.count
+                  ? layout
+                  : FilmstripSchema.parse({
+                      ...layout,
+                      count: end,
+                      sheets: layout.sheets
+                        .filter((sheet) => sheet.start < end)
+                        .map((sheet) => ({
+                          ...sheet,
+                          count: Math.min(sheet.count, end - sheet.start),
+                        })),
+                    }),
+              ),
+            );
+          } else await work();
           if (machine.state.status !== "running") return;
           if ((await fingerprint(source)) !== identity)
             throw new Error(
@@ -769,6 +898,12 @@ export function createMediaService(
             await removeDirectory(scratch);
             scratch = undefined;
             await trimRuns(runs);
+          } else if (job.film) {
+            await rename(
+              join(scratch, mediaArtifacts.filmstrip),
+              join(directory, mediaArtifacts.filmstrip),
+            );
+            await trimCache(cache, directory);
           } else {
             await rename(scratch, directory);
             scratch = undefined;
@@ -802,6 +937,7 @@ export function createMediaService(
             });
           else machine.transition({ status: "done", progress: 1 });
           job.ready?.resolve(machine.state.status === "done");
+          films.delete(key);
           if (machine.state.status === "failed")
             job.retryAt = Date.now() + (options.failureTtlMs ?? 30_000);
           else jobs.delete(directory);
@@ -831,10 +967,44 @@ export function createMediaService(
           cache,
         });
     }
+    if (kind === "filmstrip" && info?.video) {
+      const layout = filmstripLayout(info.video);
+      job.film = {
+        layout,
+        done: new Set(),
+        end: layout.count,
+        asked: new Map(),
+      };
+      films.set(key, job.film);
+    }
     jobs.set(directory, job);
     queue.push(job);
     pump();
-    return { key, pieces, state: machine.state, job };
+    return {
+      key,
+      pieces,
+      metadata: job.film?.layout,
+      state: machine.state,
+      job,
+    };
+  };
+  /** A video's job of this kind, started if it has none; null when the media has no such job. */
+  const jobState = async (
+    project: Project,
+    path: string,
+    kind: "proxy" | "filmstrip",
+  ) => {
+    const result = await request(project, path, kind).catch(
+      (error: unknown) => {
+        if (
+          error instanceof HttpError &&
+          (error.status === 422 || error.status === 404)
+        )
+          return null;
+        throw error;
+      },
+    );
+    return result?.state ?? null;
   };
   /**
    * A ramp run of a source file, built once per key. Holding it in `pins` first keeps it
@@ -950,7 +1120,18 @@ export function createMediaService(
         made: !!proxy.artifact || !!proxy.job?.work?.done.has(index),
       };
     },
-    sprite(project: Project, key: string, sheet = 0) {
+    /** A sheet's file, or undefined while its strip is still being made: asking puts it first. */
+    async sprite(project: Project, key: string, sheet = 0) {
+      const film = films.get(key);
+      if (film && sheet < film.layout.sheets.length && !film.done.has(sheet)) {
+        const now = performance.now();
+        const ask = film.asked.get(sheet);
+        film.asked.set(sheet, {
+          at: ask && now - ask.polledAt < SHEET_POLL_MS ? ask.at : now,
+          polledAt: now,
+        });
+        return undefined;
+      }
       return projectPath(project, `.cutroom/cache/${key}/sprite-${sheet}.jpg`);
     },
     scrub(project: Project, key: string) {
@@ -960,19 +1141,11 @@ export function createMediaService(
       );
     },
     /** A video's editing proxy job, started if it has none; null for a video that needs none. */
-    async proxyState(project: Project, path: string) {
-      const result = await request(project, path, "proxy").catch(
-        (error: unknown) => {
-          if (
-            error instanceof HttpError &&
-            (error.status === 422 || error.status === 404)
-          )
-            return null;
-          throw error;
-        },
-      );
-      return result?.state ?? null;
-    },
+    proxyState: (project: Project, path: string) =>
+      jobState(project, path, "proxy"),
+    /** A video's filmstrip job, started if it has none: done once every sheet is made. */
+    filmstripState: (project: Project, path: string) =>
+      jobState(project, path, "filmstrip"),
     /**
      * A video's sound alone, for the preview's `<audio>`, which asking starts: the copy's format,
      * and its file once made. Null until the video is probed, and for media whose sound it does

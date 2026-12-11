@@ -2,6 +2,8 @@ import { z } from "zod";
 import { AUTOMATION_EASES } from "@hyperframes/core/audio-automation";
 import type { HfAutomationPoint } from "@hyperframes/core/audio-automation";
 import { MediaInfoSchema, mediaSettings } from "../../shared/media";
+import type { MediaInfo } from "../../shared/media";
+import { tileWidth } from "./settings";
 import type { RampRun } from "../../shared/timeline/rampRuns";
 
 export const MediaKindSchema = z.enum([
@@ -78,6 +80,8 @@ export const MediaTaskSchema = z.object({
   time: z.number().nonnegative().optional(),
   ramp: RampTaskSchema.optional(),
   encoder: z.enum(["nvenc", "x264"]).optional(),
+  /** The filmstrip sheet to make, by its index in `filmstripLayout`. */
+  sheet: z.number().int().nonnegative().optional(),
   /** An editing proxy is made a run of pieces at a time, then joined into one file. */
   proxy: z
     .discriminatedUnion("step", [
@@ -95,6 +99,8 @@ export type MediaTask = z.infer<typeof MediaTaskSchema>;
 export const MediaEventSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("progress"), progress: z.number().min(0).max(1) }),
   z.object({ type: z.literal("piece"), index: z.number().int().nonnegative() }),
+  /** A filmstrip sheet's decoded tiles, fewer than its slots where the video ends. */
+  z.object({ type: z.literal("tiles"), count: z.number().int().nonnegative() }),
   z.object({ type: z.literal("done") }),
   z.object({ type: z.literal("error"), error: z.string() }),
 ]);
@@ -116,3 +122,37 @@ export const FilmstripSchema = z.object({
     )
     .min(1),
 });
+export type Filmstrip = z.infer<typeof FilmstripSchema>;
+/** A video's strip, laid out from its duration before any tile is made: a tile every interval. */
+export function filmstripLayout(
+  video: NonNullable<MediaInfo["video"]>,
+): Filmstrip {
+  const { filmstripInterval, tilesPerSheet, columns, tileHeight } =
+    mediaSettings;
+  const count = Math.max(
+    1,
+    Math.ceil(video.duration / filmstripInterval - 1e-6),
+  );
+  return {
+    version: 2,
+    interval: filmstripInterval,
+    tileHeight,
+    tileWidth: tileWidth(video),
+    count,
+    sheets: Array.from(
+      { length: Math.ceil(count / tilesPerSheet) },
+      (_, index) => {
+        const start = index * tilesPerSheet;
+        const tiles = Math.min(tilesPerSheet, count - start);
+        const across = Math.min(columns, tiles);
+        return {
+          index,
+          start,
+          count: tiles,
+          columns: across,
+          rows: Math.ceil(tiles / across),
+        };
+      },
+    ),
+  };
+}

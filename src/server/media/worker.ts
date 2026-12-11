@@ -1,11 +1,11 @@
 import { matchProjectRate } from "../../shared/projectFormat";
-import { availableParallelism } from "node:os";
+import { availableParallelism, setPriority } from "node:os";
 import { join } from "node:path";
 import { mkdir, readdir, rename, rm } from "node:fs/promises";
 import { z } from "zod";
 import { encodePeaks, peakSampleRate } from "./peaks";
 import {
-  FilmstripSchema,
+  filmstripLayout,
   MediaEventSchema,
   MediaTaskSchema,
   PiecesSchema,
@@ -20,7 +20,7 @@ import {
   streamBoxes,
 } from "./pieces";
 import { MediaInfoSchema, mediaSettings } from "../../shared/media";
-import { proxyFilter, scaleFilter, scrubFilter, tileWidth } from "./settings";
+import { proxyFilter, scaleFilter, scrubFilter } from "./settings";
 import { chromeColourGuess } from "../hyperframes/videoColour";
 import { localMediaInputOptions } from "./input";
 import { mediaArtifacts } from "./cacheKeys";
@@ -441,6 +441,8 @@ try {
     const video = task.info?.video;
     if (!video) throw new Error("The media has no video stream.");
     if (task.kind === "scrub") {
+      // A scrub proxy takes minutes: it gives way to filmstrips and the preview's own work.
+      setPriority(19);
       // An opaque proxy would draw black where the clip is transparent.
       if (video.alpha)
         throw new Error("Transparent video scrubs from the source.");
@@ -781,55 +783,74 @@ try {
       if (!(await Bun.file(join(task.directory, "frame.jpg")).exists()))
         throw new Error("No video frame exists at that time.");
     } else {
-      await mkdir(join(task.directory, "frames"));
-      let lastKey = 0;
-      let maxGap = 0;
-      // Map a 2.002 s NTSC keyframe to its 2 s slot, while retaining the last keyframe at EOF.
-      await run(
-        [
-          ...ffmpeg,
-          "-v",
-          "info",
-          ...localMediaInputOptions,
-          "-skip_frame",
-          "nokey",
-          "-i",
-          task.source,
-          "-map",
-          "0:v:0",
-          "-an",
-          "-vf",
-          `showinfo,fps=1/${mediaSettings.filmstripInterval}:start_time=0:round=near:eof_action=pass,${scaleFilter(video)}`,
-          "-threads",
-          "1",
-          "frames/frame-%06d.png",
-        ],
-        {
-          onLine: (line) => {
-            if (!line.includes("showinfo")) return;
-            const match = /pts_time:([\d.eE+-]+)/.exec(line);
-            if (!match) return;
-            const time = Number(match[1]);
-            maxGap = Math.max(maxGap, time - lastKey);
-            lastKey = time;
+      const sheet = filmstripLayout(video).sheets[task.sheet ?? 0];
+      if (!sheet) throw new Error("The filmstrip has no such sheet.");
+      const interval = mediaSettings.filmstripInterval;
+      const from = sheet.start * interval;
+      const span = Math.min(sheet.count * interval, video.duration - from);
+      const frames = `frames-${sheet.index}`;
+      // One pass over the sheet's stretch: keyframes alone when one falls within a tile of
+      // every slot, else the frames others refer to, keeping the one on screen at each slot (a
+      // frame or two off at most, which a tile cannot show). A 2.002 s NTSC keyframe maps to its
+      // 2 s slot.
+      const frame = 1 / video.fps;
+      const covering = `select='gt(t+${frame}\\,ld(0)+0.001)*st(0\\,${interval}*floor((t+${frame}-0.001)/${interval})+${interval})'`;
+      const pass = async (keyframes: boolean) => {
+        await rm(join(task.directory, frames), {
+          recursive: true,
+          force: true,
+        });
+        await mkdir(join(task.directory, frames));
+        let lastKey = 0;
+        let maxGap = 0;
+        await run(
+          [
+            ...ffmpeg,
+            "-v",
+            "info",
+            ...localMediaInputOptions,
+            ...(keyframes
+              ? ["-skip_frame", "nokey"]
+              : ["-skip_loop_filter", "all", "-skip_frame", "noref"]),
+            ...(from ? ["-ss", String(from)] : []),
+            "-t",
+            String(span),
+            "-i",
+            task.source,
+            "-map",
+            "0:v:0",
+            "-an",
+            "-vf",
+            `${keyframes ? `showinfo,fps=1/${interval}:start_time=0:round=near:eof_action=pass` : covering},${scaleFilter(video)}`,
+            "-fps_mode",
+            "passthrough",
+            "-threads",
+            "1",
+            `${frames}/frame-%06d.png`,
+          ],
+          {
+            onLine: (line) => {
+              if (!line.includes("showinfo")) return;
+              const match = /pts_time:([\d.eE+-]+)/.exec(line);
+              if (!match) return;
+              const time = Number(match[1]);
+              maxGap = Math.max(maxGap, time - lastKey);
+              lastKey = time;
+            },
           },
-        },
-      );
-      let count = (await readdir(join(task.directory, "frames"))).length;
-      maxGap = Math.max(maxGap, video.duration - lastKey);
-      if (maxGap > mediaSettings.filmstripInterval + 1 / video.fps) {
-        await rm(join(task.directory, "frames"), { recursive: true });
-        await mkdir(join(task.directory, "frames"));
-        count = 0;
-      }
-      // Keep the keyframe overview and decode only slots beyond its last tile.
+        );
+        return Math.max(maxGap, span - lastKey) <= interval + 1 / video.fps;
+      };
+      if (!(await pass(true))) await pass(false);
+      let count = (await readdir(join(task.directory, frames))).length;
+      // The keyframes can stop short of a file's last slot: decode only the slots beyond them.
       for (
-        let time = count * mediaSettings.filmstripInterval;
-        time < video.duration;
-        time += mediaSettings.filmstripInterval
+        let time = from + count * interval;
+        count < sheet.count && time < video.duration;
+        time += interval
       ) {
         const seekTime = Math.floor(time * video.fps + 1e-7) / video.fps;
-        const name = `frames/frame-${String(count + 1).padStart(6, "0")}.png`;
+        const name = `${frames}/frame-${String(count + 1).padStart(6, "0")}.png`;
         await run([
           ...ffmpeg,
           ...localMediaInputOptions,
@@ -853,28 +874,16 @@ try {
         if (!(await Bun.file(join(task.directory, name)).exists())) break;
         count++;
       }
-      if (!count) throw new Error("The media has no decoded video frames.");
-      const sheets: z.infer<typeof FilmstripSchema>["sheets"] = [];
-      for (let start = 0; start < count; start += mediaSettings.tilesPerSheet) {
-        const tiles = Math.min(mediaSettings.tilesPerSheet, count - start);
-        const columns = Math.min(mediaSettings.columns, tiles);
-        const sheet = {
-          index: sheets.length,
-          start,
-          count: tiles,
-          columns,
-          rows: Math.ceil(tiles / columns),
-        };
+      await emit({ type: "tiles", count });
+      if (count)
         await run([
           ...ffmpeg,
           "-framerate",
           "1",
-          "-start_number",
-          String(start + 1),
           "-i",
-          "frames/frame-%06d.png",
+          `${frames}/frame-%06d.png`,
           "-vf",
-          `tile=${columns}x${sheet.rows}:nb_frames=${tiles}`,
+          `tile=${sheet.columns}x${sheet.rows}:nb_frames=${sheet.count}`,
           "-frames:v",
           "1",
           "-threads",
@@ -885,21 +894,7 @@ try {
           "1",
           `sprite-${sheet.index}.jpg`,
         ]);
-        sheets.push(sheet);
-      }
-      await rm(join(task.directory, "frames"), { recursive: true });
-      const metadata = FilmstripSchema.parse({
-        version: 2,
-        interval: mediaSettings.filmstripInterval,
-        tileHeight: mediaSettings.tileHeight,
-        tileWidth: tileWidth(video),
-        count,
-        sheets,
-      });
-      await Bun.write(
-        join(task.directory, "filmstrip.json"),
-        JSON.stringify(metadata),
-      );
+      await rm(join(task.directory, frames), { recursive: true });
     }
   }
   await emit({ type: "done" });
