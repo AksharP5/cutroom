@@ -91,6 +91,7 @@ const rows = (
     onDuck() {},
     onCarve() {},
     onNormalize() {},
+    onSync() {},
     onFreeze() {},
     onAddVersion() {},
     onBackground() {},

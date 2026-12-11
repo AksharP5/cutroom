@@ -657,6 +657,25 @@ export const MainSchema = z.object({
   sourceRestriction: z.string().optional(),
 });
 
+export const SourceSchema = z.object({
+  take: z
+    .object({
+      id: z.string().min(1),
+      offset: z
+        .number()
+        .nonnegative()
+        .describe("Seconds from the take's start to the file's start"),
+    })
+    .optional()
+    .describe(
+      "The take the file was recorded in: files of one take play on one clock",
+    ),
+  role: z
+    .enum(["camera", "screen"])
+    .optional()
+    .describe("What the file shows: the camera or the screen"),
+});
+
 export const TimelineSchema = z.object({
   fps: FpsSchema,
   duration: frame,
@@ -676,6 +695,12 @@ export const TimelineSchema = z.object({
   look: GradeSchema.optional().describe(
     "The timeline's look: one colour grade over every frame of the whole timeline, titles included, applied after every track and clip grade, the picture's counterpart of main. Edits never split or shorten it. Omitted when the timeline has none. Change it with setLook",
   ),
+  sources: z
+    .record(z.string(), SourceSchema)
+    .optional()
+    .describe(
+      "Source files with a take or role, by src. Omitted when none has one. Change one with setSource",
+    ),
   /** Projected by the parser from the project's `@font-face` rules, never written back. */
   fonts: z
     .array(z.string())
@@ -1589,6 +1614,16 @@ export const CommandSchema = z.discriminatedUnion("type", [
       out: frame.nullable().optional(),
     })
     .describe("Set or clear (null) the in and out points. Out is exclusive."),
+  z
+    .object({
+      type: z.literal("setSource"),
+      src: z.string().min(1).describe("The file, as its clips' src"),
+      take: SourceSchema.shape.take.unwrap().nullable().optional(),
+      role: SourceSchema.shape.role.unwrap().nullable().optional(),
+    })
+    .describe(
+      "Set or clear (null) a source file's take and role; fields you omit keep their values.",
+    ),
 ]);
 
 /** The most commands one timeline edit carries. */
@@ -1731,6 +1766,7 @@ export const TimelineSettingsSchema = z.object({
     .array(z.string())
     .default([])
     .describe("Soloed authored audio buses, by id"),
+  sources: z.record(z.string(), SourceSchema).optional(),
 });
 
 export type Fps = z.infer<typeof FpsSchema>;

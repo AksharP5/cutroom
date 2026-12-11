@@ -31,6 +31,7 @@ import { createLayerTextRoutes } from "./projects/layerText";
 import { createTranscriptService } from "./transcript/service";
 import { createMediaRoutes } from "./media/routes";
 import { createJoinRoutes } from "./timeline/joins";
+import { createSyncRoutes } from "./media/sync";
 import { createMatteRoutes } from "./matte/routes";
 import { createMatteService } from "./matte/service";
 import { EXPORT_FOLDER } from "./matte/export";
@@ -219,6 +220,10 @@ export async function createApp(
   );
   app.route("/api/cutroom", createFontRoutes(projects, review));
   app.route("/api/cutroom", createGradeRoutes(projects, review));
+  app.route(
+    "/api/cutroom",
+    createSyncRoutes(projects, media.media, timeline.timelineSnapshot),
+  );
   // Before the agent routes, whose guard refuses agents' writes to every route mounted after them.
   app.route("/api/cutroom", mattes);
   const library = createLibrary({ dataDir });
