@@ -68,6 +68,10 @@
 .select-menu[data-instant] {
   transition: none;
 }
+/* A menu that opens ends the exit of one still leaving. */
+:root:has(.select-menu:popover-open) .select-menu:not(:popover-open) {
+  transition: none;
+}
 .select-menu button {
   position: relative;
   flex-shrink: 0;

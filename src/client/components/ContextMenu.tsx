@@ -3,7 +3,7 @@ import { Check } from "@phosphor-icons/react";
 import { create } from "zustand";
 import { menuFocusTarget, restoreMenuFocus, runAction } from "../keymap";
 import { showToast } from "../workspace";
-import { itemText, menuStep } from "./menu";
+import { closeOnOutsidePress, itemText, menuStep } from "./menu";
 import type { MenuItem } from "./menu";
 import "./select-menu.css";
 
@@ -24,11 +24,13 @@ interface OpenMenu {
   end?: boolean;
   /** What had focus, which gets it back when the menu closes by key or by choosing a row. */
   restore: HTMLElement | null;
-  /** The button the menu hangs from, whose own press toggles the menu rather than dismissing it. */
-  anchor: Element | null;
 }
 
-const useContextMenu = create(() => ({ menu: null as OpenMenu | null }));
+const useContextMenu = create(() => ({
+  menu: null as OpenMenu | null,
+  /** Closed by the pointer and fading out, until it ends or another menu opens. */
+  leaving: false,
+}));
 
 /**
  * Opens a menu for a `contextmenu` event: at the pointer for a right-click, or hanging from
@@ -78,7 +80,6 @@ export function openMenu(
       y: box.bottom + 2,
       above: box.top - 2,
       end,
-      anchor: anchor instanceof Element ? anchor : null,
     },
     focused,
   );
@@ -88,9 +89,7 @@ function show(
   label: string,
   items: readonly MenuItem[],
   keyboard: boolean,
-  place: Pick<OpenMenu, "x" | "y" | "above" | "end"> & {
-    anchor?: Element | null;
-  },
+  place: Pick<OpenMenu, "x" | "y" | "above" | "end">,
   focused = document.activeElement,
 ) {
   useContextMenu.setState(({ menu }) => ({
@@ -100,15 +99,15 @@ function show(
       items,
       keyboard,
       ...place,
-      anchor: place.anchor ?? null,
       restore: menuFocusTarget(focused, !keyboard),
     },
+    leaving: false,
   }));
 }
 
 /** Whether the menu named `label` is open, for its button's `aria-expanded`. */
 export const useMenuOpen = (label: string) =>
-  useContextMenu((state) => state.menu?.label === label);
+  useContextMenu((state) => state.menu?.label === label && !state.leaving);
 
 /** Shows a file or folder in the system's file manager. Null in a browser, which has no way to. */
 export function revealAction(path: string): (() => void) | null {
@@ -131,14 +130,14 @@ export function revealRows(path: string): MenuItem[] {
 /** Closes the open menu and gives focus back to what had it. */
 export const closeMenu = () => close(true);
 
-function close(restore: boolean) {
-  const { menu } = useContextMenu.getState();
-  if (!menu) return;
-  useContextMenu.setState({ menu: null });
+function close(restore: boolean, byPointer = false) {
+  const { menu, leaving } = useContextMenu.getState();
+  if (!menu || leaving) return;
+  useContextMenu.setState(byPointer ? { leaving: true } : { menu: null });
   if (restore) restoreMenuFocus(menu.restore);
 }
 
-function Menu({ menu }: { menu: OpenMenu }) {
+function Menu({ menu, leaving }: { menu: OpenMenu; leaving: boolean }) {
   const root = useRef<HTMLDivElement>(null);
   const search = useRef({ text: "", at: 0 });
   const rows = () => [
@@ -169,30 +168,24 @@ function Menu({ menu }: { menu: OpenMenu }) {
       focusVisible: menu.keyboard,
     });
   }, [menu]);
+  useLayoutEffect(() => {
+    if (leaving) root.current?.hidePopover();
+  }, [leaving]);
   useEffect(() => {
-    const outside = (event: Event) => {
-      if (
-        event.target instanceof Node &&
-        (root.current?.contains(event.target) ||
-          menu.anchor?.contains(event.target))
-      )
-        return;
-      close(true);
-    };
+    const element = root.current;
+    if (leaving || !element) return;
     const leave = () => close(false);
     // A right press opens its menu before the release, so the popover's own light dismiss
     // would close it again on that release. The menu closes itself instead.
-    window.addEventListener("pointerdown", outside, true);
-    window.addEventListener("wheel", outside, true);
+    const stop = closeOnOutsidePress(element, () => close(true, true));
     window.addEventListener("blur", leave);
     window.addEventListener("resize", leave);
     return () => {
-      window.removeEventListener("pointerdown", outside, true);
-      window.removeEventListener("wheel", outside, true);
+      stop();
       window.removeEventListener("blur", leave);
       window.removeEventListener("resize", leave);
     };
-  }, [menu.anchor]);
+  }, [leaving]);
   const glyphs = menu.items.some((item) => item !== "separator" && item.glyph);
   const checks = menu.items.some(
     (item) => item !== "separator" && item.checked !== undefined,
@@ -205,7 +198,8 @@ function Menu({ menu }: { menu: OpenMenu }) {
       aria-label={menu.label}
       popover="manual"
       tabIndex={-1}
-      data-instant={menu.keyboard || undefined}
+      inert={leaving}
+      data-instant={(menu.keyboard && !leaving) || undefined}
       data-checks={checks || undefined}
       data-glyphs={glyphs || undefined}
       onContextMenu={(event) => event.preventDefault()}
@@ -257,8 +251,8 @@ function Menu({ menu }: { menu: OpenMenu }) {
                 focusVisible: false,
               })
             }
-            onClick={() => {
-              close(true);
+            onClick={(event) => {
+              close(true, event.detail > 0);
               if ("action" in item) runAction(item.action);
               else item.run();
             }}
@@ -280,6 +274,6 @@ function Menu({ menu }: { menu: OpenMenu }) {
 
 /** The one context menu, mounted once by the shell and opened with `openContextMenu`. */
 export function ContextMenuHost() {
-  const menu = useContextMenu((state) => state.menu);
-  return menu && <Menu key={menu.id} menu={menu} />;
+  const { menu, leaving } = useContextMenu();
+  return menu && <Menu key={menu.id} menu={menu} leaving={leaving} />;
 }

@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { CaretDown } from "@phosphor-icons/react";
-import { menuStep } from "./menu";
+import { closeOnOutsidePress, menuStep } from "./menu";
 import { menuFocusTarget, restoreMenuFocus } from "../keymap";
 import "./select-menu.css";
 
@@ -46,21 +46,30 @@ export function SelectMenu<const Value extends string>({
       restoreMenuFocus(restore.current);
     returnFocus.current = false;
   }, [disabled, open, readOnly]);
+  useEffect(() => {
+    if (!open || !menu.current) return;
+    return closeOnOutsidePress(menu.current, () => close(true));
+  }, [open]);
   const focus = (index: number) => {
     const items =
       menu.current?.querySelectorAll<HTMLButtonElement>('[role="option"]');
     items?.[index]?.focus({ preventScroll: true });
     items?.[index]?.scrollIntoView({ block: "nearest" });
   };
-  const close = () => {
+  const close = (byPointer = false) => {
+    const list = menu.current;
+    if (!list) return;
     returnFocus.current = true;
-    menu.current?.hidePopover();
+    list.toggleAttribute("data-instant", !byPointer);
+    list.inert = byPointer;
+    list.hidePopover();
     restoreMenuFocus(restore.current);
   };
   const show = (byKey: boolean) => {
     const list = menu.current;
     if (readOnly || !list || !trigger.current) return;
     list.toggleAttribute("data-instant", byKey);
+    list.inert = false;
     list.showPopover();
     // The menu grows from the trigger's edge, wherever anchoring placed it. Both boxes are
     // compared untransformed: the trigger is scaled by its press and the list by its entrance.
@@ -168,9 +177,9 @@ export function SelectMenu<const Value extends string>({
             role="option"
             aria-selected={value === option.value}
             tabIndex={-1}
-            onClick={() => {
+            onClick={(event) => {
               if (!readOnly && option.value !== value) onChange(option.value);
-              close();
+              close(event.detail > 0);
             }}
           >
             {option.label}
