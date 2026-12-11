@@ -119,6 +119,9 @@ import {
   valueAt,
 } from "./keyframes";
 import type { KeyframeValues } from "./keyframes";
+import { placeScenes, roleOf } from "./scene";
+import type { Scene } from "./scene";
+import { formatTimecode } from "./timecode";
 
 export { TimelineError } from "./errors";
 export type { TimelineErrorCode } from "./errors";
@@ -175,6 +178,10 @@ interface Batch {
   silentMedia: ReadonlySet<string>;
   mediaRates: ReadonlyMap<string, number>;
   mediaFiles?: ReadonlySet<string>;
+  /** Picture sizes by `src`; undefined when the caller has not measured the files. */
+  mediaSizes?: ReadonlyMap<string, { width: number; height: number }>;
+  /** The composition's frame, which scenes are placed in. */
+  frameSize?: { width: number; height: number };
   newId: NewId;
   onSkip: (clip: Clip, reason: string) => void;
   onNotice: (notice: string) => void;
@@ -214,6 +221,8 @@ interface ApplyOptions {
   silentMedia?: ReadonlySet<string>;
   mediaRates?: Batch["mediaRates"];
   mediaFiles?: Batch["mediaFiles"];
+  mediaSizes?: Batch["mediaSizes"];
+  frameSize?: Batch["frameSize"];
   /** Names new clips the commands leave unnamed; `randomClipId` unless a caller needs others. */
   newId?: NewId;
   /** Ids the project used before, maybe undone since. New clips never take them. */
@@ -426,7 +435,9 @@ const usedNames = (timeline: Timeline, retired: ReadonlySet<string>) =>
 
 function applyIn(timeline: Timeline, command: Command, batch: Batch) {
   const next = run(timeline, command, batch);
-  return next === timeline ? timeline : settle(timeline, next);
+  return next === timeline
+    ? timeline
+    : placeScenes(settle(timeline, next), batch.frameSize);
 }
 
 /** Applies one command. Auto-select razor skips source-restricted clips; other failures throw a TimelineError. */
@@ -449,6 +460,8 @@ export function apply(
     silentMedia = new Set(),
     mediaRates = new Map(),
     mediaFiles,
+    mediaSizes,
+    frameSize,
     newId = randomClipId,
     retired = new Set(),
   }: ApplyOptions = {},
@@ -471,6 +484,8 @@ export function apply(
     silentMedia,
     mediaRates,
     mediaFiles,
+    mediaSizes,
+    frameSize,
     newId,
   });
   return next === timeline ? timeline : updateVersionFits(fitTransitions(next));
@@ -497,6 +512,8 @@ export function applyAll(
     silentMedia = new Set(),
     mediaRates = new Map(),
     mediaFiles,
+    mediaSizes,
+    frameSize,
     newId = randomClipId,
     retired = new Set(),
   }: ApplyOptions = {},
@@ -519,6 +536,8 @@ export function applyAll(
     silentMedia,
     mediaRates,
     mediaFiles,
+    mediaSizes,
+    frameSize,
     newId,
     onCreate: (id, origin) => {
       // A copy of a clip made earlier in the batch copies that clip's own origin.
@@ -610,7 +629,8 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
         command.type === "remove" ||
         command.type === "removeRange" ||
         command.type === "removeRanges" ||
-        command.type === "move"
+        command.type === "move" ||
+        command.type === "setScene"
         ? (command.ids ?? {})
         : {},
     ).map(([from, ids]) => [from, [...ids]]),
@@ -2129,6 +2149,23 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
           `Audio clips have no ${transform ? "transform" : "position"}.`,
         );
       if (
+        target.scene &&
+        (command.x !== undefined ||
+          command.y !== undefined ||
+          command.enabled !== undefined ||
+          command.scale !== undefined ||
+          command.scaleX !== undefined ||
+          command.scaleY !== undefined ||
+          command.crop !== undefined ||
+          command.keyframes?.position ||
+          command.keyframes?.scale ||
+          command.keyframes?.crop)
+      )
+        throw new TimelineError(
+          "unsupported",
+          `${clipName(target)} is placed by its scene. Set the scene to None to place it by hand.`,
+        );
+      if (
         (transform || animatedTransform) &&
         target.sourceRestrictions?.transform
       )
@@ -2360,6 +2397,14 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
         throw new TimelineError(
           "unsupported",
           target.sourceRestrictions.transform,
+        );
+      if (
+        target.scene &&
+        (property === "position" || property === "scale" || property === "crop")
+      )
+        throw new TimelineError(
+          "unsupported",
+          `${clipName(target)} is placed by its scene. Set the scene to None to place it by hand.`,
         );
       const keyframes = tracksOf(target)[property] ?? [];
       const at = (frame: number) =>
@@ -2718,15 +2763,100 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
       const { [command.src]: current, ...others } = timeline.sources ?? {};
       const take = command.take === undefined ? current?.take : command.take;
       const role = command.role === undefined ? current?.role : command.role;
+      const head = command.head === undefined ? current?.head : command.head;
+      const size = batch.mediaSizes?.get(command.src) ?? current?.size;
+      // The editor sets a role before the server has measured the file; the server's answer brings the size.
+      if (role && !size && batch.mediaSizes)
+        throw new TimelineError(
+          "unsupported",
+          `${command.src.split("/").at(-1)} has no picture, so it cannot be the camera or the screen.`,
+        );
       const sources =
         take || role
           ? {
               ...others,
-              [command.src]: { ...(take && { take }), ...(role && { role }) },
+              [command.src]: {
+                ...(take && { take }),
+                ...(role && {
+                  role,
+                  ...(head && { head }),
+                  ...(size && { size }),
+                }),
+              },
             }
           : others;
       const { sources: _, ...rest } = timeline;
-      return Object.keys(sources).length ? { ...rest, sources } : rest;
+      const next = Object.keys(sources).length ? { ...rest, sources } : rest;
+      return role === current?.role || !take
+        ? next
+        : cameraAbove(next, take.id);
+    }
+    case "setScene": {
+      const { from, to, scene } = command;
+      const open = (clip: Clip) => !trackAt(clip.track)?.locked;
+      const angle = (clip: Clip) => open(clip) && !!roleOf(timeline, clip);
+      const angles = clips.filter(
+        (clip) => angle(clip) && clip.start < to && from < clipEnd(clip),
+      );
+      if (!angles.length)
+        throw new TimelineError(
+          "not_found",
+          `No synced camera or screen clip between ${formatTimecode(from, fps)} and ${formatTimecode(to, fps)}.`,
+        );
+      if (scene !== null)
+        for (const clip of angles) {
+          if (clip.sourceRestrictions?.transform)
+            throw new TimelineError(
+              "unsupported",
+              clip.sourceRestrictions.transform,
+            );
+          const { position, scale, crop } = tracksOf(clip);
+          if (position || scale || crop)
+            throw new TimelineError(
+              "unsupported",
+              `${clipName(clip)} has keyframed motion. Remove it or leave its scene at None.`,
+            );
+          if (
+            scene === "inset" &&
+            roleOf(timeline, clip) === "camera" &&
+            angles.some(
+              (other) =>
+                other.link === clip.link &&
+                clip.link !== null &&
+                roleOf(timeline, other) === "screen" &&
+                other.track > clip.track,
+            )
+          )
+            throw new TimelineError(
+              "unsupported",
+              "Inset needs the camera above the screen.",
+            );
+        }
+      const cut = (current: Clip[], at: number) => {
+        const spans = (clip: Clip) =>
+          open(clip) && clip.start < at && at < clipEnd(clip);
+        return splitClips(
+          current,
+          withPartners(
+            current,
+            current.filter((clip) => angle(clip) && spans(clip)),
+          ).filter(spans),
+          at,
+          fps,
+          mint,
+        );
+      };
+      return {
+        ...timeline,
+        clips: cut(cut(clips, from), to).map((clip) =>
+          angle(clip) &&
+          (clip.scene ?? null) !== scene &&
+          clip.start >= from &&
+          clipEnd(clip) <= to
+            ? withScene(clip, scene)
+            : clip,
+        ),
+      };
     }
   }
 }
@@ -2741,6 +2871,58 @@ const sameSourceSpan = (a: Clip, b: Clip) =>
   a.versionSilent === b.versionSilent;
 
 /** Validates the result of a command and settles derived state: references, duration, and order. */
+const withScene = ({ scene: _, ...clip }: Clip, scene: Scene | null): Clip =>
+  scene ? { ...clip, scene } : clip;
+
+/**
+ * When a take's camera pictures sit on the track below its screen pictures and those two tracks
+ * hold nothing else, the tracks trade pieces so the camera is above, as sync places them.
+ */
+function cameraAbove(timeline: Timeline, take: string): Timeline {
+  const srcs = (role: string) =>
+    Object.entries(timeline.sources ?? {}).flatMap(([src, source]) =>
+      source.take?.id === take && source.role === role ? [src] : [],
+    );
+  const [camera, ...cameras] = srcs("camera");
+  const [screen, ...screens] = srcs("screen");
+  if (!camera || !screen || cameras.length || screens.length) return timeline;
+  const trackOf = (src: string) => {
+    const tracks = new Set(
+      timeline.clips.flatMap((clip) =>
+        clip.src === src && clip.kind === "video" ? [clip.track] : [],
+      ),
+    );
+    const [track] = tracks;
+    return tracks.size === 1 &&
+      !timeline.tracks.find(({ index }) => index === track)?.locked
+      ? track
+      : undefined;
+  };
+  const lower = trackOf(camera);
+  const upper = trackOf(screen);
+  if (
+    lower === undefined ||
+    upper === undefined ||
+    lower >= upper ||
+    timeline.clips.some(
+      (clip) =>
+        (clip.track === lower && clip.src !== camera) ||
+        (clip.track === upper && clip.src !== screen),
+    )
+  )
+    return timeline;
+  return {
+    ...timeline,
+    clips: timeline.clips.map((clip) =>
+      clip.track === lower
+        ? { ...clip, track: upper }
+        : clip.track === upper
+          ? { ...clip, track: lower }
+          : clip,
+    ),
+  };
+}
+
 function settle(before: Timeline, after: Timeline): Timeline {
   const previous = new Map(before.clips.map((clip) => [clip.id, clip]));
   const current = new Map(after.clips.map((clip) => [clip.id, clip]));

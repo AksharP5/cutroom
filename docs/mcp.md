@@ -433,9 +433,31 @@ In the source each clip's element runs past the cut by its share of the transiti
 
 `timeline_sync` lines up recordings of one take, such as a camera and a screen recording, by their sound, as one undo step named "Sync by sound". Pass `clipIds` naming clips of two or more files, their linked partners come too, and `expectedRevision` from `timeline_read`. `cameraId` names a clip of the file that stays put; without it, the file whose role is `camera`, else the one on the upper picture track. Each file must be uncut and at normal speed.
 
-The offset comes from the files' sound levels, matched over their whole overlap at 10 ms and refined at 2 ms. Every other file slides so the same moment plays together: whole frames by moving, the rest in its source in. When the camera's picture sits below the screen's and both picture tracks hold nothing else, the two trade tracks, so the camera is on the upper one. Every file is then linked into one group, cut where a file starts or ends so each piece holds every file or one. `setSource` records each file's take and, where it has none, its role: `camera` for the camera, `screen` for the rest. `timeline_read` returns them as `timeline.sources`, by `src`; `setSource {src, take, role}` changes one, and `null` clears a field.
+The offset comes from the files' sound levels, matched over their whole overlap at 10 ms and refined at 2 ms. Every other file slides so the same moment plays together: whole frames by moving, the rest in its source in. When the camera's picture sits below the screen's and both picture tracks hold nothing else, the two trade tracks, so the camera is on the upper one. Every file is then linked into one group, cut where a file starts or ends so each piece holds every file or one. `setSource` records each file's take and, where it has none and the file has a picture, its role: `camera` for the camera, `screen` for the rest. Every piece with a picture then gets the Camera [scene](#scenes). `timeline_read` returns them as `timeline.sources`, by `src`; `setSource {src, take, role, head}` changes one, and `null` clears a field.
 
 The reply's `measured.synced` lists each other file's `offset` in seconds after the camera's start (negative is before), the same in `frames`, `confidence`, how many times the match beats any other, and `drift`, how far the last 60 seconds of the overlap land from the offset, in seconds. `measured.notice` says it in a line, such as "Synced. screen.mkv starts 3.40 s after camera.mkv." When no match beats every other by 1.5 times, the sync is refused with "Could not match the sound of camera.mkv and screen.mkv." In a synced take each file's clips measure their `syncOffset` against the camera's picture or sound in their link group, so an angle moved or slipped alone reads out of sync.
+
+### Scenes
+
+A synced camera and screen switch between five scenes. `setScene {from, to, scene}` sets one from frame `from` to frame `to` (exclusive), as one undo step:
+
+```json
+{ "type": "setScene", "from": 1800, "to": 2400, "scene": "side" }
+```
+
+| Scene    | Camera                                                  | Screen                                  |
+| -------- | ------------------------------------------------------- | --------------------------------------- |
+| `camera` | full frame                                              | hidden                                  |
+| `screen` | hidden                                                  | full frame                              |
+| `side`   | right third, full height                                | left two thirds, whole capture, centred |
+| `inset`  | 480 by 360 box, 40 px from the right and bottom, on top | full frame                              |
+| `half`   | right half, full height                                 | hidden                                  |
+
+On unlocked tracks, the take's linked groups are cut at `from` and `to`, and every video clip in between whose file has a `role` gets the scene, saved as `data-cutroom-scene`. Its position, scale, crop and enabled follow from the scene, the file's role and picture size, and the frame, so stock HyperFrames plays the same film; a hidden angle is disabled. The screen always shows its whole capture. The camera covers its box, moves in toward one source pixel per frame pixel while the head box with 10% to spare still fits, and centres on the head. A piece whose linked group lacks the other angle shows the angle it has, full frame. `timeline_read` returns `clip.scene`, omitted on a clip placed by hand.
+
+`setSource {src, head: {x, y, width, height}}` sets where the camera's head and headphones sit, as fractions of its picture; the default is 0.33, 0.10, 0.34, 0.65. A role needs a file with a picture. Changing a role, the head box or the project size places every scene clip again. When a role change leaves a take's camera on the lower of two picture tracks that hold only its camera and screen, the two tracks trade pieces.
+
+`scene: null` releases the clips and leaves their position, scale, crop and enabled as they are. Refused: a range with no synced camera or screen clip ("No synced camera or screen clip between A and B"), a clip with position, scale or crop keyframes ("X has keyframed motion. Remove it or leave its scene at None."), and Inset while the camera's track is below the screen's ("Inset needs the camera above the screen."). `setClip` on the position, scale, crop or enabled of a clip with a scene is refused with "X is placed by its scene. Set the scene to None to place it by hand."
 
 ### Keyframes
 

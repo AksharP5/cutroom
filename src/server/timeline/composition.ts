@@ -67,6 +67,7 @@ import {
   regionStyle,
 } from "../../shared/timeline/regionStyle";
 import { LOOK_ATTRIBUTE, LOOK_ID, lookTrack } from "../../shared/timeline/look";
+import { SCENES } from "../../shared/timeline/scene";
 import { readRegion, regionAttribute } from "./regions";
 import {
   CUTROOM_AUDIO_GROUP_PREFIX,
@@ -1307,6 +1308,10 @@ function projectMarkup(
       Number.isFinite(phase)
         ? { frames: spanFrames, rate: spanRate, phase }
         : undefined;
+    const scene =
+      kind === "video"
+        ? SCENES.find((name) => name === element.attrs[SCENE_ATTRIBUTE])
+        : undefined;
     const clip: Clip = {
       id,
       track: read.trackIndex,
@@ -1393,6 +1398,7 @@ function projectMarkup(
         kind === "video" && !adjustment
           ? readBackground(element.attrs[BACKGROUND_ATTRIBUTE])
           : null,
+      ...(scene && { scene }),
       enabled:
         element.attrs["data-hidden"] === undefined ||
         element.attrs["data-cutroom-track-hidden"] !== undefined,
@@ -1739,6 +1745,7 @@ function applyEdits(source: string, edits: Edit[]): string {
 const isManagedAudioGroup = (element: SourceElement) =>
   element.attrs["data-cutroom-track"] !== undefined;
 const ROUTED_AUDIO_GROUP = "data-cutroom-audio-group";
+const SCENE_ATTRIBUTE = "data-cutroom-scene";
 const MAIN_GAIN_ATTRIBUTE = "data-cutroom-main-gain";
 
 function audioGroupElements(elements: SourceElement[]) {
@@ -1960,6 +1967,8 @@ function clipChanges(
       : null;
   if (speedSpan(before) !== speedSpan(after))
     changes.push(["data-cutroom-speed-span", speedSpan(after)]);
+  if (before.scene !== after.scene)
+    changes.push([SCENE_ATTRIBUTE, after.scene ?? null]);
   if (before.playbackRate !== after.playbackRate)
     changes.push(["data-playback-rate", String(after.playbackRate)]);
   if (before.x !== after.x || before.y !== after.y)
@@ -2993,6 +3002,7 @@ function insertMarkup(
     ["data-duration", String(toSeconds(clip.duration, fps))],
     ["data-track-index", String(clip.track)],
     ...(clip.link ? [["data-link", clip.link] as const] : []),
+    ...(clip.scene ? [[SCENE_ATTRIBUTE, clip.scene] as const] : []),
     ...(!clip.enabled || mixHides(mix, clip)
       ? [["data-hidden", ""] as const]
       : []),

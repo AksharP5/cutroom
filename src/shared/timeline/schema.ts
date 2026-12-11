@@ -21,6 +21,7 @@ import {
   fontFamily,
 } from "./elementStyle.ts";
 import { RegionEditSchema, RegionSchema } from "./region.ts";
+import { SCENES } from "./scene.ts";
 import { z } from "zod";
 
 const frame = z.number().int().nonnegative();
@@ -473,6 +474,12 @@ export const ClipSchema = z.object({
     .describe(
       "A video's background is removed: only the subject shows, over the tracks below, with its edge pulled in by shrink and feathered by soften, in source pixels. null keeps the background. Change it with setClip.background; the matte is made after the edit, and stock HyperFrames shows the original picture.",
     ),
+  scene: z
+    .enum(SCENES)
+    .optional()
+    .describe(
+      "The layout a synced camera or screen piece shows: camera or screen full frame, side (screen on the left two thirds, camera in the right third), inset (camera in a 480 by 360 box at the bottom right over the screen) or half (camera in the right half). Its position, scale, crop and enabled follow from it. Omitted when the clip is placed by hand. Change it with setScene",
+    ),
   /** Authored clip-edge fades in frames; playback proportionally scales them to fit. */
   fadeIn: frame
     .default(0)
@@ -657,6 +664,14 @@ export const MainSchema = z.object({
   sourceRestriction: z.string().optional(),
 });
 
+const unit = z.number().min(0).max(1);
+const HeadBoxSchema = z
+  .object({ x: unit, y: unit, width: unit.positive(), height: unit.positive() })
+  .refine(
+    ({ x, y, width, height }) => x + width <= 1 && y + height <= 1,
+    "The head box must lie inside the picture.",
+  );
+
 export const SourceSchema = z.object({
   take: z
     .object({
@@ -674,6 +689,13 @@ export const SourceSchema = z.object({
     .enum(["camera", "screen"])
     .optional()
     .describe("What the file shows: the camera or the screen"),
+  head: HeadBoxSchema.optional().describe(
+    "Where the head and headphones sit in a camera's picture, as fractions of its frame; scenes centre the camera on it. Omitted is 0.33, 0.10, 0.34, 0.65",
+  ),
+  /** The picture's size in pixels, measured when its role is set; scenes need it to place the file. */
+  size: z
+    .object({ width: z.number().positive(), height: z.number().positive() })
+    .optional(),
 });
 
 export const TimelineSchema = z.object({
@@ -1615,9 +1637,22 @@ export const CommandSchema = z.discriminatedUnion("type", [
       src: z.string().min(1).describe("The file, as its clips' src"),
       take: SourceSchema.shape.take.unwrap().nullable().optional(),
       role: SourceSchema.shape.role.unwrap().nullable().optional(),
+      head: HeadBoxSchema.nullable().optional(),
     })
     .describe(
-      "Set or clear (null) a source file's take and role; fields you omit keep their values.",
+      "Set or clear (null) a source file's take, role and head box; fields you omit keep their values. A role needs a file with a picture. Clips with a scene are placed again. When a role change leaves a take's camera on the lower of the two picture tracks that hold only its camera and screen, the two tracks trade pieces.",
+    ),
+  z
+    .object({
+      type: z.literal("setScene"),
+      from: frame,
+      to: frames,
+      scene: z.enum(SCENES).nullable(),
+      ids: pieceIds,
+    })
+    .refine(({ from, to }) => to > from, "to must be after from.")
+    .describe(
+      "Set the scene of every synced camera and screen video clip from frame from to frame to (exclusive) on unlocked tracks, cutting their linked groups at both frames. null releases the clips and leaves their position, scale, crop and enabled as they stand. A piece whose linked group lacks the other angle shows the angle it has, full frame.",
     ),
 ]);
 
