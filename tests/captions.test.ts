@@ -345,9 +345,20 @@ test("lines break at sentences and pauses, into the fewest even lines, at a clau
     "Thank you.",
   ]);
   // A vertical frame holds fewer characters a line; a long phrase splits into even lines.
-  expect(lines({ width: 1080, height: 1920 })).toEqual([
+  const narrow = [
     "And so my fellow",
     "Americans, ask not",
+    "what your country can do",
+    "for you, ask what you",
+    "can do for your country.",
+    "Thank you.",
+  ];
+  expect(lines({ width: 1080, height: 1920 })).toEqual(narrow);
+  // A square frame's caption box is as narrow as a vertical frame's.
+  expect(lines({ width: 1080, height: 1080 })).toEqual(narrow);
+  // Between square and 16:9, a line holds as much as the frame's width allows.
+  expect(lines({ width: 1620, height: 1080 })).toEqual([
+    "And so my fellow Americans, ask not",
     "what your country can do",
     "for you, ask what you",
     "can do for your country.",

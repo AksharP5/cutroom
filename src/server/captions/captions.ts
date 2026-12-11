@@ -104,7 +104,12 @@ export function groupWords(
   words: readonly TimedWord[],
   frame: Pick<CaptionsFrame, "width" | "height">,
 ) {
-  const maxChars = frame.width >= frame.height ? 42 : 24;
+  // The font follows the frame's shorter side, so a square or vertical frame's box holds 24
+  // characters and a wide one's more as it widens, up to 42 at 16:9.
+  const maxChars = Math.min(
+    42,
+    Math.floor(24 * Math.max(1, frame.width / frame.height)),
+  );
   const lines = runs(
     words,
     (previous, word) =>

@@ -703,7 +703,7 @@ Each call is one undo step and returns what `captions_list` does: the captions c
 
 The captions file is `compositions/captions.html` beside the composition (`captions-2.html` and so on when taken), a HyperFrames scene with one `<div class="caption-group clip">` per line. Its host clip carries `data-track-kind="captions"`, which HyperFrames reads as the caption track.
 
-Lines break at sentence ends, at pauses of half a second, and at the end of each imported subtitle cue. Longer phrases split into the fewest even lines that fit 42 characters (24 on a vertical frame), preferring a clause end. A line stays up 0.6 s after its last word unless the next starts sooner; an imported cue keeps its own end. Lines sit at the bottom of the title-safe area, 10% in from each edge, and 28% up on a vertical frame.
+Lines break at sentence ends, at pauses of half a second, and at the end of each imported subtitle cue. Longer phrases split into the fewest even lines that fit the caption box, preferring a clause end: 42 characters on a 16:9 or wider frame, 24 on a square or vertical one, and in proportion to the frame's width in between, such as 32 at 4:3. A line stays up 0.6 s after its last word unless the next starts sooner; an imported cue keeps its own end. Lines sit at the bottom of the title-safe area, 10% in from each edge, and 28% up on a vertical frame.
 
 Captions follow edits:
 

@@ -39,16 +39,19 @@ async function footageProject(
   {
     linked = false,
     seconds = 8,
+    frame = { width: 1920, height: 1080 },
   }: {
     /** Places the clip as F9 does: muted picture on V1 linked to its sound on A1. */
     linked?: boolean;
     seconds?: number;
+    /** The project's picture size; the footage fills it. */
+    frame?: { width: number; height: number };
   } = {},
 ) {
   const project = ProjectSchema.parse(
     await (
       await request.post("/api/cutroom/projects", {
-        data: { name, duration: seconds },
+        data: { name, duration: seconds, ...frame },
       })
     ).json(),
   );
@@ -990,4 +993,49 @@ test("a caption in capitals that wraps to two lines stays below a default title"
     );
   expect(new Set(words).size).toBe(2);
   expect(title).toBeLessThan(Math.min(...words));
+});
+
+test("a square frame's captions each fit its caption box on one line", async ({
+  page,
+  request,
+}) => {
+  const project = await footageProject(request, "Square captions", {
+    frame: { width: 1080, height: 1080 },
+  });
+  const path = `/api/cutroom/projects/${project.id}`;
+  const text =
+    "If you only remember one thing from this video, remember that pacing matters";
+  const imported = await request.post(`${path}/transcripts/subtitles`, {
+    data: {
+      mediaPath: "talk.mp4",
+      elementId: "talk",
+      format: "srt",
+      text: `1\n00:00:00,500 --> 00:00:06,500\n${text}\n`,
+    },
+  });
+  expect(imported.ok(), await imported.text()).toBe(true);
+  const { id: transcriptId } = z
+    .object({ id: z.string() })
+    .parse(await imported.json());
+  const generated = await request.post(`${path}/captions`, {
+    data: { action: "generate", transcriptId },
+  });
+  expect(generated.ok(), await generated.text()).toBe(true);
+  const { cues } = CaptionsViewSchema.parse(await generated.json());
+  expect(cues.map((cue) => cue.text).join(" ")).toBe(text);
+
+  await page.goto(`/#project/${project.id}`);
+  const words = page
+    .frameLocator("iframe[data-live]")
+    .locator(".caption-group:visible .caption-word");
+  for (const cue of cues) {
+    await seek(page, Math.ceil(cue.start * FPS) + 1);
+    await expect
+      .poll(async () => (await words.allTextContents()).join(" "))
+      .toBe(cue.text);
+    const tops = await words.evaluateAll((words) =>
+      words.map((word) => word.getBoundingClientRect().top),
+    );
+    expect(new Set(tops).size, cue.text).toBe(1);
+  }
 });
