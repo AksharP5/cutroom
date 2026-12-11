@@ -1,4 +1,5 @@
 import { BACKGROUND_ATTRIBUTE } from "../../shared/timeline/background.ts";
+import { GRADE_ATTRIBUTE } from "../../shared/timeline/grade.ts";
 import {
   REGION_ATTRIBUTE,
   REGION_STYLE_ATTRIBUTE,
@@ -207,9 +208,19 @@ export function planPreviewPipeline(
   const fractional: string[] = [];
   /** Videos HyperFrames draws, on top of the pipeline's, and why. */
   const hyperframes: Record<string, string> = Object.create(null);
+  const colorGroups = new Map<string, string | undefined>();
   for (const element of elements(root)) {
     if (element.tagName === "hf-audio-group" && element.childNodes.length === 0)
       continue;
+    const groupId = attribute(element, "id");
+    if (
+      element.tagName === "hf-color-group" &&
+      element.childNodes.length === 0
+    ) {
+      if (groupId)
+        colorGroups.set(groupId, attribute(element, GRADE_ATTRIBUTE));
+      continue;
+    }
     if (
       attribute(element, "data-hidden") !== undefined ||
       element.tagName === "audio" ||
@@ -288,6 +299,7 @@ export function planPreviewPipeline(
       },
       // The pipeline draws whatever lies beneath, so coverage never matters here.
       { width, height, beneath: "#000000" },
+      colorGroups,
     );
     if ("reason" in placed) {
       hyperframes[id] = placed.reason;
