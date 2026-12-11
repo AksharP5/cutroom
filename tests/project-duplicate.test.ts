@@ -645,16 +645,6 @@ describe.each(disks)("on $base", ({ base, clones }) => {
   test("a duplicate killed mid-copy leaves nothing on the list, and the next start removes only its abandoned staging folder", async () => {
     const original = await runtime.projects.create({ name: "Crash" });
     await addStarterClips(original);
-    // Enough files that the copy is still running when it is killed.
-    await mkdir(join(original.path, "scenes"));
-    await Promise.all(
-      Array.from({ length: 4000 }, (_, index) =>
-        writeFile(
-          join(original.path, "scenes", `${index}.html`),
-          `<p>${index}</p>`,
-        ),
-      ),
-    );
     await runtime.dispose();
 
     const child = Bun.spawn(
@@ -662,22 +652,19 @@ describe.each(disks)("on $base", ({ base, clones }) => {
         process.execPath,
         "-e",
         `const { createApp } = await import(${JSON.stringify(join(import.meta.dir, "../src/server/app.ts"))});
+        const { onCopyQueue } = await import(${JSON.stringify(join(import.meta.dir, "../src/server/projects/mediaImport.ts"))});
         const runtime = await createApp(${JSON.stringify({ dataDir: join(root, "data"), projectsDir: join(root, "projects") })});
-        await runtime.app.request(${JSON.stringify(`${origin}/api/cutroom/projects/${original.id}/duplicate`)}, { method: "POST", headers: { origin: ${JSON.stringify(origin)} } });
+        // Hold the copy queue so the duplicate cannot finish before it is killed.
+        onCopyQueue(() => new Promise(() => {}));
+        const response = await runtime.app.request(${JSON.stringify(`${origin}/api/cutroom/projects/${original.id}/duplicate`)}, { method: "POST", headers: { origin: ${JSON.stringify(origin)} } });
+        console.log(response.status);
         await new Promise(() => {});`,
       ],
-      { stdout: "ignore", stderr: "inherit" },
+      { stdout: "pipe", stderr: "inherit" },
     );
     const parent = join(root, "projects");
-    const deadline = Date.now() + 20_000;
-    while (
-      !(await staging()).length ||
-      (await readdir(join(parent, (await staging())[0]!)).catch(() => []))
-        .length < 3
-    ) {
-      if (Date.now() > deadline) throw new Error("The copy never started.");
-      await Bun.sleep(1);
-    }
+    const { value } = await child.stdout.getReader().read();
+    expect(new TextDecoder().decode(value).trim()).toBe("202");
     child.kill("SIGKILL");
     await child.exited;
     const [crashed] = await staging();
