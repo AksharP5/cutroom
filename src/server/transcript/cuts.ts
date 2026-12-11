@@ -7,6 +7,7 @@ import { HttpError } from "../../shared/errors";
 import { localMediaPath } from "../../shared/media";
 import {
   apply,
+  clipEnd,
   mergeRanges,
   rangeTracks,
   toSeconds,
@@ -434,8 +435,37 @@ function scriptRanges(
   ranges: { from: number; to: number }[],
 ): CommandInput[] {
   if (!ranges.length) return [];
-  const take = timeline.clips.filter((clip) =>
-    ofTranscriptFile(clip, transcript),
+  const spans = (clips: Clip[]) =>
+    mergeRanges(clips.map((clip) => [clip.start, clipEnd(clip)] as const));
+  const takeSpans = spans(
+    timeline.clips.filter((clip) => ofTranscriptFile(clip, transcript)),
+  );
+  const takeFrames = takeSpans.reduce((sum, [from, to]) => sum + to - from, 0);
+  // A file whose picture plays over most of the take was recorded alongside it, as a screen
+  // recording or a second camera is, so it cuts in sync with the words like the take itself.
+  const pictures = timeline.clips.filter(({ kind }) => kind === "video");
+  const alongside = new Set(
+    [...new Set(pictures.map(({ src }) => src))].filter(
+      (src) =>
+        spans(pictures.filter((clip) => clip.src === src)).reduce(
+          (sum, [from, to]) =>
+            sum +
+            takeSpans.reduce(
+              (overlap, [start, end]) =>
+                overlap +
+                Math.max(0, Math.min(to, end) - Math.max(from, start)),
+              0,
+            ),
+          0,
+        ) *
+          2 >
+        takeFrames,
+    ),
+  );
+  const take = timeline.clips.filter(
+    (clip) =>
+      ofTranscriptFile(clip, transcript) ||
+      (clip.src !== null && alongside.has(clip.src)),
   );
   const takeIds = new Set(take.map(({ id }) => id));
   const takeLinks = new Set(take.flatMap(({ link }) => (link ? [link] : [])));
