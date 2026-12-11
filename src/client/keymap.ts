@@ -26,12 +26,11 @@ export type Binding = {
   fields?: boolean;
 };
 
-/** Resolve binds a destination key to each of the first eight tracks of a kind. */
+/** Destination shortcuts cover the first eight tracks of a kind. */
 const digits = [1, 2, 3, 4, 5, 6, 7, 8] as const;
 
 /**
- * Editor shortcuts use DaVinci Resolve's action ids and mostly follow the owner's preset.
- * Cutroom-only actions use a `cutroom` prefix. This table drives the key handlers,
+ * This table drives the key handlers,
  * button tooltips, menu items, the shortcut sheet, and the table in `docs/keyboard.md`. Combos
  * list modifiers as Ctrl, Alt, Shift.
  */
@@ -189,7 +188,6 @@ export const keymap = {
   controlGotoIn: { area: "Playhead", label: "Go to in", keys: ["Shift+I"] },
   controlGotoOut: { area: "Playhead", label: "Go to out", keys: ["Shift+O"] },
   controlLoop: { area: "Playback", label: "Loop", keys: ["Ctrl+/"] },
-  // Unbound in the owner's Resolve preset, which keeps M, Shift+M, Alt+M and Ctrl+M for markers.
   cutroomToggleMute: {
     area: "Playback",
     label: "Mute",
@@ -332,13 +330,11 @@ export const keymap = {
     keys: ["Ctrl+9"],
     fields: true,
   },
-  // Resolve's key for the Fairlight page, where its mixer lives.
   workspacePrimaryWorkspaceAudio: {
     area: "Panels",
     label: "Show or hide the mixer",
     keys: ["Shift+7"],
   },
-  // Unbound in every page of the owner's Resolve preset.
   cutroomToggleCode: {
     area: "Panels",
     label: "Show or hide code",
@@ -576,7 +572,6 @@ export const keymap = {
     label: "Add audio transition",
     keys: ["Shift+T"],
   },
-  // Shift+T is "add audio-only transition" in the owner's Resolve preset, so a title takes Alt too.
   cutroomAddTitle: { area: "Edit", label: "Add title", keys: ["Alt+Shift+T"] },
   markMarkerAdd: { area: "Marks", label: "Add a marker", keys: ["M"] },
   markKeyframeMakeDynamic: {

@@ -146,7 +146,7 @@ export const ProjectSummarySchema = z.object({
   /** Seconds. */
   duration: z.number().nonnegative(),
   clips: z.number().int().nonnegative(),
-  /** Agent edits on the root timeline still waiting for the owner, counted by pass. */
+  /** Agent edits on the root timeline still waiting for review, counted by pass. */
   toReview: z.number().int().nonnegative(),
 });
 /** A project's display name: one line of text, shown on Home, in the header and in export names. */
@@ -341,6 +341,8 @@ export const MediaClipSchema = z.object({
    * ProRes. Absent for a video that plays as it is.
    */
   proxy: JobStateSchema.optional(),
+  /** A video's timeline filmstrip, done once every tile is made. */
+  filmstrip: JobStateSchema.optional(),
 });
 export const MediaListSchema = z.object({ media: z.array(MediaClipSchema) });
 

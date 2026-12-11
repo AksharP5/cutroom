@@ -18,7 +18,14 @@ import {
 } from "../../../shared/timeline/timecode";
 
 export type FieldUnit =
-  "timecode" | "percent" | "gain" | "pixels" | "degrees" | "number" | "seconds";
+  | "timecode"
+  | "frames"
+  | "percent"
+  | "gain"
+  | "pixels"
+  | "degrees"
+  | "number"
+  | "seconds";
 
 /** The gain floor shared with the timeline line: at or below it a clip is silent. */
 export const SILENCE_DB = -60;
@@ -71,7 +78,9 @@ export function parseField(text: string, unit: FieldUnit, fps: Fps): number {
     return Number.parseFloat(input);
   }
   if (unit === "gain") return parseGain(input);
-  if (unit === "timecode") {
+  if (unit === "frames" && /^\d+$/.test(input))
+    return Number.parseInt(input, 10);
+  if (unit === "timecode" || unit === "frames") {
     if (/^\d+(?:\.\d+)?\s*s$/.test(input))
       return toFrames(Number.parseFloat(input), fps);
     if (/^\d+\s*f$/.test(input)) return Number.parseInt(input, 10);
@@ -101,7 +110,9 @@ export const formatField = (value: number | null, unit: FieldUnit, fps: Fps) =>
               ? audioGainToText(value)
               : unit === "timecode"
                 ? formatTimecode(value, fps)
-                : formatPercent(value);
+                : unit === "frames"
+                  ? `${value} f`
+                  : formatPercent(value);
 
 /** Clip × track gain as shown, uncapped by HyperFrames' +12 dB clip formatter. Products
  * that read the same are the same; null when there is nothing to combine.
@@ -181,7 +192,9 @@ export function stepField(value: number, delta: number, unit: FieldUnit) {
   }
   if (unit === "pixels" || unit === "degrees" || unit === "number")
     return Number((value + delta).toFixed(6));
-  return unit === "timecode" ? Math.round(value + delta) : value + delta * 0.01;
+  return unit === "timecode" || unit === "frames"
+    ? Math.round(value + delta)
+    : value + delta * 0.01;
 }
 
 /** A full linked group is one subject. Alt-selection can still inspect one partner alone. */

@@ -350,7 +350,7 @@ test("a part marked in the source viewer goes on the timeline by key, button and
     ["video", 0, 240, 90, 2],
     ["audio", 1, 240, 90, 2],
   ]);
-  // Resolve's default switches to the timeline after a source edit.
+  // A source edit switches the viewer to the timeline.
   await expect(source).toBeHidden();
   await expect(
     views.getByRole("button", { name: "Timeline", exact: true }),

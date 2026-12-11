@@ -190,7 +190,7 @@ test("stdio and HTTP MCP export marked and whole timelines, share the indicator,
         probes.push({ transport, range, ...video, sizeBytes: done.sizeBytes });
       }
     }
-    // The owner's dialog starts a job that MCP can inspect and cancel after real capture begins.
+    // The Export dialog starts a job that MCP can inspect and cancel after real capture begins.
     await writeSource(60);
     await page
       .getByRole("button", { name: "Export complete", exact: true })

@@ -130,7 +130,7 @@ test("a project summary reports the picture size and length the editor would sho
       clips: 1,
       toReview: 0,
     });
-    // An agent's pass waits on Home until the owner accepts it, counted once however many clips.
+    // An agent's pass waits on Home until it is accepted, counted once however many clips.
     const server = Bun.serve({
       hostname: "127.0.0.1",
       port: 0,

@@ -779,7 +779,7 @@ test("pending passes are agent work the owner has not settled, one per history e
     edit("c", "h1"),
     // A pass with no history entry stands alone.
     edit("d", undefined),
-    // Your own edit, accepted work and work the owner changed again are not waiting.
+    // Your own edit, accepted work and work changed by hand are not waiting.
     edit("e", "h2", { by: "human" }),
     edit("f", "h3", { accepted: true }),
     edit("g", "h4", { resolution: "owner" }),

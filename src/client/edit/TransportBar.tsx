@@ -402,14 +402,7 @@ export function TransportBar({
           <LinkSimple />
         </button>
         <span ref={zoomSlot} className="shell-zoom">
-          {!loaded && (
-            <span
-              className="tl-zoom"
-              role="slider"
-              aria-label="Zoom"
-              aria-disabled="true"
-            />
-          )}
+          {!loaded && <span className="tl-zoom" aria-hidden="true" />}
         </span>
         <MenuButton
           className="edit-icon"

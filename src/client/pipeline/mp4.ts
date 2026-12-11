@@ -259,8 +259,8 @@ export async function readVideoTrack(
   };
   const durations = rows(table.child("stts"), 2);
   const offsets = rows(table.child("ctts"), 2);
-  // Signed in either version, as FFmpeg and so Chrome read them: DaVinci Resolve writes negative
-  // offsets in a version 0 box.
+  // Read offsets as signed in both versions, like FFmpeg and Chromium: some files use negative
+  // offsets even in a version 0 box.
   const offsetAt = (row: number) => offsets.at(row, 1) | 0;
   const stco = table.child("stco");
   const co64 = table.child("co64");

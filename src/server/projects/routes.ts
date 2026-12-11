@@ -112,6 +112,11 @@ export function createProjectRoutes(
   removalBlocker: (project: Project) => string | undefined = () => undefined,
   /** The composition the project is exporting now, if any. */
   exporting: (project: Project) => string | undefined = () => undefined,
+  /** A video's filmstrip, which asking for starts. */
+  filmstripState: (
+    project: Project,
+    path: string,
+  ) => Promise<Readonly<JobState> | null> = async () => null,
 ) {
   const api = new Hono();
   const agentWho = (c: Context, project: Project) =>
@@ -139,7 +144,7 @@ export function createProjectRoutes(
     const { name } = parseInput(RenameProjectSchema, await c.req.json());
     return c.json(await store.rename(c.req.param("id"), name));
   });
-  // Removing only forgets the registry entry, and only the owner does it.
+  // Removing only forgets the registry entry and requires direct access.
   api.delete("/projects/:id", async (c) => {
     if (c.req.header(AGENT_HEADER) !== undefined)
       throw new HttpError(403, "Only the owner can remove a project.");
@@ -251,9 +256,16 @@ export function createProjectRoutes(
     const media = await Promise.all(
       paths.slice(offset, offset + limit).map(async (path) => {
         const source = sources.get(path)!;
-        const proxy =
-          source.kind === "video" ? await proxyState(project, path) : null;
-        return proxy ? { ...source, proxy } : source;
+        if (source.kind !== "video") return source;
+        const [proxy, filmstrip] = await Promise.all([
+          proxyState(project, path),
+          filmstripState(project, path),
+        ]);
+        return {
+          ...source,
+          ...(proxy && { proxy }),
+          ...(filmstrip && { filmstrip }),
+        };
       }),
     );
     return c.json({

@@ -133,7 +133,7 @@ export function openSourceMarks(projectId: string, path: string) {
       }
       if (loaded || opening !== null) return;
       loaded = true;
-      // A late load must not move a playhead the owner has already moved.
+      // A late load must not move a playhead that has already moved.
       const { frame, state, range } = sourcePlayer.use.getState();
       if (frame === 0 && state.kind === "stopped")
         sourcePlayer.seek(range.in ?? 0);

@@ -5,7 +5,7 @@ import { HttpError } from "./errors";
 
 const text = z.string().trim().min(1).max(4_000);
 const updatedAt = z.string();
-/** The owner in Review, Cutroom's own agent in a run, or an outside MCP client acting for the owner. */
+/** A person in Review, an agent in a Cutroom run, or an outside MCP client. */
 const by = z.enum(["human", "agent", "external"]);
 
 /**
@@ -59,7 +59,7 @@ export type Review = z.infer<typeof ReviewSchema>;
 export type ReviewStatus = Review["status"];
 
 /**
- * What the owner asked for after the note was written: a reply or send-back in Review,
+ * What the reviewer requested after the note was written: a reply or send-back in Review,
  * or a chat answer the agent recorded when it resumed a blocked note. Kept through every
  * status change.
  */
@@ -77,7 +77,7 @@ export const ReviewStateSchema = z.object({
 export type ReviewState = z.infer<typeof ReviewStateSchema>;
 
 /**
- * The run an agent acts in: the owner's message in Cutroom, identified by the token its
+ * The run an agent acts in: a message sent in Cutroom, identified by the token its
  * conversation's MCP bridge carries, or an outside MCP client.
  */
 export type ReviewTurn =
@@ -156,7 +156,7 @@ export const AgentReviewActionSchema = z.discriminatedUnion("type", [
 ]);
 export type ReviewAction = z.infer<typeof ReviewActionSchema>;
 
-/** Statuses the agent still has to act on or the owner still has to review. */
+/** Statuses the agent still has to act on or that still need review. */
 export const unfinishedStatuses = [
   "open",
   "queued",
@@ -184,7 +184,7 @@ const blockable = ["queued", "working"] as const;
 
 /**
  * Which states each role may leave through each action. Anything absent is refused.
- * An outside MCP client works the queue and may also act for the owner; Cutroom's own
+ * An outside MCP client works the queue and may also review work; Cutroom's own
  * agent may not accept, send back, answer, or restore its own work.
  */
 const transitions = {
@@ -246,7 +246,7 @@ export function transition(
         turnId: turn.id,
       };
       if (review.status !== "blocked") return to(working);
-      // The owner answered in chat; keep that answer with the note so it is never lost.
+      // The user answered in chat; keep that answer with the note so it is never lost.
       if (!next.answer)
         throw new HttpError(
           409,

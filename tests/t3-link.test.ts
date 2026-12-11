@@ -249,7 +249,7 @@ test("a linked chat mirrors T3 and sends review context while a local run owns t
             attachments: [{ path: join(project.path, "index.html") }],
           });
           expect(response).toHaveProperty("queued", true);
-          // The owner's words come first, then the project T3 Code is asked to work on.
+          // The user's words come first, then the project T3 Code is asked to work on.
           expect(sent).toStartWith(
             `new message\n\n<cutroom-context>\nFrom Cutroom, project ${project.name} at ${project.path}.`,
           );
