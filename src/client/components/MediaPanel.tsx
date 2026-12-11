@@ -64,7 +64,7 @@ import type { MediaDrag } from "../timeline/mediaDrag";
 import { useViewSettings } from "../timeline/viewSettings";
 import { showToast, useWorkspace } from "../workspace";
 import { openContextMenu, revealRows } from "./ContextMenu";
-import { Modal } from "./Modal";
+import { closeModal, Modal } from "./Modal";
 import { CompositionList, useCompositions } from "./CompositionList";
 import { LibraryList, offlineReason } from "./LibraryList";
 import { useLibrary } from "../edit/library";
@@ -1283,7 +1283,7 @@ export function MediaPanel({
             <button
               ref={keepButton}
               className="secondary-button"
-              onClick={() => setUsed(undefined)}
+              onClick={closeModal}
             >
               Keep file
             </button>

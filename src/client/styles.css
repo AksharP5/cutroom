@@ -2984,6 +2984,17 @@ button.chat-steps[data-finished]:hover {
     opacity: 0;
   }
 }
+.modal[data-closing] {
+  opacity: 0;
+  transform: scale(var(--modal-scale));
+  transition:
+    opacity var(--duration-modal-out) var(--ease-exit),
+    transform var(--duration-modal-out) var(--ease-exit);
+}
+.modal[data-closing]::backdrop {
+  opacity: 0;
+  transition: opacity var(--duration-modal-out) var(--ease-fade);
+}
 .modal-wide {
   width: 720px;
 }

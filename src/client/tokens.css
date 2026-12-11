@@ -55,7 +55,7 @@
   --surface-ground: #050505; /* the window behind the panels, the viewer stage, the ruler and lanes, Home */
   --surface-panel: #0e0e0e; /* a panel: media, agent, inspector, the timeline bar, track heads, meters. 1.06 on the ground; its ring draws the edge */
   --surface-raised: #191919; /* wells: fields, the composer, your message, a secondary button, the header notice. 1.10 on a panel, so no outline */
-  --surface-float: #1c1c1c; /* menu, popover, tooltip, dialog */
+  --surface-float: #1c1c1c; /* menu, popover, tooltip */
   --surface-active: #2a2a2a; /* a switch that is on, the active segment (static, not animated) */
   --surface-hud: rgb(8 8 8 / 0.92); /* everything drawn over a picture: HUD, readouts, captions, a run's name. Never blurred. Over a white frame it is #1c1c1c, so every text tone still passes */
   --overlay-hover: rgb(255 255 255 / 0.07); /* drawn on a ::before, faded by opacity */

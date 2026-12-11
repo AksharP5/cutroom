@@ -12,7 +12,7 @@ import {
   keymap,
   useKeymap,
 } from "../keymap";
-import { Modal } from "../components/Modal";
+import { closeModal, Modal } from "../components/Modal";
 import { SelectMenu } from "../components/SelectMenu";
 import { useWorkspace } from "../workspace";
 import { createVoiceoverSession } from "./session";
@@ -143,7 +143,11 @@ function DiscardTake({
           : "This take has not been saved. Discarding it cannot be undone."}
       </p>
       <footer className="modal-actions">
-        <button ref={keepButton} className="secondary-button" onClick={keep}>
+        <button
+          ref={keepButton}
+          className="secondary-button"
+          onClick={closeModal}
+        >
           {source === "recording" ? "Save take" : "Keep take"}
         </button>
         <button
