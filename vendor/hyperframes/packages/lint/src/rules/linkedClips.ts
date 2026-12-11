@@ -1,3 +1,5 @@
+// Modified by Cutroom so linked clips playing the same file are compared on where that file plays,
+// not on their own edges, which crossfade handles and split edits move.
 import type { LintContext, HyperframeLintFinding, OpenTag } from "../context";
 import { readAttr, truncateSnippet } from "../utils";
 
