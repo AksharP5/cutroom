@@ -279,7 +279,7 @@ export function ChatPanel({
     z.infer<typeof sessionListSchema>["sessions"]
   >([]);
   const listRequest = useRef(0);
-  // An in-flight request can finish after the owner has opened a different chat.
+  // An in-flight request can finish after a chat switch.
   const view = useRef(0);
   const [chat, setChat] = useState<ChatState>({
     phase: "restoring",
@@ -643,7 +643,7 @@ export function ChatPanel({
     : queuesMessage
       ? "Queue follow-up"
       : "Send message";
-  // A turn starts with the owner's latest message.
+  // A turn starts with the latest user message.
   const turnStart = linkedThread
     ? undefined
     : session?.messages.findLast((message) => message.role === "user")

@@ -358,7 +358,7 @@ export function createReviewService(store: ProjectStore) {
 
   /**
    * The one place review status is derived and saved. Joins live note content with review.json in
-   * the owner's order, applies `change`, and persists the result, so a read never shows a transition
+   * the saved order, applies `change`, and persists the result, so a read never shows a transition
    * that is not saved. Once a note is sent, review.json's copy is the request: if its live content is
    * removed or no longer matches, the note becomes withdrawn, credited to `cause`.
    * Only call inside `serialize`.
@@ -666,9 +666,9 @@ export function createReviewService(store: ProjectStore) {
     return snapshot;
   };
   /**
-   * `sources` records every clip the work changed, as a source edit does, for the owner as well.
-   * Otherwise only replaced files count, and only for an agent: watchers cannot tell an owner's
-   * source save from an agent's.
+   * `sources` records every changed clip, for both direct and agent edits.
+   * Otherwise only replaced files count, and only for an agent: watchers cannot tell manual
+   * source saves from agent saves.
    */
   const recordAssets = async (
     project: Project,
@@ -1416,7 +1416,7 @@ export function createReviewService(store: ProjectStore) {
       );
     },
     /**
-     * Posting a message queues the owner's new notes and returns the digest the agent reconciles first.
+     * Posting a message queues the new notes and returns the digest the agent reconciles first.
      * Call `end` when the run finishes, fails, or is cancelled so its claimed notes return to the queue.
      */
     async beginTurn(project: Project, turn: ReviewTurn) {

@@ -2083,7 +2083,7 @@ export function createHyperframesApi(
     encoder: job.encoder,
     gpuFailure: job.gpuFailure,
   });
-  // Past renders: listed for the dialog and agents, opened by the browser, deleted only by the owner.
+  // Past renders: listed for the dialog and agents; only the editor can delete them.
   api.get("/projects/:id/exports", async (c) => {
     c.header("Cache-Control", "no-store");
     return c.json({

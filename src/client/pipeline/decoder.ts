@@ -114,8 +114,8 @@ export class SourceDecoder {
   /** Set for good once a frame shows the file is one the pipeline must not draw. */
   #refused: Error | null = null;
   /**
-   * Frames the decoder never puts out from any keyframe, such as a B-frame of DaVinci Resolve's
-   * that refers to a picture before the file's first. A paused <video> keeps showing the frame
+   * Frames the decoder never puts out from any keyframe, such as a B-frame that refers to a picture
+   * before the file's first. A paused <video> keeps showing the frame
    * before, and so does the pipeline.
    */
   readonly #missing = new Set<number>();

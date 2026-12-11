@@ -394,7 +394,7 @@ export function Inspector({
     timeline?.clips.filter(
       (item) => selection.ids.has(item.id) && item.hasAudio,
     ) ?? [];
-  // Several clips that are not one linked subject still share a gain field, as in Resolve.
+  // Several clips that are not one linked subject still share a gain field.
   const sound =
     !subject && selection.ids.size > 1
       ? selectedSound.filter(

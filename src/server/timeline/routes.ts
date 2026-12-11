@@ -1282,7 +1282,7 @@ export function createTimelineRoutes(
       await loudnessPlan(project, composition, parsed.timeline, input),
     );
   });
-  // A clip's grade baked into a project LUT, for other clips, DaVinci Resolve or any editor.
+  // A clip's grade baked into a project LUT, for other clips or any editor that reads .cube files.
   api.post("/projects/:id/grade/lut", async (c) => {
     const project = await store.get(c.req.param("id"));
     const input = parseInput(GradeLutSaveSchema, await c.req.json());

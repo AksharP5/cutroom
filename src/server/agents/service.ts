@@ -852,7 +852,7 @@ export class AgentService {
       .then(async () => {
         await endReview();
         if (this.disposed || this.operations.get(id) !== operation) return;
-        // Keep an interrupted follow-up available for the owner to resume or remove.
+        // Keep an interrupted follow-up available to resume or remove.
         if (
           operation.queuedId &&
           !operation.controller.signal.aborted &&

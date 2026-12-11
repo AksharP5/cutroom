@@ -275,7 +275,7 @@ function ExportDialog({
   onClose(): void;
 }) {
   const timeline = useTimeline((state) => state.view?.timeline);
-  // The dialog renders the composition the editor shows, as Resolve delivers the open timeline.
+  // The dialog renders the composition the editor shows.
   const name = compositionExportName(
     projectName,
     useTimeline((state) => state.composition),

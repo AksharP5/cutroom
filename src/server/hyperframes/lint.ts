@@ -6,7 +6,7 @@ type Settle = { resolve(value: unknown): void; reject(error: Error): void };
 
 /**
  * HyperFrames lint on its own thread. At 1,000 clips it parses for about 400 ms, and the editor
- * asks for it after every save, an agent's included, just when the owner may press Undo.
+ * asks for it after every save, an agent's included, just when someone may press Undo.
  */
 export function createLinter() {
   let worker: Worker | undefined;

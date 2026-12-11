@@ -1,8 +1,7 @@
 /**
  * Where content may sit on the frame, as a percent of the frame's width or height in from each
- * edge. These are the hyperframes-studio skill's safe boxes (Premiere's defaults, the same for
- * wide and vertical frames), so the viewer shows the zones agents are told to keep to:
- * everything visible inside action-safe, captions and key content inside title-safe.
+ * edge: action-safe for everything visible, title-safe for captions and key content.
+ * The same insets apply to wide and vertical frames.
  */
 export const SAFE_INSET = { action: 5, title: 10 } as const;
 

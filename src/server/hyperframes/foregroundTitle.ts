@@ -95,7 +95,7 @@ export function foregroundDocument(
   const head = children(page).find(({ tagName }) => tagName === "head")!;
   const body = children(page).find(({ tagName }) => tagName === "body")!;
   const root = children(body)[0]!;
-  // Resolve keeps its other clips in the DOM. Detach them before preparing the
+  // Layer export leaves other clips in the DOM. Detach them before preparing the
   // alpha render so the producer has no source footage to load or extract.
   for (const element of children(root))
     if (!element.attrs.some(({ name, value }) => name === "id" && value === id))

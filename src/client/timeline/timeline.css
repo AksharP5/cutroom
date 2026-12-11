@@ -1031,7 +1031,7 @@ input.tl-track-gain {
 .tl-label:not([data-held]) > .tl-name {
   z-index: 1;
 }
-/* Linked picture and sound that drifted apart, by how many frames, as Resolve marks them. */
+/* Linked picture and sound that drifted apart, by how many frames. */
 .tl-sync {
   flex: none;
   padding: 1px 3px;

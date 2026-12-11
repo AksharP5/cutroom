@@ -49,7 +49,7 @@ export interface EditTarget {
   linked?: boolean;
   /** A selected gap, which Delete and Backspace close. */
   gap?: Gap;
-  /** With the Trim tool, what comma and period do to the selected clips, as Resolve's S picks. */
+  /** With the Trim tool, what comma and period do to the selected clips, switched with S. */
   trim?: "slip" | "slide";
 }
 
@@ -76,7 +76,7 @@ const selectedIn = (timeline: Timeline, { selection }: EditTarget) =>
   timeline.clips.filter((clip) => selection.has(clip.id));
 
 /**
- * The clips Q, W and E act on, as in Resolve: the selected clips under the playhead, or when none
+ * The clips Q, W and E act on: the selected clips under the playhead, or when none
  * is, the clips under it on unlocked tracks with auto-select on, ordered as autoSelectAt orders them.
  */
 function underPlayhead(timeline: Timeline, target: EditTarget) {
@@ -290,7 +290,7 @@ const outgoing = (timeline: Timeline, to: Clip) =>
 const removeSelection =
   (ripple: boolean) =>
   (timeline: Timeline, target: EditTarget): CommandInput[] => {
-    // A selected gap closes with either key, as in Resolve.
+    // A selected gap closes with either key.
     if (target.gap)
       return [
         { type: "closeGap", track: target.gap.track, at: target.gap.from },
@@ -314,7 +314,7 @@ const removeSelection =
       const clipIds = selectedIn(timeline, target).map((clip) => clip.id);
       return clipIds.length ? [{ type: "remove", clipIds, ripple }] : [];
     }
-    // With nothing selected, Resolve takes In to Out off the auto-select tracks and clears the marks.
+    // With nothing selected, the edit takes In to Out off the auto-select tracks and clears the marks.
     const { in: from, out: to } = timeline.range;
     if (from === null && to === null) return [];
     if (to === null)
@@ -354,7 +354,7 @@ function onePerLink(clips: readonly Clip[]) {
 
 /**
  * Nudge moves the selected clips and their linked partners, overwriting what they land on. With
- * the Trim tool it slips each of them, or slides them as one block, as in Resolve: a slip moves
+ * the Trim tool it slips each of them, or slides them as one block: a slip moves
  * the picture the way the key points, so period shows earlier source.
  */
 const nudge =
@@ -407,7 +407,7 @@ const slipSound =
         linked: false,
       }));
 
-/** Ctrl+Alt+L unlinks the selected clips when any is linked, otherwise links them, as in Resolve. */
+/** Ctrl+Alt+L unlinks the selected clips when any is linked, otherwise links them. */
 const toggleLink = (timeline: Timeline, target: EditTarget): CommandInput[] => {
   const clips = selectedIn(timeline, target);
   const clipIds = clips.map((clip) => clip.id);
