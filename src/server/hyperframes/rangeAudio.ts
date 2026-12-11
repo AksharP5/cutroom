@@ -1,6 +1,8 @@
 import { copyFile, rename } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { runFfmpeg } from "@hyperframes/engine";
+import { MAX_FX_TAIL_SECONDS } from "@hyperframes/core/audio-fx-tail";
+import { parseAudioFxChain } from "@hyperframes/core/audio-fx";
+import { runFfmpeg, windowPrerollSeconds } from "@hyperframes/engine";
 import type { AudioElement } from "@hyperframes/engine";
 import type {
   AudioProgress,
@@ -36,6 +38,8 @@ export function rangeAudioProgress(
 /** Mixed on each side of the range, so the delivery true-peak limiter (3 ms
  * look-ahead, 80 ms release) sees the same neighbourhood as in the full mix. */
 const CONTEXT_SAMPLES = AUDIO_SAMPLE_RATE;
+/** The pre-roll HyperFrames gives each window of a long effect render. */
+const BUS_PREROLL_SECONDS = { floor: 10, cap: 300 };
 
 type RangeMix = {
   startSample: number;
@@ -49,10 +53,11 @@ type RangeMix = {
  * Clips heard within a second of the range are kept whole and moved earlier by
  * the same whole number of seconds. The mixer prepares each clip from its own
  * start (source offset, loop, rate, fades, gain automation and FX all read clip
- * time), places it at its start sample, and sums tracks in
- * authored order. Every other clip is silence at these samples, so the window
- * holds the full mix's samples. A master or group bus effect and group
- * automation run on the whole composition's clock; those mix in full.
+ * time), places it at its start sample, trimming what falls before the window,
+ * and sums tracks in authored order. Every other clip is silence at these
+ * samples. A master or group bus effect starts early enough for its state to
+ * match the full mix's, so the window holds the full mix's samples. Group
+ * automation runs on the whole composition's clock; that mixes in full.
  */
 export function rangeMix(input: {
   audios: AudioElement[];
@@ -66,28 +71,48 @@ export function rangeMix(input: {
     sampleCount: input.durationSamples,
     audios: input.audios,
   };
-  if (
-    input.masterFxChain ||
-    input.audios.some((audio) => audio.groupFxChain || audio.groupAutomation)
-  )
-    return full;
-  const from = input.startSample - CONTEXT_SAMPLES;
+  if (input.audios.some((audio) => audio.groupAutomation)) return full;
+  const busChains = new Set(
+    [
+      input.masterFxChain,
+      ...input.audios.map((audio) => audio.groupFxChain),
+    ].filter((chain) => chain !== undefined),
+  );
+  const preroll = Math.max(
+    0,
+    ...[...busChains].map(
+      (chain) =>
+        windowPrerollSeconds(
+          parseAudioFxChain(chain),
+          BUS_PREROLL_SECONDS.floor,
+          BUS_PREROLL_SECONDS.cap,
+        ).seconds,
+    ),
+  );
+  const from =
+    input.startSample -
+    CONTEXT_SAMPLES -
+    Math.round(preroll * AUDIO_SAMPLE_RATE);
   const to = Math.min(input.durationSamples, input.endSample + CONTEXT_SAMPLES);
-  // An FX tail can outlast its clip, and an unknown end is read from the file
-  // during the mix, so those clips count from their start.
   const startOf = (audio: AudioElement) =>
     audio.samples?.start ?? audio.start * AUDIO_SAMPLE_RATE;
+  // An unknown end is read from the file during the mix, so those clips count.
   const heard = input.audios.filter((audio) => {
     const start = startOf(audio);
     const end = audio.samples?.end ?? audio.end * AUDIO_SAMPLE_RATE;
-    return start < to && (audio.fxChain || end <= start || end > from);
+    const tail = audio.fxChain ? MAX_FX_TAIL_SECONDS * AUDIO_SAMPLE_RATE : 0;
+    return start < to && (end <= start || end + tail > from);
   });
   // Browser-only or unbounded tracks still use the producer's millisecond
-  // placement. Keep its rounding stable when shifting by whole seconds.
+  // placement, which cannot start before the window. Keep its rounding stable
+  // when shifting by whole seconds.
   const placed = (seconds: number) => Math.round(seconds * 1000);
   let shift = Math.max(
     0,
-    Math.floor(Math.min(from, ...heard.map(startOf)) / AUDIO_SAMPLE_RATE),
+    Math.floor(
+      Math.min(from, ...heard.filter((audio) => !audio.samples).map(startOf)) /
+        AUDIO_SAMPLE_RATE,
+    ),
   );
   while (
     shift > 0 &&

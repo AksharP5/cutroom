@@ -49,6 +49,23 @@ function elements(): AudioElement[] {
   );
 }
 
+const highpass =
+  '{"version":1,"nodes":[{"type":"highpass","id":"n1","params":{"frequency":400}}]}';
+const compressor =
+  '{"version":1,"nodes":[{"type":"compressor","id":"n1","params":{"threshold":-30,"ratio":6}}]}';
+
+/** The same edit with Main and bus effects, placed on the sample grid as Cutroom places it. */
+function effected(): AudioElement[] {
+  return elements().map((audio) => ({
+    ...audio,
+    ...(audio.groupId && { groupFxChain: highpass }),
+    samples: {
+      start: Math.round(audio.start * 48000),
+      end: Math.round(audio.end * 48000),
+    },
+  }));
+}
+
 async function ffmpeg(args: string[]) {
   const child = Bun.spawn(["ffmpeg", "-v", "error", "-nostdin", ...args], {
     stderr: "pipe",
@@ -66,6 +83,7 @@ async function mixed(
   name: string,
   audios: AudioElement[],
   duration: number,
+  masterFxChain?: string,
 ) {
   const pcm = join(dir, `${name}.wav`);
   const result = await processCompositionAudio(
@@ -75,7 +93,7 @@ async function mixed(
     join(dir, `${name}.m4a`),
     duration,
     undefined,
-    { keepEncoderInputAt: pcm },
+    { keepEncoderInputAt: pcm, masterFxChain },
   );
   expect(result.error).toBeUndefined();
   expect(result.success).toBe(true);
@@ -117,22 +135,18 @@ test("a range's mix covers only what is heard there, whole seconds earlier", () 
   expect(quiet.startSample).toBe(672_000);
 });
 
-test("bus effects and group automation read the whole timeline, so they mix in full", () => {
-  const audios = elements();
-  const range = {
-    durationSamples: 960_000,
-    startSample: 480_000,
-    endSample: 576_000,
-  };
-  const full = { startSample: 0, sampleCount: 960_000, audios };
-  const chain = '{"version":1,"nodes":[]}';
-  expect(rangeMix({ ...range, audios, masterFxChain: chain })).toEqual(full);
-  for (const group of [{ groupFxChain: chain }, { groupAutomation: chain }]) {
-    const grouped = audios.map((audio) =>
-      audio.groupId ? { ...audio, ...group } : audio,
-    );
-    expect(rangeMix({ ...range, audios: grouped }).audios).toBe(grouped);
-  }
+test("group automation reads the whole timeline, so it mixes in full", () => {
+  const grouped = elements().map((audio) =>
+    audio.groupId ? { ...audio, groupAutomation: '{"version":1}' } : audio,
+  );
+  expect(
+    rangeMix({
+      audios: grouped,
+      durationSamples: 960_000,
+      startSample: 480_000,
+      endSample: 576_000,
+    }),
+  ).toEqual({ startSample: 0, sampleCount: 960_000, audios: grouped });
 });
 
 test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
@@ -184,7 +198,7 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
 );
 
 test.skipIf(!Bun.which("ffmpeg"))(
-  "a range mixes the same samples as the full mix, across offsets, cuts, rate, fades, gain, groups and loops",
+  "a range mixes the same samples as the full mix, across offsets, cuts, rate, fades, gain, groups, loops and effects",
   async () => {
     const dir = await mkdtemp(join(tmpdir(), "range-audio-"));
     try {
@@ -217,25 +231,38 @@ test.skipIf(!Bun.which("ffmpeg"))(
         ],
         join(dir, "blip.wav"),
       ]);
-      const full = await mixed(dir, "full", elements(), 20);
-      for (const [fps, start, end] of [
-        [ntsc, 300, 360],
-        [{ num: 30, den: 1 }, 300, 360],
-        [ntsc, 0, 45],
-        [ntsc, 560, 599],
+      const plain = await mixed(dir, "full", elements(), 20);
+      const withEffects = await mixed(
+        dir,
+        "full-fx",
+        effected(),
+        20,
+        compressor,
+      );
+      for (const [fps, start, end, fx] of [
+        [ntsc, 300, 360, false],
+        [{ num: 30, den: 1 }, 300, 360, false],
+        [ntsc, 0, 45, false],
+        [ntsc, 560, 599, false],
+        [ntsc, 300, 360, true],
+        [ntsc, 560, 599, true],
       ] as const) {
         const { num } = fps;
+        const full = fx ? withEffects : plain;
+        const masterFxChain = fx ? compressor : undefined;
         const mix = rangeMix({
-          audios: elements(),
+          audios: fx ? effected() : elements(),
+          masterFxChain,
           durationSamples: 960_000,
           startSample: sample(start, fps),
           endSample: sample(end, fps),
         });
         const window = await mixed(
           dir,
-          `range-${num}-${start}`,
+          `range-${num}-${start}-${fx}`,
           mix.audios,
           mix.sampleCount / 48000,
+          masterFxChain,
         );
         const from = sample(start, fps) * 2;
         const to = sample(end, fps) * 2;
@@ -249,10 +276,11 @@ test.skipIf(!Bun.which("ffmpeg"))(
           );
           power += full[i]! ** 2;
         }
-        expect({ start, end, num, difference }).toEqual({
+        expect({ start, end, num, fx, difference }).toEqual({
           start,
           end,
           num,
+          fx,
           difference: 0,
         });
         // Silence on both sides would pass the comparison trivially.

@@ -212,8 +212,8 @@ function legacyFilterScriptOptionIsUnsupported(stderr: string): boolean {
  * no audio). 32 segments keeps a wide safety margin and is far more resolution
  * than a piecewise-linear volume envelope needs.
  */
-// Caps the ffmpeg runs that prepare clips; all of a long mix's clips at once starved the host (200 clips, 200 ffmpeg).
-const inPrepareSlot = createConcurrencyLimit(Math.max(2, Math.floor(cpus().length / 2)));
+// Caps the ffmpeg runs that prepare clips at one per CPU; all of a long mix's clips at once starved the host (200 clips, 200 ffmpeg).
+const inPrepareSlot = createConcurrencyLimit(Math.max(2, cpus().length));
 // A clip read from a URL spends its time waiting on the network, so it needs no CPU-sized limit.
 const inRemotePrepareSlot = createConcurrencyLimit(16);
 
@@ -374,7 +374,12 @@ export function buildTrackInputFilter(
   const trim = track.samples
     ? `end_sample=${track.samples.end - track.samples.start + Math.round((track.tailSeconds ?? 0) * AUDIO_SAMPLE_RATE)}`
     : `0:${formatFilterNumber(trimDuration)}`;
-  const filters = `[${index}:a]atrim=${trim},${volumeFilter}${buildFadeFilters(track)},adelay=${delay}|${delay}`;
+  // A range mix trims a clip that starts before its window rather than delaying it.
+  const place =
+    track.samples && track.samples.start < 0
+      ? `atrim=start_sample=${-track.samples.start},asetpts=N/SR/TB`
+      : `adelay=${delay}|${delay}`;
+  const filters = `[${index}:a]atrim=${trim},${volumeFilter}${buildFadeFilters(track)},${place}`;
   return `${filters}${padToDuration ? `,apad,asetpts=N/SR/TB,atrim=0:${formatFilterNumber(totalDuration)}` : ""}[a${index}]`;
 }
 
@@ -1546,8 +1551,12 @@ export async function processCompositionAudio(
 
   let prepared = 0;
   config?.onProgress?.("prepare", 0, elements.length);
+  // Longest first, so a long clip does not hold the last slot on its own.
+  const longestFirst = elements
+    .map((element, index) => ({ element, index }))
+    .sort((a, b) => b.element.end - b.element.start - (a.element.end - a.element.start));
   await Promise.all(
-    elements.map((element, index) =>
+    longestFirst.map(({ element, index }) =>
       (isRemoteElement(element, baseDir, compiledDir, config)
         ? inRemotePrepareSlot
         : inPrepareSlot)(async () => {
@@ -1667,9 +1676,14 @@ export async function processCompositionAudio(
           }
 
           const { samples } = element;
-          const duration = samples
+          const length = samples
             ? (samples.end - samples.start) / AUDIO_SAMPLE_RATE
             : element.end - element.start;
+          // The mix stops at totalDuration, so a clip without effects is read only that far.
+          const start = samples ? samples.start / AUDIO_SAMPLE_RATE : element.start;
+          const duration = element.fxChain
+            ? length
+            : Math.min(length, Math.max(1, totalDuration - start + 1));
           let audioSrcPath = srcPath;
           if (element.type === "video") {
             const extractedPath = join(workDir, `${element.id}-extracted.wav`);
@@ -1932,11 +1946,13 @@ export async function processCompositionAudio(
     ...config,
     onMixed: () => config?.onProgress?.("mix", ++mixed, totalPasses),
   };
-  let groupIndex = -1;
-  for (const [groupId, memberTracks] of groupTracks) {
-    groupIndex += 1;
+  // Buses mix side by side and join the final sum in authored order.
+  const mixGroup = async (
+    [groupId, memberTracks]: [string, AudioTrack[]],
+    groupIndex: number,
+  ): Promise<AudioTrack | undefined> => {
     const meta = groupMeta.get(groupId);
-    if (!meta) continue;
+    if (!meta) return;
     const pathId = safePathSegment(groupId, groupIndex);
     const groupWavPath = join(workDir, `group-${pathId}.wav`);
     // Same contract the per-element loop above gives: a malformed `data-fx-chain`
@@ -1961,7 +1977,7 @@ export async function processCompositionAudio(
             `Group sub-mix failed for group ${groupId}: ${subMix.error ?? "unknown"}`,
           ),
         });
-        continue;
+        return;
       }
       if (subMix.degradedAutomation) groupsDegradedAutomation.push(groupId);
 
@@ -2014,7 +2030,7 @@ export async function processCompositionAudio(
       // an ungrouped one whose clip ran to the end of the render — a group's FX
       // tail gets the same "never past the end of the video" treatment member
       // tails get, for free, with no separate tailSeconds bookkeeping needed.
-      tracks.push({
+      return {
         id: groupId,
         srcPath: groupSrcPath,
         start: 0,
@@ -2026,12 +2042,9 @@ export async function processCompositionAudio(
         // baked into the samples, hand the keyframes to the outer mix's volume
         // expression instead of dropping the group's automation on the floor.
         ...(bakedEnvelope || !laneKeyframes?.length ? {} : { volumeKeyframes: laneKeyframes }),
-      });
+      };
     } catch (err: unknown) {
-      if (err instanceof AudioFxRenderError) {
-        removeWorkDir();
-        throw err;
-      }
+      if (err instanceof AudioFxRenderError) throw err;
       failures.push({
         stage: "mix",
         reason: "internal",
@@ -2045,7 +2058,16 @@ export async function processCompositionAudio(
         ),
       });
     }
-  }
+  };
+  const buses = await Promise.all(
+    [...groupTracks].map((group, index) => inPrepareSlot(() => mixGroup(group, index))),
+  ).catch((err: unknown) => {
+    // As in preparation: stop the siblings' ffmpeg before workDir goes.
+    internalController.abort();
+    removeWorkDir();
+    throw err;
+  });
+  for (const bus of buses) if (bus) tracks.push(bus);
   if (failures.length > 0) return bail();
 
   const groupsMs = Date.now() - startMs - prepareMs;
