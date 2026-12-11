@@ -584,7 +584,7 @@ test("Ctrl+Alt+K lists every binding from the keymap, searchable, and closes wit
       .filter({ has: page.getByText(keymap[action].label, { exact: true }) })
       .locator("kbd");
 
-  // Shift+/ is Resolve's Play Around Current Clip, so it is left alone.
+  // Shift+/ is a different shortcut and stays unchanged.
   await page.keyboard.press("Shift+?");
   await expect(sheet).toBeHidden();
   await page.keyboard.press("Control+Alt+k");

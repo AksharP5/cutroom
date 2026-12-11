@@ -886,7 +886,7 @@ export function createDuplicateRoutes(
       throw new HttpError(404, "Duplicate not found.");
     return c.json(show(job.view.id));
   });
-  // Cancel removes the unfinished copy, so only the owner does it.
+  // Cancel removes the unfinished copy, so it requires direct access.
   api.post("/duplicates/:job/cancel", (c) => {
     if (c.req.header(AGENT_HEADER) !== undefined)
       throw new HttpError(403, "Only the owner can cancel a duplicate.");

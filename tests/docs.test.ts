@@ -27,6 +27,15 @@ test("relative links in the docs point at files in the repository", async () => 
   expect(broken).toEqual([]);
 });
 
+test("keyboard and transport guides describe Cutroom's controls directly", async () => {
+  const keyboard = await read("docs/keyboard.md");
+  const editing = await read("docs/editing.md");
+  expect([
+    keyboard.match(/\b(?:the owner|Resolve)\b/i)?.[0],
+    editing.match(/^.*\btransport\b.*\bResolve\b/im)?.[0],
+  ]).toEqual([undefined, undefined]);
+});
+
 test("every license file is linked from THIRD_PARTY_NOTICES.md", async () => {
   const notices = await read("THIRD_PARTY_NOTICES.md");
   const unlinked = readdirSync(join(root, "licenses")).filter(
