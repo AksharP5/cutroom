@@ -184,6 +184,8 @@ export const ROOT_ATTRIBUTES = new Set([
   "data-duration",
   "data-fps",
   "data-hf-id",
+  "data-fx-chain",
+  "data-cutroom-main-gain",
 ]);
 
 /** Elements that run code, or bring in styles or another document, wherever they sit. */
