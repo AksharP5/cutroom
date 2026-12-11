@@ -647,9 +647,9 @@ export function createBodies(
       const pictures = (clip: Clip) =>
         row.track.kind === "video" &&
         (clip.kind === "video" || clip.kind === "image");
-      // Runs of narrow clips draw as one body until an edit animates the individual clips.
+      // Runs of narrow clips draw as one body until an edit animates a clip on their lane.
       const joined = new Set<Clip>();
-      for (const run of offsets.size
+      for (const run of track.clips.some((clip) => offsets.has(clip.id))
         ? []
         : clipRuns(track.clips, { bodyScale: ppf })) {
         const { first } = run;
