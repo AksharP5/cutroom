@@ -1020,12 +1020,12 @@ export function Inspector({
                       label={field === "fadeIn" ? "Fade in" : "Fade out"}
                       value={audio[field]}
                       initial={0}
-                      unit="timecode"
+                      unit="frames"
                       fps={timeline.fps}
                       disabled={locked}
                       hint={
                         fades[field] !== audio[field]
-                          ? `${field === "fadeIn" ? "In" : "Out"} plays as ${formatTimecode(Math.round(fades[field]), timeline.fps)} (scaled to fit)`
+                          ? `${field === "fadeIn" ? "In" : "Out"} plays as ${Math.round(fades[field])} f (scaled to fit)`
                           : undefined
                       }
                       onCommit={(value) => {
