@@ -1,5 +1,5 @@
-// Modified by Cutroom to let the render host prepare capture pages and frames, and to leave
-// sounds unfetched.
+// Modified by Cutroom to let the render host prepare capture pages and frames, to leave
+// sounds unfetched, and to size every held video from the extractor, poster or not.
 // fallow-ignore-file complexity code-duplication
 /**
  * Frame Capture Service
@@ -2823,7 +2823,7 @@ export async function applyVideoMetadataHints(
 
         const video = (window.__hfMediaEl?.(hint.id) ??
           document.getElementById(hint.id)) as HTMLVideoElement | null;
-        if (!video || video.hasAttribute("poster")) continue;
+        if (!video) continue;
 
         const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${hint.width}" height="${hint.height}"/>`;
         const intrinsicSizePoster = `data:image/svg+xml,${encodeURIComponent(svg)}`;

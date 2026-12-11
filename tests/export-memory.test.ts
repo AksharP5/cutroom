@@ -291,3 +291,60 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
   },
   180_000,
 );
+
+test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
+  "a held video with a poster attribute is drawn at its source size",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "cutroom-held-poster-"));
+    const workers = createRenderWorkers({
+      scratchDir: `${root}-scratch`,
+      directExport: false,
+    });
+    try {
+      await Bun.$`ffmpeg -v error -f lavfi -i color=c=white:size=320x180:rate=30:duration=1 -pix_fmt yuv420p ${join(root, "take.mp4")}`;
+      // The caption sub-composition leaves the document unscoped, as captions do.
+      await writeFile(
+        join(root, "caption.html"),
+        `<template><div data-composition-id="caption" data-width="320" data-height="180" data-duration="1"></div></template>`,
+      );
+      await writeFile(
+        join(root, "index.html"),
+        `<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0;background:#000}</style></head><body><main data-composition-id="main" data-width="320" data-height="180" data-duration="1" style="background:#000">
+<video id="v" src="take.mp4" poster="" muted data-start="0" data-duration="1" data-media-start="0" data-track-index="0" style="position:absolute;left:0;top:0"></video>
+<div data-composition-id="caption" data-composition-src="caption.html" data-start="0" data-duration="1" data-track-index="1"></div>
+</main></body></html>`,
+      );
+      const output = join(root, "range.mp4");
+      const state = workers.start(
+        {
+          project: { id: "poster", dir: root },
+          outputPath: output,
+          format: "mp4",
+          fps: { num: 30, den: 1 },
+          quality: "draft",
+          jobId: "poster",
+        },
+        {
+          filename: "range.mp4",
+          directory: root,
+          range: { start: 0, end: 15 },
+        },
+      );
+      const deadline = Date.now() + 60_000;
+      while (state.status === "rendering" && Date.now() < deadline)
+        await Bun.sleep(20);
+      expect(state.error).toBeUndefined();
+      expect(state.status).toBe("complete");
+      // A video left at the default 300x150 box leaves the bottom-right corner black.
+      const corner =
+        await Bun.$`ffmpeg -v error -i ${output} -vf crop=10:20:310:160 -frames:v 1 -f rawvideo -pix_fmt gray -`.arrayBuffer();
+      const bytes = new Uint8Array(corner);
+      expect(Math.min(...bytes)).toBeGreaterThan(200);
+    } finally {
+      await workers.cancelAll();
+      for (const path of [root, `${root}-scratch`])
+        await rm(path, { recursive: true, force: true });
+    }
+  },
+  120_000,
+);
