@@ -466,7 +466,8 @@ export function NoteLayer({
                   type="button"
                   className="icon-button"
                   aria-label="Remove last stroke"
-                  title={`Remove last stroke (${keymap.editUndo.keys[0]})`}
+                  data-tip="Remove last stroke"
+                  data-tip-keys={keymap.editUndo.keys[0]}
                   onClick={() => dispatch({ type: "removeStroke" })}
                 >
                   <ArrowCounterClockwise />
@@ -476,7 +477,8 @@ export function NoteLayer({
                 type="button"
                 className="icon-button"
                 aria-label="Discard note"
-                title="Discard note (Esc)"
+                data-tip="Discard note"
+                data-tip-keys="Esc"
                 onClick={() => dispatch({ type: "cancel" })}
               >
                 <Trash />

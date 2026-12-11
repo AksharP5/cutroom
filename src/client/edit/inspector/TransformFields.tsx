@@ -154,7 +154,7 @@ export function TransformFields({
             type="button"
             aria-label="Link scale axes"
             aria-pressed={linked}
-            title={
+            data-tip={
               linked ? "Scale both axes together" : "Scale each axis alone"
             }
             disabled={disabled}
