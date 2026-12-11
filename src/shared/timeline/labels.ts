@@ -12,6 +12,7 @@ import type { GradeEdit } from "./grade";
 import { audioTrackRoleLabels } from "./tracks";
 import { formatTimecode } from "./timecode";
 import { TRANSITION_NAMES } from "./transition";
+import { SCENE_NAMES } from "./scene";
 import { ElementStyleSchema, styleDeclarations } from "./elementStyle";
 import type { StyleField } from "./elementStyle";
 
@@ -791,6 +792,8 @@ export function editLabel(
             : "Changed in/out range";
         case "setSource":
           return `Set the take and role of ${command.src.split("/").at(-1)}`;
+        case "setScene":
+          return `Set the scene to ${command.scene ? SCENE_NAMES[command.scene] : "None"}`;
       }
     });
   return pending
