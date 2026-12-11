@@ -362,11 +362,12 @@ test("an export sized beyond free memory fails with the reason before starting a
     `import {writeFile} from 'node:fs/promises';import {dirname,join} from 'node:path';let raw='';for await(const chunk of process.stdin)raw+=chunk;const {outputPath}=JSON.parse(raw);await writeFile(join(dirname(dirname(outputPath)),'limits.json'),JSON.stringify({max:process.env.PRODUCER_MAX_WORKERS,min:process.env.PRODUCER_MIN_PARALLEL_FRAMES}));await writeFile(outputPath,'video');console.log('CUTROOM_RENDER:'+JSON.stringify({type:'complete'}));`,
   );
   try {
-    for (const mediaClips of [1_000_000, 2]) {
+    for (const freeMemory of [2 * 1024 ** 3, 16 * 1024 ** 3]) {
       const workers = createRenderWorkers({
         scratchDir: join(root, "scratch"),
         workerPath,
-        workload: async () => ({ mediaClips, durationFrames: 300 }),
+        freeMemory,
+        workload: async () => ({ durationFrames: 300 }),
       });
       try {
         const state = workers.start(
@@ -379,13 +380,13 @@ test("an export sized beyond free memory fails with the reason before starting a
             jobId: "test",
           },
           {
-            filename: `Cut ${mediaClips}.mp4`,
+            filename: `Cut ${freeMemory}.mp4`,
             directory: root,
             range: { start: 0, end: 30 },
           },
         );
         await until(() => state.status !== "rendering");
-        if (mediaClips > 2) {
+        if (freeMemory < 16 * 1024 ** 3) {
           expect(state.status).toBe("failed");
           expect(state.error).toContain("GB of free memory");
           expect(existsSync(join(root, "limits.json"))).toBe(false);
@@ -423,7 +424,8 @@ test("a timeline too big to capture still exports from its sources, and a fallba
   const workers = createRenderWorkers({
     scratchDir: join(root, "scratch"),
     workerPath,
-    workload: async () => ({ mediaClips: 1_000_000, durationFrames: 300 }),
+    freeMemory: 2 * 1024 ** 3,
+    workload: async () => ({ durationFrames: 300 }),
   });
   try {
     const state = workers.start(

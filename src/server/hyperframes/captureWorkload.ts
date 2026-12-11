@@ -19,7 +19,6 @@ type Range = NonNullable<ExportOptions["range"]>;
 type Element = DefaultTreeAdapterTypes.Element;
 const IDLE_SOURCE = "data-cutroom-idle-src";
 export type CaptureWorkload = {
-  mediaClips: number;
   durationFrames: number;
   fps?: Fps;
   /** Element intervals in composition seconds, including any transition handles. */
@@ -27,30 +26,8 @@ export type CaptureWorkload = {
 };
 
 /**
- * The media elements a capture browser loads: every video, and every sound unless the export
- * mixes sound itself and the browser is refused it, as a marked export's is. Disabled clips
- * load nothing.
- */
-export function loadedMedia(html: string, sound: boolean) {
-  const kinds = sound ? ["video", "audio"] : ["video"];
-  let count = 0;
-  const visit = (node: Element) => {
-    if (attribute(node, "data-hidden") !== undefined) return;
-    if (
-      kinds.includes(node.tagName) &&
-      (attribute(node, IDLE_SOURCE) === undefined ||
-        attribute(node, "src") !== undefined)
-    )
-      count++;
-    for (const child of elements(node)) visit(child);
-  };
-  for (const node of elements(parse(html))) visit(node);
-  return count;
-}
-
-/**
- * The span renderer defers video loads until a chunk shows them. Only count
- * media by time when the document can establish every media element's timing.
+ * Every media element's interval, when the document establishes them all. Only then can the span
+ * renderer defer each video's extraction until a chunk shows it.
  */
 export function timedCaptureMedia(
   html: string,
@@ -228,20 +205,4 @@ export function captureDocument(
       kept.slice(0, offset) + IDLE_SOURCE + kept.slice(offset + "src".length);
   }
   return kept;
-}
-
-export function countCaptureMedia(
-  workload: CaptureWorkload,
-  fps: Fps,
-  ranges: readonly Range[] | undefined,
-) {
-  if (!ranges || !workload.timedMedia) return workload.mediaClips;
-  // Include the adjacent frame at a cut for capture initialization and rounded HTML timings.
-  const times = ranges.map(({ start, end }) => ({
-    start: frameTime(start - 1, fps),
-    end: frameTime(end + 1, fps),
-  }));
-  return workload.timedMedia.filter((media) =>
-    times.some(({ start, end }) => media.start < end && start < media.end),
-  ).length;
 }

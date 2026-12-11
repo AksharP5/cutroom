@@ -19,7 +19,7 @@ import type { RenderRequestOptions } from "@hyperframes/producer";
 import { browserExecutable } from "./render";
 import { renderFailure } from "./renderFailure";
 import { planCaptureBrowsers, planTitleCapture } from "./exportMemory";
-import { captureDocument, countCaptureMedia } from "./captureWorkload";
+import { captureDocument } from "./captureWorkload";
 import type { CaptureWorkload } from "./captureWorkload";
 import { frameTime } from "../../shared/timeline/time";
 import { LIBRARY_SCRIPTS, planDirectExport } from "./directPlan";
@@ -241,6 +241,8 @@ export function createRenderWorkers(configuration: {
   frameCache?: { dir: string; maxBytes: number };
   /** The free disk graded videos' lossless frames are budgeted against, in place of the drive's. */
   freeBytes?: number;
+  /** The free memory capture browsers are budgeted against, in place of the machine's. */
+  freeMemory?: number;
   workerPath?: string;
   /** Draw plain footage with FFmpeg instead of the browser where the planner allows. On by default. */
   directExport?: boolean;
@@ -554,24 +556,15 @@ export function createRenderWorkers(configuration: {
         // its direct sources. A fallback captures the whole requested range from the full document.
         if (captureSource !== undefined && !runs.length)
           sources = { ...sources, [entryPath]: captureSource };
+        // The document a fallback captures: the full one when captured runs were narrowed.
         const workload = await configuration.workload?.(
           options.project.id,
           entry,
-          captureSource ?? sources?.[entryPath],
+          runs.length ? source : sources?.[entryPath],
           !drawn,
         );
-        const fallbackWorkload =
-          runs.length && captureSource !== undefined
-            ? await configuration.workload?.(
-                options.project.id,
-                entry,
-                source,
-                false,
-              )
-            : workload;
-        const available = freemem();
+        const available = configuration.freeMemory ?? freemem();
         const browserPlan = (
-          workload: CaptureWorkload | undefined,
           ranges?: readonly NonNullable<ExportOptions["range"]>[],
           sourcePixels?: number,
         ) => {
@@ -587,14 +580,8 @@ export function createRenderWorkers(configuration: {
                   num) /
                   den,
               );
-          const mediaClips = countCaptureMedia(workload, options.fps, ranges);
           return planCaptureBrowsers({
             available,
-            mediaClips,
-            mediaClipsOutsideRange:
-              ranges && workload.timedMedia
-                ? workload.timedMedia.length - mediaClips
-                : 0,
             frames,
             sourcePixels,
             outputPixels:
@@ -603,7 +590,6 @@ export function createRenderWorkers(configuration: {
           });
         };
         const fallback = browserPlan(
-          fallbackWorkload,
           marked ??
             (direct && (runs.length || titleRuns.length)
               ? [direct.plan.frames]
@@ -611,11 +597,7 @@ export function createRenderWorkers(configuration: {
         );
         const plan =
           runs.length && direct
-            ? browserPlan(
-                workload,
-                runs,
-                direct.plan.width * direct.plan.height,
-              )
+            ? browserPlan(runs, direct.plan.width * direct.plan.height)
             : fallback;
         // Without whole-frame capture, titles may capture while the footage encodes.
         const layerPlan =
@@ -762,7 +744,7 @@ export function createRenderWorkers(configuration: {
             sources,
             rampRuns: rampRuns?.runs,
             range: output?.range,
-            scopedMedia: fallbackWorkload?.timedMedia !== undefined,
+            scopedMedia: workload?.timedMedia !== undefined,
             scratchDir: scratch,
             frameCacheDir: configuration.frameCache?.maxBytes
               ? configuration.frameCache.dir

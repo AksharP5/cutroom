@@ -107,7 +107,7 @@ import { createRenderIndex } from "./renders";
 import { renderCacheConfig } from "./renderCache";
 import type { ExportRequest } from "./jobs";
 import { captureStill } from "./captureStill";
-import { loadedMedia, timedCaptureMedia } from "./captureWorkload";
+import { timedCaptureMedia } from "./captureWorkload";
 import { measureLoudness } from "../timeline/audio";
 import { probeNvenc } from "./nvenc";
 import { nextExportName } from "./exportName";
@@ -459,7 +459,6 @@ export function createHyperframesApi(
       // The document the browsers render, which an export may have narrowed.
       const html = sourceOverride ?? parsed.html;
       return {
-        mediaClips: loadedMedia(html, sound),
         durationFrames: timeline.duration,
         fps: timeline.fps,
         timedMedia: isTimelinePath(composition)
