@@ -41,7 +41,7 @@ import { EmptyState } from "./components/EmptyState";
 import { FileDialog } from "./components/FileDialog";
 import { Logo } from "./components/Logo";
 import { MediaPanel } from "./components/MediaPanel";
-import { Modal } from "./components/Modal";
+import { closeModal, Modal } from "./components/Modal";
 import { ProjectsHome } from "./components/ProjectsHome";
 import { ContextMenuHost, revealAction } from "./components/ContextMenu";
 import { ShortcutSheet } from "./components/ShortcutSheet";
@@ -1002,7 +1002,7 @@ export function App() {
               <button
                 className="secondary-button"
                 type="button"
-                onClick={closeCreateDialog}
+                onClick={closeModal}
               >
                 Cancel
               </button>

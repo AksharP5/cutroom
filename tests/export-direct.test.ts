@@ -683,7 +683,7 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
           const plan = planDirectExport(html, fps, null);
           if ("reason" in plan) throw new Error(plan.reason);
           const titled = plan.segments.flatMap((run) =>
-            run.kind === "source" && run.title ? [!!run.overTitle] : [],
+            run.kind === "source" && run.overlays ? [!!run.overTitle] : [],
           );
           expect(titled).toContain(true);
           expect(titled).toContain(false);

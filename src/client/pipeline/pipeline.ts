@@ -24,6 +24,7 @@ import type { GradeTexture } from "./grades";
 import { afterPaint, useTimeline } from "../edit/timeline";
 import { useTransport } from "../edit/transport";
 import { pictureDrawn } from "../edit/playbackLog";
+import { scopesShown, tapScopes, useScopes } from "../edit/scopes/scopes";
 import { createCompositor } from "./compositor";
 import type { Layer } from "./compositor";
 import { SourceDecoder, nextDraw } from "./decoder";
@@ -989,6 +990,10 @@ export function attachPipeline(
       canvas.dataset.standin = String(standIn);
       canvas.dataset.frame = String(frame);
       pictureDrawn(frame);
+      tapScopes(
+        aboveDrawn ? [canvas, aboveCanvas] : [canvas],
+        playing || state.kind === "shuttle",
+      );
       // Which saved source this picture shows, when its plan describes the timeline drawn.
       canvas.dataset.source =
         view.revision === saved?.timeline ? saved.source : "";
@@ -1248,6 +1253,12 @@ export function attachPipeline(
         void draw();
     }),
     useGradeBypass.subscribe(() => void draw()),
+    useScopes.subscribe((state, previous) => {
+      if (state.open !== previous.open) void draw();
+    }),
+    useWorkspace.subscribe((state, previous) => {
+      if (state.inspector !== previous.inspector && scopesShown()) void draw();
+    }),
     useTransport.subscribe((state, previous) => {
       if (state.frame !== previous.frame || state.state !== previous.state)
         void draw();
