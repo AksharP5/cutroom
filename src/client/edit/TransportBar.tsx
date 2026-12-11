@@ -15,13 +15,7 @@ import {
 import { useShallow } from "zustand/react/shallow";
 import { VoiceoverRecordMark } from "../voiceover/Voiceover";
 import type { VoiceoverSession } from "../voiceover/session";
-import {
-  actionFor,
-  blurPointerButton,
-  hint,
-  keymap,
-  runAction,
-} from "../keymap";
+import { actionFor, blurPointerButton, keymap, runAction } from "../keymap";
 import { MenuButton } from "../components/MenuButton";
 import type { MenuItem } from "../components/menu";
 import { trackDensities } from "../../shared/timeline/view";
@@ -342,7 +336,8 @@ export function TransportBar({
           className="edit-icon"
           aria-label="Play"
           aria-pressed={playing}
-          title={hint("controlPlayToggle")}
+          data-tip={keymap.controlPlayToggle.label}
+          data-tip-keys={keymap.controlPlayToggle.keys.join(", ")}
           onClick={() => player.dispatch({ type: "toggle" })}
         >
           {playing ? <Pause weight="fill" /> : <Play weight="fill" />}
@@ -375,7 +370,8 @@ export function TransportBar({
             className="edit-icon"
             aria-label="Loop"
             aria-pressed
-            title={hint("controlLoop")}
+            data-tip={keymap.controlLoop.label}
+            data-tip-keys={keymap.controlLoop.keys.join(", ")}
             onClick={() => player.toggleLoop()}
           >
             <Repeat weight="fill" />
@@ -385,7 +381,8 @@ export function TransportBar({
           className="edit-icon shell-switch"
           aria-label="Snapping"
           aria-pressed={snapping}
-          title={hint("editSnapping")}
+          data-tip={keymap.editSnapping.label}
+          data-tip-keys={keymap.editSnapping.keys.join(", ")}
           onClick={() => useTimeline.setState({ snapping: !snapping })}
         >
           <Magnet weight="fill" />
@@ -394,7 +391,8 @@ export function TransportBar({
           className="edit-icon shell-switch"
           aria-label="Linked selection"
           aria-pressed={linkedSelection}
-          title={hint("editLinkedSelection")}
+          data-tip={keymap.editLinkedSelection.label}
+          data-tip-keys={keymap.editLinkedSelection.keys.join(", ")}
           onClick={() => runAction("editLinkedSelection")}
         >
           <LinkSimple />
@@ -404,7 +402,7 @@ export function TransportBar({
           className="edit-icon"
           label="More"
           name="More"
-          title="Playback, track heights and the mixer"
+          tip="Playback, track heights and the mixer"
           end
           items={more}
         >
@@ -634,7 +632,8 @@ export function FullscreenControls({
           className="fs-btn fs-play"
           aria-label="Play"
           aria-pressed={playing}
-          title={hint("controlPlayToggle")}
+          data-tip={keymap.controlPlayToggle.label}
+          data-tip-keys={keymap.controlPlayToggle.keys.join(", ")}
           onClick={() => player.dispatch({ type: "toggle" })}
         >
           {playing ? <Pause weight="fill" /> : <Play weight="fill" />}
@@ -698,7 +697,7 @@ export function FullscreenControls({
             className="fs-btn"
             aria-label={percent === 0 ? "Unmute" : "Mute"}
             aria-pressed={percent === 0}
-            title={percent === 0 ? "Unmute" : "Mute"}
+            data-tip={percent === 0 ? "Unmute" : "Mute"}
             onClick={() => player.toggleMute()}
           >
             {speakerIcon}
@@ -744,7 +743,8 @@ export function FullscreenControls({
           className="fs-btn"
           aria-label="Loop"
           aria-pressed={loop}
-          title={hint("controlLoop")}
+          data-tip={keymap.controlLoop.label}
+          data-tip-keys={keymap.controlLoop.keys.join(", ")}
           onClick={() => player.toggleLoop()}
         >
           <Repeat weight={loop ? "fill" : "regular"} />
@@ -752,7 +752,8 @@ export function FullscreenControls({
         <button
           className="fs-btn"
           aria-label="Exit fullscreen"
-          title={hint("workspaceViewerModeCinemaViewer")}
+          data-tip={keymap.workspaceViewerModeCinemaViewer.label}
+          data-tip-keys={keymap.workspaceViewerModeCinemaViewer.keys.join(", ")}
           onClick={onExitFullscreen}
         >
           <CornersIn />

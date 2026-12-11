@@ -51,6 +51,7 @@ import { useProjectReviewChanges } from "./edit/reviewChanges";
 import { EditorToolsContext } from "./edit/editorTools";
 import { ScriptPanel } from "./components/ScriptPanel";
 import { Toast } from "./components/Toast";
+import { Tooltip } from "./components/Tooltip";
 import { MediaDivider, WorkspaceDivider } from "./components/WorkspaceDivider";
 import { clearToasts, showToast, useWorkspace } from "./workspace";
 import { focusPanel, keymap, runAction, useKeymap } from "./keymap";
@@ -547,7 +548,7 @@ export function App() {
     <button
       className="icon-button"
       aria-label="Settings"
-      title="Settings"
+      data-tip="Settings"
       onClick={() => setDialog("settings")}
     >
       <GearSix />
@@ -682,7 +683,7 @@ export function App() {
             <button
               className="logo-button"
               aria-label="Cutroom projects"
-              title="Cutroom projects"
+              data-tip="Cutroom projects"
               onClick={() => setDialog("projects")}
             >
               <Logo />
@@ -1162,6 +1163,7 @@ export function App() {
         <ShortcutSheet onClose={() => setDialog(null)} />
       )}
       <ContextMenuHost />
+      <Tooltip />
       {picker && (
         <FileDialog
           kind={picker}

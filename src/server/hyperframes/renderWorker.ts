@@ -36,6 +36,7 @@ const Input = z.object({
     entryFile: z.string().optional(),
   }),
   sources: z.record(z.string(), z.string()).default({}),
+  holds: z.array(z.int().nonnegative()).optional(),
   /** Ramp audio runs the server prepared, by `runId`. */
   rampRuns: z.record(z.string(), z.string()).default({}),
   range: ExportRangeSchema.nullish(),
@@ -56,6 +57,15 @@ const Input = z.object({
       layers: z
         .object({
           documents: z.record(z.string(), z.string()),
+          captions: z
+            .record(
+              z.string(),
+              z.object({
+                sources: z.record(z.string(), z.string()),
+                holds: z.array(z.int().nonnegative()).optional(),
+              }),
+            )
+            .optional(),
           browsers: z.int().positive(),
           /** Memory allows capturing them while the footage encodes. */
           overlap: z.boolean().default(false),
@@ -222,6 +232,11 @@ try {
       progress: (job) => spanProgress(job),
       scratchDir: input.scratchDir,
       projectDir: input.projectDir,
+      holds: input.holds && {
+        frames: input.holds,
+        fps: input.options.fps,
+        signal: abort.signal,
+      },
       scopedMedia: input.scopedMedia,
     },
     adjustment,
@@ -268,12 +283,23 @@ try {
   const layers = input.direct?.layers;
   const spans =
     pieces && layers && input.direct
-      ? foregroundSpans(input.direct.plan.segments)
+      ? foregroundSpans(input.direct.plan.segments).map((span) => {
+          const caption = layers.captions?.[span.title];
+          const holds = caption?.holds && [
+            span.start,
+            ...caption.holds.filter(
+              (frame) => frame > span.start && frame < span.end,
+            ),
+          ];
+          return {
+            ...span,
+            sources: caption?.sources,
+            holds,
+            frames: holds?.length ?? span.end - span.start,
+          };
+        })
       : [];
-  const titleFrames = spans.reduce(
-    (sum, { start, end }) => sum + end - start,
-    0,
-  );
+  const titleFrames = spans.reduce((sum, { frames }) => sum + frames, 0);
   const outputFrames = input.direct
     ? input.direct.plan.frames.end - input.direct.plan.frames.start
     : 0;
@@ -309,12 +335,14 @@ try {
   const captureTitles = async () => {
     const found: TitleLayer[] = [];
     // One at a time, each in its own process with the browsers the memory plan allows.
-    for (const { title, start, end } of spans) {
+    for (const { title, start, end, sources, holds, frames } of spans) {
       const html = layers?.documents[title];
       if (!html) throw new Error(`Missing transparent layer for "${title}".`);
       titleStage = "capture";
       const layer = await renderForeground({
         html,
+        sources,
+        holds,
         start,
         end,
         projectDir: input.projectDir,
@@ -334,7 +362,7 @@ try {
             titleFramesCaptured = titlesRendered + stage.done;
           if (stage?.code === "encode" && stage.done !== undefined) {
             titleStage = "encode";
-            titleFramesCaptured = titlesRendered + end - start;
+            titleFramesCaptured = titlesRendered + frames;
             titleFramesEncoded = titlesRendered + stage.done;
           }
           reportTitles();
@@ -344,7 +372,7 @@ try {
         throw new TitleCaptureError(title, error);
       });
       found.push({ ...layer, end });
-      titlesRendered += end - start;
+      titlesRendered += frames;
       titleFramesCaptured = titlesRendered;
       titleFramesEncoded = titlesRendered;
       reportTitles();
