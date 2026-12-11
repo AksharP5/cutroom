@@ -1341,6 +1341,15 @@ input.tl-track-gain {
 .tl-transition::after {
   right: 0;
 }
+/* In Trim, a press near the cut rolls it through the transition. */
+.tl-lanes[data-cursor="roll"] .tl-transition,
+.tl-lanes[data-cursor="roll"] .tl-transition::before,
+.tl-lanes[data-cursor="roll"] .tl-transition::after {
+  cursor: inherit;
+}
+.tl-lanes[data-cursor="roll"] .tl-transition:hover .tl-transition-hover {
+  opacity: 0;
+}
 
 /* Clip gain and edge fades sit above the shared media canvas. */
 .tl {

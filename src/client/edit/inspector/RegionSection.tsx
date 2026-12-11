@@ -289,7 +289,7 @@ export function RegionSection({
               role="radio"
               aria-checked={region.ease === ease}
               aria-label={EASE_LABELS[ease]}
-              title={EASE_LABELS[ease]}
+              data-tip={EASE_LABELS[ease]}
               disabled={disabled}
               onClick={() => {
                 if (ease !== region.ease) edit({ ease });

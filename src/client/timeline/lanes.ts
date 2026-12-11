@@ -1099,7 +1099,13 @@ export function useLaneGestures(options: LaneGestureOptions) {
   ): (Hit & { canvasBox?: CanvasClipBox }) | null {
     if (!(event.target instanceof Element)) return null;
     const { target, clientX, clientY } = event;
-    const { timeline, viewport, bodies, canvasClips, lanes } = latest.current;
+    const { tool, timeline, viewport, bodies, canvasClips, lanes } =
+      latest.current;
+    // In Trim a transition never covers its cut: a press that would roll the cut rolls it.
+    if (target.closest("[data-transition]")) {
+      const under = tool === "trim" ? hitAtPoint(clientX, clientY) : null;
+      return intentAt(tool, timeline, under)?.kind === "roll" ? under : null;
+    }
     const boxes = "[data-clip], [data-clip-mix], [data-clip-speed]";
     const cached = viewport.current?.bounds().lanes ?? null;
     const scroll = cached ? scrolled() : null;
@@ -2405,6 +2411,17 @@ export function useLaneGestures(options: LaneGestureOptions) {
 
   return {
     handlers: {
+      onPointerDownCapture: (event: PointerEvent<HTMLDivElement>) => {
+        if (
+          event.button !== 0 ||
+          !(event.target instanceof Element) ||
+          !event.target.closest("[data-transition]") ||
+          !hitAt(event)
+        )
+          return;
+        event.stopPropagation();
+        onPointerDown(event);
+      },
       onPointerDown,
       onPointerMove,
       onPointerUp: (event: PointerEvent<HTMLDivElement>) => {

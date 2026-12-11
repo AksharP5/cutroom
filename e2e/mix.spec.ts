@@ -1713,7 +1713,7 @@ test("an effect chain built in the inspector and a track's effects play alike in
     ).ok(),
   ).toBe(true);
   await expect(page.locator(".tl-track-fx")).toHaveAttribute(
-    "title",
+    "data-tip",
     "Limiter",
   );
   await page.locator(".tl-track-fx").click();

@@ -74,6 +74,7 @@ export {
 // Rewrite remote <img>/<video>/<audio>/@font-face to same-origin local paths
 // before capture. Shared by render and `validate` so both resolve assets alike.
 export {
+  compileForRender,
   localizeRemoteMediaSources,
   localizeRemoteImageSources,
   localizeRemoteFontFaces,

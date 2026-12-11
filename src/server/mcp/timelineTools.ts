@@ -554,7 +554,7 @@ export function registerTimelineTools(
     "timeline_sync",
     {
       description:
-        'Sync camera and screen recordings of one take by their sound, as one undo step "Sync by sound". Name clips of two or more files; their linked partners come too. Each file must be uncut and at normal speed. Every other file slides so the same moment plays together (whole frames by moving, the rest in its source in), the camera\'s pictures go on the upper of the two picture tracks when those hold nothing else, every file is linked into one group per piece, cut where a file starts or ends, and setSource records each file\'s take offset and its role (camera, the rest screen) where unset. From then on linked edits keep the angles together and a slipped angle shows its frame offset. Reply: measured.synced lists each other file\'s offset in seconds and frames after the camera (negative is before), confidence (how many times the match beats any other) and drift over the last 60 s in seconds; measured.notice says it in one line. Refused with "Could not match the sound of A and B" when no match stands out.',
+        "Sync camera and screen recordings of one take by their sound, as one undo step \"Sync by sound\". Name clips of two or more files; their linked partners come too. Each file must be uncut and at normal speed. Every other file slides so the same moment plays together (whole frames by moving, the rest in its source in), the camera's pictures go on the upper of the two picture tracks when those hold nothing else, every file is linked into one group per piece, cut where a file starts or ends, and setSource records each file's take offset and its role (camera, the rest screen) where unset. A file's pieces start on the Camera scene when it first becomes the camera or the screen (see setScene). From then on linked edits keep the angles together and a slipped angle shows its frame offset. Reply: measured.synced lists each other file's offset in seconds and frames after the camera (negative is before), confidence (how many times the match beats any other) and drift over the last 60 s in seconds; measured.notice says it in one line. Refused with \"Could not match the sound of A and B\" when no match stands out.",
       inputSchema: {
         ...input,
         ...SyncRequestSchema.shape,
@@ -614,7 +614,7 @@ export function registerTimelineTools(
     "audio_loudness",
     {
       description:
-        "Normalize loudness with an EBU R128 meter (FFmpeg ebur128), as gain only. With clipIds, measure what each clip plays at its file's own level and set its clip gain so it reaches target LUFS (default -16), held at +12 dB; measured.clips gives each clip's measured LUFS, true peak, and the level it reaches. With jobId, measure a finished whole-timeline export from export_start and set a Loudness gain effect on the master bus (timeline main.fx, setMaster) so the next export reaches target; export again to deliver it. Each is one undo step.",
+        "Normalize loudness with an EBU R128 meter (FFmpeg ebur128), as gain only. With clipIds, measure what each clip plays at its file's own level and set its clip gain so it reaches target LUFS (default -16), held at +12 dB; measured.clips gives each clip's measured LUFS, true peak, and the level it reaches. With jobId, measure a finished whole-timeline export from export_start and set a Loudness gain effect on the master bus (timeline main.fx, setMaster) so the next export reaches target; export again to deliver it. Each is one undo step. With neither, measure the timeline's mix without changing anything: an audio-only render of its sound, cached by everything that affects it, returns integrated lufs, range (LRA, LU) and truePeak (dBTP) after Main, the three loudest and three quietest 3-second stretches above -50 LUFS as frames {start, end, lufs}, and stems dialogue, music and effects measured before Main, each with lufs, sample peak (dBFS) and the tracks in it. A track's role picks its stem; without one, voice and picture sound is dialogue and other sound music. truePeak is before the export's peak guard, which lowers a mix above -1 dBTP. The first scan of a long timeline takes about as long as rendering its sound; after a fader or Main change it takes seconds.",
       inputSchema: {
         ...input,
         target: LoudnessRequestSchema.shape.target,
@@ -633,8 +633,25 @@ export function registerTimelineTools(
           clipIds,
           target,
         });
-      if (!jobId || clipIds)
-        return failed(400, "Pass clipIds for clips or jobId for the mix.");
+      if (clipIds && jobId)
+        return failed(
+          400,
+          "Pass clipIds for clips, jobId for an export, or neither to measure the timeline's mix.",
+        );
+      // A cold scan of a long timeline outlasts one request, which answers 202 while it runs.
+      while (!jobId) {
+        const scan = await fetchLocal(
+          `/api/projects/${id(projectId)}/loudness?composition=${id(composition)}`,
+        );
+        if (!scan.ok) return failedResponse(scan);
+        if (scan.status === 200)
+          return {
+            content: [
+              { type: "text", text: JSON.stringify(await scan.json()) },
+            ],
+          };
+        await scan.body?.cancel();
+      }
       const before = await readView(projectId, composition);
       if (!before.ok) return before.failure;
       const measuring = await fetchLocal(`/api/render/${id(jobId)}/loudness`);

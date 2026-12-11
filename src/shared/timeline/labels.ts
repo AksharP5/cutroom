@@ -12,6 +12,7 @@ import type { GradeEdit } from "./grade";
 import { audioTrackRoleLabels } from "./tracks";
 import { formatTimecode } from "./timecode";
 import { TRANSITION_NAMES } from "./transition";
+import { SCENE_NAMES } from "./scene";
 import { ElementStyleSchema, styleDeclarations } from "./elementStyle";
 import type { StyleField } from "./elementStyle";
 
@@ -687,6 +688,15 @@ export function editLabel(
             ? `${parts.join("; ")} for the look`
             : `${pending ? "Change" : "Changed"} the look`;
         }
+        case "setSourceGrade": {
+          const file = command.src.split("/").at(-1);
+          if (command.grade === null)
+            return `${pending ? "Remove" : "Removed"} the grade of all of ${file}`;
+          const parts = gradeParts(command.grade, pending);
+          return parts.length
+            ? `${parts.join("; ")} for all of ${file}`
+            : `${pending ? "Change" : "Changed"} the grade of all of ${file}`;
+        }
         case "setMaster":
           return command.volume !== undefined && command.fx === undefined
             ? `Set Main gain to ${decibelText(command.volume)}`
@@ -771,6 +781,8 @@ export function editLabel(
             : "Changed in/out range";
         case "setSource":
           return `Set the take and role of ${command.src.split("/").at(-1)}`;
+        case "setScene":
+          return `Set the scene to ${command.scene ? SCENE_NAMES[command.scene] : "None"}`;
       }
     });
   return pending

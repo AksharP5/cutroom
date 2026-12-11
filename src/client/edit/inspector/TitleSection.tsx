@@ -346,7 +346,7 @@ export function TitleSection({
                     aria-checked={title.align === align}
                     tabIndex={title.align === align ? 0 : -1}
                     aria-label={ALIGN_LABELS[align]}
-                    title={ALIGN_LABELS[align]}
+                    data-tip={ALIGN_LABELS[align]}
                     disabled={disabled}
                     onClick={() => {
                       if (title.align !== align) edit({ align });

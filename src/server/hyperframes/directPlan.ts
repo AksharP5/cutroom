@@ -23,6 +23,7 @@ import {
   zoomAt,
 } from "../../shared/timeline/regionStyle.ts";
 import {
+  SCENE_ATTRIBUTE,
   parseComposition,
   trackStackingStyle,
 } from "../timeline/composition.ts";
@@ -156,6 +157,8 @@ const VIDEO_ATTRIBUTES = new Set([
   "data-cutroom-partner",
   "data-cutroom-lane",
   "data-cutroom-from",
+  // The scene that placed it, which only names the position, scale, crop and enabled written.
+  SCENE_ATTRIBUTE,
   VERSIONS_ATTRIBUTE,
   VERSION_INDEX_ATTRIBUTE,
   "data-hf-id",
@@ -659,6 +662,7 @@ export function planDirectExport(
     Refusal & { element: Element; edge: "in" | "out" })[] = [];
   const adjustments: (Frames & { track: number; grade: Grade })[] = [];
   const pictures: Element[] = [];
+  const colorGroups = new Map<string, string | undefined>();
   const ids = new Set([attribute(root, "id")]);
   const stacking: Stacking = {
     trackZ: new Map(),
@@ -683,6 +687,13 @@ export function planDirectExport(
       foregroundRefusal = `"${id ?? "Audio"}" can draw on the timeline`;
     if (element.tagName === "hf-audio-group" && element.childNodes.length === 0)
       continue;
+    if (
+      element.tagName === "hf-color-group" &&
+      element.childNodes.length === 0
+    ) {
+      if (id) colorGroups.set(id, attribute(element, GRADE_ATTRIBUTE));
+      continue;
+    }
     if (hidden) continue;
     const start = seconds(attribute(element, "data-start"));
     const duration = seconds(attribute(element, "data-duration"));
@@ -882,6 +893,7 @@ export function planDirectExport(
           ),
         },
         { width, height, beneath: null },
+        colorGroups,
       );
     // A zoom punches into the full-frame video it magnifies, on either side of a dissolve. A
     // zoomed still, placed clip or title goes to the browser.
@@ -1157,6 +1169,8 @@ export function pageColour(
 export function placedClip(
   element: Element,
   frame: { width: number; height: number; beneath: string | null },
+  /** The grade of each `<hf-color-group>` in the composition, by id. */
+  colorGroups: ReadonlyMap<string, string | undefined>,
 ): Pick<SourceSegment, "still" | "placement" | "grade"> | Refusal {
   const id = attribute(element, "id") ?? "a clip";
   const image = element.tagName === "img";
@@ -1164,11 +1178,18 @@ export function placedClip(
     return { reason: `${id} is not a video or image` };
   const allowed = image ? IMAGE_ATTRIBUTES : VIDEO_ATTRIBUTES;
   const extra = element.attrs.find(
-    (entry) => !allowed.has(entry.name) && entry.name !== GRADE_ATTRIBUTE,
+    (entry) =>
+      !allowed.has(entry.name) &&
+      entry.name !== GRADE_ATTRIBUTE &&
+      !(entry.name === "data-color-group" && colorGroups.has(entry.value)),
   );
   if (extra) return { reason: `${id} has ${extra.name}` };
   // FFmpeg draws the grade as a 3D LUT baked from the same stages the runtime's shader runs.
-  const read = readGrade(attribute(element, GRADE_ATTRIBUTE));
+  const group = attribute(element, "data-color-group");
+  const read = readGrade(
+    attribute(element, GRADE_ATTRIBUTE) ??
+      (group === undefined ? undefined : colorGroups.get(group)),
+  );
   if ("restriction" in read)
     return { reason: `${id} has a grade Cutroom cannot bake` };
   const grade = read.grade ? { grade: read.grade } : {};

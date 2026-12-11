@@ -789,11 +789,13 @@ export function Inspector({
                 type="button"
                 className="inspector-section-reset"
                 aria-label="Reset transform"
-                title="Reset transform. Keyframed rows keep their keyframes. Double-click a row's label to reset just that row."
+                data-tip="Reset transform"
                 disabled={
                   [clip.x, clip.y, clip.scaleX, clip.rotation, clip.crop].every(
                     (value) => value === null,
-                  ) || track?.track.locked
+                  ) ||
+                  track?.track.locked ||
+                  !!clip.scene
                 }
                 onClick={() => {
                   // Keyframed rows have no static value; their keyframes stay.
@@ -816,13 +818,17 @@ export function Inspector({
               >
                 <ArrowCounterClockwise size={12} aria-hidden />
               </button>
-              <PositionFields
-                projectId={projectId}
-                clip={clip}
-                fps={timeline.fps}
-                disabled={track?.track.locked}
-              />
-              {clip.sourceRestrictions?.transform ? (
+              {clip.scene ? (
+                <p className="inspector-reason">Placed by its scene</p>
+              ) : (
+                <PositionFields
+                  projectId={projectId}
+                  clip={clip}
+                  fps={timeline.fps}
+                  disabled={track?.track.locked}
+                />
+              )}
+              {clip.scene ? null : clip.sourceRestrictions?.transform ? (
                 <p className="inspector-reason">
                   {clip.sourceRestrictions.transform}
                 </p>
@@ -871,7 +877,7 @@ export function Inspector({
                 type="button"
                 className="inspector-section-reset"
                 aria-label="Reset composite"
-                title="Reset composite. Opacity goes back to Auto unless it has keyframes; Background goes back to Keep."
+                data-tip="Reset composite"
                 disabled={
                   (clip.opacity === null && !clip.background) ||
                   track?.track.locked

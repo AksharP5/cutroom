@@ -712,6 +712,17 @@ test("up to four placed pictures stack over the page colour, each unrotated and 
   expect(
     stack(page({ body: under(";scale:0.5") + video("", ";scale:0.5") })),
   ).toEqual(["v.mp4 -", "w.mp4 #111111"]);
+  // The same layout written by a scene.
+  const scene = ' data-cutroom-scene="side"';
+  expect(
+    stack(
+      page({
+        body:
+          under(";scale:0.5").replace("<video ", `<video${scene} `) +
+          video(scene, ";scale:0.5"),
+      }),
+    ),
+  ).toEqual(["v.mp4 -", "w.mp4 #111111"]);
   // A punch-in covers the frame, so nothing beneath it is drawn.
   expect(stack(page({ body: under() + video("", ";scale:1.2") }))).toEqual([
     "v.mp4 -",
