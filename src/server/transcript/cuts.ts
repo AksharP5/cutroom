@@ -51,12 +51,23 @@ const frameOn = (clip: Clip, source: number, fps: Fps) =>
 
 const middle = (word: TranscriptWord) => (word.start + word.end) / 2;
 
-/** A transcript with every name its timeline's clips give its file, so a clip that plays it through a link plays its words. */
-export type PlayedTranscript = Transcript & { names: ReadonlySet<string> };
+/**
+ * A transcript with the file each name its timeline's clips use plays, by the path it owns, so a
+ * clip that plays a file through a link plays the same file.
+ */
+export type PlayedTranscript = Transcript & {
+  files: ReadonlyMap<string, string>;
+};
+
+/** The file a clip plays, by the path it owns. */
+const fileOf = (clip: Clip, transcript: PlayedTranscript) => {
+  const path =
+    clip.src === null ? null : localMediaPath(transcript.sourceFile, clip.src);
+  return path === null ? null : (transcript.files.get(path) ?? path);
+};
 
 const ofTranscriptFile = (clip: Clip, transcript: PlayedTranscript) =>
-  clip.src !== null &&
-  transcript.names.has(localMediaPath(transcript.sourceFile, clip.src) ?? "");
+  fileOf(clip, transcript) === transcript.mediaPath;
 
 /** Floats order times; two within a microsecond are ordered by their exact values, so rounding never decides. */
 const NEAR = 1e-6;
@@ -304,7 +315,7 @@ export function transcriptView(
     duration += Math.max(0, piece.end - Math.max(piece.start, reached));
     reached = Math.max(reached, piece.end);
   }
-  const { names: _names, ...stored } = transcript;
+  const { files: _files, ...stored } = transcript;
   return {
     ...stored,
     start: pieces.length
@@ -476,32 +487,37 @@ function scriptRanges(
   // A file whose picture plays over most of the take, counting what earlier cuts took out of
   // both, was recorded alongside it, as a screen recording or a second camera is, so it cuts in
   // sync with the words like the take itself.
-  const fileOf = (clip: Clip) =>
-    clip.src === null ? null : localMediaPath(transcript.sourceFile, clip.src);
   const pictures = timeline.clips.filter(({ kind }) => kind === "video");
   const alongside = new Set(
-    [...new Set(pictures.map(fileOf))].filter((file) => {
-      if (file === null) return false;
-      const clips = pictures.filter((clip) => fileOf(clip) === file);
-      const overlap = spans(clips).reduce(
-        (sum, [from, to]) =>
-          sum +
-          takeSpans.reduce(
-            (covered, [start, end]) =>
-              covered + Math.max(0, Math.min(to, end) - Math.max(from, start)),
-            0,
-          ),
-        0,
-      );
-      const cut = [...seams(clips).keys()].reduce(
-        (sum, frame) => sum + (takeSeams.get(frame) ?? 0),
-        0,
-      );
-      return (overlap + cut) * 2 > takeFrames;
-    }),
+    [...new Set(pictures.map((clip) => fileOf(clip, transcript)))].filter(
+      (file) => {
+        if (file === null) return false;
+        const clips = pictures.filter(
+          (clip) => fileOf(clip, transcript) === file,
+        );
+        const overlap = spans(clips).reduce(
+          (sum, [from, to]) =>
+            sum +
+            takeSpans.reduce(
+              (covered, [start, end]) =>
+                covered +
+                Math.max(0, Math.min(to, end) - Math.max(from, start)),
+              0,
+            ),
+          0,
+        );
+        const cut = [...seams(clips).keys()].reduce(
+          (sum, frame) => sum + (takeSeams.get(frame) ?? 0),
+          0,
+        );
+        return (overlap + cut) * 2 > takeFrames;
+      },
+    ),
   );
   const take = timeline.clips.filter(
-    (clip) => ofTranscriptFile(clip, transcript) || alongside.has(fileOf(clip)),
+    (clip) =>
+      ofTranscriptFile(clip, transcript) ||
+      alongside.has(fileOf(clip, transcript)),
   );
   const takeIds = new Set(take.map(({ id }) => id));
   const takeLinks = new Set(take.flatMap(({ link }) => (link ? [link] : [])));

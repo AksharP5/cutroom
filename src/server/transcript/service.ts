@@ -239,14 +239,17 @@ export function createTranscriptService(
         // One script per file per timeline: importing again replaces its words and keeps its id.
         const existing = (
           await Promise.all(
-            document.transcripts.map(async (transcript) =>
-              transcript.sourceFile === sourceFile &&
-              (
-                await playedTranscript(project, transcript, timeline.clips)
-              ).names.has(mediaPath)
+            document.transcripts.map(async (transcript) => {
+              if (transcript.sourceFile !== sourceFile) return null;
+              const played = await playedTranscript(
+                project,
+                transcript,
+                timeline.clips,
+              );
+              return played.files.get(mediaPath) === played.mediaPath
                 ? transcript
-                : null,
-            ),
+                : null;
+            }),
           )
         ).find((transcript) => transcript !== null);
         const transcript = {

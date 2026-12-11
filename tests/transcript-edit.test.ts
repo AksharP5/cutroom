@@ -1715,7 +1715,7 @@ test("a cut mark leaves out words on a locked track the ripple does not touch", 
         ).json(),
       );
       return cutMarks([{ from: 30, to: 60 }], timeline, [
-        { ...transcript, names: new Set([transcript.mediaPath]) },
+        { ...transcript, files: new Map() },
       ]);
     };
     expect(await marks()).toEqual([{ frame: 30, length: 30, words: "said" }]);
@@ -2009,6 +2009,27 @@ test("Script cuts keep splitting an unlinked screen recording that plays alongsi
       [183, 93, 417],
     ]);
     expect(await track(3)).toEqual(await track(2));
+  } finally {
+    await service.dispose();
+    await fixture.close();
+  }
+});
+
+test("a screen recording played partly through a link still plays alongside the take", async () => {
+  const { service, fixture, project, edit, track } = await wordsProject(
+    "Linked screen",
+    `<video id="screen" src="screen.mp4" muted data-start="1" data-duration="8" data-track-index="2" data-media-start="0"></video><video id="screen-rest" src="link.mp4" muted data-start="9" data-duration="9" data-track-index="2" data-media-start="8"></video>`,
+  );
+  try {
+    await writeFile(join(project.path, "screen.mp4"), "media");
+    await symlink("screen.mp4", join(project.path, "link.mp4"));
+    await edit("cut", "w12");
+    // The cut takes w12 out of the screen too, so what follows still lines up with the take.
+    expect(await track(2)).toEqual([
+      [30, 240, 0],
+      [270, 90, 240],
+      [360, 153, 357],
+    ]);
   } finally {
     await service.dispose();
     await fixture.close();

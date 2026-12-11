@@ -6,8 +6,8 @@ import { canonicalAssetPath } from "../projects/path";
 import type { PlayedTranscript } from "./cuts";
 
 /**
- * The transcript as its timeline plays it: its file by the path it owns, and every name the clips
- * give that file. A link to the file is the same take; a path that can't be resolved is only itself.
+ * The transcript as its timeline plays it: its file, and each file the clips name, by the path it
+ * owns. A link to a file is the same file; a path that can't be resolved is only itself.
  */
 export async function playedTranscript(
   project: Project,
@@ -15,8 +15,10 @@ export async function playedTranscript(
   clips: readonly Clip[],
 ): Promise<PlayedTranscript> {
   const owned = async (path: string) =>
-    (await canonicalAssetPath(project, path).catch(() => null)) ?? path;
-  const mediaPath = await owned(transcript.mediaPath);
+    [
+      path,
+      (await canonicalAssetPath(project, path).catch(() => null)) ?? path,
+    ] as const;
   const named = new Set(
     clips.flatMap((clip) =>
       (clip.kind === "video" || isAudioKind(clip.kind)) && clip.src
@@ -24,11 +26,8 @@ export async function playedTranscript(
         : [],
     ),
   );
-  const names = new Set([transcript.mediaPath]);
-  await Promise.all(
-    [...named].map(async (path) => {
-      if ((await owned(path)) === mediaPath) names.add(path);
-    }),
+  const [[, mediaPath], ...files] = await Promise.all(
+    [transcript.mediaPath, ...named].map(owned),
   );
-  return { ...transcript, mediaPath, names };
+  return { ...transcript, mediaPath, files: new Map(files) };
 }

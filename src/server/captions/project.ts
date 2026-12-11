@@ -661,16 +661,15 @@ export async function followEdit(
       script?.captions.has(clipId),
     );
     if (!scripted) {
-      const { names } = await playedTranscript(project, transcript, [
+      const { mediaPath, files } = await playedTranscript(project, transcript, [
         ...parsed.timeline.clips,
         ...timeline.clips,
       ]);
       const plays = (list: readonly Clip[]) =>
-        list.filter(
-          (clip) =>
-            clip.src !== null &&
-            names.has(localMediaPath(sourceFile, clip.src) ?? ""),
-        );
+        list.filter((clip) => {
+          const path = clip.src && localMediaPath(sourceFile, clip.src);
+          return !!path && (files.get(path) ?? path) === mediaPath;
+        });
       const held = new Set(
         captions.map(
           ({ clipId }) => timeline.clips.find(({ id }) => id === clipId)!.track,
