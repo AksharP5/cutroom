@@ -362,7 +362,7 @@ export function createMcpServer(options: McpOptions = {}) {
     "project_lint",
     {
       description:
-        "Run HyperFrames lint over every composition. Returns error and warning counts and each finding's severity, code, message, file, line, element id and fix hint. Cutroom's root-timeline advice (cutroom_root_timeline_* codes) is listed as info and not counted.",
+        "Run HyperFrames lint over every composition. Returns error and warning counts and each finding's severity, code, message, file, line, element id and fix hint. Cutroom's root-timeline advice (cutroom_root_timeline_* codes) is listed as info and not counted. Cutroom also warns, with a timecode in the message, about 1 to 3 empty frames between clips on a track (sliver_gap), a scene that crops the camera's set head box (scene_head_cropped), and a Camera half run that starts more than 0.25 s before a graphic on a higher video track covers it, or without one (scene_empty_lead_in).",
       inputSchema: project,
       annotations: readOnly,
     },

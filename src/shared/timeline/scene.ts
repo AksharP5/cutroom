@@ -169,7 +169,7 @@ export function angleOf(
   return source?.role && { ...source, src, role: source.role };
 }
 
-export function scenePartners(timeline: Timeline) {
+export function scenePartners(timeline: Pick<Timeline, "clips" | "sources">) {
   const groups = new Map<string, Record<Role, Clip[]>>();
   for (const clip of timeline.clips) {
     if (!clip.link) continue;
@@ -191,6 +191,20 @@ export function scenePartners(timeline: Timeline) {
 }
 
 /**
+ * The angle and scene each synced piece shows: its own scene, or its angle full frame when
+ * the other linked angle doesn't overlap. Undefined for a clip without a scene or a role.
+ */
+export function shownScenes(timeline: Pick<Timeline, "clips" | "sources">) {
+  const partners = scenePartners(timeline);
+  return (clip: Clip) => {
+    const angle = angleOf(timeline, clip);
+    if (!clip.scene || !angle) return undefined;
+    const scene = partners(clip, angle.role).length ? clip.scene : angle.role;
+    return { ...angle, scene };
+  };
+}
+
+/**
  * Writes every scene's fields into its clips. A piece without an overlapping linked angle
  * shows the angle it has, full frame. A source's stored size wins over `sizes`, measured by the
  * caller; clips whose size is unknown either way are left as they are.
@@ -202,21 +216,15 @@ export function placeScenes(
 ): Timeline {
   if (!frame || !timeline.sources || !timeline.clips.some((clip) => clip.scene))
     return timeline;
-  const partners = scenePartners(timeline);
+  const shown = shownScenes(timeline);
   let changed = false;
   const clips = timeline.clips.map((clip) => {
-    const angle = angleOf(timeline, clip);
-    if (!clip.scene || !angle) return clip;
+    const angle = shown(clip);
+    if (!angle) return clip;
     const { role, head = DEFAULT_HEAD } = angle;
     const size = angle.size ?? sizes?.get(angle.src);
     if (!size) return clip;
-    const placed = scenePlacement(
-      partners(clip, role).length ? clip.scene : role,
-      role,
-      head,
-      size,
-      frame,
-    );
+    const placed = scenePlacement(angle.scene, role, head, size, frame);
     const next = { ...clip, ...placed };
     if (
       (Object.keys(placed) as (keyof Placement)[]).every(
