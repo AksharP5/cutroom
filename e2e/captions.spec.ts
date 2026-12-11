@@ -251,7 +251,10 @@ test("a person imports subtitles, adds captions, restyles and corrects them, and
 
   const [download] = await Promise.all([
     page.waitForEvent("download"),
-    page.getByRole("button", { name: "Export VTT" }).click(),
+    page
+      .getByRole("button", { name: "Export captions" })
+      .click()
+      .then(() => page.getByRole("menuitem", { name: "VTT" }).click()),
   ]);
   expect(download.suggestedFilename()).toBe("talk.vtt");
   expect(await readFile(await download.path(), "utf8")).toBe(
