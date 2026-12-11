@@ -1,4 +1,4 @@
-// Modified by Cutroom to export the exact audio read and the render host.
+// Modified by Cutroom to export the exact audio read, the render host and the effect pre-roll.
 /**
  * @hyperframes/engine
  *

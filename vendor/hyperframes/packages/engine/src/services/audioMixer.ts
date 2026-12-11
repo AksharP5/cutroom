@@ -1,5 +1,6 @@
 // Modified by Cutroom to read embedded audio from mix-owned scratch files, place tracks on the
-// sample grid, read local audio to the sample, and let the host stretch ramped sound.
+// sample grid, read local audio to the sample, let the host stretch ramped sound, and mix a range
+// window with its buses side by side.
 // fallow-ignore-file complexity code-duplication
 import { isSelfOrAncestorHidden, memberGroupKey, isMemberGroupHidden } from "./mediaHidden.js";
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, rmSync, writeFileSync } from "fs";

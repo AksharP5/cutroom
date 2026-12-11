@@ -1,3 +1,4 @@
+// Modified by Cutroom to move samples to and from the effect page as raw bytes over loopback.
 /**
  * Applies an audio FX chain to a WAV at render time.
  *
