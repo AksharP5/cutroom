@@ -298,7 +298,7 @@ test("a selected sound run crossfades each cut for 2 frames, skips a continuing 
     "audio",
   );
   expect(result.note).toBe("1 cut had too little media for a transition.");
-  const cross = { kind: "dissolve", duration: 2, alignment: "center" };
+  const cross: Transition = { ...second, duration: 2 };
   expect(result.commands).toEqual([
     {
       type: "setTransitions",
