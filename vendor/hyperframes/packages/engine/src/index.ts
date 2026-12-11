@@ -1,4 +1,4 @@
-// Modified by Cutroom to export the exact audio read and the render host.
+// Modified by Cutroom to export the exact audio read, the render host and the effect pre-roll.
 /**
  * @hyperframes/engine
  *
@@ -435,6 +435,7 @@ export {
 } from "./utils/runFfmpeg.js";
 export { aacSegmentCount, encodeAac } from "./services/aacEncode.js";
 export { applyAudioFxChain } from "./services/audioFxRender.js";
+export { windowPrerollSeconds } from "./services/audioFxWarmup.js";
 export {
   ManagedChildProcess,
   type ManagedChildProcessOptions,

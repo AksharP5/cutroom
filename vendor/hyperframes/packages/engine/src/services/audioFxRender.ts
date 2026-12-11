@@ -1,3 +1,4 @@
+// Modified by Cutroom to move samples to and from the effect page as raw bytes over loopback.
 /**
  * Applies an audio FX chain to a WAV at render time.
  *
@@ -12,10 +13,10 @@
  * same way, so preview would quietly stop predicting the render.
  */
 
+import { randomUUID } from "node:crypto";
 import {
   closeSync,
   existsSync,
-  mkdtempSync,
   openSync,
   readFileSync,
   readSync,
@@ -23,14 +24,12 @@ import {
   writeFileSync,
   writeSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { createServer } from "node:http";
 import { getAudioFxRuntimeScript } from "@hyperframes/core/audio-fx-runtime";
 import { enabledAudioFxNodes, type HfAudioFxChain } from "@hyperframes/core/audio-fx";
 import { serializeAutomation, type HfAutomation } from "@hyperframes/core/audio-automation";
-import { removeScratch } from "@hyperframes/core/remove-scratch";
 import { acquireBrowser, buildChromeArgs } from "./browserManager.js";
+import { listenOnBrowserSafePort } from "../utils/browserSafePort.js";
 import { createEnvelopeWalker } from "./audioVolumeEnvelope.js";
 import { riffChunks, wavFormatTag } from "./wavChunks.js";
 import { windowPrerollSeconds } from "./audioFxWarmup.js";
@@ -240,9 +239,7 @@ export function writeWav(
   const buf = Buffer.concat([wavHeader(body.length, sampleRate, channels, float), body]);
   // lgtm[js/insecure-temporary-file] — `path` is always inside a directory the
   // caller made with `mkdtempSync`, never a name assembled directly under
-  // `tmpdir()`. Both routes here are covered: the browser host page writes into
-  // `mkdtempSync(join(tmpdir(), "hf-fx-host-"))` below, and the render output
-  // goes to the producer's work dir, itself created as
+  // `tmpdir()`: the render output goes to the producer's work dir, itself created as
   // `mkdtempSync(join(tempRoot, "producer-project-"))`. mkdtemp picks the random
   // suffix and creates the directory 0700 in one syscall, so the predictable
   // FILENAME inside it (`<elementId>-fx.wav`) cannot be pre-created or
@@ -278,28 +275,6 @@ function interleave(planes: readonly Float32Array[]): Float32Array {
   return out;
 }
 
-/**
- * Bytes of PCM per CDP message.
- *
- * The whole track used to cross in a single `page.evaluate` pair — ~184 MB of
- * base64 for a 3-minute stereo 48 kHz clip, in one WebSocket frame each way.
- * puppeteer-core caps its frames at 256 MB and the browser pool does not use
- * the pipe transport, so stereo past ~8.7 minutes failed the render outright;
- * V8's max string length is a second wall not far beyond it. Chunking bounds
- * both, and bounds the peak Node-side allocation with them: the mixer renders
- * tracks concurrently, so every track's payload was live at once.
- *
- * 8 MiB encodes to ~11 MB of base64. A multiple of 4, so a chunk boundary
- * never falls inside a float.
- */
-const TRANSFER_BYTES = 8 * 1024 * 1024;
-
-/** The page-side handover buffers, named off `window` so each step can find them. */
-interface AudioFxPageIo {
-  in: Uint8Array[][];
-  out: Float32Array[];
-}
-
 interface AudioFxWindow {
   __HF_AUDIO_FX?: {
     render(
@@ -308,9 +283,8 @@ interface AudioFxWindow {
       c: string,
       a?: string,
       elapsed?: number,
-    ): Promise<Float32Array[]>;
+    ): Promise<Float32Array<ArrayBuffer>[]>;
   };
-  __HF_FX_IO?: AudioFxPageIo;
 }
 
 /**
@@ -431,7 +405,7 @@ function chainPrerollSeconds(
 }
 
 async function renderInSegments(
-  openPage: () => Promise<FxPage>,
+  render: RenderPlanes,
   inputWav: string,
   header: WavHeader,
   chain: HfAudioFxChain,
@@ -464,18 +438,7 @@ async function renderInSegments(
       }
       const planes = deinterleave(readFrames(inFd, header, seg.readFrom, seg.readTo), channels);
       applyInputGain(planes, options.inputGain);
-      // A fresh page per window, so the browser never holds more than one window of audio.
-      const page = await openPage();
-      let outPlanes: Float32Array[];
-      try {
-        await sendPlanesToPage(page, planes);
-        outPlanes = await readPlanesFromPage(
-          page,
-          await renderPlanesInPage(page, sampleRate, chain, "", seg.readFrom / sampleRate),
-        );
-      } finally {
-        await page.close().catch(() => undefined);
-      }
+      const outPlanes = await render(planes, sampleRate, chain, "", seg.readFrom / sampleRate);
       const rendered = outPlanes[0]?.length ?? 0;
       if (rendered === 0) {
         throw new AudioFxRenderError(`Audio FX produced no samples for track ${options.trackId}`);
@@ -545,10 +508,10 @@ export async function applyAudioFxChain(
   const streamed = header !== null && header.dataBytes > limits.aboveBytes;
 
   if (streamed) {
-    return withFxBrowser(options, async (openPage) => ({
+    return withFxBrowser(options, async (render) => ({
       path: outputWav,
       envelopeBaked: await renderInSegments(
-        openPage,
+        render,
         inputWav,
         header,
         chain,
@@ -577,32 +540,25 @@ export async function applyAudioFxChain(
   // never costs a browser.
   if ((planes[0]?.length ?? 0) === 0) return { path: inputWav, envelopeBaked: false };
 
-  return withFxBrowser(options, async (openPage) => {
-    const page = await openPage();
-    try {
-      await sendPlanesToPage(page, planes);
-      const outLengths = await renderPlanesInPage(
-        page,
-        input.sampleRate,
-        chain,
-        options.automation ? serializeAutomation(options.automation) : "",
-      );
-      const outPlanes = await readPlanesFromPage(page, outLengths);
-      if (outPlanes.length === 0 || (outPlanes[0]?.length ?? 0) === 0) {
-        throw new AudioFxRenderError(`Audio FX produced no samples for track ${options.trackId}`);
-      }
-      // Null when the keyframes normalise away to nothing — then the mixer's
-      // own paths still own this track's gain, so say so rather than claiming
-      // a bake that never happened.
-      const gainAt = envelopeWalkerFor(options.envelope);
-      if (gainAt) applyEnvelopeToPlanes(outPlanes, input.sampleRate, gainAt);
-      // Same format in as out: a float input is a group sub-mix whose headroom
-      // must survive to its fader (see writeWav).
-      writeWav(outputWav, interleave(outPlanes), input.sampleRate, outPlanes.length, input.float);
-      return { path: outputWav, envelopeBaked: gainAt !== null };
-    } finally {
-      await page.close().catch(() => undefined);
+  return withFxBrowser(options, async (render) => {
+    const outPlanes = await render(
+      planes,
+      input.sampleRate,
+      chain,
+      options.automation ? serializeAutomation(options.automation) : "",
+    );
+    if (outPlanes.length === 0 || (outPlanes[0]?.length ?? 0) === 0) {
+      throw new AudioFxRenderError(`Audio FX produced no samples for track ${options.trackId}`);
     }
+    // Null when the keyframes normalise away to nothing — then the mixer's
+    // own paths still own this track's gain, so say so rather than claiming
+    // a bake that never happened.
+    const gainAt = envelopeWalkerFor(options.envelope);
+    if (gainAt) applyEnvelopeToPlanes(outPlanes, input.sampleRate, gainAt);
+    // Same format in as out: a float input is a group sub-mix whose headroom
+    // must survive to its fader (see writeWav).
+    writeWav(outputWav, interleave(outPlanes), input.sampleRate, outPlanes.length, input.float);
+    return { path: outputWav, envelopeBaked: gainAt !== null };
   });
 }
 
@@ -614,12 +570,65 @@ const fxChromeArgs = () =>
     { browserGpuMode: "software" },
   ));
 
-/** Run `body` with a leased browser and a way to open pages on the runtime; both are released in the same try that takes them. */
+/** Render planes through a chain on a fresh page, `elapsed` seconds into the track. */
+type RenderPlanes = (
+  planes: readonly Float32Array[],
+  sampleRate: number,
+  chain: HfAudioFxChain,
+  automationJson: string,
+  elapsed?: number,
+) => Promise<Float32Array[]>;
+
+const HOST_PAGE = "<!doctype html><meta charset=utf-8><title>audio fx</title>";
+
+/**
+ * Run `body` with a leased browser that renders planes; the browser and the loopback server that
+ * carries the samples are released in the same try that takes them.
+ *
+ * The page loads from that server, which makes it a secure context (AudioWorklet needs one) and
+ * lets it fetch its input and send back its output as raw bytes. Base64 strings over the DevTools
+ * protocol took nine tenths of a long render.
+ */
 async function withFxBrowser<T>(
   options: { trackId: string; signal?: AbortSignal },
-  body: (openPage: () => Promise<FxPage>) => Promise<T>,
+  body: (render: RenderPlanes) => Promise<T>,
 ): Promise<T> {
-  const hostDir = mkdtempSync(join(tmpdir(), "hf-fx-host-"));
+  const base = `/${randomUUID()}/`;
+  let input: readonly Float32Array[] = [];
+  let output: Float32Array | undefined;
+  const server = createServer((request, response) => {
+    const path = request.url?.startsWith(base) ? request.url.slice(base.length) : undefined;
+    const route = `${request.method} ${path}`;
+    if (route === "GET ") {
+      response.writeHead(200, { "content-type": "text/html" }).end(HOST_PAGE);
+      return;
+    }
+    if (route === "GET in") {
+      response.writeHead(200, {
+        "content-type": "application/octet-stream",
+        "content-length": input.reduce((bytes, plane) => bytes + plane.byteLength, 0),
+      });
+      for (const plane of input) {
+        response.write(new Uint8Array(plane.buffer, plane.byteOffset, plane.byteLength));
+      }
+      response.end();
+      return;
+    }
+    if (route === "PUT out") {
+      const bytes = new Uint8Array(Number(request.headers["content-length"]));
+      let at = 0;
+      request.on("data", (chunk: Buffer) => {
+        bytes.set(chunk, at);
+        at += chunk.length;
+      });
+      request.on("end", () => {
+        output = new Float32Array(bytes.buffer);
+        response.writeHead(204).end();
+      });
+      return;
+    }
+    response.writeHead(404).end();
+  });
   let lease: Awaited<ReturnType<typeof acquireBrowser>> | null = null;
   try {
     // Audio processing needs no GPU or special capture mode; a plain sandboxed
@@ -629,159 +638,66 @@ async function withFxBrowser<T>(
     if (options.signal?.aborted) {
       throw new AudioFxRenderError(`Audio FX cancelled for track ${options.trackId}`);
     }
+    const port = await listenOnBrowserSafePort(server, "127.0.0.1");
     lease = await acquireBrowser(fxChromeArgs());
     const { browser } = lease;
-    return await body(() => openFxPage(browser, hostDir));
+    return await body(async (planes, sampleRate, chain, automationJson, elapsed = 0) => {
+      input = planes;
+      // A fresh page per render, so the browser never holds more than one window of audio.
+      const page = await browser.newPage();
+      try {
+        await page.goto(`http://127.0.0.1:${port}${base}`, { waitUntil: "domcontentloaded" });
+        await page.addScriptTag({ content: getAudioFxRuntimeScript() });
+        const lengths = await page.evaluate(
+          async ([rate, chainJson, automation, at, count]: [
+            number,
+            string,
+            string,
+            number,
+            number,
+          ]) => {
+            const fx = (window as unknown as AudioFxWindow).__HF_AUDIO_FX;
+            if (!fx) throw new Error("audio FX runtime failed to load");
+            const received = await fetch("in");
+            if (!received.ok) throw new Error(`audio FX input request failed: ${received.status}`);
+            const bytes = await received.arrayBuffer();
+            const length = bytes.byteLength / 4 / count;
+            const inPlanes = Array.from(
+              { length: count },
+              (_, plane) => new Float32Array(bytes, plane * length * 4, length),
+            );
+            const outPlanes = await fx.render(inPlanes, rate, chainJson, automation || undefined, at);
+            const sent = await fetch("out", { method: "PUT", body: new Blob(outPlanes) });
+            if (!sent.ok) throw new Error(`audio FX output request failed: ${sent.status}`);
+            return outPlanes.map((plane) => plane.length);
+          },
+          [sampleRate, JSON.stringify(chain), automationJson, elapsed, planes.length] as [
+            number,
+            string,
+            string,
+            number,
+            number,
+          ],
+        );
+        const samples = output ?? new Float32Array(0);
+        let at = 0;
+        return lengths.map((length) => samples.subarray(at, (at += length)));
+      } finally {
+        input = [];
+        output = undefined;
+        await page.close().catch(() => undefined);
+      }
+    });
   } catch (err) {
     if (err instanceof AudioFxRenderError) throw err;
     throw new AudioFxRenderError(
       `Audio FX failed for track ${options.trackId}: ${(err as Error).message}`,
     );
   } finally {
-    removeScratch(hostDir);
+    server.closeAllConnections();
+    server.close();
     await lease?.release().catch(() => undefined);
   }
-}
-
-/** The page handle `acquireBrowser().browser.newPage()` returns. */
-type FxPage = Awaited<ReturnType<Awaited<ReturnType<typeof acquireBrowser>>["browser"]["newPage"]>>;
-
-async function openFxPage(
-  browser: Awaited<ReturnType<typeof acquireBrowser>>["browser"],
-  hostDir: string,
-): Promise<FxPage> {
-  const page = await browser.newPage();
-  try {
-    // AudioWorklet is only exposed in a secure context, and about:blank is
-    // not one — the module would fail with an opaque error. A file:// page
-    // qualifies and needs no listening socket.
-    const hostPage = join(hostDir, "audio-fx.html");
-    writeFileSync(hostPage, "<!doctype html><meta charset=utf-8><title>audio fx</title>");
-    await page.goto(pathToFileURL(hostPage).href, {
-      waitUntil: "domcontentloaded",
-    });
-    await page.addScriptTag({ content: getAudioFxRuntimeScript() });
-    return page;
-  } catch (err) {
-    await page.close().catch(() => undefined);
-    throw err;
-  }
-}
-
-/**
- * Hand the input planes to the page a chunk at a time.
- *
- * The chunks stay separate byte arrays page-side rather than being concatenated
- * into one string, so neither the CDP frame cap nor V8's string limit ever sees
- * the whole track.
- */
-async function sendPlanesToPage(page: FxPage, planes: readonly Float32Array[]): Promise<void> {
-  await page.evaluate((count: number) => {
-    (window as unknown as AudioFxWindow).__HF_FX_IO = {
-      in: Array.from({ length: count }, (): Uint8Array[] => []),
-      out: [],
-    };
-  }, planes.length);
-
-  for (let p = 0; p < planes.length; p += 1) {
-    const plane = planes[p];
-    if (!plane) continue;
-    const bytes = Buffer.from(plane.buffer, plane.byteOffset, plane.length * 4);
-    for (let at = 0; at < bytes.length; at += TRANSFER_BYTES) {
-      await page.evaluate(
-        ([index, b64]: [number, string]) => {
-          const bin = atob(b64);
-          const chunk = new Uint8Array(bin.length);
-          for (let i = 0; i < bin.length; i++) chunk[i] = bin.charCodeAt(i);
-          (window as unknown as AudioFxWindow).__HF_FX_IO?.in[index]?.push(chunk);
-        },
-        [p, bytes.subarray(at, at + TRANSFER_BYTES).toString("base64")] as [number, string],
-      );
-    }
-  }
-}
-
-/** Run the chain in the page and return each output plane's sample count. The
- *  samples themselves stay page-side until `readPlanesFromPage` pulls them. */
-async function renderPlanesInPage(
-  page: FxPage,
-  sampleRate: number,
-  chain: HfAudioFxChain,
-  automationJson: string,
-  elapsed = 0,
-): Promise<number[]> {
-  return (await page.evaluate(
-    async ([rate, chainJson, automation, at]: [number, string, string, number]) => {
-      const w = window as unknown as AudioFxWindow;
-      const io = w.__HF_FX_IO;
-      if (!w.__HF_AUDIO_FX || !io) throw new Error("audio FX runtime failed to load");
-      const inPlanes = io.in.map((chunks) => {
-        const bytes = new Uint8Array(chunks.reduce((n, c) => n + c.length, 0));
-        let at = 0;
-        for (const chunk of chunks) {
-          bytes.set(chunk, at);
-          at += chunk.length;
-        }
-        return new Float32Array(bytes.buffer);
-      });
-      // Dropped before the render allocates its own buffers, so the page does
-      // not hold two copies of the track at once.
-      io.in = [];
-      io.out = await w.__HF_AUDIO_FX.render(inPlanes, rate, chainJson, automation || undefined, at);
-      return io.out.map((plane) => plane.length);
-    },
-    [sampleRate, JSON.stringify(chain), automationJson, elapsed] as [
-      number,
-      string,
-      string,
-      number,
-    ],
-  )) as number[];
-}
-
-/** Pull one output plane back over CDP, `TRANSFER_BYTES` at a time. */
-async function readPlaneFromPage(
-  page: FxPage,
-  index: number,
-  byteLength: number,
-): Promise<Float32Array> {
-  const parts: Buffer[] = [];
-  for (let at = 0; at < byteLength; at += TRANSFER_BYTES) {
-    const b64 = (await page.evaluate(
-      ([plane_index, offset, limit]: [number, number, number]) => {
-        const plane = (window as unknown as AudioFxWindow).__HF_FX_IO?.out[plane_index];
-        if (!plane) return "";
-        const u8 = new Uint8Array(
-          plane.buffer,
-          plane.byteOffset + offset,
-          Math.min(limit, plane.length * 4 - offset),
-        );
-        let s = "";
-        const CHUNK = 0x8000;
-        for (let i = 0; i < u8.length; i += CHUNK) {
-          // `apply` takes array-likes, so the subarray goes in as it is;
-          // Array.from boxed every byte of a 32 KiB window for nothing.
-          s += String.fromCharCode.apply(null, u8.subarray(i, i + CHUNK) as unknown as number[]);
-        }
-        return btoa(s);
-      },
-      [index, at, TRANSFER_BYTES] as [number, number, number],
-    )) as string;
-    parts.push(Buffer.from(b64, "base64"));
-  }
-  // byteOffset and byteLength matter: Node pools small allocations, so a short
-  // payload decodes into an 8 KiB pool and a view over the whole ArrayBuffer
-  // would read kilobytes of unrelated memory at the wrong length.
-  const buf = Buffer.concat(parts);
-  return new Float32Array(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength));
-}
-
-async function readPlanesFromPage(page: FxPage, outLengths: number[]): Promise<Float32Array[]> {
-  const outPlanes: Float32Array[] = [];
-  for (let p = 0; p < outLengths.length; p += 1) {
-    outPlanes.push(await readPlaneFromPage(page, p, (outLengths[p] ?? 0) * 4));
-  }
-  return outPlanes;
 }
 
 /** The envelope walker for a track that has keyframes, or null when it has none. */

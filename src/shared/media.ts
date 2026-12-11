@@ -253,7 +253,7 @@ export const mediaSettings = {
   tileHeight: 90,
   filmstripInterval: 2,
   columns: 10,
-  tilesPerSheet: 100,
+  tilesPerSheet: 50,
   jpegQuality: 4,
 } as const;
 

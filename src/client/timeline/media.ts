@@ -12,7 +12,7 @@ import type { Grade } from "../../shared/timeline/grade";
 /** Waveform buckets fetched per request: 16 seconds at the finest level, 18 hours at the coarsest. */
 export const PEAK_CHUNK = 8192;
 /**
- * Decoded pixels kept, in bytes. A sprite sheet is up to 5.8 MB, so 192 MB is about 33 sheets,
+ * Decoded pixels kept, in bytes. A sprite sheet is up to 2.9 MB, so 192 MB is about 66 sheets,
  * over an hour of footage in view at once; a single frame is 58 KB, so 32 MB is about 550.
  */
 const SHEET_BYTES = 192 * 2 ** 20;
