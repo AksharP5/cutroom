@@ -1,3 +1,4 @@
+// Modified by Cutroom to add the denoise effect.
 /**
  * Audio FX chain: the one description of every effect that can be applied to an
  * audio track.

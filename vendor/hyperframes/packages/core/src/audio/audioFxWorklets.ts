@@ -1,3 +1,4 @@
+// Modified by Cutroom to add the denoise worklet.
 import { TRUE_PEAK_WORKLET_SOURCE } from "./audioFxTruePeak.js";
 
 const DENOISE_FRAME = 512;

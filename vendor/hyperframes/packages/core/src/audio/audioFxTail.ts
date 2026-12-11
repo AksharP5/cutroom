@@ -1,3 +1,4 @@
+// Modified by Cutroom to trim the denoise delay from a render.
 /**
  * How long a chain keeps ringing after its input stops.
  *

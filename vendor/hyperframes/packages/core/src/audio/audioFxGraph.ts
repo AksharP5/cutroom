@@ -1,3 +1,4 @@
+// Modified by Cutroom to build the denoise worklet.
 /**
  * Builds the Web Audio graph for an FX chain, one builder per `web` id in the
  * core registry.
