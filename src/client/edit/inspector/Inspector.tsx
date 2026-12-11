@@ -645,7 +645,7 @@ export function Inspector({
           timeline={timeline}
           incoming={selection.transition}
         />
-      ) : !timeline || !view ? null : !clip ? (
+      ) : !timeline || !view || !clip ? (
         <TimelineOverview
           projectId={projectId}
           name={projectName}
