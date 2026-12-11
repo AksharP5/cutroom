@@ -1784,6 +1784,24 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
           });
         }
       }
+      for (const fade of command.type === "setTransitions"
+        ? command.fades
+        : []) {
+        const clip = changed.get(fade.clipId) ?? find(fade.clipId);
+        if (
+          (fade.fadeIn && clip.transitionIn) ||
+          (fade.fadeOut && clip.transitionOut)
+        )
+          throw new TimelineError(
+            "unsupported",
+            `${clipName(clip)} has a transition on that edge, which sets its fade. Change the transition instead.`,
+          );
+        changed.set(clip.id, {
+          ...clip,
+          fadeIn: fade.fadeIn ?? clip.fadeIn,
+          fadeOut: fade.fadeOut ?? clip.fadeOut,
+        });
+      }
       return {
         ...timeline,
         clips: clips.map((clip) => changed.get(clip.id) ?? clip),
@@ -5475,9 +5493,7 @@ export function planBatchTransitions(
       fades.out && !clip.fadeOut && !touches(clip.track, clipEnd(clip), "end")
         ? fit(fades.out, transitionIn ? framesAfter(transitionIn) : 0)
         : undefined;
-    return fadeIn || fadeOut
-      ? [{ type: "setClip" as const, clipId: clip.id, fadeIn, fadeOut }]
-      : [];
+    return fadeIn || fadeOut ? [{ clipId: clip.id, fadeIn, fadeOut }] : [];
   });
   return {
     cuts,
