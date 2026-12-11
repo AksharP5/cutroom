@@ -288,7 +288,7 @@ export function copyCaptions(
   return renderCaptions(
     { ...read.captions, transcriptId },
     { ...read.frame, id },
-    Number(captionsRoot(html)!.getAttribute("data-duration")),
+    read.fileDuration,
     page,
   );
 }
@@ -299,7 +299,7 @@ export function copyCaptions(
  */
 export function readCaptions(
   html: string,
-): { captions: Captions; frame: CaptionsFrame } | null {
+): { captions: Captions; frame: CaptionsFrame; fileDuration: number } | null {
   const root = captionsRoot(html);
   if (!root) return null;
   const id = root.getAttribute("data-composition-id") ?? "";
@@ -347,5 +347,9 @@ export function readCaptions(
     }),
   });
   if (!parsed.success) throw unreadable();
-  return { captions: parsed.data, frame: { id, width, height } };
+  return {
+    captions: parsed.data,
+    frame: { id, width, height },
+    fileDuration: Number(root.getAttribute("data-duration")),
+  };
 }

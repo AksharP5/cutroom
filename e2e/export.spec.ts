@@ -171,19 +171,36 @@ test("the dialog exports a folder for DaVinci Resolve with its layers rendered",
 }, info) => {
   const { project, errors } = await exportable(page, request);
   await page.goto(`/#project/${project.id}`);
+  await expect(page.locator('[data-clip="picture"]')).toBeVisible();
+  await page.keyboard.press("Home");
+  for (let frame = 0; frame < 7; frame++)
+    await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("i");
+  for (let frame = 7; frame < 16; frame++)
+    await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("o");
   await page.getByRole("button", { name: "Export", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Export" });
+  await expect(dialog.getByRole("radio", { name: "In to out" })).toBeChecked();
   await dialog.getByRole("combobox", { name: "Format" }).click();
   await page.getByRole("option", { name: /^DaVinci Resolve/ }).click();
+  const button = dialog.getByRole("button", { name: "Export for Resolve" });
+  await expect(dialog.getByRole("alert")).toHaveText(
+    "A DaVinci Resolve export covers the whole timeline. Choose Whole timeline, or pick another format to export In to out.",
+  );
+  await expect(button).toBeDisabled();
+  await dialog.screenshot({
+    path: info.outputPath("resolve-marked-after.png"),
+  });
+  await dialog.getByRole("radio", { name: "Whole timeline" }).check();
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
+  await expect(button).toBeEnabled();
   // A Resolve export takes the whole timeline at its own rate, and names its own folder.
   await expect(dialog.getByRole("textbox", { name: "File name" })).toHaveCount(
     0,
   );
   await expect(
     dialog.getByRole("combobox", { name: "Frame rate" }),
-  ).toHaveCount(0);
-  await expect(
-    dialog.getByRole("radio", { name: "Whole timeline" }),
   ).toHaveCount(0);
   await dialog
     .getByRole("checkbox", { name: "Copy media into the folder" })
@@ -195,8 +212,11 @@ test("the dialog exports a folder for DaVinci Resolve with its layers rendered",
       response.url().endsWith("/export"),
     { timeout: 60_000 },
   );
-  await dialog.getByRole("button", { name: "Export for Resolve" }).click();
+  await button.click();
   const response = await exported;
+  expect(response.request().postDataJSON()).toMatchObject({
+    range: "timeline",
+  });
   const body: unknown = await response.json();
   expect(response.ok(), JSON.stringify(body)).toBe(true);
   const result = ResolveExportSchema.parse(body);
@@ -207,6 +227,7 @@ test("the dialog exports a folder for DaVinci Resolve with its layers rendered",
   await dialog.screenshot({ path: info.outputPath("resolve-done.png") });
   // The picture is an HTML element, so V1 renders as a ProRes layer the timeline cuts from.
   const fcpxml = await readFile(result.timeline, "utf8");
+  expect(fcpxml).toMatch(/<sequence [^>]*duration="1s"/);
   expect(fcpxml).toContain("Layers/V1.mov");
   const { stdout } = await promisify(execFile)("ffprobe", [
     ...["-v", "error", "-select_streams", "v:0"],
@@ -214,6 +235,14 @@ test("the dialog exports a folder for DaVinci Resolve with its layers rendered",
     join(result.outputPath, "Layers", "V1.mov"),
   ]);
   expect(stdout.trim()).toMatch(/^prores,yuva444p/);
+  await dialog.getByRole("button", { name: "New export", exact: true }).click();
+  const renders = dialog.getByRole("region", { name: "Renders" });
+  await expect(renders.getByRole("listitem")).toHaveCount(1);
+  await expect(
+    renders.getByText("Export proof Resolve", { exact: true }),
+  ).toBeVisible();
+  await expect(renders.getByRole("button", { name: "Delete" })).toHaveCount(0);
+  await renders.screenshot({ path: info.outputPath("resolve-renders.png") });
   expect(errors).toEqual([]);
 });
 

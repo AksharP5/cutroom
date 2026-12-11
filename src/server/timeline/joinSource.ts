@@ -329,6 +329,7 @@ export function rejoinSourceCheck(
 export function joinSourceCheck(
   parsed: ParsedComposition,
   safeMarkup: boolean,
+  generatedCaptions?: ReadonlySet<string>,
 ) {
   const elements = scopeElements(parsed.roots, parsed.scope);
   const css = joinStyles(parsed, elements);
@@ -342,9 +343,16 @@ export function joinSourceCheck(
   const context = !safeMarkup
     ? "this composition has scripts or active markup that may depend on the cut"
     : parsed.scope !== "document" ||
-        elements.some(
-          (element) => element !== parsed.root && isSubCompositionHost(element),
-        )
+        elements.some((element) => {
+          const id = element.attrs.id;
+          return (
+            element !== parsed.root &&
+            isSubCompositionHost(element) &&
+            (!id ||
+              !generatedCaptions?.has(id) ||
+              parsed.elements.get(id) !== element)
+          );
+        })
       ? "the source uses a scene whose styles and scripts may depend on the cut"
       : elements.some(
             ({ tag, attrs }) =>
