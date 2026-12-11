@@ -5,9 +5,10 @@ A local video editor for HyperFrames projects. Edit the timeline yourself, or wo
 ![Cutroom with a talking head, B-roll, a title, captions and a music bed](docs/editor.png)
 
 - Cut and mix footage, grade it, animate clip properties, and edit HyperFrames compositions.
-- Export at -16 or -14 LUFS without changing the timeline mix.
+- Switch between a synced camera, screen and combined views with the [scene keys](docs/keyboard.md#editing) while the timeline plays.
 - Draw on the viewer or pin a timed comment, then send your notes to an agent.
 - Transcribe footage locally, cut and restore words in the script, and add captions.
+- Export at -16 or -14 LUFS without changing the timeline mix.
 - Export MP4, MOV, WebM or GIF locally, or finish the edit in DaVinci Resolve.
 
 ## Install

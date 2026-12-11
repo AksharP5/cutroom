@@ -3,6 +3,7 @@ import {
   apply,
   clipEnd,
   cutRoom,
+  mergeRanges,
   planBatchTransitions,
   toFrames,
 } from "../../shared/timeline/apply";
@@ -12,6 +13,8 @@ import { frameShowing, frames, sourceAt } from "../../shared/timeline/piece";
 import { TimelineError } from "../../shared/timeline/errors";
 import { activeVersion } from "../../shared/timeline/versions";
 import { hasRamp } from "../../shared/timeline/speed";
+import { angleOf } from "../../shared/timeline/scene";
+import type { Scene } from "../../shared/timeline/scene";
 import type {
   Clip,
   CommandInput,
@@ -229,6 +232,93 @@ function trimEditPoint(
       ...alone,
     },
   ];
+}
+
+/** Synced camera and screen pictures, and every clip linked to one, such as their sound. */
+function selectedRuns(timeline: Timeline, clips: readonly Clip[]) {
+  const links = new Set(
+    timeline.clips.flatMap((clip) =>
+      clip.link && angleOf(timeline, clip) ? [clip.link] : [],
+    ),
+  );
+  const pieces = clips.filter(
+    (clip) =>
+      !!angleOf(timeline, clip) || (clip.link !== null && links.has(clip.link)),
+  );
+  return {
+    runs: mergeRanges(pieces.map((clip) => [clip.start, clipEnd(clip)])),
+    onlySynced: pieces.length === clips.length,
+  };
+}
+
+function editableAngles(timeline: Timeline) {
+  const locked = new Set(
+    timeline.tracks.filter((track) => track.locked).map((track) => track.index),
+  );
+  return timeline.clips.filter(
+    (clip) => !locked.has(clip.track) && angleOf(timeline, clip),
+  );
+}
+
+export function selectedScenes(timeline: Timeline, clips: readonly Clip[]) {
+  const { runs, onlySynced } = selectedRuns(timeline, clips);
+  const scenes = new Set<Scene | null>();
+  if (runs.length)
+    for (const clip of editableAngles(timeline))
+      if (runs.some(([from, to]) => clip.start < to && clipEnd(clip) > from))
+        scenes.add(clip.scene ?? null);
+  return { scenes, onlySynced };
+}
+
+/**
+ * The scene keys, the inspector's Scene and the clip menu's scene rows: every run of selected
+ * synced pieces, or with none selected, from the playhead to the end of the run of equal scenes on
+ * the camera's pieces, so taps during playback paint forward. One batch, so one undo step.
+ */
+export function sceneCommands(
+  timeline: Timeline,
+  target: EditTarget,
+  scene: Scene | null,
+): CommandInput[] {
+  const angles = editableAngles(timeline);
+  const settled = (from: number, to: number) =>
+    angles.every(
+      (clip) =>
+        clip.start >= to ||
+        clipEnd(clip) <= from ||
+        (clip.scene ?? null) === scene,
+    );
+  const { runs } = selectedRuns(timeline, selectedIn(timeline, target));
+  if (runs.length) {
+    return runs
+      .filter(([from, to]) => !settled(from, to))
+      .map(([from, to]) => ({ type: "setScene", from, to, scene }));
+  }
+  const { frame } = target;
+  const camera = (clip: Clip) => angleOf(timeline, clip)?.role === "camera";
+  const cameras = timeline.clips.filter(camera);
+  const lead = cameras.find((clip) => spans(clip, frame));
+  if (!lead)
+    throw new TimelineError(
+      "not_found",
+      "Move the playhead onto a camera clip to set its scene.",
+      undefined,
+      undefined,
+      undefined,
+      [],
+    );
+  const current = lead.scene ?? null;
+  let to = clipEnd(lead);
+  for (const clip of cameras.toSorted((a, b) => a.start - b.start))
+    if (
+      clip.src === lead.src &&
+      clip.start === to &&
+      (clip.scene ?? null) === current
+    )
+      to = clipEnd(clip);
+  return settled(frame, to)
+    ? []
+    : [{ type: "setScene", from: frame, to, scene }];
 }
 
 /**
@@ -859,6 +949,30 @@ export const editKeys = {
   editLink: { label: "Link clips", commands: toggleLink },
   editMoveClipsUp: { label: "Move clips up", commands: moveTrack(true) },
   editMoveClipsDown: { label: "Move clips down", commands: moveTrack(false) },
+  cutroomSceneCamera: {
+    label: "Set scene",
+    commands: (timeline, target) => sceneCommands(timeline, target, "camera"),
+  },
+  cutroomSceneScreen: {
+    label: "Set scene",
+    commands: (timeline, target) => sceneCommands(timeline, target, "screen"),
+  },
+  cutroomSceneSide: {
+    label: "Set scene",
+    commands: (timeline, target) => sceneCommands(timeline, target, "side"),
+  },
+  cutroomSceneInset: {
+    label: "Set scene",
+    commands: (timeline, target) => sceneCommands(timeline, target, "inset"),
+  },
+  cutroomSceneHalf: {
+    label: "Set scene",
+    commands: (timeline, target) => sceneCommands(timeline, target, "half"),
+  },
+  cutroomSceneNone: {
+    label: "Set scene",
+    commands: (timeline, target) => sceneCommands(timeline, target, null),
+  },
   markMarkerAdd: {
     label: "Add marker",
     commands: ({ markers }, { frame }) =>
