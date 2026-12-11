@@ -377,7 +377,7 @@ test("placed media goes to the destination tracks chosen in the headers by click
   // Nothing chosen yet: V1 and A1.
   await expect.poll(destinations).toEqual(["A1", "V1"]);
 
-  // B-roll over the interview: choose V2 by its Resolve key, and the still lands there.
+  // B-roll over the interview: choose V2 with its destination shortcut, and the still lands there.
   await seek("100");
   await page.keyboard.press("Alt+2");
   await expect.poll(destinations).toEqual(["A1", "V2"]);
@@ -505,7 +505,7 @@ test("an agent reads and sets the destinations, and the open editor follows", as
       ).structuredContent.result;
   try {
     expect(await call()).toEqual({ video: 0, audio: 1 });
-    // The owner's choice in the editor is what the agent reads.
+    // The agent reads the destination chosen in the editor.
     await page.keyboard.press("Control+Alt+2");
     await expect.poll(() => call()).toEqual({ video: 0, audio: 3 });
     // The agent's choice shows in the headers without a reload, and placement uses it.
@@ -538,7 +538,7 @@ test("a project's destinations show after a switch made while the last project i
     .poll(async () => (await request.get(`${b.api}/timeline-view`)).json())
     .toMatchObject({ destinations: { video: 2, audio: 3 } });
 
-  // In project A a choice is still being saved when the owner switches back to B.
+  // In project A a choice is still being saved when the editor switches back to B.
   const a = await open(page, request);
   await expect.poll(a.destinations).toEqual(["A1", "V1"]);
   const saving = Promise.withResolvers<void>();

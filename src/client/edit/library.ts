@@ -80,7 +80,7 @@ export function libraryFrames(item: LibraryItem) {
 }
 
 /**
- * Watches for the owner pressing a key or a pointer anywhere, from now until the returned
+ * Watches for key or pointer presses anywhere, from now until the returned
  * function is called; it says whether they did.
  */
 function watchOwner() {
@@ -102,7 +102,7 @@ function watchOwner() {
  * with the timeline's own edits. The new files join the editor's file list before the timeline is
  * read again, so the clip never shows as offline.
  *
- * A first download takes seconds. If the owner pressed a key or a pointer meanwhile, the clip is
+ * A first download takes seconds. If a key or pointer was pressed meanwhile, the clip is
  * only placed, leaving their focus, playhead and selection alone. Otherwise it is selected, and
  * one with words opens on its first field with the playhead where the graphic is fully on, so the
  * viewer shows the words as they are typed. Null when it was not placed.

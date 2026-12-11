@@ -104,7 +104,7 @@ test("an agent gives a title four versions; each edit carries them and only the 
       .object({ clipId: z.string() })
       .parse(await result("clip_versions_set", { clipId: "line", versions }));
     const id = created.clipId;
-    // The owner's Changes list reads it as one change, not as the lift that made room for it.
+    // The Changes list reads it as one change, not as the lift that made room for it.
     const { clipEdits } = TimelineViewSchema.parse(
       await (
         await fixture.request(`/projects/${project.id}/timeline?clipEdits=1`)

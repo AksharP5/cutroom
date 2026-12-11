@@ -67,7 +67,7 @@ test("timeline_view and Save Frame draw HEVC and H.264 clips placed through the 
     );
     const projectApi = `/api/cutroom/projects/${project.id}`;
     await mkdir(join(project.path, "assets"), { recursive: true });
-    // The owner's recording format: HEVC in Matroska with AAC, which Chromium cannot draw.
+    // Test a recording with HEVC in Matroska with AAC, which Chromium cannot draw.
     const video = spawnSync("ffmpeg", [
       "-v",
       "error",

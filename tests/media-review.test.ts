@@ -148,7 +148,7 @@ test.skipIf(!Bun.which("ffmpeg"))(
 );
 
 test.skipIf(!Bun.which("ffmpeg"))(
-  "portrait filmstrips work inside percent paths and split after 100 tiles",
+  "portrait filmstrips work inside percent paths and split after 50 tiles",
   async () => {
     const f = await fixture();
     try {
@@ -184,9 +184,11 @@ test.skipIf(!Bun.which("ffmpeg"))(
         .parse(await response.json());
       expect(metadata.tileWidth).toBeLessThan(60);
       expect(metadata.count).toBe(102);
-      expect(metadata.sheets.map((sheet) => sheet.count)).toEqual([100, 2]);
+      expect(metadata.sheets.map((sheet) => sheet.count)).toEqual([50, 50, 2]);
       for (const sheet of metadata.sheets)
-        expect((await f.app.request(sheet.spriteUrl)).status).toBe(200);
+        expect((await ready(() => f.app.request(sheet.spriteUrl))).status).toBe(
+          200,
+        );
     } finally {
       await f.close();
     }
@@ -323,7 +325,10 @@ test.skipIf(!Bun.which("ffmpeg"))(
         .parse(await response.json());
       expect(result.count).toBe(4);
       const path = join(f.directory, "sparse.jpg");
-      await Bun.write(path, await f.app.request(result.sheets[0]!.spriteUrl));
+      await Bun.write(
+        path,
+        await ready(() => f.app.request(result.sheets[0]!.spriteUrl)),
+      );
       const decoder = Bun.spawn(
         [
           "ffmpeg",
@@ -474,7 +479,7 @@ test.skipIf(!Bun.which("ffmpeg"))(
       const sprite = join(f.directory, "three-second-gop.jpg");
       await Bun.write(
         sprite,
-        await f.app.request(metadata.sheets[0]!.spriteUrl),
+        await ready(() => f.app.request(metadata.sheets[0]!.spriteUrl)),
       );
       const decoder = Bun.spawn(
         [
@@ -579,7 +584,9 @@ process.exitCode=await child.exited;
           calls.filter((args) => args.includes("-skip_frame")),
         ).toHaveLength(1);
         expect(calls.filter((args) => args.includes("-ss"))).toHaveLength(1);
-        const sprite = await media.sprite(f.project, result.key);
+        const sprite = z
+          .string()
+          .parse(await media.sprite(f.project, result.key));
         const decoder = Bun.spawn(
           [
             "ffmpeg",

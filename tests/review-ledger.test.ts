@@ -17,7 +17,7 @@ test("accepting every agent ripple keeps the ledger the size of one edit, not of
   const ledger: Ledger = { targets: [], edits: [] };
   const sizes: number[] = [];
   for (let cycle = 0; cycle < 250; cycle++) {
-    // An agent ripple moves every clip; the owner then accepts all of it.
+    // An agent ripple moves every clip; the editor then accepts all of it.
     appendEdit(
       ledger,
       {
@@ -108,7 +108,7 @@ test("a pending row keeps its id when compaction renumbers the clips before it",
       .flatMap((entry) => [...members(ledger, entry)])
       .filter(pending);
   const [before] = waiting();
-  // The owner's later edits push the early rows out, so their targets are dropped.
+  // Later direct edits push the early rows out, so their targets are dropped.
   for (const prefix of ["later-1", "later-2", "later-3"])
     ripple("human", prefix, true);
   const [after] = waiting();

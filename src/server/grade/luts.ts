@@ -16,11 +16,11 @@ import {
 
 /** A 65-point cube written out is about 7 MB; anything past this is not a colour LUT. */
 export const LUT_FILE_BYTES = 16 * 1024 * 1024;
-/** Points per axis HyperFrames' runtime reads, and Resolve's largest common size. */
+/** Points per axis HyperFrames' runtime reads. */
 export const LUT_MAX_SIZE = 65;
 /** Domain and output values a colour LUT can sensibly hold; log and wide-range LUTs stay inside. */
 const LUT_VALUE_LIMIT = 4;
-/** The sizes Cutroom bakes: Resolve and FFmpeg read both. */
+/** The sizes Cutroom bakes. */
 export const BAKE_SIZES = [33, 65] as const;
 
 /**

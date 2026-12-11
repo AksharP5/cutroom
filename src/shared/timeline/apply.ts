@@ -1188,7 +1188,7 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
         return { ...timeline, clips: lifted };
       }
       assertRippleSync(timeline, next, tracks, copies);
-      // The range is what the owner marked on auto-select tracks; a track that only follows
+      // The range is what In and Out mark on auto-select tracks; a track that only follows
       // through sync lock keeps its whole clips. Lifting is offered only when the lift would run.
       const own = rangeTracks(timeline, false);
       const lifts = withPartners(
@@ -1270,7 +1270,7 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
         );
       }
       const tracks = rippleTracks(timeline, [track.index]);
-      // Resolve closes a gap only when the time is empty on every track it ripples.
+      // Closing a gap requires that the time is empty on every track it ripples.
       const blocking = clips.find(
         (clip) =>
           tracks.has(clip.track) &&
@@ -3521,7 +3521,7 @@ const frameCount = (frames: number) =>
 /**
  * The empty time around `frame` on a track: from the end of the clip before it, or the timeline's
  * start, to the start of the clip after it. Null inside a clip and after a track's last clip,
- * which Resolve does not count as a gap.
+ * which is not a gap.
  */
 export function gapAt(
   timeline: Pick<Timeline, "clips">,
@@ -3620,8 +3620,8 @@ function slideEdit(timeline: Timeline, named: Clip[]) {
 }
 
 /**
- * Refuses an edit that would shorten a transition on a cut it changed, as Resolve stops a slip or
- * slide at a transition's handles. A transition that did not fit before is left to fit as it can.
+ * Refuses an edit that would shorten an existing transition. An already short transition is
+ * left to fit as it can.
  */
 function assertTransitionsFit(before: Timeline, after: Timeline) {
   const previous = new Map(before.clips.map((clip) => [clip.id, clip]));
@@ -5464,7 +5464,7 @@ function overlapping(clips: Clip[]): Clip[][] {
   return components;
 }
 
-/** Removes `[from, to)` from one track, cutting clips at the boundaries. Linked partners elsewhere stay whole, as in Resolve. */
+/** Removes `[from, to)` from one track, cutting clips at the boundaries. Linked partners elsewhere stay whole. */
 function clearRange(
   clips: Clip[],
   track: number,
