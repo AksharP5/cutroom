@@ -650,7 +650,7 @@ export function MediaPanel({
   };
   const [message, setMessage] = useState("");
   const [renaming, setRenaming] = useState<string>();
-  /** A file the timeline still uses, waiting for the owner's answer. */
+  /** A file the timeline still uses, waiting for a reply. */
   const [used, setUsed] = useState<{
     path: string;
     uses: number;

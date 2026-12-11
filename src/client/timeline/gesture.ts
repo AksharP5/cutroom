@@ -215,7 +215,7 @@ export interface Hit {
 }
 
 /**
- * What a press means, as on Resolve's Edit page. The pointer moves a clip by its body and
+ * What a press means. The pointer moves a clip by its body and
  * resizes it by an edge. The Trim tool ripples an edge and rolls a cut between two clips; on a
  * body it slips the clip's source, and on the name strip it slides the clip between its
  * neighbours. A clip with no source to slip only selects there. The blade cuts the clip it is on.
@@ -1083,7 +1083,7 @@ export function dragPreview(drag: Drag, input: DragInput): Preview {
       const clip = find(intent.clipId);
       const { range } = drag;
       if (!range) return still("Slip");
-      // The source follows the pointer, as in Resolve: dragging right shows earlier frames. It
+      // The source follows the pointer: dragging right shows earlier frames. It
       // stops at either end of the source.
       const by = Math.max(range.min, Math.min(range.max, Math.round(-travel)));
       return edit(
@@ -1102,7 +1102,7 @@ export function dragPreview(drag: Drag, input: DragInput): Preview {
         input.reach,
         input.snapped,
       );
-      // A neighbour that runs out of source or length holds the clip, as in Resolve.
+      // A neighbour that runs out of source or length holds the clip.
       const targetBy = Math.round(travel + (hit?.by ?? 0));
       const by = Math.max(range.min, Math.min(range.max, targetBy));
       return edit(

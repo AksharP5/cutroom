@@ -32,7 +32,7 @@ export function followEditPicture(
 }
 
 /**
- * The source frames an edit changes, as Resolve's trim view shows them: a trimmed edge, both
+ * The source frames an edit changes: a trimmed edge, both
  * sides of a rolled cut, a slipped clip's new in and out, or the out and in of the neighbours a
  * slide trims. A side of a slide without a neighbour shows the clip's own edge there.
  */

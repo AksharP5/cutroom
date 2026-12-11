@@ -373,7 +373,7 @@ const ClipLabel = memo(function ClipLabel({
   offline: boolean;
   /** Sound right under its own picture, which already names it: shown on hover or selection. */
   synced: boolean;
-  /** Frames this clip has drifted from its linked picture or sound, as Resolve's badge shows. */
+  /** Frames this clip has drifted from its linked picture or sound. */
   offset: number | undefined;
   /** As on its body: where its duration goes, it says how far its footage is prepared. */
   preparing: number | undefined;
@@ -1396,7 +1396,7 @@ export function Timeline({
       heights: viewSettings.heights,
       // Clip moves reveal the bands when the pointer reaches an edge.
       dropZones: draggingMedia || trackDrag,
-      // Compact and Tall are the owner's pick, so only the default density fits the room.
+      // Compact and Tall are explicit choices, so only the default density fits the room.
       ...(viewSettings.density === "normal" && room > 0
         ? {
             // The last track's resize handle hangs a pixel below the room, which would scroll.

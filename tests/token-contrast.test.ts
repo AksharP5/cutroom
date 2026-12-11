@@ -209,7 +209,7 @@ const pairs: Pair[] = [
   ...on("--text-primary", TEXT, ["a name backing over a white frame"]),
   ...on("--text-secondary", TEXT, ["a name backing over a white frame"]),
 
-  // Clips: Resolve's families. A rail on the lanes, a wave on its body, a name on its strip.
+  // Clip colours. A rail on the lanes, a wave on its body, a name on its strip.
   ...["--clip-video", "--clip-audio", "--clip-vo", "--clip-comp"].map(
     (rail): Pair => [rail, "well", MARK],
   ),

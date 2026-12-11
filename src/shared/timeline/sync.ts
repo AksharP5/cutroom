@@ -35,8 +35,8 @@ type Entry = {
 const lines = new WeakMap<Clip, Entry>();
 
 /**
- * How many frames each linked clip has drifted from its picture or sound: positive when the clip
- * plays its source later than its partner.
+ * How many frames each linked clip has drifted from its picture or sound. Positive means the
+ * clip plays its source later than its partner.
  * A clip's partner is its file's own picture or sound; in a synced take, the take's camera
  * picture or sound, so an angle that moves alone shows its drift and the camera keeps its own.
  * Only partners on the same speed or speed curve can drift, and a take's angles only at a
