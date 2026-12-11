@@ -721,7 +721,14 @@ export function SourceViewer({
   const version = useWorkspace((state) =>
     file ? state.fileChanges[file.path] : undefined,
   );
-  if (!file) return null;
+  if (!file)
+    return shown ? (
+      <div className="edit-source" role="group" aria-label="Source">
+        <div className="edit-source-stage">
+          <p className="edit-source-empty">Open a file from Media</p>
+        </div>
+      </div>
+    ) : null;
   return (
     <div
       className="edit-source"

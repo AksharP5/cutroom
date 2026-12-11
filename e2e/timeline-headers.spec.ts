@@ -132,9 +132,11 @@ for (const [width, height] of [
         await expect(gain).toBeVisible();
         const restingGain = await gain.boundingBox();
         const mute = audio.getByRole("button", { name: "Mute A1" });
-        await expect(mute).toBeHidden();
+        await expect(mute).toHaveCSS("opacity", "0");
+        const restingName = await name.boundingBox();
         await audio.hover();
-        await expect(mute).toBeVisible();
+        await expect(mute).toHaveCSS("opacity", "1");
+        expect(await name.boundingBox()).toEqual(restingName);
         await expect(
           audio.getByRole("button", { name: "Sync lock A1" }),
         ).toBeHidden();
@@ -143,7 +145,7 @@ for (const [width, height] of [
         ).toBeHidden();
         expect((await name.boundingBox())!.width).toBeGreaterThanOrEqual(40);
         expect(await gain.boundingBox()).toEqual(restingGain);
-        await name.click();
+        await name.click({ position: { x: 4, y: 4 } });
         await expect(name).toBeFocused();
         await expect(mute).toHaveCSS("opacity", "0");
         await page.keyboard.press("Escape");
@@ -151,22 +153,21 @@ for (const [width, height] of [
         const gainInput = audio.getByRole("textbox", { name: "Gain A1 in dB" });
         await expect(gainInput).toBeFocused();
         await page.keyboard.press("Escape");
-        await expect(audio.locator("button:visible")).toHaveCount(7);
+        await expect(audio.locator("button:visible")).toHaveCount(5);
         for (const armed of [false, true]) {
           if (armed) {
+            // A compact head arms from its menu; the strip has no R until then.
+            await audio.click({ button: "right", position: { x: 4, y: 8 } });
             await page
-              .getByRole("button", { name: "Arm A1", exact: true })
+              .getByRole("menuitemcheckbox", { name: "Arm", exact: true })
               .click();
             await expect(
               page.getByRole("button", { name: "Arm A1", exact: true }),
             ).toHaveAttribute("aria-pressed", "true");
-            await expect(
-              page.locator(".tl-head-title > .tl-meters-compact"),
-            ).toBeHidden();
-            // There is room for one of the two: record takes the microphone's place while armed.
+            // A compact head keeps one slot for voiceover: the armed R, then Stop during a take.
             await expect(
               audio.getByRole("button", { name: "Record voiceover" }),
-            ).toBeVisible();
+            ).toBeHidden();
             await expect(
               audio.getByRole("button", { name: "Microphone input A1" }),
             ).toBeHidden();
@@ -359,16 +360,18 @@ for (const [width, height] of [
         path: info.outputPath(`${density.toLowerCase()}.png`),
       });
       const name = audio.getByRole("textbox", { name: "Name A1", exact: true });
-      const meter = audio.locator(".tl-head-title > .tl-meters-compact");
+      const record = audio
+        .locator(".tl-head-buttons")
+        .getByRole("button", { name: "Record voiceover" });
       if (density === "Compact") {
         await expect(name).toBeVisible();
         await expect(name).toHaveValue("Dialogue and voiceover");
-        await expect(meter).toBeHidden();
+        await expect(record).toBeHidden();
         continue;
       }
       await expect(name).toBeVisible();
       await expect(name).toHaveValue("Dialogue and voiceover");
-      await expect(meter).toBeVisible();
+      await expect(record).toBeVisible();
       const title = (await audio.locator(".tl-head-title").boundingBox())!;
       const controls = (await audio.locator(".tl-head-buttons").boundingBox())!;
       expect(controls.y).toBeGreaterThanOrEqual(title.y + title.height);
@@ -380,11 +383,11 @@ for (const [width, height] of [
     }
   });
 
-test("a muted compact head shows M and the whole track name at rest", async ({
+test("a muted compact head keeps M, its name and the gain in place on hover", async ({
   page,
   request,
 }) => {
-  const project = await createProject(request, { density: "compact" });
+  const project = await createProject(request, { density: "normal" });
   const api = `/api/cutroom/projects/${project.id}`;
   const { revision } = TimelineViewSchema.parse(
     await (await request.get(`${api}/timeline`)).json(),
@@ -407,26 +410,34 @@ test("a muted compact head shows M and the whole track name at rest", async ({
     name: "A2: B-roll sound",
     exact: true,
   });
+  await expect(head).toHaveAttribute("data-compact", "");
   const name = head.getByRole("textbox", { name: "Name A2", exact: true });
   const mute = head.getByRole("button", { name: "Mute A2", exact: true });
+  const gain = head.getByRole("button", { name: "Gain A2", exact: true });
   await expect(name).toHaveValue("B-roll sound");
   await expect(mute).toHaveText("M");
   await expect(mute).toHaveCSS("opacity", "1");
-  await expect(
-    head.getByRole("button", { name: "Gain A2", exact: true }),
-  ).toBeHidden();
-  expect(await name.evaluate((input) => input.scrollWidth)).toBeLessThanOrEqual(
-    (await name.boundingBox())!.width,
-  );
+  await expect(gain).toBeVisible();
+  // Every audio gain shares one right edge, whatever the lane's height.
+  const right = async (id: string) => {
+    const box = (await page
+      .getByRole("button", { name: `Gain ${id}`, exact: true })
+      .boundingBox())!;
+    return box.x + box.width;
+  };
+  expect(await right("A2")).toBe(await right("A1"));
+  const place = async () => ({
+    name: await name.boundingBox(),
+    mute: await mute.boundingBox(),
+    gain: await gain.boundingBox(),
+  });
+  const resting = await place();
   await head.hover();
   const solo = head.getByRole("button", { name: "Solo A2" });
-  const arm = head.getByRole("button", { name: "Arm A2" });
-  expect((await mute.boundingBox())!.x).toBeLessThan(
-    (await solo.boundingBox())!.x,
-  );
-  expect((await solo.boundingBox())!.x).toBeLessThan(
-    (await arm.boundingBox())!.x,
-  );
+  await expect(solo).toHaveCSS("opacity", "1");
+  expect(await place()).toEqual(resting);
+  expect(resting.mute!.x).toBeLessThan((await solo.boundingBox())!.x);
+  await expect(head.getByRole("button", { name: "Arm A2" })).toBeHidden();
   await name.click();
   await expect(name).toBeFocused();
   await expect(mute).toHaveCSS("opacity", "1");

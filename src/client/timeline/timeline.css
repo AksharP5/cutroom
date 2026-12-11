@@ -482,11 +482,13 @@
   flex: 0 1 6px;
 }
 .tl-head-title {
-  display: flex;
+  display: grid;
+  grid-template-columns: var(--size-track-id) minmax(0, 1fr) auto;
   flex: none;
   align-items: center;
   height: 16px;
   min-width: 0;
+  padding-right: var(--space-2);
 }
 /* The code is the destination control. It fills the id slot but for a hair before the name. */
 .tl-head-id {
@@ -511,7 +513,6 @@
 .tl-head-name-field {
   border-radius: var(--radius-control);
   position: relative;
-  flex: 1;
   min-width: 0;
 }
 .tl-head-name {
@@ -536,7 +537,7 @@
 }
 /* Track gain in dB. At 0 dB it recedes; any other level is an exception, as a lit button is. */
 .tl-track-gain {
-  flex: none;
+  width: 5ch;
   height: 100%;
   padding: 0 var(--stroke-rail);
   border: 0;
@@ -553,7 +554,6 @@
   color: var(--text-tertiary);
 }
 input.tl-track-gain {
-  width: 6ch;
   background: var(--surface-active);
   cursor: text;
   user-select: text;
@@ -565,6 +565,7 @@ input.tl-track-gain {
 }
 .tl-head[role="group"]:not([data-compact]) .tl-head-buttons {
   margin-top: var(--stroke-rail);
+  padding-right: var(--space-1);
 }
 /*
   Default states are bare glyphs. A box means the track no longer behaves as a new one does in a
@@ -1242,6 +1243,13 @@ input.tl-track-gain {
   top: calc(var(--size-clip-name) + 1px);
   bottom: 1px;
   z-index: var(--z-clip-selected);
+  container-type: inline-size;
+  pointer-events: auto;
+  cursor: pointer;
+}
+.tl-transition-face {
+  position: absolute;
+  inset: 0;
   border-inline: var(--stroke-hair) solid var(--transition-line);
   background:
     linear-gradient(
@@ -1251,8 +1259,7 @@ input.tl-track-gain {
       transparent calc(50% + 1px)
     ),
     var(--transition-fill);
-  pointer-events: auto;
-  cursor: pointer;
+  pointer-events: none;
 }
 .tl-transition-hover {
   position: absolute;
@@ -1268,7 +1275,22 @@ input.tl-track-gain {
 .tl-transition.selected {
   --transition-fill: var(--transition-fill-selected);
   --transition-line: var(--selection);
+}
+.tl-transition.selected .tl-transition-face {
   box-shadow: inset 0 0 0 var(--stroke-hair) var(--selection);
+}
+/* Under 12px a transition is one line at its cut, so a zoomed-out lane of them reads as plain ticks. */
+@container (width < 12px) {
+  .tl-transition-face {
+    inset: 0 auto 0 calc(50% - var(--stroke-hair) / 2);
+    width: var(--stroke-hair);
+    border: 0;
+    background: var(--glyph);
+    box-shadow: none;
+  }
+  .tl-transition.selected .tl-transition-face {
+    background: var(--selection);
+  }
 }
 .tl-transition.on-audio,
 .tl-transition-length.on-audio {
@@ -1630,54 +1652,79 @@ input.tl-track-gain {
   outline-offset: calc(-1 * var(--focus-ring-offset));
 }
 .tl-head[data-compact] {
-  --size-track-id: var(--space-5);
   --size-track-button: var(--size-track-button-compact);
-  flex-direction: row;
+  display: grid;
+  grid-template-columns:
+    var(--size-track-id) minmax(40px, 1fr) minmax(0, auto)
+    auto;
   align-items: center;
-  gap: 0;
-  padding: 0 var(--stroke-hair) 0 0;
+  padding-right: var(--space-2);
 }
-.tl-head[data-compact] :is(.tl-head-title, .tl-head-buttons) {
+.tl-head[data-compact] .tl-head-title {
   display: contents;
 }
-.tl-head[data-compact] .tl-head-name-field {
-  min-width: 40px;
+.tl-head[data-compact] :is(.tl-head-title > *, .tl-head-buttons) {
+  grid-row: 1;
 }
 .tl-head[data-compact] .tl-head-id {
-  width: calc(var(--size-track-id) - 2 * var(--stroke-rail));
   height: var(--size-track-button);
-  margin-left: var(--stroke-rail);
+}
+.tl-head[data-compact] .tl-head-name-field {
+  grid-column: 2;
 }
 .tl-head[data-compact] .tl-track-gain {
-  order: 1;
+  grid-column: 4;
   height: var(--size-track-button);
 }
-.tl-head[data-compact]:has(.exception, .struck, .vo-arm.armed) .tl-track-gain,
-.tl-head[data-compact] .tl-head-title > .tl-meters-compact,
-.tl-head[data-compact] .sync-lock:not(.exception, [data-flash]),
-.tl-head[data-compact]:not(:has(.vo-arm.armed)) .vo-input {
+/*
+  On a compact head the switches are a strip over the name's trailing space. A switch that is off
+  its default stays in view, so the strip then takes its own column and the name ends before it.
+*/
+.tl-head[data-compact] .tl-head-buttons {
+  grid-column: 2;
+  justify-self: end;
+  z-index: 1;
+  padding-left: var(--space-4);
+  pointer-events: none;
+}
+.tl-head[data-compact] .tl-head-buttons > * {
+  pointer-events: auto;
+}
+.tl-head[data-compact]:has(.exception, .struck, .vo-arm.armed)
+  .tl-head-buttons {
+  grid-column: 3;
+  padding-left: var(--space-1);
+}
+.tl-head[data-compact]:is(:hover, :focus-within):not(:has(.tl-head-name:focus))
+  .tl-head-buttons {
+  background: linear-gradient(
+    to right,
+    transparent,
+    var(--surface-panel) var(--space-4)
+  );
+}
+.tl-head[data-compact]
+  :is(
+    .auto-select:not(.struck),
+    .sync-lock:not(.exception),
+    .vo-arm:not(.armed)
+  ):not([data-flash]),
+.tl-head[data-compact]
+  :is(.vo-input:not(.vo-recover), .vo-record:not(.recording), .tl-track-fx),
+.tl-head[data-compact]:has(.vo-recover, .vo-record.recording) .vo-arm {
   display: none;
 }
-/* On a compact head, switches share the space between the name and the gain. */
+.tl-head[data-compact] :is(.vo-arm, .vo-recover, .vo-record) {
+  order: -1;
+}
 .tl-head[data-compact] .tl-track-button {
   flex-shrink: 1;
   min-width: 0;
 }
 @media (hover: hover) and (pointer: fine) {
-  .tl-head[data-compact]:not(:hover, :focus-within)
-    :is(
-      .tl-track-button.optional:not(.exception, .struck),
-      .vo-arm:not(.armed)
-    ):not([data-flash]) {
-    display: none;
-  }
   /* Keep the name's space while typing and let Tab reach the switches. */
   .tl-head[data-compact]:has(.tl-head-name:focus)
-    :is(
-      .tl-track-button.optional:not(.exception, .struck),
-      .vo-arm:not(.armed)
-    ):not([data-flash]) {
-    position: absolute;
+    .tl-track-button.optional:not(.exception, .struck, [data-flash]) {
     opacity: 0;
     pointer-events: none;
   }
@@ -1686,7 +1733,7 @@ input.tl-track-gain {
   width: min(100%, var(--icon-sm));
   height: var(--icon-sm);
 }
-.tl-head[data-compact] .vo-input {
+.tl-head[data-compact] :is(.vo-input, .vo-record) {
   width: var(--size-track-button);
   height: var(--size-track-button);
 }
@@ -1747,8 +1794,8 @@ input.tl-track-gain {
 /* A track with effects says so in its header; a click opens them. */
 .tl-track-fx {
   flex: none;
-  min-height: 0;
-  padding: 0 var(--stroke-rail);
+  height: var(--size-track-button);
+  padding: 0;
   border: 0;
   background: transparent;
   color: var(--text-primary);

@@ -13,6 +13,7 @@ import type { TitleLayer, VideoEncoder } from "./directExport.ts";
 import { NVENC, NvencError, nvencReason, type NvencSettings } from "./nvenc.ts";
 import {
   ExportFormatSchema,
+  ExportQualitySchema,
   ExportRangeSchema,
   GifLoopSchema,
 } from "../../shared/export.ts";
@@ -33,6 +34,7 @@ const Input = z.object({
   options: z.looseObject({
     fps: FpsSchema,
     format: ExportFormatSchema,
+    quality: ExportQualitySchema,
     entryFile: z.string().optional(),
   }),
   sources: z.record(z.string(), z.string()).default({}),
@@ -238,6 +240,7 @@ try {
         signal: abort.signal,
       },
       scopedMedia: input.scopedMedia,
+      quality: input.options.quality,
     },
     adjustment,
     input.rampRuns,
