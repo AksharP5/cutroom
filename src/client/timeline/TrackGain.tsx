@@ -156,7 +156,7 @@ export function TrackGain({
   );
 }
 
-/** The same gain entry remains available when compact headers hide the number. */
+/** Set gain... in the track header's menu: the same entry as typing into the header's gain. */
 export function TrackGainDialog({
   track,
   onCommit,
