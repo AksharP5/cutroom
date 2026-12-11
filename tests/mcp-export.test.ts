@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { ExportJobSchema } from "../src/shared/export";
 import { AGENT_HEADER } from "../src/shared/review";
+import { emptyTimelineSettings } from "../src/shared/timeline/schema";
 import { createHyperframesApi } from "../src/server/hyperframes/api";
 import { createMcpServer } from "../src/server/mcp/server";
 import { projectFixture } from "./project-fixture";
@@ -42,6 +43,75 @@ const result = <T>(schema: z.ZodType<T>, value: unknown) => {
     .parse(value).structuredContent.result;
 };
 const Started = z.object({ jobId: z.string(), outputPath: z.string() });
+
+test("MCP refuses Resolve ranges before starting a package", async () => {
+  const f = await fixture();
+  try {
+    const project = await f.store.create({
+      name: "Resolve range",
+      duration: 1,
+      width: 320,
+      height: 240,
+    });
+    const directory = join(project.path, "exports");
+    await mkdir(directory);
+    const start = (
+      range?: "marks" | "timeline" | { start: number; end: number },
+    ) =>
+      f.client.callTool({
+        name: "export_start",
+        arguments: {
+          projectId: project.id,
+          format: "resolve",
+          directory,
+          range,
+        },
+      });
+    const accept = async (response: Awaited<ReturnType<typeof start>>) => {
+      const { jobId } = result(z.object({ jobId: z.string() }), response);
+      result(
+        z.object({ status: z.literal("cancelled") }),
+        await f.client.callTool({
+          name: "export_cancel",
+          arguments: { jobId },
+        }),
+      );
+    };
+    const refuse = async (response: Awaited<ReturnType<typeof start>>) => {
+      expect(response.isError).toBe(true);
+      expect(response.structuredContent).toBeUndefined();
+      expect(response.content).toEqual([
+        expect.objectContaining({
+          text: expect.stringMatching(
+            /^Cutroom returned 400: .*Pass range: .*timeline/,
+          ),
+        }),
+      ]);
+    };
+
+    await accept(await start());
+    await refuse(await start("marks"));
+    await refuse(await start({ start: 7, end: 17 }));
+    await refuse(await start({ start: 0, end: 30 }));
+
+    const setOut = async (out: number | null) => {
+      const document = await f.store.document(project);
+      document.timelines["index.html"] = {
+        ...emptyTimelineSettings(),
+        range: { in: 7 / 30, out },
+      };
+      await f.store.writeDocument(project, document);
+    };
+    await setOut(null);
+    await accept(await start());
+    await setOut(17 / 30);
+    await refuse(await start());
+    expect(await readdir(directory)).toEqual([]);
+    await accept(await start("timeline"));
+  } finally {
+    await f.close();
+  }
+});
 
 // Start the real job, inspect the admitted request, then cancel before expensive capture.
 test("MCP exports share dialog defaults, frame ranges, naming and cancel cleanup", async () => {
