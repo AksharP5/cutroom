@@ -301,6 +301,7 @@ export function ChatPanel({
         : null;
   const linkedThread =
     chat.phase === "loading" ? chat.selected.t3Thread : session?.t3Thread;
+  const unavailable = !linkedThread && capabilities?.available === false;
   const opening = chat.phase === "restoring" || chat.phase === "loading";
   const [draft, setDraft] = useState(() => readDraft(projectId)?.text ?? "");
   const [attachments, setAttachments] = useState<string[]>(
@@ -1043,9 +1044,18 @@ export function ChatPanel({
         provider={session?.provider ?? provider}
         busy={busy}
         problem={
-          !linkedThread && capabilities && !capabilities.available
-            ? (capabilities.error ?? "Choose an installed agent to begin.")
-            : undefined
+          unavailable && (
+            <>
+              {capabilities.error ?? "Choose an installed agent to begin."}
+              <button
+                type="button"
+                className="text-button"
+                onClick={refreshAgents}
+              >
+                Refresh agents
+              </button>
+            </>
+          )
         }
         importedCount={
           session?.nativeImport?.omittedMessages
@@ -1258,6 +1268,7 @@ export function ChatPanel({
             aria-label="Message your agent"
             placeholder="Ask for an edit, or draw on the picture"
             title="Enter to send, Shift+Enter for a new line"
+            disabled={unavailable}
             value={draft}
             rows={1}
             onChange={(event) => {
@@ -1309,6 +1320,7 @@ export function ChatPanel({
                 className="icon-button"
                 aria-label="Attach a file"
                 data-tip="Attach a file"
+                disabled={unavailable}
                 onClick={() =>
                   void pickAttachment()
                     .then((path) => {
@@ -1338,6 +1350,7 @@ export function ChatPanel({
                       aria-pressed={armed}
                       data-tip={keymap[tool.action].label}
                       data-tip-keys={keymap[tool.action].keys.join(", ")}
+                      disabled={unavailable}
                       // Before the editor has loaded nothing handles the key's action, so
                       // the tool is set directly and the editor takes it up when it opens.
                       onClick={() => {

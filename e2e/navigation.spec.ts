@@ -15,7 +15,7 @@ async function localAgent(page: Page) {
     route.fulfill({
       json: {
         provider: "codex",
-        available: false,
+        available: true,
         skills: [],
         models: [],
         mcpServers: [],
