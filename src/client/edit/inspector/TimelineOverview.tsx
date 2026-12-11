@@ -26,7 +26,8 @@ export function TimelineOverview({
 }: {
   projectId: string;
   name: string;
-  view: TimelineView;
+  /** Null until the timeline loads, when only the heading shows. */
+  view: TimelineView | null;
   edits: InspectorChange[];
   /** Passed to the Changes list: see `ChangeList`. */
   hold: boolean;
@@ -34,11 +35,18 @@ export function TimelineOverview({
   lookOpen: boolean;
   onLookToggle(open: boolean): void;
 }) {
-  const { timeline } = view;
-  const { width, height } = view.size ?? defaultFormat;
+  const timeline = view?.timeline;
   const [editing, setEditing] = useState<TimelineView | null>(null);
   const visible = useWorkspace((state) => state.inspector);
-  const look = useMemo(() => lookClip(timeline), [timeline]);
+  const look = useMemo(() => timeline && lookClip(timeline), [timeline]);
+  const heading = (
+    <div className="inspector-timeline">
+      <strong title={name}>{name}</strong>
+    </div>
+  );
+  if (!view || !timeline || !look)
+    return <div className="inspector-content">{heading}</div>;
+  const { width, height } = view.size ?? defaultFormat;
   const { fps, duration, range, markers } = timeline;
   const time = (frame: number) => (
     <TimecodeText timecode={formatTimecode(frame, fps)} />
@@ -49,9 +57,7 @@ export function TimelineOverview({
   };
   return (
     <div className="inspector-content">
-      <div className="inspector-timeline">
-        <strong title={name}>{name}</strong>
-      </div>
+      {heading}
       <section className="inspector-section">
         <h3>
           Format
