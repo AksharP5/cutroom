@@ -382,12 +382,5 @@ export function syncCommands(
         }),
     });
   });
-  if ([camera, ...others].some(({ clips }) => pictures(clips).length))
-    commands.push({
-      type: "setScene",
-      from: Math.min(...all.map(startOf)),
-      to: Math.max(...all.map(endOf)),
-      scene: "camera",
-    });
   return commands;
 }

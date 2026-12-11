@@ -617,7 +617,7 @@ export function createTimelineRoutes(
     }
     // Each command reads and writes the source map at the clip’s current frame.
     const edited = canonicalTimeline(
-      (plan && format && placeScenes(plan.timeline, format)) ??
+      (plan && format && placeScenes(plan.timeline, format, sizes)) ??
         applyAll(current.parsed.timeline, batch.commands, {
           composition,
           joinSourceRefusal,

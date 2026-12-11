@@ -1640,7 +1640,7 @@ export const CommandSchema = z.discriminatedUnion("type", [
       head: HeadBoxSchema.nullable().optional(),
     })
     .describe(
-      "Set or clear (null) a source file's take, role and head box; fields you omit keep their values. A role needs a file with a picture. Clips with a scene are placed again. When a role change leaves a take's camera on the lower of the two picture tracks that hold only its camera and screen, the two tracks trade pieces.",
+      "Set or clear (null) a source file's take, role and head box; fields you omit keep their values. A role needs a file with a picture. A file's pieces start on the Camera scene when it first gets a role, except pieces a scene cannot place, and are released when the role is cleared. Clips with a scene are placed again. When a role change leaves a take's camera on the lower of the two picture tracks that hold only its camera and screen, the two tracks trade pieces.",
     ),
   z
     .object({

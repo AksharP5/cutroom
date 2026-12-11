@@ -437,7 +437,7 @@ function applyIn(timeline: Timeline, command: Command, batch: Batch) {
   const next = run(timeline, command, batch);
   return next === timeline
     ? timeline
-    : placeScenes(settle(timeline, next), batch.frameSize);
+    : placeScenes(settle(timeline, next), batch.frameSize, batch.mediaSizes);
 }
 
 /** Applies one command. Auto-select razor skips source-restricted clips; other failures throw a TimelineError. */
@@ -2159,7 +2159,11 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
           command.crop !== undefined ||
           command.keyframes?.position ||
           command.keyframes?.scale ||
-          command.keyframes?.crop)
+          command.keyframes?.rotation ||
+          command.keyframes?.crop ||
+          command.style?.width !== undefined ||
+          command.style?.height !== undefined ||
+          command.style?.objectFit !== undefined)
       )
         throw new TimelineError(
           "unsupported",
@@ -2398,10 +2402,7 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
           "unsupported",
           target.sourceRestrictions.transform,
         );
-      if (
-        target.scene &&
-        (property === "position" || property === "scale" || property === "crop")
-      )
+      if (target.scene && property !== "opacity")
         throw new TimelineError(
           "unsupported",
           `${clipName(target)} is placed by its scene. Set the scene to None to place it by hand.`,
@@ -2760,6 +2761,7 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
       return { ...timeline, range };
     }
     case "setSource": {
+      const open = (clip: Clip) => !trackAt(clip.track)?.locked;
       const { [command.src]: current, ...others } = timeline.sources ?? {};
       const take = command.take === undefined ? current?.take : command.take;
       const role = command.role === undefined ? current?.role : command.role;
@@ -2786,7 +2788,24 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
             }
           : others;
       const { sources: _, ...rest } = timeline;
-      const next = Object.keys(sources).length ? { ...rest, sources } : rest;
+      const kept = Object.keys(sources).length ? { ...rest, sources } : rest;
+      // A file's pieces start on Camera when it becomes an angle, and are handed back, placed as
+      // they stand, when it stops being one.
+      const scene = (clip: Clip) =>
+        !role ? null : open(clip) && !sceneRefusal(clip) ? "camera" : undefined;
+      const next =
+        !role === !current?.role
+          ? kept
+          : {
+              ...kept,
+              clips: kept.clips.map((clip) => {
+                const to =
+                  clip.src === command.src && clip.kind === "video"
+                    ? scene(clip)
+                    : undefined;
+                return to === undefined ? clip : withScene(clip, to);
+              }),
+            };
       return role === current?.role || !take
         ? next
         : cameraAbove(next, take.id);
@@ -2805,17 +2824,8 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
         );
       if (scene !== null)
         for (const clip of angles) {
-          if (clip.sourceRestrictions?.transform)
-            throw new TimelineError(
-              "unsupported",
-              clip.sourceRestrictions.transform,
-            );
-          const { position, scale, crop } = tracksOf(clip);
-          if (position || scale || crop)
-            throw new TimelineError(
-              "unsupported",
-              `${clipName(clip)} has keyframed motion. Remove it or leave its scene at None.`,
-            );
+          const refusal = sceneRefusal(clip);
+          if (refusal) throw new TimelineError("unsupported", refusal);
           if (
             scene === "inset" &&
             roleOf(timeline, clip) === "camera" &&
@@ -2871,6 +2881,23 @@ const sameSourceSpan = (a: Clip, b: Clip) =>
   a.versionSilent === b.versionSilent;
 
 /** Validates the result of a command and settles derived state: references, duration, and order. */
+/** Why a clip cannot take a scene, or null when it can. */
+function sceneRefusal(clip: Clip) {
+  if (clip.sourceRestrictions?.transform)
+    return clip.sourceRestrictions.transform;
+  const { position, scale, crop } = tracksOf(clip);
+  if (position || scale || crop)
+    return `${clipName(clip)} has keyframed motion. Remove it or leave its scene at None.`;
+  const { width, height, objectFit } = clip.style;
+  if (
+    width !== undefined ||
+    height !== undefined ||
+    (objectFit !== undefined && objectFit !== "contain")
+  )
+    return `${clipName(clip)} has its own box or fit. Reset its box and set its fit to Contain, or leave its scene at None.`;
+  return null;
+}
+
 const withScene = ({ scene: _, ...clip }: Clip, scene: Scene | null): Clip =>
   scene ? { ...clip, scene } : clip;
 

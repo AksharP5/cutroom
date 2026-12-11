@@ -170,9 +170,14 @@ export const roleOf = (
 
 /**
  * Writes every scene's fields into its clips. A piece whose linked group lacks the other angle
- * shows the angle it has, full frame. Clips whose source size is unknown are left as they are.
+ * shows the angle it has, full frame. A source's stored size wins over `sizes`, measured by the
+ * caller; clips whose size is unknown either way are left as they are.
  */
-export function placeScenes(timeline: Timeline, frame?: Size): Timeline {
+export function placeScenes(
+  timeline: Timeline,
+  frame?: Size,
+  sizes?: ReadonlyMap<string, Size>,
+): Timeline {
   const { sources } = timeline;
   if (!frame || !sources || !timeline.clips.some((clip) => clip.scene))
     return timeline;
@@ -185,14 +190,16 @@ export function placeScenes(timeline: Timeline, frame?: Size): Timeline {
   let changed = false;
   const clips = timeline.clips.map((clip) => {
     const role = roleOf(timeline, clip);
-    const source = clip.src === null ? undefined : sources[clip.src];
-    if (!clip.scene || !role || !source?.size) return clip;
+    if (!clip.scene || !role) return clip;
+    const source = sources[clip.src!]!;
+    const size = source.size ?? sizes?.get(clip.src!);
+    if (!size) return clip;
     const other = role === "camera" ? "screen" : "camera";
     const placed = scenePlacement(
       clip.link && angles.get(clip.link)?.has(other) ? clip.scene : role,
       role,
       source.head ?? DEFAULT_HEAD,
-      source.size,
+      size,
       frame,
     );
     const next = { ...clip, ...placed };

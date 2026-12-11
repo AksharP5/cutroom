@@ -4786,3 +4786,112 @@ test("making the lower picture the camera trades the take's two picture tracks",
   );
   expect(positions(swapped)).toEqual({ a: [0, 0, 300], b: [1, 0, 300] });
 });
+
+test("a scene places a file measured by the caller, and a file that loses its role hands its pieces back", () => {
+  const { sources, ...rest } = take([
+    clip("cam", 1, 0, 300, { src: "camera.mp4", link: "g" }),
+    clip("scr", 0, 0, 300, { src: "screen.mp4", link: "g" }),
+  ]);
+  const unmeasured = {
+    ...rest,
+    sources: Object.fromEntries(
+      Object.entries(sources).map(([src, { size: _, ...source }]) => [
+        src,
+        source,
+      ]),
+    ),
+  };
+  const side = applyAll(
+    unmeasured,
+    [
+      CommandSchema.parse({
+        type: "setScene",
+        from: 0,
+        to: 300,
+        scene: "side",
+      }),
+    ],
+    {
+      newId: countingIds,
+      frameSize: { width: 1920, height: 1080 },
+      mediaSizes: new Map([
+        ["camera.mp4", { width: 1920, height: 1080 }],
+        ["screen.mp4", { width: 1920, height: 1080 }],
+      ]),
+    },
+  );
+  expect(side.clips.find(({ id }) => id === "cam")!.x).toBe(640);
+  expect(() =>
+    placeIn(side, {
+      type: "setKeyframe",
+      clipId: "cam",
+      property: "rotation",
+      frame: 0,
+      value: 10,
+    }),
+  ).toThrow("camera.mp4 is placed by its scene.");
+  const released = placeIn(side, {
+    type: "setSource",
+    src: "camera.mp4",
+    role: null,
+  });
+  const cam = released.clips.find(({ id }) => id === "cam")!;
+  expect(cam.scene).toBeUndefined();
+  expect(cam.x).toBe(640);
+  expect(
+    placeIn(released, { type: "setClip", clipId: "cam", x: 10 }).clips.find(
+      ({ id }) => id === "cam",
+    )!.x,
+  ).toBe(10);
+});
+
+test("a file starts on Camera when it becomes an angle, except pieces a scene cannot place", () => {
+  const state = {
+    ...timeline([
+      clip("cam", 1, 0, 300, { src: "camera.mp4" }),
+      clip("fitted", 0, 0, 300, {
+        src: "screen.mp4",
+        style: { objectFit: "cover" },
+      }),
+    ]),
+  };
+  const roles = applyAll(
+    state,
+    [
+      CommandSchema.parse({
+        type: "setSource",
+        src: "camera.mp4",
+        role: "camera",
+      }),
+      CommandSchema.parse({
+        type: "setSource",
+        src: "screen.mp4",
+        role: "screen",
+      }),
+    ],
+    {
+      newId: countingIds,
+      frameSize: { width: 1920, height: 1080 },
+      mediaSizes: new Map([
+        ["camera.mp4", { width: 1920, height: 1080 }],
+        ["screen.mp4", { width: 1920, height: 1080 }],
+      ]),
+    },
+  );
+  expect(roles.clips.map(({ id, scene }) => [id, scene])).toEqual([
+    ["fitted", undefined],
+    ["cam", "camera"],
+  ]);
+  expect(() =>
+    placeIn(roles, { type: "setScene", from: 0, to: 300, scene: "side" }),
+  ).toThrow(
+    "screen.mp4 has its own box or fit. Reset its box and set its fit to Contain, or leave its scene at None.",
+  );
+  expect(() =>
+    placeIn(roles, {
+      type: "setClip",
+      clipId: "cam",
+      style: { objectFit: "fill" },
+    }),
+  ).toThrow("camera.mp4 is placed by its scene.");
+});
