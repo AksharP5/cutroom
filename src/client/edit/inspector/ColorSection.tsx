@@ -356,7 +356,10 @@ export function ColorSection({
 }: Props) {
   // A video or image can be graded alone or with every clip of its file.
   const media =
-    clip.kind === "video" || clip.kind === "image" ? clip.src : null;
+    (clip.kind === "video" || clip.kind === "image") &&
+    !clip.sourceRestrictions?.grade
+      ? clip.src
+      : null;
   const [scope, setScope] = useState<"clip" | "source">("clip");
   const source = scope === "source" && media !== null ? media : undefined;
   const sourceGrade = useTimeline((state) =>
@@ -365,8 +368,7 @@ export function ColorSection({
       : (state.view?.timeline.sourceGrades?.[media] ?? null),
   );
   const grade = source === undefined ? clip.grade : sourceGrade;
-  const restriction =
-    source === undefined ? clip.sourceRestrictions?.grade : undefined;
+  const restriction = clip.sourceRestrictions?.grade;
   const locked = disabled || !!restriction;
   const bypass = useGradeBypass((state) => state.bypass);
   const { luts, reload } = useLuts(projectId, open);
@@ -491,12 +493,28 @@ export function ColorSection({
       >
         <ArrowCounterClockwise size={12} aria-hidden />
       </button>
-      {media !== null && !clip.sourceRestrictions?.grade && (
+      {media !== null && (
         <div className="inspector-color-scope">
           <div
             className="inspector-segments"
             role="radiogroup"
             aria-label="Grade"
+            // The arrows move the choice, as native radios do, so the timeline never sees them.
+            onKeyDown={(event) => {
+              if (
+                disabled ||
+                !["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(
+                  event.key,
+                )
+              )
+                return;
+              event.preventDefault();
+              const next = scope === "clip" ? "source" : "clip";
+              setScope(next);
+              event.currentTarget
+                .querySelectorAll<HTMLButtonElement>("[role=radio]")
+                [next === "clip" ? 0 : 1]?.focus();
+            }}
           >
             {(["clip", "source"] as const).map((each) => (
               <button

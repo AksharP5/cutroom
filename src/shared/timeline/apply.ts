@@ -2762,7 +2762,14 @@ const sameSourceSpan = (a: Clip, b: Clip) =>
   a.versionSilent === b.versionSilent;
 
 /** Validates the result of a command and settles derived state: references, duration, and order. */
-function settle(before: Timeline, after: Timeline): Timeline {
+function settle(before: Timeline, edited: Timeline): Timeline {
+  // Effective grades first, so a source grade obeys the same locks as a clip's own.
+  const after = {
+    ...edited,
+    clips: edited.clips.map((clip) =>
+      followSourceGrade(clip, edited.sourceGrades),
+    ),
+  };
   const previous = new Map(before.clips.map((clip) => [clip.id, clip]));
   const current = new Map(after.clips.map((clip) => [clip.id, clip]));
   const locked = new Set(
@@ -2847,8 +2854,7 @@ function settle(before: Timeline, after: Timeline): Timeline {
   return normalizeTimeline({
     ...after,
     duration: durationAfter(before, after.clips, after.duration),
-    clips: after.clips.map((each) => {
-      const clip = followSourceGrade(each, after.sourceGrades);
+    clips: after.clips.map((clip) => {
       if (!clip.startRef) return clip;
       const target = current.get(clip.startRef.clipId);
       return target && clip.start === clipEnd(target) + clip.startRef.offset
@@ -2867,7 +2873,12 @@ function followSourceGrade(clip: Clip, grades: Timeline["sourceGrades"]): Clip {
       ? grades?.[clip.src]
       : undefined;
   if (clip.gradeFrom) {
-    if (source) return clip;
+    // A pasted clip or a switched version can carry another source grade's value.
+    if (source)
+      return clip.grade === source ||
+        JSON.stringify(clip.grade) === JSON.stringify(source)
+        ? clip
+        : { ...clip, grade: source };
     const { gradeFrom: _, ...own } = clip;
     return { ...own, grade: null };
   }

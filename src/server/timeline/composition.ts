@@ -3651,11 +3651,6 @@ export function patchComposition(
       const indent = last ? indentOf(html, last[1].start) : "";
       const attrs = template?.attrs ??
         snapshot?.attrs ?? { style: fittedMedia };
-      // A still of a clip that follows its source grade keeps that grade as its own.
-      const followed =
-        clip.grade &&
-        attrs[GRADE_ATTRIBUTE] === undefined &&
-        cutroomGroups.has(attrs[COLOR_GROUP_ATTRIBUTE]);
       inserts.set(at, [
         ...(inserts.get(at) ?? []),
         `\n${indent}${insertMarkup(
@@ -3664,7 +3659,8 @@ export function patchComposition(
           fps,
           mix,
           transitionChanges({}, clip, under(clip.id), fps),
-          followed
+          // A still keeps the grade its video showed as its own.
+          clip.grade && !clip.gradeFrom
             ? { ...attrs, [GRADE_ATTRIBUTE]: writeGrade(clip.grade)! }
             : attrs,
           freezeExports.get(clip.src!),
@@ -3709,9 +3705,17 @@ export function patchComposition(
       const at = lastClip
         ? elementEnd(parsed, lastClip[1], lastClip[0])
         : parsed.root.openEnd;
+      const copied = snapshot.elements.get(template.id)!.attrs[
+        COLOR_GROUP_ATTRIBUTE
+      ];
+      // The copy's own source group is resolved again here; only an authored group carries over.
       const colorGroup = colorGroupOf(
         clip,
-        snapshot.elements.get(template.id)!.attrs[COLOR_GROUP_ATTRIBUTE],
+        [...snapshot.sourceGradeGroups.values()].some(
+          ({ attrs }) => attrs.id === copied,
+        )
+          ? undefined
+          : copied,
       );
       inserts.set(at, [
         ...(inserts.get(at) ?? []),

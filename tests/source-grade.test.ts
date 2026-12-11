@@ -1,5 +1,9 @@
 import { expect, test } from "bun:test";
-import { applyAll, canonicalTimeline } from "../src/shared/timeline/apply";
+import {
+  applyAll,
+  canonicalTimeline,
+  copyClips,
+} from "../src/shared/timeline/apply";
 import type { ClipOrigin } from "../src/shared/timeline/apply";
 import {
   CommandSchema,
@@ -24,17 +28,29 @@ const page = `<!doctype html><html><head><style>html,body{margin:0;background:#1
 <video id="cam-2" src="camera.mkv" muted data-start="6" data-duration="3" data-media-start="10" data-track-index="0" style="${fill}"></video>
 </main></body></html>`;
 
-function edit(html: string, commands: CommandInput[]) {
+function edit(html: string, commands: CommandInput[], copied?: string) {
   const parsed = parseComposition(html, emptyTimelineSettings());
+  const snapshot = copied && parseComposition(copied, emptyTimelineSettings());
   const origins = new Map<string, ClipOrigin>();
   const timeline = canonicalTimeline(
     applyAll(
       parsed.timeline,
       commands.map((command) => CommandSchema.parse(command)),
-      { onCreate: (id, origin) => origins.set(id, origin), newId: countingIds },
+      {
+        onCreate: (id, origin) => origins.set(id, origin),
+        newId: countingIds,
+        clipboards: new Map(
+          snapshot ? [["copy", copyClips(snapshot.timeline, ["cam"])]] : [],
+        ),
+      },
     ),
   );
-  const written = patchComposition(parsed, timeline, origins);
+  const written = patchComposition(
+    parsed,
+    timeline,
+    origins,
+    new Map(snapshot ? [["copy", snapshot]] : []),
+  );
   return {
     html: written,
     intended: timeline,
@@ -168,4 +184,56 @@ test("export and the footage pipeline draw source-graded clips from source, with
   const pipeline = planPreviewPipeline(html, fps);
   if ("reason" in pipeline) throw new Error(pipeline.reason);
   expect(pipeline.hyperframes).toEqual({});
+});
+
+test("a pasted clip follows the file's source grade as it is now, or none once it is gone", () => {
+  const graded = edit(page, [
+    { type: "setSourceGrade", src: "camera.mkv", grade: warm },
+  ]).html;
+  const tint = { adjust: { temperature: 0.2, tint: 0.1 } };
+  const changed = edit(graded, [
+    {
+      type: "setSourceGrade",
+      src: "camera.mkv",
+      grade: { adjust: { tint: 0.1 } },
+    },
+  ]).html;
+  const paste = { type: "paste", clipboardId: "copy", at: 270 } as const;
+  const pasted = edit(changed, [paste], graded);
+  expect(pasted.timeline).toEqual(pasted.intended);
+  expect(grades(pasted.html)["cam-2"]).toEqual([tint, "source"]);
+
+  const ungraded = edit(graded, [
+    { type: "setSourceGrade", src: "camera.mkv", grade: null },
+  ]).html;
+  const loose = edit(ungraded, [paste], graded);
+  expect(loose.timeline).toEqual(loose.intended);
+  expect(loose.html).not.toContain("data-color-group");
+});
+
+test("a first source grade is refused while a piece of the file is on a locked track", () => {
+  const { timeline } = parseComposition(page, emptyTimelineSettings());
+  const locked = {
+    ...timeline,
+    tracks: timeline.tracks.map((track) => ({ ...track, locked: true })),
+  };
+  expect(() =>
+    applyAll(locked, [
+      CommandSchema.parse({
+        type: "setSourceGrade",
+        src: "camera.mkv",
+        grade: warm,
+      }),
+    ]),
+  ).toThrow("Track 0 is locked.");
+});
+
+test("a still frozen in the same edit as a first source grade keeps that grade", () => {
+  const frozen = edit(page, [
+    { type: "setSourceGrade", src: "camera.mkv", grade: warm },
+    { type: "freeze", clipId: "cam", at: 30, mode: "replace" },
+  ]);
+  expect(frozen.timeline).toEqual(frozen.intended);
+  const still = frozen.timeline.clips.find(({ kind }) => kind === "image");
+  expect([still?.grade, still?.gradeFrom]).toEqual([warm, undefined]);
 });
