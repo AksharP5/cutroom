@@ -13,6 +13,7 @@ import type {
   RefObject,
 } from "react";
 import { Faders, Plus } from "@phosphor-icons/react";
+import { z } from "zod";
 import { getAudioFxDef } from "@hyperframes/core/audio-fx";
 import {
   MAX_AUDIO_GAIN,
@@ -20,6 +21,11 @@ import {
   audioGainToDb,
 } from "@hyperframes/core/audio-gain";
 import { MIN_MAIN_VOLUME } from "../../shared/timeline/schema";
+import {
+  LoudnessReportSchema,
+  type LoudnessReport,
+} from "../../shared/timeline/loudness";
+import { formatTimecode } from "../../shared/timeline/timecode";
 import type {
   AudioGroup,
   CommandInput,
@@ -36,6 +42,7 @@ import { audioLevels } from "../edit/levels";
 import { previewMix } from "../edit/preview";
 import type { MixScope } from "../edit/preview";
 import { editTimeline, useTimeline } from "../edit/timeline";
+import { transport } from "../edit/transport";
 import { openFile } from "../edit/code/code";
 import { showToast, useWorkspace } from "../workspace";
 import { meterPainter } from "./meters";
@@ -625,7 +632,110 @@ function Strip({
         )}
       </div>
       <Fader model={model} scope={scope} />
+      {model.kind === "main" && <MainLoudness scope={scope} />}
     </div>
+  );
+}
+
+/**
+ * Main's loudness, measured on the server from a render of the mix. It asks again 2 s after each
+ * edit; the server answers at once when the sound did not change, so only a slow answer dims it.
+ */
+function MainLoudness({ scope }: { scope: MixScope }) {
+  const timeline = useTimeline((state) => state.view?.timeline);
+  const [report, setReport] = useState<LoudnessReport | null>(null);
+  const [stale, setStale] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+  const asked = useRef(false);
+  useEffect(() => {
+    if (!timeline) return;
+    const controller = new AbortController();
+    let dim: number | undefined;
+    const measure = async () => {
+      dim = window.setTimeout(() => setStale(true), 1000);
+      const url = `/api/projects/${encodeURIComponent(scope.projectId)}/loudness?composition=${encodeURIComponent(scope.composition)}`;
+      // A long timeline's first scan outlasts one request, which answers 202 while it runs.
+      let response: Response;
+      do {
+        response = await fetch(url, { signal: controller.signal });
+        if (!response.ok) {
+          const body = await response.json().catch(() => null);
+          const error = z.object({ error: z.string() }).safeParse(body);
+          throw new Error(
+            error.success
+              ? error.data.error
+              : `Measuring the mix failed (${response.status}).`,
+          );
+        }
+      } while (response.status !== 200);
+      setReport(LoudnessReportSchema.parse(await response.json()));
+      setFailure(null);
+    };
+    const timer = window.setTimeout(
+      () =>
+        void measure()
+          .catch((error: unknown) => {
+            if (controller.signal.aborted) return;
+            setFailure(error instanceof Error ? error.message : String(error));
+          })
+          .finally(() => {
+            window.clearTimeout(dim);
+            if (!controller.signal.aborted) setStale(false);
+          }),
+      asked.current ? 2000 : 0,
+    );
+    asked.current = true;
+    return () => {
+      window.clearTimeout(timer);
+      window.clearTimeout(dim);
+      controller.abort();
+    };
+  }, [timeline, scope.projectId, scope.composition]);
+  const fps = timeline?.fps;
+  const row =
+    (name: string) =>
+    ({ start, lufs }: LoudnessReport["loudest"][number]): MenuItem => ({
+      label: `${name} ${fps ? formatTimecode(start, fps) : start} ${lufs.toFixed(1)} LUFS`,
+      run: () => transport.seek(start),
+    });
+  const items: MenuItem[] = report
+    ? [
+        ...report.loudest.map(row("Loudest")),
+        ...(report.loudest.length && report.quietest.length
+          ? ["separator" as const]
+          : []),
+        ...report.quietest.map(row("Quietest")),
+      ]
+    : [];
+  return (
+    <button
+      type="button"
+      className="mixer-loudness"
+      data-stale={stale || failure || !report ? "" : undefined}
+      aria-label="Loudness stretches"
+      title={failure ?? undefined}
+      disabled={!items.length}
+      onClick={(event) =>
+        openContextMenu(event, "Loudness", items, event.currentTarget)
+      }
+    >
+      <span>
+        {failure
+          ? "Not measured"
+          : !report
+            ? "LUFS"
+            : report.lufs === null
+              ? "Silent"
+              : `${report.lufs.toFixed(1)} LUFS`}
+      </span>
+      {!failure && (
+        <span>
+          {report?.truePeak == null
+            ? "dBTP"
+            : `${report.truePeak.toFixed(1)} dBTP`}
+        </span>
+      )}
+    </button>
   );
 }
 

@@ -96,20 +96,29 @@ export function lookClip(timeline: Timeline): Clip {
   };
 }
 
-/** The command that changes the grade colour controls show for `clipId`: the look's or a clip's. */
+/**
+ * The command that changes the grade colour controls show for `clipId`: the look's, a clip's, or
+ * with `src` the source grade of that file.
+ */
 export const gradeCommand = (
   clipId: string,
   grade: GradeEdit | null,
+  src?: string,
 ): CommandInput =>
-  clipId === LOOK_ID
-    ? { type: "setLook", grade }
-    : { type: "setClip", clipId, grade };
+  src !== undefined
+    ? { type: "setSourceGrade", src, grade }
+    : clipId === LOOK_ID
+      ? { type: "setLook", grade }
+      : { type: "setClip", clipId, grade };
 
 /** The saved grade those controls edit; undefined when the clip is gone. */
 export const savedGrade = (
   timeline: Timeline,
   clipId: string,
+  src?: string,
 ): Grade | null | undefined =>
-  clipId === LOOK_ID
-    ? (timeline.look ?? null)
-    : timeline.clips.find(({ id }) => id === clipId)?.grade;
+  src !== undefined
+    ? (timeline.sourceGrades?.[src] ?? null)
+    : clipId === LOOK_ID
+      ? (timeline.look ?? null)
+      : timeline.clips.find(({ id }) => id === clipId)?.grade;
