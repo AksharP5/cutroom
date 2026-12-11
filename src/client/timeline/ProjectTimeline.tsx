@@ -9,7 +9,7 @@ import { audioGainToText } from "@hyperframes/core/audio-gain";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { ReviewItem, ReviewStatus } from "../../shared/review";
 import { toFrames } from "../../shared/timeline/apply";
-import { audioTrackRoles } from "../../shared/timeline/schema";
+import { audioTrackRoles, isAudioKind } from "../../shared/timeline/schema";
 import type { AudioTrackRole } from "../../shared/timeline/schema";
 import {
   audioTrackRoleLabels,
@@ -299,9 +299,15 @@ export function ProjectTimeline({
     };
     let note: string | null = null;
     let noChanges = false;
+    const sounds =
+      useTimeline
+        .getState()
+        .view?.timeline.clips.filter(
+          (clip) => target.selection.has(clip.id) && isAudioKind(clip.kind),
+        ).length ?? 0;
     void editTimeline(
       projectId,
-      "Add transition",
+      scope === "audio" && sounds > 1 ? "Batch fades" : "Add transition",
       (current) => {
         const added = addTransition(current, target, scope);
         note = added.note;

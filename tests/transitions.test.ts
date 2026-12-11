@@ -285,7 +285,7 @@ test("Ctrl+T, Alt+T and Shift+T pick the nearest cut and shorten to fit with a r
   ).toEqual([{ type: "setTransition", from: "a", to: "b", transition: null }]);
 });
 
-test("a selected run adds every in-scope cut and skips a cut without handles", () => {
+test("a selected sound run crossfades each cut for 2 frames, skips a continuing source and a cut without handles, and fades its open start", () => {
   const original = shots.replace(
     "</main>",
     `<audio id="sc" src="talk.mp4" data-start="6" data-duration="3" data-media-start="17" data-track-index="1"></audio>
@@ -298,23 +298,54 @@ test("a selected run adds every in-scope cut and skips a cut without handles", (
     "audio",
   );
   expect(result.note).toBe("1 cut had too little media for a transition.");
+  const cross: Transition = { ...second, duration: 2 };
   expect(result.commands).toEqual([
     {
       type: "setTransitions",
-      cuts: [
-        { from: "sa", to: "sb", transition: second },
-        { from: "sb", to: "sc", transition: second },
-      ],
+      cuts: [{ from: "sb", to: "sc", transition: cross }],
     },
+    { type: "setClip", clipId: "sa", fadeIn: 3 },
   ]);
   const changed = clips(edit(original, result.commands));
-  expect(changed.sb).toMatchObject({
-    transitionIn: second,
-    transitionOut: second,
+  expect(changed.sa).toMatchObject({
+    fadeIn: 3,
+    fadeOut: 0,
+    transitionOut: null,
   });
+  expect(changed.sb).toMatchObject({
+    transitionIn: null,
+    transitionOut: cross,
+  });
+  expect(changed.sd?.fadeOut).toBe(0);
   expect(changed.b?.transitionIn).toBeNull();
   expect(changed.sd?.transitionIn).toBeNull();
   expect(changed.se?.transitionIn).toBeNull();
+});
+
+test("batch fades give an open end only the frames its crossfade leaves, so the crossfade stays", () => {
+  const original = page(
+    [
+      `<audio id="x" src="talk.mp4" data-start="0" data-duration="3" data-media-start="1" data-track-index="0"></audio>`,
+      `<audio id="y" src="talk.mp4" data-start="3" data-duration="0.1" data-media-start="10" data-track-index="0"></audio>`,
+    ].join("\n"),
+  );
+  const cross: Transition = { ...second, duration: 2 };
+  const crossed = edit(original, [
+    { type: "setTransition", from: "x", to: "y", transition: cross },
+  ]);
+  const result = addTransition(
+    parse(crossed).timeline,
+    { frame: 0, selection: new Set(["x", "y"]) },
+    "audio",
+  );
+  expect(result.commands).toEqual([
+    { type: "setClip", clipId: "x", fadeIn: 3 },
+    { type: "setClip", clipId: "y", fadeOut: 2 },
+  ]);
+  expect(clips(edit(crossed, result.commands)).y).toMatchObject({
+    transitionIn: cross,
+    fadeOut: 2,
+  });
 });
 
 test("a clip's own volume points play on the frames they are drawn at when a transition starts its element early", () => {

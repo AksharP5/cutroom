@@ -163,7 +163,6 @@ export function setSourceVideoTiming(video: NonNullable<MediaInfo["video"]>) {
 /** Switches the viewer between the loaded source and the timeline; only one of them plays. */
 export function showSource(shown: boolean) {
   sourceSessionEpoch++;
-  if (!useSource.getState().file) return;
   stop(shown ? transport : sourcePlayer);
   useSource.setState({ shown });
 }
@@ -172,6 +171,12 @@ export function closeSource() {
   sourceSessionEpoch++;
   stop(sourcePlayer);
   useSource.setState({ file: null, shown: false });
+  const { fps } = sourcePlayer.use.getState();
+  sourcePlayer.setTimeline({
+    fps,
+    duration: 0,
+    range: { in: null, out: null },
+  });
 }
 
 /** Sets the loaded file's marks, which it keeps while other files are open. */
