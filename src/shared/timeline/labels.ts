@@ -533,8 +533,19 @@ export function editLabel(
                   : `${pending ? "Add" : "Added"} ${command.property === "opacity" ? "an" : "a"} ${what} at ${at(command.frame)}`;
           return `${sentence}${named ? ` on ${target([command.clipId])}` : ""}`;
         }
-        case "setTransitions":
-          return `${pending ? "Add" : "Added"} ${command.cuts.length} ${command.cuts.length === 1 ? "transition" : "transitions"}`;
+        case "setTransitions": {
+          const fades = command.fades.reduce(
+            (count, { fadeIn, fadeOut }) =>
+              count + (fadeIn ? 1 : 0) + (fadeOut ? 1 : 0),
+            0,
+          );
+          const parts = [
+            command.cuts.length &&
+              `${command.cuts.length} ${command.cuts.length === 1 ? "transition" : "transitions"}`,
+            fades && `${fades} ${fades === 1 ? "fade" : "fades"}`,
+          ].filter(Boolean);
+          return `${pending ? "Add" : "Added"} ${parts.join(" and ")}`;
+        }
         case "setTransition": {
           const cut = named
             ? ` between ${target([command.from, command.to])}`
