@@ -10,7 +10,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
-import { freemem, tmpdir } from "node:os";
+import { constants, freemem, setPriority, tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { encoderJobOptions } from "@hyperframes/studio-server/encoder-options";
@@ -824,6 +824,9 @@ export function createRenderWorkers(configuration: {
           },
         );
         worker = child;
+        // Before the worker reads its input, so every encoder and browser it starts inherits the
+        // lower priority and the editor keeps playing smoothly beside the export.
+        setPriority(child.pid, constants.priority.PRIORITY_BELOW_NORMAL);
         child.stdin.write(
           JSON.stringify({
             projectDir: options.project.dir,

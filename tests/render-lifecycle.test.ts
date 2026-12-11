@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { constants, tmpdir } from "node:os";
 import { join } from "node:path";
 import { createStudioApi } from "@hyperframes/studio-server";
 import { z } from "zod";
@@ -121,6 +121,45 @@ test("a closed thumbnail renderer cannot reopen Chromium for a late capture", as
   });
   expect(capture).toBeNull();
   await renderer.close();
+});
+
+test("an export's encoders and browsers run below the editor's priority", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "cutroom-render-priority-"));
+  const workerPath = join(directory, "worker.mjs");
+  const priorityPath = join(directory, "encoder-priority");
+  await writeFile(
+    workerPath,
+    `import { execFileSync } from "node:child_process";
+import { writeFileSync } from "node:fs";
+for await (const chunk of process.stdin);
+const priority = execFileSync(process.execPath, ["-e", "console.log(require('node:os').getPriority())"], { encoding: "utf8" });
+writeFileSync(${JSON.stringify(priorityPath)}, priority.trim());
+console.log('CUTROOM_RENDER:' + JSON.stringify({type:"progress",progress:1,stage:"ready"}));
+setInterval(() => {}, 1000);
+`,
+  );
+  const workers = createRenderWorkers({
+    scratchDir: join(directory, "scratch"),
+    workerPath,
+    stopTimeoutMs: 40,
+  });
+  try {
+    const state = workers.start({
+      project: { id: "test", dir: directory },
+      outputPath: join(directory, "render.mp4"),
+      format: "mp4",
+      fps: { num: 1, den: 1 },
+      quality: "draft",
+      jobId: "test",
+    });
+    await waitFor(() => state.stage === "ready");
+    expect(Number(await readFile(priorityPath, "utf8"))).toBe(
+      constants.priority.PRIORITY_BELOW_NORMAL,
+    );
+  } finally {
+    await workers.cancelAll();
+    await rm(directory, { recursive: true, force: true });
+  }
 });
 
 test("a malformed worker event fails the job and still reaps the worker", async () => {
