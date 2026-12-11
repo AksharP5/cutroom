@@ -1,6 +1,6 @@
 import { expect, test } from "./fixtures";
 import { ProjectSchema } from "../src/shared/project";
-import { hint, keymap } from "../src/client/keymap";
+import { keymap } from "../src/client/keymap";
 import { menuRow } from "./menus";
 import { seekFrame } from "./position-helpers";
 
@@ -32,7 +32,11 @@ test("tool icons are named by their key, and the tooltip waits once then follows
       "aria-keyshortcuts",
       keymap[action].keys[0]!,
     );
-    await expect(button).toHaveAttribute("title", hint(action));
+    await expect(button).toHaveAttribute("data-tip", keymap[action].label);
+    await expect(button).toHaveAttribute(
+      "data-tip-keys",
+      keymap[action].keys.join(", "),
+    );
     await page.keyboard.press(keymap[action].keys[0]!);
     await expect(button).toHaveAttribute("aria-pressed", "true");
     await expect(page.locator('.edit-tool[aria-pressed="true"]')).toHaveCount(
@@ -74,20 +78,15 @@ test("tool icons are named by their key, and the tooltip waits once then follows
       1,
     );
   }
-  // Each group of tools has its own tooltip; found through a button, so the test holds wherever
-  // the group sits.
   const button = (label: string) =>
     page.getByRole("button", { name: label, exact: true });
-  const tipOf = (label: string) =>
-    page.locator(`.edit-tool-group:has([aria-label="${label}"]) .edit-tooltip`);
+  const tooltip = page.locator(".tooltip");
   // Times, in the page, the next opening of a button's tooltip from the pointer arriving on it.
   // A timer never fires early, so a slow machine can only make the wait look longer.
   const timeNextOpen = (label: string) =>
     page.evaluate((label) => {
       const target = document.querySelector(`[aria-label="${label}"]`)!;
-      const tip = target
-        .closest(".edit-tool-group")!
-        .querySelector<HTMLElement>(".edit-tooltip")!;
+      const tip = document.querySelector<HTMLElement>(".tooltip")!;
       delete tip.dataset.waited;
       target.addEventListener(
         "pointerenter",
@@ -102,17 +101,16 @@ test("tool icons are named by their key, and the tooltip waits once then follows
         { once: true },
       );
     }, label);
-  const waited = async (label: string) => {
-    await expect(tipOf(label)).toHaveAttribute("data-waited");
-    return Number(await tipOf(label).getAttribute("data-waited"));
+  const waited = async () => {
+    await expect(tooltip).toHaveAttribute("data-waited");
+    return Number(await tooltip.getAttribute("data-waited"));
   };
 
   // A pointer passing over the tools shows nothing: the first tooltip waits 500 ms.
   const trim = name("editTrim");
-  const tooltip = tipOf(trim);
   await timeNextOpen(trim);
   await button(trim).hover();
-  expect(await waited(trim)).toBeGreaterThan(495);
+  expect(await waited()).toBeGreaterThan(495);
   await expect(tooltip).toHaveText(
     keymap.editTrim.label + keymap.editTrim.keys[0],
   );
@@ -136,11 +134,13 @@ test("tool icons are named by their key, and the tooltip waits once then follows
     blade!.x + blade!.width / 2,
     blade!.y + blade!.height / 2,
   );
-  expect(await waited(bladeName)).toBeLessThan(100);
+  expect(await waited()).toBeLessThan(100);
   await page.mouse.move(600, 500);
-  await expect(tipOf(bladeName)).toBeHidden();
+  await expect(tooltip).toBeHidden();
   const snapping = tools.getByRole("button", { name: "Snapping", exact: true });
-  await expect(snapping).toHaveAttribute("title", "Snapping (Alt+C)");
+  await expect(snapping).not.toHaveAttribute("title");
+  await expect(snapping).toHaveAttribute("data-tip", "Snapping");
+  await expect(snapping).toHaveAttribute("data-tip-keys", "Alt+C");
   await expect(snapping).toHaveAttribute("aria-pressed", "true");
   await page.keyboard.press("Alt+c");
   await expect(snapping).toHaveAttribute("aria-pressed", "false");

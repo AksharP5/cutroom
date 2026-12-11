@@ -845,9 +845,16 @@ async function encodePartAttempt(
       continue;
     }
     const layer = opened++;
-    inputs[layer] = ["-i", piece.foreground.path];
     const offset = piece.start - piece.foreground.start;
-    const title = `[${layer}:v]trim=start_frame=${offset}:end_frame=${offset + piece.end - piece.start},settb=1/${fps.num},setpts=N*${fps.den}`;
+    // The layer is intra-frame. Seek to its packet, not a fractional frame that can round back.
+    inputs[layer] = [
+      ...(offset > 0
+        ? ["-ss", `${Math.floor((offset * fps.den * 1e6) / fps.num)}us`]
+        : []),
+      "-i",
+      piece.foreground.path,
+    ];
+    const title = `[${layer}:v]trim=end_frame=${piece.end - piece.start},settb=1/${fps.num},setpts=N*${fps.den}`;
     chains.push(`${base}[base${index}]`);
     // The title layer is limited-range BT.709 with straight alpha; naming the matrix keeps the
     // conversion from depending on how FFmpeg carries the tag.

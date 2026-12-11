@@ -954,7 +954,10 @@ export function EditPage({
               className="edit-icon"
               aria-label="Fullscreen"
               aria-pressed={fullscreen}
-              title={hint("workspaceViewerModeCinemaViewer")}
+              data-tip={keymap.workspaceViewerModeCinemaViewer.label}
+              data-tip-keys={keymap.workspaceViewerModeCinemaViewer.keys.join(
+                ", ",
+              )}
               onClick={toggleFullscreen}
             >
               {fullscreen ? <CornersIn /> : <CornersOut />}
