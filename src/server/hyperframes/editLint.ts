@@ -95,7 +95,7 @@ export function lintEdit(
       angle.size,
       frame,
     );
-    if (!enabled) continue;
+    if (!enabled || !enabledTracks.has(clip.track)) continue;
     const fit = Math.min(
       frame.width / angle.size.width,
       frame.height / angle.size.height,

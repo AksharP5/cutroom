@@ -3,6 +3,62 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createLinter } from "../src/server/hyperframes/lint";
+import { createHyperframesApi } from "../src/server/hyperframes/api";
+import { LintReportSchema } from "../src/shared/lint";
+import { emptyTimelineSettings } from "../src/shared/timeline/schema";
+import { newTrack } from "../src/shared/timeline/tracks";
+import { projectFixture } from "./project-fixture";
+
+test("an unopened timeline's crop warning follows head and track changes without HTML edits", async () => {
+  const project = await projectFixture();
+  const editor = createHyperframesApi(project.store, project.review);
+  project.app.route("/api", editor);
+  try {
+    const created = await project.store.create({ name: "Framing" });
+    await writeFile(
+      join(created.path, "Other.html"),
+      `<main data-composition-id="other" data-duration="2" data-no-timeline>
+<video id="cam" src="cam.mp4" muted data-start="0" data-duration="2" data-track-index="1" data-link="take" data-cutroom-scene="side"></video>
+<video id="screen" src="screen.mp4" muted data-start="0" data-duration="2" data-track-index="0" data-link="take" data-cutroom-scene="side"></video>
+</main>`,
+    );
+    const document = await project.store.document(created);
+    const settings = emptyTimelineSettings();
+    document.timelines["Other.html"] = settings;
+    const camera = newTrack(1, "video");
+    settings.tracks.push(camera);
+    const size = { width: 1920, height: 1080 };
+    settings.sources = {
+      "cam.mp4": { role: "camera", size },
+      "screen.mp4": { role: "screen", size },
+    };
+    const crops = async () => {
+      await writeFile(
+        join(created.path, "cutroom.json"),
+        JSON.stringify(document),
+      );
+      const response = await project.app.request(
+        `/api/projects/${created.id}/lint?composition=index.html`,
+      );
+      return LintReportSchema.parse(await response.json()).findings.filter(
+        ({ code }) => code === "scene_head_cropped",
+      );
+    };
+    expect(await crops()).toHaveLength(0);
+    settings.sources["cam.mp4"]!.head = {
+      x: 0.33,
+      y: 0.1,
+      width: 0.34,
+      height: 0.65,
+    };
+    expect(await crops()).toHaveLength(1);
+    camera.enabled = false;
+    expect(await crops()).toHaveLength(0);
+  } finally {
+    await editor.dispose();
+    await project.close();
+  }
+});
 
 test("lint warns about a sliver between clips, a cropped head and a Camera half piece left empty", async () => {
   const dir = await mkdtemp(join(tmpdir(), "edit-lint-"));
