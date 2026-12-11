@@ -2714,6 +2714,7 @@ function cutAndTextRestrictions(
     };
   const source = parsed.html.slice(element.start, element.end);
   if (
+    /<[a-z]/i.test(source.slice(1)) &&
     scanHtmlOpeningTags(source)
       .slice(1)
       .some((span) => span.attributes.some((item) => item.name === "id"))
@@ -3368,7 +3369,9 @@ function generatedStyleEdits(
       keyframeStyle(
         clips.flatMap(
           (clip) =>
-            keyframesAttribute(elementClip(clip, fps).keyframes, fps) ?? [],
+            (clip.keyframes &&
+              keyframesAttribute(elementClip(clip, fps).keyframes, fps)) ??
+            [],
         ),
         fps,
       ),
@@ -3504,6 +3507,8 @@ export function patchComposition(
   /** Export-colour stills by their authored preview `src`. */
   freezeExports: ReadonlyMap<string, string> = new Map(),
   format?: ProjectFormat,
+  /** The media facts the caller reads the written source back with, so the two reads share one projection. */
+  readBack?: Pick<ProjectionOptions, "silentMedia" | "mediaFiles">,
 ): string {
   const { html, timeline: before } = parsed;
   const { fps } = after;
@@ -3956,6 +3961,8 @@ export function patchComposition(
       scope: parsed.scope,
       fonts: parsed.fonts,
       mediaLengths,
+      silentMedia: readBack?.silentMedia,
+      mediaFiles: readBack?.mediaFiles,
     }),
   );
 }

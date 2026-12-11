@@ -245,6 +245,8 @@ export async function createProjectStore(options: {
     }),
   );
   const documentReads = new WeakMap<ProjectDocument, string | null>();
+  // Readers may change the document they get, so each gets its own copy of the validated one.
+  let validated: { raw: string; value: ProjectDocument } | undefined;
   const queues = new Map<string, Promise<unknown>>();
   const operations = new Set<Promise<unknown>>();
   let closing: Promise<void> | undefined;
@@ -472,6 +474,7 @@ export async function createProjectStore(options: {
       documentReads.set(value, null);
       return value;
     }
+    if (validated?.raw === raw) return copyDocument(validated);
     let json: unknown;
     try {
       json = JSON.parse(raw);
@@ -480,8 +483,19 @@ export async function createProjectStore(options: {
     }
     const parsed = ProjectDocumentSchema.safeParse(json);
     if (!parsed.success) throw new ProjectDocumentError("is invalid");
-    documentReads.set(parsed.data, raw);
-    return parsed.data;
+    validated = { raw, value: parsed.data };
+    return copyDocument(validated);
+  };
+  const copyDocument = ({
+    raw,
+    value,
+  }: {
+    raw: string;
+    value: ProjectDocument;
+  }) => {
+    const copy = structuredClone(value);
+    documentReads.set(copy, raw);
+    return copy;
   };
   const documentMutation = async (
     project: Project,
