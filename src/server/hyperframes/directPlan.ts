@@ -353,7 +353,8 @@ export function checkStylesheet(
             ? declaration.property === "box-sizing" ||
               declaration.property === "z-index"
             : FREE_PROPERTIES.has(declaration.property) ||
-              declaration.property === "custom" ||
+              (declaration.property === "custom" &&
+                declaration.value.name.startsWith("--")) ||
               pinned.has(key(declaration));
           if (!allowed) {
             refusal = `a stylesheet sets ${declaration.property} on <${element.tagName}>`;
