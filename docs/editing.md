@@ -246,6 +246,7 @@ Shift+7, or Mixer in the bar's More menu, opens the mixer in place of the meter 
 - **Solo and mute**: bus solo works like track solo and is saved and exported: while anything is soloed, a clip sounds when its track or its bus is soloed. Mute wins over solo. A strip that another solo silences dims its meter. The export dialog names soloed and muted tracks and buses.
 - **New bus**: with clips that have sound selected, New bus makes a bus from them and opens its name ("Bus 1") for typing; Enter or leaving the field keeps it, Esc keeps Bus 1.
 - **Main** is the master: the mix's effects, such as the Loudness gain Normalize mix sets, and Main gain after them, which preview and export both apply.
+- **Loudness**: under Main's gain, the mix's integrated loudness and true peak, such as "-17.7 LUFS" and "-4.2 dBTP", measured with FFmpeg's EBU R128 meter from a render of the sound alone. Each bus is rendered once before its fader and kept in `.cutroom/cache/loudness`, so after a fader or Main change the figure returns in seconds; the first measure of a long timeline takes about as long as exporting its sound. While the mixer is open it measures again 2 s after each edit, and the old figure dims while a new one is on its way. Click it for the three loudest and three quietest 3-second stretches; a row moves the playhead there.
 
 Drawing bus automation by hand is not supported yet; a bus's lane is played and shown, and agents can clear it.
 
