@@ -146,11 +146,18 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
       expect(metadata.count).toBe(3);
       expect(metadata.sheets[0]!.columns).toBe(3);
       expect(metadata.sheets[0]!.rows).toBe(1);
-      const sprite = await fixture.app.request(metadata.sheets[0]!.spriteUrl);
+      const sprite = await ready(() =>
+        fixture.app.request(metadata.sheets[0]!.spriteUrl),
+      );
       expect(sprite.status).toBe(200);
       expect(sprite.headers.get("cache-control")).toContain("immutable");
       const image = Buffer.from(await sprite.arrayBuffer());
       expect([...image.subarray(0, 2)]).toEqual([255, 216]);
+      while (
+        !(await routes.media.request(project, "sample.mkv", "filmstrip"))
+          .artifact
+      )
+        await Bun.sleep(10);
       await routes.dispose();
       restarted = createMediaService({
         workerUrl: new URL("file:///missing-worker.ts"),

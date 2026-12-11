@@ -52,10 +52,8 @@ if(task.kind === "probe") {
   await Bun.write(join(task.directory,"partial"),"partial");
   while(!cancelled && !await Bun.file(${JSON.stringify(release)}+"-"+source).exists()) await Bun.sleep(5);
   if(!cancelled && task.kind === "filmstrip") {
-   const sheet = {index:0,start:0,count:1,columns:1,rows:1};
-   await Bun.write(join(task.directory,"filmstrip.json"), JSON.stringify({
-    version:2,interval:2,tileWidth:160,tileHeight:90,count:1,sheets:[sheet],
-   }));
+   await Bun.write(join(task.directory,"sprite-"+task.sheet+".jpg"),"fixture");
+   console.log(JSON.stringify({type:"tiles",count:1}));
   }
   console.log(JSON.stringify(cancelled ? {type:"error",error:"cancelled"} : {type:"done"}));
   process.exit(0);
@@ -105,11 +103,11 @@ test.skipIf(!Bun.which("ffmpeg"))(
     const f = await controlledFixture();
     try {
       const strip = await f.media.request(f.project, "one.mp4", "filmstrip");
-      expect(strip.state.status).toBe("queued");
-      const queued = await f.media.request(f.project, "two.mp4", "filmstrip");
-      expect(queued.state.status).toBe("queued");
+      expect(strip.state.status).toBe("running");
+      const other = await f.media.request(f.project, "two.mp4", "filmstrip");
+      expect(other.state.status).toBe("running");
       const proxy = await f.media.request(f.project, "one.mp4", "scrub");
-      expect(proxy.state.status).toBe("running");
+      expect(proxy.state.status).toBe("queued");
       const peaks = await until(
         () => f.media.request(f.project, "audio.wav", "peaks"),
         (result) => !!result.artifact,
@@ -128,67 +126,8 @@ test.skipIf(!Bun.which("ffmpeg"))(
             .split("\n")
             .map((line) => JSON.parse(line)),
         );
-      // One long pass at a time: one.mp4's scrub proxy, which its filmstrip queued first.
-      expect(
-        events
-          .filter(
-            (event) => event.kind === "filmstrip" || event.kind === "scrub",
-          )
-          .map((event) => `${event.kind} ${event.source.split("/").at(-1)}`),
-      ).toEqual(["scrub one.mp4"]);
-      expect(events.some((event) => event.source.endsWith("two.mp4"))).toBe(
-        false,
-      );
-    } finally {
-      await f.close();
-    }
-  },
-);
-
-test.skipIf(!Bun.which("ffmpeg"))(
-  "one short filmstrip can run while both shared workers are occupied",
-  async () => {
-    const f = await controlledFixture("frames");
-    const strip = (path: string) =>
-      f.media.request(f.project, path, "filmstrip");
-    try {
-      for (const name of ["short-one.mp4", "short-two.mp4"]) {
-        await writeFile(join(f.project.path, name), "source");
-        await until(
-          () => f.media.request(f.project, name, "probe"),
-          (result) => !!result.artifact,
-        );
-      }
-
-      // This fixture holds every pass but a strip until its time is released; scrub proxies
-      // and peaks run at time 0.
-      // Asking for one.mp4's strip starts its scrub proxy, the long background pass.
-      expect((await strip("one.mp4")).state.status).toBe("queued");
-      expect(
-        (await f.media.request(f.project, "one.mp4", "scrub")).state.status,
-      ).toBe("running");
-      expect(
-        (await f.media.request(f.project, "audio.wav", "peaks")).state.status,
-      ).toBe("running");
-      expect((await strip("two.mp4")).state.status).toBe("queued");
-      expect((await strip("short-one.mp4")).state.status).toBe("running");
-      expect((await strip("short-two.mp4")).state.status).toBe("queued");
-
-      // The next long pass, two.mp4's scrub proxy, never takes the short strips' slot.
-      await writeFile(`${f.release}-0`, "release scrub proxies and peaks");
-      await writeFile(`${f.release}-one.mp4`, "release long pass");
-      await until(
-        () => f.media.request(f.project, "two.mp4", "scrub"),
-        (result) => result.state.status === "running",
-      );
-      expect((await strip("short-two.mp4")).state.status).toBe("queued");
-
-      await writeFile(`${f.release}-short-one.mp4`, "release short strip");
-      await until(
-        () => strip("short-two.mp4"),
-        (result) => result.state.status === "running",
-      );
-      expect((await strip("short-one.mp4")).artifact).toBeDefined();
+      // The scrub proxy waits for the strips.
+      expect(events.some((event) => event.kind === "scrub")).toBe(false);
     } finally {
       await f.close();
     }
@@ -233,7 +172,7 @@ test.skipIf(!Bun.which("ffmpeg"))(
       await f.media.request(f.project, "one.mp4", "filmstrip");
       await until(
         async () => readFile(f.log, "utf8").catch(() => ""),
-        (log) => log.includes("scrub"),
+        (log) => log.includes("filmstrip"),
       );
       await expect(f.media.dispose()).rejects.toThrow("cleanup failed");
       const cache = join(f.project.path, ".cutroom/cache");
@@ -342,7 +281,7 @@ test.skipIf(!Bun.which("ffmpeg"))(
 );
 
 test.skipIf(!Bun.which("ffmpeg"))(
-  "a video's scrub proxy is made before its filmstrip and filmstrips queued earlier",
+  "filmstrips go before scrub proxies, which start once the strips are made",
   async () => {
     const f = await controlledFixture("queue");
     try {
@@ -357,15 +296,24 @@ test.skipIf(!Bun.which("ffmpeg"))(
               .parse(JSON.parse(line));
             return `${kind} ${source.split("/").at(-1)}`;
           });
-      // The timeline asks for filmstrips as it opens, before the viewer asks for scrub proxies.
       await f.media.request(f.project, "one.mp4", "filmstrip");
-      await until(started, (jobs) => jobs.length === 1);
       await f.media.request(f.project, "two.mp4", "filmstrip");
+      expect(
+        (await f.media.request(f.project, "one.mp4", "scrub")).state.status,
+      ).toBe("queued");
       await writeFile(`${f.release}-one.mp4`, "release worker");
-      expect(await until(started, (jobs) => jobs.length === 2)).toEqual([
-        "scrub one.mp4",
-        "scrub two.mp4",
-      ]);
+      await writeFile(`${f.release}-two.mp4`, "release worker");
+      const jobs = await until(started, (jobs) =>
+        jobs.includes("scrub one.mp4"),
+      );
+      expect(jobs.at(-1)).toBe("scrub one.mp4");
+      expect(
+        jobs.slice(0, -1).every((job) => job.startsWith("filmstrip")),
+      ).toBe(true);
+      for (const path of ["one.mp4", "two.mp4"])
+        expect(
+          (await f.media.request(f.project, path, "filmstrip")).artifact,
+        ).toBeDefined();
     } finally {
       await f.close();
     }

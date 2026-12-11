@@ -26,7 +26,7 @@ export interface ToolNames {
 
 const fileName = (path: string) => path.split("/").at(-1) ?? path;
 
-/** The opening of a note, cut at a word, in the quotes the owner wrote it in. */
+/** The opening of a note, cut at a word, with its original quotes. */
 export function quoteNote(body: string, limit = 48) {
   const flat = body.replace(/\s+/g, " ").trim();
   if (!flat) return undefined;

@@ -397,7 +397,7 @@ export function Inspector({
     timeline?.clips.filter(
       (item) => selection.ids.has(item.id) && item.hasAudio,
     ) ?? [];
-  // Several clips that are not one linked subject still share a gain field, as in Resolve.
+  // Several clips that are not one linked subject still share a gain field.
   const sound =
     !subject && selection.ids.size > 1
       ? selectedSound.filter(
@@ -1020,12 +1020,12 @@ export function Inspector({
                       label={field === "fadeIn" ? "Fade in" : "Fade out"}
                       value={audio[field]}
                       initial={0}
-                      unit="timecode"
+                      unit="frames"
                       fps={timeline.fps}
                       disabled={locked}
                       hint={
                         fades[field] !== audio[field]
-                          ? `${field === "fadeIn" ? "In" : "Out"} plays as ${formatTimecode(Math.round(fades[field]), timeline.fps)} (scaled to fit)`
+                          ? `${field === "fadeIn" ? "In" : "Out"} plays as ${Math.round(fades[field])} f (scaled to fit)`
                           : undefined
                       }
                       onCommit={(value) => {

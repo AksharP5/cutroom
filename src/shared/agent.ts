@@ -106,7 +106,7 @@ export const agentRequestSchema = z.object({
   kind: z.enum(["approval", "question"]),
   /** The request as a short question, naming what it acts on the way the editor does. */
   title: z.string(),
-  /** One more line the owner needs to decide, such as how many changes an edit makes. */
+  /** Extra detail for the approval prompt, such as how many changes an edit makes. */
   detail: z.string().optional(),
   /** The tool's own identifier. Shown only with the raw request, never in the question. */
   tool: z.string(),

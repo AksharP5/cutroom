@@ -29,7 +29,7 @@ type Hold = false | "saving" | "saved";
 const doubled: Record<Speed, Speed> = { 0.5: 1, 1: 2, 2: 4, 4: 8, 8: 8 };
 
 /**
- * Resolve's shuttle: each press in the playing direction doubles the speed up to 8x, the other
+ * Shuttle speed: each press in the playing direction doubles the speed up to 8x, the other
  * direction drops to 1x, and Shift starts at 4x. Plain 1x forward is `playing`, never a shuttle.
  */
 export function transition(
@@ -213,7 +213,7 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
       if (holdForwardOnClockCorrection) frame = Math.max(previousFrame, frame);
     }
     const loops = get().loop || get().span !== null;
-    // Loop repeats Play Around, as in Resolve; otherwise one pass returns the playhead.
+    // Loop repeats Play Around; otherwise one pass returns the playhead.
     if (frame >= end && around && !get().loop) return park(clamp(around.back));
     if (frame >= end) {
       if (loops) restart(first);
@@ -335,9 +335,8 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
       else transport.setMomentary(false);
     },
     /**
-     * Plays `first` to `end` once and puts the playhead back where it was, as Resolve's Play
-     * Around does, or over and over while Loop is on. Pressed again during a pass, it plays
-     * that pass again from its start. Any other playback or seek ends it where it is.
+     * Plays `first` to `end` and restores the playhead, or repeats while Loop is on.
+     * Pressing again restarts the pass. Any other playback or seek ends it where it is.
      */
     playAround(first: number, end: number) {
       const { frame, duration } = get();

@@ -375,7 +375,7 @@ export function createMcpServer(options: McpOptions = {}) {
     "media_list",
     {
       description:
-        "List local audio and video used in compositions, one row per file, with its use count and any editing proxy status. Defaults to 25 files, up to 100. Pass nextOffset as offset for the next page. Use timeline_read for clip IDs and timing, or media_files to find unused files.",
+        "List local audio and video used in compositions, one row per file, with its use count, any editing proxy status, and each video's filmstrip status. Defaults to 25 files, up to 100. Pass nextOffset as offset for the next page. Use timeline_read for clip IDs and timing, or media_files to find unused files.",
       inputSchema: { ...project, ...MediaSourcesPageSchema.shape },
       annotations: readOnly,
     },

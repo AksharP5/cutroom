@@ -409,7 +409,7 @@ test("an Undo past another editor's change shows at once only when that change l
       markers: ripple.markers.map((marker) => ({ ...marker, name: "Later" })),
     }),
   ).toBeNull();
-  // A marker added by the owner goes, wherever the agent edited.
+  // A marker added by hand goes, wherever the agent edited.
   const marked = {
     ...before,
     markers: [

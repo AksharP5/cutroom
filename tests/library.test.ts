@@ -336,7 +336,7 @@ test("an untouched copy from before words became variables takes them in place, 
         variables: { "lt-name": "Sam Rivera" },
       }),
     );
-    // Nothing of the owner's was in it, so no name-2.html: the same file now has the field.
+    // The file had no manual edits, so no name-2.html: the same file now has the field.
     expect(added).toMatchObject({
       composition: "compositions/lt-plain.html",
       textVariables: ["lt-name"],

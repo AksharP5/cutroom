@@ -12,10 +12,10 @@ import {
   unobservedNoteHistory,
 } from "./edit/noteStore";
 
-/** Completed notes and agent questions wait on the owner in Review's To review group. */
+/** Completed notes and agent questions appear in Review's To review group. */
 export const toReviewStatuses: readonly ReviewStatus[] = ["blocked", "done"];
 
-/** Notes are numbered in the owner's order, the same in Review, on the ruler, and on the picture. */
+/** Notes are numbered in the saved order, the same in Review, on the ruler, and on the picture. */
 export const noteNumbers = (items: readonly ReviewItem[]) =>
   new Map(items.map((item, index) => [item.id, index + 1]));
 

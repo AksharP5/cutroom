@@ -167,7 +167,7 @@
   --guide-quiet: rgb(255 255 255 / 0.28);
   --guide-casing: rgb(0 0 0 / 0.35);
 
-  /* Clips: Resolve's colour families on the black. Blue is picture, green is sound, violet is
+  /* Clip colours on the black. Blue is picture, green is sound, violet is
      anything generated. A clip is a 2px rail in its family's mid tone, a body and a name strip in
      the same hue taken down to near black, and its picture or its wave: the rail is the only
      saturated part. Picture is a slate blue, half the chroma of the agent's electric blue, and an
