@@ -322,6 +322,32 @@ test("a selected sound run crossfades each cut for 2 frames, skips a continuing 
   expect(changed.se?.transitionIn).toBeNull();
 });
 
+test("batch fades give an open end only the frames its crossfade leaves, so the crossfade stays", () => {
+  const original = page(
+    [
+      `<audio id="x" src="talk.mp4" data-start="0" data-duration="3" data-media-start="1" data-track-index="0"></audio>`,
+      `<audio id="y" src="talk.mp4" data-start="3" data-duration="0.1" data-media-start="10" data-track-index="0"></audio>`,
+    ].join("\n"),
+  );
+  const cross: Transition = { ...second, duration: 2 };
+  const crossed = edit(original, [
+    { type: "setTransition", from: "x", to: "y", transition: cross },
+  ]);
+  const result = addTransition(
+    parse(crossed).timeline,
+    { frame: 0, selection: new Set(["x", "y"]) },
+    "audio",
+  );
+  expect(result.commands).toEqual([
+    { type: "setClip", clipId: "x", fadeIn: 3 },
+    { type: "setClip", clipId: "y", fadeOut: 2 },
+  ]);
+  expect(clips(edit(crossed, result.commands)).y).toMatchObject({
+    transitionIn: cross,
+    fadeOut: 2,
+  });
+});
+
 test("a clip's own volume points play on the frames they are drawn at when a transition starts its element early", () => {
   // sb's element starts 15 frames before its clip under a centred one-second dissolve.
   const html = edit(shots, [

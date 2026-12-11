@@ -5088,6 +5088,7 @@ export function planBatchTransitions(
   let skipped = 0;
   let shortened = 0;
   let kept = 0;
+  let continued = 0;
   const continues = (from: Clip, to: Clip) =>
     from.src !== null &&
     from.src === to.src &&
@@ -5116,6 +5117,7 @@ export function planBatchTransitions(
     }
     const requested = sound ? fades.cross : second;
     if (!requested || (sound && continues(from, to))) {
+      if (requested) continued++;
       ends.set(end, to);
       continue;
     }
@@ -5146,6 +5148,8 @@ export function planBatchTransitions(
         clip.track === track &&
         (edge === "start" ? clipEnd(clip) : clip.start) === frame,
     );
+  const plannedIn = new Map(cuts.map((cut) => [cut.to, cut.transition]));
+  const plannedOut = new Map(cuts.map((cut) => [cut.from, cut.transition]));
   const edgeFades = clips.flatMap((clip) => {
     if (
       !enabled.has(clip.track) ||
@@ -5153,13 +5157,18 @@ export function planBatchTransitions(
       !isAudioKind(clip.kind)
     )
       return [];
+    // A fade only takes the frames the transition at the clip's other end leaves free.
+    const transitionIn = clip.transitionIn ?? plannedIn.get(clip.id);
+    const transitionOut = clip.transitionOut ?? plannedOut.get(clip.id);
+    const fit = (frames: number, beside: number) =>
+      Math.min(frames, clip.duration - beside) || undefined;
     const fadeIn =
       fades.in && !clip.fadeIn && !touches(clip.track, clip.start, "start")
-        ? fades.in
+        ? fit(fades.in, transitionOut ? framesBefore(transitionOut) : 0)
         : undefined;
     const fadeOut =
       fades.out && !clip.fadeOut && !touches(clip.track, clipEnd(clip), "end")
-        ? fades.out
+        ? fit(fades.out, transitionIn ? framesAfter(transitionIn) : 0)
         : undefined;
     return fadeIn || fadeOut
       ? [{ type: "setClip" as const, clipId: clip.id, fadeIn, fadeOut }]
@@ -5169,6 +5178,7 @@ export function planBatchTransitions(
     cuts,
     edgeFades,
     kept,
+    continued,
     skipped,
     shortened,
     fadesIn: edgeFades.filter(({ fadeIn }) => fadeIn).length,

@@ -489,12 +489,9 @@ export function addTransition(
       )
       .map((clip) => clip.id);
   if (onePerLink(selectedIn(timeline, target)).length > 1) {
-    const { cuts, edgeFades, kept, skipped, shortened } = planBatchTransitions(
-      timeline,
-      target.selection,
-      scope,
-    );
-    if (!cuts.length && !edgeFades.length && !skipped && !kept)
+    const { cuts, edgeFades, kept, continued, skipped, shortened } =
+      planBatchTransitions(timeline, target.selection, scope);
+    if (!cuts.length && !edgeFades.length && !skipped && !kept && !continued)
       throw new TimelineError(
         "not_found",
         "No cuts between selected clips on the requested tracks.",
@@ -503,7 +500,7 @@ export function addTransition(
         undefined,
         scopedSelected(),
       );
-    if (!cuts.length && !edgeFades.length && !kept)
+    if (!cuts.length && !edgeFades.length && !kept && !continued)
       throw new TimelineError(
         "out_of_bounds",
         `${skipped} selected ${skipped === 1 ? "cut had" : "cuts had"} too little media for a transition.`,
