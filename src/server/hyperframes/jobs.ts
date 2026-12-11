@@ -79,6 +79,8 @@ type RenderState = ReturnType<StudioApiAdapter["startRender"]> & {
   range: ExportOptions["range"];
   startedAt: number;
   finishedAt: number | null;
+  /** Renders one layer of a Resolve package, whose own job is the export. */
+  packageLayer: boolean;
   estimate: ReturnType<typeof estimateExportStage>;
   stageProgress?: z.infer<typeof ExportStageSchema>;
   /** How the frames were drawn: from the sources, by capturing the browser, or both. */
@@ -362,6 +364,12 @@ export function createRenderWorkers(configuration: {
       prune();
       return jobs.get(jobId);
     },
+    latest(projectId: string) {
+      prune();
+      return [...jobs.values()].findLast(
+        (job) => job.projectId === projectId && !job.packageLayer,
+      );
+    },
     active,
     /** Whether NVENC works, probed once. False when the server keeps exports on the CPU. */
     gpuAvailable: () =>
@@ -471,6 +479,7 @@ export function createRenderWorkers(configuration: {
         range: output?.range ?? null,
         startedAt: Date.now(),
         finishedAt: null,
+        packageLayer,
         get estimate() {
           return job.state.status === "running"
             ? estimateExportStage(rate, Date.now())

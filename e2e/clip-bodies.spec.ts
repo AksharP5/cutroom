@@ -318,3 +318,87 @@ test("exact filmstrip frames follow the view: on a cold cache, after a scroll, a
     )
     .toBe(true);
 });
+
+test("a filmstrip sheet still being made is polled only while it is in view", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Sheets in view" },
+      })
+    ).json(),
+  );
+  // Five minutes of footage: three sheets of 100 seconds each.
+  await promisify(execFile)("ffmpeg", [
+    "-loglevel",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "testsrc2=s=160x90:r=5:d=300",
+    "-y",
+    join(project.path, "long.mp4"),
+  ]);
+  const { revision } = TimelineViewSchema.parse(
+    await (
+      await request.get(`/api/cutroom/projects/${project.id}/timeline`)
+    ).json(),
+  );
+  const inserted = await request.post(
+    `/api/cutroom/projects/${project.id}/commands`,
+    {
+      data: {
+        expectedRevision: revision,
+        commands: [
+          {
+            type: "insert",
+            track: 5,
+            at: 0,
+            clip: {
+              id: "long",
+              kind: "video",
+              src: "long.mp4",
+              duration: 9000,
+            },
+          },
+        ],
+      },
+    },
+  );
+  expect(inserted.ok()).toBe(true);
+
+  // Every sheet stays unmade, so the page polls each one it shows.
+  const polls: number[] = [];
+  await page.route("**/media/filmstrip/*/sprite?*", (route) => {
+    polls.push(
+      Number(new URL(route.request().url()).searchParams.get("sheet")),
+    );
+    return route.fulfill({ status: 202 });
+  });
+  const count = (sheet: number) => polls.filter((s) => s === sheet).length;
+  await page.goto(`/#project/${project.id}`);
+  const timeline = page.getByRole("region", { name: "Timeline" });
+  await expect(timeline.locator('[data-clip="long"]')).toBeVisible();
+  await page.getByRole("slider", { name: "Zoom", exact: true }).focus();
+  await page.keyboard.press("End");
+  await expect.poll(() => count(0)).toBeGreaterThan(1);
+  expect(count(2)).toBe(0);
+
+  // Scrolled to the clip's tail, the head's sheet is no longer asked for.
+  const scroller = timeline.locator(".tl-scroll");
+  await scroller.evaluate((element) => {
+    const clip = element.querySelector<HTMLElement>('[data-clip="long"]')!;
+    element.scrollLeft +=
+      clip.getBoundingClientRect().right - element.clientWidth;
+  });
+  await expect.poll(() => count(2)).toBeGreaterThan(0);
+  const head = count(0);
+  await expect.poll(() => count(2)).toBeGreaterThan(2);
+  expect(count(0)).toBe(head);
+
+  // Back at the head, it is asked for again.
+  await scroller.evaluate((element) => (element.scrollLeft = 0));
+  await expect.poll(() => count(0)).toBeGreaterThan(head);
+});
