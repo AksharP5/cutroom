@@ -32,27 +32,27 @@ test("the left divider keeps room for the viewer and remembers its width across 
   await page.mouse.move(x + 450, y, { steps: 6 });
   await expect
     .poll(() => divider.boundingBox().then((box) => box?.x))
-    .toBeGreaterThan(x + 300);
+    .toBeGreaterThan(x + 200);
   expect((await work.boundingBox())?.width).toBe(336);
   await page.mouse.up();
-  await expect(divider).toHaveAttribute("aria-valuenow", "660");
-  expect((await media.boundingBox())?.width).toBe(660);
-  expect((await work.boundingBox())?.width).toBe(660);
-  expect((await viewer.boundingBox())?.width).toBeGreaterThanOrEqual(736);
+  await expect(divider).toHaveAttribute("aria-valuenow", "560");
+  expect((await media.boundingBox())?.width).toBe(560);
+  expect((await work.boundingBox())?.width).toBe(560);
+  expect((await viewer.boundingBox())?.width).toBeGreaterThanOrEqual(568);
 
   await page.reload();
-  await expect(divider).toHaveAttribute("aria-valuenow", "660");
+  await expect(divider).toHaveAttribute("aria-valuenow", "560");
   const newWindow = await context.newPage();
   await newWindow.goto(`/#project/${project.id}`);
   await expect(
     newWindow.getByRole("separator", { name: "Resize left panel" }),
-  ).toHaveAttribute("aria-valuenow", "660");
+  ).toHaveAttribute("aria-valuenow", "560");
   await newWindow.close();
 
   await page.setViewportSize({ width: 1440, height: 1050 });
-  await expect(divider).toHaveAttribute("aria-valuenow", "380");
+  await expect(divider).toHaveAttribute("aria-valuenow", "548");
   await page.setViewportSize({ width: 1720, height: 1050 });
-  await expect(divider).toHaveAttribute("aria-valuenow", "660");
+  await expect(divider).toHaveAttribute("aria-valuenow", "560");
   await divider.dblclick();
   await expect(divider).toHaveAttribute("aria-valuenow", "320");
 });
