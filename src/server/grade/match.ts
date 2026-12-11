@@ -7,9 +7,9 @@ import { HttpError } from "../../shared/errors";
 import { localMediaPath, mediaKind } from "../../shared/media";
 import type { Project } from "../../shared/project";
 import { resolveClip } from "../../shared/timeline/clipTiming";
-import { frames, sourceAt, sourceSeconds } from "../../shared/timeline/piece";
-import type { Timeline } from "../../shared/timeline/schema";
-import { localMediaInputOptions } from "../media/input";
+import { frames, sourceAt, pictureAt } from "../../shared/timeline/piece";
+import type { Clip, Fps, Timeline } from "../../shared/timeline/schema";
+import { readSourceStill } from "../hyperframes/captureStill";
 import { projectPath, projectWritePath } from "../projects/path";
 import { chooseLutPath, writeCube } from "./luts";
 
@@ -140,8 +140,32 @@ export function matchCube(source: Uint8Array, target: Uint8Array) {
   };
 }
 
-async function frame(project: Project, path: string, seconds?: number) {
-  const file = await projectPath(project, path);
+async function frame(
+  project: Pick<Project, "path">,
+  path: string,
+  video?: { clip: Clip; fps: Fps },
+) {
+  const signal = AbortSignal.timeout(30000);
+  const png = video
+    ? await readSourceStill(
+        project,
+        path,
+        (source) => {
+          const { clip, fps } = video;
+          const midpoint = frames(
+            clip.start + Math.floor(clip.duration / 2),
+            fps,
+          );
+          const time = sourceAt(
+            resolveClip(clip, fps, false, source.end?.time),
+            midpoint,
+          );
+          const ordinal = pictureAt(source.index, time);
+          return ordinal === null ? null : Number(ordinal);
+        },
+        signal,
+      )
+    : undefined;
   const ffmpeg = findFfBinary("ffmpeg", { configuredMustExist: true });
   if (!ffmpeg) throw new HttpError(503, "FFmpeg is required to match colours.");
   const child = Bun.spawn(
@@ -150,16 +174,12 @@ async function frame(project: Project, path: string, seconds?: number) {
       "-v",
       "error",
       "-nostdin",
-      ...(seconds === undefined
-        ? [
-            "-protocol_whitelist",
-            "file",
-            "-format_whitelist",
-            "png_pipe,jpeg_pipe,webp_pipe,gif,mov,image2,svg_pipe",
-          ]
-        : [...localMediaInputOptions, "-ss", String(seconds)]),
+      "-protocol_whitelist",
+      png ? "pipe" : "file",
+      "-format_whitelist",
+      "png_pipe,jpeg_pipe,webp_pipe,gif,mov,image2,svg_pipe",
       "-i",
-      file,
+      png ? "pipe:0" : await projectPath(project, path),
       "-frames:v",
       "1",
       "-vf",
@@ -170,7 +190,7 @@ async function frame(project: Project, path: string, seconds?: number) {
       "rawvideo",
       "pipe:1",
     ],
-    { stdout: "pipe", stderr: "ignore", signal: AbortSignal.timeout(30000) },
+    { stdin: png ?? "ignore", stdout: "pipe", stderr: "ignore", signal },
   );
   const [pixels, code] = await Promise.all([
     new Response(child.stdout).bytes(),
@@ -182,7 +202,7 @@ async function frame(project: Project, path: string, seconds?: number) {
 }
 
 export async function matchGrade(
-  project: Project,
+  project: Pick<Project, "path">,
   timeline: Timeline,
   composition: string,
   src: string,
@@ -199,14 +219,12 @@ export async function matchGrade(
     );
   if (mediaKind(reference)?.kind !== "image")
     throw new HttpError(400, "Choose a reference still in the project.");
-  const { fps } = timeline;
-  const midpoint = frames(clip.start + Math.floor(clip.duration / 2), fps);
-  const seconds =
-    clip.kind === "video"
-      ? sourceSeconds(sourceAt(resolveClip(clip, fps), midpoint))
-      : undefined;
   const [source, target] = await Promise.all([
-    frame(project, path, seconds),
+    frame(
+      project,
+      path,
+      clip.kind === "video" ? { clip, fps: timeline.fps } : undefined,
+    ),
     frame(project, reference),
   ]);
   const { cube, anchors } = matchCube(source, target);
