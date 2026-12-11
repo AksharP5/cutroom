@@ -928,7 +928,10 @@ export function planDirectExport(
         const zoom = zooming && zoomRuns(clip);
         if (zoom && (drawn.placement || drawn.still))
           return { reason: `The zoom on "${named(clip)}" needs the browser` };
-        const fade = fading.find((span) => span.element === clip.element);
+        const fades = fading.filter((span) => span.element === clip.element);
+        // Its dissolves in and out overlap, and the browser runs whichever comes last.
+        if (fades.length > 1) return fades[0]!;
+        const [fade] = fades;
         layers.unshift({
           clip,
           src: attribute(clip.element, "src")!,

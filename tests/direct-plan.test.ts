@@ -15,6 +15,7 @@ import {
 } from "../src/server/timeline/composition";
 import type { HostedComposition } from "../src/server/timeline/composition";
 import { titleAttributes, titleStyle } from "../src/server/timeline/titles";
+import { transitionStyle } from "../src/server/timeline/transitions";
 import { defaultTitle } from "../src/shared/timeline/title";
 import {
   LIBRARY_SCRIPTS,
@@ -560,6 +561,24 @@ test("a dissolve into or out of a still plans the still for the server to size",
     src: "b.png",
     still: { fit: "contain" },
     under: [{ src: "a.mp4" }],
+  });
+});
+
+test("a clip whose dissolves in and out overlap goes to the browser while they do", () => {
+  const top = video(
+    ' data-transition-in="dissolve" data-transition-in-duration="1.5" data-transition-out="dissolve" data-transition-out-duration="1.5"',
+  ).replace('id="v"', 'id="top"');
+  const plan = planDirectExport(
+    page({ head: transitionStyle(), body: second(0) + top }),
+    fps,
+    null,
+  );
+  if ("reason" in plan) throw new Error(plan.reason);
+  expect(plan.segments).toContainEqual({
+    kind: "capture",
+    start: 15,
+    end: 45,
+    reason: 'The dissolve on "top" needs the whole frame',
   });
 });
 
