@@ -50,9 +50,12 @@ const frameOn = (clip: Clip, source: number, fps: Fps) =>
 
 const middle = (word: TranscriptWord) => (word.start + word.end) / 2;
 
-const ofTranscriptFile = (clip: Clip, transcript: Transcript) =>
+/** A transcript with every name its timeline's clips give its file, so a clip that plays it through a link plays its words. */
+export type PlayedTranscript = Transcript & { names: ReadonlySet<string> };
+
+const ofTranscriptFile = (clip: Clip, transcript: PlayedTranscript) =>
   clip.src !== null &&
-  localMediaPath(transcript.sourceFile, clip.src) === transcript.mediaPath;
+  transcript.names.has(localMediaPath(transcript.sourceFile, clip.src) ?? "");
 
 /** Floats order times; two within a microsecond are ordered by their exact values, so rounding never decides. */
 const NEAR = 1e-6;
@@ -81,7 +84,7 @@ const inSourceOrder = (transcript: Transcript) =>
  * one a cold open repeats, shows at the soonest one at or after the word before it, so the script
  * reads on through the take; with none after, at its earliest.
  */
-function wordPlaces(transcript: Transcript, timeline: Timeline) {
+function wordPlaces(transcript: PlayedTranscript, timeline: Timeline) {
   const { fps } = timeline;
   // A disabled track plays nothing; a muted or soloed-out one plays no sound.
   const mix = trackMix(timeline);
@@ -231,7 +234,7 @@ const WORDS_LIMIT = 60;
 export function cutMarks(
   ranges: readonly { from: number; to: number }[],
   before: Timeline,
-  transcripts: readonly Transcript[],
+  transcripts: readonly PlayedTranscript[],
 ): CutMark[] {
   const merged = mergeRanges(
     ranges.map(
@@ -277,7 +280,10 @@ export function cutMarks(
 }
 
 /** A transcript's words as the timeline plays them, each at the place the script shows it. */
-export function transcriptView(transcript: Transcript, timeline: Timeline) {
+export function transcriptView(
+  transcript: PlayedTranscript,
+  timeline: Timeline,
+) {
   const { pieces, shown, at } = wordPlaces(transcript, timeline);
   const words = transcript.words.map((word, index) => {
     const piece = shown[index];
@@ -297,8 +303,9 @@ export function transcriptView(transcript: Transcript, timeline: Timeline) {
     duration += Math.max(0, piece.end - Math.max(piece.start, reached));
     reached = Math.max(reached, piece.end);
   }
+  const { names: _names, ...stored } = transcript;
   return {
-    ...transcript,
+    ...stored,
     start: pieces.length
       ? Math.min(...pieces.map((piece) => piece.start))
       : null,
@@ -429,7 +436,7 @@ const leftAlone = (timeline: Timeline, track: number, change: string) =>
   `${trackLabel(timeline, track)} is locked, or has auto-select and sync lock off, so a ripple delete leaves it alone. Change that to ${change}.`;
 
 function scriptRanges(
-  transcript: Transcript,
+  transcript: PlayedTranscript,
   timeline: Timeline,
   ranges: { from: number; to: number }[],
 ): CommandInput[] {
@@ -477,7 +484,7 @@ function scriptRanges(
  * it takes; `also` marks one the script shows none of these words in, such as the cold open's copy.
  */
 export function cutCommands(
-  transcript: Transcript,
+  transcript: PlayedTranscript,
   timeline: Timeline,
   wordIds: ReadonlySet<string>,
   levels?: Levels,
@@ -728,7 +735,7 @@ export function cutCommands(
  * Tightening again changes nothing.
  */
 export function tightenCommands(
-  transcript: Transcript,
+  transcript: PlayedTranscript,
   timeline: Timeline,
   leave: number,
   wordIds?: ReadonlySet<string>,
@@ -919,7 +926,7 @@ export function cutEdges(
  * left, which is what the engine applies the commands to. `newId` names the copies.
  */
 export function restoreCommands(
-  transcript: Transcript,
+  transcript: PlayedTranscript,
   timeline: Timeline,
   wordIds: ReadonlySet<string>,
   newId: (base: string) => string,

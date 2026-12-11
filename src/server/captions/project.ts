@@ -32,6 +32,8 @@ import { projectWritePath } from "../projects/path";
 import { compositionSize, patchComposition } from "../timeline/composition";
 import type { ParsedComposition } from "../timeline/composition";
 import { transcriptView } from "../transcript/cuts";
+import type { PlayedTranscript } from "../transcript/cuts";
+import { playedTranscript } from "../transcript/played";
 import { readTimeline } from "../timeline/read";
 import { groupWords, readCaptions, renderCaptions } from "./captions";
 import type { CaptionsFrame } from "./captions";
@@ -309,7 +311,7 @@ const sameCaptions = (a: Captions, b: Captions) =>
 /** The editor's and agents' view of placed captions, with lines in composition time. */
 export function captionsView(
   placed: PlacedCaptions,
-  transcript: Transcript,
+  transcript: PlayedTranscript,
   sourceFile: string,
   html: string,
   timeline: Timeline,
@@ -458,7 +460,10 @@ export async function followCaptions(
       ).size
     : 0;
   const layout = layoutCaptions(
-    transcriptView(transcript, timeline),
+    transcriptView(
+      await playedTranscript(project, transcript, timeline.clips),
+      timeline,
+    ),
     style ?? placed.captions.style,
     replaced ? new Map() : captionEdits(placed.captions, transcript),
     { fps, ...frame },
@@ -656,11 +661,15 @@ export async function followEdit(
       script?.captions.has(clipId),
     );
     if (!scripted) {
+      const { names } = await playedTranscript(project, transcript, [
+        ...parsed.timeline.clips,
+        ...timeline.clips,
+      ]);
       const plays = (list: readonly Clip[]) =>
         list.filter(
           (clip) =>
             clip.src !== null &&
-            localMediaPath(sourceFile, clip.src) === transcript.mediaPath,
+            names.has(localMediaPath(sourceFile, clip.src) ?? ""),
         );
       const held = new Set(
         captions.map(

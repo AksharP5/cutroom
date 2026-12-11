@@ -11,7 +11,11 @@ import {
 import { join } from "node:path";
 import { stampHfIdsInPlace } from "@hyperframes/parsers/hf-ids";
 import { parseSourceDocument } from "@hyperframes/studio-server";
-import { TranscriptSchema, TranscriptViewSchema } from "../src/shared/project";
+import {
+  MediaListSchema,
+  TranscriptSchema,
+  TranscriptViewSchema,
+} from "../src/shared/project";
 import { NotebookSchema } from "../src/shared/review";
 import { createTranscriptService } from "../src/server/transcript/service";
 import { transcriptsReply } from "../src/server/mcp/transcriptReply";
@@ -1278,6 +1282,51 @@ test("a file has one script per timeline: importing it again, under any name, re
   }
 });
 
+test("a clip that plays the file through a link plays its words, and the file lists once", async () => {
+  const fixture = await projectFixture();
+  const service = createTranscriptService(fixture.store, fixture.editInWindow);
+  try {
+    const project = await fixture.store.create({ name: "Linked take" });
+    await writeFile(
+      join(project.path, "index.html"),
+      '<html><body><main data-composition-id="main" data-duration="8"><audio src="media/speech.wav" class="clip" data-start="0" data-duration="4"></audio><audio src="footage/speech.wav" class="clip" data-start="4" data-duration="4" data-media-start="4"></audio></main></body></html>',
+    );
+    await mkdir(join(project.path, "media"));
+    await writeFile(join(project.path, "media/speech.wav"), "unchanged source");
+    await symlink("media", join(project.path, "footage"));
+    const transcript = await service.importTranscript(project, {
+      sourceFile: "index.html",
+      mediaPath: "media/speech.wav",
+      language: "en",
+      words: [
+        { id: "a", text: "A", start: 1, end: 2 },
+        { id: "b", text: "B", start: 5, end: 6 },
+      ],
+    });
+    expect(
+      transcript.words.map(({ cut, timelineStart }) => [cut, timelineStart]),
+    ).toEqual([
+      [false, 1],
+      [false, 5],
+    ]);
+    const { media } = MediaListSchema.parse(
+      await (await fixture.request(`/projects/${project.id}/media`)).json(),
+    );
+    expect(media).toEqual([
+      {
+        sourceFile: "index.html",
+        mediaPath: "media/speech.wav",
+        label: "speech.wav",
+        kind: "audio",
+        uses: 2,
+      },
+    ]);
+  } finally {
+    await service.dispose();
+    await fixture.close();
+  }
+});
+
 test("a script maps through every clip of its file, and importing it leaves the composition as written", async () => {
   const fixture = await projectFixture();
   const service = createTranscriptService(fixture.store, fixture.editInWindow);
@@ -1665,7 +1714,9 @@ test("a cut mark leaves out words on a locked track the ripple does not touch", 
           await fixture.request(`/projects/${project.id}/timeline`)
         ).json(),
       );
-      return cutMarks([{ from: 30, to: 60 }], timeline, [transcript]);
+      return cutMarks([{ from: 30, to: 60 }], timeline, [
+        { ...transcript, names: new Set([transcript.mediaPath]) },
+      ]);
     };
     expect(await marks()).toEqual([{ frame: 30, length: 30, words: "said" }]);
     await commands([{ type: "setTrack", index: 1, locked: true }]);
