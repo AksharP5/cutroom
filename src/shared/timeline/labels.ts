@@ -769,6 +769,8 @@ export function editLabel(
                 .filter(Boolean)
                 .join("; ") || "Change In/Out"
             : "Changed in/out range";
+        case "setSource":
+          return `Set the take and role of ${command.src.split("/").at(-1)}`;
       }
     });
   return pending
