@@ -195,6 +195,32 @@ function stylesheet(style: CaptionStyle, family: string, frame: CaptionsFrame) {
 
 const seconds = (value: number) => String(canonicalSeconds(value));
 
+function wordTiming(group: Captions["groups"][number], index: number) {
+  const word = group.words[index]!;
+  const next = group.words[index + 1]?.start ?? group.end;
+  return {
+    at: canonicalSeconds(Math.max(0, word.start - group.start)),
+    length: canonicalSeconds(Math.max(0, next - word.start)),
+  };
+}
+
+function captionChangeTimes(captions: Captions) {
+  return captions.groups.flatMap((group) => {
+    const start = canonicalSeconds(group.start);
+    const end = start + canonicalSeconds(group.end - group.start);
+    return [
+      start,
+      end,
+      ...(STYLE_RULES[captions.style].word
+        ? group.words.flatMap((_, index) => {
+            const { at, length } = wordTiming(group, index);
+            return [start + at, start + at + length];
+          })
+        : []),
+    ];
+  });
+}
+
 function wordTransformStyle({
   x = 0,
   y = 0,
@@ -221,12 +247,10 @@ export function renderCaptions(
 ): string {
   const groups = captions.groups.map((group, line) => {
     const words = group.words.map((word, index) => {
-      const next = group.words[index + 1]?.start ?? group.end;
-      const at = Math.max(0, word.start - group.start);
-      const length = Math.max(0, next - word.start);
+      const { at, length } = wordTiming(group, index);
       const transform = captions.wordTransforms[word.id];
       const style = transform ? wordTransformStyle(transform) : "";
-      return `<span class="caption-word" data-word-id="${escapeHtml(word.id)}" style="--a:${seconds(at)}s;--d:${seconds(length)}s${style}">${escapeHtml(word.text)}</span>`;
+      return `<span class="caption-word" data-word-id="${escapeHtml(word.id)}" style="--a:${at}s;--d:${length}s${style}">${escapeHtml(word.text)}</span>`;
     });
     // Lint and Studio address timed elements by id; the composition id keeps them unique.
     return `<div id="${frame.id}-line-${line + 1}" class="caption-group clip" data-start="${seconds(group.start)}" data-duration="${seconds(group.end - group.start)}" style="--l:${seconds(group.end - group.start)}s">${words.join(" ")}</div>`;
@@ -352,4 +376,20 @@ export function readCaptions(
     frame: { id, width, height },
     fileDuration: Number(root.getAttribute("data-duration")),
   };
+}
+
+export function generatedCaptionChanges(
+  source: string,
+  page: string,
+  id: string | undefined,
+) {
+  const read = readCaptions(source);
+  if (!read) return;
+  const { captions, frame, fileDuration } = read;
+  if (
+    frame.id === id &&
+    Number.isFinite(fileDuration) &&
+    source === renderCaptions(captions, frame, fileDuration, page)
+  )
+    return captionChangeTimes(captions);
 }

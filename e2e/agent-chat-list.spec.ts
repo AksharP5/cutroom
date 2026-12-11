@@ -72,7 +72,7 @@ test("switching away keeps a live chat running and remembers the selected chat",
   await expect(intro.getByRole("img", { name: "Working" })).toBeVisible();
   await expect(
     menu.getByRole("menuitem", { name: "Delete chat" }),
-  ).toHaveAttribute("title", "Stop the run first");
+  ).toHaveAttribute("data-tip", "Stop the run first");
   await expect(
     menu.getByRole("menuitem", { name: "Refresh agents" }),
   ).toBeDisabled();

@@ -22,6 +22,8 @@ type Progress = Extract<z.infer<typeof Event>, { type: "progress" }>;
  * renders in its own process, beside the source encoders or before frame capture. */
 export async function renderForeground(input: {
   html: string;
+  sources?: Record<string, string>;
+  holds?: number[];
   start: number;
   end: number;
   projectDir: string;
@@ -69,7 +71,8 @@ export async function renderForeground(input: {
       projectDir,
       outputPath,
       options: { format: "mov", quality: "high", entryFile, fps },
-      sources: { [join(projectDir, entryFile)]: html },
+      sources: { ...input.sources, [join(projectDir, entryFile)]: html },
+      holds: input.holds,
       range: { start, end },
       scratchDir,
       gpu: false,
