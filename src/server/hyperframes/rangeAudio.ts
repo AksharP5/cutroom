@@ -9,6 +9,7 @@ import {
 import type { HfAudioFxChain } from "@hyperframes/core/audio-fx";
 import { runFfmpeg, windowPrerollSeconds } from "@hyperframes/engine";
 import type { AudioElement } from "@hyperframes/engine";
+import { renderHost } from "@hyperframes/engine/render-host";
 import type {
   AudioProgress,
   RenderProgress,
@@ -267,7 +268,7 @@ export async function alignRangeAudio(input: {
             "-c:a",
             "aac",
             "-b:a",
-            "192k",
+            renderHost().aacBitrate ?? "192k",
             // The edit list uses the movie clock, which defaults to milliseconds.
             "-movie_timescale",
             String(AUDIO_SAMPLE_RATE),

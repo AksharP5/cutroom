@@ -22,7 +22,7 @@ Press `P` or `Ctrl+F`, double-click the picture, or use the header button to ent
 
 Select **Export** to render the open timeline or scene, either in full or from In to Out. Pick a format, size, frame rate, file name and destination. The default folder is `.cutroom/renders`. Cutroom suggests a free name instead of replacing an existing file.
 
-- **MP4:** H.264 video with AAC audio. If Cutroom detects a compatible NVIDIA encoder, **Encode on the GPU** is on by default for eligible exports. Turn it off to use the CPU.
+- **MP4:** H.264 video with AAC audio. If Cutroom detects a compatible NVIDIA encoder, **Encode on the GPU** is on by default for eligible exports. Turn it off to use the CPU. **Bitrate limit** caps the picture at that many Mbps on top of the quality, for uploads with a ceiling; leave it blank for none. Audio is 384 kbps, or 192 kbps at Draft.
 - **MOV:** ProRes 4444 with alpha and AAC audio.
 - **WebM:** VP9 with alpha and Opus audio.
 - **GIF:** No audio, on-or-off transparency, up to 30 fps. Set **Loop count** to `0` to repeat forever, or enter a count from `1` to `65535`.
@@ -195,7 +195,7 @@ Drop video, audio, or image files into Media or use **Import media**. The deskto
 
 Use **Search media** to filter the project's files by name or folder path. Down Arrow goes to the first result. Escape clears the search.
 
-A paper tick marks each source used in the open timeline. Hover the row to see how many clips use it. Still thumbnails fit the whole image on a neutral background, including transparent edges.
+A grey edge marks each source used in the open timeline. Hover the row to see how many clips use it. Still thumbnails fit the whole image on a neutral background, including transparent edges.
 
 Rename and Remove are in a Media file's right-click menu, and in the `media_rename` and `media_remove` MCP tools.
 
