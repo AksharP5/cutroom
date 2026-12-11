@@ -102,9 +102,29 @@ export function createMediaRoutes(
       const time =
         kind === "frame" ? TimeSchema.parse(c.req.query("time")) : undefined;
       const result = await media.request(project, path, kind, time);
+      if (!result.artifact && result.state.status === "failed")
+        return c.json({ key: result.key, job: result.state }, 422);
+      const etag = `"${result.key}"`;
+      // A filmstrip's layout answers at once; each sheet follows as it is made. The finished
+      // strip can hold fewer tiles than the probe promised, so the tag names the count.
+      if (result.metadata) {
+        const tag = `"${result.key}-${result.metadata.count}"`;
+        const h = headers(tag, "application/json");
+        if (c.req.header("if-none-match") === tag)
+          return new Response(null, { status: 304, headers: h });
+        return new Response(
+          JSON.stringify({
+            ...result.metadata,
+            key: result.key,
+            sheets: result.metadata.sheets.map((sheet) => ({
+              ...sheet,
+              spriteUrl: `/api/cutroom/projects/${encodeURIComponent(project.id)}/media/filmstrip/${result.key}/sprite?sheet=${sheet.index}`,
+            })),
+          }),
+          { headers: h },
+        );
+      }
       if (!result.artifact) {
-        if (result.state.status === "failed")
-          return c.json({ key: result.key, job: result.state }, 422);
         c.header("retry-after", "1");
         return c.json({ key: result.key, job: result.state }, 202);
       }
@@ -128,7 +148,6 @@ export function createMediaRoutes(
           headers: { ...h, "content-length": String(slice.length) },
         });
       }
-      const etag = `"${result.key}"`;
       const h = headers(
         etag,
         kind === "frame" || kind === "thumbnail"
@@ -141,19 +160,7 @@ export function createMediaRoutes(
       );
       if (c.req.header("if-none-match") === etag)
         return new Response(null, { status: 304, headers: h });
-      if (kind !== "filmstrip")
-        return new Response(Bun.file(result.artifact), { headers: h });
-      return new Response(
-        JSON.stringify({
-          ...result.metadata,
-          key: result.key,
-          sheets: result.metadata!.sheets.map((sheet) => ({
-            ...sheet,
-            spriteUrl: `/api/cutroom/projects/${encodeURIComponent(project.id)}/media/filmstrip/${result.key}/sprite?sheet=${sheet.index}`,
-          })),
-        }),
-        { headers: h },
-      );
+      return new Response(Bun.file(result.artifact), { headers: h });
     });
   // The source viewer uses the preview's on-demand pieces until their MP4 is assembled.
   api.get("/projects/:id/media/editing-proxy", async (c) => {
@@ -254,6 +261,11 @@ export function createMediaRoutes(
       "cache-control": "private, max-age=31536000, immutable",
     };
     const file = await media.sprite(project, key, sheet);
+    if (!file)
+      return new Response(null, {
+        status: 202,
+        headers: { "retry-after": "1", "cache-control": "no-store" },
+      });
     return new Response(
       c.req.header("if-none-match") === h.etag ? null : Bun.file(file),
       {

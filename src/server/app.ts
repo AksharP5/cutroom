@@ -205,6 +205,7 @@ export async function createApp(
       timeline.timelineSnapshot,
       (project) => busy(project, "remove the project"),
       (project) => editor.runningExport(project.id)?.composition,
+      media.media.filmstripState,
     ),
   );
   app.route("/api/cutroom", duplicates.api);

@@ -1190,11 +1190,12 @@ export async function exportDirect(
     audioProgress = update;
     if (videoFinished) reportAudio(update);
   });
+  const masterFxChain = parseMasterFxChain(input.html);
   const audio = mixRangeAudio(
     {
       composition: {
         audios: input.collectAudio(input.html),
-        masterFxChain: parseMasterFxChain(input.html),
+        masterFxChain,
       },
       totalFrames: plan.durationFrames,
       workDir: audioWork,
@@ -1203,6 +1204,7 @@ export async function exportDirect(
     (stage) =>
       input.audioStage({
         ...stage,
+        masterFxChain,
         projectDir: input.projectDir,
         workDir: audioWork,
         ffmpegProcessTimeout: engineConfig.ffmpegProcessTimeout,

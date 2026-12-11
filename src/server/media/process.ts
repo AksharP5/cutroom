@@ -7,7 +7,7 @@ export function startMediaWorker(
   task: MediaTask,
   workerUrl: URL,
   stopTimeoutMs: number,
-  /** Progress, and each piece of an editing proxy as it is made. */
+  /** Progress, each piece of an editing proxy as it is made, and a filmstrip sheet's tiles. */
   onEvent: (
     event: Exclude<
       z.infer<typeof MediaEventSchema>,
@@ -45,7 +45,7 @@ export function startMediaWorker(
     const read = (text: string) => {
       if (!text.trim()) return;
       const event = MediaEventSchema.parse(JSON.parse(text));
-      if (event.type === "progress" || event.type === "piece") onEvent(event);
+      if (event.type !== "done" && event.type !== "error") onEvent(event);
       else outcome = event;
     };
     const decoder = new TextDecoder();

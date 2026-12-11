@@ -86,7 +86,7 @@ export function TransitionSection({
           key={`${to.id}:${transition.alignment}`}
           label="Length"
           value={transition.duration}
-          unit="timecode"
+          unit="frames"
           min={1}
           max={cutRoom(timeline, from, to, transition.alignment).frames}
           fps={timeline.fps}

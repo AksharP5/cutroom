@@ -711,6 +711,19 @@ test("the page the cases below change exports from the source", () => {
   expect(planDirectExport(page(), fps, null)).toHaveProperty("segments");
 });
 
+test("Main effects and gain leave the picture on the source", () => {
+  const mixed = edit(page(), [
+    {
+      type: "setMaster",
+      volume: 0.5,
+      fx: [{ type: "compressor" }, { type: "limiter" }],
+    },
+  ]);
+  expect(planDirectExport(mixed, fps, null)).toEqual(
+    planDirectExport(page(), fps, null),
+  );
+});
+
 // Each of these draws something FFmpeg's plain copy of the source would not, so it must use the browser.
 for (const [name, html] of [
   ["a speed change", page({ body: video(' data-playback-rate="2"') })],
