@@ -384,7 +384,7 @@ export const Transcript = memo(function Transcript({
   messages?: readonly AgentMessage[];
   provider: AgentProvider;
   busy: boolean;
-  problem?: string;
+  problem?: ReactNode;
   importedCount?: number;
   messagesRef: RefObject<HTMLDivElement | null>;
   followRef: RefObject<boolean>;
