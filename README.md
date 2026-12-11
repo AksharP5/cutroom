@@ -5,7 +5,7 @@ A local video editor for HyperFrames projects. Edit the timeline yourself, or wo
 ![Cutroom with a talking head, B-roll, a title, captions and a music bed](docs/editor.png)
 
 - Cut and mix footage, grade it, animate clip properties, and edit HyperFrames compositions.
-- Switch between a synced camera and screen. Inset shows the camera full frame until the screen starts and again when it ends.
+- Switch between a synced camera, screen and combined views with the [scene keys](docs/keyboard.md#editing) while the timeline plays. Inset shows the camera full frame before the screen starts and after it ends.
 - Draw on the viewer or pin a timed comment, then send your notes to an agent.
 - Transcribe footage locally, cut and restore words in the script, and add captions.
 - Export MP4, MOV, WebM or GIF locally, or finish the edit in DaVinci Resolve.
