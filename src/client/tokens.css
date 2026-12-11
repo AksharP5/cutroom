@@ -420,7 +420,7 @@
   --delay-hold-key: 400ms; /* L or J held this long is momentary and returns on release */
   --delay-tooltip: 500ms; /* the first tooltip; the next within 300ms opens at once */
 
-  --press-scale: 0.96;
+  --press-scale: 0.97;
   --hud-scale: 0.96;
   --menu-scale: 0.97;
   --modal-scale: 0.97;

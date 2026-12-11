@@ -270,8 +270,11 @@ test("the new editor's timeline scrubs, selects clips, and zooms at the cursor",
   // A timeline edit does not pull a scrolled view back to the playhead.
   const scroller = timeline.locator(".tl-scroll");
   await scroller.evaluate((element) => (element.scrollLeft = 0));
-  await head("V2").hover();
-  await timeline.getByRole("button", { name: "Auto-select V2" }).click();
+  // A short lane has no auto-select switch; its menu sets it.
+  await head("V2").click({ button: "right", position: { x: 4, y: 8 } });
+  await page
+    .getByRole("menuitemcheckbox", { name: "Auto-select", exact: true })
+    .click();
   await expect
     .poll(async () => (await tracks()).map((track) => track.autoSelect))
     .toEqual([false, false, true, true]);
