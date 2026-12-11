@@ -510,6 +510,7 @@ const BUILDERS: Record<string, Builder> = {
   "worklet-limiter": workletBuilder("hf-limiter"),
   "worklet-truepeak": workletBuilder("hf-truepeak", true),
   "worklet-gate": workletBuilder("hf-gate"),
+  "worklet-denoise": workletBuilder("hf-denoise", true),
   "worklet-bitcrush": workletBuilder("hf-bitcrush"),
   "worklet-pitchshift": workletBuilder("hf-pitchshift"),
   waveshaper,

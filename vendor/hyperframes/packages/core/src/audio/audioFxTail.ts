@@ -16,6 +16,7 @@ import {
   type HfAudioFxNode,
 } from "../audioFx.js";
 import { truePeakLatencySamples } from "./audioFxTruePeak.js";
+import { DENOISE_LATENCY_SAMPLES } from "./audioFxWorklets.js";
 
 /**
  * Ceiling on the extension, in seconds.
@@ -124,12 +125,12 @@ export function chainTailSeconds(chain: HfAudioFxChain, automation?: HfAutomatio
   return Math.min(MAX_FX_TAIL_SECONDS, total);
 }
 
-/** Samples the offline render trims so a lookahead limiter does not shift a clip. */
+/** Samples the offline render trims so a lookahead limiter or the denoiser does not shift a clip. */
 export function chainLatencySamples(chain: HfAudioFxChain, sampleRate: number): number {
-  return enabledAudioFxNodes(chain)
-    .filter((node) => node.type === "truepeak")
-    .reduce((sum, node) => {
-      const { lookahead } = normalizeAudioFxParams(node.type, node.params);
-      return sum + truePeakLatencySamples(Number(lookahead), sampleRate);
-    }, 0);
+  return enabledAudioFxNodes(chain).reduce((sum, node) => {
+    if (node.type === "denoise") return sum + DENOISE_LATENCY_SAMPLES;
+    if (node.type !== "truepeak") return sum;
+    const { lookahead } = normalizeAudioFxParams(node.type, node.params);
+    return sum + truePeakLatencySamples(Number(lookahead), sampleRate);
+  }, 0);
 }
