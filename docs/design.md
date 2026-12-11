@@ -92,6 +92,7 @@ Layers from back to front are `--z-clip`, `--z-clip-selected`, `--z-range-lines`
 ## Panels and sheets
 
 - **Agent chat.** User messages sit in flat `--surface-raised` wells with a 2px `--human` rule. Consecutive tool calls fold into collapsible step groups. Pending agent edits surface through the Review tab handoff, linked to blue spans in the ruler.
+- **Menus.** A press outside a menu closes it. A left press goes no further, so dismissing a menu never selects, seeks or focuses what is under it; a right press goes on and opens its own menu. Closed by the pointer, a menu fades to `--modal-scale` over `--duration-panel-out`; closed by a key, it goes in one frame.
 - **Sheets and dialogs.** Export, Settings, and Keyboard Shortcuts open as black-room dialogs on `--surface-float` over `--scrim`, restoring focus to their trigger on close through [Modal.tsx](../src/client/components/Modal.tsx).
 - **Wells and buttons.** Inputs, secondary buttons, and notices use flat borderless `--surface-raised` fills. Text inputs and secondary buttons gain a 1px `--line-strong` inset edge on hover, and interactive controls add an `--overlay-hover` layer on a `::before` pseudo-element; press scales to `--press-scale` over `--duration-press`. Shared `.primary-button` controls use `--text-primary` background with `--surface-ground` ink, while modal primary buttons override them to `--selection` and `--on-selection`.
 
