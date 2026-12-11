@@ -426,11 +426,21 @@ export function registerTimelineTools(
     "timeline_add_transitions",
     {
       description:
-        "Add default centred transitions to every cut between two selected clips on the same unlocked track, as one undo step. Scope both includes the selected clips' linked partners. The reply counts picture and sound cuts separately and reports how many transitions were added, kept, skipped for lack of handles, or shortened to fit. If none fit, the timeline is left unchanged.",
+        "Add default centred transitions to every cut between two selected clips on the same unlocked track, as one undo step: one second on picture, a 2-frame crossfade on sound. Sound gets no crossfade where the incoming clip continues the outgoing clip's source at the same speed, and a selected sound clip whose start or end touches nothing on its track fades in or out over 3 frames unless it already fades there. Existing transitions and fades are kept. Scope both includes the selected clips' linked partners. The reply counts picture and sound cuts separately and reports how many transitions were added, kept, skipped for lack of handles, or shortened to fit, and how many fades in and out were added. If nothing fits, the timeline is left unchanged.",
       inputSchema: {
         ...input,
         clipIds: z.array(z.string().min(1)).min(2),
         scope: z.enum(["both", "video", "audio"]).default("both"),
+        fades: z
+          .object({
+            in: z.number().int().min(0),
+            cross: z.number().int().min(0),
+            out: z.number().int().min(0),
+          })
+          .optional()
+          .describe(
+            "Sound fade lengths in frames: fade in at an open start, crossfade centred on a cut, fade out at an open end. 0 turns a part off. Defaults to 3, 2 and 3.",
+          ),
         expectedRevision: CommandBatchSchema.shape.expectedRevision,
         noteId: CommandBatchSchema.shape.noteId,
       },
@@ -441,6 +451,7 @@ export function registerTimelineTools(
       composition,
       clipIds,
       scope,
+      fades,
       expectedRevision,
       noteId,
     }) => {
@@ -454,13 +465,22 @@ export function registerTimelineTools(
       const ids = new Set(before.view.timeline.clips.map(({ id }) => id));
       const missing = clipIds.find((id) => !ids.has(id));
       if (missing) return failed(404, `No clip has id ${missing}.`);
-      const { cuts, kept, skipped, shortened } = planBatchTransitions(
-        before.view.timeline,
-        new Set(clipIds),
-        scope,
-      );
-      const measured = { added: cuts.length, kept, skipped, shortened };
-      if (!cuts.length) {
+      const { cuts, edgeFades, kept, skipped, shortened, fadesIn, fadesOut } =
+        planBatchTransitions(
+          before.view.timeline,
+          new Set(clipIds),
+          scope,
+          fades,
+        );
+      const measured = {
+        added: cuts.length,
+        kept,
+        skipped,
+        shortened,
+        fadesIn,
+        fadesOut,
+      };
+      if (!cuts.length && !edgeFades.length) {
         const reply = { measured, revision: before.view.revision };
         return {
           content: [{ type: "text", text: JSON.stringify(reply) }],
@@ -470,8 +490,11 @@ export function registerTimelineTools(
       return commit(
         projectId,
         before.view,
-        "Add transitions",
-        [{ type: "setTransitions", cuts }],
+        scope === "audio" ? "Batch fades" : "Add transitions",
+        [
+          ...(cuts.length ? [{ type: "setTransitions" as const, cuts }] : []),
+          ...edgeFades,
+        ],
         measured,
         noteId,
       );
