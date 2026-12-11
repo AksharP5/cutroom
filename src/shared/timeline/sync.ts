@@ -370,15 +370,16 @@ export function syncCommands(
   let id = timeline.sources?.[camera.src]?.take?.id;
   for (let count = taken.size + 1; !id; count++)
     if (!taken.has(`take${count}`)) id = `take${count}`;
-  [camera, ...others].forEach(({ src }, index) => {
+  [camera, ...others].forEach(({ src, clips }, index) => {
     const offset = (index ? offsets[index - 1]! : 0) - earliest;
     commands.push({
       type: "setSource",
       src,
       take: { id, offset: Math.round(offset * 1e6) / 1e6 },
-      ...(!timeline.sources?.[src]?.role && {
-        role: index ? "screen" : "camera",
-      }),
+      ...(!timeline.sources?.[src]?.role &&
+        pictures(clips).length && {
+          role: index ? "screen" : "camera",
+        }),
     });
   });
   return commands;
