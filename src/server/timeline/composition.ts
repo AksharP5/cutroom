@@ -1776,7 +1776,7 @@ function applyEdits(source: string, edits: Edit[]): string {
 const isManagedAudioGroup = (element: SourceElement) =>
   element.attrs["data-cutroom-track"] !== undefined;
 const ROUTED_AUDIO_GROUP = "data-cutroom-audio-group";
-const SCENE_ATTRIBUTE = "data-cutroom-scene";
+export const SCENE_ATTRIBUTE = "data-cutroom-scene";
 const MAIN_GAIN_ATTRIBUTE = "data-cutroom-main-gain";
 const COLOR_GROUP_ATTRIBUTE = "data-color-group";
 /** Marks Cutroom's `<hf-color-group>` for one source file and names the file. */

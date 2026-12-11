@@ -59,6 +59,33 @@ export function placeOnFrame(placement: Placement, frame: Size) {
 }
 
 /**
+ * Where an unrotated placed rectangle lands in the frame, in whole pixels, or null when an edge
+ * lands between them. The inspector keeps scale to four decimals, so a 2/3 scale lands a 1920
+ * pixel picture 0.064 pixels past a whole one: an edge within a tenth of a pixel counts as on it,
+ * as the browser blends less than a tenth of that column with what lies beneath.
+ */
+export function wholePixels(placement: Placement, rect: Rect, frame: Size) {
+  if (placement.rotation % 360) return null;
+  const place = placeOnFrame(placement, frame);
+  const from = place({ x: rect.left, y: rect.top });
+  const to = place({ x: rect.right, y: rect.bottom });
+  const edges = [from.x, from.y, to.x, to.y];
+  const [left, top, right, bottom] = edges.map(Math.round) as [
+    number,
+    number,
+    number,
+    number,
+  ];
+  if (
+    right <= left ||
+    bottom <= top ||
+    edges.some((edge) => Math.abs(edge - Math.round(edge)) > 0.1)
+  )
+    return null;
+  return { left, top, width: right - left, height: bottom - top };
+}
+
+/**
  * Whether the placed rectangle hides everything beneath it in every frame pixel. An edge the
  * browser antialiases blends with what lies beneath, so a rotated edge must clear the frame by a
  * pixel and an unrotated one must lie on or outside it.
