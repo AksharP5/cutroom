@@ -341,6 +341,8 @@ export const MediaClipSchema = z.object({
    * ProRes. Absent for a video that plays as it is.
    */
   proxy: JobStateSchema.optional(),
+  /** A video's timeline filmstrip, done once every tile is made. */
+  filmstrip: JobStateSchema.optional(),
 });
 export const MediaListSchema = z.object({ media: z.array(MediaClipSchema) });
 

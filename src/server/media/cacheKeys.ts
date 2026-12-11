@@ -32,7 +32,7 @@ export const mediaArtifacts = {
 const recipe = {
   probe: "media-v13",
   peaks: "media-v6",
-  filmstrip: "media-v6",
+  filmstrip: "media-v7",
   frame: "media-v6",
   thumbnail: "media-v1",
   scrub: "media-v7",
