@@ -58,7 +58,7 @@ test("Space at the end plays from the start when a scene there mounts while the 
   await page.route("**/caption-overrides.json", (route) => mounting(route));
   await page.keyboard.press("Space");
   const held = await overrides;
-  await expect(now).not.toHaveText(/^00:00:\s*00:\s*00$/);
+  await expect(now).toHaveText(/^00:00:\s*00:\s*(?!00)\d{2}$/);
   // Then the sound reports too little data ahead, as one still loading does, so playback holds.
   const tone = preview.locator("#tone");
   await tone.evaluate((element) =>
@@ -79,8 +79,12 @@ test("Space at the end plays from the start when a scene there mounts while the 
     )
     .toBe(false);
   await held.fulfill({ status: 404 });
-  await tone.evaluate(
-    (element) => delete (element as { readyState?: number }).readyState,
-  );
+  await tone.evaluate(async (element) => {
+    const runtime = window as unknown as {
+      __hfWaitForSeekCompletion(): Promise<void>;
+    };
+    await runtime.__hfWaitForSeekCompletion();
+    delete (element as { readyState?: number }).readyState;
+  });
   await expect(now).toHaveText(/^00:00:\s*0[2-9]:/, { timeout: 10_000 });
 });
