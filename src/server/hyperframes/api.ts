@@ -591,6 +591,19 @@ export function createHyperframesApi(
     const composition = exportedComposition(input.composition);
     const { format } = input;
     if (format === "resolve") {
+      const settings =
+        input.range === undefined
+          ? (await store.document(project)).timelines[composition]
+          : undefined;
+      const range =
+        input.range ?? (settings ? defaultExportRange(settings) : "timeline");
+      if (range !== "timeline")
+        throw new HttpError(
+          400,
+          input.range === undefined
+            ? 'In and Out are marked, and a DaVinci Resolve export covers the whole timeline. Pass range: "timeline" to export all of it, or choose another format to export In to Out.'
+            : 'A DaVinci Resolve export covers the whole timeline. Pass range: "timeline", or choose another format to export a range.',
+        );
       checkResolveJob();
       const running = renders.active();
       if (running)
