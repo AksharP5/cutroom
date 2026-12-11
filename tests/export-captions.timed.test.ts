@@ -253,11 +253,16 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
           { filename, directory: root, range: { start: 0, end: 330 } },
         );
         const deadline = Date.now() + 90_000;
-        while (state.status === "rendering" && Date.now() < deadline)
-          await Bun.sleep(50);
+        let captures = 0;
+        while (state.status === "rendering" && Date.now() < deadline) {
+          if (state.stage === "Capturing titles")
+            captures = Math.max(captures, state.stageProgress?.total ?? 0);
+          await Bun.sleep(10);
+        }
         expect(state.error).toBeUndefined();
         expect(state.status).toBe("complete");
         expect(state.renderer).toBe(index === 0 ? "layered" : "capture");
+        if (index === 0) expect(captures).toBe(8);
 
         const { width, height } = dimensions;
         const frames = [299, 300, 301, 312];
