@@ -16,7 +16,12 @@ import type {
   VideoMetadata,
 } from "@hyperframes/engine";
 import type { runAudioStage } from "@hyperframes/producer";
-import { alignRangeAudio, mixRangeAudio } from "./rangeAudio.ts";
+import {
+  alignRangeAudio,
+  mixRangeAudio,
+  rangeAudioProgress,
+} from "./rangeAudio.ts";
+import type { RenderProgress } from "@hyperframes/engine/render-host";
 import { ExportStageError } from "./renderFailure.ts";
 import { projectPath } from "../projects/path.ts";
 import {
@@ -56,6 +61,7 @@ type Progress = (event: {
   progress: number;
   stage: string;
   stageProgress?: ExportStage;
+  stepOnly?: boolean;
 }) => void;
 
 /** A part encodes this many frames at most, so a long clip still spreads across processes. */
@@ -1128,6 +1134,15 @@ export async function exportDirect(
 ) {
   const { plan, fps, signal, engineConfig } = input;
   const frames = plan.frames.end - plan.frames.start;
+  let pendingAudio = true;
+  let videoFinished = false;
+  let audioProgress: RenderProgress | undefined;
+  const reportAudio = (update: RenderProgress) =>
+    input.progress({
+      progress: update.progress,
+      stage: update.currentStage,
+      stageProgress: update.stageProgress,
+    });
   let encoded = 0;
   const report = (done: number) => {
     encoded += done;
@@ -1135,12 +1150,23 @@ export async function exportDirect(
       progress: 5 + (90 * encoded) / frames,
       stage: `Encoding frame ${encoded}/${frames} from the source`,
       stageProgress: { code: "encode", done: encoded, total: frames },
+      stepOnly: pendingAudio,
     });
   };
   report(0);
-  const video = encodeSourceParts({ ...input, onFrames: report });
+  const video = encodeSourceParts({ ...input, onFrames: report }).then(
+    (result) => {
+      videoFinished = true;
+      if (pendingAudio && audioProgress) reportAudio(audioProgress);
+      return result;
+    },
+  );
   const audioWork = join(input.workDir, "audio", "plan", "work");
   await mkdir(audioWork, { recursive: true });
+  const onProgress = rangeAudioProgress(95, 98, (update) => {
+    audioProgress = update;
+    if (videoFinished) reportAudio(update);
+  });
   const audio = mixRangeAudio(
     {
       composition: {
@@ -1160,8 +1186,12 @@ export async function exportDirect(
         audioGain: engineConfig.audioGain,
         abortSignal: signal,
         assertNotAborted: () => signal.throwIfAborted(),
+        onProgress,
       }),
-  );
+  ).then((result) => {
+    pendingAudio = false;
+    return result;
+  });
   // Settle both before reading either, so a failed encode never leaves the mix running.
   const [videoResult, audioResult] = await Promise.allSettled([video, audio]);
   signal.throwIfAborted();
@@ -1174,7 +1204,7 @@ export async function exportDirect(
     throw new ExportStageError("process_audio", audioResult.value.audioError);
 
   input.progress({
-    progress: 96,
+    progress: 98,
     stage: "Assembling",
     stageProgress: { code: "assemble" },
   });

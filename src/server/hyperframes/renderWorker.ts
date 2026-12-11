@@ -214,11 +214,12 @@ try {
     room = -Infinity;
     return undefined;
   };
+  let spanProgress = progress;
   registerRenderIsolation(
     input.sources,
     {
       range: range ? { fps: input.options.fps, frames: range } : undefined,
-      progress,
+      progress: (job) => spanProgress(job),
       scratchDir: input.scratchDir,
       projectDir: input.projectDir,
       scopedMedia: input.scopedMedia,
@@ -269,6 +270,35 @@ try {
     pieces && layers && input.direct
       ? foregroundSpans(input.direct.plan.segments)
       : [];
+  const titleFrames = spans.reduce(
+    (sum, { start, end }) => sum + end - start,
+    0,
+  );
+  const outputFrames = input.direct
+    ? input.direct.plan.frames.end - input.direct.plan.frames.start
+    : 0;
+  let titlesRendered = 0;
+  let titleFramesCaptured = 0;
+  let titleFramesEncoded = 0;
+  let titleStage: "capture" | "encode" = "capture";
+  let directFramesEncoded = 0;
+  const withTitlesPercent = () =>
+    5 +
+    (90 * (titleFramesCaptured + titleFramesEncoded + directFramesEncoded)) /
+      (2 * titleFrames + outputFrames);
+  const reportTitles = () =>
+    send({
+      type: "progress",
+      progress: withTitlesPercent(),
+      stage: titleStage === "capture" ? "Capturing titles" : "Encoding titles",
+      stageProgress: {
+        code: titleStage,
+        done:
+          titleStage === "capture" ? titleFramesCaptured : titleFramesEncoded,
+        total: titleFrames,
+      },
+      stepOnly: true,
+    });
   // A failed encode stops the title captures; a failed title stops the encode and falls back.
   const titlesStop = new AbortController();
   const encodeStop = new AbortController();
@@ -283,6 +313,7 @@ try {
     for (const { title, start, end } of spans) {
       const html = layers?.documents[title];
       if (!html) throw new Error(`Missing transparent layer for "${title}".`);
+      titleStage = "capture";
       const layer = await renderForeground({
         html,
         start,
@@ -293,20 +324,31 @@ try {
         fps: input.options.fps,
         browsers: layers.browsers,
         signal: AbortSignal.any([abort.signal, titlesStop.signal]),
-        // Beside the encode, the encode's progress stands for both; the title's still reaches the
-        // job's browser startup limit.
-        progress: (event) =>
+        progress: (event) => {
           send({
             ...event,
             progress: 0,
-            stage: `Title · ${event.stage}`,
-            ...(layers.overlap && { lane: "title" }),
-          }),
+            lane: "title",
+          });
+          const stage = event.stageProgress;
+          if (stage?.code === "capture" && stage.done !== undefined)
+            titleFramesCaptured = titlesRendered + stage.done;
+          if (stage?.code === "encode" && stage.done !== undefined) {
+            titleStage = "encode";
+            titleFramesCaptured = titlesRendered + end - start;
+            titleFramesEncoded = titlesRendered + stage.done;
+          }
+          reportTitles();
+        },
       }).catch((error: unknown) => {
         abort.signal.throwIfAborted();
         throw new TitleCaptureError(title, error);
       });
       found.push({ ...layer, end });
+      titlesRendered += end - start;
+      titleFramesCaptured = titlesRendered;
+      titleFramesEncoded = titlesRendered;
+      reportTitles();
     }
     return found;
   };
@@ -401,7 +443,14 @@ try {
       audioStage: runAudioStage,
       collectAudio: (html) =>
         sampleGridAudio(collectRenderMedia(html).audios, html),
-      progress: (event) => send({ type: "progress", ...event }),
+      progress: (event) => {
+        if (event.stageProgress?.code === "encode" && titleFrames) {
+          directFramesEncoded = event.stageProgress.done ?? 0;
+          if (titlesRendered < titleFrames) return reportTitles();
+          event = { ...event, progress: withTitlesPercent() };
+        }
+        send({ type: "progress", ...event });
+      },
     }).catch((error: unknown) => {
       if (!titleFailure) {
         titlesStop.abort();
@@ -421,6 +470,42 @@ try {
     const captureSpan = async (nvenc?: NvencSettings) => {
       const attempt = new AbortController();
       const signal = AbortSignal.any([abort.signal, attempt.signal]);
+      const totalFrames = range.end - range.start;
+      const sourceFrames =
+        encoding && capture
+          ? encoding.pieces.reduce(
+              (sum, { start, end }) => sum + end - start,
+              0,
+            )
+          : 0;
+      let sourceEncoded = 0;
+      let span: RenderProgress = {
+        progress: 0,
+        currentStage: "Preparing selected frames",
+      };
+      const report = () => {
+        const stage = span.stageProgress;
+        if (!sourceFrames || stage?.code === "assemble") return progress(span);
+        const percent = Math.min(
+          span.progress,
+          5 + (85 * sourceEncoded) / sourceFrames,
+        );
+        if (stage?.code !== "encode" || stage.done === undefined)
+          return progress({ ...span, progress: percent });
+        progress({
+          progress: percent,
+          currentStage: "Encoding video",
+          stageProgress: {
+            code: "encode",
+            done: stage.done + sourceEncoded,
+            total: totalFrames,
+          },
+        });
+      };
+      spanProgress = (job) => {
+        span = { ...job };
+        report();
+      };
       // Failed source parts stop the span at once, and theirs is the failure to report.
       let failed: ExportStageError | undefined;
       const parts =
@@ -432,7 +517,15 @@ try {
           nvencOnly: true,
           encoders: input.direct?.captureEncoders,
           signal: AbortSignal.any([encoding.signal, attempt.signal]),
-          onFrames: () => {},
+          onFrames: (frames) => {
+            const previous = 5 + (85 * sourceEncoded) / sourceFrames;
+            sourceEncoded += frames;
+            if (
+              span.stageProgress?.code === "encode" ||
+              previous < span.progress
+            )
+              report();
+          },
         }).then(
           ({ parts }) => parts,
           (error: unknown) => {
@@ -442,11 +535,7 @@ try {
           },
         );
       if (parts && capture) spliceSourceParts(capture, parts, nvenc);
-      send({
-        type: "progress",
-        progress: 0,
-        stage: "Preparing selected frames",
-      });
+      report();
       try {
         await renderSpan(
           request.projectDir,

@@ -29,6 +29,8 @@ Select **Export** to render the open timeline or scene, either in full or from I
 
 MOV, WebM and GIF leave areas the composition doesn't draw transparent. Hide or remove full-frame background clips to export a transparent title or overlay. MP4 and WebM offer Draft, Standard and High quality. Export at the composition's size or at a compatible 1080p or 4K size. Frame rate can match the composition or use 24, 25, 30 or 60 fps; changing it keeps the times set by In and Out.
 
+The export dialog shows what Cutroom is working on. When there is enough progress to estimate a time, the dialog says whether that estimate is for the current step or the export.
+
 **Cancel export** stops the render and removes its partial file. If it fails, the dialog shows why and keeps your settings. **Renders** lists finished exports. Open a render to play it, or reveal it in its folder in the desktop app. Deleting a render removes the file from disk and cannot be undone. Cutroom does not list external files it did not write or exports that have changed on disk. Agents can start, follow and cancel the same exports through [MCP](mcp.md#export).
 
 To finish an edit in DaVinci Resolve, choose DaVinci Resolve as the format. Cutroom writes a new folder with an FCPXML timeline, a marker EDL and `Summary.txt`. The timeline links the original media unless you check **Copy media into the folder**. Titles, scenes, captions, region effects and speed ramps that need rendering arrive as movable clips in the transparent `Layers` files.

@@ -27,6 +27,7 @@ test("startup progress cannot become a time-left estimate", () => {
   expect(estimateExportStage(useful, 2500)).toEqual({
     milliseconds: 18000,
     stage: "capture",
+    covers: "stage",
   });
 });
 
@@ -56,4 +57,23 @@ test("a new stage or retried capture needs its own measured throughput", () => {
   expect(estimateExportStage(retried, 2000)).toBeNull();
   expect(estimateExportStage(captured, 5000)).toBeNull();
   expect(sampleExportRate(captured, { code: "assemble" }, 2000)).toBeNull();
+});
+
+test("an encode estimate only covers the export when encoding is the last long step", () => {
+  const start = sampleExportRate(
+    null,
+    { code: "encode", done: 100, total: 1000 },
+    0,
+  );
+  const later = sampleExportRate(
+    start,
+    { code: "encode", done: 200, total: 1000 },
+    1000,
+  );
+  expect(estimateExportStage(later, 1000)).toEqual({
+    milliseconds: 8000,
+    stage: "encoding",
+    covers: "export",
+  });
+  expect(estimateExportStage(later, 1000, false)?.covers).toBe("stage");
 });
