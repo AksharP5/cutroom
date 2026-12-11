@@ -435,37 +435,66 @@ function scriptRanges(
   ranges: { from: number; to: number }[],
 ): CommandInput[] {
   if (!ranges.length) return [];
+  const { fps } = timeline;
   const spans = (clips: Clip[]) =>
     mergeRanges(clips.map((clip) => [clip.start, clipEnd(clip)] as const));
-  const takeSpans = spans(
-    timeline.clips.filter((clip) => ofTranscriptFile(clip, transcript)),
+  // Where a ripple cut closed up a clip: the frame its next piece starts on, and the frames of
+  // source skipped there.
+  const seams = (clips: Clip[]) => {
+    const starts = new Map(
+      clips.map((clip) => [`${clip.track}:${clip.start}`, clip]),
+    );
+    return new Map(
+      clips.flatMap((before) => {
+        const after = starts.get(`${before.track}:${clipEnd(before)}`);
+        if (!after || before.mediaStart === null || after.mediaStart === null)
+          return [];
+        const end = sourceAt(
+          resolveClip(before, fps),
+          frames(clipEnd(before), fps),
+        );
+        const skipped = after.start - frameOn(after, sourceSeconds(end), fps);
+        return skipped > 0 ? [[after.start, skipped] as const] : [];
+      }),
+    );
+  };
+  const takeClips = timeline.clips.filter((clip) =>
+    ofTranscriptFile(clip, transcript),
   );
-  const takeFrames = takeSpans.reduce((sum, [from, to]) => sum + to - from, 0);
-  // A file whose picture plays over most of the take was recorded alongside it, as a screen
-  // recording or a second camera is, so it cuts in sync with the words like the take itself.
+  const takeSpans = spans(takeClips);
+  const takeSeams = seams(takeClips);
+  const takeFrames =
+    takeSpans.reduce((sum, [from, to]) => sum + to - from, 0) +
+    [...takeSeams.values()].reduce((sum, skipped) => sum + skipped, 0);
+  // A file whose picture plays over most of the take, counting what earlier cuts took out of
+  // both, was recorded alongside it, as a screen recording or a second camera is, so it cuts in
+  // sync with the words like the take itself.
+  const fileOf = (clip: Clip) =>
+    clip.src === null ? null : localMediaPath(transcript.sourceFile, clip.src);
   const pictures = timeline.clips.filter(({ kind }) => kind === "video");
   const alongside = new Set(
-    [...new Set(pictures.map(({ src }) => src))].filter(
-      (src) =>
-        spans(pictures.filter((clip) => clip.src === src)).reduce(
-          (sum, [from, to]) =>
-            sum +
-            takeSpans.reduce(
-              (overlap, [start, end]) =>
-                overlap +
-                Math.max(0, Math.min(to, end) - Math.max(from, start)),
-              0,
-            ),
-          0,
-        ) *
-          2 >
-        takeFrames,
-    ),
+    [...new Set(pictures.map(fileOf))].filter((file) => {
+      if (file === null) return false;
+      const clips = pictures.filter((clip) => fileOf(clip) === file);
+      const overlap = spans(clips).reduce(
+        (sum, [from, to]) =>
+          sum +
+          takeSpans.reduce(
+            (covered, [start, end]) =>
+              covered + Math.max(0, Math.min(to, end) - Math.max(from, start)),
+            0,
+          ),
+        0,
+      );
+      const cut = [...seams(clips).keys()].reduce(
+        (sum, frame) => sum + (takeSeams.get(frame) ?? 0),
+        0,
+      );
+      return (overlap + cut) * 2 > takeFrames;
+    }),
   );
   const take = timeline.clips.filter(
-    (clip) =>
-      ofTranscriptFile(clip, transcript) ||
-      (clip.src !== null && alongside.has(clip.src)),
+    (clip) => ofTranscriptFile(clip, transcript) || alongside.has(fileOf(clip)),
   );
   const takeIds = new Set(take.map(({ id }) => id));
   const takeLinks = new Set(take.flatMap(({ link }) => (link ? [link] : [])));
