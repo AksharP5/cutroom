@@ -77,7 +77,9 @@ type MediaInput = {
   };
 };
 /** A run with its file on disk and, when graded, the baked grade FFmpeg reads. */
-type Piece = SourceSegment &
+/** A run as one picture; the pictures beneath it are pieces of their own. */
+type Picture = Omit<SourceSegment, "under">;
+type Piece = Picture &
   MediaInput & {
     /** Lookups for the clip's grade, and the adjustments above it when they follow at once. */
     cubes: string[];
@@ -85,8 +87,8 @@ type Piece = SourceSegment &
     foregrounds?: TitleLayer[];
     adjustmentCubes: string[];
     overTitleCubes: string[];
-    /** The covering picture a dissolve fades this one over. */
-    under?: Piece;
+    /** The pictures beneath this one that still show, bottom-up. */
+    under?: Piece[];
   };
 /** An overlay captured on its own transparent layer, over the export's frames start to end. */
 export type TitleLayer = {
@@ -109,7 +111,11 @@ function partition(pieces: Piece[]) {
   let inputs = 0;
   for (const piece of pieces)
     for (let start = piece.start; start < piece.end;) {
-      const opens = piece.under ? 2 : 1;
+      // A dissolve opens the pictures above the fading one twice.
+      const layers = [...(piece.under ?? []), piece];
+      const fade = layers.findIndex((layer) => layer.dissolve);
+      const opens =
+        layers.length + (fade === -1 ? 0 : layers.length - fade - 1);
       if (
         frames === PART_FRAMES ||
         inputs + opens > PART_INPUTS ||
@@ -129,7 +135,9 @@ function partition(pieces: Piece[]) {
         start,
         end,
         clipStart: piece.clipStart ?? piece.start,
-        ...(piece.under && { under: { ...piece.under, start, end } }),
+        ...(piece.under && {
+          under: piece.under.map((layer) => ({ ...layer, start, end })),
+        }),
       });
       frames += end - start;
       inputs += opens;
@@ -158,17 +166,14 @@ export async function prepareDirectExport(
   const cacheSources = new Set(
     cacheEnabled ? segments.filter(plainVideo).map(({ src }) => src) : [],
   );
-  // A dissolve's covering picture draws over the same frames as the run that fades over it.
+  // The pictures beneath a run draw over the same frames as the one on top.
   const beneath = ({
     start,
     end,
-    dissolve,
-  }: SourceSegment): SourceSegment | undefined =>
-    dissolve && { kind: "source", start, end, ...dissolve.under };
-  const layers = segments.flatMap((segment) => {
-    const under = beneath(segment);
-    return under ? [segment, under] : [segment];
-  });
+    under = [],
+  }: SourceSegment): SourceSegment[] =>
+    under.map((layer) => ({ kind: "source", start, end, ...layer }));
+  const layers = segments.flatMap((segment) => [...beneath(segment), segment]);
   const sources = new Map<string, MediaInput>();
   for (const { src, still } of layers) {
     if (sources.has(src)) continue;
@@ -257,6 +262,7 @@ export async function prepareDirectExport(
       !!metadata &&
       !segment.placement &&
       !segment.dissolve &&
+      !segment.under &&
       !segment.zoom &&
       metadata.width === plan.width &&
       metadata.height === plan.height;
@@ -340,7 +346,7 @@ export async function prepareDirectExport(
     }
     return paths;
   };
-  const piece = async (segment: SourceSegment): Promise<Piece> => {
+  const piece = async (segment: Picture): Promise<Piece> => {
     const { cubes, adjustmentCubes, overTitleCubes } = stacksOf(segment);
     return {
       ...segment,
@@ -352,16 +358,17 @@ export async function prepareDirectExport(
   };
   const pieces: Piece[] = [];
   for (const segment of segments) {
-    const under = beneath(segment);
+    const under = [];
+    for (const layer of beneath(segment)) under.push(await piece(layer));
     pieces.push({
       ...(await piece(segment)),
-      ...(under && { under: await piece(under) }),
+      ...(under.length && { under }),
     });
   }
   return { pieces };
 }
 
-function directPiece(segment: SourceSegment, fps: Fps, source: SourcePictures) {
+function directPiece(segment: Picture, fps: Fps, source: SourcePictures) {
   const seconds = (frame: number) => (frame * fps.den) / fps.num;
   return picturePiece(
     {
@@ -452,25 +459,42 @@ const delivered = [deliveryMatrix, deliveryFormat, deliveryTags];
 /**
  * The filter graph that draws a placed picture as the browser composites it: cropped in its box,
  * scaled, rotated and moved about the frame's centre, faded by its opacity, over the page colour
- * beneath it. It works in RGB, as the browser does; `after` continues from the composited RGB
- * frame, so it delivers it like the plain parts or composites more over it. The graph ends
- * unlabelled, for the caller to name. An ungraded picture reaches RGB as a graded one does, rounded
- * and with chroma interpolated as the browser decodes it. Only numbers and validated colours reach
- * the graph.
+ * beneath it, or over the RGB composite labelled `onto`. It works in RGB, as the browser does;
+ * `after` continues from the composited RGB frame, so it delivers it like the plain parts or
+ * composites more over it. The graph ends unlabelled, for the caller to name. An ungraded picture
+ * reaches RGB as a graded one does, rounded and with chroma interpolated as the browser decodes
+ * it. `hold` runs on the placed picture before it composites. Only numbers and validated colours
+ * reach the graph.
  */
-function placed(
-  index: number,
-  fit: "contain" | "cover" | "fill",
-  picture: { width: number; height: number },
-  placement: Placement,
-  frame: { width: number; height: number },
-  rate: string,
-  after: string[],
-  before: string[] = [],
-  grading: string[] = [],
-  adjustments: string[] = [],
-  stream: number | "v" = "v",
-) {
+function placed({
+  index,
+  fit,
+  picture,
+  placement,
+  frame,
+  rate,
+  after,
+  before = [],
+  grading = [],
+  adjustments = [],
+  hold = [],
+  stream = "v",
+  onto,
+}: {
+  index: number;
+  fit: "contain" | "cover" | "fill";
+  picture: { width: number; height: number };
+  placement: Placement;
+  frame: { width: number; height: number };
+  rate: string;
+  after: string[];
+  before?: string[];
+  grading?: string[];
+  adjustments?: string[];
+  hold?: string[];
+  stream?: number | "v";
+  onto?: string;
+}) {
   const content = contentRect(fit, picture, frame);
   const shown = visibleRect(content, placement.crop, frame);
   if (!shown)
@@ -543,11 +567,18 @@ function placed(
     ...(placement.opacity < 1
       ? [`colorchannelmixer=aa=${placement.opacity}`]
       : []),
+    ...hold,
   ];
   return [
     `[${index}:${stream}]${picturePart.join(",")}[q${index}]`,
-    `color=c=${beneath}:s=${frame.width}x${frame.height}:r=${rate},format=gbrp[b${index}]`,
-    `[b${index}][q${index}]${["overlay=format=gbrp:shortest=1", ...after].join(",")}`,
+    ...(onto
+      ? []
+      : [
+          `color=c=${beneath}:s=${frame.width}x${frame.height}:r=${rate},format=gbrp[b${index}]`,
+        ]),
+    // The page colour never ends, so the picture ends the composite. Over a composite, a still's
+    // last frame has no duration, so the composite beneath ends it.
+    `[${onto ?? `b${index}`}][q${index}]${[onto ? "overlay=format=gbrp" : "overlay=format=gbrp:shortest=1", ...after].join(",")}`,
   ].join(";");
 }
 
@@ -629,7 +660,7 @@ type EncodePart = {
   cache?: NonNullable<Awaited<ReturnType<typeof sourcePartCache>>>;
 };
 
-function plainVideo(piece: SourceSegment) {
+function plainVideo(piece: Picture & { under?: unknown }) {
   return (
     !piece.overlays &&
     !piece.still &&
@@ -637,6 +668,7 @@ function plainVideo(piece: SourceSegment) {
     !piece.grade &&
     !piece.adjustments?.length &&
     !piece.dissolve &&
+    !piece.under &&
     !piece.zoom
   );
 }
@@ -675,8 +707,8 @@ async function encodePartAttempt(
   report: (frames: number) => void,
 ) {
   const { fps, width, height, pieces } = input;
-  // Each picture opens its own input: the pieces in order, then the pictures a dissolve reveals
-  // and the title layers, as they come.
+  // Each picture opens its own input: the pieces in order, then the pictures beneath them and the
+  // title layers, as they come.
   const inputs: string[][] = [];
   const sources: string[] = [];
   const chains: string[] = [];
@@ -685,14 +717,16 @@ async function encodePartAttempt(
   const frame = { width, height };
   let opened = pieces.length;
   /**
-   * One picture's run from input `index`, graded, resized and placed, then the lower composite's
-   * `adjustments`, unlabelled: in RGB for more compositing, or delivered.
+   * One picture's run from input `index`, graded, resized and placed, over the RGB composite
+   * labelled `onto` when it has one, then the lower composite's `adjustments`, unlabelled: in RGB
+   * for more compositing, or delivered.
    */
   const draw = (
     piece: Piece,
     index: number,
     adjustments: string[],
     rgb: boolean,
+    onto?: string,
   ) => {
     const frames = piece.end - piece.start;
     const grade = gradeFilters(piece.cubes);
@@ -705,24 +739,25 @@ async function encodePartAttempt(
       if (!placement || !still.width || !still.height)
         throw new Error(`${piece.src} was planned without its size.`);
       inputs[index] = ["-framerate", rate, "-i", piece.path];
-      // A still is drawn once, then held for the run.
-      return placed(
+      // A still is drawn once, then held for the run: alone, as its composite over the page colour.
+      const hold = [
+        "trim=end_frame=1",
+        `loop=loop=${frames - 1}:size=1:start=0`,
+        "setpts=N/FRAME_RATE/TB",
+      ];
+      return placed({
         index,
-        still.fit,
-        { width: still.width, height: still.height },
+        fit: still.fit,
+        picture: { width: still.width, height: still.height },
         placement,
         frame,
         rate,
-        [
-          ...finish,
-          "trim=end_frame=1",
-          `loop=loop=${frames - 1}:size=1:start=0`,
-          "setpts=N/FRAME_RATE/TB",
-        ],
-        [],
-        grade,
+        after: onto ? finish : [...finish, ...hold],
+        grading: grade,
         adjustments,
-      );
+        hold: onto ? hold : [],
+        onto,
+      });
     }
     // Resizing first can make older FFmpeg versions infer a different source matrix.
     // For plain footage, do the colour conversion at source size and resize afterwards.
@@ -810,33 +845,81 @@ async function encodePartAttempt(
         ? [...composite, deliveryMatrix, deliveryFormat]
         : [deliveryMatrix, ...format];
     if (piece.placement)
-      return placed(
+      return placed({
         index,
-        "fill",
-        frame,
-        piece.placement,
+        fit: "fill",
+        picture: frame,
+        placement: piece.placement,
         frame,
         rate,
-        [...finish, ...trim],
-        layer,
-        grade,
+        after: [...finish, ...trim],
+        before: layer,
+        grading: grade,
         adjustments,
-        source.stream,
-      );
+        stream: source.stream,
+        onto,
+      });
+    if (onto) throw new Error(`${piece.src} was planned over another picture.`);
     return `[${index}:${source.stream}]${[...layer, ...grade, ...(rgb ? composite : [...delivery, deliveryTags]), ...trim].join(",")}`;
   };
+  /**
+   * The pictures composited bottom-up, each from its own input: the lowest drawn whole or over
+   * the RGB composite labelled `onto`, each above placed over the ones before it. Unlabelled, like
+   * `draw`.
+   */
+  const stack = (
+    layers: { piece: Piece; input: number }[],
+    adjustments: string[],
+    rgb: boolean,
+    onto?: string,
+  ) =>
+    layers.reduce<string | undefined>((below, { piece, input }, order) => {
+      const finish = order === layers.length - 1 ? rgb : true;
+      if (below === undefined)
+        return draw(piece, input, adjustments, finish, onto);
+      chains.push(`${below}[c${input}]`);
+      return draw(piece, input, adjustments, finish, `c${input}`);
+    }, undefined)!;
   for (const [index, piece] of pieces.entries()) {
     const adjustments = piece.adjustmentCubes.map(gradeLookup);
-    if (piece.dissolve && piece.under) {
-      // The browser fades the picture on top with a linear opacity ramp over the one beneath, in
-      // RGB, then grades the blend. blend's T counts this run's frames from 0 on every FFmpeg.
-      const { start, frames, edge } = piece.dissolve;
+    const layers = [
+      ...(piece.under ?? []).map((layer) => ({
+        piece: layer,
+        input: opened++,
+      })),
+      { piece, input: index },
+    ];
+    const fade = layers.findIndex((layer) => layer.piece.dissolve);
+    const fading = layers[fade];
+    if (fading?.piece.dissolve) {
+      // The browser fades one picture with a linear opacity ramp over the ones beneath it, in
+      // RGB, then grades the blend: the stack drawn with that picture, blended with the stack
+      // drawn without it. The pictures above it open again for the second. blend's T counts this
+      // run's frames from 0 on every FFmpeg.
+      const { start, frames, edge } = fading.piece.dissolve;
       const ramp = `(${piece.start - start}+floor(T*${fps.num}/${fps.den}+0.5))/${frames}`;
       const opacity = edge === "in" ? ramp : `(1-${ramp})`;
+      const lower = stack(layers.slice(0, fade), [], true);
+      const above = layers.slice(fade + 1);
+      const covering = !fading.piece.placement && !fading.piece.still;
       chains.push(
-        `${draw(piece, index, [], true)}[a${index}]`,
-        `${draw(piece.under, opened++, [], true)}[u${index}]`,
-        `[a${index}][u${index}]${[`blend=all_expr=A*${opacity}+B*(1-${opacity})+0.5`, ...adjustments, ...delivered].join(",")}[p${index}]`,
+        covering
+          ? `${lower}[m${index}]`
+          : `${lower},split[l${index}][m${index}]`,
+        `${stack([fading, ...above], [], true, covering ? undefined : `l${index}`)}[a${index}]`,
+      );
+      const without = above.length ? `u${index}` : `m${index}`;
+      if (above.length)
+        chains.push(
+          `${stack(
+            above.map((layer) => ({ ...layer, input: opened++ })),
+            [],
+            true,
+            `m${index}`,
+          )}[u${index}]`,
+        );
+      chains.push(
+        `[a${index}][${without}]${[`blend=all_expr=A*${opacity}+B*(1-${opacity})+0.5`, ...adjustments, ...delivered].join(",")}[p${index}]`,
       );
       continue;
     }
@@ -845,7 +928,7 @@ async function encodePartAttempt(
     // BT.709 YUV so fully clear title pixels leave the normalized source samples alone.
     const overTitle = piece.overTitleCubes.map(gradeLookup);
     const rgb = !!piece.foregrounds && overTitle.length > 0;
-    const base = draw(piece, index, adjustments, rgb);
+    const base = stack(layers, adjustments, rgb);
     if (!piece.foregrounds) {
       chains.push(`${base}[p${index}]`);
       continue;

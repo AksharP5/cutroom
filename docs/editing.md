@@ -27,7 +27,7 @@ Select **Export** to render the open timeline or scene, either in full or from I
 - **WebM:** VP9 with alpha and Opus audio.
 - **GIF:** No audio, on-or-off transparency, up to 30 fps. Set **Loop count** to `0` to repeat forever, or enter a count from `1` to `65535`.
 
-An MP4 draws footage straight from its sources and lays titles, captions and Library blocks over it, each on its own transparent layer. The dialog lists any stretch that still captures the whole frame in the browser, and why: a block that blends with the picture beneath it, a dip, or a blur or highlight.
+An MP4 draws footage straight from its sources and lays titles, captions and Library blocks over it, each on its own transparent layer. Up to four pictures placed with Position, Scale and Crop also draw straight from their sources, such as a screen recording beside the camera or the camera in a corner over the screen. The dialog lists any stretch that still captures the whole frame in the browser, and why: a block that blends with the picture beneath it, a dip, a blur or highlight, or a picture rotated, faded or zoomed over another.
 
 MOV, WebM and GIF leave areas the composition doesn't draw transparent. Hide or remove full-frame background clips to export a transparent title or overlay. MP4 and WebM offer Draft, Standard and High quality. Export at the composition's size or at a compatible 1080p or 4K size. Frame rate can match the composition or use 24, 25, 30 or 60 fps; changing it keeps the times set by In and Out.
 

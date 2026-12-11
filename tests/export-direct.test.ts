@@ -1516,15 +1516,13 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
       expect(zoom?.map(({ scale }) => scale)).toContain(
         Number((1 / zoomBox.width).toFixed(6)),
       );
-      const dissolve = {
-        under: { src: "a.mp4", grade: {} },
-        start: 108,
-        frames: 24,
-      };
+      const dissolve = { start: 108, frames: 24 };
+      const under = [{ src: "a.mp4", grade: {} }];
       expect(plan.segments.find(({ start }) => start === 108)).toMatchObject({
         end: 120,
         src: "b.mp4",
         dissolve,
+        under,
       });
       // The incoming clip's zoom starts with the clip, halfway through the dissolve.
       expect(plan.segments.find(({ start }) => start === 120)).toMatchObject({
@@ -1648,6 +1646,131 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
     }
   },
   120_000,
+);
+
+test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
+  "two placed pictures, side by side or one inset over the other, export from the source as frame capture draws them",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "export-layout-"));
+    const scratchDir = `${root}-scratch`;
+    const direct = createRenderWorkers({ scratchDir });
+    const capture = createRenderWorkers({ scratchDir, directExport: false });
+    try {
+      await source(
+        join(root, "ntsc.mp4"),
+        "640x360",
+        "30000/1001",
+        BT709,
+        true,
+      );
+      await command([
+        "ffmpeg",
+        ...["-v", "error", "-i", join(root, "ntsc.mp4"), "-vf"],
+        `select=eq(n\\,50),format=rgb24,${UNTAGGED_RGB}`,
+        ...["-frames:v", "1", join(root, "still.png")],
+      ]);
+      const fps = { num: 30000, den: 1001 };
+      const seconds = (frames: number) =>
+        String(Math.round(((frames * fps.den) / fps.num) * 1e6) / 1e6);
+      const box =
+        "position:absolute;inset:0;width:100%;height:100%;object-fit:contain";
+      const position = (x: number, y: number) =>
+        ` data-x="${x}" data-y="${y}" data-hf-edit-base-x="0" data-hf-edit-base-y="0"`;
+      // The screen on the left half, the camera's middle on the right; or the screen whole with
+      // the camera's middle in a third-size box near the lower right corner.
+      const left = { attributes: position(-160, 0), style: ";scale:0.5" };
+      const right = {
+        attributes: position(160, 0),
+        style: ";clip-path:inset(0px 160px 0px 160px)",
+      };
+      const inset = {
+        attributes: position(226, 106),
+        style: ";clip-path:inset(0px 80px 0px 80px);scale:0.333333",
+      };
+      const whole = { attributes: "", style: "" };
+      const dissolve = (edge: "in" | "out") =>
+        transitionAttributes(
+          edge,
+          { kind: "dissolve", duration: 8, alignment: "center" },
+          edge === "out",
+          fps,
+        )
+          .map(([name, value]) => (value === null ? "" : ` ${name}="${value}"`))
+          .join("");
+      const video = (
+        id: string,
+        track: number,
+        start: number,
+        end: number,
+        { attributes, style }: { attributes: string; style: string },
+        extra = "",
+      ) =>
+        `<video id="${id}" src="ntsc.mp4" muted style="${box}${style}" data-start="${seconds(start)}" data-duration="${seconds(end - start)}" data-media-start="${seconds(start)}" data-track-index="${track}"${attributes}${extra}></video>`;
+      const end = 56;
+      const clips = [
+        video("s0", 0, 0, 12, left),
+        video("c0", 1, 0, 12, right),
+        video("s1", 0, 12, 36, whole),
+        video("c1", 1, 12, 24, inset),
+        `<img id="still" class="clip" src="still.png" style="${box};scale:0.3" data-start="${seconds(24)}" data-duration="${seconds(12)}" data-track-index="1"${position(-200, 110)}>`,
+        // From side by side into the inset, the camera dissolving over its cut.
+        video("s3", 0, 36, 46, left),
+        video("s4", 0, 46, end, whole),
+        video("c3", 1, 36, 50, right, dissolve("out")),
+        video("c4", 1, 42, end, inset, dissolve("in")),
+      ];
+      const html = `<!doctype html>
+<html lang="en"><head><meta charset="UTF-8">
+<style>* { box-sizing: border-box; } html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; } body { background: #111111; } .stage { position: relative; width: 100%; height: 100%; overflow: hidden; }</style>${transitionStyle()}</head>
+<body><main id="main" data-composition-id="main" data-no-timeline data-width="${WIDTH}" data-height="${HEIGHT}" data-duration="0" class="stage">
+${clips.join("\n")}
+<audio id="voice" src="ntsc.mp4" data-start="0" data-duration="${seconds(end)}" data-track-index="2"></audio>
+</main></body></html>`;
+      const plan = planDirectExport(html, fps, null);
+      if ("reason" in plan) throw new Error(plan.reason);
+      expect(
+        plan.segments.map((segment) =>
+          segment.kind === "source" ? 1 + (segment.under?.length ?? 0) : 0,
+        ),
+      ).toEqual([2, 2, 2, 2, 3, 3, 2]);
+      await writeFile(join(root, "index.html"), html);
+      const outputs = [];
+      for (const [workers, renderer] of [
+        [capture, "capture"],
+        [direct, "direct"],
+      ] as const) {
+        const filename = `${renderer}.mp4`;
+        const state = workers.start(
+          {
+            project: { id: "layout", dir: root },
+            outputPath: join(root, filename),
+            format: "mp4",
+            fps,
+            quality: "high",
+            jobId: filename,
+          },
+          { filename, directory: root, range: null },
+        );
+        const deadline = Date.now() + 90_000;
+        while (state.status === "rendering" && Date.now() < deadline)
+          await Bun.sleep(50);
+        expect(state.error).toBeUndefined();
+        expect(state.renderer).toBe(renderer);
+        outputs.push(state.outputPath);
+      }
+      // The frame number reads from the screen, which the camera beside or over it never hides.
+      await expectParity(outputs[1]!, outputs[0]!, end, (frame) =>
+        frame < 12 || (frame >= 36 && frame < 46)
+          ? placedAt(-160, 0, 0.5, 0)
+          : undefined,
+      );
+    } finally {
+      await Promise.all([direct.cancelAll(), capture.cancelAll()]);
+      await rm(root, { recursive: true, force: true });
+      await rm(scratchDir, { recursive: true, force: true });
+    }
+  },
+  300_000,
 );
 
 /** The browser's CSS: translate, then rotate, then scale, about the frame's centre. */
