@@ -704,11 +704,14 @@ test("media dragged from the Media panel lands on a track as one undo step", asy
     await page.mouse.move(to.x, to.y);
   };
 
-  // Picture is refused on an audio track: the ghost says so and the drop does nothing.
+  // Picture is refused on an audio track: the readout says why and the drop does nothing.
   await hold(() => at(420, "A1"));
   await expect(timeline.locator(".tl-lanes")).toHaveAttribute(
     "data-refused",
     "",
+  );
+  await expect(timeline.locator(".tl-readout[data-limit]")).toHaveText(
+    "Picture can't go on A1",
   );
   await page.mouse.up();
   expect(await read()).toEqual(initial);
@@ -811,6 +814,7 @@ for (const noticeTiming of [null, "before", "after"] as const) {
     );
     const initial = await read();
     if (noticeTiming) {
+      await page.clock.install();
       // Settle the setup insertion separately so its notice cannot coalesce with the disk edit.
       await page.waitForTimeout(1000);
       const dismiss = page
@@ -860,20 +864,20 @@ for (const noticeTiming of [null, "before", "after"] as const) {
       expect(await read()).toEqual(initial);
       return;
     }
-    await page.clock.install();
     if (noticeTiming === "after") await changeTitle();
-    // Force the coalescing and hold deadlines past. The refusal must keep its lifetime,
-    // and the queued notice must get its own full hold when it finally becomes visible.
-    await page.clock.fastForward(7000);
+    // The refusal keeps its own hold, and the queued notice gets its own full hold when it
+    // finally becomes visible.
     const refusal = page.getByRole("status").filter({
       hasText: "Clip tone (1).wav is audio and V1 is a video track.",
     });
+    await page.clock.fastForward(3000);
     await expect(refusal).toBeVisible();
-    await refusal.getByRole("button", { name: "Dismiss", exact: true }).click();
+    await page.clock.fastForward(1500);
+    await expect(refusal).toHaveCount(0);
     await expect(outside).toBeVisible();
-    await page.clock.fastForward(1000);
+    await page.clock.fastForward(3000);
     await expect(outside).toBeVisible();
-    await page.clock.fastForward(6000);
+    await page.clock.fastForward(1500);
     await expect(outside).toHaveCount(0);
     expect(await read()).toEqual(initial);
   });

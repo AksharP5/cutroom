@@ -103,7 +103,13 @@
   text-overflow: ellipsis;
   color: var(--text-secondary);
 }
-.tl-readout[data-limit] :is(.tl-readout-delta, .tl-readout-name) {
+.tl-readout-reason {
+  max-width: 320px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tl-readout[data-limit]
+  :is(.tl-readout-delta, .tl-readout-name, .tl-readout-reason) {
   color: var(--danger);
 }
 
