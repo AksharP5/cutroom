@@ -42,7 +42,7 @@ import type {
   MixResult,
 } from "./audioMixer.types.js";
 import { applyVolumeEnvelopeToWav } from "./audioVolumeEnvelope.js";
-import { renderHost } from "./renderHost.js";
+import { renderHost, type AudioProgress } from "./renderHost.js";
 import {
   enabledAudioFxNodes,
   HF_AUDIO_FX_ATTR,
@@ -1290,6 +1290,12 @@ async function mixGroupMembersFlat(
 /** Tracks per ffmpeg graph; a larger mix is summed in stages, so there is no cap on the total. */
 export const MAX_MIX_INPUTS = 96;
 
+type MixConfig = Partial<Pick<EngineConfig, "ffmpegProcessTimeout" | "audioGain">> & {
+  onMixed?: () => void;
+};
+
+const mixPasses = (tracks: number) => 2 * Math.ceil(tracks / MAX_MIX_INPUTS) - 1;
+
 type GroupMixResult =
   | { success: true; degradedAutomation?: boolean }
   | { success: false; error: string; failure: AudioProcessingFailure };
@@ -1300,7 +1306,7 @@ async function sumInSlices(
   scratchDir: string,
   totalDuration: number,
   signal?: AbortSignal,
-  config?: Partial<Pick<EngineConfig, "ffmpegProcessTimeout">>,
+  config?: MixConfig,
 ): Promise<
   | { success: true; track: AudioTrack; degradedAutomation: boolean }
   | Extract<GroupMixResult, { success: false }>
@@ -1327,6 +1333,7 @@ async function sumInSlices(
       config,
     );
     if (!slice.success) return slice;
+    config?.onMixed?.();
     degradedAutomation ||= slice.degradedAutomation === true;
     if (!running) {
       running = wavTrack(id, slicePath);
@@ -1343,6 +1350,7 @@ async function sumInSlices(
     removeScratch(running.srcPath);
     removeScratch(slicePath);
     if (!folded.success) return folded;
+    config?.onMixed?.();
     running = wavTrack(id, foldedPath);
   }
   if (!running) throw new Error("[audioMixer] sumInSlices needs at least one track");
@@ -1354,10 +1362,12 @@ async function mixGroupMembers(
   outputPath: string,
   totalDuration: number,
   signal?: AbortSignal,
-  config?: Partial<Pick<EngineConfig, "ffmpegProcessTimeout">>,
+  config?: MixConfig,
 ): Promise<GroupMixResult> {
   if (memberTracks.length <= MAX_MIX_INPUTS) {
-    return mixGroupMembersFlat(memberTracks, outputPath, totalDuration, signal, config);
+    const mixed = await mixGroupMembersFlat(memberTracks, outputPath, totalDuration, signal, config);
+    if (mixed.success) config?.onMixed?.();
+    return mixed;
   }
   mkdirSync(dirname(outputPath), { recursive: true });
   const scratchDir = mkdtempSync(join(dirname(outputPath), ".mix-batches-"));
@@ -1376,10 +1386,12 @@ async function mixAudioTracks(
   outputPath: string,
   totalDuration: number,
   signal?: AbortSignal,
-  config?: Partial<Pick<EngineConfig, "ffmpegProcessTimeout" | "audioGain">>,
+  config?: MixConfig,
 ): Promise<MixResult> {
   if (tracks.length <= MAX_MIX_INPUTS) {
-    return mixAudioTracksFlat(tracks, outputPath, totalDuration, signal, config);
+    const mixed = await mixAudioTracksFlat(tracks, outputPath, totalDuration, signal, config);
+    if (mixed.success) config?.onMixed?.();
+    return mixed;
   }
   mkdirSync(dirname(outputPath), { recursive: true });
   const scratchDir = mkdtempSync(join(dirname(outputPath), ".mix-batches-"));
@@ -1402,6 +1414,7 @@ async function mixAudioTracks(
       signal,
       config,
     );
+    if (mixed.success) config?.onMixed?.();
     return mixed.success
       ? {
           ...mixed,
@@ -1427,7 +1440,7 @@ async function mixThroughFloatSum(
   workDir: string,
   totalDuration: number,
   signal?: AbortSignal,
-  config?: Partial<Pick<EngineConfig, "ffmpegProcessTimeout" | "audioGain">> & {
+  config?: MixConfig & {
     keepEncoderInputAt?: string;
   },
 ): Promise<MixResult> {
@@ -1492,6 +1505,7 @@ export async function processCompositionAudio(
     urlByAbsentLocalPath?: ReadonlyMap<string, string>;
     audioSidecarUrlByLocalPath?: ReadonlyMap<string, string>;
     keepEncoderInputAt?: string;
+    onProgress?: AudioProgress;
   },
   compiledDir?: string,
 ): Promise<MixResult> {
@@ -1530,6 +1544,8 @@ export async function processCompositionAudio(
     else signal.addEventListener("abort", () => internalController.abort(), { once: true });
   }
 
+  let prepared = 0;
+  config?.onProgress?.("prepare", 0, elements.length);
   await Promise.all(
     elements.map((element, index) =>
       (isRemoteElement(element, baseDir, compiledDir, config)
@@ -1794,6 +1810,7 @@ export async function processCompositionAudio(
           };
 
           preparedTracks[index] = track;
+          config?.onProgress?.("prepare", ++prepared, elements.length);
         } catch (err: unknown) {
           // An FX failure is fatal for the whole mix. Every other failure mode
           // degrades gracefully — the track drops and siblings continue — but
@@ -1904,6 +1921,17 @@ export async function processCompositionAudio(
   // own, and members are already delayed to their composition positions
   // inside the sub-mix, so the group WAV's t=0 IS composition time.
   const groupsDegradedAutomation: string[] = [];
+  const masterInputs = tracks.length + groupTracks.size;
+  const totalPasses =
+    Math.max(1, mixPasses(masterInputs)) +
+    Number(masterInputs > MAX_MIX_INPUTS) +
+    [...groupTracks.values()].reduce((sum, members) => sum + mixPasses(members.length), 0);
+  let mixed = 0;
+  config?.onProgress?.("mix", mixed, totalPasses);
+  const mixConfig: MixConfig = {
+    ...config,
+    onMixed: () => config?.onProgress?.("mix", ++mixed, totalPasses),
+  };
   let groupIndex = -1;
   for (const [groupId, memberTracks] of groupTracks) {
     groupIndex += 1;
@@ -1923,7 +1951,7 @@ export async function processCompositionAudio(
         groupWavPath,
         totalDuration,
         effectiveSignal,
-        config,
+        mixConfig,
       );
       if (!subMix.success) {
         failures.push({
@@ -2032,9 +2060,9 @@ export async function processCompositionAudio(
             workDir,
             totalDuration,
             signal,
-            config,
+            mixConfig,
           )
-        : await mixAudioTracks(tracks, outputPath, totalDuration, signal, config);
+        : await mixAudioTracks(tracks, outputPath, totalDuration, signal, mixConfig);
   } finally {
     removeWorkDir();
   }
