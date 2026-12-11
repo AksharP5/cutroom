@@ -1815,7 +1815,10 @@ export function Timeline({
     if (left !== null) leavePlace(source.projectId, left, view.placement());
     shownComposition.current = source.composition;
     view.measure({ frames, fps: { num: fps.num, den: fps.den } });
-    view.place(placeOf(source.projectId, source.composition) ?? null);
+    view.place(
+      placeOf(source.projectId, source.composition) ?? null,
+      clock.frame(),
+    );
   }, [source.projectId, source.composition]);
   useLayoutEffect(() => {
     viewport.current?.measure({
@@ -1881,7 +1884,12 @@ export function Timeline({
       playhead.current?.style.setProperty("--f", String(frame));
       playheadHead.current?.style.setProperty("--f", String(frame));
       markSpeedPlayhead(frame);
-      if (!scrubbing.current && !isAuditioning())
+      // A switch of timeline seeks before the view is the new timeline's; the old one stays put.
+      if (
+        !scrubbing.current &&
+        !isAuditioning() &&
+        useTimeline.getState().composition === shownComposition.current
+      )
         viewport.current?.follow(frame, clock.direction());
     };
     write();
