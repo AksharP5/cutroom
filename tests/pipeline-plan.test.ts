@@ -354,6 +354,25 @@ test("playback prepares clips that come back into view, not only clips that star
   ]);
 });
 
+test("a layout cut keeps decoding a continuous angle but prepares a source jump", () => {
+  const html = edit(page(), [
+    { type: "split", at: 75, clipIds: ["a"] },
+    { type: "setClip", clipId: "a-2", x: 480, crop: { left: 480 } },
+  ]);
+  const plan = drawable(html);
+  const { timeline } = parseComposition(html, emptyTimelineSettings());
+  expect(
+    appearances(timeline, plan, 55, 95, true).map(({ frame, continues }) => [
+      frame,
+      continues,
+    ]),
+  ).toEqual([
+    [60, false],
+    [75, true],
+    [90, false],
+  ]);
+});
+
 test("lookahead includes transition handles and keeps ownership outside its window", () => {
   const html = edit(page(), [
     {

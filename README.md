@@ -5,6 +5,7 @@ A local video editor for HyperFrames projects. Edit the timeline yourself, or wo
 ![Cutroom with a talking head, B-roll, a title, captions and a music bed](docs/editor.png)
 
 - Cut and mix footage, grade it, animate clip properties, and edit HyperFrames compositions.
+- Switch between camera, screen, side by side and inset views of a synced take during GPU playback.
 - Draw on the viewer or pin a timed comment, then send your notes to an agent.
 - Transcribe footage locally, cut and restore words in the script, and add captions.
 - Export MP4, MOV, WebM or GIF locally, or finish the edit in DaVinci Resolve.

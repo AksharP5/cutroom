@@ -56,10 +56,10 @@ function timelineZooms(timeline: Timeline, plan: Plan) {
   zoomsOf.set(timeline, { plan, byId });
   return byId;
 }
-function clipPiece(clip: Clip, fps: Timeline["fps"]) {
+function sourceAtFrame(clip: Clip, frame: number, fps: Timeline["fps"]) {
   let piece = pieces.get(clip);
   if (!piece) pieces.set(clip, (piece = resolveClip(clip, fps)));
-  return piece;
+  return sourceAt(piece, frames(frame, fps));
 }
 
 type FrameLayers = {
@@ -240,8 +240,7 @@ function layerQuery(
           } else if (!under("out")) opacity = still * (1 - progress);
       }
       let exact: SourceTime | undefined;
-      const source = () =>
-        (exact ??= sourceAt(clipPiece(clip, fps), frames(frame, fps)));
+      const source = () => (exact ??= sourceAtFrame(clip, frame, fps));
       const zoom = zooms.get(clip.id);
       shown.push({
         clip,
@@ -382,12 +381,13 @@ export function frameLayersAt(
 export interface Appearance {
   frame: number;
   layer: Shown;
+  continues: boolean;
 }
 
 /**
  * Every clip that comes into view after `from` and up to `to`, in time order, whether it starts
- * there or a clip above it stops covering it. Each needs its opening decoded before the clock
- * gets there, including the first pipeline frame after a native range.
+ * there or a clip above it stops covering it. Only a continuous source already in view has
+ * its opening prepared by the playing decoder.
  */
 export function appearances(
   timeline: Timeline,
@@ -398,22 +398,31 @@ export function appearances(
 ): Appearance[] {
   const at = layerQuery(timeline, plan, from, to, drawsHtml);
   const found: Appearance[] = [];
-  const start = visible(at(from));
-  let before = new Set(
-    [...(start?.pictures ?? []), ...(start?.above ?? [])].map(
-      ({ clip }) => clip.id,
-    ),
-  );
-  for (let frame = from + 1; frame <= to; frame++) {
+  const pictures = (frame: number) => {
     const shown = visible(at(frame));
-    const layers = shown && [...shown.pictures, ...(shown.above ?? [])];
-    if (!layers) {
-      before.clear();
-      continue;
+    return shown ? [...shown.pictures, ...(shown.above ?? [])] : [];
+  };
+  let before = pictures(from);
+  for (let frame = from + 1; frame <= to; frame++) {
+    const layers = pictures(frame);
+    for (const layer of layers) {
+      const { clip } = layer;
+      if (before.some((previous) => previous.clip === clip)) continue;
+      const continues =
+        clip.start === frame &&
+        !clip.transitionIn &&
+        before.some(
+          ({ clip: previous }) =>
+            previous.track === clip.track &&
+            previous.src === clip.src &&
+            previous.start + previous.duration === frame &&
+            !previous.transitionOut &&
+            sourceSeconds(sourceAtFrame(previous, frame, timeline.fps)) ===
+              sourceSeconds(layer.source()),
+        );
+      found.push({ frame, layer, continues });
     }
-    for (const layer of layers)
-      if (!before.has(layer.clip.id)) found.push({ frame, layer });
-    before = new Set(layers.map(({ clip }) => clip.id));
+    before = layers;
   }
   return found;
 }

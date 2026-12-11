@@ -693,6 +693,82 @@ test("the footage pipeline places, crops, fades and dissolves clips as HyperFram
   );
 });
 
+test("camera and screen change layout on the cut and play under two hand-placed videos", async ({
+  browser,
+  request,
+}) => {
+  test.setTimeout(120_000);
+  const created = ProjectSchema.parse(
+    await (
+      await request.fetch("/api/cutroom/projects", {
+        method: "POST",
+        data: {
+          name: "Camera and screen",
+          width: 1920,
+          height: 1080,
+          fps: { num: 60, den: 1 },
+        },
+      })
+    ).json(),
+  );
+  const clips = ["screen", "camera", "left", "right"];
+  for (const [index, id] of clips.entries())
+    await promisify(execFile)("ffmpeg", [
+      "-v",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      `color=${["blue", "orange", "red", "green"][index]}:s=960x540:r=60:d=2`,
+      "-c:v",
+      "libx264",
+      "-preset",
+      "ultrafast",
+      join(created.path, `${id}.mp4`),
+    ]);
+  await edit(request, created, [
+    ...clips.map((id, track): CommandInput => ({
+      type: "insert",
+      track,
+      at: track < 2 ? 0 : 90,
+      clip: {
+        id,
+        kind: "video",
+        src: `${id}.mp4`,
+        duration: track < 2 ? 120 : 30,
+      },
+    })),
+    { type: "link", clipIds: ["camera", "screen"] },
+  ]);
+  await edit(request, created, [
+    { type: "setSource", src: "screen.mp4", role: "screen" },
+    {
+      type: "setSource",
+      src: "camera.mp4",
+      role: "camera",
+      head: { x: 0.3, y: 0.3, width: 0.4, height: 0.4 },
+    },
+    { type: "setScene", from: 30, to: 60, scene: "side" },
+    { type: "setScene", from: 60, to: 120, scene: "inset" },
+    { type: "setClip", clipId: "left", x: -400, scaleX: 0.5, scaleY: 0.5 },
+    {
+      type: "setClip",
+      clipId: "right",
+      x: 200,
+      scaleX: 0.5,
+      scaleY: 0.5,
+      crop: { top: 200 },
+    },
+  ]);
+  const { plan } = PipelineResponseSchema.parse(
+    await (
+      await request.get(`/api/cutroom/projects/${created.id}/pipeline`)
+    ).json(),
+  );
+  expect(plan.hyperframes).toEqual({});
+  await parity(browser, created, 60, [29, 30, 59, 60, 90], true);
+});
+
 test("the footage pipeline draws punch-ins as HyperFrames does, through their ramps and over a moved picture", async ({
   browser,
   request,

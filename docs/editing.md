@@ -2,7 +2,7 @@
 
 Drag the gap above the toolbar to resize the timeline, or the gap beside Media to widen the left column. Timeline edits, Script edits and annotations share the project's history.
 
-**Draw footage on the GPU**, under **Settings > Playback**, is on by default. Footage the GPU cannot draw, such as sources above 1080p, plays through HyperFrames.
+**Draw footage on the GPU**, under **Settings > Playback**, is on by default. The viewer follows scene cuts and stacks videos in track order, using each clip's position, scale and crop over the page colour. If a cut changes only the layout, the same footage keeps playing. Footage the GPU cannot draw, such as sources above 1080p or clips cropped between pixels, plays through HyperFrames.
 
 ## Project format
 

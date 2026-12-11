@@ -1126,7 +1126,7 @@ export function attachPipeline(
     }
     const sources = new Set<string>();
     let preparedGrade = false;
-    for (const { frame: at, layer } of upcoming.list) {
+    for (const { frame: at, layer, continues } of upcoming.list) {
       if (at <= frame || at > frame + span) continue;
       if (
         !preparedGrade &&
@@ -1141,6 +1141,8 @@ export function attachPipeline(
         );
         if (key) void grades.get(key).catch(() => {});
       }
+      // A scene cut can change the layout without interrupting the playing decoder.
+      if (continues) continue;
       const src = layer.clip.src!;
       // At rest, only the next opening of each file: the spare lane holds one.
       if (count === PREPARED && sources.has(src)) continue;
