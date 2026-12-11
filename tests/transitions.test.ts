@@ -285,7 +285,7 @@ test("Ctrl+T, Alt+T and Shift+T pick the nearest cut and shorten to fit with a r
   ).toEqual([{ type: "setTransition", from: "a", to: "b", transition: null }]);
 });
 
-test("a selected run adds every in-scope cut and skips a cut without handles", () => {
+test("a selected sound run crossfades each cut for 2 frames, skips a continuing source and a cut without handles, and fades its open start", () => {
   const original = shots.replace(
     "</main>",
     `<audio id="sc" src="talk.mp4" data-start="6" data-duration="3" data-media-start="17" data-track-index="1"></audio>
@@ -298,20 +298,25 @@ test("a selected run adds every in-scope cut and skips a cut without handles", (
     "audio",
   );
   expect(result.note).toBe("1 cut had too little media for a transition.");
+  const cross = { kind: "dissolve", duration: 2, alignment: "center" };
   expect(result.commands).toEqual([
     {
       type: "setTransitions",
-      cuts: [
-        { from: "sa", to: "sb", transition: second },
-        { from: "sb", to: "sc", transition: second },
-      ],
+      cuts: [{ from: "sb", to: "sc", transition: cross }],
     },
+    { type: "setClip", clipId: "sa", fadeIn: 3 },
   ]);
   const changed = clips(edit(original, result.commands));
-  expect(changed.sb).toMatchObject({
-    transitionIn: second,
-    transitionOut: second,
+  expect(changed.sa).toMatchObject({
+    fadeIn: 3,
+    fadeOut: 0,
+    transitionOut: null,
   });
+  expect(changed.sb).toMatchObject({
+    transitionIn: null,
+    transitionOut: cross,
+  });
+  expect(changed.sd?.fadeOut).toBe(0);
   expect(changed.b?.transitionIn).toBeNull();
   expect(changed.sd?.transitionIn).toBeNull();
   expect(changed.se?.transitionIn).toBeNull();
