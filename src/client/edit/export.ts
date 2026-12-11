@@ -274,6 +274,8 @@ export async function exportProject(
     format: ExportFormat;
     gifLoop?: number;
     fps: Fps;
+    /** The MP4 picture's bitrate cap in Mbps. */
+    maxBitrate?: number;
     size: { width: number; height: number } | null;
     /** HyperFrames' size preset when the export draws at another size than the composition's. */
     resolution: string | undefined;
@@ -381,6 +383,9 @@ export async function exportProject(
             quality: output.quality,
             fps: `${output.fps.num}/${output.fps.den}`,
             gifLoop: output.gifLoop,
+            ...(output.maxBitrate && {
+              maxBitrate: `${output.maxBitrate}M`,
+            }),
             ...(output.resolution && { resolution: output.resolution }),
             ...(composition !== ROOT_COMPOSITION && { composition }),
             ...(Object.keys(output.variables).length && {

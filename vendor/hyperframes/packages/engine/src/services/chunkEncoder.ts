@@ -279,7 +279,16 @@ export function appendRateCapArgs(
   if (cap <= 0 || buffer <= 0) {
     throw new Error("[chunkEncoder] maxBitrate and bufferSize must be positive");
   }
-  args.push("-maxrate", String(Math.round(cap)), "-bufsize", String(Math.round(buffer)));
+  // libx264 starts the buffer 90% full and spends the surplus at once, so each closed-GOP part
+  // would open well over the cap. Half full spends none. NVENC ignores this option.
+  args.push(
+    "-maxrate",
+    String(Math.round(cap)),
+    "-bufsize",
+    String(Math.round(buffer)),
+    "-rc_init_occupancy",
+    String(Math.round(buffer / 2)),
+  );
 }
 
 export function buildEncoderArgs(

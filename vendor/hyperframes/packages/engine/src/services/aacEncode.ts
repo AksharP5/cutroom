@@ -9,6 +9,7 @@ import { removeScratch } from "@hyperframes/core/remove-scratch";
 import { dirname, join } from "node:path";
 import { getFfmpegBinary } from "../utils/ffmpegBinaries.js";
 import { runFfmpeg, type RunFfmpegResult } from "../utils/runFfmpeg.js";
+import { renderHost } from "./renderHost.js";
 
 const SAMPLE_RATE = 48_000;
 const FRAME_SAMPLES = 1024;
@@ -19,7 +20,7 @@ const MAX_SEGMENTS = 8;
 // quiet sound codes the first loud frame up to 4.5 dB hot, so the first segment opens in silence.
 const PRE_ROLL_FRAMES = 469;
 const POST_ROLL_FRAMES = 8;
-const AAC_ARGS = ["-acodec", "aac", "-b:a", "192k"];
+const aacArgs = () => ["-acodec", "aac", "-b:a", renderHost().aacBitrate ?? "192k"];
 
 export function aacSegmentCount(totalDuration: number): number {
   return Math.max(1, Math.min(MAX_SEGMENTS, Math.floor(totalDuration / MIN_SEGMENT_SECONDS)));
@@ -86,7 +87,7 @@ function encodeInOnePass(
   { signal, timeout, filter }: { signal?: AbortSignal; timeout: number; filter?: string },
 ): Promise<RunFfmpegResult> {
   const filters = [filter, `aresample=${SAMPLE_RATE}`].filter(Boolean).join(",");
-  return runFfmpeg(["-i", input, "-af", filters, ...AAC_ARGS, "-y", outputPath], {
+  return runFfmpeg(["-i", input, "-af", filters, ...aacArgs(), "-y", outputPath], {
     signal,
     timeout,
   });
@@ -123,7 +124,7 @@ export async function encodeAac(
             input,
             "-af",
             [filter, `aresample=${SAMPLE_RATE}`, trim].filter(Boolean).join(","),
-            ...AAC_ARGS,
+            ...aacArgs(),
             "-f",
             "adts",
             "-y",
