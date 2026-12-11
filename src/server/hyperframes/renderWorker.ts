@@ -297,7 +297,8 @@ try {
           ];
           return {
             ...span,
-            sources: held?.sources,
+            // The parent's sources carry the timeline's track mix into each scene it plays.
+            sources: { ...input.sources, ...held?.sources },
             holds,
             frames: holds?.length ?? span.end - span.start,
           };

@@ -220,13 +220,16 @@ export function captionHolds(
     return [...frames].sort((a, b) => a - b);
 }
 
-/** Scenes whose own markup blends with or filters the picture beneath them, which only the whole frame draws. */
-export async function backdropScenes(
+/**
+ * Why a scene can't draw on its own layer, by host id: its markup blends with or filters the
+ * picture beneath it, or it plays media whose sound the export's own mix would not hear.
+ */
+export async function sceneRefusals(
   html: string,
   projectDir: string,
   sources: Record<string, string> | undefined,
 ) {
-  const found = new Set<string>();
+  const found = new Map<string, string>();
   if (!html.includes("data-composition-src")) return found;
   const visit = async (node: DefaultTreeAdapterTypes.ParentNode) => {
     for (const element of elements(node)) {
@@ -241,7 +244,9 @@ export async function backdropScenes(
             source,
           )
         )
-          found.add(id);
+          found.set(id, "it blends with the picture beneath it");
+        else if (/<(audio|video)\b/i.test(source))
+          found.set(id, "it plays media of its own");
       }
       await visit(element);
     }

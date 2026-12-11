@@ -492,8 +492,8 @@ export function planDirectExport(
   fps: Fps,
   range: Frames | null,
   libraries?: ReadonlySet<string>,
-  /** Scenes whose own styles blend with or filter the picture beneath them. */
-  backdrops?: ReadonlySet<string>,
+  /** Why a scene needs the whole frame, by host id. */
+  scenes?: ReadonlyMap<string, string>,
 ): DirectPlan | DirectPlanRefusal {
   const document = parse(html);
   const page = elements(document).find((element) => element.tagName === "html");
@@ -920,9 +920,15 @@ export function planDirectExport(
       };
     // An overlay under an opaque full-frame clip is hidden, like any other lower clip.
     else if (foregrounds.length) {
-      const backdrop = foregrounds.find(({ element }) =>
-        backdrops?.has(attribute(element, "id") ?? ""),
-      );
+      // An overlay captured alone over transparency can't blend with the footage beneath it.
+      const blends = (element: Element): boolean =>
+        /mix-blend-mode|backdrop-filter/.test(
+          attribute(element, "style") ?? "",
+        ) || elements(element).some(blends);
+      const refusal = (element: Element) =>
+        scenes?.get(attribute(element, "id") ?? "") ??
+        (blends(element) ? "it blends with the picture beneath it" : undefined);
+      const backdrop = foregrounds.find(({ element }) => refusal(element));
       const named = backdrop ?? foregrounds.at(-1)!;
       const label =
         attribute(named.element, "data-timeline-label") ??
@@ -933,7 +939,7 @@ export function planDirectExport(
       const lowest = Math.min(...overlayTracks);
       const unsupported =
         foregroundRefusal ??
-        (backdrop ? "it blends with the picture beneath it" : undefined) ??
+        (backdrop && refusal(backdrop.element)) ??
         (foregrounds.some(({ element }) => !attribute(element, "id"))
           ? "it has no id"
           : undefined) ??

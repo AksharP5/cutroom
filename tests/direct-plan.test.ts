@@ -138,21 +138,43 @@ test("Cutroom's own cuts and b-roll export from the source, and a managed title 
         captures: [{ start: 96, end: 110, reason: expect.any(String) }],
       });
     }
+    // Captured alone over transparency, an overlay could not blend with the footage.
+    expect(
+      planDirectExport(
+        html.replace(
+          "data-cutroom-title=",
+          'style="mix-blend-mode:difference" data-cutroom-title=',
+        ),
+        fps,
+        { start: 96, end: 110 },
+        LIBRARY_SCRIPTS,
+      ),
+    ).toMatchObject({
+      captures: [
+        {
+          start: 96,
+          end: 110,
+          reason: expect.stringContaining("blends with the picture beneath it"),
+        },
+      ],
+    });
     // A scene draws on its own layer too, unless its styles blend with the footage beneath it.
     const scene =
       '<div id="scene" data-composition-src="compositions/scene.html" data-start="0" data-duration="1" data-track-index="3"></div>';
-    const withScene = (backdrops: string[]) =>
+    const withScene = (scenes: [string, string][]) =>
       planDirectExport(
         html.replace("</main>", `${scene}</main>`),
         fps,
         { start: 0, end: 20 },
         LIBRARY_SCRIPTS,
-        new Set(backdrops),
+        new Map(scenes),
       );
     expect(withScene([])).toMatchObject({
       segments: [{ kind: "source", src: "a.mp4", overlays: ["scene"] }],
     });
-    expect(withScene(["scene"])).toMatchObject({
+    expect(
+      withScene([["scene", "it blends with the picture beneath it"]]),
+    ).toMatchObject({
       captures: [
         {
           start: 0,

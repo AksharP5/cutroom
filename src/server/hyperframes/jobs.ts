@@ -26,7 +26,7 @@ import { LIBRARY_SCRIPTS, planDirectExport } from "./directPlan";
 import { foregroundSpans } from "./directSchema";
 import type { DirectPlan, DirectPlanRefusal } from "./directSchema";
 import { foregroundDocument, titleMotion } from "./foregroundTitle";
-import { backdropScenes, captionExport, captionHolds } from "./captionExport";
+import { captionExport, captionHolds, sceneRefusals } from "./captionExport";
 import { isPinnedGsap } from "./previewTimingPolicy";
 import { projectPath } from "../projects/path";
 import { useFreezeExportSources } from "./freezeSources";
@@ -244,7 +244,7 @@ async function directPlan(
     options.fps,
     output?.range ?? null,
     libraries,
-    await backdropScenes(html, options.project.dir, sources),
+    await sceneRefusals(html, options.project.dir, sources),
   );
   const plan =
     "reason" in planned
