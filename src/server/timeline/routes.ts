@@ -48,6 +48,7 @@ import {
   trackLabel,
 } from "../../shared/timeline/apply";
 import type { ClipOrigin } from "../../shared/timeline/apply";
+import { placeScenes } from "../../shared/timeline/scene";
 import {
   AnimationFeedbackSchema,
   EDIT_HISTORY_HEADER,
@@ -73,6 +74,7 @@ import type {
   Track,
 } from "../../shared/timeline/schema";
 import { cutMarks } from "../transcript/cuts";
+import { playedTranscript } from "../transcript/played";
 import { recordClipIds, usedClipIds } from "../projects/ids";
 import { historyWho, parseInput } from "../projects/routes";
 import { isMissing, readSource } from "../projects/store";
@@ -576,6 +578,7 @@ export function createTimelineRoutes(
     const rates = new Map([...current.rates, ...addedMedia.rates]);
     const silent = new Set([...current.silent, ...addedMedia.silent]);
     const files = new Set([...current.files, ...addedMedia.files]);
+    const sizes = new Map([...current.sizes, ...addedMedia.sizes]);
     for (const parsed of snapshots.values())
       for (const clip of parsed.timeline.clips)
         if (
@@ -615,7 +618,7 @@ export function createTimelineRoutes(
     }
     // Each command reads and writes the source map at the clip’s current frame.
     const edited = canonicalTimeline(
-      plan?.timeline ??
+      (plan && format && placeScenes(plan.timeline, format, sizes)) ??
         applyAll(current.parsed.timeline, batch.commands, {
           composition,
           joinSourceRefusal,
@@ -720,6 +723,8 @@ export function createTimelineRoutes(
           silentMedia: silent,
           mediaRates: rates,
           mediaFiles: files,
+          mediaSizes: sizes,
+          frameSize: compositionSize(current.parsed.root),
           // No new clip takes an id the project used before, even one undone since.
           retired: await usedClipIds(project),
         }),
@@ -968,8 +973,16 @@ export function createTimelineRoutes(
         ? cutMarks(
             rangeCut,
             current.parsed.timeline,
-            current.document.transcripts.filter(
-              (transcript) => transcript.sourceFile === composition,
+            await Promise.all(
+              current.document.transcripts
+                .filter((transcript) => transcript.sourceFile === composition)
+                .map((transcript) =>
+                  playedTranscript(
+                    project,
+                    transcript,
+                    current.parsed.timeline.clips,
+                  ),
+                ),
             ),
           )
         : diff.frames.map((frame) => ({ frame })),

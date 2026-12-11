@@ -131,6 +131,7 @@ import {
   withPreviewClipIdentities,
 } from "./previewBridge";
 import { readTrackMix, trackMixStamp } from "../timeline/mix";
+import { scanLoudness } from "../timeline/loudness";
 import {
   compositionScope,
   mixCompositionInstances,
@@ -2159,6 +2160,20 @@ export function createHyperframesApi(
     if (!job) throw new HttpError(404, "Export job not found.");
     return c.json(snapshot(job));
   });
+  api.get("/projects/:id/export", async (c) => {
+    c.header("Cache-Control", "no-store");
+    const { id } = await store.get(c.req.param("id"));
+    const packageJob = resolveJobs.latest(id);
+    const job = renders.latest(id);
+    if (packageJob && !(job && job.startedAt > packageJob.state.startedAt))
+      return c.json(packageJob.state);
+    if (!job)
+      throw new HttpError(
+        404,
+        "This project has no export running or finished in the last five minutes.",
+      );
+    return c.json(snapshot(job));
+  });
   // The whole mix as an export wrote it, measured with FFmpeg's EBU R128 meter.
   api.get("/render/:jobId/loudness", async (c) => {
     const job = renders.get(c.req.param("jobId"));
@@ -2172,6 +2187,23 @@ export function createHyperframesApi(
       );
     c.header("Cache-Control", "no-store");
     return c.json(await measureLoudness(job.outputPath));
+  });
+  // The timeline's mix, rendered without pictures and measured with the EBU R128 meter.
+  api.get("/projects/:id/loudness", async (c) => {
+    const project = await store.get(c.req.param("id"));
+    const composition = exportedComposition(c.req.query("composition"));
+    const [{ timeline }, mixed] = await Promise.all([
+      readComposition(project.id, composition),
+      readTrackMix(store, project),
+    ]);
+    const report = await scanLoudness({
+      project,
+      composition,
+      timeline,
+      sources: Object.fromEntries(mixed.map(({ path, html }) => [path, html])),
+    });
+    c.header("Cache-Control", "no-store");
+    return report ? c.json(report) : c.json({ measuring: true }, 202);
   });
   api.post("/render/:jobId/cancel", async (c) => {
     const packageJob = resolveJobs.get(c.req.param("jobId"));
