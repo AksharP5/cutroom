@@ -197,7 +197,7 @@ export function AudioMeters({
                 ? "Clear microphone clipping indicator"
                 : `Clear ${name} clipping indicator`
             }
-            title={
+            data-tip={
               compact
                 ? "Clear microphone clipping indicator"
                 : `Clear ${name} clipping indicator`

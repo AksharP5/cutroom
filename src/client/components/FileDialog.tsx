@@ -93,7 +93,7 @@ export function FileDialog({
           className="icon-button"
           type="button"
           aria-label="Parent folder"
-          title="Parent folder"
+          data-tip="Parent folder"
           disabled={
             !directory || directory.path === directory.parent || loading
           }

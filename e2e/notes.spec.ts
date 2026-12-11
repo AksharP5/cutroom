@@ -953,7 +953,7 @@ test("a notebook arriving before its POST response never duplicates a note or ad
     await expect.poll(async () => (await project.notes()).length).toBe(1);
     await expect(
       page.getByRole("button", { name: /^Review note 1/ }),
-    ).toHaveAttribute("title", "Note 1");
+    ).toHaveAttribute("data-tip", "Note 1");
     await expect(page.locator(".edit-note-pin")).toHaveCount(1);
     await expect(page.locator(".edit-note-pin")).toHaveText("1");
     await expect(

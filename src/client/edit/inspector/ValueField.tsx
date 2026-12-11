@@ -337,7 +337,7 @@ export function ValueField({
           <button
             type="button"
             aria-label={`Restore source ${props.label.toLowerCase()}`}
-            title={`Restore source ${props.label.toLowerCase()}`}
+            data-tip={`Restore source ${props.label.toLowerCase()}`}
             disabled={disabled}
             onClick={() => {
               setDraft(null);
