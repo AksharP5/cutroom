@@ -533,9 +533,13 @@ input.edit-now {
   color: var(--text-secondary);
 }
 .edit-duration {
+  min-width: 11ch;
   margin-right: var(--space-3);
   font-size: var(--type-xs);
   color: var(--text-tertiary);
+}
+.shell-zoom .tl-zoom[aria-disabled="true"] {
+  cursor: default;
 }
 .edit-shuttle {
   width: var(--size-shuttle-slot);
