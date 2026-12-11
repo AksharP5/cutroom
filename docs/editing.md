@@ -22,7 +22,7 @@ Press `P` or `Ctrl+F`, double-click the picture, or use the header button to ent
 
 Select **Export** to render the open timeline or scene, either in full or from In to Out. Pick a format, size, frame rate, file name and destination. The default folder is `.cutroom/renders`. Cutroom suggests a free name instead of replacing an existing file.
 
-- **MP4:** H.264 video with AAC audio. If Cutroom detects a compatible NVIDIA encoder, **Encode on the GPU** is on by default for eligible exports. Turn it off to use the CPU.
+- **MP4:** H.264 video with AAC audio. If Cutroom detects a compatible NVIDIA encoder, **Encode on the GPU** is on by default for eligible exports. Turn it off to use the CPU. **Bitrate limit** caps the picture at that many Mbps on top of the quality, for uploads with a ceiling; leave it blank for none. Audio is 384 kbps, or 192 kbps at Draft.
 - **MOV:** ProRes 4444 with alpha and AAC audio.
 - **WebM:** VP9 with alpha and Opus audio.
 - **GIF:** No audio, on-or-off transparency, up to 30 fps. Set **Loop count** to `0` to repeat forever, or enter a count from `1` to `65535`.
@@ -197,7 +197,7 @@ Drop video, audio, or image files into Media or use **Import media**. The deskto
 
 Use **Search media** to filter the project's files by name or folder path. Down Arrow goes to the first result. Escape clears the search.
 
-A paper tick marks each source used in the open timeline. Hover the row to see how many clips use it. Still thumbnails fit the whole image on a neutral background, including transparent edges.
+A grey edge marks each source used in the open timeline. Hover the row to see how many clips use it. Still thumbnails fit the whole image on a neutral background, including transparent edges.
 
 Rename and Remove are in a Media file's right-click menu, and in the `media_rename` and `media_remove` MCP tools.
 
@@ -401,7 +401,7 @@ Either way the files are copied into the project's `assets/fonts` folder and dec
 
 ### Transitions
 
-A cross dissolve or a dip to black sits on a cut between two video, image or audio clips, and their linked sound crossfades with it. It plays the media past each clip's edit point, as Resolve does: centred on the cut, the outgoing clip runs on for half its length and the incoming clip starts half its length early. A transition that needs more media than the clips have is refused with the longest that fits. Ctrl+T adds a one-second cross dissolve at the nearest cut. With several clips selected, it applies to each cut between selected clips in one undo step. Existing transitions stay in place, and the notice counts the cuts that had no room. Alt+T applies to picture alone and Shift+T to sound alone. [Keys](keyboard.md) describes how the shortcuts choose the cuts. On the timeline a transition is a pale box with a diagonal over its cut, its length printed inside once it is 28px wide, so a mixed cut reads apart from a hard cut. Select a transition by clicking it on the timeline to change its kind, length and alignment in the inspector, drag its ends to change its length, or press Delete to remove it. Agents can set an explicit cut with [`setTransition`](mcp.md#transitions) or add a batch with `timeline_add_transitions`.
+A cross dissolve or a dip to black sits on a cut between two video, image or audio clips, and their linked sound crossfades with it. It plays the media past each clip's edit point, as Resolve does: centred on the cut, the outgoing clip runs on for half its length and the incoming clip starts half its length early. A transition that needs more media than the clips have is refused with the longest that fits. Ctrl+T adds a one-second cross dissolve at the nearest cut. With several clips selected, it applies to each cut between selected clips in one undo step. Existing transitions stay in place, and the notice counts the cuts that had no room. Alt+T applies to picture alone and Shift+T to sound alone. Sound takes a 2-frame crossfade instead of one second, and none where a clip runs straight on into more of the same file, such as at a razor cut. With two or more sound clips selected, Shift+T is Batch fades: it crossfades every cut between them, fades each selected clip in over 3 frames where its start touches nothing and out over 3 frames where its end touches nothing, and keeps the fades and transitions already there, all in one undo step. [Keys](keyboard.md) describes how the shortcuts choose the cuts. On the timeline a transition is a pale box with a diagonal over its cut, its length printed inside once it is 28px wide, so a mixed cut reads apart from a hard cut. Select a transition by clicking it on the timeline to change its kind, length and alignment in the inspector, drag its ends to change its length, or press Delete to remove it. Agents can set an explicit cut with [`setTransition`](mcp.md#transitions) or add a batch with `timeline_add_transitions`.
 
 Each shot keeps its colour grade through the dissolve. The viewer and rendered exports use the same mix at each frame.
 

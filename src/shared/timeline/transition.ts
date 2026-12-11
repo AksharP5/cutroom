@@ -9,6 +9,9 @@ export const framesBefore = ({ duration, alignment }: Transition) =>
       ? duration
       : Math.floor(duration / 2);
 
+/** Sound fades in frames: in at an open start, centred across a cut, out at an open end. */
+export const SOUND_FADES = { in: 3, cross: 2, out: 3 };
+
 export const framesAfter = (transition: Transition) =>
   transition.duration - framesBefore(transition);
 

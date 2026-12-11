@@ -804,6 +804,7 @@ export function createHyperframesApi(
           gifLoop: format === "gif" ? input.gifLoop : undefined,
           quality: input.quality,
           fps: `${fps.num}/${fps.den}`,
+          ...(input.maxBitrate && { maxBitrate: `${input.maxBitrate}M` }),
           ...(output.resolution && { resolution: output.resolution }),
           ...(composition !== "index.html" && { composition }),
           ...(overrides &&
