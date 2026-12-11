@@ -3,13 +3,6 @@ import { readAttr, truncateSnippet } from "../utils";
 
 const SYNC_TOLERANCE_S = 1e-3;
 
-const LINKED_TIMING_FIELDS: ReadonlyArray<{ field: string; attrs: string[]; fallback: number }> = [
-  { field: "start", attrs: ["data-start"], fallback: 0 },
-  { field: "duration", attrs: ["data-duration"], fallback: 0 },
-  { field: "media-start", attrs: ["data-playback-start", "data-media-start"], fallback: 0 },
-  { field: "playback-rate", attrs: ["data-playback-rate"], fallback: 1 },
-];
-
 function readTimingField(tag: OpenTag, attrs: string[], fallback: number): number {
   for (const attr of attrs) {
     const raw = readAttr(tag.raw, attr);
@@ -20,12 +13,31 @@ function readTimingField(tag: OpenTag, attrs: string[], fallback: number): numbe
   return fallback;
 }
 
+// Members that play the same file stay in sync when they play it at the same rate and put its
+// time zero at the same timeline instant. Their own start, duration and media start may differ
+// (transition handles, split edits); members playing different files are not compared.
 function driftingFields(members: readonly OpenTag[]): string[] {
-  return LINKED_TIMING_FIELDS.filter(({ attrs, fallback }) => {
-    const values = members.map((tag) => readTimingField(tag, attrs, fallback));
-    const first = values[0] ?? fallback;
-    return values.some((value) => Math.abs(value - first) > SYNC_TOLERANCE_S);
-  }).map(({ field }) => field);
+  const bySrc = new Map<string, OpenTag[]>();
+  for (const tag of members) {
+    const src = readAttr(tag.raw, "src");
+    if (src) bySrc.set(src, [...(bySrc.get(src) ?? []), tag]);
+  }
+  const drift = new Set<string>();
+  for (const group of bySrc.values()) {
+    const timings = group.map((tag) => {
+      const rate = readTimingField(tag, ["data-playback-rate"], 1);
+      const start = readTimingField(tag, ["data-start"], 0);
+      const mediaStart = readTimingField(tag, ["data-playback-start", "data-media-start"], 0);
+      return { rate, sourceZero: start - mediaStart / rate };
+    });
+    const [first, ...rest] = timings;
+    if (!first) continue;
+    if (rest.some(({ rate }) => Math.abs(rate - first.rate) > SYNC_TOLERANCE_S))
+      drift.add("playback-rate");
+    if (rest.some(({ sourceZero }) => Math.abs(sourceZero - first.sourceZero) > SYNC_TOLERANCE_S))
+      drift.add("source offset");
+  }
+  return [...drift];
 }
 
 function compositionScopeOf(tag: OpenTag, compositions: readonly OpenTag[]): number {
@@ -86,7 +98,7 @@ export function findLinkedClipFindings(ctx: LintContext): HyperframeLintFinding[
       message: `Linked clips ${members.map(memberLabel).join(", ")} (data-link="${link}") differ in ${drift.join(", ")}.`,
       elementId,
       fixHint:
-        "Linked clips are edited as one: give every member the same data-start, data-duration, data-media-start and data-playback-rate, or remove data-link from all of them to unlink.",
+        "Linked clips that play the same file must play it in step: give them the same data-playback-rate and the same data-start minus data-media-start divided by that rate, or remove data-link from all of them to unlink.",
       snippet: truncateSnippet(first.raw),
     });
   }
