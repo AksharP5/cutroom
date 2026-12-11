@@ -1,0 +1,96 @@
+import { expect, test } from "bun:test";
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  rm,
+  truncate,
+  utimes,
+  writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  localOverlay,
+  overlayCache,
+  type Overlay,
+} from "../src/server/hyperframes/overlayCache";
+
+test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
+  "a moved layer reuses only the same local frames, settings and reachable assets",
+  async () => {
+    const projectDir = await mkdtemp(join(tmpdir(), "overlay-cache-"));
+    const dir = join(projectDir, ".cutroom/cache/overlays");
+    const scene = join(projectDir, "scenes/card.html");
+    const font = join(projectDir, "font.woff2");
+    const output = join(projectDir, "render.mov");
+    const signal = new AbortController().signal;
+    const layer: Overlay = {
+      projectDir,
+      entryFile: "index.html",
+      html: `<div data-composition-id="main" data-width="64" data-height="64" data-duration="10"><div data-composition-src="scenes/card.html" data-start="1" data-duration="2"></div></div>`,
+      fps: { num: 30, den: 1 },
+      quality: "standard",
+      start: 36,
+      end: 39,
+      holds: [36, 38],
+      sources: {},
+    };
+    const cache = (changes: Partial<Overlay> = {}) =>
+      overlayCache(localOverlay({ ...layer, ...changes }), signal);
+    try {
+      await mkdir(join(projectDir, "scenes"));
+      await writeFile(scene, '<template><link href="card.css"></template>');
+      await writeFile(
+        join(projectDir, "scenes/card.css"),
+        "@font-face{src:url(../font.woff2)}",
+      );
+      await writeFile(font, "font");
+      await Bun.$`ffmpeg -v error -f lavfi -i color=size=64x64:rate=30 -frames:v 3 -c:v prores_ks -pix_fmt yuva444p10le ${output}`;
+      await (await cache({ end: 40 })).save(output);
+      expect(await readdir(dir)).toEqual([]);
+      const first = await cache();
+      await first.save(output);
+      const [name] = await readdir(dir);
+      const moved = await cache({
+        html: layer.html.replace('data-start="1"', 'data-start="3"'),
+        start: 96,
+        end: 99,
+        holds: [96, 98],
+        sources: { [join(projectDir, "other.html")]: "unrelated" },
+      });
+      expect(await moved.restore(join(projectDir, "moved.mov"))).toBe(true);
+      for (const change of [
+        { start: 37, end: 40, holds: [37, 39] },
+        { quality: "high" as const },
+        { fps: { num: 24, den: 1 } },
+        { html: layer.html.replace('data-width="64"', 'data-width="32"') },
+        { sources: { [scene]: "<div>new words</div>" } },
+      ])
+        expect(
+          await (await cache(change)).restore(join(projectDir, "wrong.mov")),
+        ).toBe(false);
+      await utimes(font, 1000, 1000);
+      expect(
+        await (await cache()).restore(join(projectDir, "old-font.mov")),
+      ).toBe(false);
+      await rm(join(dir, name!));
+      await first.save(output);
+      expect(await readdir(dir)).toEqual([]);
+
+      const old = join(dir, `overlay-${"0".repeat(64)}.mov`);
+      await writeFile(old, "");
+      await truncate(old, 10_000_000_000);
+      await utimes(old, 1000, 1000);
+      await writeFile(join(dir, "other.mov"), "not a cache entry");
+      await (await cache()).save(output);
+      expect(await readdir(dir)).toHaveLength(2);
+      expect(await Bun.file(old).exists()).toBe(false);
+      expect(await Bun.file(join(dir, "other.mov")).text()).toBe(
+        "not a cache entry",
+      );
+    } finally {
+      await rm(projectDir, { recursive: true, force: true });
+    }
+  },
+);

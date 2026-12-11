@@ -47,6 +47,10 @@ Cutroom names the clip and stops timeline export when its linked source has a de
 
 ### Export storage
 
+MP4 exports can render titles, captions and scenes separately from the footage. The export notes show how many overlays Cutroom rendered and how many it reused. Moving a scene keeps its layer reusable if the same part is visible. Changing its contents, assets or export settings can require a new render.
+
+Each project keeps up to 10 GB of these layers in `.cutroom/cache/overlays`, removing the least recently used first. Setting `CUTROOM_EXPORT_CACHE_MB` to `0` also turns off layer reuse.
+
 Cutroom keeps reusable frames and encoded video parts in `frames` and per-export working files in `scratch`, under the same cache directory:
 
 - Linux uses `$XDG_CACHE_HOME/cutroom` or `~/.cache/cutroom`.

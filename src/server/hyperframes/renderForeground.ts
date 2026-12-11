@@ -5,7 +5,7 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { ExportStageSchema } from "../../shared/export.ts";
-import type { Fps } from "../../shared/timeline/schema.ts";
+import { localOverlay, overlayCache, type Overlay } from "./overlayCache.ts";
 
 const Event = z.discriminatedUnion("type", [
   z.object({
@@ -20,33 +20,30 @@ type Progress = Extract<z.infer<typeof Event>, { type: "progress" }>;
 
 /** The span renderer's capture hooks are process-local, so the transparent span
  * renders in its own process, beside the source encoders or before frame capture. */
-export async function renderForeground(input: {
-  html: string;
-  sources?: Record<string, string>;
-  holds?: number[];
-  start: number;
-  end: number;
-  projectDir: string;
-  entryFile: string;
-  scratchDir: string;
-  fps: Fps;
-  browsers: number;
-  signal: AbortSignal;
-  progress: (event: Progress) => void;
-}) {
-  const {
-    html,
-    start,
-    end,
-    projectDir,
-    entryFile,
-    scratchDir,
-    fps,
-    signal,
-    browsers,
-  } = input;
+export async function renderForeground(
+  input: Overlay & {
+    cache: boolean;
+    scratchDir: string;
+    browsers: number;
+    signal: AbortSignal;
+    progress: (event: Progress) => void;
+  },
+) {
+  const { projectDir, entryFile, scratchDir, fps, signal, browsers } = input;
   signal.throwIfAborted();
   await mkdir(scratchDir);
+  const layer = localOverlay(input);
+  const { html, start, end, holds } = layer;
+  const cacheError = (error: unknown) => {
+    signal.throwIfAborted();
+    console.warn("Could not cache the transparent overlay:", error);
+  };
+  const cache =
+    input.cache && (await overlayCache(layer, signal).catch(cacheError));
+  const restored = join(scratchDir, "cached.mov");
+  if (cache && (await cache.restore(restored).catch(cacheError)))
+    return { path: restored, start: input.start, reused: true };
+  signal.throwIfAborted();
   const outputPath = join(scratchDir, "layer.mov");
   const child = spawn(
     process.execPath,
@@ -83,7 +80,7 @@ export async function renderForeground(input: {
       outputPath,
       options: { format: "mov", quality: "high", entryFile, fps },
       sources: { ...input.sources, [join(projectDir, entryFile)]: html },
-      holds: input.holds,
+      holds,
       range: { start, end },
       scratchDir,
       gpu: false,
@@ -108,5 +105,7 @@ export async function renderForeground(input: {
   signal.throwIfAborted();
   if (error || !complete || code !== 0)
     throw new Error(error ?? "The transparent overlay render did not finish.");
-  return { path: outputPath, start };
+  if (cache) await cache.save(outputPath).catch(cacheError);
+  signal.throwIfAborted();
+  return { path: outputPath, start: input.start, reused: false };
 }
