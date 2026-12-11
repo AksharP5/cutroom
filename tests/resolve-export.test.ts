@@ -13,12 +13,14 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import {
+  RendersSchema,
   ResolveExportJobSchema,
   ResolveExportSchema,
 } from "../src/shared/export";
 import { voiceoverWav } from "../src/shared/voiceover";
 import { readCube } from "../src/server/grade/luts";
 import { createHyperframesApi } from "../src/server/hyperframes/api";
+import { browserExecutable } from "../src/server/hyperframes/render";
 import { createMcpServer } from "../src/server/mcp/server";
 import { createTimelineRoutes } from "../src/server/timeline/routes";
 import { projectFixture } from "./project-fixture";
@@ -403,6 +405,108 @@ test.skipIf(!Bun.which("ffmpeg"))(
       await f.close();
     }
   },
+);
+
+test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
+  "a layered package is listed as one render without standalone layers or job metadata",
+  async () => {
+    const f = await projectFixture();
+    const editor = createHyperframesApi(f.store, f.review);
+    f.app.route("/api", editor);
+    const server = createMcpServer({
+      fetch: (url, init) => f.app.request(url, init),
+    });
+    const client = new Client({ name: "renders-test", version: "1" });
+    const [local, remote] = InMemoryTransport.createLinkedPair();
+    await server.connect(remote);
+    await client.connect(local);
+    try {
+      const project = await f.store.create({
+        name: "Titles",
+        width: 320,
+        height: 240,
+        duration: 1,
+      });
+      const directory = join(project.path, ".cutroom/renders");
+      await mkdir(directory, { recursive: true });
+      const movie = join(directory, "preview.mp4");
+      await clip(movie, "blue");
+      await writeFile(
+        join(project.path, "index.html"),
+        `<!doctype html><html><head></head><body>
+<main data-composition-id="main" data-width="320" data-height="240" data-fps="24" data-duration="1">
+<div id="first" class="clip" data-start="0" data-duration="0.25" data-track-index="1">First title</div>
+<div id="second" class="clip" data-start="0.25" data-duration="0.25" data-track-index="2">Second title</div>
+</main></body></html>`,
+      );
+      const base = `/api/projects/${project.id}`;
+      const response = await f.app.request(`${base}/export`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ format: "resolve" }),
+      });
+      const body: unknown = await response.json();
+      expect(response.ok, JSON.stringify(body)).toBe(true);
+      const { outputPath, timeline, summary, importScript } =
+        ResolveExportSchema.parse(body);
+      const layers = join(outputPath, "Layers");
+      const names = (await readdir(layers)).sort();
+      expect(names).toEqual(["V1.mov", "V2.mov"]);
+      const list = RendersSchema.parse(
+        await (await f.app.request(`${base}/exports`)).json(),
+      );
+      const mcp = await client.callTool({
+        name: "export_list",
+        arguments: { projectId: project.id },
+      });
+      expect(mcp.structuredContent).toEqual({ result: list });
+      expect({
+        renders: list.renders.map(({ path, format }) => [path, format]),
+        files: (await readdir(directory)).sort(),
+      }).toEqual({
+        renders: [
+          [outputPath, "resolve"],
+          [movie, "mp4"],
+        ],
+        files: ["Titles Resolve", "preview.mp4"],
+      });
+      const files = [
+        timeline,
+        summary,
+        ...(importScript ? [importScript] : []),
+        ...names.map((name) => join(layers, name)),
+      ];
+      const sizes = await Promise.all(
+        files.map(async (path) => (await stat(path)).size),
+      );
+      expect(list.renders[0]?.sizeBytes).toBe(
+        sizes.reduce((sum, size) => sum + size, 0),
+      );
+      const remove = (path: string) =>
+        f.app.request(`${base}/exports`, {
+          method: "DELETE",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ path }),
+        });
+      expect((await remove(join(layers, names[0]!))).status).toBe(404);
+      expect((await remove(outputPath)).status).toBe(409);
+      expect(
+        (
+          await f.app.request(
+            `${base}/exports/file?${new URLSearchParams({ path: outputPath })}`,
+          )
+        ).status,
+      ).toBe(404);
+      expect((await readdir(layers)).sort()).toEqual(names);
+      expect(await readFile(timeline, "utf8")).toContain("Layers/V1.mov");
+    } finally {
+      await client.close();
+      await server.close();
+      await editor.dispose();
+      await f.close();
+    }
+  },
+  60_000,
 );
 
 test.skipIf(!Bun.which("ffmpeg"))(
