@@ -316,13 +316,16 @@ class HfDenoise extends AudioWorkletProcessor {
     const primed = this.heard === DN_N / DN_HOP;
     const floor = dbToLin(-(this.p.reduction ?? 12));
     const { smoothed, current, past, gain, clean } = this;
+    // Half a window of sound must be heard before the floor is trusted, so a
+    // track that opens on a word does not take the word for the room.
+    const trusted = past.filter((sub) => sub[0] < Infinity).length >= DN_SUBWINDOWS / 2;
     for (let k = 0; k < DN_BINS; k++) {
       smoothed[k] = primed ? power[k] : power[k] + this.smoothing * (smoothed[k] - power[k]);
       if (learning && smoothed[k] < current[k]) current[k] = smoothed[k];
       let lowest = current[k];
       for (let s = 0; s < DN_SUBWINDOWS; s++) if (past[s][k] < lowest) lowest = past[s][k];
       let target = 1;
-      if (lowest < Infinity) {
+      if (trusted) {
         const noise = Math.max(DN_BIAS * lowest, 1e-30);
         const prior = DN_CARRY * (clean[k] / noise) + (1 - DN_CARRY) * Math.max(power[k] / noise - 1, 0);
         target = prior / (1 + prior);
@@ -354,6 +357,9 @@ class HfDenoise extends AudioWorkletProcessor {
       this.re[ch] ??= new Float64Array(DN_N);
       this.im[ch] ??= new Float64Array(DN_N);
     }
+    // A channel that drops out starts clean when it returns instead of replaying what it held.
+    this.inputs.length = channels;
+    this.outputs.length = channels;
     for (let n = 0; n < i[0].length; n++) {
       for (let ch = 0; ch < channels; ch++) {
         const out = this.outputs[ch];
