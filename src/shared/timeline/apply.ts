@@ -91,7 +91,7 @@ import {
 import { newTrack, nextTrackIndex } from "./tracks";
 import { editTransform, hasTransformEdit } from "./transform";
 import { editStyle, takesStyleField } from "./elementStyle";
-import { FREEZE_DIR, localMediaPath, sourceUrl } from "../media";
+import { FREEZE_DIR, localMediaPath, mediaKind, sourceUrl } from "../media";
 import { parseRateLane } from "@hyperframes/core/speed-ramp";
 import {
   fitSlowMoHit,
@@ -1394,6 +1394,16 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
       const sourceName = generated
         ? null
         : (localMediaPath("index.html", input.src) ?? input.src);
+      const fileKind =
+        sourceName === null ? undefined : mediaKind(sourceName)?.kind;
+      if (
+        (input.kind === "image" && fileKind === "video") ||
+        (input.kind === "video" && fileKind === "image")
+      )
+        throw new TimelineError(
+          "unsupported",
+          `${input.src.split("/").at(-1)} is ${fileKind === "video" ? "a video" : "an image"}. Insert it as ${fileKind}.`,
+        );
       // A file name is quoted so it reads as written, never as a clip id.
       assertTrackKind(
         generated ? "element" : input.kind,
