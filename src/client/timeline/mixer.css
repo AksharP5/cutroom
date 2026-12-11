@@ -30,10 +30,11 @@
   display: grid;
   grid-template-rows:
     var(--size-ruler)
+    22px
     calc(var(--mixer-fx-rows) * 18px + var(--space-2))
     var(--mixer-members)
-    22px
     minmax(0, 1fr)
+    16px
     22px
     28px;
   flex: none;
@@ -286,6 +287,26 @@ input.mixer-rename {
     var(--glyph-faint) 0 2px,
     transparent 2px 3px
   );
+}
+
+/* The highest sample since playback started, at the meter's foot. */
+.mixer-peak {
+  min-height: 0;
+  padding: 0 6px 0 0;
+  border: 0;
+  background: none;
+  color: var(--text-secondary);
+  font: var(--weight-medium) var(--type-2xs) / 1 var(--font-num);
+  text-align: right;
+}
+.main .mixer-peak {
+  padding-right: 8px;
+}
+.mixer-peak[data-silent] {
+  color: var(--text-tertiary);
+}
+.mixer-peak[data-clipped] {
+  color: var(--meter-clip);
 }
 
 .mixer-value {

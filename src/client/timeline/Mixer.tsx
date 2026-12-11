@@ -45,7 +45,7 @@ import { editTimeline, useTimeline } from "../edit/timeline";
 import { transport } from "../edit/transport";
 import { openFile } from "../edit/code/code";
 import { showToast, useWorkspace } from "../workspace";
-import { meterPainter } from "./meters";
+import { meterHeight, meterPainter } from "./meters";
 import type { Row } from "./math";
 import "./mixer.css";
 
@@ -569,6 +569,34 @@ function Strip({
           )}
         </div>
       )}
+      <div className="mixer-switches">
+        {model.onMute && (
+          <button
+            type="button"
+            className={`tl-track-button${model.muted ? " exception" : ""}`}
+            aria-pressed={!!model.muted}
+            aria-label={`Mute ${model.code ?? model.name}`}
+            data-tip={model.locked ?? "Mute"}
+            disabled={!!model.locked}
+            onClick={model.onMute}
+          >
+            M
+          </button>
+        )}
+        {model.onSolo && (
+          <button
+            type="button"
+            className={`tl-track-button${model.solo ? " exception" : ""}`}
+            aria-pressed={!!model.solo}
+            aria-label={`Solo ${model.code ?? model.name}`}
+            data-tip={model.locked ?? "Solo (also in export)"}
+            disabled={!!model.locked}
+            onClick={model.onSolo}
+          >
+            S
+          </button>
+        )}
+      </div>
       <div className="mixer-fx">
         {shown.map((node) => (
           <button
@@ -603,34 +631,6 @@ function Strip({
         )}
       </div>
       <div className="mixer-members">{model.members}</div>
-      <div className="mixer-switches">
-        {model.onMute && (
-          <button
-            type="button"
-            className={`tl-track-button${model.muted ? " exception" : ""}`}
-            aria-pressed={!!model.muted}
-            aria-label={`Mute ${model.code ?? model.name}`}
-            data-tip={model.locked ?? "Mute"}
-            disabled={!!model.locked}
-            onClick={model.onMute}
-          >
-            M
-          </button>
-        )}
-        {model.onSolo && (
-          <button
-            type="button"
-            className={`tl-track-button${model.solo ? " exception" : ""}`}
-            aria-pressed={!!model.solo}
-            aria-label={`Solo ${model.code ?? model.name}`}
-            data-tip={model.locked ?? "Solo (also in export)"}
-            disabled={!!model.locked}
-            onClick={model.onSolo}
-          >
-            S
-          </button>
-        )}
-      </div>
       <Fader model={model} scope={scope} />
       {model.kind === "main" && <MainLoudness scope={scope} />}
     </div>
@@ -965,6 +965,15 @@ function Fader({ model, scope }: { model: StripModel; scope: MixScope }) {
           ))}
         </div>
       </div>
+      <button
+        type="button"
+        className="mixer-peak"
+        data-tip="Clear peak"
+        data-silent=""
+      >
+        <span className="sr-only">Clear {model.code ?? model.name} peak </span>
+        <span>-inf</span>
+      </button>
       <div
         className="mixer-value"
         data-unity={volume === 1 ? "" : undefined}
@@ -1064,7 +1073,23 @@ function useMeters(
       const painter = meterPainter(channels, { draw: "slide" });
       const bar = channels[0]?.lit.parentElement;
       if (bar) byBar.set(bar, painter);
-      return { key: strip.dataset.strip!, painter };
+      const button = strip.querySelector<HTMLButtonElement>(".mixer-peak")!;
+      const value = button.lastElementChild!;
+      const showPeak = () => {
+        const highest = painter.highest();
+        const text = meterHeight(highest) > 0 ? valueText(highest) : "-inf";
+        if (value.textContent !== text) {
+          value.textContent = text;
+          button.toggleAttribute("data-silent", text === "-inf");
+        }
+        if (button.hasAttribute("data-clipped") !== highest >= 1)
+          button.toggleAttribute("data-clipped");
+      };
+      button.onclick = () => {
+        painter.clearHighest();
+        showPeak();
+      };
+      return { key: strip.dataset.strip!, painter, button, showPeak };
     });
     const resized = new ResizeObserver((entries) => {
       for (const entry of entries) byBar.get(entry.target)?.measure();
@@ -1072,16 +1097,20 @@ function useMeters(
     for (const bar of byBar.keys()) resized.observe(bar);
     const unsubscribe = audioLevels.subscribe((level) => {
       const now = performance.now();
-      for (const { key, painter } of meters) {
+      for (const { key, painter, showPeak } of meters) {
         const sample =
           key === "main" ? level : (level.strips?.[key] ?? { l: 0, r: 0 });
         painter.paint([sample.l, sample.r], level.playing, now);
+        showPeak();
       }
     });
     return () => {
       unsubscribe();
       resized.disconnect();
-      for (const { painter } of meters) painter.dispose();
+      for (const { painter, button } of meters) {
+        painter.dispose();
+        button.onclick = null;
+      }
     };
   }, [root, keys]);
 }
