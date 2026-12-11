@@ -2749,6 +2749,20 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
         );
       return { ...timeline, range };
     }
+    case "setSource": {
+      const { [command.src]: current, ...others } = timeline.sources ?? {};
+      const take = command.take === undefined ? current?.take : command.take;
+      const role = command.role === undefined ? current?.role : command.role;
+      const sources =
+        take || role
+          ? {
+              ...others,
+              [command.src]: { ...(take && { take }), ...(role && { role }) },
+            }
+          : others;
+      const { sources: _, ...rest } = timeline;
+      return Object.keys(sources).length ? { ...rest, sources } : rest;
+    }
   }
 }
 
