@@ -133,9 +133,9 @@ test("linked inspector audio edits, fades, undo, MCP acceptance and preview/expo
   await expect(inspector.locator(".inspector-field-hint")).toHaveCount(2);
   await expect(
     inspector.locator(".inspector-field-hint").first(),
-  ).toContainText("In plays as 00:00:06:26");
+  ).toContainText("In plays as 206 f");
   await expect(inspector.getByLabel("Fade in", { exact: true })).toHaveValue(
-    "00:00:12:00",
+    "360 f",
   );
   await historyStep(page, "Undo");
   await expect(inspector.locator(".inspector-field-hint")).toHaveCount(0);
