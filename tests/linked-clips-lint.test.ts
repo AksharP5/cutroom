@@ -22,4 +22,12 @@ test("a split edit, a transition handle and a second angle stay in sync; a slipp
   expect(slipped.map(({ message }) => message)).toEqual([
     'Linked clips #camera, #screen, #sound (data-link="take") differ in source offset.',
   ]);
+
+  // Playback treats a rate of 0 as 1, so a slip at that rate is still a slip.
+  const zeroRate = await outOfSync(
+    `<video id="still" src="camera.mp4" muted data-start="0" data-duration="2" data-media-start="0" data-playback-rate="0" data-link="zero"></video><audio id="still-sound" src="camera.mp4" data-start="0" data-duration="2" data-media-start="2" data-playback-rate="0" data-link="zero"></audio>`,
+  );
+  expect(zeroRate.map(({ message }) => message)).toEqual([
+    'Linked clips #still, #still-sound (data-link="zero") differ in source offset.',
+  ]);
 });

@@ -1,19 +1,11 @@
 // Modified by Cutroom so linked clips playing the same file are compared on where that file plays,
 // not on their own edges, which crossfade handles and split edits move.
 import type { LintContext, HyperframeLintFinding, OpenTag } from "../context";
+import { parseNumeric } from "@hyperframes/parsers/composition-contract";
+import { readMediaOffsetSeconds, readPlaybackRate } from "@hyperframes/parsers/media-duration";
 import { readAttr, truncateSnippet } from "../utils";
 
 const SYNC_TOLERANCE_S = 1e-3;
-
-function readTimingField(tag: OpenTag, attrs: string[], fallback: number): number {
-  for (const attr of attrs) {
-    const raw = readAttr(tag.raw, attr);
-    if (raw === null || raw.trim() === "") continue;
-    const value = Number(raw);
-    if (Number.isFinite(value)) return value;
-  }
-  return fallback;
-}
 
 // Members that play the same file stay in sync when they play it at the same rate and put its
 // time zero at the same timeline instant. Their own start, duration and media start may differ
@@ -27,10 +19,10 @@ function driftingFields(members: readonly OpenTag[]): string[] {
   const drift = new Set<string>();
   for (const group of bySrc.values()) {
     const timings = group.map((tag) => {
-      const rate = readTimingField(tag, ["data-playback-rate"], 1);
-      const start = readTimingField(tag, ["data-start"], 0);
-      const mediaStart = readTimingField(tag, ["data-playback-start", "data-media-start"], 0);
-      return { rate, sourceZero: start - mediaStart / rate };
+      const getAttr = (name: string) => readAttr(tag.raw, name);
+      const rate = readPlaybackRate(getAttr);
+      const start = parseNumeric(getAttr("data-start")) ?? 0;
+      return { rate, sourceZero: start - readMediaOffsetSeconds(getAttr) / rate };
     });
     const [first, ...rest] = timings;
     if (!first) continue;
