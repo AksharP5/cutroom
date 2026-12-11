@@ -15,6 +15,7 @@ import type {
   CaptionsView,
   SubtitleFormat,
 } from "../../shared/captions";
+import { MenuButton } from "./MenuButton";
 import { SelectMenu } from "./SelectMenu";
 import { api, json } from "../api";
 import { FontMenu } from "../edit/inspector/FontMenu";
@@ -118,22 +119,22 @@ export function CaptionControls({
           )
         }
       />
-      <span className="script-captions-export">
-        {(["srt", "vtt"] as const).map((format) => (
-          <button
-            key={format}
-            className="text-button"
-            aria-label={`Export ${format.toUpperCase()}`}
-            title={`Export ${format.toUpperCase()}`}
-            disabled={busy}
-            onClick={() =>
-              run(() => download(projectId, transcriptId, format), false)
-            }
-          >
-            {format.toUpperCase()}
-          </button>
-        ))}
-      </span>
+      <MenuButton
+        className="text-button script-captions-export"
+        label="Export captions"
+        name="Export captions"
+        end
+        items={() =>
+          (["srt", "vtt"] as const).map((format) => ({
+            label: format.toUpperCase(),
+            disabled: busy,
+            run: () =>
+              run(() => download(projectId, transcriptId, format), false),
+          }))
+        }
+      >
+        Export
+      </MenuButton>
       {captions.stale && (
         <p className="script-captions-stale">
           The footage changed since these captions were made.
