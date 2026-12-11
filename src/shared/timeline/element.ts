@@ -9,7 +9,7 @@ import { elementBounds, sourceAtEdge } from "./clipTiming";
 import { shiftKeyframes } from "./keyframes";
 import { offsetAutomation } from "./mix";
 import { frames } from "./piece";
-import type { Clip, Fps } from "./schema";
+import type { Clip, Fps, Transition } from "./schema";
 import { framesAfter, framesBefore, takesTransition } from "./transition";
 
 /** Breakpoints per crossfade side; straight pieces of a sine stay within 0.05 dB of equal power. */
@@ -23,8 +23,25 @@ const CROSSFADE_STEPS = 8;
 export function crossfadeAutomation(clip: Clip, fps: Fps): string | null {
   const { transitionIn, transitionOut } = clip;
   if (!clip.hasAudio || (!transitionIn && !transitionOut)) return null;
+  const edge = (transition: Transition | null) =>
+    transition ? `${transition.duration} ${transition.alignment}` : "-";
+  const key = `${fps.num}/${fps.den} ${clip.duration} ${edge(transitionIn)} ${edge(transitionOut)}`;
+  const known = crossfades.get(key);
+  if (known !== undefined) return known;
+  const envelope = crossfadeEnvelope(clip, fps);
+  if (crossfades.size >= 4096) crossfades.clear();
+  crossfades.set(key, envelope);
+  return envelope;
+}
+
+const crossfades = new Map<string, string>();
+
+function crossfadeEnvelope(
+  { duration, transitionIn, transitionOut }: Clip,
+  fps: Fps,
+): string {
   const length =
-    clip.duration +
+    duration +
     (transitionIn ? framesBefore(transitionIn) : 0) +
     (transitionOut ? framesAfter(transitionOut) : 0);
   const at = (frames: number) => toSeconds(frames, fps);

@@ -13,7 +13,6 @@ import { OfflinePicturesSchema } from "../../shared/preview";
 import type { RequestOptions } from "./server";
 import {
   TimelineReplyFormatSchema,
-  boundedEditReply,
   editReply,
   readTimelineReply,
 } from "./timelineReply";
@@ -338,20 +337,17 @@ export function registerTimelineTools(
       { projectId, fullTimeline, replyFormat, ...batch },
       { requestId },
     ) => {
-      const before = await readView(projectId, batch.composition);
-      if (!before.ok) return before.failure;
-      const formatChanged = batch.commands.some(
-        ({ type }) => type === "setFormat",
-      );
-      // A read at another revision cannot show what this edit changed.
-      const exact = before.view.revision === batch.expectedRevision;
       const backgrounds = batch.commands.flatMap((command) =>
         command.type === "setClip" && command.background !== undefined
           ? [command.clipId]
           : [],
       );
+      const reply = new URLSearchParams({
+        reply: replyFormat,
+        ...(fullTimeline && { fullTimeline: "1" }),
+      });
       const result = await request(
-        `/projects/${id(projectId)}/commands`,
+        `/projects/${id(projectId)}/commands?${reply}`,
         "POST",
         batch,
         {
@@ -362,18 +358,6 @@ export function registerTimelineTools(
               projectId,
               ...data,
             }),
-          reply: (result) => {
-            const complete = formatChanged || fullTimeline || !exact;
-            const delta = editReply(
-              before.view,
-              TimelineViewSchema.parse(result),
-              complete,
-              exact && !formatChanged ? replyFormat : "legacy",
-            );
-            return replyFormat === "auto" && !complete
-              ? boundedEditReply(delta)
-              : delta;
-          },
         },
       );
       if (result.isError || !backgrounds.length) return result;

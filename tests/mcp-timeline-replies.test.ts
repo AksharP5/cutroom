@@ -19,11 +19,15 @@ async function connect() {
   );
   const project = await fixture.store.create({ name: "Replies" });
   await addStarterClips(project);
+  const requests: string[] = [];
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
     fetch: createMcpHttpHandler({
-      fetch: (url, init) => fixture.app.request(url, init),
+      fetch: (url, init) => {
+        requests.push(`${init?.method ?? "GET"} ${new URL(url).pathname}`);
+        return fixture.app.request(url, init);
+      },
     }),
   });
   const client = new Client({ name: "reply-test", version: "1" });
@@ -46,6 +50,7 @@ async function connect() {
     TimelineViewSchema.parse(await result("timeline_read", args));
   return {
     client,
+    requests,
     result,
     read,
     project,
@@ -309,6 +314,27 @@ test("timeline_edit holds VFR predecessors and the final picture across a longer
       expect(colour === "red" ? red : blue).toBeGreaterThan(240);
       expect(colour === "red" ? blue : red).toBeLessThan(15);
     }
+  } finally {
+    await mcp.close();
+  }
+});
+
+test("a label edit gets its delta without fetching the whole timeline again", async () => {
+  const mcp = await connect();
+  try {
+    const before = await mcp.read();
+    const clipId = before.timeline.clips[0]!.id;
+    mcp.requests.length = 0;
+    const result = await mcp.result("timeline_edit", {
+      expectedRevision: before.revision,
+      commands: [{ type: "setClip", clipId, label: "Opening" }],
+    });
+    expect(result).toMatchObject({
+      changes: { clips: { changed: [{ id: clipId, label: "Opening" }] } },
+    });
+    expect(mcp.requests).toEqual([
+      expect.stringMatching(/^POST .*\/commands$/),
+    ]);
   } finally {
     await mcp.close();
   }
