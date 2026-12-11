@@ -247,6 +247,7 @@ export function exportForResolve(
         method: "POST",
         body: JSON.stringify({
           format: "resolve",
+          range: "timeline",
           directory: options.directory,
           copyMedia: options.copyMedia,
           ...(composition &&
