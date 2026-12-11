@@ -343,6 +343,11 @@ const cutroomTools: Record<
     kind: "edit",
     object: () => "transitions",
   },
+  timeline_sync: {
+    verb: ["Synced", "Syncing", "Sync"],
+    kind: "edit",
+    object: () => "clips by sound",
+  },
   timeline_duplicate: {
     verb: ["Duplicated", "Duplicating", "Duplicate"],
     kind: "edit",

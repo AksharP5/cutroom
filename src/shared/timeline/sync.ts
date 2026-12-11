@@ -1,4 +1,4 @@
-import { readClipSource, resolveClip } from "./clipTiming";
+import { framesAfterOut, readClipSource, resolveClip } from "./clipTiming";
 import {
   decimalFraction,
   decode,
@@ -9,8 +9,9 @@ import {
   subtract,
 } from "./piece";
 import type { Curve, Piece, SourceMap } from "./piece";
+import { TimelineError } from "./errors";
 import { isAudioKind } from "./schema";
-import type { Clip, Fps, Timeline } from "./schema";
+import type { Clip, CommandInput, Fps, Timeline } from "./schema";
 
 type Line = SourceMap & { curve: Curve };
 
@@ -25,6 +26,8 @@ const sameCurve = (a: Curve, b: Curve) =>
  */
 type Entry = {
   fps: Fps;
+  /** Microseconds from the clip's take's start to its file's start. */
+  shift: number;
   line: Line;
   piece?: Piece;
   drift?: { partner: Clip; offset: number };
@@ -32,23 +35,47 @@ type Entry = {
 const lines = new WeakMap<Clip, Entry>();
 
 /**
- * How many frames each linked clip has drifted from its picture or sound, as Resolve's
- * out-of-sync badge shows it: positive when the clip plays its source later than its partner.
- * Only linked picture and sound of the same file on the same speed or speed curve can drift;
- * clips in sync are left out. The drift is read from the two clips' source maps.
+ * How many frames each linked clip has drifted from its picture or sound: positive when the clip
+ * plays its source later than its partner.
+ * A clip's partner is its file's own picture or sound; in a synced take, the take's camera
+ * picture or sound, so an angle that moves alone shows its drift and the camera keeps its own.
+ * Only partners on the same speed or speed curve can drift, and a take's angles only at a
+ * constant speed; clips in sync are left out. The drift is read from the two clips' source maps,
+ * on the take's clock when the clips are in one.
  */
-export function syncOffsets({ clips, fps }: Pick<Timeline, "clips" | "fps">) {
+export function syncOffsets({
+  clips,
+  fps,
+  sources,
+}: Pick<Timeline, "clips" | "fps" | "sources">) {
   const groups = new Map<string, Clip[]>();
   for (const clip of clips)
     if (clip.link !== null && clip.mediaStart !== null)
       groups.set(clip.link, [...(groups.get(clip.link) ?? []), clip]);
+  const takeOf = (clip: Clip) =>
+    clip.src === null ? undefined : sources?.[clip.src]?.take;
+  const cameras = new Map(
+    Object.entries(sources ?? {}).flatMap(([src, { take, role }]) =>
+      take && role === "camera" ? [[take.id, src] as const] : [],
+    ),
+  );
   const entryOf = (clip: Clip): Entry => {
+    const shift = Math.round((takeOf(clip)?.offset ?? 0) * 1e6);
     const known = lines.get(clip);
-    if (known?.fps === fps) return known;
+    if (known?.fps === fps && known.shift === shift) return known;
     const { stored, curve } = readClipSource(clip);
     const entry = {
       fps,
-      line: { ...decode(stored, curve, frames(clip.start, fps), fps), curve },
+      shift,
+      line: {
+        ...decode(
+          { ...stored, mediaStart: stored.mediaStart + shift },
+          curve,
+          frames(clip.start, fps),
+          fps,
+        ),
+        curve,
+      },
     };
     lines.set(clip, entry);
     return entry;
@@ -66,17 +93,33 @@ export function syncOffsets({ clips, fps }: Pick<Timeline, "clips" | "fps">) {
       const sameStoredRate = (other: Clip) =>
         other.playbackRate === clip.playbackRate &&
         other.automation === clip.automation;
-      const partner = group.find(
-        (other) =>
-          isAudioKind(other.kind) !== isAudioKind(clip.kind) &&
-          other.src === clip.src &&
-          (sameStoredRate(other) ||
-            sameCurve(lineOf(other).curve, lineOf(clip).curve)),
-      );
+      const opposite = (other: Clip) =>
+        isAudioKind(other.kind) !== isAudioKind(clip.kind);
+      const take = takeOf(clip);
+      const camera = take && cameras.get(take.id);
+      const partner =
+        (camera &&
+          camera !== clip.src &&
+          typeof lineOf(clip).curve !== "object" &&
+          group.find(
+            (other) =>
+              opposite(other) &&
+              other.src === camera &&
+              takeOf(other)?.id === take.id &&
+              sameCurve(lineOf(other).curve, lineOf(clip).curve),
+          )) ||
+        group.find(
+          (other) =>
+            opposite(other) &&
+            other.src === clip.src &&
+            (sameStoredRate(other) ||
+              sameCurve(lineOf(other).curve, lineOf(clip).curve)),
+        );
       if (
         !partner ||
-        // Linked cuts with the same timeline and source in-points have no drift to decode.
-        (partner.start === clip.start &&
+        // Linked cuts of one file with the same timeline and source in-points have no drift to decode.
+        (partner.src === clip.src &&
+          partner.start === clip.start &&
           partner.mediaStart === clip.mediaStart &&
           sameStoredRate(partner))
       )
@@ -116,4 +159,209 @@ export function syncOffsets({ clips, fps }: Pick<Timeline, "clips" | "fps">) {
     }
     return offset;
   }
+}
+
+const fileName = (src: string) => src.split("/").at(-1)!;
+
+/**
+ * The files of a sync by sound: every named clip with a source and its linked partners, by file.
+ * One offset moves a whole file, so each file must still play its source on one line at 1x. The
+ * camera is `cameraId`'s file, else the file whose role is camera, else the file on the upper
+ * picture track.
+ */
+export function syncFiles(
+  timeline: Timeline,
+  clipIds: readonly string[],
+  cameraId?: string,
+) {
+  const byId = new Map(timeline.clips.map((clip) => [clip.id, clip]));
+  const named = [...clipIds, ...(cameraId ? [cameraId] : [])].map((id) => {
+    const clip = byId.get(id);
+    if (!clip) throw new TimelineError("not_found", `No clip has id ${id}.`);
+    return clip;
+  });
+  const links = new Set(named.map((clip) => clip.link));
+  const files = new Map<string, Clip[]>();
+  for (const clip of timeline.clips)
+    if (
+      clip.src !== null &&
+      clip.mediaStart !== null &&
+      (named.includes(clip) || (clip.link !== null && links.has(clip.link)))
+    )
+      files.set(clip.src, [...(files.get(clip.src) ?? []), clip]);
+  if (files.size < 2)
+    throw new TimelineError(
+      "unsupported",
+      "Sync by sound takes clips of two or more files.",
+    );
+  const rate = timeline.fps.num / timeline.fps.den;
+  const angles = [...files].map(([src, clips]) => {
+    if (clips.some((clip) => clip.playbackRate !== 1 || clip.automation))
+      throw new TimelineError(
+        "unsupported",
+        `${fileName(src)} is retimed. Sync it at normal speed.`,
+      );
+    const zeros = clips.map((clip) => clip.start - clip.mediaStart! * rate);
+    if (Math.max(...zeros) - Math.min(...zeros) > 0.01)
+      throw new TimelineError(
+        "unsupported",
+        `${fileName(src)} is cut. Sync it before cutting.`,
+      );
+    const pictures = clips.filter((clip) => !isAudioKind(clip.kind));
+    return {
+      src,
+      clips,
+      /** The timeline frame where the file's source time zero plays. */
+      zero: zeros[0]!,
+      upper: Math.max(-1, ...pictures.map((clip) => clip.track)),
+    };
+  });
+  const camera =
+    angles.find(({ src }) => src === byId.get(cameraId ?? "")?.src) ??
+    angles.find(({ src }) => timeline.sources?.[src]?.role === "camera") ??
+    angles.reduce((top, angle) => (angle.upper > top.upper ? angle : top));
+  return { camera, others: angles.filter((angle) => angle !== camera) };
+}
+
+type Files = ReturnType<typeof syncFiles>;
+
+/**
+ * Commands that line up every other file with the camera, `offsets` seconds after it, as one edit:
+ * whole frames by moving, the rest in each clip's source in. The camera's pictures go above the
+ * screen's when the two tracks hold nothing else. Every file is linked into one group, cut where
+ * a file starts or ends so each piece holds every file or one, and the take is recorded.
+ */
+export function syncCommands(
+  timeline: Timeline,
+  { camera, others }: Files,
+  offsets: readonly number[],
+): CommandInput[] {
+  const rate = timeline.fps.num / timeline.fps.den;
+  const commands: CommandInput[] = [];
+  const angles = [camera, ...others].map((angle, index) => {
+    const shift = index
+      ? camera.zero + offsets[index - 1]! * rate - angle.zero
+      : 0;
+    const by = Math.ceil(shift - 1e-6);
+    return { ...angle, by, later: (by - shift) / rate };
+  });
+  // A file that started before the camera would go before frame 0: the whole take moves later.
+  const lead = Math.max(
+    0,
+    ...angles.flatMap(({ clips, by }) => clips.map((clip) => -clip.start - by)),
+  );
+  const moves = new Map<Clip, number>();
+  const lengths = new Map<Clip, number>();
+  for (const { clips, by, later } of angles) {
+    const moved = by + lead;
+    for (const clip of clips) moves.set(clip, moved);
+    if (moved)
+      commands.push({
+        type: "move",
+        clipIds: clips.map(({ id }) => id),
+        by: moved,
+        linked: false,
+        mode: "place",
+      });
+    if (later > 1e-6)
+      for (const clip of clips) {
+        // The rest of a frame in the source in can run a clip that plays to its file's end past it.
+        if (
+          framesAfterOut(
+            {
+              ...clip,
+              start: clip.start + moved,
+              mediaStart: clip.mediaStart! + later,
+            },
+            timeline.fps,
+          ) < 0
+        ) {
+          lengths.set(clip, clip.duration - 1);
+          commands.push({
+            type: "trim",
+            clipId: clip.id,
+            edge: "end",
+            to: clip.start + moved + clip.duration - 1,
+            linked: false,
+          });
+        }
+        commands.push({
+          type: "setTiming",
+          clipId: clip.id,
+          mediaStart: clip.mediaStart! + later,
+          linked: false,
+        });
+      }
+  }
+  const pictures = (clips: Clip[]) =>
+    clips.filter((clip) => !isAudioKind(clip.kind));
+  const screens = others.filter(({ upper }) => upper >= 0);
+  const screen = screens[0];
+  const alone = (track: number, clips: Clip[]) =>
+    timeline.clips.every(
+      (clip) => clip.track !== track || clips.includes(clip),
+    );
+  if (
+    screens.length === 1 &&
+    screen &&
+    camera.upper >= 0 &&
+    camera.upper < screen.upper &&
+    new Set(pictures(camera.clips).map(({ track }) => track)).size === 1 &&
+    new Set(pictures(screen.clips).map(({ track }) => track)).size === 1 &&
+    alone(camera.upper, camera.clips) &&
+    alone(screen.upper, screen.clips)
+  ) {
+    const spare = Math.max(...timeline.tracks.map(({ index }) => index)) + 1;
+    const lift = (clips: Clip[], from: number, to: number): CommandInput => ({
+      type: "move",
+      clipIds: pictures(clips).map(({ id }) => id),
+      trackBy: to - from,
+      linked: false,
+      mode: "place",
+    });
+    commands.push(
+      { type: "setTrack", index: spare, kind: "video" },
+      lift(camera.clips, camera.upper, spare),
+      lift(screen.clips, screen.upper, camera.upper),
+      lift(camera.clips, spare, screen.upper),
+      { type: "removeTrack", index: spare },
+    );
+  }
+  const all = [...moves.keys()];
+  commands.push({ type: "link", clipIds: all.map(({ id }) => id) });
+  const startOf = (clip: Clip) => clip.start + moves.get(clip)!;
+  const endOf = (clip: Clip) =>
+    startOf(clip) + (lengths.get(clip) ?? clip.duration);
+  const edges = new Set(
+    [camera, ...others].flatMap(({ clips }) => [
+      Math.min(...clips.map(startOf)),
+      Math.max(...clips.map(endOf)),
+    ]),
+  );
+  // Later edges first: a cut clip keeps its id on the left, where the earlier edges are.
+  for (const at of [...edges].sort((a, b) => b - a)) {
+    const spanning = all.find((clip) => startOf(clip) < at && at < endOf(clip));
+    if (spanning) commands.push({ type: "split", at, clipIds: [spanning.id] });
+  }
+  const earliest = Math.min(0, ...offsets);
+  const taken = new Set(
+    Object.values(timeline.sources ?? {}).flatMap(({ take }) =>
+      take ? [take.id] : [],
+    ),
+  );
+  let id = timeline.sources?.[camera.src]?.take?.id;
+  for (let count = taken.size + 1; !id; count++)
+    if (!taken.has(`take${count}`)) id = `take${count}`;
+  [camera, ...others].forEach(({ src }, index) => {
+    const offset = (index ? offsets[index - 1]! : 0) - earliest;
+    commands.push({
+      type: "setSource",
+      src,
+      take: { id, offset: Math.round(offset * 1e6) / 1e6 },
+      ...(!timeline.sources?.[src]?.role && {
+        role: index ? "screen" : "camera",
+      }),
+    });
+  });
+  return commands;
 }
