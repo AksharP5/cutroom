@@ -13,6 +13,7 @@ import {
   patchComposition,
   trackStackingStyle,
 } from "../src/server/timeline/composition";
+import type { HostedComposition } from "../src/server/timeline/composition";
 import { titleAttributes, titleStyle } from "../src/server/timeline/titles";
 import { defaultTitle } from "../src/shared/timeline/title";
 import {
@@ -26,7 +27,11 @@ import { projectFixture } from "./project-fixture";
 
 const fps = { num: 30, den: 1 };
 
-function edit(html: string, commands: CommandInput[]) {
+function edit(
+  html: string,
+  commands: CommandInput[],
+  hosted?: ReadonlyMap<string, HostedComposition>,
+) {
   const parsed = parseComposition(html, emptyTimelineSettings());
   const origins = new Map<string, ClipOrigin>();
   const timeline = canonicalTimeline(
@@ -39,7 +44,7 @@ function edit(html: string, commands: CommandInput[]) {
       },
     ),
   );
-  return patchComposition(parsed, timeline, origins);
+  return patchComposition(parsed, timeline, origins, undefined, hosted);
 }
 
 test("Cutroom's own cuts and b-roll export from the source, and a managed title is captured separately", async () => {
@@ -385,6 +390,37 @@ const page = ({
   body = video(),
 }: { head?: string; body?: string } = {}) =>
   `<!doctype html><html lang="en"><head><meta charset="UTF-8"><style>html,body{margin:0;background:#111}</style>${head}</head><body><main id="main" data-composition-id="main" data-width="640" data-height="360" data-duration="2" class="stage">${body}</main></body></html>`;
+
+test("a hidden captions track does not force whole-frame capture for a title", () => {
+  const titles: CommandInput[] = [
+    {
+      type: "insert",
+      track: 1,
+      at: 0,
+      clip: { id: "title", kind: "title", text: "Chapter one", duration: 60 },
+    },
+  ];
+  const src = "compositions/captions.html";
+  const hiddenCaptions = edit(
+    page(),
+    [
+      ...titles,
+      {
+        type: "insert",
+        track: 2,
+        at: 0,
+        clip: { id: "captions", kind: "composition", src, duration: 60 },
+      },
+      { type: "setTrack", index: 2, enabled: false },
+    ],
+    new Map([[src, { id: "captions", width: "640", height: "360" }]]),
+  );
+  const plan = planDirectExport(edit(page(), titles), fps, null);
+  expect(plan).toMatchObject({
+    segments: [{ kind: "source", title: "title" }],
+  });
+  expect(planDirectExport(hiddenCaptions, fps, null)).toEqual(plan);
+});
 
 test("a cross dissolve blends the cut it reveals from the source, each side graded and placed, under the look", () => {
   const cut = (id: string, start: number) =>
