@@ -18,7 +18,7 @@ import {
   add,
   decimalFraction,
   fraction,
-  isQuantizedStep,
+  isQuantizedCadence,
   subtract,
 } from "../../shared/timeline/piece.ts";
 import type { ExactTime, PictureIndex } from "../../shared/timeline/piece.ts";
@@ -136,7 +136,9 @@ function ticksIndex(
     tick,
     offset,
     ticks: values,
-    ...(isQuantizedStep(tickStep(tick, rate)) && { quantized: true }),
+    ...(isQuantizedCadence(values, tickStep(tick, rate)) && {
+      quantized: true,
+    }),
   };
 }
 

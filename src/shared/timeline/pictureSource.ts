@@ -2,7 +2,7 @@ import { MEDIA_ELEMENT_LEAD_SECONDS } from "@hyperframes/core/runtime/media-cloc
 import {
   fraction,
   frames,
-  isQuantizedStep,
+  isQuantizedCadence,
   micros,
   pictureAt,
   resolvePiece,
@@ -206,7 +206,7 @@ export function readPictureSource(body: unknown): PictureSource | null {
       tick: readTime(index.tick),
       offset: readTime(index.offset),
       ticks,
-      ...(isQuantizedStep(step) && { quantized: true }),
+      ...(isQuantizedCadence(ticks, step) && { quantized: true }),
     },
     end,
   };

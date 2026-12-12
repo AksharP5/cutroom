@@ -657,6 +657,41 @@ export type PictureIndex =
 export const isQuantizedStep = (step: ExactTime) =>
   step.d > 1n && step.n >= 2n * step.d;
 
+/**
+ * Whether recorded timestamps actually follow a quantized nominal grid (such as 60 fps
+ * rounded to 16/17 ms on Matroska's 1 ms clock) rather than genuine variable frame rate.
+ */
+export function isQuantizedCadence(
+  ticks: ArrayLike<number>,
+  step: ExactTime,
+): boolean {
+  if (!isQuantizedStep(step) || ticks.length < 2) return false;
+  const loBig = step.n / step.d;
+  if (loBig > BigInt(Number.MAX_SAFE_INTEGER - 1)) return false;
+  const lo = Number(loBig);
+  const hi = lo + 1;
+  const gaps = ticks.length - 1;
+  let onStep = 0;
+  let hasLo = false;
+  let hasHi = false;
+  for (let i = 1; i < ticks.length; i++) {
+    const gap = ticks[i]! - ticks[i - 1]!;
+    if (gap === lo) {
+      onStep++;
+      hasLo = true;
+    } else if (gap === hi) {
+      onStep++;
+      hasHi = true;
+    }
+  }
+  if (onStep * 4 < gaps * 3) return false;
+  const rem = step.n % step.d;
+  const minFrac = rem < step.d - rem ? rem : step.d - rem;
+  const maxUniformRun = (step.d + minFrac - 1n) / minFrac;
+  if (BigInt(onStep) > maxUniformRun && !(hasLo && hasHi)) return false;
+  return true;
+}
+
 /** The start of picture `ordinal` of a variable-rate index. */
 export const pictureStart = (
   index: Extract<PictureIndex, { ticks: unknown }>,

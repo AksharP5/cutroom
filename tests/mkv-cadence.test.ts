@@ -9,6 +9,7 @@ import {
 import {
   fraction,
   frames,
+  isQuantizedCadence,
   isQuantizedStep,
   micros,
   pictureAt,
@@ -143,17 +144,86 @@ test("quantized 1 ms ticks resolve every non-dropped frame across 60, 30, 24, 59
   }
 });
 
-test("genuine VFR with 1 ms ticks preserves strict predecessor semantics", () => {
-  const vfr: PictureIndex = {
-    tick: fraction(1n, 1000n),
-    offset: micros(0),
-    ticks: [0, 40, 50, 100, 120, 200],
-  };
-  expect(pictureAt(vfr, micros(39_600))).toBe(0n);
-  expect(pictureAt(vfr, micros(39_989))).toBe(0n);
-  expect(pictureAt(vfr, micros(39_990))).toBe(1n);
-  expect(pictureAt(vfr, micros(49_600))).toBe(1n);
-  expect(pictureAt(vfr, micros(99_600))).toBe(2n);
+test("isQuantizedCadence rejects genuine VFR and constant integer-tick streams even with fractional nominal rate", async () => {
+  const msStep60 = fraction(50n, 3n); // 16.666... ms on 1 ms clock
+  expect(isQuantizedCadence([0, 40, 50, 100, 120, 200], msStep60)).toBe(false);
+  expect(isQuantizedCadence([0, 17, 33, 50, 100, 150, 200], msStep60)).toBe(
+    false,
+  );
+  // Constant exact 16 ms cadence (62.5 fps) never alternates to 17 ms.
+  expect(isQuantizedCadence([0, 16, 32, 48, 64, 80], msStep60)).toBe(false);
+  // True 60 fps quantized cadence with a dropped frame at slot 3 (50 ms skipped).
+  expect(isQuantizedCadence([0, 17, 33, 67, 83, 100, 117], msStep60)).toBe(
+    true,
+  );
+
+  // Full end-to-end classification through sourcePictures, disk cache, and wire.
+  await withTempDir(async (dir) => {
+    const file = join(dir, "vfr60.mkv");
+    const projectDir = join(dir, "proj");
+    await writeFile(file, "stub");
+    await mkdir(projectDir, { recursive: true });
+    const indexed = await sourcePictures(file, {
+      projectDir,
+      probe: async (args) => {
+        if (args.includes("packet=pts,duration,flags")) {
+          return [
+            "packet|pts=0|duration=40|flags=K_",
+            "packet|pts=40|duration=10|flags=__",
+            "packet|pts=50|duration=50|flags=__",
+            "packet|pts=100|duration=20|flags=__",
+            "packet|pts=120|duration=80|flags=__",
+            "packet|pts=200|duration=40|flags=__",
+          ].join("\n");
+        }
+        return [
+          "stream|index=0|codec_type=video|time_base=1/1000|start_pts=0|avg_frame_rate=25/1|r_frame_rate=60/1",
+          "format|format_name=matroska,webm|start_time=0",
+        ].join("\n");
+      },
+    });
+    expect(indexed).not.toBeNull();
+    expect("ticks" in indexed!.index).toBe(true);
+    if ("ticks" in indexed!.index) {
+      expect(indexed!.index.quantized).toBeUndefined();
+    }
+    expect(pictureAt(indexed!.index, micros(39_600))).toBe(0n);
+    expect(pictureAt(indexed!.index, micros(39_989))).toBe(0n);
+    expect(pictureAt(indexed!.index, micros(39_990))).toBe(1n);
+    expect(pictureAt(indexed!.index, micros(49_600))).toBe(1n);
+    expect(pictureAt(indexed!.index, micros(99_600))).toBe(2n);
+    expect(timePicture(indexed!.index, 0.0396)).toBe(0n);
+
+    // Wire round-trip keeps quantized unset and strict predecessor behavior.
+    const wire = readPictureSource(
+      JSON.parse(JSON.stringify(pictureSourceWire(indexed!))),
+    );
+    expect(wire).not.toBeNull();
+    if ("ticks" in wire!.index) {
+      expect(wire!.index.quantized).toBeUndefined();
+    }
+    expect(pictureAt(wire!.index, micros(39_600))).toBe(0n);
+    expect(timePicture(wire!.index, 0.0396)).toBe(0n);
+
+    // Warm disk-cache read in a fresh process keeps quantized unset as well.
+    const moduleUrl = import.meta
+      .resolve("../src/server/media/pictureIndex.ts");
+    const warmJson = await run([
+      process.execPath,
+      "-e",
+      `import { sourcePictures } from ${JSON.stringify(moduleUrl)};
+       const [file, projectDir] = process.argv.slice(1);
+       const res = await sourcePictures(file, { projectDir, probe() { throw new Error("Unexpected ffprobe"); } });
+       console.log(JSON.stringify("ticks" in res.index ? { quantized: res.index.quantized ?? false, len: res.index.ticks.length } : null));`,
+      "--",
+      file,
+      projectDir,
+    ]);
+    expect(JSON.parse(warmJson.trim())).toEqual({
+      quantized: false,
+      len: 6,
+    });
+  });
 });
 
 test("exact-timescale 30 fps stream on a 60 fps timeline never jumps early to frame 1", async () => {
