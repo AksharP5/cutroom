@@ -30,6 +30,7 @@ import {
 } from "../../shared/export.ts";
 import {
   loudnessStems,
+  mixedBusMessage,
   type LoudnessReport,
   type LoudnessStem,
 } from "../../shared/timeline/loudness.ts";
@@ -150,6 +151,12 @@ async function scan() {
       votes: { dialogue: 0, music: 0, effects: 0 },
       tracks: new Set<number>(),
     };
+    if (
+      wav?.stems.length &&
+      audio.groupId &&
+      loudnessStems.some((role) => role !== stem && unit.votes[role] > 0)
+    )
+      throw new Error(mixedBusMessage(audio.groupId));
     units.set(id, unit);
     unit.elements.push(
       audio.groupAutomation ? audio : { ...audio, groupVolume: 1 },

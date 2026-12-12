@@ -135,7 +135,8 @@ import {
   withPreviewClipIdentities,
 } from "./previewBridge";
 import { readTrackMix, trackMixStamp } from "../timeline/mix";
-import { clipStems, scanLoudness } from "../timeline/loudness";
+import { scanLoudness } from "../timeline/loudness";
+import { clipStems, stemProblem } from "../../shared/timeline/loudness";
 import {
   compositionScope,
   mixCompositionInstances,
@@ -1049,6 +1050,9 @@ export function createHyperframesApi(
         );
     }
     if (format === "wav") {
+      const clips = clipStems(timeline);
+      const problem = cutroom.stems && stemProblem(timeline, clips);
+      if (problem) throw new HttpError(400, problem);
       const cacheDir = await projectStatePath(
         project,
         ".cutroom/cache/loudness",
@@ -1075,7 +1079,7 @@ export function createHyperframesApi(
             mix: {
               cacheDir,
               durationFrames: timeline.duration,
-              clips: clipStems(timeline),
+              clips,
             },
             stems: names.stems,
           },

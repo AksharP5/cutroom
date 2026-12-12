@@ -47,6 +47,7 @@ import {
 } from "./export";
 import type { ExportJob } from "./export";
 import { formatTimecode } from "../../shared/timeline/timecode";
+import { stemProblem } from "../../shared/timeline/loudness";
 import { TimecodeText } from "../components/TimecodeText";
 import { useTimeline } from "./timeline";
 import { captureFrame } from "./capture";
@@ -484,7 +485,9 @@ function ExportDialog({
     : noCaptions;
   const chapters = video && !chapterProblem && wantChapters;
   const captions = video && !captionProblem && wantCaptions;
-  const stems = format === "wav" && wantStems;
+  const busProblem =
+    format === "wav" && !job && timeline ? stemProblem(timeline) : undefined;
+  const stems = format === "wav" && !busProblem && wantStems;
   useEffect(() => {
     if (!visible || hasJob) return;
     let current = true;
@@ -917,14 +920,12 @@ function ExportDialog({
                     </label>
                   )}
                   {format === "wav" && (
-                    <label className="export-check">
-                      <input
-                        type="checkbox"
-                        checked={stems}
-                        onChange={(event) => setWantStems(event.target.checked)}
-                      />
-                      Stems
-                    </label>
+                    <SidecarCheck
+                      label="Stems"
+                      problem={busProblem}
+                      checked={stems}
+                      onChange={setWantStems}
+                    />
                   )}
                   {video && (
                     <>

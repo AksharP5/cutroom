@@ -6,51 +6,15 @@ import { HttpError } from "../../shared/errors";
 import { ExportDeliveredLoudnessSchema } from "../../shared/export";
 import type { MixInput } from "./loudnessWorker";
 import {
+  clipStems,
   LoudnessReportSchema,
   type LoudnessReport,
-  type LoudnessStem,
 } from "../../shared/timeline/loudness";
-import type { Clip, Timeline } from "../../shared/timeline/schema";
+import type { Timeline } from "../../shared/timeline/schema";
 import { browserExecutable } from "../hyperframes/render";
 
 /** A request waits this long for a scan, then answers that it is still measuring. */
 const ANSWER_WITHIN_MS = 25_000;
-
-const stems = {
-  dialogue: "dialogue",
-  voiceover: "dialogue",
-  music: "music",
-  effects: "effects",
-} as const;
-
-/** The stem each clip with sound plays into: its track's role, or voice and music by kind. */
-export function clipStems(timeline: Timeline) {
-  const roles = new Map(
-    timeline.tracks.map(({ index, role }) => [index, role]),
-  );
-  const pictured = new Set(
-    timeline.clips.flatMap(({ kind, link }) =>
-      kind === "video" && link ? [link] : [],
-    ),
-  );
-  const voice = ({ kind, link }: Clip) =>
-    kind === "voiceover" ||
-    kind === "video" ||
-    (link !== null && pictured.has(link));
-  return Object.fromEntries(
-    timeline.clips
-      .filter((clip) => clip.hasAudio)
-      .map((clip) => {
-        const role = roles.get(clip.track);
-        const stem: LoudnessStem = role
-          ? stems[role]
-          : voice(clip)
-            ? "dialogue"
-            : "music";
-        return [clip.id, { stem, track: clip.track }];
-      }),
-  );
-}
 
 export function startMixWorker(input: MixInput) {
   const node = Bun.which("node");

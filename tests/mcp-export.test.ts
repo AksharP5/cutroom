@@ -148,6 +148,75 @@ test.skipIf(!Bun.which("ffmpeg"))(
   60_000,
 );
 
+test.skipIf(!Bun.which("ffmpeg"))(
+  "a bus mixing music and effects refuses stems by name but still exports the mix",
+  async () => {
+    const f = await fixture();
+    try {
+      f.app.route("/api/cutroom", createTimelineRoutes(f.store, f.review));
+      const project = await f.store.create({
+        name: "Music and effects",
+        duration: 2,
+      });
+      await Bun.$`ffmpeg -v error -f lavfi -i sine=duration=2 ${join(project.path, "sound.wav")}`;
+      await writeFile(
+        join(project.path, "index.html"),
+        `<main data-composition-id="main" data-duration="2">
+        <audio id="bed" src="sound.wav" data-track-index="0" data-start="0" data-duration="2"></audio>
+        <audio id="hit" src="sound.wav" data-track-index="1" data-start="0" data-duration="1"></audio>
+      </main>`,
+      );
+      const call = (name: string, args: Record<string, unknown>) =>
+        f.client.callTool({
+          name,
+          arguments: { projectId: project.id, ...args },
+        });
+      const { revision } = result(
+        z.object({ revision: z.string() }),
+        await call("timeline_read", {}),
+      );
+      result(
+        z.unknown(),
+        await call("timeline_edit", {
+          expectedRevision: revision,
+          commands: [
+            { type: "setTrack", index: 0, role: "music" },
+            { type: "setTrack", index: 1, role: "effects" },
+            {
+              type: "routeAudioGroup",
+              clipIds: ["bed", "hit"],
+              group: { label: "Shared" },
+            },
+          ],
+        }),
+      );
+      const rejected = await call("export_start", {
+        format: "wav",
+        stems: true,
+      });
+      expect(rejected.isError).toBe(true);
+      expect(rejected.content).toContainEqual({
+        type: "text",
+        text: expect.stringMatching(/Shared.*separate buses/i),
+      });
+      const { jobId } = result(
+        Started,
+        await call("export_start", { format: "wav" }),
+      );
+      let job;
+      do {
+        await Bun.sleep(100);
+        job = result(ExportJobSchema, await call("export_status", { jobId }));
+      } while (job.status === "rendering");
+      expect(job.status, job.error ?? "").toBe("complete");
+      expect(job.files).toEqual([job.outputPath]);
+    } finally {
+      await f.close();
+    }
+  },
+  60_000,
+);
+
 test("MCP refuses unavailable chapter and caption files before starting a render", async () => {
   const f = await fixture();
   try {

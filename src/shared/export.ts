@@ -41,7 +41,7 @@ const sidecars = {
     .boolean()
     .optional()
     .describe(
-      "WAV only: also save the dialogue, music and effects mixes before Main, one WAV per role",
+      "WAV only: also save the dialogue, music and effects mixes before Main, one WAV per role. Each bus must feed a single stem",
     ),
   chapters: z
     .boolean()
