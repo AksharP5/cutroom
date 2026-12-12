@@ -1304,8 +1304,8 @@ export const CommandSchema = z.discriminatedUnion("type", [
       value: z
         .union([
           z.number(),
-          z.object({ x: z.number().optional(), y: z.number().optional() }),
-          CropSchema.partial(),
+          z.strictObject({ x: z.number(), y: z.number() }).partial(),
+          CropSchema.partial().strict(),
         ])
         .optional()
         .describe(
