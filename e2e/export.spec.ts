@@ -335,6 +335,35 @@ test("Export waits for edits, continues when hidden and opens the completed MP4"
   expect(errors).toEqual([]);
 });
 
+test("an export finished while hidden does not stay on the next project's Export", async ({
+  page,
+  request,
+}) => {
+  const { project, errors } = await exportable(page, request);
+  const { project: other } = await exportable(page, request);
+  await page.goto(`/#project/${project.id}`);
+  await page.getByRole("button", { name: "Export", exact: true }).click();
+  await page.getByRole("button", { name: "Export MP4", exact: true }).click();
+  await page.getByRole("button", { name: "Hide", exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: "Export complete", exact: true }),
+  ).toBeVisible({ timeout: 45_000 });
+
+  await page.getByRole("button", { name: "Cutroom projects" }).click();
+  await page
+    .getByRole("dialog", { name: "Projects" })
+    .getByRole("button", { name: new RegExp(other.id.slice(0, 8)) })
+    .click();
+  await expect(page).toHaveURL(new RegExp(other.id));
+  await page.getByRole("button", { name: "Export", exact: true }).click();
+  await expect(
+    page
+      .getByRole("dialog", { name: "Export" })
+      .getByRole("button", { name: "Export MP4", exact: true }),
+  ).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
 test("two default exports choose distinct names, show size and keep the tool row still", async ({
   page,
   request,

@@ -201,6 +201,11 @@ export function ExportControl({
     if (observedProject) return observeExports(observedProject);
   }, [observedProject]);
   useEffect(() => {
+    const { job } = useExport.getState();
+    if (job && !exportActive(job) && job.projectId !== projectId)
+      useExport.setState({ job: null, controlError: "" });
+  }, [projectId]);
+  useEffect(() => {
     void exportGpuAvailable();
   }, []);
   const show = () => setDialog("open");
