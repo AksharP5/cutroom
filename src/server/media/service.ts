@@ -113,6 +113,7 @@ const priority = {
   proxy: 2,
   ramp: 2,
   sound: 2,
+  copy: 2,
   pcm: 3,
   scrub: 3,
   filmstrip: 4,
@@ -646,12 +647,18 @@ export function createMediaService(
         (kind === "filmstrip" ||
           kind === "scrub" ||
           kind === "proxy" ||
-          kind === "pieces") &&
+          kind === "pieces" ||
+          kind === "copy") &&
         !info.video
       )
         throw new HttpError(422, "The media has no video stream.");
       if ((kind === "proxy" || kind === "pieces") && !makesProxy(info.video!))
         throw new HttpError(422, "This video needs no editing proxy.");
+      if (kind === "copy") {
+        const { codec, alpha, hdr } = info.video!;
+        if (codec !== "h264" || alpha || hdr)
+          throw new HttpError(422, "This video needs no editing proxy.");
+      }
       if (kind === "sound" && !info.soundCopy)
         throw new HttpError(422, "This media has no sound to copy.");
       if (kind === "frame" || kind === "thumbnail") {
