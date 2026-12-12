@@ -5591,16 +5591,29 @@ function fitTransitions(timeline: Timeline): Timeline {
     : { ...timeline, clips };
 }
 
+const canonicalClips = new WeakMap<Clip, string>();
+
 /** The timeline as it reads back once written: source offsets at their canonical microsecond. */
 export function canonicalTimeline(timeline: Timeline): Timeline {
-  return {
-    ...timeline,
-    clips: timeline.clips.map((clip) =>
-      clip.mediaStart === null
-        ? clip
-        : { ...clip, ...retimeClipSource(clip, clip.start, timeline.fps) },
-    ),
-  };
+  const fpsKey = `${timeline.fps.num}/${timeline.fps.den}`;
+  let changed = false;
+  const clips = timeline.clips.map((clip) => {
+    if (clip.mediaStart === null || canonicalClips.get(clip) === fpsKey)
+      return clip;
+    const retimed = retimeClipSource(clip, clip.start, timeline.fps);
+    if (
+      retimed.mediaStart === clip.mediaStart &&
+      retimed.automation === clip.automation
+    ) {
+      canonicalClips.set(clip, fpsKey);
+      return clip;
+    }
+    changed = true;
+    const next = { ...clip, ...retimed };
+    canonicalClips.set(next, fpsKey);
+    return next;
+  });
+  return changed ? { ...timeline, clips } : timeline;
 }
 
 /**
