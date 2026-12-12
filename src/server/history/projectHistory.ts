@@ -525,7 +525,8 @@ class Engine {
   /** A coalescing claim, open until another key, its idle timer, an operation, a window, or another write. */
   claimed: { group: Group; key: string; timer?: NodeJS.Timeout } | null = null;
   adopting = new Map<string, Promise<void>>();
-  copying?: { path: string; read: ReturnType<Engine["storeWithStat"]> };
+  copying = Promise.resolve();
+  staged?: { path: string; read: ReturnType<Engine["storeWithStat"]> };
   /** Per path and hash an API write left, the hash of the bytes it replaced, until walked or written past. */
   overwritten = new Map<string, Map<string, string>>();
   stopHearing: (() => void) | undefined;
@@ -685,6 +686,7 @@ class Engine {
       if (!replaced || replaced === after) return;
       const path = relative(realDir, absPath).split(sep).join("/");
       if (!isHistoryPath(path) || this.whereFolder() !== "here") return;
+      const earlier = this.staged?.path === path ? this.staged.read : undefined;
       // One chain per file, a new Map per write (forgetWritesBefore checks identity); off-chain notes were overwritten.
       this.overwritten.set(
         path,
@@ -697,10 +699,8 @@ class Engine {
         if (isUncopied(path, bytes.length)) return;
         if (!this.blobs.has(replaced)) await this.storeBytes(bytes);
         if (!this.adopting.has(path)) return;
-        const copy =
-          this.copying?.path === path ? await this.copying.read : null;
+        const original = (await earlier)?.hash ?? replaced;
         if (this.whereFolder() !== "here") return;
-        const original = copy && copy.hash !== after ? copy.hash : replaced;
         this.finishAdoption(path, { hash: replaced, stat: "" }, original);
         if (original !== replaced) await this.commitOutside();
       }).catch((error) => this.options.onError?.(error));
@@ -790,10 +790,9 @@ class Engine {
   }
 
   adoptMediaInBackground(files: ListedFile[]): void {
-    let copied = Promise.resolve();
     for (const file of files) {
-      copied = copied.then(() => this.adopt(file.path));
-      this.adopting.set(file.path, copied);
+      this.copying = this.copying.then(() => this.adopt(file.path));
+      this.adopting.set(file.path, this.copying);
     }
     this.saveAdopting();
   }
@@ -811,6 +810,7 @@ class Engine {
 
   async storeWithStat(
     path: string,
+    onCapture?: () => void,
   ): Promise<{ hash: string; size: number; stat: string } | null> {
     const abs = join(this.root, path);
     const statAt = Date.now();
@@ -821,7 +821,7 @@ class Engine {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
       throw error;
     }
-    const hash = await this.storeIfPresent(path);
+    const hash = await this.storeIfPresent(path, onCapture);
     if (hash === null) return null;
     const after = await stat(abs).catch((error: NodeJS.ErrnoException) => {
       if (error.code === "ENOENT") return null;
@@ -842,8 +842,10 @@ class Engine {
   async adopt(path: string) {
     try {
       if (!this.adopting.has(path) || this.whereFolder() !== "here") return;
-      this.copying = { path, read: this.storeWithStat(path) };
-      const stored = await this.copying.read;
+      const read = this.storeWithStat(path, () => {
+        this.staged = { path, read };
+      });
+      const stored = await read;
       await this.queue(async () => {
         if (!this.adopting.has(path) || this.whereFolder() !== "here") return;
         // A prune that ran while this copy waited for the queue may have taken its bytes.
@@ -857,7 +859,7 @@ class Engine {
     } catch (error) {
       if (!(error instanceof HistoryClosedError)) this.options.onError?.(error);
     } finally {
-      this.copying = undefined;
+      this.staged = undefined;
     }
   }
 
@@ -981,7 +983,10 @@ class Engine {
   }
 
   /** The file's hash once copied in; null when it was removed before the copy (the next sweep records that). */
-  async storeIfPresent(path: string): Promise<string | null> {
+  async storeIfPresent(
+    path: string,
+    onCapture?: () => void,
+  ): Promise<string | null> {
     try {
       const abs = join(this.root, path);
       const { size } = await stat(abs);
@@ -989,6 +994,7 @@ class Engine {
         ? this.blobs.reference(abs)
         : this.blobs.put(abs, () => {
             if (this.whereFolder() !== "here") throw this.replaced();
+            onCapture?.();
           }));
     } catch (error) {
       if (error instanceof HistoryClosedError) return null;
@@ -2184,7 +2190,7 @@ class Engine {
       close: () =>
         (this.closing ??= (async () => {
           // A copy cut short would leave its media out of the baseline, so a change made while closed is lost.
-          await Promise.all(this.adopting.values());
+          await this.copying;
           if (this.notedTimer) clearTimeout(this.notedTimer);
           this.stopHearing?.();
           const settled = this.queue(() => this.settleAll());

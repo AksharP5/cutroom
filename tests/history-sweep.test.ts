@@ -232,8 +232,8 @@ describe("projectHistory sweep and budget fixes", () => {
     ).toBe(true);
   }, 15_000);
 
-  it.each(["with", "without"])(
-    "keeps the first save during a copy %s an intervening outside edit",
+  it.each(["unchanged", "edited outside", "reverted to original", "late read"])(
+    "keeps the first save during a copy: %s",
     async (scenario) => {
       const fixture = await projectFixture();
       const path = tempDir("cutroom-first-save-");
@@ -244,37 +244,41 @@ describe("projectHistory sweep and budget fixes", () => {
       writeFileSync(css, original);
       const copying = Promise.withResolvers<void>();
       const resume = Promise.withResolvers<void>();
+      const late = scenario === "late read";
       const realOpen = blobStoreModule.openBlobStore;
       const spy = spyOn(blobStoreModule, "openBlobStore").mockImplementation(
         async (dir) => {
           const blobs = await realOpen(dir);
           const put = blobs.put;
           blobs.put = async (file, check) => {
-            const hash = await put(file, check);
-            if (basename(file) === "style.css") {
-              blobs.put = put;
-              copying.resolve();
-              await resume.promise;
-            }
-            return hash;
+            if (basename(file) !== "style.css") return put(file, check);
+            blobs.put = put;
+            const hash = late ? null : await put(file, check);
+            copying.resolve();
+            await resume.promise;
+            return hash ?? put(file, check);
           };
           return blobs;
         },
       );
       const stop = onFileOverwritten((file) => {
-        if (file === css) resume.resolve();
+        if (file === css && !late) resume.resolve();
       });
       try {
         const project = await fixture.store.importProject({ path });
         const history = await fixture.store.history(project);
         await copying.promise;
-        const outside = scenario === "with";
+        const outside =
+          scenario === "edited outside" || scenario === "reverted to original";
         const before = outside ? "/* outside */" : original;
         if (outside) writeFileSync(css, before);
         const base = `/projects/${project.id}`;
         const saved = await fixture.request(`${base}/source`, "PUT", {
           path: "style.css",
-          content: "main { color: red }",
+          content:
+            scenario === "reverted to original"
+              ? original
+              : "main { color: red }",
           expectedVersion: fileContentVersion(before),
         });
         expect(saved.status).toBe(200);
@@ -283,10 +287,19 @@ describe("projectHistory sweep and budget fixes", () => {
         expect(history.list().at(-1)?.files).toMatchObject([
           { path: "style.css" },
         ]);
+        if (late) {
+          writeFileSync(css, "/* later */");
+          resume.resolve();
+        }
         const undo = await fixture.request(`${base}/history/undo`, "POST");
-        expect(undo.status).toBe(200);
-        expect(readFileSync(css, "utf8")).toBe(before);
+        expect(undo.status).toBe(late ? 409 : 200);
+        expect(readFileSync(css, "utf8")).toBe(late ? "/* later */" : before);
         const entries = history.list();
+        if (late)
+          expect(entries.map((entry) => entry.who.kind)).toEqual([
+            "person",
+            "outside",
+          ]);
         await fixture.store.close();
         const reopened = await open(
           path,
