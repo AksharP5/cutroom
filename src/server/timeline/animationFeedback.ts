@@ -9,409 +9,10 @@ import { canonicalSeconds } from "../../shared/timeline/apply";
 import type { ClipOrigin } from "../../shared/timeline/apply";
 import { clipName } from "../../shared/timeline/labels";
 import type { AnimationLeftBehind, Clip } from "../../shared/timeline/schema";
+import { isPinnedGsap } from "../hyperframes/previewTimingPolicy";
 import type { ParsedComposition } from "./composition";
 
-type SourceElement = ParsedComposition["roots"][number];
-type ParsedAnimation = ReturnType<
-  typeof parseGsapScriptAcorn
->["animations"][number];
-
-const GSAP_CALL =
-  /\bgsap\s*(?:\.\s*(?:timeline|to|from|fromTo|set)|\[\s*["'](?:timeline|to|from|fromTo|set)["']\s*\])\s*\(/;
-const TWEEN_CALL =
-  /(?:\.\s*(?:to|from|fromTo|set)|\[\s*["'](?:to|from|fromTo|set)["']\s*\])\s*\(/;
-const SIMPLE_SELECTOR_TOKEN = /^[#.][\w-]+$/;
-const NON_SIMPLE_QUOTED_ID = /[^ -~]|["'`]/;
-const ANONYMOUS_ATTRS = [
-  "data-start",
-  "data-duration",
-  "data-track-index",
-  "src",
-] as const;
-// Elements where parse5 and linkedom can disagree on live descendants or raw-text parsing.
-const FALLBACK_TAGS = new Set([
-  "noscript",
-  "iframe",
-  "noembed",
-  "noframes",
-  "table",
-  "plaintext",
-  "select",
-  "form",
-]);
-const FOREIGN_TAGS = new Set(["svg", "math"]);
-const VOID_TAGS = new Set([
-  "area",
-  "base",
-  "br",
-  "col",
-  "embed",
-  "hr",
-  "img",
-  "input",
-  "link",
-  "meta",
-  "param",
-  "source",
-  "track",
-  "wbr",
-]);
-const EMPTY_ANIMATIONS: readonly ParsedAnimation[] = [];
-const SCRIPT_CACHE_MAX = 32;
-const SCRIPT_CACHE_MAX_BYTES = 512_000;
-
-interface ScriptTokenIndex {
-  readonly selectorTokens: ReadonlySet<string>;
-  readonly quotedTokens: ReadonlySet<string>;
-}
-
-interface CachedScript {
-  readonly hasGsapCall: boolean;
-  readonly hasTweenCall: boolean;
-  animations?: readonly ParsedAnimation[];
-  tokens?: ScriptTokenIndex;
-}
-
-const scriptCache = new Map<string, CachedScript>();
-
-const escapeRegex = (text: string) =>
-  text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-
-const isSimpleQuotedId = (id: string) =>
-  id.length > 0 && id.length <= 256 && !NON_SIMPLE_QUOTED_ID.test(id);
-
-function getScriptEntry(
-  text: string,
-  local: Map<string, CachedScript>,
-): CachedScript {
-  const existing = local.get(text);
-  if (existing) return existing;
-  if (text.length <= SCRIPT_CACHE_MAX_BYTES) {
-    const cached = scriptCache.get(text);
-    if (cached) {
-      scriptCache.delete(text);
-      scriptCache.set(text, cached);
-      local.set(text, cached);
-      return cached;
-    }
-  }
-  const entry: CachedScript = {
-    hasGsapCall: GSAP_CALL.test(text),
-    hasTweenCall: TWEEN_CALL.test(text),
-  };
-  local.set(text, entry);
-  if (text.length <= SCRIPT_CACHE_MAX_BYTES) {
-    scriptCache.set(text, entry);
-    if (scriptCache.size > SCRIPT_CACHE_MAX)
-      scriptCache.delete(scriptCache.keys().next().value!);
-  }
-  return entry;
-}
-
-function getScriptAnimations(
-  text: string,
-  local: Map<string, CachedScript>,
-): readonly ParsedAnimation[] {
-  if (!text) return EMPTY_ANIMATIONS;
-  const entry = getScriptEntry(text, local);
-  if (entry.animations !== undefined) return entry.animations;
-  const collected: ParsedAnimation[] = [];
-  let current = text;
-  while (current) {
-    const parsed = parseGsapScriptAcorn(current);
-    for (const animation of parsed.animations) {
-      if (!animation.global) collected.push(animation);
-    }
-    if (
-      parsed.multipleTimelines &&
-      parsed.postamble &&
-      parsed.postamble.length < current.length
-    ) {
-      current = parsed.postamble;
-    } else {
-      break;
-    }
-  }
-  entry.animations = collected;
-  return collected;
-}
-
-function getScriptTokens(text: string, entry: CachedScript): ScriptTokenIndex {
-  if (entry.tokens) return entry.tokens;
-  const lower = text.toLowerCase();
-  const selectorTokens = new Set<string>();
-  const selectorRe = /[#.][\w-]+/g;
-  for (
-    let match = selectorRe.exec(lower);
-    match;
-    match = selectorRe.exec(lower)
-  ) {
-    selectorTokens.add(match[0]);
-  }
-  const quotedTokens = new Set<string>();
-  const quoteRe = /["'`]/g;
-  let prev = -1;
-  for (let match = quoteRe.exec(lower); match; match = quoteRe.exec(lower)) {
-    if (prev !== -1) {
-      const len = match.index - prev - 1;
-      if (len > 0 && len <= 256)
-        quotedTokens.add(lower.slice(prev + 1, match.index));
-    }
-    prev = match.index;
-  }
-  entry.tokens = { selectorTokens, quotedTokens };
-  return entry.tokens;
-}
-
-interface SourceScript {
-  readonly hasSrc: boolean;
-  readonly src: string | null;
-  readonly inlineText: string;
-}
-
-interface FastTreeInfo {
-  readonly scripts: SourceScript[];
-  readonly idsByLower: Map<string, SourceElement[]>;
-  readonly anonymousTimed: SourceElement[];
-}
-
-function findFirstTemplate(
-  source: ParsedComposition,
-  elements: readonly SourceElement[],
-  enclosingCompId: string | null,
-  inForeign: boolean,
-):
-  | {
-      kind: "found";
-      template: SourceElement;
-      compId: string | null;
-      inForeign: boolean;
-    }
-  | { kind: "missing" }
-  | { kind: "fallback" } {
-  for (const el of elements) {
-    if (FALLBACK_TAGS.has(el.tag)) return { kind: "fallback" };
-    let nextCompId = enclosingCompId;
-    if (Object.hasOwn(el.attrs, "data-composition-id")) {
-      if (
-        !source.html.slice(el.start, el.openEnd).includes("data-composition-id")
-      )
-        return { kind: "fallback" };
-      nextCompId = el.attrs["data-composition-id"]!;
-    }
-    if (el.tag === "template") {
-      if (inForeign) return { kind: "fallback" };
-      return { kind: "found", template: el, compId: nextCompId, inForeign };
-    }
-    if (el.children.length) {
-      const result = findFirstTemplate(
-        source,
-        el.children,
-        nextCompId,
-        inForeign || FOREIGN_TAGS.has(el.tag),
-      );
-      if (result.kind !== "missing") return result;
-    }
-  }
-  return { kind: "missing" };
-}
-
-function collectSourceTree(
-  source: ParsedComposition,
-  wantedIds: ReadonlySet<string>,
-  hasAnonymousCandidate: boolean,
-): FastTreeInfo | null {
-  let scopedRoots: readonly SourceElement[] = source.roots;
-  let initialCompId: string | null = null;
-  let initialForeign = false;
-  if (source.scope === "sub-composition") {
-    const found = findFirstTemplate(source, source.roots, null, false);
-    if (found.kind === "fallback") return null;
-    if (found.kind === "found") {
-      scopedRoots = found.template.content;
-      initialCompId = found.compId;
-      initialForeign = found.inForeign;
-    }
-  }
-  const rootCompId = source.root.attrs["data-composition-id"];
-  const scripts: SourceScript[] = [];
-  const idsByLower = new Map<string, SourceElement[]>();
-  const anonymousTimed: SourceElement[] = [];
-
-  const visit = (
-    elements: readonly SourceElement[],
-    enclosingCompId: string | null,
-    inForeign: boolean,
-    enclosingEnd: number,
-  ): boolean => {
-    for (const el of elements) {
-      if (FALLBACK_TAGS.has(el.tag)) return false;
-      let nextCompId = enclosingCompId;
-      if (Object.hasOwn(el.attrs, "data-composition-id")) {
-        if (
-          !source.html
-            .slice(el.start, el.openEnd)
-            .includes("data-composition-id")
-        )
-          return false;
-        nextCompId = el.attrs["data-composition-id"]!;
-      }
-      if (el.tag === "script") {
-        if (inForeign || el.start >= enclosingEnd) return false;
-        const own = source.nodes[el.index]?.own;
-        if (!own || own.length < 2 || own[1]![0] < el.openEnd) return false;
-        if (nextCompId === null || nextCompId === rootCompId) {
-          const hasSrc = Object.hasOwn(el.attrs, "src");
-          const src = el.attrs.src || null;
-          const inlineText = src
-            ? ""
-            : source.html.slice(el.openEnd, own[1]![0]);
-          if (inlineText && /<\/script/i.test(inlineText)) return false;
-          scripts.push({
-            hasSrc,
-            src,
-            inlineText,
-          });
-        }
-      }
-      if (wantedIds.size && Object.hasOwn(el.attrs, "id")) {
-        const lowerId = el.attrs.id!.toLowerCase();
-        if (wantedIds.has(lowerId)) {
-          const list = idsByLower.get(lowerId);
-          if (list) list.push(el);
-          else idsByLower.set(lowerId, [el]);
-        }
-      }
-      if (
-        hasAnonymousCandidate &&
-        Object.hasOwn(el.attrs, "data-start") &&
-        !el.attrs.id
-      ) {
-        anonymousTimed.push(el);
-      }
-      if (el.children.length) {
-        const childEnd =
-          el.end > 0 ? Math.min(enclosingEnd, el.end) : enclosingEnd;
-        if (
-          !visit(
-            el.children,
-            nextCompId,
-            inForeign || FOREIGN_TAGS.has(el.tag),
-            childEnd,
-          )
-        )
-          return false;
-      }
-    }
-    return true;
-  };
-
-  if (!visit(scopedRoots, initialCompId, initialForeign, Infinity)) return null;
-  return { scripts, idsByLower, anonymousTimed };
-}
-
-interface CandidateTokens {
-  readonly simpleSelectors: Set<string>;
-  readonly simpleQuoted: Set<string>;
-  readonly fallbackRegexes: RegExp[];
-}
-
-function collectCandidateTokens(
-  source: ParsedComposition,
-  pending: readonly { sourceId: string }[],
-  treeInfo: FastTreeInfo,
-): CandidateTokens | null {
-  const out: CandidateTokens = {
-    simpleSelectors: new Set(),
-    simpleQuoted: new Set(),
-    fallbackRegexes: [],
-  };
-  const visited = new Set<SourceElement>();
-  const seenFallback = new Set<string>();
-  const addSelectorToken = (token: string) => {
-    if (SIMPLE_SELECTOR_TOKEN.test(token)) {
-      out.simpleSelectors.add(token.toLowerCase());
-      return;
-    }
-    const key = `s:${token.toLowerCase()}`;
-    if (seenFallback.has(key)) return;
-    seenFallback.add(key);
-    out.fallbackRegexes.push(
-      new RegExp(`${escapeRegex(token)}(?![\\w-])`, "i"),
-    );
-  };
-  const addElementTokens = (element: SourceElement): boolean => {
-    if (visited.has(element)) return true;
-    visited.add(element);
-    if (FOREIGN_TAGS.has(element.tag)) return false;
-    if (!VOID_TAGS.has(element.tag)) {
-      const own = source.nodes[element.index]?.own;
-      if (!own || own.length < 2) return false;
-    }
-    if (element.attrs.id) addSelectorToken(`#${element.attrs.id}`);
-    const className = element.attrs.class;
-    if (className) {
-      for (const name of className.split(/[\t\n\f\r ]+/)) {
-        if (name) addSelectorToken(`.${name}`);
-      }
-    }
-    for (const child of element.children) {
-      if (!addElementTokens(child)) return false;
-    }
-    return true;
-  };
-  for (const candidate of pending) {
-    const element = source.elements.get(candidate.sourceId);
-    if (!element) continue;
-    const authored = element.attrs.id;
-    const nodes = authored
-      ? (treeInfo.idsByLower.get(authored.toLowerCase()) ?? [])
-      : treeInfo.anonymousTimed.filter(
-          (node) =>
-            node.tag === element.tag &&
-            ANONYMOUS_ATTRS.every(
-              (name) => node.attrs[name] === element.attrs[name],
-            ),
-        );
-    for (const node of nodes) {
-      if (!addElementTokens(node)) return null;
-    }
-    if (authored) {
-      if (isSimpleQuotedId(authored)) {
-        out.simpleQuoted.add(authored.toLowerCase());
-      } else {
-        const key = `q:${authored.toLowerCase()}`;
-        if (!seenFallback.has(key)) {
-          seenFallback.add(key);
-          out.fallbackRegexes.push(
-            new RegExp(`["'\x60]${escapeRegex(authored)}["'\x60]`, "i"),
-          );
-        }
-      }
-    }
-  }
-  return out;
-}
-
-function candidateTokensMatchScript(
-  tokens: CandidateTokens,
-  text: string,
-  entry: CachedScript,
-): boolean {
-  if (tokens.simpleSelectors.size || tokens.simpleQuoted.size) {
-    const index = getScriptTokens(text, entry);
-    for (const token of tokens.simpleSelectors) {
-      if (index.selectorTokens.has(token)) return true;
-    }
-    for (const id of tokens.simpleQuoted) {
-      if (index.quotedTokens.has(id)) return true;
-    }
-  }
-  for (const regex of tokens.fallbackRegexes) {
-    if (regex.test(text)) return true;
-  }
-  return false;
-}
+const starterScript = "assets/vendor/gsap.min.js";
 
 /** Inspect authored animation only. Nothing returned here can change a script. */
 export async function animationFeedback(
@@ -461,80 +62,40 @@ export async function animationFeedback(
     });
   }
   const warnings = new Map<string, AnimationLeftBehind>();
-  const localScripts = new Map<string, CachedScript>();
+  const parsedScripts = new Map<
+    string,
+    ReturnType<typeof parseGsapScriptAcorn>
+  >();
   const external = new Map<string, Promise<string | null>>();
-  const loadExternal = (src: string) => {
-    let loaded = external.get(src);
-    if (!loaded) {
-      loaded = readExternal(src);
-      external.set(src, loaded);
-    }
-    return loaded;
+  const loadExternal = async (src: string) => {
+    if (!external.has(src)) external.set(src, readExternal(src));
+    return (await external.get(src)) ?? "";
   };
+  const gsapCall =
+    /\bgsap\s*(?:\.\s*(?:timeline|to|from|fromTo|set)|\[\s*["'](?:timeline|to|from|fromTo|set)["']\s*\])\s*\(/;
+  const tweenCall =
+    /(?:\.\s*(?:to|from|fromTo|set)|\[\s*["'](?:to|from|fromTo|set)["']\s*\])\s*\(/;
   for (const [source, candidates] of contexts) {
     const pending = candidates.filter(({ clip }) => !warnings.has(clip.id));
-    if (!pending.length || !/<script\b/i.test(source.html)) continue;
-    const wantedIds = new Set<string>();
-    let hasAnonymousCandidate = false;
-    for (const candidate of pending) {
-      const element = source.elements.get(candidate.sourceId);
-      if (!element) continue;
-      if (element.attrs.id) wantedIds.add(element.attrs.id.toLowerCase());
-      else hasAnonymousCandidate = true;
-    }
-    const treeInfo = collectSourceTree(
-      source,
-      wantedIds,
-      hasAnonymousCandidate,
-    );
-    if (treeInfo) {
-      if (!treeInfo.scripts.length) continue;
-      const loadedScripts = await Promise.all(
-        treeInfo.scripts.map(async (script) =>
-          script.src
-            ? ((await loadExternal(script.src)) ?? "")
-            : script.inlineText,
-        ),
-      );
-      let anyGsapCall = false;
-      let anyTweenCall = false;
-      let hasTweens = false;
-      let candidateTokens: CandidateTokens | null = null;
-      for (let i = 0; i < loadedScripts.length; i++) {
-        const text = loadedScripts[i]!;
-        const entry = getScriptEntry(text, localScripts);
-        if (entry.hasGsapCall) anyGsapCall = true;
-        if (entry.hasTweenCall) anyTweenCall = true;
-        if (anyGsapCall && anyTweenCall) {
-          hasTweens = true;
-          break;
-        }
-        const isExternal = treeInfo.scripts[i]!.hasSrc;
-        let shouldParse = !isExternal || entry.hasGsapCall;
-        if (!shouldParse) {
-          if (entry.animations !== undefined && entry.animations.length === 0)
-            continue;
-          if (candidateTokens === null) {
-            const collected = collectCandidateTokens(source, pending, treeInfo);
-            if (!collected) {
-              hasTweens = true;
-              break;
-            }
-            candidateTokens = collected;
-          }
-          shouldParse = candidateTokensMatchScript(
-            candidateTokens,
-            text,
-            entry,
-          );
-        }
-        if (shouldParse && getScriptAnimations(text, localScripts).length > 0) {
-          hasTweens = true;
-          break;
-        }
-      }
-      if (!hasTweens) continue;
-    }
+    if (!pending.length) continue;
+    const scriptsInHtml = /<script\b/gi;
+    const first = scriptsInHtml.exec(source.html);
+    if (!first) continue;
+    // The two HTML parsers can disagree about which scripts are live.
+    if (
+      source.scope === "document" &&
+      source.scripts.length === 1 &&
+      source.html.startsWith(
+        `<script src="${starterScript}"></script>`,
+        first.index,
+      ) &&
+      !scriptsInHtml.test(source.html) &&
+      !/<template\b|\sdata-composition-id\b/i.test(
+        source.html.slice(0, first.index),
+      ) &&
+      isPinnedGsap(await loadExternal(starterScript))
+    )
+      continue;
     const { document } = parseHTML(source.html);
     const root =
       source.scope === "sub-composition"
@@ -557,7 +118,7 @@ export async function animationFeedback(
             (node) =>
               !node.id &&
               node.tagName.toLowerCase() === element.tag &&
-              ANONYMOUS_ATTRS.every(
+              ["data-start", "data-duration", "data-track-index", "src"].every(
                 (name) =>
                   (node.getAttribute(name) ?? undefined) ===
                   element.attrs[name],
@@ -577,10 +138,12 @@ export async function animationFeedback(
             if (name) tokens.add(`.${name}`);
         }
       }
+      const escape = (text: string) =>
+        text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
       const selectors = [...tokens].map(
-        (token) => `${escapeRegex(token)}(?![\\w-])`,
+        (token) => `${escape(token)}(?![\\w-])`,
       );
-      if (authored) selectors.push(`["'\x60]${escapeRegex(authored)}["'\x60]`);
+      if (authored) selectors.push(`["'\x60]${escape(authored)}["'\x60]`);
       if (selectors.length)
         hints.set(candidate, new RegExp(selectors.join("|"), "i"));
     }
@@ -595,30 +158,42 @@ export async function animationFeedback(
       },
     );
     const scripts = await Promise.all(
-      scriptNodes.map(async (node) => {
+      scriptNodes.map((node) => {
         const src = node.getAttribute("src");
-        if (!src) return node.textContent ?? "";
-        return (await loadExternal(src)) ?? "";
+        return src ? loadExternal(src) : (node.textContent ?? "");
       }),
     );
-    const animations: ParsedAnimation[] = [];
-    const inspected: string[] = [];
-    let anyGsapCall = false;
-    let anyTweenCall = false;
-    for (const [index, text] of scripts.entries()) {
-      const entry = getScriptEntry(text, localScripts);
-      if (entry.hasGsapCall) anyGsapCall = true;
-      if (entry.hasTweenCall) anyTweenCall = true;
+    const animations: ReturnType<typeof parseGsapScriptAcorn>["animations"] =
+      [];
+    const parseScript = (text: string) => {
+      if (!text) return;
+      if (!parsedScripts.has(text))
+        parsedScripts.set(text, parseGsapScriptAcorn(text));
+      const parsed = parsedScripts.get(text)!;
+      animations.push(
+        ...parsed.animations.filter((animation) => !animation.global),
+      );
       if (
-        !scriptNodes[index]!.hasAttribute("src") ||
-        entry.hasGsapCall ||
+        parsed.multipleTimelines &&
+        parsed.postamble &&
+        parsed.postamble.length < text.length
+      )
+        parseScript(parsed.postamble);
+    };
+    const inspected: string[] = [];
+    for (const [index, text] of scripts.entries())
+      if (
+        !scriptNodes[index].hasAttribute("src") ||
+        gsapCall.test(text) ||
         [...hints.values()].some((hint) => hint.test(text))
       ) {
         inspected.push(text);
-        animations.push(...getScriptAnimations(text, localScripts));
+        parseScript(text);
       }
-    }
-    const hasTweens = animations.length > 0 || (anyGsapCall && anyTweenCall);
+    const hasTweens =
+      animations.length > 0 ||
+      (scripts.some((text) => gsapCall.test(text)) &&
+        scripts.some((text) => tweenCall.test(text)));
     if (!hasTweens) continue;
     const matched = new Set<Candidate>();
     const targets = new Map<string, Element[]>();
