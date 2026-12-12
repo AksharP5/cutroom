@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { FpsSchema } from "./timeline/schema.ts";
 import type { Fps, Timeline } from "./timeline/schema";
+import { frameTime } from "./timeline/time.ts";
 import { VariableValuesSchema } from "./variables.ts";
 
 export const exportFormats = ["mp4", "mov", "webm", "gif"] as const;
@@ -34,8 +35,24 @@ const videoFilenameMessage =
 /** One path segment that can't climb out of the chosen folder or be hidden or trimmed by the system. */
 const folderName = /^(?!\.)[^/\\\x00-\x1f\x7f]+(?<!\.)$/;
 
+const sidecars = {
+  chapters: z
+    .boolean()
+    .optional()
+    .describe(
+      "Write a .chapters.txt file from at least 3 named markers in the range, spaced at least 10 seconds apart",
+    ),
+  captions: z
+    .literal("srt")
+    .optional()
+    .describe(
+      "Write the captions track as an SRT file timed to the exported range",
+    ),
+};
+
 /** Extra intent on the existing Studio render request. Omit it for Studio's usual defaults. */
 export const ExportOptionsSchema = z.object({
+  ...sidecars,
   filename: FilenameSchema.regex(videoFilename, videoFilenameMessage),
   directory: z.string().trim().min(1),
   /** In the composition's frames. */
@@ -135,6 +152,7 @@ export function retimeFrames(
 
 export const ExportStartSchema = ExportDestinationSchema.partial()
   .extend({
+    ...sidecars,
     filename: FilenameSchema.optional().describe(
       "The video's file name, or for resolve the package folder's name",
     ),
@@ -186,7 +204,13 @@ export const ExportStartSchema = ExportDestinationSchema.partial()
       "Composition variable overrides by id, as variables_list declares them, like hyperframes render --variables. Each value must fit its declaration; omitted variables render their defaults. The preview's overrides are not applied unless passed here",
     ),
   })
-  .superRefine(({ format, filename, maxBitrate, loudness }, context) => {
+  .superRefine((input, context) => {
+    const { format, filename, maxBitrate, loudness } = input;
+    if (format === "resolve" && (input.chapters || input.captions))
+      context.addIssue({
+        code: "custom",
+        message: "Chapters and captions files need a video export.",
+      });
     if (maxBitrate !== undefined && format !== "mp4")
       context.addIssue({
         code: "custom",
@@ -351,6 +375,7 @@ export const ExportJobSchema = z.object({
     .object({ milliseconds: z.number(), stage: z.string() })
     .nullable(),
   outputPath: z.string(),
+  files: z.array(z.string()).optional(),
   sizeBytes: z.number().nonnegative().nullable(),
   audioLoweredDb: z.number().optional(),
   /** The finished file's sound as measured, with the gain and limiting a loudness target took. */
@@ -410,3 +435,31 @@ export const defaultExportRange = (timeline: Pick<Timeline, "range">) =>
   timeline.range.in !== null && timeline.range.out !== null
     ? "marks"
     : "timeline";
+
+export function exportChapters(
+  timeline: Pick<Timeline, "markers" | "fps">,
+  range: z.infer<typeof ExportRangeSchema>,
+) {
+  const chapters = timeline.markers
+    .filter(
+      ({ frame, name }) =>
+        frame >= range.start && frame < range.end && name.trim(),
+    )
+    .map(({ frame, name }) => ({
+      frame: frame - range.start,
+      name: name.trim(),
+    }))
+    .sort((a, b) => a.frame - b.frame);
+  if (chapters.length < 3)
+    return { problem: "Needs 3 named markers in range." };
+  if (chapters[0]!.frame !== 0) chapters.unshift({ frame: 0, name: "Intro" });
+  for (let i = 1; i < chapters.length; i++) {
+    if (
+      frameTime(chapters[i]!.frame - chapters[i - 1]!.frame, timeline.fps) < 10
+    )
+      return { problem: "Leave 10 seconds between chapters." };
+  }
+  return { chapters };
+}
+
+export const noCaptions = "Add a captions track first.";

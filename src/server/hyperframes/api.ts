@@ -21,6 +21,7 @@ import {
   ExportFormatSchema,
   ExportOptionsSchema,
   ExportStartSchema,
+  noCaptions,
   retimeFrames,
   StillFrameRequestSchema,
   StillRequestSchema,
@@ -110,7 +111,10 @@ import { captureStill } from "./captureStill";
 import { timedCaptureMedia } from "./captureWorkload";
 import { measureLoudness } from "../timeline/audio";
 import { probeNvenc } from "./nvenc";
-import { nextExportName } from "./exportName";
+import { nextExportName, sidecarNames } from "./exportName";
+import { chaptersText } from "../timeline/chapters";
+import { captionCues, placedCaptions } from "../captions/project";
+import { formatSubtitles } from "../captions/subtitles";
 import { exportResolve } from "../resolve/export";
 import { createResolveJobs } from "../resolve/jobs";
 import { layerHtml, layerSources } from "../resolve/layers";
@@ -155,7 +159,7 @@ import { trackGainPreview } from "./trackGainPreview";
 import { prepareRampExport } from "./rampExport";
 import { prepareRampPreview, rampSliceResponse } from "./rampPreview";
 import { SOUND_PARAM, soundPreview, soundResponse } from "./soundPreview";
-import { frameTime } from "../../shared/timeline/apply";
+import { frameTime, toSeconds } from "../../shared/timeline/apply";
 import { formatTimecode } from "../../shared/timeline/timecode";
 import { parseFps } from "@hyperframes/core";
 import {
@@ -469,14 +473,15 @@ export function createHyperframesApi(
     },
     published: async (id, path) =>
       renderIndex.record(await store.get(id), path),
-    sourceOverrides: async (id) => ({
-      ...Object.fromEntries(
-        (await readTrackMix(store, await store.get(id))).map(
-          ({ path, html }) => [path, html],
-        ),
-      ),
-      ...layerSources.getStore(),
-    }),
+    sourceOverrides: async (id) => {
+      const sources = exportRequest.getStore()?.captionSources;
+      const mixed = await readTrackMix(store, await store.get(id), sources);
+      return {
+        ...sources,
+        ...Object.fromEntries(mixed.map(({ path, html }) => [path, html])),
+        ...layerSources.getStore(),
+      };
+    },
   });
   const resolveJobs = createResolveJobs();
   const resolveScope = new AsyncLocalStorage<string>();
@@ -800,6 +805,7 @@ export function createHyperframesApi(
           compositionExportName(project.name, composition),
           format,
         ),
+        input,
       ));
     // Enter the dialog's route with the caller's identity. It owns destination validation and registration.
     return api.request(
@@ -823,6 +829,8 @@ export function createHyperframesApi(
             range: choice === "timeline" ? null : frames,
             gpu: input.gpu,
             loudness: input.loudness,
+            chapters: input.chapters,
+            captions: input.captions,
           },
         }),
       },
@@ -938,6 +946,7 @@ export function createHyperframesApi(
     const project = await store.get(c.req.param("id"));
     const source = exportedComposition(composition);
     const {
+      parsed,
       timeline,
       size: composed,
       variables,
@@ -987,9 +996,53 @@ export function createHyperframesApi(
     if (cutroom.directory === defaultDirectory)
       await mkdir(defaultDirectory, { recursive: true });
     const directory = await realpath(cutroom.directory);
+    const frames = cutroom.range ?? { start: 0, end: timeline.duration };
+    const names = sidecarNames(cutroom.filename, cutroom);
+    const sidecars = [];
+    let captionSources;
+    if (names.chapters)
+      sidecars.push({
+        filename: names.chapters,
+        text: chaptersText(timeline, frames),
+      });
+    if (names.captions) {
+      const placed = await placedCaptions(project, source, parsed, true);
+      if (!placed.length) throw new HttpError(400, noCaptions);
+      captionSources = {
+        [resolve(project.path, source)]: parsed.html,
+        ...Object.fromEntries(
+          placed.map(({ file, content }) => [
+            resolve(project.path, file),
+            content,
+          ]),
+        ),
+      };
+      const seconds = {
+        start: toSeconds(frames.start, timeline.fps),
+        end: toSeconds(frames.end, timeline.fps),
+      };
+      const cues = placed
+        .flatMap((clip) => captionCues(clip, seconds))
+        .sort((a, b) => a.start - b.start);
+      if (!cues.length) throw new HttpError(400, "No captions in this range.");
+      sidecars.push({
+        filename: names.captions,
+        text: formatSubtitles(cues, "srt"),
+      });
+    }
+    if (sidecars.length) {
+      const free = await nextExportName(directory, cutroom.filename, cutroom);
+      if (free !== cutroom.filename)
+        throw new HttpError(
+          409,
+          `An export file already exists. Choose another name, such as "${free}".`,
+        );
+    }
     await exportRequest.run(
       {
         ...cutroom,
+        sidecars,
+        captionSources,
         directory,
         range,
         size: { width: size.width, height: size.height },
@@ -1004,6 +1057,7 @@ export function createHyperframesApi(
       c.res = c.json({
         ...started,
         outputPath: join(directory, cutroom.filename),
+        files: renders.get(started.jobId)?.files,
       });
     }
   });
@@ -2118,6 +2172,7 @@ export function createHyperframesApi(
     captureNotes: job.captureNotes,
     notes: job.notes,
     outputPath: job.outputPath,
+    files: job.files,
     sizeBytes: job.sizeBytes ?? null,
     audioLoweredDb: job.audioLoweredDb,
     loudness: job.loudness,

@@ -730,14 +730,18 @@ function resolveElementTimings(
   return { byId, lengthOf, timings };
 }
 
-/** The windows known without probing media, keyed by each element's opening tag offset. */
-export function compositionWindows(html: string, scope: CompositionScope) {
+/** The windows known from the page and any measured media lengths, keyed by opening tag offset. */
+export function compositionWindows(
+  html: string,
+  scope: CompositionScope,
+  mediaLengths: ReadonlyMap<string, number> = new Map(),
+) {
   const { all } = compositionMarkup(html, scope);
   const root = compositionRoot(all, scope);
   const { byId, timings } = resolveElementTimings(
     all,
     compositionFps(root.attrs["data-fps"]),
-    new Map(),
+    mediaLengths,
   );
   const knownStarts = new Map<SourceElement, boolean>();
   function hasKnownStart(element: SourceElement): boolean {
@@ -1565,6 +1569,9 @@ function projectMarkup(
       playbackRate,
       ...(speedSpan && { speedSpan }),
       src,
+      ...(kind === "composition" &&
+        src &&
+        element.attrs["data-track-kind"] === "captions" && { captions: true }),
       sourceDuration: lengthOf(element),
       ...((kind === "video" || isAudioKind(kind)) &&
         element.attrs.loop !== undefined && { loop: true }),

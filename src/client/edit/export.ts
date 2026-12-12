@@ -24,6 +24,7 @@ export interface ExportJob {
   name: string;
   jobId: string | null;
   outputPath: string;
+  files?: string[];
   /** The export's own rate, which its frames count in. */
   fps: Fps;
   /** The rendered frame. */

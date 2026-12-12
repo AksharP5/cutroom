@@ -378,6 +378,7 @@ export const ClipSchema = z.object({
     .object({ frames, rate: z.number().positive(), phase: z.number() })
     .optional(),
   src: z.string().nullable(),
+  captions: z.literal(true).optional(),
   /** Length of the source media in seconds when it could be probed; video and audio only. */
   sourceDuration: z.number().positive().nullable(),
   /** The source restarts at the clip's In point when it reaches its end. */
