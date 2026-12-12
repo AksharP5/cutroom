@@ -53,6 +53,8 @@ import { stemProblem } from "../../shared/timeline/loudness";
 import { SCENE_NAMES } from "../../shared/timeline/scene";
 import { TimecodeText } from "../components/TimecodeText";
 import { useTimeline } from "./timeline";
+import { transport } from "./transport";
+import { showSource } from "./source";
 import { captureFrame } from "./capture";
 import {
   ExportVariables,
@@ -196,7 +198,11 @@ export function ExportControl({
   const job = useExport((state) => state.job);
   const active = exportActive(job);
   const observedProject =
-    active && job ? job.projectId : ready ? projectId : null;
+    job && (active || job.checks?.status === "checking")
+      ? job.projectId
+      : ready
+        ? projectId
+        : null;
   useEffect(() => {
     if (observedProject) return observeExports(observedProject);
   }, [observedProject]);
@@ -259,6 +265,11 @@ export function ExportControl({
           projectId={projectId}
           projectName={projectName}
           onCapture={capture}
+          onSeek={(frame) => {
+            showSource(false);
+            transport.seek(frame);
+            setDialog("hidden");
+          }}
           onSetup={() => useExport.setState({ job: null, controlError: "" })}
           onClose={() => {
             const job = useExport.getState().job;
@@ -308,12 +319,77 @@ function SidecarCheck({
   );
 }
 
+function VideoChecks({
+  job,
+  onSeek,
+}: {
+  job: ExportJob;
+  onSeek(frame: number): void;
+}) {
+  const view = useTimeline((state) =>
+    state.projectId === job.projectId &&
+    state.view?.composition === job.composition
+      ? state.view
+      : null,
+  );
+  const { checks, fps } = job;
+  if (!checks) return null;
+  if (checks.status === "checking")
+    return (
+      <p className="export-result" role="status">
+        Checking saved video…
+      </p>
+    );
+  if (checks.status === "failed")
+    return (
+      <p className="export-result" role="status">
+        Could not check the saved video. {checks.error}
+      </p>
+    );
+  const { frames, expectedFrames, videoStart, audio, flashes } = checks;
+  return (
+    <div className="export-result" role="status">
+      {frames === expectedFrames
+        ? `Checked ${frames.toLocaleString()} frames.`
+        : `Read ${frames.toLocaleString()} frames, expected ${expectedFrames.toLocaleString()}.`}{" "}
+      {videoStart === 0 && audio?.start === 0
+        ? "Picture and sound start at zero."
+        : `Picture starts at ${videoStart === null ? "an unknown time" : `${videoStart.toFixed(3)} s`}. ${audio ? `Sound starts at ${audio.start.toFixed(3)} s.` : "No sound track."}`}{" "}
+      {flashes.length === 0 && "No single-frame flashes detected."}
+      {flashes.map((frame) => {
+        const target =
+          view &&
+          Math.floor(
+            (frame * fps.den * view.timeline.fps.num) /
+              (fps.num * view.timeline.fps.den),
+          );
+        return (
+          <button
+            type="button"
+            className="text-button export-flash"
+            key={frame}
+            disabled={
+              !view || target === null || target >= view.timeline.duration
+            }
+            onClick={() => target !== null && onSeek(target)}
+          >
+            Possible flash at{" "}
+            <TimecodeText timecode={formatTimecode(frame, fps)} /> · frame{" "}
+            {frame}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 function ExportDialog({
   visible,
   projectId,
   projectName,
   onSetup,
   onCapture,
+  onSeek,
   onClose,
 }: {
   visible: boolean;
@@ -321,6 +397,7 @@ function ExportDialog({
   projectName: string;
   onSetup(): void;
   onCapture(): void;
+  onSeek(frame: number): void;
   onClose(): void;
 }) {
   const timeline = useTimeline((state) => state.view?.timeline);
@@ -338,6 +415,8 @@ function ExportDialog({
       ? current.error
       : "";
   const job = current?.status === "failed" ? null : current;
+  const checked = job?.checks?.status === "complete" ? job.checks : null;
+  const renderedSize = checked ?? job?.size;
   const controlError = useExport((state) => state.controlError);
   const defaultChoice = timeline && defaultExportRange(timeline);
   const [choice, setChoice] = useState<typeof defaultChoice>(defaultChoice);
@@ -1165,10 +1244,12 @@ function ExportDialog({
                         "48 kHz · 24-bit stereo"
                       ) : (
                         <>
-                          {job.size
-                            ? `${job.size.width} × ${job.size.height} · `
+                          {renderedSize
+                            ? `${renderedSize.width} × ${renderedSize.height} · `
                             : ""}
-                          {rateLabel(job.fps)}
+                          {rateLabel(checked?.fps ?? job.fps)}
+                          {checked &&
+                            ` · ${[checked.codec, checked.audio?.codec].filter(Boolean).join(" / ")}`}
                         </>
                       )}
                     </dd>
@@ -1204,6 +1285,7 @@ function ExportDialog({
                 {active || job.status === "complete" ? (
                   <JobProgress job={job} />
                 ) : null}
+                {job.checks && <VideoChecks job={job} onSeek={onSeek} />}
                 {job.status !== "rendering" &&
                   job.status !== "starting" &&
                   job.status !== "cancelling" &&

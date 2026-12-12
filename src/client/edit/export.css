@@ -349,6 +349,14 @@
 .export-result {
   margin-top: var(--space-2);
   color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+.export-result .export-flash {
+  display: flex;
+  margin-top: var(--space-1);
+  padding: 0;
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 .export-indicator {
   position: relative;

@@ -159,8 +159,9 @@ export function mediaClock(raw: string) {
 /** Media time of a file's first decoded sound, after any priming the container trims. */
 export async function firstSoundTime(
   probe: (args: string[]) => Promise<string>,
+  streams?: string,
 ) {
-  const { zero } = mediaClock(await probe(mediaStreamsArgs));
+  const { zero } = mediaClock(streams ?? (await probe(mediaStreamsArgs)));
   const first = z
     .object({
       streams: z.tuple([z.object({ time_base: z.string() })]),

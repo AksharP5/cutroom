@@ -791,6 +791,12 @@ When an MP4 export draws overlays separately, `export_status` includes the same 
 
 `export_status` takes `jobId`, or `projectId` alone for that project's latest export, and returns `status` (`complete`, `failed` or `cancelled` when done), `stage`, `progress` from 0 to 100, `estimate` (`{ milliseconds, stage }` or null), `outputPath`, `sizeBytes`, `error` with a next step, `format`, `size`, `fps`, `range`, and once an export drawn from its sources finishes, `encoder`, with `gpuFailure` when NVENC failed and libx264 took over. An export started with `loudness` returns `loudness`: `lufs` and `truePeak` (dBTP) measured from the file, the `gainDb` applied, and `limitedDb`, the most the limiter lowered a peak. Up to four videos and stills placed with `x`, `y`, `scale` and `crop` draw from their sources too. When a span needs the whole frame captured, such as a dip or blur over footage or a picture rotated, faded or zoomed over another, `captureNotes` lists it with the reason. Finished jobs stay readable for five minutes. Jobs started in the editor show here too, and agent jobs show in the editor's Export indicator.
 
+For MP4, MOV and WebM, `status: "complete"` means the file is ready to open. Keep polling `export_status` by `jobId` while `checks.status` is `"checking"` to get the saved file's results:
+
+- `"complete"` reports `codec`, `width`, `height`, `fps`, decoded `frames` and `expectedFrames` for the exported range. `videoStart`, `audio.streamStart` and `audio.start` are in seconds. `audio.start` is the first decoded timestamp after priming, not the first audible sound. `audio` is null without a sound track.
+- `checks.flashes` lists possible single-frame flashes. Like `range`, these are zero-based frames at the job's rate, including the In offset. For example, file frame 20 in a range starting at 12 is frame 32. These are places to review, not confirmed errors.
+- `"failed"` includes `checks.error`. The saved export stays complete.
+
 `export_cancel` takes `jobId` and returns `cancelled` once the render has stopped and its partial file is removed. A file already published stays. A native Cutroom agent can start and cancel exports only for its own run's project.
 
 `export_list` returns the project's finished renders, newest first, with each `path`, `format`, `sizeBytes` and `modifiedAt` (milliseconds), including exports saved to other folders. A DaVinci Resolve package is one entry with `format: "resolve"`. Agents can't delete renders.
