@@ -535,7 +535,6 @@ export const ScriptPanel = memo(function ScriptPanel({
         return also ? [timecode(at)] : [];
       });
       if (also.length) setAlsoCut({ at: also, wordIds });
-      await onChange();
     } catch (error) {
       setError(error instanceof Error ? error.message : String(error));
     } finally {

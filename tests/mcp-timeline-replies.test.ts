@@ -63,6 +63,90 @@ async function connect() {
   };
 }
 
+test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
+  "audio_loudness evens a selection from source levels, limits a short peak and undoes all gains together",
+  async () => {
+    const mcp = await connect();
+    try {
+      const path = join(mcp.project.path, "index.html");
+      expect(
+        Bun.spawnSync([
+          "ffmpeg",
+          "-v",
+          "error",
+          "-f",
+          "lavfi",
+          "-i",
+          "aevalsrc='sin(2*PI*1000*t)*if(lt(t,10),0.5,if(lt(t,11),0.2,if(lt(t,12),0.05,1)))':d=13:s=48000,apad=pad_dur=1",
+          join(mcp.project.path, "voice.wav"),
+        ]).exitCode,
+      ).toBe(0);
+      const parts = [
+        { id: "lead", at: 0, from: 0, duration: 10 },
+        ...Array.from({ length: 16 }, (_, i) => ({
+          id: `quiet-${i}`,
+          at: 10 + i / 2,
+          from: 10,
+          duration: 0.5,
+        })),
+        { id: "soft", at: 18, from: 11, duration: 0.4 },
+        { id: "tail", at: 18.4, from: 10, duration: 0.2 },
+        { id: "peak", at: 18.6, from: 12, duration: 0.2 },
+        { id: "silence", at: 18.8, from: 13, duration: 1 },
+      ];
+      const source = `<main data-composition-id="main" data-duration="20" data-fps="30">${parts
+        .map(
+          ({ id, at, from, duration }) =>
+            `<audio id="${id}" src="voice.wav" data-start="${at}" data-media-start="${from}" data-duration="${duration}" data-track-index="1" data-volume="0.25"></audio>`,
+        )
+        .join("")}</main>`;
+      await writeFile(path, source);
+      const reply = await mcp.result("audio_loudness", {
+        mode: "even",
+        clipIds: parts.map(({ id }) => id).reverse(),
+      });
+      const { clips, spread } = z
+        .object({
+          measured: z.object({
+            clips: z.array(
+              z.object({
+                clipId: z.string(),
+                samplePeak: z.number().nullable(),
+                volume: z.number(),
+                gainDb: z.number(),
+              }),
+            ),
+            spread: z.object({ before: z.number(), after: z.number() }),
+          }),
+        })
+        .parse(reply).measured;
+      const gains = Object.fromEntries(
+        clips.map(({ clipId, gainDb }) => [clipId, gainDb]),
+      );
+      expect(gains.lead).toBeCloseTo(3.02, 1);
+      expect(gains["quiet-0"]).toBeCloseTo(7, 1);
+      expect(gains.soft).toBeCloseTo(9.02, 1);
+      expect(gains.tail).toBe(gains.soft);
+      expect(gains.silence).toBe(gains.soft);
+      expect(
+        clips.find(({ clipId }) => clipId === "silence")!.samplePeak,
+      ).toBeNull();
+      expect(gains.peak).toBeCloseTo(-2, 2);
+      expect(spread.before).toBeCloseTo(3.39, 1);
+      expect(spread.after).toBeCloseTo(2.52, 1);
+      const saved = (await mcp.read()).timeline.clips;
+      for (const { id, volume } of saved) {
+        expect(volume).toBe(clips.find((clip) => clip.clipId === id)!.volume);
+        expect(volume).toBeCloseTo(10 ** (gains[id]! / 20), 5);
+      }
+      await mcp.result("history_undo", {});
+      expect(await readFile(path, "utf8")).toBe(source);
+    } finally {
+      await mcp.close();
+    }
+  },
+);
+
 test("timeline_edit creates a named audio group and reports its routed clips", async () => {
   const mcp = await connect();
   try {

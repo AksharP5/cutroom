@@ -1333,10 +1333,14 @@ export function createTimelineRoutes(
       c.req.query("composition") ?? "index.html",
     );
     const input = parseInput(LoudnessRequestSchema, await c.req.json());
-    const { parsed } = await read(project, composition);
-    return c.json(
-      await loudnessPlan(project, composition, parsed.timeline, input),
+    const { parsed, revision } = await read(project, composition);
+    const plan = await loudnessPlan(
+      project,
+      composition,
+      parsed.timeline,
+      input,
     );
+    return c.json(input.mode === "even" ? { ...plan, revision } : plan);
   });
   // A clip's grade baked into a project LUT, for other clips or any editor that reads .cube files.
   api.post("/projects/:id/grade/lut", async (c) => {

@@ -105,7 +105,22 @@ export function createMediaRoutes(
           : undefined;
       const time =
         kind === "frame" ? TimeSchema.parse(c.req.query("time")) : undefined;
-      const result = await media.request(project, path, kind, time);
+      const result = await media
+        .request(project, path, kind, time)
+        .catch(async (error: unknown) => {
+          if (
+            kind === "proxy" &&
+            extname(path).toLowerCase() === ".mkv" &&
+            error instanceof HttpError &&
+            error.status === 422
+          )
+            return media.request(
+              project,
+              await projectVideo(project, path),
+              "copy",
+            );
+          throw error;
+        });
       if (!result.artifact && result.state.status === "failed")
         return c.json({ key: result.key, job: result.state }, 422);
       const etag = `"${result.key}"`;

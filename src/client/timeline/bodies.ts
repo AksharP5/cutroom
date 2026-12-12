@@ -478,6 +478,14 @@ export function createBodies(
           : undefined;
         if (requireGrade && !graded) return false;
         const centred = middle && shown < wide;
+        // Without a clip, Chromium can filter the whole canvas for each disabled tile.
+        const filtered = ctx.filter !== "none";
+        if (filtered) {
+          ctx.save();
+          ctx.beginPath();
+          ctx.rect(at, y0, shown, y1 - y0);
+          ctx.clip();
+        }
         ctx.drawImage(
           graded ?? picture,
           (graded ? 0 : sx) + (centred ? (sw * (wide - shown)) / wide / 2 : 0),
@@ -490,9 +498,11 @@ export function createBodies(
           y1 - y0,
         );
         // The ground between two narrow clips already parts them.
-        if (centred) return true;
-        ctx.fillStyle = tokens.seam;
-        ctx.fillRect(at, y0, hair, y1 - y0);
+        if (!centred) {
+          ctx.fillStyle = tokens.seam;
+          ctx.fillRect(at, y0, hair, y1 - y0);
+        }
+        if (filtered) ctx.restore();
         return true;
       };
       if (first.kind === "image") {

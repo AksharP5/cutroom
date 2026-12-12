@@ -334,6 +334,25 @@ try {
         : ["-f", "wav"]),
       join(task.directory, mediaArtifacts.sound),
     ]);
+  } else if (task.kind === "copy") {
+    // The picture rewrapped as MP4 for the footage pipeline, packets untouched. Its times stay
+    // the source's, which the pipeline's picture index counts on.
+    await run([
+      ...ffmpeg,
+      ...localMediaInputOptions,
+      "-copyts",
+      "-i",
+      task.source,
+      "-map",
+      "0:v:0",
+      "-c",
+      "copy",
+      "-movflags",
+      "+faststart",
+      "-f",
+      "mp4",
+      join(task.directory, mediaArtifacts.copy),
+    ]);
   } else if (task.kind === "peaks") {
     const channels = task.info?.channels;
     if (!channels) throw new Error("The media has no audio stream.");

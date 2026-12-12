@@ -139,6 +139,7 @@ import {
 } from "../../shared/timeline/clipTiming";
 import {
   attrMicros,
+  decimalFraction,
   decode,
   encode,
   firstFrame,
@@ -287,14 +288,24 @@ function parseElements(html: string) {
       text += /^(?:div|p|h[1-6]|li|section|article)$/.test(node.tagName)
         ? `\n${contentText}\n`
         : contentText;
+      const attrs: Record<string, string> = {};
+      for (let i = 0; i < node.attrs.length; i++) {
+        const attribute = node.attrs[i]!;
+        if (attribute.name === "__proto__")
+          Object.defineProperty(attrs, attribute.name, {
+            value: attribute.value,
+            enumerable: true,
+            writable: true,
+            configurable: true,
+          });
+        else attrs[attribute.name] = attribute.value;
+      }
       elements.push({
         text: contentText,
         tag: node.tagName,
         ...(node.tagName === "img" &&
           node.parentNode?.nodeName === "picture" && { insidePicture: true }),
-        attrs: Object.fromEntries(
-          node.attrs.map((attribute) => [attribute.name, attribute.value]),
-        ),
+        attrs,
         children: inert ? [] : inside.elements,
         content: inert ? inside.elements : [],
         start: location.startOffset,
@@ -310,17 +321,37 @@ function parseElements(html: string) {
   const { elements: roots } = visit(
     parse(html, { sourceCodeLocationInfo: true }).childNodes,
   );
+  const owned: OwnedBytes[] = [];
+  for (let index = 0; index < nodes.length; index++) {
+    const own = nodes[index]!.own;
+    for (let j = 0; j < own.length; j++) {
+      const [start, end] = own[j]!;
+      owned.push({ start, end, node: index, reach: 0 });
+    }
+  }
+  owned.sort((a, b) => a.start - b.start);
   let reach = 0;
-  const owned = nodes
-    .flatMap((node, index) =>
-      node.own.map(([start, end]) => ({ start, end, node: index })),
-    )
-    .sort((a, b) => a.start - b.start)
-    .map((range) => {
-      reach = Math.max(reach, range.end);
-      return { ...range, reach };
-    });
+  for (let i = 0; i < owned.length; i++) {
+    const range = owned[i]!;
+    if (range.end > reach) reach = range.end;
+    range.reach = reach;
+  }
   return { roots, nodes, owned };
+}
+
+function collectDescendants(
+  elements: SourceElement[],
+  out: SourceElement[],
+  includeTemplates = false,
+) {
+  for (let i = 0; i < elements.length; i++) {
+    const element = elements[i]!;
+    out.push(element);
+    if (element.children.length)
+      collectDescendants(element.children, out, includeTemplates);
+    if (includeTemplates && element.content.length)
+      collectDescendants(element.content, out, true);
+  }
 }
 
 function* descendants(
@@ -480,9 +511,13 @@ export function scopeElements(
   roots: SourceElement[],
   scope: CompositionScope,
 ): SourceElement[] {
-  const live = [...descendants(roots)];
+  const live: SourceElement[] = [];
+  collectDescendants(roots, live);
   const template = sceneTemplate(live, scope);
-  return template ? [...descendants(template.content)] : live;
+  if (!template) return live;
+  const scoped: SourceElement[] = [];
+  collectDescendants(template.content, scoped);
+  return scoped;
 }
 
 /**
@@ -512,6 +547,21 @@ export function compositionMarkup(
 function readMarkup(html: string, scope: CompositionScope) {
   const tree = parseElements(html);
   const all = scopeElements(tree.roots, scope);
+  const styles: SourceElement[] = [];
+  for (let i = 0; i < all.length; i++) {
+    const element = all[i]!;
+    if (element.tag === "style") styles.push(element);
+  }
+  const allStyles: SourceElement[] = [];
+  const collectStyles = (elements: SourceElement[]) => {
+    for (let i = 0; i < elements.length; i++) {
+      const element = elements[i]!;
+      if (element.tag === "style") allStyles.push(element);
+      if (element.children.length) collectStyles(element.children);
+      if (element.content.length) collectStyles(element.content);
+    }
+  };
+  collectStyles(tree.roots);
   const sources = ({ images = false, versions = false } = {}) => {
     const urls = new Set<string>();
     for (const element of all) {
@@ -533,7 +583,7 @@ function readMarkup(html: string, scope: CompositionScope) {
     }
     return [...urls];
   };
-  return { ...tree, html, scope, all, sources };
+  return { ...tree, html, scope, all, styles, allStyles, sources };
 }
 
 /** Local or remote media references, as authored `src` values. */
@@ -549,6 +599,18 @@ export function mediaSources(
 }
 
 type CompositionMarkup = ReturnType<typeof readMarkup>;
+
+const markupDeclaredFonts = new WeakMap<CompositionMarkup, readonly string[]>();
+const parsedMarkups = new WeakMap<ParsedComposition, CompositionMarkup>();
+
+function declaredFontsOf(markup: CompositionMarkup): readonly string[] {
+  let cached = markupDeclaredFonts.get(markup);
+  if (cached === undefined) {
+    cached = declaredFonts(markup.html);
+    markupDeclaredFonts.set(markup, cached);
+  }
+  return cached;
+}
 
 /**
  * Reads `data-fps` the way HyperFrames does: absent means 30, and anything `parseFps` rejects,
@@ -1066,7 +1128,8 @@ function readTextLayout(
       sharedWhiteSpace ||
       inlineWhiteSpace.length > 0 ||
       ["pre", "textarea"].includes(element.tag);
-    const multiline = elementText(element, true)?.text.includes("\n");
+    const multiline =
+      preserveLines && elementText(element, true)?.text.includes("\n");
     const inlinePreLine =
       !sharedWhiteSpace &&
       inlineWhiteSpace.length === 1 &&
@@ -1158,7 +1221,7 @@ function projectMarkup(
   {
     mediaLengths,
     rootId,
-    fonts = new Set(declaredFonts(markup.html)),
+    fonts = new Set(declaredFontsOf(markup)),
     silentMedia = new Set(),
     mediaFiles,
   }: ProjectionOptions = {},
@@ -1178,11 +1241,18 @@ function projectMarkup(
   } = projectComposition(markup, { mediaLengths: lengths, rootId });
   const rows = projected.map(withDuration);
 
-  const textLayout = readTextLayout(
-    html,
-    all,
-    rows.map(({ element }) => element),
-  );
+  const textElements: SourceElement[] = [];
+  for (let i = 0; i < rows.length; i++) {
+    const element = rows[i]!.element;
+    if (
+      clipKind(element) === "element" &&
+      element.attrs[ADJUSTMENT_ATTRIBUTE] === undefined
+    )
+      textElements.push(element);
+  }
+  const textLayout = textElements.length
+    ? readTextLayout(html, all, textElements)
+    : new Map<SourceElement, { preserveLines: boolean; reason?: string }>();
   const groupDeclarations = compositionAudioGroups(root);
   const managedGroups = new Set(
     managedAudioGroups(root).map((bus) => bus.attrs.id),
@@ -1202,6 +1272,88 @@ function projectMarkup(
       readableGrade(element.attrs[GRADE_ATTRIBUTE]),
     ]),
   );
+  const MICROS_NUM = 1_000_000;
+  const MICROS_BIG = 1_000_000n;
+  const fpsNumBig = BigInt(fps.num);
+  const fpsDenBig = BigInt(fps.den);
+  const frameUs = (fps.den * MICROS_NUM) / fps.num;
+  const periodFloors = new Map<number, number>();
+  const constantPeriodFloor = (rate: number): number => {
+    const cached = periodFloors.get(rate);
+    if (cached !== undefined) return cached;
+    const r = rate === 1 ? { n: 1n, d: 1n } : decimalFraction(rate);
+    const period = (r.n * fpsDenBig * MICROS_BIG) / (r.d * fpsNumBig);
+    if (period < 3n)
+      throw new RangeError(
+        "A source map requires at least three microseconds per frame.",
+      );
+    const value = Number(period);
+    periodFloors.set(rate, value);
+    return value;
+  };
+  const framesElapsedUs = (k: number): number => {
+    const num = k * fps.den * MICROS_NUM;
+    const rem = num % fps.num;
+    const quot = (num - rem) / fps.num;
+    if (rem === 0) return quot;
+    let a = fps.num;
+    let b = (Math.abs(k) * fps.den) % a;
+    while (b !== 0) {
+      const t = a % b;
+      a = b;
+      b = t;
+    }
+    return quot + rem / a / (fps.num / a);
+  };
+  const fastConstantSource = (
+    mediaStart: number,
+    rate: number,
+    startFrame: number,
+  ): number | null => {
+    if (Math.abs(startFrame) * fps.den > 4_000_000_000) return null;
+    const periodFloor = constantPeriodFloor(rate);
+    const storedUs = Math.round(mediaStart * MICROS_NUM) + 0;
+    if (!Number.isSafeInteger(storedUs)) return null;
+    const startUs = framesElapsedUs(startFrame);
+    const period = rate * frameUs;
+    const guess = Math.round((rate * startUs - storedUs) / period) + 0;
+    if (
+      !Number.isSafeInteger(guess) ||
+      Math.abs(startFrame - guess) * fps.den > 4_000_000_000
+    )
+      return null;
+    const count = periodFloor - 1;
+    const lo = -Math.floor(count / 2);
+    const hi = lo + count - 1;
+    let bestClamped = 0;
+    let bestStep = 0;
+    let miss = Infinity;
+    for (let delta = 0; delta < 3; delta++) {
+      const candidate =
+        delta === 0 ? guess : delta === 1 ? guess - 1 : guess + 1;
+      const elapsed = framesElapsedUs(startFrame - candidate);
+      const step = Math.round(rate * elapsed) + 0;
+      const value = storedUs - step;
+      if (value >= lo && value <= hi) return storedUs / MICROS_NUM;
+      const clamped = value < lo ? lo : hi;
+      const distance = Math.abs(value - clamped);
+      if (distance < miss) {
+        bestClamped = clamped;
+        bestStep = step;
+        miss = distance;
+      }
+    }
+    return (bestClamped + bestStep) / MICROS_NUM;
+  };
+  const precomputed = new Map<
+    string,
+    {
+      titleReason?: string;
+      transformRestriction?: string;
+      fxRestriction?: string;
+      gradeRestriction?: string;
+    }
+  >();
   const clips = rows.map(({ id, element, read, start, end, edges }): Clip => {
     const kind = clipKind(element);
     const title =
@@ -1268,51 +1420,121 @@ function projectMarkup(
       ...authoredSource,
       automation: null,
     };
-    try {
-      const decoded = readClipSource(authoredSource);
-      if (authoredSource.mediaStart !== null) {
-        let map = decode(decoded.stored, decoded.curve, read.begin, fps);
-        // Recover the original intercept of consistent windows from the discontinued #332 format.
-        if (
-          typeof decoded.curve === "object" &&
-          authoredSource.automation?.includes('"audioWindow"')
-        ) {
-          const legacy = legacyRamp.safeParse(
-            JSON.parse(authoredSource.automation),
-          );
-          const window = legacy.data?.lanes.find(
-            ({ target }) => target === RATE_TARGET,
-          )?.audioWindow;
-          if (window) {
-            const zeroSeconds =
-              window.mediaStart - sourceTimeAt(decoded.curve, window.offset);
-            const atStart =
-              zeroSeconds +
-              sourceTimeAt(decoded.curve, (decoded.stored.offset ?? 0) / 1e6);
-            if (Math.abs(atStart * 1e6 - decoded.stored.mediaStart) <= 1 + 1e-7)
-              map = { ...map, zero: Number(attrMicros(zeroSeconds)) };
-          }
-        }
+    if (
+      authoredSource.mediaStart !== null &&
+      authoredSource.automation === null &&
+      edges.in === null &&
+      read.begin.n * fpsNumBig === BigInt(start) * fpsDenBig * read.begin.d
+    ) {
+      const fast = fastConstantSource(
+        authoredSource.mediaStart,
+        playbackRate,
+        start,
+      );
+      if (fast !== null) {
+        source = { mediaStart: fast, automation: null };
+      } else {
+        const decoded = readClipSource(authoredSource);
+        const map = decode(decoded.stored, decoded.curve, read.begin, fps);
         source = writeClipSource(
           decoded,
           encode(map, decoded.curve, frames(start, fps), fps),
         );
-      } else {
-        source.automation =
-          decoded.parsed && writeClipSource(decoded, decoded.stored).automation;
       }
-      if (source.automation)
-        source.automation = offsetAutomation(
-          source.automation,
-          -frameTime(edges.in ? framesBefore(edges.in) : 0, fps),
+    } else {
+      try {
+        const decoded = readClipSource(authoredSource);
+        if (authoredSource.mediaStart !== null) {
+          let map = decode(decoded.stored, decoded.curve, read.begin, fps);
+          // Recover the original intercept of consistent windows from the discontinued #332 format.
+          if (
+            typeof decoded.curve === "object" &&
+            authoredSource.automation?.includes('"audioWindow"')
+          ) {
+            const legacy = legacyRamp.safeParse(
+              JSON.parse(authoredSource.automation),
+            );
+            const window = legacy.data?.lanes.find(
+              ({ target }) => target === RATE_TARGET,
+            )?.audioWindow;
+            if (window) {
+              const zeroSeconds =
+                window.mediaStart - sourceTimeAt(decoded.curve, window.offset);
+              const atStart =
+                zeroSeconds +
+                sourceTimeAt(decoded.curve, (decoded.stored.offset ?? 0) / 1e6);
+              if (
+                Math.abs(atStart * 1e6 - decoded.stored.mediaStart) <=
+                1 + 1e-7
+              )
+                map = { ...map, zero: Number(attrMicros(zeroSeconds)) };
+            }
+          }
+          source = writeClipSource(
+            decoded,
+            encode(map, decoded.curve, frames(start, fps), fps),
+          );
+        } else {
+          source.automation =
+            decoded.parsed &&
+            writeClipSource(decoded, decoded.stored).automation;
+        }
+        if (source.automation)
+          source.automation = offsetAutomation(
+            source.automation,
+            -frameTime(edges.in ? framesBefore(edges.in) : 0, fps),
+          );
+      } catch (error) {
+        if (!(error instanceof AudioAutomationError)) throw error;
+        throw new TimelineError(
+          "unsupported",
+          `Clip ${id} has invalid audio automation. ${error.message}`,
         );
-    } catch (error) {
-      if (!(error instanceof AudioAutomationError)) throw error;
-      throw new TimelineError(
-        "unsupported",
-        `Clip ${id} has invalid audio automation. ${error.message}`,
-      );
+      }
     }
+    const rawFx = element.attrs["data-fx-chain"];
+    let parsedFx: Clip["fx"] = [];
+    let fxError: string | undefined;
+    if (rawFx !== undefined) {
+      try {
+        const readChain = readFxChain(rawFx);
+        if (hasAudio || audioClip) parsedFx = readChain;
+      } catch (error) {
+        fxError = `Its data-fx-chain cannot be read (${error instanceof Error ? error.message : String(error)}). Repair it in the source first.`;
+      }
+    }
+    const rawGrade = element.attrs[GRADE_ATTRIBUTE];
+    let parsedGrade: Clip["grade"] = null;
+    let gradeError: string | undefined;
+    if (canHaveGrade(kind, adjustment)) {
+      if (rawGrade !== undefined) {
+        const graded = readGrade(rawGrade);
+        if ("grade" in graded) parsedGrade = sourceGrade ?? graded.grade;
+        else {
+          parsedGrade = sourceGrade ?? null;
+          gradeError = graded.restriction;
+        }
+      } else {
+        parsedGrade = sourceGrade ?? null;
+      }
+      if (!gradeError) {
+        const colorGroup = element.attrs[COLOR_GROUP_ATTRIBUTE];
+        if (colorGroup && !groupGrades.has(colorGroup))
+          gradeError =
+            "It takes its grade from a colour group. Edit the group in the source.";
+      }
+    }
+    const titleReason = title && "reason" in title ? title.reason : undefined;
+    const transformRestriction = isAudioKind(kind)
+      ? undefined
+      : style.restriction;
+    if (titleReason || transformRestriction || fxError || gradeError)
+      precomputed.set(id, {
+        ...(titleReason && { titleReason }),
+        ...(transformRestriction && { transformRestriction }),
+        ...(fxError && { fxRestriction: fxError }),
+        ...(gradeError && { gradeRestriction: gradeError }),
+      });
     const [durationText, rateText, framesText, spanRateText, phaseText] = (
       element.attrs["data-cutroom-speed-span"] ?? ""
     ).split(":");
@@ -1406,15 +1628,12 @@ function projectMarkup(
         : toFrames(readFadeSeconds(element.attrs["data-fade-out"]), fps),
       transitionIn: edges.in,
       transitionOut: edges.out,
-      fx:
-        hasAudio || audioClip ? readableFx(element.attrs["data-fx-chain"]) : [],
+      fx: parsedFx,
       carve:
         hasAudio || audioClip
           ? readCarve(element.attrs[HF_AUDIO_CARVE_ATTR])
           : null,
-      grade: canHaveGrade(kind, adjustment)
-        ? (sourceGrade ?? readableGrade(element.attrs[GRADE_ATTRIBUTE]))
-        : null,
+      grade: parsedGrade,
       ...(sourceGrade && { gradeFrom: "source" as const }),
       background:
         kind === "video" && !adjustment
@@ -1529,6 +1748,8 @@ function projectMarkup(
     fonts,
     mediaLengths: lengths,
   };
+  parsedMarkups.set(parsed, markup);
+  const referencedIds = extractReferencedIds(parsed.scriptsAndStyles);
   parsed.timeline = updateVersionFits({
     ...timeline,
     ...(fonts.size > 0 && { fonts: [...fonts] }),
@@ -1538,7 +1759,8 @@ function projectMarkup(
         parsed,
         clip,
         element,
-        readClipStyle(element.attrs.style).restriction,
+        precomputed.get(clip.id),
+        referencedIds,
       );
       return restrictions
         ? { ...clip, sourceRestrictions: restrictions }
@@ -1651,21 +1873,30 @@ function leadingSpace(html: string, at: number): number {
 }
 
 /**
- * Attribute offsets of an element's opening tag. The attribute scanner must find a tag at the
- * offsets the parser reported, or the tag is not edited.
+ * Attribute edits for one element's opening tag, scanning only that tag's bytes. The attribute
+ * scanner must find a closed tag matching the parser's offsets, or the tag is not edited.
  */
-function openingTag(
-  spans: ReadonlyMap<number, HtmlOpeningTagSpan>,
+function openingTagEdits(
+  html: string,
   element: SourceElement,
   name: string,
-): HtmlOpeningTagSpan {
-  const span = spans.get(element.start);
-  if (!span?.closed || span.end !== element.openEnd)
+  changes: readonly AttributeChange[],
+): Edit[] {
+  if (!changes.length) return [];
+  const tagHtml = html.slice(element.start, element.openEnd);
+  const [span] = scanHtmlOpeningTags(tagHtml);
+  if (!span || span.start !== 0 || !span.closed || span.end !== tagHtml.length)
     throw new TimelineError(
       "unsupported",
       `Clip ${name}'s opening tag cannot be edited safely. Edit it in the source instead.`,
     );
-  return span;
+  const edits = attributeEdits(span, tagHtml, changes);
+  for (let i = 0; i < edits.length; i++) {
+    const edit = edits[i]!;
+    edit.start += element.start;
+    edit.end += element.start;
+  }
+  return edits;
 }
 
 /**
@@ -1696,9 +1927,14 @@ function elementEnd(
 ): number {
   const last = element.index + element.inner;
   const { nodes, owned } = parsed;
-  let foreign = nodes
-    .slice(element.index, last + 1)
-    .some((node) => node.start < element.start || node.end > element.end);
+  let foreign = false;
+  for (let i = element.index; i <= last; i++) {
+    const node = nodes[i]!;
+    if (node.start < element.start || node.end > element.end) {
+      foreign = true;
+      break;
+    }
+  }
   // Only ranges from the first that reaches past the element's start, up to its end, can overlap it.
   for (
     let at = firstReachingPast(owned, element.start);
@@ -1722,15 +1958,19 @@ function elementEnd(
 function attributeEdits(
   span: HtmlOpeningTagSpan,
   html: string,
-  changes: AttributeChange[],
+  changes: readonly AttributeChange[],
 ): Edit[] {
   const edits: Edit[] = [];
   let added = "";
+  let removed: Set<string> | undefined;
   for (const [name, value] of changes) {
-    const attribute = span.attributes.find((item) => item.name === name);
+    const attribute = removed?.has(name)
+      ? undefined
+      : span.attributes.find((item) => item.name === name);
     if (!attribute) {
       if (value !== null) added += ` ${name}="${escapeAttribute(value)}"`;
     } else if (value === null) {
+      (removed ??= new Set()).add(name);
       edits.push({
         start: leadingSpace(html, attribute.start),
         end: attribute.end,
@@ -2007,22 +2247,33 @@ function clipChanges(
     changes.push(["data-playback-rate", String(after.playbackRate)]);
   if (before.x !== after.x || before.y !== after.y)
     changes.push(...positionAttributes(element.attrs, after));
-  const [styleBefore, styleAfter] = [clipStyle(before), clipStyle(after)];
-  const style = Object.fromEntries(
-    Object.entries(styleAfter).filter(
-      ([property, value]) =>
-        styleBefore[property as keyof typeof styleBefore] !== value,
-    ),
-  );
-  if (Object.keys(style).length)
-    changes.push(["style", writeClipStyle(element.attrs.style, style)]);
-  const keyframes = keyframesAttribute(after.keyframes, fps);
   if (
-    rewriteTiming
-      ? has(KEYFRAMES_ATTRIBUTE)
-      : keyframesAttribute(before.keyframes, fps) !== keyframes
-  )
-    changes.push([KEYFRAMES_ATTRIBUTE, keyframes]);
+    before.opacity !== after.opacity ||
+    before.scaleX !== after.scaleX ||
+    before.scaleY !== after.scaleY ||
+    before.rotation !== after.rotation ||
+    before.crop !== after.crop ||
+    before.style !== after.style
+  ) {
+    const [styleBefore, styleAfter] = [clipStyle(before), clipStyle(after)];
+    const style = Object.fromEntries(
+      Object.entries(styleAfter).filter(
+        ([property, value]) =>
+          styleBefore[property as keyof typeof styleBefore] !== value,
+      ),
+    );
+    if (Object.keys(style).length)
+      changes.push(["style", writeClipStyle(element.attrs.style, style)]);
+  }
+  if (rewriteTiming || before.keyframes !== after.keyframes) {
+    const keyframes = keyframesAttribute(after.keyframes, fps);
+    if (
+      rewriteTiming
+        ? has(KEYFRAMES_ATTRIBUTE)
+        : keyframesAttribute(before.keyframes, fps) !== keyframes
+    )
+      changes.push([KEYFRAMES_ATTRIBUTE, keyframes]);
+  }
   if (before.volume !== after.volume)
     changes.push([
       "data-volume",
@@ -2038,17 +2289,25 @@ function clipChanges(
         after[field] ? String(toSeconds(after[field], fps)) : null,
       ]);
   if (writeAutomation) changes.push(["data-automation", after.automation]);
-  const ownGrade = (clip: Clip) => (clip.gradeFrom ? null : clip.grade);
-  if (!Bun.deepEquals(ownGrade(before), ownGrade(after)))
-    changes.push([GRADE_ATTRIBUTE, writeGrade(ownGrade(after))]);
-  if (!Bun.deepEquals(before.background, after.background))
+  if (before.grade !== after.grade || before.gradeFrom !== after.gradeFrom) {
+    const ownGrade = (clip: Clip) => (clip.gradeFrom ? null : clip.grade);
+    if (!Bun.deepEquals(ownGrade(before), ownGrade(after)))
+      changes.push([GRADE_ATTRIBUTE, writeGrade(ownGrade(after))]);
+  }
+  if (
+    before.background !== after.background &&
+    !Bun.deepEquals(before.background, after.background)
+  )
     changes.push([BACKGROUND_ATTRIBUTE, writeBackground(after.background)]);
-  if (!Bun.deepEquals(before.fx, after.fx))
+  if (before.fx !== after.fx && !Bun.deepEquals(before.fx, after.fx))
     changes.push([
       "data-fx-chain",
       writeFxChain(after.fx, element.attrs["data-fx-chain"]),
     ]);
-  if (!Bun.deepEquals(before.carve, after.carve))
+  if (
+    before.carve !== after.carve &&
+    !Bun.deepEquals(before.carve, after.carve)
+  )
     changes.push([
       HF_AUDIO_CARVE_ATTR,
       after.carve && JSON.stringify(after.carve),
@@ -2066,7 +2325,8 @@ function clipChanges(
   }
   if (before.link !== after.link) changes.push(["data-link", after.link]);
   if (
-    !sameRegion(before.region, after.region) ||
+    (before.region !== after.region &&
+      !sameRegion(before.region, after.region)) ||
     (rewriteTiming && after.region)
   )
     changes.push([
@@ -2075,7 +2335,9 @@ function clipChanges(
     ]);
   if (
     after.title &&
-    (rewriteTiming || !Bun.deepEquals(before.title, after.title))
+    (rewriteTiming ||
+      (before.title !== after.title &&
+        !Bun.deepEquals(before.title, after.title)))
   ) {
     const written = new Map(
       before.title && !rewriteTiming ? titleAttributes(before.title, fps) : [],
@@ -2242,13 +2504,7 @@ function rewriteAttributes(
   name: string,
   changes: readonly AttributeChange[],
 ) {
-  const spans = new Map(
-    scanHtmlOpeningTags(html).map((span) => [span.start, span]),
-  );
-  return applyEdits(
-    html,
-    attributeEdits(openingTag(spans, element, name), html, [...changes]),
-  );
+  return applyEdits(html, openingTagEdits(html, element, name, changes));
 }
 
 /**
@@ -2259,22 +2515,23 @@ export function rewriteElements(
   html: string,
   change: (attrs: Readonly<Record<string, string>>) => AttributeChange[],
 ): string {
-  const spans = new Map(
-    scanHtmlOpeningTags(html).map((span) => [span.start, span]),
-  );
-  return applyEdits(
-    html,
-    [...descendants(parseElements(html).roots, true)].flatMap((element) => {
-      const changes = change(element.attrs);
-      return changes.length
-        ? attributeEdits(
-            openingTag(spans, element, element.attrs.id ?? element.tag),
-            html,
-            changes,
-          )
-        : [];
-    }),
-  );
+  const all: SourceElement[] = [];
+  collectDescendants(parseElements(html).roots, all, true);
+  const edits: Edit[] = [];
+  for (let i = 0; i < all.length; i++) {
+    const element = all[i]!;
+    const changes = change(element.attrs);
+    if (changes.length)
+      edits.push(
+        ...openingTagEdits(
+          html,
+          element,
+          element.attrs.id ?? element.tag,
+          changes,
+        ),
+      );
+  }
+  return applyEdits(html, edits);
 }
 
 /** The attributes of the element with `id`, as written. Null when no element has that id. */
@@ -2423,9 +2680,6 @@ export function applyTrackMix(
   withoutLook = false,
 ): string {
   const { html, timeline } = parsed;
-  const spans = new Map(
-    scanHtmlOpeningTags(html).map((span) => [span.start, span]),
-  );
   const mix = trackMix(timeline);
   const edits: Edit[] = [];
   const groups = managedAudioGroups(parsed.root);
@@ -2461,7 +2715,7 @@ export function applyTrackMix(
       );
     } else {
       edits.push(
-        ...attributeEdits(openingTag(spans, group!, id), html, [
+        ...openingTagEdits(html, group!, id, [
           ["data-volume", String(track.volume)],
           ["data-fx-chain", chain],
         ]),
@@ -2522,9 +2776,8 @@ export function applyTrackMix(
     ) {
       changes.push(["data-audio-group", null]);
     }
-    edits.push(
-      ...attributeEdits(openingTag(spans, element, clip.id), html, changes),
-    );
+    if (changes.length)
+      edits.push(...openingTagEdits(html, element, clip.id, changes));
   }
   if (withoutLook) edits.push(...lookRemoval(parsed));
   return applyEdits(html, edits);
@@ -2636,34 +2889,76 @@ function fxRestriction(attribute: string | undefined) {
   }
 }
 
+const SIMPLE_ID = /^[\w-]+$/;
+
+/**
+ * Extracts every `[\w-]+` token that appears as `#id` (not followed by `[\w-]`) or between
+ * matching quotes (`"id"`, `'id'`, `` `id` ``) in scripts and styles. Splitting per quote
+ * character independently guarantees zero false negatives even when quotes nest or comments
+ * hold stray apostrophes.
+ */
+function extractReferencedIds(
+  scriptsAndStyles: readonly string[],
+): Set<string> {
+  const tokens = new Set<string>();
+  for (let i = 0; i < scriptsAndStyles.length; i++) {
+    const text = scriptsAndStyles[i]!;
+    if (!text) continue;
+    const hash = /#([\w-]+)/g;
+    let match: RegExpExecArray | null;
+    while ((match = hash.exec(text)) !== null) tokens.add(match[1]!);
+    for (const quote of ['"', "'", "`"]) {
+      if (!text.includes(quote)) continue;
+      const parts = text.split(quote);
+      for (let j = 1; j < parts.length - 1; j++) {
+        const part = parts[j]!;
+        if (part.length > 0 && SIMPLE_ID.test(part)) tokens.add(part);
+      }
+    }
+  }
+  return tokens;
+}
+
+function hasDescendantId(element: SourceElement): boolean {
+  for (let i = 0; i < element.children.length; i++) {
+    const child = element.children[i]!;
+    if (child.attrs.id !== undefined || hasDescendantId(child)) return true;
+  }
+  for (let i = 0; i < element.content.length; i++) {
+    const child = element.content[i]!;
+    if (child.attrs.id !== undefined || hasDescendantId(child)) return true;
+  }
+  return false;
+}
+
 /** Project source constraints once so browser and server commands make the same decision. */
 function sourceRestrictions(
   parsed: ParsedComposition,
   clip: Clip,
   element: SourceElement,
-  transformRestriction: string | undefined,
+  precomputed:
+    | {
+        titleReason?: string;
+        transformRestriction?: string;
+        fxRestriction?: string;
+        gradeRestriction?: string;
+      }
+    | undefined,
+  referencedIds: ReadonlySet<string>,
 ): Clip["sourceRestrictions"] {
-  const restrictions = cutAndTextRestrictions(parsed, clip);
-  const read =
-    clip.kind === "element"
-      ? readElementTitle(element, parsed.timeline.fps, parsed.fonts)
-      : null;
-  const transform = isAudioKind(clip.kind) ? undefined : transformRestriction;
-  const fx = fxRestriction(element.attrs["data-fx-chain"]);
-  const graded = readGrade(element.attrs[GRADE_ATTRIBUTE]);
-  const grade = canHaveGrade(clip.kind, clip.adjustment)
-    ? "restriction" in graded
-      ? graded.restriction
-      : element.attrs[COLOR_GROUP_ATTRIBUTE] &&
-          ![...parsed.sourceGradeGroups.values()].some(
-            (group) => group.attrs.id === element.attrs[COLOR_GROUP_ATTRIBUTE],
-          )
-        ? "It takes its grade from a colour group. Edit the group in the source."
-        : undefined
-    : undefined;
+  const restrictions = cutAndTextRestrictions(
+    parsed,
+    clip,
+    element,
+    referencedIds,
+  );
+  const title = precomputed?.titleReason;
+  const transform = precomputed?.transformRestriction;
+  const fx = precomputed?.fxRestriction;
+  const grade = precomputed?.gradeRestriction;
   const all = {
     ...restrictions,
-    ...(read && "reason" in read && { title: read.reason }),
+    ...(title && { title }),
     ...(transform && { transform }),
     ...(fx && { fx }),
     ...(grade && { grade }),
@@ -2688,8 +2983,9 @@ function sourceRestrictions(
 function cutAndTextRestrictions(
   parsed: ParsedComposition,
   clip: Clip,
+  element: SourceElement,
+  referencedIds: ReadonlySet<string>,
 ): Clip["sourceRestrictions"] {
-  const element = parsed.elements.get(clip.id)!;
   const text = textRestriction(parsed, clip, element);
   try {
     elementEnd(parsed, element, clip.id);
@@ -2704,21 +3000,24 @@ function cutAndTextRestrictions(
     };
   }
   const authoredId = element.attrs.id;
-  const escaped = authoredId?.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const reference =
-    escaped && new RegExp(`#${escaped}(?![\\w-])|(["'\`])${escaped}\\1`);
-  if (reference && parsed.scriptsAndStyles.some((text) => reference.test(text)))
-    return {
-      copy: `Clip ${clip.id} is styled or animated by its id, so a cut copy would lose that. Edit it in the source instead.`,
-      ...(text && { text }),
-    };
-  const source = parsed.html.slice(element.start, element.end);
-  if (
-    /<[a-z]/i.test(source.slice(1)) &&
-    scanHtmlOpeningTags(source)
-      .slice(1)
-      .some((span) => span.attributes.some((item) => item.name === "id"))
-  )
+  if (authoredId && parsed.scriptsAndStyles.length) {
+    let referenced: boolean;
+    if (SIMPLE_ID.test(authoredId)) {
+      referenced = referencedIds.has(authoredId);
+    } else {
+      const escaped = authoredId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const reference = new RegExp(
+        `#${escaped}(?![\\w-])|(["'\`])${escaped}\\1`,
+      );
+      referenced = parsed.scriptsAndStyles.some((item) => reference.test(item));
+    }
+    if (referenced)
+      return {
+        copy: `Clip ${clip.id} is styled or animated by its id, so a cut copy would lose that. Edit it in the source instead.`,
+        ...(text && { text }),
+      };
+  }
+  if (hasDescendantId(element))
     return {
       copy: `Clip ${clip.id} contains elements with ids, which a cut copy would duplicate. Edit it in the source instead.`,
       ...(text && { text }),
@@ -2896,14 +3195,22 @@ function lookRemoval({
 function lookEdits(
   parsed: ParsedComposition,
   after: Timeline,
-  spans: ReadonlyMap<number, ReturnType<typeof scanHtmlOpeningTags>[number]>,
   inserts: Map<number, string[]>,
-  lastClip: readonly [string, SourceElement] | undefined,
+  lastClip: () => readonly [string, SourceElement] | undefined,
   duration: string,
+  onEdit?: (
+    element: SourceElement,
+    changes: readonly AttributeChange[],
+  ) => void,
+  onRemove?: (element: SourceElement) => void,
+  onInsert?: (anchor: SourceElement | null, at: number, markup: string) => void,
 ): Edit[] {
   const { html, lookElement: element, timeline: before } = parsed;
   // A look the parser could not read stays as written.
-  if (!after.look) return before.look ? lookRemoval(parsed) : [];
+  if (!after.look) {
+    if (before.look && element) onRemove?.(element);
+    return before.look ? lookRemoval(parsed) : [];
+  }
   const placement = [
     ["data-start", "0"],
     ["data-duration", duration],
@@ -2916,10 +3223,11 @@ function lookEdits(
         "duplicate_id",
         `Another element already has id ${LOOK_ID}.`,
       );
-    const at = lastClip
-      ? elementEnd(parsed, lastClip[1], lastClip[0])
+    const last = lastClip();
+    const at = last
+      ? elementEnd(parsed, last[1], last[0])
       : parsed.root.openEnd;
-    const indent = lastClip ? indentOf(html, lastClip[1].start) : "";
+    const indent = last ? indentOf(html, last[1].start) : "";
     const markup = `<div${attributeMarkup([
       ["id", LOOK_ID],
       ["class", "clip"],
@@ -2929,19 +3237,16 @@ function lookEdits(
       grade,
     ])}></div>`;
     inserts.set(at, [...(inserts.get(at) ?? []), `\n${indent}${markup}`]);
+    onInsert?.(last ? last[1] : null, at, markup);
     return [];
   }
   const changes: AttributeChange[] = [
     ...placement.filter(([name, value]) => element.attrs[name] !== value),
     ...(Bun.deepEquals(before.look, after.look) ? [] : [grade]),
   ];
-  return changes.length
-    ? attributeEdits(
-        openingTag(spans, element, element.attrs.id ?? LOOK_ID),
-        html,
-        changes,
-      )
-    : [];
+  if (!changes.length) return [];
+  onEdit?.(element, changes);
+  return openingTagEdits(html, element, element.attrs.id ?? LOOK_ID, changes);
 }
 
 /** What a host needs from the composition it plays: the root's id and declared size. */
@@ -3178,10 +3483,13 @@ function stackingEdits(
 ): Edit[] | null {
   const { html, root } = parsed;
   const compositionId = root.attrs["data-composition-id"]!;
-  const blocks = [...descendants(parsed.roots, true)].filter(
-    (element) =>
-      element.tag === "style" &&
-      element.attrs["data-cutroom-track-stacking"] === compositionId,
+  const allStyles =
+    parsedMarkups.get(parsed)?.allStyles ??
+    [...descendants(parsed.roots, true)].filter(
+      (element) => element.tag === "style",
+    );
+  const blocks = allStyles.filter(
+    (element) => element.attrs["data-cutroom-track-stacking"] === compositionId,
   );
   const placed = after.clips.some((clip) => {
     if (isAudioKind(clip.kind)) return false;
@@ -3235,15 +3543,14 @@ function stackingEdits(
  */
 function managedStyleEdits(
   parsed: ParsedComposition,
+  styles: readonly SourceElement[],
   attribute: string,
   style: string | null,
   /** Remove the block once nothing uses it, for a block whose rules follow the clips. */
   removeUnused = false,
+  getLocation?: () => ReturnType<typeof stylesheetLocation>,
 ): Edit[] {
   if (style === null && !removeUnused) return [];
-  const styles = scopeElements(parsed.roots, parsed.scope).filter(
-    (element) => element.tag === "style",
-  );
   const [block, ...extra] = styles.filter(
     (element) => element.attrs[attribute] !== undefined,
   );
@@ -3269,7 +3576,9 @@ function managedStyleEdits(
   );
   if (stacking)
     return [{ start: stacking.end, end: stacking.end, text: `\n${style}` }];
-  const { at, needsHead } = stylesheetLocation(parsed.roots, parsed.scope);
+  const { at, needsHead } = getLocation
+    ? getLocation()
+    : stylesheetLocation(parsed.roots, parsed.scope);
   // A document without a head gets the block beside its root instead of a second implied head.
   const start = needsHead ? parsed.root.start : at;
   return [{ start, end: start, text: `${style}\n` }];
@@ -3309,19 +3618,24 @@ function dissolveLayers(
   const flag = (id: string, edge: "in" | "out") =>
     under.set(id, { in: false, out: false, ...under.get(id), [edge]: true });
   const outgoingByCut = new Map<string, Clip>();
-  for (const clip of after.clips) {
+  for (let i = 0; i < after.clips.length; i++) {
+    const clip = after.clips[i]!;
     if (!clip.transitionOut) continue;
     const cut = `${clip.track}:${clipEnd(clip)}`;
     if (!outgoingByCut.has(cut)) outgoingByCut.set(cut, clip);
   }
-  for (const incoming of after.clips) {
-    if (incoming.transitionIn?.kind !== "dissolve") continue;
-    const outgoing = outgoingByCut.get(`${incoming.track}:${incoming.start}`);
-    if (!outgoing) continue;
-    if (above(incoming, outgoing) > 0) flag(outgoing.id, "out");
-    else flag(incoming.id, "in");
+  if (outgoingByCut.size) {
+    for (let i = 0; i < after.clips.length; i++) {
+      const incoming = after.clips[i]!;
+      if (incoming.transitionIn?.kind !== "dissolve") continue;
+      const outgoing = outgoingByCut.get(`${incoming.track}:${incoming.start}`);
+      if (!outgoing) continue;
+      if (above(incoming, outgoing) > 0) flag(outgoing.id, "out");
+      else flag(incoming.id, "in");
+    }
   }
-  return (id: string) => under.get(id) ?? { in: false, out: false };
+  const NO_UNDER = { in: false, out: false };
+  return (id: string) => under.get(id) ?? NO_UNDER;
 }
 
 /** The transition attributes an element needs, as changes from what it has. */
@@ -3344,47 +3658,76 @@ function generatedStyleEdits(
   regions: ReturnType<typeof regionStyle>,
 ): Edit[] {
   const { clips, fps } = timeline;
-  return [
-    ...managedStyleEdits(
-      parsed,
-      "data-cutroom-titles",
-      clips.some((clip) => clip.title)
-        ? titleStyle(
-            clips.flatMap((clip) => clip.title?.font ?? []),
-            declaredFonts(parsed.html),
-          )
-        : null,
-    ),
-    ...managedStyleEdits(
-      parsed,
-      TRANSITION_STYLE_ATTRIBUTE,
-      clips.some((clip) => clip.transitionIn || clip.transitionOut)
-        ? transitionStyle()
-        : null,
-      true,
-    ),
-    ...managedStyleEdits(
-      parsed,
-      KEYFRAME_STYLE_ATTRIBUTE,
-      keyframeStyle(
-        clips.flatMap(
-          (clip) =>
-            (clip.keyframes &&
-              keyframesAttribute(elementClip(clip, fps).keyframes, fps)) ??
-            [],
+  const markup = parsedMarkups.get(parsed);
+  const styles =
+    markup?.styles ??
+    scopeElements(parsed.roots, parsed.scope).filter(
+      (element) => element.tag === "style",
+    );
+  let location: ReturnType<typeof stylesheetLocation> | undefined;
+  const getLocation = () =>
+    (location ??= stylesheetLocation(parsed.roots, parsed.scope));
+  let hasTitle = false;
+  let hasTransition = false;
+  const titleFonts: string[] = [];
+  const keyframeValues: string[] = [];
+  for (let i = 0; i < clips.length; i++) {
+    const clip = clips[i]!;
+    if (clip.title) {
+      hasTitle = true;
+      if (clip.title.font) titleFonts.push(clip.title.font);
+    }
+    if (clip.transitionIn || clip.transitionOut) hasTransition = true;
+    if (clip.keyframes) {
+      const value = keyframesAttribute(elementClip(clip, fps).keyframes, fps);
+      if (value) keyframeValues.push(value);
+    }
+  }
+  const edits: Edit[] = [];
+  if (hasTitle)
+    edits.push(
+      ...managedStyleEdits(
+        parsed,
+        styles,
+        "data-cutroom-titles",
+        titleStyle(
+          titleFonts,
+          declaredFontsOf(
+            markup ?? compositionMarkup(parsed.html, parsed.scope),
+          ),
         ),
-        fps,
+        false,
+        getLocation,
       ),
+    );
+  edits.push(
+    ...managedStyleEdits(
+      parsed,
+      styles,
+      TRANSITION_STYLE_ATTRIBUTE,
+      hasTransition ? transitionStyle() : null,
       true,
+      getLocation,
     ),
     ...managedStyleEdits(
       parsed,
+      styles,
+      KEYFRAME_STYLE_ATTRIBUTE,
+      keyframeValues.length ? keyframeStyle(keyframeValues, fps) : null,
+      true,
+      getLocation,
+    ),
+    ...managedStyleEdits(
+      parsed,
+      styles,
       REGION_STYLE_ATTRIBUTE,
       regions &&
         `<style ${REGION_STYLE_ATTRIBUTE}="1">\n${regions.css}\n</style>`,
       true,
+      getLocation,
     ),
-  ];
+  );
+  return edits;
 }
 
 /**
@@ -3420,6 +3763,16 @@ function implicitLengths(
   origins: ReadonlyMap<string, ClipOrigin>,
   clipboards: ReadonlyMap<string, ParsedComposition>,
 ): Map<string, boolean> {
+  let hasClipboardLengthless = false;
+  if (clipboards.size) {
+    for (const board of clipboards.values()) {
+      if (board.lengthless.size) {
+        hasClipboardLengthless = true;
+        break;
+      }
+    }
+  }
+  if (!parsed.lengthless.size && !hasClipboardLengthless) return new Map();
   const { fps } = after;
   const lengthless = after.clips.filter((clip) => {
     const origin = origins.get(clip.id);
@@ -3430,6 +3783,7 @@ function implicitLengths(
       clipboards.get(origin.clipboardId)!.lengthless.has(origin.clipId)
     );
   });
+  if (!lengthless.length) return new Map();
   const ids = new Set(lengthless.map((clip) => clip.id));
   const window = (clip: Clip) => {
     const { start, duration } = elementClip(clip, fps);
@@ -3470,6 +3824,7 @@ function startsAfterRetimed(
   after: Timeline,
   implicit: ReadonlyMap<string, boolean>,
 ): Set<string> {
+  if (!parsed.lengthless.size) return new Set();
   const next = new Map(after.clips.map((clip) => [clip.id, clip]));
   const previous = new Map(
     parsed.timeline.clips.map((clip) => [clip.id, clip]),
@@ -3497,6 +3852,219 @@ function startsAfterRetimed(
   );
 }
 
+const HF_EXCLUDED_TAGS = new Set([
+  "script",
+  "style",
+  "template",
+  "meta",
+  "link",
+  "noscript",
+  "base",
+]);
+
+function fnv1a32(value: string): number {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < value.length; i++) {
+    hash ^= value.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return hash >>> 0;
+}
+
+function toHfId(hash: number): string {
+  const encoded = (hash >>> 0).toString(36);
+  const four =
+    encoded.length >= 4 ? encoded.slice(-4) : encoded.padStart(4, "0");
+  return `hf-${four}`;
+}
+
+function ownTextOf(element: SourceElement): string {
+  let text = "";
+  for (let i = 0; i < element.nodes.length; i++) {
+    const node = element.nodes[i]!;
+    if (defaultTreeAdapter.isTextNode(node)) text += node.value;
+  }
+  return text.trim();
+}
+
+function mintElementHfId(
+  tag: string,
+  attrs: Readonly<Record<string, string>>,
+  ownText: string,
+  assigned: Set<string>,
+): string {
+  const pairs: string[] = [];
+  for (const [name, value] of Object.entries(attrs)) {
+    const lower = name.toLowerCase();
+    if (!lower.startsWith("data-hf-")) pairs.push(`${lower}\x00${value}`);
+  }
+  pairs.sort();
+  const key = `${tag.toLowerCase()}|${pairs.join("\x01")}|${ownText}`;
+  let id = toHfId(fnv1a32(key));
+  let dup = 0;
+  while (assigned.has(id)) {
+    dup += 1;
+    if (dup > 10000) {
+      id = `hf-${(fnv1a32(key) >>> 0).toString(36)}-${dup}`;
+      break;
+    }
+    id = toHfId(fnv1a32(`${key}#${dup}`));
+  }
+  assigned.add(id);
+  return id;
+}
+
+function applyAttributeChangesToRecord(
+  attrs: Readonly<Record<string, string>>,
+  changes: readonly AttributeChange[],
+): Record<string, string> {
+  const next: Record<string, string> = { ...attrs };
+  for (let i = 0; i < changes.length; i++) {
+    const [name, value] = changes[i]!;
+    if (value === null) delete next[name];
+    else next[name] = value;
+  }
+  return next;
+}
+
+/**
+ * Computes the exact `id -> data-hf-id` map `ensureHfIds(pass1Output)` would assign, directly
+ * from the already-parsed tree plus Pass-1 changes, avoiding a linkedom + parse5 re-parse.
+ * Returns null if the document shape requires the exact fallback.
+ */
+function mintJoiningHfIds(
+  parsed: ParsedComposition,
+  editedAttrs: ReadonlyMap<SourceElement, Record<string, string>>,
+  removedElements: ReadonlySet<SourceElement>,
+  insertedAtRootStart: readonly SourceElement[],
+  insertedAfter: ReadonlyMap<SourceElement, readonly SourceElement[]>,
+  editedTextCount: number,
+): Map<string, string> | null {
+  if (
+    parsed.scope !== "document" ||
+    editedTextCount > 0 ||
+    parsed.html.includes("\r") ||
+    ownTextOf(parsed.root) !== ""
+  )
+    return null;
+  for (const attrs of editedAttrs.values()) {
+    for (const value of Object.values(attrs)) {
+      if (value.includes("\r")) return null;
+    }
+  }
+  const fragment = !/^(?:<!doctype|<html[\s>/])/i.test(
+    parsed.html.replace(/^(?:\s|<!--(?:>|->|[\s\S]*?-->))*/, ""),
+  );
+  let bodyChildren: readonly SourceElement[];
+  if (fragment) {
+    bodyChildren = parsed.roots;
+  } else {
+    const htmlElement = parsed.roots.find((el) => el.tag === "html");
+    const bodyElement = htmlElement?.children.find((el) => el.tag === "body");
+    if (!bodyElement) return null;
+    bodyChildren = bodyElement.children;
+  }
+
+  const ordered: {
+    element: SourceElement;
+    attrs: Readonly<Record<string, string>>;
+  }[] = [];
+  let visitedAfterBuckets = 0;
+  let visitedRoot = false;
+  let aborted = false;
+
+  const visitList = (list: readonly SourceElement[], isInserted = false) => {
+    for (let i = 0; i < list.length; i++) {
+      if (aborted) return;
+      const element = list[i]!;
+      const isRemoved = !isInserted && removedElements.has(element);
+      if (!isRemoved) {
+        if (element.tag === "template") {
+          const attrs = editedAttrs.get(element) ?? element.attrs;
+          if (
+            attrs["data-composition-id"] !== undefined ||
+            element.content.some(
+              (child) => child.attrs["data-composition-id"] !== undefined,
+            )
+          ) {
+            aborted = true;
+            return;
+          }
+        } else {
+          const attrs =
+            (!isInserted && editedAttrs.get(element)) || element.attrs;
+          ordered.push({ element, attrs });
+          if (!isInserted && element === parsed.root) {
+            visitedRoot = true;
+            if (insertedAtRootStart.length)
+              visitList(insertedAtRootStart, true);
+          }
+          if (element.children.length) visitList(element.children, isInserted);
+        }
+      }
+      if (!isInserted) {
+        const afterList = insertedAfter.get(element);
+        if (afterList) {
+          visitedAfterBuckets++;
+          visitList(afterList, true);
+        }
+      }
+    }
+  };
+
+  visitList(bodyChildren);
+  if (
+    aborted ||
+    visitedAfterBuckets !== insertedAfter.size ||
+    (insertedAtRootStart.length > 0 && !visitedRoot)
+  )
+    return null;
+
+  const assigned = new Set<string>();
+  for (let i = 0; i < ordered.length; i++) {
+    const existing = ordered[i]!.attrs["data-hf-id"];
+    if (existing) assigned.add(existing);
+  }
+  const identities = new Map<string, string>();
+  for (let i = 0; i < ordered.length; i++) {
+    const { element, attrs } = ordered[i]!;
+    if (HF_EXCLUDED_TAGS.has(element.tag)) continue;
+    const existing = attrs["data-hf-id"];
+    if (existing) {
+      if (attrs.id) identities.set(attrs.id, existing);
+      continue;
+    }
+    const minted = mintElementHfId(
+      element.tag,
+      attrs,
+      ownTextOf(element),
+      assigned,
+    );
+    if (attrs.id) identities.set(attrs.id, minted);
+  }
+  return identities;
+}
+
+const hasAnyTransitionAttr = (attrs: Readonly<Record<string, string>>) =>
+  attrs["data-transition-in"] !== undefined ||
+  attrs["data-transition-in-duration"] !== undefined ||
+  attrs["data-transition-in-align"] !== undefined ||
+  attrs["data-transition-in-under"] !== undefined ||
+  attrs["data-transition-out"] !== undefined ||
+  attrs["data-transition-out-duration"] !== undefined ||
+  attrs["data-transition-out-align"] !== undefined ||
+  attrs["data-transition-out-under"] !== undefined;
+
+function patchElementTagMarkup(
+  markup: string,
+  changes: readonly AttributeChange[],
+): string {
+  if (!changes.length) return markup;
+  const [span] = scanHtmlOpeningTags(markup);
+  if (!span || !span.closed) return markup;
+  return applyEdits(markup, attributeEdits(span, markup, changes));
+}
+
 export function patchComposition(
   parsed: ParsedComposition,
   after: Timeline,
@@ -3508,7 +4076,7 @@ export function patchComposition(
   freezeExports: ReadonlyMap<string, string> = new Map(),
   format?: ProjectFormat,
   /** The media facts the caller reads the written source back with, so the two reads share one projection. */
-  readBack?: Pick<ProjectionOptions, "silentMedia" | "mediaFiles">,
+  _readBack?: Pick<ProjectionOptions, "silentMedia" | "mediaFiles">,
 ): string {
   const { html, timeline: before } = parsed;
   const { fps } = after;
@@ -3518,34 +4086,54 @@ export function patchComposition(
     if (!found) throw new Error(`No composition was read for ${src}.`);
     return found;
   };
-  const previous = new Map(before.clips.map((clip) => [clip.id, clip]));
-  const current = new Map(after.clips.map((clip) => [clip.id, clip]));
-  const templates = new Set(
-    [...origins.values()].flatMap((origin) =>
-      "copyOf" in origin ? [origin.copyOf] : [],
-    ),
-  );
-  const firstRemovedAnonymous = Math.min(
-    ...before.clips
-      .filter((clip) => parsed.anonymous.has(clip.id) && !current.has(clip.id))
-      .map((clip) => parsed.elements.get(clip.id)!.start),
-  );
-  const spans = new Map(
-    scanHtmlOpeningTags(html).map((span) => [span.start, span]),
-  );
+  const previous = new Map<string, Clip>();
+  for (let i = 0; i < before.clips.length; i++) {
+    const clip = before.clips[i]!;
+    previous.set(clip.id, clip);
+  }
+  const current = new Map<string, Clip>();
+  const newClips: Clip[] = [];
+  for (let i = 0; i < after.clips.length; i++) {
+    const clip = after.clips[i]!;
+    current.set(clip.id, clip);
+    if (!previous.has(clip.id)) newClips.push(clip);
+  }
+  const templates = new Set<string>();
+  if (parsed.anonymous.size && origins.size) {
+    for (const origin of origins.values())
+      if ("copyOf" in origin) templates.add(origin.copyOf);
+  }
+  let firstRemovedAnonymous = Infinity;
+  if (parsed.anonymous.size) {
+    for (let i = 0; i < before.clips.length; i++) {
+      const clip = before.clips[i]!;
+      if (parsed.anonymous.has(clip.id) && !current.has(clip.id)) {
+        const start = parsed.elements.get(clip.id)!.start;
+        if (start < firstRemovedAnonymous) firstRemovedAnonymous = start;
+      }
+    }
+  }
   const stacking = stackingEdits(parsed, after, previous);
   const mix = trackMix(after);
-  const regions = regionStyle(after, format ?? compositionSize(parsed.root));
+  const hasRegionClip = after.clips.some((clip) => clip.region !== null);
+  const regions = hasRegionClip
+    ? regionStyle(after, format ?? compositionSize(parsed.root))
+    : null;
   const edits: Edit[] = [
     ...(stacking ?? []),
     ...generatedStyleEdits(parsed, after, regions),
   ];
-  const regionClips = new Set(regions?.clips);
-  const taken = new Set([...parsed.ids, ...current.keys()]);
-  const sourceGroups = new Map(
-    Object.keys(after.sourceGrades ?? {}).map((src) => {
+  const regionClips = regions ? new Set(regions.clips) : null;
+  let taken: Set<string> | undefined;
+  const sourceGroups = new Map<string, string>();
+  if (after.sourceGrades) {
+    for (const src of Object.keys(after.sourceGrades)) {
       const existing = parsed.sourceGradeGroups.get(src)?.attrs.id;
-      if (existing) return [src, existing];
+      if (existing) {
+        sourceGroups.set(src, existing);
+        continue;
+      }
+      taken ??= new Set([...parsed.ids, ...current.keys()]);
       const name = src
         .split("/")
         .at(-1)!
@@ -3554,44 +4142,281 @@ export function patchComposition(
       let id = `grade-${name}`;
       for (let n = 2; taken.has(id); n++) id = `grade-${name}-${n}`;
       taken.add(id);
-      return [src, id];
-    }),
-  );
-  const cutroomGroups = new Set([
-    ...[...parsed.sourceGradeGroups.values()].map(({ attrs }) => attrs.id),
-    ...sourceGroups.values(),
-  ]);
+      sourceGroups.set(src, id);
+    }
+  }
+  const cutroomGroups =
+    parsed.sourceGradeGroups.size || sourceGroups.size
+      ? new Set([
+          ...[...parsed.sourceGradeGroups.values()].map(
+            ({ attrs }) => attrs.id,
+          ),
+          ...sourceGroups.values(),
+        ])
+      : null;
   /** The colour group a clip's element joins: its file's, unless an authored group holds it. */
-  const colorGroupOf = (clip: Clip, current: string | undefined) =>
+  const colorGroupOf = (clip: Clip, currentGroup: string | undefined) =>
     (clip.kind !== "video" && clip.kind !== "image") ||
     clip.sourceRestrictions?.grade ||
-    (current !== undefined && !cutroomGroups.has(current))
-      ? current
+    (currentGroup !== undefined && !cutroomGroups?.has(currentGroup))
+      ? currentGroup
       : (clip.src !== null && sourceGroups.get(clip.src)) || undefined;
   const under = dissolveLayers(parsed, after, origins);
   const implicit = implicitLengths(parsed, after, origins, clipboards);
   const restarts = startsAfterRetimed(parsed, after, implicit);
+
+  const existingManagedGroups = managedAudioGroups(parsed.root);
+  const persistTrackMix =
+    after.tracks.some((track) => track.volume !== 1 || track.fx.length) ||
+    existingManagedGroups.length > 0;
+  const existingManagedGroupIds = new Set<string>();
+  for (let i = 0; i < existingManagedGroups.length; i++) {
+    const id = existingManagedGroups[i]!.attrs.id;
+    if (id) existingManagedGroupIds.add(id);
+  }
+  const memberships = new Map<number, string>();
+  const insertedManagedGroups: string[] = [];
+  const trackMixGroupEdits: Edit[] = [];
+
+  if (persistTrackMix) {
+    const audioVideoTracks = new Set<number>();
+    for (let i = 0; i < after.clips.length; i++) {
+      const clip = after.clips[i]!;
+      if (clip.hasAudio) audioVideoTracks.add(clip.track);
+    }
+    let usedIds: Set<string> | undefined;
+    const ensureUsedIds = () => {
+      if (usedIds) return usedIds;
+      usedIds = new Set(parsed.ids);
+      for (let i = 0; i < before.clips.length; i++) {
+        const clip = before.clips[i]!;
+        if (current.has(clip.id)) continue;
+        const el = parsed.elements.get(clip.id)!;
+        const removed: SourceElement[] = [];
+        collectDescendants([el], removed, true);
+        for (let j = 0; j < removed.length; j++)
+          if (removed[j]!.attrs.id) usedIds.delete(removed[j]!.attrs.id!);
+      }
+      for (const [src, el] of parsed.sourceGradeGroups)
+        if (!after.sourceGrades?.[src] && el.attrs.id)
+          usedIds.delete(el.attrs.id);
+      if (!after.look && before.look && parsed.lookElement?.attrs.id)
+        usedIds.delete(parsed.lookElement.attrs.id);
+      if (before.authoredAudioGroups?.length) {
+        const nextGroupIds = new Set(
+          (after.authoredAudioGroups ?? []).map(({ id }) => id),
+        );
+        for (const group of before.authoredAudioGroups)
+          if (!nextGroupIds.has(group.id)) usedIds.delete(group.id);
+      }
+      for (let i = 0; i < after.clips.length; i++) {
+        const clip = after.clips[i]!;
+        usedIds.add(clip.id);
+        if (clip.authoredAudioGroupId) usedIds.add(clip.authoredAudioGroupId);
+      }
+      for (const id of sourceGroups.values()) usedIds.add(id);
+      if (after.look && !parsed.lookElement) usedIds.add(LOOK_ID);
+      for (const group of after.authoredAudioGroups ?? [])
+        usedIds.add(group.id);
+      return usedIds;
+    };
+    const tracksForMix = after.tracks.toSorted((a, b) => a.index - b.index);
+    for (let i = 0; i < tracksForMix.length; i++) {
+      const track = tracksForMix[i]!;
+      if (track.kind !== "audio" && !audioVideoTracks.has(track.index))
+        continue;
+      const group = existingManagedGroups.find(
+        (element) =>
+          element.attrs["data-cutroom-track"] === String(track.index),
+      );
+      let id = group?.attrs.id;
+      const chain = writeFxChain(track.fx, group?.attrs["data-fx-chain"]);
+      if (!id) {
+        const used = ensureUsedIds();
+        const base = `cutroom-${parsed.root.attrs["data-composition-id"]}-track-${track.index}`;
+        id = base;
+        for (let suffix = 2; used.has(id); suffix++) id = `${base}-${suffix}`;
+        used.add(id);
+        insertedManagedGroups.push(
+          `<hf-audio-group id="${escapeAttribute(id)}" data-cutroom-track="${track.index}" data-volume="${track.volume}"${chain ? ` data-fx-chain="${escapeAttribute(chain)}"` : ""}></hf-audio-group>`,
+        );
+      } else {
+        trackMixGroupEdits.push(
+          ...openingTagEdits(html, group!, id, [
+            ["data-volume", String(track.volume)],
+            ["data-fx-chain", chain],
+          ]),
+        );
+      }
+      memberships.set(track.index, id);
+    }
+    const keptGroupIds = new Set(memberships.values());
+    for (let i = 0; i < existingManagedGroups.length; i++) {
+      const group = existingManagedGroups[i]!;
+      if (!keptGroupIds.has(group.attrs.id!))
+        trackMixGroupEdits.push({
+          start: group.start,
+          end: group.end,
+          text: "",
+        });
+    }
+  }
+
+  // Track Pass-1 changes when persistTrackMix is active so joining clips can mint exact hf-ids.
+  let joining = false;
+  let editedTextCount = 0;
+  const editedAttrs = persistTrackMix
+    ? new Map<SourceElement, Record<string, string>>()
+    : null;
+  const removedElements = persistTrackMix ? new Set<SourceElement>() : null;
+  const insertedAtRootStart: string[] = [];
+  const insertedAfterRaw = persistTrackMix
+    ? new Map<SourceElement, string[]>()
+    : null;
+  const recordPass1Attrs = (
+    element: SourceElement,
+    changes: readonly AttributeChange[],
+  ) => {
+    if (!editedAttrs || !changes.length) return;
+    editedAttrs.set(
+      element,
+      applyAttributeChangesToRecord(
+        editedAttrs.get(element) ?? element.attrs,
+        changes,
+      ),
+    );
+  };
+  const recordPass1Insert = (anchor: SourceElement | null, markup: string) => {
+    if (!persistTrackMix) return;
+    if (anchor === null) {
+      insertedAtRootStart.push(markup);
+    } else {
+      const list = insertedAfterRaw!.get(anchor);
+      if (list) list.push(markup);
+      else insertedAfterRaw!.set(anchor, [markup]);
+    }
+  };
+
+  interface PendingExistingTrackMix {
+    clip: Clip;
+    element: SourceElement;
+    pass1Changes: AttributeChange[];
+    wroteAnonId: boolean;
+    audioGroupAfterPass1: string | undefined;
+  }
+  const pendingExisting: PendingExistingTrackMix[] = [];
   const removedIds = new Set<string>();
-  for (const clip of before.clips) {
+  const normalizeTracks = stacking !== null;
+
+  for (let i = 0; i < before.clips.length; i++) {
+    const clip = before.clips[i]!;
     const element = parsed.elements.get(clip.id)!;
     const next = current.get(clip.id);
     if (next) {
-      const changes = [
-        ...clipChanges(
-          elementClip(clip, before.fps),
-          elementClip(next, fps),
-          element,
-          fps,
-          stacking !== null,
-          mix,
-          rewriteTiming,
-          next.transitionIn ? framesBefore(next.transitionIn) : 0,
-          implicit.get(next.id),
-          restarts.has(next.id),
-        ),
-        ...versionChanges(clip, next, element.attrs, hostedComposition),
-        ...transitionChanges(element.attrs, next, under(next.id), fps),
-      ];
+      let changes: AttributeChange[] | null = null;
+      let wroteAnonId = false;
+      if (
+        next === clip &&
+        !rewriteTiming &&
+        !restarts.has(clip.id) &&
+        implicit.get(clip.id) !== false &&
+        !(
+          normalizeTracks &&
+          !isAudioKind(clip.kind) &&
+          element.attrs["data-track-index"] !== String(clip.track)
+        ) &&
+        !clip.transitionIn &&
+        !clip.transitionOut &&
+        !hasAnyTransitionAttr(element.attrs) &&
+        colorGroupOf(clip, element.attrs[COLOR_GROUP_ATTRIBUTE]) ===
+          element.attrs[COLOR_GROUP_ATTRIBUTE] &&
+        !parsed.anonymous.has(clip.id)
+      ) {
+        const hasHidden = element.attrs["data-hidden"] !== undefined;
+        const hasTrackHidden =
+          element.attrs["data-cutroom-track-hidden"] !== undefined;
+        const hidden = !clip.enabled || mixHides(mix, clip);
+        const trackHidden = clip.enabled && mixHides(mix, clip);
+        const soundOff =
+          clip.kind === "video" &&
+          clip.hasAudio &&
+          (!clip.enabled || mixSilences(mix, clip));
+        const hasMuted = element.attrs.muted !== undefined;
+        const hasCutroomMuted =
+          element.attrs["data-cutroom-muted"] !== undefined;
+        const authoredMuted = hasMuted && !hasCutroomMuted;
+        if (
+          hasHidden === hidden &&
+          hasTrackHidden === trackHidden &&
+          hasMuted === (authoredMuted || soundOff) &&
+          hasCutroomMuted === (soundOff && !authoredMuted)
+        ) {
+          if (!persistTrackMix) continue;
+          const audioGroup = element.attrs["data-audio-group"];
+          const targetGroup =
+            (clip.hasAudio || clip.versionSilent) && !clip.authoredAudioGroupId
+              ? memberships.get(clip.track)
+              : undefined;
+          const needsGroup =
+            targetGroup !== undefined
+              ? audioGroup !== targetGroup || /[&"'<>`]/.test(targetGroup)
+              : !clip.hasAudio &&
+                audioGroup !== undefined &&
+                existingManagedGroupIds.has(audioGroup);
+          const hasId = Boolean(element.attrs.id);
+          const lacksHfId =
+            (clip.hasAudio || clip.versionSilent) &&
+            !clip.authoredAudioGroupId &&
+            hasId &&
+            !element.attrs["data-hf-id"];
+          if (
+            clip.hasAudio &&
+            !clip.authoredAudioGroupId &&
+            hasId &&
+            !element.attrs["data-hf-id"] &&
+            audioGroup !== targetGroup
+          )
+            joining = true;
+          if (!needsGroup && !lacksHfId) continue;
+          pendingExisting.push({
+            clip,
+            element,
+            pass1Changes: [],
+            wroteAnonId: false,
+            audioGroupAfterPass1: audioGroup,
+          });
+          continue;
+        }
+      }
+      changes = clipChanges(
+        elementClip(clip, before.fps),
+        elementClip(next, fps),
+        element,
+        fps,
+        normalizeTracks,
+        mix,
+        rewriteTiming,
+        next.transitionIn ? framesBefore(next.transitionIn) : 0,
+        implicit.get(next.id),
+        restarts.has(next.id),
+      );
+      if (
+        clip.versions !== next.versions ||
+        clip.versionIndex !== next.versionIndex ||
+        clip.versionSilent !== next.versionSilent ||
+        clip.src !== next.src
+      )
+        changes.push(
+          ...versionChanges(clip, next, element.attrs, hostedComposition),
+        );
+      if (
+        next.transitionIn ||
+        next.transitionOut ||
+        hasAnyTransitionAttr(element.attrs)
+      )
+        changes.push(
+          ...transitionChanges(element.attrs, next, under(next.id), fps),
+        );
       const colorGroup = colorGroupOf(
         next,
         element.attrs[COLOR_GROUP_ATTRIBUTE],
@@ -3602,19 +4427,66 @@ export function patchComposition(
         parsed.anonymous.has(clip.id) &&
         (changes.length ||
           templates.has(clip.id) ||
-          regionClips.has(clip.id) ||
+          regionClips?.has(clip.id) ||
           element.start > firstRemovedAnonymous)
-      )
+      ) {
         changes.push(["id", clip.id]);
-      if (changes.length)
-        edits.push(
-          ...attributeEdits(openingTag(spans, element, clip.id), html, changes),
-        );
-      if (next.text !== null && next.text !== clip.text)
+        wroteAnonId = true;
+      }
+      if (next.text !== null && next.text !== clip.text) {
         edits.push(textEdit(parsed, element, next.text));
+        editedTextCount++;
+      }
+      if (!persistTrackMix) {
+        if (changes.length)
+          edits.push(...openingTagEdits(html, element, clip.id, changes));
+        continue;
+      }
+      recordPass1Attrs(element, changes);
+      const audioGroupAfterPass1 =
+        next.authoredAudioGroupId !== clip.authoredAudioGroupId
+          ? next.authoredAudioGroupId
+          : element.attrs["data-audio-group"];
+      const hasIdInOutput = Boolean(element.attrs.id) || wroteAnonId;
+      const targetGroup =
+        (next.hasAudio || next.versionSilent) && !next.authoredAudioGroupId
+          ? memberships.get(next.track)
+          : undefined;
+      if (
+        next.hasAudio &&
+        !next.authoredAudioGroupId &&
+        hasIdInOutput &&
+        !element.attrs["data-hf-id"] &&
+        audioGroupAfterPass1 !== targetGroup
+      )
+        joining = true;
+      const needsGroup =
+        targetGroup !== undefined
+          ? audioGroupAfterPass1 !== targetGroup || /[&"'<>`]/.test(targetGroup)
+          : !next.hasAudio &&
+            audioGroupAfterPass1 !== undefined &&
+            existingManagedGroupIds.has(audioGroupAfterPass1);
+      const needsTrackMixAnonId =
+        targetGroup !== undefined &&
+        parsed.anonymous.has(clip.id) &&
+        !wroteAnonId;
+      const lacksHfId =
+        targetGroup !== undefined &&
+        hasIdInOutput &&
+        !element.attrs["data-hf-id"];
+      if (changes.length || needsGroup || needsTrackMixAnonId || lacksHfId) {
+        pendingExisting.push({
+          clip: next,
+          element,
+          pass1Changes: changes,
+          wroteAnonId,
+          audioGroupAfterPass1,
+        });
+      }
       continue;
     }
     if (element.attrs.id) removedIds.add(element.attrs.id);
+    removedElements?.add(element);
     // Removing an element on its own line also removes the line.
     const lineStart = html.lastIndexOf("\n", element.start - 1);
     const ownLine =
@@ -3632,17 +4504,30 @@ export function patchComposition(
   }
 
   const inserts = new Map<number, string[]>();
-  // New media goes after the last clip in the source, or first in the root.
-  const lastClip = [...parsed.elements].reduce<
-    [string, SourceElement] | undefined
-  >(
-    (last, entry) => (!last || entry[1].start > last[1].start ? entry : last),
-    undefined,
-  );
-  for (const clip of after.clips.toSorted(
-    (a, b) => a.start - b.start || a.track - b.track,
-  )) {
-    if (previous.has(clip.id)) continue;
+  let computedLastClip: [string, SourceElement] | undefined | null = null;
+  const getLastClip = (): [string, SourceElement] | undefined => {
+    if (computedLastClip !== null) return computedLastClip;
+    let last: [string, SourceElement] | undefined;
+    for (const entry of parsed.elements)
+      if (!last || entry[1].start > last[1].start) last = entry;
+    computedLastClip = last;
+    return last;
+  };
+
+  interface PendingNewClip {
+    at: number;
+    insertIndex: number;
+    prefix: string;
+    markup: string;
+    clip: Clip;
+    audioGroupAfterPass1: string | undefined;
+  }
+  const pendingNewClips: PendingNewClip[] = [];
+
+  if (newClips.length > 1)
+    newClips.sort((a, b) => a.start - b.start || a.track - b.track);
+  for (let i = 0; i < newClips.length; i++) {
+    const clip = newClips[i]!;
     if (parsed.ids.has(clip.id) && !removedIds.has(clip.id))
       throw new TimelineError(
         "duplicate_id",
@@ -3650,6 +4535,11 @@ export function patchComposition(
       );
     const origin = origins.get(clip.id);
     if (!origin) throw new Error(`Clip ${clip.id} has no origin.`);
+    let at: number;
+    let anchor: SourceElement | null;
+    let prefix: string;
+    let markup: string;
+    let audioGroupAfterPass1: string | undefined;
     if ("freeze" in origin) {
       const { clipId } = origin.freeze;
       const videoOrigin = origins.get(clipId);
@@ -3661,70 +4551,60 @@ export function patchComposition(
               .get(videoOrigin.clipboardId)
               ?.elements.get(videoOrigin.clipId)
           : undefined;
-      const last = template ? ([sourceId, template] as const) : lastClip;
-      const at = last
-        ? elementEnd(parsed, last[1], last[0])
-        : parsed.root.openEnd;
-      const indent = last ? indentOf(html, last[1].start) : "";
+      const last = template ? ([sourceId, template] as const) : getLastClip();
+      at = last ? elementEnd(parsed, last[1], last[0]) : parsed.root.openEnd;
+      anchor = last ? last[1] : null;
+      prefix = `\n${last ? indentOf(html, last[1].start) : ""}`;
       const attrs = template?.attrs ??
         snapshot?.attrs ?? { style: fittedMedia };
-      inserts.set(at, [
-        ...(inserts.get(at) ?? []),
-        `\n${indent}${insertMarkup(
-          elementClip(clip, fps),
-          { src: clip.src!, muted: false },
-          fps,
-          mix,
-          transitionChanges({}, clip, under(clip.id), fps),
-          // A still keeps the grade its video showed as its own.
-          clip.grade && !clip.gradeFrom
-            ? { ...attrs, [GRADE_ATTRIBUTE]: writeGrade(clip.grade)! }
-            : attrs,
-          freezeExports.get(clip.src!),
-          colorGroupOf(clip, attrs[COLOR_GROUP_ATTRIBUTE]),
-        )}`,
-      ]);
-      continue;
-    }
-    if ("insert" in origin) {
-      const at = lastClip
-        ? elementEnd(parsed, lastClip[1], lastClip[0])
-        : parsed.root.openEnd;
-      const indent = lastClip ? indentOf(html, lastClip[1].start) : "";
-      inserts.set(at, [
-        ...(inserts.get(at) ?? []),
-        `\n${indent}${
-          origin.insert.kind === "title"
-            ? titleMarkup(clip, fps, mix)
-            : origin.insert.kind === "adjustment"
-              ? adjustmentMarkup(clip, fps, mix)
-              : origin.insert.kind === "composition"
-                ? hostMarkup(clip, hostedComposition(clip.src!), fps, mix)
-                : insertMarkup(
-                    elementClip(clip, fps),
-                    origin.insert,
-                    fps,
-                    mix,
-                    transitionChanges({}, clip, under(clip.id), fps),
-                    undefined,
-                    freezeExports.get(origin.insert.src),
-                    colorGroupOf(clip, undefined),
-                  )
-        }`,
-      ]);
-      continue;
-    }
-    if ("clipboardId" in origin) {
+      markup = insertMarkup(
+        elementClip(clip, fps),
+        { src: clip.src!, muted: false },
+        fps,
+        mix,
+        transitionChanges({}, clip, under(clip.id), fps),
+        // A still keeps the grade its video showed as its own.
+        clip.grade && !clip.gradeFrom
+          ? { ...attrs, [GRADE_ATTRIBUTE]: writeGrade(clip.grade)! }
+          : attrs,
+        freezeExports.get(clip.src!),
+        colorGroupOf(clip, attrs[COLOR_GROUP_ATTRIBUTE]),
+      );
+      audioGroupAfterPass1 = clip.authoredAudioGroupId;
+    } else if ("insert" in origin) {
+      const last = getLastClip();
+      at = last ? elementEnd(parsed, last[1], last[0]) : parsed.root.openEnd;
+      anchor = last ? last[1] : null;
+      prefix = `\n${last ? indentOf(html, last[1].start) : ""}`;
+      markup =
+        origin.insert.kind === "title"
+          ? titleMarkup(clip, fps, mix)
+          : origin.insert.kind === "adjustment"
+            ? adjustmentMarkup(clip, fps, mix)
+            : origin.insert.kind === "composition"
+              ? hostMarkup(clip, hostedComposition(clip.src!), fps, mix)
+              : insertMarkup(
+                  elementClip(clip, fps),
+                  origin.insert,
+                  fps,
+                  mix,
+                  transitionChanges({}, clip, under(clip.id), fps),
+                  undefined,
+                  freezeExports.get(origin.insert.src),
+                  colorGroupOf(clip, undefined),
+                );
+      audioGroupAfterPass1 = clip.authoredAudioGroupId;
+    } else if ("clipboardId" in origin) {
       const snapshot = clipboards.get(origin.clipboardId)!;
       const template = snapshot.timeline.clips.find(
         (item) => item.id === origin.clipId,
       )!;
-      const at = lastClip
-        ? elementEnd(parsed, lastClip[1], lastClip[0])
-        : parsed.root.openEnd;
-      const copied = snapshot.elements.get(template.id)!.attrs[
-        COLOR_GROUP_ATTRIBUTE
-      ];
+      const last = getLastClip();
+      at = last ? elementEnd(parsed, last[1], last[0]) : parsed.root.openEnd;
+      anchor = last ? last[1] : null;
+      prefix = "\n";
+      const templateEl = snapshot.elements.get(template.id)!;
+      const copied = templateEl.attrs[COLOR_GROUP_ATTRIBUTE];
       // The copy's own source group is resolved again here; only an authored group carries over.
       const colorGroup = colorGroupOf(
         clip,
@@ -3734,20 +4614,87 @@ export function patchComposition(
           ? undefined
           : copied,
       );
-      inserts.set(at, [
-        ...(inserts.get(at) ?? []),
-        `\n${copyMarkup(snapshot, template, clip, stacking !== null, mix, under(clip.id), hostedComposition, implicit.get(clip.id), colorGroup)}`,
-      ]);
-      continue;
+      markup = copyMarkup(
+        snapshot,
+        template,
+        clip,
+        normalizeTracks,
+        mix,
+        under(clip.id),
+        hostedComposition,
+        implicit.get(clip.id),
+        colorGroup,
+      );
+      audioGroupAfterPass1 =
+        clip.authoredAudioGroupId !== template.authoredAudioGroupId
+          ? clip.authoredAudioGroupId
+          : !template.authoredAudioGroupId &&
+              !clip.authoredAudioGroupId &&
+              template.hasAudio
+            ? undefined
+            : templateEl.attrs["data-audio-group"];
+    } else {
+      const template = previous.get(origin.copyOf)!;
+      const element = parsed.elements.get(template.id)!;
+      at = elementEnd(parsed, element, template.id);
+      anchor = element;
+      prefix = `\n${indentOf(html, element.start)}`;
+      const colorGroup = colorGroupOf(
+        clip,
+        element.attrs[COLOR_GROUP_ATTRIBUTE],
+      );
+      markup = copyMarkup(
+        parsed,
+        template,
+        clip,
+        normalizeTracks,
+        mix,
+        under(clip.id),
+        hostedComposition,
+        implicit.get(clip.id),
+        colorGroup,
+      );
+      audioGroupAfterPass1 =
+        clip.authoredAudioGroupId !== template.authoredAudioGroupId
+          ? clip.authoredAudioGroupId
+          : !template.authoredAudioGroupId &&
+              !clip.authoredAudioGroupId &&
+              template.hasAudio
+            ? undefined
+            : element.attrs["data-audio-group"];
     }
-    const template = previous.get(origin.copyOf)!;
-    const element = parsed.elements.get(template.id)!;
-    const at = elementEnd(parsed, element, template.id);
-    const colorGroup = colorGroupOf(clip, element.attrs[COLOR_GROUP_ATTRIBUTE]);
-    inserts.set(at, [
-      ...(inserts.get(at) ?? []),
-      `\n${indentOf(html, element.start)}${copyMarkup(parsed, template, clip, stacking !== null, mix, under(clip.id), hostedComposition, implicit.get(clip.id), colorGroup)}`,
-    ]);
+    const list = inserts.get(at) ?? [];
+    const insertIndex = list.length;
+    list.push(`${prefix}${markup}`);
+    inserts.set(at, list);
+    if (persistTrackMix) {
+      recordPass1Insert(anchor, markup);
+      const targetGroup =
+        (clip.hasAudio || clip.versionSilent) && !clip.authoredAudioGroupId
+          ? memberships.get(clip.track)
+          : undefined;
+      if (
+        clip.hasAudio &&
+        !clip.authoredAudioGroupId &&
+        audioGroupAfterPass1 !== targetGroup
+      )
+        joining = true;
+      if (
+        targetGroup !== undefined ||
+        (!clip.hasAudio &&
+          audioGroupAfterPass1 !== undefined &&
+          existingManagedGroupIds.has(audioGroupAfterPass1))
+      ) {
+        pendingNewClips.push({
+          at,
+          insertIndex,
+          prefix,
+          markup,
+          clip,
+          audioGroupAfterPass1,
+        });
+      }
+    }
   }
   // The look carries the root's own length string: the preview clamps a look that outlasts the
   // root by any rounding, and that mismatch sends every later edit to a full recompile.
@@ -3758,11 +4705,21 @@ export function patchComposition(
       ? parsed.root.attrs["data-duration"]!
       : String(toSeconds(after.duration, fps));
   edits.push(
-    ...lookEdits(parsed, after, spans, inserts, lastClip, rootDuration),
+    ...lookEdits(
+      parsed,
+      after,
+      inserts,
+      getLastClip,
+      rootDuration,
+      recordPass1Attrs,
+      (el) => removedElements?.add(el),
+      (anchor, _at, markup) => recordPass1Insert(anchor, markup),
+    ),
   );
   for (const [src, element] of parsed.sourceGradeGroups) {
     const grade = after.sourceGrades?.[src];
     if (!grade) {
+      removedElements?.add(element);
       const lineStart = html.lastIndexOf("\n", element.start - 1);
       const ownLine =
         lineStart >= 0 &&
@@ -3772,12 +4729,15 @@ export function patchComposition(
         end: Math.max(element.openEnd, element.end),
         text: "",
       });
-    } else if (!Bun.deepEquals(before.sourceGrades?.[src], grade))
+    } else if (!Bun.deepEquals(before.sourceGrades?.[src], grade)) {
+      const gradeChanges: AttributeChange[] = [
+        [GRADE_ATTRIBUTE, writeGrade(grade)],
+      ];
+      recordPass1Attrs(element, gradeChanges);
       edits.push(
-        ...attributeEdits(openingTag(spans, element, element.attrs.id!), html, [
-          [GRADE_ATTRIBUTE, writeGrade(grade)],
-        ]),
+        ...openingTagEdits(html, element, element.attrs.id!, gradeChanges),
       );
+    }
   }
   const newGroups = [...sourceGroups].filter(
     ([src]) => !parsed.sourceGradeGroups.has(src),
@@ -3785,20 +4745,25 @@ export function patchComposition(
   if (newGroups.length) {
     const at = parsed.root.openEnd;
     const indent = indentOf(html, parsed.root.start) + "  ";
+    const groupTags = newGroups.map(
+      ([src, id]) =>
+        `<hf-color-group${attributeMarkup([
+          ["id", id],
+          [SOURCE_GRADE_ATTRIBUTE, src],
+          [GRADE_ATTRIBUTE, writeGrade(after.sourceGrades![src]!)!],
+        ])}></hf-color-group>`,
+    );
     inserts.set(at, [
-      ...newGroups.map(
-        ([src, id]) =>
-          `\n${indent}<hf-color-group${attributeMarkup([
-            ["id", id],
-            [SOURCE_GRADE_ATTRIBUTE, src],
-            [GRADE_ATTRIBUTE, writeGrade(after.sourceGrades![src]!)!],
-          ])}></hf-color-group>`,
-      ),
+      ...groupTags.map((tag) => `\n${indent}${tag}`),
       ...(inserts.get(at) ?? []),
     ]);
+    if (persistTrackMix) {
+      insertedAtRootStart.unshift(...groupTags);
+      for (let i = 0; i < pendingNewClips.length; i++)
+        if (pendingNewClips[i]!.at === at)
+          pendingNewClips[i]!.insertIndex += groupTags.length;
+    }
   }
-  for (const [at, texts] of inserts)
-    edits.push({ start: at, end: at, text: texts.join("") });
 
   const previousGroups = new Map(
     before.authoredAudioGroups?.map((group) => [group.id, group]),
@@ -3815,12 +4780,14 @@ export function patchComposition(
           (element) => !isManagedAudioGroup(element),
         )
       : [];
+  const addedGroupEdits: Edit[] = [];
   if (addedGroups.length) {
     const last = declarations.at(-1);
     const at = last ? last.end : parsed.root.openEnd;
     const indent = last
       ? indentOf(html, last.start)
       : indentOf(html, parsed.root.start) + "  ";
+    const rawTags: string[] = [];
     const tags = addedGroups.map((group) => {
       if (parsed.ids.has(group.id))
         throw new TimelineError(
@@ -3837,13 +4804,19 @@ export function patchComposition(
           ? [["data-fx-chain", writeFxChain(group.fx)] as const]
           : []),
       ]);
-      return `\n${indent}<hf-audio-group${attributes}></hf-audio-group>`;
+      const tag = `<hf-audio-group${attributes}></hf-audio-group>`;
+      rawTags.push(tag);
+      return `\n${indent}${tag}`;
     });
-    edits.push({
+    addedGroupEdits.push({
       start: at,
       end: at,
       text: tags.join("") + "\n",
     });
+    if (persistTrackMix) {
+      for (let i = 0; i < rawTags.length; i++)
+        recordPass1Insert(last ?? null, rawTags[i]!);
+    }
   }
   for (const element of declarations) {
     const id = element.attrs.id;
@@ -3856,6 +4829,7 @@ export function patchComposition(
           "unsupported",
           `Audio group ${id} holds other elements. Remove it in the source.`,
         );
+      removedElements?.add(element);
       edits.push({
         start: leadingSpace(html, element.start),
         end: element.end,
@@ -3885,10 +4859,10 @@ export function patchComposition(
         ? [["data-automation", null] as const]
         : []),
     ];
-    if (changes.length)
-      edits.push(
-        ...attributeEdits(openingTag(spans, element, id), html, changes),
-      );
+    if (changes.length) {
+      recordPass1Attrs(element, changes);
+      edits.push(...openingTagEdits(html, element, id, changes));
+    }
   }
 
   const rootChanges: AttributeChange[] = [
@@ -3919,27 +4893,137 @@ export function patchComposition(
       ],
     );
   }
-  if (rootChanges.length)
-    edits.push(
-      ...attributeEdits(
-        openingTag(spans, parsed.root, "root"),
-        html,
-        rootChanges,
-      ),
-    );
-  const output = applyEdits(html, edits);
-  const mediaLengths = new Map(parsed.mediaLengths);
-  for (const clip of after.clips) {
-    for (const version of clip.versions ?? [])
-      if (version.sourceDuration && !mediaLengths.has(version.src))
-        mediaLengths.set(version.src, version.sourceDuration);
-    if (clip.src && clip.sourceDuration && !mediaLengths.has(clip.src))
-      mediaLengths.set(clip.src, clip.sourceDuration);
+  if (rootChanges.length) {
+    recordPass1Attrs(parsed.root, rootChanges);
+    edits.push(...openingTagEdits(html, parsed.root, "root", rootChanges));
   }
+
+  if (persistTrackMix) {
+    let identities: Map<string, string> | undefined;
+    if (joining) {
+      const rootStartNodes = insertedAtRootStart.length
+        ? parseElements(insertedAtRootStart.join("\n")).roots
+        : [];
+      const afterNodes = new Map<SourceElement, SourceElement[]>();
+      if (insertedAfterRaw?.size) {
+        for (const [anchor, snippets] of insertedAfterRaw)
+          afterNodes.set(anchor, parseElements(snippets.join("\n")).roots);
+      }
+      const fastIdentities = mintJoiningHfIds(
+        parsed,
+        editedAttrs!,
+        removedElements!,
+        rootStartNodes,
+        afterNodes,
+        editedTextCount,
+      );
+      if (fastIdentities) {
+        identities = fastIdentities;
+      } else {
+        const pass1Edits = [...edits];
+        for (let i = 0; i < pendingExisting.length; i++) {
+          const item = pendingExisting[i]!;
+          if (item.pass1Changes.length)
+            pass1Edits.push(
+              ...openingTagEdits(
+                html,
+                item.element,
+                item.clip.id,
+                item.pass1Changes,
+              ),
+            );
+        }
+        for (const [at, texts] of inserts)
+          pass1Edits.push({ start: at, end: at, text: texts.join("") });
+        pass1Edits.push(...addedGroupEdits);
+        const pass1Output = applyEdits(html, pass1Edits);
+        identities = new Map(
+          scopeElements(
+            parseElements(ensureHfIds(pass1Output)).roots,
+            parsed.scope,
+          ).flatMap(({ attrs }) =>
+            attrs.id && attrs["data-hf-id"]
+              ? [[attrs.id, attrs["data-hf-id"]] as const]
+              : [],
+          ),
+        );
+      }
+    }
+
+    for (let i = 0; i < pendingExisting.length; i++) {
+      const { clip, element, pass1Changes, wroteAnonId, audioGroupAfterPass1 } =
+        pendingExisting[i]!;
+      const combined = [...pass1Changes];
+      if ((clip.hasAudio || clip.versionSilent) && !clip.authoredAudioGroupId) {
+        const groupId = memberships.get(clip.track)!;
+        if (audioGroupAfterPass1 !== groupId || /[&"'<>`]/.test(groupId))
+          combined.push(["data-audio-group", groupId]);
+        if (
+          identities &&
+          !element.attrs["data-hf-id"] &&
+          (Boolean(element.attrs.id) || wroteAnonId) &&
+          identities.has(clip.id)
+        )
+          combined.push(["data-hf-id", identities.get(clip.id)!]);
+        if (parsed.anonymous.has(clip.id) && !wroteAnonId)
+          combined.push(["id", clip.id]);
+      } else if (
+        !clip.hasAudio &&
+        audioGroupAfterPass1 !== undefined &&
+        existingManagedGroupIds.has(audioGroupAfterPass1)
+      ) {
+        combined.push(["data-audio-group", null]);
+      }
+      if (combined.length)
+        edits.push(...openingTagEdits(html, element, clip.id, combined));
+    }
+
+    for (let i = 0; i < pendingNewClips.length; i++) {
+      const { at, insertIndex, prefix, markup, clip, audioGroupAfterPass1 } =
+        pendingNewClips[i]!;
+      const tmChanges: AttributeChange[] = [];
+      if ((clip.hasAudio || clip.versionSilent) && !clip.authoredAudioGroupId) {
+        tmChanges.push(["data-audio-group", memberships.get(clip.track)!]);
+        if (identities?.has(clip.id))
+          tmChanges.push(["data-hf-id", identities.get(clip.id)!]);
+      } else if (
+        !clip.hasAudio &&
+        audioGroupAfterPass1 !== undefined &&
+        existingManagedGroupIds.has(audioGroupAfterPass1)
+      ) {
+        tmChanges.push(["data-audio-group", null]);
+      }
+      if (tmChanges.length)
+        inserts.get(at)![insertIndex] =
+          `${prefix}${patchElementTagMarkup(markup, tmChanges)}`;
+    }
+
+    edits.push(...trackMixGroupEdits);
+    if (insertedManagedGroups.length)
+      edits.push({
+        start: parsed.root.openEnd,
+        end: parsed.root.openEnd,
+        text: insertedManagedGroups.join("\n"),
+      });
+  }
+
+  for (const [at, texts] of inserts)
+    edits.push({ start: at, end: at, text: texts.join("") });
+  edits.push(...addedGroupEdits);
+
+  const output = applyEdits(html, edits);
   // A clip that names no length and starts after the composition ends shows nothing. Once the
   // edit moves that end past its start HyperFrames shows it, which the edit didn't make, so it is
   // refused. The written source decides that, read as any later read will.
   if (parsed.offScreen) {
+    const mediaLengths = new Map(parsed.mediaLengths);
+    for (const clip of after.clips) {
+      for (const version of clip.versions ?? [])
+        if (version.sourceDuration && !mediaLengths.has(version.src))
+          mediaLengths.set(version.src, version.sourceDuration);
+      if (clip.src && clip.sourceDuration && !mediaLengths.has(clip.src))
+        mediaLengths.set(clip.src, clip.sourceDuration);
+    }
     const ids = new Set(after.clips.map(({ id }) => id));
     const shown = projectComposition(compositionMarkup(output, parsed.scope), {
       mediaLengths,
@@ -3950,21 +5034,7 @@ export function patchComposition(
         `Clip ${shown.element.attrs.id || shown.element.attrs["data-hf-id"] || "clip"} names no length and starts after the composition ends, so nothing shows it. This edit would bring it on screen; give it a data-duration first.`,
       );
   }
-  // Unity buses are projected for playback; persist routing only once a track fader is used.
-  if (
-    !after.tracks.some((track) => track.volume !== 1 || track.fx.length) &&
-    !managedAudioGroups(parsed.root).length
-  )
-    return output;
-  return applyTrackMix(
-    parseComposition(output, settingsOf(after), {
-      scope: parsed.scope,
-      fonts: parsed.fonts,
-      mediaLengths,
-      silentMedia: readBack?.silentMedia,
-      mediaFiles: readBack?.mediaFiles,
-    }),
-  );
+  return output;
 }
 
 /** A copied element keeps its media paths when pasted into another composition folder. */
@@ -3989,9 +5059,6 @@ export function rebaseClipboard(
         .join("/") + suffix
     );
   };
-  const spans = new Map(
-    scanHtmlOpeningTags(parsed.html).map((span) => [span.start, span]),
-  );
   const edits: Edit[] = [];
   for (const element of descendants(parsed.roots, true)) {
     const changes: AttributeChange[] = [];
@@ -4019,11 +5086,7 @@ export function rebaseClipboard(
     }
     if (changes.length)
       edits.push(
-        ...attributeEdits(
-          openingTag(spans, element, "clipboard"),
-          parsed.html,
-          changes,
-        ),
+        ...openingTagEdits(parsed.html, element, "clipboard", changes),
       );
   }
   const rebased = parseComposition(
