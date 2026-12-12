@@ -506,12 +506,15 @@ function placed({
     throw new Error("A placed clip with nothing visible was planned.");
   const across = (content.right - content.left) / picture.width;
   const down = (content.bottom - content.top) / picture.height;
-  // The picture's own pixels that show, which the planner checked are whole.
+  // Round each source edge independently. An Inset can cut between samples even though
+  // its destination below lands on whole pixels.
+  const x = Math.round((shown.left - content.left) / across);
+  const y = Math.round((shown.top - content.top) / down);
   const crop = {
-    x: Math.round((shown.left - content.left) / across),
-    y: Math.round((shown.top - content.top) / down),
-    width: Math.round((shown.right - shown.left) / across),
-    height: Math.round((shown.bottom - shown.top) / down),
+    x,
+    y,
+    width: Math.round((shown.right - content.left) / across) - x,
+    height: Math.round((shown.bottom - content.top) / down) - y,
   };
   // Unrotated on whole pixels, it is resized to its box and laid there with no warp.
   const target = wholePixels(placement, shown, frame);

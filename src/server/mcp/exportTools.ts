@@ -31,7 +31,7 @@ export function registerExportTools(
     "export_start",
     {
       description:
-        'Start an MP4, MOV, WebM, GIF, or DaVinci Resolve export and return a jobId to poll with export_status. With no range, exports use In to Out when both are marked, otherwise the whole timeline. Resolve only exports the whole timeline: pass range: "timeline" when In and Out are both marked. It writes FCPXML, rendered ProRes layers, marker EDL, and Summary.txt. Set copyMedia to include copies. For Resolve, filename names the folder. For other formats the defaults are Standard quality, composition size and rate, and the next free project name in .cutroom/renders; maxBitrate caps an MP4 picture in Mbps. Explicit frame ranges are half-open. Choose an absolute existing directory. Only one export can run across all projects and clients.',
+        'Start an MP4, MOV, WebM, GIF, or DaVinci Resolve export and return a jobId to poll with export_status. With no range, exports use In to Out when both are marked, otherwise the whole timeline. Resolve only exports the whole timeline: pass range: "timeline" when In and Out are both marked. It writes FCPXML, rendered ProRes layers, marker EDL, and Summary.txt. Set copyMedia to include copies. For Resolve, filename names the folder. For other formats the defaults are Standard quality, composition size and rate, and the next free project name in .cutroom/renders; maxBitrate caps an MP4 picture in Mbps; loudness -16 or -14 delivers the sound at that LUFS, and omitted leaves the mix as it is, whatever the Export dialog last used. Explicit frame ranges are half-open. Choose an absolute existing directory. Only one export can run across all projects and clients.',
       inputSchema: ExportStartSchema.safeExtend({ projectId: z.string() }),
       annotations: edit,
     },
@@ -88,7 +88,7 @@ export function registerExportTools(
     "export_status",
     {
       description:
-        "Poll the jobId from export_start for status, stage, progress from 0 to 100, failure cause, and final outputPath. Pass projectId instead for that project's latest export, running or finished in the last five minutes. A completed Resolve job also returns result with its package files and notes. Video jobs include byte size and estimated time for stages with enough frames measured.",
+        "Poll the jobId from export_start for status, stage, progress from 0 to 100, failure cause, and final outputPath. Pass projectId instead for that project's latest export, running or finished in the last five minutes. A completed Resolve job also returns result with its package files and notes. Video jobs include byte size and estimated time for stages with enough frames measured. For layered MP4 exports, notes include the numbers of overlays rendered and reused. A finished export started with loudness returns loudness {lufs, truePeak, gainDb, limitedDb}: lufs and truePeak (dBTP) measured from the file, the gain applied to reach the target, and the most the -1.5 dBTP limiter lowered a peak, in dB.",
       inputSchema: {
         jobId: job.jobId.optional(),
         projectId: z.string().optional(),

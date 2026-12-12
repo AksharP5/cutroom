@@ -45,7 +45,10 @@ import {
 import type { ReviewActor } from "../../shared/review";
 import { AcceptRowSchema } from "../../shared/timeline/reviewChanges";
 import { HttpError } from "../../shared/errors";
-import { ExportDestinationSchema } from "../../shared/export";
+import {
+  ExportDefaultsSchema,
+  ExportDestinationSchema,
+} from "../../shared/export";
 import { MediaRemoveSchema, MediaRenameSchema } from "../../shared/media";
 import type { JobState } from "../../shared/jobs";
 import type { MediaClip, Project } from "../../shared/project";
@@ -172,7 +175,18 @@ export function createProjectRoutes(
     return c.json({
       directory,
       filename: await nextExportName(directory, query.filename),
+      loudness: await projectViews.readExportLoudness(project),
     });
+  });
+  // The Export dialog's loudness target, remembered for the project outside its history.
+  api.put("/projects/:id/export-defaults", async (c) => {
+    const project = await store.get(c.req.param("id"));
+    const { loudness } = parseInput(
+      ExportDefaultsSchema.pick({ loudness: true }),
+      await c.req.json(),
+    );
+    await projectViews.saveExportLoudness(project, loudness);
+    return c.json({ loudness });
   });
   api.get("/projects/:id/document", async (c) => {
     const document = await store.document(await store.get(c.req.param("id")));

@@ -1,4 +1,5 @@
 import { VersionsBadge } from "./VersionsBadge";
+import { SCENE_HEIGHT, SceneStrip, sceneRuns } from "./SceneStrip";
 import { syncOffsets } from "../../shared/timeline/sync";
 import { useTrackResize } from "./heights";
 import { MIN_TRACK_HEIGHT, MAX_TRACK_HEIGHT } from "../../shared/timeline/view";
@@ -1389,6 +1390,8 @@ export function Timeline({
   const [trackDrag, setTrackDrag] = useState(false);
   const draggingMedia =
     useSyncExternalStore(subscribeMediaDrag, mediaDrag) !== null;
+  const scenes = useMemo(() => sceneRuns(timeline), [timeline]);
+  const sceneHeight = scenes.length ? SCENE_HEIGHT : 0;
   const rowSizes = useMemo(
     () => ({
       ...sizes.rows,
@@ -1404,11 +1407,11 @@ export function Timeline({
       ...(viewSettings.density === "normal" && room > 0
         ? {
             // The last track's resize handle hangs a pixel below the room, which would scroll.
-            fill: { height: room - 1, compact: sizes.compact },
+            fill: { height: room - sceneHeight - 1, compact: sizes.compact },
           }
         : {}),
     }),
-    [sizes, viewSettings, draggingMedia, trackDrag, room],
+    [sizes, viewSettings, draggingMedia, trackDrag, room, sceneHeight],
   );
   const layout = useMemo(
     () => trackRows(shownTracks, rowSizes),
@@ -2070,8 +2073,14 @@ export function Timeline({
   return (
     <div className="tl" style={{ "--span": SPAN }}>
       <div className="tl-scroll" ref={scroller}>
-        <div className="tl-grid" ref={grid} style={{ "--frames": frames }}>
+        <div
+          className="tl-grid"
+          ref={grid}
+          data-scenes={scenes.length || undefined}
+          style={{ "--frames": frames, "--scene-height": `${sceneHeight}px` }}
+        >
           <div className="tl-corner" ref={header}>
+            {scenes.length > 0 && <div className="tl-scene-head">Scenes</div>}
             {createPortal(
               <div
                 className="tl-zoom"
@@ -2216,6 +2225,14 @@ export function Timeline({
             />
             <i className="tl-playhead-head" ref={playheadHead} data-unscaled />
           </div>
+          {scenes.length > 0 && (
+            <SceneStrip
+              timeline={timeline}
+              runs={scenes}
+              linked={linkedSelection}
+              onSelect={onSelect}
+            />
+          )}
           <div
             className="tl-heads"
             style={{ minHeight: layout.height }}

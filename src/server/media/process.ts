@@ -68,8 +68,16 @@ export function startMediaWorker(
   })();
   child.stdin.write(JSON.stringify(task));
   child.stdin.end();
+  let paused = false;
   return {
+    pause(value: boolean) {
+      if (process.platform === "win32" || stopTimeout || paused === value)
+        return;
+      signal(value ? "SIGSTOP" : "SIGCONT");
+      paused = value;
+    },
     cancel() {
+      if (paused) signal("SIGCONT");
       signal("SIGTERM");
       stopTimeout ??= setTimeout(() => signal("SIGKILL"), stopTimeoutMs);
     },
