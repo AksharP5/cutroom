@@ -3495,6 +3495,30 @@ test("slide into a gap shrinks it and stops at the next clip", () => {
   );
 });
 
+test("slide cannot jump a clip even when the landing is clear on both tracks", () => {
+  const state = timeline(
+    [
+      clip("left", 0, 25, 2),
+      ...talk("b", 30, 2, 0),
+      clip("right", 1, 33, 2, { kind: "audio", hasAudio: true }),
+    ],
+    avTracks,
+  );
+  const slide = (by: number) =>
+    run(state, { type: "slide", clipIds: ["b"], by });
+  expect(() => slide(-7)).toThrow("can slide at most 3 frames earlier");
+  expect(failure(() => slide(5))).toBe("out_of_bounds");
+  expect(positions(slide(1))).toMatchObject({
+    b: [0, 31, 2],
+    "b-sound": [1, 31, 2],
+  });
+  expect(
+    positions(
+      run(state, { type: "move", mode: "place", clipIds: ["b"], by: 5 }),
+    ),
+  ).toMatchObject({ b: [0, 35, 2], "b-sound": [1, 35, 2] });
+});
+
 test("unlink separates picture and sound, link joins them again with any partners", () => {
   const state = timeline(talk("a", 0, 30, 0), avTracks);
   const apart = run(state, { type: "unlink", clipIds: ["a"] });
