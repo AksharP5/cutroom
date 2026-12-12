@@ -63,6 +63,7 @@ import {
   type FolderIdentity,
 } from "./historyId.js";
 import { takeHistoryOwnership } from "./ownerLock.js";
+import { pinProjectFolder } from "./projectFolder.js";
 import { writeHistoryState } from "./videoState.js";
 import {
   START,
@@ -140,7 +141,14 @@ type ReplayPublished = (
   version: string,
 ) => void;
 
+export interface HistoryWrite {
+  before: string | null;
+  after: string;
+  content?: string;
+}
+
 interface HistoryWindowOptions {
+  writes?: ReadonlyMap<string, readonly HistoryWrite[]>;
   idleMs?: number;
   exclusive?: boolean;
   category?: HistoryEntry["category"];
@@ -296,7 +304,7 @@ interface Tracked {
 
 interface Group extends Pick<
   HistoryWindowOptions,
-  "accepts" | "category" | "incomplete"
+  "accepts" | "category" | "incomplete" | "writes"
 > {
   targets?: HistoryTarget[];
   id: string;
@@ -503,6 +511,7 @@ function keepTargetsOfItsFiles(entry: HistoryEntry): HistoryEntry {
 
 class Engine {
   readonly dir: string;
+  readonly root: string;
   readonly foldsCase: boolean;
   readonly folder: FolderIdentity & { dev: number };
   readonly home: string;
@@ -529,15 +538,17 @@ class Engine {
     readonly options: ProjectHistoryOptions,
     readonly projectId: string,
     readonly blobs: BlobStore,
+    root: string,
   ) {
     this.dir = resolve(options.projectDir);
+    this.root = root;
     this.home = join(options.historyRoot, projectId);
-    this.foldsCase = ignoresCase(this.dir);
-    const folder = statSync(this.dir, { throwIfNoEntry: false });
+    this.foldsCase = ignoresCase(this.root);
+    const folder = statSync(this.root, { throwIfNoEntry: false });
     // Checked after the ownership wait, so a folder swapped for a copy meanwhile is refused.
     if (
       !folder ||
-      readId(this.dir) !== projectId ||
+      readId(this.root) !== projectId ||
       !isRecordedFolder(this.home, folder)
     )
       throw this.replaced();
@@ -573,13 +584,14 @@ class Engine {
       } finally {
         if (this.whereFolder() === "here") {
           await writeHistoryState(
-            this.dir,
+            this.root,
             this.projectId,
             this.home,
             this.log.entries,
             this.manifest(),
             manifestAt(this.log, this.log.entries.at(-1)?.id ?? START) ??
               new Map(),
+            () => this.whereFolder() === "here",
           ).catch((error) => this.options.onError?.(error));
         }
       }
@@ -640,7 +652,7 @@ class Engine {
     const unadopted = (file: { path: string }) =>
       left.has(file.path) && !this.tracked.has(file.path);
     this.adoptMediaInBackground(
-      historyFiles(this.dir).filter(unadopted),
+      historyFiles(this.root).filter(unadopted),
       this.now(),
     );
     // What changed while the project was closed is one outside entry, or the closed window's.
@@ -663,7 +675,7 @@ class Engine {
       const replaced = hashOfVersion(fileContentVersion(bytes));
       if (!replaced || replaced === after) return;
       const path = relative(realDir, absPath).split(sep).join("/");
-      if (!isHistoryPath(path)) return;
+      if (!isHistoryPath(path) || this.whereFolder() !== "here") return;
       // One chain per file, a new Map per write (forgetWritesBefore checks identity); off-chain notes were overwritten.
       this.overwritten.set(
         path,
@@ -722,7 +734,7 @@ class Engine {
         entry.files.some((file) => file.path === path),
       );
     const listed = () =>
-      historyFiles(this.dir).some((file) => file.path === MEDIA_LEDGER);
+      historyFiles(this.root).some((file) => file.path === MEDIA_LEDGER);
     const hash =
       this.log.baseline.has(MEDIA_LEDGER) || named(MEDIA_LEDGER) || !listed()
         ? null
@@ -734,7 +746,7 @@ class Engine {
 
   async firstOpen(): Promise<void> {
     const sweptAt = this.now();
-    const files = historyFiles(this.dir);
+    const files = historyFiles(this.root);
     const copied = files.filter((file) => file.size <= COPY_LATER_ABOVE_BYTES);
     const hashes = await Promise.allSettled(
       copied.map((file) =>
@@ -870,7 +882,7 @@ class Engine {
     const sweptAt = this.now();
     const changedAt = (file: { mtimeMs: number; ctimeMs: number }) =>
       Math.min(sweptAt, Math.max(file.mtimeMs, file.ctimeMs));
-    const seen = historyFiles(this.dir).filter(
+    const seen = historyFiles(this.root).filter(
       (file) => !this.adopting.has(file.path),
     );
     const heard = new Map(this.overwritten);
@@ -918,12 +930,15 @@ class Engine {
   /** The file's hash once copied in; null when it was removed before the copy (the next sweep records that). */
   async storeIfPresent(path: string): Promise<string | null> {
     try {
-      const abs = join(this.dir, path);
+      const abs = join(this.root, path);
       const { size } = await stat(abs);
       return await (isUncopied(path, size)
         ? this.blobs.reference(abs)
-        : this.blobs.put(abs));
+        : this.blobs.put(abs, () => {
+            if (this.whereFolder() !== "here") throw this.replaced();
+          }));
     } catch (error) {
+      if (error instanceof HistoryClosedError) return null;
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
       throw error;
     }
@@ -1299,6 +1314,7 @@ class Engine {
       idleMs = this.options.maxGroupMs ?? 30_000,
       exclusive,
       accepts,
+      writes,
       category,
       incomplete,
     }: HistoryWindowOptions,
@@ -1323,6 +1339,7 @@ class Engine {
         ...this.newGroup(who, label),
         idleMs,
         accepts,
+        writes,
         category,
         incomplete,
       };
@@ -1372,9 +1389,37 @@ class Engine {
     if (!this.windows.includes(window)) return window.entry ?? null;
     clearTimeout(window.idleTimer);
     await this.commitClaim();
+    await this.recoverMovedWrites(window);
     this.windows = this.windows.filter((open) => open !== window);
     window.entry = (await this.commit(window)) ?? window.entry ?? null;
     return window.entry;
+  }
+
+  async recoverMovedWrites(window: Group) {
+    if (
+      !window.writes?.size ||
+      this.whereFolder() === "here" ||
+      readId(this.root) !== this.projectId
+    )
+      return;
+    for (const [path, receipts] of window.writes) {
+      const saved = receipts.at(-1);
+      if (
+        saved?.content === undefined ||
+        !isHistoryPath(path) ||
+        isUncopied(path, Buffer.byteLength(saved.content))
+      )
+        continue;
+      const before = this.tracked.get(path)?.hash ?? null;
+      if (
+        before === saved.after ||
+        !window.accepts?.(path, before, saved.after)
+      )
+        continue;
+      if (!this.blobs.has(saved.after)) await this.storeBytes(saved.content);
+      this.tracked.set(path, { hash: saved.after, stat: "" });
+      addChange(window, path, before, saved.after);
+    }
   }
 
   /** Every pending write, open window and outside group, committed: for flush and close. */
@@ -1390,7 +1435,7 @@ class Engine {
     const parts = path.split("/");
     for (let depth = 1; depth <= parts.length; depth += 1) {
       const at = parts.slice(0, depth).join("/");
-      const stat = lstatSync(join(this.dir, at), { throwIfNoEntry: false });
+      const stat = lstatSync(join(this.root, at), { throwIfNoEntry: false });
       if (!stat) return undefined;
       if (at === path || !stat.isDirectory()) return { at, stat };
     }
@@ -1404,8 +1449,8 @@ class Engine {
     if (standing.stat.isSymbolicLink()) return standing.at;
     if (standing.at === path && !standing.stat.isDirectory()) return undefined;
     // On-disk names, so an entry `a` found at `A` on a case-insensitive disk matches its tracked paths.
-    const real = realpathSync.native(join(this.dir, standing.at));
-    const at = relative(realpathSync.native(this.dir), real)
+    const real = realpathSync.native(join(this.root, standing.at));
+    const at = relative(realpathSync.native(this.root), real)
       .split(sep)
       .join("/");
     if (standing.at !== path) return deleted.has(at) ? undefined : at;
@@ -1433,14 +1478,14 @@ class Engine {
             path
               .split("/")
               .some((part) => !part || part === "." || part === "..") ||
-            !isSafePath(this.dir, join(this.dir, path)) ||
+            !isSafePath(this.root, join(this.root, path)) ||
             !isHistoryPath(path)
           )
             throw new HistoryRefusedError(
               "The recorded project path is invalid.",
             );
           // A write cut off before its rename leaves its temp file beside the path.
-          const absolute = join(this.dir, path);
+          const absolute = join(this.root, path);
           const temp = `${basename(absolute)}.hf`;
           const folder = dirname(absolute);
           for (const name of (existsSync(folder)
@@ -1489,7 +1534,7 @@ class Engine {
       throw new HistoryRefusedError(
         `${path} is blocked during history replay.`,
       );
-    return hashFile(join(this.dir, path));
+    return hashFile(join(this.root, path));
   }
 
   /** Writes the settled inverse, with a journal for Cutroom replay and rollback on failure. */
@@ -1660,7 +1705,7 @@ class Engine {
     published?: ReplayPublished,
   ): Promise<void> {
     this.assertWritable();
-    const absolute = join(this.dir, path);
+    const absolute = join(this.root, path);
     const stale = () =>
       new HistoryRefusedError(`${path} changed during history replay.`);
     const standing = this.standingAt(path);
@@ -1710,7 +1755,8 @@ class Engine {
         hash,
         absolute,
         publish,
-        published && (() => published(path, absolute, hashVersion(hash))),
+        published &&
+          (() => published(path, join(this.dir, path), hashVersion(hash))),
       );
     }
   }
@@ -2082,13 +2128,28 @@ export async function openProjectHistory(
     options.ownerWaitMs ?? 5000,
     options.ownerUrl,
   );
+  let folder: ReturnType<typeof pinProjectFolder> | undefined;
+  const dispose = () => {
+    folder?.close();
+    release();
+  };
   try {
     const blobs = await openBlobStore(
       join(options.historyRoot, projectId, "blobs"),
     );
     const closedWindow =
       options.closedWindowAfterOwnership?.() ?? options.closedWindow;
-    const engine = new Engine({ ...options, closedWindow }, projectId, blobs);
+    if (!existsSync(options.projectDir))
+      throw new HistoryClosedError(
+        `${options.projectDir} is gone or now another project.`,
+      );
+    folder = pinProjectFolder(options.projectDir);
+    const engine = new Engine(
+      { ...options, closedWindow },
+      projectId,
+      blobs,
+      folder.path,
+    );
     const log = readLog(engine.logFile, (line) =>
       options.onError?.(
         new Error(
@@ -2107,10 +2168,10 @@ export async function openProjectHistory(
     const api = engine.api();
     return {
       ...api,
-      close: () => api.close().finally(release),
+      close: () => api.close().finally(dispose),
     };
   } catch (error) {
-    release();
+    dispose();
     throw error;
   }
 }

@@ -58,6 +58,8 @@ Cutroom serves MCP over local HTTP at `/mcp` and accepts only loopback origins. 
 
 Start with `projects_list` and keep the returned project ID. Before saving an existing file, `source_read` it and pass its exact version to `source_write`; a stale version is refused. To create a file and its parent folders, pass `expectedVersion: null`; an existing path is refused with 409.
 
+Wait for saves to finish before moving a project folder. If `source_write` reports that the folder changed, reopen the original project and check its source and history before retrying. The write may already have landed. On Linux the save stays bound to the open folder. On macOS and Windows Cutroom checks for replacement but cannot prevent a move between a check and a file operation.
+
 `source_write` only creates or edits `.html`, `.htm`, `.css`, `.js`, `.mjs`, `.cjs`, `.jsx`, `.ts`, `.tsx`, `.svg` and `.json` files. Hidden paths, agent instruction files and tooling configuration such as `package.json`, `tsconfig.json` or `vite.config.js` are refused with 403, including through symlinks, whatever the approval. History cannot undo or restore them either.
 
 `media_list` returns one row per local audio or video file a clip uses, ordered by `mediaPath`, with its use count: 25 by default, up to 100 with `limit`. Pass `nextOffset` as `offset` for the next page. A video the browser cannot decode, such as HEVC, ProRes or DNxHR, has a `proxy` field with the state of its editing proxy: `queued`, `running` with `progress` from 0 to 1, `done`, or `failed` with `error`. Asking starts it. `timeline_view` and exports always read the original file ([details](architecture.md#editing-proxies)). Every video also has a `filmstrip` field in the same shape for its timeline thumbnails.
@@ -762,7 +764,7 @@ When a run has several claimed notes, pass `noteId` to `source_write`, `timeline
 
 `export_frame` takes `projectId`, a zero-based `frame` and optional `composition` (`index.html` by default). It saves a full-size PNG of the saved composition in `.cutroom/renders`, as Save Frame does in the editor, and returns its `path` and `filename`.
 
-`export_start` takes `projectId` and optional `composition`, `range`, `format`, `quality`, `size`, `fps`, `gpu`, `maxBitrate`, `loudness`, `gifLoop`, `variables`, `copyMedia`, `filename` and `directory`, and returns a `jobId`.
+`export_start` takes `projectId` and optional `composition`, `range`, `format`, `quality`, `size`, `fps`, `gpu`, `maxBitrate`, `loudness`, `chapters`, `captions`, `gifLoop`, `variables`, `copyMedia`, `filename` and `directory`, and returns a `jobId`.
 
 - Omit `composition` to render `index.html`. Name a scene, such as `compositions/intro.html`, to render it alone at its own length, size and rate, named after the project and the scene (`Launch intro.mp4`). Another root timeline exports as `index.html` does.
 - Omit `range` to export In to Out when both are marked, otherwise the whole timeline. `"marks"` requires both marks, `"timeline"` exports everything, and `{ "start": 30, "end": 90 }` exports those frames, Out exclusive.
@@ -772,6 +774,8 @@ When a run has several claimed notes, pass `noteId` to `source_write`, `timeline
 - `fps` is 24, 25, 30 or 60, or the composition's own rate when omitted. `range` is in project frames; `export_status` reports it in the export's frames.
 - `maxBitrate` caps an MP4's picture at that many Mbps, as the dialog's Bitrate limit does. Other formats refuse it.
 - `loudness` is -16 or -14: the export measures the exported range's mix, applies one gain to reach that integrated LUFS and holds peaks under -1.5 dBTP with a true-peak limiter, as the dialog's Loudness does. Main is not changed. Omit it to leave the mix as it is, whatever the dialog last used. GIF and Resolve refuse it.
+- `chapters: true` writes `<name>.chapters.txt` from at least three named markers in the range. The first line is `0:00 Intro` unless a named marker starts the export. Chapter starts must be at least 10 seconds apart.
+- `captions: "srt"` writes `<name>.srt` from the captions track, clipped to the range. Both files use time relative to the start of the video. Request either or both with a video format. `export_start` and `export_status` then include `files`, an array of absolute paths with the video first. Wait for `complete` before opening them.
 - `gpu` (default true) encodes an MP4 drawn straight from its sources with NVENC when it works on this machine; `false` uses libx264.
 - `gifLoop` is the GIF loop count, 0 to 65535; 0 loops forever.
 - `variables` overrides the exported composition's variables, under the [same checks](#variables) as `variables_preview`. The viewer's preview overrides apply only when passed here.
