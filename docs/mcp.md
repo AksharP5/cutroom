@@ -54,7 +54,7 @@ Cutroom serves MCP over local HTTP at `/mcp` and accepts only loopback origins. 
 | `clip_version_show`, `clip_version_keep`                        | Show another version, or keep one and drop the rest.                           |
 | `export_start`, `export_status`, `export_cancel`, `export_list` | Start, follow, and cancel the editor's render jobs, and list past renders.     |
 | `export_frame`                                                  | Save one frame as a full-size PNG.                                             |
-| `audio_duck`, `audio_carve`, `audio_loudness`                   | Duck or carve a bed under the voice; normalize clips or the mix to LUFS.       |
+| `audio_duck`, `audio_carve`, `audio_loudness`                   | Duck or carve a bed under the voice; normalize clips; measure the mix.         |
 
 Start with `projects_list` and keep the returned project ID. Before saving an existing file, `source_read` it and pass its exact version to `source_write`; a stale version is refused. To create a file and its parent folders, pass `expectedVersion: null`; an existing path is refused with 409.
 
@@ -303,7 +303,7 @@ An entry is an effect, `{ type, params, enabled, label, id }`, or a preset, `{ p
 
 `audio_carve` makes room for the voice without lowering the whole bed: it cuts the bed only in the bands the voices speak in, keeping its low end and air. `bed` and `voices` work as for `audio_duck`, and `strength`, 0 to 1 (default 0.25), sets how deep and how many cuts. The cuts are peaking effects in the bed's `fx`, marked `carve`, replacing any earlier carve. The reply's `measured` gives each cut's `freq`, `gainDb` and `q`. One undo step.
 
-`audio_loudness` normalizes with an EBU R128 meter, as gain only. With `clipIds`, it sets each clip's gain so it reaches `target` LUFS (default -16), up to +12 dB; `measured.clips` gives each one's measured loudness, true peak and resulting level. With `jobId`, it measures a finished whole-timeline export from `export_start` and sets a Loudness gain effect (id `loudness`) on Main so the next export reaches `target`; export again to deliver it. A range export is refused. One undo step.
+`audio_loudness` measures with an EBU R128 meter and normalizes clips as gain only. With `clipIds`, it sets each clip's gain so it reaches `target` LUFS (default -16), up to +12 dB, as one undo step; `measured.clips` gives each one's measured loudness, true peak and resulting level. With `jobId`, it changes nothing and measures a finished export's file: `lufs` (integrated) and `truePeak` (dBTP). To deliver a mix at a loudness, pass `loudness` to [`export_start`](#export).
 
 With neither `clipIds` nor `jobId`, `audio_loudness` changes nothing and measures the timeline's mix, the same figures the Mixer's Main strip shows: `lufs` (integrated), `range` (LRA) and `truePeak` (dBTP) after Main; `loudest` and `quietest`, up to three 3-second stretches above -50 LUFS as `{start, end, lufs}` in frames; and `stems.dialogue`, `stems.music` and `stems.effects` before Main, each with `lufs`, `peak` and its `tracks`. A track's role picks its stem; without one, voice and camera sound is dialogue and other sound is music. `truePeak` is the mix before the export's peak guard. The first call on a long timeline waits for its sound to render; later fader or Main changes measure again in seconds.
 
@@ -756,7 +756,7 @@ When a run has several claimed notes, pass `noteId` to `source_write`, `timeline
 
 `export_frame` takes `projectId`, a zero-based `frame` and optional `composition` (`index.html` by default). It saves a full-size PNG of the saved composition in `.cutroom/renders`, as Save Frame does in the editor, and returns its `path` and `filename`.
 
-`export_start` takes `projectId` and optional `composition`, `range`, `format`, `quality`, `size`, `fps`, `gpu`, `maxBitrate`, `gifLoop`, `variables`, `copyMedia`, `filename` and `directory`, and returns a `jobId`.
+`export_start` takes `projectId` and optional `composition`, `range`, `format`, `quality`, `size`, `fps`, `gpu`, `maxBitrate`, `loudness`, `gifLoop`, `variables`, `copyMedia`, `filename` and `directory`, and returns a `jobId`.
 
 - Omit `composition` to render `index.html`. Name a scene, such as `compositions/intro.html`, to render it alone at its own length, size and rate, named after the project and the scene (`Launch intro.mp4`). Another root timeline exports as `index.html` does.
 - Omit `range` to export In to Out when both are marked, otherwise the whole timeline. `"marks"` requires both marks, `"timeline"` exports everything, and `{ "start": 30, "end": 90 }` exports those frames, Out exclusive.
@@ -765,6 +765,7 @@ When a run has several claimed notes, pass `noteId` to `source_write`, `timeline
 - `size` is `"project"` (the default), `"1080p"` or `"4k"`, in the composition's orientation. The page is drawn at that size, so a 4K export of a 1080p project has sharp text. A size that isn't the composition's shape is refused.
 - `fps` is 24, 25, 30 or 60, or the composition's own rate when omitted. `range` is in project frames; `export_status` reports it in the export's frames.
 - `maxBitrate` caps an MP4's picture at that many Mbps, as the dialog's Bitrate limit does. Other formats refuse it.
+- `loudness` is -16 or -14: the export measures the exported range's mix, applies one gain to reach that integrated LUFS and holds peaks under -1.5 dBTP with a true-peak limiter, as the dialog's Loudness does. Main is not changed. Omit it to leave the mix as it is, whatever the dialog last used. GIF and Resolve refuse it.
 - `gpu` (default true) encodes an MP4 drawn straight from its sources with NVENC when it works on this machine; `false` uses libx264.
 - `gifLoop` is the GIF loop count, 0 to 65535; 0 loops forever.
 - `variables` overrides the exported composition's variables, under the [same checks](#variables) as `variables_preview`. The viewer's preview overrides apply only when passed here.
@@ -776,7 +777,7 @@ One export runs at a time across all projects, from the editor or MCP. A second 
 
 When an MP4 export draws overlays separately, `export_status` includes the same counts as the editor in `notes`, for example `"Overlays: 1 rendered, 3 reused."`.
 
-`export_status` takes `jobId`, or `projectId` alone for that project's latest export, and returns `status` (`complete`, `failed` or `cancelled` when done), `stage`, `progress` from 0 to 100, `estimate` (`{ milliseconds, stage }` or null), `outputPath`, `sizeBytes`, `error` with a next step, `format`, `size`, `fps`, `range`, and once an export drawn from its sources finishes, `encoder`, with `gpuFailure` when NVENC failed and libx264 took over. Up to four videos and stills placed with `x`, `y`, `scale` and `crop` draw from their sources too. When a span needs the whole frame captured, such as a dip or blur over footage or a picture rotated, faded or zoomed over another, `captureNotes` lists it with the reason. Finished jobs stay readable for five minutes. Jobs started in the editor show here too, and agent jobs show in the editor's Export indicator.
+`export_status` takes `jobId`, or `projectId` alone for that project's latest export, and returns `status` (`complete`, `failed` or `cancelled` when done), `stage`, `progress` from 0 to 100, `estimate` (`{ milliseconds, stage }` or null), `outputPath`, `sizeBytes`, `error` with a next step, `format`, `size`, `fps`, `range`, and once an export drawn from its sources finishes, `encoder`, with `gpuFailure` when NVENC failed and libx264 took over. An export started with `loudness` returns `loudness`: `lufs` and `truePeak` (dBTP) measured from the file, the `gainDb` applied, and `limitedDb`, the most the limiter lowered a peak. Up to four videos and stills placed with `x`, `y`, `scale` and `crop` draw from their sources too. When a span needs the whole frame captured, such as a dip or blur over footage or a picture rotated, faded or zoomed over another, `captureNotes` lists it with the reason. Finished jobs stay readable for five minutes. Jobs started in the editor show here too, and agent jobs show in the editor's Export indicator.
 
 `export_cancel` takes `jobId` and returns `cancelled` once the render has stopped and its partial file is removed. A file already published stays. A native Cutroom agent can start and cancel exports only for its own run's project.
 

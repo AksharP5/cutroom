@@ -986,9 +986,11 @@ async function exportTimeline(
   request: APIRequestContext,
   info: TestInfo,
   whileOpen?: (dialog: Locator) => Promise<void>,
+  beforeExport?: (dialog: Locator) => Promise<void>,
 ) {
   await page.getByRole("button", { name: "Export", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Export", exact: true });
+  await beforeExport?.(dialog);
   const started = page.waitForResponse(
     (response) =>
       response.request().method() === "POST" &&
@@ -1892,7 +1894,7 @@ test("Space keeps the step it was set to through save, undo and reload, and rese
   await expect.poll(async () => (await music()).fx[0]?.params.wet).toBe(0.3);
 });
 
-test("Duck under voice lowers a music bed only while the voice speaks, Normalize loudness sets clip gain, and a measured export normalizes the mix to -16 LUFS", async ({
+test("Duck under voice lowers a music bed only while the voice speaks, Normalize loudness sets clip gain, and an export at -16 LUFS delivers the mix there", async ({
   page,
   request,
 }, info) => {
@@ -1983,37 +1985,30 @@ test("Duck under voice lowers a music bed only while the voice speaks, Normalize
     .not.toBeNull();
   const voiceGain = (await clip("narration")).volume!;
 
-  // A measured export normalizes the mix; the next export reaches -16 LUFS.
-  const lufs = async (dialog: Locator) => {
-    const row = dialog.getByText(/^-?\d+\.\d LUFS/);
-    await expect(row).toBeVisible();
-    return Number.parseFloat((await row.textContent())!);
-  };
-  let before = 0;
-  await exportTimeline(page, request, info, async (dialog) => {
-    before = await lufs(dialog);
-    await dialog
-      .getByRole("button", { name: "Normalize mix to -16 LUFS" })
-      .click();
-    await expect(dialog).toContainText("Export again to hear it.");
-  });
-  expect((await read()).timeline.main?.fx[0]?.params.gain).toBeCloseTo(
-    -16 - before,
-    1,
-  );
-  let after = 0;
-  const normalized = await exportTimeline(
+  // The mix exports as the meter shows it. The voice is left and the bed right, so the meter
+  // and the file show each on its own.
+  const plain = await exportTimeline(page, request, info);
+  const evidence = await meterAgainst(page, info, plain, [2, 4.5, 7]);
+
+  // An export at -16 LUFS delivers the mix there and leaves Main alone.
+  let delivered = 0;
+  await exportTimeline(
     page,
     request,
     info,
     async (dialog) => {
-      after = await lufs(dialog);
+      const row = dialog.getByText(/^-?\d+\.\d LUFS, peaks -?\d+\.\d dBTP/);
+      await expect(row).toBeVisible();
+      delivered = Number.parseFloat((await row.textContent())!);
       await page.screenshot({ path: info.outputPath("normalized.png") });
     },
+    async (dialog) => {
+      await dialog.getByRole("combobox", { name: "Loudness" }).click();
+      await page.getByRole("option", { name: "-16 LUFS", exact: true }).click();
+    },
   );
-  expect(Math.abs(after + 16)).toBeLessThan(0.5);
-  // The voice is left and the bed right, so the meter and the file show each on its own.
-  const evidence = await meterAgainst(page, info, normalized, [2, 4.5, 7]);
+  expect(Math.abs(delivered + 16)).toBeLessThan(0.3);
+  expect((await read()).timeline.main).toEqual(initial.main);
 
   await writeFile(
     info.outputPath("duck-loudness.json"),
@@ -2022,7 +2017,7 @@ test("Duck under voice lowers a music bed only while the voice speaks, Normalize
         duck,
         voiceGainDb: 20 * Math.log10(voiceGain),
         meterAgainstExport: evidence,
-        mixLufs: { before, after },
+        deliveredLufs: delivered,
       },
       null,
       2,

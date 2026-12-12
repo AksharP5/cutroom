@@ -170,8 +170,13 @@ async function pooled<T, R>(
   return results;
 }
 
-async function run(args: string[], output: "stdout" | "stderr") {
+async function run(
+  args: string[],
+  output: "stdout" | "stderr",
+  signal?: AbortSignal,
+) {
   const child = Bun.spawn([ffmpeg(), ...args], {
+    signal,
     stdout: output === "stdout" ? "pipe" : "ignore",
     stderr: "pipe",
   });
@@ -283,6 +288,7 @@ async function decodeClips(
 export async function measureLoudness(
   path: string,
   part?: { clip: Clip; fps: Timeline["fps"] },
+  signal?: AbortSignal,
 ) {
   const sound = part && soundWindow(part.clip, part.fps);
   const read =
@@ -305,6 +311,7 @@ export async function measureLoudness(
       "-",
     ],
     "stderr",
+    signal,
   );
   const summary = stderr.slice(stderr.lastIndexOf("Summary:"));
   const integrated = Number(/I:\s+(-?[\d.]+|-inf) LUFS/.exec(summary)?.[1]);
