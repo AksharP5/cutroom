@@ -36,6 +36,7 @@ import { ViewerHud } from "./ViewerHud";
 import {
   afterEditBurst,
   editsLanding,
+  loadTimeline,
   ROOT_COMPOSITION,
   useTimeline,
 } from "./timeline";
@@ -284,6 +285,7 @@ export function Viewer({
   > | null>(null);
   const scriptReady = useRef(0);
   const failedRevision = useRef(0);
+  const timelineError = useWorkspace((state) => state.editorErrors.timeline);
   // Readiness follows acknowledgments and painted pixels without rendering React per frame.
   useLayoutEffect(() => {
     const element = stage.current;
@@ -296,15 +298,16 @@ export function Viewer({
         canvas?.dataset.frame === String(frame) &&
         canvas.dataset.standin === "false";
       const pendingScript =
-        scriptRevision !== null &&
-        scriptRevision !== "saving" &&
-        scriptRevision.revision > scriptReady.current;
-      const source = canvas?.dataset.source;
-      const savedSource =
-        change.path === composition && change.version !== null;
-      const canvasMatches = savedSource
-        ? source === change.version
-        : pendingScript && !!source && source !== scriptRevision.previous;
+        scriptRevision !== "saving" && scriptRevision > scriptReady.current;
+      const canvasMatches =
+        !pendingScript ||
+        !pipelineActive ||
+        (pipeline.current?.still?.revision ===
+          useTimeline.getState().view?.revision &&
+          !!canvas?.dataset.source &&
+          (change.path !== composition ||
+            !change.version ||
+            canvas.dataset.source === change.version));
       const ready =
         handoff.kind === "showing" &&
         currentDocument &&
@@ -312,9 +315,10 @@ export function Viewer({
         !preview.hasAttribute("data-seek-pending") &&
         preview.getAttribute("data-standin") !== "true" &&
         (!pipelineActive || state.kind !== "stopped" || canvasShows) &&
-        (!pipelineActive || !pendingScript || canvasMatches);
+        (!pendingScript || !timelineError) &&
+        canvasMatches;
       if (handoff.kind === "failed") failedRevision.current = revision;
-      if (pendingScript && revision >= scriptRevision.revision) {
+      if (pendingScript && revision >= scriptRevision) {
         if (ready || failedRevision.current === revision) {
           if (ready) scriptReady.current = revision;
           waitingForScript.current?.resolve(ready);
@@ -331,8 +335,9 @@ export function Viewer({
         pipelineActive &&
         state.kind === "stopped" &&
         canvasShows &&
-        savedSource &&
-        canvasMatches;
+        change.path === composition &&
+        change.version !== null &&
+        canvas.dataset.source === change.version;
       if (ready || canvasCurrent) showWait(null);
       else if (fallback === "unavailable")
         showWait("Preview unavailable", true);
@@ -376,6 +381,7 @@ export function Viewer({
   }, [
     handoff,
     scriptRevision,
+    timelineError,
     change,
     composition,
     currentDocument,
@@ -718,11 +724,9 @@ export function Viewer({
     refresh.current?.push(change);
   }, [change]);
   useLayoutEffect(() => {
+    const closing = new AbortController();
     transport.waitToStart(() => {
-      if (
-        scriptRevision === "saving" ||
-        (scriptRevision && scriptRevision.revision > scriptReady.current)
-      ) {
+      if (scriptRevision === "saving" || scriptRevision > scriptReady.current) {
         if (
           failedRevision.current === shownRevision.current &&
           scriptRevision !== "saving"
@@ -730,8 +734,21 @@ export function Viewer({
           failedRevision.current = 0;
           reload(shownRevision.current);
         }
-        waitingForScript.current ??= Promise.withResolvers<boolean>();
-        return { required: waitingForScript.current.promise };
+        const start = (waitingForScript.current ??=
+          Promise.withResolvers<boolean>());
+        if (
+          scriptRevision === "saving" ||
+          !useWorkspace.getState().editorErrors.timeline
+        )
+          return { required: start.promise };
+        return {
+          required: loadTimeline(projectId, closing.signal).then(() =>
+            closing.signal.aborted ||
+            useWorkspace.getState().editorErrors.timeline
+              ? false
+              : start.promise,
+          ),
+        };
       }
       if (!timingEligible.current) return null;
       const saving = editsLanding(projectId, shownComposition.current);
@@ -740,7 +757,10 @@ export function Viewer({
         await refresh.current?.idle();
       });
     });
-    return () => transport.waitToStart(null);
+    return () => {
+      closing.abort();
+      transport.waitToStart(null);
+    };
   }, [projectId, scriptRevision]);
   // HyperFrames reads variables once as a document starts, so new overrides need a new document.
   // It loads over the last picture, as an edit's reload does.

@@ -503,7 +503,7 @@ export const ScriptPanel = memo(function ScriptPanel({
           `/projects/${projectId}/source?path=${encodeURIComponent(active.sourceFile)}`,
           SourceSchema,
         );
-        const result = await api(
+        return api(
           `/projects/${projectId}/transcripts/${active.id}/cuts`,
           TranscriptEditSchema,
           json("POST", {
@@ -512,22 +512,16 @@ export const ScriptPanel = memo(function ScriptPanel({
             expectedVersion: source.version,
           }),
         );
-        return { result, version: source.version };
       });
       scriptEdits.setState({
         projectId,
         composition: active.sourceFile,
-        replaced: edit.then(
-          ({ result, version }) =>
-            input.action === "restore" || result.removed.length
-              ? version
-              : null,
-          () => null,
+        saved: edit.then(
+          ({ removed }) => input.action === "restore" || removed.length > 0,
+          () => false,
         ),
       });
-      const {
-        result: { removed, ...view },
-      } = await edit;
+      const { removed, ...view } = await edit;
       // The reply is the script after the cut, so it shows now rather than after the refresh
       // the edit starts, which waits behind the timeline and preview reloads.
       cutReplies.current++;

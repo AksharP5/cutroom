@@ -17,12 +17,11 @@ export function dispatchNote(projectId: string, event: NoteEvent) {
 }
 
 const changes = new Map<string, Promise<void>>();
-export type ScriptRevision =
-  "saving" | { revision: number; previous: string } | null;
+export type ScriptRevision = "saving" | number;
 export const scriptEdits = createStore<{
   projectId: string;
   composition: string;
-  replaced: Promise<string | null>;
+  saved: Promise<boolean>;
 } | null>(() => null);
 export const unobservedNoteHistory = new Map<string, string>();
 export const hasQueuedNoteChange = (projectId: string) =>

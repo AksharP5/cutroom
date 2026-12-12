@@ -203,55 +203,13 @@ export function EditPage({
     path: string;
     version: string | null;
   }>({ revision: 0, path: "", version: null });
-  const previewRevision = useRef(0);
-  const [scriptRevision, setScriptRevision] = useState<ScriptRevision>(null);
-  const source = useRef({ revision: 0, version: null as string | null });
-  function refreshPreview(path: string, version: string | null) {
-    const revision = ++previewRevision.current;
-    if (path === useTimeline.getState().composition)
-      source.current = { revision, version };
-    setPreviewChange({ revision, path, version });
-  }
+  const [scriptRevision, setScriptRevision] = useState<ScriptRevision>(0);
   const [zoom, setZoom] = useState<Zoom>("fit");
   const [fullscreen, setFullscreen] = useState(false);
   const historyUnavailable = useTimeline(
     (state) => state.history.historyUnavailable,
   );
   const composition = useTimeline((state) => state.composition);
-  useEffect(() => {
-    let required: ScriptRevision = null;
-    let latest: Promise<string | null> | null = null;
-    let open = true;
-    const stop = scriptEdits.subscribe((edit) => {
-      if (edit?.projectId !== projectId || edit.composition !== composition)
-        return;
-      const before = previewRevision.current;
-      latest = edit.replaced;
-      setScriptRevision("saving");
-      void edit.replaced.then(async (version) => {
-        const saving = editsLanding(projectId, composition);
-        await saving;
-        if (!open) return;
-        if (version !== null) {
-          // The watcher and save reply can arrive in either order.
-          const seen = source.current;
-          if (seen.revision <= before || (!saving && seen.version === version))
-            refreshPreview(composition, null);
-          required = { revision: previewRevision.current, previous: version };
-        }
-        if (edit.replaced === latest) {
-          if (version === null) transport.cancelStart();
-          setScriptRevision(required);
-        }
-      });
-    });
-    return () => {
-      open = false;
-      stop();
-      transport.cancelStart();
-      setScriptRevision(null);
-    };
-  }, [projectId, composition]);
   /** The timeline to open is known, so the viewer loads only that one. */
   const opened = useTimeline((state) => state.projectId === projectId);
   const missingRoot = useWorkspace(
@@ -292,8 +250,49 @@ export function EditPage({
   useEffect(() => {
     const closing = new AbortController();
     transport.seek(0);
-    const unsubscribe = useTimeline.subscribe(({ view }) => {
-      if (view) transport.setTimeline(view.timeline);
+    let revision = 0;
+    let sourceRevision = 0;
+    let required = 0;
+    let latest: Promise<boolean> | null = null;
+    const refreshPreview = (path: string, version: string | null) => {
+      revision++;
+      if (path === useTimeline.getState().composition)
+        sourceRevision = revision;
+      setPreviewChange({ revision, path, version });
+    };
+    const unsubscribe = useTimeline.subscribe(
+      ({ view, composition }, previous) => {
+        if (composition !== previous.composition) {
+          latest = null;
+          required = 0;
+          transport.cancelStart();
+          setScriptRevision(0);
+        }
+        if (view) transport.setTimeline(view.timeline);
+      },
+    );
+    const stopScript = scriptEdits.subscribe((edit) => {
+      if (
+        edit?.projectId !== projectId ||
+        edit.composition !== useTimeline.getState().composition
+      )
+        return;
+      const before = revision;
+      latest = edit.saved;
+      setScriptRevision("saving");
+      void edit.saved.then(async (saved) => {
+        await editsLanding(projectId, edit.composition);
+        if (closing.signal.aborted || latest !== edit.saved) return;
+        if (saved) {
+          if (sourceRevision <= before) refreshPreview(edit.composition, null);
+          required = revision;
+          await refreshTimeline(projectId, closing.signal, edit.composition);
+          if (closing.signal.aborted || latest !== edit.saved) return;
+        }
+        if (!saved || useWorkspace.getState().editorErrors.timeline)
+          transport.cancelStart();
+        setScriptRevision(required);
+      });
     });
     const fail = (error: unknown) => {
       if (!closing.signal.aborted) report(error);
@@ -365,6 +364,7 @@ export function EditPage({
       closeSource();
       reportEditorError("timeline", null);
       stopProject();
+      stopScript();
       stopPreview();
       stopAnimationFeedback();
       unsubscribe();

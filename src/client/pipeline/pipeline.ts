@@ -1305,6 +1305,9 @@ export function attachPipeline(
     }),
   ];
   return {
+    get still() {
+      return still;
+    },
     refreshDependencies() {
       plan = null;
       usePipeline.setState({ active: false });
