@@ -535,7 +535,11 @@ export function Viewer({
               change.path === PROJECT_DOCUMENT_PATH) &&
             documentCompositions.current.get(picture.gen) ===
               ROOT_COMPOSITION &&
-            useTransport.getState().state.kind === "stopped" &&
+            (useTransport.getState().state.kind === "stopped" ||
+              (useTransport.getState().state.kind === "playing" &&
+                useTimeline
+                  .getState()
+                  .view?.timeline.clips.some((clip) => clip.scene))) &&
             !editPicture()
           ) {
             const timing = new AbortController();
@@ -544,10 +548,13 @@ export function Viewer({
               () => timing.abort(),
               PREVIEW_TIMING_TIMEOUT_MS,
             );
+            const playing = useTransport.getState().state.kind === "playing";
             const stop = useTransport.subscribe((state, previous) => {
               if (
-                state.state.kind !== "stopped" ||
-                state.frame !== previous.frame
+                playing
+                  ? state.state.kind !== "playing"
+                  : state.state.kind !== "stopped" ||
+                    state.frame !== previous.frame
               )
                 timing.abort();
             });
@@ -563,6 +570,7 @@ export function Viewer({
                     // it would let the page finish it while refusing the next one.
                     if (checking.current === attempt) checking.current = null;
                   },
+                  playing,
                 )
               ) {
                 // The update drew the playhead's frame, so this document is current.

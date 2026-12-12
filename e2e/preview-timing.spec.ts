@@ -1,5 +1,12 @@
 import { execFile } from "node:child_process";
-import { writeFile, readFile, mkdir, chmod, rename } from "node:fs/promises";
+import {
+  copyFile,
+  writeFile,
+  readFile,
+  mkdir,
+  chmod,
+  rename,
+} from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import type { APIRequestContext, Page } from "@playwright/test";
@@ -111,6 +118,71 @@ async function fixture(
   if (!scripts) await waitForPreview(page, { timing: true });
   return { project, read, edit };
 }
+
+test("a synced scene switches in the live document and matches a fresh frame", async ({
+  page,
+  request,
+}) => {
+  await page
+    .context()
+    .addInitScript(() =>
+      localStorage.setItem("cutroom.footagePipeline", "false"),
+    );
+  const { project, edit } = await fixture(request, page);
+  await copyFile(
+    join(project.path, "talk.mp4"),
+    join(project.path, "screen.mp4"),
+  );
+  await edit([
+    {
+      type: "insert",
+      track: 3,
+      at: 0,
+      clip: { kind: "video", src: "screen.mp4", duration: 76, id: "screen" },
+    },
+    { type: "link", clipIds: ["v1", "a1", "screen"] },
+    { type: "setSource", src: "talk.mp4", role: "camera" },
+    { type: "setSource", src: "screen.mp4", role: "screen" },
+  ]);
+  await page.reload();
+  await waitForPreview(page, { timing: true });
+  const before = await live(page);
+  const after = await token(page);
+  await page.keyboard.press("5");
+  await waitForPreview(page, { after });
+  expect(await live(page)).toBe(before);
+  const layout = () =>
+    page
+      .frameLocator("iframe[data-live]")
+      .locator("[data-cutroom-video-hold]")
+      .evaluateAll((videos) =>
+        videos.map((video) => {
+          const { translate, scale, clipPath } = getComputedStyle(video);
+          return { translate, scale, clipPath };
+        }),
+      );
+  const switched = await layout();
+  expect(switched).toHaveLength(2);
+  expect(switched.every(({ translate }) => translate !== "none")).toBe(true);
+  await page.reload();
+  await waitForPreview(page, { timing: true });
+  expect(await layout()).toEqual(switched);
+  const playing = await live(page);
+  const play = page.getByRole("button", { name: "Play", exact: true });
+  await play.click();
+  await expect(play).toHaveAttribute("aria-pressed", "true");
+  const revision = await token(page);
+  await page.keyboard.press("7");
+  await waitForPreview(page, { after: revision });
+  await expect(
+    page
+      .frameLocator("iframe[data-live]")
+      .locator('video[data-cutroom-scene="half"]')
+      .first(),
+  ).toBeAttached();
+  expect(await live(page)).toBe(playing);
+  await expect(play).toHaveAttribute("aria-pressed", "true");
+});
 
 /** The preview's structure string as it was built before it walked the page: a copy's markup. */
 function copiedStructure(

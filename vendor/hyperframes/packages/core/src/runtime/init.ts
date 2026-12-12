@@ -177,6 +177,7 @@ import {
   type SceneParts,
 } from "../sceneParts";
 import {
+  applyPositionEditToElement,
   applyPositionEdits,
   EDIT_ORIGINAL_TRANSLATE_ATTR,
   forgetPositionEdit,
@@ -5557,6 +5558,15 @@ export function initSandboxRuntimeModular(): void {
   // Cutroom's preview adds animated clips to the running document. A scene swap finds its new
   // scene's animations this way, but also rejoins playback, so call this only while paused.
   window.__hfDiscoverAdapters = () => runAdapters("discover", state.currentTime);
+  // A playing preview defers the manifest until pause. Lay out a scene switch now instead.
+  window.__hfLayoutSceneVideos = (placed) => {
+    invalidateTimedClipCaches();
+    applyClipLayout();
+    for (const el of placed) {
+      forgetPositionEdit(el);
+      applyPositionEditToElement(el);
+    }
+  };
   runAdapters("discover");
   const publishRenderReadyAfterTimelineBinding = () => {
     bindRootTimelineIfAvailable();
