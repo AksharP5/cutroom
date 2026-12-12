@@ -4694,6 +4694,70 @@ test("setScene cuts the take at its edges and places both angles of a side by si
   expect(shown.get("scr-2")!.enabled).toBe(false);
 });
 
+test("Inset keeps the camera full frame before and after the linked screen", () => {
+  const state = take([
+    clip("cam", 1, 0, 600, { src: "camera.mp4", link: "g" }),
+    clip("scr", 0, 204, 276, { src: "screen.mp4", link: "g" }),
+    clip("voice", 2, 0, 600, { kind: "audio", src: "camera.mp4", link: "g" }),
+  ]);
+  state.fps = { num: 60, den: 1 };
+  state.sources["screen.mp4"].take.offset = 3.4;
+  const after = placeIn(state, {
+    type: "setScene",
+    from: 0,
+    to: 600,
+    scene: "inset",
+  });
+  const camera = after.clips.filter((item) => item.track === 1);
+  expect(
+    camera.map(({ start, duration, mediaStart, x }) => [
+      start,
+      duration,
+      mediaStart,
+      x,
+    ]),
+  ).toEqual([
+    [0, 204, 0, null],
+    [204, 276, 3.4, 680],
+    [480, 120, 8, null],
+  ]);
+  expect(camera.every((item) => item.enabled && item.scene === "inset")).toBe(
+    true,
+  );
+  expect(
+    after.clips
+      .filter((item) => item.kind === "audio")
+      .map((item) => item.link),
+  ).toEqual(camera.map((item) => item.link));
+  expect(syncOffsets(after).size).toBe(0);
+});
+
+test("a locked sound bridging the cut doesn't hide the screen after the camera ends", () => {
+  const state = take([
+    clip("cam", 1, 0, 120, { src: "camera.mp4", link: "g" }),
+    clip("scr", 0, 0, 300, { src: "screen.mp4", link: "g" }),
+    clip("sound", 2, 0, 300, { kind: "audio", src: "screen.mp4", link: "g" }),
+  ]);
+  state.tracks[2]!.locked = true;
+  const after = placeIn(state, {
+    type: "setScene",
+    from: 0,
+    to: 300,
+    scene: "camera",
+  });
+  expect(
+    after.clips
+      .filter((item) => item.track === 0)
+      .map(({ start, enabled }) => [start, enabled]),
+  ).toEqual([
+    [0, false],
+    [120, true],
+  ]);
+  expect(after.clips.filter((item) => item.track === 2)).toEqual([
+    state.clips[2]!,
+  ]);
+});
+
 test("a scene piece without the other angle shows its own angle full frame", () => {
   const state = take([
     clip("cam", 1, 0, 300, { src: "camera.mp4", link: "g" }),
