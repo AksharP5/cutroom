@@ -191,7 +191,7 @@ function zoomProgress({ start, end, region }: Zoom, frame: number) {
 
 /**
  * The zoom at a clip-local frame as a scale about the frame's centre and a translation applied
- * before it, the same perspective `translate` Cutroom draws. A later zoom takes over an earlier one.
+ * before it, the same perspective `translate` Cutroom draws. A later zoom ends the earlier one.
  */
 function zoomAt(
   zooms: readonly Zoom[],
@@ -201,7 +201,7 @@ function zoomAt(
   let zoom: Zoom | undefined;
   for (let i = zooms.length - 1; i >= 0; i--) {
     const candidate = zooms[i]!;
-    if (candidate.start <= frame && frame < candidate.end) {
+    if (candidate.start <= frame) {
       zoom = candidate;
       break;
     }
@@ -1233,6 +1233,9 @@ export function planResolveTimeline(input: PlanInput): Plan {
       }
     }
   }
+
+  for (const zooms of context.zooms.values())
+    zooms.sort((a, b) => a.start - b.start);
 
   const notCarried = timeline.clips.filter(
     (clip) =>
