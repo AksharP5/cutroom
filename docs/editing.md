@@ -26,8 +26,9 @@ Select **Export** to render the open timeline or scene, either in full or from I
 - **MOV:** ProRes 4444 with alpha and AAC audio.
 - **WebM:** VP9 with alpha and Opus audio.
 - **GIF:** No audio, on-or-off transparency, up to 30 fps. Set **Loop count** to `0` to repeat forever, or enter a count from `1` to `65535`.
+- **WAV, sound only:** Saves the mix after Main as 48 kHz, 24-bit stereo. For `Walk.wav`, check **Stems** to also save `Walk dialogue.wav`, `Walk music.wav` and `Walk effects.wav`. All four files cover the same range. Stems follow the track roles and include track and group effects, but not Main or the export's Loudness adjustment. A role with no sound gets a silent file.
 
-**Loudness** delivers the sound of an MP4, MOV or WebM at -16 or -14 LUFS, the levels most streaming platforms and podcasts ask for. Cutroom measures the exported range's mix, turns it up or down by one gain to reach the target, and holds peaks under -1.5 dBTP with a true-peak limiter. Main and the rest of the timeline stay as they are. The finished export shows the file's own figures, such as "-16.0 LUFS, peaks -1.4 dBTP", and "limited by up to 3.1 dB" when the limiter had to hold peaks down; a mix that is limited a lot sounds squashed, so lower its loudest moments instead. Off, the default, leaves the mix as it is. The dialog remembers the choice for the project.
+**Loudness** delivers the sound of an MP4, MOV, WebM or WAV at -16 or -14 LUFS, the levels most streaming platforms and podcasts ask for. Cutroom measures the exported range's mix, turns it up or down by one gain to reach the target, and holds peaks under -1.5 dBTP with a true-peak limiter. Main and the rest of the timeline stay as they are. The finished export shows the file's own figures, such as "-16.0 LUFS, peaks -1.4 dBTP", and "limited by up to 3.1 dB" when the limiter had to hold peaks down; a mix that is limited a lot sounds squashed, so lower its loudest moments instead. Off, the default, leaves the mix as it is. The dialog remembers the choice for the project.
 
 For a video named `Walk.mp4`, you can save two more files in the same folder. Both start their clocks at the beginning of the export.
 
@@ -40,7 +41,7 @@ MOV, WebM and GIF leave areas the composition doesn't draw transparent. Hide or 
 
 Progress names the current step. A time estimate, when shown, covers that step, not the whole export.
 
-**Cancel export** stops the render and removes its partial file. If it fails, the dialog shows why and keeps your settings. **Renders** lists finished exports. Open a video to play it, or reveal the exported file or package in the desktop app. Deleting a video removes the file from disk and cannot be undone. A DaVinci Resolve package appears as one entry. Use your file manager to remove a package. Cutroom does not list external files it did not write or exports that have changed on disk. Agents can start, follow and cancel the same exports through [MCP](mcp.md#export).
+**Cancel export** stops the render and removes its partial file. If it fails, the dialog shows why and keeps your settings. **Renders** lists finished exports. Open a video or WAV to play it, or reveal the exported file or package in the desktop app. Deleting a render removes the file from disk and cannot be undone. A DaVinci Resolve package appears as one entry. Use your file manager to remove a package. Cutroom does not list external files it did not write or exports that have changed on disk. Agents can start, follow and cancel the same exports through [MCP](mcp.md#export).
 
 To finish an edit in DaVinci Resolve, choose DaVinci Resolve as the format. Cutroom writes a new folder with an FCPXML timeline, a marker EDL and `Summary.txt`. The timeline links the original media unless you check **Copy media into the folder**. Titles, scenes, captions, region effects and speed ramps that need rendering arrive as movable clips in the transparent `Layers` files.
 

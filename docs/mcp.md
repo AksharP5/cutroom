@@ -764,11 +764,12 @@ When a run has several claimed notes, pass `noteId` to `source_write`, `timeline
 
 `export_frame` takes `projectId`, a zero-based `frame` and optional `composition` (`index.html` by default). It saves a full-size PNG of the saved composition in `.cutroom/renders`, as Save Frame does in the editor, and returns its `path` and `filename`.
 
-`export_start` takes `projectId` and optional `composition`, `range`, `format`, `quality`, `size`, `fps`, `gpu`, `maxBitrate`, `loudness`, `chapters`, `captions`, `gifLoop`, `variables`, `copyMedia`, `filename` and `directory`, and returns a `jobId`.
+`export_start` takes `projectId` and optional `composition`, `range`, `format`, `quality`, `size`, `fps`, `gpu`, `maxBitrate`, `loudness`, `stems`, `chapters`, `captions`, `gifLoop`, `variables`, `copyMedia`, `filename` and `directory`, and returns a `jobId`.
 
 - Omit `composition` to render `index.html`. Name a scene, such as `compositions/intro.html`, to render it alone at its own length, size and rate, named after the project and the scene (`Launch intro.mp4`). Another root timeline exports as `index.html` does.
 - Omit `range` to export In to Out when both are marked, otherwise the whole timeline. `"marks"` requires both marks, `"timeline"` exports everything, and `{ "start": 30, "end": 90 }` exports those frames, Out exclusive.
-- `format` is `"mp4"` (H.264 and AAC, the default), `"mov"` (ProRes 4444 with alpha and AAC), `"webm"` (VP9 with alpha and Opus), `"gif"` (no sound, on-or-off transparency, 30 fps at most) or `"resolve"`. MOV, WebM and GIF are transparent wherever the composition draws nothing, so `{ "format": "mov" }` exports a title for compositing over footage; hide any full-frame background clip first.
+- `format` is `"mp4"` (H.264 and AAC, the default), `"mov"` (ProRes 4444 with alpha and AAC), `"webm"` (VP9 with alpha and Opus), `"gif"` (no sound, on-or-off transparency, 30 fps at most), `"wav"` (sound only) or `"resolve"`. MOV, WebM and GIF are transparent wherever the composition draws nothing, so `{ "format": "mov" }` exports a title for compositing over footage; hide any full-frame background clip first.
+- `"wav"` saves the mix after Main as 48 kHz, 24-bit stereo. `{ "format": "wav", "stems": true }` also saves `<name> dialogue.wav`, `<name> music.wav` and `<name> effects.wav` over the same range, before Main and `loudness`. `export_start` and `export_status` list absolute paths in `files`, mix first. Wait for `complete` before opening them.
 - `quality` is `"draft"`, `"standard"` (the default) or `"high"`, for MP4 and WebM.
 - `size` is `"project"` (the default), `"1080p"` or `"4k"`, in the composition's orientation. The page is drawn at that size, so a 4K export of a 1080p project has sharp text. A size that isn't the composition's shape is refused.
 - `fps` is 24, 25, 30 or 60, or the composition's own rate when omitted. `range` is in project frames; `export_status` reports it in the export's frames.

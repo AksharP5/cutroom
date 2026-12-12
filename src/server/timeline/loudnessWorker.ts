@@ -25,6 +25,10 @@ import {
 } from "../hyperframes/audioClock.ts";
 import { FpsSchema } from "../../shared/timeline/schema.ts";
 import {
+  ExportLoudnessSchema,
+  ExportRangeSchema,
+} from "../../shared/export.ts";
+import {
   loudnessStems,
   type LoudnessReport,
   type LoudnessStem,
@@ -50,11 +54,23 @@ const Input = z.object({
   cacheDir: z.string(),
   fps: FpsSchema,
   durationFrames: z.int().nonnegative(),
+  wav: z
+    .object({
+      outputPath: z.string(),
+      stems: z.array(
+        z.object({ role: z.enum(loudnessStems), path: z.string() }),
+      ),
+      range: ExportRangeSchema.nullable(),
+      loudness: ExportLoudnessSchema.optional(),
+      variables: z.record(z.string(), z.unknown()).optional(),
+    })
+    .optional(),
   clips: z.record(
     z.string(),
     z.object({ stem: z.enum(loudnessStems), track: z.int() }),
   ),
 });
+export type MixInput = z.infer<typeof Input>;
 
 const abort = new AbortController();
 process.once("SIGTERM", () => abort.abort());
@@ -71,11 +87,17 @@ async function scan() {
   for await (const chunk of process.stdin)
     body += typeof chunk === "string" ? chunk : chunk.toString("utf8");
   const input = Input.parse(JSON.parse(body));
+  const { wav } = input;
+  const progress = (stage: string, progress: number) => {
+    if (wav) send({ type: "progress", stage, progress });
+  };
   registerRenderIsolation(input.sources);
   // They import the engine, so they load only once the isolation hooks are registered.
   const { compileForRender } = await import("@hyperframes/producer");
   const {
+    acquireBrowser,
     applyAudioFxChain,
+    buildChromeArgs,
     getFfmpegBinary,
     processCompositionAudio,
     resolveProjectRelativeSrc,
@@ -89,7 +111,11 @@ async function scan() {
     input.projectDir,
     join(input.projectDir, input.entryFile),
     join(dir, "downloads"),
-    { entryFile: input.entryFile },
+    {
+      entryFile: input.entryFile,
+      variables: wav?.variables,
+      abortSignal: abort.signal,
+    },
   );
   const audios = sampleGridAudio(
     compiled.audios,
@@ -168,18 +194,38 @@ async function scan() {
       .sort(),
   });
   const reportPath = join(input.cacheDir, `${key}.json`);
-  const cached = await readFile(reportPath, "utf8").catch(() => undefined);
-  send({ type: "key", key, report: cached && JSON.parse(cached) });
-  if (cached) return;
+  if (!wav) {
+    const cached = await readFile(reportPath, "utf8").catch(() => undefined);
+    send({ type: "key", key, report: cached && JSON.parse(cached) });
+    if (cached) return;
+  }
 
   const unitsDir = join(input.cacheDir, "units");
+  progress("Rendering tracks", 10);
   await mkdir(unitsDir, { recursive: true });
   const signal = abort.signal;
   const unitPath = (key: string) => join(unitsDir, `${key}.wav`);
+  let prepared = 0;
+  const advance = (count: number) => {
+    const before = Math.floor((45 * prepared) / audios.length);
+    prepared += count;
+    const after = Math.floor((45 * prepared) / audios.length);
+    if (after > before) progress("Rendering tracks", 10 + after);
+  };
   await Promise.all(
     planned.map(async (unit, index) => {
-      if (await stat(unitPath(unit.key)).catch(() => null)) return;
+      if (await stat(unitPath(unit.key)).catch(() => null))
+        return advance(unit.elements.length);
       const kept = join(dir, `unit-${index}.wav`);
+      const lease =
+        wav && unit.elements.filter((audio) => audio.fxChain).length > 1
+          ? await acquireBrowser(
+              buildChromeArgs(
+                { width: 1280, height: 720, captureMode: "screenshot" },
+                { browserGpuMode: "software" },
+              ),
+            )
+          : undefined;
       const result = await processCompositionAudio(
         unit.elements,
         input.projectDir,
@@ -187,8 +233,14 @@ async function scan() {
         join(dir, `unit-${index}.m4a`),
         seconds,
         signal,
-        { keepEncoderInputAt: kept, skipEncode: true },
-      );
+        {
+          keepEncoderInputAt: kept,
+          skipEncode: true,
+          onProgress: (stage, done) => {
+            if (stage === "prepare" && done) advance(1);
+          },
+        },
+      ).finally(() => lease?.release());
       if (!result.success)
         throw new Error(result.error ?? "The mix could not be rendered.");
       await rename(kept, unitPath(unit.key));
@@ -226,6 +278,7 @@ async function scan() {
   const heard = loudnessStems.filter((stem) =>
     planned.some((unit) => unit.stem === stem),
   );
+  progress("Mixing stems", 60);
   const outputs = [...heard, "main"].map((name) => join(dir, `${name}.wav`));
   if (heard.length) {
     const reads = await Promise.all(
@@ -271,10 +324,10 @@ async function scan() {
     }
   }
 
-  /** Main after its effects, metered in one pass, with its true peak read in parts at once. */
-  const measureMain = async () => {
-    const summed = outputs.at(-1)!;
-    const mixed = master
+  progress("Applying Main", 75);
+  const summed = outputs.at(-1)!;
+  const mixed =
+    heard.length && master
       ? (
           await applyAudioFxChain(
             summed,
@@ -284,6 +337,105 @@ async function scan() {
           )
         ).path
       : summed;
+  if (wav) {
+    const start = wav.range ? audioFrameSample(wav.range.start, input.fps) : 0;
+    const end = wav.range
+      ? audioFrameSample(wav.range.end, input.fps)
+      : samples;
+    const write = (
+      source: string | undefined,
+      path: string,
+      codec = "pcm_s24le",
+    ) =>
+      ffmpeg([
+        ...(source
+          ? ["-i", source]
+          : ["-f", "lavfi", "-i", `anullsrc=r=${AUDIO_SAMPLE_RATE}:cl=stereo`]),
+        "-af",
+        `atrim=start_sample=${start}:end_sample=${end},asetpts=PTS-STARTPTS,apad=whole_len=${end - start}`,
+        "-ar",
+        String(AUDIO_SAMPLE_RATE),
+        "-ac",
+        "2",
+        "-c:a",
+        codec,
+        path,
+      ]);
+    progress("Writing WAV files", 85);
+    const mix = async () => {
+      const source = heard.length ? mixed : undefined;
+      if (!wav.loudness || !source) {
+        await write(source, wav.outputPath);
+        return;
+      }
+      const path = join(dir, "range.wav");
+      const limited = join(dir, "limited.wav");
+      await write(source, path, "pcm_f32le");
+      const meter = async (file: string) =>
+        summary(
+          await ffmpeg([
+            "-i",
+            file,
+            "-af",
+            "ebur128@main=peak=true:framelog=verbose",
+            "-f",
+            "null",
+            "-",
+          ]),
+          "main",
+        );
+      const initial = await meter(path);
+      if (
+        initial.lufs === null ||
+        initial.lufs <= -70 ||
+        initial.peak === null
+      ) {
+        await write(source, wav.outputPath);
+        return;
+      }
+      const ceiling = -1.5;
+      let gainDb = wav.loudness - initial.lufs;
+      const limit = () =>
+        applyAudioFxChain(
+          path,
+          {
+            version: 1,
+            nodes: [{ type: "truepeak", id: "loudness", params: { ceiling } }],
+          },
+          limited,
+          { trackId: "loudness", signal, inputGain: 10 ** (gainDb / 20) },
+        );
+      await limit();
+      const first = await meter(limited);
+      const shortfall = first.lufs === null ? 0 : wav.loudness - first.lufs;
+      if (Math.abs(shortfall) >= 0.1) {
+        gainDb += shortfall;
+        await limit();
+      }
+      await ffmpeg(["-i", limited, "-c:a", "pcm_s24le", wav.outputPath]);
+      const final = await meter(wav.outputPath);
+      if (final.lufs === null || final.peak === null)
+        throw new Error("Could not measure the WAV mix.");
+      return {
+        lufs: final.lufs,
+        truePeak: final.peak,
+        gainDb,
+        limitedDb: Math.max(0, initial.peak + gainDb - ceiling),
+      };
+    };
+    const [loudness] = await Promise.all([
+      mix(),
+      ...wav.stems.map(({ role, path }) =>
+        write(outputs[heard.indexOf(role)], path),
+      ),
+    ]);
+    await prune();
+    send({ type: "exported", loudness });
+    return;
+  }
+
+  /** Main after its effects, metered in one pass, with its true peak read in parts at once. */
+  const measureMain = async () => {
     const parts = Array.from({ length: PEAK_PARTS }, async (_, k) => {
       const from = Math.max(0, (k * seconds) / PEAK_PARTS - PEAK_EDGE);
       const to = Math.min(
@@ -404,38 +556,44 @@ async function scan() {
   };
   await writeFile(reportPath, JSON.stringify(report));
   send({ type: "report", report });
+  await prune();
 
   // Keep the newest reports and the most recently used renders.
-  const now = new Date();
-  await Promise.all(
-    planned.map(({ key }) => utimes(unitPath(key), now, now).catch(() => {})),
-  );
-  const dated = async (dir: string, suffix: string) =>
-    (
-      await Promise.all(
-        (await readdir(dir))
-          .filter((name) => name.endsWith(suffix))
-          .map(async (name) => {
-            const path = join(dir, name);
-            const { size, mtimeMs } = await stat(path);
-            return { path, size, mtimeMs };
-          }),
-      )
-    ).sort((a, b) => b.mtimeMs - a.mtimeMs);
-  let kept = 0;
-  for (const unit of await dated(unitsDir, ".wav")) {
-    kept += unit.size;
-    if (kept > MAX_UNIT_BYTES) await rm(unit.path, { force: true });
-  }
-  for (const old of (await dated(input.cacheDir, ".json")).slice(MAX_REPORTS))
-    await rm(old.path, { force: true });
-  // Work left by a scan that was killed outright.
-  for (const name of await readdir(input.cacheDir))
-    if (name.startsWith(".work-") && join(input.cacheDir, name) !== dir) {
-      const { mtimeMs } = await stat(join(input.cacheDir, name));
-      if (Date.now() - mtimeMs > 24 * 3600_000)
-        await rm(join(input.cacheDir, name), { recursive: true, force: true });
+  async function prune() {
+    const now = new Date();
+    await Promise.all(
+      planned.map(({ key }) => utimes(unitPath(key), now, now).catch(() => {})),
+    );
+    const dated = async (dir: string, suffix: string) =>
+      (
+        await Promise.all(
+          (await readdir(dir))
+            .filter((name) => name.endsWith(suffix))
+            .map(async (name) => {
+              const path = join(dir, name);
+              const { size, mtimeMs } = await stat(path);
+              return { path, size, mtimeMs };
+            }),
+        )
+      ).sort((a, b) => b.mtimeMs - a.mtimeMs);
+    let kept = 0;
+    for (const unit of await dated(unitsDir, ".wav")) {
+      kept += unit.size;
+      if (kept > MAX_UNIT_BYTES) await rm(unit.path, { force: true });
     }
+    for (const old of (await dated(input.cacheDir, ".json")).slice(MAX_REPORTS))
+      await rm(old.path, { force: true });
+    // Work left by a scan that was killed outright.
+    for (const name of await readdir(input.cacheDir))
+      if (name.startsWith(".work-") && join(input.cacheDir, name) !== dir) {
+        const { mtimeMs } = await stat(join(input.cacheDir, name));
+        if (Date.now() - mtimeMs > 24 * 3600_000)
+          await rm(join(input.cacheDir, name), {
+            recursive: true,
+            force: true,
+          });
+      }
+  }
 }
 
 try {

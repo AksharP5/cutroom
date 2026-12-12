@@ -135,7 +135,7 @@ import {
   withPreviewClipIdentities,
 } from "./previewBridge";
 import { readTrackMix, trackMixStamp } from "../timeline/mix";
-import { scanLoudness } from "../timeline/loudness";
+import { clipStems, scanLoudness } from "../timeline/loudness";
 import {
   compositionScope,
   mixCompositionInstances,
@@ -473,8 +473,7 @@ export function createHyperframesApi(
     },
     published: async (id, path) =>
       renderIndex.record(await store.get(id), path),
-    sourceOverrides: async (id) => {
-      const sources = exportRequest.getStore()?.captionSources;
+    sourceOverrides: async (id, sources) => {
       const mixed = await readTrackMix(store, await store.get(id), sources);
       return {
         ...sources,
@@ -831,6 +830,7 @@ export function createHyperframesApi(
             loudness: input.loudness,
             chapters: input.chapters,
             captions: input.captions,
+            stems: input.stems,
           },
         }),
       },
@@ -931,7 +931,7 @@ export function createHyperframesApi(
     if (!request.success)
       throw new HttpError(
         400,
-        "Named exports choose MP4, MOV, WebM or GIF, and a frame rate.",
+        "Named exports choose MP4, MOV, WebM, GIF or WAV, and a frame rate.",
       );
     const { format, composition, resolution } = request.data;
     if (extname(cutroom.filename).slice(1).toLowerCase() !== format)
@@ -943,6 +943,13 @@ export function createHyperframesApi(
       throw new HttpError(400, "Enter an absolute output folder.");
     if (cutroom.loudness !== undefined && format === "gif")
       throw new HttpError(400, "A GIF has no sound to deliver at a loudness.");
+    if (cutroom.stems && format !== "wav")
+      throw new HttpError(400, "Stems need a WAV export.");
+    if (format === "wav" && (cutroom.chapters || cutroom.captions))
+      throw new HttpError(
+        400,
+        "Chapters and captions files need a video export.",
+      );
     const project = await store.get(c.req.param("id"));
     const source = exportedComposition(composition);
     const {
@@ -958,9 +965,12 @@ export function createHyperframesApi(
       .safeParse(body);
     if (!overrides.success)
       throw new HttpError(400, formatValidationError(overrides.error));
+    const values = await variables(overrides.data.variables);
     const missing = await offline(
-      timeline.clips,
-      await variables(overrides.data.variables),
+      format === "wav"
+        ? timeline.clips.filter((clip) => clip.hasAudio)
+        : timeline.clips,
+      values,
     );
     if (missing.length)
       throw new HttpError(
@@ -970,7 +980,7 @@ export function createHyperframesApi(
     const rate = parseFps(request.data.fps);
     if (!rate.ok) throw new HttpError(400, "Choose a valid frame rate.");
     // The render route plays GIF at 30 fps at most; the range follows the rate it renders.
-    const fps = exportFps(format, rate.value);
+    const fps = format === "wav" ? timeline.fps : exportFps(format, rate.value);
     const size = (["project", "1080p", "4k"] as const)
       .map((choice) => exportSize(choice, composed))
       .find((size) => !("problem" in size) && size.resolution === resolution);
@@ -1030,7 +1040,7 @@ export function createHyperframesApi(
         text: formatSubtitles(cues, "srt"),
       });
     }
-    if (sidecars.length) {
+    if (sidecars.length || format === "wav") {
       const free = await nextExportName(directory, cutroom.filename, cutroom);
       if (free !== cutroom.filename)
         throw new HttpError(
@@ -1038,11 +1048,51 @@ export function createHyperframesApi(
           `An export file already exists. Choose another name, such as "${free}".`,
         );
     }
+    if (format === "wav") {
+      const cacheDir = await projectStatePath(
+        project,
+        ".cutroom/cache/loudness",
+        true,
+      );
+      checkResolveJob();
+      const job = renders.start(
+        {
+          project: { id: project.id, dir: project.path, title: project.name },
+          jobId: crypto.randomUUID(),
+          composition: source,
+          outputPath: join(directory, cutroom.filename),
+          format,
+          fps,
+          quality: "standard",
+          variables: values,
+        },
+        {
+          ...cutroom,
+          directory,
+          range,
+          sourceSnapshot: { [resolve(project.path, source)]: parsed.html },
+          wav: {
+            mix: {
+              cacheDir,
+              durationFrames: timeline.duration,
+              clips: clipStems(timeline),
+            },
+            stems: names.stems,
+          },
+        },
+      );
+      return c.json({
+        jobId: job.id,
+        status: job.status,
+        outputPath: job.outputPath,
+        files: job.files,
+      });
+    }
     await exportRequest.run(
       {
         ...cutroom,
         sidecars,
-        captionSources,
+        sourceSnapshot: captionSources,
         directory,
         range,
         size: { width: size.width, height: size.height },
@@ -2194,21 +2244,46 @@ export function createHyperframesApi(
       renders: await renderIndex.list(await store.get(c.req.param("id"))),
     });
   });
-  api.get("/projects/:id/exports/file", async (c) => {
-    const path = z.string().min(1).parse(c.req.query("path"));
-    const project = await store.get(c.req.param("id"));
+  const exportFile = async (
+    id: string,
+    path: string,
+    disposition: "inline" | "attachment",
+  ) => {
+    const project = await store.get(id);
     const render = (await renderIndex.list(project)).find(
       (render) => render.path === path && render.format !== "resolve",
     );
     if (!render) throw new HttpError(404, "Render not found.");
     const file = Bun.file(path);
-    c.header("Content-Type", file.type);
-    c.header(
-      "Content-Disposition",
-      `inline; filename*=UTF-8''${encodeURIComponent(path.split(sep).at(-1) ?? "render").replace(/['()*]/g, (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`)}`,
-    );
-    return c.body(file.stream());
-  });
+    return new Response(file, {
+      headers: {
+        "Content-Type": file.type,
+        "Content-Disposition": `${disposition}; filename*=UTF-8''${encodeURIComponent(path.split(sep).at(-1) ?? "render").replace(/['()*]/g, (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`)}`,
+      },
+    });
+  };
+  api.get("/projects/:id/exports/file", (c) =>
+    exportFile(
+      c.req.param("id"),
+      z.string().min(1).parse(c.req.query("path")),
+      "inline",
+    ),
+  );
+  api.on(
+    "GET",
+    ["/render/:jobId/view", "/render/:jobId/download"],
+    (c, next) => {
+      const job = renders.get(c.req.param("jobId"));
+      if (job?.format !== "wav") return next();
+      if (job.status !== "complete")
+        throw new HttpError(409, "The export has not finished.");
+      return exportFile(
+        job.projectId,
+        job.outputPath,
+        c.req.path.endsWith("/view") ? "inline" : "attachment",
+      );
+    },
+  );
   api.delete("/projects/:id/exports", async (c) => {
     if (c.req.header(AGENT_HEADER) !== undefined)
       throw new HttpError(409, "Only the owner can delete renders.");

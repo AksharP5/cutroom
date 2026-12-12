@@ -31,7 +31,7 @@ export function registerExportTools(
     "export_start",
     {
       description:
-        'Start an MP4, MOV, WebM, GIF, or DaVinci Resolve export and return a jobId to poll with export_status. With no range, exports use In to Out when both are marked, otherwise the whole timeline. Resolve only exports the whole timeline: pass range: "timeline" when In and Out are both marked. It writes FCPXML, rendered ProRes layers, marker EDL, and Summary.txt. Set copyMedia to include copies. For Resolve, filename names the folder. For other formats the defaults are Standard quality, composition size and rate, and the next free project name in .cutroom/renders; maxBitrate caps an MP4 picture in Mbps; loudness -16 or -14 delivers the sound at that LUFS, and omitted leaves the mix as it is, whatever the Export dialog last used. Set chapters: true or captions: "srt" to write files beside the video, timed from the start of the export. The reply and export_status list their paths and the video in files. Explicit frame ranges are half-open. Choose an absolute existing directory. Only one export can run across all projects and clients.',
+        'Start an MP4, MOV, WebM, GIF, WAV or DaVinci Resolve export and return a jobId to poll with export_status. With no range, exports use In to Out when both are marked, otherwise the whole timeline. WAV writes 48 kHz 24-bit stereo after Main. Set stems: true to also save separate dialogue, music and effects WAVs before Main and loudness. Resolve only exports the whole timeline: pass range: "timeline" when In and Out are both marked. It writes FCPXML, rendered ProRes layers, marker EDL, and Summary.txt. Set copyMedia to include copies. For Resolve, filename names the folder. For other formats the defaults are Standard quality, composition size and rate, and the next free project name in .cutroom/renders; maxBitrate caps an MP4 picture in Mbps; loudness -16 or -14 delivers the sound at that LUFS, and omitted leaves the mix as it is, whatever the Export dialog last used. Set chapters: true or captions: "srt" to write files beside the video, timed from the start of the export. The reply and export_status list requested files in files, main output first. Explicit frame ranges are half-open. Choose an absolute existing directory. Only one export can run across all projects and clients.',
       inputSchema: ExportStartSchema.safeExtend({ projectId: z.string() }),
       annotations: edit,
     },
@@ -40,6 +40,7 @@ export function registerExportTools(
       if (
         input.filename &&
         input.format !== "resolve" &&
+        input.format !== "wav" &&
         !input.chapters &&
         !input.captions
       ) {
