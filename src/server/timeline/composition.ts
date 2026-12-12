@@ -3943,9 +3943,15 @@ function mintJoiningHfIds(
   if (
     parsed.scope !== "document" ||
     editedTextCount > 0 ||
+    parsed.html.includes("\r") ||
     ownTextOf(parsed.root) !== ""
   )
     return null;
+  for (const attrs of editedAttrs.values()) {
+    for (const value of Object.values(attrs)) {
+      if (value.includes("\r")) return null;
+    }
+  }
   const fragment = !/^(?:<!doctype|<html[\s>/])/i.test(
     parsed.html.replace(/^(?:\s|<!--(?:>|->|[\s\S]*?-->))*/, ""),
   );
