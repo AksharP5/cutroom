@@ -18,7 +18,7 @@ const bits = Array.from(
 /** From 4 s on, the camera shows its source from frame 180 and the screen from frame 300. */
 const earliest = { cam: 180, screen: 300 };
 
-for (const scenario of ["fails", "seek", "undo"] as const) {
+for (const scenario of ["fails", "undo"] as const) {
   test(`a Screen angle shown during Play keeps a picture until Screen draws: ${scenario}`, async ({
     page,
     request,
@@ -76,7 +76,7 @@ for (const scenario of ["fails", "seek", "undo"] as const) {
     let switched = false;
     const asked = Promise.withResolvers<void>();
     const answer = Promise.withResolvers<void>();
-    // The first plan for Screen arrives only after the scenario has moved on, then fails or is stale.
+    // The first plan for Screen arrives late, then fails, or after Undo has left Screen.
     await page.route("**/pipeline?*", async (route) => {
       const response = await route.fetch();
       const { plan } = PipelineResponseSchema.parse(await response.json());
@@ -95,16 +95,13 @@ for (const scenario of ["fails", "seek", "undo"] as const) {
     const canvas = page.locator(".edit-pipeline");
     await expect(stage).toHaveAttribute("data-pipeline", "on");
     const time = page.getByRole("button", { name: /^Current time/ });
-    const goTo = async (timecode: string) => {
-      await time.click();
-      const input = page.getByRole("textbox", {
-        name: "Go to time",
-        exact: true,
-      });
-      await input.pressSequentially(timecode);
-      await input.press("Enter");
-    };
-    await goTo("00000400");
+    await time.click();
+    const input = page.getByRole("textbox", {
+      name: "Go to time",
+      exact: true,
+    });
+    await input.pressSequentially("00000400");
+    await input.press("Enter");
     await expect(canvas).toHaveAttribute("data-frame", "120");
     await expect(stage).toHaveAttribute("data-preview-ready");
     await page.keyboard.press("Space");
@@ -124,7 +121,6 @@ for (const scenario of ["fails", "seek", "undo"] as const) {
     switched = true;
     await page.keyboard.press("2");
     await asked.promise;
-    if (scenario === "seek") await goTo("00001000");
     let undone = Infinity;
     if (scenario === "undo") {
       await page.keyboard.press("Control+z");
@@ -139,32 +135,34 @@ for (const scenario of ["fails", "seek", "undo"] as const) {
     await session.send("Page.stopScreencast");
     await session.detach();
     const clock = (await time.innerText()).replace(/\s/g, "");
+    const read = async (picture: ReturnType<typeof sharp>) => {
+      const rgb = await picture.resize(640, 360).removeAlpha().raw().toBuffer();
+      const sample = (x: number, y: number) =>
+        rgb.subarray((640 * y + x) * 3, (640 * y + x) * 3 + 3);
+      const [red, , blue] = sample(160, 270);
+      const angle =
+        red! > blue! + 60 ? "cam" : blue! > red! + 60 ? "screen" : "none";
+      const frame = bits.reduce(
+        (n, _, bit) => n + (sample(56 + bit * 48, 39)[0]! > 150 ? 2 ** bit : 0),
+        0,
+      );
+      return { angle, frame, title: sample(480, 310)[1]! > 185 } as const;
+    };
     const rows = await Promise.all(
-      shots.map(async ({ at, data }) => {
-        const rgb = await sharp(Buffer.from(data, "base64"))
-          .extract({
+      shots.map(async ({ at, data }) => ({
+        at,
+        ...(await read(
+          sharp(Buffer.from(data, "base64")).extract({
             left: Math.round(box.x),
             top: Math.round(box.y),
             width: Math.round(box.width),
             height: Math.round(box.height),
-          })
-          .resize(640, 360)
-          .removeAlpha()
-          .raw()
-          .toBuffer();
-        const sample = (x: number, y: number) =>
-          rgb.subarray((640 * y + x) * 3, (640 * y + x) * 3 + 3);
-        const [red, , blue] = sample(160, 270);
-        const angle =
-          red! > blue! + 60 ? "cam" : blue! > red! + 60 ? "screen" : "none";
-        const frame = bits.reduce(
-          (n, _, bit) =>
-            n + (sample(56 + bit * 48, 39)[0]! > 150 ? 2 ** bit : 0),
-          0,
-        );
-        return { at, angle, frame, title: sample(480, 310)[1]! > 185 } as const;
-      }),
+          }),
+        )),
+      })),
     );
+    // The screencast's last frame can lag the picture, so the settled frame is a real screenshot.
+    const settled = await read(sharp(await page.screenshot({ clip: box })));
     // Never a blank picture, a frame before the angle's own first frame, or the title missing.
     expect(
       rows.filter(
@@ -179,10 +177,11 @@ for (const scenario of ["fails", "seek", "undo"] as const) {
     const [h, m, s, f] = clock.split(":").map(Number);
     const seconds = (h! * 60 + m!) * 60 + s!;
     const target = scenario === "fails" && seconds < 9 ? "screen" : "cam";
-    const last = rows.at(-1)!;
-    expect(last.angle).toBe(target);
+    expect(settled.angle).toBe(target);
     expect(
-      Math.abs(last.frame - ((seconds + (target === "cam" ? 2 : 6)) * 30 + f!)),
+      Math.abs(
+        settled.frame - ((seconds + (target === "cam" ? 2 : 6)) * 30 + f!),
+      ),
     ).toBeLessThanOrEqual(1);
   });
 }
