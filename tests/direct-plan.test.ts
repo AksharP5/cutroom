@@ -17,6 +17,8 @@ import type { HostedComposition } from "../src/server/timeline/composition";
 import { titleAttributes, titleStyle } from "../src/server/timeline/titles";
 import { transitionStyle } from "../src/server/timeline/transitions";
 import { defaultTitle } from "../src/shared/timeline/title";
+import { planPreviewPipeline } from "../src/server/hyperframes/pipelinePlan";
+import { DirectPlanSchema } from "../src/server/hyperframes/directSchema";
 import {
   LIBRARY_SCRIPTS,
   planDirectExport,
@@ -688,6 +690,57 @@ test("the inspector's Position, Scale, Rotation, Crop and Opacity draw from the 
       }),
     ),
   ).toMatchObject({ still: { fit: "contain" }, placement: { scaleX: 1 } });
+});
+
+test("Inset keeps its fractional camera crop in both the export and viewer plans", () => {
+  const size = { width: 1920, height: 1080 };
+  const parsed = parseComposition(
+    page({ body: video() + second(1) })
+      .replace(
+        'data-width="640" data-height="360"',
+        'data-width="1920" data-height="1080"',
+      )
+      .replaceAll("<video ", '<video data-link="pair" '),
+    emptyTimelineSettings(),
+  );
+  for (const head of [
+    undefined,
+    { x: 0.38, y: 0.19, width: 0.27, height: 0.52 },
+  ]) {
+    const timeline = applyAll(
+      {
+        ...parsed.timeline,
+        sources: {
+          "w.mp4": { role: "camera", size, head },
+          "v.mp4": { role: "screen", size },
+        },
+      },
+      [
+        CommandSchema.parse({
+          type: "setScene",
+          from: 0,
+          to: 60,
+          scene: "inset",
+        }),
+      ],
+      { frameSize: size, newId: countingIds },
+    );
+    const html = patchComposition(parsed, timeline, new Map());
+    const plan = DirectPlanSchema.parse(planDirectExport(html, fps, null));
+    expect(plan.segments).toMatchObject([
+      {
+        kind: "source",
+        src: "w.mp4",
+        placement: {
+          crop: timeline.clips.find((clip) => clip.id === "w")!.crop,
+        },
+        under: [{ src: "v.mp4" }],
+      },
+    ]);
+    expect(planPreviewPipeline(html, fps)).toMatchObject({
+      drawable: { w: "fill", v: "contain" },
+    });
+  }
 });
 
 test("up to four placed pictures stack over the page colour, each unrotated and opaque", () => {
