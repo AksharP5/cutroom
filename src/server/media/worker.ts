@@ -796,8 +796,22 @@ try {
       const tile = `tile=${sheet.columns}x${sheet.rows}:nb_frames=${sheet.count}`;
       const tileW = tileWidth(video);
 
+      const isInputBsfUnsupported = (error: unknown) => {
+        const message = error instanceof Error ? error.message : String(error);
+        return (
+          /option\s+bsf(?::v)?\b.*cannot be applied to input/i.test(message) ||
+          /unrecognized option\s+['"]?bsf/i.test(message) ||
+          /error splitting the argument list/i.test(message) ||
+          /invalid bitstream filter|no such filter.*noise|error initializing.*noise/i.test(
+            message,
+          )
+        );
+      };
+      let allowInputBsf = true;
+
       // Single-pass tiling straight to JPEG: keyframes alone when one falls within a tile of
       // every slot, else reference frames with unneeded GOP tails dropped before decoding.
+      // Input `-bsf:v` requires FFmpeg 7+; FFmpeg 6.x rejects it before `-i`, so fall back cleanly.
       // A 2.002 s NTSC keyframe maps to its 2 s slot.
       const renderSinglePass = async (
         mode: "keyframes" | "noref",
@@ -805,7 +819,12 @@ try {
           dropExpr?: string;
           checkKeyGaps?: boolean;
         } = {},
-      ) => {
+      ): Promise<{
+        count: number;
+        aborted: boolean;
+        keyCoverageOk: boolean;
+        seenKeys: number[];
+      }> => {
         await rm(join(task.directory, sprite), { force: true });
         let tiles = 0;
         let firstKey: number | undefined;
@@ -823,67 +842,78 @@ try {
           "showinfo=checksum=0",
           tile,
         ].join(",");
-        await run(
-          [
-            ...ffmpeg,
-            "-v",
-            "info",
-            ...localMediaInputOptions,
-            "-skip_loop_filter",
-            "all",
-            ...(mode === "keyframes"
-              ? ["-skip_frame", "nokey", "-bsf:v", "noise=drop=not(key)"]
-              : [
-                  "-skip_frame",
-                  "noref",
-                  ...(options.dropExpr
-                    ? ["-bsf:v", `noise=drop=${options.dropExpr}`]
-                    : []),
-                ]),
-            ...(from ? ["-ss", String(from)] : []),
-            "-t",
-            String(span),
-            "-i",
-            task.source,
-            "-map",
-            "0:v:0",
-            "-an",
-            "-vf",
-            vf,
-            "-frames:v",
-            "1",
-            "-threads",
-            "1",
-            "-q:v",
-            String(mediaSettings.jpegQuality),
-            "-update",
-            "1",
-            sprite,
-          ],
-          {
-            stop: gapStop?.signal,
-            onLine: (line) => {
-              if (
-                !line.includes("Parsed_showinfo_") ||
-                !line.includes("pts_time:")
-              )
-                return;
-              if (options.checkKeyGaps && line.includes("Parsed_showinfo_0")) {
-                const match = /pts_time:([\d.eE+-]+)/.exec(line);
-                if (!match) return;
-                const time = Number(match[1]);
-                firstKey ??= time;
-                maxGap = Math.max(maxGap, time - lastKey);
-                lastKey = time;
-                seenKeys.push(time);
-                if (firstKey > interval / 2 + 1 / video.fps || maxGap > limit)
-                  gapStop?.abort();
-                return;
-              }
-              tiles++;
+        const inputBsf =
+          allowInputBsf && mode === "keyframes"
+            ? "noise=drop=not(key)"
+            : allowInputBsf && options.dropExpr
+              ? `noise=drop=${options.dropExpr}`
+              : undefined;
+        try {
+          await run(
+            [
+              ...ffmpeg,
+              "-v",
+              "info",
+              ...localMediaInputOptions,
+              "-skip_loop_filter",
+              "all",
+              "-skip_frame",
+              mode === "keyframes" ? "nokey" : "noref",
+              ...(inputBsf ? ["-bsf:v", inputBsf] : []),
+              ...(from ? ["-ss", String(from)] : []),
+              "-t",
+              String(span),
+              "-i",
+              task.source,
+              "-map",
+              "0:v:0",
+              "-an",
+              "-vf",
+              vf,
+              "-frames:v",
+              "1",
+              "-threads",
+              "1",
+              "-q:v",
+              String(mediaSettings.jpegQuality),
+              "-update",
+              "1",
+              sprite,
+            ],
+            {
+              stop: gapStop?.signal,
+              onLine: (line) => {
+                if (
+                  !line.includes("Parsed_showinfo_") ||
+                  !line.includes("pts_time:")
+                )
+                  return;
+                if (
+                  options.checkKeyGaps &&
+                  line.includes("Parsed_showinfo_0")
+                ) {
+                  const match = /pts_time:([\d.eE+-]+)/.exec(line);
+                  if (!match) return;
+                  const time = Number(match[1]);
+                  firstKey ??= time;
+                  maxGap = Math.max(maxGap, time - lastKey);
+                  lastKey = time;
+                  seenKeys.push(time);
+                  if (firstKey > interval / 2 + 1 / video.fps || maxGap > limit)
+                    gapStop?.abort();
+                  return;
+                }
+                tiles++;
+              },
             },
-          },
-        );
+          );
+        } catch (error) {
+          if (inputBsf && isInputBsfUnsupported(error)) {
+            allowInputBsf = false;
+            return renderSinglePass(mode, options);
+          }
+          throw error;
+        }
         const keyCoverageOk =
           !gapStop?.signal.aborted &&
           seenKeys.length > 0 &&

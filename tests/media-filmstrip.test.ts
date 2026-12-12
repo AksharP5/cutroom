@@ -180,13 +180,14 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
       `#!/usr/bin/env bun
 import { appendFile } from "node:fs/promises";
 const args = process.argv.slice(2);
-await appendFile(${JSON.stringify(log)}, JSON.stringify(args) + "\\n");
 const child = Bun.spawn([${JSON.stringify(Bun.which("ffmpeg"))}, ...args], {
   stdin: "ignore",
   stdout: "inherit",
   stderr: "inherit",
 });
-process.exitCode = await child.exited;
+const code = await child.exited;
+await appendFile(${JSON.stringify(log)}, JSON.stringify({ code, args }) + "\\n");
+process.exitCode = code;
 `,
     );
     await chmod(spy, 0o755);
@@ -240,13 +241,17 @@ process.exitCode = await child.exited;
         await Bun.sleep(10);
         res = await media.request(project, "g60.mp4", "filmstrip");
       }
-      const calls60 = z.array(z.array(z.string())).parse(
-        (await readFile(log, "utf8"))
-          .trim()
-          .split("\n")
-          .map((line) => JSON.parse(line)),
-      );
-      expect(calls60).toHaveLength(1);
+      const calls60 = z
+        .array(z.object({ code: z.number(), args: z.array(z.string()) }))
+        .parse(
+          (await readFile(log, "utf8"))
+            .trim()
+            .split("\n")
+            .map((line) => JSON.parse(line)),
+        );
+      const ok60 = calls60.filter((call) => call.code === 0);
+      expect(ok60).toHaveLength(1);
+      expect(calls60.length).toBeLessThanOrEqual(2);
       const sprite60 = (await media.sprite(project, res.key, 0))!;
       expect(await spriteDims(sprite60)).toBe("800,90");
       const [r60, , b60] = await rgbAt(sprite60, 2 * 160 + 20, 45);
@@ -284,14 +289,18 @@ process.exitCode = await child.exited;
         await Bun.sleep(10);
         res = await media.request(project, "g250.mp4", "filmstrip");
       }
-      const calls250 = z.array(z.array(z.string())).parse(
-        (await readFile(log, "utf8"))
-          .trim()
-          .split("\n")
-          .map((line) => JSON.parse(line)),
-      );
-      expect(calls250).toHaveLength(1);
-      expect(calls250[0]!.includes("noref")).toBe(true);
+      const calls250 = z
+        .array(z.object({ code: z.number(), args: z.array(z.string()) }))
+        .parse(
+          (await readFile(log, "utf8"))
+            .trim()
+            .split("\n")
+            .map((line) => JSON.parse(line)),
+        );
+      const ok250 = calls250.filter((call) => call.code === 0);
+      expect(ok250).toHaveLength(1);
+      expect(calls250.length).toBeLessThanOrEqual(2);
+      expect(ok250[0]!.args.includes("noref")).toBe(true);
       expect(res.metadata?.count).toBe(13);
       const sprite250 = (await media.sprite(project, res.key, 0))!;
       expect(await spriteDims(sprite250)).toBe("1600,180");
@@ -419,8 +428,9 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
         expect(r).toBeLessThan(20);
       }
 
-      // All-intra VFR MP4 (no stss box): red through 0.2s, then a 2.7s gap until blue at 2.9s..5s.
-      // The 2s tile must stay red (predecessor sampling), not pull the future 2.9s blue frame.
+      // All-intra VFR MP4 (no stss box): red through ~0.267s, then a ~2.633s gap until blue at 2.900s..5s.
+      // Because blue lands at 2.900s (< 3.0s), round=near would pull blue into the 2.0s tile;
+      // round=up must keep tile 1 (2.0s) red via predecessor sampling.
       const vfrAllIntra = join(project.path, "vfr-all-intra.mp4");
       await ffmpeg([
         "-f",
@@ -432,7 +442,7 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
         "-i",
         "color=blue:size=320x180:rate=30:duration=2.1",
         "-filter_complex",
-        "[0:v]setpts=PTS[a];[1:v]setpts=PTS+2.9/TB[b];[a][b]concat=n=2:v=1:a=0[v]",
+        "[0:v]setpts=PTS[a];[1:v]setpts=PTS+2.63334/TB[b];[a][b]concat=n=2:v=1:a=0[v]",
         "-map",
         "[v]",
         "-fps_mode",
@@ -447,13 +457,114 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
       ]);
       const vfrKeys = await readMp4Keyframes(vfrAllIntra);
       expect(
-        vfrKeys !== null && "kind" in vfrKeys && vfrKeys.maxDelta >= 2.5,
+        vfrKeys !== null &&
+          "kind" in vfrKeys &&
+          vfrKeys.maxDelta >= 2.6 &&
+          vfrKeys.maxDelta <= 2.75,
       ).toBe(true);
       const vfrRes = await waitStrip("vfr-all-intra.mp4");
       const vfrSprite = (await media.sprite(project, vfrRes.key, 0))!;
       const [vr, , vb] = await rgbAt(vfrSprite, 160 + 20, 45);
       expect(vr).toBeGreaterThan(220);
       expect(vb).toBeLessThan(30);
+    } finally {
+      await media.dispose();
+      await f.close();
+    }
+  },
+  30_000,
+);
+
+test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
+  "single-pass filmstrips fall back cleanly when FFmpeg rejects input -bsf:v before -i",
+  async () => {
+    const f = await projectFixture();
+    const log = join(f.directory, "ffmpeg-legacy.jsonl");
+    const spy = join(f.directory, "ffmpeg-legacy-spy");
+    const proxy = join(f.directory, "worker-legacy-proxy.ts");
+    await writeFile(
+      spy,
+      `#!/usr/bin/env bun
+import { appendFile } from "node:fs/promises";
+const args = process.argv.slice(2);
+const inputIndex = args.indexOf("-i");
+const bsfIndex = args.indexOf("-bsf:v");
+await appendFile(${JSON.stringify(log)}, JSON.stringify(args) + "\\n");
+if (bsfIndex !== -1 && inputIndex !== -1 && bsfIndex < inputIndex) {
+  console.error(
+    \`Option bsf:v (A comma-separated list of bitstream filters) cannot be applied to input url \${args[inputIndex + 1]} -- you are trying to apply an input option to an output file or vice versa.\\nError parsing options for input file \${args[inputIndex + 1]}.\\nError opening input files: Invalid argument\`,
+  );
+  process.exit(1);
+}
+const child = Bun.spawn([${JSON.stringify(Bun.which("ffmpeg"))}, ...args], {
+  stdin: "ignore",
+  stdout: "inherit",
+  stderr: "inherit",
+});
+process.exitCode = await child.exited;
+`,
+    );
+    await chmod(spy, 0o755);
+    await writeFile(
+      proxy,
+      `const task = await Bun.stdin.json();
+const child = Bun.spawn([process.execPath, ${JSON.stringify(new URL("../src/server/media/worker.ts", import.meta.url).pathname)}], {
+  stdin: "pipe",
+  stdout: "inherit",
+  stderr: "inherit",
+});
+child.stdin.write(JSON.stringify({ ...task, ffmpeg: ${JSON.stringify(spy)} }));
+child.stdin.end();
+process.exitCode = await child.exited;
+`,
+    );
+    const media = createMediaService({ workerUrl: new URL(`file://${proxy}`) });
+    try {
+      const project = await f.store.create({ name: "Legacy FFmpeg 6" });
+      const dense = join(project.path, "dense.mp4");
+      await ffmpeg([
+        "-f",
+        "lavfi",
+        "-i",
+        "color=red:size=320x180:rate=30:duration=10",
+        "-vf",
+        "drawbox=c=blue:t=fill:enable='between(t,3.5,4.5)'",
+        "-c:v",
+        "libx264",
+        "-preset",
+        "ultrafast",
+        "-g",
+        "60",
+        "-keyint_min",
+        "60",
+        "-sc_threshold",
+        "0",
+        "-threads",
+        "1",
+        dense,
+      ]);
+
+      await writeFile(log, "");
+      let res = await media.request(project, "dense.mp4", "filmstrip");
+      while (!res.artifact) {
+        if (res.state.status === "failed") throw new Error(res.state.error);
+        await Bun.sleep(10);
+        res = await media.request(project, "dense.mp4", "filmstrip");
+      }
+      const calls = z.array(z.array(z.string())).parse(
+        (await readFile(log, "utf8"))
+          .trim()
+          .split("\n")
+          .map((line) => JSON.parse(line)),
+      );
+      expect(calls).toHaveLength(2);
+      expect(calls[0]!.includes("-bsf:v")).toBe(true);
+      expect(calls[1]!.includes("-bsf:v")).toBe(false);
+      const sprite = (await media.sprite(project, res.key, 0))!;
+      expect(await spriteDims(sprite)).toBe("800,90");
+      const [r, , b] = await rgbAt(sprite, 2 * 160 + 20, 45);
+      expect(b).toBeGreaterThan(230);
+      expect(r).toBeLessThan(20);
     } finally {
       await media.dispose();
       await f.close();
