@@ -169,23 +169,74 @@ export function angleOf(
   return source?.role && { ...source, src, role: source.role };
 }
 
-export function scenePartners(timeline: Pick<Timeline, "clips" | "sources">) {
-  const groups = new Map<string, Record<Role, Clip[]>>();
+type RoleIntervalIndex = {
+  clips: Clip[];
+  sorted?: { clips: Clip[]; maxEnd: number[] };
+};
+
+function indexRoleGroups(timeline: Pick<Timeline, "clips" | "sources">) {
+  const { sources } = timeline;
+  const groups = new Map<string, Record<Role, RoleIntervalIndex>>();
+  if (!sources) return groups;
   for (const clip of timeline.clips) {
-    if (!clip.link) continue;
-    const role = angleOf(timeline, clip)?.role;
+    if (!clip.link || clip.kind !== "video" || clip.src === null) continue;
+    const role = sources[clip.src]?.role;
     if (!role) continue;
-    const group = groups.get(clip.link) ?? { camera: [], screen: [] };
-    group[role].push(clip);
-    groups.set(clip.link, group);
+    let group = groups.get(clip.link);
+    if (!group) {
+      group = { camera: { clips: [] }, screen: { clips: [] } };
+      groups.set(clip.link, group);
+    }
+    group[role].clips.push(clip);
   }
+  return groups;
+}
+
+function hasOverlap(index: RoleIntervalIndex, start: number, end: number) {
+  const { clips } = index;
+  const len = clips.length;
+  if (len === 0) return false;
+  if (len <= 8) {
+    for (let i = 0; i < len; i++) {
+      const other = clips[i]!;
+      if (other.start < end && start < other.start + other.duration)
+        return true;
+    }
+    return false;
+  }
+  let sorted = index.sorted;
+  if (!sorted) {
+    const ordered = clips.toSorted((a, b) => a.start - b.start);
+    const maxEnd = new Array<number>(len);
+    let running = -Infinity;
+    for (let i = 0; i < len; i++) {
+      const item = ordered[i]!;
+      const itemEnd = item.start + item.duration;
+      if (itemEnd > running) running = itemEnd;
+      maxEnd[i] = running;
+    }
+    sorted = { clips: ordered, maxEnd };
+    index.sorted = sorted;
+  }
+  // Last clip starting before `end`; any overlap must lie at or before it.
+  let low = 0;
+  let high = len;
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    if (sorted.clips[mid]!.start < end) low = mid + 1;
+    else high = mid;
+  }
+  return low > 0 && sorted.maxEnd[low - 1]! > start;
+}
+
+export function scenePartners(timeline: Pick<Timeline, "clips" | "sources">) {
+  const groups = indexRoleGroups(timeline);
   return (clip: Clip, role: Role) => {
     const group = clip.link && groups.get(clip.link);
     if (!group) return [];
-    return group[role === "camera" ? "screen" : "camera"].filter(
-      (other) =>
-        other.start < clip.start + clip.duration &&
-        clip.start < other.start + other.duration,
+    const end = clip.start + clip.duration;
+    return group[role === "camera" ? "screen" : "camera"].clips.filter(
+      (other) => other.start < end && clip.start < other.start + other.duration,
     );
   };
 }
@@ -195,13 +246,41 @@ export function scenePartners(timeline: Pick<Timeline, "clips" | "sources">) {
  * the other linked angle doesn't overlap. Undefined for a clip without a scene or a role.
  */
 export function shownScenes(timeline: Pick<Timeline, "clips" | "sources">) {
-  const partners = scenePartners(timeline);
+  const groups = indexRoleGroups(timeline);
   return (clip: Clip) => {
     const angle = angleOf(timeline, clip);
     if (!clip.scene || !angle) return undefined;
-    const scene = partners(clip, angle.role).length ? clip.scene : angle.role;
+    const group = clip.link ? groups.get(clip.link) : undefined;
+    const otherRole: Role = angle.role === "camera" ? "screen" : "camera";
+    const scene =
+      group &&
+      hasOverlap(group[otherRole], clip.start, clip.start + clip.duration)
+        ? clip.scene
+        : angle.role;
     return { ...angle, scene };
   };
+}
+
+function samePlacement(clip: Clip, placed: Placement): boolean {
+  if (clip.enabled !== placed.enabled) return false;
+  if (!placed.enabled) return true;
+  if (
+    clip.x !== placed.x ||
+    clip.y !== placed.y ||
+    clip.scaleX !== placed.scaleX ||
+    clip.scaleY !== placed.scaleY
+  )
+    return false;
+  const a = clip.crop;
+  const b = placed.crop ?? null;
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return (
+    a.top === b.top &&
+    a.right === b.right &&
+    a.bottom === b.bottom &&
+    a.left === b.left
+  );
 }
 
 /**
@@ -214,26 +293,49 @@ export function placeScenes(
   frame?: Size,
   sizes?: ReadonlyMap<string, Size>,
 ): Timeline {
-  if (!frame || !timeline.sources || !timeline.clips.some((clip) => clip.scene))
-    return timeline;
-  const shown = shownScenes(timeline);
-  let changed = false;
-  const clips = timeline.clips.map((clip) => {
-    const angle = shown(clip);
-    if (!angle) return clip;
-    const { role, head = DEFAULT_HEAD } = angle;
-    const size = angle.size ?? sizes?.get(angle.src);
-    if (!size) return clip;
-    const placed = scenePlacement(angle.scene, role, head, size, frame);
-    const next = { ...clip, ...placed };
-    if (
-      (Object.keys(placed) as (keyof Placement)[]).every(
-        (key) => JSON.stringify(clip[key]) === JSON.stringify(next[key]),
-      )
-    )
-      return clip;
-    changed = true;
-    return next;
-  });
-  return changed ? { ...timeline, clips } : timeline;
+  const { sources, clips } = timeline;
+  if (!frame || !sources) return timeline;
+  let hasScene = false;
+  for (let i = 0; i < clips.length; i++) {
+    if (clips[i]!.scene) {
+      hasScene = true;
+      break;
+    }
+  }
+  if (!hasScene) return timeline;
+  const groups = indexRoleGroups(timeline);
+  const placements = new Map<string, Placement>();
+  let nextClips: Clip[] | undefined;
+  for (let i = 0; i < clips.length; i++) {
+    const clip = clips[i]!;
+    if (!clip.scene || clip.kind !== "video" || clip.src === null) continue;
+    const source = sources[clip.src];
+    const role = source?.role;
+    if (!role) continue;
+    const size = source.size ?? sizes?.get(clip.src);
+    if (!size) continue;
+    const group = clip.link ? groups.get(clip.link) : undefined;
+    const otherRole: Role = role === "camera" ? "screen" : "camera";
+    const scene =
+      group &&
+      hasOverlap(group[otherRole], clip.start, clip.start + clip.duration)
+        ? clip.scene
+        : role;
+    const cacheKey = `${scene}\0${clip.src}`;
+    let placed = placements.get(cacheKey);
+    if (!placed) {
+      placed = scenePlacement(
+        scene,
+        role,
+        source.head ?? DEFAULT_HEAD,
+        size,
+        frame,
+      );
+      placements.set(cacheKey, placed);
+    }
+    if (samePlacement(clip, placed)) continue;
+    if (!nextClips) nextClips = clips.slice();
+    nextClips[i] = { ...clip, ...placed };
+  }
+  return nextClips ? { ...timeline, clips: nextClips } : timeline;
 }
