@@ -1129,8 +1129,16 @@ test("a failed footage read after a ripple delete never uncovers the deleted fra
   page,
   request,
 }) => {
-  const created = await cutsProject(request, { num: 30, den: 1 });
-  await pictures(page, created, 30, [15], true, true);
+  const created = await project(
+    request,
+    { num: 30, den: 1 },
+    (seconds) => `
+    <video id="v0" src="a.mp4" muted data-start="0" data-duration="1" data-track-index="0" style="${fill}"></video>
+    <video id="v1" src="a.mp4" muted data-start="1" data-duration="2" data-media-start="${seconds(47)}" data-track-index="0" style="${fill}"></video>
+    <div id="title" data-start="0" data-duration="3" data-track-index="1" style="position:absolute;top:25%;width:40%;height:40%;background:purple">Title</div>`,
+  );
+  await numbered(join(created.path, "a.mp4"), "30");
+  const [withTitle] = await pictures(page, created, 30, [45, 15], true, true);
   const stage = page.locator(".edit-stage");
   const shown = async () => {
     const shot = (await page.locator(".edit-picture").screenshot()).toString(
@@ -1160,6 +1168,16 @@ test("a failed footage read after a ripple delete never uncovers the deleted fra
       "data-seek-pending",
     );
     expect(await shown()).toBe(62);
+    await page.keyboard.press("Space");
+    await expect(
+      page.getByRole("button", { name: "Play", exact: true }),
+    ).toHaveAttribute("aria-pressed", "true");
+    await page.waitForTimeout(350);
+    const held = (await page.locator(".edit-picture").screenshot()).toString(
+      "base64",
+    );
+    await expectSamePictures(page, [withTitle!], [held], [62]);
+    await page.keyboard.press("Space");
   } finally {
     fail.resolve();
     release.resolve();

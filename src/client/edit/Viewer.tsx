@@ -243,11 +243,15 @@ export function Viewer({
   const currentDocument =
     handoff.confirmed?.revision === revision || mixedRevision === revision;
   const parked = fallback && !currentDocument ? handoff.confirmed?.gen : null;
+  const restoring =
+    keepCanvas && currentDocument ? handoff.confirmed?.gen : null;
   useLayoutEffect(() => {
-    for (const [gen, connection] of connections.current)
-      if (gen !== parked)
-        connection.pipeline(pipelineActive, pipelineDrawn, pipelineNative);
-  }, [pipelineActive, pipelineDrawn, pipelineNative, parked]);
+    for (const [gen, connection] of connections.current) {
+      if (gen === parked) continue;
+      if (gen === restoring) connection.pipeline(true, [], pipelineDrawn);
+      else connection.pipeline(pipelineActive, pipelineDrawn, pipelineNative);
+    }
+  }, [pipelineActive, pipelineDrawn, pipelineNative, parked, restoring]);
 
   const waitLabel = useRef<HTMLDivElement>(null);
   const [showWait] = useState(() =>
@@ -932,6 +936,12 @@ export function Viewer({
   }, [handoff]);
 
   useLayoutEffect(() => {
+    if (fallback) {
+      if (attached.current?.player.playing()) attached.current.player.pause();
+      attached.current = null;
+      transport.suspend();
+      return;
+    }
     const picture = handoff.confirmed;
     if (!picture) return;
     const preview = connections.current.get(picture.gen);
@@ -951,7 +961,7 @@ export function Viewer({
       attached.current = preview;
     }
     reportEditorError("viewer", null);
-  }, [handoff.confirmed]);
+  }, [handoff.confirmed, fallback]);
 
   useEffect(
     () => () => {
@@ -1550,7 +1560,6 @@ export function Viewer({
           ref={pipelineCanvas}
           className="edit-pipeline"
           hidden={!pipelineActive && !keepCanvas}
-          data-fallback={fallback ? true : undefined}
         />
         {slots.map((gen) => {
           const retained =
