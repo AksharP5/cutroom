@@ -130,10 +130,7 @@ interface PreviewWindow extends DiagnosticWindow {
   __clipManifest?: unknown;
   /** Without `videoFrames`, it settles everything except native video decodes. */
   __hfDiscoverAdapters?: () => void;
-  __hfLayoutSceneVideos?: (
-    placed: HTMLVideoElement[],
-    changed: Element[],
-  ) => void;
+  __hfApplyPositionEdit?: (element: HTMLVideoElement) => void;
   /** Swaps changed scenes in from a document of their parts and its scene manifest. */
   __hfSwapScenes?: (html: string) => Promise<void>;
   __hfWaitForSeekCompletion?: (options?: {
@@ -4270,14 +4267,13 @@ function installPreviewBridge(
             positionFrame = requestAnimationFrame(writePosition);
           return;
         case "timing": {
-          const playing = "playing" in data && data.playing === true;
           // A seek still settling belongs to its record, including its late writes.
-          if (recording && !playing) {
+          if (recording) {
             await win.__hfWaitForSeekCompletion?.().catch(() => {});
             await new Promise((resolve) => requestAnimationFrame(resolve));
           }
-          if (updatingTiming || win.__player?.isPlaying() !== playing)
-            throw new Error("Preview playback changed.");
+          if (updatingTiming || win.__player?.isPlaying() || !win.__player)
+            throw new Error("Timing updates require a paused preview.");
           if (!initialTiming || confirmedStructure === null)
             throw new Error(
               "The live preview document changed or requires a reload.",
@@ -4483,7 +4479,7 @@ function installPreviewBridge(
           const removed = new Set(change.remove);
           // Added clips come from saved markup, parsed inertly.
           const added = new Map<string, Element>();
-          const layoutScene = win.__hfLayoutSceneVideos;
+          const applyPosition = win.__hfApplyPositionEdit;
           const placed: HTMLVideoElement[] = [];
           const sceneVideo = (element: Element): element is HTMLVideoElement =>
             element instanceof HTMLVideoElement &&
@@ -4522,7 +4518,7 @@ function installPreviewBridge(
               element.hasAttribute("data-y")
             ) {
               if (
-                !layoutScene ||
+                !applyPosition ||
                 !sceneVideo(element) ||
                 !element.hasAttribute("data-hf-edit-base-x") ||
                 !element.hasAttribute("data-hf-edit-base-y")
@@ -4675,32 +4671,6 @@ function installPreviewBridge(
           }
           const gains = trackGains(data.gains);
           if (!gains) throw new Error("The preview track gains changed.");
-          const changed: Element[] = [];
-          if (playing) {
-            const supported = (element: Element) =>
-              sceneVideo(element) || linkedSound(element);
-            for (const { element } of removals) changed.push(element);
-            for (const { element } of inserts) changed.push(element);
-            for (const { element, values } of writes)
-              if (
-                values.some(
-                  ([name, value]) => element.getAttribute(name) !== value,
-                )
-              )
-                changed.push(element);
-            if (
-              document.querySelector("[data-cutroom-adjustment]") ||
-              rezoom ||
-              sceneSwaps.length ||
-              nextTitleStyle !== titleStyle ||
-              nextDuration !== root.getAttribute("data-duration") ||
-              !sceneEdit ||
-              !layoutScene ||
-              changed.some((element) => !supported(element)) ||
-              writes.some(({ text }) => text)
-            )
-              throw new Error("Only scene media can change during playback.");
-          }
           updatingTiming = true;
           try {
             stopRecording();
@@ -4785,7 +4755,7 @@ function installPreviewBridge(
               )
                 write(element, "preload", "auto");
               // A new video stays hidden until its first decoded frame is held.
-              if (!playing && element instanceof HTMLVideoElement) {
+              if (element instanceof HTMLVideoElement) {
                 write(element, "data-cutroom-held", "");
                 pendingVideos.add(element);
                 undo.push(() => pendingVideos.delete(element));
@@ -4823,6 +4793,7 @@ function installPreviewBridge(
                 canonicalWords(text.replace(/[\t\n\f\r ]+/g, " ")),
               ]);
             }
+            for (const element of placed) applyPosition!(element);
             write(root, "data-duration", nextDuration);
             if (nextLookDuration !== null)
               write(look!, "data-duration", nextLookDuration);
@@ -5026,11 +4997,9 @@ function installPreviewBridge(
               )
             )
               throw new Error("The title animations did not retire.");
-            if (playing) recordRuntime();
             // Let the runtime invalidate its descriptor cache before seeking.
             await Promise.resolve();
-            if (placed.length || playing) layoutScene!(placed, changed);
-            else if (inserts.length) await layoutPass(manifest);
+            if (inserts.length) await layoutPass(manifest);
             // Discovery outside a scene swap does not rejoin playback, so it would leave the
             // CSS animations paused. Timing updates start paused; refuse one that is not.
             if (animatedInserts.size || rezoom) {
@@ -5068,19 +5037,19 @@ function installPreviewBridge(
             pictureTable = pictures.readPictureTable(
               "pictures" in data ? data.pictures : null,
             );
-            if (!playing) seekRuntime(data.time);
+            seekRuntime(data.time);
             document
               .querySelector('meta[name="cutroom-mix-signature"]')
               ?.setAttribute("content", data.mixSignature);
             const expectedStructure = liveStructure();
-            const restored = playing ? undefined : refreshPicture();
+            const restored = refreshPicture();
             const version = pictureVersion;
             await restored;
             await paint();
             if (
               retired ||
               version !== pictureVersion ||
-              (!playing && win.__player.isPlaying())
+              win.__player.isPlaying()
             )
               throw new Error("The preview timing update was superseded.");
             clearEditPicture();

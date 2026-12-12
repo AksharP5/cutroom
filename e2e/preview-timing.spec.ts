@@ -119,7 +119,7 @@ async function fixture(
   return { project, read, edit };
 }
 
-test("a synced scene switches in the live document and matches a fresh frame", async ({
+test("a synced scene updates in place while paused and hands off while playing", async ({
   page,
   request,
 }) => {
@@ -180,7 +180,7 @@ test("a synced scene switches in the live document and matches a fresh frame", a
       .locator('video[data-cutroom-scene="half"]')
       .first(),
   ).toBeAttached();
-  expect(await live(page)).toBe(playing);
+  expect(await live(page)).not.toBe(playing);
   await expect(play).toHaveAttribute("aria-pressed", "true");
 });
 
