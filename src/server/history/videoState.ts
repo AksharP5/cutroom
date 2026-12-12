@@ -111,12 +111,14 @@ function readState(dir: string): VideoState {
 
 async function updateState(
   dir: string,
+  isCurrent: () => boolean,
   update: (state: VideoState) => boolean,
 ): Promise<void> {
   const lock = pinProjectRecord(dir, ".hyperframes/video-state-lock");
   if (!lock) throw new Error("Video state lock must stay inside the project.");
   const release = await takeHistoryOwnership(lock, 5000);
   try {
+    if (!isCurrent()) return;
     let state: VideoState;
     try {
       state = readState(dir);
@@ -143,12 +145,13 @@ export async function writeHistoryState(
   entries: readonly HistoryEntry[],
   currentFiles: ReadonlyMap<string, string>,
   committedFiles: ReadonlyMap<string, string>,
+  isCurrent: () => boolean,
 ): Promise<void> {
   const blob = (hash: string | null) =>
     hash === null
       ? null
       : resolve(historyDirectory, "blobs", hash.slice(0, 2), hash);
-  await updateState(projectDir, (state) => {
+  await updateState(projectDir, isCurrent, (state) => {
     const currentRevision = entries.at(-1)?.id ?? null;
     const pendingChanges =
       currentFiles.size !== committedFiles.size ||

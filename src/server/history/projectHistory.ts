@@ -140,7 +140,14 @@ type ReplayPublished = (
   version: string,
 ) => void;
 
+export interface HistoryWrite {
+  before: string | null;
+  after: string;
+  content?: string;
+}
+
 interface HistoryWindowOptions {
+  writes?: ReadonlyMap<string, readonly HistoryWrite[]>;
   idleMs?: number;
   exclusive?: boolean;
   category?: HistoryEntry["category"];
@@ -296,7 +303,7 @@ interface Tracked {
 
 interface Group extends Pick<
   HistoryWindowOptions,
-  "accepts" | "category" | "incomplete"
+  "accepts" | "category" | "incomplete" | "writes"
 > {
   targets?: HistoryTarget[];
   id: string;
@@ -580,6 +587,7 @@ class Engine {
             this.manifest(),
             manifestAt(this.log, this.log.entries.at(-1)?.id ?? START) ??
               new Map(),
+            () => this.whereFolder() === "here",
           ).catch((error) => this.options.onError?.(error));
         }
       }
@@ -663,7 +671,7 @@ class Engine {
       const replaced = hashOfVersion(fileContentVersion(bytes));
       if (!replaced || replaced === after) return;
       const path = relative(realDir, absPath).split(sep).join("/");
-      if (!isHistoryPath(path)) return;
+      if (!isHistoryPath(path) || this.whereFolder() !== "here") return;
       // One chain per file, a new Map per write (forgetWritesBefore checks identity); off-chain notes were overwritten.
       this.overwritten.set(
         path,
@@ -922,8 +930,11 @@ class Engine {
       const { size } = await stat(abs);
       return await (isUncopied(path, size)
         ? this.blobs.reference(abs)
-        : this.blobs.put(abs));
+        : this.blobs.put(abs, () => {
+            if (this.whereFolder() !== "here") throw this.replaced();
+          }));
     } catch (error) {
+      if (error instanceof HistoryClosedError) return null;
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
       throw error;
     }
@@ -1299,6 +1310,7 @@ class Engine {
       idleMs = this.options.maxGroupMs ?? 30_000,
       exclusive,
       accepts,
+      writes,
       category,
       incomplete,
     }: HistoryWindowOptions,
@@ -1323,6 +1335,7 @@ class Engine {
         ...this.newGroup(who, label),
         idleMs,
         accepts,
+        writes,
         category,
         incomplete,
       };
@@ -1372,9 +1385,32 @@ class Engine {
     if (!this.windows.includes(window)) return window.entry ?? null;
     clearTimeout(window.idleTimer);
     await this.commitClaim();
+    await this.recoverMovedWrites(window);
     this.windows = this.windows.filter((open) => open !== window);
     window.entry = (await this.commit(window)) ?? window.entry ?? null;
     return window.entry;
+  }
+
+  async recoverMovedWrites(window: Group) {
+    if (!window.writes?.size || this.whereFolder() === "here") return;
+    for (const [path, receipts] of window.writes) {
+      const saved = receipts.at(-1);
+      if (
+        saved?.content === undefined ||
+        !isHistoryPath(path) ||
+        isUncopied(path, Buffer.byteLength(saved.content))
+      )
+        continue;
+      const before = this.tracked.get(path)?.hash ?? null;
+      if (
+        before === saved.after ||
+        !window.accepts?.(path, before, saved.after)
+      )
+        continue;
+      if (!this.blobs.has(saved.after)) await this.storeBytes(saved.content);
+      this.tracked.set(path, { hash: saved.after, stat: "" });
+      addChange(window, path, before, saved.after);
+    }
   }
 
   /** Every pending write, open window and outside group, committed: for flush and close. */
