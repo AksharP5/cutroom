@@ -11,7 +11,10 @@ import {
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { fileContentVersion } from "@hyperframes/studio-server";
-import { recordFileWriteReceipt } from "@hyperframes/studio-server/history-host";
+import {
+  onFileOverwritten,
+  recordFileWriteReceipt,
+} from "@hyperframes/studio-server/history-host";
 import * as blobStoreModule from "../src/server/history/blobStore";
 import { START, type HistoryWho } from "../src/server/history/historyLog";
 import {
@@ -229,56 +232,84 @@ describe("projectHistory sweep and budget fixes", () => {
     ).toBe(true);
   }, 15_000);
 
-  it("keeps the first source save undoable while history copies the original", async () => {
-    const fixture = await projectFixture();
-    const path = tempDir("cutroom-first-save-");
-    const css = join(path, "style.css");
-    const original = "/* original */".padEnd(MiB + 1);
-    writeFileSync(join(path, "index.html"), "<main></main>");
-    writeFileSync(css, original);
-    const copying = Promise.withResolvers<void>();
-    const resume = Promise.withResolvers<void>();
-    const realOpen = blobStoreModule.openBlobStore;
-    const spy = spyOn(blobStoreModule, "openBlobStore").mockImplementation(
-      async (dir) => {
-        const blobs = await realOpen(dir);
-        const put = blobs.put;
-        blobs.put = async (file, check) => {
-          const hash = await put(file, check);
-          if (basename(file) === "style.css") {
-            blobs.put = put;
-            copying.resolve();
-            await resume.promise;
-          }
-          return hash;
-        };
-        return blobs;
-      },
-    );
-    try {
-      const project = await fixture.store.importProject({ path });
-      const history = await fixture.store.history(project);
-      await copying.promise;
-      const base = `/projects/${project.id}`;
-      const saved = await fixture.request(`${base}/source`, "PUT", {
-        path: "style.css",
-        content: "main { color: red }",
-        expectedVersion: fileContentVersion(original),
+  it.each(["with", "without"])(
+    "keeps the first save during a copy %s an intervening outside edit",
+    async (scenario) => {
+      const fixture = await projectFixture();
+      const path = tempDir("cutroom-first-save-");
+      cleanups.push(fixture.close);
+      const css = join(path, "style.css");
+      const original = "/* original */".padEnd(MiB + 1);
+      writeFileSync(join(path, "index.html"), "<main></main>");
+      writeFileSync(css, original);
+      const copying = Promise.withResolvers<void>();
+      const resume = Promise.withResolvers<void>();
+      const realOpen = blobStoreModule.openBlobStore;
+      const spy = spyOn(blobStoreModule, "openBlobStore").mockImplementation(
+        async (dir) => {
+          const blobs = await realOpen(dir);
+          const put = blobs.put;
+          blobs.put = async (file, check) => {
+            const hash = await put(file, check);
+            if (basename(file) === "style.css") {
+              blobs.put = put;
+              copying.resolve();
+              await resume.promise;
+            }
+            return hash;
+          };
+          return blobs;
+        },
+      );
+      const stop = onFileOverwritten((file) => {
+        if (file === css) resume.resolve();
       });
-      expect(saved.status).toBe(200);
-      expect(history.list()).toMatchObject([
-        { who: { kind: "person" }, files: [{ path: "style.css" }] },
-      ]);
-      resume.resolve();
-      const undo = await fixture.request(`${base}/history/undo`, "POST");
-      expect(undo.status).toBe(200);
-      expect(readFileSync(css, "utf8")).toBe(original);
-    } finally {
-      resume.resolve();
-      spy.mockRestore();
-      await fixture.close();
-    }
-  });
+      try {
+        const project = await fixture.store.importProject({ path });
+        const history = await fixture.store.history(project);
+        await copying.promise;
+        const outside = scenario === "with";
+        const before = outside ? "/* outside */" : original;
+        if (outside) writeFileSync(css, before);
+        const base = `/projects/${project.id}`;
+        const saved = await fixture.request(`${base}/source`, "PUT", {
+          path: "style.css",
+          content: "main { color: red }",
+          expectedVersion: fileContentVersion(before),
+        });
+        expect(saved.status).toBe(200);
+        const authors = history.list().map((entry) => entry.who.kind);
+        expect(authors).toEqual(outside ? ["outside", "person"] : ["person"]);
+        expect(history.list().at(-1)?.files).toMatchObject([
+          { path: "style.css" },
+        ]);
+        const undo = await fixture.request(`${base}/history/undo`, "POST");
+        expect(undo.status).toBe(200);
+        expect(readFileSync(css, "utf8")).toBe(before);
+        const entries = history.list();
+        await fixture.store.close();
+        const reopened = await open(
+          path,
+          join(fixture.directory, "data", "history"),
+        );
+        expect(reopened.list()).toEqual(entries);
+        const start = reopened.peek(START)!["style.css"]!;
+        expect((await reopened.readBlob(start)).toString()).toBe(original);
+        if (outside)
+          expect(entries[0]?.files).toEqual([
+            {
+              path: "style.css",
+              before: start,
+              after: entries[1]?.files[0]?.before,
+            },
+          ]);
+      } finally {
+        resume.resolve();
+        stop();
+        spy.mockRestore();
+      }
+    },
+  );
 
   it("skips no-op video-state writes and still persists every real state change across reload", async () => {
     const projectDir = tempDir("cutroom-state-dirty-project-");
