@@ -310,6 +310,11 @@ const cutroomTools: Record<
     kind: "edit",
     object: () => "the background removal model",
   },
+  grade_match: {
+    verb: ["Matched", "Matching", "Match"],
+    kind: "edit",
+    object: () => "source colours to a still",
+  },
   grade_save_lut: {
     verb: ["Saved", "Saving", "Save"],
     kind: "edit",
