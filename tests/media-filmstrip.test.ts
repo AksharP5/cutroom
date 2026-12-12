@@ -67,15 +67,49 @@ async function rgbAt(path: string, x: number, y: number) {
 
 test("planFilmstripSheet chooses keyframe mode for dense GOPs and builds compact GOP-tail drops for long or mixed GOPs", () => {
   expect(
-    planFilmstripSheet("all-intra", {
-      from: 0,
-      span: 100,
-      interval: 2,
-      fps: 60,
-      count: 50,
-      duration: 100,
-    }),
+    planFilmstripSheet(
+      { kind: "all-intra", firstKey: 0, lastKey: 99.98, maxDelta: 1 / 60 },
+      {
+        from: 0,
+        span: 100,
+        interval: 2,
+        fps: 60,
+        count: 50,
+        duration: 100,
+      },
+    ),
   ).toEqual({ mode: "keyframes" });
+
+  // An all-intra VFR stream with a 2.7s gap must use predecessor sampling (noref / round=up),
+  // never round=near which would pull a future frame into the 2s tile.
+  expect(
+    planFilmstripSheet(
+      { kind: "all-intra", firstKey: 0, lastKey: 10, maxDelta: 2.7 },
+      {
+        from: 0,
+        span: 10,
+        interval: 2,
+        fps: 30,
+        count: 5,
+        duration: 10,
+      },
+    ),
+  ).toEqual({ mode: "noref" });
+
+  // An all-intra stream whose samples stop early relative to the sheet also falls back to noref.
+  expect(
+    planFilmstripSheet(
+      { kind: "all-intra", firstKey: 0, lastKey: 5, maxDelta: 1 / 30 },
+      {
+        from: 0,
+        span: 10,
+        interval: 2,
+        fps: 30,
+        count: 5,
+        duration: 10,
+      },
+    ),
+  ).toEqual({ mode: "noref" });
 
   // 2.002s NTSC keyframes stay in keyframe-only mode.
   const ntsc = Array.from({ length: 10 }, (_, i) => (i * 60 * 1001) / 30000);
@@ -384,6 +418,42 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
         expect(b).toBeGreaterThan(230);
         expect(r).toBeLessThan(20);
       }
+
+      // All-intra VFR MP4 (no stss box): red through 0.2s, then a 2.7s gap until blue at 2.9s..5s.
+      // The 2s tile must stay red (predecessor sampling), not pull the future 2.9s blue frame.
+      const vfrAllIntra = join(project.path, "vfr-all-intra.mp4");
+      await ffmpeg([
+        "-f",
+        "lavfi",
+        "-i",
+        "color=red:size=320x180:rate=30:duration=0.25",
+        "-f",
+        "lavfi",
+        "-i",
+        "color=blue:size=320x180:rate=30:duration=2.1",
+        "-filter_complex",
+        "[0:v]setpts=PTS[a];[1:v]setpts=PTS+2.9/TB[b];[a][b]concat=n=2:v=1:a=0[v]",
+        "-map",
+        "[v]",
+        "-fps_mode",
+        "vfr",
+        "-c:v",
+        "mjpeg",
+        "-q:v",
+        "5",
+        "-video_track_timescale",
+        "1000",
+        vfrAllIntra,
+      ]);
+      const vfrKeys = await readMp4Keyframes(vfrAllIntra);
+      expect(
+        vfrKeys !== null && "kind" in vfrKeys && vfrKeys.maxDelta >= 2.5,
+      ).toBe(true);
+      const vfrRes = await waitStrip("vfr-all-intra.mp4");
+      const vfrSprite = (await media.sprite(project, vfrRes.key, 0))!;
+      const [vr, , vb] = await rgbAt(vfrSprite, 160 + 20, 45);
+      expect(vr).toBeGreaterThan(220);
+      expect(vb).toBeLessThan(30);
     } finally {
       await media.dispose();
       await f.close();

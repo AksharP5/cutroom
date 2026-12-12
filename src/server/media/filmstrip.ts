@@ -53,14 +53,21 @@ function boxPath(box: Box | undefined, ...types: string[]): Box | undefined {
   return current;
 }
 
+export type AllIntraCadence = {
+  readonly kind: "all-intra";
+  readonly firstKey: number;
+  readonly lastKey: number;
+  readonly maxDelta: number;
+};
+
 /**
  * Reads sorted keyframe presentation timestamps (in seconds) from an ISO BMFF (MP4/MOV) movie
- * header without allocating per-frame records. Returns `"all-intra"` when the video track omits
- * `stss`, or `null` for non-MP4 files, fragmented files, or complex edit lists.
+ * header without allocating per-frame records. Returns an `AllIntraCadence` summary when the
+ * video track omits `stss`, or `null` for non-MP4 files, fragmented files, or complex edit lists.
  */
 export async function readMp4Keyframes(
   path: string,
-): Promise<readonly number[] | "all-intra" | null> {
+): Promise<readonly number[] | AllIntraCadence | null> {
   const file = Bun.file(path);
   const fileSize = file.size;
   if (fileSize < 16) return null;
@@ -153,12 +160,36 @@ export async function readMp4Keyframes(
   if (!sttsCount || stts.data.byteLength < 8 + sttsCount * 8) return null;
 
   let totalSamples = 0;
-  for (let i = 0; i < sttsCount; i++)
-    totalSamples += stts.data.getUint32(8 + i * 8);
+  let maxSttsDelta = 0;
+  let lastSttsDelta = 0;
+  let totalSttsDuration = 0;
+  for (let i = 0; i < sttsCount; i++) {
+    const count = stts.data.getUint32(8 + i * 8);
+    const delta = stts.data.getUint32(12 + i * 8);
+    if (!count) continue;
+    if (delta >= 0x80000000) return null;
+    totalSamples += count;
+    if (delta > maxSttsDelta) maxSttsDelta = delta;
+    lastSttsDelta = delta;
+    totalSttsDuration += count * delta;
+  }
   if (!totalSamples) return null;
 
   const stss = childBox(stbl, "stss");
-  if (!stss) return "all-intra";
+  if (!stss) {
+    const ctts = childBox(stbl, "ctts");
+    const cttsCount =
+      ctts && ctts.data.byteLength >= 8 ? ctts.data.getUint32(4) : 0;
+    if (cttsCount > 0) return null;
+    const firstKey = -editShift / timescale;
+    const lastKey = (totalSttsDuration - lastSttsDelta - editShift) / timescale;
+    return {
+      kind: "all-intra",
+      firstKey,
+      lastKey,
+      maxDelta: maxSttsDelta / timescale,
+    };
+  }
   if (stss.data.byteLength < 8) return null;
   const syncCount = stss.data.getUint32(4);
   if (!syncCount || stss.data.byteLength < 8 + syncCount * 4) return null;
@@ -253,7 +284,7 @@ type DropRange = {
  * with an input `noise=drop` bitstream filter that skips unneeded GOP tails and short GOP bodies.
  */
 export function planFilmstripSheet(
-  keyframes: readonly number[] | "all-intra",
+  keyframes: readonly number[] | AllIntraCadence,
   options: {
     from: number;
     span: number;
@@ -263,9 +294,20 @@ export function planFilmstripSheet(
     duration: number;
   },
 ): FilmstripSheetPlan {
-  if (keyframes === "all-intra") return { mode: "keyframes" };
   const { from, span, interval, fps, count, duration } = options;
   const limit = interval + 1 / fps;
+  if ("kind" in keyframes) {
+    const firstRel = keyframes.firstKey - from;
+    const lastRel = Math.min(span, keyframes.lastKey - from);
+    if (
+      firstRel <= interval / 2 + 1 / fps &&
+      keyframes.maxDelta <= limit &&
+      span - lastRel <= limit
+    ) {
+      return { mode: "keyframes" };
+    }
+    return { mode: "noref" };
+  }
 
   const inSheet: number[] = [];
   for (const time of keyframes) {
