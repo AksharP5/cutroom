@@ -255,6 +255,11 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
         track.shown.map((index) => track.samples[index]!.time.toFixed(3)),
       ).toEqual(times.map((time) => time.toFixed(3)));
       expect(await readFile(source)).toEqual(original);
+      await symlink(source, join(project.path, ".hidden.mkv"));
+      const hidden = await ready(() =>
+        fixture.request(`${base}/proxy?path=.hidden.mkv`),
+      );
+      expect(hidden.status).toBe(404);
     } finally {
       await routes.dispose();
       await fixture.close();

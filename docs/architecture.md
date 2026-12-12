@@ -28,7 +28,7 @@ Cutroom writes HyperFrames' `data-color-grading` attribute. Preview and browser 
 
 When the browser cannot decode the source video for playback, Cutroom can build an H.264 editing proxy. The proxy preserves source frame times and leaves the original file alone. Exports and MCP frame captures use the source.
 
-The footage pipeline reads MP4 and QuickTime files. For a video in another container whose codec the browser decodes, such as an H.264 Matroska recording, Cutroom copies the picture into an MP4 in the project's cache instead. The copy takes seconds, keeps the source frame times and leaves the original file alone; HyperFrames draws the clip until it is ready.
+The footage pipeline reads MP4 and QuickTime files. For an opaque SDR H.264 recording in Matroska (MKV), Cutroom copies the video stream into an MP4 in the project's cache without re-encoding it. The copy keeps the original frame times. HyperFrames draws the clip while the copy is being made.
 
 ## Export dialog
 

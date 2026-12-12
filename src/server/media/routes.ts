@@ -105,18 +105,20 @@ export function createMediaRoutes(
           : undefined;
       const time =
         kind === "frame" ? TimeSchema.parse(c.req.query("time")) : undefined;
-      // A container the pipeline cannot demux, such as Matroska, holding a picture the browser
-      // decodes needs no editing proxy: the pipeline reads its stream copied into MP4 instead.
       const result = await media
         .request(project, path, kind, time)
-        .catch((error: unknown) => {
+        .catch(async (error: unknown) => {
           if (
             kind === "proxy" &&
-            !sourceType(path) &&
+            extname(path).toLowerCase() === ".mkv" &&
             error instanceof HttpError &&
             error.status === 422
           )
-            return media.request(project, path, "copy");
+            return media.request(
+              project,
+              await projectVideo(project, path),
+              "copy",
+            );
           throw error;
         });
       if (!result.artifact && result.state.status === "failed")
