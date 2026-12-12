@@ -373,13 +373,15 @@ async function measureLevels(
       ],
       "stderr",
     );
+    const decibels = (text: string | undefined) =>
+      text === "-inf" ? -Infinity : Number(text);
     return batch.map((clip, i) => {
-      const lufs = Number(
+      const lufs = decibels(
         new RegExp(
           `ebur128@${i} .*Summary:\\s+Integrated loudness:\\s+I:\\s+(-?[\\d.]+|-inf)`,
         ).exec(stderr)?.[1],
       );
-      const samplePeak = Number(
+      const samplePeak = decibels(
         new RegExp(`astats@${i} .*Peak level dB: (-?[\\d.]+|-inf)`).exec(
           stderr,
         )?.[1],
@@ -455,7 +457,7 @@ function evenLevels(levels: Awaited<ReturnType<typeof measureLevels>>) {
     return {
       clipId: clip.id,
       measured,
-      samplePeak,
+      samplePeak: Number.isFinite(samplePeak) ? samplePeak : null,
       volume: audioDbToGain(gainDb),
       gainDb,
       reaches: measured === null ? null : measured + gainDb,

@@ -77,7 +77,7 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
           "-f",
           "lavfi",
           "-i",
-          "aevalsrc='sin(2*PI*1000*t)*if(lt(t,10),0.5,if(lt(t,11),0.2,if(lt(t,12),0.05,1)))':d=13:s=48000",
+          "aevalsrc='sin(2*PI*1000*t)*if(lt(t,10),0.5,if(lt(t,11),0.2,if(lt(t,12),0.05,1)))':d=13:s=48000,apad=pad_dur=1",
           join(mcp.project.path, "voice.wav"),
         ]).exitCode,
       ).toBe(0);
@@ -92,8 +92,9 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
         { id: "soft", at: 18, from: 11, duration: 0.4 },
         { id: "tail", at: 18.4, from: 10, duration: 0.2 },
         { id: "peak", at: 18.6, from: 12, duration: 0.2 },
+        { id: "silence", at: 18.8, from: 13, duration: 1 },
       ];
-      const source = `<main data-composition-id="main" data-duration="19" data-fps="30">${parts
+      const source = `<main data-composition-id="main" data-duration="20" data-fps="30">${parts
         .map(
           ({ id, at, from, duration }) =>
             `<audio id="${id}" src="voice.wav" data-start="${at}" data-media-start="${from}" data-duration="${duration}" data-track-index="1" data-volume="0.25"></audio>`,
@@ -110,6 +111,7 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
             clips: z.array(
               z.object({
                 clipId: z.string(),
+                samplePeak: z.number().nullable(),
                 volume: z.number(),
                 gainDb: z.number(),
               }),
@@ -125,6 +127,10 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
       expect(gains["quiet-0"]).toBeCloseTo(7, 1);
       expect(gains.soft).toBeCloseTo(9.02, 1);
       expect(gains.tail).toBe(gains.soft);
+      expect(gains.silence).toBe(gains.soft);
+      expect(
+        clips.find(({ clipId }) => clipId === "silence")!.samplePeak,
+      ).toBeNull();
       expect(gains.peak).toBeCloseTo(-2, 2);
       expect(spread.before).toBeCloseTo(3.39, 1);
       expect(spread.after).toBeCloseTo(2.52, 1);

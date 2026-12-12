@@ -307,7 +307,7 @@ An entry is an effect, `{ type, params, enabled, label, id }`, or a preset, `{ p
 
 Pass `clipIds` and `mode: "even"` to reduce loudness differences across up to 1,000 clips. Cutroom moves each clip halfway to the duration-weighted median loudness, by at most 6 dB. Clips shorter than 0.4 seconds or below the meter's gate follow the nearest measurable clip selected on their track. Include at least one measurable clip of 0.4 seconds or longer per track. A common trim of up to 12 dB targets -3 dBFS at the 95th percentile of sample peaks. Individual gains then come down as needed to keep peaks at or below -2 dBFS. `target` does not apply.
 
-In even mode, each entry in `measured.clips` gives `clipId`, source LUFS `measured`, `samplePeak` in dBFS, `gainDb`, linear `volume` and resulting LUFS `reaches`. `measured.spread.before` and `.after` give the standard deviation of clip LUFS, excluding clips with no loudness reading.
+In even mode, each entry in `measured.clips` gives `clipId`, source LUFS `measured`, `samplePeak` in dBFS (`null` for silence), `gainDb`, linear `volume` and resulting LUFS `reaches`. `measured.spread.before` and `.after` give the standard deviation of clip LUFS, excluding clips with no loudness reading.
 
 With `jobId`, `audio_loudness` changes nothing and measures a finished export's file: `lufs` (integrated) and `truePeak` (dBTP). To deliver a mix at a loudness, pass `loudness` to [`export_start`](#export).
 
