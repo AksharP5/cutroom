@@ -464,6 +464,8 @@ test("audio shows its waveform and a still runs five seconds, each on a track of
   // Enter opens the focused file. Audio is a waveform, drawn once its peaks arrive.
   await (await file("music.wav")).focus();
   await page.keyboard.press("Enter");
+  await expect(source).toBeVisible();
+  expect(await page.locator(".toast").allTextContents()).toEqual([]);
   const wave = source.locator("canvas");
   await expect
     .poll(() =>
