@@ -31,6 +31,8 @@ For the browser interface, run `bun start` and open `http://127.0.0.1:4317`. For
 
 Create a project or open a HyperFrames folder containing `index.html`. New projects live in `~/Videos/Cutroom`, and application data lives in `~/.local/share/cutroom`. Set `CUTROOM_PROJECTS_DIR` or `CUTROOM_DATA_DIR` to change those paths.
 
+You can play and seek through new footage while the timeline filmstrips are still filling in. On Linux and macOS, those background jobs pause while the GPU viewer is playing or seeking.
+
 Right-click a project on Home to rename, duplicate, or remove it from the list. Duplicate copies the project into a sibling folder with a fresh undo history. **Remove from list** hides the project and leaves its files; open the folder again to bring it back.
 
 Install and authenticate Codex or Claude Code to use the Agent panel. Type `$` in the composer to choose a native skill. Cutroom uses the provider's own configuration and shows its approvals in chat. [Agent setup and review workflow](docs/agents.md).
