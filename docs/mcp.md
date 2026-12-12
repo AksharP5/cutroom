@@ -58,6 +58,8 @@ Cutroom serves MCP over local HTTP at `/mcp` and accepts only loopback origins. 
 
 Start with `projects_list` and keep the returned project ID. Before saving an existing file, `source_read` it and pass its exact version to `source_write`; a stale version is refused. To create a file and its parent folders, pass `expectedVersion: null`; an existing path is refused with 409.
 
+Wait for saves to finish before moving a project folder. If `source_write` reports that the folder changed, reopen the original project and check its source and history before retrying. The write may already have landed. On Linux the save stays bound to the open folder. On macOS and Windows Cutroom checks for replacement but cannot prevent a move between a check and a file operation.
+
 `source_write` only creates or edits `.html`, `.htm`, `.css`, `.js`, `.mjs`, `.cjs`, `.jsx`, `.ts`, `.tsx`, `.svg` and `.json` files. Hidden paths, agent instruction files and tooling configuration such as `package.json`, `tsconfig.json` or `vite.config.js` are refused with 403, including through symlinks, whatever the approval. History cannot undo or restore them either.
 
 `media_list` returns one row per local audio or video file a clip uses, ordered by `mediaPath`, with its use count: 25 by default, up to 100 with `limit`. Pass `nextOffset` as `offset` for the next page. A video the browser cannot decode, such as HEVC, ProRes or DNxHR, has a `proxy` field with the state of its editing proxy: `queued`, `running` with `progress` from 0 to 1, `done`, or `failed` with `error`. Asking starts it. `timeline_view` and exports always read the original file ([details](architecture.md#editing-proxies)). Every video also has a `filmstrip` field in the same shape for its timeline thumbnails.

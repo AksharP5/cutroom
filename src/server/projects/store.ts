@@ -1,9 +1,13 @@
 import { historyCache } from "../history/historyCache";
+import { guardedPublication, pinProjectFolder } from "../history/projectFolder";
 import {
   openProjectHistory,
   readProjectHistory,
+  type HistoryWrite,
 } from "../history/projectHistory";
 import { fpsToFfmpegArg } from "@hyperframes/core";
+import { replaceFileAtomically } from "@hyperframes/core/atomic-file";
+import { statSync } from "node:fs";
 import { projectEditedAt } from "./edited";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomUUID } from "node:crypto";
@@ -27,6 +31,7 @@ import {
   sep,
 } from "node:path";
 import {
+  affectsProjectSignature,
   applyFileMutations,
   fileContentVersion,
 } from "@hyperframes/studio-server";
@@ -70,6 +75,15 @@ export class ProjectDocumentError extends HttpError {
     super(
       422,
       `cutroom.json ${detail}. Restore it from project history before editing.`,
+    );
+  }
+}
+
+export class ProjectFolderChangedError extends HttpError {
+  constructor() {
+    super(
+      409,
+      "The project folder changed. Reopen the project before editing.",
     );
   }
 }
@@ -308,26 +322,42 @@ export async function createProjectStore(options: {
     });
   const ownWrites = new AsyncLocalStorage<{
     root: string;
-    changes: Map<string, { before: string | null; after: string }[]>;
+    directory: string;
+    check: () => void;
+    changes: Map<string, HistoryWrite[]>;
   }>();
   const recordedHash = (content: string | Uint8Array) =>
     createHash("sha256").update(content).digest("hex");
   const captureWrite = (
     absolute: string,
     before: string | null,
-    after: string,
+    content: string | Uint8Array,
   ) => {
     const scope = ownWrites.getStore();
     if (!scope) return;
-    const path = relative(scope.root, absolute).split(sep).join("/");
+    const pinned =
+      process.platform === "linux" &&
+      absolute.startsWith(scope.directory + sep);
+    const path = relative(pinned ? scope.directory : scope.root, absolute)
+      .split(sep)
+      .join("/");
     const changes = scope.changes.get(path) ?? [];
-    changes.push({ before, after });
+    changes.push({
+      before,
+      after: recordedHash(content),
+      content:
+        pinned &&
+        typeof content === "string" &&
+        (before !== null || affectsProjectSignature(scope.directory, absolute))
+          ? content
+          : undefined,
+    });
     scope.changes.set(path, changes);
   };
   const captureHistoryCreation = (
     absolute: string,
     content: string | Uint8Array,
-  ) => captureWrite(absolute, null, recordedHash(content));
+  ) => captureWrite(absolute, null, content);
   /**
    * Writes a new file at the first of `paths` nobody has, never over an existing one, as part of
    * the running mutation's history entry. Null when every path is taken.
@@ -341,8 +371,10 @@ export async function createProjectStore(options: {
       const absolute = await projectWritePath(project, path, {
         allowMissing: true,
       });
+      ownWrites.getStore()?.check();
       await mkdir(dirname(absolute), { recursive: true });
       const text = content(path);
+      ownWrites.getStore()?.check();
       const written = await writeFile(absolute, text, { flag: "wx" }).then(
         () => true,
         (error: unknown) => {
@@ -359,10 +391,10 @@ export async function createProjectStore(options: {
     }
     return null;
   };
-  const mutateWithEntry = <T>(
+  const mutateWithEntry = async <T>(
     project: Project,
     label: string,
-    change: () => Promise<T>,
+    change: (project: Project) => Promise<T>,
     who: HistoryWho = ownerWho,
     options?: {
       moves?: ReadonlySet<string>;
@@ -370,16 +402,24 @@ export async function createProjectStore(options: {
       /** The entry's label once the change is done, when what it did changes how it reads. */
       relabel?: () => string;
     },
-  ) =>
-    serializeMutation(project, async () => {
+  ) => {
+    const folder = pinProjectFolder(project.path);
+    return serializeMutation(project, async () => {
+      if (!folder.current()) throw new ProjectFolderChangedError();
       const ledger = await historyIfAvailable(project);
       const scope: NonNullable<ReturnType<typeof ownWrites.getStore>> = {
         root: await realpath(project.path),
+        directory: folder.path,
+        check: () => {
+          if (!folder.current() || ledger?.replacedAtPath())
+            throw new ProjectFolderChangedError();
+        },
         changes: new Map(),
       };
       let finished = false;
       const window = await ledger?.beginWindow(who, label, {
         idleMs: Infinity,
+        writes: scope.changes,
         accepts: (path, before, after) => {
           if (options?.moves?.has(path)) return true;
           const changes = scope.changes.get(path);
@@ -412,13 +452,18 @@ export async function createProjectStore(options: {
       let value: T;
       let entry: HistoryEntry | null;
       try {
-        value = await (window ? ownWrites.run(scope, change) : change());
+        scope.check();
+        value = await ownWrites.run(scope, change, {
+          ...project,
+          path: folder.path,
+        });
         finished = true;
         if (options?.relabel) window?.relabel(options.relabel());
       } finally {
         entry = !window
           ? null
           : await window.close().catch((error: unknown) => {
+              if (ledger?.replacedAtPath()) return null;
               const recorded = ledger
                 ?.list()
                 .find(({ id }) => id === window.id);
@@ -438,6 +483,7 @@ export async function createProjectStore(options: {
               return recorded ?? null;
             });
       }
+      scope.check();
       project.updatedAt = new Date().toISOString();
       await saveRegistry().catch((error: unknown) =>
         console.warn(
@@ -446,13 +492,16 @@ export async function createProjectStore(options: {
         ),
       );
       return { value, entry };
-    }).then((result) => {
-      const committed = editReceipt.getStore();
-      // Ordinary Undo skips imports, so they never become the editor's next target.
-      if (committed && result.entry && result.entry.category !== "import")
-        committed.id = result.entry.id;
-      return result;
-    });
+    })
+      .finally(folder.close)
+      .then((result) => {
+        const committed = editReceipt.getStore();
+        // Ordinary Undo skips imports, so they never become the editor's next target.
+        if (committed && result.entry && result.entry.category !== "import")
+          committed.id = result.entry.id;
+        return result;
+      });
+  };
   const mutate = <T>(
     project: Project,
     label: string,
@@ -539,18 +588,48 @@ export async function createProjectStore(options: {
     origin?: string,
   ) => {
     try {
-      const applied = applyFileMutations(project.path, mutations);
       const capture = ownWrites.getStore();
+      capture?.check();
+      const directory = capture?.directory ?? project.path;
+      const files =
+        capture && project.path !== directory
+          ? mutations.map((mutation) => {
+              const path = relative(capture.root, mutation.absPath);
+              if (
+                isAbsolute(path) ||
+                path === ".." ||
+                path.startsWith(`..${sep}`)
+              )
+                throw new HttpError(403, "That path is outside the project.");
+              return { ...mutation, absPath: join(directory, path) };
+            })
+          : mutations;
+      const applied = applyFileMutations(
+        directory,
+        files,
+        undefined,
+        capture && process.platform !== "linux"
+          ? (path, content) => {
+              capture.check();
+              replaceFileAtomically(
+                path,
+                content,
+                statSync(path).mode,
+                guardedPublication(capture.check),
+              );
+            }
+          : undefined,
+      );
       for (const [index, file] of applied.entries()) {
         if (!file.changed) continue;
-        const { absPath } = mutations[index]!;
-        rememberTimelineWrite(absPath, () => file.version, origin);
+        const { absPath } = files[index]!;
+        const notified =
+          capture && process.platform === "linux"
+            ? join(capture.root, relative(directory, absPath))
+            : absPath;
+        rememberTimelineWrite(notified, () => file.version, origin);
         if (capture)
-          captureWrite(
-            absPath,
-            recordedHash(file.before),
-            recordedHash(file.after),
-          );
+          captureWrite(absPath, recordedHash(file.before), file.after);
       }
     } catch (error) {
       if (
