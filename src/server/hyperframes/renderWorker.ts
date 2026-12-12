@@ -13,6 +13,7 @@ import type { TitleLayer, VideoEncoder } from "./directExport.ts";
 import { NVENC, NvencError, nvencReason, type NvencSettings } from "./nvenc.ts";
 import {
   ExportFormatSchema,
+  ExportLoudnessSchema,
   ExportQualitySchema,
   ExportRangeSchema,
   GifLoopSchema,
@@ -21,6 +22,7 @@ import type {
   RenderHost,
   RenderProgress,
 } from "@hyperframes/engine/render-host";
+import type { ExportDeliveryGain } from "../../shared/export.ts";
 import { FpsSchema } from "../../shared/timeline/schema.ts";
 import { sampleGridAudio } from "./audioClock.ts";
 import { ExportStageError } from "./renderFailure.ts";
@@ -41,6 +43,7 @@ const Input = z.object({
   /** Ramp audio runs the server prepared, by `runId`. */
   rampRuns: z.record(z.string(), z.string()).default({}),
   range: ExportRangeSchema.nullish(),
+  loudness: ExportLoudnessSchema.optional(),
   scopedMedia: z.boolean().default(false),
   scratchDir: z.string(),
   frameCacheDir: z.string().optional(),
@@ -227,6 +230,8 @@ try {
     return undefined;
   };
   let spanProgress = progress;
+  // The span runs again when NVENC fails, so the last mix's gain is the delivered one.
+  let deliveredGain: ExportDeliveryGain | undefined;
   registerRenderIsolation(
     input.sources,
     {
@@ -241,6 +246,10 @@ try {
       },
       scopedMedia: input.scopedMedia,
       quality: input.options.quality,
+      deliveryLoudness: input.loudness && {
+        targetLufs: input.loudness,
+        applied: (gain) => (deliveredGain = gain),
+      },
     },
     adjustment,
     input.rampRuns,
@@ -677,6 +686,7 @@ try {
   send({
     type: "complete",
     audioLoweredDb,
+    deliveredGain,
     renderer: !encoding
       ? "capture"
       : capture?.length
