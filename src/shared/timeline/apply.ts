@@ -164,6 +164,20 @@ type RippleCutObserver = (
   clipsRemoved: number,
 ) => void;
 
+/** Cached per-batch indices updated alongside settled timelines to avoid O(N) rebuilds per command. */
+interface BatchState {
+  clips: readonly Clip[];
+  byId: Map<string, Clip>;
+  tracks: readonly Track[];
+  trackByIndex: Map<number, Track>;
+  locked: Set<number>;
+  validated: boolean;
+  sourceGrades: Timeline["sourceGrades"];
+  hasStartRef: boolean;
+  scenesPlaced: boolean;
+  contentEnd: number;
+}
+
 /** Ids are never reused within a batch, so every created clip has one unambiguous origin. */
 interface Batch {
   composition: string;
@@ -191,6 +205,7 @@ interface Batch {
   onRippleGap?: RippleGapObserver;
   onRippleShorten?: (clip: Clip) => void;
   rippleTakes: ReadonlySet<string>;
+  state?: BatchState;
 }
 /**
  * Options for applying commands; `mediaLengths` holds measured source lengths by `src`, and
@@ -396,31 +411,87 @@ export const animationOrigin = (clip: ObservedClip, fps: Fps) =>
 
 const compareText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
+const compareClips = (a: Clip, b: Clip) =>
+  a.track - b.track || a.start - b.start || compareText(a.id, b.id);
+
+const compareMarkers = (
+  a: Timeline["markers"][number],
+  b: Timeline["markers"][number],
+) => a.frame - b.frame || compareText(a.id, b.id);
+
+function sortedClips(clips: Clip[]): Clip[] {
+  const len = clips.length;
+  if (len <= 1) return clips;
+  let firstUnsorted = -1;
+  for (let i = 1; i < len; i++) {
+    if (compareClips(clips[i - 1]!, clips[i]!) > 0) {
+      firstUnsorted = i;
+      break;
+    }
+  }
+  if (firstUnsorted === -1) return clips;
+  // Common case for split/insert: sorted prefix with a few appended clips at the tail.
+  if (len - firstUnsorted <= 8) {
+    const out = clips.slice(0, firstUnsorted);
+    for (let i = firstUnsorted; i < len; i++) {
+      const item = clips[i]!;
+      let low = 0;
+      let high = out.length;
+      while (low < high) {
+        const mid = (low + high) >> 1;
+        if (compareClips(out[mid]!, item) <= 0) low = mid + 1;
+        else high = mid;
+      }
+      out.splice(low, 0, item);
+    }
+    return out;
+  }
+  return clips.toSorted(compareClips);
+}
+
+function sortedMarkers(markers: Timeline["markers"]): Timeline["markers"] {
+  for (let i = 1; i < markers.length; i++)
+    if (compareMarkers(markers[i - 1]!, markers[i]!) > 0)
+      return markers.toSorted(compareMarkers);
+  return markers;
+}
+
 /**
  * Canonical order, so parsed and applied timelines compare equal. Track kinds are stored; a clip
  * landing on a track index that has none yet creates it, audio when every clip there is audio.
  */
 export function normalizeTimeline(timeline: Timeline): Timeline {
-  const tracks = new Map(timeline.tracks.map((track) => [track.index, track]));
-  const audioOnly = new Map<number, boolean>();
-  for (const clip of timeline.clips)
-    if (!tracks.has(clip.track))
+  let tracksOrdered = true;
+  const trackMap = new Map<number, Track>();
+  for (let i = 0; i < timeline.tracks.length; i++) {
+    const track = timeline.tracks[i]!;
+    if (i > 0 && timeline.tracks[i - 1]!.index >= track.index)
+      tracksOrdered = false;
+    trackMap.set(track.index, track);
+  }
+  let audioOnly: Map<number, boolean> | undefined;
+  for (const clip of timeline.clips) {
+    if (!trackMap.has(clip.track)) {
+      if (!audioOnly) audioOnly = new Map();
       audioOnly.set(
         clip.track,
         (audioOnly.get(clip.track) ?? true) && isAudioKind(clip.kind),
       );
-  for (const [index, audio] of audioOnly)
-    tracks.set(index, newTrack(index, audio ? "audio" : "video"));
+    }
+  }
+  let tracks = timeline.tracks;
+  if (audioOnly) {
+    for (const [index, audio] of audioOnly)
+      trackMap.set(index, newTrack(index, audio ? "audio" : "video"));
+    tracks = [...trackMap.values()].sort((a, b) => a.index - b.index);
+  } else if (!tracksOrdered) {
+    tracks = [...trackMap.values()].sort((a, b) => a.index - b.index);
+  }
   return {
     ...timeline,
-    tracks: [...tracks.values()].sort((a, b) => a.index - b.index),
-    clips: timeline.clips.toSorted(
-      (a, b) =>
-        a.track - b.track || a.start - b.start || compareText(a.id, b.id),
-    ),
-    markers: timeline.markers.toSorted(
-      (a, b) => a.frame - b.frame || compareText(a.id, b.id),
-    ),
+    tracks,
+    clips: sortedClips(timeline.clips),
+    markers: sortedMarkers(timeline.markers),
   };
 }
 
@@ -433,11 +504,98 @@ const usedNames = (timeline: Timeline, retired: ReadonlySet<string>) =>
     ),
   ]);
 
+const SCENE_INVARIANT_COMMANDS = new Set<Command["type"]>([
+  "setClip",
+  "setTrack",
+  "removeTrack",
+  "setMarker",
+  "removeMarker",
+  "setRange",
+  "setMaster",
+  "setLook",
+  "setSourceGrade",
+  "setAudioGroup",
+  "routeAudioGroup",
+  "removeAudioGroup",
+  "setTransition",
+  "setTransitions",
+  "setKeyframe",
+  "removeKeyframe",
+  "moveKeyframe",
+  "renameVersion",
+]);
+
+function indexTracks(tracks: readonly Track[]) {
+  const trackByIndex = new Map<number, Track>();
+  const locked = new Set<number>();
+  for (const track of tracks) {
+    trackByIndex.set(track.index, track);
+    if (track.locked) locked.add(track.index);
+  }
+  return { trackByIndex, locked };
+}
+
+function maxClipEnd(clips: readonly Clip[]) {
+  let end = 0;
+  for (let i = 0; i < clips.length; i++) {
+    const clip = clips[i]!;
+    const itemEnd = clip.start + clip.duration;
+    if (itemEnd > end) end = itemEnd;
+  }
+  return end;
+}
+
+function syncBatchState(timeline: Timeline, batch: Batch): BatchState {
+  const existing = batch.state;
+  if (
+    existing &&
+    existing.clips === timeline.clips &&
+    existing.tracks === timeline.tracks
+  )
+    return existing;
+  const byId = new Map<string, Clip>();
+  let hasStartRef = false;
+  let contentEnd = 0;
+  for (const clip of timeline.clips) {
+    byId.set(clip.id, clip);
+    if (clip.startRef) hasStartRef = true;
+    const end = clip.start + clip.duration;
+    if (end > contentEnd) contentEnd = end;
+  }
+  const { trackByIndex, locked } = indexTracks(timeline.tracks);
+  const state: BatchState = {
+    clips: timeline.clips,
+    byId,
+    tracks: timeline.tracks,
+    trackByIndex,
+    locked,
+    validated: false,
+    sourceGrades: timeline.sourceGrades,
+    hasStartRef,
+    scenesPlaced: false,
+    contentEnd,
+  };
+  batch.state = state;
+  return state;
+}
+
 function applyIn(timeline: Timeline, command: Command, batch: Batch) {
-  const next = run(timeline, command, batch);
-  return next === timeline
-    ? timeline
-    : placeScenes(settle(timeline, next), batch.frameSize, batch.mediaSizes);
+  const state = syncBatchState(timeline, batch);
+  const next = run(timeline, command, batch, state);
+  if (next === timeline) return timeline;
+  const settled = settle(timeline, next, state);
+  if (state.scenesPlaced && SCENE_INVARIANT_COMMANDS.has(command.type))
+    return settled;
+  const placed = placeScenes(settled, batch.frameSize, batch.mediaSizes);
+  if (placed !== settled) {
+    state.clips = placed.clips;
+    for (let i = 0; i < placed.clips.length; i++) {
+      const clip = placed.clips[i]!;
+      if (clip !== settled.clips[i]) state.byId.set(clip.id, clip);
+    }
+  }
+  state.scenesPlaced = true;
+  return placed;
 }
 
 /** Applies one command. Auto-select razor skips source-restricted clips; other failures throw a TimelineError. */
@@ -599,7 +757,12 @@ function assertTrackKind(
   );
 }
 
-function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
+function run(
+  timeline: Timeline,
+  command: Command,
+  batch: Batch,
+  state?: BatchState,
+): Timeline {
   const { clips, fps } = timeline;
   const { reserved: taken } = batch;
   // Sync checks compare each surviving piece with its source in this command's input.
@@ -609,32 +772,37 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
       copies.set(id, copies.get(origin.copyOf) ?? origin.copyOf);
     batch.onCreate(id, origin);
   };
-  const trackAt = (index: number) =>
-    timeline.tracks.find((track) => track.index === index);
-  const byId = new Map(clips.map((clip) => [clip.id, clip]));
+  const trackAt = state
+    ? (index: number) => state.trackByIndex.get(index)
+    : (index: number) => timeline.tracks.find((track) => track.index === index);
+  const byId = state
+    ? state.byId
+    : new Map(clips.map((clip) => [clip.id, clip]));
   const find = (id: string) => {
     const clip = byId.get(id);
     if (!clip) throw new TimelineError("not_found", `No clip has id ${id}.`);
     return clip;
   };
   // Ids the command names for the pieces it cuts, by the clip each is cut from, in cutting order.
-  const supplied = new Map(
-    Object.entries(
-      command.type === "paste" ||
-        command.type === "freeze" ||
-        command.type === "split" ||
-        command.type === "insert" ||
-        command.type === "trim" ||
-        command.type === "trimPlayhead" ||
-        command.type === "remove" ||
-        command.type === "removeRange" ||
-        command.type === "removeRanges" ||
-        command.type === "move" ||
-        command.type === "setScene"
-        ? (command.ids ?? {})
-        : {},
-    ).map(([from, ids]) => [from, [...ids]]),
-  );
+  const rawSupplied =
+    command.type === "paste" ||
+    command.type === "freeze" ||
+    command.type === "split" ||
+    command.type === "insert" ||
+    command.type === "trim" ||
+    command.type === "trimPlayhead" ||
+    command.type === "remove" ||
+    command.type === "removeRange" ||
+    command.type === "removeRanges" ||
+    command.type === "move" ||
+    command.type === "setScene"
+      ? command.ids
+      : undefined;
+  const supplied = rawSupplied
+    ? new Map(
+        Object.entries(rawSupplied).map(([from, ids]) => [from, [...ids]]),
+      )
+    : undefined;
   const claim = (id: string) => {
     if (batch.retired.has(id) && !byId.has(id))
       throw new TimelineError(
@@ -651,7 +819,7 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
     onCreate,
     name: (base, from) =>
       claim(
-        (from === null ? undefined : supplied.get(from)?.shift()) ??
+        (from === null ? undefined : supplied?.get(from)?.shift()) ??
           batch.newId(base, from, taken),
       ),
   };
@@ -1089,10 +1257,12 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
       // Close the selected intervals once on every participating track. Working right to left
       // keeps earlier ranges in the original timeline's coordinates.
       const whole = new Map<number, Clip[]>();
-      for (const [from, to] of ranges.toReversed())
+      const reachedByRange = collectReachedByRange(clips, tracks, ranges);
+      for (let i = ranges.length - 1; i >= 0; i--) {
+        const [from, to] = ranges[i]!;
         // Linked partners leave with their targets; only other clips count as cuts.
         reportRemovedTime(
-          clips,
+          reachedByRange[i]!,
           tracks,
           () => from,
           to - from,
@@ -1100,6 +1270,7 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
           ids,
           whole,
         );
+      }
       const next = removeTimes(remaining, tracks, ranges, timeline, mint);
       assertRippleSync(timeline, next, tracks, copies);
       refuseWholeRemovals(
@@ -1143,35 +1314,76 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
       const next = command.ripple
         ? removeTimes(clips, tracks, ranges, timeline, mint, shortening)
         : undefined;
+      const reachedByRange = collectReachedByRange(clips, tracks, ranges);
+      let linksByLink: Map<string, { clip: Clip; index: number }[]> | undefined;
+      const getLinksByLink = () => {
+        if (!linksByLink) {
+          linksByLink = new Map();
+          for (let index = 0; index < clips.length; index++) {
+            const clip = clips[index]!;
+            if (!clip.link) continue;
+            const group = linksByLink.get(clip.link);
+            if (group) group.push({ clip, index });
+            else linksByLink.set(clip.link, [{ clip, index }]);
+          }
+        }
+        return linksByLink;
+      };
       const cut: Clip[] = [];
       const whole = new Map<number, Clip[]>();
-      for (const [from, to] of ranges.toReversed()) {
+      for (let i = ranges.length - 1; i >= 0; i--) {
+        const [from, to] = ranges[i]!;
+        const reached = reachedByRange[i]!;
+        if (!reached.length) continue;
         // A range edit is aimed at the picture: the lowest video track it cuts, with its linked
         // sound, or the lowest track it cuts when it cuts no picture. Every other track it cuts
         // is reported, whether the range is lifted or rippled.
-        const reached = clips.filter(
-          (clip) =>
-            tracks.has(clip.track) && clip.start < to && clipEnd(clip) > from,
-        );
         cut.push(...reached);
-        const video = reached.filter(
-          (clip) => trackAt(clip.track)?.kind === "video",
-        );
-        const aimed = Math.min(
-          ...(video.length ? video : reached).map((clip) => clip.track),
-        );
-        const report = rippleObserver(
-          timeline,
-          withPartners(
-            clips,
-            reached.filter((clip) => clip.track === aimed),
-          ).map((clip) => clip.track),
-          batch.onRippleCut,
-        );
+        let report: ReportCut | undefined;
+        if (batch.onRippleCut) {
+          let aimedVideo = Infinity;
+          let aimedAny = Infinity;
+          for (const clip of reached) {
+            if (clip.track < aimedAny) aimedAny = clip.track;
+            if (
+              clip.track < aimedVideo &&
+              trackAt(clip.track)?.kind === "video"
+            )
+              aimedVideo = clip.track;
+          }
+          const aimed = aimedVideo < Infinity ? aimedVideo : aimedAny;
+          const ownTracks: number[] = [];
+          const seenLinks = new Set<string>();
+          const byLink = getLinksByLink();
+          for (const clip of reached) {
+            if (clip.track !== aimed) continue;
+            ownTracks.push(clip.track);
+            if (clip.link && !seenLinks.has(clip.link)) {
+              seenLinks.add(clip.link);
+              for (const entry of byLink.get(clip.link) ?? [])
+                ownTracks.push(entry.clip.track);
+            }
+          }
+          report = rippleObserver(timeline, ownTracks, batch.onRippleCut);
+        }
         if (!command.ripple) {
-          const protectedPartner = withPartners(clips, reached).find(
-            (clip) => !tracks.has(clip.track),
-          );
+          let protectedPartner: Clip | undefined;
+          let protectedIndex = Infinity;
+          const seenLinks = new Set<string>();
+          const byLink = getLinksByLink();
+          for (const clip of reached) {
+            if (!clip.link || seenLinks.has(clip.link)) continue;
+            seenLinks.add(clip.link);
+            for (const entry of byLink.get(clip.link) ?? []) {
+              if (
+                !tracks.has(entry.clip.track) &&
+                entry.index < protectedIndex
+              ) {
+                protectedIndex = entry.index;
+                protectedPartner = entry.clip;
+              }
+            }
+          }
           if (protectedPartner) {
             const { track } = protectedPartner;
             const locked = trackAt(track)?.locked;
@@ -1191,7 +1403,7 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
           }
         }
         reportRemovedTime(
-          clips,
+          reached,
           tracks,
           () => from,
           to - from,
@@ -1200,37 +1412,43 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
           whole,
         );
       }
-      if (!next) {
-        let lifted = clips;
-        for (const [from, to] of ranges.toReversed())
-          for (const track of tracks)
-            lifted = clearRange(lifted, track, from, to, fps, mint);
-        return { ...timeline, clips: lifted };
-      }
+      if (!next)
+        return {
+          ...timeline,
+          clips: clearRanges(clips, tracks, ranges, fps, mint),
+        };
       assertRippleSync(timeline, next, tracks, copies);
       // The range is what In and Out mark on auto-select tracks; a track that only follows
       // through sync lock keeps its whole clips. Lifting is offered only when the lift would run.
-      const own = rangeTracks(timeline, false);
-      const lifts = withPartners(
-        clips,
-        cut.filter((clip) => own.has(clip.track)),
-      ).every((clip) => own.has(clip.track));
-      refuseWholeRemovals(
-        timeline,
-        new Map(
-          [...whole]
-            .filter(([index]) => !trackAt(index)?.autoSelect)
-            .map(
-              ([index, taken]) =>
-                [
-                  index,
-                  taken.filter((clip) => !batch.rippleTakes.has(clip.id)),
-                ] as const,
-            )
-            .filter(([, taken]) => taken.length),
-        ),
-        lifts ? "range" : "linkedRange",
-      );
+      const wholeToRefuse = new Map<number, Clip[]>();
+      for (const [index, taken] of whole) {
+        if (trackAt(index)?.autoSelect) continue;
+        const refused = taken.filter((clip) => !batch.rippleTakes.has(clip.id));
+        if (refused.length) wholeToRefuse.set(index, refused);
+      }
+      if (wholeToRefuse.size) {
+        const own = rangeTracks(timeline, false);
+        const byLink = getLinksByLink();
+        const checkedLinks = new Set<string>();
+        let lifts = true;
+        for (const clip of cut) {
+          if (!own.has(clip.track) || !clip.link || checkedLinks.has(clip.link))
+            continue;
+          checkedLinks.add(clip.link);
+          for (const entry of byLink.get(clip.link) ?? []) {
+            if (!own.has(entry.clip.track)) {
+              lifts = false;
+              break;
+            }
+          }
+          if (!lifts) break;
+        }
+        refuseWholeRemovals(
+          timeline,
+          wholeToRefuse,
+          lifts ? "range" : "linkedRange",
+        );
+      }
       return { ...timeline, clips: next };
     }
     case "join": {
@@ -1835,6 +2053,7 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
             linked: command.linked,
           },
           batch,
+          state,
         );
       const preset = SPEED_PRESETS.find(({ id }) => id === command.preset);
       const presetPoints = preset?.shape(target.duration, at, fps);
@@ -3020,88 +3239,315 @@ function cameraAbove(timeline: Timeline, take: string): Timeline {
   };
 }
 
-function settle(before: Timeline, edited: Timeline): Timeline {
+function validateClipBounds(clip: Clip) {
+  if (clip.duration < 1)
+    throw new TimelineError(
+      "out_of_bounds",
+      `Clip ${clip.id} would be shorter than one frame.`,
+      undefined,
+      clip.track,
+      "min_duration",
+    );
+  if (clip.start < 0)
+    throw new TimelineError(
+      "out_of_bounds",
+      `Clip ${clip.id} would start before the timeline.`,
+    );
+  if (clip.track < 0)
+    throw new TimelineError(
+      "out_of_bounds",
+      `Clip ${clip.id} would move above the first track.`,
+    );
+  if (clip.mediaStart !== null && round6(clip.mediaStart) < 0)
+    throw new TimelineError(
+      "out_of_bounds",
+      `Clip ${clip.id} would start before its source media.`,
+    );
+}
+
+/** Fast conservative guard before calling exact BigInt `framesAfterOut`. */
+function runsPastSource(clip: Clip, fps: Fps): boolean {
+  if (
+    clip.sourceDuration === null ||
+    clip.mediaStart === null ||
+    clip.versionSilent
+  )
+    return false;
+  if (
+    clip.mediaStart >= 0 &&
+    clip.mediaStart < 1e7 &&
+    clip.sourceDuration < 1e7 &&
+    (!clip.automation || !hasRamp(clip))
+  ) {
+    const margin = Math.max(
+      0.05,
+      ((2 * fps.den) / fps.num) * clip.playbackRate,
+    );
+    if (
+      clip.mediaStart +
+        ((clip.duration * fps.den) / fps.num) * clip.playbackRate +
+        margin <
+      clip.sourceDuration
+    )
+      return false;
+  }
+  return framesAfterOut(clip, fps) < 0;
+}
+
+function validateChangedClip(
+  clip: Clip,
+  old: Clip | undefined,
+  fps: Fps,
+  locked: ReadonlySet<number>,
+  moved: Set<string>,
+) {
+  const placementChanged =
+    !old ||
+    old.start !== clip.start ||
+    old.duration !== clip.duration ||
+    old.track !== clip.track;
+  const needsSourceCheck =
+    clip.sourceDuration !== null &&
+    clip.mediaStart !== null &&
+    !clip.versionSilent &&
+    // A ripple shifts every clip after the edit; sliding a clip slides its source with it.
+    !(old && sameSourceSpan(old, clip));
+  const needsLockCheck =
+    locked.has(clip.track) || (old !== undefined && locked.has(old.track));
+  if (!placementChanged) {
+    if (!needsSourceCheck && !needsLockCheck) return;
+    if (JSON.stringify(old) === JSON.stringify(clip)) return;
+  }
+  if (
+    needsSourceCheck &&
+    // The frames the runtime shows before the source runs out.
+    runsPastSource(clip, fps)
+  )
+    throw new TimelineError(
+      "out_of_bounds",
+      `Clip ${clip.id} would run past the end of its source media.`,
+    );
+  if (needsLockCheck) {
+    const track = locked.has(clip.track) ? clip.track : old!.track;
+    throw new TimelineError(
+      "locked",
+      `Track ${track} is locked.`,
+      undefined,
+      track,
+    );
+  }
+  if (placementChanged) moved.add(clip.id);
+}
+
+function clearBrokenStartRefs(
+  clips: Clip[],
+  current: ReadonlyMap<string, Clip>,
+): { clips: Clip[]; hasStartRef: boolean; cleared: Clip[] } {
+  let next: Clip[] | undefined;
+  let hasStartRef = false;
+  const cleared: Clip[] = [];
+  for (let i = 0; i < clips.length; i++) {
+    const clip = clips[i]!;
+    if (!clip.startRef) continue;
+    const target = current.get(clip.startRef.clipId);
+    if (target && clip.start === clipEnd(target) + clip.startRef.offset) {
+      hasStartRef = true;
+      continue;
+    }
+    if (!next) next = clips.slice();
+    const updated = { ...clip, startRef: null };
+    next[i] = updated;
+    cleared.push(updated);
+  }
+  return { clips: next ?? clips, hasStartRef, cleared };
+}
+
+function settle(
+  before: Timeline,
+  edited: Timeline,
+  state?: BatchState,
+): Timeline {
+  const locked =
+    state && edited.tracks === state.tracks
+      ? state.locked
+      : (() => {
+          const set = new Set<number>();
+          for (const track of before.tracks)
+            if (track.locked) set.add(track.index);
+          for (const track of edited.tracks)
+            if (track.locked) set.add(track.index);
+          return set;
+        })();
+
+  // Fast incremental path for commands inside a validated batch that preserve prefix clip order
+  // (e.g. setClip, move, trim, split, insert, setTransition, setKeyframe).
+  if (
+    state &&
+    state.validated &&
+    edited.sourceGrades === state.sourceGrades &&
+    edited.clips.length >= before.clips.length
+  ) {
+    const beforeClips = before.clips;
+    const rawClips = edited.clips;
+    const beforeLen = beforeClips.length;
+    const afterLen = rawClips.length;
+    if (rawClips === beforeClips) {
+      const normalized =
+        edited.tracks === before.tracks && edited.markers === before.markers
+          ? edited
+          : normalizeTimeline(edited);
+      if (normalized.tracks !== state.tracks) {
+        const indexed = indexTracks(normalized.tracks);
+        state.tracks = normalized.tracks;
+        state.trackByIndex = indexed.trackByIndex;
+        state.locked = indexed.locked;
+      }
+      state.clips = normalized.clips;
+      return normalized;
+    }
+    let afterClips = rawClips;
+    let copied = false;
+    const moved = new Set<string>();
+    const updated: Clip[] = [];
+    let maxOldMovedEnd = 0;
+    let maxNewMovedEnd = 0;
+    let fallback = false;
+    for (let i = 0; i < beforeLen; i++) {
+      const old = beforeClips[i]!;
+      const raw = rawClips[i]!;
+      if (raw === old) continue;
+      if (raw.id !== old.id) {
+        fallback = true;
+        break;
+      }
+      const clip = followSourceGrade(raw, edited.sourceGrades);
+      if (clip !== raw) {
+        if (!copied) {
+          afterClips = rawClips.slice();
+          copied = true;
+        }
+        afterClips[i] = clip;
+      }
+      validateClipBounds(clip);
+      validateChangedClip(clip, old, edited.fps, locked, moved);
+      const oldEnd = clipEnd(old);
+      const newEnd = clipEnd(clip);
+      if (oldEnd > maxOldMovedEnd) maxOldMovedEnd = oldEnd;
+      if (newEnd > maxNewMovedEnd) maxNewMovedEnd = newEnd;
+      updated.push(clip);
+    }
+    if (!fallback) {
+      for (let i = beforeLen; i < afterLen; i++) {
+        const raw = rawClips[i]!;
+        if (state.byId.has(raw.id)) {
+          fallback = true;
+          break;
+        }
+        const clip = followSourceGrade(raw, edited.sourceGrades);
+        if (clip !== raw) {
+          if (!copied) {
+            afterClips = rawClips.slice();
+            copied = true;
+          }
+          afterClips[i] = clip;
+        }
+        validateClipBounds(clip);
+        validateChangedClip(clip, undefined, edited.fps, locked, moved);
+        const newEnd = clipEnd(clip);
+        if (newEnd > maxNewMovedEnd) maxNewMovedEnd = newEnd;
+        updated.push(clip);
+      }
+    }
+    if (!fallback) {
+      const overlap = findOverlap(afterClips, moved);
+      if (overlap)
+        throw new TimelineError(
+          "overlap",
+          `Clip ${overlap.clip.id} would overlap ${overlap.other.id} on track ${overlap.clip.track}.`,
+          undefined,
+          overlap.clip.track,
+        );
+      for (const clip of updated) state.byId.set(clip.id, clip);
+      const beforeEnd = state.contentEnd;
+      let afterEnd = beforeEnd;
+      if (moved.size > 0) {
+        if (maxNewMovedEnd > beforeEnd) afterEnd = maxNewMovedEnd;
+        else if (maxOldMovedEnd >= beforeEnd) afterEnd = maxClipEnd(afterClips);
+      }
+      let duration = edited.duration;
+      if (afterEnd !== beforeEnd) {
+        if (!beforeLen) duration = Math.max(before.duration, afterEnd);
+        else {
+          const tail = before.duration - beforeEnd;
+          duration =
+            tail >= 0 ? afterEnd + tail : Math.min(before.duration, afterEnd);
+        }
+      }
+      state.contentEnd = afterEnd;
+      let finalClips = afterClips;
+      if (state.hasStartRef || updated.some((clip) => clip.startRef !== null)) {
+        const refResult = clearBrokenStartRefs(afterClips, state.byId);
+        finalClips = refResult.clips;
+        state.hasStartRef = refResult.hasStartRef;
+        for (const clip of refResult.cleared) state.byId.set(clip.id, clip);
+      }
+      const needsNormalize =
+        moved.size > 0 ||
+        edited.tracks !== before.tracks ||
+        edited.markers !== before.markers;
+      const settled = needsNormalize
+        ? normalizeTimeline({ ...edited, duration, clips: finalClips })
+        : { ...edited, duration, clips: finalClips };
+      if (settled.tracks !== state.tracks) {
+        const indexed = indexTracks(settled.tracks);
+        state.tracks = settled.tracks;
+        state.trackByIndex = indexed.trackByIndex;
+        state.locked = indexed.locked;
+      }
+      state.clips = settled.clips;
+      return settled;
+    }
+  }
+
   // Effective grades first, so a source grade obeys the same locks as a clip's own.
-  const after = {
-    ...edited,
-    clips: edited.clips.map((clip) =>
-      followSourceGrade(clip, edited.sourceGrades),
-    ),
-  };
-  const previous = new Map(before.clips.map((clip) => [clip.id, clip]));
-  const current = new Map(after.clips.map((clip) => [clip.id, clip]));
-  const locked = new Set(
-    [...before.tracks, ...after.tracks]
-      .filter((track) => track.locked)
-      .map((track) => track.index),
-  );
+  let gradedClips = edited.clips;
+  let gradedCopied = false;
+  for (let i = 0; i < edited.clips.length; i++) {
+    const raw = edited.clips[i]!;
+    const graded = followSourceGrade(raw, edited.sourceGrades);
+    if (graded !== raw) {
+      if (!gradedCopied) {
+        gradedClips = edited.clips.slice();
+        gradedCopied = true;
+      }
+      gradedClips[i] = graded;
+    }
+  }
+  const previous = state
+    ? state.byId
+    : new Map(before.clips.map((clip) => [clip.id, clip]));
+  const current = new Map<string, Clip>();
   const moved = new Set<string>();
-  for (const clip of after.clips) {
-    if (clip.duration < 1)
-      throw new TimelineError(
-        "out_of_bounds",
-        `Clip ${clip.id} would be shorter than one frame.`,
-        undefined,
-        clip.track,
-        "min_duration",
-      );
-    if (clip.start < 0)
-      throw new TimelineError(
-        "out_of_bounds",
-        `Clip ${clip.id} would start before the timeline.`,
-      );
-    if (clip.track < 0)
-      throw new TimelineError(
-        "out_of_bounds",
-        `Clip ${clip.id} would move above the first track.`,
-      );
-    if (clip.mediaStart !== null && round6(clip.mediaStart) < 0)
-      throw new TimelineError(
-        "out_of_bounds",
-        `Clip ${clip.id} would start before its source media.`,
-      );
+  let hasStartRef = false;
+  for (const clip of gradedClips) {
+    current.set(clip.id, clip);
+    if (clip.startRef) hasStartRef = true;
+    validateClipBounds(clip);
     const old = previous.get(clip.id);
     if (old === clip) continue;
-    const placementChanged =
-      !old ||
-      old.start !== clip.start ||
-      old.duration !== clip.duration ||
-      old.track !== clip.track;
-    if (!placementChanged && JSON.stringify(old) === JSON.stringify(clip))
-      continue;
-    if (
-      clip.sourceDuration !== null &&
-      clip.mediaStart !== null &&
-      !clip.versionSilent &&
-      // A ripple shifts every clip after the edit; sliding a clip slides its source with it.
-      !(old && sameSourceSpan(old, clip)) &&
-      // The frames the runtime shows before the source runs out.
-      framesAfterOut(clip, after.fps) < 0
-    )
-      throw new TimelineError(
-        "out_of_bounds",
-        `Clip ${clip.id} would run past the end of its source media.`,
-      );
-    if (locked.has(clip.track) || (old && locked.has(old.track))) {
-      const track = locked.has(clip.track) ? clip.track : old!.track;
-      throw new TimelineError(
-        "locked",
-        `Track ${track} is locked.`,
-        undefined,
-        track,
-      );
-    }
-    if (placementChanged) moved.add(clip.id);
+    validateChangedClip(clip, old, edited.fps, locked, moved);
   }
-  for (const clip of before.clips)
-    if (!current.has(clip.id) && locked.has(clip.track))
-      throw new TimelineError(
-        "locked",
-        `Track ${clip.track} is locked.`,
-        undefined,
-        clip.track,
-      );
-  const overlap = findOverlap(after.clips, moved);
+  if (locked.size > 0) {
+    for (const clip of before.clips)
+      if (!current.has(clip.id) && locked.has(clip.track))
+        throw new TimelineError(
+          "locked",
+          `Track ${clip.track} is locked.`,
+          undefined,
+          clip.track,
+        );
+  }
+  const overlap = findOverlap(gradedClips, moved);
   if (overlap)
     throw new TimelineError(
       "overlap",
@@ -3109,17 +3555,44 @@ function settle(before: Timeline, edited: Timeline): Timeline {
       undefined,
       overlap.clip.track,
     );
-  return normalizeTimeline({
-    ...after,
-    duration: durationAfter(before, after.clips, after.duration),
-    clips: after.clips.map((clip) => {
-      if (!clip.startRef) return clip;
-      const target = current.get(clip.startRef.clipId);
-      return target && clip.start === clipEnd(target) + clip.startRef.offset
-        ? clip
-        : { ...clip, startRef: null };
-    }),
+  let finalClips = gradedClips;
+  if (hasStartRef) {
+    const refResult = clearBrokenStartRefs(gradedClips, current);
+    finalClips = refResult.clips;
+    hasStartRef = refResult.hasStartRef;
+    for (const clip of refResult.cleared) current.set(clip.id, clip);
+  }
+  const afterEnd = maxClipEnd(gradedClips);
+  const beforeEnd = state ? state.contentEnd : maxClipEnd(before.clips);
+  let duration = edited.duration;
+  if (afterEnd !== beforeEnd) {
+    if (!before.clips.length) duration = Math.max(before.duration, afterEnd);
+    else {
+      const tail = before.duration - beforeEnd;
+      duration =
+        tail >= 0 ? afterEnd + tail : Math.min(before.duration, afterEnd);
+    }
+  }
+  const settled = normalizeTimeline({
+    ...edited,
+    duration,
+    clips: finalClips,
   });
+  if (state) {
+    state.clips = settled.clips;
+    state.byId = current;
+    if (settled.tracks !== state.tracks) {
+      const indexed = indexTracks(settled.tracks);
+      state.tracks = settled.tracks;
+      state.trackByIndex = indexed.trackByIndex;
+      state.locked = indexed.locked;
+    }
+    state.validated = true;
+    state.sourceGrades = settled.sourceGrades;
+    state.hasStartRef = hasStartRef;
+    state.contentEnd = afterEnd;
+  }
+  return settled;
 }
 
 /** A clip with no grade of its own takes its file's source grade, and loses it with the source grade. */
@@ -3472,14 +3945,23 @@ function findOverlap(
   moved: ReadonlySet<string>,
 ): { clip: Clip; other: Clip } | null {
   if (!moved.size) return null;
-  const tracks = new Set(
-    clips.filter((clip) => moved.has(clip.id)).map((clip) => clip.track),
-  );
-  for (const track of tracks) {
+  const byTrack = new Map<number, { list: Clip[]; sorted: boolean }>();
+  for (const clip of clips)
+    if (moved.has(clip.id) && !byTrack.has(clip.track))
+      byTrack.set(clip.track, { list: [], sorted: true });
+  for (const clip of clips) {
+    const entry = byTrack.get(clip.track);
+    if (!entry) continue;
+    const { list } = entry;
+    if (list.length > 0 && list[list.length - 1]!.start > clip.start)
+      entry.sorted = false;
+    list.push(clip);
+  }
+  for (const { list, sorted } of byTrack.values()) {
     let last: Clip | undefined;
     let lastMoved: Clip | undefined;
-    const list = clips.filter((clip) => clip.track === track);
-    for (const clip of list.sort((a, b) => a.start - b.start)) {
+    if (!sorted) list.sort((a, b) => a.start - b.start);
+    for (const clip of list) {
       const other = moved.has(clip.id) ? last : lastMoved;
       if (other && clip.start < clipEnd(other)) return { clip, other };
       if (!last || clipEnd(clip) > clipEnd(last)) last = clip;
@@ -3583,6 +4065,33 @@ function gapObserver(
 }
 
 /**
+ * Maps each sorted disjoint range to the clips on `tracks` that overlap it, preserving `clips`
+ * order inside every bucket in O(N log R + K).
+ */
+function collectReachedByRange(
+  clips: readonly Clip[],
+  tracks: ReadonlySet<number>,
+  ranges: readonly (readonly [number, number])[],
+): Clip[][] {
+  const reached: Clip[][] = Array.from({ length: ranges.length }, () => []);
+  if (!ranges.length) return reached;
+  for (const clip of clips) {
+    if (!tracks.has(clip.track)) continue;
+    const end = clipEnd(clip);
+    let low = 0;
+    let high = ranges.length;
+    while (low < high) {
+      const mid = (low + high) >> 1;
+      if (ranges[mid]![1] <= clip.start) low = mid + 1;
+      else high = mid;
+    }
+    for (let i = low; i < ranges.length && ranges[i]![0] < end; i++)
+      reached[i]!.push(clip);
+  }
+  return reached;
+}
+
+/**
  * Reports the time removed on each track, where a place is one interval on a track, including when
  * it crosses an existing edit point. Returns `whole`, the clips the time takes off whole by track;
  * pass the same map to collect across several calls.
@@ -3606,8 +4115,11 @@ function reportRemovedTime(
     const intervals = removed.get(clip.track);
     if (intervals) intervals.push([first, last]);
     else removed.set(clip.track, [[first, last]]);
-    if (first === clip.start && last === clipEnd(clip))
-      whole.set(clip.track, [...(whole.get(clip.track) ?? []), clip]);
+    if (first === clip.start && last === clipEnd(clip)) {
+      const list = whole.get(clip.track);
+      if (list) list.push(clip);
+      else whole.set(clip.track, [clip]);
+    }
   }
   if (report)
     for (const [track, intervals] of removed)
@@ -3798,36 +4310,342 @@ export function gapAt(
   return to === Infinity ? null : { from, to };
 }
 
+interface OneParamEdit {
+  edit: (by: number) => Timeline;
+  probe: (by: number) => TimelineError | null;
+  estimate: (sign: 1 | -1) => number;
+}
+
+interface UntouchedTrackIndex {
+  clips: Clip[];
+  maxEnd: number[];
+}
+
+function indexUntouchedTrack(clips: Clip[]): UntouchedTrackIndex {
+  clips.sort((a, b) => a.start - b.start);
+  const maxEnd = new Array<number>(clips.length);
+  let running = -Infinity;
+  for (let i = 0; i < clips.length; i++) {
+    const end = clipEnd(clips[i]!);
+    if (end > running) running = end;
+    maxEnd[i] = running;
+  }
+  return { clips, maxEnd };
+}
+
+function overlapsUntouched(
+  index: UntouchedTrackIndex,
+  start: number,
+  end: number,
+): boolean {
+  const { clips, maxEnd } = index;
+  let low = 0;
+  let high = clips.length;
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    if (clips[mid]!.start < end) low = mid + 1;
+    else high = mid;
+  }
+  return low > 0 && maxEnd[low - 1]! > start;
+}
+
+function makeScopedProbe(
+  before: Timeline,
+  edit: (by: number) => Timeline,
+  affectedEntries: readonly { index: number; clip: Clip }[],
+  affectedIds: ReadonlySet<string>,
+  transform: (clip: Clip, by: number) => Clip,
+  movesPlacement: boolean,
+  untouchedByTrack: ReadonlyMap<number, UntouchedTrackIndex>,
+): (by: number) => TimelineError | null {
+  // Fall back to full attempt if the input timeline already violates bounds or has unsynced source grades.
+  for (const clip of before.clips) {
+    if (
+      !affectedIds.has(clip.id) &&
+      (clip.duration < 1 ||
+        clip.start < 0 ||
+        clip.track < 0 ||
+        (clip.mediaStart !== null && round6(clip.mediaStart) < 0))
+    )
+      return (by) => attempt(before, edit(by));
+    if (followSourceGrade(clip, before.sourceGrades) !== clip)
+      return (by) => attempt(before, edit(by));
+  }
+  const locked = new Set<number>();
+  for (const track of before.tracks) if (track.locked) locked.add(track.index);
+  const affectedTracks = new Set<number>();
+  let hasTransitions = false;
+  for (const { clip } of affectedEntries) {
+    affectedTracks.add(clip.track);
+    if (clip.transitionIn || clip.transitionOut) hasTransitions = true;
+  }
+  let untouchedOutByTrackEnd:
+    Map<string, { index: number; clip: Clip }[]> | undefined;
+  let untouchedInByTrackStart:
+    Map<string, { index: number; clip: Clip }[]> | undefined;
+  let wasRoomCache: Map<string, number> | undefined;
+  let previousById: Map<string, Clip> | undefined;
+  if (hasTransitions) {
+    untouchedOutByTrackEnd = new Map();
+    untouchedInByTrackStart = new Map();
+    wasRoomCache = new Map();
+    previousById = new Map();
+    for (let index = 0; index < before.clips.length; index++) {
+      const clip = before.clips[index]!;
+      previousById.set(clip.id, clip);
+      if (affectedIds.has(clip.id) || !affectedTracks.has(clip.track)) continue;
+      if (clip.transitionOut) {
+        const key = `${clip.track}:${clipEnd(clip)}`;
+        const list = untouchedOutByTrackEnd.get(key);
+        if (list) list.push({ index, clip });
+        else untouchedOutByTrackEnd.set(key, [{ index, clip }]);
+      }
+      if (clip.transitionIn) {
+        const key = `${clip.track}:${clip.start}`;
+        const list = untouchedInByTrackStart.get(key);
+        if (list) list.push({ index, clip });
+        else untouchedInByTrackStart.set(key, [{ index, clip }]);
+      }
+    }
+  }
+  return (by: number): TimelineError | null => {
+    try {
+      const edited: { index: number; old: Clip; clip: Clip }[] = new Array(
+        affectedEntries.length,
+      );
+      for (let i = 0; i < affectedEntries.length; i++) {
+        const entry = affectedEntries[i]!;
+        edited[i] = {
+          index: entry.index,
+          old: entry.clip,
+          clip: transform(entry.clip, by),
+        };
+      }
+      if (hasTransitions) {
+        const editedOutByTrackEnd = new Map<
+          string,
+          { index: number; clip: Clip }[]
+        >();
+        const incomingCandidates: { index: number; clip: Clip }[] = [];
+        const seenIncoming = new Set<number>();
+        for (const entry of edited) {
+          if (entry.clip.transitionOut) {
+            const key = `${entry.clip.track}:${clipEnd(entry.clip)}`;
+            const list = editedOutByTrackEnd.get(key);
+            if (list) list.push({ index: entry.index, clip: entry.clip });
+            else
+              editedOutByTrackEnd.set(key, [
+                { index: entry.index, clip: entry.clip },
+              ]);
+            const untouchedIn = untouchedInByTrackStart!.get(key);
+            if (untouchedIn)
+              for (const item of untouchedIn)
+                if (!seenIncoming.has(item.index)) {
+                  seenIncoming.add(item.index);
+                  incomingCandidates.push(item);
+                }
+          }
+          if (entry.clip.transitionIn && !seenIncoming.has(entry.index)) {
+            seenIncoming.add(entry.index);
+            incomingCandidates.push({ index: entry.index, clip: entry.clip });
+          }
+        }
+        if (incomingCandidates.length > 1)
+          incomingCandidates.sort((a, b) => a.index - b.index);
+        for (const { clip: incoming } of incomingCandidates) {
+          const transition = incoming.transitionIn;
+          if (!transition) continue;
+          const key = `${incoming.track}:${incoming.start}`;
+          let outgoing: Clip | undefined;
+          let outgoingIndex = Infinity;
+          for (const bucket of [
+            editedOutByTrackEnd.get(key),
+            untouchedOutByTrackEnd!.get(key),
+          ]) {
+            if (!bucket) continue;
+            for (const item of bucket) {
+              if (
+                item.index < outgoingIndex &&
+                item.clip.id !== incoming.id &&
+                sameTransition(item.clip.transitionOut, transition)
+              ) {
+                outgoingIndex = item.index;
+                outgoing = item.clip;
+              }
+            }
+          }
+          if (!outgoing) continue;
+          const wasOut = previousById!.get(outgoing.id);
+          const wasIn = previousById!.get(incoming.id);
+          if (wasOut === outgoing && wasIn === incoming) continue;
+          const room = transitionRoom(
+            before.fps,
+            outgoing,
+            incoming,
+            transition.alignment,
+          );
+          if (room.frames >= transition.duration) continue;
+          if (wasOut && wasIn) {
+            const cacheKey = `${outgoing.id}\0${incoming.id}`;
+            let wasFrames = wasRoomCache!.get(cacheKey);
+            if (wasFrames === undefined) {
+              wasFrames = transitionRoom(
+                before.fps,
+                wasOut,
+                wasIn,
+                transition.alignment,
+              ).frames;
+              wasRoomCache!.set(cacheKey, wasFrames);
+            }
+            if (wasFrames < transition.duration) continue;
+          }
+          return new TimelineError(
+            "out_of_bounds",
+            `The ${transition.duration}-frame transition between ${clipName(outgoing)} and ${clipName(incoming)} would not fit, since ${room.reason}.`,
+          );
+        }
+      }
+      const moved = new Set<string>();
+      for (const { old, clip } of edited) {
+        validateClipBounds(clip);
+        if (old === clip) continue;
+        validateChangedClip(clip, old, before.fps, locked, moved);
+      }
+      if (movesPlacement && moved.size > 0) {
+        for (const track of affectedTracks) {
+          const onTrack: Clip[] = [];
+          for (const { clip } of edited)
+            if (clip.track === track) onTrack.push(clip);
+          if (!onTrack.length) continue;
+          const untouched = untouchedByTrack.get(track);
+          for (let i = 0; i < onTrack.length; i++) {
+            const clip = onTrack[i]!;
+            const isMoved = moved.has(clip.id);
+            const end = clipEnd(clip);
+            if (
+              isMoved &&
+              untouched &&
+              overlapsUntouched(untouched, clip.start, end)
+            )
+              return new TimelineError(
+                "overlap",
+                `Clip ${clip.id} would overlap another clip on track ${track}.`,
+                undefined,
+                track,
+              );
+            for (let j = i + 1; j < onTrack.length; j++) {
+              const other = onTrack[j]!;
+              if (
+                (isMoved || moved.has(other.id)) &&
+                clip.start < clipEnd(other) &&
+                other.start < end
+              )
+                return new TimelineError(
+                  "overlap",
+                  `Clip ${clip.id} would overlap ${other.id} on track ${track}.`,
+                  undefined,
+                  track,
+                );
+            }
+          }
+        }
+      }
+      return null;
+    } catch (error) {
+      if (error instanceof TimelineError) return error;
+      throw error;
+    }
+  };
+}
+
 /**
  * A slip as a function of its frames: the clip, and with `linked` its partners that play a source,
  * show other source in the same place. Both edges of each window move together, so keyframes and
  * volume points follow their content as a trim's do. Null when the clip has no source to slip.
  */
-function slipEdit(timeline: Timeline, clip: Clip, linked: boolean) {
+function slipEdit(
+  timeline: Timeline,
+  clip: Clip,
+  linked: boolean,
+): OneParamEdit | null {
   if (clip.mediaStart === null) return null;
   const members = new Set(
     (linked ? withPartners(timeline.clips, [clip]) : [clip]).filter(
       (member) => member.mediaStart !== null,
     ),
   );
-  return (by: number): Timeline => ({
+  const affectedEntries: { index: number; clip: Clip }[] = [];
+  const affectedIds = new Set<string>();
+  for (let index = 0; index < timeline.clips.length; index++) {
+    const member = timeline.clips[index]!;
+    if (!members.has(member)) continue;
+    affectedEntries.push({ index, clip: member });
+    affectedIds.add(member.id);
+  }
+  const transform = (member: Clip, by: number): Clip => ({
+    ...windowClip(
+      member,
+      member.start + by,
+      clipEnd(member) + by,
+      timeline.fps,
+      "trim",
+      true,
+    ),
+    start: member.start,
+  });
+  const edit = (by: number): Timeline => ({
     ...timeline,
     clips: timeline.clips.map((member) =>
-      members.has(member)
-        ? {
-            ...windowClip(
-              member,
-              member.start + by,
-              clipEnd(member) + by,
-              timeline.fps,
-              "trim",
-              true,
-            ),
-            start: member.start,
-          }
-        : member,
+      members.has(member) ? transform(member, by) : member,
     ),
   });
+  const locked = new Set(
+    timeline.tracks.filter((track) => track.locked).map((track) => track.index),
+  );
+  const estimate = (sign: 1 | -1) => {
+    let limit = Infinity;
+    for (const { clip: member } of affectedEntries) {
+      if (locked.has(member.track)) return 0;
+      if (sign === -1) {
+        let avail = framesBeforeIn(member, timeline.fps);
+        if (member.transitionIn) {
+          const { alignment, duration } = member.transitionIn;
+          const needed =
+            alignment === "start"
+              ? 0
+              : alignment === "end"
+                ? duration
+                : Math.floor(duration / 2);
+          avail -= needed;
+        }
+        if (avail < limit) limit = avail;
+      } else {
+        let avail = framesAfterOut(member, timeline.fps);
+        if (member.transitionOut) {
+          const { alignment, duration } = member.transitionOut;
+          const needed =
+            alignment === "end"
+              ? 0
+              : alignment === "start"
+                ? duration
+                : Math.ceil(duration / 2);
+          avail -= needed;
+        }
+        if (avail < limit) limit = avail;
+      }
+    }
+    return Math.max(0, limit);
+  };
+  const probe = makeScopedProbe(
+    timeline,
+    edit,
+    affectedEntries,
+    affectedIds,
+    transform,
+    false,
+    new Map(),
+  );
+  return { edit, probe, estimate };
 }
 
 /**
@@ -3837,21 +4655,46 @@ function slipEdit(timeline: Timeline, clip: Clip, linked: boolean) {
  * trim moves a partner's edge with its own. A gap beside the block shrinks or grows instead. A clip
  * that would trim on both sides lies inside the block, which is refused.
  */
-function slideEdit(timeline: Timeline, named: Clip[]) {
+function slideEdit(timeline: Timeline, named: Clip[]): OneParamEdit {
   const { clips, fps } = timeline;
-  const members = new Set(withPartners(clips, named).map((clip) => clip.id));
+  const byLink = new Map<string, Clip[]>();
+  const byTrack = new Map<number, Clip[]>();
+  for (const clip of clips) {
+    if (clip.link) {
+      const group = byLink.get(clip.link);
+      if (group) group.push(clip);
+      else byLink.set(clip.link, [clip]);
+    }
+    const list = byTrack.get(clip.track);
+    if (list) list.push(clip);
+    else byTrack.set(clip.track, [clip]);
+  }
+  const addPartners = (seed: readonly Clip[], target: Set<string>) => {
+    for (const clip of seed) {
+      target.add(clip.id);
+      if (clip.link)
+        for (const partner of byLink.get(clip.link) ?? [])
+          target.add(partner.id);
+    }
+  };
+  const members = new Set<string>();
+  addPartners(named, members);
   const starts = new Set<string>();
   const ends = new Set<string>();
   for (const member of clips) {
     if (!members.has(member.id)) continue;
-    const others = clips.filter(
-      (other) => other.track === member.track && !members.has(other.id),
-    );
-    const left = others.find((other) => clipEnd(other) === member.start);
-    const right = others.find((other) => other.start === clipEnd(member));
-    if (left) for (const clip of withPartners(clips, [left])) ends.add(clip.id);
-    if (right)
-      for (const clip of withPartners(clips, [right])) starts.add(clip.id);
+    const trackClips = byTrack.get(member.track) ?? [];
+    let left: Clip | undefined;
+    let right: Clip | undefined;
+    const memberEnd = clipEnd(member);
+    for (const other of trackClips) {
+      if (members.has(other.id)) continue;
+      if (!left && clipEnd(other) === member.start) left = other;
+      if (!right && other.start === memberEnd) right = other;
+      if (left && right) break;
+    }
+    if (left) addPartners([left], ends);
+    if (right) addPartners([right], starts);
   }
   const inside = clips.find((clip) => starts.has(clip.id) && ends.has(clip.id));
   if (inside)
@@ -3859,22 +4702,119 @@ function slideEdit(timeline: Timeline, named: Clip[]) {
       "unsupported",
       `${clipName(inside)} is between clips that slide, so they cannot slide as one block. Select it too, or slide them apart.`,
     );
-  return (by: number): Timeline => ({
+  const affectedIds = new Set<string>([...members, ...starts, ...ends]);
+  const affectedEntries: { index: number; clip: Clip }[] = [];
+  const affectedTracks = new Set<number>();
+  for (let index = 0; index < clips.length; index++) {
+    const clip = clips[index]!;
+    if (!affectedIds.has(clip.id)) continue;
+    affectedEntries.push({ index, clip });
+    affectedTracks.add(clip.track);
+  }
+  const untouchedByTrack = new Map<number, UntouchedTrackIndex>();
+  for (const track of affectedTracks) {
+    const untouched = (byTrack.get(track) ?? []).filter(
+      (clip) => !affectedIds.has(clip.id),
+    );
+    if (untouched.length)
+      untouchedByTrack.set(track, indexUntouchedTrack(untouched));
+  }
+  const transform = (clip: Clip, by: number): Clip =>
+    members.has(clip.id)
+      ? { ...clip, start: clip.start + by }
+      : windowClip(
+          clip,
+          clip.start + (starts.has(clip.id) ? by : 0),
+          clipEnd(clip) + (ends.has(clip.id) ? by : 0),
+          fps,
+          "trim",
+        );
+  const edit = (by: number): Timeline => ({
     ...timeline,
     clips: clips.map((clip) =>
-      members.has(clip.id)
-        ? { ...clip, start: clip.start + by }
-        : starts.has(clip.id) || ends.has(clip.id)
-          ? windowClip(
-              clip,
-              clip.start + (starts.has(clip.id) ? by : 0),
-              clipEnd(clip) + (ends.has(clip.id) ? by : 0),
-              fps,
-              "trim",
-            )
-          : clip,
+      affectedIds.has(clip.id) ? transform(clip, by) : clip,
     ),
   });
+  const locked = new Set(
+    timeline.tracks.filter((track) => track.locked).map((track) => track.index),
+  );
+  const estimate = (sign: 1 | -1) => {
+    let limit = Infinity;
+    for (const { clip } of affectedEntries) {
+      if (locked.has(clip.track)) return 0;
+      const isMember = members.has(clip.id);
+      const isStart = starts.has(clip.id);
+      const isEnd = ends.has(clip.id);
+      const untouched = untouchedByTrack.get(clip.track);
+      if (sign === -1) {
+        if (isMember || isStart) {
+          if (clip.start < limit) limit = clip.start;
+          if (untouched) {
+            let low = 0;
+            let high = untouched.clips.length;
+            while (low < high) {
+              const mid = (low + high) >> 1;
+              if (untouched.clips[mid]!.start < clip.start) low = mid + 1;
+              else high = mid;
+            }
+            if (low > 0) {
+              const gap = clip.start - untouched.maxEnd[low - 1]!;
+              if (gap < limit) limit = gap;
+            }
+          }
+        }
+        if (isStart && clip.mediaStart !== null && !clip.versionSilent) {
+          const avail = framesBeforeIn(clip, fps);
+          if (avail < limit) limit = avail;
+        }
+        if (isEnd) {
+          const avail = clip.duration - 1;
+          if (avail < limit) limit = avail;
+        }
+      } else {
+        if (isMember || isEnd) {
+          const end = clipEnd(clip);
+          if (untouched) {
+            let low = 0;
+            let high = untouched.clips.length;
+            while (low < high) {
+              const mid = (low + high) >> 1;
+              if (untouched.clips[mid]!.start < end) low = mid + 1;
+              else high = mid;
+            }
+            if (low < untouched.clips.length) {
+              const gap = untouched.clips[low]!.start - end;
+              if (gap < limit) limit = gap;
+            }
+          }
+        }
+        if (isStart) {
+          const avail = clip.duration - 1;
+          if (avail < limit) limit = avail;
+        }
+        if (
+          isEnd &&
+          clip.sourceDuration !== null &&
+          clip.mediaStart !== null &&
+          !clip.versionSilent
+        ) {
+          const avail = framesAfterOut(clip, fps);
+          if (avail < limit) limit = avail;
+        }
+      }
+    }
+    return Math.max(0, limit);
+  };
+  const probe = makeScopedProbe(
+    timeline,
+    edit,
+    affectedEntries,
+    affectedIds,
+    transform,
+    true,
+    untouchedByTrack,
+  );
+  return { edit, probe, estimate };
 }
 
 /**
@@ -3882,20 +4822,40 @@ function slideEdit(timeline: Timeline, named: Clip[]) {
  * left to fit as it can.
  */
 function assertTransitionsFit(before: Timeline, after: Timeline) {
-  const previous = new Map(before.clips.map((clip) => [clip.id, clip]));
+  let hasIncoming = false;
+  for (const clip of after.clips) {
+    if (clip.transitionIn) {
+      hasIncoming = true;
+      break;
+    }
+  }
+  if (!hasIncoming) return;
+  const ends = new Map<string, Clip[]>();
+  for (const clip of after.clips) {
+    if (!clip.transitionOut) continue;
+    const key = `${clip.track}:${clipEnd(clip)}`;
+    const bucket = ends.get(key);
+    if (bucket) bucket.push(clip);
+    else ends.set(key, [clip]);
+  }
+  if (!ends.size) return;
+  let previous: Map<string, Clip> | undefined;
   for (const incoming of after.clips) {
     const transition = incoming.transitionIn;
     if (!transition) continue;
-    const outgoing = after.clips.find(
-      (clip) =>
-        clip.id !== incoming.id &&
-        clip.track === incoming.track &&
-        clipEnd(clip) === incoming.start &&
-        sameTransition(clip.transitionOut, transition),
-    );
+    const outgoing = ends
+      .get(`${incoming.track}:${incoming.start}`)
+      ?.find(
+        (clip) =>
+          clip.id !== incoming.id &&
+          sameTransition(clip.transitionOut, transition),
+      );
     if (!outgoing) continue;
-    const was = [previous.get(outgoing.id), previous.get(incoming.id)];
-    if (was[0] === outgoing && was[1] === incoming) continue;
+    if (!previous)
+      previous = new Map(before.clips.map((clip) => [clip.id, clip]));
+    const wasOut = previous.get(outgoing.id);
+    const wasIn = previous.get(incoming.id);
+    if (wasOut === outgoing && wasIn === incoming) continue;
     const room = transitionRoom(
       after.fps,
       outgoing,
@@ -3904,9 +4864,9 @@ function assertTransitionsFit(before: Timeline, after: Timeline) {
     );
     if (room.frames >= transition.duration) continue;
     if (
-      was[0] &&
-      was[1] &&
-      transitionRoom(before.fps, was[0], was[1], transition.alignment).frames <
+      wasOut &&
+      wasIn &&
+      transitionRoom(before.fps, wasOut, wasIn, transition.alignment).frames <
         transition.duration
     )
       continue;
@@ -3933,52 +4893,84 @@ function attempt(before: Timeline, after: Timeline) {
 const outOfRoom = (error: TimelineError) =>
   error.code === "out_of_bounds" || error.code === "overlap";
 
+const MAX_REACH = 1 << 24;
+
 /**
- * How many frames a one-parameter edit can go each way before the engine refuses it, found by
- * trying it, with the refusal just past each limit. Every rule the engine applies counts: source
- * ends, neighbours and their partners, the next clip, transitions and locks.
+ * How many frames a one-parameter edit can go in one direction before the engine refuses it,
+ * seeded by an analytical estimate and verified through the scoped engine probe.
  */
-function reach(before: Timeline, edit: (by: number) => Timeline) {
-  const side = (sign: 1 | -1) => {
-    let fits = 0;
-    let fails = 0;
-    let error: TimelineError | null = null;
-    for (let frames = 1; frames <= 1 << 24; frames *= 2) {
-      error = attempt(before, edit(sign * frames));
-      if (error) {
-        fails = frames;
-        break;
-      }
-      fits = frames;
-    }
+function reachSide(plan: OneParamEdit, sign: 1 | -1) {
+  const { probe } = plan;
+  const firstError = probe(sign);
+  if (firstError) return { frames: 0, error: firstError };
+  const est = plan.estimate(sign);
+  let fits = 1;
+  let fails = 0;
+  let error: TimelineError | null = null;
+  if (!Number.isFinite(est)) {
+    error = probe(sign * MAX_REACH);
     if (!error) return { frames: Infinity, error: null };
-    while (fails - fits > 1) {
-      const middle = (fits + fails) >> 1;
-      const refusal = attempt(before, edit(sign * middle));
-      if (refusal) {
-        fails = middle;
-        error = refusal;
-      } else fits = middle;
+    fails = MAX_REACH;
+  } else {
+    const hint = Math.min(Math.max(1, Math.floor(est)), MAX_REACH);
+    const hintError = hint === 1 ? null : probe(sign * hint);
+    if (!hintError) {
+      if (hint === MAX_REACH) return { frames: Infinity, error: null };
+      fits = hint;
+      const nextError = probe(sign * (hint + 1));
+      if (nextError) return { frames: hint, error: nextError };
+      fits = hint + 1;
+      for (let step = 1; fits < MAX_REACH; step *= 2) {
+        const candidate = Math.min(MAX_REACH, fits + step);
+        error = probe(sign * candidate);
+        if (error) {
+          fails = candidate;
+          break;
+        }
+        fits = candidate;
+      }
+      if (!error) return { frames: Infinity, error: null };
+    } else {
+      fails = hint;
+      error = hintError;
+      if (hint > 2) {
+        const prevError = probe(sign * (hint - 1));
+        if (!prevError) return { frames: hint - 1, error };
+        fails = hint - 1;
+        error = prevError;
+      }
     }
-    return { frames: fits, error };
-  };
-  return { earlier: side(-1), later: side(1) };
+  }
+  while (fails - fits > 1) {
+    const middle = (fits + fails) >> 1;
+    const refusal = probe(sign * middle);
+    if (refusal) {
+      fails = middle;
+      error = refusal;
+    } else fits = middle;
+  }
+  return { frames: fits, error };
 }
 
 /** Applies a slip or slide, or refuses it with how far it can go and what stops it there. */
 function within(
   before: Timeline,
-  edit: (by: number) => Timeline,
+  plan: OneParamEdit,
   by: number,
   describe: (frames: number, later: boolean) => string,
 ) {
-  const after = edit(by);
+  const after = plan.edit(by);
   const refusal = attempt(before, after);
   if (!refusal) return after;
   if (!outOfRoom(refusal)) throw refusal;
-  const side = reach(before, edit)[by > 0 ? "later" : "earlier"];
-  if (side.error && !outOfRoom(side.error)) throw side.error;
-  const reason = (side.error ?? refusal).message.replace(/\.$/, "");
+  const sign: 1 | -1 = by > 0 ? 1 : -1;
+  const side = reachSide(plan, sign);
+  // Run full attempt once at the exact boundary to guarantee identical refusal messaging.
+  const exactError = Number.isFinite(side.frames)
+    ? (attempt(before, plan.edit(sign * (side.frames + 1))) ?? side.error)
+    : side.error;
+  if (exactError && !outOfRoom(exactError)) throw exactError;
+  const reason = (exactError ?? refusal).message.replace(/\.$/, "");
   const limit = reason.charAt(0).toLowerCase() + reason.slice(1);
   throw new TimelineError(
     "out_of_bounds",
@@ -3988,8 +4980,9 @@ function within(
   );
 }
 
-const range = (before: Timeline, edit: (by: number) => Timeline) => {
-  const { earlier, later } = reach(before, edit);
+const range = (plan: OneParamEdit) => {
+  const earlier = reachSide(plan, -1);
+  const later = reachSide(plan, 1);
   return { min: 0 - earlier.frames, max: later.frames };
 };
 
@@ -3998,14 +4991,14 @@ const range = (before: Timeline, edit: (by: number) => Timeline) => {
  * play a source slip too and limit it. Null when the clip has no source to slip.
  */
 export function slipRange(timeline: Timeline, clip: Clip, linked = true) {
-  const edit = slipEdit(timeline, clip, linked);
-  return edit && range(timeline, edit);
+  const plan = slipEdit(timeline, clip, linked);
+  return plan && range(plan);
 }
 
 /** How far clips can slide as one block, in frames; none when they cannot form one. */
 export function slideRange(timeline: Timeline, clips: Clip[]) {
   try {
-    return range(timeline, slideEdit(timeline, clips));
+    return range(slideEdit(timeline, clips));
   } catch (error) {
     if (error instanceof TimelineError) return { min: 0, max: 0 };
     throw error;
@@ -4317,7 +5310,10 @@ class EndHeap {
  * Ripple deletes `ranges`, sorted and apart in the original timeline's frames, exactly as
  * `removeTime` for each from the last back. Taken right to left, a range reaches only clips that
  * no later range moved, so each range cuts just the clips it reaches and every clip after one
- * moves once at the end, instead of every later clip being copied once per range.
+ * moves once at the end, instead of every later clip being copied once per range. Linked partners
+ * after the range temporarily enter `cutTime` at their shifted coordinates so `regroupLinks` sees
+ * the exact overlap graph that `removeTime` one at a time produces, including for shortened clips
+ * and partners on non-rippling tracks.
  */
 function removeTimes(
   clips: Clip[],
@@ -4327,50 +5323,66 @@ function removeTimes(
   mint: Minting,
   shortening?: RangeShortening,
 ): Clip[] {
-  const spansRange = (clip: Clip) => {
-    const next = ranges.find(([from]) => from > clip.start);
-    return next !== undefined && next[1] < clipEnd(clip);
-  };
-  // A link regroups by where its pieces overlap. That holds across a closed range unless a linked
-  // clip stays where it was, on a track that doesn't ripple, or spans the range as a graphic does.
-  if (
-    ranges.length < 2 ||
-    clips.some(
-      (clip) =>
-        clip.link &&
-        (!tracks.has(clip.track) ||
-          ((shortensThrough(clip) || shortening?.ids.has(clip.id)) &&
-            spansRange(clip))),
-    )
-  )
-    return ranges.reduceRight(
-      (next, [from, to]) =>
-        removeTime(
-          next,
-          tracks,
-          () => from,
-          to - from,
-          timeline,
-          mint,
-          undefined,
-          shortening,
-        ),
+  if (!ranges.length) return clips;
+  if (ranges.length === 1) {
+    const [from, to] = ranges[0]!;
+    return removeTime(
       clips,
+      tracks,
+      () => from,
+      to - from,
+      timeline,
+      mint,
+      undefined,
+      shortening,
     );
+  }
+  // Prefix sums of removed durations so any clip's shift from ranges [afterIndex..] is O(log R).
+  const ends = new Array<number>(ranges.length);
+  const before = new Array<number>(ranges.length + 1);
+  before[0] = 0;
+  for (let i = 0; i < ranges.length; i++) {
+    const [from, to] = ranges[i]!;
+    ends[i] = to;
+    before[i + 1] = before[i]! + to - from;
+  }
+  const shiftAt = (start: number, afterIndex: number) => {
+    let low = afterIndex;
+    let high = ends.length;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (ends[middle]! <= start) low = middle + 1;
+      else high = middle;
+    }
+    return before[low]! - before[afterIndex]!;
+  };
   // The order a range at a time leaves the clips in: as they were, with new pieces after them.
-  const order = new Map(clips.map((clip, index) => [clip.id, index]));
-  const live = new Map(clips.map((clip) => [clip.id, clip]));
+  const order = new Map<string, number>();
+  const live = new Map<string, Clip>();
   const linked = new Map<string, Set<string>>();
   const join = ({ id, link }: Clip) => {
-    if (link) linked.set(link, (linked.get(link) ?? new Set()).add(id));
+    if (!link) return;
+    let group = linked.get(link);
+    if (!group) {
+      group = new Set();
+      linked.set(link, group);
+    }
+    group.add(id);
   };
-  clips.forEach(join);
+  const rippling: Clip[] = [];
+  for (let i = 0; i < clips.length; i++) {
+    const clip = clips[i]!;
+    order.set(clip.id, i);
+    live.set(clip.id, clip);
+    join(clip);
+    if (tracks.has(clip.track)) rippling.push(clip);
+  }
   // Clips that ripple, latest end first. A range reaches those ending after its start; one that
   // starts at or after the range's end is past every range still to come.
-  const ending = new EndHeap(clips.filter((clip) => tracks.has(clip.track)));
-  for (const [from, to] of ranges.toReversed()) {
+  const ending = new EndHeap(rippling);
+  for (let k = ranges.length - 1; k >= 0; k--) {
+    const [from, to] = ranges[k]!;
     const reached: Clip[] = [];
-    const later: Clip[] = [];
     for (
       let clip = ending.peek();
       clip && clipEnd(clip) > from;
@@ -4379,17 +5391,31 @@ function removeTimes(
       ending.pop();
       // An earlier cut replaced it.
       if (live.get(clip.id) !== clip) continue;
-      (clip.start < to ? reached : later).push(clip);
+      if (clip.start < to) reached.push(clip);
     }
     if (!reached.length) continue;
-    const ids = new Set(reached.map((clip) => clip.id));
-    for (const clip of reached)
-      for (const id of (clip.link && linked.get(clip.link)) || []) ids.add(id);
+    const ids = new Set<string>();
+    for (const clip of reached) {
+      ids.add(clip.id);
+      if (clip.link) for (const id of linked.get(clip.link) ?? []) ids.add(id);
+    }
     const pool = [...ids]
       .map((id) => live.get(id)!)
       .sort((a, b) => order.get(a.id)! - order.get(b.id)!);
+    // Project later rippling partners to their exact post-later-ranges coordinates for link regrouping.
+    let shiftedMeta:
+      Map<string, { shift: number; original: Clip; shifted: Clip }> | undefined;
+    const cutInput = pool.map((clip) => {
+      if (!tracks.has(clip.track) || clip.start < to) return clip;
+      const shift = shiftAt(clip.start, k + 1);
+      if (!shift) return clip;
+      const shifted = { ...clip, start: clip.start - shift };
+      if (!shiftedMeta) shiftedMeta = new Map();
+      shiftedMeta.set(clip.id, { shift, original: clip, shifted });
+      return shifted;
+    });
     const cut = cutTime(
-      pool,
+      cutInput,
       tracks,
       () => from,
       to - from,
@@ -4402,31 +5428,26 @@ function removeTimes(
       if (clip.link) linked.get(clip.link)!.delete(clip.id);
       live.delete(clip.id);
     }
-    for (const clip of cut) {
+    for (const raw of cut) {
+      const meta = shiftedMeta?.get(raw.id);
+      const clip = !meta
+        ? raw
+        : raw === meta.shifted
+          ? meta.original
+          : { ...raw, start: raw.start + meta.shift };
       if (!order.has(clip.id)) order.set(clip.id, order.size);
       live.set(clip.id, clip);
       join(clip);
-      if (tracks.has(clip.track)) ending.push(clip);
+      if (tracks.has(clip.track) && clip.start < from) ending.push(clip);
     }
   }
   // Each clip moves left by the ranges that end at or before its start.
-  const ends = ranges.map(([, to]) => to);
-  const before = ranges.reduce(
-    (sums, [from, to]) => [...sums, sums.at(-1)! + to - from],
-    [0],
-  );
   return [...live.values()]
     .sort((a, b) => order.get(a.id)! - order.get(b.id)!)
     .map((clip) => {
       if (!tracks.has(clip.track)) return clip;
-      let low = 0;
-      let high = ends.length;
-      while (low < high) {
-        const middle = (low + high) >> 1;
-        if (ends[middle]! <= clip.start) low = middle + 1;
-        else high = middle;
-      }
-      return before[low] ? { ...clip, start: clip.start - before[low]! } : clip;
+      const shift = shiftAt(clip.start, 0);
+      return shift ? { ...clip, start: clip.start - shift } : clip;
     });
 }
 
@@ -5024,45 +6045,67 @@ function assertRippleSync(
   mode?: "independent trims",
   independentClipId?: string,
 ) {
-  const protectedTracks = new Map(
-    before.tracks
-      .filter((track) => !tracks.has(track.index))
-      .map((track) => [track.index, track]),
-  );
+  const protectedTracks = new Map<number, Track>();
+  for (const track of before.tracks)
+    if (!tracks.has(track.index)) protectedTracks.set(track.index, track);
   if (!protectedTracks.size) return;
-  const previous = new Map(before.clips.map((clip) => [clip.id, clip]));
-  const current = new Map(clips.map((clip) => [clip.id, clip]));
-  const surviving = new Set<string>();
-  const shifted = new Map<string, Clip[]>();
-  for (const clip of clips) {
-    const original = copies.get(clip.id) ?? clip.id;
-    surviving.add(original);
-    const old = previous.get(original);
-    if (!old?.link || old.id === independentClipId) continue;
-    const { fps } = before;
-    if (old.mediaStart === null && clip.mediaStart === null) continue;
-    const line = resolveClip(old, fps);
-    const current = resolveClip(clip, fps);
-    if (
-      line.c === current.c &&
-      line.tau === current.tau &&
-      line.zero === current.zero &&
-      JSON.stringify(line.curve) === JSON.stringify(current.curve)
-    )
-      continue;
-    const partners = shifted.get(old.link) ?? [];
-    partners.push(clip);
-    shifted.set(old.link, partners);
-  }
-  const removedLinks = new Set<string>();
-  for (const clip of before.clips)
-    if (clip.link && tracks.has(clip.track) && !surviving.has(clip.id))
-      removedLinks.add(clip.link);
+  const protectedClips: { clip: Clip; track: Track }[] = [];
+  const protectedLinks = new Set<string>();
   for (const clip of before.clips) {
     const track = protectedTracks.get(clip.track);
     if (!track) continue;
+    protectedClips.push({ clip, track });
+    if (clip.link) protectedLinks.add(clip.link);
+  }
+  if (!protectedClips.length) return;
+  const current = new Map<string, Clip>();
+  for (const clip of clips) current.set(clip.id, clip);
+  const shifted = new Map<string, Clip[]>();
+  const removedLinks = new Set<string>();
+  if (protectedLinks.size > 0) {
+    const previous = new Map<string, Clip>();
+    for (const clip of before.clips) previous.set(clip.id, clip);
+    const surviving = new Set<string>();
+    const { fps } = before;
+    for (const clip of clips) {
+      const original = copies.get(clip.id) ?? clip.id;
+      surviving.add(original);
+      const old = previous.get(original);
+      if (
+        !old?.link ||
+        !protectedLinks.has(old.link) ||
+        old.id === independentClipId ||
+        old === clip
+      )
+        continue;
+      if (old.mediaStart === null && clip.mediaStart === null) continue;
+      const line = resolveClip(old, fps);
+      const now = resolveClip(clip, fps);
+      if (
+        line.c === now.c &&
+        line.tau === now.tau &&
+        line.zero === now.zero &&
+        (line.curve === now.curve ||
+          JSON.stringify(line.curve) === JSON.stringify(now.curve))
+      )
+        continue;
+      const partners = shifted.get(old.link);
+      if (partners) partners.push(clip);
+      else shifted.set(old.link, [clip]);
+    }
+    for (const clip of before.clips)
+      if (
+        clip.link &&
+        protectedLinks.has(clip.link) &&
+        tracks.has(clip.track) &&
+        !surviving.has(clip.id)
+      )
+        removedLinks.add(clip.link);
+  }
+  for (const { clip, track } of protectedClips) {
+    const now = current.get(clip.id);
     const changed =
-      JSON.stringify(clip) !== JSON.stringify(current.get(clip.id));
+      now !== clip && JSON.stringify(clip) !== JSON.stringify(now);
     const outOfSync =
       clip.link &&
       shifted
@@ -5126,13 +6169,20 @@ function windowClip(
   if (duration <= 0) return { ...clip, start, duration };
   const mix = windowMix(clip, start - clip.start, duration, fps, mode);
   const { speedSpan, ...original } = clip;
-  const edge = sourceAtEdge(
-    { ...clip, ...mix },
-    frames(clip.start, fps),
-    frames(start, fps),
-    fps,
-  );
-  return {
+  const fpsKey = `${fps.num}/${fps.den}`;
+  const unchangedStart =
+    start === clip.start &&
+    mix.automation === undefined &&
+    (clip.mediaStart === null || canonicalClips.get(clip) === fpsKey);
+  const edge = unchangedStart
+    ? { mediaStart: clip.mediaStart, automation: clip.automation }
+    : sourceAtEdge(
+        { ...clip, ...mix },
+        frames(clip.start, fps),
+        frames(start, fps),
+        fps,
+      );
+  const result: Clip = {
     ...original,
     ...(duration === clip.duration && speedSpan && { speedSpan }),
     ...mix,
@@ -5161,6 +6211,8 @@ function windowClip(
         frameTime(start - clip.start, fps) * clip.playbackRate,
     }),
   };
+  if (result.mediaStart !== null) canonicalClips.set(result, fpsKey);
+  return result;
 }
 
 const clipName = (clip: Clip) =>
@@ -5745,9 +6797,10 @@ function clearRange(
 ): Clip[] {
   const overlaps = (clip: Clip) =>
     !fixed.has(clip.id) && clip.start < to && clipEnd(clip) > from;
-  const hits = (list: Clip[]) =>
-    list.filter((clip) => clip.track === track && overlaps(clip));
-  const targets = hits(clips);
+  const targets = clips.filter(
+    (clip) => clip.track === track && overlaps(clip),
+  );
+  if (!targets.length) return clips;
   for (const clip of targets)
     if (
       clip.start >= from &&
@@ -5774,6 +6827,95 @@ function clearRange(
     new Set(targets.flatMap((clip) => clip.link ?? [])),
     mint.taken,
   );
+}
+
+/**
+ * Lifts sorted disjoint `ranges` across `tracks`, matching `clearRange` per `(range, track)` from
+ * the last range back while only copying the clips overlapping each range and their linked partners.
+ */
+function clearRanges(
+  clips: Clip[],
+  tracks: ReadonlySet<number>,
+  ranges: readonly (readonly [number, number])[],
+  fps: Fps,
+  mint: Minting,
+): Clip[] {
+  if (!ranges.length || !tracks.size) return clips;
+  if (ranges.length === 1) {
+    let lifted = clips;
+    const [from, to] = ranges[0]!;
+    for (const track of tracks)
+      lifted = clearRange(lifted, track, from, to, fps, mint);
+    return lifted;
+  }
+  const order = new Map<string, number>();
+  const live = new Map<string, Clip>();
+  const linked = new Map<string, Set<string>>();
+  const join = ({ id, link }: Clip) => {
+    if (!link) return;
+    let group = linked.get(link);
+    if (!group) {
+      group = new Set();
+      linked.set(link, group);
+    }
+    group.add(id);
+  };
+  const active: Clip[] = [];
+  for (let i = 0; i < clips.length; i++) {
+    const clip = clips[i]!;
+    order.set(clip.id, i);
+    live.set(clip.id, clip);
+    join(clip);
+    if (tracks.has(clip.track)) active.push(clip);
+  }
+  const ending = new EndHeap(active);
+  for (let k = ranges.length - 1; k >= 0; k--) {
+    const [from, to] = ranges[k]!;
+    const reachedByTrack = new Map<number, string[]>();
+    for (
+      let clip = ending.peek();
+      clip && clipEnd(clip) > from;
+      clip = ending.peek()
+    ) {
+      ending.pop();
+      if (live.get(clip.id) !== clip) continue;
+      if (clip.start < to) {
+        const list = reachedByTrack.get(clip.track);
+        if (list) list.push(clip.id);
+        else reachedByTrack.set(clip.track, [clip.id]);
+      }
+    }
+    if (!reachedByTrack.size) continue;
+    for (const track of tracks) {
+      const reachedIds = reachedByTrack.get(track);
+      if (!reachedIds?.length) continue;
+      const ids = new Set<string>();
+      for (const id of reachedIds) {
+        const clip = live.get(id);
+        if (!clip) continue;
+        ids.add(id);
+        if (clip.link)
+          for (const partnerId of linked.get(clip.link) ?? [])
+            ids.add(partnerId);
+      }
+      if (!ids.size) continue;
+      const pool = [...ids]
+        .map((id) => live.get(id)!)
+        .sort((a, b) => order.get(a.id)! - order.get(b.id)!);
+      const cut = clearRange(pool, track, from, to, fps, mint);
+      for (const clip of pool) {
+        if (clip.link) linked.get(clip.link)!.delete(clip.id);
+        live.delete(clip.id);
+      }
+      for (const clip of cut) {
+        if (!order.has(clip.id)) order.set(clip.id, order.size);
+        live.set(clip.id, clip);
+        join(clip);
+        if (tracks.has(clip.track) && clip.start < from) ending.push(clip);
+      }
+    }
+  }
+  return [...live.values()].sort((a, b) => order.get(a.id)! - order.get(b.id)!);
 }
 
 export function mergeRanges(
