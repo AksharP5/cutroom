@@ -175,7 +175,6 @@ interface BatchState {
   sourceGrades: Timeline["sourceGrades"];
   hasStartRef: boolean;
   scenesPlaced: boolean;
-  scenesDirty: boolean;
   contentEnd: number;
 }
 
@@ -206,7 +205,6 @@ interface Batch {
   onRippleGap?: RippleGapObserver;
   onRippleShorten?: (clip: Clip) => void;
   rippleTakes: ReadonlySet<string>;
-  deferScenes?: boolean;
   state?: BatchState;
 }
 /**
@@ -527,20 +525,6 @@ const SCENE_INVARIANT_COMMANDS = new Set<Command["type"]>([
   "renameVersion",
 ]);
 
-const needsSceneFlush = (command: Command) =>
-  command.type === "freeze" ||
-  command.type === "join" ||
-  command.type === "setSource" ||
-  command.type === "setScene" ||
-  command.type === "setTiming" ||
-  command.type === "setSpeed" ||
-  command.type === "setVersions" ||
-  command.type === "addVersion" ||
-  command.type === "setVersion" ||
-  command.type === "keepVersion" ||
-  ((command.type === "trim" || command.type === "trimPlayhead") &&
-    command.ripple);
-
 function indexTracks(tracks: readonly Track[]) {
   const trackByIndex = new Map<number, Track>();
   const locked = new Set<number>();
@@ -589,58 +573,29 @@ function syncBatchState(timeline: Timeline, batch: Batch): BatchState {
     sourceGrades: timeline.sourceGrades,
     hasStartRef,
     scenesPlaced: false,
-    scenesDirty: false,
     contentEnd,
   };
   batch.state = state;
   return state;
 }
 
-function flushScenes(timeline: Timeline, batch: Batch, state: BatchState) {
-  if (!batch.frameSize || !timeline.sources) {
-    state.scenesPlaced = true;
-    state.scenesDirty = false;
-    return timeline;
-  }
-  const placed = placeScenes(timeline, batch.frameSize, batch.mediaSizes);
-  if (placed !== timeline) {
+function applyIn(timeline: Timeline, command: Command, batch: Batch) {
+  const state = syncBatchState(timeline, batch);
+  const next = run(timeline, command, batch, state);
+  if (next === timeline) return timeline;
+  const settled = settle(timeline, next, state);
+  if (state.scenesPlaced && SCENE_INVARIANT_COMMANDS.has(command.type))
+    return settled;
+  const placed = placeScenes(settled, batch.frameSize, batch.mediaSizes);
+  if (placed !== settled) {
     state.clips = placed.clips;
     for (let i = 0; i < placed.clips.length; i++) {
       const clip = placed.clips[i]!;
-      if (clip !== timeline.clips[i]) state.byId.set(clip.id, clip);
+      if (clip !== settled.clips[i]) state.byId.set(clip.id, clip);
     }
   }
   state.scenesPlaced = true;
-  state.scenesDirty = false;
   return placed;
-}
-
-function applyIn(timeline: Timeline, command: Command, batch: Batch) {
-  const state = syncBatchState(timeline, batch);
-  const current =
-    batch.deferScenes && state.scenesDirty && needsSceneFlush(command)
-      ? flushScenes(timeline, batch, state)
-      : timeline;
-  const next = run(current, command, batch, state);
-  if (next === current) return current;
-  const settled = settle(current, next, state);
-  if (batch.deferScenes) {
-    if (!state.scenesPlaced || !SCENE_INVARIANT_COMMANDS.has(command.type)) {
-      state.scenesPlaced = false;
-      state.scenesDirty = true;
-    }
-    return settled;
-  }
-  if (
-    !batch.frameSize ||
-    !settled.sources ||
-    (state.scenesPlaced && SCENE_INVARIANT_COMMANDS.has(command.type))
-  ) {
-    state.scenesPlaced = true;
-    state.scenesDirty = false;
-    return settled;
-  }
-  return flushScenes(settled, batch, state);
 }
 
 /** Applies one command. Auto-select razor skips source-restricted clips; other failures throw a TimelineError. */
@@ -742,7 +697,6 @@ export function applyAll(
     mediaSizes,
     frameSize,
     newId,
-    deferScenes: !onApply && commands.length > 1,
     onCreate: (id, origin) => {
       // A copy of a clip made earlier in the batch copies that clip's own origin.
       const resolved =
@@ -760,7 +714,7 @@ export function applyAll(
         })),
       }
     : timeline;
-  let result = commands.reduce((current, command, index) => {
+  const result = commands.reduce((current, command, index) => {
     try {
       const next = applyIn(current, command, batch);
       onApply?.(current, next, command);
@@ -778,13 +732,6 @@ export function applyAll(
     }
   }, observed);
   if (result === observed) return timeline;
-  if (
-    batch.deferScenes &&
-    !batch.state?.scenesPlaced &&
-    batch.frameSize &&
-    result.sources
-  )
-    result = placeScenes(result, batch.frameSize, batch.mediaSizes);
   // A roll trims both sides of a cut in turn, so transitions are settled once the batch is done.
   const fitted = updateVersionFits(fitTransitions(result));
   if (!onApply) return fitted;

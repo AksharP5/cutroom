@@ -17,6 +17,7 @@ import type {
   Track,
 } from "../src/shared/timeline/schema";
 import { withVolumePoints } from "../src/shared/timeline/mix";
+import { placeScenes } from "../src/shared/timeline/scene";
 import { defaultTitle } from "../src/shared/timeline/title";
 import { defaultRegion } from "../src/shared/timeline/region";
 import { countingIds } from "./clip-ids";
@@ -1141,19 +1142,17 @@ test("applyAll preserves locked-track no-op semantics and dynamic scene updates 
   }
 });
 
-test("deferred scene flushes never mutate all-no-op batches or Command 0 and flush before setSpeed and version switches", () => {
-  const unplaced = timeline(
+const scenePair = () =>
+  timeline(
     [
       clip("cam", 0, 0, 60, {
         src: "camera.mp4",
-        mediaStart: 0,
         sourceDuration: 10,
         link: "pair",
         scene: "side",
       }),
       clip("scr", 1, 0, 60, {
         src: "screen.mp4",
-        mediaStart: 0,
         sourceDuration: 10,
         link: "pair",
         scene: "side",
@@ -1179,82 +1178,80 @@ test("deferred scene flushes never mutate all-no-op batches or Command 0 and flu
     },
   );
 
-  // 1) All-no-op multi-command batch starting with a flush-triggering command must return input unchanged.
+test("returning a screen to a camera scene keeps its full-frame placement with or without an observer", () => {
+  const start = placeScenes(scenePair(), FRAME_SIZE);
+  const commands = parse(
+    { type: "setScene", from: 0, to: 60, scene: "camera" },
+    { type: "move", clipIds: ["scr"], by: 60, linked: false },
+    { type: "move", clipIds: ["scr"], by: -60, linked: false },
+    { type: "setScene", from: 0, to: 60, scene: null },
+    { type: "setClip", clipId: "scr", enabled: true },
+  );
+  const options = { frameSize: FRAME_SIZE };
+  const result = applyAll(start, commands, options);
+  expect(result).toEqual(
+    applyAll(start, commands, { ...options, onApply: () => {} }),
+  );
+  expect(result.clips.find((c) => c.id === "scr")).toMatchObject({
+    enabled: true,
+    x: null,
+    y: null,
+    scaleX: null,
+    scaleY: null,
+    crop: null,
+  });
+});
+
+test("batching preserves initial scene placement and the placement used by speed and version edits", () => {
+  const unplaced = scenePair();
+  const options = { frameSize: FRAME_SIZE, newId: countingIds };
+  const checkBatch = (start: Timeline, commands: Command[]) => {
+    const result = applyAll(start, commands, options);
+    const sequential = commands.reduce(
+      (current, command) => applyAll(current, [command], options),
+      start,
+    );
+    expect(result).toEqual(sequential);
+    return result;
+  };
   const noopBatch = parse(
     { type: "trim", clipId: "cam", edge: "end", to: 60, ripple: true },
     { type: "trim", clipId: "scr", edge: "start", to: 0, ripple: true },
   );
-  expect(applyAll(unplaced, noopBatch, { frameSize: FRAME_SIZE })).toBe(
+  expect(applyAll(unplaced, noopBatch, options)).toBe(unplaced);
+  checkBatch(
     unplaced,
+    parse(
+      { type: "freeze", clipId: "cam", at: 10 },
+      { type: "setClip", clipId: "scr", label: "Screen" },
+    ),
   );
 
-  // 2) Command 0 (freeze) on an unplaced timeline must match step-by-step applyAll (no pre-Command-0 flush).
-  const freezeBatch = parse(
-    { type: "freeze", clipId: "cam", at: 10 },
-    { type: "setClip", clipId: "scr", label: "Screen" },
-  );
-  const freezeBatchOut = applyAll(unplaced, freezeBatch, {
-    newId: countingIds,
-    frameSize: FRAME_SIZE,
-  });
-  let freezeStepOut = unplaced;
-  for (const cmd of freezeBatch) {
-    freezeStepOut = applyAll(freezeStepOut, [cmd], {
-      newId: countingIds,
-      frameSize: FRAME_SIZE,
-    });
-  }
-  expect(freezeBatchOut).toEqual(freezeStepOut);
-
-  // 3) Switching version to a take with no source role after moving screen away must flush scenes first.
-  const withVersions = applyAll(
+  const placedOnCam = checkBatch(
     unplaced,
-    parse({
-      type: "addVersion",
-      clipId: "cam",
-      version: { name: "Alt", src: "alt.mp4" },
-    }),
-    { frameSize: FRAME_SIZE },
-  );
-  // Start with active camera.mp4 (index 0) placed side-by-side (non-null x), move screen away
-  // (cam should revert to full-frame x: null), then switch cam to alt.mp4 (no role in sources).
-  const placedOnCam = applyAll(
-    withVersions,
-    parse({ type: "setVersion", clipId: "cam", version: 0 }),
-    { frameSize: FRAME_SIZE },
+    parse(
+      {
+        type: "addVersion",
+        clipId: "cam",
+        version: { name: "Alt", src: "alt.mp4" },
+      },
+      { type: "setVersion", clipId: "cam", version: 0 },
+    ),
   );
   expect(placedOnCam.clips.find((c) => c.id === "cam")!.x).not.toBeNull();
-  const versionBatch = parse(
-    { type: "move", clipIds: ["scr"], by: 120, trackBy: 0, linked: false },
-    { type: "setVersion", clipId: "cam", version: 1 },
+  const switched = checkBatch(
+    placedOnCam,
+    parse(
+      { type: "move", clipIds: ["scr"], by: 120, linked: false },
+      { type: "setVersion", clipId: "cam", version: 1 },
+    ),
   );
-  const versionBatchOut = applyAll(placedOnCam, versionBatch, {
-    frameSize: FRAME_SIZE,
-  });
-  let versionStepOut = placedOnCam;
-  for (const cmd of versionBatch) {
-    versionStepOut = applyAll(versionStepOut, [cmd], { frameSize: FRAME_SIZE });
-  }
-  expect(versionBatchOut).toEqual(versionStepOut);
-  expect(versionBatchOut.clips.find((c) => c.id === "cam")!.x).toBeNull();
+  expect(switched.clips.find((c) => c.id === "cam")!.x).toBeNull();
 
-  // 4) setSpeed lengthening after a scene-overlap move flushes scenes before samePiece check.
-  const speedBase = timeline(
-    [
-      clip("cam-1", 0, 0, 60, {
-        src: "camera.mp4",
-        mediaStart: 0,
-        sourceDuration: 10,
-        link: "p1",
-        scene: "side",
-      }),
-      clip("scr-1", 1, 0, 60, {
-        src: "screen.mp4",
-        mediaStart: 0,
-        sourceDuration: 10,
-        link: "p1",
-        scene: "side",
-      }),
+  const speedBase = normalizeTimeline({
+    ...unplaced,
+    clips: [
+      ...unplaced.clips,
       clip("cam-2", 0, 60, 60, {
         src: "camera.mp4",
         mediaStart: 2,
@@ -1262,40 +1259,12 @@ test("deferred scene flushes never mutate all-no-op batches or Command 0 and flu
         scene: "side",
       }),
     ],
-    [
-      { index: 0, kind: "video" },
-      { index: 1, kind: "video" },
-    ],
-    {
-      sources: {
-        "camera.mp4": {
-          take: { id: "t1", offset: 0 },
-          role: "camera",
-          size: FRAME_SIZE,
-        },
-        "screen.mp4": {
-          take: { id: "t1", offset: 0 },
-          role: "screen",
-          size: FRAME_SIZE,
-        },
-      },
-    },
-  );
-  const speedPlaced = applyAll(
-    speedBase,
-    parse({ type: "setClip", clipId: "cam-1", label: "Start" }),
-    { frameSize: FRAME_SIZE },
-  );
-  const speedBatch = parse(
-    { type: "move", clipIds: ["scr-1"], by: 200, trackBy: 0, linked: false },
-    { type: "setSpeed", clipId: "cam-1", speed: 0.5 },
-  );
-  const speedBatchOut = applyAll(speedPlaced, speedBatch, {
-    frameSize: FRAME_SIZE,
   });
-  let speedStepOut = speedPlaced;
-  for (const cmd of speedBatch) {
-    speedStepOut = applyAll(speedStepOut, [cmd], { frameSize: FRAME_SIZE });
-  }
-  expect(speedBatchOut).toEqual(speedStepOut);
+  checkBatch(
+    placeScenes(speedBase, FRAME_SIZE),
+    parse(
+      { type: "move", clipIds: ["scr"], by: 200, linked: false },
+      { type: "setSpeed", clipId: "cam", speed: 0.5 },
+    ),
+  );
 });
