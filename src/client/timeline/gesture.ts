@@ -581,64 +581,48 @@ function refusalOf(
   return error.message;
 }
 
-interface WallBound {
-  bound: number;
+interface BoundedResult {
+  to: number;
   limit: string | undefined;
-  /** Outcome at `bound`, or undefined when `bound === from`. */
   outcome: CommandResult | undefined;
 }
 
 interface BoundedState {
-  posWall?: WallBound;
-  negWall?: WallBound;
-  last?: { frame: number; outcome: CommandResult };
+  posWall?: BoundedResult;
+  negWall?: BoundedResult;
+  last?: { frame: number; result: BoundedResult };
 }
 
-/**
- * Resolves the furthest frame from `from` towards `wanted` that the engine accepts (or whose
- * refusal `allowsRefusal` lets through un-clamped). Once a wall is found in either direction,
- * subsequent pointer moves against or at that wall reuse the cached bound and outcome without
- * repeating binary-search `applyAll` calls.
- */
 function resolveBounded(
   state: BoundedState,
   from: number,
   wanted: number,
   evalAt: (frame: number) => CommandResult,
-  allowsRefusal: (error: TimelineError) => boolean,
+  ripple: boolean,
   describeLimit: (
     bound: number,
     refused: TimelineError,
     positive: boolean,
   ) => string | undefined,
-): {
-  to: number;
-  outcome: CommandResult | undefined;
-  limit: string | undefined;
-} {
+): BoundedResult {
   if (wanted === from)
     return { to: from, outcome: undefined, limit: undefined };
+  if (state.last?.frame === wanted) return state.last.result;
 
   const positive = wanted > from;
   const wall = positive ? state.posWall : state.negWall;
   if (wall) {
-    if (positive ? wanted > wall.bound : wanted < wall.bound)
-      return { to: wall.bound, outcome: wall.outcome, limit: wall.limit };
-    if (wanted === wall.bound)
-      return { to: wall.bound, outcome: wall.outcome, limit: undefined };
+    if (positive ? wanted > wall.to : wanted < wall.to) return wall;
+    if (wanted === wall.to) return { ...wall, limit: undefined };
   }
 
-  if (
-    state.last &&
-    state.last.frame === wanted &&
-    (state.last.outcome.ok || allowsRefusal(state.last.outcome.error))
-  )
-    return { to: wanted, outcome: state.last.outcome, limit: undefined };
-
+  const allowsRefusal = (error: TimelineError) =>
+    ripple && error.reason === "removes_clips";
   const wantedResult = evalAt(wanted);
   if (wantedResult.ok || allowsRefusal(wantedResult.error)) {
-    state.last = { frame: wanted, outcome: wantedResult };
-    return { to: wanted, outcome: wantedResult, limit: undefined };
+    const result = { to: wanted, outcome: wantedResult, limit: undefined };
+    state.last = { frame: wanted, result };
+    return result;
   }
 
   let near = from;
@@ -657,14 +641,15 @@ function resolveBounded(
     }
   }
 
-  const found: WallBound = {
-    bound: near,
+  const result = {
+    to: near,
     limit: describeLimit(near, farError, positive),
     outcome: nearOutcome,
   };
-  if (positive) state.posWall = found;
-  else state.negWall = found;
-  return { to: near, outcome: nearOutcome, limit: found.limit };
+  if (ripple) state.last = { frame: wanted, result };
+  else if (positive) state.posWall = result;
+  else state.negWall = result;
+  return result;
 }
 
 const emptyTracks: readonly Track[] = [];
@@ -1434,7 +1419,7 @@ export function dragPreview(drag: Drag, input: DragInput): Preview {
         from,
         wanted,
         (frame) => tryPreviewCommands(timeline, commands(frame)),
-        (error) => error.reason === "removes_clips",
+        intent.ripple,
         (_bound, error, positive) =>
           limitOf(timeline, error, {
             track: clip.track,
@@ -1500,7 +1485,7 @@ export function dragPreview(drag: Drag, input: DragInput): Preview {
         from,
         wanted,
         (frame) => tryPreviewCommands(timeline, commands(frame)),
-        () => false,
+        false,
         (bound, error, positive) => {
           const refused = bound + (positive ? 1 : -1);
           const shortened = positive

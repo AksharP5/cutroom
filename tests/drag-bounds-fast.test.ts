@@ -366,6 +366,55 @@ test("ripple trim with removes_clips and spanning music pieces matches fresh unc
   );
 });
 
+test.each([
+  {
+    refusal: "a split blocked by a CSS id selector",
+    from: 120,
+    blocked: 115,
+    to: 80,
+    followers: [
+      makeClip("layer", 1, 90, 60, {
+        sourceRestrictions: { copy: "CSS targets #layer" },
+      }),
+    ],
+  },
+  {
+    refusal: "a linked partner with sync lock off",
+    from: 100,
+    blocked: 105,
+    to: 140,
+    followers: [
+      makeClip("layer", 1, 110, 30, { link: "pair" }),
+      makeClip("sound", 2, 110, 30, { link: "pair" }),
+    ],
+  },
+])(
+  "a ripple drag can continue past $refusal",
+  ({ from, blocked, to, followers }) => {
+    const timeline = normalizeTimeline({
+      ...baseTimeline([{ index: 2, syncLock: false }]),
+      clips: [makeClip("shot", 0, 0, from), ...followers],
+    });
+    const start = () =>
+      beginDrag(
+        timeline,
+        { kind: "trim", clipId: "shot", edge: "end", ripple: true },
+        new Set(["shot"]),
+        from,
+        0,
+      );
+    const drag = start();
+    expect(
+      dragPreview(drag, { frame: blocked, track: 0, reach: 0 }).commands,
+    ).toEqual([]);
+    const target = { frame: to, track: 0, reach: 0 };
+    const direct = dragPreview(start(), target);
+    expect(direct.valid).toBe(true);
+    expect(direct.delta).toBe(to - from);
+    expect(dragPreview(drag, target)).toEqual(direct);
+  },
+);
+
 test("unlinked alone trim across multi-angle same-kind clips matches fresh uncached drags", () => {
   const base = baseTimeline();
   const multiAngle = normalizeTimeline({
