@@ -1,7 +1,9 @@
 import { createHash } from "node:crypto";
+import type { BigIntStats } from "node:fs";
 import {
   lstat,
   mkdir,
+  open,
   readdir,
   readFile,
   stat,
@@ -27,6 +29,15 @@ import { APP_STATE_DIR, previewTimingPolicy } from "./previewTimingPolicy.ts";
 import { restoreSourcePart, saveSourcePart } from "./sourcePartCache.ts";
 
 const maxBytes = 10_000_000_000;
+const MAX_MOOV_BYTES = 8 * 1024 * 1024;
+const PRORES_FOURCCS = new Set([
+  "ap4h",
+  "ap4x",
+  "apch",
+  "apcn",
+  "apcs",
+  "apco",
+]);
 
 export type Overlay = {
   html: string;
@@ -39,6 +50,35 @@ export type Overlay = {
   fps: Fps;
   quality: ExportQuality;
 };
+
+type TrackedFile = {
+  absolute: string;
+  size: bigint;
+  mtimeNs: bigint;
+};
+
+/** Shared per-export lookup context so static project assets are resolved and statted once. */
+export type OverlayCacheBatch = {
+  projectDir: string;
+  dir: Promise<string>;
+  resolvedPaths: Map<string, Promise<string>>;
+  stats: Map<string, Promise<BigIntStats>>;
+  texts: Map<string, Promise<string>>;
+};
+
+export function createOverlayCacheBatch(projectDir: string): OverlayCacheBatch {
+  return {
+    projectDir,
+    dir: projectStatePath(
+      { path: projectDir },
+      ".cutroom/cache/overlays",
+      true,
+    ),
+    resolvedPaths: new Map(),
+    stats: new Map(),
+    texts: new Map(),
+  };
+}
 
 /** A declarative layer depends on the frames within its host, not the host's placement. */
 function localOverlay(input: Overlay) {
@@ -66,12 +106,43 @@ function localOverlay(input: Overlay) {
   };
 }
 
-async function overlayKey(input: Overlay) {
+async function overlayKey(input: Overlay, batch?: OverlayCacheBatch) {
   const { projectDir, entryFile, html, sources } = input;
+  const shared = batch?.projectDir === projectDir ? batch : undefined;
+  const resolveAssetPath = (path: string) => {
+    if (!shared) return projectPath({ path: projectDir }, path);
+    let pending = shared.resolvedPaths.get(path);
+    if (!pending) {
+      pending = projectPath({ path: projectDir }, path);
+      shared.resolvedPaths.set(path, pending);
+    }
+    return pending;
+  };
+  const statAsset = (absolute: string) => {
+    if (!shared) return stat(absolute, { bigint: true });
+    let pending = shared.stats.get(absolute);
+    if (!pending) {
+      pending = stat(absolute, { bigint: true });
+      shared.stats.set(absolute, pending);
+    }
+    return pending;
+  };
+  const readAssetText = (absolute: string) => {
+    if (!shared) return readFile(absolute, "utf8");
+    let pending = shared.texts.get(absolute);
+    if (!pending) {
+      pending = readFile(absolute, "utf8");
+      shared.texts.set(absolute, pending);
+    }
+    return pending;
+  };
+
   const hash = createHash("sha256");
+  const tracked: TrackedFile[] = [];
   const fingerprint = async (path: string, absolute: string) => {
-    const info = await stat(absolute, { bigint: true });
+    const info = await statAsset(absolute);
     if (!info.isFile()) return;
+    tracked.push({ absolute, size: info.size, mtimeNs: info.mtimeNs });
     hash.update(
       JSON.stringify([
         path,
@@ -102,17 +173,15 @@ async function overlayKey(input: Overlay) {
       const path = relative(projectDir, file);
       if (seen.has(path)) continue;
       seen.add(path);
-      const absolute = await projectPath({ path: projectDir }, path);
+      const absolute = await resolveAssetPath(path);
       if (!(await fingerprint(path, absolute))) continue;
       if (projectSourceTypes.has(extname(path).toLowerCase()))
-        pending.set(
-          path,
-          sources[absolute] ?? (await readFile(absolute, "utf8")),
-        );
+        pending.set(path, sources[absolute] ?? (await readAssetText(absolute)));
     }
   }
+  const contract = timing.contract();
   // Scripts can read the root clock and construct URLs that appear nowhere in the markup.
-  if (!timing.contract()) {
+  if (!contract) {
     const visit = async (dir: string) => {
       const entries = await readdir(join(projectDir, dir), {
         withFileTypes: true,
@@ -140,7 +209,7 @@ async function overlayKey(input: Overlay) {
     };
     await visit("");
   }
-  const layer = timing.contract() ? localOverlay(input) : input;
+  const layer = contract ? localOverlay(input) : input;
   hash.update(
     JSON.stringify([
       hyperframes.version,
@@ -153,7 +222,261 @@ async function overlayKey(input: Overlay) {
       layer.quality,
     ]),
   );
-  return hash.digest("hex");
+  return { key: hash.digest("hex"), tracked, contract };
+}
+
+type AtomRange = { type: string; dataStart: number; end: number };
+
+function parseChildAtoms(
+  buf: Buffer,
+  start: number,
+  end: number,
+): AtomRange[] | null {
+  const atoms: AtomRange[] = [];
+  let offset = start;
+  while (offset < end) {
+    if (end - offset < 8) return null;
+    const rawSize = buf.readUInt32BE(offset);
+    const type = buf.toString("ascii", offset + 4, offset + 8);
+    let size: number;
+    let headerSize = 8;
+    if (rawSize === 1) {
+      if (end - offset < 16) return null;
+      size = Number(buf.readBigUInt64BE(offset + 8));
+      headerSize = 16;
+      if (!Number.isSafeInteger(size) || size < 16) return null;
+    } else if (rawSize === 0) {
+      size = end - offset;
+    } else {
+      size = rawSize;
+      if (size < 8) return null;
+    }
+    if (offset + size > end) return null;
+    atoms.push({ type, dataStart: offset + headerSize, end: offset + size });
+    offset += size;
+  }
+  return atoms;
+}
+
+/**
+ * Validates a ProRes QuickTime container in-process by verifying top-level atom
+ * boundaries, single-track ProRes `stsd`, exact `stsz` frame count, chunk bounds,
+ * and ProRes `icpf` headers on the first and last frames. Returns `"fallback"` only
+ * for unusual layouts (e.g. compressed `cmov`) so the caller can fall back to ffprobe.
+ */
+async function checkProResMovFast(
+  path: string,
+  expectedFrames: number,
+): Promise<boolean | "fallback"> {
+  if (expectedFrames <= 0) return false;
+  const fh = await open(path, "r").catch(() => null);
+  if (!fh) return false;
+  try {
+    const { size: fileSize } = await fh.stat();
+    if (fileSize < 16) return false;
+    const header = Buffer.allocUnsafe(16);
+    let offset = 0;
+    let moov: { dataStart: number; length: number } | undefined;
+    while (offset < fileSize) {
+      const remaining = fileSize - offset;
+      if (remaining < 8) return false;
+      const toRead = Math.min(16, remaining);
+      const { bytesRead } = await fh.read(header, 0, toRead, offset);
+      if (bytesRead < 8) return false;
+      const rawSize = header.readUInt32BE(0);
+      const type = header.toString("ascii", 4, 8);
+      let size: number;
+      let headerSize = 8;
+      if (rawSize === 1) {
+        if (bytesRead < 16) return false;
+        size = Number(header.readBigUInt64BE(8));
+        headerSize = 16;
+        if (!Number.isSafeInteger(size) || size < 16) return false;
+      } else if (rawSize === 0) {
+        size = remaining;
+      } else {
+        size = rawSize;
+        if (size < 8) return false;
+      }
+      if (offset + size > fileSize) return false;
+      if (type === "moov") {
+        moov = { dataStart: offset + headerSize, length: size - headerSize };
+      }
+      offset += size;
+    }
+    if (!moov || moov.length <= 0) return false;
+    if (moov.length > MAX_MOOV_BYTES) return "fallback";
+
+    const moovBuf = Buffer.allocUnsafe(moov.length);
+    const { bytesRead } = await fh.read(
+      moovBuf,
+      0,
+      moov.length,
+      moov.dataStart,
+    );
+    if (bytesRead !== moov.length) return false;
+
+    const moovChildren = parseChildAtoms(moovBuf, 0, moovBuf.length);
+    if (!moovChildren) return false;
+    if (moovChildren.some((atom) => atom.type === "cmov")) return "fallback";
+    const traks = moovChildren.filter((atom) => atom.type === "trak");
+    if (traks.length !== 1) return false;
+
+    const findChild = (parent: AtomRange, type: string) =>
+      parseChildAtoms(moovBuf, parent.dataStart, parent.end)?.find(
+        (atom) => atom.type === type,
+      );
+    const mdia = findChild(traks[0]!, "mdia");
+    const minf = mdia && findChild(mdia, "minf");
+    const stbl = minf && findChild(minf, "stbl");
+    if (!stbl) return false;
+    const stblChildren = parseChildAtoms(moovBuf, stbl.dataStart, stbl.end);
+    if (!stblChildren) return false;
+
+    const stsd = stblChildren.find((atom) => atom.type === "stsd");
+    const stsz = stblChildren.find((atom) => atom.type === "stsz");
+    const stsc = stblChildren.find((atom) => atom.type === "stsc");
+    const stco = stblChildren.find((atom) => atom.type === "stco");
+    const co64 = stblChildren.find((atom) => atom.type === "co64");
+    if (!stsd || !stsz || !stsc || (!stco && !co64)) return "fallback";
+
+    // Validate ProRes 4CC in stsd.
+    if (stsd.end - stsd.dataStart < 16) return false;
+    const stsdEntries = moovBuf.readUInt32BE(stsd.dataStart + 4);
+    if (stsdEntries < 1) return false;
+    const fourcc = moovBuf.toString(
+      "ascii",
+      stsd.dataStart + 12,
+      stsd.dataStart + 16,
+    );
+    if (!PRORES_FOURCCS.has(fourcc)) return false;
+
+    // Validate exact frame count and sample sizes in stsz.
+    if (stsz.end - stsz.dataStart < 12) return false;
+    const uniformSize = moovBuf.readUInt32BE(stsz.dataStart + 4);
+    const sampleCount = moovBuf.readUInt32BE(stsz.dataStart + 8);
+    if (sampleCount !== expectedFrames) return false;
+    if (uniformSize === 0 && stsz.dataStart + 12 + sampleCount * 4 > stsz.end) {
+      return false;
+    }
+    const sampleSizeAt = (index: number) =>
+      uniformSize > 0
+        ? uniformSize
+        : moovBuf.readUInt32BE(stsz.dataStart + 12 + index * 4);
+    if (uniformSize > 0 && uniformSize < 8) return false;
+    if (uniformSize === 0) {
+      for (let i = 0; i < sampleCount; i++) {
+        if (sampleSizeAt(i) < 8) return false;
+      }
+    }
+
+    // Read chunk count and first/last chunk offsets.
+    let chunkCount: number;
+    let firstChunkOffset: number;
+    let lastChunkOffset: number;
+    if (stco) {
+      if (stco.end - stco.dataStart < 8) return false;
+      chunkCount = moovBuf.readUInt32BE(stco.dataStart + 4);
+      if (chunkCount < 1 || stco.dataStart + 8 + chunkCount * 4 > stco.end)
+        return false;
+      firstChunkOffset = moovBuf.readUInt32BE(stco.dataStart + 8);
+      lastChunkOffset = moovBuf.readUInt32BE(
+        stco.dataStart + 8 + (chunkCount - 1) * 4,
+      );
+    } else {
+      if (co64!.end - co64!.dataStart < 8) return false;
+      chunkCount = moovBuf.readUInt32BE(co64!.dataStart + 4);
+      if (chunkCount < 1 || co64!.dataStart + 8 + chunkCount * 8 > co64!.end)
+        return false;
+      firstChunkOffset = Number(moovBuf.readBigUInt64BE(co64!.dataStart + 8));
+      lastChunkOffset = Number(
+        moovBuf.readBigUInt64BE(co64!.dataStart + 8 + (chunkCount - 1) * 8),
+      );
+    }
+
+    // Walk stsc to verify total sample count and locate the last sample offset.
+    if (stsc.end - stsc.dataStart < 8) return false;
+    const stscCount = moovBuf.readUInt32BE(stsc.dataStart + 4);
+    if (stscCount < 1 || stsc.dataStart + 8 + stscCount * 12 > stsc.end)
+      return false;
+    let mappedSamples = 0;
+    let lastChunkSamples = 0;
+    for (let i = 0; i < stscCount; i++) {
+      const entryOffset = stsc.dataStart + 8 + i * 12;
+      const firstChunk = moovBuf.readUInt32BE(entryOffset);
+      const samplesPerChunk = moovBuf.readUInt32BE(entryOffset + 4);
+      if (firstChunk < 1 || firstChunk > chunkCount || samplesPerChunk < 1)
+        return false;
+      const nextFirstChunk =
+        i + 1 < stscCount
+          ? moovBuf.readUInt32BE(entryOffset + 12)
+          : chunkCount + 1;
+      if (nextFirstChunk <= firstChunk || nextFirstChunk > chunkCount + 1)
+        return false;
+      mappedSamples += (nextFirstChunk - firstChunk) * samplesPerChunk;
+      lastChunkSamples = samplesPerChunk;
+    }
+    if (mappedSamples !== sampleCount) return false;
+
+    const firstSampleSize = sampleSizeAt(0);
+    const lastSampleSize = sampleSizeAt(sampleCount - 1);
+    let lastSampleOffset = lastChunkOffset;
+    const lastChunkFirstSample = sampleCount - lastChunkSamples;
+    for (let i = lastChunkFirstSample; i < sampleCount - 1; i++) {
+      lastSampleOffset += sampleSizeAt(i);
+    }
+    if (
+      firstChunkOffset < 0 ||
+      firstChunkOffset + firstSampleSize > fileSize ||
+      lastSampleOffset < 0 ||
+      lastSampleOffset + lastSampleSize > fileSize
+    ) {
+      return false;
+    }
+
+    // Verify ProRes frame header ([4-byte frame size]["icpf"]) on first and last frame.
+    const checkFrameHeader = async (pos: number, expectedSize: number) => {
+      const probe = Buffer.allocUnsafe(8);
+      const res = await fh.read(probe, 0, 8, pos);
+      return (
+        res.bytesRead === 8 &&
+        probe.readUInt32BE(0) === expectedSize &&
+        probe.toString("ascii", 4, 8) === "icpf"
+      );
+    };
+    if (!(await checkFrameHeader(firstChunkOffset, firstSampleSize)))
+      return false;
+    if (
+      sampleCount > 1 &&
+      !(await checkFrameHeader(lastSampleOffset, lastSampleSize))
+    ) {
+      return false;
+    }
+    return true;
+  } finally {
+    await fh.close();
+  }
+}
+
+async function validProResMov(
+  path: string,
+  expectedFrames: number,
+  signal: AbortSignal,
+) {
+  const fast = await checkProResMovFast(path, expectedFrames);
+  if (fast !== "fallback") return fast;
+  const data = await runFfprobe(
+    path,
+    [
+      "-count_packets",
+      "-show_entries",
+      "stream=codec_name,nb_read_packets",
+      "-of",
+      "csv=p=0",
+    ],
+    signal,
+  );
+  return data.trim() === `prores,${expectedFrames}`;
 }
 
 async function prune(dir: string) {
@@ -174,31 +497,41 @@ async function prune(dir: string) {
   }
 }
 
-export async function overlayCache(layer: Overlay, signal: AbortSignal) {
-  const dir = await projectStatePath(
-    { path: layer.projectDir },
-    ".cutroom/cache/overlays",
-    true,
-  );
-  const key = await overlayKey(layer);
-  const cached = join(dir, `overlay-${key}.mov`);
-  const fresh = async () =>
-    !signal.aborted && key === (await overlayKey(layer));
-  const valid = async (path: string) => {
-    const data = await runFfprobe(
-      path,
-      [
-        "-count_packets",
-        "-show_entries",
-        "stream=codec_name,nb_read_packets",
-        "-of",
-        "csv=p=0",
-      ],
-      signal,
-    );
-    return data.trim() === `prores,${layer.end - layer.start}`;
+export async function overlayCache(
+  layer: Overlay,
+  signal: AbortSignal,
+  batch?: OverlayCacheBatch,
+) {
+  const dir = await (batch?.projectDir === layer.projectDir
+    ? batch.dir
+    : projectStatePath(
+        { path: layer.projectDir },
+        ".cutroom/cache/overlays",
+        true,
+      ));
+  const computed = await overlayKey(layer, batch);
+  const cached = join(dir, `overlay-${computed.key}.mov`);
+  const fresh = async () => {
+    if (signal.aborted) return false;
+    if (!computed.contract)
+      return computed.key === (await overlayKey(layer)).key;
+    for (const file of computed.tracked) {
+      const info = await stat(file.absolute, { bigint: true }).catch(
+        () => null,
+      );
+      if (
+        !info?.isFile() ||
+        info.size !== file.size ||
+        info.mtimeNs !== file.mtimeNs
+      )
+        return false;
+    }
+    return true;
   };
+  const valid = (path: string) =>
+    validProResMov(path, layer.end - layer.start, signal);
   return {
+    key: computed.key,
     restore: (output: string) =>
       restoreSourcePart(cached, output, fresh, valid),
     async save(output: string) {
