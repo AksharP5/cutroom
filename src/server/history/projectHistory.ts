@@ -525,6 +525,7 @@ class Engine {
   /** A coalescing claim, open until another key, its idle timer, an operation, a window, or another write. */
   claimed: { group: Group; key: string; timer?: NodeJS.Timeout } | null = null;
   adopting = new Map<string, Promise<void>>();
+  copying = Promise.resolve();
   /** Per path and hash an API write left, the hash of the bytes it replaced, until walked or written past. */
   overwritten = new Map<string, Map<string, string>>();
   stopHearing: (() => void) | undefined;
@@ -693,8 +694,14 @@ class Engine {
         ),
       );
       this.queue(async () => {
-        if (!this.blobs.has(replaced) && !isUncopied(path, bytes.length))
-          await this.storeBytes(bytes);
+        if (isUncopied(path, bytes.length)) return;
+        if (!this.blobs.has(replaced)) await this.storeBytes(bytes);
+        if (this.adopting.has(path))
+          await this.finishAdoption(path, {
+            hash: replaced,
+            size: bytes.length,
+            stat: "",
+          });
       }).catch((error) => this.options.onError?.(error));
     });
   }
@@ -782,10 +789,9 @@ class Engine {
   }
 
   adoptMediaInBackground(files: ListedFile[]): void {
-    let copied = Promise.resolve();
     for (const file of files) {
-      copied = copied.then(() => this.adopt(file.path));
-      this.adopting.set(file.path, copied);
+      this.copying = this.copying.then(() => this.adopt(file.path));
+      this.adopting.set(file.path, this.copying);
     }
     this.saveAdopting();
   }
@@ -833,28 +839,30 @@ class Engine {
 
   async adopt(path: string) {
     try {
-      if (this.whereFolder() !== "here") return;
+      if (!this.adopting.has(path) || this.whereFolder() !== "here") return;
       const stored = await this.storeWithStat(path);
-      await this.queue(async () => {
-        // Still named for the next open until recorded, so a failed record is never logged as added.
-        await this.recordAdopted(path, stored);
-        this.adopting.delete(path);
-        this.saveAdopting();
-      });
+      await this.queue(() => this.finishAdoption(path, stored));
     } catch (error) {
       if (!(error instanceof HistoryClosedError)) this.options.onError?.(error);
     }
   }
 
-  async recordAdopted(
+  async finishAdoption(
     path: string,
     stored: { hash: string; size: number; stat: string } | null,
   ) {
-    if (stored === null || this.whereFolder() !== "here") return;
-    // A prune that ran while this copy waited for the queue may have taken its bytes.
-    const kept = this.blobs.has(stored.hash) || isUncopied(path, stored.size);
-    const adopted = kept ? stored : await this.storeWithStat(path);
-    if (adopted === null) return;
+    if (!this.adopting.has(path)) return;
+    if (stored && this.whereFolder() === "here") {
+      // A prune that ran while this copy waited for the queue may have taken its bytes.
+      const kept = this.blobs.has(stored.hash) || isUncopied(path, stored.size);
+      const adopted = kept ? stored : await this.storeWithStat(path);
+      if (adopted) this.recordAdopted(path, adopted);
+    }
+    this.adopting.delete(path);
+    this.saveAdopting();
+  }
+
+  recordAdopted(path: string, adopted: Tracked) {
     const change = { path, before: null, after: adopted.hash };
     const found = this.overwrittenBy(change, undefined, new Set());
     const start = found && this.blobs.has(found) ? found : adopted.hash;
@@ -2171,7 +2179,7 @@ class Engine {
       close: () =>
         (this.closing ??= (async () => {
           // A copy cut short would leave its media out of the baseline, so a change made while closed is lost.
-          await Promise.all(this.adopting.values());
+          await this.copying;
           if (this.notedTimer) clearTimeout(this.notedTimer);
           this.stopHearing?.();
           const settled = this.queue(() => this.settleAll());
