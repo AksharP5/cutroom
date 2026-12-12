@@ -403,4 +403,114 @@ test("anonymous clips, #hf-video-0 dynamic targets, loose identifiers, special-c
     ).map((w) => w.clipId),
   ).toEqual(["clip-1"]);
   expect(parseHtmlCalls).toBeGreaterThan(0);
+
+  // 6. Foreign <template> inside <svg> in sub-composition falls back cleanly
+  const foreignTplHtml = `<svg><template data-cutroom-anchor><script>const tl = gsap.timeline({ paused: true }); tl.to("#hf-video-0", { opacity: 1 }, 2);</script></template></svg>
+    <main id="sub" data-composition-id="s1" data-fps="30" data-duration="20">
+      <video id="vid-1" src="talk.mp4" data-start="2" data-duration="4" data-track-index="0"></video>
+    </main>`;
+  expect(
+    (
+      await editAndFeedback(
+        foreignTplHtml,
+        [{ type: "move", clipIds: ["vid-1"], by: 30, mode: "place" }],
+        { scope: "sub-composition" },
+      )
+    ).map((w) => w.clipId),
+  ).toEqual(["vid-1"]);
+
+  // 7. <plaintext> and <select> fall back to parseHTML
+  const plaintextHtml = `<!doctype html><html><body>
+    <main id="main" data-composition-id="main" data-fps="30" data-duration="20">
+      <div id="clip-1" class="clip" data-start="2" data-duration="4" data-track-index="0">Hero</div>
+    </main><plaintext>notes</plaintext><script>gsap.to("#clip-1", { opacity: 1 }, 2);</script></body></html>`;
+  expect(
+    (
+      await editAndFeedback(plaintextHtml, [
+        { type: "move", clipIds: ["clip-1"], by: 30, mode: "place" },
+      ])
+    ).map((w) => w.clipId),
+  ).toEqual(["clip-1"]);
+
+  const selectHtml = `<!doctype html><html><body>
+    <main id="main" data-composition-id="main" data-fps="30" data-duration="20">
+      <div id="clip-1" class="clip" data-start="2" data-duration="4" data-track-index="0">Hero</div>
+    </main>
+    <div data-composition-id="other"><select><div data-composition-id="main"><script>gsap.to("#clip-1", { opacity: 1 }, 2);</script></div></select></div>
+  </body></html>`;
+  expect(
+    (
+      await editAndFeedback(selectHtml, [
+        { type: "move", clipIds: ["clip-1"], by: 30, mode: "place" },
+      ])
+    ).map((w) => w.clipId),
+  ).toEqual(["clip-1"]);
+
+  // 8. Trailing <script> after </body> when <body> carries another data-composition-id
+  const trailingScriptHtml = `<!doctype html><html><body data-composition-id="other">
+    <div id="main" data-root="true" data-composition-id="s1" data-fps="30" data-duration="20">
+      <div id="clip-1" class="clip" data-start="2" data-duration="4" data-track-index="0">Hero</div>
+    </div></body><script>gsap.to("#clip-1", { opacity: 1 }, 2);</script></html>`;
+  expect(
+    (
+      await editAndFeedback(trailingScriptHtml, [
+        { type: "move", clipIds: ["clip-1"], by: 30, mode: "place" },
+      ])
+    ).map((w) => w.clipId),
+  ).toEqual(["clip-1"]);
+
+  // 9. Double-escaped HTML5 script state (<!-- <script>...</script>) falls back
+  const doubleEscapedHtml = `<!doctype html><html><body>
+    <main id="main" data-composition-id="main" data-fps="30" data-duration="20">
+      <div id="clip-1" class="clip" data-start="2" data-duration="4" data-track-index="0">Hero</div>
+    </main>
+    <script>
+<!-- <script>
+const tl = gsap.timeline({ paused: true });
+tl.to("#clip-1", { opacity: 1 }, 2);
+</script>
+</script></body></html>`;
+  expect(
+    (
+      await editAndFeedback(doubleEscapedHtml, [
+        { type: "move", clipIds: ["clip-1"], by: 30, mode: "place" },
+      ])
+    ).map((w) => w.clipId),
+  ).toEqual(["clip-1"]);
+
+  // 10. Auto-closed (<p>/<a>/<form>) and foreign (<svg>) candidate clips fall back for external scripts
+  const externalInner = `tl.to(".inner", { opacity: 1 }, 2);`;
+  for (const snippet of [
+    `<p id="clip-1" class="clip" data-start="2" data-duration="4" data-track-index="0"><span><div class="inner">Hi</div></span></p>`,
+    `<a id="clip-1" class="clip" data-start="2" data-duration="4" data-track-index="0"><a class="inner">Hi</a></a>`,
+    `<form id="clip-1" class="clip" data-start="2" data-duration="4" data-track-index="0"><form class="inner">Hi</form></form>`,
+    `<svg id="clip-1" class="clip" data-start="2" data-duration="4" data-track-index="0"><div class="inner">Hi</div></svg>`,
+  ]) {
+    const html = `<!doctype html><html><head><script src="anim.js"></script></head><body>
+      <main id="main" data-composition-id="main" data-fps="30" data-duration="20">${snippet}</main></body></html>`;
+    expect(
+      (
+        await editAndFeedback(
+          html,
+          [{ type: "move", clipIds: ["clip-1"], by: 30, mode: "place" }],
+          { externals: { "anim.js": externalInner } },
+        )
+      ).map((w) => w.clipId),
+      snippet,
+    ).toEqual(["clip-1"]);
+  }
+
+  // 11. Uppercase DATA-COMPOSITION-ID scoping falls back cleanly
+  const upperCompHtml = `<!doctype html><html><body>
+    <main id="main" data-composition-id="main" data-fps="30" data-duration="20">
+      <div id="clip-1" class="clip" data-start="2" data-duration="4" data-track-index="0">Hero</div>
+      <div DATA-COMPOSITION-ID="other"><script>gsap.to("#clip-1", { opacity: 1 }, 2);</script></div>
+    </main></body></html>`;
+  expect(
+    (
+      await editAndFeedback(upperCompHtml, [
+        { type: "move", clipIds: ["clip-1"], by: 30, mode: "place" },
+      ])
+    ).map((w) => w.clipId),
+  ).toEqual(["clip-1"]);
 });

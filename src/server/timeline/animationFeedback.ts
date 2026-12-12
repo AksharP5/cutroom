@@ -35,8 +35,27 @@ const FALLBACK_TAGS = new Set([
   "noembed",
   "noframes",
   "table",
+  "plaintext",
+  "select",
+  "form",
 ]);
 const FOREIGN_TAGS = new Set(["svg", "math"]);
+const VOID_TAGS = new Set([
+  "area",
+  "base",
+  "br",
+  "col",
+  "embed",
+  "hr",
+  "img",
+  "input",
+  "link",
+  "meta",
+  "param",
+  "source",
+  "track",
+  "wbr",
+]);
 const EMPTY_ANIMATIONS: readonly ParsedAnimation[] = [];
 const SCRIPT_CACHE_MAX = 32;
 const SCRIPT_CACHE_MAX_BYTES = 512_000;
@@ -157,6 +176,7 @@ interface FastTreeInfo {
 }
 
 function findFirstTemplate(
+  source: ParsedComposition,
   elements: readonly SourceElement[],
   enclosingCompId: string | null,
   inForeign: boolean,
@@ -171,14 +191,21 @@ function findFirstTemplate(
   | { kind: "fallback" } {
   for (const el of elements) {
     if (FALLBACK_TAGS.has(el.tag)) return { kind: "fallback" };
-    const nextCompId = Object.hasOwn(el.attrs, "data-composition-id")
-      ? el.attrs["data-composition-id"]!
-      : enclosingCompId;
+    let nextCompId = enclosingCompId;
+    if (Object.hasOwn(el.attrs, "data-composition-id")) {
+      if (
+        !source.html.slice(el.start, el.openEnd).includes("data-composition-id")
+      )
+        return { kind: "fallback" };
+      nextCompId = el.attrs["data-composition-id"]!;
+    }
     if (el.tag === "template") {
+      if (inForeign) return { kind: "fallback" };
       return { kind: "found", template: el, compId: nextCompId, inForeign };
     }
     if (el.children.length) {
       const result = findFirstTemplate(
+        source,
         el.children,
         nextCompId,
         inForeign || FOREIGN_TAGS.has(el.tag),
@@ -198,7 +225,7 @@ function collectSourceTree(
   let initialCompId: string | null = null;
   let initialForeign = false;
   if (source.scope === "sub-composition") {
-    const found = findFirstTemplate(source.roots, null, false);
+    const found = findFirstTemplate(source, source.roots, null, false);
     if (found.kind === "fallback") return null;
     if (found.kind === "found") {
       scopedRoots = found.template.content;
@@ -215,23 +242,35 @@ function collectSourceTree(
     elements: readonly SourceElement[],
     enclosingCompId: string | null,
     inForeign: boolean,
+    enclosingEnd: number,
   ): boolean => {
     for (const el of elements) {
       if (FALLBACK_TAGS.has(el.tag)) return false;
-      const nextCompId = Object.hasOwn(el.attrs, "data-composition-id")
-        ? el.attrs["data-composition-id"]!
-        : enclosingCompId;
+      let nextCompId = enclosingCompId;
+      if (Object.hasOwn(el.attrs, "data-composition-id")) {
+        if (
+          !source.html
+            .slice(el.start, el.openEnd)
+            .includes("data-composition-id")
+        )
+          return false;
+        nextCompId = el.attrs["data-composition-id"]!;
+      }
       if (el.tag === "script") {
-        if (inForeign) return false;
+        if (inForeign || el.start >= enclosingEnd) return false;
         const own = source.nodes[el.index]?.own;
         if (!own || own.length < 2 || own[1]![0] < el.openEnd) return false;
         if (nextCompId === null || nextCompId === rootCompId) {
           const hasSrc = Object.hasOwn(el.attrs, "src");
           const src = el.attrs.src || null;
+          const inlineText = src
+            ? ""
+            : source.html.slice(el.openEnd, own[1]![0]);
+          if (inlineText && /<\/script/i.test(inlineText)) return false;
           scripts.push({
             hasSrc,
             src,
-            inlineText: src ? "" : source.html.slice(el.openEnd, own[1]![0]),
+            inlineText,
           });
         }
       }
@@ -251,8 +290,15 @@ function collectSourceTree(
         anonymousTimed.push(el);
       }
       if (el.children.length) {
+        const childEnd =
+          el.end > 0 ? Math.min(enclosingEnd, el.end) : enclosingEnd;
         if (
-          !visit(el.children, nextCompId, inForeign || FOREIGN_TAGS.has(el.tag))
+          !visit(
+            el.children,
+            nextCompId,
+            inForeign || FOREIGN_TAGS.has(el.tag),
+            childEnd,
+          )
         )
           return false;
       }
@@ -260,7 +306,7 @@ function collectSourceTree(
     return true;
   };
 
-  if (!visit(scopedRoots, initialCompId, initialForeign)) return null;
+  if (!visit(scopedRoots, initialCompId, initialForeign, Infinity)) return null;
   return { scripts, idsByLower, anonymousTimed };
 }
 
@@ -274,7 +320,7 @@ function collectCandidateTokens(
   source: ParsedComposition,
   pending: readonly { sourceId: string }[],
   treeInfo: FastTreeInfo,
-): CandidateTokens {
+): CandidateTokens | null {
   const out: CandidateTokens = {
     simpleSelectors: new Set(),
     simpleQuoted: new Set(),
@@ -294,9 +340,14 @@ function collectCandidateTokens(
       new RegExp(`${escapeRegex(token)}(?![\\w-])`, "i"),
     );
   };
-  const addElementTokens = (element: SourceElement) => {
-    if (visited.has(element)) return;
+  const addElementTokens = (element: SourceElement): boolean => {
+    if (visited.has(element)) return true;
     visited.add(element);
+    if (FOREIGN_TAGS.has(element.tag)) return false;
+    if (!VOID_TAGS.has(element.tag)) {
+      const own = source.nodes[element.index]?.own;
+      if (!own || own.length < 2) return false;
+    }
     if (element.attrs.id) addSelectorToken(`#${element.attrs.id}`);
     const className = element.attrs.class;
     if (className) {
@@ -304,7 +355,10 @@ function collectCandidateTokens(
         if (name) addSelectorToken(`.${name}`);
       }
     }
-    for (const child of element.children) addElementTokens(child);
+    for (const child of element.children) {
+      if (!addElementTokens(child)) return false;
+    }
+    return true;
   };
   for (const candidate of pending) {
     const element = source.elements.get(candidate.sourceId);
@@ -319,7 +373,9 @@ function collectCandidateTokens(
               (name) => node.attrs[name] === element.attrs[name],
             ),
         );
-    for (const node of nodes) addElementTokens(node);
+    for (const node of nodes) {
+      if (!addElementTokens(node)) return null;
+    }
     if (authored) {
       if (isSimpleQuotedId(authored)) {
         out.simpleQuoted.add(authored.toLowerCase());
@@ -458,7 +514,14 @@ export async function animationFeedback(
         if (!shouldParse) {
           if (entry.animations !== undefined && entry.animations.length === 0)
             continue;
-          candidateTokens ??= collectCandidateTokens(source, pending, treeInfo);
+          if (candidateTokens === null) {
+            const collected = collectCandidateTokens(source, pending, treeInfo);
+            if (!collected) {
+              hasTweens = true;
+              break;
+            }
+            candidateTokens = collected;
+          }
           shouldParse = candidateTokensMatchScript(
             candidateTokens,
             text,
