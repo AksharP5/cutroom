@@ -19,7 +19,7 @@ import type { RenderFile } from "../../shared/export";
 
 const INDEX = ".cutroom/renders.json";
 const DEFAULT_DIRECTORY = ".cutroom/renders";
-const RENDER = /\.(mp4|mov|webm|gif)$/i;
+const RENDER = /\.(mp4|mov|webm|gif|wav)$/i;
 const LAYER = /^V\d+(?:-\d+)?\.mov$/;
 
 /** What a published file looked like, so a file replaced or edited since is no longer Cutroom's. */

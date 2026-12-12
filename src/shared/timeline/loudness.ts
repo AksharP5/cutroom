@@ -1,7 +1,68 @@
 import { z } from "zod";
+import type { Clip, Timeline } from "./schema.ts";
+import { mixSilences, trackMix } from "./tracks.ts";
 
 export const loudnessStems = ["dialogue", "music", "effects"] as const;
 export type LoudnessStem = (typeof loudnessStems)[number];
+
+const stems = {
+  dialogue: "dialogue",
+  voiceover: "dialogue",
+  music: "music",
+  effects: "effects",
+} as const;
+
+export function clipStems(timeline: Timeline) {
+  const roles = new Map(
+    timeline.tracks.map(({ index, role }) => [index, role]),
+  );
+  const pictured = new Set(
+    timeline.clips.flatMap(({ kind, link }) =>
+      kind === "video" && link ? [link] : [],
+    ),
+  );
+  const voice = ({ kind, link }: Clip) =>
+    kind === "voiceover" ||
+    kind === "video" ||
+    (link !== null && pictured.has(link));
+  return Object.fromEntries(
+    timeline.clips
+      .filter((clip) => clip.hasAudio)
+      .map((clip) => {
+        const role = roles.get(clip.track);
+        const stem: LoudnessStem = role
+          ? stems[role]
+          : voice(clip)
+            ? "dialogue"
+            : "music";
+        return [clip.id, { stem, track: clip.track }];
+      }),
+  );
+}
+
+export const mixedBusMessage = (name: string) =>
+  `Bus "${name}" mixes roles. Route the tracks to separate buses or export without stems.`;
+
+export function stemProblem(timeline: Timeline, clips = clipStems(timeline)) {
+  const groups = new Map(
+    timeline.authoredAudioGroups?.map((group) => [group.id, group]),
+  );
+  if (!groups.size) return;
+  const mix = trackMix(timeline);
+  const routed = new Map<string, LoudnessStem>();
+  for (const clip of timeline.clips) {
+    const id = clip.authoredAudioGroupId;
+    if (!id || !clip.enabled || !clip.hasAudio || mixSilences(mix, clip))
+      continue;
+    const group = groups.get(id);
+    if (!group || group.muted) continue;
+    const { stem } = clips[clip.id]!;
+    const previous = routed.get(id);
+    if (previous && previous !== stem)
+      return mixedBusMessage(group.label || id);
+    routed.set(id, stem);
+  }
+}
 
 /** LUFS, LU or dB to one decimal; null when the meter's gate hears nothing. */
 const level = z.number().nullable();
