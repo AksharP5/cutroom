@@ -444,6 +444,35 @@ test("editReply and agentEditReply match reference byte-for-byte across edit typ
       "rev-drift-2",
     ),
   });
+  const multiAudioBase = apply(
+    parseComposition(
+      `<!doctype html>
+<html><body><main id="main" data-composition-id="main" data-width="1920" data-height="1080" data-duration="30" data-fps="30">
+  <video id="talk-track" src="media-0.mp4" muted data-link="lk-multi" data-start="0" data-duration="4" data-media-start="0" data-track-index="0"></video>
+  <audio id="voice-a1" src="media-0.mp4" data-link="lk-multi" data-start="0" data-duration="4" data-media-start="0" data-track-index="1"></audio>
+  <audio id="voice-a2" src="media-0.mp4" data-link="lk-multi" data-start="1" data-duration="4" data-media-start="0" data-track-index="2"></audio>
+</main></body></html>`,
+      emptyTimelineSettings(),
+    ).timeline,
+    [{ type: "setTrack", index: 3, kind: "audio" }],
+  );
+  scenarios.push({
+    name: "track-only audio move changes linked video syncOffset",
+    before: asView(multiAudioBase, "rev-track-0"),
+    after: asView(
+      apply(multiAudioBase, [
+        {
+          type: "move",
+          clipIds: ["voice-a1"],
+          by: 0,
+          trackBy: 2,
+          linked: false,
+          mode: "place",
+        },
+      ]),
+      "rev-track-1",
+    ),
+  });
 
   for (const scenario of scenarios) {
     const b = scenario.before ?? before;
@@ -469,6 +498,16 @@ test("editReply and agentEditReply match reference byte-for-byte across edit typ
       expect(changed.find((c) => c.id === "voice-259")).toMatchObject({
         id: "voice-259",
         syncOffset: -12,
+      });
+    }
+
+    if (
+      scenario.name === "track-only audio move changes linked video syncOffset"
+    ) {
+      const changed = actualLegacy.changes.clips?.changed ?? [];
+      expect(changed.find((c) => c.id === "talk-track")).toMatchObject({
+        id: "talk-track",
+        syncOffset: -30,
       });
     }
 
@@ -575,6 +614,55 @@ test("sourceClipVersions incremental and cached paths match cold full parse iden
     );
     expect([...warm.entries()], name).toEqual([...cold.entries()]);
   }
+
+  // Removing a nested timing target inside a clip must invalidate incremental updates
+  // when a sibling clip resolves its start against that anchor id.
+  const anchorHtml = `<!doctype html><html><body>
+<div data-composition-id="main" data-width="1920" data-height="1080" data-fps="30" data-duration="20">
+  <div id="parent" class="clip title" data-start="0" data-duration="10"><span id="anchor" data-duration="5">Anchor</span></div>
+  <div id="later" class="clip title" data-start="anchor" data-duration="4">Later</div>
+</div></body></html>`;
+  const anchorRemoved = anchorHtml.replace(
+    '<span id="anchor" data-duration="5">Anchor</span>',
+    "Plain",
+  );
+  sourceClipVersions(anchorHtml, "index.html", "warm-anchor");
+  const warmAnchor = sourceClipVersions(
+    anchorRemoved,
+    "index.html",
+    "warm-anchor",
+  );
+  const coldAnchor = sourceClipVersions(
+    anchorRemoved,
+    "index.html",
+    "cold-anchor",
+  );
+  expect([...warmAnchor.entries()]).toEqual([...coldAnchor.entries()]);
+
+  // An inert <template data-composition-id data-fps="240"> before the active 30 fps root
+  // must not hijack rootFps during incremental single-clip updates.
+  const templateFpsHtml = `<!doctype html><html><body>
+<template data-composition-id="inert" data-fps="240"></template>
+<div data-composition-id="main" data-width="1920" data-height="1080" data-fps="30" data-duration="10">
+  <div id="short" class="clip title" data-start="0.01" data-duration="1">Short</div>
+  <div id="other" class="clip title" data-start="2" data-duration="2">Other</div>
+</div></body></html>`;
+  const shortened = templateFpsHtml.replace(
+    'id="short" class="clip title" data-start="0.01" data-duration="1"',
+    'id="short" class="clip title" data-start="0.01" data-duration="0.01"',
+  );
+  sourceClipVersions(templateFpsHtml, "index.html", "warm-template-fps");
+  const warmTemplate = sourceClipVersions(
+    shortened,
+    "index.html",
+    "warm-template-fps",
+  );
+  const coldTemplate = sourceClipVersions(
+    shortened,
+    "index.html",
+    "cold-template-fps",
+  );
+  expect([...warmTemplate.entries()]).toEqual([...coldTemplate.entries()]);
 });
 
 test("clipVersions and review.editComposition detect external index.html and media edits accurately", async () => {
@@ -710,6 +798,14 @@ test("usedClipIds and recordClipIds cache safely, protect immutability, and dete
     // External deletion clears cache and returns empty set.
     await rm(ledgerPath);
     expect([...(await usedClipIds(project))]).toEqual([]);
+
+    // Immediate external replacement right after recordClipIds is observed cleanly.
+    await recordClipIds(project, ["x", "y"]);
+    await writeFile(
+      ledgerPath,
+      `${JSON.stringify({ ids: ["x", "z"] }, null, 2)}\n`,
+    );
+    expect([...(await usedClipIds(project))].sort()).toEqual(["x", "z"]);
   } finally {
     await fixture.close();
   }

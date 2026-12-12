@@ -146,7 +146,5 @@ export async function recordClipIds(project: Project, ids: Iterable<string>) {
   const temporary = `${path}.${randomUUID()}.tmp`;
   await writeFile(temporary, raw);
   await rename(temporary, path);
-  const info = await stat(path, { bigint: true }).catch(() => null);
-  if (info) remember(path, toEntry(raw, used, info));
-  else cache.delete(path);
+  cache.delete(path);
 }

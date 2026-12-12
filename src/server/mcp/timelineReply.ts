@@ -553,9 +553,15 @@ function syncOffsetsForDiff(
   const dirtyLinks = new Set<string>();
   const linkDelta = new Map<string, number>();
   const linkBalance = new Map<string, number>();
+  const afterOrder = new Map<string, string[]>();
   for (const afterClip of after.clips) {
     const link = afterClip.link;
-    if (link !== null) linkBalance.set(link, (linkBalance.get(link) ?? 0) + 1);
+    if (link !== null) {
+      linkBalance.set(link, (linkBalance.get(link) ?? 0) + 1);
+      let order = afterOrder.get(link);
+      if (!order) afterOrder.set(link, (order = []));
+      order.push(afterClip.id);
+    }
     const beforeClip = beforeById.get(afterClip.id);
     if (!beforeClip) {
       if (link !== null) dirtyLinks.add(link);
@@ -568,6 +574,7 @@ function syncOffsetsForDiff(
     }
     if (link === null) continue;
     if (
+      beforeClip.track !== afterClip.track ||
       beforeClip.src !== afterClip.src ||
       beforeClip.kind !== afterClip.kind ||
       beforeClip.mediaStart !== afterClip.mediaStart ||
@@ -586,12 +593,16 @@ function syncOffsetsForDiff(
     if (seen === undefined) linkDelta.set(link, delta);
     else if (seen !== delta) dirtyLinks.add(link);
   }
+  const beforeCursor = new Map<string, number>();
   for (const beforeClip of before.clips) {
     const link = beforeClip.link;
     if (link === null) continue;
     const next = (linkBalance.get(link) ?? 0) - 1;
     if (next === 0) linkBalance.delete(link);
     else linkBalance.set(link, next);
+    const cursor = beforeCursor.get(link) ?? 0;
+    beforeCursor.set(link, cursor + 1);
+    if (afterOrder.get(link)?.[cursor] !== beforeClip.id) dirtyLinks.add(link);
   }
   for (const link of linkBalance.keys()) dirtyLinks.add(link);
   if (!dirtyLinks.size)

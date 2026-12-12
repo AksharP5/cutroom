@@ -10,6 +10,7 @@ import type { Project } from "../../shared/project";
 import { fileFingerprint, localMediaPath } from "../../shared/media";
 import { imageDeclarationUrls } from "../../shared/variables";
 import {
+  compositionMarkup,
   compositionScope,
   compositionSourceOwners,
 } from "../timeline/composition";
@@ -269,6 +270,16 @@ function tryIncrementalSourceVersions(
   )
     return null;
 
+  const oldFragment = parseFragment(oldSlice, { sourceCodeLocationInfo: true });
+  if (oldFragment.childNodes.length !== 1) return null;
+  const oldRoot = oldFragment.childNodes[0]!;
+  if (
+    !defaultTreeAdapter.isElementNode(oldRoot) ||
+    oldRoot.tagName !== span.tag ||
+    !collectFragmentUrls(oldRoot, true, new Set())
+  )
+    return null;
+
   const fragment = parseFragment(newSlice, { sourceCodeLocationInfo: true });
   if (fragment.childNodes.length !== 1) return null;
   const root = fragment.childNodes[0]!;
@@ -371,21 +382,25 @@ function sourceVersions(source: string, composition: string, cacheKey: string) {
   let incremental: IncrementalMeta | undefined;
   try {
     const { roots, clips } = compositionSourceOwners(source, scope);
+    const { all } = compositionMarkup(source, scope);
+    const activeRoot =
+      all.find(
+        (element) =>
+          element.attrs["data-root"] === "true" &&
+          element.attrs["data-composition-id"] !== undefined,
+      ) ??
+      all.find((element) => element.attrs["data-composition-id"] !== undefined);
+    const parsedRootFps = parseFpsWithDefault(activeRoot?.attrs["data-fps"]);
+    const rootFps = parsedRootFps.ok
+      ? parsedRootFps.value.num / parsedRootFps.value.den
+      : 30;
     clips.sort((a, b) => a.element.start - b.element.start);
     const owners = new Map(clips.map((clip) => [clip.element, clip.id]));
     let canRetime = true;
-    let rootFps: number | undefined;
     const visit = (elements: typeof roots, owner: string | null) => {
       for (const element of elements) {
         const id = owners.get(element) ?? owner;
         const attrs = element.attrs;
-        if (
-          rootFps === undefined &&
-          attrs["data-composition-id"] !== undefined
-        ) {
-          const parsedFps = parseFpsWithDefault(attrs["data-fps"]);
-          if (parsedFps.ok) rootFps = parsedFps.value.num / parsedFps.value.den;
-        }
         if (canRetime && attrs["data-start"] !== undefined) {
           const s = attrs["data-start"];
           const d = attrs["data-duration"];
@@ -481,7 +496,7 @@ function sourceVersions(source: string, composition: string, cacheKey: string) {
     }
     rest.push(source.slice(end));
     versions.set(null, signature(JSON.stringify(rest)));
-    if (nonOverlapping) incremental = { spans, canRetime, fps: rootFps ?? 30 };
+    if (nonOverlapping) incremental = { spans, canRetime, fps: rootFps };
   } catch (error) {
     if (!(error instanceof TimelineError)) throw error;
     versions.set(null, signature(source));
