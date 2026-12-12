@@ -119,7 +119,7 @@ import {
   valueAt,
 } from "./keyframes";
 import type { KeyframeValues } from "./keyframes";
-import { angleOf, placeScenes } from "./scene";
+import { angleOf, placeScenes, scenePartners } from "./scene";
 import type { Scene } from "./scene";
 import { formatTimecode } from "./timecode";
 
@@ -2877,55 +2877,62 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
       const { from, to, scene } = command;
       const open = (clip: Clip) => !trackAt(clip.track)?.locked;
       const angle = (clip: Clip) => open(clip) && !!angleOf(timeline, clip);
-      const angles = clips.filter(
-        (clip) => angle(clip) && clip.start < to && from < clipEnd(clip),
-      );
-      if (!angles.length)
-        throw new TimelineError(
-          "not_found",
-          `No synced camera or screen clip between ${formatTimecode(from, fps)} and ${formatTimecode(to, fps)}.`,
-        );
-      if (scene !== null)
-        for (const clip of angles) {
-          const refusal = sceneRefusal(clip);
-          if (refusal) throw new TimelineError("unsupported", refusal);
-          if (
-            scene === "inset" &&
-            angleOf(timeline, clip)?.role === "camera" &&
-            angles.some(
-              (other) =>
-                other.link === clip.link &&
-                clip.link !== null &&
-                angleOf(timeline, other)?.role === "screen" &&
-                other.track > clip.track,
-            )
-          )
-            throw new TimelineError(
-              "unsupported",
-              "Inset needs the camera above the screen.",
-            );
-        }
-      const cut = (current: Clip[], at: number) => {
+      const cut = (current: Clip[], at: number, ids?: Set<string>) => {
         const spans = (clip: Clip) =>
           open(clip) && clip.start < at && at < clipEnd(clip);
         return splitClips(
           current,
           withPartners(
             current,
-            current.filter((clip) => angle(clip) && spans(clip)),
+            current.filter(
+              (clip) => spans(clip) && (ids ? ids.has(clip.id) : angle(clip)),
+            ),
           ).filter(spans),
           at,
           fps,
           mint,
         );
       };
+      let pieces = cut(cut(clips, from), to);
+      const inScene = (clip: Clip) =>
+        clip.start >= from && clipEnd(clip) <= to && angle(clip);
+      const angles = pieces.filter(inScene);
+      if (!angles.length)
+        throw new TimelineError(
+          "not_found",
+          `No synced camera or screen clip between ${formatTimecode(from, fps)} and ${formatTimecode(to, fps)}.`,
+        );
+      if (scene !== null) {
+        const edges = new Map<number, Set<string>>();
+        const partners = scenePartners({ ...timeline, clips: pieces });
+        for (const clip of angles) {
+          const refusal = sceneRefusal(clip);
+          if (refusal) throw new TimelineError("unsupported", refusal);
+          const { role } = angleOf(timeline, clip)!;
+          for (const other of partners(clip, role)) {
+            if (
+              scene === "inset" &&
+              role === "camera" &&
+              open(other) &&
+              other.track > clip.track
+            )
+              throw new TimelineError(
+                "unsupported",
+                "Inset needs the camera above the screen.",
+              );
+            for (const at of [other.start, clipEnd(other)])
+              if (clip.start < at && at < clipEnd(clip))
+                edges.set(at, (edges.get(at) ?? new Set()).add(clip.id));
+          }
+        }
+        // A cut keeps the original id on the left, where earlier edges still need it.
+        for (const [at, ids] of [...edges].sort(([a], [b]) => b - a))
+          pieces = cut(pieces, at, ids);
+      }
       return {
         ...timeline,
-        clips: cut(cut(clips, from), to).map((clip) =>
-          angle(clip) &&
-          (clip.scene ?? null) !== scene &&
-          clip.start >= from &&
-          clipEnd(clip) <= to
+        clips: pieces.map((clip) =>
+          inScene(clip) && (clip.scene ?? null) !== scene
             ? withScene(clip, scene)
             : clip,
         ),
