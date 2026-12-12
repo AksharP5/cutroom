@@ -1,8 +1,15 @@
 import { expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { fileContentVersion } from "@hyperframes/studio-server";
+import { onFileOverwritten } from "@hyperframes/studio-server/history-host";
 import { takeHistoryOwnership } from "../src/server/history/ownerLock";
 import { externalHistoryCredential } from "../src/server/projects/historyActor";
 import { AGENT_HEADER } from "../src/shared/review";
@@ -73,9 +80,9 @@ test("a queued save cannot edit an identical file in a replacement folder", asyn
       mutate(
         project,
         label,
-        () => {
+        (bound) => {
           replace("original");
-          return work();
+          return work(bound);
         },
         ...rest,
       );
@@ -89,6 +96,78 @@ test("a queued save cannot edit an identical file in a replacement folder", asyn
     await close();
   }
 });
+
+test("a duplicate interrupted while opening its edit cannot copy the replacement into either project", async () => {
+  const { store, request, project, moved, replace, close } = await projects();
+  try {
+    const history = await store.history(project);
+    const begin = history.beginWindow;
+    history.beginWindow = async (...args) => {
+      const window = await begin(...args);
+      replace();
+      return window;
+    };
+    const response = await request(
+      `/projects/${project.id}/timelines/duplicate`,
+      "POST",
+      { name: "Copy" },
+    );
+    expect(response.status).toBe(409);
+    for (const dir of [project.path, moved])
+      expect(existsSync(join(dir, "Copy.html"))).toBe(false);
+    expect((await store.history(project)).list()).toEqual([]);
+    const original = await store.historyForDir(moved);
+    expect(original?.list()).toEqual([]);
+    const hash = createHash("sha256").update("replacement").digest("hex");
+    await expect(original!.readBlob(hash)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  } finally {
+    await close();
+  }
+});
+
+test.skipIf(process.platform !== "linux")(
+  "a failed batch rolls back only the original folder after a swap",
+  async () => {
+    const { store, project, replace, moved, sources, close } = await projects();
+    const first = join(project.path, "index.html");
+    const second = join(project.path, "second.css");
+    writeFileSync(second, "before");
+    const stop = onFileOverwritten((path) => {
+      if (path !== first) return;
+      stop();
+      replace("published");
+      writeFileSync(join(moved, "second.css"), "outside");
+      writeFileSync(second, "foreign");
+    });
+    try {
+      const batch = store.mutate(project, "Edit two files", async () => {
+        store.writeFiles(project, [
+          {
+            sourceFile: "index.html",
+            absPath: first,
+            before: "original",
+            after: "published",
+          },
+          {
+            sourceFile: "second.css",
+            absPath: second,
+            before: "before",
+            after: "edited",
+          },
+        ]);
+      });
+      await expect(batch).rejects.toMatchObject({ status: 409 });
+      expect(sources()).toEqual(["original", "published"]);
+      expect(readFileSync(second, "utf8")).toBe("foreign");
+      expect(readFileSync(join(moved, "second.css"), "utf8")).toBe("outside");
+    } finally {
+      stop();
+      await close();
+    }
+  },
+);
 
 test("a moved project keeps agent Undo when its folder is replaced during a source save", async () => {
   const { store, app, request, project, replace, moved, sources, close } =
@@ -168,6 +247,7 @@ test("a history update waiting for the video state lock leaves the replacement's
       const checkpoint = history.checkpoint();
       await committed.promise;
       await new Promise<void>((resolve) => setImmediate(resolve));
+      release();
       renameSync(project.path, moved);
       renameSync(other, project.path);
       await checkpoint;

@@ -9,6 +9,7 @@ import { join, resolve } from "node:path";
 import { replaceFileAtomically } from "@hyperframes/core/atomic-file";
 import { pinProjectRecord } from "@hyperframes/studio-server/safe-path";
 import { takeHistoryOwnership } from "./ownerLock.js";
+import { guardedPublication } from "./projectFolder.js";
 import type { HistoryEntry, HistoryWho, HistoryTarget } from "./historyLog.js";
 
 export interface FileVersion {
@@ -124,17 +125,23 @@ async function updateState(
       state = readState(dir);
     } catch (error) {
       if (!(error instanceof SyntaxError)) throw error;
+      if (!isCurrent()) return;
       renameSync(statePath(dir), `${statePath(dir)}.invalid-${randomUUID()}`);
       state = emptyState();
     }
-    if (!update(state)) return;
+    if (!update(state) || !isCurrent()) return;
     replaceFileAtomically(
       statePath(dir),
       JSON.stringify(state, null, 2) + "\n",
       0o644,
+      process.platform === "linux"
+        ? undefined
+        : guardedPublication(() => {
+            if (!isCurrent()) throw new Error("The project folder changed.");
+          }),
     );
   } finally {
-    release();
+    if (process.platform === "linux" || isCurrent()) release();
   }
 }
 

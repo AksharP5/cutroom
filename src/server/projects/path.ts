@@ -35,7 +35,7 @@ export async function resolveProjectPath(
     if (!allowMissing || rel === "")
       throw new HttpError(404, "Project file not found.");
     return join(
-      await projectPath(project, dirname(path), true),
+      (await resolveProjectPath(project, dirname(path), true)).absolute,
       basename(target),
     );
   });
@@ -56,7 +56,8 @@ export async function projectPath(
   path: string,
   allowMissing = false,
 ) {
-  return (await resolveProjectPath(project, path, allowMissing)).absolute;
+  const resolved = await resolveProjectPath(project, path, allowMissing);
+  return join(project.path, resolved.path);
 }
 
 /** Find a local asset's owned path without changing the authored URL that references it. */
@@ -90,7 +91,7 @@ export async function projectWritePath(
     options.allowMissing,
   );
   check(resolved.path);
-  return resolved.absolute;
+  return join(project.path, resolved.path);
 }
 
 /** App-owned sidecars must stay at their reserved paths, without redirected write targets. */
@@ -100,10 +101,7 @@ export async function projectStatePath(
   allowMissing = false,
 ) {
   const absolute = await projectPath(project, path, allowMissing);
-  if (
-    relative(await realpath(project.path), absolute) !==
-    relative(project.path, resolve(project.path, path))
-  )
+  if (absolute !== resolve(project.path, path))
     throw new HttpError(
       403,
       "App state cannot be linked to another file or folder.",
