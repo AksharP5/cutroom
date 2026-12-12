@@ -52,6 +52,7 @@ export type Overlay = {
 };
 
 type TrackedFile = {
+  path: string;
   absolute: string;
   size: bigint;
   mtimeNs: bigint;
@@ -142,10 +143,11 @@ async function overlayKey(input: Overlay, batch?: OverlayCacheBatch) {
   const fingerprint = async (path: string, absolute: string) => {
     const info = await statAsset(absolute);
     if (!info.isFile()) return;
-    tracked.push({ absolute, size: info.size, mtimeNs: info.mtimeNs });
+    tracked.push({ path, absolute, size: info.size, mtimeNs: info.mtimeNs });
     hash.update(
       JSON.stringify([
         path,
+        absolute,
         String(info.size),
         String(info.mtimeNs),
         sources[absolute],
@@ -264,7 +266,7 @@ function parseChildAtoms(
  * and ProRes `icpf` headers on the first and last frames. Returns `"fallback"` only
  * for unusual layouts (e.g. compressed `cmov`) so the caller can fall back to ffprobe.
  */
-async function checkProResMovFast(
+export async function checkProResMovFast(
   path: string,
   expectedFrames: number,
 ): Promise<boolean | "fallback"> {
@@ -370,42 +372,49 @@ async function checkProResMovFast(
       }
     }
 
-    // Read chunk count and first/last chunk offsets.
+    // Prepare stco/co64 chunk offset lookup so every chunk's exact sample extent can be validated.
     let chunkCount: number;
-    let firstChunkOffset: number;
-    let lastChunkOffset: number;
+    let chunkOffsetAt: (chunkIndex: number) => number | null;
     if (stco) {
       if (stco.end - stco.dataStart < 8) return false;
       chunkCount = moovBuf.readUInt32BE(stco.dataStart + 4);
       if (chunkCount < 1 || stco.dataStart + 8 + chunkCount * 4 > stco.end)
         return false;
-      firstChunkOffset = moovBuf.readUInt32BE(stco.dataStart + 8);
-      lastChunkOffset = moovBuf.readUInt32BE(
-        stco.dataStart + 8 + (chunkCount - 1) * 4,
-      );
+      const offsetsStart = stco.dataStart + 8;
+      chunkOffsetAt = (chunkIndex) =>
+        moovBuf.readUInt32BE(offsetsStart + chunkIndex * 4);
     } else {
       if (co64!.end - co64!.dataStart < 8) return false;
       chunkCount = moovBuf.readUInt32BE(co64!.dataStart + 4);
       if (chunkCount < 1 || co64!.dataStart + 8 + chunkCount * 8 > co64!.end)
         return false;
-      firstChunkOffset = Number(moovBuf.readBigUInt64BE(co64!.dataStart + 8));
-      lastChunkOffset = Number(
-        moovBuf.readBigUInt64BE(co64!.dataStart + 8 + (chunkCount - 1) * 8),
-      );
+      const offsetsStart = co64!.dataStart + 8;
+      chunkOffsetAt = (chunkIndex) => {
+        const raw = moovBuf.readBigUInt64BE(offsetsStart + chunkIndex * 8);
+        if (raw > BigInt(Number.MAX_SAFE_INTEGER)) return null;
+        return Number(raw);
+      };
     }
 
-    // Walk stsc to verify total sample count and locate the last sample offset.
+    // Walk stsc across every chunk in stco/co64, validating each chunk's mapped sample byte
+    // extent against fileSize and locating the first and last sample offsets for icpf checks.
     if (stsc.end - stsc.dataStart < 8) return false;
     const stscCount = moovBuf.readUInt32BE(stsc.dataStart + 4);
     if (stscCount < 1 || stsc.dataStart + 8 + stscCount * 12 > stsc.end)
       return false;
     let mappedSamples = 0;
-    let lastChunkSamples = 0;
+    let firstSampleOffset = -1;
+    let lastSampleOffset = -1;
     for (let i = 0; i < stscCount; i++) {
       const entryOffset = stsc.dataStart + 8 + i * 12;
       const firstChunk = moovBuf.readUInt32BE(entryOffset);
       const samplesPerChunk = moovBuf.readUInt32BE(entryOffset + 4);
-      if (firstChunk < 1 || firstChunk > chunkCount || samplesPerChunk < 1)
+      if (
+        (i === 0 && firstChunk !== 1) ||
+        firstChunk < 1 ||
+        firstChunk > chunkCount ||
+        samplesPerChunk < 1
+      )
         return false;
       const nextFirstChunk =
         i + 1 < stscCount
@@ -413,26 +422,42 @@ async function checkProResMovFast(
           : chunkCount + 1;
       if (nextFirstChunk <= firstChunk || nextFirstChunk > chunkCount + 1)
         return false;
-      mappedSamples += (nextFirstChunk - firstChunk) * samplesPerChunk;
-      lastChunkSamples = samplesPerChunk;
+      for (let chunk = firstChunk; chunk < nextFirstChunk; chunk++) {
+        if (mappedSamples + samplesPerChunk > sampleCount) return false;
+        let chunkBytes = 0;
+        let lastSampleInChunkOffset = 0;
+        if (uniformSize > 0) {
+          chunkBytes = samplesPerChunk * uniformSize;
+          lastSampleInChunkOffset = (samplesPerChunk - 1) * uniformSize;
+        } else {
+          for (let s = 0; s < samplesPerChunk; s++) {
+            const size = sampleSizeAt(mappedSamples + s);
+            if (s === samplesPerChunk - 1) lastSampleInChunkOffset = chunkBytes;
+            chunkBytes += size;
+          }
+        }
+        const chunkOffset = chunkOffsetAt(chunk - 1);
+        if (
+          chunkOffset === null ||
+          chunkOffset < 0 ||
+          chunkBytes < 0 ||
+          chunkBytes > fileSize ||
+          chunkOffset > fileSize - chunkBytes
+        ) {
+          return false;
+        }
+        if (chunk === 1) firstSampleOffset = chunkOffset;
+        if (chunk === chunkCount) {
+          lastSampleOffset = chunkOffset + lastSampleInChunkOffset;
+        }
+        mappedSamples += samplesPerChunk;
+      }
     }
     if (mappedSamples !== sampleCount) return false;
 
     const firstSampleSize = sampleSizeAt(0);
     const lastSampleSize = sampleSizeAt(sampleCount - 1);
-    let lastSampleOffset = lastChunkOffset;
-    const lastChunkFirstSample = sampleCount - lastChunkSamples;
-    for (let i = lastChunkFirstSample; i < sampleCount - 1; i++) {
-      lastSampleOffset += sampleSizeAt(i);
-    }
-    if (
-      firstChunkOffset < 0 ||
-      firstChunkOffset + firstSampleSize > fileSize ||
-      lastSampleOffset < 0 ||
-      lastSampleOffset + lastSampleSize > fileSize
-    ) {
-      return false;
-    }
+    if (firstSampleOffset < 0 || lastSampleOffset < 0) return false;
 
     // Verify ProRes frame header ([4-byte frame size]["icpf"]) on first and last frame.
     const checkFrameHeader = async (pos: number, expectedSize: number) => {
@@ -444,7 +469,7 @@ async function checkProResMovFast(
         probe.toString("ascii", 4, 8) === "icpf"
       );
     };
-    if (!(await checkFrameHeader(firstChunkOffset, firstSampleSize)))
+    if (!(await checkFrameHeader(firstSampleOffset, firstSampleSize)))
       return false;
     if (
       sampleCount > 1 &&
@@ -516,9 +541,12 @@ export async function overlayCache(
     if (!computed.contract)
       return computed.key === (await overlayKey(layer)).key;
     for (const file of computed.tracked) {
-      const info = await stat(file.absolute, { bigint: true }).catch(
-        () => null,
-      );
+      const resolved = await projectPath(
+        { path: layer.projectDir },
+        file.path,
+      ).catch(() => null);
+      if (resolved !== file.absolute) return false;
+      const info = await stat(resolved, { bigint: true }).catch(() => null);
       if (
         !info?.isFile() ||
         info.size !== file.size ||

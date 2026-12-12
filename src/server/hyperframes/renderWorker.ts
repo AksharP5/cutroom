@@ -8,6 +8,8 @@ import {
 } from "node:fs/promises";
 import { dirname, join, resolve, sep } from "node:path";
 import { decodedUrlPath } from "@hyperframes/parsers/asset-paths";
+import { defaultTreeAdapter, parse } from "parse5";
+import type { DefaultTreeAdapterTypes } from "parse5";
 import { z } from "zod";
 import {
   registerRenderIsolation,
@@ -137,14 +139,121 @@ type OverlayBatch = z.infer<typeof OverlayBatchInput>["overlayBatch"];
 
 const VIRTUAL_TIME_SCRIPT_PATTERN =
   /\b(?:Date|Math\.random|performance\.now|requestAnimationFrame|setTimeout|setInterval)\b/;
+const DYNAMIC_IMPORT_PATTERN = /\bimport\s*\(/;
+const STATIC_IMPORT_PATTERN = /\bimport\b/;
+
+function isExecutableScriptType(typeAttr: string | undefined): boolean {
+  if (!typeAttr) return true;
+  const trimmed = typeAttr.trim().toLowerCase();
+  if (!trimmed || trimmed === "module") return true;
+  const mime = trimmed.split(";", 1)[0]?.trim() ?? "";
+  return /^(?:text|application)\/(?:x-)?(?:java|ecma)script(?:1\.[0-5])?$|^text\/(?:jscript|livescript)$/.test(
+    mime,
+  );
+}
+
+/**
+ * Checks whether an HTML document (including `<template>` contents in mounted scenes) needs
+ * virtual time. Any external `<script src>` (or module/dynamic `import`) is treated as
+ * ineligible for the no-virtual-time batch fast path because external files—and any modules
+ * they transitively import—can use `requestAnimationFrame`, `Date`, `performance.now`, or
+ * timers without appearing inline. Ordinary managed titles and captions have no external
+ * scripts, so they stay on the fast path.
+ */
+function scanScripts(html: string, checkInline: boolean): boolean {
+  if (!/<script\b/i.test(html)) return false;
+  const visit = (node: DefaultTreeAdapterTypes.Node): boolean => {
+    if (defaultTreeAdapter.isElementNode(node) && node.tagName === "script") {
+      const typeAttr = node.attrs.find((attr) => attr.name === "type")?.value;
+      if (isExecutableScriptType(typeAttr)) {
+        const srcAttr = node.attrs.find((attr) => attr.name === "src")?.value;
+        if (srcAttr && srcAttr.trim().length > 0) return true;
+        if (checkInline) {
+          const body = node.childNodes
+            .filter(defaultTreeAdapter.isTextNode)
+            .map((child) => child.value)
+            .join("");
+          const isModule = typeAttr?.trim().toLowerCase() === "module";
+          if (
+            VIRTUAL_TIME_SCRIPT_PATTERN.test(body) ||
+            DYNAMIC_IMPORT_PATTERN.test(body) ||
+            (isModule && STATIC_IMPORT_PATTERN.test(body))
+          ) {
+            return true;
+          }
+        }
+      }
+    }
+    if ("childNodes" in node) {
+      for (const child of node.childNodes) {
+        if (visit(child)) return true;
+      }
+    }
+    if ("content" in node && visit(node.content)) return true;
+    return false;
+  };
+  return visit(parse(html));
+}
 
 function hasVirtualTimeScript(html: string): boolean {
-  const scriptPattern = /<script\b[^>]*>([\s\S]*?)<\/script>/gi;
-  let match: RegExpExecArray | null;
-  while ((match = scriptPattern.exec(html)) !== null) {
-    if (VIRTUAL_TIME_SCRIPT_PATTERN.test(match[1] ?? "")) return true;
-  }
-  return false;
+  return scanScripts(html, true);
+}
+
+function hasExternalScript(html: string): boolean {
+  return scanScripts(html, false);
+}
+
+/**
+ * Whether a colour adjustment grades what lies beneath it, in the entry document or any
+ * recursively mounted scene, along with the videos and spans that must extract lossless frames.
+ */
+async function collectAdjustments(
+  projectDir: string,
+  entryPath: string,
+  entryHtml: string,
+  sources: Record<string, string>,
+) {
+  const seen = new Set([entryPath]);
+  // The videos a grade reaches, whose frames are extracted lossless: a grade's slope multiplies
+  // a JPEG frame's error, and exposure +1.5 with contrast 0.8 made frame capture's colours up to
+  // 15/255 off where direct export stays within 4/255.
+  const lossless = {
+    videos: new Set<string>(),
+    spans: [] as { start: number; end: number }[],
+    all: false,
+  };
+  const grades = async (html: string, scene: boolean): Promise<boolean> => {
+    const found = adjustmentSources(html);
+    let adjustment = found.adjustment;
+    found.graded.videos.forEach((id) => lossless.videos.add(id));
+    // A scene's times start where it is mounted, so a grade anywhere in it reaches every video.
+    lossless.all ||=
+      found.graded.all ||
+      (scene && found.graded.videos.size + found.graded.spans.length > 0);
+    if (!scene) lossless.spans.push(...found.graded.spans);
+    for (const src of found.scenes) {
+      if (src.startsWith("//") || /^[a-z][a-z\d+.-]*:/i.test(src)) continue;
+      // Mounted composition paths resolve from the project root in the producer.
+      const local = [decodedUrlPath(src), src].map((path) =>
+        path.replace(/^(?:\.?[\\/])+/, ""),
+      );
+      for (const path of new Set(local)) {
+        const file = await projectPath({ path: projectDir }, path).catch(
+          () => null,
+        );
+        if (!file || seen.has(file)) continue;
+        seen.add(file);
+        const source =
+          sources[join(projectDir, path)] ??
+          sources[file] ??
+          (await readFile(file, "utf8").catch(() => ""));
+        adjustment = (await grades(source, true)) || adjustment;
+      }
+    }
+    return adjustment;
+  };
+  const adjustment = await grades(entryHtml, false);
+  return { adjustment, lossless };
 }
 
 function isInsideDir(baseDir: string, candidate: string): boolean {
@@ -278,7 +387,16 @@ async function runOverlayBatch(batch: OverlayBatch) {
         for (const key of Object.keys(activeSources)) delete activeSources[key];
         Object.assign(activeSources, item.sources, { [entryPath]: item.html });
 
-        if (adjustmentSources(item.html).adjustment) {
+        if (
+          (
+            await collectAdjustments(
+              batch.projectDir,
+              entryPath,
+              item.html,
+              item.sources,
+            )
+          ).adjustment
+        ) {
           await waitPendingEncode();
           if (emitEncodeFailure()) return;
           send({ type: "overlay-fallback", index: item.index });
@@ -298,16 +416,18 @@ async function runOverlayBatch(batch: OverlayBatch) {
         );
         abort.signal.throwIfAborted();
 
+        const subHtmls = Array.from(compiled.subCompositions.values());
         const needsFallback =
           compiled.videos.length > 0 ||
           compiled.audios.length > 0 ||
+          adjustmentSources(compiled.html).adjustment ||
+          subHtmls.some((subHtml) => adjustmentSources(subHtml).adjustment) ||
           compiled.renderModeHints.reasons.some(
             (reason) => reason.code === "requestAnimationFrame",
           ) ||
           hasVirtualTimeScript(item.html) ||
-          Array.from(compiled.subCompositions.values()).some(
-            hasVirtualTimeScript,
-          );
+          subHtmls.some(hasVirtualTimeScript) ||
+          hasExternalScript(compiled.html);
         if (needsFallback) {
           await waitPendingEncode();
           if (emitEncodeFailure()) return;
@@ -322,7 +442,9 @@ async function runOverlayBatch(batch: OverlayBatch) {
         if (totalSpanFrames <= 0) {
           throw new Error("Invalid overlay frame range.");
         }
-        const hasAnyScript = /<script\b/i.test(item.html);
+        const hasAnyScript =
+          /<script\b/i.test(item.html) ||
+          subHtmls.some((subHtml) => /<script\b/i.test(subHtml));
         if (compiled.staticDuration <= 0 && !hasAnyScript) {
           throw new Error("Composition has no duration.");
         }
@@ -636,46 +758,12 @@ try {
     input.direct?.html ??
     input.sources[entryPath] ??
     (await readFile(entryPath, "utf8").catch(() => ""));
-  const seen = new Set([entryPath]);
-  // The videos a grade reaches, whose frames are extracted lossless: a grade's slope multiplies
-  // a JPEG frame's error, and exposure +1.5 with contrast 0.8 made frame capture's colours up to
-  // 15/255 off where direct export stays within 4/255.
-  const lossless = {
-    videos: new Set<string>(),
-    spans: [] as { start: number; end: number }[],
-    all: false,
-  };
-  /** Whether a colour adjustment grades what lies beneath it, here or in a mounted scene. */
-  const grades = async (html: string, scene: boolean): Promise<boolean> => {
-    const found = adjustmentSources(html);
-    let adjustment = found.adjustment;
-    found.graded.videos.forEach((id) => lossless.videos.add(id));
-    // A scene's times start where it is mounted, so a grade anywhere in it reaches every video.
-    lossless.all ||=
-      found.graded.all ||
-      (scene && found.graded.videos.size + found.graded.spans.length > 0);
-    if (!scene) lossless.spans.push(...found.graded.spans);
-    for (const src of found.scenes) {
-      if (src.startsWith("//") || /^[a-z][a-z\d+.-]*:/i.test(src)) continue;
-      // Mounted composition paths resolve from the project root in the producer.
-      const local = [decodedUrlPath(src), src].map((path) =>
-        path.replace(/^(?:\.?[\\/])+/, ""),
-      );
-      for (const path of new Set(local)) {
-        const file = await projectPath({ path: input.projectDir }, path).catch(
-          () => null,
-        );
-        if (!file || seen.has(file)) continue;
-        seen.add(file);
-        const source =
-          input.sources[join(input.projectDir, path)] ??
-          (await readFile(file, "utf8").catch(() => ""));
-        adjustment = (await grades(source, true)) || adjustment;
-      }
-    }
-    return adjustment;
-  };
-  const adjustment = await grades(entry, false);
+  const { adjustment, lossless } = await collectAdjustments(
+    input.projectDir,
+    entryPath,
+    entry,
+    input.sources,
+  );
   const capture = input.direct?.plan.segments.filter(
     (segment) => segment.kind === "capture",
   );
