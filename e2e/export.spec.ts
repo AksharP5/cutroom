@@ -560,6 +560,47 @@ test("Location initializes before accepting edits and keeps the typed destinatio
   await expect(location).toHaveValue(project.path);
 });
 
+test("Export opened before the timeline loads submits the saved marks", async ({
+  page,
+  request,
+}) => {
+  const { project } = await exportable(page, request);
+  const path = `/api/cutroom/projects/${project.id}`;
+  const view = TimelineViewSchema.parse(
+    await (await request.get(`${path}/timeline`)).json(),
+  );
+  const saved = await request.post(`${path}/commands`, {
+    data: {
+      expectedRevision: view.revision,
+      commands: [{ type: "setRange", in: 5, out: 15 }],
+    },
+  });
+  expect(saved.ok(), await saved.text()).toBe(true);
+
+  const timeline = Promise.withResolvers<void>();
+  await page.route(`**${path}/timeline`, async (route) => {
+    await timeline.promise;
+    await route.continue();
+  });
+  await page.route("**/render", (route) => route.abort());
+  await page.goto(`/#project/${project.id}`);
+  await page.getByRole("button", { name: "Export", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Export", exact: true });
+  const start = dialog.getByRole("button", { name: "Export MP4" });
+  await expect(dialog.getByLabel("Folder", { exact: true })).toBeEnabled();
+  await expect(start).toBeDisabled();
+  await expect(
+    dialog.getByRole("radio", { name: "Whole timeline" }),
+  ).toBeDisabled();
+  timeline.resolve();
+  await expect(dialog.getByRole("radio", { name: "In to out" })).toBeChecked();
+  const render = page.waitForRequest("**/render");
+  await start.click();
+  expect((await render).postDataJSON()).toMatchObject({
+    cutroom: { range: { start: 5, end: 15 } },
+  });
+});
+
 test("Shift+8 defaults to marked frames and exports their exact duration", async ({
   page,
   request,

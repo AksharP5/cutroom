@@ -4,11 +4,13 @@ A local video editor for HyperFrames projects. Edit the timeline yourself, or wo
 
 ![Cutroom with a talking head, B-roll, a title, captions and a music bed](docs/editor.png)
 
-- Cut and mix footage, grade it, animate clip properties, and edit HyperFrames compositions.
-- Switch between a synced camera, screen and combined views with the [scene keys](docs/keyboard.md#editing) while the timeline plays. Inset shows the camera full frame before the screen starts and after it ends.
+- Cut and mix footage, match a camera's colours to a reference still, animate clip properties, and edit HyperFrames compositions.
+- Switch between a synced camera, screen and combined views with the [scene keys](docs/keyboard.md#editing) while the timeline plays. Inset shows the camera full frame before the screen starts and after it ends. Click a scene above the video tracks to select its clips.
 - Draw on the viewer or pin a timed comment, then send your notes to an agent.
 - Transcribe footage locally, cut and restore words in the script, and add captions.
+- Export at -16 or -14 LUFS without changing the timeline mix.
 - Export MP4, MOV, WebM or GIF locally, or finish the edit in DaVinci Resolve.
+- Reuse unchanged titles, captions and scenes when exporting MP4 revisions.
 
 ## Install
 
@@ -29,6 +31,8 @@ For the browser interface, run `bun start` and open `http://127.0.0.1:4317`. For
 ## Open a project
 
 Create a project or open a HyperFrames folder containing `index.html`. New projects live in `~/Videos/Cutroom`, and application data lives in `~/.local/share/cutroom`. Set `CUTROOM_PROJECTS_DIR` or `CUTROOM_DATA_DIR` to change those paths.
+
+You can play and seek through new footage while the timeline filmstrips are still filling in. On Linux and macOS, those background jobs pause while the GPU viewer is playing or seeking.
 
 Right-click a project on Home to rename, duplicate, or remove it from the list. Duplicate copies the project into a sibling folder with a fresh undo history. **Remove from list** hides the project and leaves its files; open the folder again to bring it back.
 

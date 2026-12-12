@@ -51,6 +51,7 @@ export interface ExportJob {
   finishedAt: number | null;
   notice: string;
   sizeBytes: number | null;
+  loudness?: z.infer<typeof ExportJobSchema>["loudness"];
 }
 
 export const useExport = create(() => ({

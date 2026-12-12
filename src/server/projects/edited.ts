@@ -4,13 +4,13 @@ import { parse } from "parse5";
 import type { DefaultTreeAdapterTypes } from "parse5";
 import { CSS_URL_RE, decodeCssEscapes } from "@hyperframes/parsers/asset-paths";
 import { isProjectIgnoredDir } from "@hyperframes/core/project-folders";
-import { localMediaPath } from "../../shared/media";
+import { localMediaPath } from "../../shared/media.ts";
 import type { Project } from "../../shared/project";
-import { HttpError } from "../../shared/errors";
-import { projectSourceTypes } from "../../shared/sourcePaths";
-import { isMissing, projectWritePath, rootHtmlFiles } from "./path";
+import { HttpError } from "../../shared/errors.ts";
+import { projectSourceTypes } from "../../shared/sourcePaths.ts";
+import { isMissing, projectWritePath, rootHtmlFiles } from "./path.ts";
 
-function sourceReferences(source: string, path: string): string[] {
+export function sourceReferences(source: string, path: string): string[] {
   const quoted = (text: string) =>
     [...text.matchAll(/(["'`])([^"'`\r\n]+)\1/g)].map((match) => match[2]!);
   const css = (text: string) =>
@@ -28,11 +28,22 @@ function sourceReferences(source: string, path: string): string[] {
             "href",
             "xlink:href",
             "data-composition-src",
+            "poster",
             "data",
           ].includes(attr.name)
         )
           references.push(attr.value);
-        if (attr.name === "style") references.push(...css(attr.value));
+        if (attr.name === "style")
+          references.push(...css(attr.value), ...quoted(attr.value));
+        if (attr.name === "srcset")
+          for (const entry of attr.value.split(","))
+            references.push(entry.trim().split(/\s+/)[0]!);
+        if (
+          ["data-variable-values", "data-composition-variables"].includes(
+            attr.name,
+          )
+        )
+          references.push(...quoted(attr.value));
       }
       if (node.tagName === "script" || node.tagName === "style") {
         const text = node.childNodes
