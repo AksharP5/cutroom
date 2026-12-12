@@ -256,6 +256,8 @@ Right-click a clip, an empty lane, a track header, a file in Media, the picture 
 
 A right-click on a clip selects it with its linked partners unless it is already selected, so the menu acts on the whole selection. A right-click on an empty lane clears the selection. On the picture, with Select, a right-click picks the clip under the pointer. With synced camera or screen pieces selected, the clip menu lists the scenes and No scene, with the selected pieces' scene checked.
 
+With dialogue clips selected, press Shift+F10 and choose **Even out levels** to reduce loudness differences in one undo step.
+
 A track header's menu holds Lock, Sync lock, Auto-select, and Enable on video or Mute, Solo and Arm on audio. An audio header adds Set gain..., Effects..., Reset gain and the track role. Every header's menu has the track density (Compact, Normal, Tall), Add title, Add adjustment layer, Add video track, Add audio track and Remove empty track.
 
 A Media file's menu opens it in the source viewer, and Insert at playhead and Overwrite at playhead place the whole file on the destination tracks. Rename puts the name in a field, Enter or clicking away renames, and Esc keeps the old name. Remove moves the file to the project's `trash` folder and asks first when clips still use it. [What each does to the project](editing.md#media-files). With a file focused from the keyboard, Backspace, X, Delete and Shift+X remove it. After a click on a file, those keys still edit the timeline.

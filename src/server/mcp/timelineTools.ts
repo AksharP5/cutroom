@@ -594,9 +594,10 @@ export function registerTimelineTools(
     "audio_loudness",
     {
       description:
-        "Measure loudness with an EBU R128 meter (FFmpeg ebur128), and normalize clips as gain only. With clipIds, measure what each clip plays at its file's own level and set its clip gain so it reaches target LUFS (default -16), held at +12 dB, as one undo step; measured.clips gives each clip's measured LUFS, true peak, and the level it reaches. With jobId, measure a finished export's file and change nothing: lufs (integrated) and truePeak (dBTP). To deliver a mix at a loudness, pass loudness to export_start. With neither, measure the timeline's mix without changing anything: an audio-only render of its sound, cached by everything that affects it, returns integrated lufs, range (LRA, LU) and truePeak (dBTP) after Main, the three loudest and three quietest 3-second stretches above -50 LUFS as frames {start, end, lufs}, and stems dialogue, music and effects measured before Main, each with lufs, sample peak (dBFS) and the tracks in it. A track's role picks its stem; without one, voice and picture sound is dialogue and other sound music. truePeak is before the export's peak guard, which lowers a mix above -1 dBTP. The first scan of a long timeline takes about as long as rendering its sound; after a fader or Main change it takes seconds.",
+        "Measure loudness with an EBU R128 meter (FFmpeg ebur128). With clipIds, set clip gains from source levels in one undo step, up to +12 dB. By default, normalize each clip to target LUFS (default -16); measured.clips gives each clip's measured LUFS, true peak, and the level it reaches. With mode 'even', halve loudness differences instead and hold sample peaks at or below -2 dBFS. Short clips follow the nearest measurable clip on their track. measured.clips includes gainDb and linear volume; measured.spread gives the standard deviation of clip LUFS before and after. With jobId, measure a finished export's file and change nothing: lufs (integrated) and truePeak (dBTP). To deliver a mix at a loudness, pass loudness to export_start. With neither, measure the timeline's mix without changing anything: an audio-only render of its sound, cached by everything that affects it, returns integrated lufs, range (LRA, LU) and truePeak (dBTP) after Main, the three loudest and three quietest 3-second stretches above -50 LUFS as frames {start, end, lufs}, and stems dialogue, music and effects measured before Main, each with lufs, sample peak (dBFS) and the tracks in it. A track's role picks its stem; without one, voice and picture sound is dialogue and other sound music. truePeak is before the export's peak guard, which lowers a mix above -1 dBTP. The first scan of a long timeline takes about as long as rendering its sound; after a fader or Main change it takes seconds.",
       inputSchema: {
         ...input,
+        mode: LoudnessRequestSchema.shape.mode,
         target: LoudnessRequestSchema.shape.target,
         clipIds: LoudnessRequestSchema.shape.clipIds.optional(),
         jobId: z
@@ -607,10 +608,11 @@ export function registerTimelineTools(
       },
       annotations: edits,
     },
-    async ({ projectId, composition, target, clipIds, jobId }) => {
+    async ({ projectId, composition, mode, target, clipIds, jobId }) => {
       if (clipIds && !jobId)
         return applyPlan(projectId, composition, "loudness", {
           clipIds,
+          mode,
           target,
         });
       if (clipIds && jobId)
