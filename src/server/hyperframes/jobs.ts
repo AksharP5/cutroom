@@ -68,6 +68,7 @@ export type ExportRequest = Omit<
   "gpu" | "chapters" | "captions"
 > & {
   sidecars?: { filename: string; text: string }[];
+  captionSources?: Record<string, string>;
   /** On unless the request turned it off. */
   gpu?: boolean;
   /** The rendered frame. */

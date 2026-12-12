@@ -7,6 +7,7 @@ import { z } from "zod";
 import { ExportJobSchema } from "../src/shared/export";
 import { AGENT_HEADER } from "../src/shared/review";
 import { emptyTimelineSettings } from "../src/shared/timeline/schema";
+import { renderCaptions } from "../src/server/captions/captions";
 import { createHyperframesApi } from "../src/server/hyperframes/api";
 import { createMcpServer } from "../src/server/mcp/server";
 import { projectFixture } from "./project-fixture";
@@ -67,6 +68,75 @@ test("MCP refuses unavailable chapter and caption files before starting a render
     await f.close();
   }
 });
+
+test.skipIf(!Bun.which("ffmpeg"))(
+  "the video and SRT use the captions present at export_start even if the file changes",
+  async () => {
+    const f = await fixture();
+    try {
+      const project = await f.store.create({
+        name: "First cut",
+        duration: 1,
+        width: 320,
+        height: 240,
+      });
+      const html = `<!doctype html><html><head><style>html,body{margin:0;background:black}</style></head><body><main data-composition-id="main" data-width="320" data-height="240" data-fps="30" data-duration="1">
+        <div id="lead" class="clip" data-start="0" data-duration="0.25" data-track-index="0"></div>
+        <div id="sub" class="clip" data-composition-id="captions" data-composition-src="captions.html" data-track-kind="captions" data-start="lead" data-duration="0.75" data-track-index="0"></div>
+      </main></body></html>`;
+      const file = join(project.path, "captions.html");
+      const captions = (text: string) =>
+        renderCaptions(
+          {
+            style: "plain",
+            font: null,
+            transcriptId: "talk",
+            edits: {},
+            wordTransforms: {},
+            groups: [
+              { start: 0, end: 1, words: [{ id: "word", start: 0, text }] },
+            ],
+          },
+          { id: "captions", width: 320, height: 240 },
+          1,
+          html,
+        );
+      await writeFile(join(project.path, "index.html"), html);
+      await writeFile(file, captions("Original"));
+      const started = result(
+        Started,
+        await f.client.callTool({
+          name: "export_start",
+          arguments: { projectId: project.id, captions: "srt", fps: 24 },
+        }),
+      );
+      await writeFile(file, captions(" "));
+      const status = async () =>
+        result(
+          ExportJobSchema,
+          await f.client.callTool({
+            name: "export_status",
+            arguments: { jobId: started.jobId },
+          }),
+        );
+      let job = await status();
+      while (job.status === "rendering") {
+        await Bun.sleep(100);
+        job = await status();
+      }
+      expect(job.status, job.error ?? "").toBe("complete");
+      expect(await readFile(job.files![1]!, "utf8")).toBe(
+        "1\n00:00:00,250 --> 00:00:01,000\nOriginal\n",
+      );
+      const image =
+        await Bun.$`ffmpeg -v error -ss 0.5 -i ${job.outputPath} -frames:v 1 -pix_fmt gray -f rawvideo -`.quiet();
+      expect(image.stdout.some((value) => value > 180)).toBe(true);
+    } finally {
+      await f.close();
+    }
+  },
+  90_000,
+);
 
 test("MCP refuses Resolve ranges before starting a package", async () => {
   const f = await fixture();

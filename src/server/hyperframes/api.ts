@@ -473,14 +473,15 @@ export function createHyperframesApi(
     },
     published: async (id, path) =>
       renderIndex.record(await store.get(id), path),
-    sourceOverrides: async (id) => ({
-      ...Object.fromEntries(
-        (await readTrackMix(store, await store.get(id))).map(
-          ({ path, html }) => [path, html],
-        ),
-      ),
-      ...layerSources.getStore(),
-    }),
+    sourceOverrides: async (id) => {
+      const sources = exportRequest.getStore()?.captionSources;
+      const mixed = await readTrackMix(store, await store.get(id), sources);
+      return {
+        ...sources,
+        ...Object.fromEntries(mixed.map(({ path, html }) => [path, html])),
+        ...layerSources.getStore(),
+      };
+    },
   });
   const resolveJobs = createResolveJobs();
   const resolveScope = new AsyncLocalStorage<string>();
@@ -998,6 +999,7 @@ export function createHyperframesApi(
     const frames = cutroom.range ?? { start: 0, end: timeline.duration };
     const names = sidecarNames(cutroom.filename, cutroom);
     const sidecars = [];
+    let captionSources;
     if (names.chapters)
       sidecars.push({
         filename: names.chapters,
@@ -1006,6 +1008,15 @@ export function createHyperframesApi(
     if (names.captions) {
       const placed = await placedCaptions(project, source, parsed, true);
       if (!placed.length) throw new HttpError(400, noCaptions);
+      captionSources = {
+        [resolve(project.path, source)]: parsed.html,
+        ...Object.fromEntries(
+          placed.map(({ file, content }) => [
+            resolve(project.path, file),
+            content,
+          ]),
+        ),
+      };
       const seconds = {
         start: toSeconds(frames.start, timeline.fps),
         end: toSeconds(frames.end, timeline.fps),
@@ -1031,6 +1042,7 @@ export function createHyperframesApi(
       {
         ...cutroom,
         sidecars,
+        captionSources,
         directory,
         range,
         size: { width: size.width, height: size.height },
