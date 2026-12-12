@@ -344,6 +344,7 @@ async function measureLevels(
     batches.push(clips.slice(i, i + batchSize));
   const results = await pooled(batches, async (batch) => {
     const inputs: string[] = [];
+    const meters: string[] = [];
     const outputs: string[] = [];
     for (const [i, clip] of batch.entries()) {
       const path = await sourceOf(project, composition, clip);
@@ -352,24 +353,25 @@ async function measureLevels(
       const read = exactAudioRead(from, seconds, file);
       inputs.push(...localMediaInputOptions, ...read.input, "-i", path);
       // ebur128's summary rounds peaks to tenths. Use the unrounded sample peak for the ceiling.
-      outputs.push(
-        "-map",
-        `${i}:a:${file.audioStream}`,
-        "-af",
-        `${read.filter},ebur128@${i}=dualmono=true:framelog=verbose,astats@${i}=measure_perchannel=none:measure_overall=Peak_level`,
-        "-f",
-        "null",
-        "-",
+      meters.push(
+        `[${i}:a:${file.audioStream}]${read.filter},ebur128@${i}=dualmono=true:framelog=verbose,astats@${i}=measure_perchannel=none:measure_overall=Peak_level[clip${i}]`,
       );
+      outputs.push("-map", `[clip${i}]`);
     }
+    // Separate output graphs can log over one another and drop a meter's clip ID in FFmpeg 7.
     const { stderr } = await run(
       [
         "-hide_banner",
         "-nostats",
-        "-filter_threads",
+        "-filter_complex_threads",
         "1",
         ...inputs,
+        "-filter_complex",
+        meters.join(";"),
         ...outputs,
+        "-f",
+        "null",
+        "-",
       ],
       "stderr",
     );

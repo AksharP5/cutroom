@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import {
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
   statSync,
   utimesSync,
@@ -30,7 +31,7 @@ afterEach(async () => {
 });
 
 function tempDir(prefix: string): string {
-  const dir = mkdtempSync(join(tmpdir(), prefix));
+  const dir = realpathSync.native(mkdtempSync(join(tmpdir(), prefix)));
   cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
   return dir;
 }
@@ -82,7 +83,7 @@ describe("projectHistory sweep and budget fixes", () => {
         return {
           ...store,
           reference: async (absPath) => {
-            hashedPaths.push(absPath);
+            hashedPaths.push(realpathSync.native(absPath));
             return realRef(absPath);
           },
         };
@@ -178,9 +179,10 @@ describe("projectHistory sweep and budget fixes", () => {
         return {
           ...store,
           reference: async (absPath) => {
-            hashedPaths.push(absPath);
+            const path = realpathSync.native(absPath);
+            hashedPaths.push(path);
             const hash = await realRef(absPath);
-            if (!delayedFirst && absPath === firstPath) {
+            if (!delayedFirst && path === firstPath) {
               delayedFirst = true;
               // Simulate hashing a large first clip taking > RACY_MS, plus a concurrent edit before recordAdopted.
               await Bun.sleep(2100);

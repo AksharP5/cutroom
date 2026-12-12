@@ -9,6 +9,7 @@ import { join, resolve } from "node:path";
 import { replaceFileAtomically } from "@hyperframes/core/atomic-file";
 import { pinProjectRecord } from "@hyperframes/studio-server/safe-path";
 import { takeHistoryOwnership } from "./ownerLock.js";
+import { guardedPublication } from "./projectFolder.js";
 import type { HistoryEntry, HistoryWho, HistoryTarget } from "./historyLog.js";
 
 export interface FileVersion {
@@ -111,28 +112,36 @@ function readState(dir: string): VideoState {
 
 async function updateState(
   dir: string,
+  isCurrent: () => boolean,
   update: (state: VideoState) => boolean,
 ): Promise<void> {
   const lock = pinProjectRecord(dir, ".hyperframes/video-state-lock");
   if (!lock) throw new Error("Video state lock must stay inside the project.");
   const release = await takeHistoryOwnership(lock, 5000);
   try {
+    if (!isCurrent()) return;
     let state: VideoState;
     try {
       state = readState(dir);
     } catch (error) {
       if (!(error instanceof SyntaxError)) throw error;
+      if (!isCurrent()) return;
       renameSync(statePath(dir), `${statePath(dir)}.invalid-${randomUUID()}`);
       state = emptyState();
     }
-    if (!update(state)) return;
+    if (!update(state) || !isCurrent()) return;
     replaceFileAtomically(
       statePath(dir),
       JSON.stringify(state, null, 2) + "\n",
       0o644,
+      process.platform === "linux"
+        ? undefined
+        : guardedPublication(() => {
+            if (!isCurrent()) throw new Error("The project folder changed.");
+          }),
     );
   } finally {
-    release();
+    if (process.platform === "linux" || isCurrent()) release();
   }
 }
 
@@ -143,12 +152,13 @@ export async function writeHistoryState(
   entries: readonly HistoryEntry[],
   currentFiles: ReadonlyMap<string, string>,
   committedFiles: ReadonlyMap<string, string>,
+  isCurrent: () => boolean,
 ): Promise<void> {
   const blob = (hash: string | null) =>
     hash === null
       ? null
       : resolve(historyDirectory, "blobs", hash.slice(0, 2), hash);
-  await updateState(projectDir, (state) => {
+  await updateState(projectDir, isCurrent, (state) => {
     const currentRevision = entries.at(-1)?.id ?? null;
     const pendingChanges =
       currentFiles.size !== committedFiles.size ||
