@@ -623,9 +623,10 @@ export async function createProjectStore(options: {
       for (const [index, file] of applied.entries()) {
         if (!file.changed) continue;
         const { absPath } = files[index]!;
-        const notified = capture
-          ? join(capture.root, relative(directory, absPath))
-          : absPath;
+        const notified =
+          capture && process.platform === "linux"
+            ? join(capture.root, relative(directory, absPath))
+            : absPath;
         rememberTimelineWrite(notified, () => file.version, origin);
         if (capture)
           captureWrite(absPath, recordedHash(file.before), file.after);

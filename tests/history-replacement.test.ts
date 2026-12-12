@@ -5,6 +5,7 @@ import {
   mkdirSync,
   readFileSync,
   renameSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
@@ -14,6 +15,44 @@ import { takeHistoryOwnership } from "../src/server/history/ownerLock";
 import { externalHistoryCredential } from "../src/server/projects/historyActor";
 import { AGENT_HEADER } from "../src/shared/review";
 import { projectFixture } from "./project-fixture";
+
+test("a project created under a linked projects directory records edits and new files in Undo", async () => {
+  const { store, directory, request, close } = await projectFixture();
+  try {
+    const disk = join(directory, "media");
+    renameSync(store.projectsDir, disk);
+    symlinkSync(disk, store.projectsDir, "junction");
+    const project = await store.create({ name: "Linked" });
+    const base = `/projects/${project.id}`;
+    const drawing = await request(`${base}/annotations`, "POST", {
+      kind: "drawing",
+      compositionPath: "index.html",
+      body: "Move this",
+      time: 1,
+      point: { x: 0, y: 0 },
+      strokes: [
+        {
+          points: [
+            { x: 0, y: 0 },
+            { x: 1, y: 1 },
+          ],
+        },
+      ],
+    });
+    expect(drawing.status).toBe(201);
+    expect((await store.document(project)).annotations).toHaveLength(1);
+    const created = await request(`${base}/timelines`, "POST", { name: "New" });
+    expect(created.status).toBe(201);
+    const timeline = join(project.path, "New.html");
+    expect(existsSync(timeline)).toBe(true);
+    const undo = await request(`${base}/history/undo`, "POST", {});
+    expect(undo.status).toBe(200);
+    expect(existsSync(timeline)).toBe(false);
+    expect((await store.document(project)).annotations).toHaveLength(1);
+  } finally {
+    await close();
+  }
+});
 
 async function projects() {
   const fixture = await projectFixture();
