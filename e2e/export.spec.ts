@@ -560,6 +560,150 @@ test("Location initializes before accepting edits and keeps the typed destinatio
   await expect(location).toHaveValue(project.path);
 });
 
+test("WAV exports deliver the marked mix at the chosen loudness without raising the stems", async ({
+  page,
+  request,
+}) => {
+  const project = await createPositionProject(
+    request,
+    { name: "Radio", width: 320, height: 240, duration: 5 },
+    `<main data-composition-id="main" data-width="320" data-height="240" data-fps="30" data-duration="5"><audio id="bed" src="bed.wav" data-start="0" data-duration="5" data-track-index="0"></audio></main>`,
+  );
+  await promisify(execFile)("ffmpeg", [
+    "-v",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "aevalsrc='sin(2*PI*440*t)*if(between(t,1,3),0.04,0.4)+if(between(t,2,2.002),0.85*sin(2*PI*1000*t),0)':d=5:s=48000",
+    join(project.path, "bed.wav"),
+  ]);
+  const path = `/api/cutroom/projects/${project.id}`;
+  const { revision } = TimelineViewSchema.parse(
+    await (await request.get(`${path}/timeline`)).json(),
+  );
+  const saved = await request.post(`${path}/commands`, {
+    data: {
+      expectedRevision: revision,
+      commands: [{ type: "setRange", in: 30, out: 90 }],
+    },
+  });
+  expect(saved.ok(), await saved.text()).toBe(true);
+  await page.goto(`/#project/${project.id}`);
+  await page.getByRole("button", { name: "Export", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Export", exact: true });
+  await dialog.getByRole("combobox", { name: "Format" }).click();
+  await page.getByRole("option", { name: "WAV, sound only" }).click();
+  await expect(
+    dialog.getByRole("combobox", { name: "Frame rate" }),
+  ).toHaveCount(0);
+  await dialog.getByRole("checkbox", { name: "Stems" }).check();
+  await dialog.getByRole("combobox", { name: "Loudness" }).click();
+  await page.getByRole("option", { name: "-16 LUFS" }).click();
+  await dialog.getByRole("button", { name: "Export WAV" }).click();
+  await expect(dialog).toContainText("Finished", { timeout: 30_000 });
+  const stem = join(project.path, ".cutroom/renders/Radio");
+  await expect(dialog).toContainText(`${stem} music.wav`);
+  const measure = async (file: string) => {
+    const { stderr } = await promisify(execFile)("ffmpeg", [
+      "-i",
+      file,
+      "-af",
+      "ebur128=peak=true:framelog=verbose",
+      "-f",
+      "null",
+      "-",
+    ]);
+    return {
+      lufs: Number(/I:\s+(-?[\d.]+) LUFS/.exec(stderr)?.[1]),
+      peak: Number(/Peak:\s+(-?[\d.]+) dBFS/.exec(stderr)?.[1]),
+    };
+  };
+  const mix = await measure(`${stem}.wav`);
+  expect(mix.lufs).toBeCloseTo(-16, 0);
+  expect(mix.peak).toBeLessThanOrEqual(-1);
+  expect((await measure(`${stem} music.wav`)).lufs).toBeLessThan(-25);
+  const opened = await request.get(
+    (await dialog.getByRole("link", { name: "Open" }).getAttribute("href"))!,
+  );
+  expect((await opened.body()).equals(await readFile(`${stem}.wav`))).toBe(
+    true,
+  );
+});
+
+test("Export writes chapters and clipped captions beside the marked video", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(120_000);
+  const project = await createPositionProject(
+    request,
+    { name: "Field notes", width: 320, height: 240, duration: 40 },
+    `<!doctype html><html><head><style>html,body{margin:0;background:#000}</style></head><body><main data-composition-id="main" data-width="320" data-height="240" data-fps="30" data-duration="40"><audio id="talk" src="talk.wav" data-start="0" data-duration="40" data-track-index="0"></audio></main></body></html>`,
+  );
+  await promisify(execFile)("ffmpeg", [
+    "-v",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "sine=duration=40",
+    join(project.path, "talk.wav"),
+  ]);
+  const path = `/api/cutroom/projects/${project.id}`;
+  const imported = await request.post(`${path}/transcripts/subtitles`, {
+    data: {
+      mediaPath: "talk.wav",
+      format: "srt",
+      text: "1\n00:00:01,500 --> 00:00:03,250\nFirst\n\n2\n00:00:33,750 --> 00:00:36,000\nLast\n",
+    },
+  });
+  const { id } = z.object({ id: z.string() }).parse(await imported.json());
+  const added = await request.post(`${path}/captions`, {
+    data: { action: "generate", transcriptId: id, style: "plain" },
+  });
+  expect(added.ok(), await added.text()).toBe(true);
+  const view = TimelineViewSchema.parse(
+    await (await request.get(`${path}/timeline`)).json(),
+  );
+  const saved = await request.post(`${path}/commands`, {
+    data: {
+      expectedRevision: view.revision,
+      commands: [
+        { type: "setRange", in: 60, out: 1050 },
+        { type: "setMarker", frame: 0, name: "Before" },
+        { type: "setMarker", frame: 60, name: "Opening" },
+        { type: "setMarker", frame: 360, name: "Kit" },
+        { type: "setMarker", frame: 660, name: "Walk" },
+        { type: "setMarker", frame: 1050, name: "After" },
+      ],
+    },
+  });
+  expect(saved.ok(), await saved.text()).toBe(true);
+  await page.goto(`/#project/${project.id}`);
+  await page.getByRole("button", { name: "Export", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Export", exact: true });
+  const chapters = dialog.getByRole("checkbox", { name: "Chapters file" });
+  await dialog.getByRole("radio", { name: "Whole timeline" }).click();
+  await expect(chapters).toBeDisabled();
+  await expect(chapters).toHaveAccessibleDescription(/10 seconds/);
+  await dialog.getByRole("radio", { name: "In to out" }).click();
+  await chapters.check();
+  await dialog.getByRole("checkbox", { name: "Captions file" }).check();
+  await dialog.getByLabel("File name", { exact: true }).fill("Walk.v1");
+  await dialog.getByRole("button", { name: "Export MP4" }).click();
+  await expect(dialog).toContainText("Finished", { timeout: 90_000 });
+  const stem = join(project.path, ".cutroom/renders/Walk.v1");
+  await expect(dialog).toContainText(`${stem}.chapters.txt`);
+  await expect(dialog).toContainText(`${stem}.srt`);
+  expect(await readFile(`${stem}.chapters.txt`, "utf8")).toBe(
+    "0:00 Opening\n0:10 Kit\n0:20 Walk\n",
+  );
+  expect(await readFile(`${stem}.srt`, "utf8")).toBe(
+    "1\n00:00:00,000 --> 00:00:01,250\nFirst\n\n2\n00:00:31,750 --> 00:00:33,000\nLast\n",
+  );
+});
+
 test("Export opened before the timeline loads submits the saved marks", async ({
   page,
   request,

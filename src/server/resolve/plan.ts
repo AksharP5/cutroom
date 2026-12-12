@@ -180,13 +180,12 @@ function zoomProgress({ start, end, region }: Zoom, frame: number) {
   const length = end - start;
   const at = frame - start;
   if (at < 0 || at >= length) return 0;
-  const ease = (progress: number) =>
-    cubicBezier(REGION_EASE_CURVES[region.ease], progress);
+  const curve = REGION_EASE_CURVES[region.ease];
   const rampOut = Math.min(region.out, length);
   const rampIn = Math.min(region.in, length - rampOut - (rampOut ? 0 : 1));
-  if (rampIn > 0 && at < rampIn) return ease(at / rampIn);
+  if (rampIn > 0 && at < rampIn) return cubicBezier(curve, at / rampIn);
   if (rampOut > 0 && at > length - rampOut)
-    return 1 - ease((at - (length - rampOut)) / rampOut);
+    return 1 - cubicBezier(curve, (at - (length - rampOut)) / rampOut);
   return 1;
 }
 
@@ -199,9 +198,14 @@ function zoomAt(
   frame: number,
   size: PlanInput["size"],
 ) {
-  const zoom = zooms.findLast(
-    (candidate) => candidate.start <= frame && frame < candidate.end,
-  );
+  let zoom: Zoom | undefined;
+  for (let i = zooms.length - 1; i >= 0; i--) {
+    const candidate = zooms[i]!;
+    if (candidate.start <= frame && frame < candidate.end) {
+      zoom = candidate;
+      break;
+    }
+  }
   if (!zoom) return { scale: 1, x: 0, y: 0 };
   const progress = zoomProgress(zoom, frame);
   const { x, y, width } = zoom.region.box;
@@ -224,27 +228,171 @@ export function simplify<V>(
   tolerance = 1e-4,
 ): { frame: number; value: V }[] {
   const points = values.map(numbers);
+  const length = values.length;
+  if (length <= 2) {
+    const kept = [0];
+    if (length > 1) kept.push(length - 1);
+    return kept.map((frame) => ({ frame, value: values[frame]! }));
+  }
+
+  const dims = points[0]!.length;
   const kept = [0];
-  const straight = (from: number, to: number) => {
-    for (let frame = from + 1; frame < to; frame++) {
-      const share = (frame - from) / (to - from);
-      const ok = points[frame]!.every(
-        (value, index) =>
-          Math.abs(
-            points[from]![index]! +
-              (points[to]![index]! - points[from]![index]!) * share -
-              value,
-          ) <= tolerance,
-      );
-      if (!ok) return false;
+  if (dims === 0) {
+    kept.push(length - 1);
+    return kept.map((frame) => ({ frame, value: values[frame]! }));
+  }
+
+  // Per-dimension slope-cone bounds from anchor `from`, plus conservative inner bounds
+  // (`safeLo`/`safeHi`) that absorb IEEE-754 rounding. Fast accepts prove every interior frame
+  // passes; witness checks reject in O(1); only boundary ties fall back to an exact scan.
+  const lo = new Float64Array(dims);
+  const hi = new Float64Array(dims);
+  const safeLo = new Float64Array(dims);
+  const safeHi = new Float64Array(dims);
+  const loIdx = new Int32Array(dims);
+  const hiIdx = new Int32Array(dims);
+  const reset = () => {
+    lo.fill(-Infinity);
+    hi.fill(Infinity);
+    safeLo.fill(-Infinity);
+    safeHi.fill(Infinity);
+    loIdx.fill(-1);
+    hiIdx.fill(-1);
+  };
+  reset();
+
+  const matchesFrame = (from: number, to: number, frame: number) => {
+    const share = (frame - from) / (to - from);
+    const pFrom = points[from]!;
+    const pTo = points[to]!;
+    const pFrame = points[frame]!;
+    for (let j = 0; j < dims; j++) {
+      if (
+        !(
+          Math.abs(pFrom[j]! + (pTo[j]! - pFrom[j]!) * share - pFrame[j]!) <=
+          tolerance
+        )
+      )
+        return false;
     }
     return true;
   };
-  for (let to = 2; to < values.length; to++)
-    if (!straight(kept.at(-1)!, to)) kept.push(to - 1);
-  if (values.length > 1) kept.push(values.length - 1);
+
+  const straight = (from: number, to: number) => {
+    for (let frame = from + 1; frame < to; frame++) {
+      if (!matchesFrame(from, to, frame)) return false;
+    }
+    return true;
+  };
+
+  let from = 0;
+  let pFrom = points[0]!;
+  let sawNonFinite = false;
+  for (let j = 0; j < dims; j++) {
+    if (!Number.isFinite(pFrom[j]!)) {
+      sawNonFinite = true;
+      break;
+    }
+  }
+  const finiteTolerance = Number.isFinite(tolerance) && tolerance >= 0;
+
+  for (let to = 2; to < length; to++) {
+    const mid = to - 1;
+    const pMid = points[mid]!;
+    const pTo = points[to]!;
+    const df = mid - from;
+    const dt = to - from;
+    let ambiguous = !finiteTolerance || sawNonFinite;
+    let failed = false;
+
+    for (let j = 0; j < dims; j++) {
+      const a = pFrom[j]!;
+      const b = pMid[j]!;
+      const c = pTo[j]!;
+      if (Number.isFinite(a) && Number.isFinite(b)) {
+        const diffMid = b - a;
+        const rawLo = (diffMid - tolerance) / df;
+        const rawHi = (diffMid + tolerance) / df;
+        const midErr =
+          (8 * Number.EPSILON * (Math.abs(a) + Math.abs(b) + tolerance)) / df +
+          4 * Number.MIN_VALUE;
+        if (rawLo > lo[j]!) {
+          lo[j] = rawLo;
+          loIdx[j] = mid;
+        }
+        if (rawHi < hi[j]!) {
+          hi[j] = rawHi;
+          hiIdx[j] = mid;
+        }
+        const tightenedLo = rawLo + midErr;
+        if (tightenedLo > safeLo[j]!) safeLo[j] = tightenedLo;
+        const tightenedHi = rawHi - midErr;
+        if (tightenedHi < safeHi[j]!) safeHi[j] = tightenedHi;
+      } else {
+        sawNonFinite = true;
+        ambiguous = true;
+      }
+
+      if (!Number.isFinite(c) || !Number.isFinite(a)) {
+        ambiguous = true;
+        continue;
+      }
+      const slope = (c - a) / dt;
+      const toErr =
+        (8 * Number.EPSILON * Math.abs(c - a)) / dt + 4 * Number.MIN_VALUE;
+      if (
+        Number.isFinite(slope) &&
+        Number.isFinite(toErr) &&
+        Number.isFinite(safeLo[j]!) &&
+        Number.isFinite(safeHi[j]!) &&
+        slope >= safeLo[j]! + toErr &&
+        slope <= safeHi[j]! - toErr
+      ) {
+        continue;
+      }
+      const wLo = loIdx[j]!;
+      if (
+        wLo >= 0 &&
+        slope < safeLo[j]! + toErr &&
+        !matchesFrame(from, to, wLo)
+      ) {
+        failed = true;
+        break;
+      }
+      const wHi = hiIdx[j]!;
+      if (
+        wHi >= 0 &&
+        slope > safeHi[j]! - toErr &&
+        !matchesFrame(from, to, wHi)
+      ) {
+        failed = true;
+        break;
+      }
+      ambiguous = true;
+    }
+
+    if (failed || (ambiguous && !straight(from, to))) {
+      kept.push(mid);
+      from = mid;
+      pFrom = pMid;
+      reset();
+      sawNonFinite = false;
+      for (let j = 0; j < dims; j++) {
+        if (!Number.isFinite(pFrom[j]!)) {
+          sawNonFinite = true;
+          break;
+        }
+      }
+    }
+  }
+
+  kept.push(length - 1);
   return kept.map((frame) => ({ frame, value: values[frame]! }));
 }
+
+type VolumeProfile =
+  | { kind: "flat"; amount: string | null }
+  | { kind: "animated"; initial: string; keys: Key<number>[] };
 
 interface Context {
   input: PlanInput;
@@ -264,6 +412,13 @@ interface Context {
   /** Whether Cutroom's mix silences a clip: its track, a solo, or its bus's mute. */
   silent(clip: Clip): boolean;
   trackNames: Map<number, string>;
+  tracksByIndex: ReadonlyMap<number, Timeline["tracks"][number]>;
+  audioGroupsById: ReadonlyMap<
+    string,
+    NonNullable<Timeline["authoredAudioGroups"]>[number]
+  >;
+  mainGainEffects: readonly FxNode[];
+  volumeProfiles: Map<Clip, VolumeProfile>;
 }
 
 const nextId = (context: Context) =>
@@ -362,8 +517,7 @@ function sourceStart(clip: Clip, media: ClipMedia, fps: Fps): Rational {
 }
 
 /** Resolve keeps keys at their full-source offsets when the script changes speed. */
-function keyOrigin(clip: Clip, media: ClipMedia, fps: Fps): Rational {
-  const start = sourceStart(clip, media, fps);
+function keyOrigin(clip: Clip, media: ClipMedia, start: Rational): Rational {
   if (clip.playbackRate === 1) return start;
   const origin = sourceOrigin(media);
   const elapsed = add(start, rational(-origin.num, origin.den));
@@ -473,10 +627,34 @@ function keysOf<P extends KeyframeProperty>(
           ]
         : [{ frame, value }];
     });
-  const values = Array.from(
-    { length: clip.duration },
-    (_, frame) => drawnAt(context, clip, frame)[property] as KeyframeValues[P],
-  );
+  const zooms = context.zooms.get(clip.id) ?? [];
+  const { size } = context.input;
+  const values = new Array<KeyframeValues[P]>(clip.duration);
+  if (property === "position") {
+    const staticPosition = own ? null : valueAt(clip, "position", 0);
+    for (let frame = 0; frame < clip.duration; frame++) {
+      const zoom = zoomAt(zooms, frame, size);
+      const position = staticPosition ?? valueAt(clip, "position", frame);
+      values[frame] = {
+        x: zoom.scale * (position.x + zoom.x),
+        y: zoom.scale * (position.y + zoom.y),
+      } as KeyframeValues[P];
+    }
+  } else if (property === "scale") {
+    const staticScale = own ? null : valueAt(clip, "scale", 0);
+    for (let frame = 0; frame < clip.duration; frame++) {
+      const zoom = zoomAt(zooms, frame, size);
+      const scale = staticScale ?? valueAt(clip, "scale", frame);
+      values[frame] = {
+        x: zoom.scale * scale.x,
+        y: zoom.scale * scale.y,
+      } as KeyframeValues[P];
+    }
+  } else {
+    for (let frame = 0; frame < clip.duration; frame++) {
+      values[frame] = valueAt(clip, property, frame);
+    }
+  }
   return simplify(values, NUMBERS[property]);
 }
 
@@ -501,6 +679,15 @@ function animation<V>(
     ),
   ]);
 }
+
+const UNSUPPORTED_STYLES = [
+  ["fill", "background fill"],
+  ["borderRadius", "corner radius"],
+  ["shadow", "drop shadow"],
+  ["blur", "blur"],
+  ["width", "box width"],
+  ["height", "box height"],
+] as const;
 
 /** The crop, conform, transform and opacity adjustments that place a picture as Cutroom does. */
 function pictureAdjustments(
@@ -612,68 +799,77 @@ function pictureAdjustments(
       ),
     );
 
-  const unsupported = (
-    [
-      ["fill", "background fill"],
-      ["borderRadius", "corner radius"],
-      ["shadow", "drop shadow"],
-      ["blur", "blur"],
-      ["width", "box width"],
-      ["height", "box height"],
-    ] as const
-  )
-    .filter(([field]) => clip.style[field] !== undefined)
-    .map(([field, name]) => `${name} ${JSON.stringify(clip.style[field])}`);
-  if (unsupported.length)
+  let unsupported: string[] | undefined;
+  for (const [field, name] of UNSUPPORTED_STYLES) {
+    if (clip.style[field] === undefined) continue;
+    unsupported ??= [];
+    unsupported.push(`${name} ${JSON.stringify(clip.style[field])}`);
+  }
+  if (unsupported)
     context.notes.push(
       `Rebuild the inline styling on ${where(context, clip)} in Fusion. ${unsupported.join(", ")}.`,
     );
   return adjustments;
 }
 
+type GainCurve =
+  | { constant: true; gain: number }
+  | { constant: false; sample: (frame: number) => number };
+
 /** The sound level a clip plays at a clip-local frame, in linear gain. */
-function gainCurve(context: Context, clip: Clip) {
+function gainCurve(context: Context, clip: Clip): GainCurve {
   const { fps } = context;
-  const track = context.input.timeline.tracks.find(
-    (entry) => entry.index === clip.track,
-  );
+  const track = context.tracksByIndex.get(clip.track);
   const trackGain = clip.trackGainWarning ? 1 : (track?.volume ?? 1);
-  const group = context.input.timeline.authoredAudioGroups?.find(
-    (entry) => entry.id === clip.authoredAudioGroupId,
-  );
+  const group = clip.authoredAudioGroupId
+    ? context.audioGroupsById.get(clip.authoredAudioGroupId)
+    : undefined;
   const groupGain = group?.volume ?? 1;
   const lanes = clip.automation ? parseAutomation(clip.automation).lanes : [];
   const lane = lanes.find((entry) => entry.target === VOLUME_TARGET);
+  const clipEffects = gainEffects(clip.fx);
+  const clipEffectLanes = clipEffects.map((effect) => ({
+    effect,
+    lane: lanes.find((entry) => entry.target === `fx.${effect.id}.gain`),
+  }));
+  const trackEffects = gainEffects(
+    clip.trackGainWarning ? [] : (track?.fx ?? []),
+  );
+  const groupEffects = gainEffects(group?.fx ?? []);
+  const mainEffects = context.mainGainEffects;
+  if (!lane && clipEffectLanes.every((entry) => !entry.lane)) {
+    let fxDb = 0;
+    for (const effect of clipEffects) fxDb += Number(effect.params.gain ?? 0);
+    for (const effect of trackEffects) fxDb += Number(effect.params.gain ?? 0);
+    for (const effect of groupEffects) fxDb += Number(effect.params.gain ?? 0);
+    for (const effect of mainEffects) fxDb += Number(effect.params.gain ?? 0);
+    return {
+      constant: true,
+      gain: (clip.volume ?? 1) * trackGain * groupGain * 10 ** (fxDb / 20),
+    };
+  }
   const effects = [
-    ...gainEffects(clip.fx).map((effect) => ({
-      effect,
-      lane: lanes.find((entry) => entry.target === `fx.${effect.id}.gain`),
-    })),
-    ...gainEffects(clip.trackGainWarning ? [] : (track?.fx ?? [])).map(
-      (effect) => ({ effect, lane: undefined }),
-    ),
-    ...gainEffects(group?.fx ?? []).map((effect) => ({
-      effect,
-      lane: undefined,
-    })),
-    ...gainEffects(mainChain(context.input.timeline.main)).map((effect) => ({
-      effect,
-      lane: undefined,
-    })),
+    ...clipEffectLanes,
+    ...trackEffects.map((effect) => ({ effect, lane: undefined })),
+    ...groupEffects.map((effect) => ({ effect, lane: undefined })),
+    ...mainEffects.map((effect) => ({ effect, lane: undefined })),
   ];
   const seconds = (frames: number) => (frames * fps.den) / fps.num;
-  return (frame: number) => {
-    const time = seconds(frame);
-    const level = lane
-      ? gainedVolume(sampleAutomationLane(lane, time), clip.volume ?? 1)
-      : (clip.volume ?? 1);
-    const fxDb = effects.reduce((sum, entry) => {
-      const gain = entry.lane
-        ? sampleAutomationLane(entry.lane, time)
-        : Number(entry.effect.params.gain ?? 0);
-      return sum + gain;
-    }, 0);
-    return level * trackGain * groupGain * 10 ** (fxDb / 20);
+  return {
+    constant: false,
+    sample: (frame: number) => {
+      const time = seconds(frame);
+      const level = lane
+        ? gainedVolume(sampleAutomationLane(lane, time), clip.volume ?? 1)
+        : (clip.volume ?? 1);
+      const fxDb = effects.reduce((sum, entry) => {
+        const gain = entry.lane
+          ? sampleAutomationLane(entry.lane, time)
+          : Number(entry.effect.params.gain ?? 0);
+        return sum + gain;
+      }, 0);
+      return level * trackGain * groupGain * 10 ** (fxDb / 20);
+    },
   };
 }
 
@@ -698,25 +894,63 @@ function effectNotes(chain: readonly FxNode[]) {
     .join(", ");
 }
 
+function volumeProfile(context: Context, clip: Clip): VolumeProfile {
+  const cached = context.volumeProfiles.get(clip);
+  if (cached) return cached;
+  const curve = gainCurve(context, clip);
+  let profile: VolumeProfile;
+  if (curve.constant) {
+    const level0 = decibels(curve.gain);
+    if (Number.isFinite(level0)) {
+      profile = {
+        kind: "flat",
+        amount: Math.abs(level0) < 0.01 ? null : `${num(level0)}dB`,
+      };
+      context.volumeProfiles.set(clip, profile);
+      return profile;
+    }
+  }
+  const sample = curve.constant ? () => curve.gain : curve.sample;
+  const levels = new Array<number>(clip.duration + 1);
+  const first = decibels(sample(0));
+  levels[0] = first;
+  let varies = !(Math.abs(first - first) < 0.01);
+  for (let frame = 1; frame <= clip.duration; frame++) {
+    const level = decibels(sample(frame));
+    levels[frame] = level;
+    if (!varies && !(Math.abs(level - first) < 0.01)) varies = true;
+  }
+  if (!varies) {
+    profile = {
+      kind: "flat",
+      amount: Math.abs(first) < 0.01 ? null : `${num(first)}dB`,
+    };
+  } else {
+    // Keys where the level bends by more than a hundredth of a decibel.
+    profile = {
+      kind: "animated",
+      initial: `${num(first)}dB`,
+      keys: simplify(levels, (level) => [level], 0.01),
+    };
+  }
+  context.volumeProfiles.set(clip, profile);
+  return profile;
+}
+
 /** Clip volume, with keys where it changes, so Resolve plays the same level at every frame. */
 function volumeAdjustment(context: Context, clip: Clip, origin: Rational) {
-  const gain = gainCurve(context, clip);
-  const levels = Array.from({ length: clip.duration + 1 }, (_, frame) =>
-    decibels(gain(frame)),
-  );
-  if (levels.every((level) => Math.abs(level - levels[0]!) < 0.01))
-    return Math.abs(levels[0]!) < 0.01
-      ? []
-      : [element("adjust-volume", { amount: `${num(levels[0]!)}dB` })];
-  // Keys where the level bends by more than a hundredth of a decibel.
-  const kept = simplify(levels, (level) => [level], 0.01);
+  const profile = volumeProfile(context, clip);
+  if (profile.kind === "flat")
+    return profile.amount
+      ? [element("adjust-volume", { amount: profile.amount })]
+      : [];
   return [
-    element("adjust-volume", { amount: `${num(levels[0]!)}dB` }, [
-      element("param", { name: "amount", value: `${num(levels[0]!)}dB` }, [
+    element("adjust-volume", { amount: profile.initial }, [
+      element("param", { name: "amount", value: profile.initial }, [
         element(
           "keyframeAnimation",
           {},
-          kept.map((key) =>
+          profile.keys.map((key) =>
             element("keyframe", {
               time: keyTime(origin, key.frame, context.fps),
               value: `${num(key.value)}dB`,
@@ -766,8 +1000,12 @@ export function planResolveTimeline(input: PlanInput): Plan {
   const { timeline, size } = input;
   const { fps } = timeline;
   const tracks = timeline.tracks.toSorted((a, b) => a.index - b.index);
+  const tracksByIndex = new Map(tracks.map((track) => [track.index, track]));
+  const audioGroupsById = new Map(
+    (timeline.authoredAudioGroups ?? []).map((group) => [group.id, group]),
+  );
   const kindOf = (index: number, clip: Clip) =>
-    tracks.find((track) => track.index === index)?.kind ??
+    tracksByIndex.get(index)?.kind ??
     (isAudioKind(clip.kind) ? "audio" : "video");
   const videoTracks = [
     ...new Set([
@@ -779,6 +1017,9 @@ export function planResolveTimeline(input: PlanInput): Plan {
         .map((clip) => clip.track),
     ]),
   ].sort((a, b) => a - b);
+  const videoTrackOrder = new Map(
+    videoTracks.map((index, order) => [index, order]),
+  );
   const audioTracks = [
     ...new Set([
       ...tracks
@@ -799,6 +1040,7 @@ export function planResolveTimeline(input: PlanInput): Plan {
       muted ? [id] : [],
     ),
   );
+  const mainEffects = mainChain(timeline.main);
   const context: Context = {
     input,
     fps,
@@ -817,11 +1059,16 @@ export function planResolveTimeline(input: PlanInput): Plan {
       (clip.authoredAudioGroupId !== undefined &&
         mutedGroups.has(clip.authoredAudioGroupId)),
     trackNames,
+    tracksByIndex,
+    audioGroupsById,
+    mainGainEffects: gainEffects(mainEffects),
+    volumeProfiles: new Map(),
   };
   const media = (clip: Clip) => input.media.get(clip.id);
   const pictures = timeline.clips.filter((clip) =>
     isPicture(clip, media(clip)),
   );
+  const pictureSet = new Set(pictures);
   const timelineMarkers: Marker[] = [];
   const markedFrames = new Set<number>();
   for (const marker of timeline.markers) {
@@ -835,6 +1082,7 @@ export function planResolveTimeline(input: PlanInput): Plan {
     timelineMarkers.push(marker);
   }
   const sounds = timeline.clips.filter((clip) => isSound(clip, media(clip)));
+  const soundSet = new Set(sounds);
   const embedded = pictures.filter(
     (clip) =>
       clip.kind === "video" &&
@@ -842,6 +1090,9 @@ export function planResolveTimeline(input: PlanInput): Plan {
       media(clip)?.kind === "file" &&
       (media(clip) as { facts: MediaFacts }).facts.audio !== null,
   );
+  const embeddedSet = new Set(embedded);
+  const audible = [...sounds, ...embedded];
+  const audibleSet = new Set(audible);
 
   // Resolve sorts audio lanes from the lowest up, so A1 is the deepest lane.
   const soundTracks = [
@@ -855,6 +1106,15 @@ export function planResolveTimeline(input: PlanInput): Plan {
   );
   const laneOfSound = (clip: Clip) =>
     context.audioLanes.get(`${kindOf(clip.track, clip)} ${clip.track}`)!;
+  const fileUrls = new Map<string, string>();
+  const urlOf = (path: string) => {
+    let url = fileUrls.get(path);
+    if (url === undefined) {
+      url = fileUrl(path);
+      fileUrls.set(path, url);
+    }
+    return url;
+  };
   const target = (
     clip: Clip,
     kind: ClipTarget["kind"],
@@ -866,10 +1126,15 @@ export function planResolveTimeline(input: PlanInput): Plan {
     start: clip.start,
     end: clip.start + clip.duration,
     label: oneLine(label(clip)),
-    source: fileUrl(mediaPath(source)),
+    source: urlOf(mediaPath(source)),
   });
   const pictureTarget = (clip: Clip) =>
-    target(clip, "video", videoTracks.indexOf(clip.track) + 1, media(clip)!);
+    target(
+      clip,
+      "video",
+      (videoTrackOrder.get(clip.track) ?? -1) + 1,
+      media(clip)!,
+    );
   const soundTarget = (clip: Clip) =>
     target(
       clip,
@@ -877,6 +1142,8 @@ export function planResolveTimeline(input: PlanInput): Plan {
       soundTracks.length + laneOfSound(clip) + 1,
       soundOf(media(clip) as FileMedia),
     );
+  const pictureTracks = new Set(pictures.map((clip) => clip.track));
+  const soundClipTracks = new Set(sounds.map((clip) => clip.track));
   const targetTracks: TrackTarget[] = [];
   const trackTarget = (
     kind: TrackTarget["kind"],
@@ -884,7 +1151,7 @@ export function planResolveTimeline(input: PlanInput): Plan {
     track: number,
     empty: boolean,
   ) => {
-    const source = tracks.find((entry) => entry.index === track);
+    const source = tracksByIndex.get(track);
     if (empty || source?.name || source?.locked || source?.syncLock === false)
       targetTracks.push({
         kind,
@@ -901,7 +1168,7 @@ export function planResolveTimeline(input: PlanInput): Plan {
       "video",
       order + 1,
       track,
-      order > 0 && !pictures.some((clip) => clip.track === track),
+      order > 0 && !pictureTracks.has(track),
     );
   }
   for (const [order, track] of audioTracks.entries()) {
@@ -911,44 +1178,66 @@ export function planResolveTimeline(input: PlanInput): Plan {
       "audio",
       order + 1,
       track,
-      !defaultTrack && !sounds.some((clip) => clip.track === track),
+      !defaultTrack && !soundClipTracks.has(track),
     );
   }
 
+  let zoomCandidates:
+    { clip: Clip; order: number; start: number; end: number }[] | undefined;
+  const addZoom = (targetId: string, zoom: Zoom) => {
+    let list = context.zooms.get(targetId);
+    if (!list) {
+      list = [];
+      context.zooms.set(targetId, list);
+    }
+    list.push(zoom);
+  };
   for (const source of timeline.clips) {
     if (source.region?.effect !== "zoom" || source.region.box.width >= 1)
       continue;
     if (!source.enabled || context.hidden.has(source.track)) continue;
     const range = { start: source.start, end: source.start + source.duration };
-    const targets = source.adjustment
-      ? timeline.clips.filter((clip) => {
-          const span = elementSpan(clip);
-          return (
-            !isAudioKind(clip.kind) &&
-            !input.baked?.has(clip.id) &&
-            clip.track !== source.track &&
-            videoTracks.indexOf(clip.track) <
-              videoTracks.indexOf(source.track) &&
-            span.start < range.end &&
-            range.start < span.end
-          );
-        })
-      : [source];
-    for (const target of targets)
-      context.zooms.set(target.id, [
-        ...(context.zooms.get(target.id) ?? []),
+    if (!source.adjustment) {
+      addZoom(source.id, {
+        start: 0,
+        end: source.duration,
+        region: source.region,
+      });
+      continue;
+    }
+    zoomCandidates ??= timeline.clips.flatMap((clip) => {
+      if (isAudioKind(clip.kind) || input.baked?.has(clip.id)) return [];
+      const span = elementSpan(clip);
+      return [
         {
-          start: range.start - target.start,
-          end: range.end - target.start,
-          region: source.region,
+          clip,
+          order: videoTrackOrder.get(clip.track) ?? -1,
+          start: span.start,
+          end: span.end,
         },
-      ]);
+      ];
+    });
+    const sourceOrder = videoTrackOrder.get(source.track) ?? -1;
+    for (const candidate of zoomCandidates) {
+      if (
+        candidate.clip.track !== source.track &&
+        candidate.order < sourceOrder &&
+        candidate.start < range.end &&
+        range.start < candidate.end
+      ) {
+        addZoom(candidate.clip.id, {
+          start: range.start - candidate.clip.start,
+          end: range.end - candidate.clip.start,
+          region: source.region,
+        });
+      }
+    }
   }
 
   const notCarried = timeline.clips.filter(
     (clip) =>
-      !pictures.includes(clip) &&
-      !sounds.includes(clip) &&
+      !pictureSet.has(clip) &&
+      !soundSet.has(clip) &&
       // A sound clip of a file without sound plays silence in Cutroom too.
       !(isAudioKind(clip.kind) && media(clip)) &&
       !(clip.adjustment && clip.region?.effect === "zoom"),
@@ -959,7 +1248,10 @@ export function planResolveTimeline(input: PlanInput): Plan {
         ? `The ${clip.region?.effect ?? "adjustment"} layer ${where(context, clip)} is not carried.`
         : `${where(context, clip)} is not carried: Resolve can't open it as media.`,
     );
+  const activeAudioGroups = new Set<string>();
   for (const clip of [...embedded, ...sounds]) {
+    if (clip.authoredAudioGroupId !== undefined)
+      activeAudioGroups.add(clip.authoredAudioGroupId);
     const effects = effectNotes(clip.fx);
     if (effects)
       context.notes.push(
@@ -973,16 +1265,13 @@ export function planResolveTimeline(input: PlanInput): Plan {
         `Rebuild these track effects for ${trackNames.get(track.index)} in Fairlight, in this order. ${effects}.`,
       );
   }
-  const masterEffects = effectNotes(mainChain(timeline.main));
+  const masterEffects = effectNotes(mainEffects);
   if (masterEffects)
     context.notes.push(
       `Rebuild these effects on the main Fairlight bus, in this order. ${masterEffects}.`,
     );
   for (const group of timeline.authoredAudioGroups ?? []) {
-    const members = [...embedded, ...sounds].filter(
-      (clip) => clip.authoredAudioGroupId === group.id,
-    );
-    if (!members.length) continue;
+    if (!activeAudioGroups.has(group.id)) continue;
     const name = `"${oneLine(group.label ?? group.id)}" bus`;
     if (group.muted) {
       context.notes.push(
@@ -1004,52 +1293,80 @@ export function planResolveTimeline(input: PlanInput): Plan {
         `The ${name} automation is not carried. Its clips play at the bus's static gain; draw the automation on a Fairlight bus.`,
       );
   }
+  const tracksWithClips = new Set<number>();
+  const tracksWithSilentClips = new Set<number>();
+  for (const clip of timeline.clips) {
+    tracksWithClips.add(clip.track);
+    if (context.muted.has(clip.track) && context.silent(clip))
+      tracksWithSilentClips.add(clip.track);
+  }
   for (const index of videoTracks)
-    if (
-      context.hidden.has(index) &&
-      timeline.clips.some((clip) => clip.track === index)
-    )
+    if (context.hidden.has(index) && tracksWithClips.has(index))
       context.notes.push(
         `${trackNames.get(index)} is hidden in Cutroom, so its clips are disabled.`,
       );
   for (const index of audioTracks)
-    if (
-      context.muted.has(index) &&
-      timeline.clips.some(
-        (clip) => clip.track === index && context.silent(clip),
-      )
-    )
+    if (context.muted.has(index) && tracksWithSilentClips.has(index))
       context.notes.push(
         `${trackNames.get(index)} is muted in Cutroom, so its clips are disabled.`,
       );
 
   // Retimed picture and sound get their own edits so the importer can set their speed.
   const retimed = (clip: Clip) => clip.playbackRate !== 1;
-  const hasTransition = (clip: Clip) => clip.transitionIn || clip.transitionOut;
+  const hasTransition = (clip: Clip) =>
+    clip.transitionIn !== null || clip.transitionOut !== null;
   // Resolve drops keyframes written inside a <video>, the one element whose sound it links, so an
   // animated picture is an <asset-clip> and its sound a clip of its own.
   const animated = (clip: Clip) =>
     Object.keys(clip.keyframes ?? {}).length > 0 ||
     (context.zooms.get(clip.id)?.length ?? 0) > 0;
   const varies = (clip: Clip) =>
-    volumeAdjustment(context, clip, rational(0)).some(
-      (adjustment) => adjustment.children.length > 0,
-    );
-  const separate = (clip: Clip) =>
-    retimed(clip) ||
-    animated(clip) ||
-    (embedded.includes(clip) && (hasTransition(clip) || varies(clip)));
+    volumeProfile(context, clip).kind === "animated";
+  const separatedCache = new Map<Clip, boolean>();
+  const separate = (clip: Clip) => {
+    const cached = separatedCache.get(clip);
+    if (cached !== undefined) return cached;
+    const result =
+      retimed(clip) ||
+      animated(clip) ||
+      (embeddedSet.has(clip) && (hasTransition(clip) || varies(clip)));
+    separatedCache.set(clip, result);
+    return result;
+  };
+  const picturesByLink = new Map<string, Clip[]>();
+  for (const clip of pictures) {
+    if (!clip.link) continue;
+    let list = picturesByLink.get(clip.link);
+    if (!list) {
+      list = [];
+      picturesByLink.set(clip.link, list);
+    }
+    list.push(clip);
+  }
+  const linkablePictureByLink = new Map<string, Clip | null>();
+  const linkablePicture = (link: string) => {
+    const cached = linkablePictureByLink.get(link);
+    if (cached !== undefined) return cached;
+    const found =
+      picturesByLink.get(link)?.find((clip) => !separate(clip)) ?? null;
+    linkablePictureByLink.set(link, found);
+    return found;
+  };
   const linkedTo = new Map<Clip, Clip[]>();
+  const linked = new Set<Clip>();
   for (const sound of sounds) {
     if (!sound.link || retimed(sound) || hasTransition(sound) || varies(sound))
       continue;
-    const picture = pictures.find(
-      (clip) => clip.link === sound.link && !separate(clip),
-    );
-    if (picture)
-      linkedTo.set(picture, [...(linkedTo.get(picture) ?? []), sound]);
+    const picture = linkablePicture(sound.link);
+    if (!picture) continue;
+    let group = linkedTo.get(picture);
+    if (!group) {
+      group = [];
+      linkedTo.set(picture, group);
+    }
+    group.push(sound);
+    linked.add(sound);
   }
-  const linked = new Set([...linkedTo.values()].flat());
 
   const FCPXML_AUDIO_ROLES: Record<AudioTrackRole, string> = {
     dialogue: "dialogue",
@@ -1058,7 +1375,7 @@ export function planResolveTimeline(input: PlanInput): Plan {
     effects: "effects",
   };
   const audioRoleOf = (clip: Clip) => {
-    const track = tracks.find((entry) => entry.index === clip.track);
+    const track = tracksByIndex.get(clip.track);
     const role = track?.kind === "audio" ? track.role : undefined;
     return role ? FCPXML_AUDIO_ROLES[role] : "dialogue";
   };
@@ -1068,15 +1385,14 @@ export function planResolveTimeline(input: PlanInput): Plan {
     const mediaOf = soundOf(file);
     const start = sourceStart(clip, mediaOf, fps);
     const audible = clip.enabled && !context.silent(clip);
-    const { start: at, end } = soundTarget(clip);
     return element(
       "audio",
       {
         ref: assetFor(context, mediaOf, "all"),
         lane: laneOfSound(clip),
-        offset: framesAt(at, fps),
+        offset: framesAt(clip.start, fps),
         start,
-        duration: framesAt(end - at, fps),
+        duration: framesAt(clip.duration, fps),
         enabled: audible ? undefined : 0,
         role: audioRoleOf(clip),
       },
@@ -1088,15 +1404,14 @@ export function planResolveTimeline(input: PlanInput): Plan {
   const pictureElement = (
     clip: Clip,
     attach: { lane?: number; offset: Rational },
+    start = sourceStart(clip, media(clip)!, fps),
   ) => {
     const own = media(clip)!;
-    const start = sourceStart(clip, own, fps);
     const visible = clip.enabled && !context.hidden.has(clip.track);
-    const { start: at, end } = pictureTarget(clip);
     const children = pictureAdjustments(
       context,
       clip,
-      keyOrigin(clip, own, fps),
+      keyOrigin(clip, own, start),
     );
     if (separate(clip))
       return element(
@@ -1107,12 +1422,12 @@ export function planResolveTimeline(input: PlanInput): Plan {
           name: label(clip),
           offset: attach.offset,
           start,
-          duration: framesAt(end - at, fps),
+          duration: framesAt(clip.duration, fps),
           enabled: visible ? undefined : 0,
         },
         children,
       );
-    if (embedded.includes(clip) && own.kind === "file")
+    if (embeddedSet.has(clip) && own.kind === "file")
       children.push(soundChild(clip, own));
     for (const sound of linkedTo.get(clip) ?? [])
       children.push(soundChild(sound, media(sound) as FileMedia));
@@ -1124,7 +1439,7 @@ export function planResolveTimeline(input: PlanInput): Plan {
         name: label(clip),
         offset: attach.offset,
         start,
-        duration: framesAt(end - at, fps),
+        duration: framesAt(clip.duration, fps),
         enabled: visible ? undefined : 0,
       },
       children,
@@ -1145,10 +1460,9 @@ export function planResolveTimeline(input: PlanInput): Plan {
   const spineClips = pictures
     .filter((clip) => clip.track === v1)
     .sort((a, b) => a.start - b.start);
-  const end = Math.max(
-    timeline.duration,
-    ...timeline.clips.map((clip) => clip.start + clip.duration),
-  );
+  let end = timeline.duration;
+  for (const clip of timeline.clips)
+    end = Math.max(end, clip.start + clip.duration);
   interface Slot {
     start: number;
     end: number;
@@ -1157,6 +1471,13 @@ export function planResolveTimeline(input: PlanInput): Plan {
     origin: Rational;
   }
   const slots: Slot[] = [];
+  let slotsPartitioned = true;
+  const pushSlot = (slot: Slot) => {
+    const prev = slots.at(-1);
+    if (slot.start > slot.end || (prev && slot.start < prev.end))
+      slotsPartitioned = false;
+    slots.push(slot);
+  };
   const spine: Element[] = [];
   const gap = (from: number, to: number) => {
     const node = element("gap", {
@@ -1165,7 +1486,7 @@ export function planResolveTimeline(input: PlanInput): Plan {
       start: rational(0),
       duration: framesAt(to - from, fps),
     });
-    slots.push({
+    pushSlot({
       start: from,
       end: to,
       node,
@@ -1176,9 +1497,13 @@ export function planResolveTimeline(input: PlanInput): Plan {
   let cursor = 0;
   spineClips.forEach((clip, index) => {
     if (clip.start > cursor) gap(cursor, clip.start);
-    const node = pictureElement(clip, { offset: framesAt(clip.start, fps) });
     const start = sourceStart(clip, media(clip)!, fps);
-    slots.push({
+    const node = pictureElement(
+      clip,
+      { offset: framesAt(clip.start, fps) },
+      start,
+    );
+    pushSlot({
       start: clip.start,
       end: clip.start + clip.duration,
       node,
@@ -1217,13 +1542,23 @@ export function planResolveTimeline(input: PlanInput): Plan {
   });
   if (end > cursor) gap(cursor, end);
 
+  let pictureByTrackStart: Map<number, Map<number, Clip>> | undefined;
   const transitions = pictures.flatMap((clip): TransitionTarget[] => {
     const transition = clip.transitionOut;
     if (!transition) return [];
+    if (!pictureByTrackStart) {
+      pictureByTrackStart = new Map();
+      for (const other of pictures) {
+        let byStart = pictureByTrackStart.get(other.track);
+        if (!byStart) {
+          byStart = new Map();
+          pictureByTrackStart.set(other.track, byStart);
+        }
+        if (!byStart.has(other.start)) byStart.set(other.start, other);
+      }
+    }
     const cut = clip.start + clip.duration;
-    const next = pictures.find(
-      (other) => other.track === clip.track && other.start === cut,
-    );
+    const next = pictureByTrackStart.get(clip.track)?.get(cut);
     if (!next || !sameTransition(transition, next.transitionIn)) {
       context.notes.push(
         `The transition after ${where(context, clip)} needs both source clips. Restore the missing media in Cutroom and export again.`,
@@ -1233,31 +1568,47 @@ export function planResolveTimeline(input: PlanInput): Plan {
     if (clip.track === v1 && !retimed(clip) && !retimed(next)) return [];
     return [{ ...pictureTarget(clip), transition }];
   });
-  const audible = [...sounds, ...embedded];
   const audioClips = timeline.clips.filter(
     (clip) =>
       clip.hasAudio && (clip.kind === "video" || isAudioKind(clip.kind)),
   );
+  let audioByTrackStart: Map<number, Map<number, Clip[]>> | undefined;
   const incoming = new Set<Clip>();
   for (const clip of audioClips) {
     const transition = clip.transitionOut;
     if (!transition) continue;
+    if (!audioByTrackStart) {
+      audioByTrackStart = new Map();
+      for (const other of audioClips) {
+        if (!other.transitionIn) continue;
+        let byStart = audioByTrackStart.get(other.track);
+        if (!byStart) {
+          byStart = new Map();
+          audioByTrackStart.set(other.track, byStart);
+        }
+        let list = byStart.get(other.start);
+        if (!list) {
+          list = [];
+          byStart.set(other.start, list);
+        }
+        list.push(other);
+      }
+    }
     const cut = clip.start + clip.duration;
-    const next = audioClips.find(
-      (other) =>
-        other.track === clip.track &&
-        other.start === cut &&
-        sameTransition(transition, other.transitionIn),
-    );
+    const next = audioByTrackStart
+      .get(clip.track)
+      ?.get(cut)
+      ?.find((other) => sameTransition(transition, other.transitionIn));
     if (next) incoming.add(next);
-    const whereSound = audible.includes(clip)
+    const clipAudible = audibleSet.has(clip);
+    const whereSound = clipAudible
       ? `A${soundTarget(clip).track} at ${formatTimecode(cut, fps)}`
       : `${where(context, clip)} ending at ${formatTimecode(cut, fps)}`;
     const linear = clip.automation !== null;
     if (
       next &&
-      audible.includes(clip) &&
-      audible.includes(next) &&
+      clipAudible &&
+      audibleSet.has(next) &&
       clip.enabled &&
       next.enabled &&
       !context.silent(clip) &&
@@ -1284,14 +1635,31 @@ export function planResolveTimeline(input: PlanInput): Plan {
       `Resolve uses its own equal-power fade curve on ${equalPowerCuts.join(", ")}. For Cutroom’s curve, overlap the clips on separate Fairlight tracks and use clip volume keyframes to match the original fade.`,
     );
 
+  const slotFor = (at: number) => {
+    if (!slotsPartitioned)
+      return (
+        slots.find((entry) => entry.start <= at && at < entry.end) ??
+        slots.findLast((entry) => entry.start <= at) ??
+        slots[0]!
+      );
+    let low = 0;
+    let high = slots.length - 1;
+    let found = -1;
+    while (low <= high) {
+      const mid = (low + high) >>> 1;
+      if (slots[mid]!.start <= at) {
+        found = mid;
+        low = mid + 1;
+      } else {
+        high = mid - 1;
+      }
+    }
+    return found >= 0 ? slots[found]! : slots[0]!;
+  };
+
   /** Connected clips hang off the spine slot under their first frame. */
   const attach = (clip: Clip, node: (offset: Rational) => Element) => {
-    const slot =
-      slots.find(
-        (entry) => entry.start <= clip.start && clip.start < entry.end,
-      ) ??
-      slots.findLast((entry) => entry.start <= clip.start) ??
-      slots[0]!;
+    const slot = slotFor(clip.start);
     slot.node.children.push(node(add(slot.origin, framesAt(clip.start, fps))));
   };
 
@@ -1301,15 +1669,15 @@ export function planResolveTimeline(input: PlanInput): Plan {
       pictureElement(clip, { lane: pictureTarget(clip).track - 1, offset }),
     );
   }
+  const separatedEmbedded = embedded.filter(separate);
   const loose = [
     ...sounds.filter((clip) => !linked.has(clip)),
-    ...embedded.filter(separate),
+    ...separatedEmbedded,
   ];
   for (const clip of loose) {
     const own = soundOf(media(clip) as FileMedia);
     const start = sourceStart(clip, own, fps);
     const audible = clip.enabled && !context.silent(clip);
-    const { start: at, end } = soundTarget(clip);
     attach(clip, (offset) =>
       element(
         "asset-clip",
@@ -1319,11 +1687,11 @@ export function planResolveTimeline(input: PlanInput): Plan {
           name: label(clip),
           offset,
           start,
-          duration: framesAt(end - at, fps),
+          duration: framesAt(clip.duration, fps),
           enabled: audible ? undefined : 0,
           audioRole: audioRoleOf(clip),
         },
-        volumeAdjustment(context, clip, keyOrigin(clip, own, fps)),
+        volumeAdjustment(context, clip, keyOrigin(clip, own, start)),
       ),
     );
   }
@@ -1339,23 +1707,33 @@ export function planResolveTimeline(input: PlanInput): Plan {
   const separateLinks = new Set(
     loose.flatMap((clip) => (clip.link ? [clip.link] : [])),
   );
-  const links = [...separateLinks].flatMap((link) => {
-    const video = pictures.filter((clip) => clip.link === link);
-    if (!video.length) return [];
-    const audio = [...sounds, ...embedded.filter(separate)].filter(
-      (clip) => clip.link === link,
-    );
-    return [[...video.map(pictureTarget), ...audio.map(soundTarget)]];
-  });
-  links.push(
-    ...embedded
-      .filter((clip) => !clip.link && separate(clip))
-      .map((clip) => [pictureTarget(clip), soundTarget(clip)]),
-  );
-  const mediaEnd = Math.max(
-    0,
-    ...[...pictures, ...sounds].map((clip) => clip.start + clip.duration),
-  );
+  const linkAudioByLink = new Map<string, Clip[]>();
+  const addLinkAudio = (clip: Clip) => {
+    if (!clip.link) return;
+    let list = linkAudioByLink.get(clip.link);
+    if (!list) {
+      list = [];
+      linkAudioByLink.set(clip.link, list);
+    }
+    list.push(clip);
+  };
+  for (const clip of sounds) addLinkAudio(clip);
+  for (const clip of separatedEmbedded) addLinkAudio(clip);
+  const links: ClipTarget[][] = [];
+  for (const link of separateLinks) {
+    const video = picturesByLink.get(link);
+    if (!video?.length) continue;
+    const audio = linkAudioByLink.get(link) ?? [];
+    links.push([...video.map(pictureTarget), ...audio.map(soundTarget)]);
+  }
+  for (const clip of separatedEmbedded) {
+    if (!clip.link) links.push([pictureTarget(clip), soundTarget(clip)]);
+  }
+  let mediaEnd = 0;
+  for (const clip of pictures)
+    mediaEnd = Math.max(mediaEnd, clip.start + clip.duration);
+  for (const clip of sounds)
+    mediaEnd = Math.max(mediaEnd, clip.start + clip.duration);
   if (mediaEnd < end)
     context.notes.push(
       `Resolve may trim the empty tail after ${formatTimecode(mediaEnd, fps)}. Extend a black generator to ${formatTimecode(end, fps)} to restore that time.`,

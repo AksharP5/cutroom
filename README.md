@@ -5,10 +5,12 @@ A local video editor for HyperFrames projects. Edit the timeline yourself, or wo
 ![Cutroom with a talking head, B-roll, a title, captions and a music bed](docs/editor.png)
 
 - Cut and mix footage, match a camera's colours to a reference still, animate clip properties, and edit HyperFrames compositions.
-- Switch between a synced camera, screen and combined views with the [scene keys](docs/keyboard.md#editing) while the timeline plays. Paused scene changes can update in place. Inset shows the camera full frame before the screen starts and after it ends. Click a scene above the video tracks to select its clips.
+- Switch between a synced camera, screen and combined views with the [scene keys](docs/keyboard.md#editing) while the timeline plays. Paused scene changes can update in place. Inset shows the camera full frame before the screen starts and after it ends. Click a scene above the video tracks to select its clips. [Export](docs/editing.md#export) one view throughout without changing the cut.
 - Draw on the viewer or pin a timed comment, then send your notes to an agent.
-- Transcribe footage locally, cut and restore words in the script, and add captions.
+- Transcribe footage locally, cut and restore words in the script, and add captions. Press Play right after a cut to hear the edited timeline.
 - Even out dialogue levels across selected clips. Export at -16 or -14 LUFS without changing the timeline mix.
+- Save the finished mix as a 48 kHz, 24-bit stereo WAV, with optional dialogue, music and effects stems.
+- Save chapters and SRT captions beside the video.
 - Export MP4, MOV, WebM or GIF locally, or finish the edit in DaVinci Resolve.
 - Put titles behind a subject with Remove background. MP4 export composites the cutout directly and reuses unchanged titles, captions and scenes.
 
