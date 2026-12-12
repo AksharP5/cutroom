@@ -474,9 +474,6 @@
   grid-auto-flow: row dense;
   gap: var(--space-1);
 }
-.inspector-value[data-paired]:has(> :nth-child(4 of .inspector-cell)) {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-}
 .inspector-value[data-paired] > button {
   justify-self: start;
 }
@@ -491,10 +488,6 @@
 }
 .inspector-value[data-paired] input[data-timecode] {
   padding: 0 3px 0 0;
-  font-size: var(--type-2xs);
-}
-/* Four crop edges share the row at 11px. */
-.inspector-value[data-paired]:has(> :nth-child(4 of .inspector-cell)) input {
   font-size: var(--type-2xs);
 }
 .inspector-cell {
