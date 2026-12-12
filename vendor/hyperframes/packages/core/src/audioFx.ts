@@ -1,3 +1,4 @@
+// Modified by Cutroom to add the denoise effect.
 /**
  * Audio FX chain: the one description of every effect that can be applied to an
  * audio track.
@@ -449,6 +450,27 @@ export const HF_AUDIO_FX: readonly HfAudioFxDef[] = [
       },
     ],
     web: "worklet-gate",
+  },
+  {
+    id: "denoise",
+    label: "Denoise",
+    group: "dynamics",
+    description:
+      "Lowers steady background noise, such as room tone, hum and hiss, by what it hears in the quietest moments of the last 1.5 s. Put it once on a dialogue track. Adds 10.7 ms of latency.",
+    params: [
+      {
+        kind: "number",
+        key: "reduction",
+        label: "Reduction",
+        unit: "dB",
+        min: 0,
+        max: 24,
+        step: 0.5,
+        default: 12,
+        hint: "The most the noise between words is lowered.",
+      },
+    ],
+    web: "worklet-denoise",
   },
 
   {

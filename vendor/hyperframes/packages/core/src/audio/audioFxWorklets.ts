@@ -1,4 +1,10 @@
+// Modified by Cutroom to add the denoise worklet.
 import { TRUE_PEAK_WORKLET_SOURCE } from "./audioFxTruePeak.js";
+
+const DENOISE_FRAME = 512;
+const DENOISE_HOP = 128;
+/** Samples between a sample entering the denoiser and leaving it: one whole frame. */
+export const DENOISE_LATENCY_SAMPLES = DENOISE_FRAME;
 
 /**
  * AudioWorklet processors for the effects Web Audio has no native node for.
@@ -185,6 +191,192 @@ class HfGate extends AudioWorkletProcessor {
   }
 }
 registerProcessor("hf-gate", HfGate);
+
+const DN_N = ${DENOISE_FRAME};
+const DN_HOP = ${DENOISE_HOP};
+const DN_BINS = DN_N / 2 + 1;
+const DN_WINDOW_SECONDS = 1.5;
+const DN_SUBWINDOWS = 8;
+/** Noise power is a lower bound tracked on a smoothed spectrum; this lifts it back to the mean. */
+const DN_BIAS = 2;
+/** Decision-directed weight: how much of the last frame's clean estimate carries into this one. */
+const DN_CARRY = 0.98;
+
+const dnWindow = new Float64Array(DN_N);
+for (let n = 0; n < DN_N; n++) dnWindow[n] = 0.5 - 0.5 * Math.cos((2 * Math.PI * n) / DN_N);
+// A Hann window applied on the way in and on the way out sums to 1.5 at hop N/4.
+const DN_SCALE = 1 / (1.5 * DN_N);
+const dnRev = new Uint16Array(DN_N);
+for (let i = 0, j = 0; i < DN_N; i++) {
+  dnRev[i] = j;
+  let bit = DN_N >> 1;
+  for (; j & bit; bit >>= 1) j ^= bit;
+  j ^= bit;
+}
+const dnCos = new Float64Array(DN_N / 2);
+const dnSin = new Float64Array(DN_N / 2);
+for (let k = 0; k < DN_N / 2; k++) {
+  dnCos[k] = Math.cos((2 * Math.PI * k) / DN_N);
+  dnSin[k] = -Math.sin((2 * Math.PI * k) / DN_N);
+}
+
+/** In-place radix-2 FFT; a sign of -1 runs the inverse, without its 1/N. */
+function dnFft(re, im, sign) {
+  for (let i = 0; i < DN_N; i++) {
+    const j = dnRev[i];
+    if (i < j) {
+      let t = re[i]; re[i] = re[j]; re[j] = t;
+      t = im[i]; im[i] = im[j]; im[j] = t;
+    }
+  }
+  for (let len = 2; len <= DN_N; len <<= 1) {
+    const half = len >> 1, step = DN_N / len;
+    for (let i = 0; i < DN_N; i += len) {
+      for (let k = 0; k < half; k++) {
+        const wr = dnCos[k * step], wi = sign * dnSin[k * step];
+        const a = i + k, b = a + half;
+        const vr = re[b] * wr - im[b] * wi;
+        const vi = re[b] * wi + im[b] * wr;
+        re[b] = re[a] - vr; im[b] = im[a] - vi;
+        re[a] += vr; im[a] += vi;
+      }
+    }
+  }
+}
+
+/**
+ * Spectral noise reduction. Each bin's noise floor is the lowest smoothed power
+ * it held over the last 1.5 s, a Wiener gain removes the share that floor
+ * explains, never by more than Reduction, and the gain rises in 5 ms and falls
+ * over 80 ms so onsets are not clipped and word tails fade with the room.
+ * Channels share one gain per bin, so a stereo image does not wander.
+ *
+ * Output runs one frame behind the input whatever the block size, which is
+ * the latency the render trims (DENOISE_LATENCY_SAMPLES).
+ */
+class HfDenoise extends AudioWorkletProcessor {
+  constructor(o) {
+    super();
+    this.p = o.processorOptions || {};
+    const hopSeconds = DN_HOP / sampleRate;
+    this.rise = Math.exp(-hopSeconds / 0.005);
+    this.fall = Math.exp(-hopSeconds / 0.08);
+    this.smoothing = Math.exp(-hopSeconds / 0.025);
+    this.subLength = Math.ceil(DN_WINDOW_SECONDS / hopSeconds / DN_SUBWINDOWS);
+    this.subFrames = 0;
+    this.power = new Float64Array(DN_BINS);
+    this.smoothed = new Float64Array(DN_BINS);
+    this.current = new Float64Array(DN_BINS).fill(Infinity);
+    this.past = Array.from({ length: DN_SUBWINDOWS }, () => new Float64Array(DN_BINS).fill(Infinity));
+    this.gain = new Float64Array(DN_BINS).fill(1);
+    this.clean = new Float64Array(DN_BINS);
+    this.re = [];
+    this.im = [];
+    this.clear();
+    this.port.onmessage = (e) => {
+      if (e.data && e.data.__hfDispose) { this.dead = true; return; }
+      if (e.data && e.data.__hfReset) { this.clear(); return; }
+      this.p = { ...this.p, ...e.data };
+    };
+  }
+  /** Drops the signal in flight on a seek; the room's noise floor is kept. */
+  clear() {
+    this.inputs = [];
+    this.outputs = [];
+    this.at = 0;
+    this.filled = 0;
+    this.heard = 0;
+  }
+  frame(channels) {
+    const power = this.power;
+    power.fill(0);
+    let newest = 0;
+    for (let ch = 0; ch < channels; ch++) {
+      const inp = this.inputs[ch], re = this.re[ch], im = this.im[ch];
+      for (let n = 0; n < DN_N; n++) {
+        const x = inp[(this.at + n) % DN_N];
+        if (n >= DN_N - DN_HOP) newest += x * x;
+        re[n] = x * dnWindow[n];
+        im[n] = 0;
+      }
+      dnFft(re, im, 1);
+      for (let k = 0; k < DN_BINS; k++) power[k] += re[k] * re[k] + im[k] * im[k];
+    }
+    if (++this.subFrames >= this.subLength) {
+      this.subFrames = 0;
+      const oldest = this.past.shift();
+      oldest.set(this.current);
+      this.past.push(oldest);
+      this.current.fill(Infinity);
+    }
+    // Digital silence (before the first clip, in a gap, or a ring a seek just
+    // cleared) is not the room: the floor learns only from a whole frame of sound.
+    this.heard = newest > 1e-12 ? this.heard + 1 : 0;
+    const learning = this.heard >= DN_N / DN_HOP;
+    const primed = this.heard === DN_N / DN_HOP;
+    const floor = dbToLin(-(this.p.reduction ?? 12));
+    const { smoothed, current, past, gain, clean } = this;
+    // Half a window of sound must be heard before the floor is trusted, so a
+    // track that opens on a word does not take the word for the room.
+    const trusted = past.filter((sub) => sub[0] < Infinity).length >= DN_SUBWINDOWS / 2;
+    for (let k = 0; k < DN_BINS; k++) {
+      smoothed[k] = primed ? power[k] : power[k] + this.smoothing * (smoothed[k] - power[k]);
+      if (learning && smoothed[k] < current[k]) current[k] = smoothed[k];
+      let lowest = current[k];
+      for (let s = 0; s < DN_SUBWINDOWS; s++) if (past[s][k] < lowest) lowest = past[s][k];
+      let target = 1;
+      if (trusted) {
+        const noise = Math.max(DN_BIAS * lowest, 1e-30);
+        const prior = DN_CARRY * (clean[k] / noise) + (1 - DN_CARRY) * Math.max(power[k] / noise - 1, 0);
+        target = prior / (1 + prior);
+        clean[k] = target * target * power[k];
+        if (target < floor) target = floor;
+      }
+      const c = target > gain[k] ? this.rise : this.fall;
+      gain[k] = target + c * (gain[k] - target);
+    }
+    for (let ch = 0; ch < channels; ch++) {
+      const re = this.re[ch], im = this.im[ch], out = this.outputs[ch];
+      for (let k = 0; k < DN_BINS; k++) {
+        re[k] *= gain[k]; im[k] *= gain[k];
+        if (k > 0 && k < DN_N / 2) { re[DN_N - k] *= gain[k]; im[DN_N - k] *= gain[k]; }
+      }
+      dnFft(re, im, -1);
+      for (let n = 0; n < DN_N; n++) out[(this.at + n) % DN_N] += re[n] * dnWindow[n] * DN_SCALE;
+    }
+  }
+  process(inputs, outputs) {
+    if (this.dead) return false;
+    const i = inputs[0], o = outputs[0];
+    if (!i || !i.length) return true;
+    const channels = i.length;
+    for (let ch = 0; ch < channels; ch++) {
+      if (this.inputs[ch]) continue;
+      this.inputs[ch] = new Float64Array(DN_N);
+      this.outputs[ch] = new Float64Array(DN_N);
+      this.re[ch] ??= new Float64Array(DN_N);
+      this.im[ch] ??= new Float64Array(DN_N);
+    }
+    // A channel that drops out starts clean when it returns instead of replaying what it held.
+    this.inputs.length = channels;
+    this.outputs.length = channels;
+    for (let n = 0; n < i[0].length; n++) {
+      for (let ch = 0; ch < channels; ch++) {
+        const out = this.outputs[ch];
+        o[ch][n] = out[this.at];
+        out[this.at] = 0;
+        this.inputs[ch][this.at] = i[ch][n];
+      }
+      this.at = (this.at + 1) % DN_N;
+      if (++this.filled === DN_HOP) {
+        this.filled = 0;
+        this.frame(channels);
+      }
+    }
+    return true;
+  }
+}
+registerProcessor("hf-denoise", HfDenoise);
 
 class HfBitcrush extends AudioWorkletProcessor {
   constructor(o) {
