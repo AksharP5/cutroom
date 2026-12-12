@@ -83,13 +83,14 @@ type MediaInput = {
 };
 /** A run with its file on disk and, when graded, the baked grade FFmpeg reads. */
 /** A run as one picture; the pictures beneath it are pieces of their own. */
-type Picture = Omit<SourceSegment, "under">;
+type Picture = Omit<SourceSegment, "under" | "overlays">;
 type Piece = Picture &
   MediaInput & {
     /** Lookups for the clip's grade, and the adjustments above it when they follow at once. */
     cubes: string[];
-    /** The overlays' layers, in track order. */
-    foregrounds?: TitleLayer[];
+    /** Captured layer ids and cutouts, in track order. */
+    overlays?: (string | Piece)[];
+    foregrounds?: (TitleLayer | Piece)[];
     adjustmentCubes: string[];
     overTitleCubes: string[];
     /** The pictures beneath this one that still show, bottom-up. */
@@ -154,7 +155,7 @@ function partition(pieces: Piece[]) {
 
 /**
  * Checks every source the plan uses. Returns why the browser must draw it instead: FFmpeg reads
- * only indexed SDR video without alpha at the composition's own aspect ratio.
+ * only indexed SDR video at the composition's own aspect ratio. Only prepared cutouts carry alpha.
  */
 export async function prepareDirectExport(
   plan: DirectPlan,
@@ -178,9 +179,19 @@ export async function prepareDirectExport(
     under = [],
   }: SourceSegment): SourceSegment[] =>
     under.map((layer) => ({ kind: "source", start, end, ...layer }));
-  const layers = segments.flatMap((segment) => [...beneath(segment), segment]);
+  const overlaysOf = ({ start, end, overlays }: SourceSegment) =>
+    overlays?.map((layer) =>
+      typeof layer === "string"
+        ? layer
+        : { ...layer, kind: "source" as const, start, end },
+    );
+  const layers: SourceSegment[] = segments.flatMap((segment) => [
+    ...beneath(segment),
+    segment,
+    ...(overlaysOf(segment) ?? []).filter((layer) => typeof layer !== "string"),
+  ]);
   const sources = new Map<string, MediaInput>();
-  for (const { src, still } of layers) {
+  for (const { src, still, cutout } of layers) {
     if (sources.has(src)) continue;
     // The browser asks the capture server for the decoded path, which this same boundary checks.
     const path = await Promise.resolve()
@@ -206,11 +217,16 @@ export async function prepareDirectExport(
       return { reason: `${src} has a different aspect ratio` };
     if (
       isHdrColorSpace(metadata.colorSpace) ||
-      metadata.hasAlpha ||
-      ["vp8", "vp9", "prores"].includes(metadata.videoCodec)
+      (cutout
+        ? !metadata.hasAlpha || metadata.videoCodec !== "prores"
+        : metadata.hasAlpha ||
+          ["vp8", "vp9", "prores"].includes(metadata.videoCodec))
     )
       return { reason: `${src} needs HDR or alpha compositing` };
-    const source = await sourcePictures(path, { projectDir, signal });
+    const source = await sourcePictures(path, {
+      projectDir: cutout ? undefined : projectDir,
+      signal,
+    });
     if (!source) return { reason: `${src} has no presentation index` };
     const after =
       before && (await readPictureRevision(path).catch(() => undefined));
@@ -365,9 +381,13 @@ export async function prepareDirectExport(
   for (const segment of segments) {
     const under = [];
     for (const layer of beneath(segment)) under.push(await piece(layer));
+    const overlays = [];
+    for (const layer of overlaysOf(segment) ?? [])
+      overlays.push(typeof layer === "string" ? layer : await piece(layer));
     pieces.push({
       ...(await piece(segment)),
       ...(under.length && { under }),
+      ...(overlays.length && { overlays }),
     });
   }
   return { pieces };
@@ -404,11 +424,11 @@ const graphPath = (path: string) =>
 const gradeLookup = (cube: string) =>
   `lut3d=file=${graphPath(cube)}:interp=trilinear`;
 
-const gradeFilters = (cubes: string[]) =>
+const gradeFilters = (cubes: string[], cutout = false) =>
   cubes.length
     ? [
         "scale=flags=accurate_rnd+full_chroma_int",
-        "format=gbrp",
+        cutout ? "format=gbrap" : "format=gbrp",
         ...cubes.map(gradeLookup),
       ]
     : [];
@@ -602,7 +622,13 @@ function placed({
  */
 function evenPlacement(piece: Piece, frame: { width: number; height: number }) {
   const { placement } = piece;
-  if (!placement || piece.still || piece.cubes.length || placement.opacity < 1)
+  if (
+    !placement ||
+    piece.still ||
+    piece.cutout ||
+    piece.cubes.length ||
+    placement.opacity < 1
+  )
     return null;
   const box = { left: 0, top: 0, right: frame.width, bottom: frame.height };
   const shown = visibleRect(box, placement.crop, frame);
@@ -698,7 +724,7 @@ type EncodePart = {
   cache?: NonNullable<Awaited<ReturnType<typeof sourcePartCache>>>;
 };
 
-function plainVideo(piece: Picture & { under?: unknown }) {
+function plainVideo(piece: SourceSegment | Piece) {
   return (
     !piece.overlays &&
     !piece.still &&
@@ -767,7 +793,7 @@ async function encodePartAttempt(
     onto?: string,
   ) => {
     const frames = piece.end - piece.start;
-    const grade = gradeFilters(piece.cubes);
+    const grade = gradeFilters(piece.cubes, piece.cutout);
     const finish = rgb ? [] : delivered;
     sources[index] = piece.src;
     if (piece.zoom && (piece.still || piece.placement))
@@ -992,20 +1018,46 @@ async function encodePartAttempt(
       );
       continue;
     }
-    // Grades above a title see the footage and title together, so they composite in RGB, as
-    // the browser does and as an untitled frame grades. Otherwise a title blends in matching
+    // Cutouts and grades above a title composite in RGB. Otherwise a title blends in matching
     // BT.709 YUV so fully clear title pixels leave the normalized source samples alone.
     const overTitle = piece.overTitleCubes.map(gradeLookup);
-    const rgb = !!piece.foregrounds && overTitle.length > 0;
-    const base = stack(layers, adjustments, rgb);
+    const rgb =
+      !!piece.foregrounds &&
+      (overTitle.length > 0 ||
+        piece.foregrounds.some((layer) => !("overlay" in layer)));
+    // Upper adjustments grade the transparent track composite, not the page behind it.
+    const page = overTitle.length ? layers[0]!.piece.placement?.beneath : null;
+    if (page)
+      chains.push(
+        `color=c=black@0:s=${width}x${height}:r=${rate},format=gbrap,trim=end_frame=${piece.end - piece.start}[clear${index}]`,
+      );
+    const base = stack(
+      layers,
+      adjustments,
+      rgb,
+      page ? `clear${index}` : undefined,
+    );
     if (!piece.foregrounds) {
       chains.push(`${base}[p${index}]`);
       continue;
     }
     chains.push(`${base}[s${index}_0]`);
+    const finish = rgb
+      ? [...overTitle, ...(page ? ["format=gbrap"] : delivered)].join(",")
+      : deliveryTags;
     // Each overlay draws over the ones below it, as the browser stacks their tracks.
     for (const [order, foreground] of piece.foregrounds.entries()) {
       const layer = opened++;
+      const below = `s${index}_${order}`;
+      const last = order === piece.foregrounds.length - 1;
+      const above = last
+        ? `,${finish}[${page ? "graded" : "p"}${index}]`
+        : `[s${index}_${order + 1}]`;
+      if (!("overlay" in foreground)) {
+        const cutout = draw(foreground, layer, [], true, below);
+        chains.push(`${cutout}${above}`);
+        continue;
+      }
       const offset = piece.start - foreground.start;
       // The layer is intra-frame. Seek to its packet, not a fractional frame that can round back.
       inputs[layer] = [
@@ -1016,22 +1068,24 @@ async function encodePartAttempt(
         foreground.path,
       ];
       const title = `[${layer}:v]trim=end_frame=${piece.end - piece.start},settb=1/${fps.num},setpts=N*${fps.den}`;
-      const below = `[s${index}_${order}]`;
-      const last = order === piece.foregrounds.length - 1;
-      const above = last ? `[p${index}]` : `[s${index}_${order + 1}]`;
       // The title layer is limited-range BT.709 with straight alpha; naming the matrix keeps the
       // conversion from depending on how FFmpeg carries the tag.
       if (rgb)
         chains.push(
           `${title},scale=in_color_matrix=bt709:in_range=tv:flags=accurate_rnd,format=gbrap[title${index}_${order}]`,
-          `${below}[title${index}_${order}]${["overlay=shortest=1:format=gbrp:alpha=straight", ...(last ? [...overTitle, ...delivered] : [])].join(",")}${above}`,
+          `[${below}][title${index}_${order}]overlay=shortest=1:format=gbrp:alpha=straight${above}`,
         );
       else
         chains.push(
           `${title},${deliveryMatrix},format=yuva420p[title${index}_${order}]`,
-          `${below}[title${index}_${order}]overlay=shortest=1:format=yuv420:alpha=straight${last ? `,${deliveryTags}` : ""}${above}`,
+          `[${below}][title${index}_${order}]overlay=shortest=1:format=yuv420:alpha=straight${above}`,
         );
     }
+    if (page)
+      chains.push(
+        `color=c=${page.replace("#", "0x")}:s=${width}x${height}:r=${rate},format=gbrp[page${index}]`,
+        `[page${index}][graded${index}]overlay=shortest=1:format=gbrp,${delivered.join(",")}[p${index}]`,
+      );
   }
   const total = pieces.reduce((sum, piece) => sum + piece.end - piece.start, 0);
   // Each piece is tagged BT.709 limited-range 4:2:0, as the capture path writes.
@@ -1177,18 +1231,21 @@ export async function encodeSourceParts(
     path: join(partsDir, `source-${String(index).padStart(4, "0")}.mp4`),
   }));
   const titled = (part: (typeof parts)[number]) =>
-    part.pieces.some((piece) => piece.overlays);
+    part.pieces.some((piece) =>
+      piece.overlays?.some((layer) => typeof layer === "string"),
+    );
   // Untitled parts go first, so they encode while the title layers are captured.
   const queue = [
     ...parts.filter((part) => !titled(part)),
     ...parts.filter(titled),
   ];
   const layered = async (part: (typeof parts)[number]) => {
-    if (!titled(part)) return part.pieces;
-    const layers = (await input.titles) ?? [];
+    const layers = titled(part) ? ((await input.titles) ?? []) : [];
     return part.pieces.map((piece) => {
       if (!piece.overlays) return piece;
       const foregrounds = piece.overlays.map((overlay) => {
+        if (typeof overlay !== "string")
+          return { ...overlay, start: piece.start, end: piece.end };
         const layer = layers.find(
           (layer) =>
             layer.overlay === overlay &&
