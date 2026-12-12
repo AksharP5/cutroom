@@ -134,6 +134,25 @@ test.skipIf(!Bun.which("ffmpeg"))(
   },
 );
 
+test.skipIf(!Bun.which("ffmpeg") || process.platform === "win32")(
+  "playback holds a running filmstrip until the viewer goes quiet",
+  async () => {
+    const f = await controlledFixture();
+    try {
+      const strip = () => f.media.request(f.project, "one.mp4", "filmstrip");
+      await strip();
+      await until(() => Bun.file(f.log).exists(), Boolean);
+      f.media.viewerActive();
+      await writeFile(`${f.release}-one.mp4`, "");
+      await Bun.sleep(250);
+      expect((await strip()).state.status).toBe("running");
+      await until(strip, (result) => !!result.artifact);
+    } finally {
+      await f.close();
+    }
+  },
+);
+
 test.skipIf(!Bun.which("ffmpeg") || process.platform !== "linux")(
   "a crashed media worker loses its FFmpeg child, and a failed request can retry",
   async () => {

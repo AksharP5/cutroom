@@ -194,11 +194,16 @@ export function createMediaService(
   const jobs = new Map<string, MediaJob>();
   /** Filmstrips being made, by cache key. */
   const films = new Map<string, FilmWork>();
-  /** Sheet decodes running across every strip: one single-threaded FFmpeg per CPU. */
+  const cpus = availableParallelism();
+  const sheetLimit =
+    process.platform === "win32" ? Math.max(1, Math.floor(cpus / 4)) : cpus;
+  const previews = new Set<ReturnType<typeof startMediaWorker>>();
+  let resume: ReturnType<typeof setTimeout> | undefined;
+  /** Sheet decodes running across every strip. */
   let decoding = 0;
   const decoderWaiters: (() => void)[] = [];
   const decoder = async () => {
-    if (decoding < availableParallelism()) decoding++;
+    if (decoding < sheetLimit) decoding++;
     else await new Promise<void>((resolve) => decoderWaiters.push(resolve));
   };
   const freeDecoder = () => {
@@ -805,9 +810,14 @@ export function createMediaService(
               },
             );
             cancels.add(worker.cancel);
+            if (kind === "filmstrip" || kind === "scrub") {
+              previews.add(worker);
+              if (resume) worker.pause(true);
+            }
             try {
               await worker.done;
             } finally {
+              previews.delete(worker);
               cancels.delete(worker.cancel);
             }
             return tiles;
@@ -845,9 +855,7 @@ export function createMediaService(
             };
             for (;;) {
               // Strips being made share the decoders evenly.
-              if (
-                making.size >= Math.ceil(availableParallelism() / films.size)
-              ) {
+              if (making.size >= Math.ceil(sheetLimit / films.size)) {
                 await Promise.race(making.values());
                 continue;
               }
@@ -1054,6 +1062,16 @@ export function createMediaService(
   return {
     request,
     rampRun,
+    viewerActive() {
+      if (closing || process.platform === "win32") return;
+      if (resume) clearTimeout(resume);
+      else for (const worker of previews) worker.pause(true);
+      // A tab that closes or stops sending updates must not strand a paused encode.
+      resume = setTimeout(() => {
+        resume = undefined;
+        for (const worker of previews) worker.pause(false);
+      }, 2000);
+    },
     /** Whether a media job ran at any time in the last `ms`. */
     workedWithin(ms: number) {
       return running.size > 0 || performance.now() - lastFinished < ms;
@@ -1263,6 +1281,7 @@ export function createMediaService(
     },
     async dispose() {
       closing = true;
+      clearTimeout(resume);
       for (const job of jobs.values()) {
         if (
           job.machine.state.status !== "queued" &&
