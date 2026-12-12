@@ -156,6 +156,7 @@ declare global {
     __hfReseekGpu?: (time: number) => void;
     /** Run every adapter's discovery at the current time. Paused previews only. */
     __hfDiscoverAdapters?: () => void;
+    __hfLayoutSceneVideos?: (placed: HTMLVideoElement[], changed: Element[]) => void;
     /** Media Cutroom's footage pipeline draws itself: the runtime neither proxies nor releases it. */
     __cutroomParkedMedia?: ReadonlyMap<HTMLMediaElement, unknown>;
     /** Gates of Cutroom's auditioned media versions, after their effects. */

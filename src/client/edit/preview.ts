@@ -975,6 +975,7 @@ export function connectPreview(
       latest: () => boolean,
       /** Called as the page starts the update; from then on it runs to its end. */
       started: () => void,
+      playing: boolean,
     ) {
       if (!timingAllowed || !timingRevision)
         throw new Error("The preview has no timing revision.");
@@ -1018,6 +1019,7 @@ export function connectPreview(
           mixSignature: snapshot.mix.signature,
           gains: snapshot.mix.gains,
           expectedRevision: timingRevision,
+          playing,
           time,
         },
         signal,
