@@ -147,6 +147,21 @@ test("a late NTSC half-tick still resolves with FFprobe's approximate rate", () 
   expectPicture(index, frames(89_970, { num: 60000, den: 1001 }), 2);
 });
 
+test("the 10 µs lead reaches a shifted MKV boundary at the same time for preview and export", () => {
+  const index = {
+    tick: msTick,
+    offset: micros(0),
+    ticks: [100, 117, 133, 150, 190, 206],
+    step: stepOf(sixty),
+  };
+  for (const us of [189_989, 189_990, 189_991]) {
+    const expected = us < 189_990 ? 3n : 4n;
+    expect(pictureAt(index, micros(us))).toBe(expected);
+    expect(pictureAt(index, us / 1e6)).toBe(expected);
+    expect(timePicture(index, (us + 10) / 1e6)).toBe(expected);
+  }
+});
+
 test("genuine VFR and constant integer-tick streams keep their timestamps even with a fractional nominal rate", async () => {
   const base = { tick: msTick, offset: micros(0), step: stepOf(sixty) };
   const integer = {
@@ -261,6 +276,7 @@ test.skipIf(!ready)(
       await ffmpeg("-i", raw, "-t", "2.0", "-c", "copy", cut);
       for (const index of await indexes(cut, dir)) {
         expect("ticks" in index).toBe(true);
+        expect(timePicture(index, 19 / 60)).toBe(19n);
         for (let f = 0; f <= 120; f++) {
           expectPicture(index, frames(f, sixty), f);
           expect(pictureSeek(index, BigInt(f))).toBeGreaterThanOrEqual(f / 60);

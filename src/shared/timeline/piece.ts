@@ -719,10 +719,26 @@ export function pictureAt(
   let bound: number;
   let slot: bigint | undefined;
   if (typeof elapsed === "number") {
-    const position = (elapsed + MEDIA_ELEMENT_LEAD_SECONDS) / secondsOf(tick);
-    bound = Math.floor(position);
-    if (grid && Math.round(position) > bound)
-      slot = BigInt(Math.floor((position * Number(grid.d)) / Number(grid.n)));
+    const nearest = Math.round(
+      (elapsed + MEDIA_ELEMENT_LEAD_SECONDS) / secondsOf(tick),
+    );
+    // Compare in source seconds. Subtracting a nonzero start can put an exact
+    // tick just below its integer, and adding the lead can round down too.
+    const reached = (n: bigint, d = 1n) => {
+      const start = add(origin, fraction(n * tick.n, d * tick.d));
+      return (
+        Number(time) + MEDIA_ELEMENT_LEAD_SECONDS >= secondsOf(start) ||
+        time === secondsOf(subtract(start, micros(PICTURE_LEAD_US)))
+      );
+    };
+    bound = nearest;
+    if (!reached(BigInt(nearest))) {
+      bound--;
+      if (grid) {
+        const candidate = halfUp(BigInt(nearest) * grid.d, grid.n);
+        if (reached(candidate * grid.n, grid.d)) slot = candidate;
+      }
+    }
   } else {
     const since = add(elapsed, micros(PICTURE_LEAD_US));
     const num = since.n * tick.d;
