@@ -1017,7 +1017,10 @@ export function connectPreview(
       signal.throwIfAborted();
       if (!latest()) return false;
       if ("caption" in snapshot) {
-        const { caption } = snapshot;
+        const { preload, ...caption } = snapshot.caption;
+        // A font load can outlive its edit. Keep it separate from the write.
+        await request("caption-font", { name: caption.name, preload }, signal);
+        if (!latest()) return false;
         const reply = await request(
           "timing",
           { caption, expectedRevision: timingRevision, time },

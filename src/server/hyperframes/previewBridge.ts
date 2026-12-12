@@ -4043,16 +4043,22 @@ function installPreviewBridge(
     // Every other command starts from the playhead's true time.
     if (!scrub && data.action !== "paint") applySeeks();
     void (async () => {
-      const caption =
-        data.action === "timing" && "caption" in data ? data.caption : null;
-      if (
-        caption &&
-        typeof caption === "object" &&
-        "preload" in caption &&
-        typeof caption.preload === "string"
-      )
-        await document.fonts.load(caption.preload);
       switch (data.action) {
+        case "caption-font": {
+          if (
+            !("name" in data) ||
+            typeof data.name !== "string" ||
+            !("preload" in data) ||
+            typeof data.preload !== "string" ||
+            win.__player?.isPlaying()
+          )
+            throw new Error("Cannot prepare the paused caption.");
+          const text = document.querySelector(
+            `[data-hf-scene="${CSS.escape(data.name)}"] .caption-group:not([data-hf-clip-hidden])`,
+          )?.textContent;
+          if (text) await document.fonts.load(data.preload, text);
+          break;
+        }
         case "track-gains": {
           const changes = "gains" in data ? trackGains(data.gains) : null;
           if (
@@ -4320,7 +4326,12 @@ function installPreviewBridge(
             data.time < 0
           )
             throw new Error("The preview timing revision changed.");
-          if (caption && typeof caption === "object") {
+          if (
+            "caption" in data &&
+            data.caption &&
+            typeof data.caption === "object"
+          ) {
+            const caption = data.caption;
             if (
               !("name" in caption) ||
               typeof caption.name !== "string" ||
@@ -4367,7 +4378,7 @@ function installPreviewBridge(
               .querySelector('meta[name="cutroom-mix-signature"]')
               ?.removeAttribute("content");
             win.__hfDiscoverAdapters();
-            seekRuntime(data.time);
+            seekRuntime(win.__player.getTime());
             confirmedStructure = liveStructure();
             timingScenes = next;
             resumeAdjustment?.();
