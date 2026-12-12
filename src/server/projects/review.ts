@@ -257,12 +257,23 @@ export function createReviewService(store: ProjectStore) {
     state: ReviewFile,
     origin?: string,
   ) => {
-    await mkdir(await projectStatePath(project, ".cutroom", true), {
-      recursive: true,
-    });
     const known = snapshots.get(project.path);
+    const writeLedger = known?.state.ledger !== state.ledger;
+    const raw =
+      known && known.raw !== null && known.state.items === state.items
+        ? known.raw
+        : JSON.stringify({
+            schemaVersion: 1,
+            clipEdits: [],
+            items: state.items,
+          }) + "\n";
+    const writeItems = known?.raw !== raw;
+    if (writeLedger || writeItems)
+      await mkdir(await projectStatePath(project, ".cutroom", true), {
+        recursive: true,
+      });
     let ledgerRaw = known?.ledgerRaw ?? null;
-    if (known?.state.ledger !== state.ledger) {
+    if (writeLedger) {
       ledgerRaw =
         JSON.stringify({ schemaVersion: 1, ledger: state.ledger }) + "\n";
       await atomicWrite(
@@ -271,10 +282,7 @@ export function createReviewService(store: ProjectStore) {
         origin,
       );
     }
-    const raw =
-      JSON.stringify({ schemaVersion: 1, clipEdits: [], items: state.items }) +
-      "\n";
-    if (known?.raw !== raw)
+    if (writeItems)
       await atomicWrite(
         await projectStatePath(project, REVIEW_STATE_PATH, true),
         raw,
@@ -298,10 +306,13 @@ export function createReviewService(store: ProjectStore) {
   };
 
   const readState = async (project: Project): Promise<ReviewFile> => {
-    const path = await projectStatePath(project, REVIEW_STATE_PATH, true);
+    const [path, ledgerPath] = await Promise.all([
+      projectStatePath(project, REVIEW_STATE_PATH, true),
+      projectStatePath(project, REVIEW_LEDGER_PATH, true),
+    ]);
     const [raw, ledgerRaw] = await Promise.all([
       readOptional(path),
-      readOptional(await projectStatePath(project, REVIEW_LEDGER_PATH, true)),
+      readOptional(ledgerPath),
     ]);
     const cached = snapshots.get(project.path);
     if (cached && cached.raw === raw && cached.ledgerRaw === ledgerRaw)
@@ -1039,11 +1050,10 @@ export function createReviewService(store: ProjectStore) {
         const { value, entry } = await work();
         try {
           const after = await clipVersions(project, composition);
-          const changed = new Set(
-            [...before.keys(), ...after.keys()].filter(
-              (id) => before.get(id) !== after.get(id),
-            ),
-          );
+          const changed = new Set<string | null>();
+          for (const [id, sig] of after)
+            if (before.get(id) !== sig) changed.add(id);
+          for (const id of before.keys()) if (!after.has(id)) changed.add(id);
           for (const id of options.shiftedClipIds?.(value) ?? [])
             changed.delete(id);
           if (!changed.size) return value;
@@ -1510,6 +1520,9 @@ export function reviewDigest(project: Project, items: ReviewItem[]) {
 
 /** Compares note content regardless of key order, as saved by different files. */
 function sameContent(a: object, b: object) {
+  if (a === b) return true;
+  if (Array.isArray(a) && Array.isArray(b) && a.length === 0 && b.length === 0)
+    return true;
   const canonical = (value: object) =>
     JSON.stringify(value, (_key, inner: unknown) =>
       inner && typeof inner === "object" && !Array.isArray(inner)
