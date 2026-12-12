@@ -131,14 +131,16 @@ function ticksIndex(
   offset: ExactTime,
   values: ArrayLike<number>,
   rate: Fps | null | undefined,
+  vfr: boolean,
 ): PictureIndex {
   return {
     tick,
     offset,
     ticks: values,
-    ...(isQuantizedCadence(values, tickStep(tick, rate)) && {
-      quantized: true,
-    }),
+    ...(!vfr &&
+      isQuantizedCadence(values, tickStep(tick, rate)) && {
+        quantized: true,
+      }),
   };
 }
 
@@ -1216,6 +1218,7 @@ async function readPictures(
           packetOffset,
           presented.map(({ pts }) => Number(pts)),
           fps,
+          Boolean(vfr),
         );
 
   const streamDuration =
@@ -1266,7 +1269,7 @@ type StoredPictureV2 = {
   end?: { time: StoredExactTuple; from: PlayableEnd["from"] };
   index:
     | { origin: StoredExactTuple; rate: Fps; count: string }
-    | { tick: StoredExactTuple; offset: StoredExactTuple };
+    | { tick: StoredExactTuple; offset: StoredExactTuple; q: boolean };
   n: number;
   p0: string;
   pd: StoredRunSeries<StoredScalar>;
@@ -1355,7 +1358,11 @@ function serializeCachedPictures(data: PictureData | null): string {
     ...(end ? { end: { time: toExactTuple(end.time), from: end.from } } : {}),
     index:
       "ticks" in index
-        ? { tick: toExactTuple(index.tick), offset: toExactTuple(index.offset) }
+        ? {
+            tick: toExactTuple(index.tick),
+            offset: toExactTuple(index.offset),
+            q: Boolean(index.quantized),
+          }
         : {
             origin: toExactTuple(index.origin),
             rate: index.rate,
@@ -1587,14 +1594,19 @@ function parseCachedV2(record: Record<string, unknown>): PictureData | null {
   } else {
     const indexTick = parseExactTimeV2(rawIndex.tick);
     const offset = parseExactTimeV2(rawIndex.offset);
-    if (!indexTick || !offset) return null;
+    if (!indexTick || !offset || typeof rawIndex.q !== "boolean") return null;
     const indexTicks = new Array<number>(n);
     for (let i = 0; i < n; i++) {
       const pts = packets[i]!.pts;
       if (pts > MAX_SAFE_BIGINT || pts < MIN_SAFE_BIGINT) return null;
       indexTicks[i] = Number(pts);
     }
-    index = ticksIndex(indexTick, offset, indexTicks, rate);
+    index = {
+      tick: indexTick,
+      offset,
+      ticks: indexTicks,
+      ...(rawIndex.q && { quantized: true }),
+    };
   }
 
   return {
@@ -1638,7 +1650,12 @@ function parseCachedV1(record: Record<string, unknown>): PictureData | null {
       if (typeof t !== "number" || !Number.isSafeInteger(t)) return null;
       indexTicks[i] = t;
     }
-    index = ticksIndex(indexTick, offset, indexTicks, rate);
+    index = {
+      tick: indexTick,
+      offset,
+      ticks: indexTicks,
+      ...(rawIndex.quantized === true && { quantized: true }),
+    };
   }
 
   if (!Array.isArray(record.keys)) return null;
@@ -1863,6 +1880,7 @@ export function pictureSourceWire({
       tick: timeText(index.tick),
       offset: timeText(index.offset),
       ticks: encodeTicks(index.ticks, tickStep(index.tick, rate)),
+      ...(index.quantized && { quantized: true }),
     },
     end: endText,
   };

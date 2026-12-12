@@ -2,7 +2,6 @@ import { MEDIA_ELEMENT_LEAD_SECONDS } from "@hyperframes/core/runtime/media-cloc
 import {
   fraction,
   frames,
-  isQuantizedCadence,
   micros,
   pictureAt,
   resolvePiece,
@@ -32,7 +31,7 @@ type TickRuns = { first: number; step: Text; runs: number[] };
 export type PictureSourceWire = {
   index:
     | { origin: Text; rate: Fps; count: Text }
-    | { tick: Text; offset: Text; ticks: TickRuns };
+    | { tick: Text; offset: Text; ticks: TickRuns; quantized?: true };
   end: Text | null;
 };
 /** A source file's picture index and the playable end its loops wrap at. */
@@ -148,7 +147,7 @@ function decodeTicks({ first, step: stepText, runs }: TickRuns) {
       ticks[k++] = first + Number(roundDiv(slot * step.n, step.d)) + residual;
     }
   }
-  return { step, ticks };
+  return ticks;
 }
 
 /** Null for anything that is not a picture source, such as a file with no video. */
@@ -195,7 +194,13 @@ export function readPictureSource(body: unknown): PictureSource | null {
     !runs.runs.every((value) => Number.isSafeInteger(value))
   )
     return null;
-  const { step, ticks } = decodeTicks({
+  if (
+    "quantized" in index &&
+    index.quantized !== undefined &&
+    typeof index.quantized !== "boolean"
+  )
+    return null;
+  const ticks = decodeTicks({
     first: Number(runs.first),
     step: String(runs.step),
     runs: runs.runs,
@@ -206,7 +211,8 @@ export function readPictureSource(body: unknown): PictureSource | null {
       tick: readTime(index.tick),
       offset: readTime(index.offset),
       ticks,
-      ...(isQuantizedCadence(ticks, step) && { quantized: true }),
+      ...("quantized" in index &&
+        index.quantized === true && { quantized: true }),
     },
     end,
   };
