@@ -3,6 +3,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import {
   GradeLutSaveSchema,
+  GradeMatchSchema,
   LutImportSchema,
 } from "../../shared/timeline/grade";
 
@@ -44,6 +45,21 @@ export function registerGradeTools(
     },
     ({ projectId: id, ...input }) =>
       request(`${project(id)}/luts`, "POST", input),
+  );
+  server.registerTool(
+    "grade_match",
+    {
+      description:
+        "Match a source to a project still using the ungraded middle frame of its first timeline clip. Replace its source grade with a new 33-point LUT in one undo step, keeping individual clip overrides. Returns path, revision and before/after Lab anchors (L percentiles 5/50/95 and mean a, b) for skin and rest, or whole.",
+      inputSchema: { projectId, ...GradeMatchSchema.shape },
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        openWorldHint: false,
+      },
+    },
+    ({ projectId: id, ...input }) =>
+      request(`${project(id)}/grade/match`, "POST", input),
   );
   server.registerTool(
     "grade_save_lut",
