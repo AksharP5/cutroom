@@ -185,10 +185,6 @@ export function Viewer({
     if (revision && /(?:^|\/)gsap\.min\.js$/i.test(change.path))
       pipeline.current?.refreshDependencies();
   }, [revision, change.path]);
-  useEffect(() => {
-    for (const connection of connections.current.values())
-      connection.pipeline(pipelineActive, pipelineDrawn, pipelineNative);
-  }, [pipelineActive, pipelineDrawn, pipelineNative]);
   const draftId = useProjectNotes(
     (state) => state.projects[projectId]?.draft?.id,
   );
@@ -236,6 +232,22 @@ export function Viewer({
     rampSwap.current?.gen !== handoff.candidate.gen
       ? handoff.candidate
       : handoff.confirmed;
+  const fallback = usePipeline((state) => state.fallback);
+  const still = fallback === "unavailable" ? null : fallback;
+  const sameTimeline = useTimeline(
+    ({ view }) => still !== null && still.revision === view?.revision,
+  );
+  const keepCanvas = useTransport(
+    ({ frame }) => sameTimeline && frame === still?.frame,
+  );
+  const currentDocument =
+    handoff.confirmed?.revision === revision || mixedRevision === revision;
+  const parked = fallback && !currentDocument ? handoff.confirmed?.gen : null;
+  useLayoutEffect(() => {
+    for (const [gen, connection] of connections.current)
+      if (gen !== parked)
+        connection.pipeline(pipelineActive, pipelineDrawn, pipelineNative);
+  }, [pipelineActive, pipelineDrawn, pipelineNative, parked]);
 
   const waitLabel = useRef<HTMLDivElement>(null);
   const [showWait] = useState(() =>
@@ -273,12 +285,14 @@ export function Viewer({
         canvas.dataset.standin === "false";
       const ready =
         handoff.kind === "showing" &&
-        (handoff.confirmed?.revision === revision ||
-          mixedRevision === revision) &&
+        currentDocument &&
         preview !== null &&
         !preview.hasAttribute("data-seek-pending") &&
         preview.getAttribute("data-standin") !== "true" &&
         (!pipelineActive || state.kind !== "stopped" || canvasShows);
+      if (fallback && ready) usePipeline.setState({ fallback: null });
+      else if (still && handoff.kind === "failed")
+        usePipeline.setState({ fallback: "unavailable" });
       // The preview confirms an edit's document a few hundred milliseconds after the canvas
       // draws it. A canvas drawn from the composition's latest saved bytes already holds the edit;
       // one from before it, such as an agent's edit the timeline has not read yet, does not.
@@ -290,11 +304,15 @@ export function Viewer({
         change.version !== null &&
         canvas.dataset.source === change.version;
       if (ready || canvasCurrent) showWait(null);
+      else if (fallback === "unavailable")
+        showWait("Preview unavailable", true);
       else if (preparationMessage) showWait(preparationMessage, true);
+      else if (fallback && !keepCanvas) showWait("Preparing preview", true);
       else if (
         state.kind === "stopped" &&
         handoff.confirmed &&
-        (handoff.kind === "loading" ||
+        (fallback ||
+          handoff.kind === "loading" ||
           handoff.kind === "promoting" ||
           preview?.hasAttribute("data-seek-pending") ||
           preview?.getAttribute("data-standin") === "true" ||
@@ -329,7 +347,9 @@ export function Viewer({
     handoff,
     change,
     composition,
-    mixedRevision,
+    currentDocument,
+    fallback,
+    keepCanvas,
     pipelineActive,
     preparationMessage,
     showWait,
@@ -1529,7 +1549,8 @@ export function Viewer({
         <canvas
           ref={pipelineCanvas}
           className="edit-pipeline"
-          hidden={!pipelineActive}
+          hidden={!pipelineActive && !keepCanvas}
+          data-fallback={fallback ? true : undefined}
         />
         {slots.map((gen) => {
           const retained =

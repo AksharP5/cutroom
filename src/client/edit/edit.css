@@ -163,7 +163,8 @@
  * A candidate stays present in the compositor while it warms up. Its opacity is below half
  * a level in 8-bit output, so a different picture cannot show through the live one.
  */
-.edit-frame:not([data-live]):not([data-held]) {
+.edit-frame:not([data-live]):not([data-held]),
+.edit-pipeline[data-fallback] ~ .edit-frame {
   opacity: 0.001;
 }
 .edit-frame[data-retiring] {

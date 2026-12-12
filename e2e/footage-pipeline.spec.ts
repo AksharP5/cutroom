@@ -1125,6 +1125,52 @@ test("a ripple delete keeps the new footage visible while the old preview is ret
   );
 });
 
+test("a failed footage read after a ripple delete never uncovers the deleted frame", async ({
+  page,
+  request,
+}) => {
+  const created = await cutsProject(request, { num: 30, den: 1 });
+  await pictures(page, created, 30, [15], true, true);
+  const stage = page.locator(".edit-stage");
+  const shown = async () => {
+    const shot = (await page.locator(".edit-picture").screenshot()).toString(
+      "base64",
+    );
+    return (await compare(page, [shot], [shot]))[0]!.numbers[0];
+  };
+  await page.locator('[data-clip="v0"]').click();
+  await typeFrame(page, 15, 30);
+  await expect.poll(shown).toBe(15);
+  const fail = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  await page.route("**/isolated-preview?*", async (route) => {
+    await release.promise;
+    await route.continue();
+  });
+  await page.route("**/pipeline?*", async (route) => {
+    await fail.promise;
+    await route.abort();
+  });
+  try {
+    await page.keyboard.press("Delete");
+    await expect.poll(shown).toBe(62);
+    fail.resolve();
+    await expect(stage).toHaveAttribute("data-pipeline", "off");
+    await expect(page.locator("iframe[data-live]")).not.toHaveAttribute(
+      "data-seek-pending",
+    );
+    expect(await shown()).toBe(62);
+  } finally {
+    fail.resolve();
+    release.resolve();
+  }
+  await expect(stage).toHaveAttribute("data-preview-ready");
+  await expect(page.locator(".edit-pipeline")).toBeHidden();
+  expect(await shown()).toBe(62);
+  await typeFrame(page, 16, 30);
+  await expect.poll(shown).toBe(63);
+});
+
 test("a clip the pipeline cannot draw plays in HyperFrames on top while the pipeline draws the rest", async ({
   browser,
   request,
