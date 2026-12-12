@@ -167,7 +167,15 @@ const STYLE_RULES: Record<CaptionStyle, { weight: number; word: string }> = {
  * frame. Lines the runtime hides leave the layout, so only the lines on screen hold a live
  * animation however long the captions run.
  */
-function stylesheet(style: CaptionStyle, family: string, frame: CaptionsFrame) {
+export function captionAppearance(
+  { style, font }: Pick<Captions, "style" | "font">,
+  frame: CaptionsFrame,
+  page: string,
+) {
+  const family =
+    font === null
+      ? defaultFontFamily(declaredFonts(page))
+      : `"${font}",sans-serif`;
   const scope = `[data-composition-id="${frame.id}"]`;
   const size = Math.round(Math.min(frame.width, frame.height) * 0.056);
   const inset = captionInset(frame);
@@ -182,7 +190,7 @@ function stylesheet(style: CaptionStyle, family: string, frame: CaptionsFrame) {
   // error in the seeked clock and is far shorter than any frame.
   const reached = (time: string) =>
     `clamp(0, (var(--cutroom-caption-t) - ${time}) / 1s * 100000 + 2, 1)`;
-  return [
+  const css = [
     `@property --cutroom-caption-t{syntax:"<time>";inherits:true;initial-value:0s}`,
     `@keyframes cutroom-caption-clock{from{--cutroom-caption-t:0s}to{--cutroom-caption-t:var(--l)}}`,
     `${scope}{position:absolute;inset:0;overflow:visible;pointer-events:none}`,
@@ -197,6 +205,7 @@ function stylesheet(style: CaptionStyle, family: string, frame: CaptionsFrame) {
         ]
       : []),
   ].join("\n");
+  return { css, preload: `${weight} 1em ${family}` };
 }
 
 const seconds = (value: number) => String(canonicalSeconds(value));
@@ -273,15 +282,11 @@ export function renderCaptions(
         : "",
     )
     .join("");
-  const family =
-    captions.font === null
-      ? defaultFontFamily(declaredFonts(page))
-      : `"${captions.font}",sans-serif`;
   return `<!doctype html>
 <html lang="en"><head><meta charset="UTF-8"><title>Captions</title></head>
 <body><template>
 <style>
-${stylesheet(captions.style, family, frame)}
+${captionAppearance(captions, frame, page).css}
 </style>
 <div data-composition-id="${frame.id}" data-width="${frame.width}" data-height="${frame.height}" data-duration="${seconds(duration)}" ${CAPTIONS_ATTRIBUTE}="${CAPTIONS_VERSION}" data-caption-style="${captions.style}"${captions.font === null ? "" : ` data-caption-font="${captions.font}"`} data-caption-transcript="${escapeHtml(captions.transcriptId)}"${overrides}>
 <div class="caption-stage">
