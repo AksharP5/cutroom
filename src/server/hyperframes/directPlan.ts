@@ -41,7 +41,7 @@ import {
   transitionStyle,
 } from "../timeline/transitions.ts";
 import { isGradedAdjustment } from "./adjustmentCapture.ts";
-import { coversFrame, visibleRect } from "./directPlacement.ts";
+import { coversFrame, visibleRect, wholePixels } from "./directPlacement.ts";
 import type {
   DirectPlan,
   DirectPlanRefusal,
@@ -1162,7 +1162,7 @@ export function pageColour(
 
 /**
  * A video or image clip as Cutroom places it: a box filling the frame, plus the inspector's
- * Position, Scale, Rotation, whole-pixel Crop and Opacity. A video drawn as a plain copy carries
+ * Position, Scale, Rotation, Crop and Opacity. A video drawn as a plain copy carries
  * no placement. Whether it covers what lies beneath is the caller's to judge: a still's coverage
  * depends on its size, which the server reads before export.
  */
@@ -1236,8 +1236,6 @@ export function placedClip(
   if (!based("x") || !based("y"))
     return { reason: `${id} has a position without its baseline` };
   const crop = style.crop ?? { top: 0, right: 0, bottom: 0, left: 0 };
-  if (!Object.values(crop).every(Number.isInteger))
-    return { reason: `${id} crops part of a pixel` };
   const placement: Placement = {
     x: readPosition(attrs, "x") ?? 0,
     y: readPosition(attrs, "y") ?? 0,
@@ -1248,6 +1246,20 @@ export function placedClip(
     opacity: style.opacity ?? 1,
     beneath: frame.beneath,
   };
+  const box = { left: 0, top: 0, right: frame.width, bottom: frame.height };
+  const shown = visibleRect(box, crop, frame);
+  if (
+    !Object.values(crop).every(Number.isInteger) &&
+    (image ||
+      attrs[SCENE_ATTRIBUTE] !== "inset" ||
+      placement.scaleX > 1 ||
+      placement.scaleY > 1 ||
+      !shown ||
+      shown.right - shown.left < 1 ||
+      shown.bottom - shown.top < 1 ||
+      !wholePixels(placement, shown, frame))
+  )
+    return { reason: `${id} crops part of a pixel` };
   const fit =
     declarations
       .map((_, index) => VIDEO_FITS.get(keys[index]!))
@@ -1263,8 +1275,6 @@ export function placedClip(
     placement.opacity === 1;
   if (plain) return grade;
   // The worker refuses a video whose shape differs from the frame's, so its picture fills the box.
-  const box = { left: 0, top: 0, right: frame.width, bottom: frame.height };
-  if (!visibleRect(box, crop, frame))
-    return { reason: `${id} is cropped away` };
+  if (!shown) return { reason: `${id} is cropped away` };
   return { placement, ...grade };
 }

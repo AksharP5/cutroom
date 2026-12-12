@@ -3,6 +3,8 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { posix } from "node:path";
 import { z } from "zod";
 import type { Project } from "../../shared/project";
+import { ExportLoudnessSchema } from "../../shared/export";
+import type { ExportLoudness } from "../../shared/export";
 import {
   SourceMarksSchema,
   SourceIdentitySchema,
@@ -33,6 +35,8 @@ const ViewFileSchema = z.object({
   places: z.record(z.string(), TimelinePlaceSchema),
   /** The timeline the project reopens on. */
   open: z.string().optional(),
+  /** The Export dialog's loudness target; absent for Off. */
+  exportLoudness: ExportLoudnessSchema.optional(),
 });
 type Views = z.infer<typeof ViewFileSchema>;
 const records = z.record(z.string(), z.unknown());
@@ -95,11 +99,15 @@ async function readViews(project: Project): Promise<Views> {
       });
   }
   const open = z.string().safeParse(sections.data?.open);
+  const exportLoudness = ExportLoudnessSchema.safeParse(
+    sections.data?.exportLoudness,
+  );
   return {
     timelines: Object.fromEntries(timelines),
     sources: Object.fromEntries(sources),
     places: Object.fromEntries(places),
     ...(open.success && { open: open.data }),
+    ...(exportLoudness.success && { exportLoudness: exportLoudness.data }),
   };
 }
 
@@ -280,6 +288,17 @@ export function createProjectViewStore() {
         current.open === composition
           ? current
           : { ...current, open: composition },
+      );
+    },
+    async readExportLoudness(project: Project) {
+      await writes.get(project.id);
+      return (await readViews(project)).exportLoudness ?? null;
+    },
+    saveExportLoudness(project: Project, loudness: ExportLoudness | null) {
+      return write(project, (current) =>
+        (current.exportLoudness ?? null) === loudness
+          ? current
+          : { ...current, exportLoudness: loudness ?? undefined },
       );
     },
     saveSource(project: Project, path: string, entry: SourceMarksSave) {

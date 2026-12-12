@@ -270,6 +270,7 @@ export class SourceDecoder {
     while (this.#missing.has(index)) index--;
     this.#drawn = index;
     this.#asked = index;
+    if (this.#ahead && index > this.#ahead.next) this.#ahead = null;
     this.use();
     const cached = this.#touch(index);
     if (cached) return Promise.resolve(cached.clone());

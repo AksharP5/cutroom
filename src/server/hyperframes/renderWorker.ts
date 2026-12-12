@@ -13,6 +13,7 @@ import type { TitleLayer, VideoEncoder } from "./directExport.ts";
 import { NVENC, NvencError, nvencReason, type NvencSettings } from "./nvenc.ts";
 import {
   ExportFormatSchema,
+  ExportLoudnessSchema,
   ExportQualitySchema,
   ExportRangeSchema,
   GifLoopSchema,
@@ -21,10 +22,10 @@ import type {
   RenderHost,
   RenderProgress,
 } from "@hyperframes/engine/render-host";
+import type { ExportDeliveryGain } from "../../shared/export.ts";
 import { FpsSchema } from "../../shared/timeline/schema.ts";
 import { sampleGridAudio } from "./audioClock.ts";
 import { ExportStageError } from "./renderFailure.ts";
-import { renderForeground } from "./renderForeground.ts";
 import { lockFrameCache } from "./renderCache.ts";
 import { pngFrameBytes } from "./pngFrameBytes.ts";
 
@@ -42,6 +43,7 @@ const Input = z.object({
   /** Ramp audio runs the server prepared, by `runId`. */
   rampRuns: z.record(z.string(), z.string()).default({}),
   range: ExportRangeSchema.nullish(),
+  loudness: ExportLoudnessSchema.optional(),
   scopedMedia: z.boolean().default(false),
   scratchDir: z.string(),
   frameCacheDir: z.string().optional(),
@@ -228,6 +230,8 @@ try {
     return undefined;
   };
   let spanProgress = progress;
+  // The span runs again when NVENC fails, so the last mix's gain is the delivered one.
+  let deliveredGain: ExportDeliveryGain | undefined;
   registerRenderIsolation(
     input.sources,
     {
@@ -242,6 +246,10 @@ try {
       },
       scopedMedia: input.scopedMedia,
       quality: input.options.quality,
+      deliveryLoudness: input.loudness && {
+        targetLufs: input.loudness,
+        applied: (gain) => (deliveredGain = gain),
+      },
     },
     adjustment,
     input.rampRuns,
@@ -339,7 +347,9 @@ try {
     fallback(error.message);
   };
   const captureTitles = async () => {
+    const { renderForeground } = await import("./renderForeground.ts");
     const found: TitleLayer[] = [];
+    let reused = 0;
     // One at a time, each in its own process with the browsers the memory plan allows.
     for (const [index, span] of spans.entries()) {
       const { overlay, start, end, sources, holds, frames } = span;
@@ -347,6 +357,8 @@ try {
       if (!html) throw new Error(`Missing transparent layer for "${overlay}".`);
       titleStage = "capture";
       const layer = await renderForeground({
+        cache: !!input.frameCacheDir,
+        quality: input.options.quality,
         html,
         sources,
         holds,
@@ -378,12 +390,17 @@ try {
         abort.signal.throwIfAborted();
         throw new TitleCaptureError(overlay, error);
       });
-      found.push({ ...layer, end, overlay });
+      if (layer.reused) reused++;
+      found.push({ path: layer.path, start: layer.start, end, overlay });
       titlesRendered += frames;
       titleFramesCaptured = titlesRendered;
       titleFramesEncoded = titlesRendered;
       reportTitles();
     }
+    send({
+      type: "note",
+      note: `Overlays: ${found.length - reused} rendered, ${reused} reused.`,
+    });
     return found;
   };
   let titles: Promise<TitleLayer[]> | undefined;
@@ -669,6 +686,7 @@ try {
   send({
     type: "complete",
     audioLoweredDb,
+    deliveredGain,
     renderer: !encoding
       ? "capture"
       : capture?.length
