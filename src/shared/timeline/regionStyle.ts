@@ -103,11 +103,14 @@ const cssTiming = (timing: Timing) =>
  * frame, so seconds rounded to six decimals never move it onto a neighbouring frame. With `lead`,
  * a first segment that cuts in starts the keys a frame before it, so an animation filled
  * backwards from its first key shows `off` until the cut; without it, the first key is `on`.
+ * A ramp that would end on the frame of a cut keeps its curve on every frame before the cut,
+ * each value blended by `mix`.
  */
 function piecewise<Value>(
   segments: Segment[],
   off: Value,
   on: (region: Region) => Value,
+  mix: (from: Value, to: Value, progress: number) => Value,
   lead = false,
 ): Key<Value>[] {
   const sorted = segments.toSorted((a, b) => a.start - b.start);
@@ -125,6 +128,20 @@ function piecewise<Value>(
   };
   const jump = (frame: number, value: Value) => {
     if (lead && keys.length === 1 && frame === last().frame) last().frame--;
+    const from = keys.at(-2);
+    if (from && typeof from.timing !== "string" && last().frame === frame) {
+      const { timing } = from;
+      const to = keys.pop()!;
+      from.timing = "linear";
+      for (let at = from.frame + 1; at < frame; at++) {
+        const progress = (at - from.frame) / (frame - from.frame);
+        keys.push({
+          frame: at,
+          value: mix(from.value, to.value, cubicBezier(timing, progress)),
+          timing: "linear",
+        });
+      }
+    }
     if (frame - 0.5 <= last().frame) {
       last().value = value;
       return;
@@ -174,6 +191,11 @@ function keyframes(prefix: string, keys: Key<string>[], property: string) {
 
 type Translate = readonly [x: number, y: number, z: number];
 
+const mixTranslate = (from: Translate, to: Translate, progress: number) =>
+  from.map(
+    (value, axis) => value + (to[axis]! - value) * progress,
+  ) as unknown as Translate;
+
 /** The `translate` that zooms a picture so the region's box fills a frame of this size. */
 function zoomTranslate(
   region: Region,
@@ -187,7 +209,8 @@ function zoomTranslate(
     rounded(PERSPECTIVE * share),
   ];
 }
-const cssTranslate = ([x, y, z]: Translate) => `${x}px ${y}px ${z}px`;
+const cssTranslate = ([x, y, z]: Translate) =>
+  `${number(x)}px ${number(y)}px ${number(z)}px`;
 
 const px = (value: number) => `${number(value)}px`;
 
@@ -320,6 +343,7 @@ export function regionZooms(
       segments,
       [0, 0, 0] as Translate,
       (region) => zoomTranslate(region, size),
+      mixTranslate,
       true,
     );
     const first = frames[0]!.frame;
@@ -371,9 +395,7 @@ export function zoomAt(
           ? 1
           : 0
         : cubicBezier(from.timing, part);
-  const [x, y, z] = from.value.map(
-    (value, axis) => value + (to.value[axis]! - value) * eased,
-  ) as [number, number, number];
+  const [x, y, z] = mixTranslate(from.value, to.value, eased);
   const scale = PERSPECTIVE / (PERSPECTIVE - z);
   return {
     scale,
@@ -405,6 +427,8 @@ export function regionStyle(
               [{ start: 0, end: source.duration, region }],
               "0",
               () => "1",
+              (from, to, progress) =>
+                number(Number(from) + (Number(to) - Number(from)) * progress),
             ),
             "opacity",
           )
