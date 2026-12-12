@@ -796,6 +796,10 @@ option {
   white-space: nowrap;
   font-weight: var(--weight-medium);
 }
+.media-filename {
+  direction: rtl;
+  text-align: left;
+}
 .media-rename {
   display: flex;
   align-items: center;

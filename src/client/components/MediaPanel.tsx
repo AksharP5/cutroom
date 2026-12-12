@@ -569,7 +569,9 @@ function MediaRow({
           }}
         />
       ) : (
-        <span className="media-name">{fileName(path)}</span>
+        <span className="media-name media-filename">
+          <bdi dir="ltr">{fileName(path)}</bdi>
+        </span>
       )}
       {prepared !== null && (
         <span
