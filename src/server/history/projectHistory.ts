@@ -73,7 +73,6 @@ import {
   manifestAt,
   readLog,
   saveRecord,
-  referencedHashes,
   stepTarget,
   undoneIds,
   writeLog,
@@ -313,15 +312,19 @@ interface Group extends Pick<
 }
 
 /**
- * A stat is only trusted once the file is older than any file system's timestamp tick (git's "racily clean"): a
- * same-size rewrite inside one tick keeps its size, mtime and ctime. "" is never trusted, so the file is re-hashed.
+ * A stat is only trusted once its timestamps are outside any file system's timestamp tick around the sweep (git's
+ * "racily clean"): a same-size rewrite inside one tick keeps its size, mtime and ctime. Using absolute distance also
+ * avoids permanently re-hashing files with future timestamps (camera SD cards, clock skew), since any later write
+ * resets mtime and ctime to wall time. "" is never trusted, so the file is re-hashed.
  */
 const RACY_MS = 2000;
+const isRacy = (timestampMs: number, sweptAt: number) =>
+  Math.abs(sweptAt - timestampMs) < RACY_MS;
 const statKey = (
   file: { size: number; mtimeMs: number; ctimeMs: number },
   sweptAt: number,
 ) =>
-  sweptAt - Math.max(file.mtimeMs, file.ctimeMs) < RACY_MS
+  isRacy(file.mtimeMs, sweptAt) || isRacy(file.ctimeMs, sweptAt)
     ? ""
     : `${file.size}:${file.mtimeMs}:${file.ctimeMs}`;
 
@@ -522,6 +525,7 @@ class Engine {
   notedTimer: NodeJS.Timeout | null = null;
   listeners = new Set<(entry: HistoryEntry) => void>();
   tail: Promise<unknown> = Promise.resolve();
+  stateDirty = true;
   closed = false;
   closing: Promise<void> | undefined;
 
@@ -571,8 +575,8 @@ class Engine {
       try {
         return await task();
       } finally {
-        if (this.whereFolder() === "here") {
-          await writeHistoryState(
+        if (this.stateDirty && this.whereFolder() === "here") {
+          const synced = await writeHistoryState(
             this.dir,
             this.projectId,
             this.home,
@@ -580,7 +584,14 @@ class Engine {
             this.manifest(),
             manifestAt(this.log, this.log.entries.at(-1)?.id ?? START) ??
               new Map(),
-          ).catch((error) => this.options.onError?.(error));
+          ).then(
+            () => true,
+            (error) => {
+              this.options.onError?.(error);
+              return false;
+            },
+          );
+          if (synced) this.stateDirty = false;
         }
       }
     });
@@ -639,10 +650,7 @@ class Engine {
     await this.recoverReplay();
     const unadopted = (file: { path: string }) =>
       left.has(file.path) && !this.tracked.has(file.path);
-    this.adoptMediaInBackground(
-      historyFiles(this.dir).filter(unadopted),
-      this.now(),
-    );
+    this.adoptMediaInBackground(historyFiles(this.dir).filter(unadopted));
     // What changed while the project was closed is one outside entry, or the closed window's.
     this.reopenClosedWindow();
     await this.settleAll();
@@ -733,7 +741,7 @@ class Engine {
   }
 
   async firstOpen(): Promise<void> {
-    const sweptAt = this.now();
+    const statAt = Date.now();
     const files = historyFiles(this.dir);
     const copied = files.filter((file) => file.size <= COPY_LATER_ABOVE_BYTES);
     const hashes = await Promise.allSettled(
@@ -749,7 +757,7 @@ class Engine {
       if (result.value !== null)
         this.tracked.set(file.path, {
           hash: result.value,
-          stat: statKey(file, sweptAt),
+          stat: statKey(file, statAt),
         });
     });
     this.log.baseline = this.manifest();
@@ -758,14 +766,13 @@ class Engine {
     this.saveStatCache();
     this.adoptMediaInBackground(
       files.filter((file) => file.size > COPY_LATER_ABOVE_BYTES),
-      sweptAt,
     );
   }
 
-  adoptMediaInBackground(files: ListedFile[], sweptAt: number): void {
+  adoptMediaInBackground(files: ListedFile[]): void {
     let copied = Promise.resolve();
     for (const file of files) {
-      copied = copied.then(() => this.adopt(file, sweptAt));
+      copied = copied.then(() => this.adopt(file.path));
       this.adopting.set(file.path, copied);
     }
     this.saveAdopting();
@@ -782,14 +789,44 @@ class Engine {
     );
   }
 
-  async adopt(file: ListedFile, sweptAt: number) {
+  async storeWithStat(
+    path: string,
+  ): Promise<{ hash: string; size: number; stat: string } | null> {
+    const abs = join(this.dir, path);
+    const statAt = Date.now();
+    let before: Stats;
+    try {
+      before = await stat(abs);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+      throw error;
+    }
+    const hash = await this.storeIfPresent(path);
+    if (hash === null) return null;
+    const after = await stat(abs).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return null;
+      throw error;
+    });
+    const unchanged =
+      after !== null &&
+      after.size === before.size &&
+      after.mtimeMs === before.mtimeMs &&
+      after.ctimeMs === before.ctimeMs;
+    return {
+      hash,
+      size: before.size,
+      stat: unchanged ? statKey(before, statAt) : "",
+    };
+  }
+
+  async adopt(path: string) {
     try {
       if (this.whereFolder() !== "here") return;
-      const stored = await this.storeIfPresent(file.path);
+      const stored = await this.storeWithStat(path);
       await this.queue(async () => {
         // Still named for the next open until recorded, so a failed record is never logged as added.
-        await this.recordAdopted(file, sweptAt, stored);
-        this.adopting.delete(file.path);
+        await this.recordAdopted(path, stored);
+        this.adopting.delete(path);
         this.saveAdopting();
       });
     } catch (error) {
@@ -798,21 +835,22 @@ class Engine {
   }
 
   async recordAdopted(
-    file: ListedFile,
-    sweptAt: number,
-    stored: string | null,
+    path: string,
+    stored: { hash: string; size: number; stat: string } | null,
   ) {
     if (stored === null || this.whereFolder() !== "here") return;
     // A prune that ran while this copy waited for the queue may have taken its bytes.
-    const kept = this.blobs.has(stored) || isUncopied(file.path, file.size);
-    const hash = kept ? stored : await this.storeIfPresent(file.path);
-    if (hash === null) return;
-    const change = { path: file.path, before: null, after: hash };
+    const kept = this.blobs.has(stored.hash) || isUncopied(path, stored.size);
+    const adopted = kept ? stored : await this.storeWithStat(path);
+    if (adopted === null) return;
+    const change = { path, before: null, after: adopted.hash };
     const found = this.overwrittenBy(change, undefined, new Set());
-    const start = found && this.blobs.has(found) ? found : hash;
-    this.tracked.set(file.path, { hash, stat: statKey(file, sweptAt) });
-    this.log.baseline.set(file.path, start);
-    if (start !== hash) addChange(this.outsideGroup(), file.path, start, hash);
+    const start = found && this.blobs.has(found) ? found : adopted.hash;
+    this.tracked.set(path, { hash: adopted.hash, stat: adopted.stat });
+    this.log.baseline.set(path, start);
+    this.stateDirty = true;
+    if (start !== adopted.hash)
+      addChange(this.outsideGroup(), path, start, adopted.hash);
     this.persistLog(baselineRecord(this.log));
     this.saveStatCache();
   }
@@ -868,6 +906,7 @@ class Engine {
     // A folder moved or removed was not emptied, and another project at its path is none of this history's.
     if (this.whereFolder() !== "here") return;
     const sweptAt = this.now();
+    const statAt = Date.now();
     const changedAt = (file: { mtimeMs: number; ctimeMs: number }) =>
       Math.min(sweptAt, Math.max(file.mtimeMs, file.ctimeMs));
     const seen = historyFiles(this.dir).filter(
@@ -903,11 +942,12 @@ class Engine {
     for (const { at, path, file } of events) {
       if (file) {
         changed =
-          (await this.observe(path, statKey(file, sweptAt), at)) || changed;
+          (await this.observe(path, statKey(file, statAt), at)) || changed;
         continue;
       }
       const known = this.tracked.get(path)!;
       this.tracked.delete(path);
+      this.stateDirty = true;
       this.forgetWritesBefore(path, null, heard.get(path));
       await this.record(path, known.hash, null, at);
       changed = true;
@@ -937,7 +977,10 @@ class Engine {
     if (hash === null || this.whereFolder() !== "here") return false;
     this.tracked.set(path, { hash, stat });
     this.forgetWritesBefore(path, hash, heard);
-    if (known.hash !== hash) await this.record(path, known.hash, hash, at);
+    if (known.hash !== hash) {
+      this.stateDirty = true;
+      await this.record(path, known.hash, hash, at);
+    }
     return known.hash !== hash || known.stat !== stat;
   }
 
@@ -1214,6 +1257,7 @@ class Engine {
       this.log.entries.pop();
       throw error;
     }
+    this.stateDirty = true;
     for (const listener of this.listeners) listener(entry);
     for (const change of group.changes.values()) {
       const walked = new Set<string>();
@@ -1239,19 +1283,68 @@ class Engine {
 
   async keepWithinBudget(): Promise<void> {
     const budget = this.options.budgetBytes ?? 2 * 1024 ** 3;
-    let folded = false;
-    while (this.historyBytes() > budget) {
-      await this.blobs.prune(
-        new Set([
-          ...referencedHashes(this.log, this.manifest()),
-          ...this.pendingHashes(),
-          ...this.replacedHashes(),
-        ]),
-      );
-      if (this.historyBytes() <= budget || !foldOldest(this.log)) break;
-      folded = true;
+    if (this.historyBytes() <= budget) return;
+    const alwaysKept = new Set<string>(
+      [...this.tracked.values()].map((file) => file.hash),
+    );
+    for (const hash of this.replacedHashes()) alwaysKept.add(hash);
+    const refs = new Map<string, number>();
+    let keptHistoryBytes = 0;
+    const addRef = (hash: string | null | undefined) => {
+      if (!hash) return;
+      const count = refs.get(hash) ?? 0;
+      refs.set(hash, count + 1);
+      if (count === 0 && !alwaysKept.has(hash))
+        keptHistoryBytes += this.blobs.size(hash);
+    };
+    const dropRef = (hash: string | null | undefined) => {
+      if (!hash) return;
+      const count = refs.get(hash);
+      if (count === undefined) return;
+      if (count <= 1) {
+        refs.delete(hash);
+        if (!alwaysKept.has(hash)) keptHistoryBytes -= this.blobs.size(hash);
+      } else {
+        refs.set(hash, count - 1);
+      }
+    };
+    for (const hash of alwaysKept) addRef(hash);
+    for (const hash of this.pendingHashes()) addRef(hash);
+    for (const hash of this.log.baseline.values()) addRef(hash);
+    for (const entry of this.log.entries) {
+      for (const file of entry.files) {
+        addRef(file.before);
+        addRef(file.after);
+      }
     }
-    if (folded) this.persistLog();
+    let folded = false;
+    while (keptHistoryBytes > budget) {
+      const oldest = this.log.entries[0];
+      if (!oldest || this.log.pins.has(oldest.id)) break;
+      const beforeBaseline = new Map<string, string | null>();
+      for (const file of oldest.files) {
+        if (!beforeBaseline.has(file.path))
+          beforeBaseline.set(
+            file.path,
+            this.log.baseline.get(file.path) ?? null,
+          );
+      }
+      if (!foldOldest(this.log)) break;
+      folded = true;
+      for (const [path, prev] of beforeBaseline) {
+        dropRef(prev);
+        addRef(this.log.baseline.get(path));
+      }
+      for (const file of oldest.files) {
+        dropRef(file.before);
+        dropRef(file.after);
+      }
+    }
+    if (folded) {
+      this.stateDirty = true;
+      this.persistLog();
+    }
+    await this.blobs.prune(new Set(refs.keys()));
   }
 
   /** Hashes only pending changes point at yet, such as a claim's stored cut. */
@@ -1592,6 +1685,7 @@ class Engine {
         for (const { path, before } of attempted) {
           if (before === null) this.tracked.delete(path);
           else this.tracked.set(path, { hash: before, stat: "" });
+          this.stateDirty = true;
         }
         await this.sweep();
         if (failures.length)
@@ -1645,6 +1739,7 @@ class Engine {
       this.log.entries.length = count;
       throw error;
     }
+    this.stateDirty = true;
     for (const entry of entries)
       for (const listener of this.listeners) listener(entry);
     await this.keepWithinBudget();
@@ -2021,7 +2116,11 @@ class Engine {
         return () => this.listeners.delete(listener);
       },
       checkpoint: () => this.queue(() => this.settle()),
-      flush: () => this.queue(() => this.settleAll()),
+      flush: () =>
+        this.queue(async () => {
+          this.stateDirty = true;
+          await this.settleAll();
+        }),
       replacedAtPath: () => this.whereFolder() === "replaced",
       close: () =>
         (this.closing ??= (async () => {
