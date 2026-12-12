@@ -12,7 +12,8 @@ import {
 
 const HELD_VIDEO_ATTR = "data-hf-seek-video";
 const SEEK_CAP_MS = 5000;
-const EVENTS = ["loadedmetadata", "loadeddata", "canplay", "seeked", "error"] as const;
+// A video taken over by the footage pipeline emits emptied instead of finishing its seek.
+const EVENTS = ["loadedmetadata", "loadeddata", "canplay", "seeked", "emptied", "error"] as const;
 
 /** Keep a displayed video in its layout slot while its decoder moves independently of the page. */
 function holdVideoFrame(video: HTMLVideoElement): (() => void) | undefined {
