@@ -1,4 +1,4 @@
-import { create } from "zustand";
+import { create, createStore } from "zustand";
 import { noNotes, notesReducer } from "./notes";
 import type { NoteEvent, Notes } from "./notes";
 
@@ -17,6 +17,13 @@ export function dispatchNote(projectId: string, event: NoteEvent) {
 }
 
 const changes = new Map<string, Promise<void>>();
+export type ScriptRevision =
+  "saving" | { revision: number; previous: string } | null;
+export const scriptEdits = createStore<{
+  projectId: string;
+  composition: string;
+  replaced: Promise<string | null>;
+} | null>(() => null);
 export const unobservedNoteHistory = new Map<string, string>();
 export const hasQueuedNoteChange = (projectId: string) =>
   changes.has(projectId);

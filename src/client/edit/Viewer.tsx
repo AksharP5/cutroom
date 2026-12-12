@@ -25,6 +25,7 @@ import {
   useWorkspace,
 } from "../workspace";
 import { useProjectNotes } from "./noteStore";
+import type { ScriptRevision } from "./noteStore";
 import { POPOVER_WIDTH } from "./notes";
 import { NoteLayer } from "./NoteLayer";
 import { RegionLayer } from "./RegionLayer";
@@ -96,6 +97,7 @@ export function Viewer({
   projectId,
   composition,
   change,
+  scriptRevision,
   zoom,
   onZoom,
   mode,
@@ -110,6 +112,7 @@ export function Viewer({
   composition: string;
   /** The preview watcher owns invalidation, including edits from other tabs and disk. */
   change: { revision: number; path: string; version: string | null };
+  scriptRevision: ScriptRevision;
   zoom: Zoom;
   onZoom(zoom: Zoom): void;
   mode: EditorMode;
@@ -276,6 +279,11 @@ export function Viewer({
             ? "Preparing preview"
             : null;
 
+  const waitingForScript = useRef<ReturnType<
+    typeof Promise.withResolvers<boolean>
+  > | null>(null);
+  const scriptReady = useRef(0);
+  const failedRevision = useRef(0);
   // Readiness follows acknowledgments and painted pixels without rendering React per frame.
   useLayoutEffect(() => {
     const element = stage.current;
@@ -287,13 +295,32 @@ export function Viewer({
       const canvasShows =
         canvas?.dataset.frame === String(frame) &&
         canvas.dataset.standin === "false";
+      const pendingScript =
+        scriptRevision !== null &&
+        scriptRevision !== "saving" &&
+        scriptRevision.revision > scriptReady.current;
+      const source = canvas?.dataset.source;
+      const savedSource =
+        change.path === composition && change.version !== null;
+      const canvasMatches = savedSource
+        ? source === change.version
+        : pendingScript && !!source && source !== scriptRevision.previous;
       const ready =
         handoff.kind === "showing" &&
         currentDocument &&
         preview !== null &&
         !preview.hasAttribute("data-seek-pending") &&
         preview.getAttribute("data-standin") !== "true" &&
-        (!pipelineActive || state.kind !== "stopped" || canvasShows);
+        (!pipelineActive || state.kind !== "stopped" || canvasShows) &&
+        (!pipelineActive || !pendingScript || canvasMatches);
+      if (handoff.kind === "failed") failedRevision.current = revision;
+      if (pendingScript && revision >= scriptRevision.revision) {
+        if (ready || failedRevision.current === revision) {
+          if (ready) scriptReady.current = revision;
+          waitingForScript.current?.resolve(ready);
+          waitingForScript.current = null;
+        }
+      }
       if (fallback && ready) usePipeline.setState({ fallback: null });
       else if (still && handoff.kind === "failed")
         usePipeline.setState({ fallback: "unavailable" });
@@ -304,9 +331,8 @@ export function Viewer({
         pipelineActive &&
         state.kind === "stopped" &&
         canvasShows &&
-        change.path === composition &&
-        change.version !== null &&
-        canvas.dataset.source === change.version;
+        savedSource &&
+        canvasMatches;
       if (ready || canvasCurrent) showWait(null);
       else if (fallback === "unavailable")
         showWait("Preview unavailable", true);
@@ -349,6 +375,7 @@ export function Viewer({
     };
   }, [
     handoff,
+    scriptRevision,
     change,
     composition,
     currentDocument,
@@ -690,20 +717,31 @@ export function Viewer({
     checking.current?.abort();
     refresh.current?.push(change);
   }, [change]);
-  // Play pressed while an edit is on its way waits for the picture to take the edit in place,
-  // so the document is not replaced while it plays.
-  useEffect(() => {
+  useLayoutEffect(() => {
     transport.waitToStart(() => {
+      if (
+        scriptRevision === "saving" ||
+        (scriptRevision && scriptRevision.revision > scriptReady.current)
+      ) {
+        if (
+          failedRevision.current === shownRevision.current &&
+          scriptRevision !== "saving"
+        ) {
+          failedRevision.current = 0;
+          reload(shownRevision.current);
+        }
+        waitingForScript.current ??= Promise.withResolvers<boolean>();
+        return { required: waitingForScript.current.promise };
+      }
       if (!timingEligible.current) return null;
       const saving = editsLanding(projectId, shownComposition.current);
       if (!saving) return refresh.current?.idle() ?? null;
       return saving.then(async () => {
-        // The watcher reports the saved file before the edit answers, so its refresh is queued.
         await refresh.current?.idle();
       });
     });
     return () => transport.waitToStart(null);
-  }, [projectId]);
+  }, [projectId, scriptRevision]);
   // HyperFrames reads variables once as a document starts, so new overrides need a new document.
   // It loads over the last picture, as an edit's reload does.
   useEffect(
