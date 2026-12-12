@@ -199,6 +199,8 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
       const project = await fixture.store.create({ name: "Recording" });
       const source = join(project.path, "recording.mkv");
       await ffmpeg([
+        "-itsoffset",
+        "0.5",
         "-f",
         "lavfi",
         "-i",
@@ -231,6 +233,7 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
       const track = await readVideoTrack(
         async (start, end) => bytes.slice(start, end),
         bytes.length,
+        { allowInitialDelay: true },
       );
       const probed = Bun.spawnSync([
         "ffprobe",
@@ -251,6 +254,7 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
         .map(Number)
         .sort((a, b) => a - b);
       expect(track.codec).toStartWith("avc1.");
+      expect(times[0]).toBe(0.5);
       expect(
         track.shown.map((index) => track.samples[index]!.time.toFixed(3)),
       ).toEqual(times.map((time) => time.toFixed(3)));

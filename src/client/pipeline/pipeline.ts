@@ -117,10 +117,15 @@ async function openSource(
   {
     colour,
     scrubProxy = false,
-  }: { colour?: FootageColour; scrubProxy?: boolean } = {},
+    allowInitialDelay = false,
+  }: {
+    colour?: FootageColour;
+    scrubProxy?: boolean;
+    allowInitialDelay?: boolean;
+  } = {},
 ) {
   const { read, size } = await openRanges(url, signal);
-  const track = await readVideoTrack(read, size);
+  const track = await readVideoTrack(read, size, { allowInitialDelay });
   if (!scrubProxy && track.width * track.height > FOOTAGE_PIXEL_LIMIT)
     throw new Error(
       `The playing file is ${track.width} × ${track.height}, above the pipeline's 1080p limit.`,
@@ -276,7 +281,9 @@ export function attachPipeline(
         throw new Error("a video is being prepared for editing");
       }
       if (!response.ok) throw error;
-      return openSource(url, signal);
+      return openSource(url, signal, {
+        allowInitialDelay: /\.mkv$/i.test(path),
+      });
     });
     // A long recording's first scan takes seconds. Draw its frames at their own times until
     // the index comes.
