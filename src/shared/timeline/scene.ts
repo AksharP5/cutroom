@@ -169,29 +169,43 @@ export function angleOf(
   return source?.role && { ...source, src, role: source.role };
 }
 
+export function scenePartners(timeline: Pick<Timeline, "clips" | "sources">) {
+  const groups = new Map<string, Record<Role, Clip[]>>();
+  for (const clip of timeline.clips) {
+    if (!clip.link) continue;
+    const role = angleOf(timeline, clip)?.role;
+    if (!role) continue;
+    const group = groups.get(clip.link) ?? { camera: [], screen: [] };
+    group[role].push(clip);
+    groups.set(clip.link, group);
+  }
+  return (clip: Clip, role: Role) => {
+    const group = clip.link && groups.get(clip.link);
+    if (!group) return [];
+    return group[role === "camera" ? "screen" : "camera"].filter(
+      (other) =>
+        other.start < clip.start + clip.duration &&
+        clip.start < other.start + other.duration,
+    );
+  };
+}
+
 /**
- * The angle and scene each synced piece shows: its own scene, or its angle full frame when its
- * linked group lacks the other angle. Undefined for a clip without a scene or a role.
+ * The angle and scene each synced piece shows: its own scene, or its angle full frame when
+ * the other linked angle doesn't overlap. Undefined for a clip without a scene or a role.
  */
 export function shownScenes(timeline: Pick<Timeline, "clips" | "sources">) {
-  const angles = new Map<string, Set<Role>>();
-  for (const clip of timeline.clips) {
-    const role = angleOf(timeline, clip)?.role;
-    if (role && clip.link)
-      angles.set(clip.link, (angles.get(clip.link) ?? new Set()).add(role));
-  }
+  const partners = scenePartners(timeline);
   return (clip: Clip) => {
     const angle = angleOf(timeline, clip);
     if (!clip.scene || !angle) return undefined;
-    const other = angle.role === "camera" ? "screen" : "camera";
-    const scene: Scene =
-      clip.link && angles.get(clip.link)?.has(other) ? clip.scene : angle.role;
+    const scene = partners(clip, angle.role).length ? clip.scene : angle.role;
     return { ...angle, scene };
   };
 }
 
 /**
- * Writes every scene's fields into its clips. A piece whose linked group lacks the other angle
+ * Writes every scene's fields into its clips. A piece without an overlapping linked angle
  * shows the angle it has, full frame. A source's stored size wins over `sizes`, measured by the
  * caller; clips whose size is unknown either way are left as they are.
  */
