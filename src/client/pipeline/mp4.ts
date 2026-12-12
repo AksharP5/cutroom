@@ -187,9 +187,13 @@ function rotationOf(tkhd: Box | undefined): VideoTrack["rotation"] {
   return rotation;
 }
 
+const timeScale = (header: DataView) =>
+  header.getUint32(header.getUint8(0) === 1 ? 20 : 12);
+
 export async function readVideoTrack(
   read: ReadRange,
   size: number,
+  { allowInitialDelay = false } = {},
 ): Promise<VideoTrack> {
   const movie = await readMovie(read, size);
   const track = movie
@@ -202,8 +206,7 @@ export async function readVideoTrack(
   if (!track) throw new Error("The file has no video track.");
   const mdhd = track.path("mdia", "mdhd")?.data;
   if (!mdhd) throw new Error("The video track has no media header.");
-  const timescale =
-    mdhd.getUint8(0) === 1 ? mdhd.getUint32(20) : mdhd.getUint32(12);
+  const timescale = timeScale(mdhd);
   const table = track.path("mdia", "minf", "stbl");
   const description = table?.child("stsd");
   if (!table || !description)
@@ -296,15 +299,14 @@ export async function readVideoTrack(
   const toChunk = rows(table.child("stsc"), 3);
 
   // One edit whose media time is where presentation starts, as encoders and phone trims write.
-  // An empty edit delays the picture and more edits rearrange it; the browser plays those its own
-  // way, so they stay with HyperFrames.
   let shift = 0;
   const elst = track.path("edts", "elst");
   if (elst) {
     const wide = elst.data.getUint8(0) === 1;
     const edits = elst.data.getUint32(4);
     if (8 + edits * (wide ? 20 : 12) > elst.data.byteLength) throw cut();
-    const played: number[] = [];
+    let played: number | undefined;
+    let delay = 0;
     for (let index = 0, at = 8; index < edits; index++, at += wide ? 20 : 12) {
       const duration = wide
         ? Number(elst.data.getBigUint64(at))
@@ -313,13 +315,32 @@ export async function readVideoTrack(
         ? Number(elst.data.getBigInt64(at + 8))
         : elst.data.getInt32(at + 4);
       const rate = elst.data.getUint32(at + (wide ? 16 : 8));
-      if (mediaTime < 0 ? duration > 0 : rate !== 0x10000 || played.length)
+      if (
+        allowInitialDelay &&
+        index === 0 &&
+        edits === 2 &&
+        mediaTime === -1 &&
+        rate === 0x10000 &&
+        duration > 0
+      ) {
+        const header = movie.child("mvhd")?.data;
+        const scale = header && timeScale(header);
+        if (!scale || !Number.isSafeInteger(duration))
+          throw new Error("The movie has no usable delay.");
+        delay = (duration / scale) * timescale;
+        continue;
+      }
+      if (
+        mediaTime < 0
+          ? duration > 0 || delay > 0
+          : rate !== 0x10000 || played !== undefined
+      )
         throw new Error(
           "The video's edit list delays or rearranges its frames.",
         );
-      if (mediaTime >= 0) played.push(mediaTime);
+      if (mediaTime >= 0) played = mediaTime;
     }
-    shift = played[0] ?? 0;
+    shift = (played ?? 0) - delay;
   }
 
   const samples: Sample[] = [];
