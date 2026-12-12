@@ -297,8 +297,13 @@ export function CompositionList({
             onDragEnd={() => setMediaDrag(null)}
             onDoubleClick={() => openComposition(projectId, path)}
             onKeyDown={(event) => {
-              if (event.key === "Enter" && event.target === event.currentTarget)
+              if (
+                event.key === "Enter" &&
+                event.target === event.currentTarget
+              ) {
+                event.preventDefault();
                 openComposition(projectId, path);
+              }
             }}
             onContextMenu={(event) =>
               openContextMenu(

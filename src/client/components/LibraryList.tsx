@@ -156,8 +156,10 @@ const LibraryRow = memo(function LibraryRow({
       onDragEnd={() => setMediaDrag(null)}
       onClick={openSource}
       onKeyDown={(event) => {
-        if (event.key === "Enter" && event.target === event.currentTarget)
+        if (event.key === "Enter" && event.target === event.currentTarget) {
+          event.preventDefault();
           openSource();
+        }
       }}
       onContextMenu={(event) => {
         const unplaceable = !placeable || !useTimeline.getState().view;

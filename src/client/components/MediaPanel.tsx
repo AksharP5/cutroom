@@ -392,8 +392,10 @@ function MediaRow({
       onDragEnd={() => setMediaDrag(null)}
       onDoubleClick={open}
       onKeyDown={(event) => {
-        if (event.key === "Enter" && event.target === event.currentTarget)
+        if (event.key === "Enter" && event.target === event.currentTarget) {
+          event.preventDefault();
           open();
+        }
       }}
       onContextMenu={(event) => {
         if (gone)
