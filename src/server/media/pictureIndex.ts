@@ -118,22 +118,6 @@ function ticks(value: bigint, base: ExactTime) {
   return fraction(value * base.n, base.d);
 }
 
-function ticksIndex(
-  tick: ExactTime,
-  offset: ExactTime,
-  ticks: ArrayLike<number>,
-  rate: Fps | null | undefined,
-): PictureIndex {
-  return {
-    tick,
-    offset,
-    ticks,
-    step: rate
-      ? fraction(BigInt(rate.den) * tick.d, BigInt(rate.num) * tick.n)
-      : fraction(1n),
-  };
-}
-
 const readStreamStart = (stream: Record<string, string | undefined>) => {
   const base = timeBase(stream.time_base);
   const start = integer(stream.start_pts);
@@ -1203,12 +1187,11 @@ async function readPictures(
           rate: fps,
           count: BigInt(presented.length),
         }
-      : ticksIndex(
+      : {
           tick,
-          packetOffset,
-          presented.map(({ pts }) => Number(pts)),
-          fps,
-        );
+          offset: packetOffset,
+          ticks: presented.map(({ pts }) => Number(pts)),
+        };
 
   const streamDuration =
     duration && duration > 0n ? ticks(duration, tick) : decimal(video.duration);
@@ -1586,7 +1569,7 @@ function parseCachedV2(record: Record<string, unknown>): PictureData | null {
       if (pts > MAX_SAFE_BIGINT || pts < MIN_SAFE_BIGINT) return null;
       indexTicks[i] = Number(pts);
     }
-    index = ticksIndex(indexTick, offset, indexTicks, rate);
+    index = { tick: indexTick, offset, ticks: indexTicks };
   }
 
   return {
@@ -1636,7 +1619,7 @@ function parseCachedV1(record: Record<string, unknown>): PictureData | null {
       if (typeof t !== "number" || !Number.isSafeInteger(t)) return null;
       indexTicks[i] = t;
     }
-    index = ticksIndex(indexTick, offset, indexTicks, rate);
+    index = { tick: indexTick, offset, ticks: indexTicks };
   }
 
   if (!Array.isArray(record.keys)) return null;
@@ -1827,7 +1810,21 @@ export async function sourcePictures(
           signal,
         )
       : await read();
-    return data && { ...data, path: original };
+    if (!data) return null;
+    const { index, rate, packets } = data;
+    // An intact grid kept as ticks because the average rate disagreed must
+    // still use native timestamps. Only gaps need nominal slot recovery.
+    if (
+      "ticks" in index &&
+      rate &&
+      packets.length &&
+      !picturesOnGrid(packets, index.tick, rate)
+    )
+      index.step = fraction(
+        BigInt(rate.den) * index.tick.d,
+        BigInt(rate.num) * index.tick.n,
+      );
+    return { ...data, path: original };
   })();
   sources.set(memoKey, pending);
   pending.catch(() => {
