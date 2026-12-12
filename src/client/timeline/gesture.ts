@@ -318,17 +318,17 @@ export interface SnapTarget {
   name: string;
 }
 
-/**
- * Frames a dragged edge snaps to, sorted, one name each: the playhead, in and out, markers, and
- * the edges of clips that stay put, in that order when they share a frame. `moving` clips are
- * left out, and with `until`, so is every edge after that frame, which a ripple is about to move.
- */
-export function snapTargets(
+const defaultSnapTargetsCache = new WeakMap<
+  Timeline,
+  { playhead: number; targets: readonly SnapTarget[] }
+>();
+
+function computeSnapTargets(
   timeline: Timeline,
   playhead: number,
-  moving: ReadonlySet<string> = new Set(),
+  moving?: ReadonlySet<string>,
   until = Infinity,
-  movingEdges: ReadonlyMap<string, "start" | "end"> = new Map(),
+  movingEdges?: ReadonlyMap<string, "start" | "end">,
   trackUntil?: ReadonlyMap<number, number>,
 ): SnapTarget[] {
   const { range } = timeline;
@@ -339,15 +339,25 @@ export function snapTargets(
   add(playhead, "Playhead");
   if (range.in !== null) add(range.in, "In");
   if (range.out !== null) add(range.out, "Out");
-  [...timeline.markers]
-    .sort((a, b) => a.frame - b.frame)
-    .forEach((marker, index) =>
-      add(marker.frame, marker.name || `Marker ${index + 1}`),
-    );
+  if (timeline.markers.length) {
+    const markers =
+      timeline.markers.length > 1
+        ? [...timeline.markers].sort((a, b) => a.frame - b.frame)
+        : timeline.markers;
+    for (let index = 0; index < markers.length; index++) {
+      const marker = markers[index]!;
+      add(marker.frame, marker.name || `Marker ${index + 1}`);
+    }
+  }
+  const hasMoving = (moving?.size ?? 0) > 0;
+  const hasMovingEdges = (movingEdges?.size ?? 0) > 0;
+  const hasTrackUntil = (trackUntil?.size ?? 0) > 0;
   for (const clip of timeline.clips) {
-    if (moving.has(clip.id)) continue;
-    const cutoff = trackUntil?.get(clip.track) ?? until;
-    const skip = movingEdges.get(clip.id);
+    if (hasMoving && moving!.has(clip.id)) continue;
+    const cutoff = hasTrackUntil
+      ? (trackUntil!.get(clip.track) ?? until)
+      : until;
+    const skip = hasMovingEdges ? movingEdges!.get(clip.id) : undefined;
     // Follower clips starting at or after the ripple point move with the ripple;
     // preceding clip ends at the ripple point and fixed linked starts stay put.
     const fixedStart = skip === "end" && clip.start === cutoff;
@@ -355,9 +365,50 @@ export function snapTargets(
       add(clip.start, "Cut");
     if (skip !== "end" && clipEnd(clip) <= cutoff) add(clipEnd(clip), "Cut");
   }
-  return [...named]
-    .map(([frame, name]) => ({ frame, name }))
-    .sort((a, b) => a.frame - b.frame);
+  const targets: SnapTarget[] = [];
+  for (const [frame, name] of named) targets.push({ frame, name });
+  return targets.sort((a, b) => a.frame - b.frame);
+}
+
+function defaultSnapTargets(
+  timeline: Timeline,
+  playhead: number,
+): readonly SnapTarget[] {
+  const cached = defaultSnapTargetsCache.get(timeline);
+  if (cached && cached.playhead === playhead) return cached.targets;
+  const targets = computeSnapTargets(timeline, playhead);
+  defaultSnapTargetsCache.set(timeline, { playhead, targets });
+  return targets;
+}
+
+/**
+ * Frames a dragged edge snaps to, sorted, one name each: the playhead, in and out, markers, and
+ * the edges of clips that stay put, in that order when they share a frame. `moving` clips are
+ * left out, and with `until`, so is every edge after that frame, which a ripple is about to move.
+ */
+export function snapTargets(
+  timeline: Timeline,
+  playhead: number,
+  moving?: ReadonlySet<string>,
+  until = Infinity,
+  movingEdges?: ReadonlyMap<string, "start" | "end">,
+  trackUntil?: ReadonlyMap<number, number>,
+): SnapTarget[] {
+  if (
+    (!moving || moving.size === 0) &&
+    until === Infinity &&
+    (!movingEdges || movingEdges.size === 0) &&
+    (!trackUntil || trackUntil.size === 0)
+  )
+    return defaultSnapTargets(timeline, playhead).slice();
+  return computeSnapTargets(
+    timeline,
+    playhead,
+    moving,
+    until,
+    movingEdges,
+    trackUntil,
+  );
 }
 
 /**
@@ -444,12 +495,22 @@ export interface Preview {
   pieces?: ReadonlyMap<string, string>;
 }
 
-/** The timeline the commands make and the pieces they cut, or null when the engine refuses. */
-export function previewCommands(timeline: Timeline, commands: CommandInput[]) {
+const CommandsSchema = z.array(CommandSchema);
+
+type CommandResult =
+  | { ok: true; timeline: Timeline; pieces: Map<string, string> }
+  | { ok: false; error: TimelineError };
+
+/** Evaluates `commands` once, returning either the preview timeline and pieces or the refusal. */
+function tryPreviewCommands(
+  timeline: Timeline,
+  commands: CommandInput[],
+): CommandResult {
   const pieces = new Map<string, string>();
   try {
     return {
-      timeline: applyAll(timeline, z.array(CommandSchema).parse(commands), {
+      ok: true,
+      timeline: applyAll(timeline, CommandsSchema.parse(commands), {
         onCreate: (id, origin) => {
           if ("copyOf" in origin) pieces.set(id, origin.copyOf);
         },
@@ -457,20 +518,17 @@ export function previewCommands(timeline: Timeline, commands: CommandInput[]) {
       pieces,
     };
   } catch (error) {
-    if (error instanceof TimelineError) return null;
+    if (error instanceof TimelineError) return { ok: false, error };
     throw error;
   }
 }
 
-/** Why the engine refuses `commands`, or null when it takes them. */
-function refusal(timeline: Timeline, commands: CommandInput[]) {
-  try {
-    applyAll(timeline, z.array(CommandSchema).parse(commands));
-    return null;
-  } catch (error) {
-    if (error instanceof TimelineError) return error;
-    throw error;
-  }
+/** The timeline the commands make and the pieces they cut, or null when the engine refuses. */
+export function previewCommands(timeline: Timeline, commands: CommandInput[]) {
+  const result = tryPreviewCommands(timeline, commands);
+  return result.ok
+    ? { timeline: result.timeline, pieces: result.pieces }
+    : null;
 }
 
 /**
@@ -523,25 +581,156 @@ function refusalOf(
   return error.message;
 }
 
-/**
- * The frame nearest `to` that `allows` the edit, searching back towards `from`, where nothing
- * changes. A trim past its neighbour or its source stops at the last frame the engine takes,
- * so the edge meets a wall instead of the edit being refused.
- */
-function furthest(
+interface BoundedResult {
+  to: number;
+  limit: string | undefined;
+  outcome: CommandResult | undefined;
+}
+
+interface BoundedState {
+  posWall?: BoundedResult;
+  negWall?: BoundedResult;
+  last?: { frame: number; result: BoundedResult };
+}
+
+function resolveBounded(
+  state: BoundedState,
   from: number,
-  to: number,
-  allows: (frame: number) => boolean,
-) {
-  if (to === from || allows(to)) return to;
+  wanted: number,
+  evalAt: (frame: number) => CommandResult,
+  ripple: boolean,
+  describeLimit: (
+    bound: number,
+    refused: TimelineError,
+    positive: boolean,
+  ) => string | undefined,
+): BoundedResult {
+  if (wanted === from)
+    return { to: from, outcome: undefined, limit: undefined };
+  if (state.last?.frame === wanted) return state.last.result;
+
+  const positive = wanted > from;
+  const wall = positive ? state.posWall : state.negWall;
+  if (wall) {
+    if (positive ? wanted > wall.to : wanted < wall.to) return wall;
+    if (wanted === wall.to) return { ...wall, limit: undefined };
+  }
+
+  const allowsRefusal = (error: TimelineError) =>
+    ripple && error.reason === "removes_clips";
+  const wantedResult = evalAt(wanted);
+  if (wantedResult.ok || allowsRefusal(wantedResult.error)) {
+    const result = { to: wanted, outcome: wantedResult, limit: undefined };
+    state.last = { frame: wanted, result };
+    return result;
+  }
+
   let near = from;
-  let far = to;
+  let nearOutcome: CommandResult | undefined;
+  let far = wanted;
+  let farError: TimelineError = wantedResult.error;
   while (Math.abs(far - near) > 1) {
     const middle = Math.trunc((near + far) / 2);
-    if (allows(middle)) near = middle;
-    else far = middle;
+    const midResult = evalAt(middle);
+    if (midResult.ok || allowsRefusal(midResult.error)) {
+      near = middle;
+      nearOutcome = midResult;
+    } else {
+      far = middle;
+      farError = midResult.error;
+    }
   }
-  return near;
+
+  const result = {
+    to: near,
+    limit: describeLimit(near, farError, positive),
+    outcome: nearOutcome,
+  };
+  if (ripple) state.last = { frame: wanted, result };
+  else if (positive) state.posWall = result;
+  else state.negWall = result;
+  return result;
+}
+
+const emptyTracks: readonly Track[] = [];
+
+function sameTrackSpecs(
+  a: readonly Track[] | undefined,
+  b: readonly Track[] | undefined,
+): boolean {
+  const al = a?.length ?? 0;
+  const bl = b?.length ?? 0;
+  if (al !== bl) return false;
+  for (let i = 0; i < al; i++) {
+    const ta = a![i]!;
+    const tb = b![i]!;
+    if (
+      ta.index !== tb.index ||
+      ta.kind !== tb.kind ||
+      ta.name !== tb.name ||
+      ta.locked !== tb.locked
+    )
+      return false;
+  }
+  return true;
+}
+
+interface MoveMemo {
+  by: number;
+  trackBy: number;
+  create: readonly Track[];
+  shown: Timeline;
+  valid: boolean;
+  limit: string | undefined;
+  pieces: Map<string, string> | undefined;
+}
+
+interface DragCache {
+  clip?: Clip;
+  trim?: {
+    clip: Clip;
+    from: number;
+    members: readonly Clip[];
+    bounded: BoundedState;
+  };
+  roll?: {
+    left: Clip;
+    right?: Clip;
+    from: number;
+    cuts: readonly { from: string; to: string }[];
+    other: Clip | null;
+    bounded: BoundedState;
+  };
+  move?: {
+    grabbed: Clip;
+    floor: number;
+    carriedIds: ReadonlySet<string>;
+    namedIds: readonly string[];
+    sameKindNamedIds: readonly string[];
+    sameKindNamedIdSet: ReadonlySet<string>;
+    last?: MoveMemo;
+  };
+  lastSimple?: { key: string; outcome: CommandResult };
+  lastSpeedPoint?: {
+    frame: number;
+    speed: number;
+    commands: CommandInput[];
+    outcome: CommandResult | undefined;
+    delta: number;
+    readout: string;
+    limited: boolean;
+  };
+}
+
+const dragCaches = new WeakMap<Drag, DragCache>();
+
+function getDragCache(drag: Drag): DragCache {
+  let cache = dragCaches.get(drag);
+  if (!cache) {
+    cache = {};
+    dragCaches.set(drag, cache);
+  }
+  return cache;
 }
 
 const isAudio = (clip: Pick<Clip, "kind">) => isAudioKind(clip.kind);
@@ -588,7 +777,9 @@ export function beginDrag(
   origin: number,
   playhead: number,
 ): Drag {
-  const named = timeline.clips.filter((clip) => selection.has(clip.id));
+  const named = selection.size
+    ? timeline.clips.filter((clip) => selection.has(clip.id))
+    : [];
   const links = new Set(named.flatMap((clip) => clip.link ?? []));
   const edited =
     (intent.kind === "slide" || intent.kind === "slip") &&
@@ -680,14 +871,20 @@ export function beginDrag(
           ? (slipRange(timeline, edited) ?? undefined)
           : slideRange(timeline, [edited]),
     }),
-    targets: snapTargets(
-      timeline,
-      playhead,
-      moving,
-      until,
-      movingEdges,
-      trackUntil,
-    ),
+    targets:
+      moving.size === 0 &&
+      until === undefined &&
+      movingEdges.size === 0 &&
+      !trackUntil
+        ? defaultSnapTargets(timeline, playhead)
+        : computeSnapTargets(
+            timeline,
+            playhead,
+            moving,
+            until,
+            movingEdges,
+            trackUntil,
+          ),
   };
 }
 
@@ -717,10 +914,17 @@ export interface DragInput {
 /** The edit a drag makes with the pointer where `input` says, and the timeline to draw for it. */
 export function dragPreview(drag: Drag, input: DragInput): Preview {
   const { intent, timeline, targets } = drag;
+  const cache = getDragCache(drag);
   const travel = input.frame - drag.origin;
   const find = (id: string) => {
     const clip = timeline.clips.find((item) => item.id === id);
     if (!clip) throw new Error(`The dragged clip ${id} is gone.`);
+    return clip;
+  };
+  const findPrimary = (id: string) => {
+    if (cache.clip && cache.clip.id === id) return cache.clip;
+    const clip = find(id);
+    cache.clip = clip;
     return clip;
   };
   const still = (label: string, snap: SnapTarget | null = null): Preview => ({
@@ -731,30 +935,51 @@ export function dragPreview(drag: Drag, input: DragInput): Preview {
     snap,
     delta: 0,
   });
-  const edit = (
+  const previewFromOutcome = (
+    label: string,
+    commands: CommandInput[],
+    outcome: CommandResult | undefined,
+    delta: number,
+    snapped: SnapTarget | null,
+  ): Preview => {
+    if (!commands.length) return still(label, snapped);
+    const ok = outcome?.ok ? outcome : null;
+    return {
+      label,
+      commands,
+      shown: ok?.timeline ?? timeline,
+      valid: ok !== null,
+      snap: snapped,
+      delta,
+      pieces: ok?.pieces,
+    };
+  };
+
+  const cachedEdit = (
+    key: string,
     label: string,
     commands: CommandInput[],
     delta: number,
     snapped: SnapTarget | null,
   ): Preview => {
     if (!commands.length) return still(label, snapped);
-    const result = previewCommands(timeline, commands);
-    return {
-      label,
-      commands,
-      shown: result?.timeline ?? timeline,
-      valid: result !== null,
-      snap: snapped,
-      delta,
-      pieces: result?.pieces,
-    };
+    let outcome =
+      cache.lastSimple && cache.lastSimple.key === key
+        ? cache.lastSimple.outcome
+        : undefined;
+    if (!outcome) {
+      outcome = tryPreviewCommands(timeline, commands);
+      cache.lastSimple = { key, outcome };
+    }
+    return previewFromOutcome(label, commands, outcome, delta, snapped);
   };
 
   switch (intent.kind) {
     case "gain": {
-      const clip = find(intent.clipId);
+      const clip = findPrimary(intent.clipId);
       const volume = input.gain ? gainFromDrag(input.gain) : (clip.volume ?? 1);
-      return edit(
+      return cachedEdit(
+        `gain:${volume}`,
         "Clip gain",
         volume === (clip.volume ?? 1)
           ? []
@@ -764,7 +989,7 @@ export function dragPreview(drag: Drag, input: DragInput): Preview {
       );
     }
     case "point": {
-      const clip = find(intent.clipId);
+      const clip = findPrimary(intent.clipId);
       const points = volumePoints(clip.automation, timeline.fps) ?? [];
       const point = points[intent.index];
       if (!point || !input.level) return still("Move volume point");
@@ -784,27 +1009,22 @@ export function dragPreview(drag: Drag, input: DragInput): Preview {
         input.level.at,
         input.level.body,
       );
+      if (frame === point.frame && gain === point.gain)
+        return still("Move volume point", null);
       const moved = points.map((each, index) =>
         index === intent.index ? { frame, gain } : each,
       );
-      return edit(
+      return cachedEdit(
+        `point:${frame}:${gain}`,
         "Move volume point",
-        frame === point.frame && gain === point.gain
-          ? []
-          : [
-              {
-                type: "setClip",
-                clipId: clip.id,
-                automation: { volume: moved },
-              },
-            ],
+        [{ type: "setClip", clipId: clip.id, automation: { volume: moved } }],
         frame - point.frame,
         null,
       );
     }
     case "speed":
     case "speedLine": {
-      const clip = find(intent.clipId);
+      const clip = findPrimary(intent.clipId);
       const { fps } = timeline;
       const points = speedPoints(clip, fps);
       const held = input.speed;
@@ -828,7 +1048,8 @@ export function dragPreview(drag: Drag, input: DragInput): Preview {
       if (!points) {
         const speed = snapSpeed(clip.playbackRate * factor);
         return {
-          ...edit(
+          ...cachedEdit(
+            `speed:${speed}`,
             "Change speed",
             speed === clip.playbackRate
               ? []
@@ -868,7 +1089,8 @@ export function dragPreview(drag: Drag, input: DragInput): Preview {
         );
         const first = next[moved[0]!]!;
         return {
-          ...edit(
+          ...cachedEdit(
+            `speedLine:${factor}`,
             "Move speed line",
             factor === 1
               ? []
@@ -900,25 +1122,41 @@ export function dragPreview(drag: Drag, input: DragInput): Preview {
           : Math.max(low, Math.min(high, target));
       const speed =
         factor === 1 ? point.speed : snapSpeed(point.speed * factor);
+      const snapAt = snapped && frame === target ? snapped.at : null;
+      const cached = cache.lastSpeedPoint;
+      if (cached && cached.frame === frame && cached.speed === speed) {
+        return {
+          ...previewFromOutcome(
+            "Move speed point",
+            cached.commands.slice(),
+            cached.outcome,
+            cached.delta,
+            cached.limited ? null : snapAt,
+          ),
+          readout: cached.readout,
+        };
+      }
       const pointsAt = inputs.map((each, index) =>
         index === intent.index ? { ...each, frame, speed } : each,
       );
-      const move = (next: typeof pointsAt, snap: SnapTarget | null) => {
+      const evaluate = (next: typeof pointsAt) => {
         const chosen = next[intent.index]!;
-        return edit(
-          "Move speed point",
+        const commands: CommandInput[] =
           chosen.frame === point.frame && chosen.speed === point.speed
             ? []
-            : [{ type: "setSpeed", clipId: clip.id, points: next }],
-          chosen.frame - point.frame,
-          snap,
-        );
+            : [{ type: "setSpeed", clipId: clip.id, points: next }];
+        const outcome = commands.length
+          ? tryPreviewCommands(timeline, commands)
+          : undefined;
+        return {
+          commands,
+          outcome,
+          delta: chosen.frame - point.frame,
+          valid: !commands.length || Boolean(outcome?.ok),
+        };
       };
-      const result = move(
-        pointsAt,
-        snapped && frame === target ? snapped.at : null,
-      );
-      if (!result.valid) {
+      const attempt = evaluate(pointsAt);
+      if (!attempt.valid) {
         const limited = limitSpeedPoint(
           speedProjection(clip, timeline.clips, fps),
           pointsAt,
@@ -926,13 +1164,52 @@ export function dragPreview(drag: Drag, input: DragInput): Preview {
           point,
           fps,
         );
-        if (limited)
-          return { ...move(limited.points, null), readout: limited.hint };
+        if (limited) {
+          const clamped = evaluate(limited.points);
+          cache.lastSpeedPoint = {
+            frame,
+            speed,
+            commands: clamped.commands,
+            outcome: clamped.outcome,
+            delta: clamped.delta,
+            readout: limited.hint,
+            limited: true,
+          };
+          return {
+            ...previewFromOutcome(
+              "Move speed point",
+              clamped.commands.slice(),
+              clamped.outcome,
+              clamped.delta,
+              null,
+            ),
+            readout: limited.hint,
+          };
+        }
       }
-      return { ...result, readout: read(speed, frame) };
+      const readout = read(speed, frame);
+      cache.lastSpeedPoint = {
+        frame,
+        speed,
+        commands: attempt.commands,
+        outcome: attempt.outcome,
+        delta: attempt.delta,
+        readout,
+        limited: false,
+      };
+      return {
+        ...previewFromOutcome(
+          "Move speed point",
+          attempt.commands.slice(),
+          attempt.outcome,
+          attempt.delta,
+          snapAt,
+        ),
+        readout,
+      };
     }
     case "fade": {
-      const clip = find(intent.clipId);
+      const clip = findPrimary(intent.clipId);
       const effective = clipFades(clip);
       const other = intent.edge === "fadeIn" ? "fadeOut" : "fadeIn";
       const kept = Math.round(effective[other]);
@@ -948,7 +1225,8 @@ export function dragPreview(drag: Drag, input: DragInput): Preview {
       // Fades longer than the clip are scaled by the runtime. Committing the other edge's
       // drawn length keeps that handle in place; an unchanged handle keeps authored lengths.
       const overlong = clip.fadeIn + clip.fadeOut > clip.duration;
-      return edit(
+      return cachedEdit(
+        `fade:${length}`,
         intent.edge === "fadeIn" ? "Fade in" : "Fade out",
         length === start
           ? []
@@ -965,88 +1243,165 @@ export function dragPreview(drag: Drag, input: DragInput): Preview {
       );
     }
     case "move": {
-      const grabbed = find(intent.clipId);
       const { carried, named } = drag;
-      // The drag is held at the timeline's start; nothing is pushed off it.
-      const floor = -Math.min(...carried.map((clip) => clip.start));
-      const hit = snap(
-        carried.flatMap((clip) => [
-          clip.start + travel,
-          clipEnd(clip) + travel,
-        ]),
-        targets,
-        input.reach,
-        input.snapped,
-      );
+      let moveCache = cache.move;
+      if (!moveCache) {
+        const grabbed = findPrimary(intent.clipId);
+        let minStart = Infinity;
+        const carriedIds = new Set<string>();
+        for (const clip of carried) {
+          if (clip.start < minStart) minStart = clip.start;
+          carriedIds.add(clip.id);
+        }
+        const grabbedAudio = isAudio(grabbed);
+        const namedIds: string[] = [];
+        const sameKindNamedIds: string[] = [];
+        const sameKindNamedIdSet = new Set<string>();
+        for (const clip of named) {
+          namedIds.push(clip.id);
+          if (isAudio(clip) === grabbedAudio) {
+            sameKindNamedIds.push(clip.id);
+            sameKindNamedIdSet.add(clip.id);
+          }
+        }
+        moveCache = {
+          grabbed,
+          floor: -minStart,
+          carriedIds,
+          namedIds,
+          sameKindNamedIds,
+          sameKindNamedIdSet,
+        };
+        cache.move = moveCache;
+      }
+      const {
+        grabbed,
+        floor,
+        carriedIds,
+        namedIds,
+        sameKindNamedIds,
+        sameKindNamedIdSet,
+      } = moveCache;
+      const edges = new Array<number>(carried.length * 2);
+      for (let i = 0; i < carried.length; i++) {
+        const clip = carried[i]!;
+        edges[i * 2] = clip.start + travel;
+        edges[i * 2 + 1] = clipEnd(clip) + travel;
+      }
+      const hit = snap(edges, targets, input.reach, input.snapped);
       const targetBy = Math.round(travel + (hit?.by ?? 0));
       const by = Math.max(floor, targetBy);
       const trackBy = input.track === null ? 0 : input.track - grabbed.track;
+      const snapped = hit && by === targetBy ? hit.at : null;
+      if (!by && !trackBy) return still("Move", snapped);
+      const create = input.create ?? emptyTracks;
       // Only clips of the grabbed clip's kind change track: picture never lands on an audio track.
-      const lifted = trackBy
-        ? named.filter((clip) => isAudio(clip) === isAudio(grabbed))
-        : named;
-      const liftedIds = new Set(lifted.map((clip) => clip.id));
-      if (!by && !trackBy)
-        return still("Move", hit && by === targetBy ? hit.at : null);
+      const restrictTrack =
+        trackBy !== 0 && sameKindNamedIds.length !== namedIds.length;
       // One command carries the whole selection before clearing any destination frames.
       const commands: CommandInput[] = [
-        ...(input.create ?? []).map((track): CommandInput => ({
+        ...create.map((track): CommandInput => ({
           type: "setTrack",
           index: track.index,
           kind: track.kind,
         })),
         {
           type: "move",
-          clipIds: named.map((clip) => clip.id),
+          clipIds: namedIds.slice(),
           by,
           trackBy,
-          ...(lifted.length !== named.length && {
-            trackClipIds: lifted.map((clip) => clip.id),
+          ...(restrictTrack && {
+            trackClipIds: sameKindNamedIds.slice(),
           }),
           mode: "overwrite",
           ...(intent.alone && { linked: false }),
         },
       ];
-      const moving = new Set(carried.map((clip) => clip.id));
-      const result = previewCommands(timeline, commands);
-      return {
-        label: "Move",
-        commands,
-        // Drawn where the pointer holds the clips, whether or not the engine takes them there.
-        shown:
-          result?.timeline ??
-          normalizeTimeline({
+      const last = moveCache.last;
+      if (
+        last &&
+        last.by === by &&
+        last.trackBy === trackBy &&
+        sameTrackSpecs(last.create, create)
+      ) {
+        return {
+          label: "Move",
+          commands,
+          shown: last.shown,
+          valid: last.valid,
+          limit: last.limit,
+          pieces: last.pieces,
+          snap: snapped,
+          delta: by,
+        };
+      }
+      const outcome = tryPreviewCommands(timeline, commands);
+      // Drawn where the pointer holds the clips, whether or not the engine takes them there.
+      const shown = outcome.ok
+        ? outcome.timeline
+        : normalizeTimeline({
             ...timeline,
             clips: timeline.clips.map((clip) =>
-              moving.has(clip.id)
+              carriedIds.has(clip.id)
                 ? {
                     ...clip,
                     start: clip.start + by,
-                    track: clip.track + (liftedIds.has(clip.id) ? trackBy : 0),
+                    track:
+                      clip.track +
+                      (trackBy && sameKindNamedIdSet.has(clip.id)
+                        ? trackBy
+                        : 0),
                   }
                 : clip,
             ),
-          }),
-        valid: result !== null,
-        limit: result
-          ? undefined
-          : refusalOf(
-              [...timeline.tracks, ...(input.create ?? [])],
-              refusal(timeline, commands),
-              input.track ?? grabbed.track,
-            ),
-        pieces: result?.pieces,
-        snap: hit && by === targetBy ? hit.at : null,
+          });
+      const valid = outcome.ok;
+      const limit = outcome.ok
+        ? undefined
+        : refusalOf(
+            create.length ? [...timeline.tracks, ...create] : timeline.tracks,
+            outcome.error,
+            input.track ?? grabbed.track,
+          );
+      const pieces = outcome.ok ? outcome.pieces : undefined;
+      moveCache.last = {
+        by,
+        trackBy,
+        create: create.length
+          ? create.map((track) => ({ ...track }))
+          : emptyTracks,
+        shown,
+        valid,
+        limit,
+        pieces,
+      };
+      return {
+        label: "Move",
+        commands,
+        shown,
+        valid,
+        limit,
+        pieces,
+        snap: snapped,
         delta: by,
       };
     }
     case "trim": {
-      const clip = find(intent.clipId);
-      const from = intent.edge === "start" ? clip.start : clipEnd(clip);
+      let trimCache = cache.trim;
+      if (!trimCache) {
+        const clip = findPrimary(intent.clipId);
+        trimCache = {
+          clip,
+          from: intent.edge === "start" ? clip.start : clipEnd(clip),
+          members: intent.alone
+            ? sameKindAt(timeline, clip, intent.edge)
+            : [clip],
+          bounded: {},
+        };
+        cache.trim = trimCache;
+      }
+      const { clip, from, members, bounded } = trimCache;
       const hit = snap([from + travel], targets, input.reach, input.snapped);
-      const members = intent.alone
-        ? sameKindAt(timeline, clip, intent.edge)
-        : [clip];
       const commands = (to: number): CommandInput[] =>
         members.map((member) => ({
           type: "trim",
@@ -1059,41 +1414,62 @@ export function dragPreview(drag: Drag, input: DragInput): Preview {
       const wanted = Math.max(0, Math.round(from + travel + (hit?.by ?? 0)));
       // An edge stops at its media or a neighbour. A ripple that would take a whole clip off
       // another track isn't clamped: the edit shows as refused while held and on release.
-      const to = furthest(from, wanted, (frame) => {
-        const error = refusal(timeline, commands(frame));
-        return !error || error.reason === "removes_clips";
-      });
-      const growing = intent.edge === "start" ? to > wanted : to < wanted;
+      const resolved = resolveBounded(
+        bounded,
+        from,
+        wanted,
+        (frame) => tryPreviewCommands(timeline, commands(frame)),
+        intent.ripple,
+        (_bound, error, positive) =>
+          limitOf(timeline, error, {
+            track: clip.track,
+            growing: intent.edge === "start" ? !positive : positive,
+            edge: intent.edge,
+          }),
+      );
+      const { to, outcome, limit } = resolved;
       return {
-        ...edit(
+        ...previewFromOutcome(
           intent.ripple ? "Ripple trim" : "Resize",
           to === from ? [] : commands(to),
+          outcome,
           to - from,
           hit?.at.frame === to ? hit.at : null,
         ),
-        limit:
-          to === wanted
-            ? undefined
-            : limitOf(
-                timeline,
-                refusal(timeline, commands(to + Math.sign(wanted - to))),
-                { track: clip.track, growing, edge: intent.edge },
-              ),
+        limit,
       };
     }
     case "roll": {
-      const left = find(intent.left);
-      const from = clipEnd(left);
+      let rollCache = cache.roll;
+      if (!rollCache) {
+        const left = findPrimary(intent.left);
+        const from = clipEnd(left);
+        const cuts = intent.alone
+          ? sameKindAt(timeline, left, "end").flatMap((member) => {
+              const next = timeline.clips.find(
+                (other) =>
+                  other.track === member.track &&
+                  other.start === clipEnd(member),
+              );
+              return next ? [{ from: member.id, to: next.id }] : [];
+            })
+          : [{ from: intent.left, to: intent.right }];
+        const other =
+          intent.alone && left.link !== null
+            ? (timeline.clips.find(
+                (clip) =>
+                  clip.link === left.link && isAudio(clip) !== isAudio(left),
+              ) ?? null)
+            : null;
+        rollCache = { left, from, cuts, other, bounded: {} };
+        cache.roll = rollCache;
+      }
+      const { left, from, cuts, other, bounded } = rollCache;
+      const findRight = () => {
+        if (!rollCache.right) rollCache.right = find(intent.right);
+        return rollCache.right;
+      };
       const hit = snap([from + travel], targets, input.reach, input.snapped);
-      const cuts = intent.alone
-        ? sameKindAt(timeline, left, "end").flatMap((member) => {
-            const next = timeline.clips.find(
-              (other) =>
-                other.track === member.track && other.start === clipEnd(member),
-            );
-            return next ? [{ from: member.id, to: next.id }] : [];
-          })
-        : [{ from: intent.left, to: intent.right }];
       const commands = (to: number): CommandInput[] =>
         cuts.map((cut) => ({
           type: "roll",
@@ -1102,56 +1478,54 @@ export function dragPreview(drag: Drag, input: DragInput): Preview {
           ...(intent.alone && { linked: false }),
         }));
       const wanted = Math.max(0, Math.round(from + travel + (hit?.by ?? 0)));
-      const to = furthest(
-        from,
-        wanted,
-        (frame) => previewCommands(timeline, commands(frame)) !== null,
-      );
       // Rolling right, the left clip runs on into its media while the right one shortens;
       // rolling left, the other way round. The shortening clip stops at one frame.
-      const refused = to + Math.sign(wanted - to);
-      const right = wanted > to;
-      const shortened = right
-        ? find(intent.right).duration - (refused - from)
-        : left.duration - (from - refused);
+      const resolved = resolveBounded(
+        bounded,
+        from,
+        wanted,
+        (frame) => tryPreviewCommands(timeline, commands(frame)),
+        false,
+        (bound, error, positive) => {
+          const refused = bound + (positive ? 1 : -1);
+          const shortened = positive
+            ? findRight().duration - (refused - from)
+            : left.duration - (from - refused);
+          return limitOf(timeline, error, {
+            track: left.track,
+            growing: shortened >= 1,
+            edge: positive ? "end" : "start",
+          });
+        },
+      );
+      const { to, outcome, limit } = resolved;
       // Held alone, the readout says how far the sound cut sits from the picture cut it left.
-      const other =
-        intent.alone &&
-        left.link !== null &&
-        timeline.clips.find(
-          (clip) => clip.link === left.link && isAudio(clip) !== isAudio(left),
-        );
       const offset = other
         ? (to - clipEnd(other)) * (isAudio(left) ? 1 : -1)
         : 0;
       return {
-        ...edit(
+        ...previewFromOutcome(
           "Roll",
           to === from ? [] : commands(to),
+          outcome,
           to - from,
           hit?.at.frame === to ? hit.at : null,
         ),
-        limit:
-          to === wanted
-            ? undefined
-            : limitOf(timeline, refusal(timeline, commands(refused)), {
-                track: left.track,
-                growing: shortened >= 1,
-                edge: right ? "end" : "start",
-              }),
+        limit,
         ...(offset && {
           readout: `Sound ${Math.abs(offset)} f ${offset < 0 ? "early" : "late"}`,
         }),
       };
     }
     case "slip": {
-      const clip = find(intent.clipId);
+      const clip = findPrimary(intent.clipId);
       const { range } = drag;
       if (!range) return still("Slip");
       // The source follows the pointer: dragging right shows earlier frames. It
       // stops at either end of the source.
       const by = Math.max(range.min, Math.min(range.max, Math.round(-travel)));
-      return edit(
+      return cachedEdit(
+        `slip:${by}`,
         "Slip",
         by ? [{ type: "slip", clipId: clip.id, by }] : [],
         -by,
@@ -1159,7 +1533,7 @@ export function dragPreview(drag: Drag, input: DragInput): Preview {
       );
     }
     case "slide": {
-      const clip = find(intent.clipId);
+      const clip = findPrimary(intent.clipId);
       const range = drag.range ?? { min: 0, max: 0 };
       const hit = snap(
         [clip.start + travel, clipEnd(clip) + travel],
@@ -1170,7 +1544,8 @@ export function dragPreview(drag: Drag, input: DragInput): Preview {
       // A neighbour that runs out of source or length holds the clip.
       const targetBy = Math.round(travel + (hit?.by ?? 0));
       const by = Math.max(range.min, Math.min(range.max, targetBy));
-      return edit(
+      return cachedEdit(
+        `slide:${by}`,
         "Slide",
         by ? [{ type: "slide", clipIds: [clip.id], by }] : [],
         by,
@@ -1180,7 +1555,7 @@ export function dragPreview(drag: Drag, input: DragInput): Preview {
     case "blade":
       return bladePreview(
         timeline,
-        find(intent.clipId),
+        findPrimary(intent.clipId),
         input.frame,
         targets,
         input.reach,
@@ -1239,6 +1614,25 @@ export const placedMedia = (
   hasAudio: media.hasAudio,
 });
 
+interface DropCache {
+  at: number;
+  trackIndex: number;
+  trackKind: Track["kind"];
+  mode: "overwrite" | "insert";
+  mediaKind: DraggedMedia["kind"];
+  mediaSrc: string;
+  mediaFrames: number;
+  mediaStart: number | undefined;
+  mediaHasAudio: boolean | undefined;
+  create: readonly Track[];
+  shown: Timeline;
+  valid: boolean;
+  limit: string | undefined;
+  pieces: Map<string, string> | undefined;
+}
+
+const lastDropCache = new WeakMap<Timeline, DropCache>();
+
 /**
  * Dropping media overwrites its destination. Explicit insert opens auto-select tracks instead.
  * Audio on a video track or picture on an audio track is refused, as the engine refuses it.
@@ -1255,7 +1649,7 @@ export function dropPreview(
 ): Preview {
   const hit = snap(
     [frame, frame + media.frames],
-    snapTargets(timeline, playhead),
+    defaultSnapTargets(timeline, playhead),
     reach,
   );
   const targetAt = Math.round(frame + (hit?.by ?? 0));
@@ -1264,10 +1658,10 @@ export function dropPreview(
     !timeline.tracks.some((item) => item.index === track.index) &&
     !create.some((item) => item.index === track.index);
   const commands: CommandInput[] = [
-    ...create.map((track): CommandInput => ({
+    ...create.map((item): CommandInput => ({
       type: "setTrack",
-      index: track.index,
-      kind: track.kind,
+      index: item.index,
+      kind: item.kind,
     })),
     ...(added
       ? [{ type: "setTrack" as const, index: track.index, kind: track.kind }]
@@ -1289,27 +1683,75 @@ export function dropPreview(
             },
     },
   ];
+  const snapped = hit && at === targetAt ? hit.at : null;
+  const cached = lastDropCache.get(timeline);
+  if (
+    cached &&
+    cached.at === at &&
+    cached.trackIndex === track.index &&
+    cached.trackKind === track.kind &&
+    cached.mode === mode &&
+    cached.mediaKind === media.kind &&
+    cached.mediaSrc === media.src &&
+    cached.mediaFrames === media.frames &&
+    cached.mediaStart === media.mediaStart &&
+    cached.mediaHasAudio === media.hasAudio &&
+    sameTrackSpecs(cached.create, create)
+  ) {
+    return {
+      label: "Add media",
+      commands,
+      shown: cached.shown,
+      valid: cached.valid,
+      limit: cached.limit,
+      snap: snapped,
+      delta: 0,
+      at,
+      pieces: cached.pieces,
+    };
+  }
   const fits = (track.kind === "audio") === isAudioKind(media.kind);
-  const result = fits ? previewCommands(timeline, commands) : null;
+  const outcome = tryPreviewCommands(timeline, commands);
+  const result = fits && outcome.ok ? outcome : null;
+  const shown = result?.timeline ?? timeline;
+  const valid = result !== null;
+  const limit = result
+    ? undefined
+    : refusalOf(
+        [
+          ...timeline.tracks,
+          ...create,
+          ...(added ? [newTrack(track.index, track.kind)] : []),
+        ],
+        outcome.ok ? null : outcome.error,
+        track.index,
+      );
+  const pieces = result?.pieces;
+  lastDropCache.set(timeline, {
+    at,
+    trackIndex: track.index,
+    trackKind: track.kind,
+    mode,
+    mediaKind: media.kind,
+    mediaSrc: media.src,
+    mediaFrames: media.frames,
+    mediaStart: media.mediaStart,
+    mediaHasAudio: media.hasAudio,
+    create: create.length ? create.map((item) => ({ ...item })) : emptyTracks,
+    shown,
+    valid,
+    limit,
+    pieces,
+  });
   return {
     label: "Add media",
     commands,
-    shown: result?.timeline ?? timeline,
-    valid: result !== null,
-    limit: result
-      ? undefined
-      : refusalOf(
-          [
-            ...timeline.tracks,
-            ...create,
-            ...(added ? [newTrack(track.index, track.kind)] : []),
-          ],
-          refusal(timeline, commands),
-          track.index,
-        ),
-    snap: hit && at === targetAt ? hit.at : null,
+    shown,
+    valid,
+    limit,
+    snap: snapped,
     delta: 0,
     at,
-    pieces: result?.pieces,
+    pieces,
   };
 }
