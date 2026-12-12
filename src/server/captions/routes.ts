@@ -82,16 +82,17 @@ export function createCaptionRoutes(
         html,
         await trackSettings(project, sourceFile),
       )
-    ).parsed.timeline;
+    ).parsed;
 
   /** A transcript's captions as placed in its composition, or null when it has none. */
   const viewOf = async (project: Project, transcript: Transcript) => {
     const { content } = await readSource(project, transcript.sourceFile);
+    const parsed = await played(project, transcript.sourceFile, content);
     const placed = (
-      await placedCaptions(project, transcript.sourceFile, content)
+      await placedCaptions(project, transcript.sourceFile, parsed)
     ).find((item) => item.captions.transcriptId === transcript.id);
     if (!placed) return null;
-    const timeline = await played(project, transcript.sourceFile, content);
+    const { timeline } = parsed;
     return captionsView(
       placed,
       await playedTranscript(project, transcript, timeline.clips),
@@ -111,7 +112,7 @@ export function createCaptionRoutes(
   ) => {
     const { sourceFile } = transcript;
     const composition = compositionFrame(html);
-    const timeline = await played(project, sourceFile, html);
+    const { timeline } = await played(project, sourceFile, html);
     const layout = layoutCaptions(
       transcriptView(
         await playedTranscript(project, transcript, timeline.clips),
