@@ -175,6 +175,7 @@ interface BatchState {
   sourceGrades: Timeline["sourceGrades"];
   hasStartRef: boolean;
   scenesPlaced: boolean;
+  scenesDirty: boolean;
   contentEnd: number;
 }
 
@@ -532,6 +533,11 @@ const needsSceneFlush = (command: Command) =>
   command.type === "setSource" ||
   command.type === "setScene" ||
   command.type === "setTiming" ||
+  command.type === "setSpeed" ||
+  command.type === "setVersions" ||
+  command.type === "addVersion" ||
+  command.type === "setVersion" ||
+  command.type === "keepVersion" ||
   ((command.type === "trim" || command.type === "trimPlayhead") &&
     command.ripple);
 
@@ -583,6 +589,7 @@ function syncBatchState(timeline: Timeline, batch: Batch): BatchState {
     sourceGrades: timeline.sourceGrades,
     hasStartRef,
     scenesPlaced: false,
+    scenesDirty: false,
     contentEnd,
   };
   batch.state = state;
@@ -592,6 +599,7 @@ function syncBatchState(timeline: Timeline, batch: Batch): BatchState {
 function flushScenes(timeline: Timeline, batch: Batch, state: BatchState) {
   if (!batch.frameSize || !timeline.sources) {
     state.scenesPlaced = true;
+    state.scenesDirty = false;
     return timeline;
   }
   const placed = placeScenes(timeline, batch.frameSize, batch.mediaSizes);
@@ -603,20 +611,24 @@ function flushScenes(timeline: Timeline, batch: Batch, state: BatchState) {
     }
   }
   state.scenesPlaced = true;
+  state.scenesDirty = false;
   return placed;
 }
 
 function applyIn(timeline: Timeline, command: Command, batch: Batch) {
   const state = syncBatchState(timeline, batch);
   const current =
-    batch.deferScenes && !state.scenesPlaced && needsSceneFlush(command)
+    batch.deferScenes && state.scenesDirty && needsSceneFlush(command)
       ? flushScenes(timeline, batch, state)
       : timeline;
   const next = run(current, command, batch, state);
   if (next === current) return current;
   const settled = settle(current, next, state);
   if (batch.deferScenes) {
-    if (!SCENE_INVARIANT_COMMANDS.has(command.type)) state.scenesPlaced = false;
+    if (!state.scenesPlaced || !SCENE_INVARIANT_COMMANDS.has(command.type)) {
+      state.scenesPlaced = false;
+      state.scenesDirty = true;
+    }
     return settled;
   }
   if (
@@ -625,6 +637,7 @@ function applyIn(timeline: Timeline, command: Command, batch: Batch) {
     (state.scenesPlaced && SCENE_INVARIANT_COMMANDS.has(command.type))
   ) {
     state.scenesPlaced = true;
+    state.scenesDirty = false;
     return settled;
   }
   return flushScenes(settled, batch, state);
