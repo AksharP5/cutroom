@@ -9,7 +9,7 @@ A local video editor for HyperFrames projects. Edit the timeline yourself, or wo
 - Draw on the viewer or pin a timed comment, then send your notes to an agent.
 - Transcribe footage locally, cut and restore words in the script, and add captions.
 - Export MP4, MOV, WebM or GIF locally, or finish the edit in DaVinci Resolve.
-- Reuse unchanged titles, captions and scenes when exporting MP4 revisions.
+- Put titles behind a subject with Remove background. MP4 export composites the cutout directly and reuses unchanged titles, captions and scenes.
 
 ## Install
 

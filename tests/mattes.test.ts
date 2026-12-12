@@ -716,7 +716,6 @@ test.skipIf(!tools)(
     const src = /src="([^"]+)"/.exec(prepared!.html)![1]!;
     expect(src).toMatch(/^mattes\/\.export\/[^/]+\/0\.mov$/);
     expect(prepared!.html).toContain('data-media-start="0.000000"');
-    // The marker stays, which keeps the clip off the direct FFmpeg path.
     expect(prepared!.html).toContain("data-cutroom-matte");
     const child = Bun.spawn(
       [

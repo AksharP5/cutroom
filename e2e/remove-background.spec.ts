@@ -3,10 +3,12 @@ import { readFile, stat, truncate, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import type { APIRequestContext, Page, Request } from "@playwright/test";
+import { titleAttributes, titleStyle } from "../src/server/timeline/titles";
 import { ExportJobSchema } from "../src/shared/export";
 import { MatteStatusSchema } from "../src/shared/matte";
 import { ProjectSchema } from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
+import { defaultTitle } from "../src/shared/timeline/title";
 import { test, expect } from "./fixtures";
 import { seekFrame } from "./position-helpers";
 import { waitForPreview } from "./preview-ready";
@@ -142,16 +144,16 @@ async function viewerPixels(page: Page, samples: Points = points) {
   );
 }
 
-async function exportedPixels(
+async function exportCutout(
   request: APIRequestContext,
   project: { id: string; path: string },
-  samples: Points = points,
+  range: { start: number; end: number },
 ) {
   const result = await request.post("/api/projects/" + project.id + "/export", {
     data: {
       format: "mp4",
       quality: "high",
-      range: { start: at, end: at + 1 },
+      range,
       directory: project.path,
       filename: "cutout.mp4",
     },
@@ -165,10 +167,19 @@ async function exportedPixels(
     await (await request.get("/api/render/" + jobId)).json(),
   );
   expect(job.status, job.error ?? "MP4").toBe("complete");
+  return job;
+}
+
+async function exportedPixels(
+  request: APIRequestContext,
+  project: { id: string; path: string },
+  samples: Points = points,
+) {
+  const job = await exportCutout(request, project, { start: at, end: at + 1 });
   const { stdout } = await ffmpeg(
     "ffmpeg",
     [
-      ...["-v", "error", "-i", join(project.path, "cutout.mp4")],
+      ...["-v", "error", "-i", job.outputPath],
       ...["-frames:v", "1", "-vf"],
       "scale=in_color_matrix=bt709:flags=accurate_rnd+full_chroma_int,format=rgb24",
       ...["-f", "rawvideo", "pipe:1"],
@@ -523,6 +534,59 @@ for (const holdMask of [false, true]) {
     },
   );
 }
+
+test("a cutout hides the middle of a title only on its own frames without whole-frame capture", async ({
+  request,
+}) => {
+  const project = await projectWithSubject(request);
+  const fps = { num: 30, den: 1 };
+  const title = titleAttributes(
+    { ...defaultTitle(fps), position: "center" },
+    fps,
+  )
+    .map(([name, value]) => (value === null ? "" : ` ${name}="${value}"`))
+    .join("");
+  const picture =
+    "position:absolute;inset:0;width:100%;height:100%;object-fit:cover";
+  await writeFile(
+    join(project.path, "index.html"),
+    `<!doctype html><html><head>${titleStyle([])}</head><body>
+    <main data-composition-id="main" data-width="640" data-height="360" data-duration="2" data-fps="30">
+      <video id="camera" muted src="subject.mp4" data-start="0" data-duration="2" data-track-index="0" style="${picture}"></video>
+      <div id="words" class="clip" data-start="0" data-duration="2" data-track-index="1"${title}>HEADPHONES</div>
+      <video id="head" muted src="subject.mp4" data-start="0.5" data-duration="0.5" data-media-start="0.5" data-track-index="2" data-cutroom-matte="shrink:1;soften:1" style="${picture}"></video>
+    </main></body></html>`,
+  );
+  const job = await exportCutout(request, project, { start: 14, end: 31 });
+  expect(job.captureNotes ?? []).toEqual([]);
+  const { stdout } = await ffmpeg(
+    "ffmpeg",
+    [
+      "-v",
+      "error",
+      "-i",
+      job.outputPath,
+      "-vf",
+      "crop=640:64:0:148,format=gray",
+      "-f",
+      "rawvideo",
+      "-",
+    ],
+    { encoding: "buffer" },
+  );
+  const size = width * 64;
+  expect(stdout.length).toBe(17 * size);
+  for (let frame = 14; frame <= 30; frame++) {
+    const offset = (frame - 14) * size;
+    const band = stdout.subarray(offset, offset + size);
+    const letters = (left: number, right: number) =>
+      band.some(
+        (value, i) => i % width >= left && i % width < right && value > 235,
+      );
+    expect(letters(0, 180)).toBe(true);
+    expect(letters(260, 380)).toBe(frame === 14 || frame === 30);
+  }
+});
 
 test("text behind a cutout: the title on V2 shows around the subject on V3, in the viewer and the MP4", async ({
   page,
