@@ -588,6 +588,25 @@ test("a cutout hides the middle of a title only on its own frames without whole-
   }
 });
 
+test("a look above two cutouts grades the subjects but not the page behind them", async ({
+  request,
+}) => {
+  const project = await projectWithSubject(request);
+  const cutout = (track: number) =>
+    `<video id="head-${track}" muted src="subject.mp4" data-start="0" data-duration="2" data-track-index="${track}" data-cutroom-matte="shrink:1;soften:1" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover"></video>`;
+  await writeFile(
+    join(project.path, "index.html"),
+    `<!doctype html><html><head><style>body{background:#606060;margin:0}</style></head><body>
+    <main data-composition-id="main" data-width="640" data-height="360" data-duration="2" data-fps="30">
+      ${cutout(0)}${cutout(1)}
+      <div id="look" class="clip" data-start="0" data-duration="2" data-track-index="2" data-cutroom-adjustment data-color-grading='{"adjust":{"exposure":1}}'></div>
+    </main></body></html>`,
+  );
+  const [head, page] = await exportedPixels(request, project);
+  expect(head![1]).toBeGreaterThan(230);
+  expect(near(page!, [96, 96, 96])).toBe(true);
+});
+
 test("text behind a cutout: the title on V2 shows around the subject on V3, in the viewer and the MP4", async ({
   page,
   request,

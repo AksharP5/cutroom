@@ -1025,19 +1025,34 @@ async function encodePartAttempt(
       !!piece.foregrounds &&
       (overTitle.length > 0 ||
         piece.foregrounds.some((layer) => !("overlay" in layer)));
-    const base = stack(layers, adjustments, rgb);
+    // Upper adjustments grade the transparent track composite, not the page behind it.
+    const page = overTitle.length ? layers[0]!.piece.placement?.beneath : null;
+    if (page)
+      chains.push(
+        `color=c=black@0:s=${width}x${height}:r=${rate},format=gbrap,trim=end_frame=${piece.end - piece.start}[clear${index}]`,
+      );
+    const base = stack(
+      layers,
+      adjustments,
+      rgb,
+      page ? `clear${index}` : undefined,
+    );
     if (!piece.foregrounds) {
       chains.push(`${base}[p${index}]`);
       continue;
     }
     chains.push(`${base}[s${index}_0]`);
-    const finish = rgb ? [...overTitle, ...delivered].join(",") : deliveryTags;
+    const finish = rgb
+      ? [...overTitle, ...(page ? ["format=gbrap"] : delivered)].join(",")
+      : deliveryTags;
     // Each overlay draws over the ones below it, as the browser stacks their tracks.
     for (const [order, foreground] of piece.foregrounds.entries()) {
       const layer = opened++;
       const below = `s${index}_${order}`;
       const last = order === piece.foregrounds.length - 1;
-      const above = last ? `,${finish}[p${index}]` : `[s${index}_${order + 1}]`;
+      const above = last
+        ? `,${finish}[${page ? "graded" : "p"}${index}]`
+        : `[s${index}_${order + 1}]`;
       if (!("overlay" in foreground)) {
         const cutout = draw(foreground, layer, [], true, below);
         chains.push(`${cutout}${above}`);
@@ -1066,6 +1081,11 @@ async function encodePartAttempt(
           `[${below}][title${index}_${order}]overlay=shortest=1:format=yuv420:alpha=straight${above}`,
         );
     }
+    if (page)
+      chains.push(
+        `color=c=${page.replace("#", "0x")}:s=${width}x${height}:r=${rate},format=gbrp[page${index}]`,
+        `[page${index}][graded${index}]overlay=shortest=1:format=gbrp,${delivered.join(",")}[p${index}]`,
+      );
   }
   const total = pieces.reduce((sum, piece) => sum + piece.end - piece.start, 0);
   // Each piece is tagged BT.709 limited-range 4:2:0, as the capture path writes.
