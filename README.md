@@ -50,7 +50,7 @@ codex mcp add cutroom --url http://127.0.0.1:4317/mcp
 claude mcp add --transport http cutroom http://127.0.0.1:4317/mcp
 ```
 
-Settings shows the MCP address and the stdio bridge command, each with a copy button. Use `CUTROOM_PORT` to change the listening port. For the stdio bridge, tool inputs and examples, see [the MCP guide](docs/mcp.md).
+To import files by path with `media_import`, connect over stdio instead of HTTP. In **Settings → Agents**, choose **Copy command** for the stdio bridge. You can also copy the HTTP address there. Set `CUTROOM_PORT` to change the port. See the [MCP guide](docs/mcp.md) for tool inputs and examples.
 
 ## Develop
 

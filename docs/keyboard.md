@@ -2,7 +2,9 @@
 
 Shortcuts do not fire while you type in a field or work in a dialog or menu, except the [panel keys](#panels), which leave a field. Esc leaves the agent composer or an inline field for the timeline and keeps the composer's draft. Esc also returns to the Select tool. Clicking a transport or editing button, or an inspector checkbox, switch or colour, gives the keyboard back to the timeline, so Space, J, K, L and the arrows keep driving playback.
 
-Hover an icon button to see its name and shortcut. Ctrl+Alt+K, or the button in Settings, opens a sheet of every shortcut by area. Type to search names and keys, then press Enter or click to run one on the panel that had focus. Some unlisted combinations show "Shortcut not yet supported". Tab, Shift+F10 and media keys keep their usual behavior.
+Hover an icon button to see its name and shortcut. Press Ctrl+Alt+K or open **Keyboard shortcuts** in Settings to search by name or key. Up and Down skip actions you can't run, such as Ripple delete on Home. Press Enter or click an action to run it on the panel that had focus.
+
+Some unlisted combinations show "Shortcut not yet supported". Tab, Shift+F10 and media keys keep their usual behavior.
 
 | Action                                       | Keys                                                                                                           | Action id                                              |
 | -------------------------------------------- | -------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
@@ -242,7 +244,7 @@ On home, the arrow keys, Home and End move between projects, Enter opens one, an
 
 The panel keys move the keyboard between panels from anywhere in the editor, even from a text field, which keeps its value or draft. Dialogs, menus and popovers keep the keyboard until they close. Ctrl+1 and Ctrl+7 show the unsupported shortcut notice.
 
-- Ctrl+2 focuses Media, on the file it last had or the first. Up, Down, Home and End move between files and Enter opens one in the source viewer.
+- Ctrl+2 returns to the last focused file in Media, or the first file. Up, Down, Home and End move between files. Enter opens the file in the source viewer. If Compositions is open, Ctrl+2 focuses that list instead. Use Up and Down to choose a composition and Enter to open it.
 - Ctrl+3 and Ctrl+5 focus the viewer, showing the loaded source or the timeline. With no file loaded, Ctrl+3 says so.
 - Ctrl+4 focuses the timeline and shows it in the viewer.
 - Ctrl+6 focuses the Library.

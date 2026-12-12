@@ -1,6 +1,6 @@
 # MCP tools
 
-Cutroom serves MCP over local HTTP at `/mcp` and accepts only loopback origins. Settings shows the endpoint and the stdio bridge command; the bridge forwards to the running Cutroom server.
+In **Settings → Agents**, copy the **MCP address** for HTTP or choose **Copy command** for the stdio bridge. Use the bridge for `media_import`. Keep Cutroom running for either connection. The HTTP endpoint at `/mcp` accepts only loopback origins.
 
 | Tool                                                            | Behavior                                                                       |
 | --------------------------------------------------------------- | ------------------------------------------------------------------------------ |
@@ -96,13 +96,19 @@ A timeline approval lists the commands in order, with clip names and timecodes w
 
 ## Project format
 
-`project_create` takes `width`, `height` and `fps`, defaulting to 1920 × 1080 at 30 fps. Width and height are even, 240 to 7680 pixels, up to 7680 × 4320 in total. Pass FPS as integers, such as `{"num":60000,"den":1001}` for 59.94 fps. The new timeline is empty; its first clips set its length unless you pass `duration` in seconds.
+`project_create` requires `name`. The optional `width`, `height` and `fps` default to 1920 × 1080 at 30 fps. Width and height are even, 240 to 7680 pixels, up to 7680 × 4320 in total. Pass FPS as integers, such as `{"num":60000,"den":1001}` for 59.94 fps. The new timeline is empty; its first clips set its length unless you pass `duration` in seconds.
 
 To change an existing project's format, read `revision` from `timeline_read`, then pass it as `expectedRevision` to `timeline_format_preview` with `format: {width, height, fps}`. The preview writes nothing and returns `movedEdges` and `maxShiftMs`, or names the timing that cannot fit. Apply it with one `timeline_edit` command such as `{"type":"setFormat","width":1080,"height":1920,"fps":{"num":60000,"den":1001}}`. Clip edges snap to the nearest new frame, ties to the later one, and inward where the source would run out. Media keeps its source timing. The reply carries the full timeline, and the change is one undo step.
 
 ## Timeline
 
-A project's timelines are its root-level compositions. `index.html` is the main one, and `project_read` lists them all as `timelineFiles`, `index.html` first. Every timeline tool takes `composition`. `timeline_duplicate` copies one (`index.html` by default) with its tracks, markers, In and Out, view settings, transcripts and captions, and returns `{ composition, historyId }`. Its `name` defaults to `<name> copy`, and a taken name gets the next number. Duplicate before a risky experiment and edit the copy. `timeline_create` adds an empty timeline at the main timeline's size and rate, named `Timeline 2` and on without `name`. `timeline_rename` takes `composition` and `name`; tracks, markers, In and Out, view settings, transcripts, captions, review notes and any timeline that plays it as a scene follow the new name. It refuses `index.html` (400), a name in use (409) and a timeline being exported (409). [Details](editing.md#timelines).
+A project's timelines are its root-level compositions. `index.html` is the main one, and `project_read` lists them all as `timelineFiles`, `index.html` first.
+
+`timeline_create` takes `projectId` and an optional `name` without `.html`. It adds an empty timeline at the main timeline's size and frame rate. For example, `name: "Intro"` creates `Intro.html`. Omit `name` for `Timeline 2`, `Timeline 3` and so on. Use the returned `composition` with `timeline_read` and `timeline_edit`.
+
+`timeline_duplicate` copies a `composition` (`index.html` by default) with its tracks, markers, In and Out, view settings, transcripts and captions, and returns `{ composition, historyId }`. Its `name` defaults to `<name> copy`, and a taken name gets the next number. Duplicate before a risky experiment and edit the copy.
+
+`timeline_rename` takes `composition` and `name`; tracks, markers, In and Out, view settings, transcripts, captions, review notes and any timeline that plays it as a scene follow the new name. It refuses `index.html` (400), a name in use (409) and a timeline being exported (409). [Details](editing.md#timelines).
 
 Keep root timelines to clip markup and timing data, the starter stylesheet and the local GSAP script tag. Set clip style and motion with `timeline_edit`, and add fonts with `fonts_add`. Put custom stylesheets, scripts and event handlers in a scene under `compositions/` and place it as a clip. `project_lint` lists this advice as notes, not warnings, so a stock HyperFrames folder lints as `hyperframes lint` does.
 
