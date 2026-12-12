@@ -47,6 +47,7 @@ import {
 } from "./export";
 import type { ExportJob } from "./export";
 import { formatTimecode } from "../../shared/timeline/timecode";
+import { stemProblem } from "../../shared/timeline/loudness";
 import { TimecodeText } from "../components/TimecodeText";
 import { useTimeline } from "./timeline";
 import { captureFrame } from "./capture";
@@ -65,6 +66,7 @@ const formatNames: Record<ExportFormat, string> = {
   mov: "MOV",
   webm: "WebM",
   gif: "GIF",
+  wav: "WAV",
 };
 const sizeNames: Record<ExportSize, string> = {
   project: "Project",
@@ -76,7 +78,7 @@ const rateLabel = (fps: { num: number; den: number }) =>
   `${Number((fps.num / fps.den).toFixed(3))} fps`;
 
 const stripExportExtOnce = (name: string) =>
-  name.replace(/\.(mp4|mov|webm|gif)\s*$/i, "");
+  name.replace(/\.(mp4|mov|webm|gif|wav)\s*$/i, "");
 
 const withFormatExt = (stem: string, format: ExportFormat) => {
   const clean = stem.trim();
@@ -337,6 +339,7 @@ function ExportDialog({
   const forResolve = target === "resolve";
   // A Resolve export links the media and renders its layers as MOV, so the file settings rest.
   const format: ExportFormat = forResolve ? "mov" : target;
+  const video = !forResolve && format !== "wav";
   const [copyMedia, setCopyMedia] = useState(false);
   const [resolveExport, setResolveExport] = useState<
     "working" | ResolveExport | null
@@ -350,6 +353,7 @@ function ExportDialog({
   const [chosenLoudness, setChosenLoudness] = useState<ExportLoudness | null>();
   const [wantChapters, setWantChapters] = useState(false);
   const [wantCaptions, setWantCaptions] = useState(false);
+  const [wantStems, setWantStems] = useState(false);
   const [sizeChoice, setSizeChoice] = useState<ExportSize>("project");
   const [rate, setRate] = useState<RateChoice>("project");
   const [gpu, setGpu] = useState(true);
@@ -399,7 +403,7 @@ function ExportDialog({
   }, [visible, hasJob, resolveExport, forResolve]);
   const active = exportActive(job);
   const projectSize =
-    composition?.width && composition.height
+    video && composition?.width && composition.height
       ? { width: composition.width, height: composition.height }
       : null;
   // The options that fit this composition: 1080p or 4K only when they differ from its own size.
@@ -417,14 +421,16 @@ function ExportDialog({
         ];
       })
     : [];
-  const outputSize =
-    sizeOptions.find((option) => option.value === sizeChoice)?.size ??
-    projectSize;
+  const outputSize = sizeOptions.find(
+    (option) => option.value === sizeChoice,
+  )?.size;
   const outputFps =
     timeline &&
     exportFps(
       format,
-      rate === "project" ? timeline.fps : { num: Number(rate), den: 1 },
+      !video || rate === "project"
+        ? timeline.fps
+        : { num: Number(rate), den: 1 },
     );
   const rateOptions = timeline
     ? [
@@ -444,8 +450,6 @@ function ExportDialog({
           })),
       ]
     : [];
-  const fps = job ? job.fps : outputFps;
-  const size = job ? job.size : outputSize;
   // A range that can't export is shown in the dialog, never thrown during render.
   const range = ((): {
     frames: { start: number; end: number } | null;
@@ -479,8 +483,11 @@ function ExportDialog({
   const captionProblem = timeline?.clips.some((clip) => clip.captions)
     ? undefined
     : noCaptions;
-  const chapters = !forResolve && !chapterProblem && wantChapters;
-  const captions = !forResolve && !captionProblem && wantCaptions;
+  const chapters = video && !chapterProblem && wantChapters;
+  const captions = video && !captionProblem && wantCaptions;
+  const busProblem =
+    format === "wav" && !job && timeline ? stemProblem(timeline) : undefined;
+  const stems = format === "wav" && !busProblem && wantStems;
   useEffect(() => {
     if (!visible || hasJob) return;
     let current = true;
@@ -490,6 +497,7 @@ function ExportDialog({
     if (directory !== null) query.set("directory", directory);
     if (chapters) query.set("chapters", "true");
     if (captions) query.set("captions", "srt");
+    if (stems) query.set("stems", "true");
     void api(
       `/projects/${encodeURIComponent(projectId)}/export-defaults?${query}`,
       ExportDefaultsSchema,
@@ -509,7 +517,16 @@ function ExportDialog({
     return () => {
       current = false;
     };
-  }, [projectId, baseFilename, directory, hasJob, visible, chapters, captions]);
+  }, [
+    projectId,
+    baseFilename,
+    directory,
+    hasJob,
+    visible,
+    chapters,
+    captions,
+    stems,
+  ]);
   // A job's range is in its own frames; the dialog's is in the composition's.
   const framesFps = job ? job.fps : (timeline?.fps ?? { num: 30, den: 1 });
   const loop =
@@ -591,6 +608,7 @@ function ExportDialog({
       loudness,
       chapters: chapters || undefined,
       captions: captions ? "srt" : undefined,
+      stems: stems || undefined,
     });
     if (!parsed.success) {
       setError(parsed.error.issues[0].message);
@@ -618,9 +636,8 @@ function ExportDialog({
       gifLoop: loop?.data,
       fps: outputFps,
       maxBitrate: bitrate?.data,
-      size: outputSize,
-      resolution: sizeOptions.find((option) => option.value === sizeChoice)
-        ?.size.resolution,
+      size: outputSize ?? projectSize,
+      resolution: outputSize?.resolution,
     }).catch((error: unknown) =>
       setError(error instanceof Error ? error.message : String(error)),
     );
@@ -831,7 +848,7 @@ function ExportDialog({
                       />
                     </label>
                   )}
-                  {!forResolve && sizeOptions.length > 0 && (
+                  {sizeOptions.length > 0 && (
                     <label className="export-field">
                       <span className="export-label">Size</span>
                       <SelectMenu<ExportSize>
@@ -843,7 +860,7 @@ function ExportDialog({
                       />
                     </label>
                   )}
-                  {!forResolve && (
+                  {video && (
                     <label className="export-field">
                       <span className="export-label">Frame rate</span>
                       <SelectMenu<RateChoice>
@@ -902,7 +919,15 @@ function ExportDialog({
                       />
                     </label>
                   )}
-                  {!forResolve && (
+                  {format === "wav" && (
+                    <SidecarCheck
+                      label="Stems"
+                      problem={busProblem}
+                      checked={stems}
+                      onChange={setWantStems}
+                    />
+                  )}
+                  {video && (
                     <>
                       <SidecarCheck
                         label="Chapters file"
@@ -1106,15 +1131,19 @@ function ExportDialog({
                         )}
                       />
                     </dd>
-                    {fps && (
-                      <>
-                        <dt>Output</dt>
-                        <dd className="mono">
-                          {size ? `${size.width} × ${size.height} · ` : ""}
-                          {rateLabel(fps)}
-                        </dd>
-                      </>
-                    )}
+                    <dt>Output</dt>
+                    <dd className="mono">
+                      {job.format === "wav" ? (
+                        "48 kHz · 24-bit stereo"
+                      ) : (
+                        <>
+                          {job.size
+                            ? `${job.size.width} × ${job.size.height} · `
+                            : ""}
+                          {rateLabel(job.fps)}
+                        </>
+                      )}
+                    </dd>
                     {(job.format === "mp4" || job.format === "webm") && (
                       <>
                         <dt>Quality</dt>

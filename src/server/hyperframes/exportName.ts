@@ -1,14 +1,18 @@
 import { readdir } from "node:fs/promises";
 import { extname } from "node:path";
 import type { ExportOptions } from "../../shared/export";
+import { loudnessStems } from "../../shared/timeline/loudness";
 
-type Sidecars = Pick<ExportOptions, "chapters" | "captions">;
+type Sidecars = Pick<ExportOptions, "chapters" | "captions" | "stems">;
 
 export function sidecarNames(filename: string, options: Sidecars) {
   const stem = filename.slice(0, -extname(filename).length);
   return {
     chapters: options.chapters ? `${stem}.chapters.txt` : undefined,
     captions: options.captions ? `${stem}.srt` : undefined,
+    stems: options.stems
+      ? loudnessStems.map((role) => ({ role, filename: `${stem} ${role}.wav` }))
+      : [],
   };
 }
 
@@ -25,11 +29,12 @@ export async function nextExportName(
   });
   const taken = new Set(entries);
   const available = (name: string) => {
-    const { chapters, captions } = sidecarNames(name, options);
+    const { chapters, captions, stems } = sidecarNames(name, options);
     return (
       !taken.has(name) &&
       !(chapters && taken.has(chapters)) &&
-      !(captions && taken.has(captions))
+      !(captions && taken.has(captions)) &&
+      !stems.some(({ filename }) => taken.has(filename))
     );
   };
   if (available(filename)) return filename;

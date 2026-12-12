@@ -560,6 +560,77 @@ test("Location initializes before accepting edits and keeps the typed destinatio
   await expect(location).toHaveValue(project.path);
 });
 
+test("WAV exports deliver the marked mix at the chosen loudness without raising the stems", async ({
+  page,
+  request,
+}) => {
+  const project = await createPositionProject(
+    request,
+    { name: "Radio", width: 320, height: 240, duration: 5 },
+    `<main data-composition-id="main" data-width="320" data-height="240" data-fps="30" data-duration="5"><audio id="bed" src="bed.wav" data-start="0" data-duration="5" data-track-index="0"></audio></main>`,
+  );
+  await promisify(execFile)("ffmpeg", [
+    "-v",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "aevalsrc='sin(2*PI*440*t)*if(between(t,1,3),0.04,0.4)+if(between(t,2,2.002),0.85*sin(2*PI*1000*t),0)':d=5:s=48000",
+    join(project.path, "bed.wav"),
+  ]);
+  const path = `/api/cutroom/projects/${project.id}`;
+  const { revision } = TimelineViewSchema.parse(
+    await (await request.get(`${path}/timeline`)).json(),
+  );
+  const saved = await request.post(`${path}/commands`, {
+    data: {
+      expectedRevision: revision,
+      commands: [{ type: "setRange", in: 30, out: 90 }],
+    },
+  });
+  expect(saved.ok(), await saved.text()).toBe(true);
+  await page.goto(`/#project/${project.id}`);
+  await page.getByRole("button", { name: "Export", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Export", exact: true });
+  await dialog.getByRole("combobox", { name: "Format" }).click();
+  await page.getByRole("option", { name: "WAV, sound only" }).click();
+  await expect(
+    dialog.getByRole("combobox", { name: "Frame rate" }),
+  ).toHaveCount(0);
+  await dialog.getByRole("checkbox", { name: "Stems" }).check();
+  await dialog.getByRole("combobox", { name: "Loudness" }).click();
+  await page.getByRole("option", { name: "-16 LUFS" }).click();
+  await dialog.getByRole("button", { name: "Export WAV" }).click();
+  await expect(dialog).toContainText("Finished", { timeout: 30_000 });
+  const stem = join(project.path, ".cutroom/renders/Radio");
+  await expect(dialog).toContainText(`${stem} music.wav`);
+  const measure = async (file: string) => {
+    const { stderr } = await promisify(execFile)("ffmpeg", [
+      "-i",
+      file,
+      "-af",
+      "ebur128=peak=true:framelog=verbose",
+      "-f",
+      "null",
+      "-",
+    ]);
+    return {
+      lufs: Number(/I:\s+(-?[\d.]+) LUFS/.exec(stderr)?.[1]),
+      peak: Number(/Peak:\s+(-?[\d.]+) dBFS/.exec(stderr)?.[1]),
+    };
+  };
+  const mix = await measure(`${stem}.wav`);
+  expect(mix.lufs).toBeCloseTo(-16, 0);
+  expect(mix.peak).toBeLessThanOrEqual(-1);
+  expect((await measure(`${stem} music.wav`)).lufs).toBeLessThan(-25);
+  const opened = await request.get(
+    (await dialog.getByRole("link", { name: "Open" }).getAttribute("href"))!,
+  );
+  expect((await opened.body()).equals(await readFile(`${stem}.wav`))).toBe(
+    true,
+  );
+});
+
 test("Export writes chapters and clipped captions beside the marked video", async ({
   page,
   request,
