@@ -1,7 +1,7 @@
 import { matchProjectRate } from "../../shared/projectFormat";
 import { availableParallelism, setPriority } from "node:os";
 import { join } from "node:path";
-import { mkdir, readdir, rename, rm } from "node:fs/promises";
+import { mkdir, rename, rm } from "node:fs/promises";
 import { z } from "zod";
 import { encodePeaks, peakSampleRate } from "./peaks";
 import {
@@ -20,7 +20,13 @@ import {
   streamBoxes,
 } from "./pieces";
 import { MediaInfoSchema, mediaSettings } from "../../shared/media";
-import { proxyFilter, scaleFilter, scrubFilter } from "./settings";
+import { proxyFilter, scaleFilter, scrubFilter, tileWidth } from "./settings";
+import {
+  filmstripScaleFilter,
+  parseFramecrcKeyframes,
+  planFilmstripSheet,
+  readMp4Keyframes,
+} from "./filmstrip";
 import { chromeColourGuess } from "../hyperframes/videoColour";
 import { localMediaInputOptions } from "./input";
 import { mediaArtifacts } from "./cacheKeys";
@@ -68,11 +74,14 @@ async function run(
     consume,
     onLine,
     feed,
+    stop,
   }: {
     consume?: (stream: ReadableStream<Uint8Array>) => Promise<unknown>;
     onLine?: (line: string) => void;
     /** Writes the process's input, for a file made of pieces. */
     feed?: (stdin: Bun.FileSink) => Promise<void>;
+    /** Stops the child early without treating the exit as an error. */
+    stop?: AbortSignal;
   } = {},
 ) {
   if (cancelled) throw new Error("Media job cancelled.");
@@ -83,6 +92,8 @@ async function run(
     stderr: "pipe",
   });
   child = process;
+  const onStop = () => process.kill("SIGTERM");
+  stop?.addEventListener("abort", onStop, { once: true });
   const fed = feed ? feed(process.stdin) : process.stdin.end();
   let tail = "";
   const errors = (async () => {
@@ -106,10 +117,12 @@ async function run(
     const code = await process.exited;
     await errors;
     if (cancelled) throw new Error("Media job cancelled.");
+    if (stop?.aborted) return "";
     if (code !== 0)
       throw new Error(tail.trim() || `FFmpeg exited with code ${code}.`);
     return result;
   } finally {
+    stop?.removeEventListener("abort", onStop);
     if (process.exitCode === null) process.kill("SIGKILL");
     await process.exited;
     await errors;
@@ -778,28 +791,55 @@ try {
       const interval = mediaSettings.filmstripInterval;
       const from = sheet.start * interval;
       const span = Math.min(sheet.count * interval, video.duration - from);
-      const frames = `frames-${sheet.index}`;
-      // One pass over the sheet's stretch: keyframes alone when one falls within a tile of
-      // every slot, else the frames others refer to, keeping the last at or before each slot (a
-      // frame or two early at most, which a tile cannot show). A 2.002 s NTSC keyframe maps to its
-      // 2 s slot.
-      const pass = async (keyframes: boolean) => {
-        await rm(join(task.directory, frames), {
-          recursive: true,
-          force: true,
-        });
-        await mkdir(join(task.directory, frames));
+      const sprite = `sprite-${sheet.index}.jpg`;
+      const scale = filmstripScaleFilter(video);
+      const tile = `tile=${sheet.columns}x${sheet.rows}:nb_frames=${sheet.count}`;
+      const tileW = tileWidth(video);
+
+      // Single-pass tiling straight to JPEG: keyframes alone when one falls within a tile of
+      // every slot, else reference frames with unneeded GOP tails dropped before decoding.
+      // A 2.002 s NTSC keyframe maps to its 2 s slot.
+      const renderSinglePass = async (
+        mode: "keyframes" | "noref",
+        options: {
+          dropExpr?: string;
+          checkKeyGaps?: boolean;
+        } = {},
+      ) => {
+        await rm(join(task.directory, sprite), { force: true });
+        let tiles = 0;
+        let firstKey: number | undefined;
         let lastKey = 0;
         let maxGap = 0;
+        const seenKeys: number[] = [];
+        const gapStop = options.checkKeyGaps
+          ? new AbortController()
+          : undefined;
+        const limit = interval + 1 / video.fps;
+        const vf = [
+          ...(options.checkKeyGaps ? ["showinfo=checksum=0"] : []),
+          `fps=1/${interval}:start_time=0:round=${mode === "keyframes" ? "near" : "up"}:eof_action=pass`,
+          scale,
+          "showinfo=checksum=0",
+          tile,
+        ].join(",");
         await run(
           [
             ...ffmpeg,
             "-v",
             "info",
             ...localMediaInputOptions,
-            ...(keyframes
-              ? ["-skip_frame", "nokey"]
-              : ["-skip_loop_filter", "all", "-skip_frame", "noref"]),
+            "-skip_loop_filter",
+            "all",
+            ...(mode === "keyframes"
+              ? ["-skip_frame", "nokey", "-bsf:v", "noise=drop=not(key)"]
+              : [
+                  "-skip_frame",
+                  "noref",
+                  ...(options.dropExpr
+                    ? ["-bsf:v", `noise=drop=${options.dropExpr}`]
+                    : []),
+                ]),
             ...(from ? ["-ss", String(from)] : []),
             "-t",
             String(span),
@@ -809,80 +849,229 @@ try {
             "0:v:0",
             "-an",
             "-vf",
-            `${keyframes ? "showinfo," : ""}fps=1/${interval}:start_time=0:round=${keyframes ? "near" : "up"}:eof_action=pass,${scaleFilter(video)}`,
-            "-fps_mode",
-            "passthrough",
+            vf,
+            "-frames:v",
+            "1",
             "-threads",
             "1",
-            `${frames}/frame-%06d.png`,
+            "-q:v",
+            String(mediaSettings.jpegQuality),
+            "-update",
+            "1",
+            sprite,
           ],
           {
+            stop: gapStop?.signal,
             onLine: (line) => {
-              if (!line.includes("showinfo")) return;
-              const match = /pts_time:([\d.eE+-]+)/.exec(line);
-              if (!match) return;
-              const time = Number(match[1]);
-              maxGap = Math.max(maxGap, time - lastKey);
-              lastKey = time;
+              if (
+                !line.includes("Parsed_showinfo_") ||
+                !line.includes("pts_time:")
+              )
+                return;
+              if (options.checkKeyGaps && line.includes("Parsed_showinfo_0")) {
+                const match = /pts_time:([\d.eE+-]+)/.exec(line);
+                if (!match) return;
+                const time = Number(match[1]);
+                firstKey ??= time;
+                maxGap = Math.max(maxGap, time - lastKey);
+                lastKey = time;
+                seenKeys.push(time);
+                if (firstKey > interval / 2 + 1 / video.fps || maxGap > limit)
+                  gapStop?.abort();
+                return;
+              }
+              tiles++;
             },
           },
         );
-        return Math.max(maxGap, span - lastKey) <= interval + 1 / video.fps;
+        const keyCoverageOk =
+          !gapStop?.signal.aborted &&
+          seenKeys.length > 0 &&
+          (firstKey ?? Infinity) <= interval / 2 + 1 / video.fps &&
+          Math.max(maxGap, span - lastKey) <= limit;
+        return {
+          count: Math.min(tiles, sheet.count),
+          aborted: gapStop?.signal.aborted ?? false,
+          keyCoverageOk,
+          seenKeys,
+        };
       };
-      if (!(await pass(true))) await pass(false);
-      let count = (await readdir(join(task.directory, frames))).length;
-      // The keyframes can stop short of a file's last slot: decode only the slots beyond them.
+
+      const mp4Keys =
+        !video.start && !video.ffmpegOffset
+          ? await readMp4Keyframes(task.source).catch(() => null)
+          : null;
+
+      let count = 0;
+      if (mp4Keys !== null) {
+        const plan = planFilmstripSheet(mp4Keys, {
+          from,
+          span,
+          interval,
+          fps: video.fps,
+          count: sheet.count,
+          duration: video.duration,
+        });
+        count = (
+          plan.mode === "keyframes"
+            ? await renderSinglePass("keyframes")
+            : await renderSinglePass("noref", { dropExpr: plan.dropExpr })
+        ).count;
+      } else {
+        const first = await renderSinglePass("keyframes", {
+          checkKeyGaps: true,
+        });
+        if (first.keyCoverageOk) {
+          count = first.count;
+        } else {
+          let sheetKeys = first.seenKeys;
+          if (first.aborted) {
+            const raw = z
+              .string()
+              .parse(
+                await run([
+                  ...ffmpeg,
+                  ...localMediaInputOptions,
+                  ...(from ? ["-ss", String(from)] : []),
+                  "-i",
+                  task.source,
+                  "-t",
+                  String(span),
+                  "-map",
+                  "0:v:0",
+                  "-an",
+                  "-c:v",
+                  "copy",
+                  "-bsf:v",
+                  "noise=drop=not(key)",
+                  "-f",
+                  "framecrc",
+                  "pipe:1",
+                ]),
+              );
+            sheetKeys = parseFramecrcKeyframes(raw);
+          }
+          const plan = planFilmstripSheet(sheetKeys, {
+            from: 0,
+            span,
+            interval,
+            fps: video.fps,
+            count: sheet.count,
+            duration: video.duration - from,
+          });
+          count = (
+            await renderSinglePass("noref", {
+              dropExpr: plan.mode === "noref" ? plan.dropExpr : undefined,
+            })
+          ).count;
+        }
+      }
+
+      // Keyframes can stop short of a file's last slot: decode only the slots beyond them.
       for (
         let time = from + count * interval;
         count < sheet.count && time < video.duration;
         time += interval
       ) {
         const seekTime = Math.floor(time * video.fps + 1e-7) / video.fps;
-        const name = `${frames}/frame-${String(count + 1).padStart(6, "0")}.png`;
-        await run([
-          ...ffmpeg,
-          ...localMediaInputOptions,
-          "-ss",
-          String(seekTime),
-          "-i",
-          task.source,
-          "-map",
-          "0:v:0",
-          "-an",
-          "-vf",
-          scaleFilter(video),
-          "-frames:v",
-          "1",
-          "-threads",
-          "1",
-          "-update",
-          "1",
-          name,
-        ]);
-        if (!(await Bun.file(join(task.directory, name)).exists())) break;
-        count++;
+        let decoded = false;
+        if (count === 0) {
+          await run(
+            [
+              ...ffmpeg,
+              "-v",
+              "info",
+              ...localMediaInputOptions,
+              "-ss",
+              String(seekTime),
+              "-i",
+              task.source,
+              "-map",
+              "0:v:0",
+              "-an",
+              "-vf",
+              `${scale},showinfo=checksum=0,${tile}`,
+              "-frames:v",
+              "1",
+              "-threads",
+              "1",
+              "-q:v",
+              String(mediaSettings.jpegQuality),
+              "-update",
+              "1",
+              sprite,
+            ],
+            {
+              onLine: (line) => {
+                if (
+                  line.includes("Parsed_showinfo_") &&
+                  line.includes("pts_time:")
+                )
+                  decoded = true;
+              },
+            },
+          );
+          if (
+            !decoded ||
+            !(await Bun.file(join(task.directory, sprite)).exists())
+          ) {
+            await rm(join(task.directory, sprite), { force: true });
+            break;
+          }
+          count++;
+        } else {
+          const col = count % sheet.columns;
+          const row = Math.floor(count / sheet.columns);
+          const tempSprite = `sprite-${sheet.index}.tmp.jpg`;
+          await run(
+            [
+              ...ffmpeg,
+              "-v",
+              "info",
+              "-i",
+              sprite,
+              ...localMediaInputOptions,
+              "-ss",
+              String(seekTime),
+              "-i",
+              task.source,
+              "-filter_complex",
+              `[0:v]setpts=0[base];[1:v]${scale},setpts=0,showinfo=checksum=0[tile];[base][tile]overlay=x=${col * tileW}:y=${row * mediaSettings.tileHeight}:eof_action=endall`,
+              "-frames:v",
+              "1",
+              "-threads",
+              "1",
+              "-q:v",
+              String(mediaSettings.jpegQuality),
+              "-update",
+              "1",
+              tempSprite,
+            ],
+            {
+              onLine: (line) => {
+                if (
+                  line.includes("Parsed_showinfo_") &&
+                  line.includes("pts_time:")
+                )
+                  decoded = true;
+              },
+            },
+          );
+          if (
+            !decoded ||
+            !(await Bun.file(join(task.directory, tempSprite)).exists())
+          ) {
+            await rm(join(task.directory, tempSprite), { force: true });
+            break;
+          }
+          await rename(
+            join(task.directory, tempSprite),
+            join(task.directory, sprite),
+          );
+          count++;
+        }
       }
       await emit({ type: "tiles", count });
-      if (count)
-        await run([
-          ...ffmpeg,
-          "-framerate",
-          "1",
-          "-i",
-          `${frames}/frame-%06d.png`,
-          "-vf",
-          `tile=${sheet.columns}x${sheet.rows}:nb_frames=${sheet.count}`,
-          "-frames:v",
-          "1",
-          "-threads",
-          "1",
-          "-q:v",
-          String(mediaSettings.jpegQuality),
-          "-update",
-          "1",
-          `sprite-${sheet.index}.jpg`,
-        ]);
-      await rm(join(task.directory, frames), { recursive: true });
     }
   }
   await emit({ type: "done" });
