@@ -356,6 +356,7 @@ function parsePacketRecords(raw: string): Packet[] | null {
                 if (signed === lastDurNum) {
                   duration = lastDurBig;
                 } else {
+                  lastDurStart = -1;
                   lastDurNum = signed;
                   lastDurBig = BigInt(signed);
                   duration = lastDurBig;
@@ -365,6 +366,7 @@ function parsePacketRecords(raw: string): Packet[] | null {
           } else {
             if (
               lastDurStart !== -1 &&
+              Number.isNaN(lastDurNum) &&
               valLen === lastDurEnd - lastDurStart &&
               raw.slice(valStart, fieldEnd) ===
                 raw.slice(lastDurStart, lastDurEnd)
@@ -439,7 +441,9 @@ const BOX_STTS = 0x73747473;
 const BOX_CTTS = 0x63747473;
 const BOX_STSS = 0x73747373;
 const BOX_STSZ = 0x7374737a;
-const BOX_STZ2 = 0x73747a32;
+const BOX_STSC = 0x73747363;
+const BOX_STCO = 0x7374636f;
+const BOX_CO64 = 0x636f3634;
 const HDLR_VIDE = 0x76696465;
 const HDLR_SOUN = 0x736f756e;
 
@@ -499,7 +503,11 @@ async function readExact(
 async function readMoovPayload(
   path: string,
   signal: AbortSignal | undefined,
-): Promise<Uint8Array | null> {
+): Promise<{
+  payload: Uint8Array;
+  fileSize: number;
+  mdatBytes: number;
+} | null> {
   let handle: Awaited<ReturnType<typeof open>> | null = null;
   try {
     handle = await open(path, "r");
@@ -513,6 +521,7 @@ async function readMoovPayload(
     let boxes = 0;
     let hasFtyp = false;
     let hasMdat = false;
+    let mdatBytes = 0;
     let moovOffset = -1;
     let moovSize = 0;
 
@@ -541,8 +550,10 @@ async function readMoovPayload(
       if (boxSize < headerSize || offset + boxSize > fileSize) return null;
 
       if (type === BOX_FTYP) hasFtyp = true;
-      else if (type === BOX_MDAT) hasMdat = true;
-      else if (type === BOX_MOOF) return null;
+      else if (type === BOX_MDAT) {
+        hasMdat = true;
+        mdatBytes += boxSize - headerSize;
+      } else if (type === BOX_MOOF) return null;
       else if (type === BOX_MOOV) {
         if (moovOffset !== -1) return null;
         moovOffset = offset + headerSize;
@@ -555,7 +566,7 @@ async function readMoovPayload(
     if (moovOffset === -1 || (!hasFtyp && !hasMdat)) return null;
     const payload = new Uint8Array(moovSize);
     if (!(await readExact(handle, payload, moovOffset, signal))) return null;
-    return payload;
+    return { payload, fileSize, mdatBytes };
   } catch (error) {
     if (signal?.aborted) throw error;
     return null;
@@ -598,7 +609,100 @@ type MoovResult =
       keys: number[];
     };
 
-function parseMoovPictures(payload: Uint8Array): MoovResult | null {
+function validateSampleTableBounds(
+  view: DataView,
+  stbl: BoxSlice,
+  sampleCount: number,
+  fileSize: number,
+  mdatBytes: number,
+): boolean {
+  const stsz = findChildBox(view, stbl.bodyStart, stbl.end, BOX_STSZ);
+  if (!stsz || stsz.bodyStart + 12 > stsz.end) return false;
+  const fixedSize = view.getUint32(stsz.bodyStart + 4);
+  if (view.getUint32(stsz.bodyStart + 8) !== sampleCount) return false;
+  const stszEntriesStart = stsz.bodyStart + 12;
+  if (fixedSize > 0) {
+    if (
+      fixedSize * sampleCount > fileSize ||
+      fixedSize * sampleCount > mdatBytes
+    )
+      return false;
+  } else if (stszEntriesStart + sampleCount * 4 > stsz.end) {
+    return false;
+  }
+
+  const stsc = findChildBox(view, stbl.bodyStart, stbl.end, BOX_STSC);
+  if (!stsc || stsc.bodyStart + 8 > stsc.end) return false;
+  const stscCount = view.getUint32(stsc.bodyStart + 4);
+  if (stscCount === 0 || stsc.bodyStart + 8 + stscCount * 12 > stsc.end)
+    return false;
+
+  const stco = findChildBox(view, stbl.bodyStart, stbl.end, BOX_STCO);
+  const co64 = stco
+    ? null
+    : findChildBox(view, stbl.bodyStart, stbl.end, BOX_CO64);
+  const chunkBox = stco ?? co64;
+  if (!chunkBox || chunkBox.bodyStart + 8 > chunkBox.end) return false;
+  const chunkCount = view.getUint32(chunkBox.bodyStart + 4);
+  const chunkEntryBytes = stco ? 4 : 8;
+  if (
+    chunkCount === 0 ||
+    chunkBox.bodyStart + 8 + chunkCount * chunkEntryBytes > chunkBox.end
+  )
+    return false;
+
+  const stscStart = stsc.bodyStart + 8;
+  const chunkStart = chunkBox.bodyStart + 8;
+  let run = -1;
+  let prevFirstChunk = 0;
+  let sample = 0;
+  let totalSampleBytes = 0;
+  for (let chunk = 0; chunk < chunkCount && sample < sampleCount; chunk++) {
+    while (run + 1 < stscCount) {
+      const nextFirstChunk = view.getUint32(stscStart + (run + 1) * 12);
+      if (nextFirstChunk <= prevFirstChunk || nextFirstChunk > chunkCount)
+        return false;
+      if (nextFirstChunk - 1 > chunk) break;
+      prevFirstChunk = nextFirstChunk;
+      run++;
+    }
+    if (run < 0) return false;
+    const perChunk = view.getUint32(stscStart + run * 12 + 4);
+    if (perChunk === 0) return false;
+
+    let chunkOffset: number;
+    if (stco) {
+      chunkOffset = view.getUint32(chunkStart + chunk * 4);
+    } else {
+      const rawOffset = view.getBigUint64(chunkStart + chunk * 8);
+      if (rawOffset > MAX_SAFE_BIGINT) return false;
+      chunkOffset = Number(rawOffset);
+    }
+
+    const inChunk = Math.min(perChunk, sampleCount - sample);
+    let chunkBytes = 0;
+    if (fixedSize > 0) {
+      chunkBytes = inChunk * fixedSize;
+      sample += inChunk;
+    } else {
+      for (let i = 0; i < inChunk; i++, sample++) {
+        chunkBytes += view.getUint32(stszEntriesStart + sample * 4);
+      }
+    }
+    if (chunkOffset + chunkBytes > fileSize) return false;
+    totalSampleBytes += chunkBytes;
+    if (totalSampleBytes > fileSize || totalSampleBytes > mdatBytes)
+      return false;
+  }
+
+  return sample === sampleCount;
+}
+
+function parseMoovPictures(
+  payload: Uint8Array,
+  fileSize: number,
+  mdatBytes: number,
+): MoovResult | null {
   const view = new DataView(
     payload.buffer,
     payload.byteOffset,
@@ -719,12 +823,10 @@ function parseMoovPictures(payload: Uint8Array): MoovResult | null {
   }
   if (sampleCount === 0) return null;
 
-  const stsz =
-    findChildBox(view, stbl.bodyStart, stbl.end, BOX_STSZ) ??
-    findChildBox(view, stbl.bodyStart, stbl.end, BOX_STZ2);
-  if (stsz) {
-    if (stsz.bodyStart + 12 > stsz.end) return null;
-    if (view.getUint32(stsz.bodyStart + 8) !== sampleCount) return null;
+  if (
+    !validateSampleTableBounds(view, stbl, sampleCount, fileSize, mdatBytes)
+  ) {
+    return null;
   }
 
   // Optional ctts (composition time-to-sample).
@@ -1014,9 +1116,9 @@ async function readMp4Pictures(
   path: string,
   signal: AbortSignal | undefined,
 ): Promise<MoovResult | null> {
-  const payload = await readMoovPayload(path, signal);
-  if (!payload) return null;
-  return parseMoovPictures(payload);
+  const moov = await readMoovPayload(path, signal);
+  if (!moov) return null;
+  return parseMoovPictures(moov.payload, moov.fileSize, moov.mdatBytes);
 }
 
 async function readPictures(

@@ -246,7 +246,7 @@ test.skipIf(!ready)(
       );
 
       for (const file of [fmp4, mkv, trimmed]) {
-        const direct = await sourcePictures(file);
+        const direct = await readInFreshProcess(file, "");
         const viaProbe = await sourcePictures(file, {
           probe: probeViaFfprobe(file),
         });
@@ -385,4 +385,103 @@ test("picturesOnGrid handles safe-integer fast path, millisecond rounding, and h
     key: i === 0,
   }));
   expect(picturesOnGrid(hugePackets, fraction(1n, 15360n), fps60)).toBe(true);
+});
+
+function mp4Box(type: string, ...parts: Uint8Array[]): Uint8Array {
+  const payloadBytes = parts.reduce((sum, p) => sum + p.byteLength, 0);
+  const out = new Uint8Array(8 + payloadBytes);
+  const view = new DataView(out.buffer);
+  view.setUint32(0, out.byteLength);
+  for (let i = 0; i < 4; i++) out[4 + i] = type.charCodeAt(i);
+  let offset = 8;
+  for (const part of parts) {
+    out.set(part, offset);
+    offset += part.byteLength;
+  }
+  return out;
+}
+
+function u32Bytes(...values: number[]): Uint8Array {
+  const out = new Uint8Array(values.length * 4);
+  const view = new DataView(out.buffer);
+  for (let i = 0; i < values.length; i++) view.setUint32(i * 4, values[i]!);
+  return out;
+}
+
+test("malformed tiny MP4 claiming 10M samples falls back immediately without allocating", async () => {
+  await withTempDir(async (dir) => {
+    const claimedSamples = 10_000_000;
+    const ftyp = mp4Box("ftyp", u32Bytes(0x69736f6d, 0, 0x69736f6d));
+    const mdat = mp4Box("mdat", new Uint8Array(64));
+    const mvhd = mp4Box("mvhd", u32Bytes(0, 0, 0, 1000, 1000));
+    const mdhd = mp4Box("mdhd", u32Bytes(0, 0, 0, 30, claimedSamples));
+    const hdlr = mp4Box("hdlr", u32Bytes(0, 0, 0x76696465));
+    const stsd = mp4Box("stsd", u32Bytes(0, 1));
+    const stts = mp4Box("stts", u32Bytes(0, 1, claimedSamples, 1));
+    const stszFixed = mp4Box("stsz", u32Bytes(0, 1, claimedSamples));
+    const stsc = mp4Box("stsc", u32Bytes(0, 1, 1, claimedSamples, 1));
+    const stco = mp4Box("stco", u32Bytes(0, 1, 32));
+    const buildFile = (stszBox: Uint8Array) => {
+      const stbl = mp4Box("stbl", stsd, stts, stszBox, stsc, stco);
+      const minf = mp4Box("minf", stbl);
+      const mdia = mp4Box("mdia", mdhd, hdlr, minf);
+      const trak = mp4Box("trak", mdia);
+      const moov = mp4Box("moov", mvhd, trak);
+      const total = new Uint8Array(
+        ftyp.byteLength + mdat.byteLength + moov.byteLength,
+      );
+      total.set(ftyp, 0);
+      total.set(mdat, ftyp.byteLength);
+      total.set(moov, ftyp.byteLength + mdat.byteLength);
+      return total;
+    };
+
+    for (const [name, stszBox] of [
+      ["bogus-fixed.mp4", stszFixed],
+      ["bogus-truncated.mp4", mp4Box("stsz", u32Bytes(0, 0, claimedSamples))],
+    ] as const) {
+      const file = join(dir, name);
+      await writeFile(file, buildFile(stszBox));
+      let probed = false;
+      const started = performance.now();
+      const result = await sourcePictures(file, {
+        probe: async () => {
+          probed = true;
+          return "";
+        },
+      });
+      const elapsed = performance.now() - started;
+      expect(probed, `${name} must fall back to probe`).toBe(true);
+      expect(result).toBeNull();
+      expect(elapsed).toBeLessThan(250);
+    }
+  });
+});
+
+test("ffprobe packet parser does not corrupt repeated long durations after a short duration", async () => {
+  await withTempDir(async (dir) => {
+    const file = join(dir, "long-dur.mkv");
+    await writeFile(file, "not-an-mp4");
+    const result = await sourcePictures(file, {
+      probe: async (args) => {
+        if (args.includes("packet=pts,duration,flags")) {
+          return [
+            "packet|pts=0|duration=1000000000000000|flags=K_",
+            "packet|pts=1000000000000000|duration=40|flags=__",
+            "packet|pts=1000000000000040|duration=1000000000000000|flags=__",
+          ].join("\n");
+        }
+        return [
+          "stream|index=0|codec_type=video|time_base=1/1000|avg_frame_rate=30/1|r_frame_rate=30/1",
+          "format|start_time=0",
+        ].join("\n");
+      },
+    });
+    expect(result).not.toBeNull();
+    expect(result!.packets.map((p) => p.duration)).toEqual([
+      1_000_000_000_000_000n,
+      40n,
+      1_000_000_000_000_000n,
+    ]);
+  });
 });
