@@ -225,6 +225,10 @@
 .export-check-slot {
   min-height: 36px;
 }
+.export-check:has(:disabled) {
+  color: var(--text-secondary);
+  cursor: default;
+}
 .export-summary {
   display: grid;
   grid-template-columns: 96px 1fr;
