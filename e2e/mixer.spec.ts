@@ -162,6 +162,7 @@ test("bus solo and Main gain are saved, named in the export notice and heard in 
       return [timeline.authoredAudioGroups?.[0]?.solo, timeline.main?.volume];
     })
     .toEqual([true, expect.closeTo(0.501187, 5)]);
+  await expect(main.locator(".mixer-value")).toHaveText("-6.0");
   // A1 is silent because Voices is soloed: its meter dims.
   await expect(
     mixer.getByRole("group", { name: "A1 Audio 1" }),
