@@ -2,6 +2,7 @@ import { MEDIA_ELEMENT_LEAD_SECONDS } from "@hyperframes/core/runtime/media-cloc
 import {
   fraction,
   frames,
+  isQuantizedStep,
   micros,
   pictureAt,
   resolvePiece,
@@ -147,7 +148,7 @@ function decodeTicks({ first, step: stepText, runs }: TickRuns) {
       ticks[k++] = first + Number(roundDiv(slot * step.n, step.d)) + residual;
     }
   }
-  return ticks;
+  return { step, ticks };
 }
 
 /** Null for anything that is not a picture source, such as a file with no video. */
@@ -194,7 +195,7 @@ export function readPictureSource(body: unknown): PictureSource | null {
     !runs.runs.every((value) => Number.isSafeInteger(value))
   )
     return null;
-  const ticks = decodeTicks({
+  const { step, ticks } = decodeTicks({
     first: Number(runs.first),
     step: String(runs.step),
     runs: runs.runs,
@@ -205,6 +206,7 @@ export function readPictureSource(body: unknown): PictureSource | null {
       tick: readTime(index.tick),
       offset: readTime(index.offset),
       ticks,
+      ...(isQuantizedStep(step) && { quantized: true }),
     },
     end,
   };

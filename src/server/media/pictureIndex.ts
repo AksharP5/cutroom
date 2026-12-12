@@ -18,6 +18,7 @@ import {
   add,
   decimalFraction,
   fraction,
+  isQuantizedStep,
   subtract,
 } from "../../shared/timeline/piece.ts";
 import type { ExactTime, PictureIndex } from "../../shared/timeline/piece.ts";
@@ -116,6 +117,27 @@ function* records(
 
 function ticks(value: bigint, base: ExactTime) {
   return fraction(value * base.n, base.d);
+}
+
+/** Ticks per picture on the stream's nominal grid, or one tick without one. */
+function tickStep(tick: ExactTime, rate: Fps | null | undefined): ExactTime {
+  return rate
+    ? fraction(BigInt(rate.den) * tick.d, BigInt(rate.num) * tick.n)
+    : fraction(1n);
+}
+
+function ticksIndex(
+  tick: ExactTime,
+  offset: ExactTime,
+  values: ArrayLike<number>,
+  rate: Fps | null | undefined,
+): PictureIndex {
+  return {
+    tick,
+    offset,
+    ticks: values,
+    ...(isQuantizedStep(tickStep(tick, rate)) && { quantized: true }),
+  };
 }
 
 const readStreamStart = (stream: Record<string, string | undefined>) => {
@@ -1187,11 +1209,12 @@ async function readPictures(
           rate: fps,
           count: BigInt(presented.length),
         }
-      : {
+      : ticksIndex(
           tick,
-          offset: packetOffset,
-          ticks: presented.map(({ pts }) => Number(pts)),
-        };
+          packetOffset,
+          presented.map(({ pts }) => Number(pts)),
+          fps,
+        );
 
   const streamDuration =
     duration && duration > 0n ? ticks(duration, tick) : decimal(video.duration);
@@ -1569,7 +1592,7 @@ function parseCachedV2(record: Record<string, unknown>): PictureData | null {
       if (pts > MAX_SAFE_BIGINT || pts < MIN_SAFE_BIGINT) return null;
       indexTicks[i] = Number(pts);
     }
-    index = { tick: indexTick, offset, ticks: indexTicks };
+    index = ticksIndex(indexTick, offset, indexTicks, rate);
   }
 
   return {
@@ -1613,7 +1636,7 @@ function parseCachedV1(record: Record<string, unknown>): PictureData | null {
       if (typeof t !== "number" || !Number.isSafeInteger(t)) return null;
       indexTicks[i] = t;
     }
-    index = { tick: indexTick, offset, ticks: indexTicks };
+    index = ticksIndex(indexTick, offset, indexTicks, rate);
   }
 
   if (!Array.isArray(record.keys)) return null;
@@ -1820,7 +1843,6 @@ export const nativeTimestamp = (source: SourcePictures, ordinal: number) =>
 /** What the viewer reads to select pictures as export does. */
 export function pictureSourceWire({
   index,
-  tick,
   rate,
   end,
 }: SourcePictures): PictureSourceWire {
@@ -1834,15 +1856,11 @@ export function pictureSourceWire({
       },
       end: endText,
     };
-  // Ticks per picture on the stream's nominal grid, or one tick without one.
-  const step = rate
-    ? fraction(BigInt(rate.den) * tick.d, BigInt(rate.num) * tick.n)
-    : fraction(1n);
   return {
     index: {
       tick: timeText(index.tick),
       offset: timeText(index.offset),
-      ticks: encodeTicks(index.ticks, step),
+      ticks: encodeTicks(index.ticks, tickStep(index.tick, rate)),
     },
     end: endText,
   };

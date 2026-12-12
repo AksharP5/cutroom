@@ -638,7 +638,24 @@ export function soundSource(piece: Piece) {
  */
 export type PictureIndex =
   | { origin: ExactTime; rate: Fps; count: bigint }
-  | { tick: ExactTime; offset: ExactTime; ticks: ArrayLike<number> };
+  | {
+      tick: ExactTime;
+      offset: ExactTime;
+      ticks: ArrayLike<number>;
+      /**
+       * Container timestamps are rounded to integer ticks on a sub-frame clock that cannot
+       * represent the nominal frame interval exactly (for example, 60 fps on Matroska's 1 ms
+       * clock).
+       */
+      quantized?: boolean;
+    };
+
+/**
+ * Whether a container's ticks-per-frame step forces round-to-nearest timestamp quantization:
+ * sub-frame resolution (at least two ticks per frame) with a non-integer tick interval.
+ */
+export const isQuantizedStep = (step: ExactTime) =>
+  step.d > 1n && step.n >= 2n * step.d;
 
 /** The start of picture `ordinal` of a variable-rate index. */
 export const pictureStart = (
@@ -702,15 +719,20 @@ export function pictureAt(
   }
 
   // The last picture starting at or before the time plus the lead, found among integers:
-  // `bound` is the latest tick count at or before it.
-  const { tick, offset, ticks } = index;
+  // `bound` is the latest tick count at or before it, or the nearest tick when a coarse
+  // container clock quantized fractional frame intervals.
+  const { tick, offset, ticks, quantized } = index;
   let bound: number;
   if (typeof time === "number")
     bound =
-      (time + MEDIA_ELEMENT_LEAD_SECONDS - secondsOf(offset)) / secondsOf(tick);
+      (time + MEDIA_ELEMENT_LEAD_SECONDS - secondsOf(offset)) /
+        secondsOf(tick) +
+      (quantized ? 0.5 : 0);
   else {
     const since = subtract(add(time, micros(PICTURE_LEAD_US)), offset);
-    bound = Number(floorDiv(since.n * tick.d, since.d * tick.n));
+    const num = since.n * tick.d;
+    const den = since.d * tick.n;
+    bound = Number(quantized ? halfUp(num, den) : floorDiv(num, den));
   }
   let low = 0;
   let high = ticks.length;
