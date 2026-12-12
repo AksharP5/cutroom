@@ -852,6 +852,143 @@ test("an undo that starts an animation on another clip reloads and matches a fre
   await matchesFresh(page, project.id, [40, 60], "undo");
 });
 
+async function scriptCut(request: APIRequestContext, page: Page, markup = "") {
+  const { project } = await fixture(request, page, markup, "", {
+    pipeline: true,
+  });
+  const url = `/api/cutroom/projects/${project.id}/transcripts`;
+  const imported = await request.post(`${url}/import`, {
+    data: {
+      mediaPath: "talk.mp4",
+      words: [
+        { id: "one", text: "First", start: 0, end: 0.5 },
+        { id: "two", text: "Second", start: 0.5, end: 1 },
+      ],
+    },
+  });
+  expect(imported.ok()).toBe(true);
+  const play = page.locator('.shell-transport [aria-label="Play"]');
+  await page.getByRole("button", { name: "Script", exact: true }).click();
+  const panel = page.getByRole("region", { name: "Script editor" });
+  await panel.getByRole("button", { name: "First", exact: true }).click();
+  await waitForPreview(page, { timing: true });
+  await expect(page.locator(".edit-stage")).toHaveAttribute(
+    "data-pipeline",
+    "on",
+  );
+  const picture = page.locator("iframe[data-live]").contentFrame();
+  const cut = panel.getByRole("button", { name: "Cut", exact: true });
+  return { picture, cut, play, url };
+}
+
+test("Play after an immediate Script Undo accepts the restored picture without a watcher hash", async ({
+  page,
+  request,
+}) => {
+  const { cut, play, picture, url } = await scriptCut(
+    request,
+    page,
+    `<!--${"x".repeat(2_000_001)}-->`,
+  );
+  const before = await token(page);
+  const saved = page.waitForResponse(`**${url}/*/cuts`);
+  await cut.click();
+  await saved;
+  const undone = page.waitForResponse("**/history/undo");
+  await page.keyboard.press("Control+z");
+  expect((await undone).ok()).toBe(true);
+  await waitForPreview(page, { after: before });
+  await play.click();
+  await expect(play).toHaveAttribute("aria-pressed", "true");
+  await expect(picture.locator("#a1")).toHaveAttribute("data-media-start", "0");
+});
+
+test("Play retries a failed Script timeline read without another edit", async ({
+  page,
+  request,
+}) => {
+  const { cut, play, picture } = await scriptCut(request, page);
+  const hold = Promise.withResolvers<void>();
+  await page.route("**/timeline", async (route) => {
+    await hold.promise;
+    await route.fulfill({
+      status: 503,
+      json: { error: "Timeline temporarily unavailable" },
+    });
+  });
+  await cut.click();
+  await play.click();
+  hold.resolve();
+  await expect(
+    page.getByText("Timeline temporarily unavailable"),
+  ).toBeVisible();
+  await expect(picture.locator("#a1")).toHaveAttribute(
+    "data-media-start",
+    /^0\.[4-6]/,
+  );
+  await page.unroute("**/timeline");
+  expect(await play.getAttribute("aria-pressed")).toBe("false");
+  await play.click();
+  await expect(play).toHaveAttribute("aria-pressed", "true");
+});
+
+for (const replacement of [false, true])
+  test(`Play after a Script cut uses the edited ${replacement ? "replacement" : "in-place"} preview`, async ({
+    page,
+    request,
+  }) => {
+    const { play, cut, picture, url } = await scriptCut(request, page);
+    if (!replacement) {
+      await play.click();
+      expect(await play.getAttribute("aria-pressed")).toBe("true");
+      await play.click();
+    }
+    const original = await live(page);
+    const hold = Promise.withResolvers<void>();
+    const footage = Promise.withResolvers<void>();
+    if (replacement) {
+      await page.route("**/isolated-preview?*cutroom-timing=1*", (route) =>
+        route.abort(),
+      );
+      await page.route("**/isolated-preview?*", async (route) => {
+        if (!route.request().isNavigationRequest()) return route.fallback();
+        await hold.promise;
+        await route.continue();
+      });
+    } else {
+      await page.route("**/pipeline?*", async (route) => {
+        await footage.promise;
+        await route.continue();
+      });
+      await page.route(`**${url}/*/cuts`, async (route) => {
+        await hold.promise;
+        await route.continue();
+      });
+    }
+    const saved = replacement && page.waitForResponse(`**${url}/*/cuts`);
+    await cut.click();
+    if (replacement) await saved;
+    await play.click();
+    if (replacement) await page.waitForTimeout(1200);
+    expect(await play.getAttribute("aria-pressed")).toBe("false");
+    hold.resolve();
+    if (!replacement) {
+      await expect(picture.locator("#a1")).toHaveAttribute(
+        "data-media-start",
+        /^0\.[4-6]/,
+      );
+      expect(await play.getAttribute("aria-pressed")).toBe("false");
+      footage.resolve();
+    }
+    await expect(play).toHaveAttribute("aria-pressed", "true");
+    expect((await live(page)) !== original).toBe(replacement);
+    for (const id of ["a1", "v1"])
+      await expect(picture.locator(`#${id}`)).toHaveAttribute(
+        "data-media-start",
+        /^0\.[4-6]/,
+      );
+  });
+
 // The runtime seeks CSS animations on the composition clock, so moving a title leaves its
 // pseudo-element's animation where it was. One still listed reloads, because recreating the
 // title's animations cannot reach it; one that finished before the playhead is no longer
