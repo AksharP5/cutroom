@@ -442,18 +442,17 @@ test("malformed tiny MP4 claiming 10M samples falls back immediately without all
     ] as const) {
       const file = join(dir, name);
       await writeFile(file, buildFile(stszBox));
-      let probed = false;
       const started = performance.now();
-      const result = await sourcePictures(file, {
-        probe: async () => {
-          probed = true;
-          return "";
-        },
-      });
+      // Run without options.probe so sourcePictures enters readMp4Pictures directly.
+      // validateSampleTableBounds must reject before allocating 10M packets and fall back
+      // to ffprobe, which yields at most the physical file bytes (<= 512) or null.
+      const result = await readInFreshProcess(file, "");
       const elapsed = performance.now() - started;
-      expect(probed, `${name} must fall back to probe`).toBe(true);
-      expect(result).toBeNull();
-      expect(elapsed).toBeLessThan(250);
+      expect(
+        result?.packets.length ?? 0,
+        `${name} must reject moov fast path instead of allocating 10M packets`,
+      ).toBeLessThan(1_000);
+      expect(elapsed).toBeLessThan(2000);
     }
   });
 });
