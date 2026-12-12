@@ -1,5 +1,39 @@
 import { test, expect } from "bun:test";
-import { previewRefresh } from "../src/client/edit/previewRefresh";
+import {
+  followFootagePlan,
+  previewRefresh,
+  prioritizeScriptPicture,
+} from "../src/client/edit/previewRefresh";
+
+test("a stopped cut lets its footage read go first without holding a newer edit or Play", async () => {
+  const seen: number[] = [];
+  const queue = previewRefresh<number>(
+    async (value) => {
+      seen.push(value);
+    },
+    () => {},
+  );
+  const first = Promise.withResolvers<void>();
+  prioritizeScriptPicture();
+  queue.push(1);
+  followFootagePlan(first.promise);
+  prioritizeScriptPicture();
+  queue.push(2);
+  first.resolve();
+  await Bun.sleep(0);
+  expect(seen).toEqual([]);
+  followFootagePlan(Promise.resolve());
+  await Bun.sleep(0);
+  expect(seen).toEqual([2]);
+
+  prioritizeScriptPicture();
+  queue.push(3);
+  const play = queue.idle();
+  await Bun.sleep(0);
+  expect(seen).toEqual([2, 3]);
+  await play;
+  queue.dispose();
+});
 
 test("refreshes preserve the active operation and only the latest pending invalidation", async () => {
   const seen: number[] = [];

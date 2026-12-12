@@ -41,7 +41,14 @@ import {
 } from "./CaptionControls";
 import { ApiError, api, json, timecode } from "../api";
 import { queueNoteChange } from "../edit/noteStore";
-import { compositionName, ROOT_COMPOSITION } from "../edit/timeline";
+import { prioritizeScriptPicture } from "../edit/previewRefresh";
+import {
+  compositionName,
+  ROOT_COMPOSITION,
+  useTimeline,
+} from "../edit/timeline";
+import { useTransport } from "../edit/transport";
+import { usePipeline } from "../pipeline/setting";
 import { DRAG_THRESHOLD } from "../timeline/gesture";
 import { ValueCell } from "../edit/inspector/ValueField";
 import { useFps, useWorkspace } from "../workspace";
@@ -516,6 +523,16 @@ export const ScriptPanel = memo(function ScriptPanel({
           );
         },
       );
+      const open = useTimeline.getState();
+      if (
+        input.action === "cut" &&
+        removed.length &&
+        open.projectId === projectId &&
+        open.composition === view.sourceFile &&
+        useTransport.getState().state.kind === "stopped" &&
+        usePipeline.getState().active
+      )
+        prioritizeScriptPicture();
       // The reply is the script after the cut, so it shows now rather than after the refresh
       // the edit starts, which waits behind the timeline and preview reloads.
       cutReplies.current++;

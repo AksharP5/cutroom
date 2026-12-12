@@ -22,6 +22,7 @@ import {
 import { acquireGrades } from "./grades";
 import type { GradeTexture } from "./grades";
 import { afterPaint, useTimeline } from "../edit/timeline";
+import { followFootagePlan } from "../edit/previewRefresh";
 import { useTransport } from "../edit/transport";
 import { pictureDrawn } from "../edit/playbackLog";
 import { scopesShown, tapScopes, useScopes } from "../edit/scopes/scopes";
@@ -1289,7 +1290,7 @@ export function attachPipeline(
         state.view?.revision !== previous.view?.revision ||
         state.view?.composition !== previous.view?.composition
       )
-        void refresh();
+        followFootagePlan(refresh());
     }),
   ];
   return {
