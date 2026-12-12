@@ -67,7 +67,7 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
       }
       const html = `<!doctype html><html><body><main data-composition-id="main" data-width="320" data-height="240" data-duration="1" data-fps="30" data-no-timeline>
         <video id="screen" src="blue.mkv" data-has-audio="true" muted data-cutroom-muted data-track-index="0" data-start="0.2" data-duration="0.6" data-link="pair" data-cutroom-scene="camera" data-hidden style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain"></video>
-        <video id="camera" src="red.mkv" data-has-audio="true" data-track-index="1" data-start="0" data-duration="1" data-link="pair" data-cutroom-scene="camera" style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain"></video>
+        <video id="camera" src="red.mkv" data-has-audio="true" data-track-index="1" data-start="0" data-duration="1" data-link="pair" data-cutroom-scene="camera" data-cutroom-keyframes="opacity 0 1, 0.5 1" style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain"></video>
       </main></body></html>`;
       const page = join(p.path, "index.html");
       await writeFile(page, html);

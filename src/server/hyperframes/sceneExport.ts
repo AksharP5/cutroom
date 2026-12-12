@@ -50,12 +50,17 @@ export function sceneExport(
       if (!clip.hasAudio || !angleOf(placed, clip)) return clip;
       const original = sounding.get(clip.id);
       if (original?.duration === clip.duration)
-        return clip.enabled ? clip : { ...clip, enabled: true, opacity: 0 };
+        return clip.enabled
+          ? clip
+          : { ...clip, enabled: true, opacity: 0, keyframes: null };
       if (clip.enabled) mute.add(clip.id);
       if (!original) return clip;
       const id = `sound-${crypto.randomUUID()}`;
       origins.set(id, { copyOf: original.id });
-      return [clip, { ...original, id, link: null, opacity: 0 }];
+      return [
+        clip,
+        { ...original, id, link: null, opacity: 0, keyframes: null },
+      ];
     });
     const html = patchComposition(parsed, { ...placed, clips }, origins);
     return {
