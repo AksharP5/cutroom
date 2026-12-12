@@ -6,10 +6,10 @@ import {
 import { GradeSchema } from "../../shared/timeline/grade.ts";
 
 const frame = z.number().int().nonnegative();
-const edge = z.number().int().nonnegative();
+const edge = z.number().nonnegative();
 /**
  * How Cutroom's inspector placed a clip that is not a plain full-frame copy: its Position offset,
- * Scale and Rotation about the frame's centre, an inset Crop of its box in whole pixels, and
+ * Scale and Rotation about the frame's centre, an inset Crop of its box in CSS pixels, and
  * Opacity, which the browser applies in that order.
  */
 const PlacementSchema = z.object({
