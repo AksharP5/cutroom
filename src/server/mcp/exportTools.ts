@@ -93,7 +93,7 @@ export function registerExportTools(
     "export_status",
     {
       description:
-        "Poll the jobId from export_start for status, stage, progress from 0 to 100, failure cause, and final outputPath. Pass projectId instead for that project's latest export, running or finished in the last five minutes. A completed Resolve job also returns result with its package files and notes. Video jobs include byte size and estimated time for stages with enough frames measured. For layered MP4 exports, notes include the numbers of overlays rendered and reused. A finished export started with loudness returns loudness {lufs, truePeak, gainDb, limitedDb}: lufs and truePeak (dBTP) measured from the file, the gain applied to reach the target, and the most the -1.5 dBTP limiter lowered a peak, in dB.",
+        "Poll the jobId from export_start for status, stage, progress from 0 to 100, failure cause, and final outputPath. Pass projectId instead for that project's latest export, running or finished in the last five minutes. A completed Resolve job also returns result with its package files and notes. Video jobs include byte size and estimated time for stages with enough frames measured. For layered MP4 exports, notes count rendered and reused overlays, not cutouts composited directly. captureNotes lists stretches that need whole-frame capture. A finished export started with loudness returns loudness {lufs, truePeak, gainDb, limitedDb}: lufs and truePeak (dBTP) measured from the file, the gain applied to reach the target, and the most the -1.5 dBTP limiter lowered a peak, in dB.",
       inputSchema: {
         jobId: job.jobId.optional(),
         projectId: z.string().optional(),

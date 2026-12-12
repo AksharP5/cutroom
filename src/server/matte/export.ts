@@ -296,10 +296,9 @@ async function renderCutout(options: {
 
 /**
  * Before an export: waits for the mattes its Remove clips need, renders each clip's cutout into a
- * hidden folder of the project, and points the clip at it, so frame capture composites the cutout
- * over the tracks below as it would any transparent video. The marker stays on the element, which
- * keeps the clip out of the direct FFmpeg path. A clip the model found no subject in exports its
- * original picture, as the viewer shows it.
+ * hidden folder of the project, and points the clip at it. Both direct export and frame capture
+ * use the same straight-alpha picture. A clip the model found no subject in exports its original
+ * picture, as the viewer shows it.
  */
 export async function prepareMatteExport(options: {
   project: { id: string; path: string };
