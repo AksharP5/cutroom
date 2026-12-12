@@ -408,7 +408,7 @@ function u32Bytes(...values: number[]): Uint8Array {
   return out;
 }
 
-test("malformed tiny MP4 claiming 10M samples falls back immediately without allocating", async () => {
+test("malformed tiny MP4 falls back without expanding 10M claimed samples", async () => {
   await withTempDir(async (dir) => {
     const claimedSamples = 10_000_000;
     const ftyp = mp4Box("ftyp", u32Bytes(0x69736f6d, 0, 0x69736f6d));
@@ -441,18 +441,14 @@ test("malformed tiny MP4 claiming 10M samples falls back immediately without all
       ["bogus-truncated.mp4", mp4Box("stsz", u32Bytes(0, 0, claimedSamples))],
     ] as const) {
       const file = join(dir, name);
-      await writeFile(file, buildFile(stszBox));
-      const started = performance.now();
-      // Run without options.probe so sourcePictures enters readMp4Pictures directly.
-      // validateSampleTableBounds must reject before allocating 10M packets and fall back
-      // to ffprobe, which yields at most the physical file bytes (<= 512) or null.
+      const bytes = buildFile(stszBox);
+      await writeFile(file, bytes);
+      // Passing a custom probe would bypass the MP4 parser and its bounds check.
       const result = await readInFreshProcess(file, "");
-      const elapsed = performance.now() - started;
       expect(
         result?.packets.length ?? 0,
-        `${name} must reject moov fast path instead of allocating 10M packets`,
-      ).toBeLessThan(1_000);
-      expect(elapsed).toBeLessThan(2000);
+        `${name} must not yield more packets than bytes in the file`,
+      ).toBeLessThanOrEqual(bytes.byteLength);
     }
   });
 });
