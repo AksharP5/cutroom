@@ -2978,7 +2978,7 @@ export function initSandboxRuntimeModular(): void {
   //
   // Pair the reschedule with `stopAll()` because scheduling only invalidates
   // stale work still in flight; already-started sources keep playing.
-  let hiddenAudioDirty = false;
+  let audioScheduleDirty = false;
   const affectsAudio = (el: Element): boolean =>
     isMediaElement(el) &&
     el.hasAttribute("data-start") &&
@@ -3470,7 +3470,7 @@ export function initSandboxRuntimeModular(): void {
       if (rawNode.hasAttribute("data-hidden")) {
         if (!dataHiddenDisplayNodes.has(rawNode)) {
           dataHiddenDisplayNodes.add(rawNode);
-          if (nodeAffectsAudio(rawNode)) hiddenAudioDirty = true;
+          if (nodeAffectsAudio(rawNode)) audioScheduleDirty = true;
         }
         hideByDisplay(rawNode, false);
         if (isVideoElement(rawNode) || isImageElement(rawNode)) {
@@ -3482,7 +3482,7 @@ export function initSandboxRuntimeModular(): void {
       if (dataHiddenDisplayNodes.has(rawNode)) {
         restoreDisplay(rawNode);
         dataHiddenDisplayNodes.delete(rawNode);
-        if (nodeAffectsAudio(rawNode)) hiddenAudioDirty = true;
+        if (nodeAffectsAudio(rawNode)) audioScheduleDirty = true;
       }
 
       const hasClipWindow = rawNode.hasAttribute("data-start");
@@ -3569,19 +3569,16 @@ export function initSandboxRuntimeModular(): void {
     }
     if (decidedTimedClip && revealTimedClipsAfterFirstPass()) colorGradingRuntime?.refresh();
     skipFarScenes(currentTime);
-    // Only when a `data-hidden` mutation actually moved something: the skips
-    // this reschedule exists to re-run are what change the active set, so
-    // firing it otherwise was an audible stop-and-restart across the whole mix
-    // that rebuilt an identical set.
+    // Rebuilding an identical schedule audibly restarts the whole mix.
     const groupNeedsCapture = syncAudioGroupMute(currentTime);
-    if ((hiddenAudioDirty || groupNeedsCapture) && clock.isPlaying()) {
+    if ((audioScheduleDirty || groupNeedsCapture) && clock.isPlaying()) {
       webAudio.stopAll();
       for (const el of webAudioMediaIn(document)) {
         if (isSilencedByHidden(el)) silenceRuntimeMedia(el);
       }
       scheduleWebAudioForActiveClips();
     }
-    hiddenAudioDirty = false;
+    audioScheduleDirty = false;
   };
 
   // The timeline writes after the pass on a preview seek, so clips under a clip it just hid or showed
@@ -5559,9 +5556,12 @@ export function initSandboxRuntimeModular(): void {
   // scene's animations this way, but also rejoins playback, so call this only while paused.
   window.__hfDiscoverAdapters = () => runAdapters("discover", state.currentTime);
   // A playing preview defers the manifest until pause. Lay out a scene switch now instead.
-  window.__hfLayoutSceneVideos = (placed) => {
+  window.__hfLayoutSceneVideos = (placed, changed) => {
     invalidateTimedClipCaches();
     applyClipLayout();
+    // A split shortens an already scheduled source and adds another. Rebuild once on the
+    // next visibility pass, just as for a mute change, without restarting picture-only edits.
+    if (changed.some(affectsAudio)) audioScheduleDirty = true;
     for (const el of placed) {
       forgetPositionEdit(el);
       applyPositionEditToElement(el);

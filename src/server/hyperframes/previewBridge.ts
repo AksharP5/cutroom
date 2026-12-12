@@ -130,7 +130,10 @@ interface PreviewWindow extends DiagnosticWindow {
   __clipManifest?: unknown;
   /** Without `videoFrames`, it settles everything except native video decodes. */
   __hfDiscoverAdapters?: () => void;
-  __hfLayoutSceneVideos?: (placed: HTMLVideoElement[]) => void;
+  __hfLayoutSceneVideos?: (
+    placed: HTMLVideoElement[],
+    changed: Element[],
+  ) => void;
   /** Swaps changed scenes in from a document of their parts and its scene manifest. */
   __hfSwapScenes?: (html: string) => Promise<void>;
   __hfWaitForSeekCompletion?: (options?: {
@@ -4672,9 +4675,19 @@ function installPreviewBridge(
           }
           const gains = trackGains(data.gains);
           if (!gains) throw new Error("The preview track gains changed.");
+          const changed: Element[] = [];
           if (playing) {
             const supported = (element: Element) =>
               sceneVideo(element) || linkedSound(element);
+            for (const { element } of removals) changed.push(element);
+            for (const { element } of inserts) changed.push(element);
+            for (const { element, values } of writes)
+              if (
+                values.some(
+                  ([name, value]) => element.getAttribute(name) !== value,
+                )
+              )
+                changed.push(element);
             if (
               document.querySelector("[data-cutroom-adjustment]") ||
               rezoom ||
@@ -4683,17 +4696,8 @@ function installPreviewBridge(
               nextDuration !== root.getAttribute("data-duration") ||
               !sceneEdit ||
               !layoutScene ||
-              [...removals, ...inserts].some(
-                ({ element }) => !supported(element),
-              ) ||
-              writes.some(
-                ({ element, values, text }) =>
-                  !supported(element) &&
-                  (text ||
-                    values.some(
-                      ([name, value]) => element.getAttribute(name) !== value,
-                    )),
-              )
+              changed.some((element) => !supported(element)) ||
+              writes.some(({ text }) => text)
             )
               throw new Error("Only scene media can change during playback.");
           }
@@ -5025,7 +5029,7 @@ function installPreviewBridge(
             if (playing) recordRuntime();
             // Let the runtime invalidate its descriptor cache before seeking.
             await Promise.resolve();
-            if (placed.length || playing) layoutScene!(placed);
+            if (placed.length || playing) layoutScene!(placed, changed);
             else if (inserts.length) await layoutPass(manifest);
             // Discovery outside a scene swap does not rejoin playback, so it would leave the
             // CSS animations paused. Timing updates start paused; refuse one that is not.
