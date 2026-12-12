@@ -154,6 +154,8 @@ L and J double the speed on each press, up to 8x. The other direction drops back
 
 Shift+S turns audio scrubbing on or off. It is on by default. While it is on, dragging the playhead plays the sound under it and the arrow keys play the frame they land on.
 
+Space on the last frame plays from the start, or from In with Loop on.
+
 `/` plays from two seconds before the selected clips, gap or cut to two seconds after them, or two seconds either side of the playhead when nothing is selected, then puts the playhead back. Press `/` again to restart the pass. With Loop on it repeats. Any other playback key or seek ends it.
 
 Ctrl+Alt+; and Ctrl+Alt+' go to the previous and next gap on unlocked auto-select tracks. The zoom keys keep the playhead still when it is on screen. Shift+Z fits the whole timeline, and pressing it again returns to the last zoom.

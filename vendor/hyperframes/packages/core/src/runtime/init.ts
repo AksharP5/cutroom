@@ -5249,7 +5249,8 @@ export function initSandboxRuntimeModular(): void {
       state.nativeMediaSyncDisabled ||
       isExportRenderDrivingFrames() ||
       window.__HF_EXPORT_RENDER_SEEK_CONFIG ||
-      (options?.keepPlaying && clock.isPlaying())
+      // A hold for data is still playing: a deferred seek would end it, and playback with it.
+      (options?.keepPlaying && (clock.isPlaying() || bufferingFor.length > 0))
     ) {
       previewSeek?.cancel();
       pausedFrames.clear();
