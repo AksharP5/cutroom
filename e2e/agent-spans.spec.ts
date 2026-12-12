@@ -73,6 +73,36 @@ async function agentRetitle(
   }
 }
 
+test("an agent edit shows while its author is loading and can still be undone from the notice", async ({
+  page,
+  request,
+  baseURL,
+}) => {
+  const { project, read } = await cardProject(request, [["intro", 0, 10]]);
+  await page.goto(`/#project/${project.id}`);
+  const label = page.locator('[data-clip-label="intro"]');
+  await expect(label).toContainText("intro");
+  const details = Promise.withResolvers<void>();
+  await page.route(
+    `**/projects/${project.id}/review/changes`,
+    async (route) => {
+      await details.promise;
+      await route.continue();
+    },
+  );
+  try {
+    await agentRetitle(baseURL!, project.id, (await read()).revision, [
+      "intro",
+    ]);
+    await expect(label).toContainText("INTRO");
+    await expect(page.locator('[data-agent-span="intro"]')).toBeVisible();
+  } finally {
+    details.resolve();
+  }
+  await page.locator(".toast").getByRole("button", { name: /^Undo/ }).click();
+  await expect(label).toContainText("intro");
+});
+
 test("agent work shows as one ruler span per run of changed clips, and Show reveals it without moving the playhead", async ({
   page,
   request,
