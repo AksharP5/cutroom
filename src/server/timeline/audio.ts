@@ -7,6 +7,7 @@ import {
 } from "@hyperframes/core/audio-automation";
 import {
   MAX_AUDIO_GAIN,
+  MAX_AUDIO_GAIN_DB,
   audioDbToGain,
   audioGainToDb,
 } from "@hyperframes/core/audio-gain";
@@ -21,7 +22,7 @@ import { z } from "zod";
 import type { Project } from "../../shared/project";
 import { HttpError } from "../../shared/errors";
 import { localMediaPath } from "../../shared/media";
-import { frameTime } from "../../shared/timeline/apply";
+import { clipEnd, frameTime } from "../../shared/timeline/apply";
 import { resolveClip } from "../../shared/timeline/clipTiming";
 import {
   frames,
@@ -33,6 +34,7 @@ import {
 } from "../../shared/timeline/piece";
 import { clipName } from "../../shared/timeline/labels";
 import { volumePoints } from "../../shared/timeline/mix";
+import { MAX_BATCH_COMMANDS } from "../../shared/timeline/schema";
 import type {
   Clip,
   CommandInput,
@@ -97,12 +99,13 @@ export const CarveRequestSchema = DuckRequestSchema.pick({
 
 export const LoudnessRequestSchema = z.object({
   clipIds: z.array(clipId).min(1).max(MAX_CLIPS),
+  mode: z.literal("even").optional(),
   target: z
     .number()
     .min(-40)
     .max(-5)
     .default(-16)
-    .describe("Integrated loudness to reach, in LUFS"),
+    .describe("Integrated loudness to reach, in LUFS. Ignored in even mode"),
 });
 
 const ffmpeg = () => {
@@ -328,20 +331,181 @@ export function normalizedGain(lufs: number, gain: number, target: number) {
   return Math.round(Math.min(MAX_AUDIO_GAIN, wanted) * 1e6) / 1e6;
 }
 
-/** Each clip's gain set so it measures `target` LUFS on its own, as one undo step. */
+/** Share FFmpeg startup across cuts, with a separate meter and gate per clip. */
+async function measureLevels(
+  project: Project,
+  composition: string,
+  fps: Timeline["fps"],
+  clips: Clip[],
+) {
+  const batchSize = 12;
+  const batches: Clip[][] = [];
+  for (let i = 0; i < clips.length; i += batchSize)
+    batches.push(clips.slice(i, i + batchSize));
+  const results = await pooled(batches, async (batch) => {
+    const inputs: string[] = [];
+    const outputs: string[] = [];
+    for (const [i, clip] of batch.entries()) {
+      const path = await sourceOf(project, composition, clip);
+      const file = await probe(path);
+      const { from, seconds } = soundWindow(clip, fps);
+      const read = exactAudioRead(from, seconds, file);
+      inputs.push(...localMediaInputOptions, ...read.input, "-i", path);
+      // ebur128's summary rounds peaks to tenths. Use the unrounded sample peak for the ceiling.
+      outputs.push(
+        "-map",
+        `${i}:a:${file.audioStream}`,
+        "-af",
+        `${read.filter},ebur128@${i}=dualmono=true:framelog=verbose,astats@${i}=measure_perchannel=none:measure_overall=Peak_level`,
+        "-f",
+        "null",
+        "-",
+      );
+    }
+    const { stderr } = await run(
+      [
+        "-hide_banner",
+        "-nostats",
+        "-filter_threads",
+        "1",
+        ...inputs,
+        ...outputs,
+      ],
+      "stderr",
+    );
+    return batch.map((clip, i) => {
+      const lufs = Number(
+        new RegExp(
+          `ebur128@${i} .*Summary:\\s+Integrated loudness:\\s+I:\\s+(-?[\\d.]+|-inf)`,
+        ).exec(stderr)?.[1],
+      );
+      const samplePeak = Number(
+        new RegExp(`astats@${i} .*Peak level dB: (-?[\\d.]+|-inf)`).exec(
+          stderr,
+        )?.[1],
+      );
+      if (Number.isNaN(lufs) || Number.isNaN(samplePeak))
+        throw new HttpError(422, `Could not measure ${clipName(clip)}.`);
+      const measured =
+        frameTime(clip.duration, fps) >= 0.4 && lufs > -70 ? lufs : null;
+      return { clip, measured, samplePeak };
+    });
+  });
+  return results.flat();
+}
+
+function spread(levels: number[]) {
+  const mean = levels.reduce((sum, level) => sum + level, 0) / levels.length;
+  return Math.sqrt(
+    levels.reduce((sum, level) => sum + (level - mean) ** 2, 0) / levels.length,
+  );
+}
+
+function evenLevels(levels: Awaited<ReturnType<typeof measureLevels>>) {
+  const audible = levels
+    .flatMap(({ clip, measured }) =>
+      measured === null ? [] : [{ clip, lufs: measured }],
+    )
+    .sort((a, b) => a.clip.start - b.clip.start);
+  let halfway = audible.reduce((sum, { clip }) => sum + clip.duration, 0) / 2;
+  const median = audible
+    .toSorted((a, b) => a.lufs - b.lufs)
+    .find(({ clip }) => (halfway -= clip.duration) <= 0);
+  if (!median)
+    throw new HttpError(
+      422,
+      "Select a clip with audible sound at least 0.4 seconds long on each track.",
+    );
+  const gains = levels.map(({ clip, measured }) => {
+    let lufs = measured;
+    if (lufs === null) {
+      let nearest = Infinity;
+      for (const other of audible) {
+        if (other.clip.track !== clip.track) continue;
+        const gap = Math.max(
+          other.clip.start - clipEnd(clip),
+          clip.start - clipEnd(other.clip),
+        );
+        if (gap < nearest) {
+          nearest = gap;
+          lufs = other.lufs;
+        }
+      }
+      if (lufs === null)
+        throw new HttpError(
+          422,
+          `Select a clip with audible sound at least 0.4 seconds long on the same track as ${clipName(clip)}.`,
+        );
+    }
+    return Math.max(-6, Math.min(6, (median.lufs - lufs) / 2));
+  });
+  const peaks = levels
+    .map(({ samplePeak }, i) => samplePeak + gains[i]!)
+    .sort((a, b) => a - b);
+  const trim = Math.max(
+    -12,
+    Math.min(12, -3 - peaks[Math.ceil(peaks.length * 0.95) - 1]!),
+  );
+  const clips = levels.map(({ clip, measured, samplePeak }, i) => {
+    const gainDb = Math.min(
+      MAX_AUDIO_GAIN_DB,
+      gains[i]! + trim,
+      -2 - samplePeak,
+    );
+    return {
+      clipId: clip.id,
+      measured,
+      samplePeak,
+      volume: audioDbToGain(gainDb),
+      gainDb,
+      reaches: measured === null ? null : measured + gainDb,
+    };
+  });
+  return {
+    label: "Even out levels",
+    clips,
+    commands: gainCommands(clips),
+    spread: {
+      before: spread(audible.map(({ lufs }) => lufs)),
+      after: spread(
+        clips.flatMap(({ reaches }) => (reaches === null ? [] : [reaches])),
+      ),
+    },
+  };
+}
+
+function gainCommands(clips: { clipId: string; volume: number }[]) {
+  return clips.map(({ clipId, volume }): CommandInput => ({
+    type: "setClip",
+    clipId,
+    volume: volume === 1 ? null : volume,
+  }));
+}
+
+/** Set the selected clip gains as one undo step. */
 export async function loudnessPlan(
   project: Project,
   composition: string,
   timeline: Timeline,
   request: z.infer<typeof LoudnessRequestSchema>,
 ) {
-  const clips = request.clipIds.map((id) => {
+  const clips = [...new Set(request.clipIds)].map((id) => {
     const clip = timeline.clips.find((each) => each.id === id);
     if (!clip) throw new HttpError(404, `No clip ${id}.`);
     if (!clip.hasAudio)
       throw new HttpError(422, `${clipName(clip)} has no sound to measure.`);
     return clip;
   });
+  if (request.mode === "even") {
+    if (clips.length > MAX_BATCH_COMMANDS)
+      throw new HttpError(
+        422,
+        `Select at most ${MAX_BATCH_COMMANDS} clips to even out levels in one edit.`,
+      );
+    return evenLevels(
+      await measureLevels(project, composition, timeline.fps, clips),
+    );
+  }
   const measured = await pooled(clips, async (clip) => {
     // Measured at the file's own level, so the clip's current gain does not matter.
     const { lufs, truePeak } = await measureLoudness(
@@ -367,11 +531,7 @@ export async function loudnessPlan(
   });
   return {
     label: `Normalize loudness to ${request.target} LUFS`,
-    commands: measured.map(({ clipId, volume }): CommandInput => ({
-      type: "setClip",
-      clipId,
-      volume: volume === 1 ? null : volume,
-    })),
+    commands: gainCommands(measured),
     clips: measured,
   };
 }
