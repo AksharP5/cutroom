@@ -295,9 +295,9 @@ function ExportDialog({
       : "";
   const job = current?.status === "failed" ? null : current;
   const controlError = useExport((state) => state.controlError);
-  const [choice, setChoice] = useState<"timeline" | "marks">(
-    timeline ? defaultExportRange(timeline) : "timeline",
-  );
+  const defaultChoice = timeline && defaultExportRange(timeline);
+  const [choice, setChoice] = useState<typeof defaultChoice>(defaultChoice);
+  if (!choice && defaultChoice) setChoice(defaultChoice);
   const [quality, setQuality] = useState<ExportQuality>("standard");
   const [target, setTarget] = useState<ExportFormat | "resolve">("mp4");
   const forResolve = target === "resolve";
@@ -443,7 +443,7 @@ function ExportDialog({
     problem: string;
   } => {
     if (job) return { frames: job.frames, problem: "" };
-    if (!timeline) return { frames: null, problem: "" };
+    if (!timeline || !choice) return { frames: null, problem: "" };
     if (forResolve && choice === "marks")
       return {
         frames: null,
@@ -496,12 +496,10 @@ function ExportDialog({
   const cannotExport =
     loading ||
     !!destinationError ||
-    !timeline ||
+    !choice ||
     !frames ||
     invalidLoop ||
     invalidBitrate;
-  const marksDisabled =
-    timeline?.range.in === null || timeline?.range.out === null;
   const displayedFilename =
     filename?.value ??
     stripExportExtOnce(destination?.filename ?? baseFilename);
@@ -665,6 +663,7 @@ function ExportDialog({
                         type="radio"
                         name={rangeName}
                         checked={choice === "timeline"}
+                        disabled={!timeline}
                         onChange={() => setChoice("timeline")}
                       />
                       Whole timeline
@@ -674,7 +673,7 @@ function ExportDialog({
                         type="radio"
                         name={rangeName}
                         checked={choice === "marks"}
-                        disabled={marksDisabled}
+                        disabled={defaultChoice !== "marks"}
                         onChange={() => setChoice("marks")}
                       />
                       In to out
