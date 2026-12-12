@@ -127,6 +127,127 @@ export interface LaneGestureOptions {
 const READOUT_GAP = 8;
 const READOUT_FLIP = 160;
 
+const CLIP_TARGETS =
+  "[data-clip], [data-clip-label], [data-clip-outline], [data-clip-mix], [data-clip-speed]";
+const CLIP_ATTRIBUTES = [
+  "data-clip",
+  "data-clip-label",
+  "data-clip-outline",
+  "data-clip-mix",
+  "data-clip-speed",
+];
+
+const clipsByIdCache = new WeakMap<
+  readonly Clip[],
+  ReadonlyMap<string, Clip>
+>();
+const rowsByTrackCache = new WeakMap<
+  readonly Row[],
+  ReadonlyMap<number, Row>
+>();
+
+function clipsById(clips: readonly Clip[]): ReadonlyMap<string, Clip> {
+  let map = clipsByIdCache.get(clips);
+  if (!map) {
+    const next = new Map<string, Clip>();
+    for (const clip of clips) {
+      if (!next.has(clip.id)) next.set(clip.id, clip);
+    }
+    clipsByIdCache.set(clips, next);
+    map = next;
+  }
+  return map;
+}
+
+function findClipById(clips: readonly Clip[], id: string): Clip | undefined {
+  const cached = clipsByIdCache.get(clips);
+  if (cached) return cached.get(id);
+  return clips.find((clip) => clip.id === id);
+}
+
+function rowsByTrack(rows: readonly Row[]): ReadonlyMap<number, Row> {
+  let map = rowsByTrackCache.get(rows);
+  if (!map) {
+    const next = new Map<number, Row>();
+    for (const row of rows) {
+      if (!next.has(row.track.index)) next.set(row.track.index, row);
+    }
+    rowsByTrackCache.set(rows, next);
+    map = next;
+  }
+  return map;
+}
+
+function clipElementId(element: HTMLElement): string {
+  const { clip, clipLabel, clipOutline, clipMix, clipSpeed } = element.dataset;
+  return clip ?? clipLabel ?? clipOutline ?? clipMix ?? clipSpeed ?? "";
+}
+
+/**
+ * First cut on `track` (an edge where one clip ends and another starts at the exact same frame)
+ * within 8px of `frame`, preserving track clip order.
+ */
+function findTransitionCut(
+  track: TrackClips | undefined,
+  frame: number,
+  ppf: number,
+): number | undefined {
+  if (!track || !track.clips.length) return undefined;
+  const { clips, ends } = track;
+  const radius = 8 / ppf + 1e-6;
+  const minEdge = frame - radius;
+  const maxEdge = frame + radius;
+
+  let low = 0;
+  let high = clips.length;
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    if (ends[mid]! >= minEdge) high = mid;
+    else low = mid + 1;
+  }
+  const first = low;
+
+  low = first;
+  high = clips.length;
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    if (clips[mid]!.start > maxEdge) high = mid;
+    else low = mid + 1;
+  }
+  const last = low;
+
+  for (let index = first; index < last; index++) {
+    const clip = clips[index]!;
+    const edge = clip.start + clip.duration;
+    if (Math.abs(edge - frame) * ppf > 8) continue;
+    if (clips[index + 1]?.start === edge) return edge;
+    let searchLow = 0;
+    let searchHigh = clips.length;
+    while (searchLow < searchHigh) {
+      const mid = (searchLow + searchHigh) >> 1;
+      if (clips[mid]!.start >= edge) searchHigh = mid;
+      else searchLow = mid + 1;
+    }
+    if (searchLow < clips.length && clips[searchLow]!.start === edge)
+      return edge;
+  }
+  return undefined;
+}
+
+interface ClipDomIndex {
+  root: HTMLElement;
+  byId: Map<string, HTMLElement[]>;
+  observer: MutationObserver | null;
+  dirty: boolean;
+  checkedBase: readonly Clip[] | null;
+  orphans: string[];
+}
+
+interface SlidingCandidate {
+  clip: Clip;
+  row: Row;
+}
+
 const span = (className: string, text: string) => {
   const element = document.createElement("span");
   element.className = className;
@@ -213,6 +334,12 @@ export function useLaneGestures(options: LaneGestureOptions) {
   const kept = useRef<string | null>(null);
   /** Transforms as last written, so an unchanged clip is not restyled. */
   const written = useRef(new WeakMap<Element, string>());
+  /** Mounted clip DOM nodes indexed by clip id for the active drag, invalidated by DOM mutations. */
+  const clipDom = useRef<ClipDomIndex | null>(null);
+  /** Clip ids currently hidden by an active preview. */
+  const hiddenIds = useRef<Set<string>>(new Set());
+  /** Clip ids whose elements picked up a stale transform after an in-place attribute change. */
+  const staleStyled = useRef<Set<string>>(new Set());
   /** How far each clip is held from its layout. */
   const placed = useRef<ReadonlyMap<string, Offset>>(new Map());
   /** Clips whose gain line and fades the last preview redrew, so a drag back to its start redraws them too. */
@@ -295,11 +422,15 @@ export function useLaneGestures(options: LaneGestureOptions) {
     const { y } = local(0, clientY);
     return rowsBetween(latest.current.rows, y, y + 1)[0];
   };
-  const rowOf = (track: number | undefined) =>
-    latest.current.rows.find((row) => row.track.index === track) ??
-    (destinationRow.current && destinationRow.current.track.index === track
-      ? destinationRow.current
-      : undefined);
+  const rowOf = (track: number | undefined) => {
+    if (track === undefined) return undefined;
+    return (
+      rowsByTrack(latest.current.rows).get(track) ??
+      (destinationRow.current && destinationRow.current.track.index === track
+        ? destinationRow.current
+        : undefined)
+    );
+  };
 
   /** Both kinds of drag use the same edge bands; incompatible edges reach track-kind refusal. */
   function destination(kind: Clip["kind"], clientY: number) {
@@ -330,7 +461,7 @@ export function useLaneGestures(options: LaneGestureOptions) {
     const { intent } = active;
     const grabbed =
       intent.kind === "move"
-        ? active.timeline.clips.find((clip) => clip.id === intent.clipId)
+        ? clipsById(active.timeline.clips).get(intent.clipId)
         : undefined;
     const target = grabbed ? destination(grabbed.kind, y) : null;
     destinationRow.current = target?.create.length ? target.row : null;
@@ -374,6 +505,94 @@ export function useLaneGestures(options: LaneGestureOptions) {
     }
   }
 
+  function isMarkNode(node: Node) {
+    return (
+      node === readout.current ||
+      node === pieces.current ||
+      node === ghost.current ||
+      node === hoverTag.current
+    );
+  }
+
+  function hasClipMutation(records: readonly MutationRecord[]) {
+    for (const record of records) {
+      if (record.type === "attributes") return true;
+      if (isMarkNode(record.target)) continue;
+      for (const node of record.addedNodes) {
+        if (node.nodeType === 1) return true;
+      }
+      for (const node of record.removedNodes) {
+        if (node.nodeType === 1) return true;
+      }
+    }
+    return false;
+  }
+
+  function disconnectClipDom() {
+    clipDom.current?.observer?.disconnect();
+    clipDom.current = null;
+  }
+
+  function syncClipDom(root: HTMLElement): ClipDomIndex {
+    let state = clipDom.current;
+    if (state && state.root !== root) {
+      state.observer?.disconnect();
+      state = null;
+      clipDom.current = null;
+    }
+    if (state?.observer) {
+      const records = state.observer.takeRecords();
+      if (records.length && hasClipMutation(records)) state.dirty = true;
+    }
+    if (state && !state.dirty && state.observer) return state;
+
+    const byId = new Map<string, HTMLElement[]>();
+    for (const element of root.querySelectorAll<HTMLElement>(CLIP_TARGETS)) {
+      const id = clipElementId(element);
+      let list = byId.get(id);
+      if (!list) {
+        list = [];
+        byId.set(id, list);
+      }
+      list.push(element);
+      if (element.hidden) hiddenIds.current.add(id);
+      if (written.current.get(element) && !placed.current.has(id))
+        staleStyled.current.add(id);
+    }
+    if (!state) {
+      const Observer =
+        root.ownerDocument?.defaultView?.MutationObserver ??
+        globalThis.MutationObserver;
+      const nextState: ClipDomIndex = {
+        root,
+        byId,
+        observer: null,
+        dirty: !Observer,
+        checkedBase: null,
+        orphans: [],
+      };
+      if (Observer) {
+        const observer = new Observer((records) => {
+          if (hasClipMutation(records)) nextState.dirty = true;
+        });
+        observer.observe(root, {
+          childList: true,
+          subtree: true,
+          attributes: true,
+          attributeFilter: CLIP_ATTRIBUTES,
+        });
+        nextState.observer = observer;
+      }
+      clipDom.current = nextState;
+      return nextState;
+    }
+    state.byId = byId;
+    state.dirty = false;
+    state.checkedBase = null;
+    state.orphans = [];
+    return state;
+  }
+
   /**
    * Holds caught mid-return clips at their live pixel offsets while armed, before drag preview
    * runs or when React promotes a caught canvas clip into DOM elements.
@@ -384,20 +603,19 @@ export function useLaneGestures(options: LaneGestureOptions) {
     placed.current = offsets;
     bodies.current?.hold(offsets);
     if (!root || !offsets.size) return;
-    for (const element of root.querySelectorAll<HTMLElement>(
-      "[data-clip], [data-clip-label], [data-clip-outline], [data-clip-mix], [data-clip-speed]",
-    )) {
-      const { clip, clipLabel, clipOutline, clipMix, clipSpeed } =
-        element.dataset;
-      const id = clip ?? clipLabel ?? clipOutline ?? clipMix ?? clipSpeed ?? "";
-      const at = offsets.get(id);
-      if (!at) continue;
+    const { byId } = syncClipDom(root);
+    for (const [id, at] of offsets) {
+      const elements = byId.get(id);
+      if (!elements) continue;
       const move = `translate(${at.x}px, ${at.y}px)`;
-      if ((written.current.get(element) ?? "") === move) continue;
-      written.current.set(element, move);
-      element.style.transform = move;
-      element.toggleAttribute("data-held", true);
-      if (clipLabel === undefined) element.style.setProperty("--k", "1");
+      for (const element of elements) {
+        if ((written.current.get(element) ?? "") === move) continue;
+        written.current.set(element, move);
+        element.style.transform = move;
+        element.toggleAttribute("data-held", true);
+        if (element.dataset.clipLabel === undefined)
+          element.style.setProperty("--k", "1");
+      }
     }
   }
 
@@ -416,60 +634,152 @@ export function useLaneGestures(options: LaneGestureOptions) {
     const ppf = view()?.ppf;
     if (!root || !ppf) return;
     bodies.current?.hold(null);
-    const shownRows = destinationRow.current
-      ? [...rows, destinationRow.current].toSorted((a, b) => a.top - b.top)
+    const dest = destinationRow.current;
+    const shownRows = dest
+      ? [...rows, dest].toSorted((a, b) => a.top - b.top)
       : rows;
-    const top = new Map(shownRows.map((row) => [row.track.index, row.top]));
-    const heights = new Map(
-      shownRows.map((row) => [row.track.index, row.height]),
-    );
-    const before = new Map(base.clips.map((clip) => [clip.id, clip]));
-    const surviving = new Set(shown.clips.map((clip) => clip.id));
+    const rowMap = rowsByTrack(rows);
+    const shownRowOf = (track: number) =>
+      rowMap.get(track) ??
+      (dest && dest.track.index === track ? dest : undefined);
+    const before = clipsById(base.clips);
     const next = new Map<
       string,
       Offset & { scale: number; height: number; duration: number }
     >();
-    if (shown !== base)
+    const speedChanged: Clip[] = [];
+    const mixChanged: Clip[] = [];
+    const remixing = new Set<string>();
+    let matchedInBase = 0;
+
+    if (shown !== base) {
+      const hasResped = resped.current.size > 0;
+      const hasRemixed = remixed.current.size > 0;
       for (const clip of shown.clips) {
         const old = before.get(clip.id);
-        if (
-          !old ||
-          (old.start === clip.start &&
-            old.track === clip.track &&
-            old.duration === clip.duration)
-        )
+        if (old) matchedInBase++;
+        if (old === clip) {
+          if (hasResped && resped.current.has(clip.id)) speedChanged.push(clip);
+          if (hasRemixed && remixed.current.has(clip.id)) mixChanged.push(clip);
           continue;
-        const from = top.get(old.track) ?? 0;
-        next.set(clip.id, {
-          x: (clip.start - old.start) * ppf,
-          y: (top.get(clip.track) ?? from) - from,
-          scale: clip.duration / old.duration,
-          height: heights.get(clip.track) ?? 0,
-          duration: clip.duration,
-        });
+        }
+        if (
+          old &&
+          (old.start !== clip.start ||
+            old.track !== clip.track ||
+            old.duration !== clip.duration)
+        ) {
+          const from = shownRowOf(old.track)?.top ?? 0;
+          const targetRow = shownRowOf(clip.track);
+          next.set(clip.id, {
+            x: (clip.start - old.start) * ppf,
+            y: (targetRow?.top ?? from) - from,
+            scale: clip.duration / old.duration,
+            height: targetRow?.height ?? 0,
+            duration: clip.duration,
+          });
+        }
+        if (
+          old?.automation !== clip.automation ||
+          (hasResped && resped.current.has(clip.id))
+        )
+          speedChanged.push(clip);
+        const unchangedMix =
+          old?.volume === clip.volume &&
+          old.fadeIn === clip.fadeIn &&
+          old.fadeOut === clip.fadeOut &&
+          old.automation === clip.automation &&
+          old.duration === clip.duration;
+        if (!unchangedMix) {
+          remixing.add(clip.id);
+          mixChanged.push(clip);
+        } else if (hasRemixed && remixed.current.has(clip.id)) {
+          mixChanged.push(clip);
+        }
       }
-    if (shown !== base || next.size || placed.current.size || preview.current)
-      for (const element of root.querySelectorAll<HTMLElement>(
-        "[data-clip], [data-clip-label], [data-clip-outline], [data-clip-mix], [data-clip-speed]",
-      )) {
-        const { clip, clipLabel, clipOutline, clipMix, clipSpeed } =
-          element.dataset;
-        const id =
-          clip ?? clipLabel ?? clipOutline ?? clipMix ?? clipSpeed ?? "";
-        element.hidden = !surviving.has(id);
-        const at = next.get(id);
+    } else {
+      matchedInBase = before.size;
+      for (const id of resped.current) {
+        const clip = before.get(id);
+        if (clip) speedChanged.push(clip);
+      }
+      for (const id of remixed.current) {
+        const clip = before.get(id);
+        if (clip) mixChanged.push(clip);
+      }
+    }
+
+    const updatePlacement =
+      shown !== base ||
+      next.size > 0 ||
+      placed.current.size > 0 ||
+      preview.current !== null ||
+      hiddenIds.current.size > 0;
+    const dom =
+      updatePlacement || speedChanged.length > 0 || mixChanged.length > 0
+        ? syncClipDom(root)
+        : null;
+
+    if (dom && updatePlacement) {
+      if (dom.checkedBase !== base.clips) {
+        const orphans: string[] = [];
+        for (const id of dom.byId.keys()) {
+          if (!before.has(id)) orphans.push(id);
+        }
+        dom.orphans = orphans;
+        dom.checkedBase = base.clips;
+      }
+
+      const nextHidden = new Set<string>();
+      const allBaseSurvive = shown === base || matchedInBase === before.size;
+      if (!allBaseSurvive) {
+        const shownById = clipsById(shown.clips);
+        for (const [id, elements] of dom.byId) {
+          if (shownById.has(id)) continue;
+          nextHidden.add(id);
+          for (const element of elements) {
+            if (!element.hidden) element.hidden = true;
+          }
+        }
+      } else if (dom.orphans.length) {
+        const shownById = shown === base ? before : clipsById(shown.clips);
+        for (const id of dom.orphans) {
+          if (shownById.has(id)) continue;
+          nextHidden.add(id);
+          for (const element of dom.byId.get(id) ?? []) {
+            if (!element.hidden) element.hidden = true;
+          }
+        }
+      }
+      if (hiddenIds.current.size) {
+        for (const id of hiddenIds.current) {
+          if (nextHidden.has(id)) continue;
+          for (const element of dom.byId.get(id) ?? []) {
+            if (element.hidden) element.hidden = false;
+          }
+        }
+      }
+      hiddenIds.current = nextHidden;
+
+      const applyPlacement = (
+        element: HTMLElement,
+        id: string,
+        at:
+          | (Offset & { scale: number; height: number; duration: number })
+          | undefined,
+      ) => {
         const move = at ? `translate(${at.x}px, ${at.y}px)` : "";
         const held = at ? `${move} scaleX(${at.scale})` : "";
-        if ((written.current.get(element) ?? "") === held) continue;
+        if ((written.current.get(element) ?? "") === held) return;
         written.current.set(element, held);
-        element.style.transform = clipLabel === undefined ? held : move;
-        if (clipLabel === undefined)
-          element.style.height = at ? `${at.height - 2}px` : "";
+        const isLabel = element.dataset.clipLabel !== undefined;
+        element.style.transform = isLabel ? move : held;
+        if (!isLabel) element.style.height = at ? `${at.height - 2}px` : "";
         element.toggleAttribute("data-held", at !== undefined);
         // Brackets and an edit's translation follow the held clip's scale.
-        if (clipLabel === undefined) {
+        if (!isLabel) {
           element.style.setProperty("--k", String(at?.scale ?? 1));
-          continue;
+          return;
         }
         // A name is not stretched; a shortened clip shows as much of it as still fits.
         element.style.clipPath =
@@ -479,13 +789,13 @@ export function useLaneGestures(options: LaneGestureOptions) {
         const old = before.get(id);
         const resized = at !== undefined && at.scale !== 1;
         if (!old || (!resized && !element.style.getPropertyValue("--grow")))
-          continue;
+          return;
         const length = element.querySelector(".tl-length");
         // The value's text node; the quiet zeros before it are a span of their own.
         const text = [...(length?.childNodes ?? [])].find(
           (node) => node.nodeType === Node.TEXT_NODE,
         );
-        if (!length || !text) continue;
+        if (!length || !text) return;
         const duration = resized ? at.duration : old.duration;
         if (resized)
           element.style.setProperty(
@@ -504,17 +814,36 @@ export function useLaneGestures(options: LaneGestureOptions) {
         const quiet = length.querySelector(".timecode-quiet")?.firstChild;
         if (quiet) quiet.nodeValue = lead;
         text.nodeValue = quiet ? value : lead + value;
+      };
+
+      for (const [id, at] of next) {
+        for (const element of dom.byId.get(id) ?? [])
+          applyPlacement(element, id, at);
       }
-    for (const clip of shown.clips) {
-      // Only a clip whose speed this preview changes, or changed, is looked up.
+      if (placed.current.size) {
+        for (const id of placed.current.keys()) {
+          if (next.has(id)) continue;
+          for (const element of dom.byId.get(id) ?? [])
+            applyPlacement(element, id, undefined);
+        }
+      }
+      if (staleStyled.current.size) {
+        for (const id of staleStyled.current) {
+          if (next.has(id) || placed.current.has(id)) continue;
+          for (const element of dom.byId.get(id) ?? [])
+            applyPlacement(element, id, undefined);
+        }
+        staleStyled.current.clear();
+      }
+    }
+
+    for (const clip of speedChanged) {
       const old = before.get(clip.id);
-      const same = old?.automation === clip.automation;
-      if (same && !resped.current.has(clip.id)) continue;
-      if (same) resped.current.delete(clip.id);
+      if (old?.automation === clip.automation) resped.current.delete(clip.id);
       else resped.current.add(clip.id);
-      const line = root.querySelector<HTMLElement>(
-        `[data-clip-speed="${CSS.escape(clip.id)}"]`,
-      );
+      const line = dom?.byId
+        .get(clip.id)
+        ?.find((element) => element.dataset.clipSpeed !== undefined);
       if (!line) continue;
       const path = speedPath(clip, shown.fps);
       for (const curve of line.querySelectorAll("path"))
@@ -534,32 +863,24 @@ export function useLaneGestures(options: LaneGestureOptions) {
         },
       );
     }
-    const remixing = new Set<string>();
-    for (const clip of shown.clips) {
-      const old = before.get(clip.id);
-      const unchanged =
-        old?.volume === clip.volume &&
-        old.fadeIn === clip.fadeIn &&
-        old.fadeOut === clip.fadeOut &&
-        old.automation === clip.automation &&
-        old.duration === clip.duration;
-      if (!unchanged) remixing.add(clip.id);
-      else if (!remixed.current.has(clip.id)) continue;
-      const mix = root.querySelector<HTMLElement>(
-        `[data-clip-mix="${CSS.escape(clip.id)}"]`,
-      );
-      const body = mixBody(heights.get(clip.track) ?? 0);
+
+    for (const clip of mixChanged) {
+      const mix = dom?.byId
+        .get(clip.id)
+        ?.find((element) => element.dataset.clipMix !== undefined);
+      if (!mix) continue;
+      const body = mixBody(shownRowOf(clip.track)?.height ?? 0);
       const path = fadePath(clip, shown.fps, body);
-      for (const curve of mix?.querySelectorAll("path") ?? [])
+      for (const curve of mix.querySelectorAll("path"))
         curve.setAttribute("d", path);
-      const points = mix?.querySelectorAll<HTMLElement>("[data-point]");
+      const points = mix.querySelectorAll<HTMLElement>("[data-point]");
       drawnPoints(clip, shown.fps, body).forEach(({ at, level }, index) => {
-        points?.[index]?.style.setProperty("--at", `${at}%`);
-        points?.[index]?.style.setProperty("--level", String(level));
+        points[index]?.style.setProperty("--at", `${at}%`);
+        points[index]?.style.setProperty("--level", String(level));
       });
       const fades = clipFades(clip);
       for (const edge of ["fadeIn", "fadeOut"] as const) {
-        const handle = mix?.querySelector<HTMLElement>(`[data-mix="${edge}"]`);
+        const handle = mix.querySelector<HTMLElement>(`[data-mix="${edge}"]`);
         if (handle) {
           handle.style.setProperty(
             "--fade",
@@ -586,12 +907,15 @@ export function useLaneGestures(options: LaneGestureOptions) {
 
     // Pieces the edit cuts off have no element yet: each gets a box of its clip's kind.
     const boxes = pieces.current;
-    const made = [...cut].flatMap(([id, from]) => {
-      const piece = shown.clips.find((clip) => clip.id === id);
-      const source = before.get(from);
-      const row = rowOf(piece?.track);
-      return piece && source && row ? [{ piece, source, row }] : [];
-    });
+    const shownByIdForCut = cut.size ? clipsById(shown.clips) : null;
+    const made = cut.size
+      ? [...cut].flatMap(([id, from]) => {
+          const piece = shownByIdForCut!.get(id);
+          const source = before.get(from);
+          const row = rowOf(piece?.track);
+          return piece && source && row ? [{ piece, source, row }] : [];
+        })
+      : [];
     const pictured = made.length ? pictureSound(shown.clips) : new Set();
     if (boxes)
       for (
@@ -687,8 +1011,10 @@ export function useLaneGestures(options: LaneGestureOptions) {
     clearEditFrame();
     const { timeline, lanes } = latest.current;
     const offsets = placed.current;
-    if (preview.current || placed.current.size) place(timeline, timeline);
+    if (preview.current || placed.current.size || hiddenIds.current.size)
+      place(timeline, timeline);
     else latest.current.bodies.current?.hold(null);
+    disconnectClipDom();
     for (const element of [
       snapLine.current,
       bladeLine.current,
@@ -707,18 +1033,46 @@ export function useLaneGestures(options: LaneGestureOptions) {
     return offsets;
   }
 
+  function slidingNear(
+    offsets: ReadonlyMap<string, Offset>,
+    lx: number,
+    ly: number,
+    ppf: number,
+    pad: number,
+  ): SlidingCandidate[] {
+    const byId = clipsById(latest.current.timeline.clips);
+    const matches: SlidingCandidate[] = [];
+    for (const [id, shift] of offsets) {
+      const clip = byId.get(id);
+      if (!clip) continue;
+      const clipRow = rowOf(clip.track);
+      if (!clipRow) continue;
+      const clipTop = clipRow.top + 1 + shift.y;
+      const clipBottom = clipRow.top + clipRow.height - 1 + shift.y;
+      if (ly < clipTop - pad || ly > clipBottom + pad) continue;
+      const layout = clipBox(clip, ppf);
+      const clipLeft = layout.left + shift.x;
+      if (lx < clipLeft - pad || lx > clipLeft + layout.width + pad) continue;
+      matches.push({ clip, row: clipRow });
+    }
+    return matches;
+  }
+
   function domClipHitAt(
     clientX: number,
     clientY: number,
     laneOrigin: { left: number; top: number },
     ppf: number,
     seamOnly: boolean,
+    activeOffsets?: ReadonlyMap<string, Offset> | null,
+    prefiltered?: readonly SlidingCandidate[] | null,
   ): Hit | null {
     const { timeline, rows, tracks, canvasClips, lanes } = latest.current;
     const lx = clientX - laneOrigin.left;
     const ly = clientY - laneOrigin.top;
     const row = rowsBetween(rows, ly, ly + 1)[0];
-    const offsets = clipOffsets(lanes.current);
+    const offsets =
+      activeOffsets !== undefined ? activeOffsets : clipOffsets(lanes.current);
     let bestHit: Hit | null = null;
     let bestTop = -Infinity;
     const consider = (clip: Clip, clipRow: Row) => {
@@ -759,9 +1113,12 @@ export function useLaneGestures(options: LaneGestureOptions) {
         }))
           consider(clip, row);
     }
-    if (offsets) {
+    if (prefiltered) {
+      for (const { clip, row: clipRow } of prefiltered) consider(clip, clipRow);
+    } else if (offsets) {
+      const byId = clipsById(timeline.clips);
       for (const id of offsets.keys()) {
-        const clip = timeline.clips.find((item) => item.id === id);
+        const clip = byId.get(id);
         const clipRow = clip && rowOf(clip.track);
         if (clip && clipRow) consider(clip, clipRow);
       }
@@ -997,9 +1354,12 @@ export function useLaneGestures(options: LaneGestureOptions) {
     };
     const lx = clientX - laneOrigin.left;
     const ly = clientY - laneOrigin.top;
+    const offsets = clipOffsets(lanes.current);
+    const sliding = offsets
+      ? slidingNear(offsets, lx, ly, ppf, tool === "pointer" ? 5 : 1)
+      : null;
     // Timeline paints every speed layer above mix layers, and both above clip bodies.
     if (tool === "pointer") {
-      const offsets = clipOffsets(lanes.current);
       const nearbyRows = rowsBetween(rows, ly - 5, ly + 5);
       for (const layer of ["speed", "mix"] as const) {
         const checked = new Set<string>();
@@ -1045,11 +1405,9 @@ export function useLaneGestures(options: LaneGestureOptions) {
             if (hit) return hit;
           }
         }
-        if (offsets) {
-          for (const id of offsets.keys()) {
-            const clip = timeline.clips.find((item) => item.id === id);
-            const clipRow = clip && rowOf(clip.track);
-            const hit = clip && clipRow ? checkControl(clip, clipRow) : null;
+        if (sliding) {
+          for (const { clip, row: clipRow } of sliding) {
+            const hit = checkControl(clip, clipRow);
             if (hit) return hit;
           }
         }
@@ -1084,12 +1442,12 @@ export function useLaneGestures(options: LaneGestureOptions) {
     };
     const direct = pickCanvas(
       clientX,
-      domClipHitAt(clientX, clientY, laneOrigin, ppf, false),
+      domClipHitAt(clientX, clientY, laneOrigin, ppf, false, offsets, sliding),
     );
     if (direct) return direct;
     return pickCanvas(
       clientX - 1,
-      domClipHitAt(clientX, clientY, laneOrigin, ppf, true),
+      domClipHitAt(clientX, clientY, laneOrigin, ppf, true, offsets, sliding),
     );
   }
 
@@ -1120,7 +1478,7 @@ export function useLaneGestures(options: LaneGestureOptions) {
         element?.dataset.clipMix ??
         element?.dataset.clipSpeed;
       if (!element || !id) return null;
-      const clip = timeline.clips.find((item) => item.id === id);
+      const clip = clipsById(timeline.clips).get(id);
       if (!clip) return null;
       const row = rowOf(clip.track);
       let left: number;
@@ -1204,15 +1562,47 @@ export function useLaneGestures(options: LaneGestureOptions) {
     };
     // A press during the zoom-out-of-Fit handoff can mount DOM boxes before this handler runs,
     // leaving event.target on .tl-lane while canvasClips is already empty.
+    const activeOffsets = laneOrigin && ppf ? clipOffsets(lanes.current) : null;
+    let sliding: SlidingCandidate[] | null | undefined;
+    const slidingCandidates = () => {
+      if (sliding !== undefined) return sliding;
+      sliding =
+        activeOffsets && laneOrigin && ppf
+          ? slidingNear(
+              activeOffsets,
+              clientX - laneOrigin.left,
+              clientY - laneOrigin.top,
+              ppf,
+              1,
+            )
+          : null;
+      return sliding;
+    };
     const direct =
       pick(clientX, element, native) ??
       (!native && laneOrigin && ppf
-        ? domClipHitAt(clientX, clientY, laneOrigin, ppf, false)
+        ? domClipHitAt(
+            clientX,
+            clientY,
+            laneOrigin,
+            ppf,
+            false,
+            activeOffsets,
+            slidingCandidates(),
+          )
         : null);
     if (direct || !retrySeam) return direct;
     // The box stops one pixel short of its slot. Pointer gestures also grab that seam.
     if (laneOrigin && ppf) {
-      const seamClip = domClipHitAt(clientX, clientY, laneOrigin, ppf, true);
+      const seamClip = domClipHitAt(
+        clientX,
+        clientY,
+        laneOrigin,
+        ppf,
+        true,
+        activeOffsets,
+        slidingCandidates(),
+      );
       return pick(clientX - 1, null, seamClip);
     }
     const seam =
@@ -1288,7 +1678,7 @@ export function useLaneGestures(options: LaneGestureOptions) {
       // The playhead rides a held speed point, onto the frame the viewer shows for it.
       const { intent: held } = active;
       if (held.kind === "speed") {
-        const clip = next.shown.clips.find((item) => item.id === held.clipId);
+        const clip = findClipById(next.shown.clips, held.clipId);
         const point =
           clip && speedPoints(clip, active.timeline.fps)?.[held.index];
         if (clip && point) {
@@ -1303,24 +1693,20 @@ export function useLaneGestures(options: LaneGestureOptions) {
       }
       const { intent } = active;
       if (intent.kind === "blade") {
-        const clip = active.timeline.clips.find(
-          (item) => item.id === intent.clipId,
-        );
+        const clip = clipsById(active.timeline.clips).get(intent.clipId);
         mark(
           bladeLine.current,
           next.valid ? (next.at ?? null) : null,
           rowOf(clip?.track),
         );
       } else if (readout.current) {
-        const clip =
-          "clipId" in intent
-            ? next.shown.clips.find((each) => each.id === intent.clipId)
-            : undefined;
         if (next.readout !== undefined) {
           writeReadout(next.readout);
         } else if (intent.kind === "gain") {
+          const clip = findClipById(next.shown.clips, intent.clipId);
           writeReadout(audioGainToText(clip!.volume ?? 1));
         } else if (intent.kind === "point") {
+          const clip = findClipById(next.shown.clips, intent.clipId);
           const point = volumePoints(clip!.automation, active.timeline.fps)?.[
             intent.index
           ];
@@ -1330,11 +1716,11 @@ export function useLaneGestures(options: LaneGestureOptions) {
               : "",
           );
         } else {
-          writeTravel(
-            next,
-            active.timeline.fps,
-            intent.kind === "trim" ? clip : undefined,
-          );
+          const clip =
+            intent.kind === "trim"
+              ? findClipById(next.shown.clips, intent.clipId)
+              : undefined;
+          writeTravel(next, active.timeline.fps, clip);
         }
         readout.current.hidden = false;
       }
@@ -1346,9 +1732,9 @@ export function useLaneGestures(options: LaneGestureOptions) {
     // A trim's or roll's readout rides the held edge, at the top of the clip's body.
     const edge =
       intent.kind === "trim"
-        ? edit.clips.find((clip) => clip.id === intent.clipId)
+        ? findClipById(edit.clips, intent.clipId)
         : intent.kind === "roll"
-          ? edit.clips.find((clip) => clip.id === intent.left)
+          ? findClipById(edit.clips, intent.left)
           : undefined;
     if (edge) {
       const frame =
@@ -1364,7 +1750,7 @@ export function useLaneGestures(options: LaneGestureOptions) {
     }
     const held =
       intent.kind === "gain"
-        ? edit.clips.find((clip) => clip.id === intent.clipId)
+        ? findClipById(edit.clips, intent.clipId)
         : undefined;
     placeReadout(speedPoint ?? at, {
       gap: 14,
@@ -1578,7 +1964,7 @@ export function useLaneGestures(options: LaneGestureOptions) {
     // The playhead stays on a speed point where it was let go, on the frame the viewer showed.
     const held = active.intent;
     if (held.kind !== "speed" || !result?.valid) return;
-    const clip = result.shown.clips.find((item) => item.id === held.clipId);
+    const clip = findClipById(result.shown.clips, held.clipId);
     const point = clip && speedPoints(clip, timeline.fps)?.[held.index];
     if (point) transport.seek(clip.start + Math.round(point.frame));
   }
@@ -1733,11 +2119,14 @@ export function useLaneGestures(options: LaneGestureOptions) {
       const value = speedLineTitle(speedAtFrame(hit.clip, timeline.fps, frame));
       if (title && title.textContent !== value) title.textContent = value;
     }
-    const mix =
-      hit &&
-      root?.querySelector<HTMLElement>(
-        `[data-clip-mix="${CSS.escape(hit.clip.id)}"]`,
-      );
+    const mix = !hit
+      ? null
+      : hoveredMix.current?.isConnected &&
+          hoveredMix.current.dataset.clipMix === hit.clip.id
+        ? hoveredMix.current
+        : (root?.querySelector<HTMLElement>(
+            `[data-clip-mix="${CSS.escape(hit.clip.id)}"]`,
+          ) ?? null);
     if (mix !== hoveredMix.current) {
       hoveredMix.current?.removeAttribute("data-hover");
       hoveredMix.current = mix || null;
@@ -2208,6 +2597,7 @@ export function useLaneGestures(options: LaneGestureOptions) {
       document.removeEventListener("keyup", key, true);
       window.removeEventListener("blur", cancel);
       end("cancel");
+      disconnectClipDom();
     };
   }, []);
   // The readout's size, for placing it without reading layout. A new size places it again.
@@ -2250,7 +2640,7 @@ export function useLaneGestures(options: LaneGestureOptions) {
     if (!media || !event.dataTransfer.types.includes(MEDIA_DRAG_TYPE))
       return null;
     const target = destination(media.kind, event.clientY);
-    const { timeline, playhead, rows, newRows } = latest.current;
+    const { timeline, playhead, rows, newRows, tracks } = latest.current;
     const dragged = placedMedia(
       media,
       timeline.fps,
@@ -2264,18 +2654,7 @@ export function useLaneGestures(options: LaneGestureOptions) {
     const ppf = view()?.ppf;
     const cut =
       media.library?.category === "transitions" && ppf
-        ? timeline.clips
-            .filter((clip) => clip.track === row.track.index)
-            .flatMap((clip) =>
-              timeline.clips.some(
-                (next) =>
-                  next.track === clip.track &&
-                  next.start === clip.start + clip.duration,
-              )
-                ? [clip.start + clip.duration]
-                : [],
-            )
-            .find((edge) => Math.abs(edge - frame) * ppf <= 8)
+        ? findTransitionCut(tracks.get(row.track.index), frame, ppf)
         : undefined;
     if (cut !== undefined) {
       const above = rows.find(
@@ -2465,9 +2844,7 @@ export function useLaneGestures(options: LaneGestureOptions) {
       }
       if (hovered.current)
         hoverClip(
-          latest.current.timeline.clips.find(
-            (clip) => clip.id === hovered.current,
-          ) ?? null,
+          clipsById(latest.current.timeline.clips).get(hovered.current) ?? null,
         );
       drawn.current = "";
       update();
