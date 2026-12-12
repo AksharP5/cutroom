@@ -11,30 +11,40 @@ import "./scene.css";
 
 export const SCENE_HEIGHT = 20;
 
-type Run = FrameRange & { track: number; scene: Scene };
+type Piece = { track: number; scene: Scene };
+type Run = FrameRange & Piece;
 
 export function sceneRuns(timeline: Timeline) {
-  const pieces = timeline.clips.filter((clip) => clip.scene !== undefined);
-  if (!pieces.length) return [];
-  const cameras = new Set(
-    pieces.flatMap((clip) =>
-      clip.link && angleOf(timeline, clip)?.role === "camera"
-        ? [clip.link]
-        : [],
-    ),
-  );
+  if (!timeline.clips.some((clip) => clip.scene)) return [];
+  const cameras = new Set<Piece>();
+  const screens = new Set<Piece>();
+  const edges = timeline.clips.flatMap((clip) => {
+    if (!clip.scene) return [];
+    const active =
+      angleOf(timeline, clip)?.role === "camera" ? cameras : screens;
+    const piece = { track: clip.track, scene: clip.scene };
+    return [
+      { frame: clip.start, active, piece, start: true },
+      { frame: clipEnd(clip), active, piece, start: false },
+    ];
+  });
   const runs: Run[] = [];
-  for (const clip of pieces.sort((a, b) => a.start - b.start)) {
-    const { scene, track, start, link } = clip;
-    if (
-      !scene ||
-      (link && cameras.has(link) && angleOf(timeline, clip)?.role !== "camera")
-    )
-      continue;
+  edges.sort((a, b) => a.frame - b.frame);
+  for (const [i, { frame: from, active, piece, start }] of edges.entries()) {
+    if (start) active.add(piece);
+    else active.delete(piece);
+    const to = edges[i + 1]?.frame;
+    if (to === undefined || from === to) continue;
+    const lead = cameras.values().next().value ?? screens.values().next().value;
+    if (!lead) continue;
     const last = runs.at(-1);
-    if (last?.scene === scene && last.track === track && last.to === start)
-      last.to = clipEnd(clip);
-    else runs.push({ from: start, to: clipEnd(clip), track, scene });
+    if (
+      last?.scene === lead.scene &&
+      last.track === lead.track &&
+      last.to === from
+    )
+      last.to = to;
+    else runs.push({ from, to, ...lead });
   }
   return runs;
 }
