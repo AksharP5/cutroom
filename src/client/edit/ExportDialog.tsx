@@ -3,6 +3,7 @@ import { CaretRight } from "@phosphor-icons/react";
 import {
   compositionExportName,
   defaultExportRange,
+  exportChapters,
   exportFormatDetails,
   exportFormats,
   exportFps,
@@ -18,6 +19,7 @@ import {
   ExportMaxBitrateSchema,
   exportRange,
   exportFilename,
+  noCaptions,
 } from "../../shared/export";
 import type {
   ExportDefaults,
@@ -264,6 +266,38 @@ export function ExportControl({
   );
 }
 
+function SidecarCheck({
+  label,
+  problem,
+  checked,
+  onChange,
+}: {
+  label: string;
+  problem?: string;
+  checked: boolean;
+  onChange(checked: boolean): void;
+}) {
+  const hintId = useId();
+  return (
+    <label className="export-check">
+      <input
+        type="checkbox"
+        aria-label={label}
+        aria-describedby={problem ? hintId : undefined}
+        disabled={!!problem}
+        checked={checked}
+        onChange={(event) => onChange(event.target.checked)}
+      />
+      {label}
+      {problem && (
+        <span id={hintId} className="export-hint">
+          {problem}
+        </span>
+      )}
+    </label>
+  );
+}
+
 function ExportDialog({
   visible,
   projectId,
@@ -314,6 +348,8 @@ function ExportDialog({
   const [gifLoop, setGifLoop] = useState("0");
   const [maxBitrate, setMaxBitrate] = useState("");
   const [chosenLoudness, setChosenLoudness] = useState<ExportLoudness | null>();
+  const [wantChapters, setWantChapters] = useState(false);
+  const [wantCaptions, setWantCaptions] = useState(false);
   const [sizeChoice, setSizeChoice] = useState<ExportSize>("project");
   const [rate, setRate] = useState<RateChoice>("project");
   const [gpu, setGpu] = useState(true);
@@ -361,33 +397,6 @@ function ExportDialog({
     if (visible && !hasJob && !resolveExport && !forResolve)
       filenameInput.current?.focus({ preventScroll: true });
   }, [visible, hasJob, resolveExport, forResolve]);
-  useEffect(() => {
-    if (!visible || hasJob) return;
-    let current = true;
-    setLoading(true);
-    setDestinationError("");
-    const query = new URLSearchParams({ filename: baseFilename });
-    if (directory !== null) query.set("directory", directory);
-    void api(
-      `/projects/${encodeURIComponent(projectId)}/export-defaults?${query}`,
-      ExportDefaultsSchema,
-    )
-      .then((destination) => {
-        if (current) setDestination(destination);
-      })
-      .catch((error: unknown) => {
-        if (current)
-          setDestinationError(
-            error instanceof Error ? error.message : String(error),
-          );
-      })
-      .finally(() => {
-        if (current) setLoading(false);
-      });
-    return () => {
-      current = false;
-    };
-  }, [projectId, baseFilename, directory, hasJob, visible]);
   const active = exportActive(job);
   const projectSize =
     composition?.width && composition.height
@@ -463,6 +472,44 @@ function ExportDialog({
     }
   })();
   const frames = range.frames;
+  const chapterProblem =
+    !job && timeline && frames
+      ? exportChapters(timeline, frames).problem
+      : "Choose a valid range first.";
+  const captionProblem = timeline?.clips.some((clip) => clip.captions)
+    ? undefined
+    : noCaptions;
+  const chapters = !forResolve && !chapterProblem && wantChapters;
+  const captions = !forResolve && !captionProblem && wantCaptions;
+  useEffect(() => {
+    if (!visible || hasJob) return;
+    let current = true;
+    setLoading(true);
+    setDestinationError("");
+    const query = new URLSearchParams({ filename: baseFilename });
+    if (directory !== null) query.set("directory", directory);
+    if (chapters) query.set("chapters", "true");
+    if (captions) query.set("captions", "srt");
+    void api(
+      `/projects/${encodeURIComponent(projectId)}/export-defaults?${query}`,
+      ExportDefaultsSchema,
+    )
+      .then((destination) => {
+        if (current) setDestination(destination);
+      })
+      .catch((error: unknown) => {
+        if (current)
+          setDestinationError(
+            error instanceof Error ? error.message : String(error),
+          );
+      })
+      .finally(() => {
+        if (current) setLoading(false);
+      });
+    return () => {
+      current = false;
+    };
+  }, [projectId, baseFilename, directory, hasJob, visible, chapters, captions]);
   // A job's range is in its own frames; the dialog's is in the composition's.
   const framesFps = job ? job.fps : (timeline?.fps ?? { num: 30, den: 1 });
   const loop =
@@ -542,6 +589,8 @@ function ExportDialog({
       range: null,
       gpu,
       loudness,
+      chapters: chapters || undefined,
+      captions: captions ? "srt" : undefined,
     });
     if (!parsed.success) {
       setError(parsed.error.issues[0].message);
@@ -853,6 +902,22 @@ function ExportDialog({
                       />
                     </label>
                   )}
+                  {!forResolve && (
+                    <>
+                      <SidecarCheck
+                        label="Chapters file"
+                        problem={chapterProblem}
+                        checked={chapters}
+                        onChange={setWantChapters}
+                      />
+                      <SidecarCheck
+                        label="Captions file"
+                        problem={captionProblem}
+                        checked={captions}
+                        onChange={setWantCaptions}
+                      />
+                    </>
+                  )}
                   {!forResolve && format === "gif" && (
                     <>
                       <label className="export-field">
@@ -1074,7 +1139,11 @@ function ExportDialog({
                     )}
                   </dl>
                 )}
-                <p className="export-path">{job.outputPath}</p>
+                {(job.files ?? [job.outputPath]).map((path) => (
+                  <p key={path} className="export-path">
+                    {path}
+                  </p>
+                ))}
                 {active || job.status === "complete" ? (
                   <JobProgress job={job} />
                 ) : null}

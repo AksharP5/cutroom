@@ -158,6 +158,58 @@ for (const ending of ["finish", "cancel"] as const)
     }
   });
 
+test("a captions file that appears during the export is kept without publishing a partial set", async () => {
+  const root = await mkdtemp(join(tmpdir(), "cutroom-export-sidecars-"));
+  const workerPath = join(root, "worker.mjs");
+  await writeFile(
+    workerPath,
+    `import {writeFile} from 'node:fs/promises';
+     import {dirname,join} from 'node:path';
+     let raw=''; for await (const chunk of process.stdin) raw+=chunk;
+     const {outputPath}=JSON.parse(raw);
+     await writeFile(outputPath,'render');
+     await writeFile(join(dirname(outputPath),'..','Cut.srt'),'keep');
+     console.log('CUTROOM_RENDER:{"type":"complete"}');`,
+  );
+  const workers = createRenderWorkers({
+    scratchDir: join(root, "scratch"),
+    workerPath,
+  });
+  try {
+    const job = workers.start(
+      {
+        project: { id: "test", dir: root },
+        outputPath: join(root, "internal.mp4"),
+        format: "mp4",
+        fps: { num: 30, den: 1 },
+        quality: "standard",
+        jobId: "test",
+      },
+      {
+        filename: "Cut.mp4",
+        directory: root,
+        range: null,
+        sidecars: [
+          { filename: "Cut.chapters.txt", text: "0:00 Intro" },
+          { filename: "Cut.srt", text: "new" },
+        ],
+      },
+    );
+    await until(() => job.status !== "rendering");
+    expect(job.status).toBe("failed");
+    expect(job.error).toContain("Cut.srt");
+    expect(await readFile(join(root, "Cut.srt"), "utf8")).toBe("keep");
+    expect((await readdir(root)).sort()).toEqual([
+      "Cut.srt",
+      "scratch",
+      "worker.mjs",
+    ]);
+  } finally {
+    await workers.cancelAll();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("cancelling after the export folder moved reports that its partial render remains", async () => {
   const root = await mkdtemp(join(tmpdir(), "cutroom-export-moved-"));
   const destination = join(root, "out");

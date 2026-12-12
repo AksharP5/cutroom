@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import {
   link,
+  lstat,
   mkdir,
   mkdtemp,
   readFile,
@@ -62,7 +63,11 @@ import type { ExportRate } from "../../shared/exportEstimate";
 
 type RenderOptions = Parameters<StudioApiAdapter["startRender"]>[0];
 /** Cutroom's output intent for one render, resolved against the composition it renders. */
-export type ExportRequest = Omit<ExportOptions, "gpu"> & {
+export type ExportRequest = Omit<
+  ExportOptions,
+  "gpu" | "chapters" | "captions"
+> & {
+  sidecars?: { filename: string; text: string }[];
   /** On unless the request turned it off. */
   gpu?: boolean;
   /** The rendered frame. */
@@ -97,6 +102,7 @@ type RenderState = ReturnType<StudioApiAdapter["startRender"]> & {
   /** Why NVENC failed, when libx264 encoded the export instead. */
   gpuFailure?: string;
   sizeBytes?: number;
+  files?: string[];
   loudness?: ExportDeliveredLoudness;
   cancel: () => Promise<void>;
 };
@@ -205,6 +211,30 @@ async function removeRenderScratch(path: string) {
       return;
     throw error;
   });
+}
+
+async function publishFiles(files: { staged: string; path: string }[]) {
+  const linked = [];
+  for (const file of files) {
+    try {
+      await link(file.staged, file.path);
+      linked.push(file);
+    } catch (error) {
+      for (const { staged, path } of linked) {
+        const original = await stat(staged);
+        const current = await lstat(path);
+        if (original.dev === current.dev && original.ino === current.ino)
+          await rm(path);
+      }
+      const code =
+        error instanceof Error && "code" in error ? String(error.code) : "";
+      throw new Error(
+        code === "EEXIST"
+          ? `A file named "${basename(file.path)}" appeared there during the export. Choose another name and export again.`
+          : `This folder can't receive the export (${code || String(error)}). Choose another folder.`,
+      );
+    }
+  }
 }
 
 /** Files are removed only after every process that could still write them has exited. */
@@ -473,6 +503,10 @@ export function createRenderWorkers(configuration: {
       const outputPath = output
         ? join(output.directory, output.filename)
         : options.outputPath;
+      const sidecars = (output?.sidecars ?? []).map(({ filename, text }) => ({
+        path: join(dirname(outputPath), filename),
+        text,
+      }));
       const metadataPath = options.outputPath.replace(
         /\.(mp4|webm|mov|gif)$/,
         ".meta.json",
@@ -568,6 +602,9 @@ export function createRenderWorkers(configuration: {
           return job.state.status === "failed" ? job.state.error : undefined;
         },
         outputPath,
+        files: sidecars.length
+          ? [outputPath, ...sidecars.map(({ path }) => path)]
+          : undefined,
         cancel,
       };
       const started = performance.now();
@@ -1032,16 +1069,15 @@ export function createRenderWorkers(configuration: {
           );
           if (isCancelling()) return;
         }
+        const files = [];
+        for (const { path, text } of sidecars) {
+          const staged = join(staging, basename(path));
+          await writeFile(staged, text, { flag: "wx" });
+          files.push({ staged, path });
+        }
+        if (isCancelling()) return;
         publishing = true;
-        await link(delivery, outputPath).catch((error: unknown) => {
-          const code =
-            error instanceof Error && "code" in error ? String(error.code) : "";
-          throw new Error(
-            code === "EEXIST"
-              ? `A file named "${basename(outputPath)}" appeared there during the export. Choose another name and export again.`
-              : `This folder can't receive the export (${code || String(error)}). Choose another folder.`,
-          );
-        });
+        await publishFiles([...files, { staged: delivery, path: outputPath }]);
         state.sizeBytes = (await stat(outputPath)).size;
         if (!packageLayer) {
           // The file is already the person's; a failed record only drops it from the renders list.

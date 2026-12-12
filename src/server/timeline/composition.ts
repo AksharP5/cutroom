@@ -1343,6 +1343,9 @@ function projectMarkup(
       playbackRate,
       ...(speedSpan && { speedSpan }),
       src,
+      ...(kind === "composition" &&
+        src &&
+        element.attrs["data-track-kind"] === "captions" && { captions: true }),
       sourceDuration: lengthOf(element),
       ...((kind === "video" || isAudioKind(kind)) &&
         element.attrs.loop !== undefined && { loop: true }),

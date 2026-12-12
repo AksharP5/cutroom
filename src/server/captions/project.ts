@@ -308,6 +308,34 @@ const sameCaptions = (a: Captions, b: Captions) =>
     );
   });
 
+export function captionCues(
+  placed: PlacedCaptions,
+  range = { start: 0, end: Infinity },
+) {
+  const offset = placed.start - placed.offset;
+  const end = Math.min(
+    canonicalSeconds(placed.start + placed.duration),
+    range.end,
+  );
+  return placed.captions.groups.flatMap((group) => {
+    const start = Math.max(
+      range.start,
+      placed.start,
+      canonicalSeconds(offset + group.start),
+    );
+    const stop = Math.min(end, canonicalSeconds(offset + group.end));
+    return stop > start
+      ? [
+          {
+            start: canonicalSeconds(start - range.start),
+            end: canonicalSeconds(stop - range.start),
+            text: group.words.map((word) => word.text).join(" "),
+          },
+        ]
+      : [];
+  });
+}
+
 /** The editor's and agents' view of placed captions, with lines in composition time. */
 export function captionsView(
   placed: PlacedCaptions,
@@ -344,7 +372,6 @@ export function captionsView(
     // A transcript whose clip left the timeline has nothing to follow; its captions stay as written.
     if (!(error instanceof HttpError)) throw error;
   }
-  const end = placed.start + placed.duration;
   return {
     transcriptId: transcript.id,
     sourceFile,
@@ -354,22 +381,7 @@ export function captionsView(
     font: placed.captions.font,
     fonts: timeline.fonts ?? [],
     stale,
-    cues: placed.captions.groups.flatMap((group) => {
-      const start = Math.max(
-        placed.start,
-        placed.start + group.start - placed.offset,
-      );
-      const stop = Math.min(end, placed.start + group.end - placed.offset);
-      return stop > start
-        ? [
-            {
-              start: canonicalSeconds(start),
-              end: canonicalSeconds(stop),
-              text: group.words.map((word) => word.text).join(" "),
-            },
-          ]
-        : [];
-    }),
+    cues: captionCues(placed),
     edits: Object.fromEntries(edits),
     wordTransforms: placed.captions.wordTransforms,
   };

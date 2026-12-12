@@ -156,7 +156,10 @@ export function createProjectRoutes(
   });
   api.get("/projects/:id/export-defaults", async (c) => {
     const query = parseInput(
-      ExportDestinationSchema.partial({ directory: true }),
+      ExportDestinationSchema.partial({ directory: true }).extend({
+        chapters: z.stringbool().optional(),
+        captions: z.literal("srt").optional(),
+      }),
       c.req.query(),
     );
     const project = await store.get(c.req.param("id"));
@@ -174,7 +177,7 @@ export function createProjectRoutes(
     c.header("Cache-Control", "no-store");
     return c.json({
       directory,
-      filename: await nextExportName(directory, query.filename),
+      filename: await nextExportName(directory, query.filename, query),
       loudness: await projectViews.readExportLoudness(project),
     });
   });

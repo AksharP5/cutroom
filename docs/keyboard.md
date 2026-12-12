@@ -234,7 +234,7 @@ While typing a note, Enter adds it and Shift+Enter starts a new line. Esc discar
 
 Ctrl+Z and Ctrl+Shift+Z step through your own edits, including Rename and Remove in Media, and skip imports and changes made outside Cutroom. In a text field they undo typing. When later work blocks an undo, the notice names the blocking edit and offers **Undo both** when that is safe, or **Skip** to leave your edit and move to the next older one.
 
-Shift+8 opens Export, set to the In to Out range when both are marked. Enter starts the export once it is ready. Closing the dialog keeps the job running, and the Export indicator opens it again.
+Shift+8 opens [Export](editing.md#export), set to the In to Out range when both are marked. Choose Chapters file or Captions file to save them beside the video. Enter starts the export once it is ready. Closing the dialog keeps the job running, and the Export indicator opens it again.
 
 On home, the arrow keys, Home and End move between projects, Enter opens one, and F2 renames it in place. In the editor, Shift+1 opens the project list. Ctrl+N adds an empty timeline and opens it. A browser tab keeps Ctrl+N for a new window, so there use the + button in Compositions. The desktop app passes the key to Cutroom.
 

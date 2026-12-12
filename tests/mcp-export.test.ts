@@ -44,6 +44,30 @@ const result = <T>(schema: z.ZodType<T>, value: unknown) => {
 };
 const Started = z.object({ jobId: z.string(), outputPath: z.string() });
 
+test("MCP refuses unavailable chapter and caption files before starting a render", async () => {
+  const f = await fixture();
+  try {
+    const project = await f.store.create({ name: "Short cut", duration: 2 });
+    await addStarterClips(project);
+    for (const [options, reason] of [
+      [{ chapters: true }, "3 named markers"],
+      [{ captions: "srt" }, "Add a captions track"],
+    ] as const) {
+      const response = await f.client.callTool({
+        name: "export_start",
+        arguments: { projectId: project.id, ...options },
+      });
+      expect(response.isError).toBe(true);
+      expect(response.content).toContainEqual({
+        type: "text",
+        text: expect.stringContaining(reason),
+      });
+    }
+  } finally {
+    await f.close();
+  }
+});
+
 test("MCP refuses Resolve ranges before starting a package", async () => {
   const f = await fixture();
   try {
