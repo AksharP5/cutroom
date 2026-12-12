@@ -326,6 +326,11 @@ export function createMediaService(
         if (job.kind === "filmstrip") return true;
         if (framed(job.kind)) return frames < FRAME_WORKERS;
         if (regular.length >= SHARED_WORKERS) return false;
+        // A shuttle needs its audio before it lets the paused previews resume.
+        if (resume && job.kind === "pcm")
+          return !regular.some(
+            (other) => background(other.kind) && other.kind !== "scrub",
+          );
         // One editing proxy can use the worker reserved by the ordinary background passes.
         if (job.kind === "proxy")
           return !regular.some((other) => other.kind === "proxy");
@@ -1064,13 +1069,17 @@ export function createMediaService(
     rampRun,
     viewerActive() {
       if (closing || process.platform === "win32") return;
-      if (resume) clearTimeout(resume);
-      else for (const worker of previews) worker.pause(true);
+      if (resume) {
+        resume.refresh();
+        return;
+      }
+      for (const worker of previews) worker.pause(true);
       // A tab that closes or stops sending updates must not strand a paused encode.
       resume = setTimeout(() => {
         resume = undefined;
         for (const worker of previews) worker.pause(false);
       }, 2000);
+      pump();
     },
     /** Whether a media job ran at any time in the last `ms`. */
     workedWithin(ms: number) {

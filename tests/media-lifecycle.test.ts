@@ -58,7 +58,7 @@ if(task.kind === "probe") {
   console.log(JSON.stringify(cancelled ? {type:"error",error:"cancelled"} : {type:"done"}));
   process.exit(0);
  }
- await Bun.write(join(task.directory,task.kind === "frame" ? "frame.jpg" : "peaks.bin"),"fixture");
+ await Bun.write(join(task.directory,task.kind === "frame" ? "frame.jpg" : task.kind === "pcm" ? "audio.pcm" : "peaks.bin"),"fixture");
 }
 console.log(JSON.stringify({type:"done"}));
 `,
@@ -149,6 +149,29 @@ test.skipIf(!Bun.which("ffmpeg") || process.platform === "win32")(
       await until(strip, (result) => !!result.artifact);
     } finally {
       await f.close();
+    }
+  },
+);
+
+test.skipIf(!Bun.which("ffmpeg") || process.platform === "win32")(
+  "shuttle audio loads past paused filmstrips and scrub proxies",
+  async () => {
+    for (const kind of ["filmstrip", "scrub"] as const) {
+      const f = await controlledFixture();
+      try {
+        const preview = () => f.media.request(f.project, "one.mp4", kind);
+        const audio = () => f.media.request(f.project, "one.mp4", "pcm");
+        await preview();
+        await until(() => Bun.file(f.log).exists(), Boolean);
+        if (kind === "filmstrip")
+          expect((await audio()).state.status).toBe("queued");
+        f.media.viewerActive();
+        expect((await audio()).state.status).not.toBe("queued");
+        await until(audio, (result) => !!result.artifact);
+        expect((await preview()).state.status).toBe("running");
+      } finally {
+        await f.close();
+      }
     }
   },
 );
