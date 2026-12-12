@@ -2,6 +2,11 @@ import { create } from "zustand";
 
 const SETTING = "cutroom.footagePipeline";
 
+export interface PipelineStill {
+  revision: string;
+  frame: number;
+}
+
 /**
  * A browser that can draw HTML into a canvas grades the whole frame the way export does. Bun's
  * tests import this module without a DOM, where no canvas exists.
@@ -24,6 +29,7 @@ export const usePipeline = create(() => ({
   active: false,
   /** Why the pipeline last stopped drawing, until it draws again. */
   stopped: null as string | null,
+  fallback: null as PipelineStill | "unavailable" | null,
   htmlUngraded: [] as readonly string[],
   drawn: [] as readonly string[],
   native: [] as readonly string[],

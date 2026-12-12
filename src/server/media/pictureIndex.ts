@@ -9,7 +9,7 @@ import {
   utimes,
   writeFile,
 } from "node:fs/promises";
-import { join } from "node:path";
+import { extname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { runFfprobe } from "@hyperframes/engine";
 import { z } from "zod";
@@ -18,6 +18,7 @@ import {
   add,
   decimalFraction,
   fraction,
+  isQuantizedStep,
   subtract,
 } from "../../shared/timeline/piece.ts";
 import type { ExactTime, PictureIndex } from "../../shared/timeline/piece.ts";
@@ -497,6 +498,19 @@ async function readExact(
     filled += bytesRead;
   }
   return true;
+}
+
+async function hasEbmlHeader(path: string, signal?: AbortSignal) {
+  const file = await open(path, "r");
+  try {
+    const header = Buffer.alloc(4);
+    return (
+      (await readExact(file, header, 0, signal)) &&
+      header.readUInt32BE() === 0x1a45dfa3
+    );
+  } finally {
+    await file.close();
+  }
 }
 
 /** Locate and read the `moov` payload via bounded top-level header seeks, skipping `mdat`. */
@@ -1804,7 +1818,20 @@ export async function sourcePictures(
           signal,
         )
       : await read();
-    return data && { ...data, path: original };
+    if (!data) return null;
+    const { index, rate } = data;
+    if (
+      "ticks" in index &&
+      rate &&
+      index.tick.n === 1n &&
+      index.tick.d === 1000n &&
+      extname(original).toLowerCase() === ".mkv"
+    ) {
+      const step = fraction(BigInt(rate.den) * 1000n, BigInt(rate.num));
+      if (isQuantizedStep(step) && (await hasEbmlHeader(original, signal)))
+        index.mkvStep = step;
+    }
+    return { ...data, path: original };
   })();
   sources.set(memoKey, pending);
   pending.catch(() => {
@@ -1834,7 +1861,7 @@ export function pictureSourceWire({
       },
       end: endText,
     };
-  // Ticks per picture on the stream's nominal grid, or one tick without one.
+  // The step used to compress packet times is not a playback rule.
   const step = rate
     ? fraction(BigInt(rate.den) * tick.d, BigInt(rate.num) * tick.n)
     : fraction(1n);
@@ -1843,6 +1870,7 @@ export function pictureSourceWire({
       tick: timeText(index.tick),
       offset: timeText(index.offset),
       ticks: encodeTicks(index.ticks, step),
+      ...(index.mkvStep && { mkv: true }),
     },
     end: endText,
   };

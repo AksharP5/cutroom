@@ -9,7 +9,10 @@ import { canonicalSeconds } from "../../shared/timeline/apply";
 import type { ClipOrigin } from "../../shared/timeline/apply";
 import { clipName } from "../../shared/timeline/labels";
 import type { AnimationLeftBehind, Clip } from "../../shared/timeline/schema";
+import { isPinnedGsap } from "../hyperframes/previewTimingPolicy";
 import type { ParsedComposition } from "./composition";
+
+const starterScript = "assets/vendor/gsap.min.js";
 
 /** Inspect authored animation only. Nothing returned here can change a script. */
 export async function animationFeedback(
@@ -64,13 +67,35 @@ export async function animationFeedback(
     ReturnType<typeof parseGsapScriptAcorn>
   >();
   const external = new Map<string, Promise<string | null>>();
+  const loadExternal = async (src: string) => {
+    if (!external.has(src)) external.set(src, readExternal(src));
+    return (await external.get(src)) ?? "";
+  };
   const gsapCall =
     /\bgsap\s*(?:\.\s*(?:timeline|to|from|fromTo|set)|\[\s*["'](?:timeline|to|from|fromTo|set)["']\s*\])\s*\(/;
   const tweenCall =
     /(?:\.\s*(?:to|from|fromTo|set)|\[\s*["'](?:to|from|fromTo|set)["']\s*\])\s*\(/;
   for (const [source, candidates] of contexts) {
     const pending = candidates.filter(({ clip }) => !warnings.has(clip.id));
-    if (!pending.length || !/<script\b/i.test(source.html)) continue;
+    if (!pending.length) continue;
+    const scriptsInHtml = /<script\b/gi;
+    const first = scriptsInHtml.exec(source.html);
+    if (!first) continue;
+    // The two HTML parsers can disagree about which scripts are live.
+    if (
+      source.scope === "document" &&
+      source.scripts.length === 1 &&
+      source.html.startsWith(
+        `<script src="${starterScript}"></script>`,
+        first.index,
+      ) &&
+      !scriptsInHtml.test(source.html) &&
+      !/<template\b|\sdata-composition-id\b/i.test(
+        source.html.slice(0, first.index),
+      ) &&
+      isPinnedGsap(await loadExternal(starterScript))
+    )
+      continue;
     const { document } = parseHTML(source.html);
     const root =
       source.scope === "sub-composition"
@@ -133,11 +158,9 @@ export async function animationFeedback(
       },
     );
     const scripts = await Promise.all(
-      scriptNodes.map(async (node) => {
+      scriptNodes.map((node) => {
         const src = node.getAttribute("src");
-        if (!src) return node.textContent ?? "";
-        if (!external.has(src)) external.set(src, readExternal(src));
-        return (await external.get(src)) ?? "";
+        return src ? loadExternal(src) : (node.textContent ?? "");
       }),
     );
     const animations: ReturnType<typeof parseGsapScriptAcorn>["animations"] =
