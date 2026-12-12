@@ -1,6 +1,15 @@
-import { readFile, statfs } from "node:fs/promises";
-import { join } from "node:path";
+import {
+  copyFile,
+  mkdir,
+  readFile,
+  rm,
+  statfs,
+  writeFile,
+} from "node:fs/promises";
+import { dirname, join, resolve, sep } from "node:path";
 import { decodedUrlPath } from "@hyperframes/parsers/asset-paths";
+import { defaultTreeAdapter, parse } from "parse5";
+import type { DefaultTreeAdapterTypes } from "parse5";
 import { z } from "zod";
 import {
   registerRenderIsolation,
@@ -103,12 +112,630 @@ const progress = (job: RenderProgress) => {
   });
 };
 
+const OverlayBatchInput = z.object({
+  overlayBatch: z.object({
+    projectDir: z.string(),
+    entryFile: z.string(),
+    fps: FpsSchema,
+    quality: ExportQualitySchema,
+    scratchDir: z.string(),
+    overlays: z.array(
+      z.object({
+        index: z.int().nonnegative(),
+        overlay: z.string(),
+        html: z.string(),
+        sources: z.record(z.string(), z.string()).default({}),
+        holds: z.array(z.int().nonnegative()).optional(),
+        start: z.int().nonnegative(),
+        end: z.int().nonnegative(),
+        outputPath: z.string(),
+        scratchDir: z.string(),
+      }),
+    ),
+  }),
+});
+
+type OverlayBatch = z.infer<typeof OverlayBatchInput>["overlayBatch"];
+
+const VIRTUAL_TIME_SCRIPT_PATTERN =
+  /\b(?:Date|Math\.random|performance\.now|requestAnimationFrame|setTimeout|setInterval)\b/;
+const DYNAMIC_IMPORT_PATTERN = /\bimport\s*\(/;
+const STATIC_IMPORT_PATTERN = /\bimport\b/;
+
+function isExecutableScriptType(typeAttr: string | undefined): boolean {
+  if (!typeAttr) return true;
+  const trimmed = typeAttr.trim().toLowerCase();
+  if (!trimmed || trimmed === "module") return true;
+  const mime = trimmed.split(";", 1)[0]?.trim() ?? "";
+  return /^(?:text|application)\/(?:x-)?(?:java|ecma)script(?:1\.[0-5])?$|^text\/(?:jscript|livescript)$/.test(
+    mime,
+  );
+}
+
+/**
+ * Checks whether an HTML document (including `<template>` contents in mounted scenes) needs
+ * virtual time. Any external `<script src>` (or module/dynamic `import`) is treated as
+ * ineligible for the no-virtual-time batch fast path because external files—and any modules
+ * they transitively import—can use `requestAnimationFrame`, `Date`, `performance.now`, or
+ * timers without appearing inline. Ordinary managed titles and captions have no external
+ * scripts, so they stay on the fast path.
+ */
+function scanScripts(html: string, checkInline: boolean): boolean {
+  if (!/<script\b/i.test(html)) return false;
+  const visit = (node: DefaultTreeAdapterTypes.Node): boolean => {
+    if (defaultTreeAdapter.isElementNode(node) && node.tagName === "script") {
+      const typeAttr = node.attrs.find((attr) => attr.name === "type")?.value;
+      if (isExecutableScriptType(typeAttr)) {
+        const srcAttr = node.attrs.find((attr) => attr.name === "src")?.value;
+        if (srcAttr && srcAttr.trim().length > 0) return true;
+        if (checkInline) {
+          const body = node.childNodes
+            .filter(defaultTreeAdapter.isTextNode)
+            .map((child) => child.value)
+            .join("");
+          const isModule = typeAttr?.trim().toLowerCase() === "module";
+          if (
+            VIRTUAL_TIME_SCRIPT_PATTERN.test(body) ||
+            DYNAMIC_IMPORT_PATTERN.test(body) ||
+            (isModule && STATIC_IMPORT_PATTERN.test(body))
+          ) {
+            return true;
+          }
+        }
+      }
+    }
+    if ("childNodes" in node) {
+      for (const child of node.childNodes) {
+        if (visit(child)) return true;
+      }
+    }
+    if ("content" in node && visit(node.content)) return true;
+    return false;
+  };
+  return visit(parse(html));
+}
+
+function hasVirtualTimeScript(html: string): boolean {
+  return scanScripts(html, true);
+}
+
+function hasExternalScript(html: string): boolean {
+  return scanScripts(html, false);
+}
+
+/**
+ * Whether a colour adjustment grades what lies beneath it, in the entry document or any
+ * recursively mounted scene, along with the videos and spans that must extract lossless frames.
+ */
+async function collectAdjustments(
+  projectDir: string,
+  entryPath: string,
+  entryHtml: string,
+  sources: Record<string, string>,
+) {
+  const seen = new Set([entryPath]);
+  // The videos a grade reaches, whose frames are extracted lossless: a grade's slope multiplies
+  // a JPEG frame's error, and exposure +1.5 with contrast 0.8 made frame capture's colours up to
+  // 15/255 off where direct export stays within 4/255.
+  const lossless = {
+    videos: new Set<string>(),
+    spans: [] as { start: number; end: number }[],
+    all: false,
+  };
+  const grades = async (html: string, scene: boolean): Promise<boolean> => {
+    const found = adjustmentSources(html);
+    let adjustment = found.adjustment;
+    found.graded.videos.forEach((id) => lossless.videos.add(id));
+    // A scene's times start where it is mounted, so a grade anywhere in it reaches every video.
+    lossless.all ||=
+      found.graded.all ||
+      (scene && found.graded.videos.size + found.graded.spans.length > 0);
+    if (!scene) lossless.spans.push(...found.graded.spans);
+    for (const src of found.scenes) {
+      if (src.startsWith("//") || /^[a-z][a-z\d+.-]*:/i.test(src)) continue;
+      // Mounted composition paths resolve from the project root in the producer.
+      const local = [decodedUrlPath(src), src].map((path) =>
+        path.replace(/^(?:\.?[\\/])+/, ""),
+      );
+      for (const path of new Set(local)) {
+        const file = await projectPath({ path: projectDir }, path).catch(
+          () => null,
+        );
+        if (!file || seen.has(file)) continue;
+        seen.add(file);
+        const source =
+          sources[join(projectDir, path)] ??
+          sources[file] ??
+          (await readFile(file, "utf8").catch(() => ""));
+        adjustment = (await grades(source, true)) || adjustment;
+      }
+    }
+    return adjustment;
+  };
+  const adjustment = await grades(entryHtml, false);
+  return { adjustment, lossless };
+}
+
+function isInsideDir(baseDir: string, candidate: string): boolean {
+  const root = resolve(baseDir);
+  const resolved = resolve(candidate);
+  return resolved === root || resolved.startsWith(root + sep);
+}
+
+async function runOverlayBatch(batch: OverlayBatch) {
+  const activeSources: Record<string, string> = {};
+  const entryPath = join(batch.projectDir, batch.entryFile);
+
+  registerRenderIsolation(
+    activeSources,
+    {
+      range: undefined,
+      progress: () => {},
+      scratchDir: batch.scratchDir,
+      projectDir: batch.projectDir,
+      scopedMedia: true,
+      quality: "high",
+    },
+    false,
+    {},
+  );
+
+  // Prevent Chromium's shared HTTP cache from returning an earlier overlay's HTML
+  // or per-overlay assets when later overlays navigate to the same localhost server.
+  const { renderHost, setRenderHost } =
+    await import("@hyperframes/engine/render-host");
+  const currentHost = renderHost();
+  const baseCaptureHeaders = currentHost.captureHeaders;
+  setRenderHost({
+    ...currentHost,
+    captureHeaders: (url) => ({
+      ...(baseCaptureHeaders ? baseCaptureHeaders(url) : {}),
+      "Cache-Control": "no-store",
+    }),
+  });
+
+  // Dynamic imports stay after registerRenderIsolation so Puppeteer and engine hooks are active.
+  const {
+    compileForRender,
+    createConsoleLogger,
+    createFileServer,
+    resolveConfig,
+  } = await import("@hyperframes/producer");
+  const {
+    acquireBrowser,
+    buildChromeArgs,
+    captureFrame,
+    closeCaptureSession,
+    compositionRequiresWebGpu,
+    createCaptureSession,
+    drainBrowserPool,
+    encodeFramesFromDir,
+    getCompositionDuration,
+    getEncoderPreset,
+    initializeSession,
+  } = await import("@hyperframes/engine");
+  const { holdProRes } = await import("./holdProRes.ts");
+
+  const logger = createConsoleLogger("warn");
+  const batchCompiledDir = join(batch.scratchDir, "compiled");
+  await mkdir(batchCompiledDir, { recursive: true });
+
+  const fileServer = await createFileServer({
+    projectDir: batch.projectDir,
+    compiledDir: batchCompiledDir,
+    port: 0,
+    framesOnly: true,
+    fps: batch.fps,
+  });
+
+  const captureCfg = {
+    ...resolveConfig({
+      forceScreenshot: true,
+      useDrawElement: false,
+      staticFrameDedup: false,
+      enableBrowserPool: true,
+    }),
+    browserGpuMode: "software" as const,
+    forceScreenshot: true,
+    useDrawElement: false,
+    staticFrameDedup: false,
+    enableBrowserPool: true,
+  };
+
+  type Lease = Awaited<ReturnType<typeof acquireBrowser>>;
+  type Session = Awaited<ReturnType<typeof createCaptureSession>>;
+  const keepAliveLeases = new Map<string, Lease>();
+  let activeSession: Session | null = null;
+
+  const onAbort = () => {
+    for (const lease of keepAliveLeases.values()) lease.forceRelease();
+    activeSession?.browserLease?.forceRelease();
+  };
+  abort.signal.addEventListener("abort", onAbort, { once: true });
+
+  const preset = getEncoderPreset("high", "mov");
+  const encodeState: {
+    pending: Promise<void> | null;
+    failure?: { index: number; overlay: string; message: string };
+  } = { pending: null };
+
+  const waitPendingEncode = async () => {
+    if (!encodeState.pending) return;
+    const current = encodeState.pending;
+    encodeState.pending = null;
+    await current;
+  };
+
+  const emitEncodeFailure = () => {
+    const failure = encodeState.failure;
+    if (!failure) return false;
+    send({
+      type: "overlay-error",
+      index: failure.index,
+      overlay: failure.overlay,
+      message: failure.message,
+    });
+    process.exitCode = 1;
+    return true;
+  };
+
+  try {
+    for (const item of batch.overlays) {
+      abort.signal.throwIfAborted();
+      if (emitEncodeFailure()) return;
+      try {
+        for (const key of Object.keys(activeSources)) delete activeSources[key];
+        Object.assign(activeSources, item.sources, { [entryPath]: item.html });
+
+        if (
+          (
+            await collectAdjustments(
+              batch.projectDir,
+              entryPath,
+              item.html,
+              item.sources,
+            )
+          ).adjustment
+        ) {
+          await waitPendingEncode();
+          if (emitEncodeFailure()) return;
+          send({ type: "overlay-fallback", index: item.index });
+          continue;
+        }
+
+        const compiled = await compileForRender(
+          batch.projectDir,
+          entryPath,
+          join(item.scratchDir, "downloads"),
+          {
+            log: logger,
+            failClosedFontFetch: false,
+            abortSignal: abort.signal,
+            entryFile: batch.entryFile,
+          },
+        );
+        abort.signal.throwIfAborted();
+
+        const subHtmls = Array.from(compiled.subCompositions.values());
+        const needsFallback =
+          compiled.videos.length > 0 ||
+          compiled.audios.length > 0 ||
+          adjustmentSources(compiled.html).adjustment ||
+          subHtmls.some((subHtml) => adjustmentSources(subHtml).adjustment) ||
+          compiled.renderModeHints.reasons.some(
+            (reason) => reason.code === "requestAnimationFrame",
+          ) ||
+          hasVirtualTimeScript(item.html) ||
+          subHtmls.some(hasVirtualTimeScript) ||
+          hasExternalScript(compiled.html);
+        if (needsFallback) {
+          await waitPendingEncode();
+          if (emitEncodeFailure()) return;
+          send({ type: "overlay-fallback", index: item.index });
+          continue;
+        }
+
+        if (compiled.width <= 0 || compiled.height <= 0) {
+          throw new Error("Composition has invalid dimensions.");
+        }
+        const totalSpanFrames = item.end - item.start;
+        if (totalSpanFrames <= 0) {
+          throw new Error("Invalid overlay frame range.");
+        }
+        const hasAnyScript =
+          /<script\b/i.test(item.html) ||
+          subHtmls.some((subHtml) => /<script\b/i.test(subHtml));
+        if (compiled.staticDuration <= 0 && !hasAnyScript) {
+          throw new Error("Composition has no duration.");
+        }
+
+        const heldFrames = item.holds
+          ? Array.from(
+              new Set([
+                item.start,
+                ...item.holds.filter(
+                  (frame) => frame > item.start && frame < item.end,
+                ),
+              ]),
+            ).sort((a, b) => a - b)
+          : undefined;
+        const useHolds = Boolean(
+          heldFrames && heldFrames.length < totalSpanFrames,
+        );
+        const framesToCapture = useHolds
+          ? heldFrames!
+          : Array.from({ length: totalSpanFrames }, (_, i) => item.start + i);
+
+        // Swap the compiled overlay HTML & sub-compositions in the shared compiledDir.
+        await rm(batchCompiledDir, { recursive: true, force: true });
+        await mkdir(batchCompiledDir, { recursive: true });
+        await writeFile(
+          join(batchCompiledDir, "index.html"),
+          compiled.html,
+          "utf8",
+        );
+        for (const [srcPath, subHtml] of compiled.subCompositions) {
+          const outPath = join(batchCompiledDir, srcPath);
+          if (!isInsideDir(batchCompiledDir, outPath)) continue;
+          await mkdir(dirname(outPath), { recursive: true });
+          await writeFile(outPath, subHtml, "utf8");
+        }
+        for (const [relativePath, absolutePath] of compiled.externalAssets) {
+          const outPath = join(batchCompiledDir, relativePath);
+          if (!isInsideDir(batchCompiledDir, outPath)) continue;
+          await mkdir(dirname(outPath), { recursive: true });
+          await copyFile(absolutePath, outPath);
+        }
+
+        const requiresWebGpu = compositionRequiresWebGpu(compiled.html);
+        const leaseKey = `${compiled.width}x${compiled.height}:${requiresWebGpu ? 1 : 0}`;
+        if (!keepAliveLeases.has(leaseKey)) {
+          send({
+            type: "progress",
+            index: item.index,
+            stage: "Starting Chromium",
+            stageProgress: { code: "start_browsers", done: 0, total: 1 },
+          });
+          const chromeArgs = buildChromeArgs(
+            {
+              width: compiled.width,
+              height: compiled.height,
+              captureMode: "screenshot",
+              requiresWebGpu,
+            },
+            captureCfg,
+          );
+          keepAliveLeases.set(
+            leaseKey,
+            await acquireBrowser(chromeArgs, {
+              ...captureCfg,
+              withoutWaylandDisplay: false,
+            }),
+          );
+        }
+        abort.signal.throwIfAborted();
+
+        const framesDir = join(item.scratchDir, "frames");
+        await rm(framesDir, { recursive: true, force: true });
+        await mkdir(framesDir, { recursive: true });
+
+        const captureOptions = {
+          width: compiled.width,
+          height: compiled.height,
+          fps: batch.fps,
+          format: "png" as const,
+          deviceScaleFactor: 1,
+          subTimelineWaitMemo: {},
+          pageMotionBlur: "distributed-render" as const,
+          lockWarmupTicks: true,
+          requiresWebGpu,
+        };
+
+        const session = await createCaptureSession(
+          fileServer.url,
+          framesDir,
+          captureOptions,
+          null,
+          captureCfg,
+        );
+        activeSession = session;
+        try {
+          await initializeSession(session);
+          abort.signal.throwIfAborted();
+          if (compiled.staticDuration <= 0) {
+            const dynamicDuration = await getCompositionDuration(session);
+            if (!dynamicDuration || dynamicDuration <= 0) {
+              throw new Error("Composition has no duration.");
+            }
+          }
+          let lastReportedAt = 0;
+          for (let i = 0; i < framesToCapture.length; i++) {
+            abort.signal.throwIfAborted();
+            const frame = framesToCapture[i]!;
+            const time = (frame * batch.fps.den) / batch.fps.num;
+            await captureFrame(session, i, time);
+            const done = i + 1;
+            const now = Date.now();
+            if (
+              done === 1 ||
+              done === framesToCapture.length ||
+              now - lastReportedAt >= 250
+            ) {
+              lastReportedAt = now;
+              send({
+                type: "progress",
+                index: item.index,
+                stage: `Capturing frame ${done}/${framesToCapture.length}`,
+                stageProgress: {
+                  code: "capture",
+                  done,
+                  total: framesToCapture.length,
+                },
+              });
+            }
+          }
+        } finally {
+          activeSession = null;
+          await closeCaptureSession(session).catch(() => {});
+        }
+        abort.signal.throwIfAborted();
+
+        // Wait for the previous overlay's encode before starting the next one so at most
+        // one ProRes encode overlaps with Chromium capture at any time.
+        await waitPendingEncode();
+        if (emitEncodeFailure()) return;
+
+        const overlayWidth = compiled.width;
+        const overlayHeight = compiled.height;
+        encodeState.pending = (async () => {
+          try {
+            const encodeTarget = useHolds
+              ? join(item.scratchDir, "caption-samples.mov")
+              : item.outputPath;
+            let lastEncodeReportedAt = 0;
+            send({
+              type: "progress",
+              index: item.index,
+              stage: "Encoding video",
+              stageProgress: {
+                code: "encode",
+                done: 0,
+                total: framesToCapture.length,
+              },
+            });
+            const encoded = await encodeFramesFromDir(
+              framesDir,
+              "frame_%06d.png",
+              encodeTarget,
+              {
+                fps: batch.fps,
+                width: overlayWidth,
+                height: overlayHeight,
+                codec: preset.codec,
+                preset: preset.preset,
+                quality: preset.quality,
+                pixelFormat: preset.pixelFormat,
+                useGpu: false,
+                hdr: preset.hdr,
+                lockGopForChunkConcat: true,
+                gopSize: framesToCapture.length,
+              },
+              abort.signal,
+              { ffmpegEncodeTimeout: captureCfg.ffmpegEncodeTimeout },
+              (done) => {
+                const now = Date.now();
+                if (
+                  done === framesToCapture.length ||
+                  now - lastEncodeReportedAt >= 250
+                ) {
+                  lastEncodeReportedAt = now;
+                  send({
+                    type: "progress",
+                    index: item.index,
+                    stage: "Encoding video",
+                    stageProgress: {
+                      code: "encode",
+                      done: Math.min(done, framesToCapture.length),
+                      total: framesToCapture.length,
+                    },
+                  });
+                }
+              },
+            );
+            abort.signal.throwIfAborted();
+            if (!encoded.success) {
+              throw new Error(encoded.error ?? "Encoding failed");
+            }
+            if (useHolds) {
+              await holdProRes({
+                samples: encodeTarget,
+                directory: item.scratchDir,
+                output: item.outputPath,
+                frames: framesToCapture,
+                end: item.end,
+                fps: batch.fps,
+                signal: abort.signal,
+              });
+            }
+            send({
+              type: "progress",
+              index: item.index,
+              stage: "Encoding video",
+              stageProgress: {
+                code: "encode",
+                done: framesToCapture.length,
+                total: framesToCapture.length,
+              },
+            });
+            send({
+              type: "overlay-complete",
+              index: item.index,
+              outputPath: item.outputPath,
+            });
+            await rm(framesDir, { recursive: true, force: true }).catch(
+              () => {},
+            );
+          } catch (error) {
+            if (abort.signal.aborted) return;
+            encodeState.failure ??= {
+              index: item.index,
+              overlay: item.overlay,
+              message: error instanceof Error ? error.message : String(error),
+            };
+          }
+        })();
+      } catch (error) {
+        if (abort.signal.aborted) throw error;
+        await waitPendingEncode();
+        send({
+          type: "overlay-error",
+          index: item.index,
+          overlay: item.overlay,
+          message: error instanceof Error ? error.message : String(error),
+        });
+        process.exitCode = 1;
+        return;
+      }
+    }
+    await waitPendingEncode();
+    if (emitEncodeFailure()) return;
+    send({ type: "complete" });
+  } finally {
+    abort.signal.removeEventListener("abort", onAbort);
+    await waitPendingEncode().catch(() => {});
+    if (activeSession) {
+      await closeCaptureSession(activeSession).catch(() => {});
+      activeSession = null;
+    }
+    if (abort.signal.aborted) {
+      for (const lease of keepAliveLeases.values()) lease.forceRelease();
+    } else {
+      await Promise.all(
+        Array.from(keepAliveLeases.values(), (lease) =>
+          lease.release().catch(() => {}),
+        ),
+      );
+    }
+    keepAliveLeases.clear();
+    await drainBrowserPool().catch(() => {});
+    fileServer.close();
+    await rm(batchCompiledDir, { recursive: true, force: true }).catch(
+      () => {},
+    );
+  }
+}
+
 try {
   process.stdin.setEncoding("utf8");
   let body = "";
   for await (const chunk of process.stdin)
     body += typeof chunk === "string" ? chunk : chunk.toString("utf8");
-  const input = Input.parse(JSON.parse(body));
+  const raw: unknown = JSON.parse(body);
+  if (raw && typeof raw === "object" && "overlayBatch" in raw) {
+    await runOverlayBatch(OverlayBatchInput.parse(raw).overlayBatch);
+    process.exit(process.exitCode ?? 0);
+  }
+  const input = Input.parse(raw);
   let cacheDir: string | undefined;
   if (input.frameCacheDir) {
     try {
@@ -131,46 +758,12 @@ try {
     input.direct?.html ??
     input.sources[entryPath] ??
     (await readFile(entryPath, "utf8").catch(() => ""));
-  const seen = new Set([entryPath]);
-  // The videos a grade reaches, whose frames are extracted lossless: a grade's slope multiplies
-  // a JPEG frame's error, and exposure +1.5 with contrast 0.8 made frame capture's colours up to
-  // 15/255 off where direct export stays within 4/255.
-  const lossless = {
-    videos: new Set<string>(),
-    spans: [] as { start: number; end: number }[],
-    all: false,
-  };
-  /** Whether a colour adjustment grades what lies beneath it, here or in a mounted scene. */
-  const grades = async (html: string, scene: boolean): Promise<boolean> => {
-    const found = adjustmentSources(html);
-    let adjustment = found.adjustment;
-    found.graded.videos.forEach((id) => lossless.videos.add(id));
-    // A scene's times start where it is mounted, so a grade anywhere in it reaches every video.
-    lossless.all ||=
-      found.graded.all ||
-      (scene && found.graded.videos.size + found.graded.spans.length > 0);
-    if (!scene) lossless.spans.push(...found.graded.spans);
-    for (const src of found.scenes) {
-      if (src.startsWith("//") || /^[a-z][a-z\d+.-]*:/i.test(src)) continue;
-      // Mounted composition paths resolve from the project root in the producer.
-      const local = [decodedUrlPath(src), src].map((path) =>
-        path.replace(/^(?:\.?[\\/])+/, ""),
-      );
-      for (const path of new Set(local)) {
-        const file = await projectPath({ path: input.projectDir }, path).catch(
-          () => null,
-        );
-        if (!file || seen.has(file)) continue;
-        seen.add(file);
-        const source =
-          input.sources[join(input.projectDir, path)] ??
-          (await readFile(file, "utf8").catch(() => ""));
-        adjustment = (await grades(source, true)) || adjustment;
-      }
-    }
-    return adjustment;
-  };
-  const adjustment = await grades(entry, false);
+  const { adjustment, lossless } = await collectAdjustments(
+    input.projectDir,
+    entryPath,
+    entry,
+    input.sources,
+  );
   const capture = input.direct?.plan.segments.filter(
     (segment) => segment.kind === "capture",
   );
@@ -347,56 +940,91 @@ try {
     fallback(error.message);
   };
   const captureTitles = async () => {
-    const { renderForeground } = await import("./renderForeground.ts");
-    const found: TitleLayer[] = [];
-    let reused = 0;
-    // One at a time, each in its own process with the browsers the memory plan allows.
-    for (const [index, span] of spans.entries()) {
-      const { overlay, start, end, sources, holds, frames } = span;
-      const html = layers?.documents[overlay];
-      if (!html) throw new Error(`Missing transparent layer for "${overlay}".`);
-      titleStage = "capture";
-      const layer = await renderForeground({
-        cache: !!input.frameCacheDir,
-        quality: input.options.quality,
+    const { renderForegroundBatch, ForegroundOverlayError } =
+      await import("./renderForeground.ts");
+    const items = spans.map((span, index) => {
+      const html = layers?.documents[span.overlay];
+      if (!html)
+        throw new Error(`Missing transparent layer for "${span.overlay}".`);
+      return {
+        overlay: span.overlay,
         html,
-        sources,
-        holds,
-        start,
-        end,
-        projectDir: input.projectDir,
-        entryFile: input.options.entryFile ?? "index.html",
+        sources: span.sources,
+        holds: span.holds,
+        start: span.start,
+        end: span.end,
         scratchDir: join(input.scratchDir, `overlay-${index}`),
-        fps: input.options.fps,
-        browsers: layers.browsers,
-        signal: AbortSignal.any([abort.signal, titlesStop.signal]),
-        progress: (event) => {
-          send({
-            ...event,
-            progress: 0,
-            lane: "title",
-          });
-          const stage = event.stageProgress;
-          if (stage?.code === "capture" && stage.done !== undefined)
-            titleFramesCaptured = titlesRendered + stage.done;
-          if (stage?.code === "encode" && stage.done !== undefined) {
-            titleStage = "encode";
-            titleFramesCaptured = titlesRendered + frames;
-            titleFramesEncoded = titlesRendered + stage.done;
-          }
-          reportTitles();
-        },
-      }).catch((error: unknown) => {
-        abort.signal.throwIfAborted();
-        throw new TitleCaptureError(overlay, error);
-      });
-      if (layer.reused) reused++;
-      found.push({ path: layer.path, start: layer.start, end, overlay });
-      titlesRendered += frames;
-      titleFramesCaptured = titlesRendered;
-      titleFramesEncoded = titlesRendered;
-      reportTitles();
-    }
+      };
+    });
+    let reused = 0;
+    const capturedByIndex = new Array<number>(spans.length).fill(0);
+    const encodedByIndex = new Array<number>(spans.length).fill(0);
+    const syncTitleCounts = () => {
+      titleFramesCaptured = capturedByIndex.reduce((sum, n) => sum + n, 0);
+      titleFramesEncoded = encodedByIndex.reduce((sum, n) => sum + n, 0);
+    };
+    const results = await renderForegroundBatch({
+      projectDir: input.projectDir,
+      entryFile: input.options.entryFile ?? "index.html",
+      fps: input.options.fps,
+      quality: input.options.quality,
+      cache: !!input.frameCacheDir,
+      browsers: layers!.browsers,
+      scratchDir: input.scratchDir,
+      signal: AbortSignal.any([abort.signal, titlesStop.signal]),
+      spans: items,
+      progress: (index, event) => {
+        const frames = spans[index]?.frames ?? 0;
+        send({
+          type: event.type,
+          stage: event.stage,
+          stageProgress: event.stageProgress,
+          progress: 0,
+          lane: "title",
+        });
+        const stage = event.stageProgress;
+        if (stage?.code === "capture" && stage.done !== undefined) {
+          titleStage = "capture";
+          capturedByIndex[index] = Math.max(
+            capturedByIndex[index] ?? 0,
+            Math.min(stage.done, frames),
+          );
+        }
+        if (stage?.code === "encode" && stage.done !== undefined) {
+          titleStage = "encode";
+          capturedByIndex[index] = frames;
+          encodedByIndex[index] = Math.max(
+            encodedByIndex[index] ?? 0,
+            Math.min(stage.done, frames),
+          );
+        }
+        syncTitleCounts();
+        reportTitles();
+      },
+      onOverlayDone: (index, layer) => {
+        const frames = spans[index]!.frames;
+        if (layer.reused) reused++;
+        titlesRendered += frames;
+        capturedByIndex[index] = frames;
+        encodedByIndex[index] = frames;
+        titleStage = titlesRendered >= titleFrames ? "encode" : "capture";
+        syncTitleCounts();
+        reportTitles();
+      },
+    }).catch((error: unknown) => {
+      abort.signal.throwIfAborted();
+      const overlay =
+        error instanceof ForegroundOverlayError
+          ? error.overlay
+          : (spans[0]?.overlay ?? "overlay");
+      throw new TitleCaptureError(overlay, error);
+    });
+    const found: TitleLayer[] = results.map((layer, index) => ({
+      path: layer.path,
+      start: layer.start,
+      end: spans[index]!.end,
+      overlay: spans[index]!.overlay,
+    }));
     send({
       type: "note",
       note: `Overlays: ${found.length - reused} rendered, ${reused} reused.`,
