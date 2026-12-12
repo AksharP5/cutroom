@@ -140,6 +140,10 @@ import { undeclaredFontReason } from "./titles";
 import { GradeLutSaveSchema } from "../../shared/timeline/grade";
 import { bakeGrade, readCube, saveLut } from "../grade/luts";
 import { followEdit, generatedCaptionIds } from "../captions/project";
+import {
+  TimelineReplyFormatSchema,
+  agentEditReply,
+} from "../mcp/timelineReply";
 
 /** One revision covers both halves of the timeline: composition HTML and its sidecar settings. */
 const revisionOf = (sourceVersion: string, settings: TimelineSettings) =>
@@ -289,6 +293,12 @@ function rippleDiff(
 
 /** Who History names for the stylesheets Cutroom rewrites after an upgrade. */
 const GENERATED_STYLES: HistoryWho = { kind: "outside", name: "Cutroom" };
+
+/** An agent's edit is answered with what it changed rather than the whole timeline. */
+const AgentReplySchema = z.object({
+  reply: TimelineReplyFormatSchema.optional(),
+  fullTimeline: z.literal("1").optional(),
+});
 
 export function createTimelineRoutes(
   store: ProjectStore,
@@ -793,6 +803,11 @@ export function createTimelineRoutes(
         : (await freezeCompanion(project, path))?.path;
       if (exported) freezeExports.set(src, sourceUrl(composition, exported));
     }
+    const readBack = {
+      mediaLengths: lengths,
+      silentMedia: silent,
+      mediaFiles: files,
+    };
     const html = patchComposition(
       current.parsed,
       timeline,
@@ -801,15 +816,14 @@ export function createTimelineRoutes(
       hosted,
       freezeExports,
       format,
+      readBack,
     );
     const settings = settingsOf(timeline);
     // Compare authored content; removing markup can change the remaining source restrictions.
     const writtenSource = parseComposition(html, settings, {
       scope: current.scope,
-      mediaLengths: lengths,
-      silentMedia: silent,
-      mediaFiles: files,
       fonts: current.parsed.fonts,
+      ...readBack,
     });
     const { timeline: written } = writtenSource;
     if (!timelineReadbackMatches(written, timeline))
@@ -950,6 +964,7 @@ export function createTimelineRoutes(
     );
     return {
       label,
+      before: current.parsed,
       history: {
         category: markers
           ? ("marker" as const)
@@ -1650,8 +1665,13 @@ export function createTimelineRoutes(
         (composition === "index.html" &&
           c.req.header(TIMELINE_SAVE_ECHO_HEADER) === "1");
       const echoOrigin = echoes ? (origin ?? undefined) : undefined;
+      const { reply, fullTimeline } = parseInput(
+        AgentReplySchema,
+        c.req.query(),
+      );
       const {
         view: { detectAnimation, ...result },
+        before,
         encodedSummary,
         historyId,
       } = await reviews.editComposition(
@@ -1664,6 +1684,7 @@ export function createTimelineRoutes(
             batch,
             !!c.req.header(AGENT_HEADER),
             echoOrigin,
+            reply ? await readCurrent(project, composition) : undefined,
           );
           const { value, entry } = await store.mutateWithEntry(
             project,
@@ -1676,6 +1697,7 @@ export function createTimelineRoutes(
             entry,
             value: {
               view: value,
+              before: prepared.before,
               historyId: entry?.id,
               summary: prepared.summary,
               encodedSummary: prepared.encodedSummary,
@@ -1698,10 +1720,28 @@ export function createTimelineRoutes(
           origin: echoOrigin,
         },
       );
-      const response = {
+      const formatChanged = batch.commands.some(
+        ({ type }) => type === "setFormat",
+      );
+      const view = {
         ...result,
-        ...(await reviews.changeSummary(project, batch.composition)),
+        ...((!reply || fullTimeline || formatChanged) &&
+          (await reviews.changeSummary(project, batch.composition))),
       };
+      const response = reply
+        ? agentEditReply(
+            {
+              composition: batch.composition,
+              revision: batch.expectedRevision,
+              timeline: before.timeline,
+              size: compositionSize(before.root),
+            },
+            view,
+            reply,
+            fullTimeline !== undefined,
+            formatChanged,
+          )
+        : view;
       // Keep command metadata beside the timeline so a saved view matches a subsequent read.
       c.header(EDIT_SUMMARY_HEADER, encodedSummary);
       if (historyId) c.header(EDIT_HISTORY_HEADER, historyId);
@@ -1710,7 +1750,7 @@ export function createTimelineRoutes(
         await Bun.sleep(0);
         const feedback = {
           origin,
-          revision: response.revision,
+          revision: view.revision,
           composition,
           clips: await detectAnimation(),
         };
