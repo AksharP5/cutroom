@@ -2,6 +2,7 @@ import { MEDIA_ELEMENT_LEAD_SECONDS } from "@hyperframes/core/runtime/media-cloc
 import {
   fraction,
   frames,
+  isQuantizedStep,
   micros,
   pictureAt,
   resolvePiece,
@@ -31,7 +32,7 @@ type TickRuns = { first: number; step: Text; runs: number[] };
 export type PictureSourceWire = {
   index:
     | { origin: Text; rate: Fps; count: Text }
-    | { tick: Text; offset: Text; ticks: TickRuns };
+    | { tick: Text; offset: Text; ticks: TickRuns; mkv?: true };
   end: Text | null;
 };
 /** A source file's picture index and the playable end its loops wrap at. */
@@ -205,7 +206,9 @@ export function readPictureSource(body: unknown): PictureSource | null {
       tick: readTime(index.tick),
       offset: readTime(index.offset),
       ticks,
-      step,
+      ...("mkv" in index &&
+        index.mkv === true &&
+        isQuantizedStep(step) && { mkvStep: step }),
     },
     end,
   };

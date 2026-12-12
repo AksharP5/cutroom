@@ -72,6 +72,18 @@ function expectPicture(index: PictureIndex, time: ExactTime, ordinal: number) {
   ).toBe(BigInt(ordinal));
 }
 
+function expectEdge(index: PictureIndex, edge: number, ordinal: number) {
+  for (const us of [edge - 1, edge, edge + 1]) {
+    const expected = BigInt(us < edge ? ordinal - 1 : ordinal);
+    expect(pictureAt(index, micros(us))).toBe(expected);
+    expect(pictureAt(index, us / 1e6)).toBe(expected);
+    expect(timePicture(index, (us + 10) / 1e6)).toBe(expected);
+    expect(timePicture(index, us / 1e6 + MEDIA_ELEMENT_LEAD_SECONDS)).toBe(
+      expected,
+    );
+  }
+}
+
 async function indexes(
   file: string,
   projectDir: string,
@@ -119,7 +131,7 @@ test("quantized 1 ms ticks resolve every non-dropped frame across 60, 30, 24, 59
       tick: msTick,
       offset: micros(0),
       ticks,
-      step: stepOf(rate),
+      mkvStep: stepOf(rate),
     };
 
     let expectedOrdinal = 0;
@@ -141,7 +153,7 @@ test("a late NTSC half-tick still resolves with FFprobe's approximate rate", () 
     tick: msTick,
     offset: micros(-5_000),
     ticks: [5, 1_500_988, 1_501_005, 1_501_021],
-    step: stepOf({ num: 19001, den: 317 }),
+    mkvStep: stepOf({ num: 19001, den: 317 }),
   };
   expectPicture(index, micros(1_500_999_400), 1);
   expectPicture(index, frames(89_970, { num: 60000, den: 1001 }), 2);
@@ -152,18 +164,13 @@ test("the 10 µs lead reaches a shifted MKV boundary at the same time for previe
     tick: msTick,
     offset: micros(0),
     ticks: [100, 117, 133, 150, 190, 206],
-    step: stepOf(sixty),
+    mkvStep: stepOf(sixty),
   };
-  for (const us of [189_989, 189_990, 189_991]) {
-    const expected = us < 189_990 ? 3n : 4n;
-    expect(pictureAt(index, micros(us))).toBe(expected);
-    expect(pictureAt(index, us / 1e6)).toBe(expected);
-    expect(timePicture(index, (us + 10) / 1e6)).toBe(expected);
-  }
+  expectEdge(index, 189_990, 4);
 });
 
 test("genuine VFR and constant integer-tick streams keep their timestamps even with a fractional nominal rate", async () => {
-  const base = { tick: msTick, offset: micros(0), step: stepOf(sixty) };
+  const base = { tick: msTick, offset: micros(0), mkvStep: stepOf(sixty) };
   const integer = {
     ...base,
     ticks: Array.from({ length: 60 }, (_, i) => 16 * i),
@@ -219,6 +226,67 @@ test("exact-timescale 30 fps stream on a 60 fps timeline never jumps early to fr
     }
   });
 });
+
+test.skipIf(!ready)(
+  "a dropped NTSC picture keeps trim and export together on a half-millisecond boundary",
+  async () => {
+    await withTempDir(async (dir) => {
+      const raw = join(dir, "drop.mkv");
+      const shifted = join(dir, "shifted.mkv");
+      await ffmpeg(
+        ...["-f", "lavfi", "-i", "testsrc2=s=64x36:r=30000/1001:d=1"],
+        ...["-vf", "select='not(eq(n,3))'", "-fps_mode", "passthrough"],
+        ...["-c:v", "libx264", "-threads", "1", raw],
+      );
+      await ffmpeg(
+        "-i",
+        raw,
+        "-c",
+        "copy",
+        "-output_ts_offset",
+        "0.100",
+        shifted,
+      );
+      for (const [file, edge] of [
+        [raw, 500_490],
+        [shifted, 600_490],
+      ] as const) {
+        for (const index of await indexes(file, dir))
+          expectEdge(index, edge, 14);
+      }
+    });
+  },
+);
+
+test.skipIf(!ready)(
+  "moving a later MOV timestamp does not change the first trimmed picture",
+  async () => {
+    await withTempDir(async (dir) => {
+      for (const delay of [0, 23]) {
+        const file = join(dir, `delay${delay}.mov`);
+        await ffmpeg(
+          ...["-f", "lavfi", "-i", "testsrc2=s=64x36:r=30000/1001:d=1"],
+          "-vf",
+          `settb=1/1000,setpts=PTS+${delay}*eq(N\\,10)`,
+          ...["-fps_mode", "passthrough", "-enc_time_base", "1/1000"],
+          ...["-c:v", "libx264", "-bf", "0", "-threads", "1"],
+          ...[
+            "-video_track_timescale",
+            "1000",
+            "-bsf:v",
+            "setts=duration=if(eq(N\\,29)\\,667\\,DURATION)",
+            file,
+          ],
+        );
+        for (const index of await indexes(file, dir)) {
+          expectPicture(index, micros(66_734), 1);
+          expectPicture(index, micros(356_989), delay ? 9 : 10);
+          expectPicture(index, micros(356_990), 10);
+        }
+      }
+    });
+  },
+);
 
 test.skipIf(!ready)(
   "a shifted 60 fps MKV holds the previous picture until each off-grid timestamp",

@@ -642,8 +642,8 @@ export type PictureIndex =
       tick: ExactTime;
       offset: ExactTime;
       ticks: ArrayLike<number>;
-      /** Ticks per nominal frame, measured from the first presented picture. */
-      step?: ExactTime;
+      /** Millisecond ticks per nominal frame for a quantized MKV. */
+      mkvStep?: ExactTime;
     };
 
 /**
@@ -662,6 +662,27 @@ export const pictureStart = (
     index.offset,
     fraction(BigInt(index.ticks[ordinal]!) * index.tick.n, index.tick.d),
   );
+
+function mkvBoundary(
+  index: Extract<PictureIndex, { ticks: unknown }>,
+  ordinal: number,
+  step: ExactTime,
+) {
+  const { ticks, tick } = index;
+  const start = pictureStart(index, ordinal);
+  const current = BigInt(ticks[ordinal]! - ticks[0]!) * step.d;
+  const slot = halfUp(current, step.n);
+  const late = current - slot * step.n;
+  if (late <= 0n || late >= step.d) return start;
+
+  const previous = BigInt(ticks[ordinal - 1]! - ticks[0]!) * step.d;
+  const prior = halfUp(previous, step.n);
+  if (prior >= slot || abs(previous - prior * step.n) >= step.d) return start;
+
+  // Never advance past a real gap or by more than the clock's half-tick rounding.
+  const correction = min(fraction(late, step.d), fraction(1n, 2n));
+  return subtract(start, multiply(tick, correction));
+}
 
 const PICTURE_LEAD_US = attrMicros(MEDIA_ELEMENT_LEAD_SECONDS);
 // The pinned extractor treats a stream starting 1 second away (within 1 µs) as hidden.
@@ -714,62 +735,33 @@ export function pictureAt(
         : ordinal;
   }
 
-  const { tick, ticks, step } = index;
-  const grid = step && isQuantizedStep(step) ? step : undefined;
+  // The last picture starting at or before the time plus the lead, found among integers:
+  // `bound` is the latest tick count at or before it.
+  const { tick, offset, ticks } = index;
   let bound: number;
-  let slot: bigint | undefined;
-  if (typeof elapsed === "number") {
-    const nearest = Math.round(
-      (elapsed + MEDIA_ELEMENT_LEAD_SECONDS) / secondsOf(tick),
-    );
-    // Compare in source seconds. Subtracting a nonzero start can put an exact
-    // tick just below its integer, and adding the lead can round down too.
-    const reached = (n: bigint, d = 1n) => {
-      const start = add(origin, fraction(n * tick.n, d * tick.d));
-      return (
-        Number(time) + MEDIA_ELEMENT_LEAD_SECONDS >= secondsOf(start) ||
-        time === secondsOf(subtract(start, micros(PICTURE_LEAD_US)))
-      );
-    };
-    bound = nearest;
-    if (!reached(BigInt(nearest))) {
-      bound--;
-      if (grid) {
-        const candidate = halfUp(BigInt(nearest) * grid.d, grid.n);
-        if (reached(candidate * grid.n, grid.d)) slot = candidate;
-      }
-    }
-  } else {
-    const since = add(elapsed, micros(PICTURE_LEAD_US));
-    const num = since.n * tick.d;
-    const den = since.d * tick.n;
-    const whole = floorDiv(num, den);
-    bound = Number(whole);
-    if (grid && halfUp(num, den) > whole)
-      slot = floorDiv(num * grid.d, den * grid.n);
+  if (typeof time === "number")
+    bound =
+      (time + MEDIA_ELEMENT_LEAD_SECONDS - secondsOf(offset)) / secondsOf(tick);
+  else {
+    const since = subtract(add(time, micros(PICTURE_LEAD_US)), offset);
+    bound = Number(floorDiv(since.n * tick.d, since.d * tick.n));
   }
-  const first = ticks[0]!;
-  const lastTick = first + bound;
   let low = 0;
   let high = ticks.length;
   while (low < high) {
     const middle = Math.floor((low + high) / 2);
-    if (ticks[middle]! <= lastTick) low = middle + 1;
+    if (ticks[middle]! <= bound) low = middle + 1;
     else high = middle;
   }
-  // A rounded-up packet can start at the nominal slot just reached. Both
-  // ends of the gap must fit distinct slots within one tick, as in picturesOnGrid.
-  if (
-    grid &&
-    slot !== undefined &&
-    low > 0 &&
-    ticks[low] === lastTick + 1 &&
-    slot * grid.n > BigInt(bound) * grid.d
-  ) {
-    const previous = BigInt(ticks[low - 1]! - first) * grid.d;
-    const priorSlot = halfUp(previous, grid.n);
-    if (priorSlot < slot && abs(previous - priorSlot * grid.n) < grid.d)
-      return BigInt(low);
+  if (index.mkvStep && low > 0 && ticks[low] === Math.floor(bound) + 1) {
+    const start = mkvBoundary(index, low, index.mkvStep);
+    const threshold = subtract(start, micros(PICTURE_LEAD_US));
+    const reached =
+      typeof time === "number"
+        ? time >= secondsOf(threshold) ||
+          time + MEDIA_ELEMENT_LEAD_SECONDS >= secondsOf(start)
+        : difference(time, threshold) >= 0n;
+    if (reached) return BigInt(low);
   }
   return BigInt(Math.max(0, low - 1));
 }

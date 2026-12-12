@@ -9,7 +9,7 @@ import {
   utimes,
   writeFile,
 } from "node:fs/promises";
-import { join } from "node:path";
+import { extname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { runFfprobe } from "@hyperframes/engine";
 import { z } from "zod";
@@ -18,6 +18,7 @@ import {
   add,
   decimalFraction,
   fraction,
+  isQuantizedStep,
   subtract,
 } from "../../shared/timeline/piece.ts";
 import type { ExactTime, PictureIndex } from "../../shared/timeline/piece.ts";
@@ -497,6 +498,19 @@ async function readExact(
     filled += bytesRead;
   }
   return true;
+}
+
+async function hasEbmlHeader(path: string, signal?: AbortSignal) {
+  const file = await open(path, "r");
+  try {
+    const header = Buffer.alloc(4);
+    return (
+      (await readExact(file, header, 0, signal)) &&
+      header.readUInt32BE() === 0x1a45dfa3
+    );
+  } finally {
+    await file.close();
+  }
 }
 
 /** Locate and read the `moov` payload via bounded top-level header seeks, skipping `mdat`. */
@@ -1562,7 +1576,7 @@ function parseCachedV2(record: Record<string, unknown>): PictureData | null {
   } else {
     const indexTick = parseExactTimeV2(rawIndex.tick);
     const offset = parseExactTimeV2(rawIndex.offset);
-    if (!indexTick || indexTick.n <= 0n || !offset) return null;
+    if (!indexTick || !offset) return null;
     const indexTicks = new Array<number>(n);
     for (let i = 0; i < n; i++) {
       const pts = packets[i]!.pts;
@@ -1605,13 +1619,7 @@ function parseCachedV1(record: Record<string, unknown>): PictureData | null {
   } else {
     const indexTick = parseExactTimeV1(rawIndex.tick);
     const offset = parseExactTimeV1(rawIndex.offset);
-    if (
-      !indexTick ||
-      indexTick.n <= 0n ||
-      !offset ||
-      !Array.isArray(rawIndex.ticks)
-    )
-      return null;
+    if (!indexTick || !offset || !Array.isArray(rawIndex.ticks)) return null;
     const rawTicks = rawIndex.ticks;
     const indexTicks = new Array<number>(rawTicks.length);
     for (let i = 0; i < rawTicks.length; i++) {
@@ -1811,19 +1819,18 @@ export async function sourcePictures(
         )
       : await read();
     if (!data) return null;
-    const { index, rate, packets } = data;
-    // An intact grid kept as ticks because the average rate disagreed must
-    // still use native timestamps. Only gaps need nominal slot recovery.
+    const { index, rate } = data;
     if (
       "ticks" in index &&
       rate &&
-      packets.length &&
-      !picturesOnGrid(packets, index.tick, rate)
-    )
-      index.step = fraction(
-        BigInt(rate.den) * index.tick.d,
-        BigInt(rate.num) * index.tick.n,
-      );
+      index.tick.n === 1n &&
+      index.tick.d === 1000n &&
+      extname(original).toLowerCase() === ".mkv"
+    ) {
+      const step = fraction(BigInt(rate.den) * 1000n, BigInt(rate.num));
+      if (isQuantizedStep(step) && (await hasEbmlHeader(original, signal)))
+        index.mkvStep = step;
+    }
     return { ...data, path: original };
   })();
   sources.set(memoKey, pending);
@@ -1840,6 +1847,8 @@ export const nativeTimestamp = (source: SourcePictures, ordinal: number) =>
 /** What the viewer reads to select pictures as export does. */
 export function pictureSourceWire({
   index,
+  tick,
+  rate,
   end,
 }: SourcePictures): PictureSourceWire {
   const endText = end ? timeText(end.time) : null;
@@ -1852,11 +1861,16 @@ export function pictureSourceWire({
       },
       end: endText,
     };
+  // The step used to compress packet times is not a playback rule.
+  const step = rate
+    ? fraction(BigInt(rate.den) * tick.d, BigInt(rate.num) * tick.n)
+    : fraction(1n);
   return {
     index: {
       tick: timeText(index.tick),
       offset: timeText(index.offset),
-      ticks: encodeTicks(index.ticks, index.step ?? fraction(1n)),
+      ticks: encodeTicks(index.ticks, step),
+      ...(index.mkvStep && { mkv: true }),
     },
     end: endText,
   };
