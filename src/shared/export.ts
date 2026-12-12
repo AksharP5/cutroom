@@ -2,10 +2,13 @@ import { z } from "zod";
 import { FpsSchema } from "./timeline/schema.ts";
 import type { Fps, Timeline } from "./timeline/schema";
 import { frameTime } from "./timeline/time.ts";
+import { SCENES } from "./timeline/scene.ts";
 import { VariableValuesSchema } from "./variables.ts";
 
 export const exportFormats = ["mp4", "mov", "webm", "gif", "wav"] as const;
 export const ExportFormatSchema = z.enum(exportFormats);
+export const ExportSceneSchema = z.enum(SCENES).exclude(["half"]);
+export type ExportScene = z.infer<typeof ExportSceneSchema>;
 export type ExportFormat = z.infer<typeof ExportFormatSchema>;
 export const GifLoopSchema = z.number().int().min(0).max(65535);
 /** What each format carries. MOV and WebM keep transparency, for overlays in another editor. */
@@ -60,6 +63,7 @@ const sidecars = {
 /** Extra intent on the existing Studio render request. Omit it for Studio's usual defaults. */
 export const ExportOptionsSchema = z.object({
   ...sidecars,
+  scene: ExportSceneSchema.optional(),
   filename: FilenameSchema.regex(mediaFilename, mediaFilenameMessage),
   directory: z.string().trim().min(1),
   /** In the composition's frames. */
@@ -160,6 +164,9 @@ export function retimeFrames(
 export const ExportStartSchema = ExportDestinationSchema.partial()
   .extend({
     ...sidecars,
+    scene: ExportSceneSchema.optional().describe(
+      "Video only: show every camera and screen piece in this layout without editing the timeline. Omit for As cut. Requires a timeline with scenes.",
+    ),
     filename: FilenameSchema.optional().describe(
       "The video or WAV file name, or for resolve the package folder's name",
     ),
@@ -213,6 +220,12 @@ export const ExportStartSchema = ExportDestinationSchema.partial()
   })
   .superRefine((input, context) => {
     const { format, filename, maxBitrate, loudness } = input;
+    if (input.scene && (format === "wav" || format === "resolve"))
+      context.addIssue({
+        code: "custom",
+        path: ["scene"],
+        message: "Choose a video format to override the scene.",
+      });
     if (input.stems && format !== "wav")
       context.addIssue({
         code: "custom",
