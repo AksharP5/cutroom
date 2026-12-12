@@ -638,7 +638,20 @@ export function soundSource(piece: Piece) {
  */
 export type PictureIndex =
   | { origin: ExactTime; rate: Fps; count: bigint }
-  | { tick: ExactTime; offset: ExactTime; ticks: ArrayLike<number> };
+  | {
+      tick: ExactTime;
+      offset: ExactTime;
+      ticks: ArrayLike<number>;
+      /** Ticks per nominal frame, measured from the first presented picture. */
+      step?: ExactTime;
+    };
+
+/**
+ * Whether a container's ticks-per-frame step forces round-to-nearest timestamp quantization:
+ * sub-frame resolution (at least two ticks per frame) with a non-integer tick interval.
+ */
+export const isQuantizedStep = (step: ExactTime) =>
+  step.d > 1n && step.n >= 2n * step.d;
 
 /** The start of picture `ordinal` of a variable-rate index. */
 export const pictureStart = (
@@ -701,23 +714,62 @@ export function pictureAt(
         : ordinal;
   }
 
-  // The last picture starting at or before the time plus the lead, found among integers:
-  // `bound` is the latest tick count at or before it.
-  const { tick, offset, ticks } = index;
+  const { tick, ticks, step } = index;
+  const grid = step && isQuantizedStep(step) ? step : undefined;
   let bound: number;
-  if (typeof time === "number")
-    bound =
-      (time + MEDIA_ELEMENT_LEAD_SECONDS - secondsOf(offset)) / secondsOf(tick);
-  else {
-    const since = subtract(add(time, micros(PICTURE_LEAD_US)), offset);
-    bound = Number(floorDiv(since.n * tick.d, since.d * tick.n));
+  let slot: bigint | undefined;
+  if (typeof elapsed === "number") {
+    const nearest = Math.round(
+      (elapsed + MEDIA_ELEMENT_LEAD_SECONDS) / secondsOf(tick),
+    );
+    // Compare in source seconds. Subtracting a nonzero start can put an exact
+    // tick just below its integer, and adding the lead can round down too.
+    const reached = (n: bigint, d = 1n) => {
+      const start = add(origin, fraction(n * tick.n, d * tick.d));
+      return (
+        Number(time) + MEDIA_ELEMENT_LEAD_SECONDS >= secondsOf(start) ||
+        time === secondsOf(subtract(start, micros(PICTURE_LEAD_US)))
+      );
+    };
+    bound = nearest;
+    if (!reached(BigInt(nearest))) {
+      bound--;
+      if (grid) {
+        const candidate = halfUp(BigInt(nearest) * grid.d, grid.n);
+        if (reached(candidate * grid.n, grid.d)) slot = candidate;
+      }
+    }
+  } else {
+    const since = add(elapsed, micros(PICTURE_LEAD_US));
+    const num = since.n * tick.d;
+    const den = since.d * tick.n;
+    const whole = floorDiv(num, den);
+    bound = Number(whole);
+    if (grid && halfUp(num, den) > whole)
+      slot = floorDiv(num * grid.d, den * grid.n);
   }
+  const first = ticks[0]!;
+  const lastTick = first + bound;
   let low = 0;
   let high = ticks.length;
   while (low < high) {
     const middle = Math.floor((low + high) / 2);
-    if (ticks[middle]! <= bound) low = middle + 1;
+    if (ticks[middle]! <= lastTick) low = middle + 1;
     else high = middle;
+  }
+  // A rounded-up packet can start at the nominal slot just reached. Both
+  // ends of the gap must fit distinct slots within one tick, as in picturesOnGrid.
+  if (
+    grid &&
+    slot !== undefined &&
+    low > 0 &&
+    ticks[low] === lastTick + 1 &&
+    slot * grid.n > BigInt(bound) * grid.d
+  ) {
+    const previous = BigInt(ticks[low - 1]! - first) * grid.d;
+    const priorSlot = halfUp(previous, grid.n);
+    if (priorSlot < slot && abs(previous - priorSlot * grid.n) < grid.d)
+      return BigInt(low);
   }
   return BigInt(Math.max(0, low - 1));
 }

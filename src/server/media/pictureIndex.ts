@@ -118,6 +118,22 @@ function ticks(value: bigint, base: ExactTime) {
   return fraction(value * base.n, base.d);
 }
 
+function ticksIndex(
+  tick: ExactTime,
+  offset: ExactTime,
+  ticks: ArrayLike<number>,
+  rate: Fps | null | undefined,
+): PictureIndex {
+  return {
+    tick,
+    offset,
+    ticks,
+    step: rate
+      ? fraction(BigInt(rate.den) * tick.d, BigInt(rate.num) * tick.n)
+      : fraction(1n),
+  };
+}
+
 const readStreamStart = (stream: Record<string, string | undefined>) => {
   const base = timeBase(stream.time_base);
   const start = integer(stream.start_pts);
@@ -1187,11 +1203,12 @@ async function readPictures(
           rate: fps,
           count: BigInt(presented.length),
         }
-      : {
+      : ticksIndex(
           tick,
-          offset: packetOffset,
-          ticks: presented.map(({ pts }) => Number(pts)),
-        };
+          packetOffset,
+          presented.map(({ pts }) => Number(pts)),
+          fps,
+        );
 
   const streamDuration =
     duration && duration > 0n ? ticks(duration, tick) : decimal(video.duration);
@@ -1562,14 +1579,14 @@ function parseCachedV2(record: Record<string, unknown>): PictureData | null {
   } else {
     const indexTick = parseExactTimeV2(rawIndex.tick);
     const offset = parseExactTimeV2(rawIndex.offset);
-    if (!indexTick || !offset) return null;
+    if (!indexTick || indexTick.n <= 0n || !offset) return null;
     const indexTicks = new Array<number>(n);
     for (let i = 0; i < n; i++) {
       const pts = packets[i]!.pts;
       if (pts > MAX_SAFE_BIGINT || pts < MIN_SAFE_BIGINT) return null;
       indexTicks[i] = Number(pts);
     }
-    index = { tick: indexTick, offset, ticks: indexTicks };
+    index = ticksIndex(indexTick, offset, indexTicks, rate);
   }
 
   return {
@@ -1605,7 +1622,13 @@ function parseCachedV1(record: Record<string, unknown>): PictureData | null {
   } else {
     const indexTick = parseExactTimeV1(rawIndex.tick);
     const offset = parseExactTimeV1(rawIndex.offset);
-    if (!indexTick || !offset || !Array.isArray(rawIndex.ticks)) return null;
+    if (
+      !indexTick ||
+      indexTick.n <= 0n ||
+      !offset ||
+      !Array.isArray(rawIndex.ticks)
+    )
+      return null;
     const rawTicks = rawIndex.ticks;
     const indexTicks = new Array<number>(rawTicks.length);
     for (let i = 0; i < rawTicks.length; i++) {
@@ -1613,7 +1636,7 @@ function parseCachedV1(record: Record<string, unknown>): PictureData | null {
       if (typeof t !== "number" || !Number.isSafeInteger(t)) return null;
       indexTicks[i] = t;
     }
-    index = { tick: indexTick, offset, ticks: indexTicks };
+    index = ticksIndex(indexTick, offset, indexTicks, rate);
   }
 
   if (!Array.isArray(record.keys)) return null;
@@ -1820,8 +1843,6 @@ export const nativeTimestamp = (source: SourcePictures, ordinal: number) =>
 /** What the viewer reads to select pictures as export does. */
 export function pictureSourceWire({
   index,
-  tick,
-  rate,
   end,
 }: SourcePictures): PictureSourceWire {
   const endText = end ? timeText(end.time) : null;
@@ -1834,15 +1855,11 @@ export function pictureSourceWire({
       },
       end: endText,
     };
-  // Ticks per picture on the stream's nominal grid, or one tick without one.
-  const step = rate
-    ? fraction(BigInt(rate.den) * tick.d, BigInt(rate.num) * tick.n)
-    : fraction(1n);
   return {
     index: {
       tick: timeText(index.tick),
       offset: timeText(index.offset),
-      ticks: encodeTicks(index.ticks, step),
+      ticks: encodeTicks(index.ticks, index.step ?? fraction(1n)),
     },
     end: endText,
   };

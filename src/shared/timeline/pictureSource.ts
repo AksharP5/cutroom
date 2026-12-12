@@ -147,7 +147,7 @@ function decodeTicks({ first, step: stepText, runs }: TickRuns) {
       ticks[k++] = first + Number(roundDiv(slot * step.n, step.d)) + residual;
     }
   }
-  return ticks;
+  return { ticks, step };
 }
 
 /** Null for anything that is not a picture source, such as a file with no video. */
@@ -194,7 +194,7 @@ export function readPictureSource(body: unknown): PictureSource | null {
     !runs.runs.every((value) => Number.isSafeInteger(value))
   )
     return null;
-  const ticks = decodeTicks({
+  const { ticks, step } = decodeTicks({
     first: Number(runs.first),
     step: String(runs.step),
     runs: runs.runs,
@@ -205,6 +205,7 @@ export function readPictureSource(body: unknown): PictureSource | null {
       tick: readTime(index.tick),
       offset: readTime(index.offset),
       ticks,
+      step,
     },
     end,
   };
