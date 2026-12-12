@@ -199,11 +199,16 @@ export function createMediaService(
   const jobs = new Map<string, MediaJob>();
   /** Filmstrips being made, by cache key. */
   const films = new Map<string, FilmWork>();
-  /** Sheet decodes running across every strip: one single-threaded FFmpeg per CPU. */
+  const cpus = availableParallelism();
+  const sheetLimit =
+    process.platform === "win32" ? Math.max(1, Math.floor(cpus / 4)) : cpus;
+  const previews = new Set<ReturnType<typeof startMediaWorker>>();
+  let resume: ReturnType<typeof setTimeout> | undefined;
+  /** Sheet decodes running across every strip. */
   let decoding = 0;
   const decoderWaiters: (() => void)[] = [];
   const decoder = async () => {
-    if (decoding < availableParallelism()) decoding++;
+    if (decoding < sheetLimit) decoding++;
     else await new Promise<void>((resolve) => decoderWaiters.push(resolve));
   };
   const freeDecoder = () => {
@@ -326,6 +331,11 @@ export function createMediaService(
         if (job.kind === "filmstrip") return true;
         if (framed(job.kind)) return frames < FRAME_WORKERS;
         if (regular.length >= SHARED_WORKERS) return false;
+        // A shuttle needs its audio before it lets the paused previews resume.
+        if (resume && job.kind === "pcm")
+          return !regular.some(
+            (other) => background(other.kind) && other.kind !== "scrub",
+          );
         // One editing proxy can use the worker reserved by the ordinary background passes.
         if (job.kind === "proxy")
           return !regular.some((other) => other.kind === "proxy");
@@ -813,9 +823,14 @@ export function createMediaService(
               },
             );
             cancels.add(worker.cancel);
+            if (kind === "filmstrip" || kind === "scrub") {
+              previews.add(worker);
+              if (resume) worker.pause(true);
+            }
             try {
               await worker.done;
             } finally {
+              previews.delete(worker);
               cancels.delete(worker.cancel);
             }
             return tiles;
@@ -853,9 +868,7 @@ export function createMediaService(
             };
             for (;;) {
               // Strips being made share the decoders evenly.
-              if (
-                making.size >= Math.ceil(availableParallelism() / films.size)
-              ) {
+              if (making.size >= Math.ceil(sheetLimit / films.size)) {
                 await Promise.race(making.values());
                 continue;
               }
@@ -1062,6 +1075,20 @@ export function createMediaService(
   return {
     request,
     rampRun,
+    viewerActive() {
+      if (closing || process.platform === "win32") return;
+      if (resume) {
+        resume.refresh();
+        return;
+      }
+      for (const worker of previews) worker.pause(true);
+      // A tab that closes or stops sending updates must not strand a paused encode.
+      resume = setTimeout(() => {
+        resume = undefined;
+        for (const worker of previews) worker.pause(false);
+      }, 2000);
+      pump();
+    },
     /** Whether a media job ran at any time in the last `ms`. */
     workedWithin(ms: number) {
       return running.size > 0 || performance.now() - lastFinished < ms;
@@ -1271,6 +1298,7 @@ export function createMediaService(
     },
     async dispose() {
       closing = true;
+      clearTimeout(resume);
       for (const job of jobs.values()) {
         if (
           job.machine.state.status !== "queued" &&

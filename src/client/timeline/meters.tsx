@@ -18,9 +18,13 @@ export const emptyMeter = {
   at: 0,
   playing: false,
   clipped: false,
+  highest: 0,
 };
 
-/** Playback owns peak hold; clipping survives a stop until cleared or playback restarts. */
+/**
+ * Playback owns peak hold. Clipping and the highest sample since playback started survive a stop
+ * until cleared or playback restarts.
+ */
 export function meterSample(
   state: typeof emptyMeter,
   value: number,
@@ -28,6 +32,7 @@ export function meterSample(
   now: number,
 ) {
   const current = meterHeight(value);
+  const restarted = playing && !state.playing;
   const elapsed = Math.min(100, now - state.at);
   const fall = now > state.held ? elapsed / 2500 : 0;
   return {
@@ -35,7 +40,8 @@ export function meterSample(
     held: playing && current >= state.peak ? now + 1500 : state.held,
     at: now,
     playing,
-    clipped: (playing && !state.playing ? false : state.clipped) || value >= 1,
+    clipped: (restarted ? false : state.clipped) || value >= 1,
+    highest: restarted ? value : Math.max(state.highest, value),
   };
 }
 
@@ -125,6 +131,11 @@ export function meterPainter(
         showClip(item);
       });
     },
+    /** The highest sample on any channel since playback started, linear. */
+    highest: () => Math.max(0, ...items.map(({ state }) => state.highest)),
+    clearHighest() {
+      for (const item of items) item.state = { ...item.state, highest: 0 };
+    },
     dispose() {
       for (const item of items) item.clip.onclick = null;
     },
@@ -197,7 +208,7 @@ export function AudioMeters({
                 ? "Clear microphone clipping indicator"
                 : `Clear ${name} clipping indicator`
             }
-            title={
+            data-tip={
               compact
                 ? "Clear microphone clipping indicator"
                 : `Clear ${name} clipping indicator`

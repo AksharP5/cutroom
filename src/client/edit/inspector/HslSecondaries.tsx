@@ -49,11 +49,17 @@ const stored = (value: number) => Number(value.toFixed(4));
 export function HslSecondaries({
   projectId,
   clip,
+  media,
+  drafts,
   fps,
   disabled,
 }: {
   projectId: string;
+  /** The clip whose grade the selections show: with `media`, that file's source grade. */
   clip: Clip;
+  media?: string;
+  /** Whether a change draws on this clip while it moves. */
+  drafts: boolean;
   fps: Fps;
   disabled: boolean;
 }) {
@@ -79,13 +85,13 @@ export function HslSecondaries({
     expected = version,
   ) =>
     editTimeline(projectId, label, (timeline) => {
-      const current = savedGrade(timeline, clip.id);
+      const current = savedGrade(timeline, clip.id, media);
       if (current === undefined) return [];
       const entries = current?.secondaries ?? [];
       // Secondary slots have no IDs. A changed list may put a different key at this index.
       if (JSON.stringify(entries) !== expected)
         throw new Error("The HSL selections changed. Try the edit again.");
-      return [gradeCommand(clip.id, { secondaries: change(entries) })];
+      return [gradeCommand(clip.id, { secondaries: change(entries) }, media)];
     });
 
   const field = (
@@ -109,7 +115,7 @@ export function HslSecondaries({
       const edited = editGrade(clip.grade, {
         secondaries: replace(secondaries, change(stored(next))),
       });
-      if ("grade" in edited) previewGrade(clip.id, edited.grade);
+      if (drafts && "grade" in edited) previewGrade(clip.id, edited.grade);
       else cancelGradePreview(clip.id);
     },
     onCommit(next: number | null) {
@@ -180,7 +186,7 @@ export function HslSecondaries({
           type="button"
           className="icon-button"
           aria-label="Add secondary"
-          title="Add secondary"
+          data-tip="Add secondary"
           disabled={
             disabled || secondaries.length >= COLOR_GRADING_MAX_SECONDARIES
           }
@@ -199,7 +205,7 @@ export function HslSecondaries({
             type="button"
             className="icon-button"
             aria-label="Remove secondary"
-            title="Remove secondary"
+            data-tip="Remove secondary"
             disabled={disabled}
             onClick={() => {
               void save("Remove secondary", (entries) =>

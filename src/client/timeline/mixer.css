@@ -30,11 +30,13 @@
   display: grid;
   grid-template-rows:
     var(--size-ruler)
+    22px
     calc(var(--mixer-fx-rows) * 18px + var(--space-2))
     var(--mixer-members)
-    22px
     minmax(0, 1fr)
-    22px;
+    16px
+    22px
+    28px;
   flex: none;
   width: 88px;
   border-right: var(--stroke-hair) solid var(--line-subtle);
@@ -287,6 +289,26 @@ input.mixer-rename {
   );
 }
 
+/* The highest sample since playback started, at the meter's foot. */
+.mixer-peak {
+  min-height: 0;
+  padding: 0 6px 0 0;
+  border: 0;
+  background: none;
+  color: var(--text-secondary);
+  font: var(--weight-medium) var(--type-2xs) / 1 var(--font-num);
+  text-align: right;
+}
+.main .mixer-peak {
+  padding-right: 8px;
+}
+.mixer-peak[data-silent] {
+  color: var(--text-tertiary);
+}
+.mixer-peak[data-clipped] {
+  color: var(--meter-clip);
+}
+
 .mixer-value {
   display: grid;
   place-items: center;
@@ -303,6 +325,20 @@ input.mixer-rename {
   margin-top: 2px;
   color: var(--text-tertiary);
   font: var(--weight-regular) var(--type-2xs) / 1 var(--font-sans);
+}
+/* Main's measured loudness, a row every strip keeps so the faders line up. */
+.mixer-loudness {
+  display: grid;
+  place-content: center;
+  gap: 2px;
+  border: 0;
+  border-top: var(--stroke-hair) solid var(--line-subtle);
+  background: none;
+  color: var(--text-primary);
+  font: var(--weight-medium) var(--type-2xs) / 1 var(--font-num);
+}
+.mixer-loudness[data-stale] {
+  color: var(--text-tertiary);
 }
 .mixer-value input {
   width: calc(100% - var(--space-2));

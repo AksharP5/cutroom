@@ -2,12 +2,14 @@
 
 A local video editor for HyperFrames projects. Edit the timeline yourself, or work with Codex and Claude Code through the same project files and undo history.
 
-![Cutroom timeline, viewer and agent panel](docs/editor.png)
+![Cutroom with a talking head, B-roll, a title, captions and a music bed](docs/editor.png)
 
-- Cut and mix footage, animate clip properties, and edit HyperFrames compositions.
+- Cut and mix footage, match a camera's colours to a reference still, animate clip properties, and edit HyperFrames compositions.
+- Switch between a synced camera, screen and combined views with the [scene keys](docs/keyboard.md#editing) while the timeline plays. Inset shows the camera full frame before the screen starts and after it ends. Click a scene above the video tracks to select its clips.
 - Draw on the viewer or pin a timed comment, then send your notes to an agent.
-- Transcribe local footage, cut and restore words, and add captions.
+- Transcribe footage locally, cut and restore words in the script, and add captions.
 - Export MP4, MOV, WebM or GIF locally, or finish the edit in DaVinci Resolve.
+- Reuse unchanged titles, captions and scenes when exporting MP4 revisions.
 
 ## Install
 
@@ -29,7 +31,9 @@ For the browser interface, run `bun start` and open `http://127.0.0.1:4317`. For
 
 Create a project or open a HyperFrames folder containing `index.html`. New projects live in `~/Videos/Cutroom`, and application data lives in `~/.local/share/cutroom`. Set `CUTROOM_PROJECTS_DIR` or `CUTROOM_DATA_DIR` to change those paths.
 
-Right-click a project on Home to rename, duplicate, or remove it from the list. Duplicate copies the project into a sibling folder with a fresh undo history, cloning media on copy-on-write filesystems (btrfs, APFS). Removing only hides the project from the list without deleting files; open the folder again to restore it.
+You can play and seek through new footage while the timeline filmstrips are still filling in. On Linux and macOS, those background jobs pause while the GPU viewer is playing or seeking.
+
+Right-click a project on Home to rename, duplicate, or remove it from the list. Duplicate copies the project into a sibling folder with a fresh undo history. **Remove from list** hides the project and leaves its files; open the folder again to bring it back.
 
 Install and authenticate Codex or Claude Code to use the Agent panel. Type `$` in the composer to choose a native skill. Cutroom uses the provider's own configuration and shows its approvals in chat. [Agent setup and review workflow](docs/agents.md).
 
@@ -44,7 +48,7 @@ codex mcp add cutroom --url http://127.0.0.1:4317/mcp
 claude mcp add --transport http cutroom http://127.0.0.1:4317/mcp
 ```
 
-Settings shows the endpoint and the stdio bridge command, each ready to copy. Use `CUTROOM_PORT` to change the listening port. For the stdio bridge, tool inputs and examples, see [the MCP guide](docs/mcp.md).
+Settings shows the MCP address and the stdio bridge command, each with a copy button. Use `CUTROOM_PORT` to change the listening port. For the stdio bridge, tool inputs and examples, see [the MCP guide](docs/mcp.md).
 
 ## Develop
 

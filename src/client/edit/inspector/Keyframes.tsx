@@ -95,7 +95,7 @@ export function KeyframeButton({
       data-state={on ? "on" : track ? "keyed" : "off"}
       aria-label={`${name} keyframe`}
       aria-pressed={on}
-      title={
+      data-tip={
         !inside
           ? "Move the playhead over the clip to set a keyframe"
           : on

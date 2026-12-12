@@ -13,6 +13,7 @@ import type {
   RefObject,
 } from "react";
 import { Faders, Plus } from "@phosphor-icons/react";
+import { z } from "zod";
 import { getAudioFxDef } from "@hyperframes/core/audio-fx";
 import {
   MAX_AUDIO_GAIN,
@@ -20,6 +21,11 @@ import {
   audioGainToDb,
 } from "@hyperframes/core/audio-gain";
 import { MIN_MAIN_VOLUME } from "../../shared/timeline/schema";
+import {
+  LoudnessReportSchema,
+  type LoudnessReport,
+} from "../../shared/timeline/loudness";
+import { formatTimecode } from "../../shared/timeline/timecode";
 import type {
   AudioGroup,
   CommandInput,
@@ -36,9 +42,10 @@ import { audioLevels } from "../edit/levels";
 import { previewMix } from "../edit/preview";
 import type { MixScope } from "../edit/preview";
 import { editTimeline, useTimeline } from "../edit/timeline";
+import { transport } from "../edit/transport";
 import { openFile } from "../edit/code/code";
 import { showToast, useWorkspace } from "../workspace";
-import { meterPainter } from "./meters";
+import { meterHeight, meterPainter } from "./meters";
 import type { Row } from "./math";
 import "./mixer.css";
 
@@ -444,7 +451,7 @@ export function Mixer({
             type="button"
             className="icon-button"
             aria-label="New bus"
-            title="New bus"
+            data-tip="New bus"
             disabled={!usable.length}
             onClick={newBus}
           >
@@ -541,21 +548,20 @@ function Strip({
       ) : (
         <div
           className="mixer-name"
-          title={model.title ?? model.name}
           onContextMenu={model.onName}
           onDoubleClick={() => {
             if (model.onRename && !model.locked) onRenaming(true);
           }}
         >
           {model.code && <b>{model.code}</b>}
-          <span>{model.name}</span>
+          <span title={model.title ?? model.name}>{model.name}</span>
           {onClose && (
             <button
               type="button"
               className="icon-button mixer-toggle"
               aria-label="Mixer"
               aria-pressed="true"
-              title="Mixer"
+              data-tip="Mixer"
               onClick={onClose}
             >
               <Faders size={16} />
@@ -563,6 +569,34 @@ function Strip({
           )}
         </div>
       )}
+      <div className="mixer-switches">
+        {model.onMute && (
+          <button
+            type="button"
+            className={`tl-track-button${model.muted ? " exception" : ""}`}
+            aria-pressed={!!model.muted}
+            aria-label={`Mute ${model.code ?? model.name}`}
+            data-tip={model.locked ?? "Mute"}
+            disabled={!!model.locked}
+            onClick={model.onMute}
+          >
+            M
+          </button>
+        )}
+        {model.onSolo && (
+          <button
+            type="button"
+            className={`tl-track-button${model.solo ? " exception" : ""}`}
+            aria-pressed={!!model.solo}
+            aria-label={`Solo ${model.code ?? model.name}`}
+            data-tip={model.locked ?? "Solo (also in export)"}
+            disabled={!!model.locked}
+            onClick={model.onSolo}
+          >
+            S
+          </button>
+        )}
+      </div>
       <div className="mixer-fx">
         {shown.map((node) => (
           <button
@@ -597,36 +631,111 @@ function Strip({
         )}
       </div>
       <div className="mixer-members">{model.members}</div>
-      <div className="mixer-switches">
-        {model.onMute && (
-          <button
-            type="button"
-            className={`tl-track-button${model.muted ? " exception" : ""}`}
-            aria-pressed={!!model.muted}
-            aria-label={`Mute ${model.code ?? model.name}`}
-            title={model.locked ?? "Mute"}
-            disabled={!!model.locked}
-            onClick={model.onMute}
-          >
-            M
-          </button>
-        )}
-        {model.onSolo && (
-          <button
-            type="button"
-            className={`tl-track-button${model.solo ? " exception" : ""}`}
-            aria-pressed={!!model.solo}
-            aria-label={`Solo ${model.code ?? model.name}`}
-            title={model.locked ?? "Solo (also in export)"}
-            disabled={!!model.locked}
-            onClick={model.onSolo}
-          >
-            S
-          </button>
-        )}
-      </div>
       <Fader model={model} scope={scope} />
+      {model.kind === "main" && <MainLoudness scope={scope} />}
     </div>
+  );
+}
+
+/**
+ * Main's loudness, measured on the server from a render of the mix. It asks again 2 s after each
+ * edit; the server answers at once when the sound did not change, so only a slow answer dims it.
+ */
+function MainLoudness({ scope }: { scope: MixScope }) {
+  const timeline = useTimeline((state) => state.view?.timeline);
+  const [report, setReport] = useState<LoudnessReport | null>(null);
+  const [stale, setStale] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+  const asked = useRef(false);
+  useEffect(() => {
+    if (!timeline) return;
+    const controller = new AbortController();
+    let dim: number | undefined;
+    const measure = async () => {
+      dim = window.setTimeout(() => setStale(true), 1000);
+      const url = `/api/projects/${encodeURIComponent(scope.projectId)}/loudness?composition=${encodeURIComponent(scope.composition)}`;
+      // A long timeline's first scan outlasts one request, which answers 202 while it runs.
+      let response: Response;
+      do {
+        response = await fetch(url, { signal: controller.signal });
+        if (!response.ok) {
+          const body = await response.json().catch(() => null);
+          const error = z.object({ error: z.string() }).safeParse(body);
+          throw new Error(
+            error.success
+              ? error.data.error
+              : `Measuring the mix failed (${response.status}).`,
+          );
+        }
+      } while (response.status !== 200);
+      setReport(LoudnessReportSchema.parse(await response.json()));
+      setFailure(null);
+    };
+    const timer = window.setTimeout(
+      () =>
+        void measure()
+          .catch((error: unknown) => {
+            if (controller.signal.aborted) return;
+            setFailure(error instanceof Error ? error.message : String(error));
+          })
+          .finally(() => {
+            window.clearTimeout(dim);
+            if (!controller.signal.aborted) setStale(false);
+          }),
+      asked.current ? 2000 : 0,
+    );
+    asked.current = true;
+    return () => {
+      window.clearTimeout(timer);
+      window.clearTimeout(dim);
+      controller.abort();
+    };
+  }, [timeline, scope.projectId, scope.composition]);
+  const fps = timeline?.fps;
+  const row =
+    (name: string) =>
+    ({ start, lufs }: LoudnessReport["loudest"][number]): MenuItem => ({
+      label: `${name} ${fps ? formatTimecode(start, fps) : start} ${lufs.toFixed(1)} LUFS`,
+      run: () => transport.seek(start),
+    });
+  const items: MenuItem[] = report
+    ? [
+        ...report.loudest.map(row("Loudest")),
+        ...(report.loudest.length && report.quietest.length
+          ? ["separator" as const]
+          : []),
+        ...report.quietest.map(row("Quietest")),
+      ]
+    : [];
+  return (
+    <button
+      type="button"
+      className="mixer-loudness"
+      data-stale={stale || failure || !report ? "" : undefined}
+      aria-label="Loudness stretches"
+      title={failure ?? undefined}
+      disabled={!items.length}
+      onClick={(event) =>
+        openContextMenu(event, "Loudness", items, event.currentTarget)
+      }
+    >
+      <span>
+        {failure
+          ? "Not measured"
+          : !report
+            ? "LUFS"
+            : report.lufs === null
+              ? "Silent"
+              : `${report.lufs.toFixed(1)} LUFS`}
+      </span>
+      {!failure && (
+        <span>
+          {report?.truePeak == null
+            ? "dBTP"
+            : `${report.truePeak.toFixed(1)} dBTP`}
+        </span>
+      )}
+    </button>
   );
 }
 
@@ -845,7 +954,7 @@ function Fader({ model, scope }: { model: StripModel; scope: MixScope }) {
                 type="button"
                 className="mixer-clip"
                 aria-label={`Clear ${model.code ?? model.name} ${side} clipping indicator`}
-                title={`Clear ${side} clipping indicator`}
+                data-tip={`Clear ${side} clipping indicator`}
                 disabled
               />
               <i aria-hidden>
@@ -856,6 +965,15 @@ function Fader({ model, scope }: { model: StripModel; scope: MixScope }) {
           ))}
         </div>
       </div>
+      <button
+        type="button"
+        className="mixer-peak"
+        data-tip="Clear peak"
+        data-silent=""
+      >
+        <span className="sr-only">Clear {model.code ?? model.name} peak </span>
+        <span>-inf</span>
+      </button>
       <div
         className="mixer-value"
         data-unity={volume === 1 ? "" : undefined}
@@ -955,7 +1073,23 @@ function useMeters(
       const painter = meterPainter(channels, { draw: "slide" });
       const bar = channels[0]?.lit.parentElement;
       if (bar) byBar.set(bar, painter);
-      return { key: strip.dataset.strip!, painter };
+      const button = strip.querySelector<HTMLButtonElement>(".mixer-peak")!;
+      const value = button.lastElementChild!;
+      const showPeak = () => {
+        const highest = painter.highest();
+        const text = meterHeight(highest) > 0 ? valueText(highest) : "-inf";
+        if (value.textContent !== text) {
+          value.textContent = text;
+          button.toggleAttribute("data-silent", text === "-inf");
+        }
+        if (button.hasAttribute("data-clipped") !== highest >= 1)
+          button.toggleAttribute("data-clipped");
+      };
+      button.onclick = () => {
+        painter.clearHighest();
+        showPeak();
+      };
+      return { key: strip.dataset.strip!, painter, button, showPeak };
     });
     const resized = new ResizeObserver((entries) => {
       for (const entry of entries) byBar.get(entry.target)?.measure();
@@ -963,16 +1097,20 @@ function useMeters(
     for (const bar of byBar.keys()) resized.observe(bar);
     const unsubscribe = audioLevels.subscribe((level) => {
       const now = performance.now();
-      for (const { key, painter } of meters) {
+      for (const { key, painter, showPeak } of meters) {
         const sample =
           key === "main" ? level : (level.strips?.[key] ?? { l: 0, r: 0 });
         painter.paint([sample.l, sample.r], level.playing, now);
+        showPeak();
       }
     });
     return () => {
       unsubscribe();
       resized.disconnect();
-      for (const { painter } of meters) painter.dispose();
+      for (const { painter, button } of meters) {
+        painter.dispose();
+        button.onclick = null;
+      }
     };
   }, [root, keys]);
 }

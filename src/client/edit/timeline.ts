@@ -1042,7 +1042,8 @@ function name(
       command.type !== "trimPlayhead" &&
       command.type !== "remove" &&
       command.type !== "removeRange" &&
-      command.type !== "move"
+      command.type !== "move" &&
+      command.type !== "setScene"
     ) {
       current = apply(current, command, { onRippleCut });
       return command;
@@ -1803,7 +1804,10 @@ export async function editTimeline(
                   command.type === "swap"
                 ? [command.from, command.to]
                 : command.type === "setTransitions"
-                  ? command.cuts.flatMap(({ from, to }) => [from, to])
+                  ? [
+                      ...command.cuts.flatMap(({ from, to }) => [from, to]),
+                      ...(command.fades ?? []).map(({ clipId }) => clipId),
+                    ]
                   : [],
         ),
       ),

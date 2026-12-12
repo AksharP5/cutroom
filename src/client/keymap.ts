@@ -485,6 +485,12 @@ export const keymap = {
     label: "Show the clip's previous version",
     keys: ["Ctrl+Alt+["],
   },
+  cutroomSceneCamera: { area: "Edit", label: "Camera scene", keys: ["1"] },
+  cutroomSceneScreen: { area: "Edit", label: "Screen scene", keys: ["2"] },
+  cutroomSceneSide: { area: "Edit", label: "Side by side scene", keys: ["5"] },
+  cutroomSceneInset: { area: "Edit", label: "Inset scene", keys: ["6"] },
+  cutroomSceneHalf: { area: "Edit", label: "Camera half scene", keys: ["7"] },
+  cutroomSceneNone: { area: "Edit", label: "No scene", keys: [] },
   editNudgeTrimStepNudgeReverse: {
     area: "Edit",
     label: "Nudge or trim one frame left",

@@ -15,7 +15,10 @@ import {
 } from "../src/server/timeline/composition";
 import type { HostedComposition } from "../src/server/timeline/composition";
 import { titleAttributes, titleStyle } from "../src/server/timeline/titles";
+import { transitionStyle } from "../src/server/timeline/transitions";
 import { defaultTitle } from "../src/shared/timeline/title";
+import { planPreviewPipeline } from "../src/server/hyperframes/pipelinePlan";
+import { DirectPlanSchema } from "../src/server/hyperframes/directSchema";
 import {
   LIBRARY_SCRIPTS,
   planDirectExport,
@@ -324,7 +327,7 @@ test("a title over graded footage or b-roll keeps every frame on the source, swi
   expect(broll("opacity:0.5")).toEqual([
     30,
     60,
-    '"name" needs the whole frame because it does not sit over a full-frame video',
+    "broll shows what lies beneath it",
   ]);
 });
 
@@ -499,6 +502,7 @@ test("a cross dissolve blends the cut it reveals from the source, each side grad
             run.src,
             run.placement?.scaleX ?? 1,
             run.dissolve ?? null,
+            run.under ?? null,
             run.adjustments?.length ?? 0,
           ]
         : [run.start, run.end, run.reason],
@@ -507,26 +511,22 @@ test("a cross dissolve blends the cut it reveals from the source, each side grad
   const contrast = { adjust: { contrast: 0.2 } };
   // A centred 15-frame dissolve brings "b" in over "a" from 7 frames before the cut.
   expect(runs(html([]))).toEqual([
-    [0, 53, "a.mp4", 1, null, 1],
+    [0, 53, "a.mp4", 1, null, null, 1],
     [
       53,
       68,
       "b.mp4",
       1.2,
-      {
-        under: { src: "a.mp4", mediaStart: 1, clipStart: 0, grade: contrast },
-        start: 53,
-        frames: 15,
-        edge: "in",
-      },
+      { start: 53, frames: 15, edge: "in" },
+      [{ src: "a.mp4", mediaStart: 1, clipStart: 0, grade: contrast }],
       1,
     ],
-    [68, 120, "b.mp4", 1.2, null, 1],
+    [68, 120, "b.mp4", 1.2, null, null, 1],
   ]);
   // A faded cut beneath shows what lies under it, so the browser draws the dissolve.
   expect(
     runs(html([{ type: "setClip", clipId: "a", opacity: 0.5 }]))[1],
-  ).toEqual([53, 68, 'The dissolve on "b" needs the whole frame']);
+  ).toEqual([53, 68, "a shows what lies beneath it"]);
 });
 
 test("a dissolve into or out of a still plans the still for the server to size", () => {
@@ -556,13 +556,31 @@ test("a dissolve into or out of a still plans the still for the server to size",
   // Revealed by the video fading in over it.
   expect(dissolve(still("a", 0) + video("b", 2))).toMatchObject({
     src: "b.mp4",
-    dissolve: { under: { src: "a.png", still: { fit: "contain" } } },
+    under: [{ src: "a.png", still: { fit: "contain" } }],
   });
   // Fading in over the video.
   expect(dissolve(video("a", 0) + still("b", 2))).toMatchObject({
     src: "b.png",
     still: { fit: "contain" },
-    dissolve: { under: { src: "a.mp4" } },
+    under: [{ src: "a.mp4" }],
+  });
+});
+
+test("a clip whose dissolves in and out overlap goes to the browser while they do", () => {
+  const top = video(
+    ' data-transition-in="dissolve" data-transition-in-duration="1.5" data-transition-out="dissolve" data-transition-out-duration="1.5"',
+  ).replace('id="v"', 'id="top"');
+  const plan = planDirectExport(
+    page({ head: transitionStyle(), body: second(0) + top }),
+    fps,
+    null,
+  );
+  if ("reason" in plan) throw new Error(plan.reason);
+  expect(plan.segments).toContainEqual({
+    kind: "capture",
+    start: 15,
+    end: 45,
+    reason: 'The dissolve on "top" needs the whole frame',
   });
 });
 
@@ -674,19 +692,109 @@ test("the inspector's Position, Scale, Rotation, Crop and Opacity draw from the 
   ).toMatchObject({ still: { fit: "contain" }, placement: { scaleX: 1 } });
 });
 
-test("a placed clip draws from the source over other clips only where it covers the frame", () => {
-  const under = second(0).replace('id="w"', 'id="under"');
-  // Something other than the page colour lies beneath, so a clip that shows it needs the browser.
-  expect(placed(page({ body: under + video("", ";scale:0.5") }))).toBe(
-    "v shows what lies beneath it",
+test("Inset keeps its fractional camera crop in both the export and viewer plans", () => {
+  const size = { width: 1920, height: 1080 };
+  const parsed = parseComposition(
+    page({ body: video() + second(1) })
+      .replace(
+        'data-width="640" data-height="360"',
+        'data-width="1920" data-height="1080"',
+      )
+      .replaceAll("<video ", '<video data-link="pair" '),
+    emptyTimelineSettings(),
   );
-  expect(placed(page({ body: under + video("", ";opacity:0.5") }))).toBe(
-    "v shows what lies beneath it",
-  );
-  // A punch-in covers the frame, whatever lies beneath.
+  for (const head of [
+    undefined,
+    { x: 0.38, y: 0.19, width: 0.27, height: 0.52 },
+  ]) {
+    const timeline = applyAll(
+      {
+        ...parsed.timeline,
+        sources: {
+          "w.mp4": { role: "camera", size, head },
+          "v.mp4": { role: "screen", size },
+        },
+      },
+      [
+        CommandSchema.parse({
+          type: "setScene",
+          from: 0,
+          to: 60,
+          scene: "inset",
+        }),
+      ],
+      { frameSize: size, newId: countingIds },
+    );
+    const html = patchComposition(parsed, timeline, new Map());
+    const plan = DirectPlanSchema.parse(planDirectExport(html, fps, null));
+    expect(plan.segments).toMatchObject([
+      {
+        kind: "source",
+        src: "w.mp4",
+        placement: {
+          crop: timeline.clips.find((clip) => clip.id === "w")!.crop,
+        },
+        under: [{ src: "v.mp4" }],
+      },
+    ]);
+    expect(planPreviewPipeline(html, fps)).toMatchObject({
+      drawable: { w: "fill", v: "contain" },
+    });
+  }
+});
+
+test("up to four placed pictures stack over the page colour, each unrotated and opaque", () => {
+  const under = (style = "", id = "under") =>
+    second(0).replace('id="w"', `id="${id}"`).replace('100%"', `100%${style}"`);
+  const stack = (html: string) => {
+    const plan = planDirectExport(html, fps, null);
+    if ("reason" in plan) return plan.reason;
+    const [segment] = plan.segments;
+    return segment?.kind === "source"
+      ? [segment, ...(segment.under ?? [])].map(
+          ({ src, placement }) => `${src} ${placement?.beneath ?? "-"}`,
+        )
+      : "capture";
+  };
+  // An inset over a full-frame picture, which covers the page.
+  expect(stack(page({ body: under() + video("", ";scale:0.25") }))).toEqual([
+    "v.mp4 -",
+    "w.mp4 -",
+  ]);
+  // Side by side: neither covers the frame, so the page colour shows around them.
   expect(
-    placed(page({ body: under + video("", ";scale:1.2") })),
-  ).toHaveProperty("placement.scaleX", 1.2);
+    stack(page({ body: under(";scale:0.5") + video("", ";scale:0.5") })),
+  ).toEqual(["v.mp4 -", "w.mp4 #111111"]);
+  // The same layout written by a scene.
+  const scene = ' data-cutroom-scene="side"';
+  expect(
+    stack(
+      page({
+        body:
+          under(";scale:0.5").replace("<video ", `<video${scene} `) +
+          video(scene, ";scale:0.5"),
+      }),
+    ),
+  ).toEqual(["v.mp4 -", "w.mp4 #111111"]);
+  // A punch-in covers the frame, so nothing beneath it is drawn.
+  expect(stack(page({ body: under() + video("", ";scale:1.2") }))).toEqual([
+    "v.mp4 -",
+  ]);
+  expect(
+    stack(
+      page({
+        body:
+          ["a", "b", "c", "d"].map((id) => under(";scale:0.5", id)).join("") +
+          video("", ";scale:0.5"),
+      }),
+    ),
+  ).toBe("More than four pictures show at once");
+  expect(stack(page({ body: under() + video("", ";opacity:0.5") }))).toBe(
+    "v shows what lies beneath it",
+  );
+  expect(
+    stack(page({ body: under() + video("", ";scale:0.5;rotate:5deg") })),
+  ).toBe("v is rotated over another picture");
   // A page without a known colour of its own shows the browser's default.
   expect(
     placed(

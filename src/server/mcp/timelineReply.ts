@@ -218,6 +218,7 @@ function diff<T extends object, K extends keyof T>(
       added.push(item);
       continue;
     }
+    if (JSON.stringify(old) === JSON.stringify(item)) continue;
     const was = new Map<string, unknown>(Object.entries(old));
     const now = new Map<string, unknown>(Object.entries(item));
     const fields = Object.fromEntries(
@@ -339,6 +340,10 @@ export function editReply(
     ...(JSON.stringify(old.look) !== JSON.stringify(timeline.look) && {
       look: timeline.look ?? null,
     }),
+    ...(JSON.stringify(old.sourceGrades) !==
+      JSON.stringify(timeline.sourceGrades) && {
+      sourceGrades: timeline.sourceGrades ?? {},
+    }),
     ...(JSON.stringify(old.fps) !== JSON.stringify(timeline.fps) && {
       fps: timeline.fps,
     }),
@@ -396,6 +401,27 @@ export function editReply(
     },
   };
   return compact;
+}
+
+/**
+ * The answer to an agent's edit: what changed from the timeline the edit applied to, bounded for
+ * `auto`. A new frame grid and `fullTimeline` answer with the whole timeline.
+ */
+export function agentEditReply(
+  before: TimelineView,
+  after: TimelineView,
+  format: ReplyFormat,
+  fullTimeline: boolean,
+  formatChanged: boolean,
+) {
+  const complete = formatChanged || fullTimeline;
+  const delta = editReply(
+    before,
+    after,
+    complete,
+    formatChanged ? "legacy" : format,
+  );
+  return format === "auto" && !complete ? boundedEditReply(delta) : delta;
 }
 
 export function boundedEditReply(result: ReturnType<typeof editReply>) {

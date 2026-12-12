@@ -23,6 +23,7 @@ import {
   zoomAt,
 } from "../../shared/timeline/regionStyle.ts";
 import {
+  SCENE_ATTRIBUTE,
   parseComposition,
   trackStackingStyle,
 } from "../timeline/composition.ts";
@@ -40,11 +41,12 @@ import {
   transitionStyle,
 } from "../timeline/transitions.ts";
 import { isGradedAdjustment } from "./adjustmentCapture.ts";
-import { coversFrame, visibleRect } from "./directPlacement.ts";
+import { coversFrame, visibleRect, wholePixels } from "./directPlacement.ts";
 import type {
   DirectPlan,
   DirectPlanRefusal,
   Placement,
+  SourceLayer,
   SourceSegment,
 } from "./directSchema.ts";
 
@@ -155,6 +157,8 @@ const VIDEO_ATTRIBUTES = new Set([
   "data-cutroom-partner",
   "data-cutroom-lane",
   "data-cutroom-from",
+  // The scene that placed it, which only names the position, scale, crop and enabled written.
+  SCENE_ATTRIBUTE,
   VERSIONS_ATTRIBUTE,
   VERSION_INDEX_ATTRIBUTE,
   "data-hf-id",
@@ -652,11 +656,13 @@ export function planDirectExport(
   }
 
   type Clip = { element: Element; start: number; end: number };
+  type PictureLayer = SourceLayer & { clip: Clip };
   const visual: Clip[] = [];
   const dissolves: (Frames &
     Refusal & { element: Element; edge: "in" | "out" })[] = [];
   const adjustments: (Frames & { track: number; grade: Grade })[] = [];
   const pictures: Element[] = [];
+  const colorGroups = new Map<string, string | undefined>();
   const ids = new Set([attribute(root, "id")]);
   const stacking: Stacking = {
     trackZ: new Map(),
@@ -681,6 +687,13 @@ export function planDirectExport(
       foregroundRefusal = `"${id ?? "Audio"}" can draw on the timeline`;
     if (element.tagName === "hf-audio-group" && element.childNodes.length === 0)
       continue;
+    if (
+      element.tagName === "hf-color-group" &&
+      element.childNodes.length === 0
+    ) {
+      if (id) colorGroups.set(id, attribute(element, GRADE_ATTRIBUTE));
+      continue;
+    }
     if (hidden) continue;
     const start = seconds(attribute(element, "data-start"));
     const duration = seconds(attribute(element, "data-duration"));
@@ -837,6 +850,7 @@ export function planDirectExport(
         .filter((at) => at > frames.start && at < frames.end),
     ]),
   ].sort((a, b) => a - b);
+  const box = { left: 0, top: 0, right: width, bottom: height, width, height };
   const segments: DirectPlan["segments"] = [];
   let reason: string | undefined;
   for (const [index, start] of boundaries.slice(0, -1).entries()) {
@@ -868,8 +882,6 @@ export function planDirectExport(
     const fading = dissolves.filter(
       (span) => span.start <= start && start < span.end,
     );
-    // A dissolve on a clip that something opaque covers changes nothing that shows.
-    const dissolve = fading.find((span) => span.element === top?.element);
     const place = (clip: Clip) =>
       placedClip(
         {
@@ -880,7 +892,8 @@ export function planDirectExport(
               !(transitions && TRANSITION_ATTRIBUTE.test(name)),
           ),
         },
-        { width, height, beneath: showing.length === 1 ? colour : null },
+        { width, height, beneath: null },
+        colorGroups,
       );
     // A zoom punches into the full-frame video it magnifies, on either side of a dissolve. A
     // zoomed still, placed clip or title goes to the browser.
@@ -905,10 +918,102 @@ export function planDirectExport(
         ? runs
         : undefined;
     };
-    let picture = top;
+    const named = (clip: Clip) =>
+      attribute(clip.element, "data-timeline-label") ??
+      attribute(clip.element, "id") ??
+      clip.element.tagName;
+    /**
+     * The pictures that show, bottom-up: from the highest down to the first that hides everything
+     * beneath it, or over the page colour when none does. A fading picture hides nothing, and nor
+     * does a still until the server reads its size. Several pictures draw together only unrotated
+     * and opaque, with at most one fading over the ones beneath it, which a colour adjustment
+     * grades together.
+     */
+    const pictureStack = (clips: Clip[]): PictureLayer[] | Refusal => {
+      const layers: PictureLayer[] = [];
+      let covered = false;
+      for (const clip of clips.toReversed()) {
+        if (layers.length === 4)
+          return { reason: "More than four pictures show at once" };
+        const drawn = place(clip);
+        if ("reason" in drawn) return drawn;
+        const zoom = zooming && zoomRuns(clip);
+        if (zoom && (drawn.placement || drawn.still))
+          return { reason: `The zoom on "${named(clip)}" needs the browser` };
+        const fades = fading.filter((span) => span.element === clip.element);
+        // Its dissolves in and out overlap, and the browser runs whichever comes last.
+        if (fades.length > 1) return fades[0]!;
+        const [fade] = fades;
+        layers.unshift({
+          clip,
+          src: attribute(clip.element, "src")!,
+          mediaStart: seconds(
+            attribute(clip.element, "data-media-start") ?? "0",
+          )!,
+          ...drawn,
+          ...(zoom && { zoom }),
+          ...(fade && {
+            dissolve: {
+              start: fade.start,
+              frames: fade.end - fade.start,
+              edge: fade.edge,
+            },
+          }),
+        });
+        const { placement } = drawn;
+        covered =
+          !fade &&
+          !drawn.still &&
+          (!placement ||
+            coversFrame(
+              placement,
+              visibleRect(box, placement.crop, box)!,
+              box,
+            ));
+        if (covered) break;
+      }
+      const [bottom] = layers;
+      if (!bottom) return { reason: "No clip covers the frame" };
+      const id = (layer: PictureLayer) =>
+        attribute(layer.clip.element, "id") ?? "a clip";
+      const faded = layers.filter((layer) => layer.dissolve);
+      // A dissolve needs a picture beneath it to blend with.
+      if (faded.length > 1 || bottom.dissolve)
+        return fading.find((span) => span.element === faded[0]!.clip.element)!;
+      if (layers.length > 1)
+        for (const layer of layers) {
+          if (layer.placement?.rotation)
+            return { reason: `${id(layer)} is rotated over another picture` };
+          if ((layer.placement?.opacity ?? 1) < 1)
+            return { reason: `${id(layer)} shows what lies beneath it` };
+        }
+      if (!covered) {
+        if (!colour && !bottom.still)
+          return { reason: `${id(bottom)} shows what lies beneath it` };
+        bottom.placement = { ...bottom.placement!, beneath: colour };
+      }
+      if (activeAdjustments.length && layers.length > 1) {
+        const tracks = layers.map(({ clip }) =>
+          Number(attribute(clip.element, "data-track-index")),
+        );
+        if (!tracks.every(Number.isInteger))
+          return { reason: "A colour adjustment has authored layer order" };
+        if (
+          activeAdjustments.some(
+            (layer) => layer.track > tracks[0]! && layer.track < tracks.at(-1)!,
+          )
+        )
+          return { reason: "A colour adjustment lies between pictures" };
+        if (!covered && faded.length)
+          return {
+            reason:
+              "A colour adjustment grades a dissolve over the page colour",
+          };
+      }
+      return layers;
+    };
     let overlays: string[] | undefined;
-    let drawn: ReturnType<typeof place>;
-    let blend: SourceSegment["dissolve"];
+    let drawn: PictureLayer[] | Refusal;
     if (effect) drawn = effect;
     else if (
       activeAdjustments.length > 0 &&
@@ -931,13 +1036,8 @@ export function planDirectExport(
         scenes?.get(attribute(element, "id") ?? "") ??
         (blends(element) ? "it blends with the picture beneath it" : undefined);
       const backdrop = foregrounds.find(({ element }) => refusal(element));
-      const named = backdrop ?? foregrounds.at(-1)!;
-      const label =
-        attribute(named.element, "data-timeline-label") ??
-        attribute(named.element, "id") ??
-        "Overlay";
-      const base =
-        underneath?.element.tagName === "video" ? place(underneath) : undefined;
+      const label = named(backdrop ?? foregrounds.at(-1)!);
+      const base = pictureStack(stacked.slice(0, below + 1));
       const lowest = Math.min(...overlayTracks);
       const unsupported =
         foregroundRefusal ??
@@ -945,8 +1045,8 @@ export function planDirectExport(
         (foregrounds.some(({ element }) => !attribute(element, "id"))
           ? "it has no id"
           : undefined) ??
-        (!base || "reason" in base
-          ? "it does not sit over a full-frame video"
+        (!("reason" in base) && base.some((layer) => layer.still)
+          ? "it sits over a still"
           : undefined) ??
         (activeAdjustments.length &&
         ![underneathTrack, ...overlayTracks].every(Number.isInteger)
@@ -957,91 +1057,41 @@ export function planDirectExport(
         )
           ? "a colour adjustment lies between overlays"
           : undefined);
-      const blended = fading.find(
-        (span) => span.element === underneath?.element,
-      );
-      if (blended) drawn = blended;
-      else if (unsupported || !base || !underneath)
+      const blended =
+        !("reason" in base) &&
+        fading.find(({ element }) =>
+          base.some((layer) => layer.clip.element === element),
+        );
+      if ("reason" in base) drawn = base;
+      else if (blended) drawn = blended;
+      else if (unsupported)
         drawn = {
           reason: `"${label}" needs the whole frame because ${unsupported}`,
         };
       else {
-        picture = underneath;
         overlays = foregrounds.map(({ element }) => attribute(element, "id")!);
         drawn = base;
       }
-    } else if (dissolve) {
-      // The fading picture shows the highest clip beneath it, which must hide every lower one.
-      // A grade between the two would see only the lower picture, so the browser draws that.
-      const under = topmost(showing.filter((clip) => clip !== top));
-      const beneath = under && place(under);
-      const underTrack = Number(
-        under && attribute(under.element, "data-track-index"),
-      );
-      const shown = place(top);
-      const underZoom = zooming && under ? zoomRuns(under) : undefined;
-      if (
-        fading.length > 1 ||
-        "reason" in shown ||
-        !under ||
-        !beneath ||
-        "reason" in beneath ||
-        (underZoom && (beneath.placement || beneath.still)) ||
-        (activeAdjustments.length > 0 && !Number.isInteger(underTrack)) ||
-        activeAdjustments.some(
-          (layer) => layer.track > underTrack && layer.track < track,
-        )
-      )
-        drawn = dissolve;
-      else {
-        drawn = shown;
-        blend = {
-          under: {
-            src: attribute(under.element, "src")!,
-            mediaStart: seconds(
-              attribute(under.element, "data-media-start") ?? "0",
-            )!,
-            clipStart: under.start,
-            ...beneath,
-            ...(underZoom && { zoom: underZoom }),
-          },
-          start: dissolve.start,
-          frames: dissolve.end - dissolve.start,
-          edge: dissolve.edge,
-        };
-      }
-    } else drawn = place(top);
-    const zoom =
-      zooming && picture && !("reason" in drawn)
-        ? zoomRuns(picture)
-        : undefined;
-    // Names the zoomed picture the browser must draw, since another zoom may cover the frame too.
+    } else drawn = pictureStack(stacked);
+    // Names the zoomed overlay the browser must draw, since another zoom may cover the frame too.
     const unzoomable =
-      zooming && !("reason" in drawn)
-        ? ((overlays && foregrounds.find((clip) => zoomRuns(clip))) ??
-          (zoom && (drawn.placement || drawn.still) ? picture : undefined))
-        : undefined;
-    if (unzoomable) {
-      const name =
-        attribute(unzoomable.element, "data-timeline-label") ??
-        attribute(unzoomable.element, "id") ??
-        unzoomable.element.tagName;
-      drawn = { reason: `The zoom on "${name}" needs the browser` };
-    }
+      zooming && overlays && foregrounds.find((clip) => zoomRuns(clip));
+    if (unzoomable)
+      drawn = {
+        reason: `The zoom on "${named(unzoomable)}" needs the browser`,
+      };
     const previous = segments.at(-1);
-    if ("reason" in drawn || !picture) {
-      const cause =
-        "reason" in drawn ? drawn.reason : "No clip covers the frame";
-      reason ??= cause;
-      if (previous?.kind === "capture" && previous.reason === cause)
+    if ("reason" in drawn) {
+      reason ??= drawn.reason;
+      if (previous?.kind === "capture" && previous.reason === drawn.reason)
         previous.end = end;
-      else segments.push({ kind: "capture", start, end, reason: cause });
+      else segments.push({ kind: "capture", start, end, reason: drawn.reason });
       continue;
     }
-    const src = attribute(picture.element, "src")!;
-    const mediaStart = seconds(
-      attribute(picture.element, "data-media-start") ?? "0",
-    )!;
+    const { clip: picture, ...layer } = drawn.at(-1)!;
+    const under = drawn
+      .slice(0, -1)
+      .map(({ clip, ...layer }) => ({ ...layer, clipStart: clip.start }));
     // A fully covering picture hides every lower grade, so the grades between it and the title,
     // or above it when there is none, see only that picture. Grades above a title see both.
     const gradesBetween = (floor: number, ceiling: number) => {
@@ -1061,13 +1111,10 @@ export function planDirectExport(
       kind: "source",
       start,
       end,
-      src,
-      mediaStart,
+      ...layer,
       ...(picture.start !== start && { clipStart: picture.start }),
+      ...(under.length && { under }),
       ...(overlays && { overlays }),
-      ...drawn,
-      ...(blend && { dissolve: blend }),
-      ...(zoom && { zoom }),
       ...(grades.length && { adjustments: grades }),
       ...(overTitle.length && { overTitle }),
     });
@@ -1115,13 +1162,15 @@ export function pageColour(
 
 /**
  * A video or image clip as Cutroom places it: a box filling the frame, plus the inspector's
- * Position, Scale, Rotation, whole-pixel Crop and Opacity. A video drawn as a plain copy carries
- * no placement. One that may leave the frame uncovered or show through needs a known page colour
- * beneath it. A still's coverage depends on its size, which the server reads before export.
+ * Position, Scale, Rotation, Crop and Opacity. A video drawn as a plain copy carries
+ * no placement. Whether it covers what lies beneath is the caller's to judge: a still's coverage
+ * depends on its size, which the server reads before export.
  */
 export function placedClip(
   element: Element,
   frame: { width: number; height: number; beneath: string | null },
+  /** The grade of each `<hf-color-group>` in the composition, by id. */
+  colorGroups: ReadonlyMap<string, string | undefined>,
 ): Pick<SourceSegment, "still" | "placement" | "grade"> | Refusal {
   const id = attribute(element, "id") ?? "a clip";
   const image = element.tagName === "img";
@@ -1129,11 +1178,18 @@ export function placedClip(
     return { reason: `${id} is not a video or image` };
   const allowed = image ? IMAGE_ATTRIBUTES : VIDEO_ATTRIBUTES;
   const extra = element.attrs.find(
-    (entry) => !allowed.has(entry.name) && entry.name !== GRADE_ATTRIBUTE,
+    (entry) =>
+      !allowed.has(entry.name) &&
+      entry.name !== GRADE_ATTRIBUTE &&
+      !(entry.name === "data-color-group" && colorGroups.has(entry.value)),
   );
   if (extra) return { reason: `${id} has ${extra.name}` };
   // FFmpeg draws the grade as a 3D LUT baked from the same stages the runtime's shader runs.
-  const read = readGrade(attribute(element, GRADE_ATTRIBUTE));
+  const group = attribute(element, "data-color-group");
+  const read = readGrade(
+    attribute(element, GRADE_ATTRIBUTE) ??
+      (group === undefined ? undefined : colorGroups.get(group)),
+  );
   if ("restriction" in read)
     return { reason: `${id} has a grade Cutroom cannot bake` };
   const grade = read.grade ? { grade: read.grade } : {};
@@ -1180,8 +1236,6 @@ export function placedClip(
   if (!based("x") || !based("y"))
     return { reason: `${id} has a position without its baseline` };
   const crop = style.crop ?? { top: 0, right: 0, bottom: 0, left: 0 };
-  if (!Object.values(crop).every(Number.isInteger))
-    return { reason: `${id} crops part of a pixel` };
   const placement: Placement = {
     x: readPosition(attrs, "x") ?? 0,
     y: readPosition(attrs, "y") ?? 0,
@@ -1192,6 +1246,20 @@ export function placedClip(
     opacity: style.opacity ?? 1,
     beneath: frame.beneath,
   };
+  const box = { left: 0, top: 0, right: frame.width, bottom: frame.height };
+  const shown = visibleRect(box, crop, frame);
+  if (
+    !Object.values(crop).every(Number.isInteger) &&
+    (image ||
+      attrs[SCENE_ATTRIBUTE] !== "inset" ||
+      placement.scaleX > 1 ||
+      placement.scaleY > 1 ||
+      !shown ||
+      shown.right - shown.left < 1 ||
+      shown.bottom - shown.top < 1 ||
+      !wholePixels(placement, shown, frame))
+  )
+    return { reason: `${id} crops part of a pixel` };
   const fit =
     declarations
       .map((_, index) => VIDEO_FITS.get(keys[index]!))
@@ -1207,10 +1275,6 @@ export function placedClip(
     placement.opacity === 1;
   if (plain) return grade;
   // The worker refuses a video whose shape differs from the frame's, so its picture fills the box.
-  const box = { left: 0, top: 0, right: frame.width, bottom: frame.height };
-  const shown = visibleRect(box, crop, frame);
   if (!shown) return { reason: `${id} is cropped away` };
-  if (!frame.beneath && !coversFrame(placement, shown, frame))
-    return { reason: `${id} shows what lies beneath it` };
   return { placement, ...grade };
 }

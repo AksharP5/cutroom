@@ -502,6 +502,41 @@ test("a strip that reaches 0 dBFS lights its clip mark until it is clicked", asy
   await expect(mark).toBeDisabled();
 });
 
+test("each strip reads its highest peak since play under its meter, keeps it through a stop until clicked, and has M S under its name", async ({
+  page,
+  request,
+}) => {
+  const { project } = await bench(request, "Mixer peaks");
+  const mixer = await openMixer(page, project.id);
+  const a1 = mixer.getByRole("group", { name: "A1 Audio 1" });
+  const peak = a1.getByRole("button", { name: "Clear A1 peak" });
+  await expect(peak).toHaveText(/-inf$/);
+  await expect(peak).toHaveAttribute("data-tip", "Clear peak");
+
+  // Every strip with switches has them flush under its name, with no band between.
+  const gaps = await mixer.evaluate((el) =>
+    [...el.querySelectorAll(".mixer-strip")].flatMap((strip) => {
+      const name = strip.querySelector(".mixer-name")!.getBoundingClientRect();
+      const mute = strip.querySelector(".mixer-switches button");
+      return mute
+        ? [Math.round(mute.getBoundingClientRect().top - name.bottom)]
+        : [];
+    }),
+  );
+  expect(gaps.length).toBe(3);
+  for (const gap of gaps) expect(gap).toBeLessThanOrEqual(2);
+
+  // A1's tone is -18.1 dBFS; it plays for the first two seconds.
+  const play = page.getByRole("button", { name: "Play", exact: true });
+  await play.click();
+  await expect(peak).toHaveText(/-18\.1$/);
+  await play.click();
+  await expect(play).toHaveAttribute("aria-pressed", "false");
+  await expect(peak).toHaveText(/-18\.1$/);
+  await peak.click();
+  await expect(peak).toHaveText(/-inf$/);
+});
+
 test("strips collapse empty FX and members bands, grow together across Main, and keep New bus a 28px rail", async ({
   page,
   request,
@@ -570,7 +605,7 @@ test("strips collapse empty FX and members bands, grow together across Main, and
   expect(new Set(empty.strips.map((s) => s.switchesTop)).size).toBe(1);
 
   const newBus = mixer.getByRole("button", { name: "New bus" });
-  await expect(newBus).toHaveAttribute("title", "New bus");
+  await expect(newBus).toHaveAttribute("data-tip", "New bus");
   await expect(newBus).toBeDisabled();
 
   // Route a clip through a bus and add two effects, then four (+2 more): every strip stays level.

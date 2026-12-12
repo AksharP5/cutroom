@@ -131,6 +131,7 @@ import {
   withPreviewClipIdentities,
 } from "./previewBridge";
 import { readTrackMix, trackMixStamp } from "../timeline/mix";
+import { scanLoudness } from "../timeline/loudness";
 import {
   compositionScope,
   mixCompositionInstances,
@@ -502,10 +503,17 @@ export function createHyperframesApi(
     string,
     { signature: string; promise: Promise<ProjectLintResults> }
   >();
-  /** One timeline's own lint as an entry, kept until its bytes change. */
-  const lintTimelineFile = async (dir: string, file: string) => {
+  /** One timeline's own lint, kept until its markup or project settings change. */
+  const lintTimelineFile = async (
+    dir: string,
+    file: string,
+    settingsHash: string,
+  ) => {
     const html = await readFile(join(dir, file), "utf8");
-    const hash = createHash("sha256").update(html).digest("hex");
+    const hash = createHash("sha256")
+      .update(settingsHash)
+      .update(html)
+      .digest("hex");
     const key = `${dir}\0${file}`;
     const known = timelineLints.get(key);
     if (known?.hash === hash) return known.result;
@@ -1302,7 +1310,7 @@ export function createHyperframesApi(
     // Every root timeline is an entry Cutroom renders on its own, never one HyperFrames discovers,
     // so several are not a fault. A timeline linted in full gets HyperFrames' project checks from
     // it as the entry, such as missing media and scenes; the editor asks that only for the open
-    // one, and lints the others file by file, again only when their bytes change. Full project
+    // one, and lints the others file by file when their markup or settings change. Full project
     // lints are cached by live project signature so an unchanged revision is never re-linted,
     // while an immediate edit invalidates the cache without waiting for the file watcher.
     lintProject: async (dir) => {
@@ -1324,11 +1332,21 @@ export function createHyperframesApi(
         fullLints.set(key, { signature, promise });
         return promise;
       };
+      const files = await listTimelines({ path: dir });
+      const settingsHash =
+        open !== undefined && files.some((file) => file !== open)
+          ? await readFile(join(dir, PROJECT_DOCUMENT_PATH)).then(
+              (bytes) => createHash("sha256").update(bytes).digest("hex"),
+              () => "",
+            )
+          : "";
       const results = await Promise.all(
-        (await listTimelines({ path: dir })).map((file) =>
+        files.map((file) =>
           open === undefined || open === file
             ? full(file)
-            : lintTimelineFile(dir, file).then((result) => [{ file, result }]),
+            : lintTimelineFile(dir, file, settingsHash).then((result) => [
+                { file, result },
+              ]),
         ),
       );
       return {
@@ -2186,6 +2204,23 @@ export function createHyperframesApi(
       );
     c.header("Cache-Control", "no-store");
     return c.json(await measureLoudness(job.outputPath));
+  });
+  // The timeline's mix, rendered without pictures and measured with the EBU R128 meter.
+  api.get("/projects/:id/loudness", async (c) => {
+    const project = await store.get(c.req.param("id"));
+    const composition = exportedComposition(c.req.query("composition"));
+    const [{ timeline }, mixed] = await Promise.all([
+      readComposition(project.id, composition),
+      readTrackMix(store, project),
+    ]);
+    const report = await scanLoudness({
+      project,
+      composition,
+      timeline,
+      sources: Object.fromEntries(mixed.map(({ path, html }) => [path, html])),
+    });
+    c.header("Cache-Control", "no-store");
+    return report ? c.json(report) : c.json({ measuring: true }, 202);
   });
   api.post("/render/:jobId/cancel", async (c) => {
     const packageJob = resolveJobs.get(c.req.param("jobId"));

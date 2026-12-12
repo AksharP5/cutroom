@@ -6,10 +6,10 @@ import {
 import { GradeSchema } from "../../shared/timeline/grade.ts";
 
 const frame = z.number().int().nonnegative();
-const edge = z.number().int().nonnegative();
+const edge = z.number().nonnegative();
 /**
  * How Cutroom's inspector placed a clip that is not a plain full-frame copy: its Position offset,
- * Scale and Rotation about the frame's centre, an inset Crop of its box in whole pixels, and
+ * Scale and Rotation about the frame's centre, an inset Crop of its box in CSS pixels, and
  * Opacity, which the browser applies in that order.
  */
 const PlacementSchema = z.object({
@@ -22,9 +22,9 @@ const PlacementSchema = z.object({
   crop: z.object({ top: edge, right: edge, bottom: edge, left: edge }),
   opacity: z.number().min(0).max(1),
   /**
-   * The page colour drawn where the clip leaves the frame uncovered or shows through, as
-   * `#rrggbb`. Null when other clips or an unknown background lie beneath, so the clip must cover
-   * the frame.
+   * The page colour drawn where the lowest picture leaves the frame uncovered or shows through, as
+   * `#rrggbb`. Null when an unknown background lies beneath, so the lowest picture must cover the
+   * frame, and on every picture above the lowest.
    */
   beneath: z
     .string()
@@ -65,8 +65,23 @@ const SourceLayerSchema = z.object({
       }),
     )
     .optional(),
+  /**
+   * A cross dissolve: this picture's opacity runs linearly from 0 at `start` to 1 across `frames`
+   * frames (`in`), or from 1 at `start` to 0 (`out`), over the pictures beneath it, as the browser
+   * draws it. Each keeps its own grade and placement; the adjustments grade the blend.
+   */
+  dissolve: z
+    .object({
+      start: frame,
+      frames: z.number().int().positive(),
+      edge: z.enum(["in", "out"]),
+    })
+    .optional(),
 });
-/** A run drawn from one source, optionally under overlays captured on their own layers. */
+/**
+ * A run drawn from the sources: its top picture, any pictures beneath that still show, and the
+ * overlays captured on their own layers above.
+ */
 const SourceSegmentSchema = SourceLayerSchema.extend({
   kind: z.literal("source"),
   start: frame,
@@ -75,18 +90,13 @@ const SourceSegmentSchema = SourceLayerSchema.extend({
   overlays: z.array(z.string()).min(1).optional(),
   clipStart: frame.optional(),
   /**
-   * A cross dissolve between this picture and the covering clip beneath it, drawn as the browser
-   * draws it: this picture's opacity runs linearly from 0 at `start` to 1 across `frames` frames
-   * (`in`), or from 1 at `start` to 0 (`out`), over the one beneath. Each keeps its own grade and
-   * placement; the adjustments grade the blend.
+   * The pictures beneath the top one that still show, bottom-up, each placed over the ones before
+   * it. At most one picture in the run fades.
    */
-  dissolve: z
-    .object({
-      under: SourceLayerSchema.extend({ clipStart: frame }),
-      start: frame,
-      frames: z.number().int().positive(),
-      edge: z.enum(["in", "out"]),
-    })
+  under: z
+    .array(SourceLayerSchema.extend({ clipStart: frame }))
+    .min(1)
+    .max(3)
     .optional(),
   /** Lower-track composite grades, applied after placement, in track order. */
   adjustments: z.array(GradeSchema).optional(),

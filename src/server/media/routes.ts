@@ -71,6 +71,10 @@ export function createMediaRoutes(
   media: MediaService = createMediaService(),
 ) {
   const api = new Hono();
+  api.post("/media/viewer-active", (c) => {
+    media.viewerActive();
+    return c.body(null, 204);
+  });
   for (const route of [
     "probe",
     "peaks",

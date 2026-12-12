@@ -91,7 +91,7 @@ import {
 import { newTrack, nextTrackIndex } from "./tracks";
 import { editTransform, hasTransformEdit } from "./transform";
 import { editStyle, takesStyleField } from "./elementStyle";
-import { FREEZE_DIR, localMediaPath, sourceUrl } from "../media";
+import { FREEZE_DIR, localMediaPath, mediaKind, sourceUrl } from "../media";
 import { parseRateLane } from "@hyperframes/core/speed-ramp";
 import {
   fitSlowMoHit,
@@ -119,6 +119,9 @@ import {
   valueAt,
 } from "./keyframes";
 import type { KeyframeValues } from "./keyframes";
+import { angleOf, placeScenes, scenePartners } from "./scene";
+import type { Scene } from "./scene";
+import { formatTimecode } from "./timecode";
 
 export { TimelineError } from "./errors";
 export type { TimelineErrorCode } from "./errors";
@@ -175,6 +178,10 @@ interface Batch {
   silentMedia: ReadonlySet<string>;
   mediaRates: ReadonlyMap<string, number>;
   mediaFiles?: ReadonlySet<string>;
+  /** Picture sizes by `src`; undefined when the caller has not measured the files. */
+  mediaSizes?: ReadonlyMap<string, { width: number; height: number }>;
+  /** The composition's frame, which scenes are placed in. */
+  frameSize?: { width: number; height: number };
   newId: NewId;
   onSkip: (clip: Clip, reason: string) => void;
   onNotice: (notice: string) => void;
@@ -214,6 +221,8 @@ interface ApplyOptions {
   silentMedia?: ReadonlySet<string>;
   mediaRates?: Batch["mediaRates"];
   mediaFiles?: Batch["mediaFiles"];
+  mediaSizes?: Batch["mediaSizes"];
+  frameSize?: Batch["frameSize"];
   /** Names new clips the commands leave unnamed; `randomClipId` unless a caller needs others. */
   newId?: NewId;
   /** Ids the project used before, maybe undone since. New clips never take them. */
@@ -426,7 +435,9 @@ const usedNames = (timeline: Timeline, retired: ReadonlySet<string>) =>
 
 function applyIn(timeline: Timeline, command: Command, batch: Batch) {
   const next = run(timeline, command, batch);
-  return next === timeline ? timeline : settle(timeline, next);
+  return next === timeline
+    ? timeline
+    : placeScenes(settle(timeline, next), batch.frameSize, batch.mediaSizes);
 }
 
 /** Applies one command. Auto-select razor skips source-restricted clips; other failures throw a TimelineError. */
@@ -449,6 +460,8 @@ export function apply(
     silentMedia = new Set(),
     mediaRates = new Map(),
     mediaFiles,
+    mediaSizes,
+    frameSize,
     newId = randomClipId,
     retired = new Set(),
   }: ApplyOptions = {},
@@ -471,6 +484,8 @@ export function apply(
     silentMedia,
     mediaRates,
     mediaFiles,
+    mediaSizes,
+    frameSize,
     newId,
   });
   return next === timeline ? timeline : updateVersionFits(fitTransitions(next));
@@ -497,6 +512,8 @@ export function applyAll(
     silentMedia = new Set(),
     mediaRates = new Map(),
     mediaFiles,
+    mediaSizes,
+    frameSize,
     newId = randomClipId,
     retired = new Set(),
   }: ApplyOptions = {},
@@ -519,6 +536,8 @@ export function applyAll(
     silentMedia,
     mediaRates,
     mediaFiles,
+    mediaSizes,
+    frameSize,
     newId,
     onCreate: (id, origin) => {
       // A copy of a clip made earlier in the batch copies that clip's own origin.
@@ -610,7 +629,8 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
         command.type === "remove" ||
         command.type === "removeRange" ||
         command.type === "removeRanges" ||
-        command.type === "move"
+        command.type === "move" ||
+        command.type === "setScene"
         ? (command.ids ?? {})
         : {},
     ).map(([from, ids]) => [from, [...ids]]),
@@ -1394,6 +1414,16 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
       const sourceName = generated
         ? null
         : (localMediaPath("index.html", input.src) ?? input.src);
+      const fileKind =
+        sourceName === null ? undefined : mediaKind(sourceName)?.kind;
+      if (
+        (input.kind === "image" && fileKind === "video") ||
+        (input.kind === "video" && fileKind === "image")
+      )
+        throw new TimelineError(
+          "unsupported",
+          `${input.src.split("/").at(-1)} is ${fileKind === "video" ? "a video" : "an image"}. Insert it as ${fileKind}.`,
+        );
       // A file name is quoted so it reads as written, never as a clip id.
       assertTrackKind(
         generated ? "element" : input.kind,
@@ -1753,6 +1783,24 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
             ...(transition && { fadeIn: 0 }),
           });
         }
+      }
+      for (const fade of command.type === "setTransitions"
+        ? command.fades
+        : []) {
+        const clip = changed.get(fade.clipId) ?? find(fade.clipId);
+        if (
+          (fade.fadeIn && clip.transitionIn) ||
+          (fade.fadeOut && clip.transitionOut)
+        )
+          throw new TimelineError(
+            "unsupported",
+            `${clipName(clip)} has a transition on that edge, which sets its fade. Change the transition instead.`,
+          );
+        changed.set(clip.id, {
+          ...clip,
+          fadeIn: fade.fadeIn ?? clip.fadeIn,
+          fadeOut: fade.fadeOut ?? clip.fadeOut,
+        });
       }
       return {
         ...timeline,
@@ -2129,6 +2177,27 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
           `Audio clips have no ${transform ? "transform" : "position"}.`,
         );
       if (
+        target.scene &&
+        (command.x !== undefined ||
+          command.y !== undefined ||
+          command.enabled !== undefined ||
+          command.scale !== undefined ||
+          command.scaleX !== undefined ||
+          command.scaleY !== undefined ||
+          command.crop !== undefined ||
+          command.keyframes?.position ||
+          command.keyframes?.scale ||
+          command.keyframes?.rotation ||
+          command.keyframes?.crop ||
+          command.style?.width !== undefined ||
+          command.style?.height !== undefined ||
+          command.style?.objectFit !== undefined)
+      )
+        throw new TimelineError(
+          "unsupported",
+          `${clipName(target)} is placed by its scene. Set the scene to None to place it by hand.`,
+        );
+      if (
         (transform || animatedTransform) &&
         target.sourceRestrictions?.transform
       )
@@ -2331,6 +2400,7 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
             }),
             ...(command.grade !== undefined && {
               grade: graded ? graded.grade : null,
+              gradeFrom: undefined,
             }),
             ...(command.background !== undefined && {
               background: editBackground(clip.background, command.background),
@@ -2360,6 +2430,11 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
         throw new TimelineError(
           "unsupported",
           target.sourceRestrictions.transform,
+        );
+      if (target.scene && property !== "opacity")
+        throw new TimelineError(
+          "unsupported",
+          `${clipName(target)} is placed by its scene. Set the scene to None to place it by hand.`,
         );
       const keyframes = tracksOf(target)[property] ?? [];
       const at = (frame: number) =>
@@ -2632,6 +2707,40 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
       const { look: _, ...rest } = timeline;
       return edited.grade ? { ...rest, look: edited.grade } : rest;
     }
+    case "setSourceGrade": {
+      const { src } = command;
+      if (
+        !timeline.clips.some(
+          (clip) =>
+            (clip.kind === "video" || clip.kind === "image") &&
+            clip.src === src,
+        )
+      )
+        throw new TimelineError(
+          "not_found",
+          `No video or image clip plays ${src}.`,
+        );
+      const edited =
+        command.grade === null
+          ? { grade: null }
+          : editGrade(timeline.sourceGrades?.[src] ?? null, command.grade);
+      if ("refusal" in edited)
+        throw new TimelineError("unsupported", edited.refusal);
+      const { [src]: _, ...others } = timeline.sourceGrades ?? {};
+      const sourceGrades = edited.grade
+        ? { ...timeline.sourceGrades, [src]: edited.grade }
+        : others;
+      const { sourceGrades: __, ...rest } = timeline;
+      return {
+        ...rest,
+        ...(Object.keys(sourceGrades).length && { sourceGrades }),
+        clips: timeline.clips.map((clip) =>
+          clip.gradeFrom && clip.src === src
+            ? { ...clip, grade: edited.grade }
+            : clip,
+        ),
+      };
+    }
     case "removeTrack": {
       const track = timeline.tracks.find(
         (track) => track.index === command.index,
@@ -2715,18 +2824,119 @@ function run(timeline: Timeline, command: Command, batch: Batch): Timeline {
       return { ...timeline, range };
     }
     case "setSource": {
+      const open = (clip: Clip) => !trackAt(clip.track)?.locked;
       const { [command.src]: current, ...others } = timeline.sources ?? {};
       const take = command.take === undefined ? current?.take : command.take;
       const role = command.role === undefined ? current?.role : command.role;
+      const head = command.head === undefined ? current?.head : command.head;
+      const size = batch.mediaSizes?.get(command.src) ?? current?.size;
+      // The editor sets a role before the server has measured the file; the server's answer brings the size.
+      if (role && !size && batch.mediaSizes)
+        throw new TimelineError(
+          "unsupported",
+          `${command.src.split("/").at(-1)} has no picture, so it cannot be the camera or the screen.`,
+        );
       const sources =
         take || role
           ? {
               ...others,
-              [command.src]: { ...(take && { take }), ...(role && { role }) },
+              [command.src]: {
+                ...(take && { take }),
+                ...(role && {
+                  role,
+                  ...(head && { head }),
+                  ...(size && { size }),
+                }),
+              },
             }
           : others;
       const { sources: _, ...rest } = timeline;
-      return Object.keys(sources).length ? { ...rest, sources } : rest;
+      const kept = Object.keys(sources).length ? { ...rest, sources } : rest;
+      // A file's pieces start on Camera when it becomes an angle, and are handed back, placed as
+      // they stand, when it stops being one.
+      const scene = (clip: Clip) =>
+        !role ? null : open(clip) && !sceneRefusal(clip) ? "camera" : undefined;
+      const next =
+        !role === !current?.role
+          ? kept
+          : {
+              ...kept,
+              clips: kept.clips.map((clip) => {
+                const to =
+                  clip.src === command.src && clip.kind === "video"
+                    ? scene(clip)
+                    : undefined;
+                return to === undefined ? clip : withScene(clip, to);
+              }),
+            };
+      return role === current?.role || !take
+        ? next
+        : cameraAbove(next, take.id);
+    }
+    case "setScene": {
+      const { from, to, scene } = command;
+      const open = (clip: Clip) => !trackAt(clip.track)?.locked;
+      const angle = (clip: Clip) => open(clip) && !!angleOf(timeline, clip);
+      const cut = (current: Clip[], at: number, ids?: Set<string>) => {
+        const spans = (clip: Clip) =>
+          open(clip) && clip.start < at && at < clipEnd(clip);
+        return splitClips(
+          current,
+          withPartners(
+            current,
+            current.filter(
+              (clip) => spans(clip) && (ids ? ids.has(clip.id) : angle(clip)),
+            ),
+          ).filter(spans),
+          at,
+          fps,
+          mint,
+        );
+      };
+      let pieces = cut(cut(clips, from), to);
+      const inScene = (clip: Clip) =>
+        clip.start >= from && clipEnd(clip) <= to && angle(clip);
+      const angles = pieces.filter(inScene);
+      if (!angles.length)
+        throw new TimelineError(
+          "not_found",
+          `No synced camera or screen clip between ${formatTimecode(from, fps)} and ${formatTimecode(to, fps)}.`,
+        );
+      if (scene !== null) {
+        const edges = new Map<number, Set<string>>();
+        const partners = scenePartners({ ...timeline, clips: pieces });
+        for (const clip of angles) {
+          const refusal = sceneRefusal(clip);
+          if (refusal) throw new TimelineError("unsupported", refusal);
+          const { role } = angleOf(timeline, clip)!;
+          for (const other of partners(clip, role)) {
+            if (
+              scene === "inset" &&
+              role === "camera" &&
+              open(other) &&
+              other.track > clip.track
+            )
+              throw new TimelineError(
+                "unsupported",
+                "Inset needs the camera above the screen.",
+              );
+            for (const at of [other.start, clipEnd(other)])
+              if (clip.start < at && at < clipEnd(clip))
+                edges.set(at, (edges.get(at) ?? new Set()).add(clip.id));
+          }
+        }
+        // A cut keeps the original id on the left, where earlier edges still need it.
+        for (const [at, ids] of [...edges].sort(([a], [b]) => b - a))
+          pieces = cut(pieces, at, ids);
+      }
+      return {
+        ...timeline,
+        clips: pieces.map((clip) =>
+          inScene(clip) && (clip.scene ?? null) !== scene
+            ? withScene(clip, scene)
+            : clip,
+        ),
+      };
     }
   }
 }
@@ -2741,7 +2951,83 @@ const sameSourceSpan = (a: Clip, b: Clip) =>
   a.versionSilent === b.versionSilent;
 
 /** Validates the result of a command and settles derived state: references, duration, and order. */
-function settle(before: Timeline, after: Timeline): Timeline {
+/** Why a clip cannot take a scene, or null when it can. */
+function sceneRefusal(clip: Clip) {
+  if (clip.sourceRestrictions?.transform)
+    return clip.sourceRestrictions.transform;
+  const { position, scale, crop } = tracksOf(clip);
+  if (position || scale || crop)
+    return `${clipName(clip)} has keyframed motion. Remove it or leave its scene at None.`;
+  const { width, height, objectFit } = clip.style;
+  if (
+    width !== undefined ||
+    height !== undefined ||
+    (objectFit !== undefined && objectFit !== "contain")
+  )
+    return `${clipName(clip)} has its own box or fit. Reset its box and set its fit to Contain, or leave its scene at None.`;
+  return null;
+}
+
+const withScene = ({ scene: _, ...clip }: Clip, scene: Scene | null): Clip =>
+  scene ? { ...clip, scene } : clip;
+
+/**
+ * When a take's camera pictures sit on the track below its screen pictures and those two tracks
+ * hold nothing else, the tracks trade pieces so the camera is above, as sync places them.
+ */
+function cameraAbove(timeline: Timeline, take: string): Timeline {
+  const srcs = (role: string) =>
+    Object.entries(timeline.sources ?? {}).flatMap(([src, source]) =>
+      source.take?.id === take && source.role === role ? [src] : [],
+    );
+  const [camera, ...cameras] = srcs("camera");
+  const [screen, ...screens] = srcs("screen");
+  if (!camera || !screen || cameras.length || screens.length) return timeline;
+  const trackOf = (src: string) => {
+    const tracks = new Set(
+      timeline.clips.flatMap((clip) =>
+        clip.src === src && clip.kind === "video" ? [clip.track] : [],
+      ),
+    );
+    const [track] = tracks;
+    return tracks.size === 1 &&
+      !timeline.tracks.find(({ index }) => index === track)?.locked
+      ? track
+      : undefined;
+  };
+  const lower = trackOf(camera);
+  const upper = trackOf(screen);
+  if (
+    lower === undefined ||
+    upper === undefined ||
+    lower >= upper ||
+    timeline.clips.some(
+      (clip) =>
+        (clip.track === lower && clip.src !== camera) ||
+        (clip.track === upper && clip.src !== screen),
+    )
+  )
+    return timeline;
+  return {
+    ...timeline,
+    clips: timeline.clips.map((clip) =>
+      clip.track === lower
+        ? { ...clip, track: upper }
+        : clip.track === upper
+          ? { ...clip, track: lower }
+          : clip,
+    ),
+  };
+}
+
+function settle(before: Timeline, edited: Timeline): Timeline {
+  // Effective grades first, so a source grade obeys the same locks as a clip's own.
+  const after = {
+    ...edited,
+    clips: edited.clips.map((clip) =>
+      followSourceGrade(clip, edited.sourceGrades),
+    ),
+  };
   const previous = new Map(before.clips.map((clip) => [clip.id, clip]));
   const current = new Map(after.clips.map((clip) => [clip.id, clip]));
   const locked = new Set(
@@ -2834,6 +3120,29 @@ function settle(before: Timeline, after: Timeline): Timeline {
         : { ...clip, startRef: null };
     }),
   });
+}
+
+/** A clip with no grade of its own takes its file's source grade, and loses it with the source grade. */
+function followSourceGrade(clip: Clip, grades: Timeline["sourceGrades"]): Clip {
+  const source =
+    (clip.kind === "video" || clip.kind === "image") &&
+    clip.src !== null &&
+    !clip.sourceRestrictions?.grade
+      ? grades?.[clip.src]
+      : undefined;
+  if (clip.gradeFrom) {
+    // A pasted clip or a switched version can carry another source grade's value.
+    if (source)
+      return clip.grade === source ||
+        JSON.stringify(clip.grade) === JSON.stringify(source)
+        ? clip
+        : { ...clip, grade: source };
+    const { gradeFrom: _, ...own } = clip;
+    return { ...own, grade: null };
+  }
+  return source && clip.grade === null
+    ? { ...clip, grade: source, gradeFrom: "source" }
+    : clip;
 }
 
 function editVersions(
@@ -5184,9 +5493,7 @@ export function planBatchTransitions(
       fades.out && !clip.fadeOut && !touches(clip.track, clipEnd(clip), "end")
         ? fit(fades.out, transitionIn ? framesAfter(transitionIn) : 0)
         : undefined;
-    return fadeIn || fadeOut
-      ? [{ type: "setClip" as const, clipId: clip.id, fadeIn, fadeOut }]
-      : [];
+    return fadeIn || fadeOut ? [{ clipId: clip.id, fadeIn, fadeOut }] : [];
   });
   return {
     cuts,

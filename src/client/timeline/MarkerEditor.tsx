@@ -118,7 +118,7 @@ export function MarkerEditor({
               key={value}
               type="button"
               aria-label={label}
-              title={label}
+              data-tip={label}
               aria-pressed={
                 color === value ||
                 (value === "blue" && color === "cyan") ||

@@ -21,6 +21,7 @@ import {
   fontFamily,
 } from "./elementStyle.ts";
 import { RegionEditSchema, RegionSchema } from "./region.ts";
+import { SCENES } from "./scene.ts";
 import { z } from "zod";
 
 const frame = z.number().int().nonnegative();
@@ -468,10 +469,22 @@ export const ClipSchema = z.object({
     .describe(
       "The colour grade on a video, image or adjustment layer, from HyperFrames' data-color-grading: adjust, wheels, curves, hueCurves, secondaries and a look lut, mixed by intensity. null is ungraded. Change it with setClip.grade; sourceRestrictions.grade says why it cannot be changed.",
     ),
+  gradeFrom: z
+    .literal("source")
+    .optional()
+    .describe(
+      "Set when grade is the source grade of the clip's file, from setSourceGrade, rather than the clip's own. setClip.grade then starts the clip's own grade from it",
+    ),
   background: BackgroundSchema.nullable()
     .default(null)
     .describe(
       "A video's background is removed: only the subject shows, over the tracks below, with its edge pulled in by shrink and feathered by soften, in source pixels. null keeps the background. Change it with setClip.background; the matte is made after the edit, and stock HyperFrames shows the original picture.",
+    ),
+  scene: z
+    .enum(SCENES)
+    .optional()
+    .describe(
+      "The layout a synced camera or screen piece shows: camera or screen full frame, side (screen on the left two thirds, camera in the right third), inset (camera in a 480 by 360 box at the bottom right over the screen) or half (camera in the right half). Its position, scale, crop and enabled follow from it. Omitted when the clip is placed by hand. Change it with setScene",
     ),
   /** Authored clip-edge fades in frames; playback proportionally scales them to fit. */
   fadeIn: frame
@@ -657,6 +670,14 @@ export const MainSchema = z.object({
   sourceRestriction: z.string().optional(),
 });
 
+const unit = z.number().min(0).max(1);
+const HeadBoxSchema = z
+  .object({ x: unit, y: unit, width: unit.positive(), height: unit.positive() })
+  .refine(
+    ({ x, y, width, height }) => x + width <= 1 && y + height <= 1,
+    "The head box must lie inside the picture.",
+  );
+
 export const SourceSchema = z.object({
   take: z
     .object({
@@ -674,6 +695,13 @@ export const SourceSchema = z.object({
     .enum(["camera", "screen"])
     .optional()
     .describe("What the file shows: the camera or the screen"),
+  head: HeadBoxSchema.optional().describe(
+    "Where the head and headphones sit in a camera's picture, as fractions of its frame; scenes centre the camera on it. Omitted is 0.33, 0.10, 0.34, 0.65",
+  ),
+  /** The picture's size in pixels, measured when its role is set; scenes need it to place the file. */
+  size: z
+    .object({ width: z.number().positive(), height: z.number().positive() })
+    .optional(),
 });
 
 export const TimelineSchema = z.object({
@@ -695,6 +723,12 @@ export const TimelineSchema = z.object({
   look: GradeSchema.optional().describe(
     "The timeline's look: one colour grade over every frame of the whole timeline, titles included, applied after every track and clip grade, the picture's counterpart of main. Edits never split or shorten it. Omitted when the timeline has none. Change it with setLook",
   ),
+  sourceGrades: z
+    .record(z.string(), GradeSchema)
+    .optional()
+    .describe(
+      "Source grades by media path: one colour grade for every video or image clip of that file, as a HyperFrames <hf-color-group>. A clip's own grade overrides it. Change it with setSourceGrade",
+    ),
   sources: z
     .record(z.string(), SourceSchema)
     .optional()
@@ -716,7 +750,11 @@ export const InsertClipSchema = z.object({
     .describe(
       "Element id, never used before in this project; when omitted, the file name and a random suffix",
     ),
-  kind: z.enum(["video", "audio", "voiceover", "image"]),
+  kind: z
+    .enum(["video", "audio", "voiceover", "image"])
+    .describe(
+      "The kind media_files returns for the file; a video inserted as image, or an image as video, is refused",
+    ),
   src: z
     .string()
     .min(1)
@@ -1237,7 +1275,7 @@ export const CommandSchema = z.discriminatedUnion("type", [
       grade: GradeEditSchema.nullable()
         .optional()
         .describe(
-          "Change a video, image or adjustment layer's colour grade: fields left out keep their values; null removes the whole grade. Check the picture with timeline_view.",
+          "Change a video, image or adjustment layer's colour grade: fields left out keep their values; null removes the whole grade. On a clip whose file has a source grade, an edit starts the clip's own grade from the source grade and null returns the clip to it. Check the picture with timeline_view.",
         ),
       background: BackgroundEditSchema.nullable()
         .optional()
@@ -1340,11 +1378,27 @@ export const CommandSchema = z.discriminatedUnion("type", [
             transition: TransitionSchema,
           }),
         )
-        .min(1)
         .max(MAX_REMOVE_RANGES),
+      fades: z
+        .array(
+          z.object({
+            clipId,
+            fadeIn: frames.optional(),
+            fadeOut: frames.optional(),
+          }),
+        )
+        .max(MAX_REMOVE_RANGES)
+        .default([])
+        .describe(
+          "Fade lengths in frames to add on clip edges without a transition, applied after the cuts",
+        ),
     })
+    .refine(
+      ({ cuts, fades }) => cuts.length > 0 || fades.length > 0,
+      "Give at least one cut or fade.",
+    )
     .describe(
-      "Set transitions on several explicit cuts in one pass. Each cut must be on one track, and each transition must fit exactly. To choose default transitions between selected clips and skip cuts without handles, use timeline_add_transitions.",
+      "Set transitions on several explicit cuts, and fades on several clip edges, in one pass. Each cut must be on one track, and each transition must fit exactly. To choose default transitions between selected clips and skip cuts without handles, use timeline_add_transitions.",
     ),
   z
     .object({
@@ -1520,6 +1574,20 @@ export const CommandSchema = z.discriminatedUnion("type", [
     .describe("Set the master bus's gain or effects"),
   z
     .object({
+      type: z.literal("setSourceGrade"),
+      src: z
+        .string()
+        .min(1)
+        .describe("Media path of a video or image clip, as clip.src has it"),
+      grade: GradeEditSchema.nullable().describe(
+        "Change the file's source grade, as setClip.grade changes a clip's grade: fields left out keep their values; null removes it, and clips without their own grade go ungraded. Check the picture with timeline_view.",
+      ),
+    })
+    .describe(
+      "Grade every video and image clip of one source file at once: the grade lives in one HyperFrames <hf-color-group> that every clip of the file joins, so clips added, pasted or split from the file take it too. A clip's own grade overrides it; setClip.grade null returns that clip to the source grade. One undo step",
+    ),
+  z
+    .object({
       type: z.literal("setLook"),
       grade: GradeEditSchema.nullable().describe(
         "Change the timeline's look, as setClip.grade changes a clip's grade: fields left out keep their values; null removes the look. Check the picture with timeline_view.",
@@ -1620,9 +1688,22 @@ export const CommandSchema = z.discriminatedUnion("type", [
       src: z.string().min(1).describe("The file, as its clips' src"),
       take: SourceSchema.shape.take.unwrap().nullable().optional(),
       role: SourceSchema.shape.role.unwrap().nullable().optional(),
+      head: HeadBoxSchema.nullable().optional(),
     })
     .describe(
-      "Set or clear (null) a source file's take and role; fields you omit keep their values.",
+      "Set or clear (null) a source file's take, role and head box; fields you omit keep their values. A role needs a file with a picture. A file's pieces start on the Camera scene when it first gets a role, except pieces a scene cannot place, and are released when the role is cleared. Clips with a scene are placed again. When a role change leaves a take's camera on the lower of the two picture tracks that hold only its camera and screen, the two tracks trade pieces.",
+    ),
+  z
+    .object({
+      type: z.literal("setScene"),
+      from: frame,
+      to: frames,
+      scene: z.enum(SCENES).nullable(),
+      ids: pieceIds,
+    })
+    .refine(({ from, to }) => to > from, "to must be after from.")
+    .describe(
+      "Set the scene of every synced camera and screen video clip from frame from to frame to (exclusive) on unlocked tracks, cutting their linked groups at both frames. null releases the clips and leaves their position, scale, crop and enabled as they stand. A piece whose linked group lacks the other angle shows the angle it has, full frame.",
     ),
 ]);
 

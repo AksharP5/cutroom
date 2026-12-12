@@ -88,7 +88,7 @@ export function registerExportTools(
     "export_status",
     {
       description:
-        "Poll the jobId from export_start for status, stage, progress from 0 to 100, failure cause, and final outputPath. Pass projectId instead for that project's latest export, running or finished in the last five minutes. A completed Resolve job also returns result with its package files and notes. Video jobs include byte size and estimated time for stages with enough frames measured.",
+        "Poll the jobId from export_start for status, stage, progress from 0 to 100, failure cause, and final outputPath. Pass projectId instead for that project's latest export, running or finished in the last five minutes. A completed Resolve job also returns result with its package files and notes. Video jobs include byte size and estimated time for stages with enough frames measured. For layered MP4 exports, notes include the numbers of overlays rendered and reused.",
       inputSchema: {
         jobId: job.jobId.optional(),
         projectId: z.string().optional(),

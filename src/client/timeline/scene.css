@@ -1,0 +1,64 @@
+.tl-grid[data-scenes] {
+  grid-template-rows: var(--ruler-height) var(--scene-height) minmax(0, 1fr);
+}
+
+.tl-grid[data-scenes] .tl-corner {
+  grid-row: 1 / span 2;
+}
+
+.tl-grid[data-scenes] .tl-playhead-head {
+  bottom: calc(-1 * (var(--scene-height) + var(--stroke-hair)));
+}
+
+.tl-scene-head,
+.tl-scenes {
+  color: var(--text-secondary);
+  font-size: var(--type-2xs);
+}
+
+.tl-scene-head {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding-left: var(--size-track-id);
+  line-height: calc(var(--scene-height) - var(--stroke-hair));
+  border-top: var(--stroke-hair) solid var(--line-subtle);
+}
+
+.tl-scenes {
+  --ppf: inherit;
+  position: sticky;
+  top: var(--ruler-height);
+  z-index: var(--z-range-lines);
+  contain: layout;
+  background: var(--surface-ground);
+  border-bottom: var(--stroke-hair) solid var(--line-subtle);
+}
+
+.tl-scenes button {
+  position: absolute;
+  height: 100%;
+  container-type: inline-size;
+  pointer-events: auto;
+  text-align: left;
+  box-shadow: inset var(--stroke-hair) 0 var(--line-subtle);
+}
+
+.tl-scenes button:hover {
+  color: var(--text-primary);
+}
+
+.tl-scenes span {
+  display: block;
+  padding-inline: var(--space-1);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+@container (width < 24px) {
+  .tl-scenes span {
+    display: none;
+  }
+}

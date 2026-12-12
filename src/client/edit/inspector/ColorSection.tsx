@@ -1,7 +1,7 @@
 import { ArrowCounterClockwise, CaretRight } from "@phosphor-icons/react";
 import { useEffect, useRef, useState } from "react";
 import { z } from "zod";
-import { sourceUrl } from "../../../shared/media";
+import { isMediaItem, mediaKind, sourceUrl } from "../../../shared/media";
 import {
   editGrade,
   GRADE_PRESETS,
@@ -17,7 +17,7 @@ import {
 } from "../../../shared/timeline/look";
 import { ApiError, api } from "../../api";
 import { SelectMenu } from "../../components/SelectMenu";
-import { showToast } from "../../workspace";
+import { showToast, useWorkspace } from "../../workspace";
 import {
   cancelGradePreview,
   commitGradePreview,
@@ -25,7 +25,7 @@ import {
   useGradeBypass,
   usePreviewGrade,
 } from "../preview";
-import { editTimeline, useTimeline } from "../timeline";
+import { editCompositionSource, editTimeline, useTimeline } from "../timeline";
 import { useTransport } from "../transport";
 import { drawsHtml, usePipeline } from "../../pipeline/setting";
 import { Row } from "./TitleSection";
@@ -169,7 +169,7 @@ const CUSTOM = "custom";
 const IMPORT = "\u0000import";
 
 /** The project's LUTs, read when the section opens and again after an import. */
-function useLuts(projectId: string, open: boolean) {
+function useLuts(projectId: string, open: boolean, sourceLut?: string) {
   const [luts, setLuts] = useState<LutInfo[] | null>(null);
   const [version, setVersion] = useState(0);
   useEffect(() => {
@@ -189,7 +189,7 @@ function useLuts(projectId: string, open: boolean) {
       },
     );
     return () => controller.abort();
-  }, [projectId, open, version]);
+  }, [projectId, open, version, sourceLut]);
   return { luts, reload: () => setVersion((value) => value + 1) };
 }
 
@@ -344,6 +344,73 @@ function UngradedHere({ clip }: { clip: Clip }) {
   );
 }
 
+function MatchSource({
+  projectId,
+  composition,
+  src,
+  disabled,
+}: {
+  projectId: string;
+  composition: string;
+  src: string;
+  disabled: boolean;
+}) {
+  const files = useWorkspace((state) => state.fileChanges);
+  const [busy, setBusy] = useState(false);
+  const stills = Object.keys(files)
+    .filter(
+      (path) =>
+        files[path] && isMediaItem(path) && mediaKind(path)?.kind === "image",
+    )
+    .sort();
+  const match = async (reference: string) => {
+    setBusy(true);
+    try {
+      await editCompositionSource(projectId, composition, () =>
+        api(
+          `/projects/${encodeURIComponent(projectId)}/grade/match`,
+          z.object({ path: z.string() }),
+          {
+            method: "POST",
+            body: JSON.stringify({ composition, src, reference }),
+          },
+        ),
+      );
+    } catch (error) {
+      showToast(
+        error instanceof Error ? error.message : "Could not match colours.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Row label="Reference">
+      {stills.length ? (
+        <SelectMenu
+          label="Match"
+          placeholder={busy ? "Matching…" : "Match"}
+          value=""
+          disabled={disabled || busy}
+          options={stills.map((path) => ({ value: path, label: path }))}
+          onChange={(path) => void match(path)}
+        />
+      ) : (
+        <button
+          type="button"
+          className="text-button quiet"
+          disabled={disabled}
+          onClick={() =>
+            showToast("Import a reference still into Media first.")
+          }
+        >
+          Match
+        </button>
+      )}
+    </Row>
+  );
+}
+
 export function ColorSection({
   projectId,
   composition,
@@ -354,11 +421,24 @@ export function ColorSection({
   visible,
   onToggle,
 }: Props) {
-  const grade = clip.grade;
+  // A video or image can be graded alone or with every clip of its file.
+  const media =
+    (clip.kind === "video" || clip.kind === "image") &&
+    !clip.sourceRestrictions?.grade
+      ? clip.src
+      : null;
+  const [scope, setScope] = useState<"clip" | "source">("clip");
+  const source = scope === "source" && media !== null ? media : undefined;
+  const sourceGrade = useTimeline((state) =>
+    media === null
+      ? null
+      : (state.view?.timeline.sourceGrades?.[media] ?? null),
+  );
+  const grade = source === undefined ? clip.grade : sourceGrade;
   const restriction = clip.sourceRestrictions?.grade;
   const locked = disabled || !!restriction;
   const bypass = useGradeBypass((state) => state.bypass);
-  const { luts, reload } = useLuts(projectId, open);
+  const { luts, reload } = useLuts(projectId, open, sourceGrade?.lut?.src);
   const [channel, setChannel] = useState<CurveChannel>("master");
   const [wheel, setWheel] = useState<WheelRange>("midtones");
   const [hueCurve, setHueCurve] = useState<HueCurve>("hueVsHue");
@@ -373,8 +453,16 @@ export function ColorSection({
   );
   const live = drafted ? drafted.grade : grade;
   const save = (label: string, change: GradeEdit | null) =>
-    editTimeline(projectId, label, () => [gradeCommand(clip.id, change)]);
+    editTimeline(projectId, label, () => [
+      gradeCommand(clip.id, change, source),
+    ]);
+  // A source edit draws on this clip only when it follows the source grade; an override keeps its own.
+  const drafts =
+    source === undefined ||
+    clip.gradeFrom === "source" ||
+    (!sourceGrade && !clip.grade);
   const draft = (change: GradeEdit) => {
+    if (!drafts) return;
     const next = editGrade(grade, change);
     if ("grade" in next) previewGrade(clip.id, next.grade);
   };
@@ -400,13 +488,13 @@ export function ColorSection({
   ) =>
     void commitGradePreview(() =>
       editTimeline(projectId, label, (timeline) => {
-        const current = savedGrade(timeline, clip.id);
+        const current = savedGrade(timeline, clip.id, source);
         if (
           current === undefined ||
           JSON.stringify(read(current)) !== JSON.stringify(read(grade))
         )
           return [];
-        return [gradeCommand(clip.id, change)];
+        return [gradeCommand(clip.id, change, source)];
       }),
     );
   const lutPath = (src: string) =>
@@ -472,14 +560,73 @@ export function ColorSection({
         type="button"
         className="inspector-section-reset"
         aria-label="Reset grade"
-        title="Reset grade. Every control goes back to neutral."
+        data-tip="Reset grade"
         disabled={!grade || locked}
         onClick={() => void save("Reset grade", null)}
       >
         <ArrowCounterClockwise size={12} aria-hidden />
       </button>
+      {media !== null && (
+        <div className="inspector-color-scope">
+          <div
+            className="inspector-segments"
+            role="radiogroup"
+            aria-label="Grade"
+            // The arrows move the choice, as native radios do, so the timeline never sees them.
+            onKeyDown={(event) => {
+              if (
+                disabled ||
+                !["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(
+                  event.key,
+                )
+              )
+                return;
+              event.preventDefault();
+              const next = scope === "clip" ? "source" : "clip";
+              setScope(next);
+              event.currentTarget
+                .querySelectorAll<HTMLButtonElement>("[role=radio]")
+                [next === "clip" ? 0 : 1]?.focus();
+            }}
+          >
+            {(["clip", "source"] as const).map((each) => (
+              <button
+                key={each}
+                type="button"
+                role="radio"
+                aria-checked={scope === each}
+                tabIndex={scope === each ? 0 : -1}
+                disabled={disabled}
+                onClick={() => setScope(each)}
+              >
+                {each === "clip"
+                  ? "This clip"
+                  : `All of ${media.split("/").at(-1)}`}
+              </button>
+            ))}
+          </div>
+          {source === undefined && !clip.gradeFrom && sourceGrade && (
+            <button
+              type="button"
+              className="text-button quiet"
+              disabled={disabled}
+              onClick={() => void save("Reset to source grade", null)}
+            >
+              Reset to source
+            </button>
+          )}
+        </div>
+      )}
       {restriction && <p className="inspector-color-note">{restriction}</p>}
       {clip.adjustment && <UngradedHere clip={clip} />}
+      {source !== undefined && open && (
+        <MatchSource
+          projectId={projectId}
+          composition={composition}
+          src={source}
+          disabled={locked}
+        />
+      )}
       <Row label="Preset">
         <SelectMenu
           label="Preset"
@@ -646,7 +793,7 @@ export function ColorSection({
           onCommit={(value) =>
             void commitGradePreview(() =>
               editTimeline(projectId, `Set ${wheel} wheel`, (timeline) => {
-                const current = savedGrade(timeline, clip.id);
+                const current = savedGrade(timeline, clip.id, source);
                 if (current === undefined) return [];
                 const change = wheelChange(current, value);
                 const edited = editGrade(current, change);
@@ -655,7 +802,7 @@ export function ColorSection({
                   writeGrade(edited.grade) === writeGrade(current)
                 )
                   return [];
-                return [gradeCommand(clip.id, change)];
+                return [gradeCommand(clip.id, change, source)];
               }),
             )
           }
@@ -754,9 +901,11 @@ export function ColorSection({
             <div className="inspector-hue-spectrum" aria-hidden />
           </div>
           <HslSecondaries
-            key={`${clip.id}:${locked}`}
+            key={`${clip.id}:${locked}:${scope}`}
             projectId={projectId}
-            clip={clip}
+            clip={source === undefined ? clip : { ...clip, grade }}
+            media={source}
+            drafts={drafts}
             fps={fps}
             disabled={locked}
           />

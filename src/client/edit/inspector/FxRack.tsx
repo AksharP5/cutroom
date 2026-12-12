@@ -153,7 +153,7 @@ export function FxRack({
               <button
                 aria-label={`${node.enabled ? "Bypass" : "Turn on"} ${name}`}
                 aria-pressed={node.enabled}
-                title={node.enabled ? "Bypass" : "Turn on"}
+                data-tip={node.enabled ? "Bypass" : "Turn on"}
                 disabled={disabled}
                 onClick={() =>
                   onChange(
@@ -175,7 +175,7 @@ export function FxRack({
               </button>
               <button
                 aria-label={`Remove ${name}`}
-                title="Remove"
+                data-tip="Remove"
                 disabled={disabled}
                 onClick={() =>
                   onChange(
