@@ -981,9 +981,13 @@ export function connectPreview(
       const shown = Object.values(timingScenes)
         .map((hash) => `&cutroom-scene=${encodeURIComponent(hash)}`)
         .join("");
-      const response = await fetch(`${frame.src}&cutroom-timing=1${shown}`, {
-        signal,
-      });
+      const revision = shown
+        ? `&cutroom-revision=${encodeURIComponent(timingRevision)}`
+        : "";
+      const response = await fetch(
+        `${frame.src}&cutroom-timing=1${shown}${revision}`,
+        { signal },
+      );
       if (!response.ok)
         throw new Error("The saved preview timing is unavailable.");
       const snapshot = z
@@ -997,9 +1001,33 @@ export function connectPreview(
           mix: TrackGainPreviewSchema,
           live: z.boolean(),
         })
+        .or(
+          z.object({
+            caption: z.object({
+              name: z.string(),
+              hash: z.string(),
+              css: z.string(),
+              preload: z.string(),
+              style: z.string(),
+              font: z.string().nullable(),
+            }),
+          }),
+        )
         .parse(await response.json());
       signal.throwIfAborted();
       if (!latest()) return false;
+      if ("caption" in snapshot) {
+        const { caption } = snapshot;
+        const reply = await request(
+          "timing",
+          { caption, expectedRevision: timingRevision, time },
+          signal,
+          started,
+        );
+        if (reply.timingScenes?.[caption.name] !== caption.hash)
+          throw new Error("The preview did not accept the caption style.");
+        return true;
+      }
       if (!snapshot.live) timingAllowed = false;
       // A fader change needs no seek or repaint.
       if (snapshot.mix.signature === state.mixSignature) {

@@ -177,9 +177,20 @@ test("a person imports subtitles, adds captions, restyles and corrects them, and
   await shownAt(page, preview, 30, "Make [room] for this");
   await shownAt(page, preview, 110, "Cut these [words]");
 
+  await waitForPreview(page, { timing: true });
+  const line = preview.locator(".caption-group").nth(1);
+  const shown = await line.elementHandle();
   await style.click();
   await page.getByRole("option", { name: "Word highlight" }).click();
   await expect(style).toHaveText("Word highlight");
+  await expect(line.locator(".caption-word").last()).toHaveCSS(
+    "background-color",
+    "rgb(255, 213, 74)",
+  );
+  await page.getByRole("combobox", { name: "Font", exact: true }).click();
+  await page.getByRole("option", { name: "Fraunces" }).click();
+  await expect(line).toHaveCSS("font-family", /Fraunces/);
+  expect(await shown.evaluate((node) => node.isConnected)).toBe(true);
   await shownAt(page, preview, 30, "Make [room] for this");
 
   await page.locator(".transcript-words button", { hasText: /^room/ }).click();

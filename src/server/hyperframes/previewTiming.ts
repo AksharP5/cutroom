@@ -1,4 +1,8 @@
-import { STUDIO_SIGNATURE_MANIFEST_PATHS } from "@hyperframes/studio-server";
+import {
+  parseSourceDocument,
+  STUDIO_SIGNATURE_MANIFEST_PATHS,
+} from "@hyperframes/studio-server";
+import { scopeCssToComposition } from "@hyperframes/core/compiler";
 import { unfingerprinted } from "./previewTimingPolicy";
 import { lstat, readdir, readFile } from "node:fs/promises";
 import { isAtomicTempPath } from "@hyperframes/core/atomic-file";
@@ -37,6 +41,10 @@ import { LOOK_ATTRIBUTE } from "../../shared/timeline/look";
 import { REGION_STYLE_ATTRIBUTE } from "../../shared/timeline/regionStyle";
 import { soundSrc } from "./soundPreview";
 import { z } from "zod";
+import type { Project } from "../../shared/project";
+import { CaptionsSchema } from "../../shared/captions";
+import { placedCaptions } from "../captions/project";
+import { captionAppearance, renderCaptions } from "../captions/captions";
 
 /** HyperFrames' marks of a scene's parts and their manifest in a preview document. */
 const SCENE_PART_ATTR = "data-hf-scene";
@@ -936,17 +944,94 @@ export function updatePreviewSourceTiming(
   };
 }
 
+function fingerprint(path: string, ...parts: (string | Uint8Array)[]) {
+  const digest = createHash("sha256");
+  for (const part of parts) digest.update(part);
+  return `${path}\0${digest.digest("hex")}`;
+}
+
+/** Both files must be exactly what Cutroom writes for the same words, timing and edits. */
+export async function captionStyleUpdate(
+  project: Project,
+  page: string,
+  prior: {
+    dependencies: string;
+    compiled: PreviewTiming;
+    sceneParts: ReadonlyMap<string, string>;
+  },
+  dependencies: string,
+  shown: ReadonlySet<string>,
+) {
+  for (const item of await placedCaptions(project, "index.html", page)) {
+    const { file, content, captions, frame, fileDuration, version } = item;
+    const name = frame.id;
+    const base = prior.compiled.scenes[name];
+    const parts = prior.sceneParts.get(name);
+    if (
+      !parts ||
+      !base ||
+      ![...shown].some(
+        (hash) => hash === base || hash.startsWith(`${base}:`),
+      ) ||
+      Object.entries(prior.compiled.scenes).some(
+        ([id, hash]) => id !== name && !shown.has(hash),
+      )
+    )
+      continue;
+    const { document } = parseSourceDocument(parts);
+    const host = document.querySelector("[data-composition-file]");
+    const root = host?.querySelector(
+      ":scope > [data-hf-inner-root][data-cutroom-captions]",
+    );
+    if (!root || host?.getAttribute("data-composition-file") !== file) continue;
+    const appearance = CaptionsSchema.pick({
+      style: true,
+      font: true,
+    }).safeParse({
+      style: root.getAttribute("data-caption-style"),
+      font: root.getAttribute("data-caption-font"),
+    }).data;
+    if (!appearance) continue;
+    const previous = { ...captions, ...appearance };
+    const original = renderCaptions(previous, frame, fileDuration, page);
+    const entry = (text: string) =>
+      fingerprint(file, `${Buffer.byteLength(text)}\0`, text);
+    const files = prior.dependencies.split("\n");
+    const index = files.indexOf(entry(original));
+    if (
+      index < 0 ||
+      content !== renderCaptions(captions, frame, fileDuration, page)
+    )
+      continue;
+    files[index] = entry(content);
+    if (files.join("\n") !== dependencies) continue;
+    const scoped = (css: string) =>
+      scopeCssToComposition(css, name, undefined, undefined, {
+        scopeRootSelectors: true,
+      });
+    if (
+      document.querySelector("style")?.textContent !==
+      scoped(captionAppearance(previous, frame, page).css)
+    )
+      continue;
+    const { css, preload } = captionAppearance(captions, frame, page);
+    return {
+      name,
+      hash: content === original ? base : `${base}:${version}`,
+      css: scoped(css),
+      preload,
+      style: captions.style,
+      font: captions.font,
+    };
+  }
+}
+
 /** App state/history must not invalidate timing; every other project file does.
  * An unavailable fingerprint disables live timing without blocking a full preview.
  */
 export async function previewDependencies(dir: string, composition: string) {
   /** One line per file, so a document's structure can leave out the files its scenes are. */
   const fingerprints: string[] = [];
-  const fingerprint = (path: string, ...parts: (string | Uint8Array)[]) => {
-    const digest = createHash("sha256");
-    for (const part of parts) digest.update(part);
-    fingerprints.push(`${path}\0${digest.digest("hex")}`);
-  };
   const visit = async (relative: string) => {
     const entries = await readdir(join(dir, relative), { withFileTypes: true });
     entries.sort((a, b) => a.name.localeCompare(b.name));
@@ -967,13 +1052,15 @@ export async function previewDependencies(dir: string, composition: string) {
       if (!entry.isFile()) continue;
       const file = Bun.file(join(dir, path));
       const info = await file.stat();
-      fingerprint(
-        path,
-        `${info.size}\0`,
-        /\.(html?|css|m?[jt]sx?|json|svg|srt|vtt)$/i.test(path) &&
-          info.size <= 2_000_000
-          ? await readFile(join(dir, path))
-          : `${info.mtimeMs}:${info.ctimeMs}:${info.ino}:${info.dev}`,
+      fingerprints.push(
+        fingerprint(
+          path,
+          `${info.size}\0`,
+          /\.(html?|css|m?[jt]sx?|json|svg|srt|vtt)$/i.test(path) &&
+            info.size <= 2_000_000
+            ? await readFile(join(dir, path))
+            : `${info.mtimeMs}:${info.ctimeMs}:${info.ino}:${info.dev}`,
+        ),
       );
     }
   };
@@ -990,7 +1077,8 @@ export async function previewDependencies(dir: string, composition: string) {
           return null;
         throw error;
       });
-      if (info?.isFile()) fingerprint(path, await readFile(join(dir, path)));
+      if (info?.isFile())
+        fingerprints.push(fingerprint(path, await readFile(join(dir, path))));
     }
     return fingerprints.join("\n");
   } catch (error) {

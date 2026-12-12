@@ -393,6 +393,24 @@ function installPreviewBridge(
       }
     }
   };
+  const sceneManifest = (next: Record<string, string>) => {
+    const meta = document.querySelector('meta[name="hf-scene-parts"]');
+    const live: unknown = JSON.parse(meta?.getAttribute("content") ?? "null");
+    if (
+      !meta ||
+      !live ||
+      typeof live !== "object" ||
+      !("scenes" in live) ||
+      !live.scenes ||
+      typeof live.scenes !== "object"
+    )
+      throw new Error("The preview scenes cannot be swapped.");
+    return {
+      meta,
+      scenes: live.scenes,
+      content: JSON.stringify({ ...live, scenes: { ...live.scenes, ...next } }),
+    };
+  };
   /** Faders a saved gain sets in place: Cutroom's track buses and buses without automation. */
   const FADERS =
     "hf-audio-group[id]:is([data-cutroom-track], :not([data-automation]))";
@@ -4025,6 +4043,15 @@ function installPreviewBridge(
     // Every other command starts from the playhead's true time.
     if (!scrub && data.action !== "paint") applySeeks();
     void (async () => {
+      const caption =
+        data.action === "timing" && "caption" in data ? data.caption : null;
+      if (
+        caption &&
+        typeof caption === "object" &&
+        "preload" in caption &&
+        typeof caption.preload === "string"
+      )
+        await document.fonts.load(caption.preload);
       switch (data.action) {
         case "track-gains": {
           const changes = "gains" in data ? trackGains(data.gains) : null;
@@ -4285,18 +4312,75 @@ function installPreviewBridge(
               "The live preview document changed or requires a reload.",
             );
           if (
-            !("timing" in data) ||
-            !data.timing ||
-            typeof data.timing !== "object" ||
-            !("mixSignature" in data) ||
-            typeof data.mixSignature !== "string" ||
-            !("gains" in data) ||
             !("expectedRevision" in data) ||
             data.expectedRevision !== timingRevision ||
             !("time" in data) ||
             typeof data.time !== "number" ||
             !Number.isFinite(data.time) ||
             data.time < 0
+          )
+            throw new Error("The preview timing revision changed.");
+          if (caption && typeof caption === "object") {
+            if (
+              !("name" in caption) ||
+              typeof caption.name !== "string" ||
+              !("hash" in caption) ||
+              typeof caption.hash !== "string" ||
+              !("css" in caption) ||
+              typeof caption.css !== "string" ||
+              !("style" in caption) ||
+              typeof caption.style !== "string" ||
+              !("font" in caption) ||
+              !(caption.font === null || typeof caption.font === "string") ||
+              !win.__hfDiscoverAdapters
+            )
+              throw new Error("The caption preview changed.");
+            const scene = `[data-hf-scene="${CSS.escape(caption.name)}"]`;
+            const sheet = document.querySelector(`style${scene}`);
+            const root = document.querySelector(
+              `${scene} > [data-hf-inner-root][data-cutroom-captions]`,
+            );
+            const file = root?.parentElement?.getAttribute(
+              "data-composition-file",
+            );
+            const next = { ...timingScenes, [caption.name]: caption.hash };
+            const { meta, content, scenes } = sceneManifest(next);
+            if (
+              !sheet ||
+              !root ||
+              !file ||
+              document.querySelectorAll(
+                `[data-composition-file="${CSS.escape(file)}"]`,
+              ).length !== 1 ||
+              Reflect.get(scenes, caption.name) !== timingScenes[caption.name]
+            )
+              throw new Error("The caption scene changed.");
+            stopRecording();
+            seekAttributes.clear();
+            sheet.textContent = caption.css;
+            root.setAttribute("data-caption-style", caption.style);
+            if (caption.font === null)
+              root.removeAttribute("data-caption-font");
+            else root.setAttribute("data-caption-font", caption.font);
+            meta.setAttribute("content", content);
+            document
+              .querySelector('meta[name="cutroom-mix-signature"]')
+              ?.removeAttribute("content");
+            win.__hfDiscoverAdapters();
+            seekRuntime(data.time);
+            confirmedStructure = liveStructure();
+            timingScenes = next;
+            resumeAdjustment?.();
+            await paint();
+            break;
+          }
+          if (
+            !("timing" in data) ||
+            !data.timing ||
+            typeof data.timing !== "object" ||
+            !("mixSignature" in data) ||
+            typeof data.mixSignature !== "string" ||
+            !("gains" in data)
           )
             throw new Error("The preview timing revision changed.");
           // The parent validates the server snapshot. Check again at the isolated boundary,
@@ -4981,24 +5065,8 @@ function installPreviewBridge(
             if (swapScenes && sceneSwaps.length) {
               // The server matched everything outside the scenes, and the clips now have its
               // timing, so the swap may keep the page's own hash of the rest of the film.
-              const live: unknown = JSON.parse(
-                document
-                  .querySelector('meta[name="hf-scene-parts"]')
-                  ?.getAttribute("content") ?? "null",
-              );
-              if (
-                !live ||
-                typeof live !== "object" ||
-                !("scenes" in live) ||
-                !live.scenes ||
-                typeof live.scenes !== "object"
-              )
-                throw new Error("The preview scenes cannot be swapped.");
-              const manifest = JSON.stringify({
-                ...live,
-                scenes: { ...live.scenes, ...nextScenes },
-              })
-                .replaceAll("&", "&amp;")
+              const manifest = sceneManifest(nextScenes)
+                .content.replaceAll("&", "&amp;")
                 .replaceAll('"', "&quot;");
               await swapScenes(
                 `<!doctype html><html><head><meta name="hf-scene-parts" content="${manifest}"></head><body>${sceneSwaps.join("")}</body></html>`,
