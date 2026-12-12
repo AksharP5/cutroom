@@ -18,7 +18,6 @@ import {
   add,
   decimalFraction,
   fraction,
-  isQuantizedCadence,
   subtract,
 } from "../../shared/timeline/piece.ts";
 import type { ExactTime, PictureIndex } from "../../shared/timeline/piece.ts";
@@ -119,28 +118,19 @@ function ticks(value: bigint, base: ExactTime) {
   return fraction(value * base.n, base.d);
 }
 
-/** Ticks per picture on the stream's nominal grid, or one tick without one. */
-function tickStep(tick: ExactTime, rate: Fps | null | undefined): ExactTime {
-  return rate
-    ? fraction(BigInt(rate.den) * tick.d, BigInt(rate.num) * tick.n)
-    : fraction(1n);
-}
-
 function ticksIndex(
   tick: ExactTime,
   offset: ExactTime,
-  values: ArrayLike<number>,
+  ticks: ArrayLike<number>,
   rate: Fps | null | undefined,
-  vfr: boolean,
 ): PictureIndex {
   return {
     tick,
     offset,
-    ticks: values,
-    ...(!vfr &&
-      isQuantizedCadence(values, tickStep(tick, rate)) && {
-        quantized: true,
-      }),
+    ticks,
+    step: rate
+      ? fraction(BigInt(rate.den) * tick.d, BigInt(rate.num) * tick.n)
+      : fraction(1n),
   };
 }
 
@@ -1218,7 +1208,6 @@ async function readPictures(
           packetOffset,
           presented.map(({ pts }) => Number(pts)),
           fps,
-          Boolean(vfr),
         );
 
   const streamDuration =
@@ -1269,7 +1258,7 @@ type StoredPictureV2 = {
   end?: { time: StoredExactTuple; from: PlayableEnd["from"] };
   index:
     | { origin: StoredExactTuple; rate: Fps; count: string }
-    | { tick: StoredExactTuple; offset: StoredExactTuple; q: boolean };
+    | { tick: StoredExactTuple; offset: StoredExactTuple };
   n: number;
   p0: string;
   pd: StoredRunSeries<StoredScalar>;
@@ -1358,11 +1347,7 @@ function serializeCachedPictures(data: PictureData | null): string {
     ...(end ? { end: { time: toExactTuple(end.time), from: end.from } } : {}),
     index:
       "ticks" in index
-        ? {
-            tick: toExactTuple(index.tick),
-            offset: toExactTuple(index.offset),
-            q: Boolean(index.quantized),
-          }
+        ? { tick: toExactTuple(index.tick), offset: toExactTuple(index.offset) }
         : {
             origin: toExactTuple(index.origin),
             rate: index.rate,
@@ -1594,19 +1579,14 @@ function parseCachedV2(record: Record<string, unknown>): PictureData | null {
   } else {
     const indexTick = parseExactTimeV2(rawIndex.tick);
     const offset = parseExactTimeV2(rawIndex.offset);
-    if (!indexTick || !offset || typeof rawIndex.q !== "boolean") return null;
+    if (!indexTick || indexTick.n <= 0n || !offset) return null;
     const indexTicks = new Array<number>(n);
     for (let i = 0; i < n; i++) {
       const pts = packets[i]!.pts;
       if (pts > MAX_SAFE_BIGINT || pts < MIN_SAFE_BIGINT) return null;
       indexTicks[i] = Number(pts);
     }
-    index = {
-      tick: indexTick,
-      offset,
-      ticks: indexTicks,
-      ...(rawIndex.q && { quantized: true }),
-    };
+    index = ticksIndex(indexTick, offset, indexTicks, rate);
   }
 
   return {
@@ -1642,7 +1622,13 @@ function parseCachedV1(record: Record<string, unknown>): PictureData | null {
   } else {
     const indexTick = parseExactTimeV1(rawIndex.tick);
     const offset = parseExactTimeV1(rawIndex.offset);
-    if (!indexTick || !offset || !Array.isArray(rawIndex.ticks)) return null;
+    if (
+      !indexTick ||
+      indexTick.n <= 0n ||
+      !offset ||
+      !Array.isArray(rawIndex.ticks)
+    )
+      return null;
     const rawTicks = rawIndex.ticks;
     const indexTicks = new Array<number>(rawTicks.length);
     for (let i = 0; i < rawTicks.length; i++) {
@@ -1650,12 +1636,7 @@ function parseCachedV1(record: Record<string, unknown>): PictureData | null {
       if (typeof t !== "number" || !Number.isSafeInteger(t)) return null;
       indexTicks[i] = t;
     }
-    index = {
-      tick: indexTick,
-      offset,
-      ticks: indexTicks,
-      ...(rawIndex.quantized === true && { quantized: true }),
-    };
+    index = ticksIndex(indexTick, offset, indexTicks, rate);
   }
 
   if (!Array.isArray(record.keys)) return null;
@@ -1862,7 +1843,6 @@ export const nativeTimestamp = (source: SourcePictures, ordinal: number) =>
 /** What the viewer reads to select pictures as export does. */
 export function pictureSourceWire({
   index,
-  rate,
   end,
 }: SourcePictures): PictureSourceWire {
   const endText = end ? timeText(end.time) : null;
@@ -1879,8 +1859,7 @@ export function pictureSourceWire({
     index: {
       tick: timeText(index.tick),
       offset: timeText(index.offset),
-      ticks: encodeTicks(index.ticks, tickStep(index.tick, rate)),
-      ...(index.quantized && { quantized: true }),
+      ticks: encodeTicks(index.ticks, index.step ?? fraction(1n)),
     },
     end: endText,
   };

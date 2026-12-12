@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -9,13 +9,12 @@ import {
 import {
   fraction,
   frames,
-  isQuantizedCadence,
   isQuantizedStep,
   micros,
   pictureAt,
   secondsOf,
 } from "../src/shared/timeline/piece";
-import type { PictureIndex } from "../src/shared/timeline/piece";
+import type { ExactTime, PictureIndex } from "../src/shared/timeline/piece";
 import {
   pictureSeek,
   presentedPicture,
@@ -51,60 +50,68 @@ async function withTempDir<T>(fn: (dir: string) => Promise<T>) {
   }
 }
 
+const sixty = { num: 60, den: 1 };
+const msTick = fraction(1n, 1000n);
+const stepOf = (rate: Fps) =>
+  fraction(BigInt(rate.den) * 1000n, BigInt(rate.num));
+const rates = [
+  sixty,
+  { num: 30, den: 1 },
+  { num: 24, den: 1 },
+  { num: 60000, den: 1001 },
+  { num: 30000, den: 1001 },
+  { num: 24000, den: 1001 },
+];
+
+function expectPicture(index: PictureIndex, time: ExactTime, ordinal: number) {
+  const label = `${time.n}/${time.d}`;
+  expect(pictureAt(index, time), label).toBe(BigInt(ordinal));
+  expect(
+    timePicture(index, secondsOf(time) + MEDIA_ELEMENT_LEAD_SECONDS),
+    label,
+  ).toBe(BigInt(ordinal));
+}
+
+async function indexes(
+  file: string,
+  projectDir: string,
+  probe?: NonNullable<Parameters<typeof sourcePictures>[1]>["probe"],
+) {
+  const source = await sourcePictures(file, { projectDir, probe });
+  if (!source) throw new Error(`Could not index ${file}`);
+  const dto = pictureSourceWire(source);
+  const wire = readPictureSource(JSON.parse(JSON.stringify(dto)));
+  if (!wire) throw new Error(`Could not decode ${file}`);
+  const moduleUrl = import.meta.resolve("../src/server/media/pictureIndex.ts");
+  const warm = await run([
+    process.execPath,
+    "-e",
+    `import {sourcePictures, pictureSourceWire} from ${JSON.stringify(moduleUrl)};
+     const [path, projectDir] = process.argv.slice(1);
+     const source = await sourcePictures(path, {projectDir, probe() { throw new Error("Unexpected ffprobe"); }});
+     console.log(JSON.stringify(pictureSourceWire(source)));`,
+    "--",
+    file,
+    projectDir,
+  ]);
+  expect(JSON.parse(warm)).toEqual(dto);
+  return [source.index, wire.index];
+}
+
 test("isQuantizedStep distinguishes fractional sub-frame clocks from exact timescales", () => {
-  const msTick = fraction(1n, 1000n);
-  const stepOf = (tick: { n: bigint; d: bigint }, rate: Fps) =>
-    fraction(BigInt(rate.den) * tick.d, BigInt(rate.num) * tick.n);
-
-  // Fractional ticks per frame on 1 ms Matroska clock.
-  for (const rate of [
-    { num: 60, den: 1 },
-    { num: 30, den: 1 },
-    { num: 24, den: 1 },
-    { num: 60000, den: 1001 },
-    { num: 30000, den: 1001 },
-    { num: 24000, den: 1001 },
-    { num: 19001, den: 317 },
-  ]) {
-    expect(isQuantizedStep(stepOf(msTick, rate))).toBe(true);
-  }
-
-  // Exact integer ticks per frame: zero container quantization error.
-  expect(isQuantizedStep(stepOf(msTick, { num: 25, den: 1 }))).toBe(false);
-  expect(isQuantizedStep(stepOf(msTick, { num: 50, den: 1 }))).toBe(false);
-  expect(isQuantizedStep(stepOf(msTick, { num: 1000, den: 1 }))).toBe(false);
-  expect(isQuantizedStep(stepOf(fraction(1n, 30n), { num: 30, den: 1 }))).toBe(
-    false,
-  );
-  expect(
-    isQuantizedStep(stepOf(fraction(1n, 30000n), { num: 30000, den: 1001 })),
-  ).toBe(false);
-  expect(
-    isQuantizedStep(stepOf(fraction(1n, 15360n), { num: 60, den: 1 })),
-  ).toBe(false);
-  // Fewer than two ticks per frame must never apply half-tick rounding.
-  expect(isQuantizedStep(stepOf(msTick, { num: 600, den: 1 }))).toBe(false);
+  for (const rate of [...rates, { num: 19001, den: 317 }])
+    expect(isQuantizedStep(stepOf(rate))).toBe(true);
+  for (const step of [40n, 20n, 1n, 1001n, 256n])
+    expect(isQuantizedStep(fraction(step))).toBe(false);
+  expect(isQuantizedStep(fraction(5n, 3n))).toBe(false);
 });
 
 test("quantized 1 ms ticks resolve every non-dropped frame across 60, 30, 24, 59.94, 29.97, and 23.976 fps", () => {
-  const msTick = fraction(1n, 1000n);
-  const rates: [string, Fps][] = [
-    ["60", { num: 60, den: 1 }],
-    ["30", { num: 30, den: 1 }],
-    ["24", { num: 24, den: 1 }],
-    ["59.94", { num: 60000, den: 1001 }],
-    ["29.97", { num: 30000, den: 1001 }],
-    ["23.976", { num: 24000, den: 1001 }],
-  ];
-
-  for (const [label, rate] of rates) {
-    // Drop slots 17 and 53 mid-stream so the file cannot take the unbroken CFR fast path.
+  for (const rate of rates) {
     const dropped = new Set([17, 53]);
-    const slots: number[] = [];
     const ticks: number[] = [];
     for (let slot = 0; slot < 120; slot++) {
       if (dropped.has(slot)) continue;
-      slots.push(slot);
       ticks.push(Math.round((slot * rate.den * 1000) / rate.num));
     }
 
@@ -112,117 +119,69 @@ test("quantized 1 ms ticks resolve every non-dropped frame across 60, 30, 24, 59
       tick: msTick,
       offset: micros(0),
       ticks,
-      quantized: true,
+      step: stepOf(rate),
     };
 
     let expectedOrdinal = 0;
     for (let slot = 0; slot < 120; slot++) {
-      const exactTime = frames(slot, rate);
-      const expected = BigInt(
-        dropped.has(slot) ? expectedOrdinal - 1 : expectedOrdinal,
-      );
       if (!dropped.has(slot)) expectedOrdinal++;
-
-      // Exact rational lookup (export, preview bridge, footage pipeline).
-      expect(pictureAt(index, exactTime), `${label} exact slot ${slot}`).toBe(
-        expected,
-      );
-      // Floating-point lookup (speed ramps, timePicture).
-      expect(
-        timePicture(index, secondsOf(exactTime) + MEDIA_ELEMENT_LEAD_SECONDS),
-        `${label} float slot ${slot}`,
-      ).toBe(expected);
+      expectPicture(index, frames(slot, rate), expectedOrdinal - 1);
     }
 
-    // Decoded container timestamps map back to their own ordinal via presentedPicture.
     for (let ordinal = 0; ordinal < ticks.length; ordinal++) {
-      expect(
-        presentedPicture(index, ticks[ordinal]! * 1000),
-        `${label} presentedPicture ${ordinal}`,
-      ).toBe(BigInt(ordinal));
+      expect(presentedPicture(index, ticks[ordinal]! * 1000)).toBe(
+        BigInt(ordinal),
+      );
     }
   }
 });
 
-test("isQuantizedCadence rejects genuine VFR and constant integer-tick streams even with fractional nominal rate", async () => {
-  const msStep60 = fraction(50n, 3n); // 16.666... ms on 1 ms clock
-  expect(isQuantizedCadence([0, 40, 50, 100, 120, 200], msStep60)).toBe(false);
-  expect(isQuantizedCadence([0, 17, 33, 50, 100, 150, 200], msStep60)).toBe(
-    false,
-  );
-  // Constant exact 16 ms cadence (62.5 fps) never alternates to 17 ms.
-  expect(isQuantizedCadence([0, 16, 32, 48, 64, 80], msStep60)).toBe(false);
-  // True 60 fps quantized cadence with a dropped frame at slot 3 (50 ms skipped).
-  expect(isQuantizedCadence([0, 17, 33, 67, 83, 100, 117], msStep60)).toBe(
-    true,
-  );
+test("a late NTSC half-tick still resolves with FFprobe's approximate rate", () => {
+  const index = {
+    tick: msTick,
+    offset: micros(-5_000),
+    ticks: [5, 1_500_988, 1_501_005, 1_501_021],
+    step: stepOf({ num: 19001, den: 317 }),
+  };
+  expectPicture(index, micros(1_500_999_400), 1);
+  expectPicture(index, frames(89_970, { num: 60000, den: 1001 }), 2);
+});
 
-  // Full end-to-end classification through sourcePictures, disk cache, and wire.
+test("genuine VFR and constant integer-tick streams keep their timestamps even with a fractional nominal rate", async () => {
+  const base = { tick: msTick, offset: micros(0), step: stepOf(sixty) };
+  const integer = {
+    ...base,
+    ticks: Array.from({ length: 60 }, (_, i) => 16 * i),
+  };
+  for (let i = 1; i < integer.ticks.length; i++)
+    expectPicture(integer, micros(i * 16000 - 400), i - 1);
+  const mixed = { ...base, ticks: [0, 17, 33, 50, 100, 150, 200] };
+  expectPicture(mixed, micros(16_600), 0);
+  expectPicture(mixed, frames(1, sixty), 1);
+  expectPicture(mixed, micros(99_600), 3);
+  expectPicture({ ...base, ticks: [0, 40, 67] }, micros(66_800), 1);
+  const drop = { ...base, ticks: [0, 17, 33, 67, 83, 100, 117] };
+  expectPicture(drop, frames(3, sixty), 2);
+  expectPicture(drop, frames(4, sixty), 3);
+
   await withTempDir(async (dir) => {
     const file = join(dir, "vfr60.mkv");
-    const projectDir = join(dir, "proj");
     await writeFile(file, "stub");
-    await mkdir(projectDir, { recursive: true });
-    const indexed = await sourcePictures(file, {
-      projectDir,
-      probe: async (args) => {
-        if (args.includes("packet=pts,duration,flags")) {
-          return [
-            "packet|pts=0|duration=40|flags=K_",
-            "packet|pts=40|duration=10|flags=__",
-            "packet|pts=50|duration=50|flags=__",
-            "packet|pts=100|duration=20|flags=__",
-            "packet|pts=120|duration=80|flags=__",
-            "packet|pts=200|duration=40|flags=__",
-          ].join("\n");
-        }
-        return [
-          "stream|index=0|codec_type=video|time_base=1/1000|start_pts=0|avg_frame_rate=25/1|r_frame_rate=60/1",
-          "format|format_name=matroska,webm|start_time=0",
-        ].join("\n");
-      },
-    });
-    expect(indexed).not.toBeNull();
-    expect("ticks" in indexed!.index).toBe(true);
-    if ("ticks" in indexed!.index) {
-      expect(indexed!.index.quantized).toBeUndefined();
-    }
-    expect(pictureAt(indexed!.index, micros(39_600))).toBe(0n);
-    expect(pictureAt(indexed!.index, micros(39_989))).toBe(0n);
-    expect(pictureAt(indexed!.index, micros(39_990))).toBe(1n);
-    expect(pictureAt(indexed!.index, micros(49_600))).toBe(1n);
-    expect(pictureAt(indexed!.index, micros(99_600))).toBe(2n);
-    expect(timePicture(indexed!.index, 0.0396)).toBe(0n);
-
-    // Wire round-trip keeps quantized unset and strict predecessor behavior.
-    const wire = readPictureSource(
-      JSON.parse(JSON.stringify(pictureSourceWire(indexed!))),
+    const sources = await indexes(file, dir, async (args) =>
+      args.includes("packet=pts,duration,flags")
+        ? [0, 40, 50, 100, 120, 200]
+            .map((pts) => `packet|pts=${pts}|flags=K_`)
+            .join("\n")
+        : "stream|index=0|codec_type=video|time_base=1/1000|start_pts=0|avg_frame_rate=25/1|r_frame_rate=60/1\nformat|format_name=matroska,webm|start_time=0",
     );
-    expect(wire).not.toBeNull();
-    if ("ticks" in wire!.index) {
-      expect(wire!.index.quantized).toBeUndefined();
+    for (const index of sources) {
+      expect("ticks" in index).toBe(true);
+      expectPicture(index, micros(39_600), 0);
+      expectPicture(index, micros(39_989), 0);
+      expectPicture(index, micros(39_990), 1);
+      expectPicture(index, micros(49_600), 1);
+      expectPicture(index, micros(99_600), 2);
     }
-    expect(pictureAt(wire!.index, micros(39_600))).toBe(0n);
-    expect(timePicture(wire!.index, 0.0396)).toBe(0n);
-
-    // Warm disk-cache read in a fresh process keeps quantized unset as well.
-    const moduleUrl = import.meta
-      .resolve("../src/server/media/pictureIndex.ts");
-    const warmJson = await run([
-      process.execPath,
-      "-e",
-      `import { sourcePictures } from ${JSON.stringify(moduleUrl)};
-       const [file, projectDir] = process.argv.slice(1);
-       const res = await sourcePictures(file, { projectDir, probe() { throw new Error("Unexpected ffprobe"); } });
-       console.log(JSON.stringify("ticks" in res.index ? { quantized: res.index.quantized ?? false, len: res.index.ticks.length } : null));`,
-      "--",
-      file,
-      projectDir,
-    ]);
-    expect(JSON.parse(warmJson.trim())).toEqual({
-      quantized: false,
-      len: 6,
-    });
   });
 });
 
@@ -230,153 +189,108 @@ test("exact-timescale 30 fps stream on a 60 fps timeline never jumps early to fr
   await withTempDir(async (dir) => {
     const file = join(dir, "exact30.mp4");
     await writeFile(file, "stub");
-    // 30 fps stream with timescale = 30 (1 tick = 33.333 ms) and one dropped frame at slot 2.
-    const indexed = await sourcePictures(file, {
-      probe: async (args) => {
-        if (args.includes("packet=pts,duration,flags")) {
-          return [
-            "packet|pts=0|duration=1|flags=K_",
-            "packet|pts=1|duration=1|flags=__",
-            "packet|pts=3|duration=1|flags=__",
-            "packet|pts=4|duration=1|flags=__",
-          ].join("\n");
-        }
-        return [
-          "stream|index=0|codec_type=video|time_base=1/30|start_pts=0|avg_frame_rate=30/1|r_frame_rate=30/1",
-          "format|format_name=mov,mp4,m4a,3gp,3g2,mj2|start_time=0",
-        ].join("\n");
-      },
-    });
-    expect(indexed).not.toBeNull();
-    expect("ticks" in indexed!.index).toBe(true);
-    if ("ticks" in indexed!.index) {
-      expect(indexed!.index.quantized).toBeUndefined();
-    }
-
-    const sixty = { num: 60, den: 1 };
-    // At t = 1/60 s (16.67 ms), a 30 fps clip must still show frame 0, not jump to frame 1.
-    expect(pictureAt(indexed!.index, frames(0, sixty))).toBe(0n);
-    expect(pictureAt(indexed!.index, frames(1, sixty))).toBe(0n);
-    expect(pictureAt(indexed!.index, frames(2, sixty))).toBe(1n);
-    expect(pictureAt(indexed!.index, frames(3, sixty))).toBe(1n);
-    expect(pictureAt(indexed!.index, frames(4, sixty))).toBe(1n);
-    expect(pictureAt(indexed!.index, frames(5, sixty))).toBe(1n);
-    expect(pictureAt(indexed!.index, frames(6, sixty))).toBe(2n);
-
-    // Wire round-trip keeps quantized unset as well.
-    const wire = readPictureSource(
-      JSON.parse(JSON.stringify(pictureSourceWire(indexed!))),
+    const sources = await indexes(file, dir, async (args) =>
+      args.includes("packet=pts,duration,flags")
+        ? [0, 1, 3, 4]
+            .map((pts) => `packet|pts=${pts}|duration=1|flags=K_`)
+            .join("\n")
+        : "stream|index=0|codec_type=video|time_base=1/30|start_pts=0|avg_frame_rate=30/1|r_frame_rate=30/1\nformat|format_name=mov,mp4,m4a,3gp,3g2,mj2|start_time=0",
     );
-    expect(wire).not.toBeNull();
-    expect(pictureAt(wire!.index, frames(1, sixty))).toBe(0n);
+    for (const index of sources) {
+      expect("ticks" in index).toBe(true);
+      [0, 0, 1, 1, 1, 1, 2].forEach((ordinal, i) =>
+        expectPicture(index, frames(i, sixty), ordinal),
+      );
+    }
   });
 });
+
+test.skipIf(!ready)(
+  "a shifted 60 fps MKV holds the previous picture until each off-grid timestamp",
+  async () => {
+    await withTempDir(async (dir) => {
+      for (const [n, boundary] of [
+        [1, 40_000],
+        [4, 90_000],
+      ] as const) {
+        const file = join(dir, `gap${n}.mkv`);
+        await ffmpeg(
+          ...["-f", "lavfi", "-i", "testsrc2=s=64x36:r=60:d=0.4"],
+          "-vf",
+          `settb=1/1000,setpts=PTS+23*gte(N\\,${n})`,
+          ...["-fps_mode", "vfr", "-enc_time_base", "1/1000"],
+          ...["-c:v", "libx264", "-g", "1", "-threads", "1", file],
+        );
+        for (const index of await indexes(file, dir)) {
+          if (n === 4) expectPicture(index, frames(1, sixty), 1);
+          expectPicture(index, micros(boundary - 400), n - 1);
+          expectPicture(index, micros(boundary - 11), n - 1);
+          expectPicture(index, micros(boundary - 10), n);
+          expectPicture(index, micros(boundary + 15_600), n);
+        }
+      }
+    });
+  },
+);
 
 test.skipIf(!ready)(
   "real FFmpeg 60 fps MKVs with trailing cut packets or dropped frames resolve every frame exactly across sourcePictures, cache, and wire",
   async () => {
     await withTempDir(async (dir) => {
-      const sixty = { num: 60, den: 1 };
-      const raw60 = join(dir, "raw60.mkv");
-      const cut60 = join(dir, "cut60.mkv");
-      const drop60 = join(dir, "drop60.mkv");
-
+      const raw = join(dir, "raw.mkv");
+      const cut = join(dir, "cut.mkv");
+      const encode = [
+        "-c:v",
+        "libx264",
+        "-bf",
+        "2",
+        "-g",
+        "30",
+        "-preset",
+        "ultrafast",
+        "-threads",
+        "1",
+      ];
       await ffmpeg(
         ...["-f", "lavfi", "-i", "testsrc2=s=160x90:r=60"],
-        ...["-frames:v", "180", "-c:v", "libx264", "-bf", "2", "-g", "30"],
-        ...["-preset", "ultrafast", raw60],
+        "-frames:v",
+        "180",
+        ...encode,
+        raw,
       );
-      // Stream-copy with -t leaves a trailing B-frame reorder gap on the final packet.
-      await ffmpeg("-i", raw60, "-t", "2.0", "-c", "copy", cut60);
+      await ffmpeg("-i", raw, "-t", "2.0", "-c", "copy", cut);
+      for (const index of await indexes(cut, dir)) {
+        expect("ticks" in index).toBe(true);
+        for (let f = 0; f <= 120; f++) {
+          expectPicture(index, frames(f, sixty), f);
+          expect(pictureSeek(index, BigInt(f))).toBeGreaterThanOrEqual(f / 60);
+        }
+      }
 
-      // Mid-stream dropped frames at slots 25 and 73.
-      await ffmpeg(
-        ...["-f", "lavfi", "-i", "testsrc2=s=160x90:r=60"],
-        ...["-frames:v", "120", "-vf", "select='not(eq(n\\,25)+eq(n\\,73))'"],
-        ...[
+      for (const rate of [sixty, { num: 60000, den: 1001 }]) {
+        const file = join(dir, `drop${rate.num}.mkv`);
+        await ffmpeg(
+          ...[
+            "-f",
+            "lavfi",
+            "-i",
+            `testsrc2=s=64x36:r=${rate.num}/${rate.den}`,
+          ],
+          ...["-frames:v", "120", "-vf", "select='not(eq(n,25)+eq(n,73))'"],
           "-fps_mode",
           "passthrough",
-          "-c:v",
-          "libx264",
-          "-bf",
-          "2",
-          "-g",
-          "30",
-        ],
-        ...["-preset", "ultrafast", drop60],
-      );
-
-      // 1. cut60.mkv: every frame 0..120 resolves 1:1 (no 40 fps 3k+1 -> 3k drops).
-      const projectDir = join(dir, "proj");
-      await mkdir(projectDir, { recursive: true });
-      const cutIndexed = await sourcePictures(cut60, { projectDir });
-      expect(cutIndexed).not.toBeNull();
-      expect("ticks" in cutIndexed!.index).toBe(true);
-      if ("ticks" in cutIndexed!.index) {
-        expect(cutIndexed!.index.quantized).toBe(true);
-      }
-
-      const cutWire = readPictureSource(
-        JSON.parse(JSON.stringify(pictureSourceWire(cutIndexed!))),
-      );
-      expect(cutWire).not.toBeNull();
-      for (let f = 0; f <= 120; f++) {
-        expect(
-          pictureAt(cutIndexed!.index, frames(f, sixty)),
-          `cut60 frame ${f}`,
-        ).toBe(BigInt(f));
-        expect(
-          pictureAt(cutWire!.index, frames(f, sixty)),
-          `cut60 wire frame ${f}`,
-        ).toBe(BigInt(f));
-        const seek = pictureSeek(cutWire!.index, BigInt(f));
-        expect(seek).toBeGreaterThanOrEqual(f / 60);
-      }
-
-      // Warm disk-cache read in a fresh process preserves quantized: true without re-probing.
-      const moduleUrl = import.meta
-        .resolve("../src/server/media/pictureIndex.ts");
-      const warmJson = await run([
-        process.execPath,
-        "-e",
-        `import { sourcePictures } from ${JSON.stringify(moduleUrl)};
-         const [file, projectDir] = process.argv.slice(1);
-         const res = await sourcePictures(file, { projectDir, probe() { throw new Error("Unexpected ffprobe"); } });
-         console.log(JSON.stringify("ticks" in res.index ? { quantized: res.index.quantized, len: res.index.ticks.length } : null));`,
-        "--",
-        cut60,
-        projectDir,
-      ]);
-      expect(JSON.parse(warmJson.trim())).toEqual({
-        quantized: true,
-        len: cutIndexed!.packets.length,
-      });
-
-      // 2. drop60.mkv: holds predecessor at dropped slots 25 and 73, exact everywhere else.
-      const dropIndexed = await sourcePictures(drop60, { projectDir });
-      expect(dropIndexed).not.toBeNull();
-      expect("ticks" in dropIndexed!.index).toBe(true);
-      if ("ticks" in dropIndexed!.index) {
-        expect(dropIndexed!.index.quantized).toBe(true);
-      }
-
-      const dropWire = readPictureSource(
-        JSON.parse(JSON.stringify(pictureSourceWire(dropIndexed!))),
-      );
-      expect(dropWire).not.toBeNull();
-      let ordinal = 0;
-      for (let f = 0; f < 118; f++) {
-        const isDropped = f === 25 || f === 73;
-        const expected = BigInt(isDropped ? ordinal - 1 : ordinal);
-        if (!isDropped) ordinal++;
-        expect(
-          pictureAt(dropIndexed!.index, frames(f, sixty)),
-          `drop60 frame ${f}`,
-        ).toBe(expected);
-        expect(
-          pictureAt(dropWire!.index, frames(f, sixty)),
-          `drop60 wire frame ${f}`,
-        ).toBe(expected);
+          ...encode,
+          file,
+        );
+        for (const index of await indexes(file, dir)) {
+          expect("ticks" in index).toBe(true);
+          for (let f = 0; f < 122; f++)
+            expectPicture(
+              index,
+              frames(f, rate),
+              f - Number(f >= 25) - Number(f >= 73),
+            );
+        }
       }
     });
   },

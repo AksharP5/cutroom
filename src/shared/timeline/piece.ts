@@ -642,12 +642,8 @@ export type PictureIndex =
       tick: ExactTime;
       offset: ExactTime;
       ticks: ArrayLike<number>;
-      /**
-       * Container timestamps are rounded to integer ticks on a sub-frame clock that cannot
-       * represent the nominal frame interval exactly (for example, 60 fps on Matroska's 1 ms
-       * clock).
-       */
-      quantized?: boolean;
+      /** Ticks per nominal frame, measured from the first presented picture. */
+      step?: ExactTime;
     };
 
 /**
@@ -656,41 +652,6 @@ export type PictureIndex =
  */
 export const isQuantizedStep = (step: ExactTime) =>
   step.d > 1n && step.n >= 2n * step.d;
-
-/**
- * Whether recorded timestamps actually follow a quantized nominal grid (such as 60 fps
- * rounded to 16/17 ms on Matroska's 1 ms clock) rather than genuine variable frame rate.
- */
-export function isQuantizedCadence(
-  ticks: ArrayLike<number>,
-  step: ExactTime,
-): boolean {
-  if (!isQuantizedStep(step) || ticks.length < 2) return false;
-  const loBig = step.n / step.d;
-  if (loBig > BigInt(Number.MAX_SAFE_INTEGER - 1)) return false;
-  const lo = Number(loBig);
-  const hi = lo + 1;
-  const gaps = ticks.length - 1;
-  let onStep = 0;
-  let hasLo = false;
-  let hasHi = false;
-  for (let i = 1; i < ticks.length; i++) {
-    const gap = ticks[i]! - ticks[i - 1]!;
-    if (gap === lo) {
-      onStep++;
-      hasLo = true;
-    } else if (gap === hi) {
-      onStep++;
-      hasHi = true;
-    }
-  }
-  if (onStep * 4 < gaps * 3) return false;
-  const rem = step.n % step.d;
-  const minFrac = rem < step.d - rem ? rem : step.d - rem;
-  const maxUniformRun = (step.d + minFrac - 1n) / minFrac;
-  if (BigInt(onStep) > maxUniformRun && !(hasLo && hasHi)) return false;
-  return true;
-}
 
 /** The start of picture `ordinal` of a variable-rate index. */
 export const pictureStart = (
@@ -753,28 +714,46 @@ export function pictureAt(
         : ordinal;
   }
 
-  // The last picture starting at or before the time plus the lead, found among integers:
-  // `bound` is the latest tick count at or before it, or the nearest tick when a coarse
-  // container clock quantized fractional frame intervals.
-  const { tick, offset, ticks, quantized } = index;
+  const { tick, ticks, step } = index;
+  const grid = step && isQuantizedStep(step) ? step : undefined;
   let bound: number;
-  if (typeof time === "number")
-    bound =
-      (time + MEDIA_ELEMENT_LEAD_SECONDS - secondsOf(offset)) /
-        secondsOf(tick) +
-      (quantized ? 0.5 : 0);
-  else {
-    const since = subtract(add(time, micros(PICTURE_LEAD_US)), offset);
+  let slot: bigint | undefined;
+  if (typeof elapsed === "number") {
+    const position = (elapsed + MEDIA_ELEMENT_LEAD_SECONDS) / secondsOf(tick);
+    bound = Math.floor(position);
+    if (grid && Math.round(position) > bound)
+      slot = BigInt(Math.floor((position * Number(grid.d)) / Number(grid.n)));
+  } else {
+    const since = add(elapsed, micros(PICTURE_LEAD_US));
     const num = since.n * tick.d;
     const den = since.d * tick.n;
-    bound = Number(quantized ? halfUp(num, den) : floorDiv(num, den));
+    const whole = floorDiv(num, den);
+    bound = Number(whole);
+    if (grid && halfUp(num, den) > whole)
+      slot = floorDiv(num * grid.d, den * grid.n);
   }
+  const first = ticks[0]!;
+  const lastTick = first + bound;
   let low = 0;
   let high = ticks.length;
   while (low < high) {
     const middle = Math.floor((low + high) / 2);
-    if (ticks[middle]! <= bound) low = middle + 1;
+    if (ticks[middle]! <= lastTick) low = middle + 1;
     else high = middle;
+  }
+  // A rounded-up packet can start at the nominal slot just reached. Both
+  // ends of the gap must fit distinct slots within one tick, as in picturesOnGrid.
+  if (
+    grid &&
+    slot !== undefined &&
+    low > 0 &&
+    ticks[low] === lastTick + 1 &&
+    slot * grid.n > BigInt(bound) * grid.d
+  ) {
+    const previous = BigInt(ticks[low - 1]! - first) * grid.d;
+    const priorSlot = halfUp(previous, grid.n);
+    if (priorSlot < slot && abs(previous - priorSlot * grid.n) < grid.d)
+      return BigInt(low);
   }
   return BigInt(Math.max(0, low - 1));
 }
