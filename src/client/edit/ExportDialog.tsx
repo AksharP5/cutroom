@@ -14,6 +14,7 @@ import {
   ExportOptionsSchema,
   ExportDefaultsSchema,
   ExportLoudnessSchema,
+  ExportSceneSchema,
   exportLoudnessTargets,
   GifLoopSchema,
   ExportMaxBitrateSchema,
@@ -26,6 +27,7 @@ import type {
   ExportFormat,
   ExportLoudness,
   ExportQuality,
+  ExportScene,
   ExportSize,
   ResolveExport,
 } from "../../shared/export";
@@ -48,6 +50,7 @@ import {
 import type { ExportJob } from "./export";
 import { formatTimecode } from "../../shared/timeline/timecode";
 import { stemProblem } from "../../shared/timeline/loudness";
+import { SCENE_NAMES } from "../../shared/timeline/scene";
 import { TimecodeText } from "../components/TimecodeText";
 import { useTimeline } from "./timeline";
 import { captureFrame } from "./capture";
@@ -340,6 +343,8 @@ function ExportDialog({
   // A Resolve export links the media and renders its layers as MOV, so the file settings rest.
   const format: ExportFormat = forResolve ? "mov" : target;
   const video = !forResolve && format !== "wav";
+  const [scene, setScene] = useState<ExportScene | "cut">("cut");
+  const hasScenes = video && timeline?.clips.some((clip) => clip.scene);
   const [copyMedia, setCopyMedia] = useState(false);
   const [resolveExport, setResolveExport] = useState<
     "working" | ResolveExport | null
@@ -609,6 +614,7 @@ function ExportDialog({
       chapters: chapters || undefined,
       captions: captions ? "srt" : undefined,
       stems: stems || undefined,
+      scene: hasScenes && scene !== "cut" ? scene : undefined,
     });
     if (!parsed.success) {
       setError(parsed.error.issues[0].message);
@@ -823,6 +829,23 @@ function ExportDialog({
                       ]}
                     />
                   </label>
+                  {hasScenes && (
+                    <label className="export-field">
+                      <span className="export-label">Scene</span>
+                      <SelectMenu<ExportScene | "cut">
+                        label="Scene"
+                        value={scene}
+                        onChange={setScene}
+                        options={[
+                          { value: "cut", label: "As cut" },
+                          ...ExportSceneSchema.options.map((value) => ({
+                            value,
+                            label: SCENE_NAMES[value],
+                          })),
+                        ]}
+                      />
+                    </label>
+                  )}
                   {forResolve && (
                     <label className="export-check">
                       <input

@@ -161,6 +161,7 @@ import { prepareRampExport } from "./rampExport";
 import { prepareRampPreview, rampSliceResponse } from "./rampPreview";
 import { SOUND_PARAM, soundPreview, soundResponse } from "./soundPreview";
 import { frameTime, toSeconds } from "../../shared/timeline/apply";
+import { sceneExport } from "./sceneExport";
 import { formatTimecode } from "../../shared/timeline/timecode";
 import { parseFps } from "@hyperframes/core";
 import {
@@ -538,7 +539,7 @@ export function createHyperframesApi(
       store.document(project),
     ]);
     const scope = compositionScope(composition);
-    const { lengths } = await mediaFacts(
+    const { lengths, sizes } = await mediaFacts(
       project,
       composition,
       mediaSources(source.content, scope),
@@ -580,6 +581,7 @@ export function createHyperframesApi(
     return {
       parsed,
       timeline,
+      sizes,
       size: {
         width: size("data-width", 1920),
         height: size("data-height", 1080),
@@ -832,6 +834,7 @@ export function createHyperframesApi(
             chapters: input.chapters,
             captions: input.captions,
             stems: input.stems,
+            scene: input.scene,
           },
         }),
       },
@@ -946,6 +949,8 @@ export function createHyperframesApi(
       throw new HttpError(400, "A GIF has no sound to deliver at a loudness.");
     if (cutroom.stems && format !== "wav")
       throw new HttpError(400, "Stems need a WAV export.");
+    if (cutroom.scene && format === "wav")
+      throw new HttpError(400, "Choose a video format to override the scene.");
     if (format === "wav" && (cutroom.chapters || cutroom.captions))
       throw new HttpError(
         400,
@@ -956,6 +961,7 @@ export function createHyperframesApi(
     const {
       parsed,
       timeline,
+      sizes,
       size: composed,
       variables,
       offline,
@@ -967,10 +973,12 @@ export function createHyperframesApi(
     if (!overrides.success)
       throw new HttpError(400, formatValidationError(overrides.error));
     const values = await variables(overrides.data.variables);
+    const scene =
+      cutroom.scene && sceneExport(parsed, cutroom.scene, composed, sizes);
     const missing = await offline(
       format === "wav"
         ? timeline.clips.filter((clip) => clip.hasAudio)
-        : timeline.clips,
+        : (scene?.clips ?? timeline.clips),
       values,
     );
     if (missing.length)
@@ -1010,7 +1018,10 @@ export function createHyperframesApi(
     const frames = cutroom.range ?? { start: 0, end: timeline.duration };
     const names = sidecarNames(cutroom.filename, cutroom);
     const sidecars = [];
-    let captionSources;
+    const sourceSnapshot: Record<string, string> = {};
+    if (scene || names.captions)
+      sourceSnapshot[resolve(project.path, source)] =
+        scene?.html ?? parsed.html;
     if (names.chapters)
       sidecars.push({
         filename: names.chapters,
@@ -1019,15 +1030,8 @@ export function createHyperframesApi(
     if (names.captions) {
       const placed = await placedCaptions(project, source, parsed, true);
       if (!placed.length) throw new HttpError(400, noCaptions);
-      captionSources = {
-        [resolve(project.path, source)]: parsed.html,
-        ...Object.fromEntries(
-          placed.map(({ file, content }) => [
-            resolve(project.path, file),
-            content,
-          ]),
-        ),
-      };
+      for (const { file, content } of placed)
+        sourceSnapshot[resolve(project.path, file)] = content;
       const seconds = {
         start: toSeconds(frames.start, timeline.fps),
         end: toSeconds(frames.end, timeline.fps),
@@ -1096,7 +1100,7 @@ export function createHyperframesApi(
       {
         ...cutroom,
         sidecars,
-        sourceSnapshot: captionSources,
+        sourceSnapshot,
         directory,
         range,
         size: { width: size.width, height: size.height },

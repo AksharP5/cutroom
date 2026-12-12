@@ -7,8 +7,10 @@ import { z } from "zod";
 import { ExportJobSchema } from "../src/shared/export";
 import { AGENT_HEADER } from "../src/shared/review";
 import { emptyTimelineSettings } from "../src/shared/timeline/schema";
+import { newTrack } from "../src/shared/timeline/tracks";
 import { renderCaptions } from "../src/server/captions/captions";
 import { createHyperframesApi } from "../src/server/hyperframes/api";
+import { browserExecutable } from "../src/server/hyperframes/render";
 import { createMcpServer } from "../src/server/mcp/server";
 import { createTimelineRoutes } from "../src/server/timeline/routes";
 import { projectFixture } from "./project-fixture";
@@ -45,6 +47,78 @@ const result = <T>(schema: z.ZodType<T>, value: unknown) => {
     .parse(value).structuredContent.result;
 };
 const Started = z.object({ jobId: z.string(), outputPath: z.string() });
+
+test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
+  "MCP exports the screen where it overlaps a locked camera, keeping the camera's sound and the saved cut",
+  async () => {
+    const f = await fixture();
+    try {
+      const size = { width: 320, height: 240 };
+      const p = await f.store.create({ name: "Demo", duration: 1, ...size });
+      const start = (scene?: string) =>
+        f.client.callTool({
+          name: "export_start",
+          arguments: { projectId: p.id, scene },
+        });
+      expect((await start("screen")).isError).toBe(true);
+      for (const color of ["red", "blue"]) {
+        const frequency = color === "red" ? 440 : 880;
+        await Bun.$`ffmpeg -v error -f lavfi -i color=${color}:size=320x240:rate=30:d=1 -f lavfi -i sine=f=${frequency}:r=48000:d=1 -c:v libx264 -c:a pcm_s16le ${join(p.path, `${color}.mkv`)}`;
+      }
+      const html = `<!doctype html><html><body><main data-composition-id="main" data-width="320" data-height="240" data-duration="1" data-fps="30" data-no-timeline>
+        <video id="screen" src="blue.mkv" data-has-audio="true" muted data-cutroom-muted data-track-index="0" data-start="0.2" data-duration="0.6" data-link="pair" data-cutroom-scene="camera" data-hidden style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain"></video>
+        <video id="camera" src="red.mkv" data-has-audio="true" data-track-index="1" data-start="0" data-duration="1" data-link="pair" data-cutroom-scene="camera" style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain"></video>
+      </main></body></html>`;
+      const page = join(p.path, "index.html");
+      await writeFile(page, html);
+      const document = await f.store.document(p);
+      document.timelines["index.html"] = {
+        ...emptyTimelineSettings(),
+        tracks: [{ ...newTrack(1, "video"), locked: true }],
+        sources: {
+          "red.mkv": { role: "camera", size },
+          "blue.mkv": { role: "screen", size },
+        },
+      };
+      await f.store.writeDocument(p, document);
+      const saved = await readFile(join(p.path, "cutroom.json"), "utf8");
+      const render = async (scene?: string) => {
+        const { jobId, outputPath } = result(Started, await start(scene));
+        let job;
+        do {
+          await Bun.sleep(200);
+          job = result(
+            ExportJobSchema,
+            await f.client.callTool({
+              name: "export_status",
+              arguments: { jobId },
+            }),
+          );
+        } while (job.status === "rendering");
+        expect(job.status, job.error ?? "").toBe("complete");
+        const audio =
+          await Bun.$`ffmpeg -v error -i ${outputPath} -map 0:a -c:a pcm_f32le -f hash -hash sha256 -`.text();
+        return { audio, outputPath };
+      };
+      const cut = await render();
+      const screen = await render("screen");
+      expect(screen.audio).toBe(cut.audio);
+      const pixels = (
+        await Bun.$`ffmpeg -v error -i ${screen.outputPath} -vf scale=1:1 -pix_fmt rgb24 -f rawvideo -`.quiet()
+      ).stdout;
+      expect(pixels.length).toBe(30 * 3);
+      for (let frame = 0; frame < 30; frame++) {
+        const blue = frame >= 6 && frame < 24;
+        expect(pixels[frame * 3 + (blue ? 2 : 0)]).toBeGreaterThan(220);
+      }
+      expect(await readFile(page, "utf8")).toBe(html);
+      expect(await readFile(join(p.path, "cutroom.json"), "utf8")).toBe(saved);
+    } finally {
+      await f.close();
+    }
+  },
+  60_000,
+);
 
 test.skipIf(!Bun.which("ffmpeg"))(
   "WAV exports keep all three stems on the marked sample grid, before Main",
