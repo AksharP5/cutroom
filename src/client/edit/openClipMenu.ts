@@ -164,12 +164,12 @@ export function openClipMenu(
           { clipIds: clips.map((clip) => clip.id) },
           "Syncing by sound…",
         ),
-      onNormalize: (clips) =>
+      onNormalize: (clips, mode) =>
         void applyPlan(
           projectId,
           view.composition,
           "loudness",
-          { clipIds: clips.map((clip) => clip.id) },
+          { clipIds: clips.map((clip) => clip.id), mode },
           "Measuring loudness…",
         ),
     }),

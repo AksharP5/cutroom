@@ -47,6 +47,8 @@ const SourceLayerSchema = z.object({
     .optional(),
   /** Absent for a plain full-frame clip, drawn as a straight copy of the source. */
   placement: PlacementSchema.optional(),
+  /** A prepared cutout keeps its alpha even when its box fills the frame. */
+  cutout: z.literal(true).optional(),
   /** The clip's colour grade, drawn as a 3D LUT baked from it before placement. */
   grade: GradeSchema.optional(),
   /**
@@ -86,8 +88,16 @@ const SourceSegmentSchema = SourceLayerSchema.extend({
   kind: z.literal("source"),
   start: frame,
   end: frame,
-  /** The ids of the clips drawn over the picture, each a transparent layer, in track order. */
-  overlays: z.array(z.string()).min(1).optional(),
+  /** Captured overlay ids and prepared cutouts in paint order. */
+  overlays: z
+    .array(
+      z.union([
+        z.string(),
+        SourceLayerSchema.extend({ clipStart: frame, cutout: z.literal(true) }),
+      ]),
+    )
+    .min(1)
+    .optional(),
   clipStart: frame.optional(),
   /**
    * The pictures beneath the top one that still show, bottom-up, each placed over the ones before
@@ -135,6 +145,7 @@ export function foregroundSpans(segments: DirectPlan["segments"]) {
   for (const segment of segments) {
     if (segment.kind !== "source") continue;
     for (const overlay of segment.overlays ?? []) {
+      if (typeof overlay !== "string") continue;
       const previous = spans.findLast((span) => span.overlay === overlay);
       if (previous?.end === segment.start) previous.end = segment.end;
       else spans.push({ start: segment.start, end: segment.end, overlay });

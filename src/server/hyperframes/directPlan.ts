@@ -10,6 +10,8 @@ import type { Fps } from "../../shared/timeline/schema.ts";
 import { emptyTimelineSettings } from "../../shared/timeline/schema.ts";
 import { frameTime } from "../../shared/timeline/time.ts";
 import { toSeconds } from "../../shared/timeline/apply.ts";
+import { BACKGROUND_ATTRIBUTE } from "../../shared/timeline/background.ts";
+import { EXPORT_FOLDER } from "../matte/export.ts";
 import { GRADE_ATTRIBUTE, readGrade } from "../../shared/timeline/grade.ts";
 import type { Grade } from "../../shared/timeline/grade.ts";
 import { LOOK_ATTRIBUTE } from "../../shared/timeline/look.ts";
@@ -662,6 +664,7 @@ export function planDirectExport(
     Refusal & { element: Element; edge: "in" | "out" })[] = [];
   const adjustments: (Frames & { track: number; grade: Grade })[] = [];
   const pictures: Element[] = [];
+  const cutouts = new Set<Element>();
   const colorGroups = new Map<string, string | undefined>();
   const ids = new Set([attribute(root, "id")]);
   const stacking: Stacking = {
@@ -711,6 +714,12 @@ export function planDirectExport(
     if (element.tagName === "audio") continue;
     if (element.tagName === "video" || element.tagName === "img")
       pictures.push(element);
+    if (
+      element.tagName === "video" &&
+      attribute(element, BACKGROUND_ATTRIBUTE) !== undefined &&
+      attribute(element, "src")?.startsWith(`${EXPORT_FOLDER}/`)
+    )
+      cutouts.add(element);
     const layer = attribute(element, ADJUSTMENT_ATTRIBUTE) !== undefined;
     const adjustment = isGradedAdjustment(element);
     const region = attribute(element, REGION_ATTRIBUTE);
@@ -862,10 +871,11 @@ export function planDirectExport(
     const activeAdjustments = adjustments.filter(
       (layer) => layer.start <= start && start < layer.end,
     );
-    // Overlays paint over the highest picture beneath them, which must hide every lower one.
+    // A cutout can sit on either side of a title. At the bottom it shows the page colour.
     const stacked = showing.toSorted((a, b) => level(a) - level(b));
     const below = stacked.findLastIndex(
-      ({ element }) => !overlayClips.has(element),
+      ({ element }, index) =>
+        !overlayClips.has(element) && (index === 0 || !cutouts.has(element)),
     );
     const foregrounds = stacked.slice(below + 1);
     const underneath = stacked[below];
@@ -882,8 +892,13 @@ export function planDirectExport(
     const fading = dissolves.filter(
       (span) => span.start <= start && start < span.end,
     );
-    const place = (clip: Clip) =>
-      placedClip(
+    const place = (clip: Clip) => {
+      const cutout = cutouts.has(clip.element);
+      if (cutout) {
+        const fade = fading.find((span) => span.element === clip.element);
+        if (fade) return fade;
+      }
+      const placed = placedClip(
         {
           ...clip.element,
           attrs: clip.element.attrs.filter(
@@ -894,7 +909,17 @@ export function planDirectExport(
         },
         { width, height, beneath: null },
         colorGroups,
+        cutout,
       );
+      if ("reason" in placed) return placed;
+      return {
+        src: attribute(clip.element, "src")!,
+        mediaStart: seconds(
+          attribute(clip.element, "data-media-start") ?? "0",
+        )!,
+        ...placed,
+      };
+    };
     // A zoom punches into the full-frame video it magnifies, on either side of a dissolve. A
     // zoomed still, placed clip or title goes to the browser.
     const zooming = zoomSpans.find(
@@ -946,10 +971,6 @@ export function planDirectExport(
         const [fade] = fades;
         layers.unshift({
           clip,
-          src: attribute(clip.element, "src")!,
-          mediaStart: seconds(
-            attribute(clip.element, "data-media-start") ?? "0",
-          )!,
           ...drawn,
           ...(zoom && { zoom }),
           ...(fade && {
@@ -963,6 +984,7 @@ export function planDirectExport(
         const { placement } = drawn;
         covered =
           !fade &&
+          !drawn.cutout &&
           !drawn.still &&
           (!placement ||
             coversFrame(
@@ -1012,7 +1034,7 @@ export function planDirectExport(
       }
       return layers;
     };
-    let overlays: string[] | undefined;
+    let overlays: SourceSegment["overlays"];
     let drawn: PictureLayer[] | Refusal;
     if (effect) drawn = effect;
     else if (
@@ -1069,8 +1091,30 @@ export function planDirectExport(
           reason: `"${label}" needs the whole frame because ${unsupported}`,
         };
       else {
-        overlays = foregrounds.map(({ element }) => attribute(element, "id")!);
         drawn = base;
+        overlays = [];
+        let pictures = base.length;
+        for (const clip of foregrounds) {
+          const { element } = clip;
+          if (!cutouts.has(element)) {
+            overlays.push(attribute(element, "id")!);
+            continue;
+          }
+          const cutout = place(clip);
+          if ("reason" in cutout) {
+            drawn = cutout;
+            break;
+          }
+          if (++pictures > 4) {
+            drawn = { reason: "More than four pictures show at once" };
+            break;
+          }
+          overlays.push({
+            ...cutout,
+            cutout: true,
+            clipStart: clip.start,
+          });
+        }
       }
     } else drawn = pictureStack(stacked);
     // Names the zoomed overlay the browser must draw, since another zoom may cover the frame too.
@@ -1171,7 +1215,8 @@ export function placedClip(
   frame: { width: number; height: number; beneath: string | null },
   /** The grade of each `<hf-color-group>` in the composition, by id. */
   colorGroups: ReadonlyMap<string, string | undefined>,
-): Pick<SourceSegment, "still" | "placement" | "grade"> | Refusal {
+  cutout = false,
+): Pick<SourceSegment, "still" | "placement" | "grade" | "cutout"> | Refusal {
   const id = attribute(element, "id") ?? "a clip";
   const image = element.tagName === "img";
   if (element.tagName !== "video" && !image)
@@ -1180,6 +1225,7 @@ export function placedClip(
   const extra = element.attrs.find(
     (entry) =>
       !allowed.has(entry.name) &&
+      !(cutout && entry.name === BACKGROUND_ATTRIBUTE) &&
       entry.name !== GRADE_ATTRIBUTE &&
       !(entry.name === "data-color-group" && colorGroups.has(entry.value)),
   );
@@ -1273,8 +1319,13 @@ export function placedClip(
     placement.rotation === 0 &&
     Object.values(crop).every((edge) => edge === 0) &&
     placement.opacity === 1;
-  if (plain) return grade;
+  if (plain && !cutout) return grade;
   // The worker refuses a video whose shape differs from the frame's, so its picture fills the box.
   if (!shown) return { reason: `${id} is cropped away` };
+  if (cutout) {
+    if (placement.rotation || placement.opacity < 1)
+      return { reason: `${id} is a rotated or faded cutout` };
+    return { cutout, placement, ...grade };
+  }
   return { placement, ...grade };
 }

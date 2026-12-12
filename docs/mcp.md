@@ -303,7 +303,13 @@ An entry is an effect, `{ type, params, enabled, label, id }`, or a preset, `{ p
 
 `audio_carve` makes room for the voice without lowering the whole bed: it cuts the bed only in the bands the voices speak in, keeping its low end and air. `bed` and `voices` work as for `audio_duck`, and `strength`, 0 to 1 (default 0.25), sets how deep and how many cuts. The cuts are peaking effects in the bed's `fx`, marked `carve`, replacing any earlier carve. The reply's `measured` gives each cut's `freq`, `gainDb` and `q`. One undo step.
 
-`audio_loudness` measures with an EBU R128 meter and normalizes clips as gain only. With `clipIds`, it sets each clip's gain so it reaches `target` LUFS (default -16), up to +12 dB, as one undo step; `measured.clips` gives each one's measured loudness, true peak and resulting level. With `jobId`, it changes nothing and measures a finished export's file: `lufs` (integrated) and `truePeak` (dBTP). To deliver a mix at a loudness, pass `loudness` to [`export_start`](#export).
+`audio_loudness` measures with an EBU R128 meter. With `clipIds`, it measures the source at unity gain and replaces clip gains in one undo step, up to +12 dB. By default it sets each clip to reach `target` LUFS (default -16). `measured.clips` gives each one's measured loudness, true peak and resulting level.
+
+Pass `clipIds` and `mode: "even"` to reduce loudness differences across up to 1,000 clips. Cutroom moves each clip halfway to the duration-weighted median loudness, by at most 6 dB. Clips shorter than 0.4 seconds or below the meter's gate follow the nearest measurable clip selected on their track. Include at least one measurable clip of 0.4 seconds or longer per track. A common trim of up to 12 dB targets -3 dBFS at the 95th percentile of sample peaks. Individual gains then come down as needed to keep peaks at or below -2 dBFS. `target` does not apply.
+
+In even mode, each entry in `measured.clips` gives `clipId`, source LUFS `measured`, `samplePeak` in dBFS (`null` for silence), `gainDb`, linear `volume` and resulting LUFS `reaches`. `measured.spread.before` and `.after` give the standard deviation of clip LUFS, excluding clips with no loudness reading.
+
+With `jobId`, `audio_loudness` changes nothing and measures a finished export's file: `lufs` (integrated) and `truePeak` (dBTP). To deliver a mix at a loudness, pass `loudness` to [`export_start`](#export).
 
 With neither `clipIds` nor `jobId`, `audio_loudness` changes nothing and measures the timeline's mix, the same figures the Mixer's Main strip shows: `lufs` (integrated), `range` (LRA) and `truePeak` (dBTP) after Main; `loudest` and `quietest`, up to three 3-second stretches above -50 LUFS as `{start, end, lufs}` in frames; and `stems.dialogue`, `stems.music` and `stems.effects` before Main, each with `lufs`, `peak` and its `tracks`. A track's role picks its stem; without one, voice and camera sound is dialogue and other sound is music. `truePeak` is the mix before the export's peak guard. The first call on a long timeline waits for its sound to render; later fader or Main changes measure again in seconds.
 
@@ -461,6 +467,8 @@ A video clip's `background` is null while it keeps its background. Once removed,
 ```
 
 The edit is one undo step, and the matte job runs after it. Setting `{"mode": "remove"}` again on a failed clip retries it. Shrink and soften take whole source pixels, 0 to 8. Audio, titles, scenes, images and adjustment layers have no background.
+
+To put words behind the subject, place the video on V1, a title on V2 and the same stretch of video on V3. Remove the background on V3 only. At the timeline's size and rate, `export_start` can composite the cutout over the title in MP4 without whole-frame capture.
 
 `matte_status` reports the model (`ready`, `missing` with `bytes`, `downloading` or `failed`), every matte job in the project with its progress, and each video clip's `background`. Poll it when you need the cutout before rendering; an export waits for missing mattes by itself. `matte_cancel` stops a job and keeps the frames already made; the clip stays `mode: "remove"` until set back. `matte_download` fetches the 168 MB model, once, and always asks first.
 

@@ -17,6 +17,7 @@ import { createMediaService } from "../src/server/media/service";
 import { encodePeaks } from "../src/server/media/peaks";
 import { FilmstripSchema } from "../src/server/media/protocol";
 import { JobStateSchema } from "../src/shared/jobs";
+import { readVideoTrack } from "../src/client/pipeline/mp4";
 import { fileFingerprint } from "../src/shared/media";
 import { projectFixture } from "./project-fixture";
 
@@ -181,6 +182,89 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
       expect(changed.state.status).toBe("running");
     } finally {
       await restarted?.dispose();
+      await routes.dispose();
+      await fixture.close();
+    }
+  },
+  15000,
+);
+
+test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
+  "an H.264 Matroska recording reaches the footage pipeline as an MP4 copy on its own clock, its file untouched",
+  async () => {
+    const fixture = await projectFixture();
+    const routes = createMediaRoutes(fixture.store);
+    fixture.app.route("/api/cutroom", routes);
+    try {
+      const project = await fixture.store.create({ name: "Recording" });
+      const source = join(project.path, "recording.mkv");
+      await ffmpeg([
+        "-itsoffset",
+        "0.5",
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc2=size=320x180:rate=60:duration=2",
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=sample_rate=48000:duration=2",
+        "-c:v",
+        "libx264",
+        "-preset",
+        "ultrafast",
+        "-bf",
+        "2",
+        "-c:a",
+        "pcm_s24le",
+        source,
+      ]);
+      const original = await readFile(source);
+      const base = `/projects/${project.id}/media`;
+      expect(
+        (await fixture.request(`${base}/source?path=recording.mkv`)).status,
+      ).toBe(404);
+      const copy = await ready(() =>
+        fixture.request(`${base}/proxy?path=recording.mkv`),
+      );
+      expect(copy.status).toBe(200);
+      expect(copy.headers.get("content-type")).toBe("video/mp4");
+      const bytes = new Uint8Array(await copy.arrayBuffer());
+      const track = await readVideoTrack(
+        async (start, end) => bytes.slice(start, end),
+        bytes.length,
+        { allowInitialDelay: true },
+      );
+      const probed = Bun.spawnSync([
+        "ffprobe",
+        "-v",
+        "error",
+        "-select_streams",
+        "v:0",
+        "-show_entries",
+        "packet=pts_time",
+        "-of",
+        "csv=p=0",
+        source,
+      ]);
+      const times = probed.stdout
+        .toString()
+        .trim()
+        .split("\n")
+        .map(Number)
+        .sort((a, b) => a - b);
+      expect(track.codec).toStartWith("avc1.");
+      expect(times[0]).toBe(0.5);
+      expect(
+        track.shown.map((index) => track.samples[index]!.time.toFixed(3)),
+      ).toEqual(times.map((time) => time.toFixed(3)));
+      expect(await readFile(source)).toEqual(original);
+      await symlink(source, join(project.path, ".hidden.mkv"));
+      const hidden = await ready(() =>
+        fixture.request(`${base}/proxy?path=.hidden.mkv`),
+      );
+      expect(hidden.status).toBe(404);
+    } finally {
       await routes.dispose();
       await fixture.close();
     }
