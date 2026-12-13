@@ -247,8 +247,9 @@ function dnFft(re, im, sign) {
 /**
  * Spectral noise reduction. Each bin's noise floor is the lowest smoothed power
  * it held over the last 1.5 s, a Wiener gain removes the share that floor
- * explains, never by more than Reduction, and the gain rises in 5 ms and falls
- * over 80 ms so onsets are not clipped and word tails fade with the room.
+ * explains, never by more than Reduction, and the gain rises over one hop (under
+ * 3 ms) and falls over 80 ms so onsets and consonant releases keep their level
+ * and word tails fade with the room.
  * Channels share one gain per bin, so a stereo image does not wander.
  *
  * Output runs one frame behind the input whatever the block size, which is
@@ -259,7 +260,7 @@ class HfDenoise extends AudioWorkletProcessor {
     super();
     this.p = o.processorOptions || {};
     const hopSeconds = DN_HOP / sampleRate;
-    this.rise = Math.exp(-hopSeconds / 0.005);
+    this.rise = Math.exp(-1);
     this.fall = Math.exp(-hopSeconds / 0.08);
     this.smoothing = Math.exp(-hopSeconds / 0.025);
     this.subLength = Math.ceil(DN_WINDOW_SECONDS / hopSeconds / DN_SUBWINDOWS);
