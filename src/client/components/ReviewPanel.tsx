@@ -341,6 +341,8 @@ export function ReviewPanel({
     // A click leaves focus on note controls, so only focus the keyboard brought holds the rows.
     const focusIn = (event: FocusEvent) =>
       setFocusInside(reachedByKeyboard(event.target as Element));
+    // A click on the control that already has focus fires no focusin, so a press ends that hold.
+    const press = () => setFocusInside(false);
     const focusOut = (event: FocusEvent) => {
       if (element.contains(event.relatedTarget as Node | null)) return;
       const target = event.target as HTMLElement;
@@ -370,11 +372,13 @@ export function ReviewPanel({
     element.addEventListener("pointerenter", enter);
     element.addEventListener("pointerleave", leave);
     element.addEventListener("focusin", focusIn);
+    element.addEventListener("pointerdown", press);
     element.addEventListener("focusout", focusOut);
     return () => {
       element.removeEventListener("pointerenter", enter);
       element.removeEventListener("pointerleave", leave);
       element.removeEventListener("focusin", focusIn);
+      element.removeEventListener("pointerdown", press);
       element.removeEventListener("focusout", focusOut);
     };
   }, []);

@@ -255,7 +255,10 @@ test("an unreadable review file shows its error without the empty state", async 
   await writeFile(join(project.path, ".cutroom", "review.json"), "{oops");
   await page.goto(`/#project/${project.id}`);
   await page.getByRole("button", { name: "Review", exact: true }).click();
-  const panel = page.getByRole("region", { name: "Review notes" });
+  const panel = page.getByRole("region", {
+    name: "Review notes",
+    exact: true,
+  });
   await expect(panel.getByRole("alert")).toContainText("is unreadable");
   await expect(panel.getByText("Nothing to review")).toHaveCount(0);
 });
@@ -716,14 +719,14 @@ test("Review holds the agent's rows while you read them and hands keyboard focus
     const accept = rows
       .nth(1)
       .getByRole("button", { name: "Accept", exact: true });
-    // The panel settles from its opening motion first.
-    await expect
-      .poll(async () => {
-        const y = (await accept.boundingBox())!.y;
-        await page.waitForTimeout(100);
-        return Math.abs((await accept.boundingBox())!.y - y);
-      })
-      .toBeLessThan(0.01);
+    // Measured against the panel in one frame, as the panel may still be finishing its entrance.
+    const offset = () =>
+      accept.evaluate(
+        (button) =>
+          button.getBoundingClientRect().y -
+          button.closest(".review-panel")!.getBoundingClientRect().y,
+      );
+    const before = await offset();
     const box = (await accept.boundingBox())!;
     const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
     await page.mouse.move(point.x, point.y);
@@ -736,7 +739,15 @@ test("Review holds the agent's rows while you read them and hands keyboard focus
     await expect(shown).toBeVisible();
     await expect(acceptAll).toHaveAttribute("aria-disabled", "true");
     await expect(rows).toHaveCount(2);
-    expect((await accept.boundingBox())!.y).toBeCloseTo(box.y, 0);
+    expect(await offset()).toBeCloseTo(before, 0);
+
+    // Accept all does nothing while changes are held back.
+    await acceptAll.click({ force: true });
+    const settled = await accept.boundingBox();
+    if (!settled) throw new Error("Accept all took the held changes");
+    point.x = settled.x + settled.width / 2;
+    point.y = settled.y + settled.height / 2;
+    await page.mouse.move(point.x, point.y);
 
     // Accept leaves the row in place, so a second click lands on nothing.
     await page.mouse.click(point.x, point.y);
