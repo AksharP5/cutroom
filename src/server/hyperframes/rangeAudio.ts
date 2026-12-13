@@ -94,6 +94,7 @@ export function rangeMix(input: {
     "allpass-phaser",
     "worklet-bitcrush",
     "worklet-pitchshift",
+    "worklet-denoise",
   ]);
   if (
     [masterChain, ...busChains].some(
