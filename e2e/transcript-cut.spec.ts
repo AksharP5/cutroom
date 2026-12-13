@@ -639,14 +639,14 @@ test("a Script cut shows from its reply, without waiting for the panel's refresh
   await expect(word("two")).not.toHaveClass(/word-cut/);
 });
 
-test("Script Undo shows the restored words once the step answers, without waiting for file events or the media list", async ({
+test("Script Undo shows the restored words without waiting for the media list", async ({
   page,
   request,
 }) => {
   const project = ProjectSchema.parse(
     await (
       await request.post("/api/cutroom/projects", {
-        data: { name: "Undo from the answer" },
+        data: { name: "Undo before the media list" },
       })
     ).json(),
   );
@@ -682,8 +682,6 @@ test("Script Undo shows the restored words once the step answers, without waitin
     },
   });
   expect(imported.ok()).toBe(true);
-  // No file event reaches the page, so only the step's own answer can start the Script's read.
-  await page.route(`**${url}/events*`, (route) => route.abort());
 
   await page.goto(`/#project/${project.id}`);
   await page.getByRole("button", { name: "Script", exact: true }).click();

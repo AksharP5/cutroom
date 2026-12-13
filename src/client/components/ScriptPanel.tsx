@@ -41,11 +41,7 @@ import {
 } from "./CaptionControls";
 import { ApiError, api, json, timecode } from "../api";
 import { queueNoteChange, scriptEdits } from "../edit/noteStore";
-import {
-  compositionName,
-  ROOT_COMPOSITION,
-  useTimeline,
-} from "../edit/timeline";
+import { compositionName, ROOT_COMPOSITION } from "../edit/timeline";
 import { DRAG_THRESHOLD } from "../timeline/gesture";
 import { ValueCell } from "../edit/inspector/ValueField";
 import { useFps, useWorkspace } from "../workspace";
@@ -300,17 +296,13 @@ export const ScriptPanel = memo(function ScriptPanel({
     });
   }, [projectId]);
 
-  // A saved timeline change, such as an Undo's answer, reads the script without waiting for its file event.
-  const timelineRevision = useTimeline((state) =>
-    state.projectId === projectId ? state.view?.revision : undefined,
-  );
   useEffect(() => {
     if (!visible) return;
     void refresh().catch((error: unknown) =>
       setError(error instanceof Error ? error.message : String(error)),
     );
     return () => refreshRequest.current?.abort();
-  }, [visible, refresh, revision, timelineRevision]);
+  }, [visible, refresh, revision]);
   useEffect(() => () => refreshRequest.current?.abort(), []);
 
   const clips = useMemo(() => {
