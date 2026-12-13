@@ -25,6 +25,7 @@ import type {
 import { framesAfter, framesBefore } from "../../shared/timeline/transition";
 import { versionsAtEdge } from "../../shared/timeline/versions";
 import { formatWindows } from "./composition";
+import { mapRegionTiming } from "./regions";
 import type { ParsedComposition } from "./composition";
 import { elementClip } from "../../shared/timeline/element";
 
@@ -218,17 +219,21 @@ export function planFormat(
             ];
           }),
         ),
-      region: region && {
-        ...region,
-        in: local(region.in),
-        out: local(region.out),
-      },
+      region: region && mapRegionTiming(region, local),
       title: title && {
         ...title,
         in: { ...title.in, frames: local(title.in.frames) },
         out: { ...title.out, frames: local(title.out.frames) },
       },
     };
+    if (region?.zoomWindow && next.region?.zoomWindow) {
+      const { offset, duration } = region.zoomWindow;
+      const origin = subtract(oldStart, frames(offset, oldRate));
+      const first = snap(origin);
+      next.region.zoomWindow.offset = start - first;
+      next.region.zoomWindow.duration =
+        snap(add(origin, frames(duration, oldRate))) - first;
+    }
     const validated = ClipSchema.safeParse(next);
     if (!validated.success)
       throw new TimelineError(

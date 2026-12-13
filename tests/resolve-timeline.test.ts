@@ -330,6 +330,31 @@ test("V1 is the storyline, upper tracks are lanes and each audio track keeps its
   );
 });
 
+test("cutting both ramps of a punch-in keeps the XML position and scale keys at their source times", () => {
+  const keys = (...cuts: number[]) => {
+    const { fcpxml } = edit([
+      { type: "remove", clipIds: ["inset"] },
+      {
+        type: "setClip",
+        clipId: "b",
+        region: {
+          effect: "zoom",
+          box: { x: 0.6, y: 0.1, width: 0.2, height: 0.2 },
+          in: 30,
+          out: 20,
+        },
+      },
+      ...cuts.map((at) => ({ type: "split" as const, at })),
+    ]);
+    return (
+      fcpxml.match(/<keyframe time="[^"]+" value="[^"]+"\/>/g) ?? []
+    ).sort();
+  };
+  const original = keys();
+  expect(original.length).toBeGreaterThan(0);
+  expect(keys(140, 260)).toEqual(original);
+});
+
 test("transforms carry in Resolve's units and eased keyframes are drawn frame by frame", () => {
   const { fcpxml } = edit();
   const inset = fcpxml.slice(fcpxml.indexOf('lane="1"'));

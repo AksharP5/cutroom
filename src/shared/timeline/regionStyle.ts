@@ -328,6 +328,16 @@ export interface Zoom {
   iterations: number;
 }
 
+export function zoomSegment(source: Clip, region: Region, start: number) {
+  const window = !source.adjustment && region.zoomWindow;
+  if (!window) return { start, end: start + source.duration, region };
+  return {
+    start: start - window.offset,
+    end: start - window.offset + window.duration,
+    region: { ...region, in: window.in, out: window.out },
+  };
+}
+
 /** Every picture a zoom magnifies, its own or an adjustment layer's above it, with its animation. */
 export function regionZooms(
   timeline: Pick<Timeline, "clips" | "tracks">,
@@ -338,7 +348,7 @@ export function regionZooms(
   for (const source of visible) {
     const { region } = source;
     if (region?.effect !== "zoom" || region.box.width >= 1) continue;
-    const range = { start: source.start, end: source.start + source.duration };
+    const range = zoomSegment(source, region, source.start);
     const targets = source.adjustment
       ? visible.filter((clip) => {
           const span = elementSpan(clip);
@@ -356,7 +366,7 @@ export function regionZooms(
         {
           start: range.start - span.start,
           end: range.end - span.start,
-          region,
+          region: range.region,
         },
       ]);
     }

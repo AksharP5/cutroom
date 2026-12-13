@@ -13,6 +13,8 @@ import {
   timelineContent,
 } from "../src/server/timeline/composition";
 import { readRegion } from "../src/server/timeline/regions";
+import { planFormat } from "../src/server/timeline/format";
+import { regionZooms, zoomAt } from "../src/shared/timeline/regionStyle";
 import { planPreviewPipeline } from "../src/server/hyperframes/pipelinePlan";
 import { planDirectExport } from "../src/server/hyperframes/directPlan";
 import {
@@ -156,6 +158,106 @@ test("a razor keeps the effect running through the cut", () => {
     .toSorted((a, b) => a.start - b.start);
   expect([left!.region!.in, left!.region!.out]).toEqual([10, 0]);
   expect([right!.region!.in, right!.region!.out]).toEqual([0, 10]);
+});
+
+test("a razor during a clip zoom preserves the original framing on both sides, even after another cut", () => {
+  const original = edit(
+    page(video("shot", 0, 2.002)).replace(
+      'data-fps="30"',
+      'data-fps="30000/1001"',
+    ),
+    [
+      {
+        type: "setClip",
+        clipId: "shot",
+        region: {
+          effect: "zoom",
+          box: { x: 0.65, y: 0.25, width: 0.2, height: 0.2 },
+          in: 15,
+          out: 15,
+        },
+      },
+    ],
+  );
+  const framing = ({ html, timeline }: typeof original) => {
+    const plan = planPreviewPipeline(html, timeline.fps);
+    if ("reason" in plan) throw new Error(plan.reason);
+    return Array.from(
+      { length: 60 },
+      (_, frame) =>
+        frameLayersAt(timeline, plan, frame, true)!.pictures[0]!.zoom!,
+    );
+  };
+  const before = framing(original);
+  let cut = original;
+  for (const at of [8, 30, 52]) {
+    cut = edit(cut.html, [{ type: "split", at }]);
+    framing(cut).forEach(({ scale, x, y }, frame) => {
+      const expected = before[frame]!;
+      expect(scale).toBeCloseTo(expected.scale, 3);
+      expect(x).toBeCloseTo(expected.x, 1);
+      expect(y).toBeCloseTo(expected.y, 1);
+    });
+  }
+});
+
+test("trimming or setting a new ramp on a split zoom uses that piece's edge controls", () => {
+  const { html } = edit(page(video("shot", 0, 2)), [
+    { type: "setClip", clipId: "shot", region: { effect: "zoom" } },
+    { type: "split", at: 8 },
+  ]);
+  const trimmed = edit(html, [
+    { type: "trim", clipId: "shot-2", edge: "start", to: 10 },
+  ]);
+  const changed = edit(html, [
+    { type: "setClip", clipId: "shot-2", region: { in: 6 } },
+  ]);
+  for (const [{ timeline, html: output }, scale] of [
+    [trimmed, 2],
+    [changed, 1],
+  ] as const) {
+    const plan = planPreviewPipeline(output, fps);
+    if ("reason" in plan) throw new Error(plan.reason);
+    const { start } = clipOf(timeline, "shot-2");
+    expect(
+      frameLayersAt(timeline, plan, start, true)!.pictures[0]!.zoom!.scale,
+    ).toBeCloseTo(scale);
+    expect(zoomOf(output, "shot")).toEqual(zoomOf(html, "shot"));
+  }
+});
+
+test("converting the project rate keeps both sides of a punch-in on the same curve", () => {
+  const shot = edit(page(video("shot", 2.533333, 1.4)), [
+    { type: "setClip", clipId: "shot", region: { effect: "zoom" } },
+  ]);
+  const split = edit(shot.html, [{ type: "split", at: 83 }]);
+  const format = { width: 1920, height: 1080, fps: { num: 24, den: 1 } };
+  const scales = (html: string) => {
+    const settings = emptyTimelineSettings();
+    const parsed = parseComposition(html, settings, { mediaLengths });
+    const { timeline } = planFormat(parsed, settings, mediaLengths, format);
+    return [...regionZooms(timeline, format)].flatMap(([clip, zoom]) =>
+      Array.from({ length: clip.duration }, (_, frame) =>
+        zoomAt(zoom, frame / 24, format.fps, format).scale.toFixed(4),
+      ),
+    );
+  };
+  expect(scales(split.html)).toEqual(scales(shot.html));
+});
+
+test("a speed change that shortens a split piece keeps its exit at the new end", () => {
+  const { timeline } = edit(page(video("shot", 0, 2)), [
+    { type: "setClip", clipId: "shot", region: { effect: "zoom" } },
+    { type: "split", at: 8 },
+    { type: "setTiming", clipId: "shot-2", playbackRate: 2 },
+  ]);
+  const size = { width: 1920, height: 1080 };
+  const clip = clipOf(timeline, "shot-2");
+  const zoom = regionZooms(timeline, size).get(clip)!;
+  expect(zoomAt(zoom, (clip.duration - 1) / 30, fps, size).scale).toBeCloseTo(
+    1,
+    1,
+  );
 });
 
 test("blur and highlight draw over the picture below, so they need an adjustment layer", () => {

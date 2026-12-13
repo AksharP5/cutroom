@@ -88,10 +88,20 @@ export const RegionSchema = z.object({
     .describe(
       "Softness of the box's edge in composition pixels, for blur and highlight",
     ),
+  zoomWindow: z
+    .object({
+      offset: z.number().int().nonnegative(),
+      duration: z.number().int().positive(),
+      in: ramp,
+      out: ramp,
+    })
+    .optional(),
 });
 
 /** A region change: fields left out keep their values. */
-export const RegionEditSchema = RegionSchema.partial();
+export const RegionEditSchema = RegionSchema.omit({
+  zoomWindow: true,
+}).partial();
 
 export type Region = z.output<typeof RegionSchema>;
 export type RegionBox = Region["box"];
@@ -147,6 +157,7 @@ export function defaultRegion(effect: RegionEffect, fps: Fps): Region {
 /** A region with the edit's fields replaced, its box rounded and, for a zoom, fitted. */
 export function editRegion(region: Region, edit: RegionEdit): Region {
   const next = { ...region, ...edit };
+  if (next.in !== region.in || next.out !== region.out) delete next.zoomWindow;
   const box = next.effect === "zoom" ? fitZoomBox(next.box) : next.box;
   return {
     ...next,
@@ -162,14 +173,33 @@ export function editRegion(region: Region, edit: RegionEdit): Region {
 /** How far a zoom magnifies the frame. */
 export const zoomScale = (region: Region) => 1 / region.box.width;
 
-/**
- * The two pieces of a region cut in two. The effect runs straight through the cut, so the left
- * piece keeps the ramp in, the right piece keeps the ramp out, and neither ramps at the cut.
- */
-export const cutRegion = (region: Region): { left: Region; right: Region } => ({
-  left: { ...region, out: 0 },
-  right: { ...region, in: 0 },
-});
+export function cutRegion(
+  region: Region,
+  razor?: { offset: number; duration: number },
+): { left: Region; right: Region } {
+  const { zoomWindow, ...settings } = region;
+  const left: Region = { ...settings, out: 0 };
+  const right: Region = { ...settings, in: 0 };
+  // A cut in the hold needs no extra timing. Without an exit the entrance must
+  // finish on the left piece's last frame, not the frame after it.
+  if (
+    razor &&
+    region.effect === "zoom" &&
+    (zoomWindow ||
+      razor.offset <= region.in ||
+      razor.duration - razor.offset < region.out)
+  ) {
+    const original = zoomWindow ?? {
+      offset: 0,
+      duration: razor.duration,
+      in: region.in,
+      out: region.out,
+    };
+    left.zoomWindow = original;
+    right.zoomWindow = { ...original, offset: original.offset + razor.offset };
+  }
+  return { left, right };
+}
 
 /** Whether two regions hold the same settings. */
 export const sameRegion = (a: Region | null, b: Region | null) =>
@@ -183,6 +213,10 @@ export const sameRegion = (a: Region | null, b: Region | null) =>
     a.box.height === b.box.height &&
     a.in === b.in &&
     a.out === b.out &&
+    a.zoomWindow?.offset === b.zoomWindow?.offset &&
+    a.zoomWindow?.duration === b.zoomWindow?.duration &&
+    a.zoomWindow?.in === b.zoomWindow?.in &&
+    a.zoomWindow?.out === b.zoomWindow?.out &&
     a.ease === b.ease &&
     a.blur === b.blur &&
     a.dim === b.dim &&

@@ -1108,6 +1108,7 @@ function run(
           at,
           fps,
           mint,
+          "razor",
         ),
       };
     }
@@ -1186,7 +1187,7 @@ function run(
         region:
           replace || !video.region
             ? video.region
-            : { ...video.region, in: 0, out: 0 },
+            : { ...video.region, in: 0, out: 0, zoomWindow: undefined },
         adjustment: false,
         style: video.style,
         ...(video.variableBindings && {
@@ -2300,6 +2301,8 @@ function run(
             framesAfterOut(resized, fps) === -1
           )
             resized.duration -= 1;
+          if (clip.region?.zoomWindow && resized.duration !== clip.duration)
+            resized.region = { ...clip.region, zoomWindow: undefined };
           return [clip.id, resized] as const;
         }),
       );
@@ -6206,6 +6209,10 @@ function windowClip(
     }),
     // Keyframes stay on the frames of content they animate.
     keyframes: shiftKeyframes(clip.keyframes, start - clip.start),
+    ...(clip.region?.zoomWindow &&
+      duration !== clip.duration && {
+        region: { ...clip.region, zoomWindow: undefined },
+      }),
     // A piece cut from a clip keeps a transition only on an edge it still has.
     ...(mode === "cut" && start !== clip.start && { transitionIn: null }),
     ...(mode === "cut" && end !== clipEnd(clip) && { transitionOut: null }),
@@ -6716,11 +6723,20 @@ function splitClips(
   at: number,
   fps: Fps,
   { taken, onCreate, name }: Minting,
+  mode: "razor" | "cut" = "cut",
 ): Clip[] {
   if (!targets.length) return clips;
   for (const clip of targets)
     if (clip.sourceRestrictions?.copy)
       throw new TimelineError("unsupported", clip.sourceRestrictions.copy);
+  const regions = (clip: Clip) =>
+    clip.region &&
+    cutRegion(
+      clip.region,
+      mode === "razor" && !clip.adjustment
+        ? { offset: at - clip.start, duration: clip.duration }
+        : undefined,
+    );
   const rights = targets.map((clip): Clip => {
     const id = name(clip.id, clip.id);
     onCreate(id, { copyOf: clip.id });
@@ -6729,7 +6745,7 @@ function splitClips(
       id,
       startRef: null,
       ...(clip.title && { title: cutTitle(clip.title).right }),
-      ...(clip.region && { region: cutRegion(clip.region).right }),
+      region: regions(clip)?.right ?? null,
     };
   });
   const ids = new Set(targets.map((clip) => clip.id));
@@ -6739,7 +6755,7 @@ function splitClips(
         ? {
             ...windowClip(clip, clip.start, at, fps),
             ...(clip.title && { title: cutTitle(clip.title).left }),
-            ...(clip.region && { region: cutRegion(clip.region).left }),
+            region: regions(clip)?.left ?? null,
           }
         : clip,
     ),

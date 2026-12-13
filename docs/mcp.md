@@ -600,7 +600,7 @@ Fields left out of `region` take the effect's defaults: a 0.5 s `ease-in-out` ra
 { "type": "setClip", "clipId": "adjustment-2", "region": { "box": { "x": 0.25, "y": 0.1, "width": 0.3, "height": 0.3 } } }
 ```
 
-Blur and highlight only work on an adjustment layer. An adjustment layer has no position, transform, style or keyframes. Ramps stay at the clip's edges through moves and trims, and a razor keeps the ramp in on the first piece and the ramp out on the second. Where two zooms over one picture overlap, the later one takes over.
+Blur and highlight only work on an adjustment layer. An adjustment layer has no position, transform, style or keyframes. Ramps stay at the clip's edges through moves and trims, and a razor keeps the ramp in on the first piece and the ramp out on the second. Splitting a clip during its own zoom preserves the original motion on both sides. Changing a piece's length through a trim or speed change, or adjusting its ramp lengths, fits the ramps to that piece again. Where two zooms over one picture overlap, the later one takes over.
 
 ### Versions
 
