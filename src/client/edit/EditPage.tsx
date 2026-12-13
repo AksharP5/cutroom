@@ -289,7 +289,9 @@ export function EditPage({
         if (saved !== false) {
           if (sourceRevision <= before) refreshPreview(edit.composition, null);
           required = revision;
-          await refreshTimeline(projectId, closing.signal, edit.composition);
+          await refreshTimeline(projectId, closing.signal, edit.composition, {
+            saveLanded: true,
+          });
           if (closing.signal.aborted || latest !== edit.saved) return;
         }
         if (useWorkspace.getState().editorErrors.timeline)
