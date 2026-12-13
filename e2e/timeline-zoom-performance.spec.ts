@@ -7,6 +7,50 @@ import {
   waitForTimelineBodies,
 } from "./timeline-picks";
 
+test(
+  "wheel steps out of Fit keep dense clips on the canvas until the cursor zoom settles",
+  { tag: "@performance" },
+  async ({ page, request }) => {
+    test.setTimeout(120_000);
+    const project = await timelineWorkload(request, 1000);
+    await page.goto(`/#project/${project.id}`);
+    await waitForTimelineBodies(page);
+    const body = page.locator('[data-clip="talk-245"]');
+    const canvas = page.locator('[data-clip-description="talk-245"]');
+    await expect(canvas).toHaveCount(1);
+    const during = await page.locator(".tl-lanes").evaluate(async (lanes) => {
+      const { left, width } = lanes.getBoundingClientRect();
+      const clientX = Math.round(left + width / 2);
+      const frame = () =>
+        new Promise((resolve) => requestAnimationFrame(resolve));
+      for (let step = 0; step < 3; step++) {
+        lanes.dispatchEvent(
+          new WheelEvent("wheel", {
+            bubbles: true,
+            cancelable: true,
+            clientX,
+            ctrlKey: true,
+            deltaY: -20,
+          }),
+        );
+        await frame();
+        await frame();
+      }
+      return {
+        canvas: !!lanes.querySelector('[data-clip-description="talk-245"]'),
+        left: lanes.getBoundingClientRect().left,
+        start: left,
+      };
+    });
+    expect(during.left).toBeLessThan(during.start);
+    expect(during.canvas).toBe(true);
+    await expect(body).toHaveCount(1);
+    await expect(canvas).toHaveCount(0);
+    const settled = await page.evaluate(zoomShown, "talk-245");
+    expect(settled.left).toBe(during.left);
+  },
+);
+
 /** The zoom, the time layer and who draws `id`, as the page stands. Runs in the page. */
 function zoomShown(id: string) {
   const grid = document.querySelector<HTMLElement>(".tl-grid")!;
