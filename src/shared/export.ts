@@ -389,9 +389,36 @@ export type ExportDeliveredLoudness = z.infer<
   typeof ExportDeliveredLoudnessSchema
 >;
 
+const ExportChecksSchema = z.discriminatedUnion("status", [
+  z.object({ status: z.literal("checking") }),
+  z.object({ status: z.literal("failed"), error: z.string() }),
+  z.object({
+    status: z.literal("complete"),
+    codec: z.string(),
+    width: z.int().positive(),
+    height: z.int().positive(),
+    fps: FpsSchema,
+    videoStart: z.number().nullable(),
+    audio: z
+      .object({
+        codec: z.string(),
+        start: z.number(),
+        streamStart: z.number().nullable(),
+      })
+      .nullable(),
+    expectedFrames: z.int().positive(),
+    frames: z.int().positive(),
+    /** Zero-based frames at the export rate, including the range offset. */
+    flashes: z.array(z.int().nonnegative()),
+  }),
+]);
+export type ExportChecks = z.infer<typeof ExportChecksSchema>;
+
 export const ExportJobSchema = z.object({
   jobId: z.string(),
   projectId: z.string(),
+  composition: z.string().optional(),
+  checks: ExportChecksSchema.optional(),
   name: z.string(),
   status: z.enum(["rendering", "complete", "failed", "cancelled"]),
   progress: z.number().min(0).max(100),

@@ -40,7 +40,8 @@ const identity = (path: string, info: Stats): Identity => ({
   size: info.size,
   mtimeMs: info.mtimeMs,
 });
-const same = (a: Identity, b: Identity) =>
+type RenderStats = Omit<Identity, "path">;
+export const sameRender = (a: RenderStats, b: RenderStats) =>
   a.dev === b.dev &&
   a.ino === b.ino &&
   a.size === b.size &&
@@ -132,7 +133,7 @@ export function createRenderIndex() {
         .filter((render) => dirname(render.path) !== directory)
         .map(async (render) => {
           const info = await fileAt(render.path);
-          return info && same(identity(render.path, info), render)
+          return info && sameRender(info, render)
             ? { path: render.path, info }
             : undefined;
         }),

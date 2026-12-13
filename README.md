@@ -11,7 +11,7 @@ A local video editor for HyperFrames projects. Edit the timeline yourself, or wo
 - Even out dialogue levels across selected clips. Export at -16 or -14 LUFS without changing the timeline mix.
 - Save the finished mix as a 48 kHz, 24-bit stereo WAV, with optional dialogue, music and effects stems.
 - Save chapters and SRT captions beside the video.
-- Export MP4, MOV, WebM or GIF locally, or finish the edit in DaVinci Resolve.
+- Export MP4, MOV, WebM or GIF locally, or finish the edit in DaVinci Resolve. [Check the saved video](docs/editing.md#export) for missing frames, start times and possible single-frame flashes.
 - Put titles behind a subject with Remove background. MP4 export composites the cutout directly and reuses unchanged titles, captions and scenes.
 
 ## Install

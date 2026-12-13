@@ -160,7 +160,7 @@ import { trackGainPreview } from "./trackGainPreview";
 import { prepareRampExport } from "./rampExport";
 import { prepareRampPreview, rampSliceResponse } from "./rampPreview";
 import { SOUND_PARAM, soundPreview, soundResponse } from "./soundPreview";
-import { frameTime, toSeconds } from "../../shared/timeline/apply";
+import { frameTime, toFrames, toSeconds } from "../../shared/timeline/apply";
 import { sceneExport } from "./sceneExport";
 import { formatTimecode } from "../../shared/timeline/timecode";
 import { parseFps } from "@hyperframes/core";
@@ -1103,6 +1103,16 @@ export function createHyperframesApi(
         sourceSnapshot,
         directory,
         range,
+        checkRange:
+          format === "gif"
+            ? undefined
+            : (range ?? {
+                start: 0,
+                // A whole export renders the authored length, which can end between frames.
+                end: parsed.rootDurationAuthored
+                  ? toFrames(Number(parsed.root.attrs["data-duration"]), fps)
+                  : retimeFrames(frames, timeline.fps, fps).end,
+              }),
         size: { width: size.width, height: size.height },
         retimed: fps.num * timeline.fps.den !== timeline.fps.num * fps.den,
       },
@@ -2221,6 +2231,8 @@ export function createHyperframesApi(
   const snapshot = (job: NonNullable<ReturnType<typeof renders.get>>) => ({
     jobId: job.id,
     projectId: job.projectId,
+    composition: job.composition,
+    checks: job.checks,
     name: job.name,
     status: job.status,
     progress: job.progress,
@@ -2389,6 +2401,7 @@ export function createHyperframesApi(
             error: job.error,
             ...(job.status === "complete" && {
               audioLoweredDb: job.audioLoweredDb,
+              checks: job.checks,
               loudness: job.loudness,
               sizeBytes: job.sizeBytes,
             }),
@@ -2443,7 +2456,8 @@ export function createHyperframesApi(
       if (current?.projectId !== projectId) current = undefined;
       const notify = (job: NonNullable<ReturnType<typeof renders.get>>) => {
         if (job.projectId !== projectId) return;
-        current = job;
+        if (job.status === "rendering") current = job;
+        else if (current === job) current = undefined;
         listener(snapshot(job));
       };
       const stop = renders.subscribe(notify);
@@ -2452,7 +2466,6 @@ export function createHyperframesApi(
       const timer = setInterval(() => {
         if (!current) return;
         listener(snapshot(current));
-        if (current.status !== "rendering") current = undefined;
       }, 500);
       return () => {
         clearInterval(timer);

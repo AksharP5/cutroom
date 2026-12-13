@@ -328,6 +328,10 @@ test("Export waits for edits, continues when hidden and opens the completed MP4"
   const exported = await request.get(`/api/render/${jobId}/download`);
   await writeFile(path, await exported.body());
   await expectEncoded(path, 1.5);
+  await expect(page.getByRole("dialog")).toContainText("Checked 45 frames.");
+  await expect(page.getByRole("dialog")).toContainText(
+    "No single-frame flashes detected.",
+  );
   await page.getByRole("button", { name: "Close dialog", exact: true }).click();
   await expect(
     page.getByRole("button", { name: "Export", exact: true }),
@@ -657,6 +661,89 @@ test("WAV exports deliver the marked mix at the chosen loudness without raising 
   );
   expect((await opened.body()).equals(await readFile(`${stem}.wav`))).toBe(
     true,
+  );
+});
+
+test("a flash in a retimed export seeks to the marked timeline frame", async ({
+  page,
+  request,
+  baseURL,
+}, info) => {
+  const project = await createPositionProject(
+    request,
+    { name: "Night sky", width: 320, height: 240, duration: 3 },
+    `<main data-composition-id="main" data-width="320" data-height="240" data-fps="30" data-duration="3" data-no-timeline>
+      <video id="sky" src="sky.mp4" data-start="0" data-duration="3" data-track-index="0" muted style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain"></video>
+    </main>`,
+  );
+  await promisify(execFile)("ffmpeg", [
+    "-v",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "color=skyblue:s=320x240:r=30:d=3,drawbox=color=black:t=fill:enable='eq(n,40)'",
+    "-c:v",
+    "libx264",
+    join(project.path, "sky.mp4"),
+  ]);
+  const path = `/api/cutroom/projects/${project.id}`;
+  const { revision } = TimelineViewSchema.parse(
+    await (await request.get(`${path}/timeline`)).json(),
+  );
+  const saved = await request.post(`${path}/commands`, {
+    data: {
+      expectedRevision: revision,
+      commands: [{ type: "setRange", in: 15, out: 75 }],
+    },
+  });
+  expect(saved.ok(), await saved.text()).toBe(true);
+  await page.goto(`/#project/${project.id}`);
+  await page.getByRole("button", { name: "Export", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Export" });
+  await dialog.getByRole("combobox", { name: "Frame rate" }).click();
+  await page.getByRole("option", { name: "24 fps", exact: true }).click();
+  await dialog.getByRole("button", { name: "Export MP4" }).click();
+  const flash = dialog.getByRole("button", {
+    name: "Possible flash at 00:00:01:08",
+  });
+  await expect(flash).toBeVisible({ timeout: 40_000 });
+  await expect(dialog).toContainText("Checked 48 frames.");
+  await dialog.screenshot({ path: info.outputPath("flash.png") });
+  const client = new Client({ name: "readback", version: "1" });
+  const origin = z.url().parse(baseURL);
+  await client.connect(
+    new StreamableHTTPClientTransport(new URL("/mcp", origin), {
+      requestInit: { headers: { origin: new URL(origin).origin } },
+    }),
+  );
+  try {
+    const status = z
+      .object({ structuredContent: z.object({ result: ExportJobSchema }) })
+      .parse(
+        await client.callTool({
+          name: "export_status",
+          arguments: { projectId: project.id },
+        }),
+      ).structuredContent.result;
+    expect(status).toMatchObject({
+      status: "complete",
+      range: { start: 12, end: 60 },
+      checks: {
+        status: "complete",
+        frames: 48,
+        expectedFrames: 48,
+        flashes: [32],
+        fps: { num: 24, den: 1 },
+      },
+    });
+  } finally {
+    await client.close();
+  }
+  await flash.click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole("button", { name: /^Current time/ })).toHaveText(
+    "00:00:01:10",
   );
 });
 
