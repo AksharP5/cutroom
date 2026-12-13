@@ -2996,6 +2996,7 @@ function installPreviewBridge(
         `${capability}scrub?path=${encodeURIComponent(path)}`,
       );
       if (response.status === 202) {
+        await response.arrayBuffer().catch(() => {});
         source.retryAfter = performance.now() + SCRUB_RETRY_MS;
         return true;
       }
