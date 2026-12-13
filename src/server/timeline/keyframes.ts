@@ -141,6 +141,8 @@ const BASE_RULE =
   `animation-composition:replace,${REGION_ANIMATION.composition}}`;
 
 const number = (value: number) => String(Number(value.toFixed(6)) + 0);
+/** Seconds by which a held value gives way before the next keyframe's time. */
+const HOLD_LEAD = 2e-6;
 
 /** One attribute value's rules: its custom properties and its `@keyframes`. */
 function keyframeRules(attribute: string, fps: Fps): string | null {
@@ -154,6 +156,13 @@ function keyframeRules(attribute: string, fps: Fps): string | null {
   const span = toSeconds(Math.max(...frames), fps) - at || 1;
   const offset = (frame: number) =>
     `${number(((toSeconds(frame, fps) - at) / span) * 100)}%`;
+  // A seek to a keyframe's frame lands within a microsecond of its offset, on either side, so a
+  // held value gives way a little earlier and stays to the keyframe itself. Frames of an export at
+  // another rate stay outside that lead, and ten decimals keep it on long clips.
+  const precise = (seconds: number) =>
+    `${Number((((seconds - at) / span) * 100).toFixed(10)) + 0}%`;
+  const held = (frame: number) =>
+    `${precise(toSeconds(frame, fps) - HOLD_LEAD)},${precise(toSeconds(frame, fps))}`;
   const blocks = <P extends KeyframeProperty>(property: P) => {
     const track = tracks[property];
     if (!track) return [];
@@ -164,8 +173,8 @@ function keyframeRules(attribute: string, fps: Fps): string | null {
     return [
       ...(toSeconds(first.frame, fps) > at ? [`0%{${css(first.value)}}`] : []),
       ...track.map(
-        (keyframe) =>
-          `${offset(keyframe.frame)}{${css(keyframe.value)};animation-timing-function:${TIMING[keyframe.ease]}}`,
+        (keyframe, index) =>
+          `${track[index - 1]?.ease === "hold" ? held(keyframe.frame) : offset(keyframe.frame)}{${css(keyframe.value)};animation-timing-function:${TIMING[keyframe.ease]}}`,
       ),
       ...(toSeconds(last.frame, fps) < at + span
         ? [`100%{${css(last.value)}}`]

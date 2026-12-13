@@ -2115,7 +2115,18 @@ async function restoreDuringReload(
     ]);
   await write(original.replace("</main>", '<img src="pending.png"></main>'));
   await loading.promise;
-  if (source) await expect(canvas).not.toHaveAttribute("data-source", source);
+  // The pending plan either redraws the canvas without a source or hands the
+  // picture back to HyperFrames first, hiding the canvas with its old source.
+  if (source)
+    await expect
+      .poll(() =>
+        canvas.evaluate(
+          (element: HTMLCanvasElement, shown) =>
+            element.hidden || element.dataset.source !== shown,
+          source,
+        ),
+      )
+      .toBe(true);
   const pending = page.locator(".edit-picture iframe:not([data-live])");
   const promoted = await pending.evaluateHandle((frame) => {
     const record = { shown: false };
@@ -2130,7 +2141,10 @@ async function restoreDuringReload(
   });
   try {
     await write(original);
-    if (source) await expect(canvas).toHaveAttribute("data-source", source);
+    if (source) {
+      await expect(canvas).toBeVisible();
+      await expect(canvas).toHaveAttribute("data-source", source);
+    }
   } finally {
     release.resolve();
   }
