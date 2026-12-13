@@ -6,7 +6,7 @@ import {
   bezierParameter,
   cubicBezier,
 } from "./keyframes";
-import { REGION_EASE_CURVES } from "./region";
+import { REGION_EASE_CURVES, shownRegion } from "./region";
 import type { Region } from "./region";
 import { framesAfter, framesBefore, takesTransition } from "./transition";
 
@@ -328,6 +328,31 @@ export interface Zoom {
   iterations: number;
 }
 
+/**
+ * The frames whose zooms shape a picture: its element's, and for a split piece the rest of its own
+ * zoom, so a zoom over a neighbouring piece cuts its curve short as it would on the whole clip.
+ */
+export function zoomReach(clip: Clip) {
+  const span = elementSpan(clip);
+  const window = !clip.adjustment && shownRegion(clip)?.zoomWindow;
+  if (!window) return span;
+  const start = clip.start - window.offset;
+  return {
+    start: Math.min(span.start, start),
+    end: Math.max(span.end, start + window.duration),
+  };
+}
+
+export function zoomSegment(source: Clip, region: Region, start: number) {
+  const window = !source.adjustment && shownRegion(source)?.zoomWindow;
+  if (!window) return { start, end: start + source.duration, region };
+  return {
+    start: start - window.offset,
+    end: start - window.offset + window.duration,
+    region: { ...region, in: window.in, out: window.out },
+  };
+}
+
 /** Every picture a zoom magnifies, its own or an adjustment layer's above it, with its animation. */
 export function regionZooms(
   timeline: Pick<Timeline, "clips" | "tracks">,
@@ -338,14 +363,14 @@ export function regionZooms(
   for (const source of visible) {
     const { region } = source;
     if (region?.effect !== "zoom" || region.box.width >= 1) continue;
-    const range = { start: source.start, end: source.start + source.duration };
+    const range = zoomSegment(source, region, source.start);
     const targets = source.adjustment
       ? visible.filter((clip) => {
-          const span = elementSpan(clip);
+          const reach = zoomReach(clip);
           return (
             clip.track < source.track &&
-            span.start < range.end &&
-            range.start < span.end
+            reach.start < range.end &&
+            range.start < reach.end
           );
         })
       : [source];
@@ -356,7 +381,7 @@ export function regionZooms(
         {
           start: range.start - span.start,
           end: range.end - span.start,
-          region,
+          region: range.region,
         },
       ]);
     }

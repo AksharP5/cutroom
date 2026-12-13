@@ -15,7 +15,7 @@ import type { KeyframeValues } from "../../shared/timeline/keyframes";
 import type { Grade } from "../../shared/timeline/grade";
 import { REGION_EASE_CURVES } from "../../shared/timeline/region";
 import type { Region } from "../../shared/timeline/region";
-import { elementSpan } from "../../shared/timeline/regionStyle";
+import { zoomReach, zoomSegment } from "../../shared/timeline/regionStyle";
 import { resolveClip } from "../../shared/timeline/clipTiming";
 import {
   AUDIO_SAMPLE_RATE,
@@ -1200,24 +1200,20 @@ export function planResolveTimeline(input: PlanInput): Plan {
     if (source.region?.effect !== "zoom" || source.region.box.width >= 1)
       continue;
     if (!source.enabled || context.hidden.has(source.track)) continue;
-    const range = { start: source.start, end: source.start + source.duration };
     if (!source.adjustment) {
-      addZoom(source.id, {
-        start: 0,
-        end: source.duration,
-        region: source.region,
-      });
+      addZoom(source.id, zoomSegment(source, source.region, 0));
       continue;
     }
+    const range = { start: source.start, end: source.start + source.duration };
     zoomCandidates ??= timeline.clips.flatMap((clip) => {
       if (isAudioKind(clip.kind) || input.baked?.has(clip.id)) return [];
-      const span = elementSpan(clip);
+      const reach = zoomReach(clip);
       return [
         {
           clip,
           order: videoTrackOrder.get(clip.track) ?? -1,
-          start: span.start,
-          end: span.end,
+          start: reach.start,
+          end: reach.end,
         },
       ];
     });

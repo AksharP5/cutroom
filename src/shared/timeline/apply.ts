@@ -53,7 +53,15 @@ import type {
   Version,
 } from "./schema";
 import { cutTitle, defaultTitle, editTitle, isTitle } from "./title";
-import { cutRegion, defaultRegion, editRegion } from "./region";
+import {
+  cutRegion,
+  defaultRegion,
+  editRegion,
+  keptZoomWindow,
+  rampZoomWindow,
+  resizeZoomWindow,
+  shownRegion,
+} from "./region";
 import type { Region, RegionEdit } from "./region";
 import { TimelineError } from "./errors";
 import {
@@ -1108,6 +1116,7 @@ function run(
           at,
           fps,
           mint,
+          "razor",
         ),
       };
     }
@@ -1185,8 +1194,8 @@ function run(
         title: null,
         region:
           replace || !video.region
-            ? video.region
-            : { ...video.region, in: 0, out: 0 },
+            ? shownRegion(video)
+            : { ...video.region, in: 0, out: 0, zoomWindow: undefined },
         adjustment: false,
         style: video.style,
         ...(video.variableBindings && {
@@ -6173,6 +6182,7 @@ function windowClip(
   if (duration <= 0) return { ...clip, start, duration };
   const mix = windowMix(clip, start - clip.start, duration, fps, mode);
   const { speedSpan, ...original } = clip;
+  const region = shownRegion(clip);
   const fpsKey = `${fps.num}/${fps.den}`;
   const unchangedStart =
     start === clip.start &&
@@ -6206,6 +6216,17 @@ function windowClip(
     }),
     // Keyframes stay on the frames of content they animate.
     keyframes: shiftKeyframes(clip.keyframes, start - clip.start),
+    ...(region?.zoomWindow &&
+      duration !== clip.duration && {
+        region: {
+          ...region,
+          zoomWindow: resizeZoomWindow(
+            region.zoomWindow,
+            { start: clip.start, end: clipEnd(clip) },
+            { start, end },
+          ),
+        },
+      }),
     // A piece cut from a clip keeps a transition only on an edge it still has.
     ...(mode === "cut" && start !== clip.start && { transitionIn: null }),
     ...(mode === "cut" && end !== clipEnd(clip) && { transitionOut: null }),
@@ -6707,7 +6728,18 @@ function regionFor(
           ...defaultRegion(effect, fps),
           ...(clip.region && { box: clip.region.box }),
         };
-  return editRegion(base, edit);
+  const next = editRegion(base, edit);
+  const window = base.zoomWindow && shownRegion(clip)?.zoomWindow;
+  if (!window || next.zoomWindow) return next;
+  const zoomWindow = rampZoomWindow(
+    window,
+    { start: clip.start, end: clipEnd(clip) },
+    base,
+    next,
+  );
+  return zoomWindow
+    ? { ...next, zoomWindow: keptZoomWindow(zoomWindow, clip) }
+    : next;
 }
 
 function splitClips(
@@ -6716,11 +6748,24 @@ function splitClips(
   at: number,
   fps: Fps,
   { taken, onCreate, name }: Minting,
+  mode: "razor" | "cut" = "cut",
 ): Clip[] {
   if (!targets.length) return clips;
   for (const clip of targets)
     if (clip.sourceRestrictions?.copy)
       throw new TimelineError("unsupported", clip.sourceRestrictions.copy);
+  const regions = (clip: Clip) => {
+    const region = shownRegion(clip);
+    return (
+      region &&
+      cutRegion(
+        region,
+        mode === "razor" && !clip.adjustment
+          ? { offset: at - clip.start, duration: clip.duration }
+          : undefined,
+      )
+    );
+  };
   const rights = targets.map((clip): Clip => {
     const id = name(clip.id, clip.id);
     onCreate(id, { copyOf: clip.id });
@@ -6729,7 +6774,7 @@ function splitClips(
       id,
       startRef: null,
       ...(clip.title && { title: cutTitle(clip.title).right }),
-      ...(clip.region && { region: cutRegion(clip.region).right }),
+      region: regions(clip)?.right ?? null,
     };
   });
   const ids = new Set(targets.map((clip) => clip.id));
@@ -6739,7 +6784,7 @@ function splitClips(
         ? {
             ...windowClip(clip, clip.start, at, fps),
             ...(clip.title && { title: cutTitle(clip.title).left }),
-            ...(clip.region && { region: cutRegion(clip.region).left }),
+            region: regions(clip)?.left ?? null,
           }
         : clip,
     ),
