@@ -234,7 +234,7 @@ While typing a note, Enter adds it and Shift+Enter starts a new line. Esc discar
 
 Ctrl+Z and Ctrl+Shift+Z step through your own edits, including Rename and Remove in Media, and skip imports and changes made outside Cutroom. In a text field they undo typing. When later work blocks an undo, the notice names the blocking edit and offers **Undo both** when that is safe, or **Skip** to leave your edit and move to the next older one.
 
-Shift+8 opens Export, set to the In to Out range when both are marked. Enter starts the export once it is ready. Closing the dialog keeps the job running, and the Export indicator opens it again.
+Shift+8 opens [Export](editing.md#export), set to the In to Out range when both are marked. Choose Chapters file or Captions file to save them beside the video. For sound alone, choose WAV and check Stems if you also want separate dialogue, music and effects files. Enter starts the export once it is ready. Closing the dialog keeps the job running, and the Export indicator opens it again.
 
 On home, the arrow keys, Home and End move between projects, Enter opens one, and F2 renames it in place. In the editor, Shift+1 opens the project list. Ctrl+N adds an empty timeline and opens it. A browser tab keeps Ctrl+N for a new window, so there use the + button in Compositions. The desktop app passes the key to Cutroom.
 
@@ -255,6 +255,8 @@ A line along the top edge marks the panel with the keyboard.
 Right-click a clip, an empty lane, a track header, a file in Media, the picture or a project on home to open its menu. The menu key and Shift+F10 open it from the keyboard for the selected clips or the focused header, file or project. Up and Down move between rows, Home and End jump, letters search, Enter or Space chooses, and Esc closes the menu. A click outside closes it without acting on what is under it. A row with a shortcut shows its key and does the same as the key. Unavailable rows stay in the menu, dimmed, and are skipped.
 
 A right-click on a clip selects it with its linked partners unless it is already selected, so the menu acts on the whole selection. A right-click on an empty lane clears the selection. On the picture, with Select, a right-click picks the clip under the pointer. With synced camera or screen pieces selected, the clip menu lists the scenes and No scene, with the selected pieces' scene checked.
+
+With dialogue clips selected, press Shift+F10 and choose **Even out levels** to reduce loudness differences in one undo step.
 
 A track header's menu holds Lock, Sync lock, Auto-select, and Enable on video or Mute, Solo and Arm on audio. An audio header adds Set gain..., Effects..., Reset gain and the track role. Every header's menu has the track density (Compact, Normal, Tall), Add title, Add adjustment layer, Add video track, Add audio track and Remove empty track.
 

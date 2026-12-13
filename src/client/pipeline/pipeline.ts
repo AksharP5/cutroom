@@ -32,7 +32,7 @@ import { openRanges, readVideoTrack } from "./mp4";
 import { appearances, coversFrame, frameLayersAt } from "./layers";
 import type { Appearance, Shown } from "./layers";
 import { sourceCache } from "./sources";
-import { drawsHtml, usePipeline } from "./setting";
+import { drawsHtml, usePipeline, type PipelineStill } from "./setting";
 import { chromeColourGuess } from "../../shared/videoColour";
 import { secondsOf } from "../../shared/timeline/piece";
 import type { SourceTime } from "../../shared/timeline/piece";
@@ -190,15 +190,16 @@ export function attachPipeline(
     { signal: closing.signal },
   );
   let plan: Plan | null = null;
+  let still: PipelineStill | null = null;
   /** The saved source the plan was read from, and the timeline revision it describes. */
   let planned: { source: string; timeline: string } | null = null;
   const sourceColours = new Map<string, FootageColour>();
   const explained = new Set<string>();
-  const stop = (reason: string) => {
+  const stop = (reason: string, fallback: PipelineStill | null = null) => {
     // Why the composition stays with HyperFrames, for whoever tries the setting, said once.
     if (!closing.signal.aborted && usePipeline.getState().stopped !== reason)
       console.info(`[pipeline] off: ${reason}`);
-    usePipeline.setState({ active: false, stopped: reason });
+    usePipeline.setState({ active: false, stopped: reason, fallback });
     aboveCanvas.hidden = true;
   };
 
@@ -994,6 +995,10 @@ export function attachPipeline(
       }
       // HyperFrames keeps the picture if this upload lost its drawing context.
       if (!canPaint()) return;
+      still =
+        state.kind === "stopped" && !standIn
+          ? { revision: view.revision, frame }
+          : null;
       canvas.dataset.standin = String(standIn);
       canvas.dataset.frame = String(frame);
       pictureDrawn(frame);
@@ -1010,7 +1015,12 @@ export function attachPipeline(
         !current.active ||
         current.htmlUngraded.join("\0") !== htmlUngraded.join("\0")
       )
-        usePipeline.setState({ active: true, stopped: null, htmlUngraded });
+        usePipeline.setState({
+          active: true,
+          stopped: null,
+          fallback: null,
+          htmlUngraded,
+        });
       if (
         state.kind === "stopped" &&
         auditionAtDraw.hovered !== null &&
@@ -1177,6 +1187,12 @@ export function attachPipeline(
       plan = null;
       return stop("only a timeline plays through it, not a scene");
     }
+    const giveBack = (reason: string) => {
+      plan = null;
+      const keep =
+        usePipeline.getState().active && still?.revision === view.revision;
+      stop(reason, keep ? still : null);
+    };
     let response: ReturnType<typeof PipelineResponseSchema.parse>;
     try {
       const request = await fetch(
@@ -1186,8 +1202,7 @@ export function attachPipeline(
       response = PipelineResponseSchema.parse(await request.json());
     } catch (error) {
       if (!isCurrent()) return;
-      plan = null;
-      return stop(error instanceof Error ? error.message : String(error));
+      return giveBack(error instanceof Error ? error.message : String(error));
     }
     if (!isCurrent()) return;
     const { plan: next, colours, sourceRefusals: refusals } = response;
@@ -1197,10 +1212,7 @@ export function attachPipeline(
         explained.add(reason);
         console.info(`[pipeline] HyperFrames draws a clip: ${reason}`);
       }
-    if ("reason" in next) {
-      plan = null;
-      return stop(next.reason);
-    }
+    if ("reason" in next) return giveBack(next.reason);
     sourceColours.clear();
     for (const [src, colour] of Object.entries(colours)) {
       const path = localMediaPath(view.composition, src);
@@ -1293,6 +1305,9 @@ export function attachPipeline(
     }),
   ];
   return {
+    get still() {
+      return still;
+    },
     refreshDependencies() {
       plan = null;
       usePipeline.setState({ active: false });
@@ -1306,7 +1321,7 @@ export function attachPipeline(
       aboveCanvas.hidden = true;
       grades.dispose();
       for (const stop of unsubscribe) stop();
-      usePipeline.setState({ active: false, stopped: null });
+      usePipeline.setState({ active: false, stopped: null, fallback: null });
       for (const path of lifetimes.keys()) discardFootage(path);
     },
   };

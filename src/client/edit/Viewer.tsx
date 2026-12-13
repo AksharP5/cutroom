@@ -25,6 +25,7 @@ import {
   useWorkspace,
 } from "../workspace";
 import { useProjectNotes } from "./noteStore";
+import type { ScriptRevision } from "./noteStore";
 import { POPOVER_WIDTH } from "./notes";
 import { NoteLayer } from "./NoteLayer";
 import { RegionLayer } from "./RegionLayer";
@@ -35,6 +36,7 @@ import { ViewerHud } from "./ViewerHud";
 import {
   afterEditBurst,
   editsLanding,
+  loadTimeline,
   ROOT_COMPOSITION,
   useTimeline,
 } from "./timeline";
@@ -96,6 +98,7 @@ export function Viewer({
   projectId,
   composition,
   change,
+  scriptRevision,
   zoom,
   onZoom,
   mode,
@@ -110,6 +113,7 @@ export function Viewer({
   composition: string;
   /** The preview watcher owns invalidation, including edits from other tabs and disk. */
   change: { revision: number; path: string; version: string | null };
+  scriptRevision: ScriptRevision;
   zoom: Zoom;
   onZoom(zoom: Zoom): void;
   mode: EditorMode;
@@ -185,10 +189,6 @@ export function Viewer({
     if (revision && /(?:^|\/)gsap\.min\.js$/i.test(change.path))
       pipeline.current?.refreshDependencies();
   }, [revision, change.path]);
-  useEffect(() => {
-    for (const connection of connections.current.values())
-      connection.pipeline(pipelineActive, pipelineDrawn, pipelineNative);
-  }, [pipelineActive, pipelineDrawn, pipelineNative]);
   const draftId = useProjectNotes(
     (state) => state.projects[projectId]?.draft?.id,
   );
@@ -236,6 +236,26 @@ export function Viewer({
     rampSwap.current?.gen !== handoff.candidate.gen
       ? handoff.candidate
       : handoff.confirmed;
+  const fallback = usePipeline((state) => state.fallback);
+  const still = fallback === "unavailable" ? null : fallback;
+  const sameTimeline = useTimeline(
+    ({ view }) => still !== null && still.revision === view?.revision,
+  );
+  const keepCanvas = useTransport(
+    ({ frame }) => sameTimeline && frame === still?.frame,
+  );
+  const currentDocument =
+    handoff.confirmed?.revision === revision || mixedRevision === revision;
+  const parked = fallback && !currentDocument ? handoff.confirmed?.gen : null;
+  const restoring =
+    keepCanvas && currentDocument ? handoff.confirmed?.gen : null;
+  useLayoutEffect(() => {
+    for (const [gen, connection] of connections.current) {
+      if (gen === parked) continue;
+      if (gen === restoring) connection.pipeline(true, [], pipelineDrawn);
+      else connection.pipeline(pipelineActive, pipelineDrawn, pipelineNative);
+    }
+  }, [pipelineActive, pipelineDrawn, pipelineNative, parked, restoring]);
 
   const waitLabel = useRef<HTMLDivElement>(null);
   const [showWait] = useState(() =>
@@ -260,6 +280,12 @@ export function Viewer({
             ? "Preparing preview"
             : null;
 
+  const waitingForScript = useRef<ReturnType<
+    typeof Promise.withResolvers<boolean>
+  > | null>(null);
+  const scriptReady = useRef(0);
+  const failedRevision = useRef(0);
+  const timelineError = useWorkspace((state) => state.editorErrors.timeline);
   // Readiness follows acknowledgments and painted pixels without rendering React per frame.
   useLayoutEffect(() => {
     const element = stage.current;
@@ -271,14 +297,37 @@ export function Viewer({
       const canvasShows =
         canvas?.dataset.frame === String(frame) &&
         canvas.dataset.standin === "false";
+      const pendingScript =
+        scriptRevision !== "saving" && scriptRevision > scriptReady.current;
+      const canvasMatches =
+        !pendingScript ||
+        !pipelineActive ||
+        (pipeline.current?.still?.revision ===
+          useTimeline.getState().view?.revision &&
+          !!canvas?.dataset.source &&
+          (change.path !== composition ||
+            !change.version ||
+            canvas.dataset.source === change.version));
       const ready =
         handoff.kind === "showing" &&
-        (handoff.confirmed?.revision === revision ||
-          mixedRevision === revision) &&
+        currentDocument &&
         preview !== null &&
         !preview.hasAttribute("data-seek-pending") &&
         preview.getAttribute("data-standin") !== "true" &&
-        (!pipelineActive || state.kind !== "stopped" || canvasShows);
+        (!pipelineActive || state.kind !== "stopped" || canvasShows) &&
+        (!pendingScript || !timelineError) &&
+        canvasMatches;
+      if (handoff.kind === "failed") failedRevision.current = revision;
+      if (pendingScript && revision >= scriptRevision) {
+        if (ready || failedRevision.current === revision) {
+          if (ready) scriptReady.current = revision;
+          waitingForScript.current?.resolve(ready);
+          waitingForScript.current = null;
+        }
+      }
+      if (fallback && ready) usePipeline.setState({ fallback: null });
+      else if (still && handoff.kind === "failed")
+        usePipeline.setState({ fallback: "unavailable" });
       // The preview confirms an edit's document a few hundred milliseconds after the canvas
       // draws it. A canvas drawn from the composition's latest saved bytes already holds the edit;
       // one from before it, such as an agent's edit the timeline has not read yet, does not.
@@ -290,11 +339,15 @@ export function Viewer({
         change.version !== null &&
         canvas.dataset.source === change.version;
       if (ready || canvasCurrent) showWait(null);
+      else if (fallback === "unavailable")
+        showWait("Preview unavailable", true);
       else if (preparationMessage) showWait(preparationMessage, true);
+      else if (fallback && !keepCanvas) showWait("Preparing preview", true);
       else if (
         state.kind === "stopped" &&
         handoff.confirmed &&
-        (handoff.kind === "loading" ||
+        (fallback ||
+          handoff.kind === "loading" ||
           handoff.kind === "promoting" ||
           preview?.hasAttribute("data-seek-pending") ||
           preview?.getAttribute("data-standin") === "true" ||
@@ -327,9 +380,13 @@ export function Viewer({
     };
   }, [
     handoff,
+    scriptRevision,
+    timelineError,
     change,
     composition,
-    mixedRevision,
+    currentDocument,
+    fallback,
+    keepCanvas,
     pipelineActive,
     preparationMessage,
     showWait,
@@ -666,20 +723,45 @@ export function Viewer({
     checking.current?.abort();
     refresh.current?.push(change);
   }, [change]);
-  // Play pressed while an edit is on its way waits for the picture to take the edit in place,
-  // so the document is not replaced while it plays.
-  useEffect(() => {
+  useLayoutEffect(() => {
+    const closing = new AbortController();
     transport.waitToStart(() => {
+      if (scriptRevision === "saving" || scriptRevision > scriptReady.current) {
+        if (
+          failedRevision.current === shownRevision.current &&
+          scriptRevision !== "saving"
+        ) {
+          failedRevision.current = 0;
+          reload(shownRevision.current);
+        }
+        const start = (waitingForScript.current ??=
+          Promise.withResolvers<boolean>());
+        if (
+          scriptRevision === "saving" ||
+          !useWorkspace.getState().editorErrors.timeline
+        )
+          return { required: start.promise };
+        return {
+          required: loadTimeline(projectId, closing.signal).then(() =>
+            closing.signal.aborted ||
+            useWorkspace.getState().editorErrors.timeline
+              ? false
+              : start.promise,
+          ),
+        };
+      }
       if (!timingEligible.current) return null;
       const saving = editsLanding(projectId, shownComposition.current);
       if (!saving) return refresh.current?.idle() ?? null;
       return saving.then(async () => {
-        // The watcher reports the saved file before the edit answers, so its refresh is queued.
         await refresh.current?.idle();
       });
     });
-    return () => transport.waitToStart(null);
-  }, [projectId]);
+    return () => {
+      closing.abort();
+      transport.waitToStart(null);
+    };
+  }, [projectId, scriptRevision]);
   // HyperFrames reads variables once as a document starts, so new overrides need a new document.
   // It loads over the last picture, as an edit's reload does.
   useEffect(
@@ -912,6 +994,12 @@ export function Viewer({
   }, [handoff]);
 
   useLayoutEffect(() => {
+    if (fallback) {
+      if (attached.current?.player.playing()) attached.current.player.pause();
+      attached.current = null;
+      transport.suspend();
+      return;
+    }
     const picture = handoff.confirmed;
     if (!picture) return;
     const preview = connections.current.get(picture.gen);
@@ -931,7 +1019,7 @@ export function Viewer({
       attached.current = preview;
     }
     reportEditorError("viewer", null);
-  }, [handoff.confirmed]);
+  }, [handoff.confirmed, fallback]);
 
   useEffect(
     () => () => {
@@ -1529,7 +1617,7 @@ export function Viewer({
         <canvas
           ref={pipelineCanvas}
           className="edit-pipeline"
-          hidden={!pipelineActive}
+          hidden={!pipelineActive && !keepCanvas}
         />
         {slots.map((gen) => {
           const retained =

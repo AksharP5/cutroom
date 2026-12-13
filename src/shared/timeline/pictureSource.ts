@@ -2,6 +2,7 @@ import { MEDIA_ELEMENT_LEAD_SECONDS } from "@hyperframes/core/runtime/media-cloc
 import {
   fraction,
   frames,
+  isQuantizedStep,
   micros,
   pictureAt,
   resolvePiece,
@@ -31,7 +32,7 @@ type TickRuns = { first: number; step: Text; runs: number[] };
 export type PictureSourceWire = {
   index:
     | { origin: Text; rate: Fps; count: Text }
-    | { tick: Text; offset: Text; ticks: TickRuns };
+    | { tick: Text; offset: Text; ticks: TickRuns; mkv?: true };
   end: Text | null;
 };
 /** A source file's picture index and the playable end its loops wrap at. */
@@ -147,7 +148,7 @@ function decodeTicks({ first, step: stepText, runs }: TickRuns) {
       ticks[k++] = first + Number(roundDiv(slot * step.n, step.d)) + residual;
     }
   }
-  return ticks;
+  return { ticks, step };
 }
 
 /** Null for anything that is not a picture source, such as a file with no video. */
@@ -194,7 +195,7 @@ export function readPictureSource(body: unknown): PictureSource | null {
     !runs.runs.every((value) => Number.isSafeInteger(value))
   )
     return null;
-  const ticks = decodeTicks({
+  const { ticks, step } = decodeTicks({
     first: Number(runs.first),
     step: String(runs.step),
     runs: runs.runs,
@@ -205,6 +206,9 @@ export function readPictureSource(body: unknown): PictureSource | null {
       tick: readTime(index.tick),
       offset: readTime(index.offset),
       ticks,
+      ...("mkv" in index &&
+        index.mkv === true &&
+        isQuantizedStep(step) && { mkvStep: step }),
     },
     end,
   };

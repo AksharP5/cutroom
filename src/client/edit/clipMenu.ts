@@ -78,8 +78,8 @@ export function clipMenuItems({
   onDuck(bed: Clip, voices: Clip[]): void;
   /** Cuts the clip in the bands the same voices speak in. */
   onCarve(bed: Clip, voices: Clip[]): void;
-  /** Sets each clip's gain so it measures -16 LUFS. */
-  onNormalize(clips: Clip[]): void;
+  /** Sets clip gains to even out levels or reach -16 LUFS. */
+  onNormalize(clips: Clip[], mode?: "even"): void;
   /** Lines up the clips' files by their sound and links them. */
   onSync(clips: Clip[]): void;
   onFreeze(clip: Clip, frame: number): void;
@@ -258,6 +258,10 @@ export function clipMenuItems({
               ? "Carve under the selected voice"
               : "Carve under voice",
             run: () => onCarve(bed, voices),
+          },
+          {
+            label: "Even out levels",
+            run: () => onNormalize(sound, "even"),
           },
           {
             label: "Normalize loudness to -16 LUFS",

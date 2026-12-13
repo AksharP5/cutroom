@@ -7,8 +7,12 @@ import { z } from "zod";
 import { ExportJobSchema } from "../src/shared/export";
 import { AGENT_HEADER } from "../src/shared/review";
 import { emptyTimelineSettings } from "../src/shared/timeline/schema";
+import { newTrack } from "../src/shared/timeline/tracks";
+import { renderCaptions } from "../src/server/captions/captions";
 import { createHyperframesApi } from "../src/server/hyperframes/api";
+import { browserExecutable } from "../src/server/hyperframes/render";
 import { createMcpServer } from "../src/server/mcp/server";
+import { createTimelineRoutes } from "../src/server/timeline/routes";
 import { projectFixture } from "./project-fixture";
 import { addStarterClips } from "./starter-clips";
 
@@ -43,6 +47,342 @@ const result = <T>(schema: z.ZodType<T>, value: unknown) => {
     .parse(value).structuredContent.result;
 };
 const Started = z.object({ jobId: z.string(), outputPath: z.string() });
+
+test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
+  "MCP exports the screen where it overlaps a locked camera, keeping the camera's sound and the saved cut",
+  async () => {
+    const f = await fixture();
+    try {
+      const size = { width: 320, height: 240 };
+      const p = await f.store.create({ name: "Demo", duration: 1, ...size });
+      const start = (scene?: string) =>
+        f.client.callTool({
+          name: "export_start",
+          arguments: { projectId: p.id, scene },
+        });
+      expect((await start("screen")).isError).toBe(true);
+      for (const color of ["red", "blue"]) {
+        const frequency = color === "red" ? 440 : 880;
+        await Bun.$`ffmpeg -v error -f lavfi -i color=${color}:size=320x240:rate=30:d=1 -f lavfi -i sine=f=${frequency}:r=48000:d=1 -c:v libx264 -c:a pcm_s16le ${join(p.path, `${color}.mkv`)}`;
+      }
+      const html = `<!doctype html><html><body><main data-composition-id="main" data-width="320" data-height="240" data-duration="1" data-fps="30" data-no-timeline>
+        <video id="screen" src="blue.mkv" data-has-audio="true" muted data-cutroom-muted data-track-index="0" data-start="0.2" data-duration="0.6" data-link="pair" data-cutroom-scene="camera" data-hidden style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain"></video>
+        <video id="camera" src="red.mkv" data-has-audio="true" data-track-index="1" data-start="0" data-duration="1" data-link="pair" data-cutroom-scene="camera" data-cutroom-keyframes="opacity 0 1, 0.5 1" style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain"></video>
+      </main></body></html>`;
+      const page = join(p.path, "index.html");
+      await writeFile(page, html);
+      const document = await f.store.document(p);
+      document.timelines["index.html"] = {
+        ...emptyTimelineSettings(),
+        tracks: [{ ...newTrack(1, "video"), locked: true }],
+        sources: {
+          "red.mkv": { role: "camera", size },
+          "blue.mkv": { role: "screen", size },
+        },
+      };
+      await f.store.writeDocument(p, document);
+      const saved = await readFile(join(p.path, "cutroom.json"), "utf8");
+      const render = async (scene?: string) => {
+        const { jobId, outputPath } = result(Started, await start(scene));
+        let job;
+        do {
+          await Bun.sleep(200);
+          job = result(
+            ExportJobSchema,
+            await f.client.callTool({
+              name: "export_status",
+              arguments: { jobId },
+            }),
+          );
+        } while (job.status === "rendering");
+        expect(job.status, job.error ?? "").toBe("complete");
+        const audio =
+          await Bun.$`ffmpeg -v error -i ${outputPath} -map 0:a -c:a pcm_f32le -f hash -hash sha256 -`.text();
+        return { audio, outputPath };
+      };
+      const cut = await render();
+      const screen = await render("screen");
+      expect(screen.audio).toBe(cut.audio);
+      const pixels = (
+        await Bun.$`ffmpeg -v error -i ${screen.outputPath} -vf scale=1:1 -pix_fmt rgb24 -f rawvideo -`.quiet()
+      ).stdout;
+      expect(pixels.length).toBe(30 * 3);
+      for (let frame = 0; frame < 30; frame++) {
+        const blue = frame >= 6 && frame < 24;
+        expect(pixels[frame * 3 + (blue ? 2 : 0)]).toBeGreaterThan(220);
+      }
+      expect(await readFile(page, "utf8")).toBe(html);
+      expect(await readFile(join(p.path, "cutroom.json"), "utf8")).toBe(saved);
+    } finally {
+      await f.close();
+    }
+  },
+  60_000,
+);
+
+test.skipIf(!Bun.which("ffmpeg"))(
+  "WAV exports keep all three stems on the marked sample grid, before Main",
+  async () => {
+    const f = await fixture();
+    try {
+      f.app.route("/api/cutroom", createTimelineRoutes(f.store, f.review));
+      const project = await f.store.create({ name: "Sound", duration: 3 });
+      const directory = join(f.directory, "delivery");
+      await mkdir(directory);
+      await writeFile(join(directory, "Sound effects.wav"), "keep");
+      await Bun.$`ffmpeg -v error -f lavfi -i sine=frequency=440:sample_rate=48000:duration=3 ${join(project.path, "voice.wav")}`;
+      const html = `<main data-composition-id="main" data-fps="30000/1001" data-duration="3">
+        <audio id="vo" src="voice.wav" data-track-index="0" data-start="0" data-duration="3"></audio>
+      </main>`;
+      await writeFile(join(project.path, "index.html"), html);
+      const call = (name: string, args: Record<string, unknown>) =>
+        f.client.callTool({
+          name,
+          arguments: { projectId: project.id, ...args },
+        });
+      const view = result(
+        z.object({ revision: z.string() }),
+        await call("timeline_read", {}),
+      );
+      result(
+        z.unknown(),
+        await call("timeline_edit", {
+          expectedRevision: view.revision,
+          commands: [
+            { type: "setTrack", index: 0, role: "dialogue" },
+            { type: "setMaster", volume: 0.5 },
+            { type: "setRange", in: 1, out: 32 },
+          ],
+        }),
+      );
+      const options = { directory, format: "wav", stems: true };
+      expect(
+        (await call("export_start", { ...options, filename: "Sound.wav" }))
+          .isError,
+      ).toBe(true);
+      const started = result(
+        Started.extend({ files: z.array(z.string()) }),
+        await call("export_start", options),
+      );
+      const stem = join(directory, "Sound 2");
+      expect(started.files).toEqual([
+        `${stem}.wav`,
+        `${stem} dialogue.wav`,
+        `${stem} music.wav`,
+        `${stem} effects.wav`,
+      ]);
+      const status = async () =>
+        result(
+          ExportJobSchema,
+          await call("export_status", { jobId: started.jobId }),
+        );
+      let job = await status();
+      while (job.status === "rendering") {
+        await Bun.sleep(100);
+        job = await status();
+      }
+      expect(job.status, job.error ?? "").toBe("complete");
+      expect(job.files).toEqual(started.files);
+      expect(job.range).toEqual({ start: 1, end: 32 });
+      for (const file of started.files) {
+        const info =
+          await Bun.$`ffprobe -v error -show_entries stream=codec_name,sample_rate,channels,duration_ts -of json ${file}`.json();
+        expect(info.streams).toEqual([
+          {
+            codec_name: "pcm_s24le",
+            sample_rate: "48000",
+            channels: 2,
+            duration_ts: 49649,
+          },
+        ]);
+      }
+      const samples = async (path: string) =>
+        new Float32Array(
+          (
+            await Bun.$`ffmpeg -v error -i ${path} -f f32le -`.quiet()
+          ).arrayBuffer(),
+        );
+      const mix = await samples(started.files[0]!);
+      const voice = await samples(started.files[1]!);
+      expect(voice.some((sample) => sample > 0.05)).toBe(true);
+      expect(
+        mix.every((sample, i) => Math.abs(sample - voice[i]! * 0.5) < 0.000001),
+      ).toBe(true);
+      for (const file of started.files.slice(2))
+        expect((await samples(file)).every((sample) => sample === 0)).toBe(
+          true,
+        );
+      expect(await readFile(join(directory, "Sound effects.wav"), "utf8")).toBe(
+        "keep",
+      );
+    } finally {
+      await f.close();
+    }
+  },
+  60_000,
+);
+
+test.skipIf(!Bun.which("ffmpeg"))(
+  "a bus mixing music and effects refuses stems by name but still exports the mix",
+  async () => {
+    const f = await fixture();
+    try {
+      f.app.route("/api/cutroom", createTimelineRoutes(f.store, f.review));
+      const project = await f.store.create({
+        name: "Music and effects",
+        duration: 2,
+      });
+      await Bun.$`ffmpeg -v error -f lavfi -i sine=duration=2 ${join(project.path, "sound.wav")}`;
+      await writeFile(
+        join(project.path, "index.html"),
+        `<main data-composition-id="main" data-duration="2">
+        <audio id="bed" src="sound.wav" data-track-index="0" data-start="0" data-duration="2"></audio>
+        <audio id="hit" src="sound.wav" data-track-index="1" data-start="0" data-duration="1"></audio>
+      </main>`,
+      );
+      const call = (name: string, args: Record<string, unknown>) =>
+        f.client.callTool({
+          name,
+          arguments: { projectId: project.id, ...args },
+        });
+      const { revision } = result(
+        z.object({ revision: z.string() }),
+        await call("timeline_read", {}),
+      );
+      result(
+        z.unknown(),
+        await call("timeline_edit", {
+          expectedRevision: revision,
+          commands: [
+            { type: "setTrack", index: 0, role: "music" },
+            { type: "setTrack", index: 1, role: "effects" },
+            {
+              type: "routeAudioGroup",
+              clipIds: ["bed", "hit"],
+              group: { label: "Shared" },
+            },
+          ],
+        }),
+      );
+      const rejected = await call("export_start", {
+        format: "wav",
+        stems: true,
+      });
+      expect(rejected.isError).toBe(true);
+      expect(rejected.content).toContainEqual({
+        type: "text",
+        text: expect.stringMatching(/Shared.*separate buses/i),
+      });
+      const { jobId } = result(
+        Started,
+        await call("export_start", { format: "wav" }),
+      );
+      let job;
+      do {
+        await Bun.sleep(100);
+        job = result(ExportJobSchema, await call("export_status", { jobId }));
+      } while (job.status === "rendering");
+      expect(job.status, job.error ?? "").toBe("complete");
+      expect(job.files).toEqual([job.outputPath]);
+    } finally {
+      await f.close();
+    }
+  },
+  60_000,
+);
+
+test("MCP refuses unavailable chapter and caption files before starting a render", async () => {
+  const f = await fixture();
+  try {
+    const project = await f.store.create({ name: "Short cut", duration: 2 });
+    await addStarterClips(project);
+    for (const [options, reason] of [
+      [{ chapters: true }, "3 named markers"],
+      [{ captions: "srt" }, "Add a captions track"],
+    ] as const) {
+      const response = await f.client.callTool({
+        name: "export_start",
+        arguments: { projectId: project.id, ...options },
+      });
+      expect(response.isError).toBe(true);
+      expect(response.content).toContainEqual({
+        type: "text",
+        text: expect.stringContaining(reason),
+      });
+    }
+  } finally {
+    await f.close();
+  }
+});
+
+test.skipIf(!Bun.which("ffmpeg"))(
+  "the video and SRT use the captions present at export_start even if the file changes",
+  async () => {
+    const f = await fixture();
+    try {
+      const project = await f.store.create({
+        name: "First cut",
+        duration: 1,
+        width: 320,
+        height: 240,
+      });
+      const html = `<!doctype html><html><head><style>html,body{margin:0;background:black}</style></head><body><main data-composition-id="main" data-width="320" data-height="240" data-fps="30" data-duration="1">
+        <div id="lead" class="clip" data-start="0" data-duration="0.25" data-track-index="0"></div>
+        <div id="sub" class="clip" data-composition-id="captions" data-composition-src="captions.html" data-track-kind="captions" data-start="lead" data-duration="0.75" data-track-index="0"></div>
+      </main></body></html>`;
+      const file = join(project.path, "captions.html");
+      const captions = (text: string) =>
+        renderCaptions(
+          {
+            style: "plain",
+            font: null,
+            transcriptId: "talk",
+            edits: {},
+            wordTransforms: {},
+            groups: [
+              { start: 0, end: 1, words: [{ id: "word", start: 0, text }] },
+            ],
+          },
+          { id: "captions", width: 320, height: 240 },
+          1,
+          html,
+        );
+      await writeFile(join(project.path, "index.html"), html);
+      await writeFile(file, captions("Original"));
+      const started = result(
+        Started,
+        await f.client.callTool({
+          name: "export_start",
+          arguments: { projectId: project.id, captions: "srt", fps: 24 },
+        }),
+      );
+      await writeFile(file, captions(" "));
+      const status = async () =>
+        result(
+          ExportJobSchema,
+          await f.client.callTool({
+            name: "export_status",
+            arguments: { jobId: started.jobId },
+          }),
+        );
+      let job = await status();
+      while (job.status === "rendering") {
+        await Bun.sleep(100);
+        job = await status();
+      }
+      expect(job.status, job.error ?? "").toBe("complete");
+      expect(await readFile(job.files![1]!, "utf8")).toBe(
+        "1\n00:00:00,250 --> 00:00:01,000\nOriginal\n",
+      );
+      const image =
+        await Bun.$`ffmpeg -v error -ss 0.5 -i ${job.outputPath} -frames:v 1 -pix_fmt gray -f rawvideo -`.quiet();
+      expect(image.stdout.some((value) => value > 180)).toBe(true);
+    } finally {
+      await f.close();
+    }
+  },
+  90_000,
+);
 
 test("MCP refuses Resolve ranges before starting a package", async () => {
   const f = await fixture();

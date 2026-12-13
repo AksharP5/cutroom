@@ -34,7 +34,7 @@ const Input = z.object({
   outputPath: z.string(),
   options: z.looseObject({
     fps: FpsSchema,
-    format: ExportFormatSchema,
+    format: ExportFormatSchema.exclude(["wav"]),
     quality: ExportQualitySchema,
     entryFile: z.string().optional(),
   }),

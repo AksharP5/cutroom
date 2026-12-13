@@ -4,6 +4,7 @@ import { deleteRender, listRenders } from "./export";
 
 const formatNames: Record<RenderFile["format"], string> = {
   mp4: "MP4",
+  wav: "WAV",
   mov: "MOV",
   webm: "WebM",
   gif: "GIF",

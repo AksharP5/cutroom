@@ -42,39 +42,46 @@ export function trackMixStamp(document: ProjectDocument) {
 }
 
 /** Mix state is projected on read, so outside writes need no follow-up command or history entry. */
-export async function readTrackMix(store: ProjectStore, project: Project) {
+export async function readTrackMix(
+  store: ProjectStore,
+  project: Project,
+  overrides?: Record<string, string>,
+) {
   const document = await store.document(project);
   const sources = await Promise.all(
     Object.entries(document.timelines).map(async ([composition, settings]) => {
-      const source = await readSource(project, composition).catch(
-        (error: unknown) => {
-          if (
-            isMissing(error) ||
-            (error instanceof HttpError && error.status === 404)
-          )
-            return null;
-          throw error;
-        },
-      );
-      if (!source) return null;
+      const path = resolve(project.path, composition);
+      const html =
+        overrides?.[path] ??
+        (await readSource(project, composition)
+          .then(({ content }) => content)
+          .catch((error: unknown) => {
+            if (
+              isMissing(error) ||
+              (error instanceof HttpError && error.status === 404)
+            )
+              return null;
+            throw error;
+          }));
+      if (!html) return null;
       if (
         !settings.tracks.some(hasTrackMix) &&
         !settings.soloAudioGroups.length &&
-        !/data-cutroom-(track(?:-hidden)?|muted)\b/.test(source.content)
+        !/data-cutroom-(track(?:-hidden)?|muted)\b/.test(html)
       )
         return null;
       const scope = compositionScope(composition);
       const { lengths } = await mediaFacts(
         project,
         composition,
-        mediaSources(source.content, scope),
+        mediaSources(html, scope),
       );
-      const parsed = parseComposition(source.content, settings, {
+      const parsed = parseComposition(html, settings, {
         scope,
         mediaLengths: lengths,
       });
       return {
-        path: resolve(project.path, composition),
+        path,
         settings,
         lengths,
         composition,
