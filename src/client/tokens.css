@@ -101,25 +101,30 @@
   --grade-wheel-hues: conic-gradient(from 90deg, var(--grade-hues));
 
   /* Signals. Three, one meaning each. Paper is you: what you hold, what you marked, what you
-     wrote, the one button that commits. Hatched is an agent: what it did and you have not
-     accepted, drawn in the same ink but never solid, so it reads by shape. Red is now: the
+     wrote, the one button that commits. Hatched or dashed is an agent: what it did and you
+     have not accepted, never solid, so it reads by shape. Red is now: the
      playhead. Nothing is yellow. --human stays as a name so its readers turn to paper without an
      edit; new code reads --selection. */
   --human: #ededed; /* paper. In and Out, your pencil on the picture, your rule. 17.4 ground, 16.5 panel */
   --on-human: #111111; /* text on --human, 16.1 */
-  --agent: var(--text-primary); /* the agent's ink. Words carry it as text; a mark draws it as --agent-hatch, or on a count chip */
+  --agent: var(--text-primary); /* the agent's ink. Words carry it as text; small marks draw it as --agent-hatch, long rules as --agent-dash-*, its count as a chip */
   --on-agent: #111111; /* text on --agent, 16.1 */
-  --agent-band: repeating-linear-gradient(
-    135deg,
-    rgb(237 237 237 / 0.28) 0 1.5px,
-    transparent 1.5px 4px
-  ); /* under agent work in the ruler: hatched where the In/Out band is flat */
-  --agent-band-shown: rgb(237 237 237 / 0.4); /* the band as Show lands on it */
+  --agent-dash-x: repeating-linear-gradient(
+    to right,
+    var(--text-secondary) 0 3px,
+    transparent 3px 7px
+  ); /* a long agent rule, sparse and quiet: the programme rail, the top of a ruler span */
+  --agent-dash-y: repeating-linear-gradient(
+    to bottom,
+    var(--text-secondary) 0 3px,
+    transparent 3px 7px
+  ); /* the same rule upright: a pending change row */
+  --agent-band-shown: rgb(237 237 237 / 0.4); /* a ruler span as Show lands on it */
   --agent-hatch: repeating-linear-gradient(
     135deg,
     var(--agent) 0 1.5px,
     transparent 1.5px 4px
-  ); /* an agent mark: squares, rules, rails. Small elements only, never under text, static */
+  ); /* an agent at work or waiting, on small marks only: status squares, a working pin. Never under text, static */
   --accepted: var(--text-tertiary); /* accepted agent work turns neutral */
   --playhead: #ff4f3a; /* 6.2 well, 5.7 panel; playhead and meter clip only */
   --danger: #ff7a6b; /* 8.0 well, 7.4 panel, 6.9 raised, 6.6 float; errors, refusals, offline media */

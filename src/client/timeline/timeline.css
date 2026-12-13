@@ -209,8 +209,8 @@
   width: calc(var(--d) / var(--span) * 100%);
   background: var(--range-band);
 }
-/* Agent work awaiting review over the frames it covers, in the pin band: a hatched band with
-   bracket ends, where the In/Out range is flat. */
+/* Agent work awaiting review over the frames it covers, in the pin band: bracket ends joined by a
+   dashed top rule, where the In/Out range is a flat band. */
 .tl-agent-span {
   --end: linear-gradient(var(--agent), var(--agent));
   position: absolute;
@@ -223,7 +223,7 @@
     var(--end) right / var(--stroke-bracket) 100% no-repeat,
     var(--end) left top / 5px var(--stroke-bracket) no-repeat,
     var(--end) right top / 5px var(--stroke-bracket) no-repeat,
-    var(--agent-band);
+    var(--agent-dash-x) left top / 100% var(--stroke-bracket) no-repeat;
   pointer-events: auto;
 }
 /* Too narrow for bracket ends: a tick centred on its frames. */

@@ -1689,7 +1689,7 @@ button.chat-steps[data-finished]:hover {
   margin-inline: 0;
   padding-left: 10px;
   grid-template-columns: auto minmax(0, 1fr) auto;
-  background: var(--agent-hatch) left / var(--stroke-rail) 100% no-repeat;
+  background: var(--agent-dash-y) left / var(--stroke-rail) 100% no-repeat;
   border-radius: 0;
   color: var(--text-primary);
 }

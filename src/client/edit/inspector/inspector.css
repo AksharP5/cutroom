@@ -292,9 +292,9 @@
   min-height: var(--size-ledger-row);
   padding-right: var(--space-3);
 }
-/* Agent work waiting for review carries the agent's hatched rule until it is accepted. */
+/* Agent work waiting for review carries the agent's dashed rule until it is accepted. */
 .inspector-changes li[data-pending] {
-  background: var(--agent-hatch) left / var(--stroke-rail) 100% no-repeat;
+  background: var(--agent-dash-y) left / var(--stroke-rail) 100% no-repeat;
 }
 :is(.clip-inspector, .review-panel)
   :is(.inspector-change, .inspector-markers button) {
