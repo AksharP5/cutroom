@@ -1,6 +1,6 @@
 # Editing behavior
 
-Drag the gap above the toolbar to resize the timeline, or the gap beside Media to widen the left column. Timeline edits, Script edits and annotations share the project's history.
+The left column is one panel at full height: the Agent, with its conversation over the composer, or Review, Script or Media from the tabs at its top. Two buttons at the top of the column, beside the project menu, change it: **Media above** puts Media back over the Agent, Review and Script panel, and **Left panel** hides the column so the picture and timeline take the window. Ctrl+2 and Ctrl+6 open it again on Media or the Library. Both choices stay in this browser. Drag the gap above the toolbar to resize the timeline, or the gap beside the left column to widen it. Timeline edits, Script edits and annotations share the project's history.
 
 **Draw footage on the GPU**, under **Settings > Playback**, is on by default. Footage the GPU cannot draw, such as sources above 1080p, plays through HyperFrames.
 
@@ -14,7 +14,7 @@ When you drop the first video onto an empty main timeline, **Match** offers its 
 
 ## Editor
 
-The picture takes the top of the window between the project menu and Export. Use the project menu to open Code or Settings, or to see the edit Undo or Redo will act on. The bar under the picture reads left to right: the clock and Timeline or Source; Play, with the viewer's Fit menu and Fullscreen beside it; then Select, Trim and Blade, snapping, linked selection, timeline zoom and **More**. Notices show in the widest free space, in the bar or in the head row, never over the picture. The Fit menu holds Zoom and highlight, Safe zones and Grid. Open **More** for Loop, Mute, Audio scrubbing, Fit timeline, track heights or Mixer. When the bar is too narrow for them, the tools, switches and Fullscreen move into **More**. Find Draw and Comment in the Agent composer. The inspector keeps the selected clip's name at its top while its sections scroll.
+The picture takes the top of the window between the project menu and Export. Use the project menu to open Code or Settings, or to see the edit Undo or Redo will act on. The bar under the picture reads left to right: the clock and Timeline or Source; Play, with the viewer's Fit menu and Fullscreen beside it; then Select, Trim and Blade, snapping, linked selection, timeline zoom and **More**. Notices show in the widest free space, in the bar or in the head row, never over the picture. The Fit menu holds Zoom and highlight, Safe zones and Grid. Open **More** for Loop, Mute, Audio scrubbing, Fit timeline, track heights or Mixer. When the bar is too narrow for them, the tools, switches and Fullscreen move into **More**. Find Draw and Comment in the Agent composer.
 
 Press `P` or `Ctrl+F`, double-click the picture, or use the Fullscreen button beside Play to enter fullscreen. Move the pointer to reveal playback controls.
 

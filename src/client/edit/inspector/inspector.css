@@ -137,12 +137,7 @@
   padding-inline: var(--space-1);
   opacity: 1;
 }
-/* The subject stays in view while its sections scroll under it. */
 .inspector-clip {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  background: var(--surface-panel);
   display: grid;
   grid-template-columns: var(--space-3) minmax(0, 1fr);
   column-gap: var(--space-2);
@@ -167,12 +162,6 @@
 }
 .inspector-clip[data-kind="image"]::before {
   background: var(--clip-image);
-}
-/* The subject's name is the inspector's one title; section heads sit a step under it. */
-:is(.inspector-clip, .inspector-timeline) strong {
-  font-size: var(--type-lg);
-  line-height: 20px;
-  letter-spacing: var(--tracking-lg);
 }
 .inspector-clip strong {
   overflow: hidden;
@@ -228,24 +217,11 @@
   align-items: center;
   gap: var(--space-2);
   list-style: none;
-  color: var(--text-secondary);
+  color: var(--text-primary);
   font-size: var(--type-sm);
   font-weight: var(--weight-semibold);
   border-radius: var(--radius-control);
   cursor: pointer;
-}
-.inspector-section summary:is(:hover, :focus-visible) {
-  color: var(--text-primary);
-}
-.inspector-section summary > span:has(> .inspector-subject-detail) {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.inspector-section summary .inspector-subject-detail {
-  color: var(--text-tertiary);
-  font-weight: var(--weight-medium);
 }
 .inspector-history-heading {
   flex: 1;
@@ -299,7 +275,7 @@
   align-items: center;
   gap: var(--space-2);
   margin: 0;
-  color: var(--text-secondary);
+  color: var(--text-primary);
   font: inherit;
   font-size: var(--type-sm);
   font-weight: var(--weight-semibold);

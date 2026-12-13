@@ -30,6 +30,13 @@ export const useWorkspace = create(() => ({
     localStorage.getItem("cutroom.inspector") === null
       ? !matchMedia("(max-width: 1303px)").matches
       : localStorage.getItem("cutroom.inspector") !== "false",
+  /** The left column shows, as one full-height panel or as Media above the work panel. */
+  left: localStorage.getItem("cutroom.left") !== "false",
+  leftLayout: (localStorage.getItem("cutroom.leftLayout") === "split"
+    ? "split"
+    : "focus") as "focus" | "split",
+  /** The left column's panel. Media is one of them only in focus; split keeps it above. */
+  leftPanel: "agent" as "agent" | "review" | "script" | "media",
   /** The code panel: the project's files and the open one's source. */
   code: localStorage.getItem("cutroom.code") === "true",
   /** The viewer's safe-zone boxes and thirds grid, drawn over the picture only. */
@@ -206,6 +213,8 @@ export const reportEditorError = (side: EditorErrorSide, error: unknown) =>
 
 useWorkspace.subscribe((state, previous) => {
   for (const key of [
+    "left",
+    "leftLayout",
     "inspector",
     "code",
     "safeZones",

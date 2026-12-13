@@ -42,11 +42,11 @@ export function WorkspaceDivider() {
           measure: () => width,
           apply(size) {
             if (size === null) {
-              workspace.style.removeProperty("grid-template-columns");
+              workspace.style.removeProperty("--left-width");
               return;
             }
             width = size;
-            workspace.style.gridTemplateColumns = `${width}px minmax(0, 1fr)`;
+            workspace.style.setProperty("--left-width", `${width}px`);
           },
         };
       }}

@@ -35,6 +35,89 @@
   padding: 0 var(--space-2);
 }
 
+/* The column's layout and its toggle end the column's head, where the inspector's toggle mirrors
+   them on the right, and keep their place in every layout. */
+.shell-head-left > :is(.shell-left-split, .shell-left-toggle) {
+  margin-left: auto;
+}
+.shell-left-split + .shell-left-toggle {
+  margin-left: calc(var(--space-1) - 10px);
+}
+:is(.shell-left-split, .shell-left-toggle) svg {
+  width: var(--icon-xl);
+  height: var(--icon-xl);
+}
+:is(.shell-left-split, .shell-left-toggle)[aria-pressed="true"] {
+  background: none;
+}
+.shell-head-end [aria-label="Inspector"] svg {
+  transform: scaleX(-1);
+}
+
+/* Focus: the left column is one full-height panel. Media, when chosen, takes its body under the
+   tabs, inside the work panel's ring, so the column still reads as one panel. */
+.cutroom-app > .workspace[data-left="focus"] {
+  grid-template-areas:
+    "head editor"
+    "work editor"
+    "work editor";
+}
+.workspace[data-left="focus"] > .media-divider,
+.workspace[data-left="focus"]:not([data-panel="media"]) > .media-panel {
+  display: none;
+}
+.workspace[data-left="focus"] > .media-panel {
+  grid-area: work;
+  z-index: 1;
+  margin: var(--size-tab-row) var(--stroke-hair) var(--stroke-hair);
+  border-radius: 0 0 var(--radius-panel, 10px) var(--radius-panel, 10px);
+}
+.workspace[data-left="focus"] > .media-panel::after {
+  display: none;
+}
+/* It enters as the column's other panels do. */
+.workspace[data-left="focus"] > .media-panel {
+  transition:
+    opacity var(--duration-panel-in) var(--ease-fade),
+    transform var(--duration-panel-in) var(--ease-out);
+}
+@starting-style {
+  .workspace[data-left="focus"] > .media-panel {
+    opacity: 0;
+    transform: translateY(var(--enter-offset));
+  }
+}
+.workspace[data-left="focus"] .media-body {
+  flex: 1 1 0;
+  height: auto;
+}
+
+/* Closed: the editor takes the window. The project's cell stays over the editor's head row, which
+   leaves it that room, so the picture starts under the row rather than rising into it. */
+.cutroom-app > .workspace[data-left="closed"] {
+  grid-template-columns: 0 minmax(0, 1fr);
+  column-gap: 0;
+}
+.workspace[data-left="closed"]
+  > :is(.media-panel, .work-panel, .media-divider, .workspace-divider) {
+  display: none;
+}
+.workspace[data-left="closed"] > .shell-head-left {
+  position: relative;
+  z-index: 1;
+  width: var(--left-width, var(--width-left));
+}
+.workspace[data-left="closed"] .edit-page > .shell-code-notice {
+  display: none;
+}
+.workspace[data-left="closed"] .edit-page > .shell-head {
+  grid-area: 1 / 1 / 2 / -1;
+  padding-left: var(--left-width, var(--width-left));
+}
+.cutroom-app .workspace[data-left="closed"] .edit-page > .edit-viewer {
+  grid-area: 3 / 3 / 4 / 4;
+}
+
 /* A panel: the panel tone, rounded, with its ring drawn over its content so a row or a strip of
    pictures never covers it. The panel that has the keys shows a brighter ring, at once. */
 .media-panel,
@@ -474,17 +557,17 @@
     display: none;
   }
 }
-@container shell-bar-end (width < 400px) {
+@container shell-bar-end (width < 336px) {
   .shell-zoom {
     display: none;
   }
 }
-@container shell-bar-end (width < 300px) {
+@container shell-bar-end (width < 256px) {
   .shell-switches {
     display: none;
   }
 }
-@container shell-bar-end (width < 240px) {
+@container shell-bar-end (width < 200px) {
   .shell-tools {
     display: none;
   }
