@@ -31,13 +31,19 @@ export function registerExportTools(
     "export_start",
     {
       description:
-        'Start an MP4, MOV, WebM, GIF, or DaVinci Resolve export and return a jobId to poll with export_status. With no range, exports use In to Out when both are marked, otherwise the whole timeline. Resolve only exports the whole timeline: pass range: "timeline" when In and Out are both marked. It writes FCPXML, rendered ProRes layers, marker EDL, and Summary.txt. Set copyMedia to include copies. For Resolve, filename names the folder. For other formats the defaults are Standard quality, composition size and rate, and the next free project name in .cutroom/renders; maxBitrate caps an MP4 picture in Mbps; loudness -16 or -14 delivers the sound at that LUFS, and omitted leaves the mix as it is, whatever the Export dialog last used. Explicit frame ranges are half-open. Choose an absolute existing directory. Only one export can run across all projects and clients.',
+        'Start an MP4, MOV, WebM, GIF, WAV or DaVinci Resolve export and return a jobId to poll with export_status. With no range, exports use In to Out when both are marked, otherwise the whole timeline. On a timeline with scenes, set scene to "camera", "screen", "side" or "inset" for this video only. Omit it to keep the edit as cut. WAV writes 48 kHz 24-bit stereo after Main. Set stems: true to also save separate dialogue, music and effects WAVs before Main and loudness. Resolve only exports the whole timeline: pass range: "timeline" when In and Out are both marked. It writes FCPXML, rendered ProRes layers, marker EDL, and Summary.txt. Set copyMedia to include copies. For Resolve, filename names the folder. For other formats the defaults are Standard quality, composition size and rate, and the next free project name in .cutroom/renders; maxBitrate caps an MP4 picture in Mbps; loudness -16 or -14 delivers the sound at that LUFS, and omitted leaves the mix as it is, whatever the Export dialog last used. Set chapters: true or captions: "srt" to write files beside the video, timed from the start of the export. The reply and export_status list requested files in files, main output first. Explicit frame ranges are half-open. Choose an absolute existing directory. Only one export can run across all projects and clients.',
       inputSchema: ExportStartSchema.safeExtend({ projectId: z.string() }),
       annotations: edit,
     },
     async ({ projectId, ...input }) => {
       const project = encodeURIComponent(projectId);
-      if (input.filename && input.format !== "resolve") {
+      if (
+        input.filename &&
+        input.format !== "resolve" &&
+        input.format !== "wav" &&
+        !input.chapters &&
+        !input.captions
+      ) {
         // A taken name otherwise starts a job that only fails when it publishes.
         const query = new URLSearchParams({
           filename: input.filename,
@@ -88,7 +94,7 @@ export function registerExportTools(
     "export_status",
     {
       description:
-        "Poll the jobId from export_start for status, stage, progress from 0 to 100, failure cause, and final outputPath. Pass projectId instead for that project's latest export, running or finished in the last five minutes. A completed Resolve job also returns result with its package files and notes. Video jobs include byte size and estimated time for stages with enough frames measured. For layered MP4 exports, notes count rendered and reused overlays, not cutouts composited directly. captureNotes lists stretches that need whole-frame capture. A finished export started with loudness returns loudness {lufs, truePeak, gainDb, limitedDb}: lufs and truePeak (dBTP) measured from the file, the gain applied to reach the target, and the most the -1.5 dBTP limiter lowered a peak, in dB.",
+        "Poll the jobId from export_start for status, stage, progress from 0 to 100, failure cause, and final outputPath. Pass projectId instead for that project's latest export, running or finished in the last five minutes. A completed Resolve job also returns result with its package files and notes. Video jobs include byte size and estimated time for stages with enough frames measured. A complete MP4, MOV or WebM is ready to open. While checks.status is checking, poll for file codec, dimensions, fps, frames vs expectedFrames, picture and sound start times in seconds and possible single-frame flashes at zero-based export frames including the range offset. A failed check leaves the export complete. For layered MP4 exports, notes count rendered and reused overlays, not cutouts composited directly. captureNotes lists stretches that need whole-frame capture. A finished export started with loudness returns loudness {lufs, truePeak, gainDb, limitedDb}: lufs and truePeak (dBTP) measured from the file, the gain applied to reach the target, and the most the -1.5 dBTP limiter lowered a peak, in dB.",
       inputSchema: {
         jobId: job.jobId.optional(),
         projectId: z.string().optional(),

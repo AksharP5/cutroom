@@ -250,14 +250,21 @@ const READERS: Record<
   "object-fit": (value) => ({ objectFit: value }),
 };
 
+const EMPTY_ELEMENT_STYLE: Readonly<ElementStyle> = Object.freeze({});
+const readElementStyles = new Map<string, Readonly<ElementStyle>>();
+
 /**
  * The inline look Cutroom owns, read from the last declaration of each property. A value in any
  * other form, such as a stylesheet variable or a keyword, is left out: it stays as authored until
- * the person sets that field, which replaces it.
+ * the person sets that field, which replaces it. Callers share the result and only read it.
  */
 export function readElementStyle(style: string | undefined): ElementStyle {
+  if (!style) return EMPTY_ELEMENT_STYLE;
+  const kept = readElementStyles.get(style);
+  if (kept) return kept;
+  if (readElementStyles.size >= READ_STYLES_KEPT) readElementStyles.clear();
   const latest = new Map<string, string>();
-  for (const declaration of declarations(style ?? "")) {
+  for (const declaration of declarations(style)) {
     const colon = declaration.indexOf(":");
     if (colon > 0)
       latest.set(
@@ -283,7 +290,13 @@ export function readElementStyle(style: string | undefined): ElementStyle {
     )
       read = { ...read, ...parsed.data };
   }
-  return read;
+  if (read.shadow) Object.freeze(read.shadow);
+  if (read.fill && typeof read.fill === "object") Object.freeze(read.fill);
+  const frozen = Object.keys(read).length
+    ? Object.freeze(read)
+    : EMPTY_ELEMENT_STYLE;
+  readElementStyles.set(style, frozen);
+  return frozen;
 }
 
 /** Top-level declarations of a style attribute, split outside strings and parentheses. */

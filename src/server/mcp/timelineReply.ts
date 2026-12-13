@@ -13,6 +13,7 @@ import {
 import { syncOffsets } from "../../shared/timeline/sync";
 import { sourceOutFrame, speedPoints } from "../../shared/timeline/speed";
 import type {
+  Clip,
   Fps,
   Timeline,
   TimelineView,
@@ -46,6 +47,90 @@ export const agentVersions = (versions: readonly Version[], fps: Fps) =>
     }),
   }));
 
+function agentClip(
+  original: Clip,
+  fps: Fps,
+  offset: number | undefined,
+  backgrounds?: ReadonlyMap<string, ClipBackground>,
+) {
+  const { automation, versions, ...rest } = original;
+  const ramp = speedPoints(original, fps);
+  const clip = {
+    ...rest,
+    background: rest.background
+      ? (backgrounds?.get(rest.id) ?? {
+          mode: "remove" as const,
+          ...rest.background,
+        })
+      : null,
+    ...(versions && {
+      versions: agentVersions(versions, fps),
+    }),
+    fx: rest.fx.map(compactFxNode),
+    ...(offset && { syncOffset: offset }),
+    ...(ramp && {
+      speed: { points: ramp },
+      sourceOut: sourceOutFrame(original, fps),
+    }),
+  };
+  if (!automation) return { ...clip, automation: null };
+  const volume = volumePoints(automation, fps);
+  const lanes = parseAutomation(automation)
+    .lanes.map((lane) => lane.target)
+    .filter((target) => target !== VOLUME_TARGET);
+  return {
+    ...clip,
+    automation: {
+      ...(volume && { volume }),
+      ...(lanes.length && { lanes }),
+    },
+  };
+}
+
+function agentAudioGroups(
+  groups: Timeline["authoredAudioGroups"],
+  clips: readonly Clip[],
+) {
+  if (!groups) return undefined;
+  const members = new Map<string, number>();
+  for (const { authoredAudioGroupId: group } of clips)
+    if (group) members.set(group, (members.get(group) ?? 0) + 1);
+  return groups.map((group) => ({
+    ...group,
+    members: members.get(group.id) ?? 0,
+    fx: group.fx.map(compactFxNode),
+  }));
+}
+
+const agentMain = (main: Timeline["main"]) =>
+  main ? { ...main, fx: main.fx.map(compactFxNode) } : undefined;
+
+const agentTrack = (track: Timeline["tracks"][number]) => ({
+  ...track,
+  fx: track.fx.map(compactFxNode),
+});
+
+function agentTimelineWithOffsets(
+  timeline: Timeline,
+  whole: Timeline,
+  offsets: ReadonlyMap<string, number>,
+  backgrounds?: ReadonlyMap<string, ClipBackground>,
+) {
+  const main = agentMain(timeline.main);
+  return {
+    ...timeline,
+    authoredAudioGroups: agentAudioGroups(
+      timeline.authoredAudioGroups,
+      whole.clips,
+    ),
+    ...(main && { main }),
+    tracks: timeline.tracks.map(agentTrack),
+    clips: timeline.clips.map((original) =>
+      agentClip(original, timeline.fps, offsets.get(original.id), backgrounds),
+    ),
+  };
+}
+
 /**
  * A removed background reads `{mode: "remove"}` with its refine and, where the matte's progress was
  * read, its state; a kept one reads null.
@@ -55,60 +140,12 @@ export function agentTimeline(
   whole = timeline,
   backgrounds?: ReadonlyMap<string, ClipBackground>,
 ) {
-  const offsets = syncOffsets(whole);
-  const members = new Map<string, number>();
-  for (const { authoredAudioGroupId: group } of whole.clips)
-    if (group) members.set(group, (members.get(group) ?? 0) + 1);
-  return {
-    ...timeline,
-    authoredAudioGroups: timeline.authoredAudioGroups?.map((group) => ({
-      ...group,
-      members: members.get(group.id) ?? 0,
-      fx: group.fx.map(compactFxNode),
-    })),
-    ...(timeline.main && {
-      main: { ...timeline.main, fx: timeline.main.fx.map(compactFxNode) },
-    }),
-    tracks: timeline.tracks.map((track) => ({
-      ...track,
-      fx: track.fx.map(compactFxNode),
-    })),
-    clips: timeline.clips.map((original) => {
-      const { automation, versions, ...rest } = original;
-      const offset = offsets.get(rest.id);
-      const ramp = speedPoints(original, timeline.fps);
-      const clip = {
-        ...rest,
-        background: rest.background
-          ? (backgrounds?.get(rest.id) ?? {
-              mode: "remove" as const,
-              ...rest.background,
-            })
-          : null,
-        ...(versions && {
-          versions: agentVersions(versions, timeline.fps),
-        }),
-        fx: rest.fx.map(compactFxNode),
-        ...(offset && { syncOffset: offset }),
-        ...(ramp && {
-          speed: { points: ramp },
-          sourceOut: sourceOutFrame(original, timeline.fps),
-        }),
-      };
-      if (!automation) return { ...clip, automation: null };
-      const volume = volumePoints(automation, timeline.fps);
-      const lanes = parseAutomation(automation)
-        .lanes.map((lane) => lane.target)
-        .filter((target) => target !== VOLUME_TARGET);
-      return {
-        ...clip,
-        automation: {
-          ...(volume && { volume }),
-          ...(lanes.length && { lanes }),
-        },
-      };
-    }),
-  };
+  return agentTimelineWithOffsets(
+    timeline,
+    whole,
+    syncOffsets(whole),
+    backgrounds,
+  );
 }
 
 type AgentClip = ReturnType<typeof agentTimeline>["clips"][number];
@@ -202,6 +239,151 @@ export function readTimelineReply(
   };
 }
 
+/** Structural equality matching `JSON.stringify(a) === JSON.stringify(b)` without stringifying. */
+function jsonEqual(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (
+    a === null ||
+    b === null ||
+    typeof a !== "object" ||
+    typeof b !== "object"
+  )
+    return false;
+  if (Array.isArray(a)) {
+    if (!Array.isArray(b) || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) {
+      const av = a[i];
+      const bv = b[i];
+      if (av === bv) continue;
+      if (
+        !jsonEqual(av === undefined ? null : av, bv === undefined ? null : bv)
+      )
+        return false;
+    }
+    return true;
+  }
+  if (Array.isArray(b)) return false;
+  const aObj = a as Record<string, unknown>;
+  const bObj = b as Record<string, unknown>;
+  const aKeys = Object.keys(aObj);
+  const bKeys = Object.keys(bObj);
+  if (aKeys.length === 0 && bKeys.length === 0) return true;
+  if (aKeys.length === bKeys.length) {
+    let sameOrder = true;
+    for (let i = 0; i < aKeys.length; i++) {
+      const k = aKeys[i]!;
+      if (k !== bKeys[i]!) {
+        sameOrder = false;
+        break;
+      }
+      const av = aObj[k];
+      const bv = bObj[k];
+      if (av === bv) continue;
+      if (av === undefined || bv === undefined) {
+        sameOrder = false;
+        break;
+      }
+      if (!jsonEqual(av, bv)) return false;
+    }
+    if (sameOrder) return true;
+  }
+  let ai = 0;
+  let bi = 0;
+  while (true) {
+    while (ai < aKeys.length && aObj[aKeys[ai]!] === undefined) ai++;
+    while (bi < bKeys.length && bObj[bKeys[bi]!] === undefined) bi++;
+    const aDone = ai === aKeys.length;
+    const bDone = bi === bKeys.length;
+    if (aDone || bDone) return aDone && bDone;
+    const ak = aKeys[ai]!;
+    if (ak !== bKeys[bi]!) return false;
+    if (!jsonEqual(aObj[ak], bObj[ak])) return false;
+    ai++;
+    bi++;
+  }
+}
+
+/** Classifies raw clip differences in one pass so unchanged and shift-only clips skip projection. */
+function rawClipRelation(a: Clip, b: Clip): "same" | "start-only" | "changed" {
+  if (a === b) return "same";
+  const aObj = a as Record<string, unknown>;
+  const bObj = b as Record<string, unknown>;
+  const aKeys = Object.keys(aObj);
+  const bKeys = Object.keys(bObj);
+  if (aKeys.length === bKeys.length) {
+    let startChanged = false;
+    let sameOrder = true;
+    for (let i = 0; i < aKeys.length; i++) {
+      const k = aKeys[i]!;
+      if (k !== bKeys[i]!) {
+        sameOrder = false;
+        break;
+      }
+      const av = aObj[k];
+      const bv = bObj[k];
+      if (av === bv) continue;
+      if (k === "start") {
+        startChanged = true;
+        continue;
+      }
+      if (av === undefined || bv === undefined) {
+        sameOrder = false;
+        break;
+      }
+      if (!jsonEqual(av, bv)) return "changed";
+    }
+    if (sameOrder) return startChanged ? "start-only" : "same";
+  }
+  let ai = 0;
+  let bi = 0;
+  let startChanged = false;
+  while (true) {
+    while (ai < aKeys.length && aObj[aKeys[ai]!] === undefined) ai++;
+    while (bi < bKeys.length && bObj[bKeys[bi]!] === undefined) bi++;
+    const aDone = ai === aKeys.length;
+    const bDone = bi === bKeys.length;
+    if (aDone || bDone) {
+      if (!aDone || !bDone) return "changed";
+      return startChanged ? "start-only" : "same";
+    }
+    const ak = aKeys[ai]!;
+    if (ak !== bKeys[bi]!) return "changed";
+    if (ak === "start") {
+      if (aObj[ak] !== bObj[ak]) startChanged = true;
+    } else if (!jsonEqual(aObj[ak], bObj[ak])) {
+      return "changed";
+    }
+    ai++;
+    bi++;
+  }
+}
+
+function diffFields<T extends object, K extends keyof T>(
+  old: T,
+  item: T,
+  key: K,
+): Record<string, unknown> | null {
+  const oldRec = old as Record<string, unknown>;
+  const itemRec = item as Record<string, unknown>;
+  let fields: Record<string, unknown> | null = null;
+  for (const field of Object.keys(oldRec)) {
+    const next = itemRec[field];
+    if (!jsonEqual(oldRec[field], next)) {
+      fields ??= { [key]: item[key] };
+      fields[field] = next ?? null;
+    }
+  }
+  for (const field of Object.keys(itemRec)) {
+    if (Object.hasOwn(oldRec, field)) continue;
+    const next = itemRec[field];
+    if (next !== undefined) {
+      fields ??= { [key]: item[key] };
+      fields[field] = next ?? null;
+    }
+  }
+  return fields;
+}
+
 function diff<T extends object, K extends keyof T>(
   before: readonly T[],
   after: readonly T[],
@@ -218,18 +400,9 @@ function diff<T extends object, K extends keyof T>(
       added.push(item);
       continue;
     }
-    if (JSON.stringify(old) === JSON.stringify(item)) continue;
-    const was = new Map<string, unknown>(Object.entries(old));
-    const now = new Map<string, unknown>(Object.entries(item));
-    const fields = Object.fromEntries(
-      [...new Set([...was.keys(), ...now.keys()])].flatMap((field) =>
-        JSON.stringify(was.get(field)) === JSON.stringify(now.get(field))
-          ? []
-          : [[field, now.get(field) ?? null]],
-      ),
-    );
-    if (Object.keys(fields).length)
-      changed.push({ [key]: item[key], ...fields });
+    if (jsonEqual(old, item)) continue;
+    const fields = diffFields(old, item, key);
+    if (fields) changed.push(fields);
   }
   const removed = before.flatMap((item) =>
     next.has(item[key]) ? [] : [item[key]],
@@ -242,11 +415,66 @@ function diff<T extends object, K extends keyof T>(
   };
 }
 
+function diffClips(
+  before: Timeline,
+  after: Timeline,
+  beforeById: ReadonlyMap<string, Clip>,
+  beforeOffsets: ReadonlyMap<string, number>,
+  afterOffsets: ReadonlyMap<string, number>,
+  afterProjected?: readonly AgentClip[],
+) {
+  const afterIds = new Set(after.clips.map((clip) => clip.id));
+  const sameFps =
+    before.fps.num === after.fps.num && before.fps.den === after.fps.den;
+  const added: AgentClip[] = [];
+  const changed: Record<string, unknown>[] = [];
+  for (let i = 0; i < after.clips.length; i++) {
+    const afterClip = after.clips[i]!;
+    const beforeClip = beforeById.get(afterClip.id);
+    if (!beforeClip) {
+      added.push(
+        afterProjected
+          ? afterProjected[i]!
+          : agentClip(afterClip, after.fps, afterOffsets.get(afterClip.id)),
+      );
+      continue;
+    }
+    const beforeOffset = beforeOffsets.get(afterClip.id);
+    const afterOffset = afterOffsets.get(afterClip.id);
+    if (sameFps && beforeOffset === afterOffset) {
+      const relation = rawClipRelation(beforeClip, afterClip);
+      if (relation === "same") continue;
+      if (
+        relation === "start-only" &&
+        !beforeClip.automation?.includes('"rate"')
+      ) {
+        changed.push({ id: afterClip.id, start: afterClip.start });
+        continue;
+      }
+    }
+    const oldItem = agentClip(beforeClip, before.fps, beforeOffset);
+    const newItem = afterProjected
+      ? afterProjected[i]!
+      : agentClip(afterClip, after.fps, afterOffset);
+    if (jsonEqual(oldItem, newItem)) continue;
+    const fields = diffFields(oldItem, newItem, "id");
+    if (fields) changed.push(fields);
+  }
+  const removed = before.clips.flatMap((clip) =>
+    afterIds.has(clip.id) ? [] : [clip.id],
+  );
+  if (!added.length && !changed.length && !removed.length) return undefined;
+  return {
+    ...(added.length && { added }),
+    ...(changed.length && { changed }),
+    ...(removed.length && { removed }),
+  };
+}
+
 function compactClipChanges(
   changes: NonNullable<ReturnType<typeof diff<AgentClip, "id">>>,
-  before: AgentClip[],
+  beforeById: ReadonlyMap<string, Clip>,
 ) {
-  const starts = new Map(before.map(({ id, start }) => [id, start]));
   const shifts = new Map<number, string[]>();
   for (const change of changes.changed ?? []) {
     const { id, start, ...other } = change;
@@ -256,7 +484,7 @@ function compactClipChanges(
       Object.keys(other).length
     )
       continue;
-    const previous = starts.get(id);
+    const previous = beforeById.get(id)?.start;
     if (previous === undefined) continue;
     const by = start - previous;
     const ids = shifts.get(by);
@@ -302,63 +530,197 @@ const counts = (delta?: {
  * What a timeline edit changed, so an agent can keep editing without reading the whole
  * timeline again. Added clips are complete, so new razor and insert ids are here.
  */
+const EMPTY_OFFSETS: ReadonlyMap<string, number> = new Map();
+
+function syncOffsetsForDiff(
+  before: Timeline,
+  after: Timeline,
+  beforeById: ReadonlyMap<string, Clip>,
+): {
+  beforeOffsets: ReadonlyMap<string, number>;
+  afterOffsets: ReadonlyMap<string, number>;
+} {
+  if (
+    before.fps.num !== after.fps.num ||
+    before.fps.den !== after.fps.den ||
+    !jsonEqual(before.sources, after.sources)
+  ) {
+    return {
+      beforeOffsets: syncOffsets(before),
+      afterOffsets: syncOffsets(after),
+    };
+  }
+  const dirtyLinks = new Set<string>();
+  const linkDelta = new Map<string, number>();
+  const linkBalance = new Map<string, number>();
+  const afterOrder = new Map<string, string[]>();
+  for (const afterClip of after.clips) {
+    const link = afterClip.link;
+    if (link !== null) {
+      linkBalance.set(link, (linkBalance.get(link) ?? 0) + 1);
+      let order = afterOrder.get(link);
+      if (!order) afterOrder.set(link, (order = []));
+      order.push(afterClip.id);
+    }
+    const beforeClip = beforeById.get(afterClip.id);
+    if (!beforeClip) {
+      if (link !== null) dirtyLinks.add(link);
+      continue;
+    }
+    if (beforeClip.link !== link) {
+      if (beforeClip.link !== null) dirtyLinks.add(beforeClip.link);
+      if (link !== null) dirtyLinks.add(link);
+      continue;
+    }
+    if (link === null) continue;
+    if (
+      beforeClip.track !== afterClip.track ||
+      beforeClip.src !== afterClip.src ||
+      beforeClip.kind !== afterClip.kind ||
+      beforeClip.mediaStart !== afterClip.mediaStart ||
+      beforeClip.playbackRate !== afterClip.playbackRate ||
+      beforeClip.automation !== afterClip.automation
+    ) {
+      dirtyLinks.add(link);
+      continue;
+    }
+    const delta = afterClip.start - beforeClip.start;
+    if (delta !== 0 && beforeClip.automation?.includes('"rate"')) {
+      dirtyLinks.add(link);
+      continue;
+    }
+    const seen = linkDelta.get(link);
+    if (seen === undefined) linkDelta.set(link, delta);
+    else if (seen !== delta) dirtyLinks.add(link);
+  }
+  const beforeCursor = new Map<string, number>();
+  for (const beforeClip of before.clips) {
+    const link = beforeClip.link;
+    if (link === null) continue;
+    const next = (linkBalance.get(link) ?? 0) - 1;
+    if (next === 0) linkBalance.delete(link);
+    else linkBalance.set(link, next);
+    const cursor = beforeCursor.get(link) ?? 0;
+    beforeCursor.set(link, cursor + 1);
+    if (afterOrder.get(link)?.[cursor] !== beforeClip.id) dirtyLinks.add(link);
+  }
+  for (const link of linkBalance.keys()) dirtyLinks.add(link);
+  if (!dirtyLinks.size)
+    return { beforeOffsets: EMPTY_OFFSETS, afterOffsets: EMPTY_OFFSETS };
+  const beforeSubset = before.clips.filter(
+    (clip) => clip.link !== null && dirtyLinks.has(clip.link),
+  );
+  const afterSubset = after.clips.filter(
+    (clip) => clip.link !== null && dirtyLinks.has(clip.link),
+  );
+  return {
+    beforeOffsets: beforeSubset.length
+      ? syncOffsets({ ...before, clips: beforeSubset })
+      : EMPTY_OFFSETS,
+    afterOffsets: afterSubset.length
+      ? syncOffsets({ ...after, clips: afterSubset })
+      : EMPTY_OFFSETS,
+  };
+}
+
 export function editReply(
   before: TimelineView,
   after: TimelineView,
   fullTimeline: boolean,
   format: ReplyFormat = "legacy",
 ) {
-  const timeline = agentTimeline(after.timeline);
-  const old = agentTimeline(before.timeline);
-  const tracks = diff(old.tracks, timeline.tracks, "index");
+  const beforeById = new Map(
+    before.timeline.clips.map((clip) => [clip.id, clip]),
+  );
+  const { beforeOffsets, afterOffsets } = fullTimeline
+    ? {
+        beforeOffsets: syncOffsets(before.timeline),
+        afterOffsets: syncOffsets(after.timeline),
+      }
+    : syncOffsetsForDiff(before.timeline, after.timeline, beforeById);
+  const timeline = fullTimeline
+    ? agentTimelineWithOffsets(after.timeline, after.timeline, afterOffsets)
+    : undefined;
+  const oldTracks = before.timeline.tracks.map(agentTrack);
+  const nextTracks = timeline
+    ? timeline.tracks
+    : after.timeline.tracks.map(agentTrack);
+  const tracks = diff(oldTracks, nextTracks, "index");
   const changedTracks = new Set([
     ...(tracks?.added ?? []).map((track) => track.index),
     ...(tracks?.changed ?? []).map((track) => track.index),
   ]);
   // Track gain skips these clips; their fields do not change when the track's gain does.
-  const warnings = timeline.clips.flatMap(({ id, track, trackGainWarning }) =>
-    trackGainWarning && changedTracks.has(track)
-      ? [{ clipId: id, warning: trackGainWarning }]
-      : [],
+  const warnings = changedTracks.size
+    ? after.timeline.clips.flatMap(({ id, track, trackGainWarning }) =>
+        trackGainWarning && changedTracks.has(track)
+          ? [{ clipId: id, warning: trackGainWarning }]
+          : [],
+      )
+    : [];
+  const clips = diffClips(
+    before.timeline,
+    after.timeline,
+    beforeById,
+    beforeOffsets,
+    afterOffsets,
+    timeline?.clips,
   );
-  const clips = diff(old.clips, timeline.clips, "id");
+  const authoredAudioGroups =
+    before.timeline.authoredAudioGroups?.length ||
+    after.timeline.authoredAudioGroups?.length
+      ? diff(
+          agentAudioGroups(
+            before.timeline.authoredAudioGroups,
+            before.timeline.clips,
+          ) ?? [],
+          (timeline
+            ? timeline.authoredAudioGroups
+            : agentAudioGroups(
+                after.timeline.authoredAudioGroups,
+                after.timeline.clips,
+              )) ?? [],
+          "id",
+        )
+      : undefined;
+  const oldMain = agentMain(before.timeline.main);
+  const nextMain = timeline ? timeline.main : agentMain(after.timeline.main);
   const changes = {
     clips,
     tracks,
-    markers: diff(old.markers, timeline.markers, "id"),
-    authoredAudioGroups: diff(
-      old.authoredAudioGroups ?? [],
-      timeline.authoredAudioGroups ?? [],
-      "id",
-    ),
-    ...(JSON.stringify(old.range) !== JSON.stringify(timeline.range) && {
-      range: timeline.range,
+    markers: diff(before.timeline.markers, after.timeline.markers, "id"),
+    authoredAudioGroups,
+    ...(!jsonEqual(before.timeline.range, after.timeline.range) && {
+      range: after.timeline.range,
     }),
-    ...(JSON.stringify(old.main) !== JSON.stringify(timeline.main) && {
-      main: timeline.main ?? null,
+    ...(!jsonEqual(oldMain, nextMain) && {
+      main: nextMain ?? null,
     }),
-    ...(JSON.stringify(old.look) !== JSON.stringify(timeline.look) && {
-      look: timeline.look ?? null,
+    ...(!jsonEqual(before.timeline.look, after.timeline.look) && {
+      look: after.timeline.look ?? null,
     }),
-    ...(JSON.stringify(old.sourceGrades) !==
-      JSON.stringify(timeline.sourceGrades) && {
-      sourceGrades: timeline.sourceGrades ?? {},
+    ...(!jsonEqual(
+      before.timeline.sourceGrades,
+      after.timeline.sourceGrades,
+    ) && {
+      sourceGrades: after.timeline.sourceGrades ?? {},
     }),
-    ...(JSON.stringify(old.fps) !== JSON.stringify(timeline.fps) && {
-      fps: timeline.fps,
+    ...(!jsonEqual(before.timeline.fps, after.timeline.fps) && {
+      fps: after.timeline.fps,
     }),
-    ...(JSON.stringify(before.size) !== JSON.stringify(after.size) && {
+    ...(!jsonEqual(before.size, after.size) && {
       size: after.size,
     }),
-    ...(old.duration !== timeline.duration && { duration: timeline.duration }),
+    ...(before.timeline.duration !== after.timeline.duration && {
+      duration: after.timeline.duration,
+    }),
   };
   // Report a take once: when this edit adds it too short or makes it stop fitting.
-  const previous = new Map(
-    before.timeline.clips.map(({ id, versions }) => [id, versions]),
-  );
-  for (const clip of after.timeline.clips)
-    for (const [index, version] of (clip.versions ?? []).entries()) {
-      const was = previous.get(clip.id)?.[index];
+  for (const clip of after.timeline.clips) {
+    if (!clip.versions?.length) continue;
+    const previousVersions = beforeById.get(clip.id)?.versions;
+    for (const [index, version] of clip.versions.entries()) {
+      const was = previousVersions?.[index];
       if (
         !version.offline &&
         version.fits === false &&
@@ -366,9 +728,10 @@ export function editReply(
       )
         warnings.push({
           clipId: clip.id,
-          warning: versionShortReason(version, timeline.fps),
+          warning: versionShortReason(version, after.timeline.fps),
         });
     }
+  }
   const result = {
     revision: after.revision,
     composition: after.composition,
@@ -377,7 +740,7 @@ export function editReply(
     ...(after.rippleCuts?.length && { rippleCuts: after.rippleCuts }),
     ...(warnings.length && { warnings }),
     ...(after.notices?.length && { notices: after.notices }),
-    ...(fullTimeline && {
+    ...(timeline && {
       timeline:
         format === "compact"
           ? { ...timeline, clips: timeline.clips.map(compactClip) }
@@ -397,7 +760,7 @@ export function editReply(
     ...result,
     changes: {
       ...changes,
-      clips: clips && compactClipChanges(clips, old.clips),
+      clips: clips && compactClipChanges(clips, beforeById),
     },
   };
   return compact;

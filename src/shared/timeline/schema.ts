@@ -378,6 +378,7 @@ export const ClipSchema = z.object({
     .object({ frames, rate: z.number().positive(), phase: z.number() })
     .optional(),
   src: z.string().nullable(),
+  captions: z.literal(true).optional(),
   /** Length of the source media in seconds when it could be probed; video and audio only. */
   sourceDuration: z.number().positive().nullable(),
   /** The source restarts at the clip's In point when it reaches its end. */
@@ -1113,7 +1114,7 @@ export const CommandSchema = z.discriminatedUnion("type", [
         .describe("Frames to move the clips; negative is earlier"),
     })
     .describe(
-      "Slide clips between their neighbours: they move as one block, keeping their source in and out, while the clip that ends where the block starts and the clip that starts where it ends trim to follow, with those neighbours' linked partners, so nothing else moves. A gap beside the block shrinks or grows instead of a neighbour. Refused when a neighbour or its partner would run out of source or below one frame, a clip would cover another, or a transition on a changed cut would no longer fit, saying how far it can go; and when a clip that is not named sits between named ones.",
+      "Slide clips between their neighbours: they move as one block, keeping their source in and out, while the clip that ends where the block starts and the clip that starts where it ends trim to follow, with those neighbours' linked partners, so nothing else moves. A gap beside the block shrinks or grows instead of a neighbour. Refused when a neighbour or its partner would run out of source or below one frame, a clip would cover or pass another, or a transition on a changed cut would no longer fit, saying how far it can go; and when a clip that is not named sits between named ones. To reorder without overwriting, use move with mode 'place'.",
     ),
   z
     .object({

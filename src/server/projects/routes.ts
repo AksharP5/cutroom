@@ -7,12 +7,14 @@ import {
 import { projectMutationGuard } from "./authorization";
 import { Hono } from "hono";
 import type { Context } from "hono";
-import { mkdir, realpath, writeFile } from "node:fs/promises";
+import { statSync, writeFileSync } from "node:fs";
+import { mkdir, realpath } from "node:fs/promises";
 import { basename, dirname, isAbsolute } from "node:path";
 import { z } from "zod";
 import { formatValidationError } from "../../shared/validationError";
 import { fileContentVersion } from "@hyperframes/studio-server";
 import { historyActor } from "./historyActor";
+import { readId, sameFolder } from "../history/historyId";
 import { createTimelineRoutes } from "../timeline/routes";
 import { captureTimelineWrite } from "../timeline/watch";
 import { HistoryRequestSchema, historySummary, replayHistory } from "./history";
@@ -59,7 +61,7 @@ import { listMedia } from "./media";
 import { mediaUses, removeMedia, renameMedia } from "./mediaFiles";
 import { ReviewFileError, addAnnotation } from "./review";
 import type { ReviewService } from "./review";
-import { readSource } from "./store";
+import { ProjectFolderChangedError, readSource } from "./store";
 import {
   timelineReplayEffects,
   createTimeline,
@@ -156,7 +158,11 @@ export function createProjectRoutes(
   });
   api.get("/projects/:id/export-defaults", async (c) => {
     const query = parseInput(
-      ExportDestinationSchema.partial({ directory: true }),
+      ExportDestinationSchema.partial({ directory: true }).extend({
+        chapters: z.stringbool().optional(),
+        captions: z.literal("srt").optional(),
+        stems: z.stringbool().optional(),
+      }),
       c.req.query(),
     );
     const project = await store.get(c.req.param("id"));
@@ -174,7 +180,7 @@ export function createProjectRoutes(
     c.header("Cache-Control", "no-store");
     return c.json({
       directory,
-      filename: await nextExportName(directory, query.filename),
+      filename: await nextExportName(directory, query.filename, query),
       loudness: await projectViews.readExportLoudness(project),
     });
   });
@@ -422,6 +428,19 @@ export function createProjectRoutes(
   );
   api.put("/projects/:id/source", async (c) => {
     const project = await store.get(c.req.param("id"));
+    const folder = statSync(project.path, { throwIfNoEntry: false });
+    let historyId: string | null;
+    const checkFolder = () => {
+      const current = statSync(project.path, { throwIfNoEntry: false });
+      if (
+        !folder ||
+        !current ||
+        current.dev !== folder.dev ||
+        !sameFolder(current, folder) ||
+        (historyId && historyId !== readId(project.path))
+      )
+        throw new ProjectFolderChangedError();
+    };
     const body = parseInput(SourceWriteSchema, await c.req.json());
     const token = c.req.header(AGENT_HEADER);
     const result = await reviews.editComposition(
@@ -432,47 +451,52 @@ export function createProjectRoutes(
         store.mutateWithEntry(
           project,
           `Edit ${body.path}`,
-          async () => {
+          async (project) => {
+            historyId = readId(project.path);
             const absolute = await projectWritePath(project, body.path, {
               allowMissing: body.expectedVersion === null,
             });
             if (body.expectedVersion === null) {
+              checkFolder();
               await mkdir(dirname(absolute), { recursive: true });
               const destination = await projectWritePath(project, body.path, {
                 allowMissing: true,
               });
-              await writeFile(destination, body.content, { flag: "wx" }).catch(
-                (error: unknown) => {
-                  if (
-                    error instanceof Error &&
-                    "code" in error &&
-                    error.code === "EEXIST"
-                  )
-                    throw new HttpError(
-                      409,
-                      "The file already exists. Read it before saving.",
-                    );
-                  throw error;
-                },
-              );
+              checkFolder();
+              try {
+                writeFileSync(destination, body.content, { flag: "wx" });
+              } catch (error) {
+                if (
+                  error instanceof Error &&
+                  "code" in error &&
+                  error.code === "EEXIST"
+                )
+                  throw new HttpError(
+                    409,
+                    "The file already exists. Read it before saving.",
+                  );
+                throw error;
+              }
               store.captureHistoryCreation(destination, body.content);
-              return readSource(project, body.path);
+            } else {
+              const source = await readSource(project, body.path);
+              if (source.version !== body.expectedVersion)
+                throw new HttpError(
+                  409,
+                  "The file changed outside this editor. Refresh before saving.",
+                );
+              checkFolder();
+              store.writeFiles(project, [
+                {
+                  sourceFile: body.path,
+                  absPath: absolute,
+                  before: source.content,
+                  after: body.content,
+                  expectedVersion: body.expectedVersion,
+                },
+              ]);
             }
-            const source = await readSource(project, body.path);
-            if (source.version !== body.expectedVersion)
-              throw new HttpError(
-                409,
-                "The file changed outside this editor. Refresh before saving.",
-              );
-            store.writeFiles(project, [
-              {
-                sourceFile: body.path,
-                absPath: absolute,
-                before: source.content,
-                after: body.content,
-                expectedVersion: body.expectedVersion,
-              },
-            ]);
+            checkFolder();
             return readSource(project, body.path);
           },
           agentWho(c, project),
@@ -480,6 +504,12 @@ export function createProjectRoutes(
       body.noteId,
       { create: body.expectedVersion === null },
     );
+    checkFolder();
+    if (result.content !== body.content)
+      throw new HttpError(
+        409,
+        "The file changed outside this editor. Refresh before saving.",
+      );
     return c.json(result);
   });
   api.post("/projects/:id/annotations", async (c) => {

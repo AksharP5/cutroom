@@ -98,7 +98,7 @@ export async function duplicateTimeline(
   const { value: composition, entry } = await store.mutateWithEntry(
     project,
     `Duplicate ${timelineName(project, source)}`,
-    async () => {
+    async (project) => {
       const { content } = await readSource(project, source);
       const document = await store.document(project);
       const transcripts = new Map(
