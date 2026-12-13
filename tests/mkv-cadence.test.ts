@@ -169,6 +169,14 @@ test("the 10 µs lead reaches a shifted MKV boundary at the same time for previe
   expectEdge(index, 189_990, 4);
 });
 
+test("a MOV trim reaches the native picture boundary even when the tick count rounds down", () => {
+  const ticks = [601, 634, 690, 701];
+  for (const offset of [0, 100_000]) {
+    const index = { tick: msTick, offset: micros(offset), ticks };
+    expectEdge(index, 689_990 + offset, 2);
+  }
+});
+
 test("genuine VFR and constant integer-tick streams keep their timestamps even with a fractional nominal rate", async () => {
   const base = { tick: msTick, offset: micros(0), mkvStep: stepOf(sixty) };
   const integer = {
