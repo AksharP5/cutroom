@@ -1026,13 +1026,16 @@ option {
   color: var(--text-primary);
   font-weight: var(--weight-semibold);
 }
-/* Review's one number: the agent's work waiting on you in its blue, or your unsent notes in paper. */
+/* Review's one number: the agent's work waiting on you on a chip, or your unsent notes in plain paper. */
 .note-count {
   font-size: var(--type-xs);
   font-weight: var(--weight-semibold);
 }
 .note-count[data-tone="agent"] {
-  color: var(--agent);
+  padding: 0 5px;
+  border-radius: var(--radius-control);
+  background: var(--agent);
+  color: var(--on-agent);
 }
 .note-count[data-tone="human"] {
   color: var(--human);
@@ -1260,7 +1263,8 @@ option {
   border-radius: var(--stroke-hair);
 }
 .chat-list-mark[data-status="running"] {
-  background: var(--agent);
+  background: var(--agent-hatch);
+  box-shadow: inset 0 0 0 var(--stroke-hair) var(--agent);
 }
 .chat-list-mark[data-status="waiting"] {
   background: var(--human);
@@ -1350,7 +1354,8 @@ option {
   width: var(--size-chat-mark);
   height: var(--size-chat-mark);
   border-radius: var(--stroke-hair);
-  background: var(--agent);
+  background: var(--agent-hatch);
+  box-shadow: inset 0 0 0 var(--stroke-hair) var(--agent);
 }
 .presence[data-state="waiting"]::before {
   background: var(--human);
@@ -1450,7 +1455,8 @@ option {
   width: var(--size-chat-mark);
   height: var(--size-chat-mark);
   border-radius: 1px;
-  background: var(--agent);
+  background: var(--agent-hatch);
+  box-shadow: inset 0 0 0 var(--stroke-hair) var(--agent);
 }
 .chat-to-review-label {
   flex: 1;
@@ -1676,13 +1682,14 @@ button.chat-steps[data-finished]:hover {
   height: var(--size-chat-mark);
   margin-left: 3px;
   border-radius: var(--stroke-hair);
-  background: var(--agent);
+  background: var(--agent-hatch);
+  box-shadow: inset 0 0 0 var(--stroke-hair) var(--agent);
 }
 .chat-step[data-edit] summary {
   margin-inline: 0;
   padding-left: 10px;
   grid-template-columns: auto minmax(0, 1fr) auto;
-  box-shadow: inset var(--stroke-rail) 0 0 var(--agent);
+  background: var(--agent-hatch) left / var(--stroke-rail) 100% no-repeat;
   border-radius: 0;
   color: var(--text-primary);
 }
@@ -1694,7 +1701,7 @@ button.chat-steps[data-finished]:hover {
 }
 .chat-step[data-status="failed"] summary:hover,
 .chat-step[data-edit] summary:hover {
-  background: var(--overlay-hover);
+  background-color: var(--overlay-hover);
 }
 /* A step reads verb, then object: the verb in primary, what it touched in secondary. */
 .chat-tool-verb {
@@ -2468,6 +2475,9 @@ button.chat-steps[data-finished]:hover {
 }
 .note-pin:is([data-status="done"], [data-status="blocked"]) {
   background: var(--agent);
+  box-shadow:
+    0 0 0 var(--stroke-hair) var(--surface-ground),
+    0 0 0 var(--stroke-bracket) var(--agent);
   color: var(--on-agent);
 }
 .note-pin:is([data-status="accepted"], [data-status="withdrawn"]) {

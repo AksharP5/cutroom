@@ -209,8 +209,8 @@
   width: calc(var(--d) / var(--span) * 100%);
   background: var(--range-band);
 }
-/* Agent work awaiting review over the frames it covers, in the pin band: a blue band with bracket
-   ends, as the In/Out range reads. */
+/* Agent work awaiting review over the frames it covers, in the pin band: a hatched band with
+   bracket ends, where the In/Out range is flat. */
 .tl-agent-span {
   --end: linear-gradient(var(--agent), var(--agent));
   position: absolute;
@@ -415,6 +415,9 @@
 }
 .tl-pin.review {
   background: var(--agent);
+  box-shadow:
+    0 0 0 var(--stroke-hair) var(--surface-ground),
+    0 0 0 var(--stroke-bracket) var(--agent);
 }
 .tl-pin.accepted {
   box-shadow: inset 0 0 0 var(--stroke-hair) var(--glyph-faint);
