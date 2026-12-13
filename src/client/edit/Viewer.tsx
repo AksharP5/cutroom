@@ -489,8 +489,8 @@ export function Viewer({
       documentAuditions.current.get(gen) ?? null,
     )}${nativeRampDocuments.current.has(gen) ? "&cutroom-native-ramp=1" : ""}`;
   };
-  // Coalesce changes during navigation, but never let the old document cover newer canvas
-  // pixels. A different composition, override or audition still needs its own document.
+  // A late video can cover the restored frame. Without footage, keep the document reload
+  // required by changes such as an incompatible title stylesheet.
   const discardSuperseded = (gen: number) => {
     const { confirmed } = handoff;
     if (
@@ -502,7 +502,10 @@ export function Viewer({
       rampSwap.current?.gen === gen ||
       loadingRevision.current?.revision === revision ||
       useTransport.getState().state.kind !== "stopped" ||
-      previewQuery(gen) !== previewQuery(confirmed.gen)
+      previewQuery(gen) !== previewQuery(confirmed.gen) ||
+      !useTimeline
+        .getState()
+        .view?.timeline.clips.some((clip) => clip.kind === "video")
     )
       return false;
     latest.current = confirmed.gen;
