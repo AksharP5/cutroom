@@ -1392,49 +1392,58 @@ let dueRead: (() => Promise<void>) | null = null;
 let refresh: {
   signal: AbortSignal;
   prioritize: () => void;
+  endQuiet: () => void;
   done: Promise<void>;
 } | null = null;
 
-/** Read after queued saves. Outside changes still show during an unsaved hold. */
+/**
+ * Read after queued saves. Outside changes still show during an unsaved hold. Once this tab's own
+ * save has landed there is nothing left to gather, so the read skips the quiet period, even one
+ * a file event already started.
+ */
 export function refreshTimeline(
   projectId: string,
   signal: AbortSignal,
   changed?: string,
+  { saveLanded = false } = {},
 ) {
   const affectsTimeline =
     changed === useTimeline.getState().composition ||
     changed === ROOT_COMPOSITION;
   if (refresh?.signal === signal) {
     if (affectsTimeline) refresh.prioritize();
+    if (saveLanded) refresh.endQuiet();
     return refresh.done;
   }
   const priority = Promise.withResolvers<void>();
   if (affectsTimeline) priority.resolve();
+  const quiet = Promise.withResolvers<void>();
+  if (saveLanded) quiet.resolve();
+  else setTimeout(quiet.resolve, REFRESH_QUIET_MS);
   const next = {
     signal,
     prioritize: priority.resolve,
-    done: new Promise((resolve) => setTimeout(resolve, REFRESH_QUIET_MS)).then(
-      async () => {
-        // History steps join the timeline queue one at a time. Let the presses already
-        // waiting share this read, unless a change to the timeline source needs to be compared
-        // before a later replay response takes it as part of its baseline.
-        const steps = pendingHistory.get(projectId);
-        if (steps && steps.size > 1)
-          await Promise.race([Promise.allSettled(steps), priority.promise]);
-        let reading: Promise<void> | undefined;
-        const read = () =>
-          (reading ??= (async () => {
-            if (refresh === next) refresh = null;
-            await refreshOpenTimeline(projectId, signal);
-          })());
-        const earlier = dueRead;
-        dueRead = async () => {
-          await earlier?.();
-          await read();
-        };
-        await serialize(read);
-      },
-    ),
+    endQuiet: quiet.resolve,
+    done: quiet.promise.then(async () => {
+      // History steps join the timeline queue one at a time. Let the presses already
+      // waiting share this read, unless a change to the timeline source needs to be compared
+      // before a later replay response takes it as part of its baseline.
+      const steps = pendingHistory.get(projectId);
+      if (steps && steps.size > 1)
+        await Promise.race([Promise.allSettled(steps), priority.promise]);
+      let reading: Promise<void> | undefined;
+      const read = () =>
+        (reading ??= (async () => {
+          if (refresh === next) refresh = null;
+          await refreshOpenTimeline(projectId, signal);
+        })());
+      const earlier = dueRead;
+      dueRead = async () => {
+        await earlier?.();
+        await read();
+      };
+      await serialize(read);
+    }),
   };
   refresh = next;
   return next.done;
