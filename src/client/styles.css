@@ -1026,13 +1026,19 @@ option {
   color: var(--text-primary);
   font-weight: var(--weight-semibold);
 }
-/* Review's one number: the agent's work waiting on you on a chip, or your unsent notes in plain paper. */
-.note-count {
+/* Review's one number: the agent's work waiting on you on a chip, or your unsent notes in plain paper.
+   Its slot holds two digits on a chip from the start, so Script stays put as work arrives. */
+.note-count-slot {
+  display: inline-flex;
+  min-width: calc(2ch + 10px);
+  font-family: var(--font-num);
   font-size: var(--type-xs);
   font-weight: var(--weight-semibold);
 }
 .note-count[data-tone="agent"] {
+  flex: 1;
   padding: 0 5px;
+  text-align: center;
   border-radius: var(--radius-control);
   background: var(--agent);
   color: var(--on-agent);
