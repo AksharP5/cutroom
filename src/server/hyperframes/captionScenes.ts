@@ -28,6 +28,24 @@ const retimed = (tag: string, start: string, duration: string) =>
 /** The id the compiler stamps on an element the page writes with no children. */
 const stamped = (tag: string) =>
   attribute(ensureHfIds(`${tag}</div>`), "data-hf-id");
+const ENTITIES: Record<string, string> = {
+  "&amp;": "&",
+  "&lt;": "<",
+  "&gt;": ">",
+  "&quot;": '"',
+};
+/** The characters of the caption words a served scene shows. */
+const shownCharacters = (scene: string) =>
+  new Set(
+    [...scene.matchAll(/class="caption-word"[^>]*>([^<]*)</g)].flatMap(
+      ([, text]) => [
+        ...text!.replace(
+          /&(?:amp|lt|gt|quot);/g,
+          (entity) => ENTITIES[entity]!,
+        ),
+      ],
+    ),
+  );
 const seconds = (value: string) =>
   value.trim() !== "" && Number.isFinite(Number(value)) && Number(value) >= 0;
 
@@ -135,6 +153,14 @@ export async function captionDataUpdate(
       stamped(approvedTag) !== servedId ||
       !nextId ||
       (nextId !== servedId && prior.served.html.includes(nextId))
+    )
+      return;
+    // The page's font subset covers only the characters it was compiled with.
+    const shown = shownCharacters(host);
+    if (
+      captions.groups.some(({ words }) =>
+        words.some(({ text }) => [...text].some((c) => !shown.has(c))),
+      )
     )
       return;
     const stampedFile = ensureHfIds(content);

@@ -1745,6 +1745,32 @@ test("a Script cut that rewrites generated captions swaps their scene as a fresh
       fresh.timing.clips.map(({ id, values }) => ({ id, values })),
     );
 
+    // The loaded page has fonts only for the characters it was compiled with.
+    await writeFile(path, before);
+    await writeFile(
+      captionsPath,
+      captions(
+        [
+          {
+            start: 0,
+            end: 1.6,
+            words: [
+              ["w0", "One", 0],
+              ["w1", "два", 0.5],
+              ["w2", "three", 1],
+            ],
+          },
+          { start: 2.2, end: 3.4, words: [["w3", "Four.", 2.2]] },
+        ],
+        4,
+        before,
+      ),
+    );
+    signature.mockClear();
+    const restored = await read(loaded);
+    expect(signature).toHaveBeenCalled();
+    expect(restored.scenes.captions).toContain(">два<");
+
     // A captions file Cutroom did not write is compiled, never rebuilt from.
     await writeFile(
       captionsPath,
