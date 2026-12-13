@@ -42,10 +42,13 @@ export function trackGainPreview(
         !(
           "tagName" in child &&
           child.tagName === "meta" &&
+          // The scene manifest hashes only this document's own content.
           child.attrs.some(
             (attr) =>
               attr.name === "name" &&
-              attr.value === "hyperframes-project-signature",
+              ["hyperframes-project-signature", "hf-scene-parts"].includes(
+                attr.value,
+              ),
           )
         ),
     );
@@ -95,6 +98,18 @@ export function trackGainPreview(
           level(element) >= 0 &&
           level(element) <= MAX_AUDIO_GAIN)),
   );
+  const holdingFaders = new Set(
+    groups.flatMap((group) => {
+      const hosts: DefaultTreeAdapterTypes.Element[] = [];
+      for (
+        let node = group.parentNode;
+        node && "tagName" in node;
+        node = node.parentNode
+      )
+        hosts.push(node);
+      return hosts;
+    }),
+  );
   const gains = groups.map((element) => {
     const attrs = new Map(element.attrs.map((attr) => [attr.name, attr.value]));
     return {
@@ -124,11 +139,20 @@ export function trackGainPreview(
       ...new Set(
         [
           composition,
-          ...elements.flatMap((element) =>
-            element.attrs
-              .filter((attr) => attr.name === "data-composition-file")
-              .map((attr) => attr.value),
-          ),
+          ...elements.flatMap((element) => {
+            const file = element.attrs.find(
+              (attr) => attr.name === "data-composition-file",
+            )?.value;
+            // Generated captions hold no fader; a scene remounts as first loaded, losing a live level.
+            return file === undefined ||
+              (element.attrs.some(
+                ({ name, value }) =>
+                  name === "data-track-kind" && value === "captions",
+              ) &&
+                !holdingFaders.has(element))
+              ? []
+              : [file];
+          }),
         ].map((path) => posix.normalize(path.replaceAll("\\", "/"))),
       ),
     ],

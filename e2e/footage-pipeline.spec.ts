@@ -1828,3 +1828,63 @@ test("playback keeps following the preview's clock after a clip holds it to load
   );
   expect(idle).toBe(0);
 });
+
+test("a picture still decoding for the opening playhead never covers a later jump", async ({
+  page,
+  request,
+}) => {
+  const created = await project(
+    request,
+    { num: 30, den: 1 },
+    (seconds) =>
+      `<video id="v0" src="a.mp4" muted data-start="0" data-duration="${seconds(150)}" data-media-start="0" data-track-index="0" style="${fill}"></video>`,
+    "",
+    150,
+  );
+  await numbered(join(created.path, "a.mp4"), "30");
+  // The footage reads stay held until the preview already shows the jump.
+  const reads = Promise.withResolvers<void>();
+  let held = 0;
+  await page.route("**/media/source?path=a.mp4", async (route) => {
+    held++;
+    await reads.promise;
+    await route.continue();
+  });
+  await page.addInitScript(() => {
+    if (window === window.top)
+      localStorage.setItem("cutroom.footagePipeline", "true");
+  });
+  await page.goto(`/#project/${created.id}`);
+  const stage = page.locator(".edit-stage");
+  await expect(stage).toHaveAttribute("data-preview-ready");
+  await expect.poll(() => held).toBeGreaterThan(0);
+  await expect(stage).toHaveAttribute("data-pipeline", "off");
+  const drawn: number[] = [];
+  await page.exposeFunction("pipelineDrew", (frame: number) =>
+    drawn.push(frame),
+  );
+  await page.evaluate(() => {
+    const canvas = document.querySelector<HTMLCanvasElement>(".edit-pipeline")!;
+    new MutationObserver(() =>
+      (
+        window as unknown as { pipelineDrew: (frame: number) => void }
+      ).pipelineDrew(Number(canvas.dataset.frame)),
+    ).observe(canvas, { attributes: true, attributeFilter: ["data-frame"] });
+  });
+  const shown = async () => {
+    const shot = (await page.locator(".edit-picture").screenshot()).toString(
+      "base64",
+    );
+    return (await compare(page, [shot], [shot]))[0]!.numbers[0];
+  };
+  await typeFrame(page, 100, 30);
+  await expect(stage).toHaveAttribute("data-preview-ready");
+  await expect.poll(shown).toBe(100);
+  reads.resolve();
+  await expect(
+    page.locator('.edit-pipeline[data-standin="false"]'),
+  ).toHaveAttribute("data-frame", "100");
+  await expect(stage).toHaveAttribute("data-pipeline", "on");
+  expect(new Set(drawn)).toEqual(new Set([100]));
+  expect(await shown()).toBe(100);
+});
