@@ -200,6 +200,7 @@ export function attachPipeline(
    * classified, until the edit's document draws its own picture. A failed plan only keeps its reason.
    */
   let holding: { view: TimelineView; reason: string | null } | null = null;
+  let skippedBehind = false;
   const viewToHold = (view: TimelineView) => {
     if (!plan || !planned || planned.view.composition !== view.composition)
       return;
@@ -234,6 +235,7 @@ export function attachPipeline(
       console.info(`[pipeline] off: ${reason}`);
     usePipeline.setState({ active: false, stopped: reason, fallback });
     aboveCanvas.hidden = true;
+    skippedBehind = false;
   };
 
   // The range reader, index and proxies of a local file share one lifetime.
@@ -984,6 +986,18 @@ export function attachPipeline(
         auditionAtDraw.hovered !== currentAudition.hovered
       )
         return;
+      // Taking over during Play, the first picture decoded from a cold start is already behind
+      // the preview's. Skip it once: the next draw starts from the frames decoded on from it.
+      if (
+        playing &&
+        !usePipeline.getState().active &&
+        !skippedBehind &&
+        useTransport.getState().frame - frame > 1
+      ) {
+        skippedBehind = true;
+        return;
+      }
+      skippedBehind = false;
       // An opaque full-frame shot without its own grade needs no intermediate copy.
       const single = effects?.[0];
       const fused =

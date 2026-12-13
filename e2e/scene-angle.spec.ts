@@ -18,7 +18,7 @@ const bits = Array.from(
 /** From 4 s on, the camera shows its source from frame 180 and the screen from frame 300. */
 const earliest = { cam: 180, screen: 300 };
 
-for (const scenario of ["fails", "undo", "late", "cut"] as const) {
+for (const scenario of ["fails", "undo", "late", "slow", "cut"] as const) {
   test(`a Screen angle shown during Play keeps a picture until Screen draws: ${scenario}`, async ({
     page,
     request,
@@ -94,7 +94,7 @@ for (const scenario of ["fails", "undo", "late", "cut"] as const) {
     const asked = Promise.withResolvers<void>();
     const answer = Promise.withResolvers<void>();
     // The first plan for Screen arrives late: it fails, comes after Undo has left Screen, or
-    // comes once Screen already plays without it.
+    // comes once Screen already plays without it, also with its first picture slow to decode.
     await page.route("**/pipeline?*", async (route) => {
       const response = await route.fetch();
       const { plan } = PipelineResponseSchema.parse(await response.json());
@@ -106,9 +106,9 @@ for (const scenario of ["fails", "undo", "late", "cut"] as const) {
         return route.fulfill({ response });
       asked.resolve();
       await answer.promise;
-      return scenario === "undo" || scenario === "late"
-        ? route.fulfill({ response })
-        : route.abort();
+      return scenario === "fails" || scenario === "cut"
+        ? route.abort()
+        : route.fulfill({ response });
     });
     await page.goto(`/#project/${project.id}`);
     const script = page.getByRole("region", { name: "Script editor" });
@@ -154,8 +154,8 @@ for (const scenario of ["fails", "undo", "late", "cut"] as const) {
       undone = Date.now() + 300;
     }
     // Screen plays without the pipeline before its plan arrives.
-    if (scenario === "late")
-      await expect(stage).toHaveAttribute("data-pipeline", "off");
+    const late = scenario === "late" || scenario === "slow";
+    if (late) await expect(stage).toHaveAttribute("data-pipeline", "off");
     // A Script cut while paused, before Screen draws, replaces the held picture.
     if (scenario === "cut") {
       await page.keyboard.press("Space");
@@ -165,14 +165,41 @@ for (const scenario of ["fails", "undo", "late", "cut"] as const) {
       expect((await cut).ok()).toBe(true);
     }
     await page.waitForTimeout(300);
+    let released = 0;
+    if (scenario === "slow") {
+      let held = false;
+      await page.route("**/media/source?*", async (route) => {
+        if (!held) {
+          held = true;
+          await new Promise((resolve) => setTimeout(resolve, 500));
+        }
+        await route.continue();
+      });
+      await stage.evaluate((element) => {
+        new MutationObserver((_, observer) => {
+          if (element.dataset.pipeline !== "on") return;
+          observer.disconnect();
+          element.dataset.takeover =
+            element.querySelector<HTMLElement>(".edit-pipeline")!.dataset.frame;
+        }).observe(element, { attributeFilter: ["data-pipeline"] });
+      });
+      const [h, m, s, f] = (await time.innerText())
+        .replace(/\s/g, "")
+        .split(":")
+        .map(Number);
+      released = ((h! * 60 + m!) * 60 + s!) * 30 + f!;
+    }
     answer.resolve();
     await page.waitForTimeout(2500);
     // The late plan takes over from Screen, and the cut's document from the held picture.
-    if (scenario === "late" || scenario === "cut")
-      await expect(stage).toHaveAttribute(
-        "data-pipeline",
-        scenario === "late" ? "on" : "off",
-      );
+    if (late || scenario === "cut")
+      await expect(stage).toHaveAttribute("data-pipeline", late ? "on" : "off");
+    // Screen's first picture decodes half a second after its plan. Play has moved on by then, so
+    // the canvas takes over with a later picture.
+    if (scenario === "slow")
+      expect(
+        Number(await stage.getAttribute("data-takeover")) - released,
+      ).toBeGreaterThan(9);
     if (scenario !== "cut") await page.keyboard.press("Space");
     await expect(stage).toHaveAttribute("data-preview-ready");
     await page.waitForTimeout(400);
@@ -224,9 +251,7 @@ for (const scenario of ["fails", "undo", "late", "cut"] as const) {
     const [h, m, s, f] = clock.split(":").map(Number);
     const seconds = (h! * 60 + m!) * 60 + s!;
     const target =
-      (scenario === "fails" || scenario === "late") && seconds < 9
-        ? "screen"
-        : "cam";
+      (scenario === "fails" || late) && seconds < 9 ? "screen" : "cam";
     expect(settled.angle).toBe(target);
     // The cut takes half a second of camera out before the playhead.
     const cutFrames = scenario === "cut" ? 15 : 0;
