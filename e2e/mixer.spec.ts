@@ -557,10 +557,15 @@ test("each strip reads its highest peak since play under its meter, keeps it thr
   request,
 }) => {
   const { project } = await bench(request, "Mixer peaks");
+  // Until anything is measured, Main's loudness and every peak read as no reading, not silence.
+  await page.route("**/api/projects/*/loudness?**", () => {});
   const mixer = await openMixer(page, project.id);
+  await expect(
+    mixer.getByRole("button", { name: "Loudness stretches" }),
+  ).toHaveText("\u2013 LUFS\u2013 dBTP");
   const a1 = mixer.getByRole("group", { name: "A1 Audio 1" });
   const peak = a1.getByRole("button", { name: "Clear A1 peak" });
-  await expect(peak).toHaveText(/-inf$/);
+  await expect(peak).toHaveText(/\u2013$/);
   await expect(peak).toHaveAttribute("data-tip", "Clear peak");
 
   // Every strip with switches has them flush under its name, with no band between.
@@ -584,6 +589,12 @@ test("each strip reads its highest peak since play under its meter, keeps it thr
   await expect(play).toHaveAttribute("aria-pressed", "false");
   await expect(peak).toHaveText(/-18\.1$/);
   await peak.click();
+  await expect(peak).toHaveText(/\u2013$/);
+  // Played past its tone, A1 measures silence.
+  await seekFrame(page, 90);
+  await play.click();
+  await expect(peak).toHaveText(/-inf$/);
+  await play.click();
   await expect(peak).toHaveText(/-inf$/);
 });
 
@@ -655,7 +666,10 @@ test("strips collapse empty FX and members bands, grow together across Main, and
   expect(new Set(empty.strips.map((s) => s.switchesTop)).size).toBe(1);
 
   const newBus = mixer.getByRole("button", { name: "New bus" });
-  await expect(newBus).toHaveAttribute("data-tip", "New bus");
+  await expect(newBus).toHaveAttribute(
+    "data-tip",
+    "New bus from selected clips",
+  );
   await expect(newBus).toBeDisabled();
 
   // Route a clip through a bus and add two effects, then four (+2 more): every strip stays level.
