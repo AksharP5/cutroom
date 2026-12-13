@@ -427,6 +427,8 @@ export function createViewport(
       notify(true);
     },
     fittedScale: () => fittedScale || leftFit,
+    /** The zoom the clip layer is laid out at, which trails `ppf` while a wheel or pinch stretches it. */
+    clipsPpf: () => stretched?.ppf ?? ppf,
     state: (): ViewState => ({
       ppf,
       fit,
