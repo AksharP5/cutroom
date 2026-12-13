@@ -404,6 +404,31 @@ test("setting a split piece back to its speed after trying another restores its 
   }
 });
 
+test("freezing a sped-up piece in place keeps its part of the zoom", () => {
+  const zoomed = edit(page(video("shot", 0, 44 / 30)), [
+    {
+      type: "setClip",
+      clipId: "shot",
+      region: {
+        effect: "zoom",
+        box: { x: 0.6, y: 0.15, width: 0.2, height: 0.2 },
+        in: 15,
+        out: 15,
+      },
+    },
+    { type: "split", at: 36 },
+  ]);
+  const fast = edit(zoomed.html, [
+    { type: "setTiming", clipId: "shot", playbackRate: 2 },
+  ]);
+  const frozen = edit(fast.html, [
+    { type: "freeze", clipId: "shot", at: 6, mode: "replace" },
+  ]);
+  expect(timelineZoomScales(frozen.timeline)).toEqual(
+    timelineZoomScales(fast.timeline),
+  );
+});
+
 test("blur and highlight draw over the picture below, so they need an adjustment layer", () => {
   expect(() =>
     edit(page(video("a", 0, 6)), [

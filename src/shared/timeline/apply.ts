@@ -1194,7 +1194,7 @@ function run(
         title: null,
         region:
           replace || !video.region
-            ? video.region
+            ? shownRegion(video)
             : { ...video.region, in: 0, out: 0, zoomWindow: undefined },
         adjustment: false,
         style: video.style,
