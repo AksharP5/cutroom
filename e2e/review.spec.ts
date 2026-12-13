@@ -676,7 +676,20 @@ test("Review holds the agent's rows while you read them and hands keyboard focus
         expectedRevision: revision,
         label,
         commands: [
-          { type: "setClip", clipId: timeline.clips[index]!.id, opacity: 0.5 },
+          index < timeline.clips.length
+            ? {
+                type: "setClip",
+                clipId: timeline.clips[index]!.id,
+                opacity: 0.5,
+              }
+            : {
+                type: "insert",
+                track: 0,
+                at: Math.max(
+                  ...timeline.clips.map((clip) => clip.start + clip.duration),
+                ),
+                clip: { kind: "title", text: label, duration: 30 },
+              },
         ],
       },
     });
@@ -689,25 +702,39 @@ test("Review holds the agent's rows while you read them and hands keyboard focus
     await page.getByRole("button", { name: "Review", exact: true }).click();
     const changes = page.getByRole("list", { name: "Agent changes" });
     const rows = changes.getByRole("listitem");
+    const acceptAll = page.getByRole("button", {
+      name: "Accept all agent changes",
+    });
     await expect(rows).toHaveCount(2);
     // A row that changed one clip shows it.
     await expect(
       rows.nth(0).getByRole("button", { name: /Dim the second card/ }),
     ).toBeVisible();
 
-    // A change landing under a resting pointer waits; nothing moves under it.
+    // Changes landing under a resting pointer wait; nothing moves under it, and Accept all
+    // can't take them unseen.
     const accept = rows
       .nth(1)
       .getByRole("button", { name: "Accept", exact: true });
+    // The panel settles from its opening motion first.
+    await expect
+      .poll(async () => {
+        const y = (await accept.boundingBox())!.y;
+        await page.waitForTimeout(100);
+        return Math.abs((await accept.boundingBox())!.y - y);
+      })
+      .toBeLessThan(0.01);
     const box = (await accept.boundingBox())!;
     const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
     await page.mouse.move(point.x, point.y);
     await pass("Dim the third card", 2);
-    const shown = page.getByRole("button", { name: "Show 1 new" });
-    await expect(shown).toBeVisible();
     await expect(
-      page.getByRole("button", { name: "Accept all agent changes" }),
-    ).toHaveCount(0);
+      page.getByRole("button", { name: "Show 1 new" }),
+    ).toBeVisible();
+    await pass("Add a title", 3);
+    const shown = page.getByRole("button", { name: "Show 2 new" });
+    await expect(shown).toBeVisible();
+    await expect(acceptAll).toHaveAttribute("aria-disabled", "true");
     await expect(rows).toHaveCount(2);
     expect((await accept.boundingBox())!.y).toBeCloseTo(box.y, 0);
 
@@ -719,18 +746,27 @@ test("Review holds the agent's rows while you read them and hands keyboard focus
       rows.nth(0).getByRole("button", { name: "Accept", exact: true }),
     ).toBeVisible();
 
-    // Leaving shows what arrived and lets the accepted row go.
-    await page.mouse.move(1, 1);
-    await expect(rows.nth(0)).toContainText("Dim the third card");
-    await expect(rows).toHaveCount(2);
+    // A double-click on Show shows the new rows and accepts nothing.
+    await shown.dblclick();
+    await expect(rows).toHaveCount(3);
+    await expect(rows.nth(0)).toContainText("Add a title");
+    await expect(
+      rows.getByRole("button", { name: "Accept", exact: true }),
+    ).toHaveCount(3);
+    await expect(acceptAll).toHaveAttribute("aria-disabled", "false");
 
     // Keyboard Accept moves to the next change, then to the heading once none wait.
+    await page.mouse.move(1, 1);
     await rows.nth(0).getByRole("button", { name: /^Undo/ }).focus();
     await page.keyboard.press("Tab");
     await page.keyboard.press("Enter");
     await expect(rows.nth(0)).toContainText("Accepted");
     await expect(
       rows.nth(1).getByRole("button", { name: "Accept", exact: true }),
+    ).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(
+      rows.nth(2).getByRole("button", { name: "Accept", exact: true }),
     ).toBeFocused();
     await page.keyboard.press("Enter");
     await expect(

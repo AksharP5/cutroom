@@ -2435,6 +2435,15 @@ button.chat-steps[data-finished]:hover {
 .review-group-head .text-button {
   font-size: inherit;
 }
+/* Show stands in for the title, its words where the title's are. */
+.review-group-head h3 .text-button {
+  align-self: center;
+  margin-left: -8px;
+}
+.review-group-head .text-button[aria-disabled="true"] {
+  cursor: default;
+  opacity: 0.4;
+}
 /* Plain notes stay dense. Replies use the full width and grow when expanded. */
 .review-row {
   display: grid;

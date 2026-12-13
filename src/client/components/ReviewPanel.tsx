@@ -338,7 +338,9 @@ export function ReviewPanel({
     const element = panel.current!;
     const enter = () => setPointerInside(true);
     const leave = () => setPointerInside(false);
-    const focusIn = () => setFocusInside(true);
+    // A click leaves focus on note controls, so only focus the keyboard brought holds the rows.
+    const focusIn = (event: FocusEvent) =>
+      setFocusInside(reachedByKeyboard(event.target as Element));
     const focusOut = (event: FocusEvent) => {
       if (element.contains(event.relatedTarget as Node | null)) return;
       const target = event.target as HTMLElement;
@@ -667,6 +669,7 @@ export function ReviewPanel({
           statuses.some((status) => status === item.review.status),
         );
         const review = title === "To review";
+        const waitingNew = review && arrived.length > 0;
         // The agent's passes lead "To review", newest first as in the inspector, above the notes it answered.
         const passes = review ? shown.toReversed() : [];
         const count = members.length + (review ? changes.length : 0);
@@ -682,49 +685,56 @@ export function ReviewPanel({
                 ref={review ? heading : undefined}
                 tabIndex={review ? -1 : undefined}
               >
-                <span>{title}</span>
-                {count > 0 && <span className="mono">{count}</span>}
-              </h3>
-              {/* Accept all would take changes not yet seen, so they are shown first. */}
-              {review && arrived.length > 0 ? (
-                <button
-                  key="arrived"
-                  className="text-button"
-                  onClick={(event) => {
-                    const keyboard = !event.detail;
-                    setHeld(changes);
-                    if (keyboard)
-                      requestAnimationFrame(() =>
-                        focusByKeyboard(
-                          panel.current?.querySelector<HTMLElement>(
-                            ".review-changes .inspector-accept",
+                {/* Show takes the title's place, far from Accept all, so a second click lands on the title. */}
+                <span className={waitingNew ? "sr-only" : undefined}>
+                  {title}
+                </span>
+                {count > 0 && !waitingNew && (
+                  <span className="mono">{count}</span>
+                )}
+                {waitingNew && (
+                  <button
+                    className="text-button"
+                    onClick={(event) => {
+                      const keyboard = !event.detail;
+                      setHeld(changes);
+                      if (keyboard)
+                        requestAnimationFrame(() =>
+                          focusByKeyboard(
+                            panel.current?.querySelector<HTMLElement>(
+                              ".review-changes .inspector-accept",
+                            ),
                           ),
-                        ),
+                        );
+                    }}
+                  >
+                    Show {arrived.length} new
+                  </button>
+                )}
+              </h3>
+              {review && hasChanges && (
+                // Waits while changes you haven't seen are held back.
+                <button
+                  className="text-button"
+                  aria-disabled={waitingNew}
+                  title={
+                    waitingNew
+                      ? "Show the new changes before accepting them all"
+                      : "Accepts every waiting agent change in this project, in every timeline, not only the rows listed here"
+                  }
+                  onClick={() => {
+                    if (waitingNew) return;
+                    void run(async () => {
+                      await onAcceptChanges();
+                      settle(
+                        shown.map(({ groupId }) => groupId),
+                        "Accepted",
                       );
+                    });
                   }}
                 >
-                  Show {arrived.length} new
+                  Accept all agent changes
                 </button>
-              ) : (
-                review &&
-                hasChanges && (
-                  <button
-                    key="accept-all"
-                    className="text-button"
-                    title="Accepts every waiting agent change in this project, in every timeline, not only the rows listed here"
-                    onClick={() =>
-                      void run(async () => {
-                        await onAcceptChanges();
-                        settle(
-                          shown.map(({ groupId }) => groupId),
-                          "Accepted",
-                        );
-                      })
-                    }
-                  >
-                    Accept all agent changes
-                  </button>
-                )
               )}
             </header>
             {passes.length > 0 && (
@@ -758,7 +768,7 @@ export function ReviewPanel({
                           ? outcomes.get(row.groupId) === "Accepted"
                             ? "Accepted"
                             : undefined
-                          : (outcomes.get(row.groupId) ?? "")
+                          : (outcomes.get(row.groupId) ?? "Resolved")
                       }
                       accepting={accepting !== null}
                       onUndo={() => settle([row.groupId], "Undone")}
@@ -772,13 +782,11 @@ export function ReviewPanel({
                               edit.composition,
                             );
                             settle([row.groupId], "Accepted");
-                            await loadTimeline(
-                              projectId,
-                              closing.current.signal,
-                            );
                           } finally {
+                            // Focus is on the next Accept now, ready for the next key.
                             setAccepting(null);
                           }
+                          await loadTimeline(projectId, closing.current.signal);
                         })
                       }
                     />
