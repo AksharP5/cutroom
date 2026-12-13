@@ -518,7 +518,12 @@ export const ScriptPanel = memo(function ScriptPanel({
         composition: active.sourceFile,
         saved: edit.then(
           ({ removed }) => input.action === "restore" || removed.length > 0,
-          () => false,
+          (error: unknown) =>
+            error instanceof ApiError &&
+            error.status >= 400 &&
+            error.status < 500
+              ? false
+              : null,
         ),
       });
       const { removed, ...view } = await edit;

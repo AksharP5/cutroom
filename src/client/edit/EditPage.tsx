@@ -253,7 +253,7 @@ export function EditPage({
     let revision = 0;
     let sourceRevision = 0;
     let required = 0;
-    let latest: Promise<boolean> | null = null;
+    let latest: Promise<boolean | null> | null = null;
     const refreshPreview = (path: string, version: string | null) => {
       revision++;
       if (path === useTimeline.getState().composition)
@@ -283,13 +283,16 @@ export function EditPage({
       void edit.saved.then(async (saved) => {
         await editsLanding(projectId, edit.composition);
         if (closing.signal.aborted || latest !== edit.saved) return;
-        if (saved) {
+        // A Play pressed before an error does not start once the error shows.
+        if (!saved) transport.cancelStart();
+        // A save whose reply was lost may still have changed the file, so Play waits for it too.
+        if (saved !== false) {
           if (sourceRevision <= before) refreshPreview(edit.composition, null);
           required = revision;
           await refreshTimeline(projectId, closing.signal, edit.composition);
           if (closing.signal.aborted || latest !== edit.saved) return;
         }
-        if (!saved || useWorkspace.getState().editorErrors.timeline)
+        if (useWorkspace.getState().editorErrors.timeline)
           transport.cancelStart();
         setScriptRevision(required);
       });
