@@ -491,10 +491,12 @@ function ExportDialog({
   const location = useRef<HTMLInputElement>(null);
   const outputFolder = directory ?? destination?.directory ?? "";
   const shownFolder =
-    outputFolder ||
-    (loading && lastFolder?.projectId === projectId
+    directory === null &&
+    !destination &&
+    loading &&
+    lastFolder?.projectId === projectId
       ? lastFolder.directory
-      : "");
+      : outputFolder;
   useLayoutEffect(() => {
     showLocationEnd(location.current);
   }, [shownFolder, hasJob, visible]);

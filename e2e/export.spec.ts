@@ -1107,6 +1107,24 @@ test("Export holds its place from settings to finished and reopens with its fold
   await expect(dialog.getByLabel("File name", { exact: true })).toHaveValue(
     "Export proof 2",
   );
+  let releaseTyped = () => {};
+  const typed = new Promise<void>((resolve) => {
+    releaseTyped = resolve;
+  });
+  await page.unroute("**/export-defaults?**");
+  await page.route("**/export-defaults?**", async (route) => {
+    await typed;
+    await route.fulfill({ response: await route.fetch() });
+  });
+  await location.click();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.press("Delete");
+  await expect(location).toHaveValue("");
+  await page.keyboard.insertText(project.path);
+  await expect(location).toHaveValue(project.path);
+  releaseTyped();
+  await expect(exportButton).toBeEnabled();
+  await expect(location).toHaveValue(project.path);
   expect(errors).toEqual([]);
 });
 
