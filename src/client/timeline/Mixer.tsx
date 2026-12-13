@@ -942,10 +942,14 @@ function Fader({ model, scope }: { model: StripModel; scope: MixScope }) {
           role="slider"
           tabIndex={0}
           aria-label={`${model.code ?? model.name} gain`}
-          aria-valuetext={`${valueText(volume)} dB`}
-          aria-valuemin={floor > 0 ? -60 : -Infinity}
+          aria-valuetext={volume > 0 ? `${valueText(volume)} dB` : "Silent"}
+          aria-valuemin={BOTTOM_DB}
           aria-valuemax={12}
-          aria-valuenow={volume > 0 ? audioGainToDb(volume) : -Infinity}
+          aria-valuenow={
+            volume > 0
+              ? Math.max(BOTTOM_DB, Math.round(audioGainToDb(volume) * 10) / 10)
+              : BOTTOM_DB
+          }
           aria-disabled={off ? "true" : undefined}
           title={off}
           style={{ top: `${faderAt(volume) * 100}%` }}

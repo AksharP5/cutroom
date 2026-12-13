@@ -1,3 +1,7 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { z } from "zod";
+import { ExportJobSchema } from "../src/shared/export";
 import { expect, test } from "./fixtures";
 import {
   createPositionProject,
@@ -5,6 +9,8 @@ import {
   seekFrame,
 } from "./position-helpers";
 import { readTimeline } from "./timeline-picks";
+
+const exec = promisify(execFile);
 
 const box = `<!doctype html><html><head><style>html,body{margin:0;background:#000}#box{position:absolute;left:220px;top:130px;width:200px;height:100px;background:#00ff00}</style></head><body><main id="main" data-composition-id="main" data-width="640" data-height="360" data-fps="30" data-duration="2"><div id="box" class="clip" data-start="0" data-duration="2" data-track-index="0"></div></main></body></html>`;
 
@@ -92,6 +98,101 @@ test("an agent's keyframes play in the open viewer at the frames between them, a
   ]);
   await seekFrame(page, 15);
   await expect.poll(shown).toEqual({ left: 220, opacity: 1 });
+});
+
+test("a held keyframe changes the picture on its own frame, in the viewer and in an export at another rate", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(120_000);
+  const project = await createPositionProject(
+    request,
+    { name: "Held keyframe", width: 640, height: 360, duration: 4 },
+    box.replaceAll('data-duration="2"', 'data-duration="4"'),
+  );
+  const base = `/api/cutroom/projects/${project.id}`;
+  const { revision } = (await (
+    await request.get(`${base}/timeline`)
+  ).json()) as {
+    revision: string;
+  };
+  // 90 of 93 frames is 96.7741935%, which six decimals round up past frame 90.
+  const response = await request.post(`${base}/commands`, {
+    data: {
+      expectedRevision: revision,
+      commands: [
+        { frame: 0, value: 1, ease: "hold" },
+        { frame: 90, value: 0, ease: "hold" },
+        { frame: 93, value: 1 },
+      ].map((keyframe) => ({
+        type: "setKeyframe",
+        clipId: "box",
+        property: "opacity",
+        ...keyframe,
+      })),
+    },
+  });
+  expect(response.ok()).toBe(true);
+  await page.goto(`/#project/${project.id}`);
+  await expect(page.locator('[data-clip="box"]')).toBeVisible();
+  const opacity = () =>
+    page
+      .frameLocator("iframe[data-live]")
+      .locator("#box")
+      .evaluate((element) => Number(getComputedStyle(element).opacity));
+  for (const [frame, shown] of [
+    [89, 1],
+    [90, 0],
+    [92, 0],
+    [93, 1],
+  ]) {
+    await seekFrame(page, frame!);
+    await expect.poll(opacity).toBe(shown);
+  }
+
+  // At 60 fps, export frame 3 lands halfway between frames 89 and 90, which still holds.
+  const exporting = await request.post(`/api/projects/${project.id}/export`, {
+    data: {
+      quality: "draft",
+      fps: 60,
+      range: { start: 88, end: 92 },
+      filename: "held.mp4",
+      gpu: false,
+    },
+  });
+  expect(exporting.ok()).toBe(true);
+  const job = z
+    .object({ jobId: z.string(), outputPath: z.string() })
+    .parse(await exporting.json());
+  await expect
+    .poll(
+      async () =>
+        ExportJobSchema.parse(
+          await (await request.get(`/api/render/${job.jobId}`)).json(),
+        ).status,
+      { timeout: 60_000 },
+    )
+    .toBe("complete");
+  const { stdout } = await exec(
+    "ffmpeg",
+    [
+      "-v",
+      "error",
+      "-i",
+      job.outputPath,
+      "-vf",
+      "crop=100:50:270:155,scale=1:1",
+      "-pix_fmt",
+      "gray",
+      "-f",
+      "rawvideo",
+      "pipe:1",
+    ],
+    { encoding: "buffer" },
+  );
+  expect([...stdout].map((luma) => (luma > 64 ? 1 : 0))).toEqual([
+    1, 1, 1, 1, 0, 0, 0, 0,
+  ]);
 });
 
 test("the inspector keys Position at the playhead, shows the value between keyframes, and a diamond drags to retime", async ({
