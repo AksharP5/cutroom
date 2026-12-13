@@ -880,9 +880,10 @@ export function actionFor(event: KeyboardEvent): Action | null {
   if (
     (event.code === "Space" || event.key === "Enter") &&
     event.target instanceof Element &&
-    event.target.closest(
-      "button:focus-visible, [role=button]:focus-visible, [role=checkbox]:focus-visible, [role=switch]:focus-visible, [role=menuitem]:focus-visible, [role=menuitemcheckbox]:focus-visible, [role=menuitemradio]:focus-visible, [role=dialog], [role=menu]",
-    )
+    ((event.target.matches("summary") && reachedByKeyboard(event.target)) ||
+      event.target.closest(
+        "button:focus-visible, [role=button]:focus-visible, [role=checkbox]:focus-visible, [role=switch]:focus-visible, [role=menuitem]:focus-visible, [role=menuitemcheckbox]:focus-visible, [role=menuitemradio]:focus-visible, [role=dialog], [role=menu]",
+      ))
   )
     return null;
   const combo = comboOf(event);

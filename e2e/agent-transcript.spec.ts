@@ -21,6 +21,42 @@ const rows = (page: Page) => page.locator(".chat-step");
 const line = (page: Page, index: number) =>
   rows(page).nth(index).locator("summary");
 
+test("Enter and Space toggle a tool reached by Tab without playing the timeline", async ({
+  page,
+  request,
+}) => {
+  const project = await createProject(request, "Tool output");
+  const turn = agentTurn(project.id);
+  await playSession(page, [
+    turn.session([turn.ask, turn.failed, turn.reply], "idle"),
+  ]);
+  await page.goto(`/#project/${project.id}`);
+  const play = page.getByRole("button", { name: "Play", exact: true });
+  const tool = line(page, 0);
+  const output = rows(page).first().locator("pre");
+  await expect(page.locator(".tl-ruler")).toBeVisible();
+  await tool.focus();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Shift+Tab");
+  await expect(tool).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(output).toBeVisible();
+  await page.keyboard.press("Space");
+  await expect(output).toBeHidden();
+  await expect(tool).toBeFocused();
+  await expect(play).toHaveAttribute("aria-pressed", "false");
+
+  await page.keyboard.press("Control+4");
+  await page.keyboard.press("Space");
+  await expect(play).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("Space");
+  await expect(play).toHaveAttribute("aria-pressed", "false");
+  await tool.click();
+  await page.keyboard.press("Space");
+  await expect(play).toHaveAttribute("aria-pressed", "true");
+  await expect(output).toBeVisible();
+});
+
 test("the chat composer queues a follow-up during work and lets you resume it after Stop", async ({
   page,
   request,
