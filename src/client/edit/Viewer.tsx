@@ -198,6 +198,7 @@ export function Viewer({
   const attached = useRef<ReturnType<typeof connectPreview> | null>(null);
   const [roomFor, setRoomFor] = useState<string | null>(null);
   const reserveNote = drawing && roomFor === draftId;
+  const generation = useRef(0);
   const latest = useRef(0);
   const starting = useRef<{ gen: number; attempt: AbortController } | null>(
     null,
@@ -488,6 +489,33 @@ export function Viewer({
       documentAuditions.current.get(gen) ?? null,
     )}${nativeRampDocuments.current.has(gen) ? "&cutroom-native-ramp=1" : ""}`;
   };
+  // A late video can cover the restored frame. Without footage, keep the document reload
+  // required by changes such as an incompatible title stylesheet.
+  const discardSuperseded = (gen: number) => {
+    const { confirmed } = handoff;
+    if (
+      handoff.kind !== "loading" ||
+      handoff.candidate.gen !== gen ||
+      latest.current !== gen ||
+      !confirmed ||
+      confirmed.gen === gen ||
+      rampSwap.current?.gen === gen ||
+      loadingRevision.current?.revision === revision ||
+      useTransport.getState().state.kind !== "stopped" ||
+      previewQuery(gen) !== previewQuery(confirmed.gen) ||
+      !useTimeline
+        .getState()
+        .view?.timeline.clips.some((clip) => clip.kind === "video")
+    )
+      return false;
+    latest.current = confirmed.gen;
+    loadingRevision.current = null;
+    const eligible = !!connections.current.get(confirmed.gen)?.timingAllowed;
+    timingEligible.current = eligible;
+    setTimingReady(eligible ? confirmed.gen : null);
+    transition({ type: "cancelled", gen });
+    return true;
+  };
   const reload = (
     revision: number,
     deadline = performance.now() + READY_TIMEOUT,
@@ -495,7 +523,7 @@ export function Viewer({
     attempt?: number,
   ) => {
     starting.current?.attempt.abort();
-    latest.current += 1;
+    latest.current = ++generation.current;
     rampSwap.current =
       ramp && ramp !== "native"
         ? { gen: latest.current, previous: ramp.previous }
@@ -709,8 +737,7 @@ export function Viewer({
           useTransport.getState().state.kind !== "stopped"
         )
           return;
-        // A newer invalidation waits here, replacing the pending destination rather
-        // than retiring every candidate before it can paint.
+        // A newer invalidation replaces the pending destination while navigation runs.
         await new Promise<void>((resolve) => {
           settled.current = resolve;
         });
@@ -734,6 +761,8 @@ export function Viewer({
       if (pending) transition({ type: "cancelled", gen: pending.gen });
       else if (candidate?.attempt)
         transition({ type: "cancelled", gen: candidate.gen });
+      else if (candidate && connections.current.has(candidate.gen))
+        discardSuperseded(candidate.gen);
     }
     checking.current?.abort();
     refresh.current?.push(change);
@@ -1055,6 +1084,7 @@ export function Viewer({
 
   const load = async (gen: number, frame: HTMLIFrameElement) => {
     if (gen !== latest.current || !frame.isConnected) return;
+    if (discardSuperseded(gen)) return;
     const useAuthoredAudio = () => {
       const shown = shownHandoff.current.confirmed;
       if (gen !== latest.current && shown?.gen !== gen) return;
