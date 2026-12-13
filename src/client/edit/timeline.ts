@@ -173,7 +173,7 @@ export function readReviewEntries(
   entries: readonly string[],
   {
     signal,
-    includeShifts = false,
+    includeShifts,
   }: { signal?: AbortSignal; includeShifts?: boolean } = {},
 ) {
   return api(`${project(projectId)}/review/changes`, TimelineEditsSchema, {

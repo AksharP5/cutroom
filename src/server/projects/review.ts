@@ -1124,7 +1124,7 @@ export function createReviewService(store: ProjectStore) {
       project: Project,
       composition: string,
       entries: ReadonlySet<string>,
-      includeShifts = true,
+      includeShifts = false,
     ) =>
       serialize(project, async () => {
         const { clipEdits = [], humanCuts } = await clipChanges(

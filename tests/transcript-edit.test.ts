@@ -2470,6 +2470,7 @@ test("a Script cut reports only outside changes, even if track settings changed 
       project,
       cut.composition,
       new Set(cut.reviewEntries),
+      true,
     );
     expect(outsideChanges(before, { ...cut, ...details }).timelineChanged).toBe(
       false,
